@@ -97,6 +97,18 @@ list of merged PRs.
     that is not in the design, it is listed as unverifiable.
   - An icon drawn from another exported file but turned by a CSS rotation or flip (a down arrow used as the up arrow) is
     listed as unverifiable, to check by eye, instead of a wrong icon.
+- The verify step no longer passes these differences:
+  - Design values it does not compare are listed under "Excluded by method", to check by eye: shadows, blurs, gradient,
+    image and stacked fills or strokes, dashed strokes, italics, underline and strikethrough. A missing shadow or a
+    gradient built flat used to go unmentioned. Run `--expect` again to get the list.
+  - A tagged layer under `opacity: 0`, or in a collapsed box (`height: 0; overflow: hidden`), is listed as not measured.
+    One that is fading in or shows on scroll is waited for, and one the design does not show either is measured as
+    before.
+  - A web font whose file does not load is a `font-family` finding that names the font drawn instead. A font the page
+    never declares and the machine lacks is listed once as unverifiable.
+  - A wrong icon turned by less than 5° is a wrong icon again, not unverifiable.
+  - A character that changes the copy ("25" built as "25%", "Name" as "Name:") is a high finding. An icon beside the
+    words, such as a sort caret, stays low.
 - The verify step no longer passes the right icon or image when a CSS rotation or flip turns it (an up arrow drawn
   pointing down). It is listed as unverifiable, to check by eye.
 - `verify-screen --compare` no longer reports changed code as `verified` from old measurements. The code is hashed when the

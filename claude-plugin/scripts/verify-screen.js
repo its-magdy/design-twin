@@ -4966,6 +4966,7 @@ function expectNode(n, ctx = {}) {
   expectPosition(x, ctx.frame);
   expectOpacity(x);
   expectDrawnState(x, ctx.inheritedState);
+  expectUncompared(x);
   if (n.tokens && Object.keys(n.tokens).length) spec.tokens = n.tokens;
   if (ctx.frameId) spec.frameId = ctx.frameId;
   return { spec, notComparable };
@@ -5169,6 +5170,47 @@ function expectOpacity({ n, spec }) {
   else if (spec.text !== void 0 || spec.placeholderText !== void 0 || spec.color !== void 0 || spec.backgroundColor !== void 0 || spec.fill !== void 0 || spec.borderColor !== void 0 || spec.decorated)
     spec.opacity = 1;
 }
+function expectUncompared({ n, skip, paints }) {
+  if (n.asset) return;
+  const byEye = (what) => `${what} not compared \u2014 check it by eye against the design`;
+  for (const e of Array.isArray(n.effects) ? n.effects : []) {
+    if (!e || !e.type) continue;
+    const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
+    skip(
+      e.type.replace(/_/g, " "),
+      shadow ? `${e.offset?.x ?? 0} ${e.offset?.y ?? 0} ${e.radius ?? 0} ${e.spread ?? 0} ${e.color ?? ""}`.trim() : "radius" in e && num(e.radius) ? e.radius : null,
+      byEye(shadow ? "a shadow (box-shadow, text-shadow, filter) is" : "this effect is")
+    );
+  }
+  const listPaint = (p, on, stacked) => {
+    if (p.type === "gradient") skip(`gradient ${on}`, (p.stops ?? []).map((s) => s.color).join(" \u2192 ") || null, byEye(`a gradient (a build may draw it as one flat colour) is`));
+    else if (p.type !== "solid") skip(`${p.type} ${on}`, null, byEye(`a ${p.type} ${on} is`));
+    else if (stacked) skip(`stacked ${on}`, p.color, byEye(`a solid on top of another ${on} is`));
+  };
+  const shown = paints.filter((p) => p && p.visible !== false);
+  const first = shown.findIndex((p) => p.type === "solid");
+  shown.forEach((p, i) => {
+    listPaint(p, "fill", i !== first);
+  });
+  const st = n.strokes;
+  if (st && typeof st === "object") {
+    for (const p of Array.isArray(st.paints) ? st.paints : []) if (p && p.visible !== false) listPaint(p, "stroke", true);
+    if (Array.isArray(st.colors)) for (const c of st.colors.slice(1)) skip("stacked stroke", c, byEye("a solid on top of another stroke is"));
+    if (Array.isArray(st.dash) && st.dash.some((d) => d > 0)) skip("dashed stroke", st.dash, byEye("a dash pattern (a build may draw a solid border) is"));
+  }
+  if (n.type !== "TEXT") return;
+  const onRuns = /* @__PURE__ */ new Set();
+  for (const r of Array.isArray(n.runs) ? n.runs : []) for (const [i, p] of (r && Array.isArray(r.fills) ? r.fills : []).filter((f) => f && f.visible !== false).entries()) {
+    const key = JSON.stringify(p);
+    if (!onRuns.has(key) && !paints.some((q) => JSON.stringify(q) === key)) {
+      onRuns.add(key);
+      listPaint(p, "fill", i > 0);
+    }
+  }
+  const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
+  if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));
+  for (const d of new Set(fonts.map((f) => f.decoration))) if (d) skip("text decoration", d, byEye(`the ${d} (text-decoration) is`));
+}
 function expectDrawnState({ n, spec }, inheritedState) {
   const own = drawnStateOf(n);
   if (own) {
@@ -5280,6 +5322,7 @@ function buildExpectation(docs, opts) {
   const referenceImage = firstReferenceImage(bx, opts);
   return { ...expectationOf(bx, docs, plan, referenceImage), ...ifDefined("assetIds", assetIds) };
 }
+var tilted = ({ sourceTransform: t }) => !!t && (!!t.skew || !!t.transform3d || Math.abs((t.rotation ?? 0) - Math.round((t.rotation ?? 0) / 90) * 90) > 0.01);
 function assetIdentities(opts) {
   const assets = opts?.assets;
   if (!assets) return null;
@@ -5308,7 +5351,7 @@ function assetIdentities(opts) {
         const d = read2(p).drawing;
         return d !== null && drawings.some((w) => sameSvg(w, d));
       });
-      return { files, ids: [...new Set([...files, ...twins].map((f) => idOf(f) ?? ""))] };
+      return { files, ids: [...new Set([...files, ...twins].map((f) => idOf(f) ?? ""))], ...tilted(n) ? { turned: true } : {} };
     },
     known: () => {
       const known = {};
@@ -5397,7 +5440,8 @@ function readRoot(bx, root, exp, sourceFile, fileIds, reference) {
     chainOf: /* @__PURE__ */ new WeakMap(),
     // a frame's fixed children (pinned while scrolling) and everything inside them. Figma keeps them "on
     // top of scrolling children" (plugin typings, numberOfFixedChildren) — the LAST N of children[], which is bottom-to-top.
-    fixedNodes: /* @__PURE__ */ new WeakSet()
+    fixedNodes: /* @__PURE__ */ new WeakSet(),
+    unseenNodes: /* @__PURE__ */ new WeakSet()
   };
   bx.roots.push(root);
   walkWithHidden(root, (n, c) => {
@@ -5415,7 +5459,7 @@ function hiddenNode(bx, n, c) {
   for (const r of Array.isArray(n.reactions) ? n.reactions : []) hidden.interactionsSkipped += actionsOf(r).length;
 }
 function visibleNode(bx, w, n, c) {
-  const { stateOf, chainOf, fixedNodes } = w;
+  const { stateOf, chainOf, fixedNodes, unseenNodes } = w;
   const inherited = c.parent ? stateOf.get(c.parent) : void 0;
   const ancestorIds = c.parent ? chainOf.get(c.parent) ?? [] : [];
   chainOf.set(n, c.parent ? [...n.id ? [n.id] : [], ...ancestorIds] : []);
@@ -5446,6 +5490,10 @@ function visibleNode(bx, w, n, c) {
     fixedNodes.add(n);
     spec.fixed = true;
   }
+  if (c.parent && unseenNodes.has(c.parent) || n.opacity === 0) {
+    unseenNodes.add(n);
+    spec.unseen = true;
+  } else if (n.clip === true && n.box && (n.box.w < 1 || n.box.h < 1)) unseenNodes.add(n);
   if (spec.drawnState) stateOf.set(n, inherited || { state: spec.drawnState, why: spec.drawnStateWhy || "", from: n.name || n.id, fromId: n.id });
   const worth = checkable(spec), identity = bx.assets?.of(n);
   if (identity) {
@@ -5753,6 +5801,8 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   "placeholderSource",
   // who shares each edge of a collapsed table's cell (an optional key)
   "sharedEdges",
+  // the family a text is drawn with when it is not the one its stack names first (an optional key)
+  "fontDrawn",
   // free text, never read for a judgement — tolerated on either level
   "note",
   "notes"
@@ -5940,13 +5990,19 @@ var LEAF_TAGS = /* @__PURE__ */ new Set(["input", "textarea", "select", "img", "
 var CONTAINER_TYPES = /* @__PURE__ */ new Set(["FRAME", "INSTANCE", "COMPONENT", "GROUP", "SECTION"]);
 var PIXEL_TAGS = /* @__PURE__ */ new Set(["img", "picture", "canvas", "object", "embed"]);
 var isContainer = (got) => !!(got.tag && CONTAINER_TAGS.has(String(got.tag).toLowerCase()) || Array.isArray(got.padding) && got.padding.some((v) => (cssPx(v) ?? 0) > 0));
+var ICON_GLYPH = /[\p{Co}\u2190-\u21ff\u2300-\u23ff\u2500-\u2775\u2794-\u27bf\u27f0-\u297f\u2b00-\u2bff\u22ee\u22ef\u203a\u2039\u00bb\u00ab\ufe0e\ufe0f\u200d\u{1f000}-\u{1faff}\s]/gu;
+var isIconText = (words, extra) => {
+  const rest = extra.replace(ICON_GLYPH, "");
+  return rest === "" || /^[+\u00d7]$/.test(rest) && /\p{L}{2}$/u.test(words.trimEnd());
+};
+var SMALL_TURN = 5;
 var LIMITS = [
   "::before/::after content and any other pseudo-element are invisible to a computed-style probe; the export cannot say which layers a build draws that way, so they are compared only if the probe reports them under the node's id.",
   "::placeholder colour is compared only when the probe reports placeholderColor (getComputedStyle(el,'::placeholder') or the stylesheet rule); otherwise it is listed under `unverifiable`, never passed.",
   "A <table> with border-spacing (border-collapse: separate) also puts that spacing between its edge and the outer rows \u2014 above the first and below the last (CSS 2.1 \xA717.6.1): a container-height delta of twice the spacing is the table model, not a layout bug.",
   "A rotation applied with the CSS `rotate` property reads `transform: none` (Tailwind v4 `rotate-180`) \u2014 read `rotate` too before calling a rotation missing.",
   "An icon drawn by an <img> (or <canvas>, <object>) has no readable fill: the SVG inside is a separate document, so its fill is listed under `unverifiable` \u2014 compare the asset file instead.",
-  "Asset identity is by content: a rendered file that matches the node's exported asset is verified and one that matches ANOTHER exported asset is a delta. Anything else is listed under `unverifiable`, never passed and never failed: a re-encoded image, a rewritten (optimised) SVG, a <use> sprite, a CSS background and a native build cannot be matched, and an exported file (the right one too) turned by a CSS rotation or flip must be looked at. An SVG's colour is not part of its identity.",
+  "Asset identity is by content: a rendered file that matches the node's exported asset is verified and one that matches ANOTHER exported asset is a delta. Anything else is listed under `unverifiable`, never passed and never failed: a re-encoded image, a rewritten (optimised) SVG, a <use> sprite, a CSS background and a native build cannot be matched, and an exported file (the right one too) turned by a CSS rotation or flip must be looked at (a wrong one turned by less than 5\xB0 is still a delta). An SVG's colour is not part of its identity.",
   'Numbers are read as px: a number or a px string ("20px"). A percentage, another unit or a keyword (other than letter-spacing: normal = 0) is listed as not measured; so is a value CSS cannot produce (a negative gap, padding or size).',
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A fixed- or fill-width text is compared at its ink width within 3px \u2014 an empirical bound (field runs: \u22120.6\u2026+2.4px); heavy italics or overhanging glyphs may exceed it.",
@@ -6157,6 +6213,7 @@ function evidenceGaps(hit, action) {
 function compare(expectation, measured, opts) {
   const cx = compareCtx(expectation, measured || {}, opts || {});
   for (const spec of cx.specs) compareSpec(cx, spec);
+  fontsNotDrawnRows(cx);
   const { pageNotes, rootF, pageOverflow } = pageOverflowOf(cx);
   typographyNotes(cx);
   const { measuredIdsNotInExpectation } = idsNotInExpectation(cx);
@@ -6423,6 +6480,7 @@ function compareCtx(expectation, measured, opts) {
     absentGaps,
     placementGaps,
     undrawnStates,
+    fontsNotDrawn: /* @__PURE__ */ new Map(),
     paintedVia,
     lineBoxWhyOf,
     gap,
@@ -6726,6 +6784,30 @@ function sharedLine(cx, n, i, want, have, tol) {
   }
   return unknown ? "unknown" : "ok";
 }
+function fontAsDrawn(cx, n, s, want) {
+  const fd = n.got.fontDrawn;
+  if (!isJsonObject(fd) || typeof fd.family !== "string") return;
+  if (fd.why === "failed") {
+    cx.push(n.spec, s.label, "medium", { want, got: fd.family, delta: null }, { note: "the CSS names the designed font first, but its @font-face file did not load, so the text is drawn with another", ...matchedByOf(n) });
+    return;
+  }
+  if (fd.why !== "loading" && fd.why !== "missing") return;
+  cx.fieldsChecked--;
+  const key = `${normFamily(want)}\0${fd.why}`, row = cx.fontsNotDrawn.get(key);
+  if (row) {
+    row.more++;
+    row.drawn.add(fd.family);
+  } else cx.fontsNotDrawn.set(key, { spec: n.spec, label: s.label, want, drawn: /* @__PURE__ */ new Set([fd.family]), why: fd.why, more: 0 });
+}
+function fontsNotDrawnRows(cx) {
+  for (const f of cx.fontsNotDrawn.values()) cx.unverifiable.push({
+    nodeId: f.spec.nodeId,
+    name: f.spec.name,
+    field: f.label,
+    expected: f.want,
+    why: `the CSS names it first, but this text${f.more ? ` and ${f.more} more` : ""} ${f.more ? "are" : "is"} drawn with ${[...f.drawn].join(", ")}: ${f.why === "loading" ? "the web font was still loading when measured \u2014 measure again" : "the page declares no @font-face for it (did its font stylesheet load?) and the machine that measured has no such font \u2014 load the font, or check on one that has it"}`
+  });
+}
 var COMPARE = {
   /** one value against one (the stroke and radius as CSS draws them, a background through its painter) */
   field: ({ cx, n, p, s }, want0, { v, four }) => {
@@ -6755,7 +6837,10 @@ var COMPARE = {
       }
     }
     const bad = compareField(p, s, want, have);
-    if (!bad) return;
+    if (!bad) {
+      if (s.spec === "fontFamily") fontAsDrawn(cx, n, s, want);
+      return;
+    }
     const axis = s.spec === "width" ? "w" : s.spec === "height" ? "h" : null;
     let layoutNote;
     if (axis && spec.strokesInLayout && spec.sizing?.[axis] === "hug" && isRing(got) && typeof bad.want === "number" && typeof bad.got === "number") {
@@ -6870,7 +6955,8 @@ var COMPARE = {
       unverified(`the rendered content${src} matches no exported file \u2014 re-encoded, optimised or from elsewhere: check it by eye`);
       return;
     }
-    if (got.turned === true) {
+    const slight = !right && num(got.turnedBy) && got.turnedBy < SMALL_TURN && spec.assetIdentity.turned !== true;
+    if (got.turned === true && !slight) {
       unverified(right ? `draws the right file${src}, but a CSS rotation or flip turns it, so it may not look as designed: check it by eye against the design` : `draws ${other}${src} with a CSS rotation or flip, which can make it the same picture: check it by eye`);
       return;
     }
@@ -6880,7 +6966,7 @@ var COMPARE = {
       return;
     }
     cx.assetsWrong++;
-    cx.push(spec, s.label, "high", { want: files[0] ?? null, got: other, delta: null }, { ...src ? { note: `rendered from${src}` } : {}, ...matchedByOf(n) });
+    cx.push(spec, s.label, "high", { want: files[0] ?? null, got: other, delta: null }, { ...src || slight ? { note: [src && `rendered from${src}`, slight && `turned ${String(got.turnedBy)}\xB0 by CSS, too little to make it the designed picture`].filter(Boolean).join("; ") } : {}, ...matchedByOf(n) });
   }
 };
 function compareCopy(cx, n) {
@@ -6903,7 +6989,7 @@ function compareCopy(cx, n) {
     const caseOnly = !wsOnly && !spaceKind && strictCollapse(rt.want).toLowerCase() === strictCollapse(rt.have).toLowerCase();
     const caseWs = caseOnly && w.toLowerCase() !== g.toLowerCase();
     const nbspGap = gc === "wider" || !wsOnly && !spaceKind && !caseOnly && looseCollapse(rt.want).toLowerCase() === looseCollapse(rt.have).toLowerCase();
-    const extraGlyphs = !wsOnly && !spaceKind && !caseOnly && !nbspGap && g.startsWith(w) && !/[\p{L}\p{N}]/u.test(g.slice(w.length));
+    const extraGlyphs = !wsOnly && !spaceKind && !caseOnly && !nbspGap && g.startsWith(w) && isIconText(w, g.slice(w.length));
     const rowTexts = spec.repeatedText && spec.repeatedTextGroup ? builtTexts.get(spec.repeatedTextGroup) : void 0;
     const distinct = rowTexts ? new Set(rowTexts).size : 0;
     const asDesigned = rowTexts ? rowTexts.filter((t) => t === w).length : 0;
