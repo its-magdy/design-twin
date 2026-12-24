@@ -244,7 +244,22 @@ await group("exports an older dtwin wrote, and writes that were cut short:", () 
   walk(renamed, [{ id: "10:1", name: "One", page: "Start" }]);
   check(`a screen deleted after its page was renamed does not come back from the old directory (got ${ids(readExportIndex(renamed).rows)})`, ids(readExportIndex(renamed).rows) === "10:1" && dirs(renamed).length === 1);
   pull(renamed, { id: "10:1", name: "One", page: "Begin" });
-  check("…nor after a single pull under the new name", rows(renamed, "pages/Start/index.json").length === 0);
+  check("…nor after a single pull under the new name", rows(renamed, "pages/Start/index.json").length === 0 && dirs(renamed).map((d) => `${d.dir}:${d.layers}`).join() === "Begin:1");
+
+  const stopped = tmp("stopped-rename");
+  pull(stopped, { id: "10:1", name: "One" });
+  fs.mkdirSync(path.join(stopped, "pages/Start/index.json"), { recursive: true }); // the new page's index cannot be written
+  let failed = false;
+  try { pull(stopped, { id: "10:1", name: "One", page: "Start" }); } catch { failed = true; }
+  fs.rmSync(path.join(stopped, "pages/Start/index.json"), { recursive: true });
+  pull(stopped, { id: "20:1", name: "Two", ...PREFS });
+  check(`a pull that failed before its page index leaves the earlier row (got ${ids(rows(stopped))})`, failed && ids(rows(stopped)) === "10:1,20:1");
+
+  const badRow = tmp("bad-row");
+  pull(badRow, { id: "10:1", name: "One" });
+  fs.writeFileSync(path.join(badRow, "pages/Home/index.json"), JSON.stringify({ page: "Home", pageId: "1:1", layers: [{}] }));
+  pull(badRow, { id: "20:1", name: "Two", ...PREFS });
+  check("a page index with an unusable row does not replace the root's good one", ids(rows(badRow)) === "10:1,20:1");
 });
 
 await group("what the review found in the merges:", () => {
@@ -253,9 +268,22 @@ await group("what the review found in the merges:", () => {
   walk(copy, [{ id: "10:1", name: "One" }], { file: "Website" });
   check("another file's row does not point at the first file's variables", rows(copy)[0]?.sourceFile === "Website" && rows(copy)[0]?.variables === undefined);
 
+  for (const how of ["pull", "walk"] as const) {
+    const dir = tmp("case-file-" + how);
+    pull(dir, { id: "10:1", name: "Dashboard" });
+    const res = how === "pull" ? pull(dir, { id: "10:1", name: "dashboard" }, { file: "Website" }) : walk(dir, [{ id: "10:1", name: "dashboard" }], { file: "Website" });
+    const files = fs.readdirSync(path.join(dir, "pages/Home")).filter((f) => /^dashboard__10_1\.json$/i.test(f)).length;
+    check(`[${how}] one row per file on this disk when names differ by case, and an overwrite is said (${files} file(s))`, rows(dir).length === files && res.warnings.some((w) => w.includes("another Figma file")) === (files === 1));
+  }
+  const recased = tmp("recased");
+  walk(recased, [{ id: "10:1", name: "Dashboard" }]);
+  const lower = walk(recased, [{ id: "10:1", name: "dashboard" }]);
+  const both = fs.readdirSync(path.join(recased, "pages/Home")).filter((f) => /^dashboard__/i.test(f)).length;
+  check("a screen renamed by case alone is not reported as a leftover when it is the same file", lower.warnings.length === (both === 1 ? 0 : 1) && rows(recased).length === 1);
+
   const partial = tmp("partial-all");
   walk(partial, [{ id: "10:1", name: "One" }], { vars: [v("brand/a", "ra", { remote: true })] });
-  for (const m of [{ truncated: 1 }, { unreadable: 1 }, { warnings: ["page 'Home' could not be read (not loaded) — its frames are missing from this export: x"] }]) {
+  for (const m of [{ truncated: 1 }, { unreadable: 1 }, { warnings: ["variable metadata unavailable for 'VariableID:1' — token names unavailable"] }, { warnings: ["page 'Home' could not be read (not loaded) — its frames are missing from this export: x"] }]) {
     walk(partial, [{ id: "20:1", name: "Two", ...PREFS }], { doc: { scope: "all-pages" }, manifest: m });
     check(`an --all-pages walk that missed something keeps library variables (${Object.keys(m).join()})`, (read(partial, "design-system/tokens.json").variables as unknown[]).length === 1);
   }

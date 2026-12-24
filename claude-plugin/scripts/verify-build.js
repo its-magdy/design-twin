@@ -887,7 +887,7 @@ var describeHolder = (text) => {
   const h = text === null ? null : holderOf(text);
   return h ? `process ${h.pid}${h.host !== os.hostname() ? ` on ${h.host}` : ""} since ${new Date(h.at).toISOString()}` : "another process";
 };
-function isStale(file, text, staleMs) {
+function isStale(file, text, staleMs, liveStaleMs = LIVE_STALE_MS) {
   const h = holderOf(text);
   if (h === null) {
     try {
@@ -897,7 +897,7 @@ function isStale(file, text, staleMs) {
     }
   }
   const state = processState(h);
-  if (state !== "unknown") return state === "gone" || ageOf(h.at) > Math.max(staleMs, LIVE_STALE_MS);
+  if (state !== "unknown") return state === "gone" || ageOf(h.at) > Math.max(staleMs, liveStaleMs);
   return ageOf(h.at) > staleMs;
 }
 var stampOf = (token) => JSON.stringify({ ...thisProcess(), at: Date.now(), token });
@@ -914,7 +914,7 @@ function claim(file, token) {
   fs4.closeSync(fd);
   return read(file) === mine ? mine : null;
 }
-function breakStale(lockFile, seen, staleMs = STALE_MS) {
+function breakStale(lockFile, seen, staleMs = STALE_MS, liveStaleMs = LIVE_STALE_MS) {
   const guard = breakGuardOf(lockFile);
   let mine;
   try {
@@ -930,7 +930,7 @@ function breakStale(lockFile, seen, staleMs = STALE_MS) {
   }
   if (mine === null) return false;
   try {
-    if (read(lockFile) !== seen || !isStale(lockFile, seen, staleMs)) return false;
+    if (read(lockFile) !== seen || !isStale(lockFile, seen, staleMs, liveStaleMs)) return false;
     if (read(guard) !== mine) return false;
     try {
       fs4.unlinkSync(lockFile);
@@ -952,7 +952,7 @@ var sleepSync = (ms) => {
   Atomics.wait(sleeper, 0, 0, ms);
 };
 function acquireFileLock(lockFile, opts = {}) {
-  const staleMs = opts.staleMs ?? STALE_MS, waitMs = opts.waitMs ?? WAIT_MS;
+  const staleMs = opts.staleMs ?? STALE_MS, waitMs = opts.waitMs ?? WAIT_MS, liveStaleMs = opts.liveStaleMs ?? LIVE_STALE_MS;
   const token = crypto2.randomBytes(8).toString("hex");
   fs4.mkdirSync(path3.dirname(path3.resolve(lockFile)), { recursive: true });
   const t0 = Date.now();
@@ -971,9 +971,9 @@ function acquireFileLock(lockFile, opts = {}) {
       const code = errCode(e);
       if (code === "EEXIST") {
         text = read(lockFile);
-        if (text !== null && isStale(lockFile, text, staleMs)) {
+        if (text !== null && isStale(lockFile, text, staleMs, liveStaleMs)) {
           try {
-            if (breakStale(lockFile, text, staleMs)) continue;
+            if (breakStale(lockFile, text, staleMs, liveStaleMs)) continue;
           } catch (be) {
             if (transientYet(be)) transient = true;
             else refused = be;

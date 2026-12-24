@@ -141,12 +141,15 @@ function assertInsideCwd(outDir?: string | null, what = "outDir"): string {
 // `held` is the lock of the write running now (the writers are synchronous, so there is never more than one here).
 const WRITE_LOCK = ".write.lock";
 const WRITE_LOCK_WAIT_MS = 60_000;
+// A live writer keeps its turn this long, however slow or suspended: a write resumed after another took over could
+// still replace one file of the other's (the lock is checked before each file, not during it).
+const WRITE_LOCK_LIVE_MS = 60 * 60_000;
 let held: HeldLock | null = null;
 function locked<T>(dir: string, write: () => T, waitMs = WRITE_LOCK_WAIT_MS): T {
   return withFileLock(path.join(dir, WRITE_LOCK), (lock) => {
     held = lock;
     try { return write(); } finally { held = null; }
-  }, { waitMs });
+  }, { waitMs, liveStaleMs: WRITE_LOCK_LIVE_MS });
 }
 /** Runs `write` (a writer given `lockWaitMs: 0`) as soon as the export's lock is free, without blocking meanwhile: the
  *  lock's own wait stops the whole process, which the MCP server cannot afford — it holds the plugin's connection. */
@@ -236,7 +239,7 @@ function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: 
   const prior = readPriorIndexes(dir);
   const built = buildPageLayout(layersDoc, "/", prior.dirs);
   const { meta, layerFiles, rootIndex } = built;
-  const { indexFiles, root, stale, replacedFromOther } = mergeWalk(built, layersDoc || {}, prior, (rel) => fs.existsSync(path.join(dir, rel)));
+  const { indexFiles, root, stale, replacedFromOther } = mergeWalk(built, layersDoc || {}, prior, (rel) => fs.existsSync(path.join(dir, rel)), oneFile(dir));
   for (const p of meta.pageDirs) fs.mkdirSync(path.join(pdir, p.dir), { recursive: true }); // once per PAGE, not per layer
   const seen = new Set<string>();
   for (const f of layerFiles) {
@@ -255,6 +258,16 @@ function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: 
   if (log) log("wrote " + layerFiles.length + " layer file(s) across " + meta.pageDirs.length + " page dir(s) under " + pdir);
   return { meta, layerFiles: layerFiles.length, pageDirs: meta.pageDirs.length, rootIndex };
 }
+
+// Whether two paths (relative to `dir`) are one file: `Home__1_2.json` and `home__1_2.json` are on a case-insensitive disk.
+const oneFile = (dir: string) => (a: string, b: string): boolean => {
+  if (a === b) return true;
+  if (a.toLowerCase() !== b.toLowerCase()) return false;
+  try {
+    const [x, y] = [fs.statSync(path.join(dir, a), { bigint: true }), fs.statSync(path.join(dir, b), { bigint: true })];
+    return x.ino === y.ino && x.dev === y.dev;
+  } catch { return false; }
+};
 
 // The unusable indexes among those about to be written, copied aside first and said.
 function keepBroken(dir: string, files: readonly string[], prior: PriorIndexes, w: Warnings): void {
@@ -1093,16 +1106,31 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
     ...ifDefined("w", root.box && root.box.w),
     ...ifDefined("h", root.box && root.box.h),
   };
+  // The row of the file this pull wrote over, which on a case-insensitive disk can be spelt otherwise.
+  const same = oneFile(dir);
+  const isOver = (l: unknown): boolean => isRecord(l) && typeof l.file === "string" && same(l.file, entry.file);
+  const without = (doc: Record<string, unknown> | null): Record<string, unknown> | null => {
+    const layers: unknown[] | null = doc && Array.isArray(doc.layers) ? doc.layers : null;
+    return layers ? { ...doc, layers: layers.filter((l) => !isOver(l)) } : doc;
+  };
   const pageBefore = prior.pageIndex(paths.dir);
   const rowsBefore: unknown[] = pageBefore && Array.isArray(pageBefore.layers) ? pageBefore.layers : [];
-  const over = rowsBefore.find((l) => isRecord(l) && l.file === entry.file);
+  const over = rowsBefore.find(isOver);
   if (isRecord(over) && over.sourceFile && entry.sourceFile && !sameFigmaFile(over, entry)) w.add(otherFileLine([entry.file]));
   const others = withoutScreen(prior, entry, paths.dir);
+  // the root's page entries follow the indexes that lose a row
+  const counts = new Map(others.map((f) => [f.path, f.data.layers.length]));
+  const dirsBefore: unknown[] = prior.root && Array.isArray(prior.root.pageDirs) ? prior.root.pageDirs : [];
+  const rootBefore = prior.root && {
+    ...prior.root,
+    pageDirs: dirsBefore.map((p) => (isRecord(p) && counts.has(String(p.index)) ? { ...p, layers: counts.get(String(p.index)) } : p)).filter((p) => !isRecord(p) || p.layers !== 0),
+  };
   keepBroken(dir, [paths.index, ...others.map((f) => f.path), paths.rootIndex], prior, w);
-  for (const f of others) writeJson(dir, f.path, f.data, true);
-  const pageIndex = mergeScreenIndex(pageBefore, Object.assign({}, entry, { page: paths.page, pageId: paths.pageId }));
+  const pageIndex = mergeScreenIndex(without(pageBefore), Object.assign({}, entry, { page: paths.page, pageId: paths.pageId }));
+  // This page's index first: a pull stopped here leaves the screen listed twice (the newer file wins), never nowhere.
   writeJson(dir, paths.index, pageIndex, true);
-  writeJson(dir, paths.rootIndex, mergeRootIndex(prior.root, paths, pageIndex.layers.length, entry), true);
+  for (const f of others) writeJson(dir, f.path, f.data, true);
+  writeJson(dir, paths.rootIndex, mergeRootIndex(without(rootBefore), paths, pageIndex.layers.length, entry), true);
   if (log) log(`indexed ${paths.screen} in ${paths.rootIndex} (page '${paths.page || "unfiled"}' now holds ${pageIndex.layers.length} screen(s))`);
 
   return {

@@ -98,7 +98,8 @@ const problemOf = (root: string, file: string, read: ReadResult<unknown>): Expor
 // Each `Object.assign` is marked pure so a bundle that inlines this module for one helper drops the guards it never calls.
 const optStr = (x: unknown): boolean => x === undefined || typeof x === "string";
 const isIndexRowLike = (x: unknown): x is IndexRow => isRecord(x) && typeof x.id === "string" && typeof x.name === "string";
-const isRowList = (x: unknown): x is Array<IndexRow | null> => Array.isArray(x) && x.every((r) => r === null || isIndexRowLike(r));
+/** An index's `layers`: what a page or root index must hold to be read, and to be merged into (export-indexes.ts). */
+export const isRowList = (x: unknown): x is Array<IndexRow | null> => Array.isArray(x) && x.every((r) => r === null || isIndexRowLike(r));
 /** pages/index.json as read: `pageDirs` entries are checked for their `dir`/`index` pointers only. */
 interface RootIndexOnDisk { pageDirs: Array<Partial<Pick<PageDirEntry, "dir" | "index">> & { page?: unknown; pageId?: unknown }>; layers?: Array<IndexRow | null>; exportedAt?: string; file?: unknown; sourceFile?: unknown; flows?: unknown; page?: unknown; pages?: unknown; pageSettings?: unknown }
 // A prototype flow's start as pages-layout.ts writes it into pages/index.json `flows`; the reader keeps the rows that name a node.
