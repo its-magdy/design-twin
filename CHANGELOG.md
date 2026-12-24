@@ -11,6 +11,15 @@ list of merged PRs.
 
 ### Security
 
+- The Figma plugin and the bridge now prove to each other that they hold the bridge token before anything else is said.
+  The plugin never sends the token, and it runs no command and sends nothing about your file until the bridge has
+  proved itself. **Update `dtwin` and the plugin together**, then restart dtwin (`dtwin --stop`, and Claude Code): the
+  new plugin does not connect to an older dtwin and says "update dtwin". The new dtwin still accepts plugins up to 0.3.1
+  until 0.5.0.
+- The bridge takes its port on `[::1]` as well as `127.0.0.1`, and reports the port as in use when another program has
+  either.
+- Connections that never finish the handshake can no longer keep the plugin from connecting: a new one replaces the
+  oldest one waiting.
 - Every agent write that changes a main component, or a layer inside one or inside a component set, now waits for your
   Apply, even with "Review each change first" clear, whichever operation makes the change. The card names the component
   and how many layers follow, and a dry run reports the same. "Allow edits" is still required for any write. Update the
@@ -21,6 +30,11 @@ list of merged PRs.
   `forget`, an MCP server's tool calls say to run `dtwin token rotate`; it never goes back to the deleted token or makes
   a new one by itself. A token set with `FIGMA_BRIDGE_TOKEN` or a token file works as before.
 - A first run that finds a token another process has saved in the meantime uses it, instead of replacing it.
+
+### Changed
+
+- The plugin window tells three things apart that all read "token rejected" before: a wrong token, a dtwin that is too
+  old, and another program on dtwin's port. It goes on trying the other ports meanwhile.
 
 ### Fixed
 
@@ -36,6 +50,18 @@ list of merged PRs.
 - A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
   first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
   result carries the same lines in `wrote.warnings`.
+- `capture-page` no longer loses, doubles or moves content without saying so:
+  - A picture saved as a screenshot (an SVG, a canvas, a WebP or AVIF image) shows that element alone. Text over it is
+    captured once, as text, and what lies behind it is left out: the picture is transparent where it draws nothing.
+  - Content that does not show is left out: a collapsed box (`height: 0; overflow: hidden`), a closed `<details>`,
+    `content-visibility: hidden`.
+  - Text a button, a table cell or a grid centres stays where the page draws it, instead of moving to the top.
+  - Text directly in a shadow root, or slotted into one, is captured.
+  - The page is scrolled through once before it is read, so content it shows only when scrolled to is there. A page that
+    grows while it is scrolled, or is too long to finish, is noted in the report.
+  - List markers, a textarea's line breaks, every background image of an element and text cut off with an ellipsis are
+    kept. Text that starts beside an inline icon and wraps no longer lands on the icon.
+  - The summary line says how much was skipped, dropped and approximated at each width.
 - The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
   - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the
     one at the bottom.

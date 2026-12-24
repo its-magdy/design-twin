@@ -5,6 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import crypto from "node:crypto";
+import { PLUGIN_PROOF_LABEL, PLUGIN_AUTH_PROTO, proofText, type AuthHelloFrame, type AuthProofFrame } from "../bridge/src/plugin-frames.ts";
 import { check, report } from "./assert.ts";
 import { must } from "./fixtures.ts";
 import { PLUGIN_REDIAL_MS } from "../bridge/src/timeouts.ts";
@@ -41,7 +43,7 @@ interface PictureRow { name: string; before: { png?: Uint8Array; note?: string }
 interface PluginMsg { kind?: string; rows?: PictureRow[]; more?: number; drawing?: boolean; putBack?: boolean; type: string; accepted?: boolean; cancelled?: boolean; allowed?: unknown; on?: unknown; action?: unknown; index?: unknown; state?: string; note?: string; reason?: unknown; lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown; count?: number; name?: string | null; nodes?: number; page?: { index: number; of: number; name: string }; files?: unknown[]; assets?: unknown[]; summary?: string; warnings?: number }
 
 // One plugin window: returns handles to drive it. `sockets` collects every WebSocket the script opens.
-function boot() {
+function boot(o: { crypto?: unknown } = {}) {
   const els: Record<string, FakeEl> = {};
   const make = (id: string): FakeEl => {
     let html = "";
@@ -71,8 +73,9 @@ function boot() {
     window: {},
     parent: { postMessage: (m: { pluginMessage: PluginMsg }) => posted.push(m.pluginMessage) },
     WebSocket: FakeWS,
-    setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; },
-    clearTimeout: (id: number) => { const t = timers[id - 1]; if (t) t.fn = null; },
+    setTimeout: (fn: () => void, ms: number) => { const t: Timer = { fn, ms }; timers.push(t); return t; },
+    clearTimeout: (t: Timer | null) => { if (t) t.fn = null; },
+    performance, crypto: "crypto" in o ? o.crypto : crypto.webcrypto,
     encodeURIComponent, JSON, String, Math, Uint8Array, console,
     Blob: FakeBlob,
     URL: { createObjectURL: (b: FakeBlob) => { const u = "blob:" + urls.made.length + ":" + b.type; urls.made.push(u); return u; }, revokeObjectURL: (u: string) => { urls.freed.push(u); } },
@@ -80,10 +83,23 @@ function boot() {
   ctx.window = ctx; // the script assigns window.onmessage / window.onerror
   vm.runInNewContext(script, ctx);
   const msg = (m: PluginMsg) => ctx.onmessage?.({ data: { pluginMessage: m } });
-  const runTimers = () => { const due = timers.splice(0); for (const t of due) if (t.fn) t.fn(); };
+  const runTimers = () => { const due = timers.splice(0); for (const t of due) t.fn?.(); };
   return { el, sockets, posted, timers, msg, runTimers, urls, last: () => must(sockets[sockets.length - 1], "last socket") };
 }
-const openIt = (s: FakeSocket) => { s.readyState = 1; s.onopen?.(); };
+// The bridge's side of the handshake, in node:crypto: a socket that opens, one that is challenged too, and one whose
+// bridge proves `token` (openIt: what every check below that is not about the handshake wants).
+const NS = "ab".repeat(32);
+const frame = (s: FakeSocket, i: number) => JSON.parse(must(s.sent[i], "frame " + i)) as unknown;
+const say = (s: FakeSocket, f: unknown) => { s.onmessage?.({ data: JSON.stringify(f) }); };
+const rawOpen = (s: FakeSocket) => { s.readyState = 1; s.onopen?.(); };
+const challenge = (s: FakeSocket) => { rawOpen(s); say(s, { type: "auth-challenge", proto: PLUGIN_AUTH_PROTO, ns: NS }); };
+const portOf = (s: FakeSocket) => Number(must(/:(\d+)\//.exec(s.url)?.[1], "port in " + s.url));
+const bridgeMac = (s: FakeSocket, token: string, role: "plugin" | "bridge" = "bridge", port = portOf(s)) => {
+  const key = crypto.createHmac("sha256", token).update(PLUGIN_PROOF_LABEL).digest();
+  return crypto.createHmac("sha256", key).update(proofText(role, port, (frame(s, 0) as AuthHelloFrame).nc, NS, (frame(s, 1) as AuthProofFrame).at)).digest("hex");
+};
+const openIt = (s: FakeSocket, token = "t") => { challenge(s); say(s, { type: "auth-ok", mac: bridgeMac(s, token) }); };
+const rejectIt = (s: FakeSocket) => { challenge(s); closeIt(s, 4401); };
 const closeIt = (s: FakeSocket, code: number) => { s.readyState = 3; s.onclose?.({ code }); };
 
 console.log("build output:");
@@ -124,15 +140,40 @@ check("connected → green 'connected' naming the port", (() => {
   const w = boot(); w.msg({ type: "token", token: "t" }); openIt(w.last());
   return w.el("pill").textContent === "connected" && w.el("bridge").className === "on" && /8787/.test(w.el("bridge").textContent);
 })());
-check("close 4401 → 'token rejected': red, says what to run, OPENS the section, stays on that port, retries slowly", (() => {
-  const w = boot(); w.msg({ type: "token", token: "stale" }); closeIt(w.last(), 4401);
-  const slow = w.timers.some((t) => t.ms === 15000);
-  w.runTimers();
+check("our proof refused (4401 after a challenge) → 'token rejected': red, says what to run, OPENS the section", (() => {
+  const w = boot(); w.msg({ type: "token", token: "stale" }); rejectIt(w.last());
   return w.el("pill").textContent === "token rejected" && w.el("bridge").className === "bad" && /dtwin --show-token/.test(w.el("bridge").textContent)
-    && w.el("connect").open === true && slow && /:8787\//.test(w.last().url);
+    && w.el("connect").open === true;
+})());
+check("…and stays up while the walk goes on at its usual pace, that port included: a bridge restarted there sees this file within one walk", (() => {
+  const w = boot(); w.msg({ type: "token", token: "stale" }); rejectIt(w.last());
+  const ports: number[] = [];
+  let kept = true;
+  for (let i = 0; i < 6; i++) {
+    const due = w.timers.filter((t) => t.fn);
+    w.runTimers(); ports.push(portOf(w.last()));
+    kept = kept && due.length === 1 && due[0]?.ms === PLUGIN_REDIAL_MS && w.el("pill").textContent === "token rejected";
+    if (portOf(w.last()) === 8787) rejectIt(w.last()); else closeIt(w.last(), 1006);
+  }
+  return kept && ports.join() === "8788,8789,8787,8788,8789,8787";
+})());
+check("…and a section the designer closed is not opened again by the same refusal", (() => {
+  const w = boot(); w.msg({ type: "token", token: "stale" }); rejectIt(w.last());
+  w.el("connect").open = false;
+  for (let i = 0; i < 3; i++) { w.runTimers(); if (portOf(w.last()) === 8787) rejectIt(w.last()); else closeIt(w.last(), 1006); }
+  return !w.el("connect").open && w.el("pill").textContent === "token rejected";
+})());
+check("…so a bridge with the right token on another port still connects, and the notice goes", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); rejectIt(w.last()); w.runTimers(); openIt(w.last());
+  return portOf(w.last()) === 8788 && w.el("pill").textContent === "connected";
+})());
+check("…and the notice goes too once that port answers nothing any more (the bridge that refused is gone)", (() => {
+  const w = boot(); w.msg({ type: "token", token: "stale" }); rejectIt(w.last());
+  for (let i = 0; i < 3; i++) { w.runTimers(); closeIt(w.last(), 1006); }
+  return w.el("pill").textContent === "not running";
 })());
 check("an identity answer that arrives after a 4401 close leaves 'token rejected' up (the socket opened, then was refused)", (() => {
-  const w = boot(); w.msg({ type: "token", token: "stale" }); const s = w.last(); openIt(s); closeIt(s, 4401);
+  const w = boot(); w.msg({ type: "token", token: "stale" }); const s = w.last(); rejectIt(s);
   w.msg({ type: "identity", identity: { instanceId: "i-1", file: "F", page: "P", fileKey: null, fileKeyAvailable: false, pluginVersion: "0.1.0" } });
   return w.el("pill").textContent === "token rejected" && w.el("bridge").className === "bad";
 })());
@@ -149,26 +190,118 @@ check("a bridge that WAS connected and went away → 'waiting', worded as normal
   const w = boot(); w.msg({ type: "token", token: "t" }); openIt(w.last()); closeIt(w.last(), 1000);
   return w.el("pill").textContent === "waiting" && w.el("bridge").className === "" && /reconnects by itself/.test(w.el("bridge").textContent);
 })());
-check("saving a new token after a rejection reconnects at once, not after the 15s retry", (() => {
-  const w = boot(); w.msg({ type: "token", token: "stale" }); closeIt(w.last(), 4401);
+check("saving a new token after a rejection reconnects at once, not at the next redial", (() => {
+  const w = boot(); w.msg({ type: "token", token: "stale" }); rejectIt(w.last());
   const before = w.sockets.length;
   w.el("token").value = "fresh"; w.el("save-token").onclick?.();
-  const s = w.last(); openIt(s);
-  return w.sockets.length === before + 1 && s.sent[0] === '{"type":"auth","token":"fresh"}' && w.posted.some((p) => p.type === "set-token" && p.token === "fresh");
+  const s = w.last(); openIt(s, "fresh");
+  return w.sockets.length === before + 1 && portOf(s) !== 0 && w.el("pill").textContent === "connected" && w.posted.some((p) => p.type === "set-token" && p.token === "fresh");
 })());
-// #189: Figma's console logs a failed dial's URL, so the token must never be in it — it is the socket's first frame.
-check("the token is never in the socket URL; it is the FIRST frame once the socket opens, before anything else", (() => {
+// #189: Figma's console logs a failed dial's URL, so the token must never be in it; nor in any frame, whoever answers.
+check("the token is in no socket URL and no frame; the handshake comes first, the hello only after the bridge's proof", (() => {
   const w = boot(); w.msg({ type: "token", token: "s3cr3t-tok" });
   const urls: string[] = [];
   closeIt(w.last(), 1006); w.runTimers(); closeIt(w.last(), 1006); w.runTimers();
   const s = w.last(); const unsentBeforeOpen = s.sent.length === 0;
-  openIt(s);
+  openIt(s, "s3cr3t-tok");
   w.msg({ type: "identity", identity: { instanceId: "i-1", file: "F", page: "P", fileKey: null, fileKeyAvailable: false, pluginVersion: "0.1.0" } });
   for (const x of w.sockets) urls.push(x.url);
   return urls.length === 3 && urls.every((u) => !/s3cr3t|token/.test(u) && /^ws:\/\/localhost:\d+\/$/.test(u)) && unsentBeforeOpen
-    && s.sent[0] === '{"type":"auth","token":"s3cr3t-tok"}' && s.sent.filter((d) => d.includes("s3cr3t-tok")).length === 1
-    && (JSON.parse(must(s.sent[1], "the hello")) as { type?: string }).type === "hello";
+    && !s.sent.join().includes("s3cr3t") && s.sent.map((d) => (JSON.parse(d) as { type?: string }).type).join() === "auth-hello,auth-proof,hello";
 })());
+
+console.log("who answered:");
+const IDENTITY: PluginMsg = { type: "identity", identity: { instanceId: "i-1", file: "SecretFile", page: "P", fileKey: null, fileKeyAvailable: false, pluginVersion: "0.1.0" } };
+/** Nothing of the file reached the socket, nothing from the socket reached the main thread, and the token stayed here. */
+const gaveNothing = (w: ReturnType<typeof boot>, s: FakeSocket) => {
+  w.msg(IDENTITY);
+  w.msg({ type: "bridge-result", id: "r-1", ok: true, result: "SecretDesign" });
+  return !/Secret|s3cr3t|"hello"/.test(s.sent.join()) && !w.posted.some((p) => p.type === "bridge" || p.type === "get-identity");
+};
+check("a dtwin from before the handshake (4401 to our first frame) → 'update dtwin', red, says how; the token is NOT sent", (() => {
+  const w = boot(); w.msg({ type: "token", token: "s3cr3t" }); const s = w.last(); rawOpen(s); closeIt(s, 4401);
+  return w.el("pill").textContent === "update dtwin" && w.el("bridge").className === "bad" && /brew upgrade dtwin/.test(w.el("bridge").textContent)
+    && w.el("connect").open === true && s.sent.length === 1 && gaveNothing(w, s);
+})());
+for (const [who, act] of [
+  ["a listener that sends a command at once", (s: FakeSocket) => { rawOpen(s); say(s, { id: "r-1", cmd: "exportFull", args: {} }); }],
+  ["one that sends auth-ok with no challenge", (s: FakeSocket) => { rawOpen(s); say(s, { type: "auth-ok", mac: "0".repeat(64) }); }],
+  ["one that challenges, then sends a command", (s: FakeSocket) => { challenge(s); say(s, { id: "r-1", cmd: "exportFull", args: {} }); }],
+  ["one whose proof is made with another token", (s: FakeSocket) => { challenge(s); say(s, { type: "auth-ok", mac: bridgeMac(s, "guess") }); }],
+  ["one that sends our own proof back", (s: FakeSocket) => { challenge(s); say(s, { type: "auth-ok", mac: (frame(s, 1) as AuthProofFrame).mac }); }],
+  ["one with a real bridge's proof for another port", (s: FakeSocket) => { challenge(s); say(s, { type: "auth-ok", mac: bridgeMac(s, "s3cr3t", "bridge", 8789) }); }],
+] as const) {
+  check(`${who} → 'not dtwin', closed; no command runs, nothing is sent to it, and the walk goes on`, (() => {
+    const w = boot(); w.msg({ type: "token", token: "s3cr3t" }); const s = w.last(); act(s);
+    const said = w.el("pill").textContent === "not dtwin" && w.el("bridge").className === "bad" && s.readyState === 3;
+    const nothing = gaveNothing(w, s);
+    w.runTimers();
+    return said && nothing && portOf(w.last()) === 8788;
+  })());
+}
+check("while the handshake is still going, what the main thread says of the file (an identity, a run's result) stays here", [rawOpen, challenge].every((stage) => {
+  const w = boot(); w.msg({ type: "token", token: "s3cr3t" }); const s = w.last(); stage(s);
+  return s.readyState === 1 && gaveNothing(w, s) && w.el("pill").textContent !== "connected";
+}));
+check("one that opens and never answers holds nothing up: the walk keeps its pace, and that port gets a fresh dial on its next turn (whoever took the first may be gone)", (() => {
+  const w = boot(); w.msg({ type: "token", token: "s3cr3t" }); const stalled = w.last(); rawOpen(stalled);
+  const waits: Array<number | undefined> = [];
+  const ports: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    waits.push(w.timers.find((t) => t.fn)?.ms);
+    w.runTimers();
+    ports.push(portOf(w.last()));
+    if (i < 2) closeIt(w.last(), 1006);
+  }
+  const said = w.el("pill").textContent === "not answering" && w.el("bridge").className === "" && stalled.readyState === 3 && gaveNothing(w, stalled);
+  openIt(w.last(), "s3cr3t");
+  return said && waits.every((ms) => ms === PLUGIN_REDIAL_MS) && ports.join() === "8788,8789,8787" && w.last() !== stalled
+    && w.el("pill").textContent === "connected" && !w.timers.some((t) => t.fn);
+})());
+check("'not running' is said once EVERY port has been tried, not after three failures on fewer", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); closeIt(w.last(), 1006); w.runTimers(); closeIt(w.last(), 1006); w.runTimers();
+  const third = w.last(); w.runTimers(); closeIt(w.last(), 1006); // 8787 again, while 8789 has not answered yet
+  const early = w.el("pill").textContent;
+  closeIt(third, 1006);
+  return portOf(third) === 8789 && early === "connecting…" && w.el("pill").textContent === "not running";
+})());
+check("…and a slow bridge that proves itself while another port is being dialled is taken, that dial dropped", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); const slow = w.last(); challenge(slow); w.runTimers();
+  const other = w.last();
+  say(slow, { type: "auth-ok", mac: bridgeMac(slow, "t") });
+  const taken = w.el("pill").textContent === "connected" && other !== slow && other.readyState === 3 && !w.timers.some((t) => t.fn);
+  say(slow, { id: "r-1", cmd: "ping", args: {} });
+  return taken && w.posted.some((p) => p.type === "bridge" && p.id === "r-1");
+})());
+check("a dial that never opens is given up the same way, and blames nobody", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); const first = w.last();
+  for (let i = 0; i < 3; i++) w.runTimers();
+  return first.readyState === 3 && portOf(w.last()) === 8787 && w.el("pill").textContent === "connecting…";
+})());
+check("a socket that opened and closed before the proof, whatever the code → 'not answering', no accusation, still said once the other ports are tried", [1000, 1001, 1006, 1013, 4408, 4409].every((code) => [rawOpen, challenge].every((stage) => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); stage(w.last()); closeIt(w.last(), code);
+  for (let i = 0; i < 2; i++) { w.runTimers(); closeIt(w.last(), 1006); }
+  return w.el("pill").textContent === "not answering" && w.el("bridge").className === "" && w.el("connect").open === false;
+})));
+check("…and once nothing takes the socket there any more, 'not running'", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" }); challenge(w.last()); closeIt(w.last(), 1006);
+  for (let i = 0; i < 3; i++) { w.runTimers(); closeIt(w.last(), 1006); }
+  return w.el("pill").textContent === "not running";
+})());
+check("each socket gets a nonce of its own", (() => {
+  const w = boot(); w.msg({ type: "token", token: "t" });
+  for (let i = 0; i < 4; i++) { rawOpen(w.last()); closeIt(w.last(), 1006); w.runTimers(); }
+  return new Set(w.sockets.slice(0, 4).map((s) => (frame(s, 0) as AuthHelloFrame).nc)).size === 4;
+})());
+check("no crypto.subtle is needed: getRandomValues alone connects", (() => {
+  const w = boot({ crypto: { getRandomValues: (a: Uint8Array) => crypto.webcrypto.getRandomValues(a) } }); w.msg({ type: "token", token: "t" }); openIt(w.last());
+  return w.el("pill").textContent === "connected";
+})());
+check("no crypto.getRandomValues → nothing is dialled and the window says why (never a weaker nonce)", [undefined, {}].every((c) => {
+  const w = boot({ crypto: c }); w.msg({ type: "token", token: "t" });
+  return w.sockets.length === 0 && w.el("pill").textContent === "cannot connect" && w.el("bridge").className === "bad";
+}));
+console.log("reconnecting:");
 check("a missed dial redials after REDIAL_MS (1 s), the interval the bridge's settle window is built from", (() => {
   const w = boot(); w.msg({ type: "token", token: "t" }); closeIt(w.last(), 1006);
   const pending = w.timers.filter((t) => t.fn);
@@ -183,8 +316,8 @@ check("only ONE reconnect is ever pending, however many closes arrive", (() => {
 console.log("liveness frames relayed to the bridge:");
 // The bridge's stall check reads any frame as life. A bridge run's run-begin sends a progress frame at once,
 // so a cold export is not silent on the socket until its first asset tick.
-/** What the window sent after its first frame, the auth frame (#189). */
-const afterAuth = (s: FakeSocket): string[] => (s.sent[0] === '{"type":"auth","token":"t"}' ? s.sent.slice(1) : ["<no auth frame first>", ...s.sent]);
+/** What the window sent after its half of the handshake. */
+const afterAuth = (s: FakeSocket): string[] => s.sent.slice(2);
 const progressFrames = (s: FakeSocket) => s.sent.filter((d) => (JSON.parse(d) as { type?: string }).type === "progress");
 check("run-begin of a BRIDGE run → the socket gets {type:\"progress\",phase:\"start\"} at once", (() => {
   const w = boot(); w.msg({ type: "token", token: "t" }); const s = w.last(); openIt(s);
@@ -259,7 +392,7 @@ check("a socket cancel {id} → a main-thread cancel of that id; an id-less one 
 })());
 check("socket close (and a 4401 close) → cancel scope:bridge to the main thread", (() => {
   const w = boot(); w.msg({ type: "token", token: "t" }); openIt(w.last()); closeIt(w.last(), 1006);
-  const w2 = boot(); w2.msg({ type: "token", token: "t" }); closeIt(w2.last(), 4401);
+  const w2 = boot(); w2.msg({ type: "token", token: "t" }); rejectIt(w2.last());
   const scoped = (x: typeof w) => x.posted.filter((p) => p.type === "cancel" && p.scope === "bridge").length === 1;
   return scoped(w) && scoped(w2);
 })());

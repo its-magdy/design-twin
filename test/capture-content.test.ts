@@ -1,0 +1,264 @@
+// What a page capture keeps, and where it puts it (#287): small pages captured by the real thing (capture-page.ts
+// captureWidth, in chromium), each a case where content was captured twice, misplaced, or lost with nothing said.
+// The converter's own rules are in test/capture-page.test.ts.
+// Locally this prints SKIPPED when chromium is not installed; in CI (CI=true) that is a failure.
+//   bun test/capture-content.test.ts
+import path from "node:path";
+import type { Browser } from "playwright";
+import { check, report } from "./assert.ts";
+import { decodePng, encodePng } from "../bridge/src/png.ts";
+import type { TreeNodeSpec } from "../bridge/src/tree-spec.ts";
+import { ImageBudget, captureWidth, summaryLine, type WidthResult } from "../design-to-code/capture-page.ts";
+import { showAlone } from "../design-to-code/probe-capture.ts";
+import { INIT_SCRIPT, launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
+
+const ROOT = path.join(import.meta.dirname, "..");
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const near = (a: number | undefined, b: number, tol = 2): boolean => a !== undefined && Math.abs(a - b) <= tol;
+const css = "* { box-sizing: border-box; } body { margin: 0; font: 16px/24px Arial, Helvetica, sans-serif; color: #18181b; }";
+
+/** A node of a spec, with the page position it lands at (auto-layout children: null). */
+interface Placed { n: TreeNodeSpec; x: number | null; y: number | null; up: Placed | null }
+function placed(n: TreeNodeSpec, up: Placed | null = null): Placed[] {
+  const at = (v: number | undefined, base: number | null | undefined): number | null => (up === null ? 0 : v === undefined || base === null || base === undefined ? null : base + v);
+  const me: Placed = { n, x: at(n.x, up?.x), y: at(n.y, up?.y), up };
+  return [me, ...(n.children ?? []).flatMap((c) => placed(c, me))];
+}
+
+async function cases(browser: Browser): Promise<void> {
+  let served = "";
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(served, { headers: { "content-type": "text/html; charset=utf-8" } }) });
+  const capture = async (body: string, style = ""): Promise<WidthResult> => {
+    served = `<!doctype html><html><head><style>${css}${style}</style></head><body>${body}</body></html>`;
+    return await captureWidth(browser, 800, { url: `http://127.0.0.1:${server.port}/`, name: "t", root: null, height: 600, ready: null, timeout: 30_000, outRel: "out", budget: new ImageBudget(), map: null });
+  };
+  const all = (r: WidthResult): Placed[] => placed(r.spec);
+  const texts = (r: WidthResult): string[] => all(r).flatMap((p) => (p.n.text !== undefined ? [p.n.text] : []));
+  const text = (r: WidthResult, t: string): Placed | undefined => all(r).find((p) => p.n.text === t);
+  const node = (r: WidthResult, name: string): Placed | undefined => all(r).find((p) => p.n.name === name);
+  const pixels = (r: WidthResult, p: Placed | undefined): { w: number; h: number; at(x: number, y: number): number[] } | null => {
+    const f = p?.n.fills?.find((x) => x.type === "image");
+    const k = f && f.type === "image" ? r.images.find((i) => f.file?.includes(i.sha)) : undefined;
+    if (!k) return null;
+    const d = decodePng(k.bytes);
+    return { w: d.w, h: d.h, at: (x, y) => [...d.data.slice((y * d.w + x) * 4, (y * d.w + x) * 4 + 4)] };
+  };
+  try {
+    console.log("a picture is its element alone:");
+    {
+      const art = (id: string): string => `<svg id="${id}" width="300" height="100"><rect x="0" y="0" width="300" height="100" fill="#4f46e5"/></svg>`;
+      const r = await capture(
+        `<div class="hero">${art("a")}<p class="over">Caption text</p></div><div class="hero">${art("b")}</div>` +
+        `<div class="tint"><svg id="dot" width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="10" fill="#ff0000"/></svg></div>` +
+        `<svg width="0" height="0" style="position:absolute"><symbol id="s" viewBox="0 0 10 10"><rect width="10" height="10" fill="#00ff00"/></symbol><mask id="m"><rect width="20" height="40" fill="white"/></mask></svg>` +
+        `<svg id="use" width="20" height="20"><use href="#s"/></svg><svg id="masked" width="40" height="40"><rect width="40" height="40" fill="#0000ff" mask="url(#m)"/></svg>` +
+        `<svg id="faded" width="20" height="20" style="opacity:.5"><rect width="20" height="20" fill="#ff0000"/></svg>`,
+        ".hero { position: relative; height: 100px; } svg { display: block; } .over { position: absolute; left: 10px; top: 30px; margin: 0; color: #fff; visibility: visible; } .tint { background: #ffff00; height: 40px; }");
+      const file = (id: string): unknown => { const f = node(r, `svg#${id}`)?.n.fills?.[0]; return f && f.type === "image" ? f.file : null; };
+      check("text over an inline svg is a TEXT and is not in the svg's picture too (the same picture as the svg with nothing over it)", texts(r).filter((t) => t === "Caption text").length === 1 && file("a") !== null && file("a") === file("b"));
+      const dot = pixels(r, node(r, "svg#dot"));
+      check(`…nor is what lies behind it: around the shape the picture is transparent (${JSON.stringify(dot?.at(1, 1))})`, dot !== null && dot.at(1, 1)[3] === 0 && same(dot.at(20, 20), [255, 0, 0, 255]));
+      const use = pixels(r, node(r, "svg#use")), masked = pixels(r, node(r, "svg#masked")), faded = pixels(r, node(r, "svg#faded"));
+      check(`…while a symbol or a mask another svg defines still draws (${JSON.stringify([use?.at(10, 10), masked?.at(5, 5), masked?.at(30, 5)])})`, same(use?.at(10, 10), [0, 255, 0, 255]) && same(masked?.at(5, 5), [0, 0, 255, 255]) && masked?.at(30, 5)[3] === 0);
+      check(`…and its own opacity is on the layer only, not in the picture as well (${JSON.stringify(faded?.at(5, 5))})`, node(r, "svg#faded")?.n.opacity === 0.5 && same(faded?.at(5, 5), [255, 0, 0, 255]));
+    }
+
+    {
+      const blue = `<svg width="40" height="40"><rect width="40" height="40" fill="#0000ff"/></svg>`;
+      const r = await capture(`<div class="w">${blue.replace("<svg", '<svg id="plain" data-dt-alone="app"')}<b style="visibility:visible!important">Badge</b></div><div class="w">${blue.replace("<svg", '<svg id="over"')}<svg class="top" style="opacity:1!important" width="9" height="9"><rect width="9" height="9" fill="#ff0000"/></svg></div>`,
+        ".w { position: relative; height: 40px; } svg { display: block; } b, .top { position: absolute; left: 0; top: 0; background: #f00; }");
+      check("…an overlay whose own style says visible (or opaque) !important is not in it either", ["plain", "over"].every((id) => same(pixels(r, node(r, "svg#" + id))?.at(2, 2), [0, 0, 255, 255])) && texts(r).includes("Badge"));
+      const g = await capture(`<div id="g">Text</div>`, `#g { width: 40px; height: 40px; color: #ff0000; background: linear-gradient(currentColor, currentColor), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'/%3E"); }`);
+      check(`…a gradient of the text's colour stays in a background's picture, whose text is hidden (${JSON.stringify(pixels(g, node(g, "div#g"))?.at(30, 35))})`, same(pixels(g, node(g, "div#g"))?.at(30, 35), [255, 0, 0, 255]) && g.stats.dropped.gradient === undefined);
+      const c = await capture(`<div id="c">Text</div>`, `#c { width: 40px; height: 40px; color: #ff0000; background: linear-gradient(transparent, transparent), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='currentColor'/%3E%3C/svg%3E"); }`);
+      check(`…and an svg background keeps its own currentColor (${JSON.stringify(pixels(c, node(c, "div#c"))?.at(30, 35))})`, same(pixels(c, node(c, "div#c"))?.at(30, 35), [0, 0, 0, 255]));
+      const pg = await browser.newPage();
+      try {
+        await pg.addInitScript({ content: INIT_SCRIPT });
+        await pg.setContent(`<svg id="s" data-dt-alone="app" style="opacity:.5"></svg><b style="visibility:visible!important">B</b><i>I</i>`);
+        await pg.evaluate(INIT_SCRIPT);
+        const at = String(await pg.evaluate("window.__dt.paths()(document.getElementById('s'))"));
+        const state = "document.body.innerHTML + '|' + document.adoptedStyleSheets.length";
+        const before = await pg.evaluate(state);
+        await pg.evaluate(showAlone, { path: at, alone: true });
+        const during = await pg.evaluate(state);
+        await pg.evaluate(showAlone, { path: at, alone: false });
+        check("…and after it the page is as it was: styles, attributes, sheets", during !== before && (await pg.evaluate(state)) === before);
+      } finally { await pg.close(); }
+    }
+
+    console.log("collapsed content:");
+    {
+      const r = await capture(
+        `<div class="acc"><p>Folded answer</p></div><p>Next question</p>` +
+        `<div class="menu"><div class="pop">Open menu</div></div>` +
+        `<div style="height:0"><p>Overflows</p></div>` +
+        `<div class="thin"><p>Zero width</p></div>`,
+        ".acc, .menu { height: 0; overflow: hidden; } .pop { position: absolute; top: 200px; left: 20px; } .thin { width: 0; height: 24px; overflow: hidden; }");
+      check(`height: 0 with overflow hidden: its content is not captured, and counted as skipped (${JSON.stringify([texts(r), r.skipped])})`, !texts(r).includes("Folded answer") && texts(r).includes("Next question") && (r.skipped.collapsed ?? 0) >= 1);
+      check("…nor that of a zero-width one", !texts(r).includes("Zero width"));
+      check("…but what its box does not clip still is: an absolute child placed by an ancestor outside it, and content of a zero-height box that does not clip", near(text(r, "Open menu")?.y ?? undefined, 200) && texts(r).includes("Overflows"));
+    }
+
+    {
+      const r = await capture(`<div style="height:0;overflow:hidden"><div style="opacity:0"><p style="position:fixed;top:60px">Faded</p></div><p style="position:fixed;top:90px">Fixed</p></div>`);
+      check(`…never one inside something at opacity 0 (${JSON.stringify(texts(r))})`, same(texts(r), ["Fixed"]));
+    }
+
+    {
+      const r = await capture(`<div style="height:0;overflow:hidden"><div style="display:contents;opacity:0"><p style="position:fixed;top:60px">No box to fade</p></div><details><summary style="position:fixed;top:90px">Fixed summary</summary><p style="position:fixed;top:120px">Closed answer</p></details></div>`);
+      check(`…but one inside a display: contents wrapper, or a closed <details>'s summary (${JSON.stringify(texts(r))})`, texts(r).includes("No box to fade") && texts(r).includes("Fixed summary") && !texts(r).includes("Closed answer"));
+    }
+
+    {
+      const r = await capture(`<div style="height:0;overflow:hidden"><details style="content-visibility:hidden"><summary style="position:fixed;top:90px">Skipped summary</summary></details></div>`);
+      check(`…nor the summary of one whose content is skipped whole (${JSON.stringify(texts(r))})`, texts(r).length === 0);
+      const flat = await capture(`<div style="height:550px">Tall</div>`, "html { overflow: hidden; } body { height: 200px; overflow: visible; }");
+      check(`a body that overflows without scrolling is not taken for a scroller (${JSON.stringify(flat.notes)})`, flat.notes.length === 0);
+    }
+
+    console.log("closed <details>:");
+    {
+      const r = await capture(`<details><summary>Shipping</summary><p>Hidden answer</p>loose text</details><details open><summary>Returns</summary><p>Shown answer</p></details><div style="content-visibility:hidden;height:20px"><p>Skipped block</p>bare</div>`);
+      check(`a closed <details> shows its summary only, an open one all of it (${JSON.stringify(texts(r))})`, same(texts(r).filter((t) => /[a-z]/.test(t)), ["Shipping", "Returns", "Shown answer"]));
+      check("…what it hides is counted as skipped", (r.skipped["closed or hidden content"] ?? 0) >= 2);
+    }
+
+    console.log("centred text:");
+    {
+      const r = await capture(
+        `<button class="b">Save</button><button class="b bare">Bare</button>` +
+        `<table><tr><td class="tall">Tall<br>cell<br>here</td><td class="mid">Middle</td><td class="top">Top</td><td class="pad">Low</td></tr></table>` +
+        `<div class="grid">Seven</div><div class="flexrow"><button class="b bare">In row</button><i class="sq"></i></div><div class="inl">Left</div>`,
+        "button { display: block; font: inherit; } .b { height: 60px; width: 200px; border: 0; background: #eee; padding: 0; } .bare { background: none; } table { border-collapse: collapse; } td { padding: 0; } .tall { width: 100px; } .mid { background: #ddd; width: 100px; } .top { vertical-align: top; } .pad { vertical-align: bottom; padding: 4px; background: #ccc; }" +
+        ".grid { display: grid; place-items: center; width: 60px; height: 60px; background: #ddd; } .flexrow { display: flex; height: 60px; } .sq { width: 20px; background: #000; } .inl { display: flex; text-align: center; width: 200px; background: #eee; }");
+      // where the text's line sits inside its frame
+      const inFrame = (t: string): number | undefined => { const p = text(r, t); return p?.n.y; };
+      check(`a button's text is where the page centres it, painted or not (${JSON.stringify([inFrame("Save"), text(r, "Bare")?.y])})`, near(inFrame("Save"), 18) && near(text(r, "Bare")?.y ?? undefined, 78));
+      check(`…a table cell's too: middle, top and bottom (${JSON.stringify(["Middle", "Top", "Low"].map((t) => text(r, t)?.y))})`, near(text(r, "Middle")?.y ?? undefined, 144) && near(text(r, "Top")?.y ?? undefined, 120) && near(text(r, "Low")?.y ?? undefined, 164));
+      const seven = text(r, "Seven");
+      check(`…and a grid's place-items: center (${JSON.stringify([seven?.n.x, seven?.n.y])})`, near(seven?.n.y, 18) && (seven?.n.x ?? 0) > 5);
+      check(`…in an auto-layout parent the button keeps its box, its text centred in it (${JSON.stringify(text(r, "In row")?.up?.n.box)})`, near(inFrame("In row"), 18) && text(r, "In row")?.up?.n.box?.h === 60);
+      const left = text(r, "Left");
+      check(`text-align does not move a flex container's text (${JSON.stringify(left?.n)})`, left?.n.autoResize === "width_and_height" && left.up?.n.layout?.justifyContent === undefined);
+    }
+
+    {
+      const two = (style: string): string => `<div style="width:200px;height:100px;${style}">First<br>Second one</div>`;
+      const r = await capture(two("display:grid;place-items:center") + two("display:flex;align-items:center;justify-content:center") + two("display:flex;justify-content:flex-end;text-align:center") + two(""));
+      const got = all(r).filter((p) => p.n.text === "First\nSecond one").map((p) => ({ x: p.n.x, w: p.n.box?.w ?? 0, j: p.up?.n.layout?.justifyContent }));
+      check(`several lines placed as one item keep their place across too, those of a plain block their width (${JSON.stringify(got)})`,
+        got.length === 4 && got.slice(0, 3).every((g) => g.w < 100) && (got[0]?.x ?? 0) > 50 && got[1]?.j === "center" && (got[2]?.x ?? 0) > 110 && got[3]?.w === 200);
+    }
+
+    console.log("shadow roots:");
+    {
+      const r = await capture(
+        `<x-card><b slot="title">Card title</b>slotted text</x-card><p>Before <x-chip></x-chip> after</p><x-btn>Press</x-btn>`
+        + `<script>
+          const make = (tag, html) => customElements.define(tag, class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = html; } });
+          make("x-card", "<style>:host { display: block }</style>shadow text<div><slot name='title'></slot></div><div><slot></slot></div><div><slot name='none'>fallback</slot></div>");
+          make("x-chip", "<span>chip</span>");
+          make("x-btn", "<button><slot></slot></button>");
+        </script>`);
+      const t = texts(r);
+      check(`text directly in a shadow root, slotted text and a slot's fallback are captured, each once (${JSON.stringify(t)})`, ["shadow text", "Card title", "slotted text", "fallback", "chip", "Press"].every((x) => t.filter((y) => y === x).length === 1));
+      check("…in place", (text(r, "shadow text")?.y ?? 99) < (text(r, "Card title")?.y ?? 0) && (text(r, "Card title")?.y ?? 99) < (text(r, "slotted text")?.y ?? 0));
+    }
+
+    console.log("content revealed on scroll:");
+    {
+      const r = await capture(
+        `<header>Top bar</header><div style="height:1800px"></div><section class="rev">Revealed below</section><div id="lazy" style="height:50px"></div><div style="height:900px"></div>` +
+        `<script>
+          const io = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { e.target.classList.add("on"); if (e.target.id === "lazy") e.target.textContent = "Mounted late"; } }, { rootMargin: "-10%" });
+          for (const e of document.querySelectorAll(".rev, #lazy")) io.observe(e);
+          addEventListener("scroll", () => { document.querySelector("header").textContent = scrollY > 0 ? "Scrolled bar" : "Top bar"; });
+        </script>`, ".rev { opacity: 0; } .rev.on { opacity: 1; } header { position: sticky; top: 0; }");
+      check(`content a page reveals or mounts when it is scrolled to is captured (${JSON.stringify(texts(r))})`, texts(r).includes("Revealed below") && texts(r).includes("Mounted late"));
+      check("…and the page is read back at its top", texts(r).includes("Top bar") && text(r, "Top bar")?.y === 0);
+      const feed = await capture(`<div id="feed"><p style="height:700px">Item</p></div><script>addEventListener("scroll", () => { if (scrollY + innerHeight >= document.documentElement.scrollHeight - 5) document.getElementById("feed").insertAdjacentHTML("beforeend", '<p style="height:700px">Item</p>'); });</script>`);
+      check(`a page that grows as it is scrolled ends: it is not chased, and the report says so (${JSON.stringify(feed.notes)})`, texts(feed).length < 6 && feed.notes.some((n) => /grew/.test(n)));
+    }
+
+    {
+      const mounts = `<script>new IntersectionObserver((es, o) => { for (const e of es) if (e.isIntersecting) e.target.textContent = "Mounted"; }).observe(document.getElementById("m"));</script>`;
+      const snap = await capture(`<div class="s" style="height:4200px"><div style="height:1100px"></div><p id="m">Waiting</p></div><div class="s" style="height:600px"></div>${mounts}`, "html { scroll-snap-type: y mandatory; } .s { scroll-snap-align: start; }");
+      check(`a page that snaps to its sections is still scrolled through (${JSON.stringify([texts(snap), snap.notes])})`, same(texts(snap), ["Mounted"]) && snap.notes.length === 0);
+      const inner = await capture(`<div style="height:250px"></div><p id="m">Waiting</p><div style="height:500px"></div>${mounts.replace("(es, o)", "(es)")}`, "html { overflow: hidden; } body { height: 200px; overflow: auto; }");
+      const seen = await capture(`<div style="height:250px"></div><p id="m">Waiting</p><div style="height:500px"></div><script>document.body.addEventListener("scroll", () => { document.title += "|" + document.body.scrollTop; if (document.body.scrollTop > 60 && document.body.scrollTop < 260) document.body.style.background = "rgb(1, 2, 3)"; });</script>`, "html { overflow: hidden; } body { height: 200px; overflow: auto; }");
+      check(`…a <body> that is the scroller too, by its own height (${JSON.stringify([texts(inner), inner.notes, seen.doc.background])})`, inner.notes.length === 0 && seen.doc.background === "rgb(1, 2, 3)" && !texts(inner).includes("Waiting"));
+      const stuck = await capture(`<div style="height:3000px"></div><script>addEventListener("scroll", () => scrollTo(0, 0));</script>`);
+      check(`…one that cannot be scrolled through is noted (${JSON.stringify(stuck.notes)})`, stuck.notes.some((n) => /could only be scrolled through to \d+ px/.test(n)));
+    }
+
+    console.log("smaller losses:");
+    {
+      const r = await capture(
+        `<ul><li>Apple</li><li>Pear</li></ul><ol start="3"><li>Third</li><li value="9">Ninth</li><li>Tenth</li></ol><ol type="a"><li>Alpha</li></ol><ul style="list-style:none"><li>Plain</li></ul>` +
+        `<ul style="list-style-position:inside"><li>Inside</li></ul><ul style="list-style-image:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)"><li>Picture</li></ul>`);
+      const t = texts(r);
+      check(`list markers: bullets, numbers from start and value, letters; none where the list has none (${JSON.stringify(t)})`, t.filter((x) => x === "•").length >= 3 && ["3.", "9.", "10.", "a."].every((x) => t.includes(x)) && t.indexOf("Plain") > 0);
+      const m = text(r, "3."), li = text(r, "Third");
+      check(`…left of the item's text, on its line (${JSON.stringify([m?.x, m?.n.box?.w, m?.y, li?.x, li?.y])})`, !!m && !!li && m.x !== null && li.x !== null && m.x + (m.n.box?.w ?? 0) <= li.x && m.x > 10 && near(m.y ?? undefined, li.y ?? 0));
+      check(`…a marker it cannot write (a picture) is counted as dropped (${JSON.stringify(r.stats.dropped)})`, r.stats.dropped["list-marker"]?.count === 1);
+    }
+    {
+      const r = await capture(`<textarea style="width:200px;height:120px;font:16px/24px Arial">First line\nSecond  line\n\nFourth</textarea><input value="One line">`);
+      const p = text(r, "First line\nSecond  line\n\nFourth");
+      check(`a textarea keeps its lines, from the top (${JSON.stringify([texts(r), p?.n.font?.valign])})`, p !== undefined && p.n.font?.valign === undefined && p.n.truncate === undefined);
+      const blank = await capture(`<textarea id="b" placeholder="Hint"></textarea><textarea id="n">Last\n</textarea><textarea placeholder="Shown hint"></textarea><script>document.getElementById("b").value = "   ";</script>`);
+      check(`…its value as it is: spaces are not its placeholder, a last line break stays (${JSON.stringify(texts(blank))})`, same(texts(blank), ["Last\n", "Shown hint"]));
+      check("…an input is one line, centred, as before", text(r, "One line")?.n.font?.valign === "center");
+    }
+    {
+      const icon = `<svg width="20" height="20"><rect width="20" height="20"/></svg>`;
+      const r = await capture(`<p style="width:220px;margin:0">${icon} Text after an inline icon wraps onto the next lines here</p><p style="margin:0">${icon} Short</p>`);
+      const runs = all(r).filter((p) => p.n.text !== undefined && /icon|wraps|next|lines/.test(p.n.text));
+      check(`text that starts beside an inline icon and wraps: its first line beside the icon, the rest below from the edge (${JSON.stringify(runs.map((p) => [p.n.text, p.x, p.y]))})`,
+        runs.length === 2 && (runs[0]?.x ?? 0) >= 20 && near(runs[1]?.x ?? undefined, 0) && (runs[1]?.y ?? 0) >= (runs[0]?.y ?? 0) + 20 && runs.map((p) => p.n.text).join(" ") === "Text after an inline icon wraps onto the next lines here");
+      const short = text(r, "Short");
+      check(`…one that does not wrap is one text, after the space beside the icon (${JSON.stringify([runs[0]?.x, short?.x, short?.n.box?.w])})`, near(short?.x ?? undefined, 24.45, 0.5) && near(runs[0]?.x ?? undefined, 24.45, 0.5));
+      const nest = await capture(`<p style="margin:0">${icon}<span> Nested</span></p><p style="margin:0"><span>Before </span>${icon}</p><p style="margin:0;width:220px">${icon}<span> Words in a span that wraps onto the next lines here</span></p>`);
+      const nested = text(nest, "Nested"), before = text(nest, "Before"), wrapped = all(nest).find((p) => p.n.text?.startsWith("Words"));
+      check(`…also when the space is inside an inline element, before or after (${JSON.stringify([nested?.x, before?.n.box?.w, wrapped?.x])})`, near(nested?.x ?? undefined, 24.45, 0.5) && near(before?.n.box?.w, 46.2, 1) && near(wrapped?.x ?? undefined, 24.45, 0.5));
+    }
+    {
+      const png = (red: number): string => "data:image/png;base64," + encodePng({ w: 2, h: 1, data: new Uint8Array([red, 0, 0, 255, red, 9, 9, 255]) }).toString("base64");
+      const a = png(10), b = png(200);
+      const r = await capture(`<div id="two"></div><div id="grad"></div>`, `#two { width: 100px; height: 50px; background: url(${a}) 0 0 / contain no-repeat, url(${b}) 0 0 / cover; } #grad { width: 100px; height: 50px; background: linear-gradient(red, blue) 0 0 / auto, url(${a}) 0 0 / cover; }`);
+      const f = node(r, "div#two")?.n.fills ?? [];
+      check(`every background image is a fill, the first one on top, each with its own size (${JSON.stringify(f)})`, f.length === 2 && f.every((x) => x.type === "image") && f.map((x) => (x.type === "image" ? x.scaleMode : "")).join() === "fill,fit");
+      const g = node(r, "div#grad")?.n.fills ?? [];
+      check(`…a gradient above one does not lend it its size, and is dropped, counted (${JSON.stringify(g)})`, g.length === 1 && g[0]?.type === "image" && g[0].scaleMode === "fill" && r.stats.dropped.gradient?.count === 1);
+    }
+    {
+      const long = "A long label that does not fit in its box at all";
+      const r = await capture(`<div class="e">${long}</div><div class="e">Fits</div><div class="c">${long} ${long}</div><div class="e"><svg width="16" height="16"></svg>${long}</div>`,
+        ".e { width: 120px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .c { width: 120px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }");
+      const cut = all(r).filter((p) => p.n.text === long);
+      check(`text cut off with an ellipsis is a truncated text of its box's width (${JSON.stringify(cut.map((p) => [p.n.truncate, p.n.box]))})`, cut.length === 2 && cut.every((p) => p.n.truncate === true && p.n.maxLines === 1 && p.n.autoResize === "height" && (p.n.box?.w ?? 999) <= 120) && text(r, "Fits")?.n.truncate === undefined);
+      const clamp = text(r, `${long} ${long}`)?.n;
+      check(`…line-clamp: 2 is truncated at two lines (${JSON.stringify([clamp?.truncate, clamp?.box, clamp?.maxLines])})`, clamp?.truncate === true && clamp.autoResize === "height" && clamp.maxLines === 2 && near(clamp.box?.h, 48));
+    }
+
+    console.log("the summary line:");
+    {
+      const r = await capture(`<div style="display:none">x</div><div style="width:20px;height:20px;box-shadow:0 1px 2px #000;background:#fff"></div><p>Some <b>bold</b> words</p>`);
+      const line = summaryLine("t", [r], 1, "out/t.capture.json");
+      check(`it says how much was skipped, dropped and approximated (${line})`, / 1 skipped, 1 dropped, 1 approximated/.test(line));
+    }
+  } finally {
+    await server.stop(true);
+  }
+}
+
+const res = resolvePlaywright(ROOT);
+const launched = res.ok ? await launch(res, ROOT) : { error: res.reason, hint: "" };
+if ("error" in launched) {
+  if (process.env.CI === "true") check(`chromium is usable (CI must run this): ${launched.error}`, false);
+  else console.log(`SKIPPED (no playwright: ${launched.error.slice(0, 200)})`);
+} else {
+  try { await cases(launched.browser); } finally { await launched.browser.close(); }
+}
+report();

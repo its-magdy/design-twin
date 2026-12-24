@@ -174,10 +174,11 @@ Design decisions worth not re-litigating:
   for any HTTP; for WebSocket, origin **cannot** authenticate — the plugin sends `null`, but so does a
   sandboxed attacker iframe (`<iframe sandbox="allow-scripts">`) on any site the user visits. The bridge
   therefore requires a **shared token**, keeping the Origin/Host checks (at the HTTP upgrade) only as
-  defense-in-depth. The token is the socket's **first frame** (`{type:"auth", token}`), not part of the URL:
-  Figma's console logs every failed dial's URL. Until it checks out the socket is unregistered (nothing routed
-  to it, nothing it sends read); a wrong token or any other first frame closes it with 4401, silence for 5 s
-  with 4408. The legacy `?token=…` URL is still accepted for one release (deprecated). Compared as SHA-256 digests through `timingSafeEqual`: hashing first
+  defense-in-depth. The token is not in the URL (Figma's console logs every failed dial's URL) and not in any
+  frame: both sides prove they hold it (`bridge/src/plugin-frames.ts`, and Security posture below). Until then
+  the socket is unregistered (nothing routed to it, nothing else it sends read). Two older handshakes are still
+  accepted: the token as the first frame (plugins up to 0.3.1) until 0.5.0, and the legacy `?token=…` URL for
+  one release (deprecated). A token presented that way is compared as SHA-256 digests through `timingSafeEqual`: hashing first
   makes both sides a fixed 32 bytes, so unlike a raw compare guarded by a length check, neither the
   token's content nor its **length** leaks through timing.
 - **No documented payload-size cap** on `postMessage`. Nothing is chunked: each response reaches the bridge
@@ -474,10 +475,23 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   is read again before every bind and every MCP-session daemon lookup, and a held bridge whose token is no longer the
   saved one is closed with its plugins, within 2 s even if the command could not reach it. With no saved token left,
   a running MCP server refuses its calls: it neither reuses the old token nor mints one.
-  The plugin sends it as the first WebSocket frame (`{type:"auth", token}`), never in the URL: until it
-  checks out the socket is not listed and is sent nothing. A wrong token or any other first frame closes it
-  with 4401, and a socket that sends nothing within 5 seconds is closed with 4408 (tokens are compared as
-  SHA-256 digests through `timingSafeEqual`, so neither content nor length leaks). Foreign origins and
+  Any program on the machine can be listening on a port the plugin dials, so the plugin never sends it.
+  Each socket starts with a **mutual proof** (`bridge/src/plugin-frames.ts`; the plugin's side is
+  `figma-plugin/src/bridge-auth.ts`): `auth-hello` with the plugin's nonce, `auth-challenge` with the
+  bridge's, `auth-proof` and `auth-ok` with each side's HMAC-SHA256 under a key derived from the token, over
+  its role, the port, both nonces and the time the plugin dialled. Until the bridge has proved itself the
+  plugin runs no command and sends nothing about the file; until the plugin has, the bridge does not list the
+  socket and sends it no MAC (a web page can dial the bridge, and must not get one to test guesses against).
+  A proof cannot be passed on: the port must be the one the bridge listens on, the bridge holds that port on
+  `127.0.0.1` **and** `[::1]` (or does not start), and it refuses a socket dialled before it was listening
+  (to within 2 ms, the rounding of two clock readings).
+  The plugin's HMAC is plain JS (`crypto.subtle` needs a secure context, which its iframe may not be); its
+  nonce is `crypto.getRandomValues` or it does not connect. A wrong proof closes the socket with 4401, and one
+  that has not finished within 5 seconds is closed with 4408. At most 8 sockets wait at once and a new one
+  pushes out the oldest (1013), so silent connections cannot keep the plugin out. A newer plugin never falls
+  back: an older dtwin is reported as "update dtwin". The bridge still accepts plugins up to 0.3.1, which send
+  the token as their first frame, until 0.5.0 (that token is compared as SHA-256 digests through
+  `timingSafeEqual`, so neither content nor length leaks). Foreign origins and
   non-loopback hosts are refused 403 at the upgrade. The old `?token=` URL handshake is still accepted
   for one release; a wrong one gets 401 at the upgrade, or 4401 from the plugin's iframe (Origin
   `null`), which cannot read an HTTP status.

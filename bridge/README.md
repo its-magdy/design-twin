@@ -138,16 +138,31 @@ propagate to every child process and leak into logs, and it has to be re-exporte
 When both are present `--token-status` says so explicitly — a saved token silently shadowed by an
 env var is otherwise a genuinely confusing state to debug.
 
-**How the plugin presents it.** Not in the connection URL: Figma's dev console logs the URL of every
-failed WebSocket dial, and the plugin dials ports 8787–8789 in turn. The plugin dials a bare
-`ws://localhost:<port>/` and sends the token as the socket's first frame, `{"type":"auth","token":"…"}`.
-Until that frame checks out the bridge does not list the socket, routes nothing to it and reads nothing
-else from it. A wrong token, or any other first frame, is closed with code `4401`; a socket that sends no
-auth frame within 5 seconds is closed with `4408`, and at most 8 sockets may wait for their auth frame at once
-(one more is closed with `1013`). The token in the URL (`?token=…`), which plugins
-before this change send, is still accepted for one release and logs a deprecation line on the bridge;
-the release after refuses it. Update the plugin together with `dtwin`: a new plugin against an older
-bridge is reported as "token rejected".
+**How the plugin uses it.** It never sends it. The plugin dials ports 8787–8789 in turn, and any program on
+the computer could be listening on one, so each connection starts with a handshake in which both sides prove
+they hold the token without showing it (HMAC-SHA256 over a fresh random value from each side, the port and the
+time of the dial). Until the bridge has proved itself the plugin runs nothing it asks and sends it nothing about
+the file; until the plugin has, the bridge does not list the connection and routes nothing to it. A refused proof is
+closed with code `4401`, a handshake that takes over 5 seconds with `4408`, one that was dialled before the
+bridge was listening with `4409` (the plugin just redials), and at most 8 connections may wait in it at once (one
+more pushes out the oldest, closed with `1013`). The proof names the port, so forwarding the bridge to a
+*different* port number does not work. The bridge listens on `127.0.0.1` and `[::1]`; if another program has the
+port on either, it is "already in use".
+
+What the plugin's window says when something answers but it does not connect:
+
+| Pill | What answered |
+|---|---|
+| `token rejected` | most likely dtwin with a different token |
+| `update dtwin` | most likely a dtwin up to 0.3.1, which cannot prove itself — update it and restart it (`dtwin --stop`, and Claude Code) |
+| `not dtwin` | something that could not prove it is your dtwin |
+| `not answering` | something that took the connection but did not finish the handshake: a busy dtwin, or another program |
+
+It goes on trying the other ports meanwhile.
+
+**Older versions.** Update the plugin together with `dtwin`. A plugin up to 0.3.1 sends the token itself as its first
+frame; the bridge accepts that until 0.5.0 and logs a line asking you to update. The token in the URL (`?token=…`), which
+plugins before 0.2.0 send, is accepted for one release and also logs a line.
 
 **What this protects against, and what it doesn't.** The `0600` file stops *other users* on the
 machine. It does not stop another process running as *you* — only an OS keychain would, and this
@@ -1284,7 +1299,8 @@ model nothing to send, and a corrected one is sent again by the same path. The C
 the MCP server. One such script ships with the Claude Code plugin: `<scripts>/capture-page.js --url <url> [--width
 1280,390] [--map <codeconnect.local.json>] [--no-instances] [--no-bind]` renders a page in the project's Playwright and
 writes a spec per width (and its images) under `design/capture/`, printing the `treeFile` ops that land it, each with
-`bind: true` (`--no-bind`: without). An element the component map names (`design/codeconnect.local.json`, a root
+`bind: true` (`--no-bind`: without). It scrolls through the page once first, and its summary line counts what was skipped,
+dropped and approximated at each width. An element the component map names (`design/codeconnect.local.json`, a root
 `codeconnect.local.json`, or `--map`; by its `data-component` — `Export` or `module#Export`, its props in `data-props`
 JSON — else the component a React development build rendered it with) is an instance of the map's Figma component (by
 its key, else its id, else its name), its props read back through the map's `props` and `variantOverrides`. The report

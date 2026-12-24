@@ -10,18 +10,30 @@
 // runtime, window.__dt (page-runtime.ts, installed by the init script). The DOM is typed by page-dom.ts (types only).
 // test/capture-page.test.ts runs it in a real chromium against a fixture page.
 
-import type { PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
+import type { PageDocument, PageElement, PageNode, PageRect, PageSheet, PageStyle, PageWindow } from "./page-dom.ts";
 
 declare const document: PageDocument;
 declare const window: PageWindow;
 declare const scrollX: number;
 declare const scrollY: number;
+declare const innerHeight: number;
+declare const CSSStyleSheet: new () => PageSheet;
+declare function requestAnimationFrame(f: () => void): number;
+declare function setTimeout(f: () => void, ms: number): number;
 declare function getComputedStyle(el: PageElement, pseudo?: string | null): PageStyle;
 
 /** Page coordinates (viewport rect + scroll). */
 export interface WalkRect { x: number; y: number; w: number; h: number }
 /** A run of text beside an element's box children (an anonymous box's text): its shown text, its Range box, its lines. */
-export interface WalkRun { kind: "run"; text: string; rect: WalkRect; lines: number }
+export interface WalkRun {
+  kind: "run"; text: string; rect: WalkRect; lines: number;
+  /** the parent cuts it off with an ellipsis: how many lines show (its rect is the part of the line that does) */
+  cut?: number;
+  /** a list item's marker, drawn in the item's font (`of`: the item's path) and this colour; placed out of the flow */
+  marker?: { of: string; color: string };
+}
+/** One url() layer of background-image, with its own size and repeat. */
+export interface WalkBackground { url: string; size: string; repeat: string }
 /** What an element draws itself rather than through its children: a picture, an inline SVG, a canvas, a video, a
  *  frame, or a form control that paints its own state (a checkbox, a slider). */
 export type WalkMedia = "img" | "svg" | "canvas" | "video" | "iframe" | "control";
@@ -53,10 +65,8 @@ export interface WalkEl {
   /** overflow hidden / clip / auto / scroll on either axis */
   clip: boolean;
   objectFit: string;
-  /** the url() layers of background-image, in order */
-  backgroundImages: string[];
-  backgroundSize: string;
-  backgroundRepeat: string;
+  /** the url() layers of background-image, in order (the first is on top) */
+  backgroundImages: WalkBackground[];
   fontStyle: string;
   textAlign: string;
   textDecoration: string;
@@ -64,15 +74,17 @@ export interface WalkEl {
   /** an element whose content is text and inline elements only: its text's Range box and lines; `mixed` when an inline
    *  child is styled differently (bold, a colour, a size) — the capture flattens it to the element's own font. `drawn`:
    *  its characters when part of its content is not drawn (an inline child at visibility hidden, opacity 0 or display
-   *  none) — the measured `text` (the verify runtime's shownText) counts that content; absent, the measured text is it */
-  text: { rect: WalkRect; lines: number; mixed: boolean; drawn?: string } | null;
-  /** a text field, a textarea or a select: the string it shows (its value, or its placeholder) */
-  control: { text: string; placeholder: boolean } | null;
+   *  none) — the measured `text` (the verify runtime's shownText) counts that content; absent, the measured text is it. `cut`: it is cut off with an ellipsis (text-overflow, line-clamp),
+   *  after this many lines */
+  text: { rect: WalkRect; lines: number; mixed: boolean; drawn?: string; cut?: number } | null;
+  /** a text field, a textarea or a select: the string it shows (its value, or its placeholder); `multiline`: a
+   *  textarea, whose line breaks and spaces show */
+  control: { text: string; placeholder: boolean; multiline: boolean } | null;
   media: WalkMedia | null;
   /** an image's source (currentSrc), a video's poster */
   src: string | null;
   /** what the capture cannot write on this element (a shadow, a gradient, ::before/::after content, a transform, a filter,
-   *  the paint of an inline child flattened into the text) */
+   *  the paint of an inline child flattened into the text, a list marker that is a picture or a counter style unknown here) */
   dropped: string[];
   /** the code component this element renders, when the component map names it (WalkInput.components): its name as it
    *  matched ("Export" or "module#Export"), its props as rendered (strings, numbers, booleans; a string `children`), and
@@ -128,6 +140,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
   const TEXT_FIELD = /^(text|search|email|url|tel|number|password)$/;
 
   // an element that flows as text: display inline, not replaced, and only inline content below it
+  // an element whose shown content is not its child nodes: a host of an open shadow root, a <slot> something is assigned to
+  const assignedOf = (e: PageElement): PageNode[] => (e.tagName.toLowerCase() === "slot" && e.assignedNodes ? e.assignedNodes() : []);
+  const flatElsewhere = (e: PageElement): boolean => !!e.shadowRoot || assignedOf(e).length > 0;
   const inlineMemo = new Map<PageElement, boolean>();
   const isInline = (e: PageElement): boolean => {
     const known = inlineMemo.get(e);
@@ -135,7 +150,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const tag = e.tagName.toLowerCase();
     let ok = tag === "br" || tag === "wbr";
     // an element the map names is never folded into a text (nor is one holding it): it is visited, and lands as an instance
-    if (!ok && !REPLACED.test(tag) && !NO_BOX.test(tag) && !mapped(e)) {
+    if (!ok && !REPLACED.test(tag) && !NO_BOX.test(tag) && !mapped(e) && !flatElsewhere(e)) {
       const d = getComputedStyle(e).getPropertyValue("display").trim();
       ok = (d === "inline" || d === "contents") && Array.from(e.children).every((c) => isInline(c));
     }
@@ -150,11 +165,33 @@ export function walkCapture(input: WalkInput): WalkOutput {
     }
     return Math.max(1, tops.length);
   };
+  // the first (or last) text node that draws a character in the siblings from `a` towards `b`, inside inline elements too
+  const edgeText = (a: PageNode, b: PageNode, back: boolean): PageNode | null => {
+    const into = (n: PageNode, shown: boolean): PageNode | null => {
+      if (n.nodeType === 3) return shown && (n.nodeValue || "").trim() ? n : null;
+      if (n.nodeType !== 1) return null;
+      const s = getComputedStyle(n as PageElement);
+      if (s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0) return null;
+      const kids = Array.from(n.childNodes), own = visible(s);
+      if (back) kids.reverse();
+      for (const c of kids) { const t = into(c, own); if (t) return t; }
+      return null;
+    };
+    for (let n: PageNode | null | undefined = a; n; n = n === b ? null : back ? n.previousSibling : n.nextSibling) { const t = into(n, true); if (t) return t; }
+    return null;
+  };
   // a Range over `first` … `last` (nodes of one parent): its box and its lines
-  const rangeBox = (first: PageNode, last: PageNode): { rect: WalkRect; lines: number } | null => {
+  // (`at`: only the part before, or from, that place)
+  const rangeBox = (first: PageNode, last: PageNode, at: { node: PageNode; offset: number } | null = null, before = false): { rect: WalkRect; lines: number } | null => {
     const range = document.createRange();
     range.setStartBefore(first);
     range.setEndAfter(last);
+    // the spaces at a run's ends are not in its text: its box starts and ends at its characters
+    const head = edgeText(first, last, false), tail = edgeText(last, first, true);
+    if (head) range.setStart(head, (head.nodeValue || "").search(/\S/));
+    if (tail) range.setEnd(tail, (tail.nodeValue || "").trimEnd().length);
+    if (at && before) range.setEnd(at.node, at.offset);
+    else if (at) range.setStart(at.node, at.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
     return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
@@ -164,8 +201,16 @@ export function walkCapture(input: WalkInput): WalkOutput {
   // an inline element at display none or opacity 0 draws nothing inside it; visibility hidden hides its own characters, but
   // a descendant that says visibility: visible shows (`shown` is the visibility a text node inherits); a <br> is `br`.
   const visible = (s: PageStyle): boolean => { const v = s.getPropertyValue("visibility").trim(); return v !== "hidden" && v !== "collapse"; };
+  // `cut`: only the characters before (or from) one place in a text node, for a run split between two lines
+  let cut: { node: PageNode; offset: number; before: boolean; passed: boolean } | null = null;
+  const charsOf = (n: PageNode): string => {
+    const v = n.nodeValue || "";
+    if (!cut) return v;
+    if (n === cut.node) { cut.passed = true; return cut.before ? v.slice(0, cut.offset) : v.slice(cut.offset); }
+    return cut.passed === cut.before ? "" : v;
+  };
   const drawnChars = (n: PageNode, shown: boolean, br: string): string => {
-    if (n.nodeType === 3) return shown ? n.nodeValue || "" : "";
+    if (n.nodeType === 3) { const v = charsOf(n); return shown ? v : ""; }
     if (n.nodeType !== 1) return "";
     const el = n as PageElement;
     const s = getComputedStyle(el);
@@ -187,25 +232,33 @@ export function walkCapture(input: WalkInput): WalkOutput {
   const drawsShadow = (v: string): boolean => {
     const t = v.trim();
     if (!t || t === "none") return false;
-    const parts: string[] = [];
-    let depth = 0, cur = "";
-    for (const ch of t) {
-      if (ch === "(") depth++;
-      else if (ch === ")") depth = Math.max(0, depth - 1);
-      if (ch === "," && depth === 0) { parts.push(cur); cur = ""; } else cur += ch;
-    }
-    parts.push(cur);
-    return parts.some((p) => !/rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(p) && !/transparent/.test(p));
+    return listOf(t).some((p) => !/rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(p) && !/transparent/.test(p));
   };
   const pseudoContent = (e: PageElement, which: string): boolean => {
     const c = getComputedStyle(e, which).getPropertyValue("content").trim();
     return c !== "" && c !== "none" && c !== "normal";
   };
-  const urlsOf = (v: string): string[] => {
-    const out: string[] = [];
-    const re = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/g;
-    for (let m = re.exec(v); m; m = re.exec(v)) out.push(m[1] || m[2] || m[3] || "");
-    return out.filter((u) => u !== "");
+  // the entries of a comma list, a comma inside brackets or quotes (a data: URL, a gradient) not splitting it
+  const listOf = (v: string): string[] => {
+    const parts: string[] = [];
+    let depth = 0, quote = "", cur = "";
+    for (const ch of v) {
+      if (quote) { if (ch === quote) quote = ""; } else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "(") depth++;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+      if (ch === "," && depth === 0 && !quote) { parts.push(cur.trim()); cur = ""; } else cur += ch;
+    }
+    parts.push(cur.trim());
+    return parts;
+  };
+  // each url() layer with the size and repeat of its own place in the list (a shorter list repeats), gradients counted
+  const backgroundsOf = (image: string, size: string, repeat: string): WalkBackground[] => {
+    const sizes = listOf(size), repeats = listOf(repeat);
+    return listOf(image).flatMap((layer, i) => {
+      const m = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)$/.exec(layer);
+      const url = m ? m[1] || m[2] || m[3] || "" : "";
+      return url ? [{ url, size: sizes[i % sizes.length] || "auto", repeat: repeats[i % repeats.length] || "repeat" }] : [];
+    });
   };
   const tracks = (v: string): number[] => {
     const t = v.replace(/\[[^\]]*\]/g, " ").trim();
@@ -328,8 +381,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     let control: WalkEl["control"] = null;
     if (tag === "input" || tag === "textarea" || tag === "select") {
       const c = dt.controlText(e);
-      if (c !== null && "text" in c && c.text.trim()) control = { text: c.text, placeholder: false };
-      else if (e.getAttribute("placeholder")) control = { text: e.getAttribute("placeholder") || "", placeholder: true };
+      if (c !== null && "text" in c && c.text.trim()) control = { text: c.text, placeholder: false, multiline: tag === "textarea" };
+      else if (!(c !== null && "text" in c && c.text !== "") && e.getAttribute("placeholder")) control = { text: e.getAttribute("placeholder") || "", placeholder: true, multiline: tag === "textarea" };
     }
     const dropped: string[] = [];
     if (drawsShadow(get("box-shadow"))) dropped.push("shadow");
@@ -352,12 +405,130 @@ export function walkCapture(input: WalkInput): WalkOutput {
       gridPlaced: !/^auto( \/ auto)?$/.test(get("grid-column")) || !/^auto( \/ auto)?$/.test(get("grid-row")),
       rowGap: pxOrNull(get("row-gap")), columnGap: pxOrNull(get("column-gap")),
       clip: /hidden|clip|auto|scroll/.test(ov) && tag !== "html" && tag !== "body",
-      objectFit: get("object-fit"), backgroundImages: urlsOf(bgImage), backgroundSize: get("background-size"), backgroundRepeat: get("background-repeat"),
+      objectFit: get("object-fit"), backgroundImages: backgroundsOf(bgImage, get("background-size"), get("background-repeat")),
       fontStyle: get("font-style"), textAlign: get("text-align"), textDecoration: get("text-decoration-line"), direction: get("direction"),
       text: null, control, media,
       src: tag === "img" ? (e.currentSrc || e.src || null) : tag === "video" ? e.getAttribute("poster") : null,
       dropped, children: [],
     };
+  };
+
+  // ---- content that is there but does not show
+  /** Its content is skipped whole: content-visibility: hidden (what `hidden="until-found"` computes to). */
+  const skipsContent = (e: PageElement): boolean => {
+    const s = getComputedStyle(e);
+    return s.getPropertyValue("content-visibility").trim() === "hidden" && s.getPropertyValue("display").trim() !== "inline";
+  };
+  /** A closed <details> shows its first <summary> only. */
+  const closed = (e: PageElement): boolean => e.tagName.toLowerCase() === "details" && e.open === false;
+  /** The descendants of a clipping box its clip does not reach: placed by something outside it (an absolute element whose
+   *  offsetParent is further out, a fixed one no transform in between holds). */
+  const escaping = (box: PageElement, from: { children: ArrayLike<PageElement> }): PageElement[] => Array.from(from.children).flatMap((c) => {
+    const s = getComputedStyle(c);
+    // nothing shows inside these, wherever it is placed (visit would stop here too)
+    // (display: contents has no box for an opacity to fade)
+    const d = s.getPropertyValue("display").trim();
+    if (d === "none" || (d !== "contents" && parseFloat(s.getPropertyValue("opacity")) === 0)) return [];
+    const pos = s.getPropertyValue("position").trim();
+    let out = false;
+    if (pos === "absolute") out = !!c.offsetParent && c.offsetParent !== box && !box.contains(c.offsetParent);
+    else if (pos === "fixed") {
+      out = true;
+      for (let p: PageElement | null = c.parentElement; p; p = p === box ? null : p.parentElement) if (getComputedStyle(p).getPropertyValue("transform").trim() !== "none") out = false;
+    }
+    if (!out && skipsContent(c)) return [];
+    if (!out && closed(c)) return escaping(box, { children: Array.from(c.children).filter((x) => x.tagName.toLowerCase() === "summary").slice(0, 1) });
+    return out ? [c] : [...escaping(box, c), ...(c.shadowRoot ? escaping(box, c.shadowRoot) : [])];
+  });
+
+  // ---- text cut off with an ellipsis
+  /** How many lines of the element's own text show before an ellipsis cuts it off, or null when none does. */
+  const cutAfter = (e: PageElement): number | null => {
+    const s = getComputedStyle(e);
+    const clamp = parseInt(s.getPropertyValue("-webkit-line-clamp"), 10);
+    if (clamp > 0 && s.getPropertyValue("overflow-y").trim() !== "visible" && e.scrollHeight > e.clientHeight + 1) return clamp;
+    return s.getPropertyValue("text-overflow").trim() === "ellipsis" && s.getPropertyValue("overflow-x").trim() !== "visible" && e.scrollWidth > e.clientWidth ? 1 : null;
+  };
+
+  // ---- list markers
+  const px = (s: PageStyle, p: string): number => parseFloat(s.getPropertyValue(p)) || 0;
+  const SYMBOLS: Record<string, string> = { disc: "\u2022", circle: "\u25e6", square: "\u25aa", "disclosure-closed": "\u25b8", "disclosure-open": "\u25be" };
+  /** The number of a list item, as HTML counts: the list's start (or its length, reversed), each `value` from there on. */
+  const ordinal = (e: PageElement): number => {
+    const list = e.parentElement;
+    if (!list) return 1;
+    const items = Array.from(list.children).filter((c) => getComputedStyle(c).getPropertyValue("display").trim().indexOf("list-item") >= 0);
+    const whole = (v: string | null): number | null => { const n = parseInt(v || "", 10); return Number.isFinite(n) ? n : null; };
+    const down = list.hasAttribute("reversed");
+    let n = whole(list.getAttribute("start")) ?? (down ? items.length : 1);
+    for (const it of items) {
+      n = whole(it.getAttribute("value")) ?? n;
+      if (it === e) return n;
+      n += down ? -1 : 1;
+    }
+    return n;
+  };
+  const letters = (n: number): string => { let out = ""; for (let k = n; k > 0; k = Math.floor((k - 1) / 26)) out = String.fromCharCode(97 + ((k - 1) % 26)) + out; return out; };
+  const roman = (n: number): string => {
+    const table: Array<[number, string]> = [[1000, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"], [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]];
+    let out = "", k = n;
+    for (const [v, r] of table) while (k >= v) { out += r; k -= v; }
+    return out;
+  };
+  /** What a list item's marker shows: its characters (`symbol`: a bullet), null for none, "unknown" when it cannot be said. */
+  const markerOf = (e: PageElement, cs: PageStyle): { text: string; symbol: boolean } | null | "unknown" => {
+    if (cs.getPropertyValue("display").trim().indexOf("list-item") < 0) return null;
+    const content = getComputedStyle(e, "::marker").getPropertyValue("content").trim();
+    if (content === "none") return null;
+    const quoted = (v: string): string | null => { const m = /^"((?:[^"\\]|\\.)*)"$/.exec(v); return m ? (m[1] || "").replace(/\\(.)/g, "$1") : null; };
+    if (content !== "" && content !== "normal") { const t = quoted(content); return t === null ? "unknown" : t.trim() ? { text: t, symbol: false } : null; }
+    if (cs.getPropertyValue("list-style-image").trim() !== "none") return "unknown";
+    const type = cs.getPropertyValue("list-style-type").trim();
+    if (type === "none") return null;
+    const own = quoted(type);
+    if (own !== null) return own.trim() ? { text: own, symbol: false } : null;
+    const symbol = SYMBOLS[type];
+    if (symbol) return { text: symbol, symbol: true };
+    const n = ordinal(e);
+    const t = type === "decimal" ? String(n) : type === "decimal-leading-zero" ? (n < 0 ? "-" : "") + (Math.abs(n) < 10 ? "0" : "") + Math.abs(n)
+      : /^(lower|upper)-(alpha|latin)$/.test(type) ? (n > 0 ? letters(n) : String(n)) : /^(lower|upper)-roman$/.test(type) ? (n > 0 && n < 4000 ? roman(n) : String(n)) : null;
+    return t === null ? "unknown" : { text: (type.indexOf("upper") === 0 ? t.toUpperCase() : t) + ". ", symbol: false };
+  };
+  /** The first line of text below `n`, as Chromium draws it (viewport), or null. */
+  const firstLine = (n: PageNode): PageRect | null => {
+    if (n.nodeType === 3) {
+      if (!(n.nodeValue || "").trim()) return null;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      return Array.from(range.getClientRects()).find((r) => r.width > 0 && r.height > 0) || null;
+    }
+    for (const c of Array.from(n.childNodes)) { const r = firstLine(c); if (r) return r; }
+    return null;
+  };
+  /** A list item's marker as a text beside its first line. The page has no box for it: where Chromium draws it is worked out —
+   *  outside, before the item's content (a bullet by the font's ascent, a number by its width); inside, at its start. */
+  const marker = (e: PageElement, cs: PageStyle, el: WalkEl, into: Array<WalkEl | WalkRun>): void => {
+    const m = markerOf(e, cs);
+    if (m === null) return;
+    const ctx = m === "unknown" ? null : document.createElement("canvas").getContext("2d");
+    if (m === "unknown" || !ctx) { el.dropped.push("list-marker"); return; }
+    const ms = getComputedStyle(e, "::marker");
+    const size = px(cs, "font-size");
+    ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
+    const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
+    const r = e.getBoundingClientRect();
+    const left = r.left + px(cs, "border-left-width") + px(cs, "padding-left"), right = r.right - px(cs, "border-right-width") - px(cs, "padding-right");
+    const rtl = cs.getPropertyValue("direction").trim() === "rtl";
+    const inside = cs.getPropertyValue("list-style-position").trim() === "inside";
+    // Chromium's outside bullet: its middle about half the ascent and 8 px from the content
+    const off = m.symbol ? size * 0.45 + 7.75 + glyphs / 2 : w;
+    const x = rtl ? (inside ? right - glyphs : right + off - glyphs) : inside ? left : left - off;
+    const line = firstLine(e);
+    const h = line ? line.height : size * 1.15;
+    const y = line ? line.top : r.top + px(cs, "border-top-width") + px(cs, "padding-top");
+    count++;
+    if (count > input.maxElements) return;
+    into.push({ kind: "run", text: m.text.trim(), rect: { x: r2(x + scrollX), y: r2(y + scrollY), w: r2(Math.max(1, glyphs)), h: r2(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim() } });
   };
 
   /** The element (or, for display: contents and a zero-size box, its children) as nodes of its parent. */
@@ -377,6 +548,13 @@ export function walkCapture(input: WalkInput): WalkOutput {
       // a zero-size box can still hold children that show (absolutely placed); anything else this far out does not show
       if (r.w > 0 && r.h > 0) { skip("outside the captured area"); return; }
     }
+    // a box collapsed to nothing that clips (height: 0; overflow: hidden): none of its content shows but what it does not clip
+    const cutsOff = (axis: string): boolean => display !== "inline" && tag !== "body" && cs.getPropertyValue("overflow-" + axis).trim() !== "visible";
+    if (e.childNodes.length > 0 && ((r.h <= 0.5 && cutsOff("y")) || (r.w <= 0.5 && cutsOff("x")))) {
+      skip("collapsed");
+      for (const c of [...escaping(e, e), ...(e.shadowRoot ? escaping(e, e.shadowRoot) : [])]) visit(c, into);
+      return;
+    }
     count++;
     if (count > input.maxElements) return;
     const el = element(e, cs);
@@ -385,7 +563,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
       if (id.hit) el.component = { name: id.hit.name, props: id.hit.props, text: childrenText(e), slots: id.hit.slots };
       else if (id.codeName) el.codeName = id.codeName;
     }
-    if (!el.media && !el.component) {
+    if (!el.media && !el.component && (flatElsewhere(e) || closed(e) || skipsContent(e))) {
+      if (!el.control) kids(e, el.children);
+    } else if (!el.media && !el.component) {
       // inline-only content with text: the element is a text
       const nodes = Array.from(e.childNodes);
       const inlineOnly = Array.from(e.children).every(isInline);
@@ -395,50 +575,113 @@ export function walkCapture(input: WalkInput): WalkOutput {
       if (!el.control && shown && first && last && inlineOnly) {
         const box = rangeBox(first, last);
         if (box) {
-          el.text = { rect: box.rect, lines: box.lines, mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}) };
+          const cutAt = cutAfter(e);
+          el.text = { rect: box.rect, lines: box.lines, mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
     }
     if (!(r.w > 0.5 && r.h > 0.5) && !el.children.length && !el.text) { skip("zero size"); count--; return; }
+    if (!el.media && !el.component) marker(e, cs, el, into);
     into.push(el);
+  };
+  /** Where a run that starts beside a box on its line (an inline icon) comes back to the line's edge below it: the place in
+   *  its text, or null when it does not (one box holds it then). `beside`: that box, viewport. */
+  const wrapsUnder = (nodes: readonly PageNode[], beside: PageRect | null, rtl: boolean): { node: PageNode; offset: number } | null => {
+    if (!beside) return null;
+    const range = document.createRange();
+    const chars: Array<{ node: PageNode; offset: number; r: PageRect }> = [];
+    const read = (n: PageNode): void => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "";
+        for (let i = 0; i < v.length; i++) {
+          if (!(v[i] || "").trim()) continue;
+          range.setStart(n, i);
+          range.setEnd(n, i + 1);
+          const r = range.getClientRects()[0];
+          if (r && r.width > 0) chars.push({ node: n, offset: i, r });
+        }
+      } else if (n.nodeType === 1) for (const c of Array.from(n.childNodes)) read(c);
+    };
+    for (const n of nodes) read(n);
+    const first = chars[0];
+    if (!first || first.r.bottom <= beside.top || first.r.top >= beside.bottom || (rtl ? beside.left < first.r.right - 1 : beside.right > first.r.left + 1)) return null;
+    let line = first.r;
+    for (const c of chars) {
+      if (c.r.top < line.top + line.height / 2) continue;
+      // the first character of a further line
+      line = c.r;
+      if (rtl ? c.r.right > first.r.right + 2 : c.r.left < first.r.left - 2) return c;
+    }
+    return null;
   };
   /** An element's children: element boxes, and each run of text and inline elements between them as one text. */
   const kids = (e: PageElement, into: Array<WalkEl | WalkRun>): void => {
     let run: PageNode[] = [];
-    const flush = (): void => {
-      if (!run.length) return;
+    // the element box the run follows, when it was captured
+    let beside: PageRect | null = null;
+    const own = getComputedStyle(e);
+    const blank = (n: PageNode | undefined): boolean => n !== undefined && n.nodeType === 3 && !(n.nodeValue || "").trim();
+    const add = (nodes: readonly PageNode[], from: { node: PageNode; offset: number } | null, before: boolean): void => {
+      const first = nodes[0], last = nodes[nodes.length - 1];
+      if (!first || !last) return;
       // the run's characters as the page has them (drawnChars); a <br> breaks the line, which the one-line run shows as a space
-      const runShown = visible(getComputedStyle(e));
-      const text = collapse(run.map((n) => drawnChars(n, runShown, " ")).join("")).trim();
-      const first = run[0], last = run[run.length - 1];
-      run = [];
-      if (!text || !first || !last) return;
-      const box = rangeBox(first, last);
+      const runShown = visible(own);
+      cut = from ? { ...from, before, passed: false } : null;
+      const text = collapse(nodes.map((n) => drawnChars(n, runShown, " ")).join("")).trim();
+      cut = null;
+      if (!text) return;
+      const box = rangeBox(first, last, from, before);
       if (!box) return;
+      const out: WalkRun = { kind: "run", text, rect: box.rect, lines: box.lines };
+      // cut off by its parent's ellipsis: the part of the line that shows
+      if (cutAfter(e) === 1 && box.lines === 1) {
+        const r = e.getBoundingClientRect();
+        const edge = r2(r.left + e.clientLeft + e.clientWidth - px(own, "padding-right") + scrollX);
+        if (box.rect.x + box.rect.w > edge + 1 && edge - box.rect.x > 1) { out.rect = { ...box.rect, w: r2(edge - box.rect.x) }; out.cut = 1; }
+      }
       count++;
       if (count > input.maxElements) return;
-      into.push({ kind: "run", text, rect: box.rect, lines: box.lines });
+      into.push(out);
     };
-    // an open shadow root's elements show in place of the host's light children (a <slot> shows what is assigned to it)
-    const sr = e.shadowRoot;
-    if (sr) {
-      for (const c of Array.from(sr.children)) visit(c, into);
+    const flush = (): void => {
+      const nodes = run;
+      run = [];
+      while (blank(nodes[0])) nodes.shift();
+      while (blank(nodes[nodes.length - 1])) nodes.pop();
+      if (!nodes.length) return;
+      const at = wrapsUnder(nodes, beside, own.getPropertyValue("direction").trim() === "rtl");
+      if (at) { add(nodes, at, true); add(nodes, at, false); } else add(nodes, null, false);
+      beside = null;
+    };
+    const boxed = (c: PageElement): void => {
+      flush();
+      const had = into.length;
+      visit(c, into);
+      beside = into.length > had ? c.getBoundingClientRect() : null;
+    };
+    if (skipsContent(e)) { if (dt.shownText(e) || e.children.length) skip("closed or hidden content"); return; }
+    if (closed(e)) {
+      const summary = Array.from(e.children).find((c) => c.tagName.toLowerCase() === "summary");
+      if (Array.from(e.childNodes).some((n) => n !== summary && (n.nodeType === 1 || (n.nodeType === 3 && (n.nodeValue || "").trim() !== "")))) skip("closed or hidden content");
+      if (summary) visit(summary, into);
       return;
     }
-    if (e.tagName.toLowerCase() === "slot" && e.assignedElements) {
-      const assigned = e.assignedElements();
-      if (assigned.length) { for (const c of assigned) visit(c, into); return; }
-    }
-    let k = 0; // e.children lists the element nodes of e.childNodes, in the same order
-    for (const n of Array.from(e.childNodes)) {
+    // what shows inside it: an open shadow root's nodes in place of the host's own, what is assigned to a <slot> in place
+    // of its fallback — text nodes as well as elements
+    const assigned = assignedOf(e);
+    const shown: ArrayLike<PageNode> = e.shadowRoot ? e.shadowRoot.childNodes : assigned.length ? assigned : e.childNodes;
+    for (const n of Array.from(shown)) {
+      if (n.nodeType !== 1 && n.nodeType !== 3) continue;
+      // slotted nodes need not adjoin: another slot's element may lie between two of them
+      const last = run[run.length - 1];
+      let next = last ? last.nextSibling : null;
+      while (next && next !== n && next.nodeType === 8) next = next.nextSibling;
+      if (last && next !== n) flush();
       if (n.nodeType === 3) { if ((n.nodeValue || "").trim() || run.length) run.push(n); continue; }
-      if (n.nodeType !== 1) continue;
-      const c = e.children[k++];
-      if (!c) continue;
+      const c = n as PageElement;
       if (isInline(c)) { if (c.tagName.toLowerCase() !== "br" || run.length) run.push(c); continue; }
-      flush();
-      visit(c, into);
+      boxed(c);
     }
     flush();
   };
@@ -497,6 +740,9 @@ export function hideChildren(arg: { path: string; hide: boolean }): boolean {
   };
   const cs = getComputedStyle(el);
   for (const prop of ["border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "background-color", "box-shadow"]) set(el, prop, cs.getPropertyValue(prop));
+  const image = cs.getPropertyValue("background-image");
+  // computed, a gradient's currentColor is its colour already; set as computed, it no longer follows the text's
+  if (/gradient\(/.test(image)) set(el, "background-image", image);
   for (const prop of ["color", "-webkit-text-fill-color", "-webkit-text-stroke-color", "text-decoration-color", "text-emphasis-color"]) set(el, prop, "transparent");
   set(el, "text-shadow", "none");
   // every descendant, not only the children: one that says visibility: visible itself would show through a hidden parent;
@@ -510,5 +756,97 @@ export function hideChildren(arg: { path: string; hide: boolean }): boolean {
   };
   hideAll(el);
   if (el.shadowRoot) hideAll(el.shadowRoot);
+  return true;
+}
+
+/** In the page: scroll through the document once, half a viewport at a time, so what a page reveals or mounts when it comes
+ *  into view (an IntersectionObserver, a scroll listener) is there to be read; then back to where it was. The height it
+ *  had at the start is walked: a feed that adds to its end as it is reached is not chased. `capMs` bounds it. Says how far
+ *  it got and how much the page grew. SELF-CONTAINED. */
+export async function scrollThrough(arg: { capMs: number }): Promise<{ height: number; reached: number; grew: number }> {
+  const de = document.documentElement;
+  const body = document.body;
+  // a page whose <body> is the scroller, not the document: its own height is what shows at a time
+  const inBody = body !== null && de.scrollHeight <= innerHeight + 1 && body.scrollHeight > body.clientHeight + 1 && body !== document.scrollingElement
+    && /auto|scroll|hidden/.test(getComputedStyle(body).getPropertyValue("overflow-y"));
+  const box = inBody && body ? body : document.scrollingElement || de;
+  const heightNow = (): number => (inBody ? box.scrollHeight : Math.max(de.scrollHeight, body ? body.scrollHeight : 0));
+  const height = heightNow(), view = Math.max(1, inBody ? box.clientHeight : innerHeight);
+  if (height <= view + 1) return { height, reached: height, grew: 0 };
+  // no snapping meanwhile: it would jump over what lies between two snap points
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync("html,body{scroll-snap-type:none!important}");
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  const x = box.scrollLeft, y = box.scrollTop, end = Date.now() + arg.capMs;
+  // two frames: the observers run in the first, what they changed is laid out in the second (a stalled frame is not waited for)
+  const frames = (): Promise<void> => new Promise((done) => { setTimeout(done, 200); requestAnimationFrame(() => { requestAnimationFrame(() => { setTimeout(done, 0); }); }); });
+  let reached = 0;
+  for (let top = 0; top < height && reached < height && Date.now() < end; top += Math.ceil(view / 2)) {
+    box.scrollTo({ left: x, top, behavior: "instant" });
+    await frames();
+    // where it really is: a page that moves the scroll itself may have jumped past a part, or not moved
+    if (box.scrollTop <= reached + 1) reached = Math.min(height, Math.max(reached, Math.ceil(box.scrollTop) + view));
+  }
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+  box.scrollTo({ left: x, top: y, behavior: "instant" });
+  await frames();
+  return { height, reached, grew: Math.max(0, heightNow() - height) };
+}
+
+/** In the page: for a screenshot of one element alone, hide everything else (true), or put it back (false). A screenshot
+ *  takes what is painted in the element's box: a text over a picture, or the page behind an icon, would be in it and be
+ *  captured a second time. Every other element is hidden by one constructed sheet, adopted by the document and each open
+ *  shadow root; an <svg> by its opacity, since a symbol, mask or clip path it defines draws nothing where it is used once
+ *  it inherits visibility: hidden. Opacity on the way down, and the element's own, is the layer's: not in the picture too.
+ *  SELF-CONTAINED. */
+export function showAlone(arg: { path: string; alone: boolean }): boolean {
+  const el = window.__dt.find(arg.path);
+  if (!el) return false;
+  const was = window.__dtAlone;
+  if (was) {
+    for (const r of was.roots) r.adoptedStyleSheets = r.adoptedStyleSheets.filter((s) => s !== was.sheet);
+    was.el.removeAttribute(was.mark);
+    for (const [e, style] of was.styles) {
+      // set first, then removed: see hideChildren
+      e.setAttribute("style", style === null ? "" : style);
+      if (style === null) e.removeAttribute("style");
+    }
+    delete window.__dtAlone;
+  }
+  if (!arg.alone) return true;
+  // an attribute no page has
+  const mark = "data-dt-alone-" + Math.random().toString(36).slice(2);
+  const sheet = new CSSStyleSheet();
+  const other = `:not([${mark}]):not([${mark}] *)`;
+  // h|*: HTML only. What a <use> draws is matched as if it stood outside any <svg>, so `:not(svg *)` would not spare it
+  sheet.replaceSync(`@namespace h "http://www.w3.org/1999/xhtml";h|*${other}:not(svg *){visibility:hidden!important;opacity:1!important}` +
+    `svg${other}:not(svg *){visibility:visible!important;opacity:0!important}` +
+    `html:not([${mark}]),body:not([${mark}]){background:none!important}`);
+  const roots: Array<{ adoptedStyleSheets: PageSheet[] }> = [document];
+  const all: PageElement[] = [];
+  const inside = (r: { querySelectorAll(s: string): ArrayLike<PageElement> }): void => {
+    for (const e of Array.from(r.querySelectorAll("*"))) { all.push(e); if (e.shadowRoot) { roots.push(e.shadowRoot); inside(e.shadowRoot); } }
+  };
+  inside(document);
+  // registered before anything changes: a throw part way is still undone
+  const styles: Array<[PageElement, string | null]> = [[el, el.getAttribute("style")]];
+  window.__dtAlone = { el, mark, styles, sheet, roots };
+  for (const r of roots) r.adoptedStyleSheets = [...r.adoptedStyleSheets, sheet];
+  el.setAttribute(mark, "");
+  el.style.setProperty("visibility", "visible", "important");
+  el.style.setProperty("opacity", "1", "important");
+  // what a sheet cannot override (an inline !important, one in a cascade layer): read first, then set on the element itself
+  const still = all.filter((e) => {
+    if (el.contains(e)) return false;
+    const svg = e.closest("svg");
+    if (svg && svg !== e) return false;
+    const s = getComputedStyle(e);
+    return svg ? parseFloat(s.getPropertyValue("opacity")) !== 0 : s.getPropertyValue("visibility").trim() === "visible";
+  });
+  for (const e of still) {
+    styles.push([e, e.getAttribute("style")]);
+    if (e.tagName.toLowerCase() === "svg") e.style.setProperty("opacity", "0", "important");
+    else e.style.setProperty("visibility", "hidden", "important");
+  }
   return true;
 }

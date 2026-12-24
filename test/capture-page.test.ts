@@ -61,7 +61,7 @@ function el(o: Partial<CapEl> & { rect: CapEl["rect"] }): CapEl {
 }
 const txt = (text: string, rect: CapEl["rect"], f: Partial<CapFont> = {}, lines = 1): CapText => ({ kind: "text", text, rect, lines, font: { ...FONT, ...f } });
 /** An element whose content is one text, its box the text's line box. */
-const textEl = (text: string, rect: CapEl["rect"], o: Partial<CapEl> = {}, f: Partial<CapFont> = {}, lines = 1): CapEl => el({ rect, ...o, text: txt(text, { ...rect }, f, lines) });
+const textEl = (text: string, rect: CapEl["rect"], o: Partial<CapEl> = {}, f: Partial<CapFont> = {}, lines = 1): CapEl => el({ rect, ...o, text: txt(text, { ...rect }, { lineHeight: rect.h / lines, ...f }, lines) });
 const docOf = (root: CapEl, o: Partial<CaptureDoc> = {}): CaptureDoc => ({ name: "t", width: root.rect.w, url: "http://127.0.0.1/t", document: true, background: "rgb(250, 250, 250)", root, ...o });
 const page = (children: Array<CapEl | CapText>, h = 800): CapEl => el({ tag: "body", rect: { x: 0, y: 0, w: 400, h }, children });
 const IMG = "a".repeat(64);

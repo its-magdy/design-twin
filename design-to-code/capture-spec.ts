@@ -19,6 +19,8 @@
 //     written: that frame keeps its children at their x/y, counted as approximated (`flex`, `grid`);
 //   - block flow → a frame without auto-layout, each child at its x/y; an absolute or fixed child of an auto-layout
 //     frame → `absolute: true` at its x/y;
+//   - a text sits where the page draws its lines: a box taller than them that places them itself (a button, a table
+//     cell, a grid with place-items) is a frame of its size, the TEXT inside at its line's place;
 //   - an element whose content is text and inline elements → one TEXT (inline styles flattened to the element's own,
 //     counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width;
 //   - borders → strokes inside (per-side weights when the sides differ), a ring → the stroke the probe read; radius;
@@ -65,8 +67,13 @@ export interface CapText {
   font: CapFont;
   /** inline children styled otherwise were flattened to this font */
   mixed?: boolean;
-  /** a form control's value or placeholder: drawn centred in its content box, cut off at its end */
-  control?: boolean;
+  /** a form control's value or placeholder: drawn centred in its content box, cut off at its end; "lines" (a textarea): from
+   *  the top, its line breaks kept */
+  control?: boolean | "lines";
+  /** cut off with an ellipsis after this many lines (text-overflow, line-clamp) */
+  cut?: number;
+  /** a list item's marker, drawn beside the flow */
+  marker?: boolean;
 }
 /** An image saved under <out>/images: its path relative to the project, its id and size, and how it fills its node. */
 export interface CapImage {
@@ -124,9 +131,12 @@ export interface CapEl {
   image: CapImage | null;
   /** its CSS background image (or a screenshot of the element, children hidden, when the format is not one Figma takes) */
   backgroundImage: CapImage | null;
+  /** the background images under that one, top to bottom (absent: it has one, or none) */
+  moreBackgroundImages?: CapImage[];
   /** its text, when its content is text and inline elements only */
   text: CapText | null;
-  /** what cannot be written on it (`shadow`, `gradient`, `pseudo-element`, `transform`, `filter`, `inline-paint`, `image`) */
+  /** what cannot be written on it (`shadow`, `gradient`, `pseudo-element`, `transform`, `filter`, `inline-paint`, `image`,
+   *  `list-marker`) */
   dropped: string[];
   /** the Figma component it renders as (the component map read in the write direction: code-usage.ts figmaUsageOf): an
    *  instance at its place, with these property values; its children are not captured */
@@ -178,6 +188,8 @@ const f2 = (n: number): number => Math.floor(n * 100 + 1e-6) / 100;
 const near = (a: number, b: number, tol = 1): boolean => Math.abs(a - b) <= tol;
 const sameBox = (a: CapRect, b: CapRect): boolean => near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
 const isEl = (n: CapEl | CapText): n is CapEl => n.kind === "el";
+/** Out of its parent's flow: an absolute or fixed element, a list marker. */
+const outOfFlow = (n: CapEl | CapText): boolean => (isEl(n) ? /absolute|fixed/.test(n.position) : n.marker === true);
 
 /** A CSS colour as a hex the tree spec takes (#rrggbb, #rrggbbaa); null when it is transparent or unreadable. */
 export function hexOf(css: string | null): string | null {
@@ -233,6 +245,11 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   const hasLook = (el: CapEl): boolean => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.clip || el.opacity < 1;
   const padded = (el: CapEl): boolean => el.padding.some((p) => p > 0);
 
+  /** Where text-align puts a line, the writing direction read into start and end. */
+  const alignOf = (f: CapFont): "left" | "center" | "right" | "justified" => {
+    const rtl = f.direction === "rtl", a = f.textAlign;
+    return a === "center" || a === "-webkit-center" ? "center" : a === "right" || a === "-webkit-right" || (a === "end" && !rtl) || (a === "start" && rtl) ? "right" : a === "justify" ? "justified" : "left";
+  };
   const fontOf = (f: CapFont, at: string): TreeFont => {
     const style = fontStyleName(f.weight, f.italic);
     if (Math.round(f.weight) % 100 !== 0) approx("font-weight", at);
@@ -243,10 +260,8 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (color) out.color = color;
     if (f.lineHeight !== null && f.lineHeight > 0) out.lineHeight = { unit: "px", value: r2(f.lineHeight) };
     if (f.letterSpacing) out.letterSpacing = { unit: "px", value: r2(f.letterSpacing) };
-    const rtl = f.direction === "rtl";
-    const a = f.textAlign;
-    const align = a === "center" || a === "-webkit-center" ? "center" : a === "right" || a === "-webkit-right" || (a === "end" && !rtl) || (a === "start" && rtl) ? "right" : a === "justify" ? "justified" : null;
-    if (align) out.align = align;
+    const align = alignOf(f);
+    if (align && align !== "left") out.align = align;
     if (f.textTransform === "uppercase") out.case = "upper";
     else if (f.textTransform === "lowercase") out.case = "lower";
     else if (f.textTransform === "capitalize") out.case = "title";
@@ -261,22 +276,34 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
 
   /**
    * A TEXT node for `t`. `box` is the box it fills (the element it replaces, or its frame's content box); `inFlex`: it is
-   * an auto-layout child (no x/y); `fill`: its width follows the parent (stretched or grown), so it wraps there.
+   * an auto-layout child (no x/y); `fill`: its width follows the parent (stretched or grown), so it wraps there; `own`: it
+   * is an item of a flex row by itself, as wide as its text, which text-align does not move.
    */
-  const textNode = (t: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string): TreeNodeSpec => {
+  const textNode = (t: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string, own = false): TreeNodeSpec => {
     stats.texts++;
     if (t.mixed) approx("mixed-inline", at);
     const n: TreeNodeSpec = { text: t.text, font: fontOf(t.font, at) };
     if (t.control) {
       // a control's string: its content box, centred, cut off at the end
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, box.h)) };
-      n.font = { ...n.font, valign: "center" };
-      n.truncate = true;
+      // a textarea's lines run from its top, cut off by its frame
+      if (t.control !== "lines") { n.font = { ...n.font, valign: "center" }; n.truncate = true; }
       if (origin) { n.x = r2(box.x - origin.x); n.y = r2(box.y - origin.y); }
       return n;
     }
+    if (t.cut !== undefined) {
+      // what shows of it: its box's width, that many lines, the ellipsis Figma's own
+      const line = t.font.lineHeight !== null && t.font.lineHeight > 0 ? t.font.lineHeight : t.rect.h / Math.max(1, t.lines);
+      n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, line * t.cut)) };
+      n.truncate = true;
+      n.maxLines = t.cut;
+      // Figma keeps no maxLines on a fixed box, and then wraps the text into it without an ellipsis (seen live)
+      n.autoResize = "height";
+      if (!inFlex && origin) { n.x = r2(box.x - origin.x); n.y = r2(box.y - origin.y); }
+      return n;
+    }
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
-    const hug = single && !fill && !(aligned(t.font) && box.w > t.rect.w + 1);
+    const hug = single && !fill && !(!own && aligned(t.font) && box.w > t.rect.w + 1);
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
@@ -297,10 +324,12 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   /** The frame's own look: fills (its colour, then its images on top), strokes, radius, opacity, clip. */
   const look = (n: TreeNodeSpec, el: CapEl, at: string): void => {
     const shot = (el.image && el.image.from === "screenshot") || (el.backgroundImage && el.backgroundImage.from === "screenshot");
+    const under = el.moreBackgroundImages || [];
     const fills: TreeFill[] = [];
     const bg = hexOf(el.background);
     // a screenshot shows the element's own background and border: they are in the picture
     if (bg && !shot) fills.push({ type: "solid", color: bg });
+    for (const b of [...under].reverse()) fills.push(imagePaint(b, at));
     if (el.backgroundImage) fills.push(imagePaint(el.backgroundImage, at));
     if (el.image) fills.push(imagePaint(el.image, at));
     if (fills.length) n.fills = fills;
@@ -361,7 +390,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     }
     if (grid) {
       const cols = el.gridColumns.length, rows = el.gridRows.length;
-      const kids = el.children.filter((c) => !isEl(c) || !/absolute|fixed/.test(c.position));
+      const kids = el.children.filter((c) => !outOfFlow(c));
       const box = contentBox(el);
       const colGap = gapOf(el.columnGap), rowGap = gapOf(el.rowGap);
       const regular = cols >= 1 && kids.every((c, i) => {
@@ -405,7 +434,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       flat.push(c);
     };
     for (const c of el.children) add(c, isEl(c) ? c.path : at);
-    const positioned = (c: CapEl | CapText): boolean => isEl(c) && (flex ? /absolute|fixed/.test(c.position) : /absolute|fixed|relative|sticky/.test(c.position));
+    const positioned = (c: CapEl | CapText): boolean => (flex ? outOfFlow(c) : isEl(c) && /absolute|fixed|relative|sticky/.test(c.position));
     const flow = flat.filter((c) => !positioned(c)).map((c, i) => ({ c, i }));
     if (flex) flow.sort((a, b) => ((isEl(a.c) ? a.c.order : 0) - (isEl(b.c) ? b.c.order : 0)) || a.i - b.i);
     const inFlow = flow.map((x) => x.c);
@@ -432,7 +461,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   };
   /** Where a node sits in its parent: x/y (no auto-layout, or absolute), or its grow and cross-axis alignment. */
   const place = (n: TreeNodeSpec, src: CapEl | CapText, parent: Parent, isText: boolean): void => {
-    const abs = isEl(src) && /absolute|fixed/.test(src.position);
+    const abs = outOfFlow(src);
     if (!parent.flex || abs) {
       if (parent.flex && abs) n.absolute = true;
       if (n.x === undefined) n.x = r2(src.rect.x - parent.el.rect.x);
@@ -454,14 +483,28 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       el = only;
     }
   };
-  /** It is written as a TEXT, not a frame (nodeOf's test). */
-  const asText = (el: CapEl): boolean => el.text !== null && !hasLook(el) && !padded(el) && !el.media;
   /** A run's Range box is its glyphs; a Figma text's box is its line boxes, the glyphs centred in each line. */
   const runBox = (c: CapText): CapRect => {
     const lh = c.font.lineHeight;
     const lines = Math.max(1, c.lines);
     return lh !== null && lh > 0 ? { x: c.rect.x, y: c.rect.y - (lh * lines - c.rect.h) / 2, w: c.rect.w, h: lh * lines } : c.rect;
   };
+  /** The box of an element's own text: `box` (its element's, or its frame's content box), or the text's lines within it when
+   *  the box is taller (or shorter) than they are and the page did not draw them from its top — a button and a table cell
+   *  centre them, a grid places them. Several lines that do not start (or centre, or end) where text-align puts them in the
+   *  box are an item placed in it, as wide as they are. */
+  const linesBox = (t: CapText, box: CapRect): CapRect => {
+    // a bigger inline child makes the text's box taller than its lines: that box is the lines then
+    const lines = t.mixed && t.font.lineHeight !== null && t.rect.h > t.font.lineHeight * Math.max(1, t.lines) ? t.rect : runBox(t);
+    const down = Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5;
+    const align = t.lines > 1 && t.cut === undefined ? alignOf(t.font) : null;
+    const off = align === null ? 0 : align === "center" ? lines.x + lines.w / 2 - box.x - box.w / 2 : align === "right" ? lines.x + lines.w - box.x - box.w : lines.x - box.x;
+    const across = Math.abs(off) > 1.5 && lines.w < box.w - 1.5;
+    if (!down && !across) return box;
+    return { x: across ? lines.x : box.x, y: down ? lines.y : box.y, w: across ? Math.ceil(lines.w) : box.w, h: down ? lines.h : box.h };
+  };
+  /** It is written as a TEXT, not a frame (nodeOf's test): it shows its text only, from its own top. */
+  const asText = (el: CapEl): boolean => el.text !== null && !hasLook(el) && !padded(el) && !el.media && (el.display === "inline" || linesBox(el.text, el.rect) === el.rect);
 
   /** The box an auto-layout lays its children in: inside its padding, and its border when `strokesIn`. */
   const innerOf = (el: CapEl, l: TreeLayout, strokesIn: boolean): CapRect => {
@@ -595,7 +638,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at, notes);
     if (lay.layout && self.flex && !el.text && !el.media) {
       // the auto-layout is written only when it puts the children where the page has them; else they keep their x/y
-      const flow = list.filter((c) => !(isEl(c) && /absolute|fixed/.test(c.position)));
+      const flow = list.filter((c) => !outOfFlow(c));
       const why = lay.reverse && lay.layout.flexWrap === "wrap" && manyLines(flow, self.flex.dir === "row") ? "reverse-wrap"
         : !reproduces(el, lay.layout, flow, self.flex, strokesIn) ? (lay.grid ? "grid" : "flex") : null;
       if (why) {
@@ -610,6 +653,19 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
         if (!self.flex.grow) approx("flex-grow", at);
       }
     }
+    // a text by itself in an auto-layout: the same check, on the one item its lines are
+    const row = lay.dir === "row" && !lay.grid;
+    if (el.text && lay.layout && self.flex && !el.text.control) {
+      const cb = contentBox(el), lb = linesBox(el.text, cb);
+      const wide = el.text.lines > 1 || el.text.cut !== undefined || (!row && aligned(el.text.font));
+      const item: CapText = { ...el.text, rect: { x: wide ? lb.x : el.text.rect.x, y: lb.y, w: wide ? lb.w : el.text.rect.w, h: Math.min(lb.h, runBox(el.text).h) }, font: { ...el.text.font, lineHeight: null } };
+      if (!reproduces(el, lay.layout, [item], self.flex, strokesIn)) {
+        approx(lay.grid ? "grid" : "flex", at);
+        lay = none;
+        self = { el, flex: null };
+        notes.length = 0;
+      }
+    }
     for (const [kind, p] of notes) approx(kind, p);
     if (lay.layout) {
       n.layout = lay.layout;
@@ -619,7 +675,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.text) {
       // a painted or padded text: its frame, the TEXT inside its content box
       const cb = contentBox(el);
-      const t = textNode(el.text, cb, self.flex ? null : el.rect, self.flex !== null, false, at);
+      const t = textNode(el.text, el.text.control ? cb : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at, row);
       kids.push(t);
     } else if (!el.media) {
       for (const c of list) {

@@ -73,9 +73,9 @@ export const PLUGIN_REDIAL_MS = 1000;
 // that file instead of being refused as ambiguous. A second window can be anywhere in its walk of the
 // three ports, so it reaches this bridge's port up to one full walk (3 × PLUGIN_REDIAL_MS) after the
 // first; that plus a margin for its `hello` covers every window that is redialling normally, for 3.5 s
-// on an unaddressed one-shot command. The walk assumes a refused dial fails at once, as it does on macOS
-// and Linux; on Windows a refused localhost connect can take about 2 s, so a walk there is longer and the
-// settle covers less of it. A window Figma throttles in the background can still land later.
+// on an unaddressed one-shot command. The walk does not wait for a dial (ui.template.html connect): one that is slow to
+// be refused (about 2 s on Windows), or a port that takes the socket and stalls, does not lengthen it, and is dialled afresh on every walk. A window Figma
+// throttles in the background can still land later.
 // Counted from the moment the bridge went from no plugin to one, and restarted when a plugin leaves while
 // others stay (it is probably redialling), so a bridge whose plugins have been connected for longer (a
 // daemon, a long MCP session) pays nothing until one of them leaves; a connId or fileKey is routed at
