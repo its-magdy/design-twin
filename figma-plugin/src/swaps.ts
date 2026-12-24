@@ -109,7 +109,10 @@ function pairLayers(frame: BaseNode, comp: BaseNode, path: number[], defs: Compo
 const isBox = (n: SceneNode): boolean => n.type === "FRAME" || n.type === "GROUP" || n.type === "COMPONENT" || n.type === "INSTANCE";
 
 /** A layer's own prototype interactions ([]: none, or a kind that has none). */
-const linksOf = (n: SceneNode): readonly Reaction[] => ("reactions" in n && n.reactions ? n.reactions : []);
+function linksOf(n: SceneNode): readonly Reaction[] {
+  const own = "reactions" in n ? n.reactions : null; // one read: a page has many layers
+  return own || [];
+}
 const sameLinks = (a: SceneNode, b: SceneNode): boolean => JSON.stringify(writableReactions(linksOf(a))) === JSON.stringify(writableReactions(linksOf(b)));
 /** The ids interactions go to, the ones in a conditional's branches included. */
 function goesTo(list: readonly Reaction[]): string[] {
@@ -169,7 +172,8 @@ export function linksToSwapped(swaps: ReadonlyMap<number, SwapTarget>): Array<{ 
     op: e.op, page, ids: e.ids, who: "a prototype link to " + e.names.join(" or ") + (e.targets.length > e.names.length ? " or another layer it replaces" : ""),
     read: () => {
       const ours = (id: string): boolean => e.targets.some((t) => t.made !== undefined && (id === t.made || id.indexOf("I" + t.made + ";") === 0));
-      return linksOn(page).filter((l) => !e.ids.has(l.from.id) && !ours(l.from.id)).flatMap((l) => l.to.filter((id) => e.ids.has(id)).map((id) => l.from.id + " " + id)).sort();
+      // The layers that link, each once: a second link from the same one is nothing new to the card.
+      return linksOn(page).filter((l) => !e.ids.has(l.from.id) && l.to.some((id) => e.ids.has(id)) && !ours(l.from.id)).map((l) => l.from.id).sort();
     },
   }));
 }
@@ -363,7 +367,13 @@ export async function applySwap(t: SwapTarget, consent: () => void, changes: Cha
   t.made = inst.id;
   let flow: Awaited<ReturnType<typeof giveReactions>>;
   const applied: AppliedWrite = { id: inst.id, swapped: t.node.id, carried: t.plan.carried.length, lost: t.plan.lost.length };
-  changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) { const page = pageHolding(inst); takeBack([inst], ours); dropFlow(page, flow); } });
+  changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) {
+    const page = pageHolding(inst);
+    takeBack([inst], ours);
+    // The instance is gone by now: a flow Figma will not let go of is said, never passed over.
+    try { dropFlow(page, flow); } catch (e) { return "the flow '" + (flow ? flow.name : "") + "' Figma started for " + label(t.node) + " could not be taken back: " + errMsg(e); }
+    return undefined;
+  } });
   parent.insertChild(parent.children.indexOf(t.node), inst);
   if (Object.keys(t.props).length) inst.setProperties(t.props);
   for (const o of t.overrides) {

@@ -356,6 +356,22 @@ export const cases: Case[] = [{
     await again(w, [{ op: "replaceWithInstance", nodeId: String(copy.id), component: "Pellet" }], () => { button.reactions = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: String(copy.id), navigation: "NAVIGATE", transition: null }] }]; }, "a link wired to a layer to be replaced", "a prototype link to 'Pellet copy'");
     const linked = [...w.posted].reverse().find((m) => m.type === "review")?.lines?.[0];
     ok(`[COMPARE] …the card now names the link (${linked ? lineText({ ...linked, ops: [] }) : "none"})`, copy.removed !== true && !!linked && lineText({ ...linked, ops: [] }).includes("the prototype link to it from 'Button'"));
+    // …and one wired while the approved swap runs (as the instance is given its own links): the new card names it too.
+    const late = w.figma.createFrame?.(), other = w.figma.createFrame?.();
+    if (!late || !other) throw new Error("no createFrame");
+    late.name = "Late copy"; other.name = "Menu";
+    const to = (n: FakeNode): unknown[] => [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: String(n.id), navigation: "NAVIGATE", transition: null }] }];
+    late.reactions = to(button);
+    const during = await carded(w, [{ op: "replaceWithInstance", nodeId: String(late.id), component: "Pellet" }]);
+    w.hooks.onReactions = async () => { w.hooks.onReactions = undefined; other.reactions = to(late); };
+    await press(w, during.card, "apply");
+    const renewed = [...w.posted].reverse().find((m) => m.type === "review")?.lines?.[0];
+    ok(`[COMPARE] a link wired while the swap runs: put back, and the new card names it (${renewed ? lineText({ ...renewed, ops: [] }) : "none"})`,
+      late.removed !== true && stateOf(w)?.state === "waiting" && !!renewed && lineText({ ...renewed, ops: [] }).includes("the prototype link to it from 'Menu'"));
+    other.reactions = [...to(late), ...to(late)];
+    await press(w, during.card, "apply");
+    const swappedNow = await during.reply;
+    ok(`[COMPARE] a second link from the same layer is nothing new: applied (${JSON.stringify(swappedNow)})`, swappedNow.ok && late.removed === true);
     // Every change waits now: a layer that joins a main component while its card is up is a source edit the card never said.
     const built = await send(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Tile", children: [{ name: "Inside" }] } }, { op: "createTree", tree: { name: "Holder", children: [{ name: "Loose" }] } }]);
     if (!built.ok) throw new Error(built.error);

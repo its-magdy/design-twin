@@ -17494,7 +17494,10 @@
     }
   }
   var isBox = (n) => n.type === "FRAME" || n.type === "GROUP" || n.type === "COMPONENT" || n.type === "INSTANCE";
-  var linksOf = (n) => "reactions" in n && n.reactions ? n.reactions : [];
+  function linksOf(n) {
+    const own4 = "reactions" in n ? n.reactions : null;
+    return own4 || [];
+  }
   var sameLinks = (a, b) => JSON.stringify(writableReactions(linksOf(a))) === JSON.stringify(writableReactions(linksOf(b)));
   function goesTo(list) {
     const out = [];
@@ -17562,7 +17565,7 @@
       who: "a prototype link to " + e.names.join(" or ") + (e.targets.length > e.names.length ? " or another layer it replaces" : ""),
       read: () => {
         const ours = (id) => e.targets.some((t) => t.made !== void 0 && (id === t.made || id.indexOf("I" + t.made + ";") === 0));
-        return linksOn(page).filter((l) => !e.ids.has(l.from.id) && !ours(l.from.id)).flatMap((l) => l.to.filter((id) => e.ids.has(id)).map((id) => l.from.id + " " + id)).sort();
+        return linksOn(page).filter((l) => !e.ids.has(l.from.id) && l.to.some((id) => e.ids.has(id)) && !ours(l.from.id)).map((l) => l.from.id).sort();
       }
     }));
   }
@@ -17798,7 +17801,12 @@
     changes.push({ applied, kind: "created node", what: "the instance '" + inst.name + "' (" + inst.id + ") made for " + label7(t.node), on: inst, made: true, owns: [inst], restore(_allowed, ours) {
       const page = pageHolding(inst);
       takeBack([inst], ours);
-      dropFlow(page, flow);
+      try {
+        dropFlow(page, flow);
+      } catch (e) {
+        return "the flow '" + (flow ? flow.name : "") + "' Figma started for " + label7(t.node) + " could not be taken back: " + errMsg(e);
+      }
+      return void 0;
     } });
     parent.insertChild(parent.children.indexOf(t.node), inst);
     if (Object.keys(t.props).length) inst.setProperties(t.props);
@@ -21217,7 +21225,12 @@
         for (const e of expect.values.values()) if (e.had && touchedSince(feed.seq, feed.at + FEED_LAG_MS, e.had) && (changed || []).indexOf(e.who) < 0) changed = (changed || []).concat(e.who);
       }
       if (!changed && !skip) guardWith(values2.values(), expect.loose);
-      return changed ? { changed, values: values2, view: (await readCard()).view } : null;
+      if (!changed) return null;
+      if (swaps.targets.size) for (const [i, now] of (await resolveSwapOps(list)).targets) {
+        const t = swaps.targets.get(i);
+        if (t) t.plan = now.plan;
+      }
+      return { changed, values: values2, view: (await readCard()).view };
     };
     if (mode === "submit" && list.length) {
       const [values2, { view: view2, wait }] = await Promise.all([fileValues(list, targets), readCard()]);
