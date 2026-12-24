@@ -83,6 +83,10 @@ const BUILDS: Record<string, Build> = {
   slip499: { icon: "cross.svg", turn: "rotate:4.99deg" },
   boldGone: { bold: "/gone.ttf" },
   bareTick: { tick: "" },
+  five: { icon: "cross.svg", turn: "transform:rotate(5deg)" },
+  drawnTick: { tick: "<style>label::after{content:'';position:absolute;inset:0;background:#112233}</style>" },
+  // the <body> is the scroller, lower than the window
+  bodyScroll: { wrap: "opacity:0", script: "document.documentElement.style.overflow='hidden';document.body.style.cssText='margin:0;height:16px;overflow-y:auto'; new IntersectionObserver((es, o) => { for (const e of es) if (e.isIntersecting) { e.target.style.opacity = 1; o.disconnect(); } }).observe(document.querySelector('[data-dt-node=\"60:3\"]').parentElement)" },
   faded: { wrap: "opacity:0" },
   collapsed: { wrap: "height:0;overflow:hidden" },
   collapsedText: { title: "height:0;overflow:hidden" },
@@ -151,7 +155,8 @@ check(`a web font whose file for one character failed, beside one that loaded: a
 check("a wrong icon turned by 4.99°: still a high delta", delta("slip499", "60:6", "asset identity")?.severity === "high");
 check("a web font that fails only in the hover state the layer is drawn in: a delta on it, measured hovered", of("boldGone").deltas.map((d) => `${d.nodeId} ${d.field}`).join() === "60:12 font-family");
 check("a native checkbox at opacity 0 with nothing drawn for it: not measured (over a drawn one it is measured: every right page here)", missing("bareTick") === "60:13");
-check("a panel that shows once it was scrolled to is scrolled to", clean("scrolled"));
+check("a panel that shows once it was scrolled to is scrolled to (the document, or a low <body> that scrolls)", clean("scrolled") && clean("bodyScroll"));
+check("a native checkbox over a box its label generates (::after): measured", clean("drawnTick"));
 check("tagged layers under opacity 0: not measured, the reason says so", missing("faded") === "60:3 60:4" && of("faded").notMeasured.every((n) => /none showing .*opacity 0/.test(n.why)) && of("faded").verdict !== "pass");
 check("tagged layers under a collapsed box that clips: not measured, the reason says so", missing("collapsed") === "60:3 60:4" && of("collapsed").notMeasured.every((n) => /collapsed box/.test(n.why)) && of("collapsed").verdict !== "pass");
 check("a text whose own box is collapsed and clips: not measured", missing("collapsedText") === "60:2" && of("collapsedText").verdict !== "pass");
@@ -164,6 +169,6 @@ check("a font the page does not declare and the machine lacks: unverifiable, one
   solo.length === 1 && solo[0]?.nodeId === "60:10" && /declares no @font-face/.test(solo[0].why));
 check("a wrong icon turned by 2°: a high delta", delta("slip", "60:6", "asset identity")?.severity === "high" && of("slip").verdict === "fail");
 const byEye = (v: string): boolean => of(v).deltas.length === 0 && of(v).unverifiable.some((u) => u.nodeId === "60:6" && u.field === "asset identity" && /by eye/.test(u.why));
-check("a wrong icon turned half way round may be the designed picture, and the right one turned may not: both to check by eye", byEye("wrongTurned") && byEye("rightTurned"));
+check("a wrong icon turned half way round may be the designed picture, and the right one turned may not: both to check by eye", byEye("wrongTurned") && byEye("five") && byEye("rightTurned"));
 finish();
 report();

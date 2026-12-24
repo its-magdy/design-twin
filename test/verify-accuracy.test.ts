@@ -67,6 +67,13 @@ console.log("Design values nothing compares are listed:");
   check(`[uncompared] a fixed background beside a listed fill counts as fixed, not as excluded (${JSON.stringify(now.against?.deltas)})`, now.against?.deltas?.fixed === 1 && now.against.deltas.nowUnverifiable === undefined);
 }
 
+{
+  const e = expect1([text("7:1", "One", "a", TXT), text("7:2", "Two", "b", TXT), text("7:3", "Three", "c", TXT)]);
+  const drawn = (id: string, family: string | null): MeasuredNode => node(id, { fontFamily: "Inter, serif", fontDrawn: family === null ? null : { family, why: "missing" } });
+  const rows = compare(e, measured([drawn("7:1", "Times"), drawn("7:2", "Arial"), drawn("7:3", null)])).unverifiable.filter((u) => u.field === "font-family");
+  check(`a font no text could be drawn with: one row, with the count and every font drawn instead (${rows.map((r) => r.why).join(" | ")})`, rows.length === 1 && /and 1 more are drawn with Times, Arial:/.test(rows[0]?.why ?? ""));
+}
+
 console.log("Extra characters after the designed words:");
 {
   const e = expect1([text("9:1", "Count", "25", TXT), text("9:2", "Sort", "Name", TXT), text("9:3", "Grade", "A", TXT)]);

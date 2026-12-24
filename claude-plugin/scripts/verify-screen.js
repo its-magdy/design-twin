@@ -6792,9 +6792,11 @@ function fontAsDrawn(cx, n, s, want) {
   }
   if (fd.why !== "loading" && fd.why !== "missing") return;
   cx.fieldsChecked--;
-  const key = `${normFamily(want)}\0${fd.family}\0${fd.why}`, row = cx.fontsNotDrawn.get(key);
-  if (row) row.more++;
-  else cx.fontsNotDrawn.set(key, { spec: n.spec, label: s.label, want, drawn: fd.family, why: fd.why, more: 0 });
+  const key = `${normFamily(want)}\0${fd.why}`, row = cx.fontsNotDrawn.get(key);
+  if (row) {
+    row.more++;
+    row.drawn.add(fd.family);
+  } else cx.fontsNotDrawn.set(key, { spec: n.spec, label: s.label, want, drawn: /* @__PURE__ */ new Set([fd.family]), why: fd.why, more: 0 });
 }
 function fontsNotDrawnRows(cx) {
   for (const f of cx.fontsNotDrawn.values()) cx.unverifiable.push({
@@ -6802,7 +6804,7 @@ function fontsNotDrawnRows(cx) {
     name: f.spec.name,
     field: f.label,
     expected: f.want,
-    why: `the CSS names it first, but this text${f.more ? ` and ${f.more} more` : ""} ${f.more ? "are" : "is"} drawn with ${f.drawn}: ${f.why === "loading" ? "the web font was still loading when measured \u2014 measure again" : "the page declares no @font-face for it (did its font stylesheet load?) and the machine that measured has no such font \u2014 load the font, or check on one that has it"}`
+    why: `the CSS names it first, but this text${f.more ? ` and ${f.more} more` : ""} ${f.more ? "are" : "is"} drawn with ${[...f.drawn].join(", ")}: ${f.why === "loading" ? "the web font was still loading when measured \u2014 measure again" : "the page declares no @font-face for it (did its font stylesheet load?) and the machine that measured has no such font \u2014 load the font, or check on one that has it"}`
   });
 }
 var COMPARE = {

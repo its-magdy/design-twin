@@ -54,12 +54,17 @@ const STAND_INS: Readonly<Record<string, readonly string[]>> = {
 /** CSS's own family names: the platform picks the font, so whichever it draws is right. */
 const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/;
 /** One @font-face of the page (FontFace): its family, the characters it is for, and whether its file loaded. */
-export interface DeclaredFace { family: string; status: string; unicodeRange?: string; weight?: string }
+export interface DeclaredFace { family: string; status: string; unicodeRange?: string; weight?: string; style?: string }
 /** is a character in a face's unicode-range ("U+0-FF, U+131, U+4??"; absent: every character) */
 const covers = (f: DeclaredFace, cp: number): boolean => !f.unicodeRange || f.unicodeRange.split(",").some((r) => {
   const m = /^\s*u\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(r), from = m?.[1];
   return from !== undefined && cp >= parseInt(from.replace(/\?/g, "0"), 16) && cp <= parseInt(m?.[2] ?? from.replace(/\?/g, "f"), 16);
 });
+/** The faces CSS picks for a slant, before the weight: a slanted face for a slanted text, an upright one for an upright, the others when it has none */
+function facesOfStyle(faces: readonly DeclaredFace[], style: string): readonly DeclaredFace[] {
+  const slanted = (s: string | undefined): boolean => /^(italic|oblique)/.test(s ?? ""), own = faces.filter((f) => slanted(f.style) === slanted(style));
+  return own.length ? own : faces;
+}
 /** The faces CSS picks for a weight (CSS Fonts 4 §5.2: a face whose range holds it, else the nearest — for 400–500 up to 500
  *  first, then lighter, then bolder; lighter first below 400, bolder first above 500). A failed face is still the one picked. */
 function facesOfWeight(faces: readonly DeclaredFace[], weight: number | null): readonly DeclaredFace[] {
@@ -78,8 +83,8 @@ function facesOfWeight(faces: readonly DeclaredFace[], weight: number | null): r
 /** Is a text whose CSS names `family` first drawn with another font, and why? null: it is drawn with it, or nothing says it is
  *  not — a face that loaded, or was never asked for, but holds none of these characters (an arrow, another script) is no
  *  fault of the page. `faces`: the page's @font-face rules (document.fonts). A web font's own name in the file need not be the
- *  CSS one, so only its being a web font counts. `weight`: the text's computed font-weight. */
-export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], drawn: readonly PlatformFont[], text: string, weight: number | null = null): FontDrawn | null {
+ *  CSS one, so only its being a web font counts. `weight`, `style`: the text's computed font-weight and font-style. */
+export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], drawn: readonly PlatformFont[], text: string, weight: number | null = null, style = "normal"): FontDrawn | null {
   const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
   const want = plain(family), css = normFamily(family) ?? "";
   if (!fonts.length || GENERIC.test(css)) return null;
@@ -87,7 +92,7 @@ export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], dra
   const others = fonts.filter((d) => !named(d));
   if (!others.length) return null;
   const chars = [...new Set(text)].filter((c) => c.trim() !== "").map((c) => c.codePointAt(0) ?? 0);
-  const own = facesOfWeight(faces.filter((f) => normFamily(f.family) === css), weight);
+  const own = facesOfWeight(facesOfStyle(faces.filter((f) => normFamily(f.family) === css), style), weight);
   const has = (status: string, cp: number): boolean => own.some((f) => f.status === status && covers(f, cp));
   const by = [...new Set(others.map((d) => d.familyName))].join(", ");
   // characters only a face that did not load is for: they are drawn with something else, whatever draws the rest

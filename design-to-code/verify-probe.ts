@@ -720,7 +720,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       let left = unshown;
       const appear = async (): Promise<void> => { for (const until = Date.now() + APPEAR_MS; left && Date.now() < until;) { await sleep(APPEAR_POLL_MS); collected = await collect(); left = notShowing(specs, collected.tagged).length; } };
       await appear();
-      if (left && (await page.evaluate(scrollThrough, { capMs: SCROLL_CAP_MS })).height > o.viewport.h + 1) await appear();
+      if (left) { await page.evaluate(scrollThrough, { capMs: SCROLL_CAP_MS }); await appear(); }
       if (left < unshown) { await sleep(QUIET_MS); collected = await collect(); }
     }
     if (o.tags && collected.pathTags) o.tags.result = { found: collected.pathTags.found, missing: collected.pathTags.missing };
@@ -901,8 +901,8 @@ async function readFontsDrawn(page: Page, items: ReadonlyArray<{ spec: VerifySpe
     && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles }] : []));
   if (!texts.length) return;
   const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
-  const faces = await page.evaluate(declaredFonts, null);
-  for (const t of texts) t.styles.fontDrawn = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], typeof t.styles.text === "string" ? t.styles.text : "", normWeight(t.styles.fontWeight));
+  const { faces, styles } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  for (const [i, t] of texts.entries()) t.styles.fontDrawn = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], typeof t.styles.text === "string" ? t.styles.text : "", normWeight(t.styles.fontWeight), styles[i]);
 }
 
 /** hover for a drawn hover state. A spec whose state is its owner's (drawnStateFrom — a control in a row drawn

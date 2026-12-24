@@ -176,14 +176,18 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     }
     return false;
   };
-  // is a form control at opacity 0 laid over what is drawn for it: a visible element beside it that its box meets, or its
-  // parent's own border or background, about its size
+  // is a form control at opacity 0 laid over what is drawn for it: a visible element beside it that its box meets, a
+  // generated box (label::after) on its parent or beside it, or its parent's own border or background, about its size
   const overlays = (el: PageElement): boolean => {
     const parent = el.parentElement;
     if (!parent || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || faint(parent)) return false;
     const r = el.getBoundingClientRect();
     const meets = (e: PageElement): boolean => { const q = e.getBoundingClientRect(); return q.width > 0 && q.height > 0 && q.x < r.right && q.right > r.x && q.y < r.bottom && q.bottom > r.y; };
-    if (Array.from(parent.querySelectorAll("*")).some((e) => e !== el && meets(e) && dt.visible(e) && !faint(e))) return true;
+    const generated = (e: PageElement): boolean => ["::before", "::after"].some((ps) => {
+      const s = getComputedStyle(e, ps), v = (k: string): string => s.getPropertyValue(k).trim();
+      return !/^(none|normal)?$/.test(v("content")) && v("display") !== "none" && v("visibility") === "visible" && Number(v("opacity")) !== 0;
+    });
+    if (generated(parent) || Array.from(parent.querySelectorAll("*")).some((e) => e !== el && dt.visible(e) && !faint(e) && (meets(e) || generated(e)))) return true;
     const q = parent.getBoundingClientRect();
     return Math.abs(q.width - r.width) <= 8 && Math.abs(q.height - r.height) <= 8
       && (alphaOf(css(parent, "background-color")) > 0 || !/^(none)?$/.test(css(parent, "background-image")) || (parseFloat(css(parent, "border-top-width")) > 0 && alphaOf(css(parent, "border-top-color")) > 0));
@@ -772,7 +776,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       /** in SVG, not HTML (inside a <foreignObject>): transformed although its display is `inline` */
       const inSvg = (p: PageElement): boolean => { const o = p.closest("svg, foreignObject"); return o !== null && (o === p || o.tagName.toLowerCase() === "svg"); };
       const drawn = (p: PageElement): boolean => p !== root && p.hasAttribute("transform") && root.contains(p);
-      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]: M3): number => Math.floor(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 18000 / Math.PI + 0.0001) / 100;
+      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]: M3): number => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 18000 / Math.PI) / 100;
       const seen = (e: PageElement): number | null => {
         let all: M3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         for (let p: PageElement | null = e; p; p = dt.parent(p)) {
@@ -932,11 +936,12 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
 }
 
 // ---------------------------------------------------------------- the page's web fonts
-/** In the page: every @font-face it declares, the characters it is for and whether its file loaded. SELF-CONTAINED. */
-export function declaredFonts(_arg: null): Array<{ family: string; status: string; unicodeRange: string; weight: string }> {
-  const out: Array<{ family: string; status: string; unicodeRange: string; weight: string }> = [];
-  if (document.fonts) document.fonts.forEach((f) => { out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight }); });
-  return out;
+/** In the page: every @font-face it declares (what it is for, whether its file loaded), and the computed font-style of the
+ *  element at each path. SELF-CONTAINED. */
+export function declaredFonts(paths: string[]): { faces: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }>; styles: string[] } {
+  const out: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }> = [];
+  if (document.fonts) document.fonts.forEach((f) => { out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style }); });
+  return { faces: out, styles: paths.map((p) => { const e = window.__dt.find(p); return e ? getComputedStyle(e).getPropertyValue("font-style").trim() : "normal"; }) };
 }
 
 // ---------------------------------------------------------------- owner hover

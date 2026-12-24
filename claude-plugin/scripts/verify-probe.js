@@ -365,6 +365,10 @@ var covers = (f, cp) => !f.unicodeRange || f.unicodeRange.split(",").some((r) =>
   const m = /^\s*u\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(r), from = m?.[1];
   return from !== void 0 && cp >= parseInt(from.replace(/\?/g, "0"), 16) && cp <= parseInt(m?.[2] ?? from.replace(/\?/g, "f"), 16);
 });
+function facesOfStyle(faces, style) {
+  const slanted = (s) => /^(italic|oblique)/.test(s ?? ""), own = faces.filter((f) => slanted(f.style) === slanted(style));
+  return own.length ? own : faces;
+}
 function facesOfWeight(faces, weight) {
   if (weight === null) return faces;
   const range = (f) => {
@@ -380,7 +384,7 @@ function facesOfWeight(faces, weight) {
   const best = Math.min(...faces.map(rank));
   return faces.filter((f) => rank(f) === best);
 }
-function fontNotDrawn(family, faces, drawn, text, weight = null) {
+function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal") {
   const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
   const want = plain(family), css = normFamily(family) ?? "";
   if (!fonts.length || GENERIC.test(css)) return null;
@@ -391,7 +395,7 @@ function fontNotDrawn(family, faces, drawn, text, weight = null) {
   const others = fonts.filter((d) => !named(d));
   if (!others.length) return null;
   const chars = [...new Set(text)].filter((c) => c.trim() !== "").map((c) => c.codePointAt(0) ?? 0);
-  const own = facesOfWeight(faces.filter((f) => normFamily(f.family) === css), weight);
+  const own = facesOfWeight(facesOfStyle(faces.filter((f) => normFamily(f.family) === css), style), weight);
   const has = (status, cp) => own.some((f) => f.status === status && covers(f, cp));
   const by = [...new Set(others.map((d) => d.familyName))].join(", ");
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
@@ -475,7 +479,11 @@ function collectCandidates(input) {
       const q2 = e.getBoundingClientRect();
       return q2.width > 0 && q2.height > 0 && q2.x < r.right && q2.right > r.x && q2.y < r.bottom && q2.bottom > r.y;
     };
-    if (Array.from(parent.querySelectorAll("*")).some((e) => e !== el && meets(e) && dt.visible(e) && !faint(e))) return true;
+    const generated = (e) => ["::before", "::after"].some((ps) => {
+      const s = getComputedStyle(e, ps), v = (k) => s.getPropertyValue(k).trim();
+      return !/^(none|normal)?$/.test(v("content")) && v("display") !== "none" && v("visibility") === "visible" && Number(v("opacity")) !== 0;
+    });
+    if (generated(parent) || Array.from(parent.querySelectorAll("*")).some((e) => e !== el && dt.visible(e) && !faint(e) && (meets(e) || generated(e)))) return true;
     const q = parent.getBoundingClientRect();
     return Math.abs(q.width - r.width) <= 8 && Math.abs(q.height - r.height) <= 8 && (alphaOf2(css(parent, "background-color")) > 0 || !/^(none)?$/.test(css(parent, "background-image")) || parseFloat(css(parent, "border-top-width")) > 0 && alphaOf2(css(parent, "border-top-color")) > 0);
   };
@@ -1019,7 +1027,7 @@ function measureElements(input) {
         return o !== null && (o === p || o.tagName.toLowerCase() === "svg");
       };
       const drawn = (p) => p !== root && p.hasAttribute("transform") && root.contains(p);
-      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]) => Math.floor(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 18e3 / Math.PI + 1e-4) / 100;
+      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]) => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 18e3 / Math.PI) / 100;
       const seen = (e) => {
         let all = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         for (let p = e; p; p = dt.parent(p)) {
@@ -1228,12 +1236,15 @@ function measureElements(input) {
     return res;
   });
 }
-function declaredFonts(_arg) {
+function declaredFonts(paths) {
   const out = [];
   if (document.fonts) document.fonts.forEach((f) => {
-    out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight });
+    out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style });
   });
-  return out;
+  return { faces: out, styles: paths.map((p) => {
+    const e = window.__dt.find(p);
+    return e ? getComputedStyle(e).getPropertyValue("font-style").trim() : "normal";
+  }) };
 }
 function freeHoverPoint(arg) {
   const INTERACTIVE = "a, button, input, select, textarea, [role=button], [role=link], [role=checkbox], [tabindex]:not([tabindex='-1'])";
@@ -8741,7 +8752,10 @@ async function pass(page, log, o) {
         }
       };
       await appear();
-      if (left && (await page.evaluate(scrollThrough, { capMs: SCROLL_CAP_MS })).height > o.viewport.h + 1) await appear();
+      if (left) {
+        await page.evaluate(scrollThrough, { capMs: SCROLL_CAP_MS });
+        await appear();
+      }
       if (left < unshown) {
         await sleep7(QUIET_MS);
         collected = await collect();
@@ -8928,11 +8942,11 @@ async function pass(page, log, o) {
   }
 }
 async function readFontsDrawn(page, items) {
-  const texts = items.flatMap(({ spec, path: p, styles }) => spec.type === "TEXT" && spec.fontFamily !== void 0 && typeof styles.fontFamily === "string" && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles }] : []);
+  const texts = items.flatMap(({ spec, path: p, styles: styles2 }) => spec.type === "TEXT" && spec.fontFamily !== void 0 && typeof styles2.fontFamily === "string" && normFamily(styles2.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles: styles2 }] : []);
   if (!texts.length) return;
   const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
-  const faces = await page.evaluate(declaredFonts, null);
-  for (const t of texts) t.styles.fontDrawn = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], typeof t.styles.text === "string" ? t.styles.text : "", normWeight(t.styles.fontWeight));
+  const { faces, styles } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  for (const [i, t] of texts.entries()) t.styles.fontDrawn = fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], typeof t.styles.text === "string" ? t.styles.text : "", normWeight(t.styles.fontWeight), styles[i]);
 }
 async function hoverDrawnState(page, spec, m, own, byTag) {
   const oh = ownerHover(spec, m, byTag);
