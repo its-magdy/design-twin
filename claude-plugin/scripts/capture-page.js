@@ -246,8 +246,8 @@ function installPageRuntime() {
     const OWN_WORK_CAP = 2e4;
     const tick = () => ++work > OWN_WORK_CAP;
     const inCtl = chain((p) => p === ctl);
-    const outOfFlow = (e, pseudo = null) => /^(absolute|fixed)$/.test(css(e, "position", pseudo));
-    const faded = chain((p) => css(p, "opacity") === "0" && outOfFlow(p));
+    const outOfFlow2 = (e, pseudo = null) => /^(absolute|fixed)$/.test(css(e, "position", pseudo));
+    const faded = chain((p) => css(p, "opacity") === "0" && outOfFlow2(p));
     const boxed = (e) => {
       let p = e;
       while (p && css(p, "display") === "contents") p = up(p);
@@ -350,7 +350,7 @@ function installPageRuntime() {
       const host = boxed(e) ?? e;
       for (const ps of ["::before", "::after"]) {
         const c = css(e, "content", ps);
-        if (!c || c === "none" || c === "normal" || css(e, "display", ps) === "none" || /^(hidden|collapse)$/.test(css(e, "visibility", ps)) || css(e, "opacity", ps) === "0" && outOfFlow(e, ps)) continue;
+        if (!c || c === "none" || c === "normal" || css(e, "display", ps) === "none" || /^(hidden|collapse)$/.test(css(e, "visibility", ps)) || css(e, "opacity", ps) === "0" && outOfFlow2(e, ps)) continue;
         const str3 = /^"([\s\S]*)"$/.exec(c) ?? /^'([\s\S]*)'$/.exec(c);
         const s = str3 ? str3[1] ?? "" : null;
         const fill = !clear(css(e, "background-color", ps));
@@ -694,13 +694,15 @@ function walkCapture(input) {
   const NO_BOX = /^(script|style|template|head|meta|link|title|noscript|base)$/;
   const REPLACED = /^(img|svg|video|canvas|iframe|embed|object|input|select|textarea|button|picture|audio|math)$/;
   const TEXT_FIELD = /^(text|search|email|url|tel|number|password)$/;
+  const assignedOf = (e) => e.tagName.toLowerCase() === "slot" && e.assignedNodes ? e.assignedNodes() : [];
+  const flatElsewhere = (e) => !!e.shadowRoot || assignedOf(e).length > 0;
   const inlineMemo = /* @__PURE__ */ new Map();
   const isInline = (e) => {
     const known2 = inlineMemo.get(e);
     if (known2 !== void 0) return known2;
     const tag = e.tagName.toLowerCase();
     let ok = tag === "br" || tag === "wbr";
-    if (!ok && !REPLACED.test(tag) && !NO_BOX.test(tag) && !mapped(e)) {
+    if (!ok && !REPLACED.test(tag) && !NO_BOX.test(tag) && !mapped(e) && !flatElsewhere(e)) {
       const d = getComputedStyle(e).getPropertyValue("display").trim();
       ok = (d === "inline" || d === "contents") && Array.from(e.children).every((c) => isInline(c));
     }
@@ -715,10 +717,12 @@ function walkCapture(input) {
     }
     return Math.max(1, tops.length);
   };
-  const rangeBox = (first, last) => {
+  const rangeBox = (first, last, at2 = null, before = false) => {
     const range = document.createRange();
     range.setStartBefore(first);
     range.setEndAfter(last);
+    if (at2 && before) range.setEnd(at2.node, at2.offset);
+    else if (at2) range.setStart(at2.node, at2.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
     return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
@@ -728,8 +732,21 @@ function walkCapture(input) {
     const v = s.getPropertyValue("visibility").trim();
     return v !== "hidden" && v !== "collapse";
   };
+  let cut = null;
+  const charsOf = (n) => {
+    const v = n.nodeValue || "";
+    if (!cut) return v;
+    if (n === cut.node) {
+      cut.passed = true;
+      return cut.before ? v.slice(0, cut.offset) : v.slice(cut.offset);
+    }
+    return cut.passed === cut.before ? "" : v;
+  };
   const drawnChars = (n, shown, br) => {
-    if (n.nodeType === 3) return shown ? n.nodeValue || "" : "";
+    if (n.nodeType === 3) {
+      const v = charsOf(n);
+      return shown ? v : "";
+    }
     if (n.nodeType !== 1) return "";
     const el = n;
     const s = getComputedStyle(el);
@@ -747,28 +764,36 @@ function walkCapture(input) {
   const drawsShadow = (v) => {
     const t = v.trim();
     if (!t || t === "none") return false;
-    const parts = [];
-    let depth = 0, cur = "";
-    for (const ch of t) {
-      if (ch === "(") depth++;
-      else if (ch === ")") depth = Math.max(0, depth - 1);
-      if (ch === "," && depth === 0) {
-        parts.push(cur);
-        cur = "";
-      } else cur += ch;
-    }
-    parts.push(cur);
-    return parts.some((p) => !/rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(p) && !/transparent/.test(p));
+    return listOf(t).some((p) => !/rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(p) && !/transparent/.test(p));
   };
   const pseudoContent = (e, which) => {
     const c = getComputedStyle(e, which).getPropertyValue("content").trim();
     return c !== "" && c !== "none" && c !== "normal";
   };
-  const urlsOf = (v) => {
-    const out = [];
-    const re = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/g;
-    for (let m = re.exec(v); m; m = re.exec(v)) out.push(m[1] || m[2] || m[3] || "");
-    return out.filter((u) => u !== "");
+  const listOf = (v) => {
+    const parts = [];
+    let depth = 0, quote = "", cur = "";
+    for (const ch of v) {
+      if (quote) {
+        if (ch === quote) quote = "";
+      } else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "(") depth++;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+      if (ch === "," && depth === 0 && !quote) {
+        parts.push(cur.trim());
+        cur = "";
+      } else cur += ch;
+    }
+    parts.push(cur.trim());
+    return parts;
+  };
+  const backgroundsOf = (image, size2, repeat) => {
+    const sizes = listOf(size2), repeats2 = listOf(repeat);
+    return listOf(image).flatMap((layer, i) => {
+      const m = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)$/.exec(layer);
+      const url = m ? m[1] || m[2] || m[3] || "" : "";
+      return url ? [{ url, size: sizes[i % sizes.length] || "auto", repeat: repeats2[i % repeats2.length] || "repeat" }] : [];
+    });
   };
   const tracks = (v) => {
     const t = v.replace(/\[[^\]]*\]/g, " ").trim();
@@ -885,8 +910,8 @@ function walkCapture(input) {
     let control = null;
     if (tag === "input" || tag === "textarea" || tag === "select") {
       const c = dt.controlText(e);
-      if (c !== null && "text" in c && c.text.trim()) control = { text: c.text, placeholder: false };
-      else if (e.getAttribute("placeholder")) control = { text: e.getAttribute("placeholder") || "", placeholder: true };
+      if (c !== null && "text" in c && c.text.trim()) control = { text: c.text, placeholder: false, multiline: tag === "textarea" };
+      else if (e.getAttribute("placeholder")) control = { text: e.getAttribute("placeholder") || "", placeholder: true, multiline: tag === "textarea" };
     }
     const dropped = [];
     if (drawsShadow(get("box-shadow"))) dropped.push("shadow");
@@ -920,9 +945,7 @@ function walkCapture(input) {
       columnGap: pxOrNull(get("column-gap")),
       clip: /hidden|clip|auto|scroll/.test(ov) && tag !== "html" && tag !== "body",
       objectFit: get("object-fit"),
-      backgroundImages: urlsOf(bgImage),
-      backgroundSize: get("background-size"),
-      backgroundRepeat: get("background-repeat"),
+      backgroundImages: backgroundsOf(bgImage, get("background-size"), get("background-repeat")),
       fontStyle: get("font-style"),
       textAlign: get("text-align"),
       textDecoration: get("text-decoration-line"),
@@ -934,6 +957,121 @@ function walkCapture(input) {
       dropped,
       children: []
     };
+  };
+  const skipsContent = (e) => {
+    const s = getComputedStyle(e);
+    return s.getPropertyValue("content-visibility").trim() === "hidden" && s.getPropertyValue("display").trim() !== "inline";
+  };
+  const closed = (e) => e.tagName.toLowerCase() === "details" && e.open === false;
+  const escaping = (box, from) => Array.from(from.children).flatMap((c) => {
+    const pos = getComputedStyle(c).getPropertyValue("position").trim();
+    let out = false;
+    if (pos === "absolute") out = !!c.offsetParent && c.offsetParent !== box && !box.contains(c.offsetParent);
+    else if (pos === "fixed") {
+      out = true;
+      for (let p = c.parentElement; p; p = p === box ? null : p.parentElement) if (getComputedStyle(p).getPropertyValue("transform").trim() !== "none") out = false;
+    }
+    return out ? [c] : [...escaping(box, c), ...c.shadowRoot ? escaping(box, c.shadowRoot) : []];
+  });
+  const cutAfter = (e) => {
+    const s = getComputedStyle(e);
+    const clamp2 = parseInt(s.getPropertyValue("-webkit-line-clamp"), 10);
+    if (clamp2 > 0 && s.getPropertyValue("overflow-y").trim() !== "visible" && e.scrollHeight > e.clientHeight + 1) return clamp2;
+    return s.getPropertyValue("text-overflow").trim() === "ellipsis" && s.getPropertyValue("overflow-x").trim() !== "visible" && e.scrollWidth > e.clientWidth ? 1 : null;
+  };
+  const px = (s, p) => parseFloat(s.getPropertyValue(p)) || 0;
+  const SYMBOLS = { disc: "\u2022", circle: "\u25E6", square: "\u25AA", "disclosure-closed": "\u25B8", "disclosure-open": "\u25BE" };
+  const ordinal = (e) => {
+    const list = e.parentElement;
+    if (!list) return 1;
+    const items = Array.from(list.children).filter((c) => getComputedStyle(c).getPropertyValue("display").trim().indexOf("list-item") >= 0);
+    const whole = (v) => {
+      const n2 = parseInt(v || "", 10);
+      return Number.isFinite(n2) ? n2 : null;
+    };
+    const down = list.hasAttribute("reversed");
+    let n = whole(list.getAttribute("start")) ?? (down ? items.length : 1);
+    for (const it of items) {
+      n = whole(it.getAttribute("value")) ?? n;
+      if (it === e) return n;
+      n += down ? -1 : 1;
+    }
+    return n;
+  };
+  const letters = (n) => {
+    let out = "";
+    for (let k = n; k > 0; k = Math.floor((k - 1) / 26)) out = String.fromCharCode(97 + (k - 1) % 26) + out;
+    return out;
+  };
+  const roman = (n) => {
+    const table = [[1e3, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"], [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]];
+    let out = "", k = n;
+    for (const [v, r] of table) while (k >= v) {
+      out += r;
+      k -= v;
+    }
+    return out;
+  };
+  const markerOf = (e, cs) => {
+    if (cs.getPropertyValue("display").trim().indexOf("list-item") < 0) return null;
+    const content = getComputedStyle(e, "::marker").getPropertyValue("content").trim();
+    if (content === "none") return null;
+    const quoted = (v) => {
+      const m = /^"((?:[^"\\]|\\.)*)"$/.exec(v);
+      return m ? (m[1] || "").replace(/\\(.)/g, "$1") : null;
+    };
+    if (content !== "" && content !== "normal") {
+      const t2 = quoted(content);
+      return t2 === null ? "unknown" : t2.trim() ? { text: t2, symbol: false } : null;
+    }
+    if (cs.getPropertyValue("list-style-image").trim() !== "none") return "unknown";
+    const type = cs.getPropertyValue("list-style-type").trim();
+    if (type === "none") return null;
+    const own2 = quoted(type);
+    if (own2 !== null) return own2.trim() ? { text: own2, symbol: false } : null;
+    const symbol = SYMBOLS[type];
+    if (symbol) return { text: symbol, symbol: true };
+    const n = ordinal(e);
+    const t = type === "decimal" ? String(n) : type === "decimal-leading-zero" ? (n < 0 ? "-" : "") + (Math.abs(n) < 10 ? "0" : "") + Math.abs(n) : /^(lower|upper)-(alpha|latin)$/.test(type) ? n > 0 ? letters(n) : String(n) : /^(lower|upper)-roman$/.test(type) ? n > 0 && n < 4e3 ? roman(n) : String(n) : null;
+    return t === null ? "unknown" : { text: (type.indexOf("upper") === 0 ? t.toUpperCase() : t) + ". ", symbol: false };
+  };
+  const firstLine2 = (n) => {
+    if (n.nodeType === 3) {
+      if (!(n.nodeValue || "").trim()) return null;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      return Array.from(range.getClientRects()).find((r) => r.width > 0 && r.height > 0) || null;
+    }
+    for (const c of Array.from(n.childNodes)) {
+      const r = firstLine2(c);
+      if (r) return r;
+    }
+    return null;
+  };
+  const marker = (e, cs, el, into) => {
+    const m = markerOf(e, cs);
+    if (m === null) return;
+    const ctx = m === "unknown" ? null : document.createElement("canvas").getContext("2d");
+    if (m === "unknown" || !ctx) {
+      el.dropped.push("list-marker");
+      return;
+    }
+    const ms = getComputedStyle(e, "::marker");
+    const size2 = px(cs, "font-size");
+    ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
+    const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
+    const r = e.getBoundingClientRect();
+    const left = r.left + px(cs, "border-left-width") + px(cs, "padding-left"), right = r.right - px(cs, "border-right-width") - px(cs, "padding-right");
+    const rtl = cs.getPropertyValue("direction").trim() === "rtl";
+    const inside = cs.getPropertyValue("list-style-position").trim() === "inside";
+    const off = m.symbol ? size2 * 0.45 + 7.75 + glyphs / 2 : w;
+    const x = rtl ? inside ? right - glyphs : right + off - glyphs : inside ? left : left - off;
+    const line = firstLine2(e);
+    const h = line ? line.height : size2 * 1.15;
+    const y = line ? line.top : r.top + px(cs, "border-top-width") + px(cs, "padding-top");
+    count2++;
+    if (count2 > input.maxElements) return;
+    into.push({ kind: "run", text: m.text.trim(), rect: { x: r22(x + scrollX), y: r22(y + scrollY), w: r22(Math.max(1, glyphs)), h: r22(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim() } });
   };
   const visit = (e, into) => {
     const tag = e.tagName.toLowerCase();
@@ -968,6 +1106,12 @@ function walkCapture(input) {
         return;
       }
     }
+    const cutsOff = (axis) => display !== "inline" && tag !== "body" && cs.getPropertyValue("overflow-" + axis).trim() !== "visible";
+    if (e.childNodes.length > 0 && (r.h <= 0.5 && cutsOff("y") || r.w <= 0.5 && cutsOff("x"))) {
+      skip("collapsed");
+      for (const c of [...escaping(e, e), ...e.shadowRoot ? escaping(e, e.shadowRoot) : []]) visit(c, into);
+      return;
+    }
     count2++;
     if (count2 > input.maxElements) return;
     const el = element(e, cs);
@@ -976,7 +1120,9 @@ function walkCapture(input) {
       if (id.hit) el.component = { name: id.hit.name, props: id.hit.props, text: childrenText(e), slots: id.hit.slots };
       else if (id.codeName) el.codeName = id.codeName;
     }
-    if (!el.media && !el.component) {
+    if (!el.media && !el.component && (flatElsewhere(e) || closed(e) || skipsContent(e))) {
+      if (!el.control) kids(e, el.children);
+    } else if (!el.media && !el.component) {
       const nodes = Array.from(e.childNodes);
       const inlineOnly = Array.from(e.children).every(isInline);
       const drawn = !el.control && inlineOnly && hidesSome(e) ? drawnText(e) : null;
@@ -985,7 +1131,8 @@ function walkCapture(input) {
       if (!el.control && shown && first && last && inlineOnly) {
         const box = rangeBox(first, last);
         if (box) {
-          el.text = { rect: box.rect, lines: box.lines, mixed: e.children.length > 0 && mixedIn(e), ...drawn !== null ? { drawn } : {} };
+          const cutAt = cutAfter(e);
+          el.text = { rect: box.rect, lines: box.lines, mixed: e.children.length > 0 && mixedIn(e), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
@@ -995,50 +1142,108 @@ function walkCapture(input) {
       count2--;
       return;
     }
+    if (!el.media && !el.component) marker(e, cs, el, into);
     into.push(el);
+  };
+  const wrapsUnder = (nodes, beside, rtl) => {
+    if (!beside) return null;
+    const range = document.createRange();
+    const chars = [];
+    const read = (n) => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "";
+        for (let i = 0; i < v.length; i++) {
+          if (!(v[i] || "").trim()) continue;
+          range.setStart(n, i);
+          range.setEnd(n, i + 1);
+          const r = range.getClientRects()[0];
+          if (r && r.width > 0) chars.push({ node: n, offset: i, r });
+        }
+      } else if (n.nodeType === 1) for (const c of Array.from(n.childNodes)) read(c);
+    };
+    for (const n of nodes) read(n);
+    const first = chars[0];
+    if (!first || first.r.bottom <= beside.top || first.r.top >= beside.bottom || (rtl ? beside.left < first.r.right - 1 : beside.right > first.r.left + 1)) return null;
+    let line = first.r;
+    for (const c of chars) {
+      if (c.r.top < line.top + line.height / 2) continue;
+      line = c.r;
+      if (rtl ? c.r.right > first.r.right + 2 : c.r.left < first.r.left - 2) return c;
+    }
+    return null;
   };
   const kids = (e, into) => {
     let run = [];
-    const flush = () => {
-      if (!run.length) return;
-      const runShown = visible(getComputedStyle(e));
-      const text = collapse(run.map((n) => drawnChars(n, runShown, " ")).join("")).trim();
-      const first = run[0], last = run[run.length - 1];
-      run = [];
-      if (!text || !first || !last) return;
-      const box = rangeBox(first, last);
+    let beside = null;
+    const own2 = getComputedStyle(e);
+    const add = (nodes, from, before) => {
+      const first = nodes[0], last = nodes[nodes.length - 1];
+      if (!first || !last) return;
+      const runShown = visible(own2);
+      cut = from ? { ...from, before, passed: false } : null;
+      const text = collapse(nodes.map((n) => drawnChars(n, runShown, " ")).join("")).trim();
+      cut = null;
+      if (!text) return;
+      const box = rangeBox(first, last, from, before);
       if (!box) return;
+      const out = { kind: "run", text, rect: box.rect, lines: box.lines };
+      if (cutAfter(e) === 1 && box.lines === 1) {
+        const r = e.getBoundingClientRect();
+        const edge = r22(r.left + e.clientLeft + e.clientWidth - px(own2, "padding-right") + scrollX);
+        if (box.rect.x + box.rect.w > edge + 1 && edge - box.rect.x > 1) {
+          out.rect = { ...box.rect, w: r22(edge - box.rect.x) };
+          out.cut = 1;
+        }
+      }
       count2++;
       if (count2 > input.maxElements) return;
-      into.push({ kind: "run", text, rect: box.rect, lines: box.lines });
+      into.push(out);
     };
-    const sr = e.shadowRoot;
-    if (sr) {
-      for (const c of Array.from(sr.children)) visit(c, into);
+    const flush = () => {
+      const nodes = run;
+      run = [];
+      if (!nodes.length) return;
+      const at2 = wrapsUnder(nodes, beside, own2.getPropertyValue("direction").trim() === "rtl");
+      if (at2) {
+        add(nodes, at2, true);
+        add(nodes, at2, false);
+      } else add(nodes, null, false);
+      beside = null;
+    };
+    const boxed = (c) => {
+      flush();
+      const had = into.length;
+      visit(c, into);
+      beside = into.length > had ? c.getBoundingClientRect() : null;
+    };
+    if (skipsContent(e)) {
+      if (dt.shownText(e) || e.children.length) skip("closed or hidden content");
       return;
     }
-    if (e.tagName.toLowerCase() === "slot" && e.assignedElements) {
-      const assigned = e.assignedElements();
-      if (assigned.length) {
-        for (const c of assigned) visit(c, into);
-        return;
-      }
+    if (closed(e)) {
+      const summary = Array.from(e.children).find((c) => c.tagName.toLowerCase() === "summary");
+      if (Array.from(e.childNodes).some((n) => n !== summary && (n.nodeType === 1 || n.nodeType === 3 && (n.nodeValue || "").trim() !== ""))) skip("closed or hidden content");
+      if (summary) visit(summary, into);
+      return;
     }
-    let k = 0;
-    for (const n of Array.from(e.childNodes)) {
+    const assigned = assignedOf(e);
+    const shown = e.shadowRoot ? e.shadowRoot.childNodes : assigned.length ? assigned : e.childNodes;
+    for (const n of Array.from(shown)) {
+      if (n.nodeType !== 1 && n.nodeType !== 3) continue;
+      const last = run[run.length - 1];
+      let next = last ? last.nextSibling : null;
+      while (next && next !== n && next.nodeType === 8) next = next.nextSibling;
+      if (last && next !== n) flush();
       if (n.nodeType === 3) {
         if ((n.nodeValue || "").trim() || run.length) run.push(n);
         continue;
       }
-      if (n.nodeType !== 1) continue;
-      const c = e.children[k++];
-      if (!c) continue;
+      const c = n;
       if (isInline(c)) {
         if (c.tagName.toLowerCase() !== "br" || run.length) run.push(c);
         continue;
       }
-      flush();
-      visit(c, into);
+      boxed(c);
     }
     flush();
   };
@@ -1097,6 +1302,62 @@ function hideChildren(arg) {
   };
   hideAll(el);
   if (el.shadowRoot) hideAll(el.shadowRoot);
+  return true;
+}
+async function scrollThrough(arg) {
+  const de = document.documentElement;
+  const heightNow = () => Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0);
+  const height = heightNow(), view = Math.max(1, innerHeight);
+  if (height <= view + 1) return { height, reached: height, grew: 0 };
+  const box = document.scrollingElement || de;
+  const x = scrollX, y = scrollY, end = Date.now() + arg.capMs;
+  const frames = () => new Promise((done) => {
+    setTimeout(done, 200);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setTimeout(done, 0);
+      });
+    });
+  });
+  let reached = 0;
+  for (let top = 0; reached < height && Date.now() < end; top += Math.ceil(view / 2)) {
+    box.scrollTo({ left: x, top, behavior: "instant" });
+    await frames();
+    reached = Math.min(height, top + view);
+  }
+  box.scrollTo({ left: x, top: y, behavior: "instant" });
+  await frames();
+  return { height, reached, grew: Math.max(0, heightNow() - height) };
+}
+function showAlone(arg) {
+  const el = window.__dt.find(arg.path);
+  if (!el) return false;
+  const MARK = "data-dt-alone";
+  const was = window.__dtAlone;
+  if (was) {
+    for (const r of was.roots) r.adoptedStyleSheets = r.adoptedStyleSheets.filter((s) => s !== was.sheet);
+    was.el.removeAttribute(MARK);
+    was.el.setAttribute("style", was.style === null ? "" : was.style);
+    if (was.style === null) was.el.removeAttribute("style");
+    delete window.__dtAlone;
+  }
+  if (!arg.alone) return true;
+  const sheet = new CSSStyleSheet();
+  const other = `:not([${MARK}]):not([${MARK}] *)`;
+  sheet.replaceSync(`@namespace h "http://www.w3.org/1999/xhtml";h|*${other}:not(svg *){visibility:hidden!important;opacity:1!important}svg${other}:not(svg *){visibility:visible!important;opacity:0!important}html:not([${MARK}]),body:not([${MARK}]){background:none!important}`);
+  const roots = [document];
+  const inside = (r) => {
+    for (const e of Array.from(r.querySelectorAll("*"))) if (e.shadowRoot) {
+      roots.push(e.shadowRoot);
+      inside(e.shadowRoot);
+    }
+  };
+  inside(document);
+  window.__dtAlone = { el, style: el.getAttribute("style"), sheet, roots };
+  for (const r of roots) r.adoptedStyleSheets = [...r.adoptedStyleSheets, sheet];
+  el.setAttribute(MARK, "");
+  el.style.setProperty("visibility", "visible", "important");
+  el.style.setProperty("opacity", "1", "important");
   return true;
 }
 
@@ -4811,6 +5072,7 @@ var f2 = (n) => Math.floor(n * 100 + 1e-6) / 100;
 var near = (a, b, tol = 1) => Math.abs(a - b) <= tol;
 var sameBox = (a, b) => near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
 var isEl = (n) => n.kind === "el";
+var outOfFlow = (n) => isEl(n) ? /absolute|fixed/.test(n.position) : n.marker === true;
 function hexOf(css) {
   if (css === null) return null;
   const c = parseCssColor(css);
@@ -4876,22 +5138,35 @@ function captureSpec(doc) {
     const a = f.textAlign;
     return a === "center" || a === "-webkit-center" || a === "right" || a === "end" || a === "justify" || a === "start" && f.direction === "rtl";
   };
-  const textNode = (t, box, origin, inFlex, fill, at2) => {
+  const textNode = (t, box, origin, inFlex, fill, at2, own2 = false) => {
     stats.texts++;
     if (t.mixed) approx("mixed-inline", at2);
     const n = { text: t.text, font: fontOf2(t.font, at2) };
     if (t.control) {
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, box.h)) };
-      n.font = { ...n.font, valign: "center" };
-      n.truncate = true;
+      if (t.control !== "lines") {
+        n.font = { ...n.font, valign: "center" };
+        n.truncate = true;
+      }
       if (origin) {
         n.x = r2(box.x - origin.x);
         n.y = r2(box.y - origin.y);
       }
       return n;
     }
+    if (t.cut !== void 0) {
+      const line = t.font.lineHeight !== null && t.font.lineHeight > 0 ? t.font.lineHeight : t.rect.h / Math.max(1, t.lines);
+      n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, line * t.cut)) };
+      n.truncate = true;
+      n.maxLines = t.cut;
+      if (!inFlex && origin) {
+        n.x = r2(box.x - origin.x);
+        n.y = r2(box.y - origin.y);
+      }
+      return n;
+    }
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
-    const hug = single && !fill && !(aligned(t.font) && box.w > t.rect.w + 1);
+    const hug = single && !fill && !(!own2 && aligned(t.font) && box.w > t.rect.w + 1);
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
@@ -4910,9 +5185,11 @@ function captureSpec(doc) {
   };
   const look = (n, el, at2) => {
     const shot = el.image && el.image.from === "screenshot" || el.backgroundImage && el.backgroundImage.from === "screenshot";
+    const under = el.moreBackgroundImages || [];
     const fills = [];
     const bg = hexOf(el.background);
     if (bg && !shot) fills.push({ type: "solid", color: bg });
+    for (const b of [...under].reverse()) fills.push(imagePaint(b, at2));
     if (el.backgroundImage) fills.push(imagePaint(el.backgroundImage, at2));
     if (el.image) fills.push(imagePaint(el.image, at2));
     if (fills.length) n.fills = fills;
@@ -4976,7 +5253,7 @@ function captureSpec(doc) {
     }
     if (grid) {
       const cols = el.gridColumns.length, rows = el.gridRows.length;
-      const kids = el.children.filter((c) => !isEl(c) || !/absolute|fixed/.test(c.position));
+      const kids = el.children.filter((c) => !outOfFlow(c));
       const box = contentBox(el);
       const colGap = gapOf(el.columnGap), rowGap = gapOf(el.rowGap);
       const regular = cols >= 1 && kids.every((c, i) => {
@@ -5020,7 +5297,7 @@ function captureSpec(doc) {
       flat.push(c);
     };
     for (const c of el.children) add(c, isEl(c) ? c.path : at2);
-    const positioned = (c) => isEl(c) && (flex ? /absolute|fixed/.test(c.position) : /absolute|fixed|relative|sticky/.test(c.position));
+    const positioned = (c) => flex ? outOfFlow(c) : isEl(c) && /absolute|fixed|relative|sticky/.test(c.position);
     const flow = flat.filter((c) => !positioned(c)).map((c, i) => ({ c, i }));
     if (flex) flow.sort((a, b) => (isEl(a.c) ? a.c.order : 0) - (isEl(b.c) ? b.c.order : 0) || a.i - b.i);
     const inFlow = flow.map((x) => x.c);
@@ -5041,7 +5318,7 @@ function captureSpec(doc) {
     return want !== base && !(base === "stretch" && want === "min") ? want : void 0;
   };
   const place = (n, src, parent, isText) => {
-    const abs = isEl(src) && /absolute|fixed/.test(src.position);
+    const abs = outOfFlow(src);
     if (!parent.flex || abs) {
       if (parent.flex && abs) n.absolute = true;
       if (n.x === void 0) n.x = r2(src.rect.x - parent.el.rect.x);
@@ -5063,12 +5340,16 @@ function captureSpec(doc) {
       el = only;
     }
   };
-  const asText = (el) => el.text !== null && !hasLook(el) && !padded(el) && !el.media;
   const runBox = (c) => {
     const lh = c.font.lineHeight;
     const lines = Math.max(1, c.lines);
     return lh !== null && lh > 0 ? { x: c.rect.x, y: c.rect.y - (lh * lines - c.rect.h) / 2, w: c.rect.w, h: lh * lines } : c.rect;
   };
+  const linesBox = (t, box) => {
+    const lines = t.mixed && t.font.lineHeight !== null && t.rect.h > t.font.lineHeight * Math.max(1, t.lines) ? t.rect : runBox(t);
+    return Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5 ? { x: box.x, y: lines.y, w: box.w, h: lines.h } : box;
+  };
+  const asText = (el) => el.text !== null && !hasLook(el) && !padded(el) && !el.media && (el.display === "inline" || linesBox(el.text, el.rect) === el.rect);
   const innerOf = (el, l, strokesIn) => {
     const [pt = 0, pr = 0, pb = 0, pl = 0] = l.padding || [];
     const b = strokesIn && el.border ? el.border.widths : [0, 0, 0, 0];
@@ -5190,7 +5471,7 @@ function captureSpec(doc) {
     let self = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, "") } : null };
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at2, notes);
     if (lay.layout && self.flex && !el.text && !el.media) {
-      const flow = list.filter((c) => !(isEl(c) && /absolute|fixed/.test(c.position)));
+      const flow = list.filter((c) => !outOfFlow(c));
       const why = lay.reverse && lay.layout.flexWrap === "wrap" && manyLines(flow, self.flex.dir === "row") ? "reverse-wrap" : !reproduces(el, lay.layout, flow, self.flex, strokesIn) ? lay.grid ? "grid" : "flex" : null;
       if (why) {
         approx(why, at2);
@@ -5203,6 +5484,18 @@ function captureSpec(doc) {
         if (!self.flex.grow) approx("flex-grow", at2);
       }
     }
+    const row = lay.dir === "row" && !lay.grid;
+    if (el.text && lay.layout && self.flex && !el.text.control) {
+      const cb = contentBox(el), lb = linesBox(el.text, cb);
+      const wide = el.text.lines > 1 || el.text.cut !== void 0 || !row && aligned(el.text.font);
+      const item = { ...el.text, rect: { x: wide ? cb.x : el.text.rect.x, y: lb.y, w: wide ? cb.w : el.text.rect.w, h: Math.min(lb.h, runBox(el.text).h) }, font: { ...el.text.font, lineHeight: null } };
+      if (!reproduces(el, lay.layout, [item], self.flex, strokesIn)) {
+        approx(lay.grid ? "grid" : "flex", at2);
+        lay = none;
+        self = { el, flex: null };
+        notes.length = 0;
+      }
+    }
     for (const [kind, p] of notes) approx(kind, p);
     if (lay.layout) {
       n.layout = lay.layout;
@@ -5211,7 +5504,7 @@ function captureSpec(doc) {
     const kids = [];
     if (el.text) {
       const cb = contentBox(el);
-      const t = textNode(el.text, cb, self.flex ? null : el.rect, self.flex !== null, false, at2);
+      const t = textNode(el.text, el.text.control ? cb : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at2, row);
       kids.push(t);
     } else if (!el.media) {
       for (const c of list) {
@@ -6202,7 +6495,7 @@ var USAGE = `usage:
       [--map <codeconnect.local.json>] [--no-instances] [--no-bind]
       opens <url> (local or remote) in the PROJECT's Playwright (chromium) at each --width (px; default 1280) with a
       --height px viewport (default 800), waits for its load, its fonts, --ready (a selector that must be visible; default
-      none) and a quiet DOM, and captures the whole document's height \u2014 or only the --root element's box. It writes, under
+      none), scrolls through it once (content shown on scroll), waits for a quiet DOM, and captures the whole document's height \u2014 or only the --root element's box. It writes, under
       --out (default design/capture, inside --project, the directory the MCP server is started in; default cwd):
         <name>@<width>.json   a tree spec per width, for figma_write {op:"createTree", treeFile:"\u2026"}
         images/<sha256>.<ext> every image the spec paints (PNG, JPEG or GIF as the page loaded it; anything else as a PNG
@@ -6215,7 +6508,7 @@ var USAGE = `usage:
         <name>@<width>.candidates/<n>-<tag>.tree.json   a COMPONENT spec per part repeated with no component (a card, a
                               row), a TEXT property per text that differs; making it does not replace the occurrences (map
                               the new component to its code, then capture again)
-      and prints one summary line, then the figma_write ops as JSON (several widths: one batch, all or nothing).
+      and prints one summary line (with how much was skipped, dropped and approximated), then the figma_write ops as JSON (several widths: one batch, all or nothing).
       --name: the files' slug (letters, digits, . _ -; default from the URL's path, else its host). The root of each spec
       is the frame '<name> @<width>' keyed capture:<name>@<width>, so sending it again updates that frame in place.
       Flex and grid become auto-layout, text real text in the font Chromium drew it with (a font the Figma file lacks is
@@ -6249,6 +6542,7 @@ exit: 0 wrote \xB7 2 usage \xB7 3 renderer unavailable (ask the user to install;
       batch) \u2014 nothing written. --timeout (default 30000) bounds the page's load, fonts, --ready, images and quiet DOM together,
       then reading what it rendered (its elements, fonts drawn and image bytes) together.`;
 var MAX_WALK = 5e3;
+var SCROLL_CAP_MS = 1e4;
 var QUIET_MS = 500;
 var QUIET_CAP_MS = 1e4;
 var IMAGE_WAIT_MS = 5e3;
@@ -6356,6 +6650,7 @@ function nameFromUrl(url) {
   return (segs.length ? segs.join("-") : host || "page").slice(0, 60) || "page";
 }
 async function settle(page, url, ready, timeout) {
+  const notes = [];
   const deadline = Date.now() + timeout;
   const left = () => Math.max(1, deadline - Date.now());
   const fonts = async () => await within(page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true").catch(() => void 0), deadline, `the page's fonts (document.fonts.ready, ${timeout} ms)`);
@@ -6373,6 +6668,10 @@ async function settle(page, url, ready, timeout) {
       throw new CaptureError(`--ready ${ready} was not visible within ${timeout} ms (${firstLine(e)})`, 4);
     }
   }
+  const capMs = Math.min(SCROLL_CAP_MS, left() / 2);
+  const s = await within(page.evaluate(scrollThrough, { capMs }).catch(() => null), deadline, `scrolling through the page (${timeout} ms)`);
+  if (s && s.reached < s.height) notes.push(`the page is ${s.height} px high and was scrolled to ${s.reached} px in ${Math.round(capMs / 1e3)} s: content it only shows when scrolled to may be missing below that (a longer --timeout, or --root on a part)`);
+  if (s && s.grew > 1) notes.push(`the page grew by ${Math.round(s.grew)} px when it was scrolled: content it only shows when scrolled to may be missing from what was added`);
   const end = Math.min(deadline, Date.now() + IMAGE_WAIT_MS);
   const eager = async () => await within(page.evaluate(eagerImages), deadline, `making the page's images load (${timeout} ms)`);
   for (let loading = await eager(); loading > 0 && Date.now() < end; loading = await eager()) await sleep(100);
@@ -6385,6 +6684,7 @@ async function settle(page, url, ready, timeout) {
     tick();
   })`).catch(() => void 0), deadline, `waiting for a quiet DOM (${timeout} ms)`);
   await fonts();
+  return notes;
 }
 var num2 = (v, d = 0) => typeof v === "number" && Number.isFinite(v) ? v : d;
 var str2 = (v) => typeof v === "string" ? v : "";
@@ -6485,21 +6785,25 @@ var Images = class {
     }
     return b ? this.keep(b) : null;
   }
-  /** A PNG of the element alone (its children hidden when `hide`), or null when it cannot be taken or is too big. */
+  /** A PNG of the element alone — nothing over it or behind it, transparent where it draws nothing; its children hidden too
+   *  when `hide` — or null when it cannot be taken or is too big. */
   async screenshot(p, hide) {
     try {
       return await keptShot(async () => {
         if (hide) await within(this.page.evaluate(hideChildren, { path: p, hide: true }), this.deadline, "hiding an element's content for its screenshot");
-        return await byPath(this.page, p).screenshot({ timeout: Math.min(this.timeout, this.left()), animations: "disabled", scale: "css" });
+        await within(this.page.evaluate(showAlone, { path: p, alone: true }), this.deadline, "hiding what is around an element for its screenshot");
+        return await byPath(this.page, p).screenshot({ timeout: Math.min(this.timeout, this.left()), animations: "disabled", scale: "css", omitBackground: true });
       }, (b) => this.keep(b), this.deadline);
     } finally {
-      if (hide) {
-        await within(this.page.evaluate(hideChildren, { path: p, hide: false }), this.deadline, "restoring an element after its screenshot").catch((e) => {
+      const back = async (undo) => {
+        await within(undo, this.deadline, "restoring an element after its screenshot").catch((e) => {
           if (e instanceof CaptureError) throw e;
           const late = pastDeadline(this.deadline, "restoring an element after its screenshot");
           if (late) throw late;
         });
-      }
+      };
+      await back(this.page.evaluate(showAlone, { path: p, alone: false }));
+      if (hide) await back(this.page.evaluate(hideChildren, { path: p, hide: false }));
     }
   }
 };
@@ -6511,8 +6815,8 @@ function fitOf(fit, img, box) {
   return same ? { scaleMode: "fill" } : { scaleMode: "fill", note: "a stretched image (object-fit fill) \u2192 fill (cropped)" };
 }
 function bgFitOf(size2, repeat, img, box) {
-  const s = size2.split(",")[0]?.trim() || "auto";
-  const r = repeat.split(",")[0]?.trim() || "repeat";
+  const s = size2.trim() || "auto";
+  const r = repeat.trim() || "repeat";
   if (s === "cover") return { scaleMode: "fill" };
   if (s === "contain") return { scaleMode: "fit" };
   if (!/no-repeat/.test(r) && (s === "auto" || s === "auto auto")) return { scaleMode: "tile", scale: 1 };
@@ -6530,7 +6834,7 @@ async function captureWidth(browser, width, o) {
     page.on("response", (r3) => {
       if (r3.request().resourceType() === "image" && r3.ok()) loaded.set(r3.url(), r3.body().catch(() => null));
     });
-    await settle(page, o.url, o.ready, o.timeout);
+    const notes = await settle(page, o.url, o.ready, o.timeout);
     const deadline = Date.now() + o.timeout;
     const walked = await within(page.evaluate(walkCapture, { root: o.root, maxElements: MAX_WALK, identity: o.map !== null, components: o.map ? o.map.names : [] }), deadline, `reading the page's elements (${o.timeout} ms)`);
     if (!walked.root) throw new CaptureError(walked.missing ?? "nothing to capture", 4);
@@ -6546,11 +6850,13 @@ async function captureWidth(browser, width, o) {
     const rootRect = walked.root.rect;
     const measured = await within(page.evaluate(measureElements, { frameRect: rootRect, framePath: walked.root.path, keys: STYLE_KEYS, items, capture: true }), deadline, `measuring the page's elements (${o.timeout} ms)`);
     const byPathM = new Map(measured.map((m) => [m.nodeId, m]));
-    const notes = [];
     const gone = measured.filter((m) => !m.found).length;
     if (gone) notes.push(`${gone} element(s) were gone by the time they were measured (the page changed while it was read)`);
     const textPaths = /* @__PURE__ */ new Set();
-    for (const e of els) if (e.text || e.control || e.children.some((c) => c.kind === "run")) textPaths.add(e.path);
+    for (const e of els) {
+      if (e.text || e.control || e.children.some((c) => c.kind === "run" && !c.marker)) textPaths.add(e.path);
+      for (const c of e.children) if (c.kind === "run" && c.marker) textPaths.add(c.marker.of);
+    }
     const families = await within(renderedFamilies(context, page, [...textPaths]), deadline, `reading the fonts the page drew (${o.timeout} ms)`);
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e) => byPathM.get(e.path)?.styles ?? {};
@@ -6582,7 +6888,13 @@ async function captureWidth(browser, width, o) {
       const align = str2(s.strokeAlign);
       return { widths, color, from, align: align === "outside" || align === "center" ? align : "inside" };
     };
-    const runText = (r3, parent) => ({ kind: "text", text: r3.text, rect: r3.rect, lines: r3.lines, font: fontOf2(parent) });
+    const runText = (r3, parent) => {
+      const t = { kind: "text", text: r3.text, rect: r3.rect, lines: r3.lines, font: fontOf2(parent), ...r3.cut !== void 0 ? { cut: r3.cut } : {} };
+      const m = r3.marker;
+      const item = m ? parent.children.find((c) => c.kind === "el" && c.path === m.of) : void 0;
+      if (!m || !item) return t;
+      return { ...t, marker: true, font: { ...fontOf2(item), color: m.color || str2(styleOf(item).color) || t.font.color, textAlign: "start", textTransform: "none", textDecoration: "none" } };
+    };
     const instances = { count: 0, byComponent: nullProto(), warnings: [], moreWarnings: 0 };
     const namedUnmapped = nullProto();
     const noteInstance = (msg) => {
@@ -6649,10 +6961,10 @@ async function captureWidth(browser, width, o) {
         else namedUnmapped[e.codeName] = (namedUnmapped[e.codeName] ?? 0) + 1;
       }
       if (e.text) {
-        el.text = { kind: "text", text: e.text.drawn ?? (str2(s.text) || ""), rect: e.text.rect, lines: e.text.lines, font: fontOf2(e), ...e.text.mixed ? { mixed: true } : {} };
+        el.text = { kind: "text", text: e.text.drawn ?? (str2(s.text) || ""), rect: e.text.rect, lines: e.text.lines, font: fontOf2(e), ...e.text.mixed ? { mixed: true } : {}, ...e.text.cut !== void 0 ? { cut: e.text.cut } : {} };
         if (!el.text.text) el.text = null;
       }
-      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: true };
+      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n").trimEnd() : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };
       if (e.media) {
         let k = null, from = "source";
         if (e.media === "img") {
@@ -6666,14 +6978,23 @@ async function captureWidth(browser, width, o) {
         }
         if (k) el.image = { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from, ...from === "source" ? fitOf(e.objectFit, k, e.rect) : { scaleMode: "fill" } };
       }
-      const bgUrl = e.backgroundImages[0];
-      if (bgUrl && !e.media) {
-        const k = await images.source(bgUrl);
-        if (k) el.backgroundImage = { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", ...bgFitOf(e.backgroundSize, e.backgroundRepeat, k, e.rect) };
-        else {
+      if (e.backgroundImages.length && !e.media) {
+        const layers = [];
+        for (const b of e.backgroundImages) {
+          const k = await images.source(b.url);
+          if (!k) break;
+          layers.push({ file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", ...bgFitOf(b.size, b.repeat, k, e.rect) });
+        }
+        const [top, ...under] = layers;
+        if (top && layers.length === e.backgroundImages.length) {
+          el.backgroundImage = top;
+          if (under.length) el.moreBackgroundImages = under;
+        } else {
           const shot = await images.screenshot(e.path, e.children.length > 0 || e.text !== null);
-          if (shot) el.backgroundImage = { file: images.fileOf(shot), sha256: shot.sha, w: shot.w, h: shot.h, from: "screenshot", scaleMode: "fill" };
-          else el.dropped.push("image");
+          if (shot) {
+            el.backgroundImage = { file: images.fileOf(shot), sha256: shot.sha, w: shot.w, h: shot.h, from: "screenshot", scaleMode: "fill" };
+            el.dropped = el.dropped.filter((d) => d !== "gradient");
+          } else el.dropped.push("image");
         }
       }
       for (const c of e.children) el.children.push(c.kind === "el" ? await convert(c, false) : runText(c, e));
@@ -6701,6 +7022,12 @@ ${bad.slice(0, 10).join("\n")}`);
   } finally {
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => void 0);
   }
+}
+function summaryLine(name, results, fonts, reportRel) {
+  const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0);
+  const total = (o) => Object.values(o).reduce((a, t) => a + t.count, 0);
+  const per = results.map((r) => `${r.doc.width}: ${r.stats.nodes} nodes (${r.stats.frames} frames, ${r.stats.texts} texts, ${r.stats.instances} instances, ${r.stats.images} images, ${r.candidates.length} candidate components; ${sum(r.skipped)} skipped, ${total(r.stats.dropped)} dropped, ${total(r.stats.approximated)} approximated)`).join(" \xB7 ");
+  return `${TOOL}: ${name} \u2014 ${per}; ${fonts} font${fonts === 1 ? "" : "s"} \u2192 ${reportRel}`;
 }
 async function main(argv) {
   if (argv.includes("--help") || argv.includes("-h")) {
@@ -6905,8 +7232,7 @@ ${USAGE}`);
     ops
   };
   writeFileAtomic(fileOf(reportRel), JSON.stringify(report, null, 2) + "\n");
-  const per = results.map((r) => `${r.doc.width}: ${r.stats.nodes} nodes (${r.stats.frames} frames, ${r.stats.texts} texts, ${r.stats.instances} instances, ${r.stats.images} images, ${r.candidates.length} candidate components)`).join(" \xB7 ");
-  console.log(`${TOOL}: ${name} \u2014 ${per}; ${fonts.length} font${fonts.length === 1 ? "" : "s"} \u2192 ${reportRel}`);
+  console.log(summaryLine(name, results, fonts.length, reportRel));
   console.log(JSON.stringify({ ops }));
   return 0;
 }
@@ -6921,5 +7247,6 @@ export {
   nameFromUrl,
   outputEscape,
   pastDeadline,
+  summaryLine,
   within
 };

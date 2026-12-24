@@ -90,8 +90,10 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   none: no instances), `--no-instances` reads no component, `--no-bind` leaves `bind` off the printed ops.
 - It writes `design/capture/<name>@<width>.json` (a tree spec per width), `design/capture/images/` (every picture: a
   PNG, JPEG or GIF as the page loaded it, anything else — WebP, SVG, an inline `<svg>`, a `<canvas>` — as a PNG of that
-  element), the page map `design/capture/<name>@<width>.paths.json` (which element each node came from, for the check
-  below) and the report `design/capture/<name>.capture.json`, and prints one summary line and the ops, e.g.
+  element alone), the page map `design/capture/<name>@<width>.paths.json` (which element each node came from, for the check
+  below) and the report `design/capture/<name>.capture.json`, and prints one summary line (its counts include what was
+  skipped, dropped and approximated; the report says what and where, and its `notes` whether the page grew or was too long
+  to scroll through) and the ops, e.g.
   `{"ops":[{"op":"createTree","treeFile":"design/capture/settings@1280.json","bind":true},{"op":"createTree","treeFile":"design/capture/settings@390.json","bind":true}]}`.
 - Send those ops as one `figma_write` (several widths: one batch, all or nothing; each new screen is placed beside the
   last). Dry-run it first when the file already holds an earlier capture of the same name: each root carries the key
