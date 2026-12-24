@@ -225,26 +225,27 @@ export function planDefs(owner: Owner, last: TreeNodeSpec, spec: TreeNodeSpec, k
   const at = (name: string): string => "property '" + name + "' of " + label(owner);
   // Which definition of the file is the last spec's: the one with the id the write that made it recorded, whatever name it
   // has now. With no record of it (an earlier build's, say), the one with its name.
-  const ids = readPropIds(owner) || new Map<string, string>();
-  const recorded = new Set(ids.values());
+  const ids = readPropIds(owner) || new Map<string, { id: string; theirs: boolean }>();
+  // The ones recorded for a name: no other name's, but for the designer's own whose name the spec drops.
+  const spoken = new Set([...ids].filter(([name, r]) => !r.theirs || said.has(name)).map(([, r]) => r.id));
   const byName = (name: string): HeldDef | undefined => {
-    const all = [...held.values()].filter((h) => h.name === name && !mine.has(h.key) && !recorded.has(propId(h.key)));
+    const all = [...held.values()].filter((h) => h.name === name && !mine.has(h.key) && !spoken.has(propId(h.key)));
     // Two of one name: the one the layers of the last spec follow, whichever comes first.
     return all.filter((h) => wiredTo(h.key, name, kept))[0] || all[0];
   };
   const have = new Map<string, HeldDef>();
   const mine = new Set<string>(); // the keys that are the spec's, the last one's or this one's
   for (const [name, d] of before) {
-    const id = ids.get(name);
-    if (id === "") continue; // the designer's own, taken over: below, while the spec has it
-    const known = id !== undefined ? [...held.values()].filter((h) => propId(h.key) === id)[0]
+    const rec = ids.get(name);
+    const known = rec ? [...held.values()].filter((h) => propId(h.key) === rec.id)[0]
       : byName(name) || (said.has(name) ? renamedDef(name, d.type, kept, held, (n) => said.has(n) || before.has(n)) || undefined : undefined);
     if (!known) continue;
     if (said.has(name)) {
       mine.add(known.key);
       have.set(name, known);
+      if (rec && rec.theirs) plan.theirs.add(name);
       if (known.name !== name) plan.keeps.push(at(name) + " keeps the name '" + known.name + "' it was given in Figma");
-    } else if (known.type === d.type) { mine.add(known.key); plan.remove.push({ key: known.key, name: known.name }); }
+    } else if (known.type === d.type && !(rec && rec.theirs)) { mine.add(known.key); plan.remove.push({ key: known.key, name: known.name }); }
   }
   // One the new spec names that is not the last one's: the designer's own of that name, taken over in place; or the
   // property a dropped one was renamed to.

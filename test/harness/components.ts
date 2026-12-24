@@ -445,14 +445,17 @@ export const cases: Case[] = [
         ok("[COMPONENTS] #322 …and the same spec sets it once the layer is unbound", retry.ok && l?.characters === "New");
       }
       {
-        const { w, c, add, key } = await start();
+        const { w, c, edit, add, key } = await start();
         del(c, key("Label"));
         const theirs = add("Label", "TEXT", "Theirs");
         const same1 = await write(w, [comp("Go")]);
         ok("[COMPONENTS] #322 a property deleted and made again by hand under its name keeps the designer's default", same1.ok && defsOf(c)[theirs]?.defaultValue === "Theirs" && Object.keys(defsOf(c)).filter((k) => k.startsWith("Label#")).length === 1);
+        const caption = edit(theirs, { name: "Caption" });
+        bind(child(c, "L"), caption);
         const next = await write(w, [comp("New")]);
+        ok("[COMPONENTS] #322 …takes one the new spec changes, renamed since or not", next.ok && defsOf(c)[caption]?.defaultValue === "New" && child(c, "L")?.characters === "New" && keyOf(defsOf(c), "Label") === undefined);
         const drop = await write(w, [comp("New", { drop: true })]);
-        ok("[COMPONENTS] #322 …takes one the new spec changes, and is not deleted when the spec drops it", next.ok && drop.ok && defsOf(c)[theirs]?.defaultValue === "New" && rowOf(drop).propsRemoved === undefined);
+        ok("[COMPONENTS] #322 …and is not deleted when the spec drops it", drop.ok && !!defsOf(c)[caption] && rowOf(drop).propsRemoved === undefined);
       }
       {
         const { w, c, add } = await start();

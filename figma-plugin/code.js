@@ -9966,7 +9966,7 @@
   var ID_DATA = "dtwin.id";
   var PROPS_DATA = "dtwin.props";
   var propId = (key) => key.slice(key.lastIndexOf("#") + 1);
-  var propIdData = (keys, theirs = /* @__PURE__ */ new Set()) => keys.size ? JSON.stringify([...keys].map(([name, key]) => [name, theirs.has(name) ? "" : propId(key)])) : "";
+  var propIdData = (keys, theirs = /* @__PURE__ */ new Set()) => keys.size ? JSON.stringify([...keys].map(([name, key]) => theirs.has(name) ? [name, propId(key), "theirs"] : [name, propId(key)])) : "";
   function readPropIds(n) {
     let v;
     try {
@@ -9976,7 +9976,7 @@
     }
     if (!Array.isArray(v)) return null;
     const out = /* @__PURE__ */ new Map();
-    for (const e of v) if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string") out.set(e[0], e[1]);
+    for (const e of v) if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string") out.set(e[0], { id: e[1], theirs: e[2] === "theirs" });
     return out;
   }
   var indexEntry = (key) => "dtwin.key:" + key;
@@ -12736,23 +12736,23 @@
     const plan = { owner, keys: /* @__PURE__ */ new Map(), add: [], edit: [], remove: [], wiring: [], keeps: [], theirs: /* @__PURE__ */ new Set(), sets: [] };
     const at3 = (name) => "property '" + name + "' of " + label3(owner);
     const ids = readPropIds(owner) || /* @__PURE__ */ new Map();
-    const recorded = new Set(ids.values());
+    const spoken = new Set([...ids].filter(([name, r]) => !r.theirs || said2.has(name)).map(([, r]) => r.id));
     const byName2 = (name) => {
-      const all = [...held2.values()].filter((h) => h.name === name && !mine.has(h.key) && !recorded.has(propId(h.key)));
+      const all = [...held2.values()].filter((h) => h.name === name && !mine.has(h.key) && !spoken.has(propId(h.key)));
       return all.filter((h) => wiredTo(h.key, name, kept))[0] || all[0];
     };
     const have = /* @__PURE__ */ new Map();
     const mine = /* @__PURE__ */ new Set();
     for (const [name, d] of before) {
-      const id = ids.get(name);
-      if (id === "") continue;
-      const known = id !== void 0 ? [...held2.values()].filter((h) => propId(h.key) === id)[0] : byName2(name) || (said2.has(name) ? renamedDef(name, d.type, kept, held2, (n) => said2.has(n) || before.has(n)) || void 0 : void 0);
+      const rec = ids.get(name);
+      const known = rec ? [...held2.values()].filter((h) => propId(h.key) === rec.id)[0] : byName2(name) || (said2.has(name) ? renamedDef(name, d.type, kept, held2, (n) => said2.has(n) || before.has(n)) || void 0 : void 0);
       if (!known) continue;
       if (said2.has(name)) {
         mine.add(known.key);
         have.set(name, known);
+        if (rec && rec.theirs) plan.theirs.add(name);
         if (known.name !== name) plan.keeps.push(at3(name) + " keeps the name '" + known.name + "' it was given in Figma");
-      } else if (known.type === d.type) {
+      } else if (known.type === d.type && !(rec && rec.theirs)) {
         mine.add(known.key);
         plan.remove.push({ key: known.key, name: known.name });
       }
