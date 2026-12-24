@@ -4,8 +4,9 @@
 // sets are searched for the spec's name (existingComponent):
 //   * none: the spec builds a new one (tree.ts buildComponent) and stamps what it built with componentKey(name);
 //   * one, stamped by a write: it is updated in place through the keyed re-send machinery (keyed.ts), so its id and its
-//     variants' and layers' ids stay and every instance follows; this module brings its property definitions to the
-//     spec (planDefs → syncComponent: added, edited, and — after the batch's removals, last of all — deleted) and wires
+//     variants' and layers' ids stay and every instance follows; this module makes the changes between the last spec's
+//     property definitions and the new one's (planDefs → syncComponent: added, edited, and — after the batch's removals,
+//     last of all — deleted), keeps what the designer changed of them by hand otherwise, and wires
 //     each layer whose `propRefs` changed (planWiring: unwired before the patches, wired after them; a field that stays
 //     bound is never patched, since Figma keeps it bound and it follows the property's default);
 //   * one made by hand, or several: refused, nothing runs.
@@ -26,12 +27,13 @@ import type { AppliedWrite, WriteImpactStep, WriteOp } from "../../bridge/src/co
 import { variantColumn, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { keyBuilt, readOld } from "./keyed-store";
-import { planUpdate } from "../../bridge/src/tree-diff.ts";
+import { planUpdate, type Plan } from "../../bridge/src/tree-diff.ts";
 import { resolveRefs, treeUses, type ResolvedRefs } from "./tree-refs";
 import { setPlannedComponents } from "./batch-plan";
 import type { Change } from "./write-batch";
 import { goneFrom, inDocument, noNode } from "./node-lookup";
 import { stillUnlocked } from "./locks";
+import { quoted } from "./kept";
 
 export type Owner = ComponentNode | ComponentSetNode;
 const label = (n: BaseNode): string => "'" + n.name + "' (" + n.id + ")";
@@ -154,54 +156,178 @@ export function propRecord(keys: ReadonlyMap<string, string>): Record<string, st
 const bareName = (key: string): string => { const i = key.lastIndexOf("#"); return i > 0 ? key.slice(0, i) : key; };
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
 
-/** What a re-send changes in a component's property definitions so they equal the spec's. */
+/** The parts of a definition a re-send sets: what the new spec changed, no more. */
+interface DefParts { defaultValue?: string | boolean; preferredValues?: InstanceSwapPreferredValue[] }
+/** What a re-send changes in a component's property definitions: what differs between the last spec and the new one. */
 export interface DefsPlan {
   owner: Owner;
-  /** the definitions the spec declares */
-  defs: FileDef[];
-  /** the key of each definition the component keeps, by name */
+  /** the key of each definition the component keeps, by the name the spec has for it */
   keys: Map<string, string>;
   add: FileDef[];
-  edit: Array<{ key: string; def: FileDef; was: { defaultValue: string | boolean; preferredValues?: InstanceSwapPreferredValue[] } }>;
+  edit: Array<{ key: string; name: string; type: PropDefType; next: DefParts; was: DefParts }>;
   /** deleted last of all, once every other step of the batch has landed (its references are unwired before) */
   remove: Array<{ key: string; name: string }>;
   /** what each kept layer's wiring needs (planWiring, filled in once the plan is made) */
   wiring: WiringStep[];
+  /** what the designer changed by hand on the definitions that this re-send leaves, a sentence each */
+  keeps: string[];
 }
 
 /** Whether a re-send changes the component's own definitions. */
 export const defsChange = (p: DefsPlan): boolean => p.add.length > 0 || p.edit.length > 0 || p.remove.length > 0;
 
-/** Plan the definitions of the component a re-send updates; `bad` hears what cannot change in place. `refs` null (a dry
- *  run, which resolves no name): a swap's default is taken as changed. */
-export function planDefs(owner: Owner, spec: TreeNodeSpec, refs: ResolvedRefs | null, bad: (m: string) => void): DefsPlan | null {
+/** A kept layer of a re-send: its node, its new spec and the one it was last sent with. */
+export type KeptLayer = { ref: SceneNode; spec: TreeNodeSpec; old: TreeNodeSpec };
+interface HeldDef { key: string; name: string; type: string; defaultValue: string | boolean; preferredValues?: InstanceSwapPreferredValue[] }
+const shownDefault = (v: string | boolean): string => (typeof v === "string" ? quoted(v) : String(v));
+
+/** The property `name` of the last spec, when the designer renamed it: the file has none of that name, and every layer
+ *  the last spec wired to it that is still wired follows one property the last spec did not have. */
+function renamedDef(name: string, type: PropDefType, kept: readonly KeptLayer[], held: ReadonlyMap<string, HeldDef>, declared: (n: string) => boolean): HeldDef | null {
+  let found: HeldDef | null = null;
+  for (const k of kept) {
+    for (const f of PROP_REF_FIELDS) {
+      if (!k.old.propRefs || k.old.propRefs[f] !== name) continue;
+      const key = refsNow(k.ref)[f];
+      if (key === undefined) continue;
+      const h = held.get(key);
+      if (!h || h.type !== type || declared(h.name) || (found && found !== h)) return null;
+      found = h;
+    }
+  }
+  return found;
+}
+
+/** Plan the definitions of the component a re-send updates, against `last`, the root's spec as sent last time: what the
+ *  new spec leaves as it was, the designer's change of it stays (docs/write-plane-spec.md decision 11). `bad` hears what
+ *  cannot change in place. `refs` null (a dry run, which resolves no name): a changed swap counts as an edit, and a swap
+ *  changed by hand is not said. */
+export function planDefs(owner: Owner, last: TreeNodeSpec, spec: TreeNodeSpec, kept: readonly KeptLayer[], refs: ResolvedRefs | null, bad: (m: string) => void): DefsPlan | null {
   // A swap default that did not resolve throws here; resolveRefs already reported it, so the batch is refused cleanly.
   let defs: FileDef[];
   try { defs = refs ? fileDefs(spec, refs) : propDefsOf(spec).map(([name, d]) => ({ name, type: d.type, defaultValue: d.default })); } catch { return null; }
   let current: ComponentPropertyDefinitions;
   try { current = owner.componentPropertyDefinitions; } catch { current = {}; }
-  const have = new Map<string, { key: string; type: string; defaultValue: string | boolean; preferredValues?: InstanceSwapPreferredValue[] }>();
+  const said = new Map(propDefsOf(spec)), before = new Map(propDefsOf(last));
+  const have = new Map<string, HeldDef>();
+  const held = new Map<string, HeldDef>();
   for (const key of Object.keys(current)) {
     const d = current[key];
     if (!d || d.type === "VARIANT") continue;
-    const name = bareName(key);
-    if (!have.has(name)) have.set(name, { key, type: d.type, defaultValue: d.defaultValue, ...(d.preferredValues ? { preferredValues: d.preferredValues } : {}) });
+    const h: HeldDef = { key, name: bareName(key), type: d.type, defaultValue: d.defaultValue, ...(d.preferredValues ? { preferredValues: d.preferredValues } : {}) };
+    held.set(key, h);
+    // Two of one name: the one the layers of the last spec follow is the spec's, whichever comes first.
+    const first = have.get(h.name);
+    if (!first || (!wiredTo(first.key, h.name, kept) && wiredTo(key, h.name, kept))) have.set(h.name, h);
   }
-  const plan: DefsPlan = { owner, defs, keys: new Map(), add: [], edit: [], remove: [], wiring: [] };
-  const wanted = new Set<string>();
+  const plan: DefsPlan = { owner, keys: new Map(), add: [], edit: [], remove: [], wiring: [], keeps: [] };
+  const mine = new Set<string>(); // the keys that are the spec's, the last one's or this one's
+  const at = (name: string): string => "property '" + name + "' of " + label(owner);
+  for (const [name, d] of before) {
+    const h = have.get(name) || renamedDef(name, d.type, kept, held, (n) => said.has(n) || before.has(n));
+    if (!h) continue;
+    // One of another type under its name is not what the last spec made.
+    if (h.type === d.type) mine.add(h.key);
+    if (said.has(name)) {
+      if (h.name !== name) { have.set(name, h); plan.keeps.push(at(name) + " keeps the name '" + h.name + "' it was given in Figma"); }
+    } else if (h.type === d.type && !said.has(h.name)) plan.remove.push({ key: h.key, name: h.name });
+  }
   let ok = true;
   for (const d of defs) {
-    wanted.add(d.name);
     const h = have.get(d.name);
-    if (!h) { plan.add.push(d); continue; }
+    const now = said.get(d.name), was = before.get(d.name);
+    if (!h) {
+      plan.add.push(d);
+      if (was) plan.keeps.push(at(d.name) + " had been deleted in Figma; the spec still declares it, so it is added again (leave it out of `props` to drop it)");
+      continue;
+    }
+    mine.add(h.key);
     if (h.type !== d.type) { bad("tree.props[" + JSON.stringify(d.name) + "]: '" + d.name + "' is a " + h.type + " property on " + label(owner) + "; its type cannot change in place — give it a new name (or drop it in one call and declare it again in the next)"); ok = false; continue; }
     plan.keys.set(d.name, h.key);
-    const prefs = d.type === "INSTANCE_SWAP" ? d.preferredValues || [] : undefined;
-    const hadPrefs = d.type === "INSTANCE_SWAP" ? h.preferredValues || [] : undefined;
-    if (h.defaultValue !== d.defaultValue || !sameJson(prefs, hadPrefs)) plan.edit.push({ key: h.key, def: d, was: { defaultValue: h.defaultValue, ...(h.preferredValues ? { preferredValues: h.preferredValues } : {}) } });
+    const swap = d.type === "INSTANCE_SWAP";
+    const next: DefParts = {}, back: DefParts = {};
+    if (h.defaultValue !== d.defaultValue) {
+      if (!was || !now || was.type !== now.type || was.default !== now.default) { next.defaultValue = d.defaultValue; back.defaultValue = h.defaultValue; }
+      else if (!swap) plan.keeps.push(at(d.name) + " keeps the default " + shownDefault(h.defaultValue) + " it was given in Figma; the spec still says " + shownDefault(d.defaultValue) + ", as last time (send another default to change it)");
+      else if (refs) plan.keeps.push(at(d.name) + " keeps the default component it was given in Figma; the spec still says '" + String(now.default) + "', as last time (send another default to change it)");
+    }
+    if (swap && !sameJson(d.preferredValues || [], h.preferredValues || [])) {
+      // A swap that had no suggestions gets none back (an empty list clears the ones this edit added).
+      if (!was || !now || was.type !== now.type || !sameJson(was.preferredValues || [], now.preferredValues || [])) { next.preferredValues = d.preferredValues || []; back.preferredValues = h.preferredValues || []; }
+      else if (refs) plan.keeps.push(at(d.name) + " keeps the suggested components it was given in Figma");
+    }
+    if (Object.keys(next).length) plan.edit.push({ key: h.key, name: h.name, type: d.type, next, was: back });
   }
-  for (const [name, h] of have) if (!wanted.has(name)) plan.remove.push({ key: h.key, name });
+  for (const h of held.values()) if (!mine.has(h.key)) plan.keeps.push(at(h.name) + " was added in Figma, and stays");
   return ok ? plan : null;
+}
+/** Whether a layer the last spec wired to `name` follows the property `key` now. */
+const wiredTo = (key: string, name: string, kept: readonly KeptLayer[]): boolean =>
+  kept.some((k) => PROP_REF_FIELDS.some((f) => !!k.old.propRefs && k.old.propRefs[f] === name && refsNow(k.ref)[f] === key));
+
+/** Take out of `plan` the text and visibility of each layer that stays bound to a property: they follow its default. When
+ *  the designer bound it (the spec has it on none), a text or visibility the new spec changes is set through that default
+ *  instead, if every layer that follows it is to change alike; else it is left, and said. */
+export function leaveBound(plan: Plan<SceneNode>, defs: DefsPlan): void {
+  const steps = new Map(defs.wiring.map((w) => [w.ref, w] as const));
+  const ofSpec = new Set(defs.keys.values());
+  const wants = new Map<string, { refs: SceneNode[]; values: Array<string | boolean> }>();
+  const left = (n: SceneNode, what: string, key: string): void => { defs.keeps.push("the new " + what + " of " + label(n) + " was not set: it follows the property '" + bareName(key) + "' it was bound to in Figma (change that property, or unbind the layer)"); };
+  for (const u of plan.updates) {
+    const w = steps.get(u.ref);
+    if (!u.set || !w) continue;
+    const now = refsNow(u.ref);
+    const byHand = (f: PropRefField): string | undefined => (u.spec.propRefs && u.spec.propRefs[f] !== undefined ? undefined : now[f]);
+    const want = (key: string, v: string | boolean): void => { const e = wants.get(key) || { refs: [], values: [] }; e.refs.push(u.ref); e.values.push(v); wants.set(key, e); };
+    if (w.stays.indexOf("characters") >= 0) {
+      const key = byHand("characters");
+      if (key !== undefined) {
+        if (u.set.runs !== undefined) left(u.ref, "`runs`", key);
+        else if (u.set.text !== undefined) want(key, u.set.text);
+      }
+      delete u.set.text;
+      delete u.set.runs;
+    }
+    if (w.stays.indexOf("visible") >= 0) {
+      const key = byHand("visible");
+      if (key !== undefined && u.set.hidden !== undefined) want(key, u.set.hidden !== true);
+      delete u.set.hidden;
+    }
+    if (!Object.keys(u.set).length) u.set = null;
+  }
+  let current: ComponentPropertyDefinitions;
+  try { current = defs.owner.componentPropertyDefinitions; } catch { current = {}; }
+  // A layer built anew is wired as the spec says, no more: a binding of the designer's on the old one does not go with it.
+  for (const b of plan.builds) {
+    if (!b.replaces) continue;
+    const now = refsNow(b.replaces);
+    for (const f of PROP_REF_FIELDS) {
+      const key = now[f];
+      if (key === undefined || (b.was && b.was.propRefs && b.was.propRefs[f] !== undefined) || (b.spec.propRefs && b.spec.propRefs[f] !== undefined)) continue;
+      defs.keeps.push(b.path + ": " + label(b.replaces) + " is built anew (" + (b.why || "it changed") + "), and the new layer no longer follows the property '" + bareName(key) + "' it was bound to in Figma");
+    }
+  }
+  for (const [key, e] of wants) {
+    const d = own(current, key) ? current[key] : undefined;
+    const value = e.values[0];
+    const follow = defs.wiring.filter((w) => PROP_REF_FIELDS.some((f) => w.stays.indexOf(f) >= 0 && refsNow(w.ref)[f] === key)).length;
+    if (d && value !== undefined && (d.type === "TEXT" || d.type === "BOOLEAN") && !ofSpec.has(key) && e.values.every((v) => v === value) && follow === e.refs.length) {
+      if (d.defaultValue !== value) defs.edit.push({ key, name: bareName(key), type: d.type, next: { defaultValue: value }, was: { defaultValue: d.defaultValue } });
+    } else for (const n of e.refs) left(n, typeof value === "string" ? "text" : "visibility", key);
+  }
+}
+
+/** What a re-send does to the definitions the file has, for the review card and the dry run: each default it replaces
+ *  (what the file has now, the new one), the properties it deletes and what it keeps of the designer's. */
+export interface DefsSaid { edits: Array<{ name: string; from: string; to: string }>; deletes: string[]; keeps: string[] }
+export function defsSaid(p: DefsPlan): DefsSaid {
+  const edits: DefsSaid["edits"] = [];
+  for (const e of p.edit) {
+    const swap = e.type === "INSTANCE_SWAP";
+    if (e.next.defaultValue !== undefined) edits.push({ name: e.name, from: swap ? "its component" : shownDefault(e.was.defaultValue as string | boolean), to: swap ? "another component" : shownDefault(e.next.defaultValue) });
+    else edits.push({ name: e.name, from: "its suggested components", to: "other ones" });
+  }
+  return { edits, deletes: p.remove.map((r) => r.name), keeps: p.keeps.slice() };
 }
 
 type Refs = { [k in PropRefField]?: string };
@@ -232,7 +358,7 @@ const sameRefs = (a: Refs, b: Refs): boolean => PROP_REF_FIELDS.every((f) => a[f
 
 /** Plan the wiring of every layer a re-send keeps. Only a field whose `propRefs` changed since the last send (or whose
  *  property this send drops or declares anew) is touched: wiring the designer changed by hand otherwise stays. */
-export function planWiring(p: DefsPlan, kept: ReadonlyArray<{ ref: SceneNode; spec: TreeNodeSpec; old: TreeNodeSpec }>): WiringStep[] {
+export function planWiring(p: DefsPlan, kept: readonly KeptLayer[]): WiringStep[] {
   const dropped = new Set(p.remove.map((r) => r.key));
   const out: WiringStep[] = [];
   for (const k of kept) {
@@ -256,7 +382,7 @@ export function planWiring(p: DefsPlan, kept: ReadonlyArray<{ ref: SceneNode; sp
 /** The kept texts still bound to a TEXT property whose default this re-send edits: Figma rewrites their characters, so
  *  their fonts are loaded before the batch runs. */
 export function textsFollowing(p: DefsPlan): TextNode[] {
-  const edited = new Set(p.edit.filter((e) => e.def.type === "TEXT").map((e) => e.key));
+  const edited = new Set(p.edit.filter((e) => e.type === "TEXT").map((e) => e.key));
   const out: TextNode[] = [];
   for (const w of p.wiring) {
     const k = refsNow(w.ref).characters;
@@ -305,16 +431,11 @@ export function syncComponent(p: DefsPlan, unwired: readonly SceneNode[], built:
   }
   for (const e of p.edit) {
     consent();
-    const next: { defaultValue: string | boolean; preferredValues?: InstanceSwapPreferredValue[] } = { defaultValue: e.def.defaultValue };
-    if (e.def.type === "INSTANCE_SWAP") next.preferredValues = e.def.preferredValues || [];
-    const key = owner.editComponentProperty(e.key, next);
-    // A swap that had no suggestions gets none back (an empty list clears the ones this edit added).
-    const back: { defaultValue: string | boolean; preferredValues?: InstanceSwapPreferredValue[] } = { defaultValue: e.was.defaultValue };
-    if (e.def.type === "INSTANCE_SWAP") back.preferredValues = e.was.preferredValues || [];
-    changes.push({ applied: { id: owner.id }, kind: "edited property", what: "the property '" + e.def.name + "' of " + label(owner), on: owner, restore() { owner.editComponentProperty(key, back); } });
+    const key = owner.editComponentProperty(e.key, e.next);
+    changes.push({ applied: { id: owner.id }, kind: "edited property", what: "the property '" + e.name + "' of " + label(owner), on: owner, restore() { owner.editComponentProperty(key, e.was); } });
     propertyCalled();
-    keys.set(e.def.name, key);
-    changed.set(e.def.name, key);
+    for (const [name, k] of p.keys) if (k === e.key) keys.set(name, key);
+    changed.set(e.name, key);
   }
   const touched = new Set<SceneNode>(unwired);
   // (What the re-send just built is its own: a copy of a locked layer is locked too.)
@@ -447,10 +568,15 @@ export async function componentImpact(ops: readonly WriteOp[]): Promise<WriteImp
     if (goneFrom(found.ours, (m) => { steps.push({ index, op: op.op, problem: m }); }, "component")) continue;
     // The variants the new table no longer has (its rows dropped), and the instances each leaves without a main.
     const old = readOld(found.ours, componentKey(c.name));
-    const orphans = old ? await orphanWarnings(planUpdate(old, checked.expanded).removals) : [];
+    const plan = old ? planUpdate(old, checked.expanded) : null;
+    const orphans = plan ? await orphanWarnings(plan.removals) : [];
     // Those awaits too (a dropped variant's instances counted): gone at one, it is missing, never "would update".
     if (goneFrom(found.ours, (m) => { steps.push({ index, op: op.op, problem: m }); }, "component")) continue;
-    steps.push({ index, op: op.op, plan: { create: [], update: [what] }, affects: { instances }, change: "would update " + what + " in place (" + instances + " instance" + (instances === 1 ? "" : "s") + " follow)" + orphans.map((w) => "; " + w).join("") });
+    const defs = old && plan ? planDefs(found.ours, old.spec, checked.expanded, plan.kept, null, () => {}) : null;
+    if (defs && plan) { defs.wiring = planWiring(defs, plan.kept); leaveBound(plan, defs); }
+    const said = defs ? defsSaid(defs) : { edits: [], deletes: [], keeps: [] };
+    const props = [...said.edits.map((e) => "property '" + e.name + "': " + e.from + " → " + e.to), ...said.deletes.map((n) => "deletes the property '" + n + "'"), ...said.keeps];
+    steps.push({ index, op: op.op, plan: { create: [], update: [what] }, affects: { instances }, change: "would update " + what + " in place (" + instances + " instance" + (instances === 1 ? "" : "s") + " follow)" + [...orphans, ...props].map((w) => "; " + w).join("") });
   }
   return steps;
 }

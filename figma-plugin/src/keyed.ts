@@ -43,7 +43,7 @@ import { carriedFrom, carryOver, type Carried } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
-import { arrangeVariants, componentReply, defsChange, existingComponent, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
+import { arrangeVariants, componentReply, defsChange, existingComponent, leaveBound, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { addField, addSize, boundId, fieldTo, joined, keptSentence, quoted, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
 import { goneFrom, inDocument, nodeById, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
@@ -288,7 +288,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     // A component: its definitions and its layers' wiring planned first, so a patch never writes a field that stays bound
     // to a property (its text or visibility follows the property's default instead; Figma refuses the write).
     const owner = root;
-    const defs = comp && owner.type !== "FRAME" ? planDefs(owner, t.spec, t.refs, bad) : null;
+    const defs = comp && owner.type !== "FRAME" ? planDefs(owner, old.spec, t.spec, plan.kept, t.refs, bad) : null;
     if (defs) {
       defs.wiring = planWiring(defs, plan.kept);
       leaveBound(plan, defs);
@@ -332,18 +332,6 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     if (problems.length === before) t.update = { key, root, plan, patches, carried, ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
   }
   return { problems };
-}
-
-/** Take out of `plan` the text and visibility of each layer that stays bound to a property: they follow its default. */
-function leaveBound(plan: Plan<SceneNode>, defs: DefsPlan): void {
-  const bound = new Map(defs.wiring.map((w) => [w.ref, w.stays] as const));
-  for (const u of plan.updates) {
-    const stays = bound.get(u.ref);
-    if (!u.set || !stays) continue;
-    if (stays.indexOf("characters") >= 0) delete u.set.text;
-    if (stays.indexOf("visible") >= 0) delete u.set.hidden;
-    if (!Object.keys(u.set).length) u.set = null;
-  }
 }
 
 /** What a planned update may not do for the designer's locks, in the file as it is now: remove a locked node or one that
@@ -538,7 +526,7 @@ export async function keyedImpact(ops: readonly WriteOp[], bound: ReadonlyMap<nu
       const ids = new Set<string>();
       const plan = planUpdate(old, checked.expanded);
       plan.removals = plan.removals.filter((r) => !legacyIn(r, key)); // left in place (resolveKeyed)
-      const defs = comp && root.type !== "FRAME" ? planDefs(root, checked.expanded, null, () => {}) : null;
+      const defs = comp && root.type !== "FRAME" ? planDefs(root, old.spec, checked.expanded, plan.kept, null, () => {}) : null;
       if (defs) { defs.wiring = planWiring(defs, plan.kept); leaveBound(plan, defs); }
       const locks = lockProblems(plan);
       for (const n of updatedNodes(plan, defs)) updates(n);
@@ -906,6 +894,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     stillAsShown(root);
     const synced = syncComponent(u.component.defs, unwired, made.pairs, consent, changes);
     asLeft(root);
+    for (const m of u.component.defs.keeps) t.landed.push(m);
     props = synced.props;
     rewired = synced.rewired;
   }

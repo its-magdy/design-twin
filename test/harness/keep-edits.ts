@@ -796,6 +796,27 @@ export const cases: Case[] = [{
     await once(w2, [{ op: "patch", nodeId: String(main.id), set: { opacity: 0.5 } }, { op: "delete", nodeId: String(seed.applied[0]?.handles?.h) }], "a main component patched, a frame holding its instance deleted");
   },
 }, {
+  name: "the card of a component sent again shows each default it replaces, each property it deletes and what it keeps (#322)",
+  async run() {
+    const w = await reviewed();
+    const comp = (label: string, hint: boolean): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", props: { Label: { type: "TEXT", default: label }, On: { type: "BOOLEAN", default: true }, ...(hint ? { Hint: { type: "TEXT", default: "h" } } : {}) },
+      children: [{ name: "L", text: label, propRefs: { characters: "Label", visible: "On" } }] } });
+    const made = await send(w, [comp("Go", true)]);
+    if (!made.ok) throw new Error(made.error);
+    const c = named(w, "Pill");
+    const key = (n: string): string => Object.keys(c.componentPropertyDefinitions as object).find((k) => k.startsWith(n + "#")) ?? "";
+    call(c, "editComponentProperty", key("Label"), { defaultValue: "Designer" });
+    call(c, "editComponentProperty", key("On"), { defaultValue: false });
+    call(c, "addComponentProperty", "Mine", "BOOLEAN", true);
+    const { reply, card } = await carded(w, [comp("New", false)]);
+    const text = JSON.stringify(card);
+    ok("[KEEP] the card shows the designer's default beside the new one, and the property that goes", text.includes("property 'Label'") && text.includes("“Designer”") && text.includes("“New”") && text.includes("deletes the property 'Hint'"));
+    ok("[KEEP] …and what stays", text.includes("keeps the default false") && text.includes("'Mine'") && text.includes("was added in Figma, and stays"));
+    await press(w, card, "apply");
+    const r = await reply;
+    ok("[KEEP] …and Apply does just that", r.ok && key("Mine") !== "" && key("Hint") === "" && (c.componentPropertyDefinitions as Record<string, { defaultValue: unknown }>)[key("On")]?.defaultValue === false);
+  },
+}, {
   name: "Apply: something Figma moves that the check does not know is put back and run again, the designer's edits still seen (#285)",
   async run() {
     for (const edit of [false, true]) {

@@ -332,6 +332,87 @@ export const cases: Case[] = [
     },
   },
   {
+    name: "sent again, a component keeps the property changes the designer made, unless the new spec changes the same thing (#322)",
+    async run() {
+      type Edit = (key: string, v: { name?: string; defaultValue?: unknown; preferredValues?: unknown[] }) => string;
+      const comp = (label: string, more: { props?: Record<string, unknown>; body?: string; drop?: boolean; on?: boolean; pick?: string; prefer?: string[] } = {}): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", radius: 4,
+        props: { ...(more.drop ? {} : { Label: { type: "TEXT", default: label } }), On: { type: "BOOLEAN", default: more.on ?? true }, Pick: { type: "INSTANCE_SWAP", default: more.pick ?? "Icon/Plus", preferredValues: more.prefer ?? ["Icon/Plus"] }, ...more.props },
+        children: [{ name: "L", text: label, ...(more.drop ? {} : { propRefs: { characters: "Label" } }) }, { name: "Dot", box: { w: 4, h: 4 }, propRefs: { visible: "On" } }, { component: more.pick ?? "Icon/Plus", name: "I", propRefs: { mainComponent: "Pick" } }, { name: "Body", text: more.body ?? "Body" }] } });
+      const start = async (): Promise<{ w: W; c: FakeNode; edit: Edit; add: (n: string, t: string, d: unknown) => string; key: (n: string) => string; def: (n: string) => { defaultValue: unknown; preferredValues?: unknown } | undefined }> => {
+        const { w, r } = await kitWorld([comp("Go")]);
+        const c = one(w, "COMPONENT", "Pill");
+        if (!r.ok || !c) throw new Error("no Pill: " + String(r.error));
+        const key = (n: string): string => String(keyOf(defsOf(c), n));
+        return { w, c, key, edit: c.editComponentProperty as Edit, add: c.addComponentProperty as (n: string, t: string, d: unknown) => string, def: (n) => defsOf(c)[key(n)] };
+      };
+      const warned = (r: WriteResult): string => (r.warnings ?? []).join("\n");
+      {
+        const { w, c, edit, key, def } = await start();
+        const minus = one(w, "COMPONENT", "Icon/Minus");
+        const prefs = [{ type: "COMPONENT", key: String(minus?.key) }];
+        edit(key("Label"), { defaultValue: "Designer" });
+        edit(key("On"), { defaultValue: false });
+        edit(key("Pick"), { defaultValue: minus?.id, preferredValues: prefs });
+        const dry = (await impact(w, [comp("Go")]))?.steps.map((s) => s.change ?? "").join() ?? "";
+        const r = await write(w, [comp("Go")]);
+        ok("[COMPONENTS] #322 a default the designer changed (text, boolean, swap) and its suggestions stay on a re-send", r.ok && def("Label")?.defaultValue === "Designer" && def("On")?.defaultValue === false && def("Pick")?.defaultValue === minus?.id && same(def("Pick")?.preferredValues, prefs) && child(c, "L")?.characters === "Designer");
+        ok("[COMPONENTS] #322 …and the reply says each, the dry run too", warned(r).includes("'Label'") && warned(r).includes("keeps the default “Designer”") && warned(r).includes("keeps the default false") && warned(r).includes("keeps the default component") && warned(r).includes("keeps the suggested components") && dry.includes("keeps the default “Designer”"));
+        const other = await write(w, [{ ...comp("Go"), tree: { ...(comp("Go") as { tree: Record<string, unknown> }).tree, radius: 9 } }]);
+        ok("[COMPONENTS] #322 …a re-send that changes something else changes that alone, on every later send too", other.ok && c.cornerRadius === 9 && def("Label")?.defaultValue === "Designer");
+        const pref = await write(w, [comp("Go", { prefer: ["Icon/Plus", "Icon/Minus"] })]);
+        ok("[COMPONENTS] #322 new suggestions are set and leave the hand-made default", pref.ok && (def("Pick")?.preferredValues as unknown[]).length === 2 && def("Pick")?.defaultValue === minus?.id);
+        const plus = one(w, "COMPONENT", "Icon/Plus");
+        const card = (await impact(w, [comp("New", { on: false })]))?.steps.map((s) => s.change ?? "").join() ?? "";
+        const changed = await write(w, [comp("New", { on: false })]);
+        ok("[COMPONENTS] #322 a default the new spec changes is set over the designer's; the dry run shows both", changed.ok && def("Label")?.defaultValue === "New" && child(c, "L")?.characters === "New" && card.includes("'Label': “Designer” → “New”"));
+        await write(w, [comp("New", { on: false, pick: "Icon/Minus" })]);
+        edit(key("Pick"), { defaultValue: minus?.id });
+        const back = await write(w, [comp("New", { on: true, pick: "Icon/Plus" })]);
+        ok("[COMPONENTS] #322 …a boolean and a swap too", back.ok && def("On")?.defaultValue === true && def("Pick")?.defaultValue === plus?.id);
+      }
+      {
+        const { w, c, add, key, def } = await start();
+        const mine = add("Mine", "TEXT", "Body");
+        const body = child(c, "Body");
+        if (body) body.componentPropertyReferences = { characters: mine };
+        const r = await write(w, [comp("Go")]);
+        ok("[COMPONENTS] #322 a property added by hand stays, with the layer it is bound to, and is said", r.ok && !!defsOf(c)[mine] && refsOf(body).characters === mine && warned(r).includes("'Mine'") && warned(r).includes("was added in Figma, and stays"));
+        const text = await write(w, [comp("Go", { body: "Fresh" })]);
+        ok("[COMPONENTS] #322 a text the new spec changes on that layer still changes, through the property's default", text.ok && def("Mine")?.defaultValue === "Fresh" && body?.characters === "Fresh" && refsOf(body).characters === mine);
+        const drop = await write(w, [comp("Go", { drop: true, body: "Fresh" })]);
+        ok("[COMPONENTS] #322 a property the new spec drops is deleted, the designer's is not", drop.ok && keyOf(defsOf(c), "Label") === undefined && !!defsOf(c)[mine] && same(rowOf(drop).propsRemoved, ["Label"]));
+        const takes = await write(w, [comp("Go", { drop: true, body: "Fresh", props: { Mine: { type: "TEXT", default: "Spec" } } })]);
+        ok("[COMPONENTS] #322 a hand-made property the new spec declares takes the spec's default, in place", takes.ok && key("Mine") === mine && def("Mine")?.defaultValue === "Spec");
+      }
+      {
+        const { w, c, edit, add, key } = await start();
+        const mine = add("Mine", "TEXT", "Same");
+        for (const n of ["L", "Body"]) { const l = child(c, n); if (l) l.componentPropertyReferences = { characters: mine }; }
+        const r = await write(w, [comp("Go", { body: "Fresh" })]);
+        ok("[COMPONENTS] #322 a text on a property another layer follows too is left, and said", r.ok && defsOf(c)[mine]?.defaultValue === "Same" && warned(r).includes("the new text of 'Body'") && warned(r).includes("was not set"));
+        edit(key("On"), { defaultValue: true });
+      }
+      {
+        const { w, c, edit, key } = await start();
+        const renamed = edit(key("Label"), { name: "Caption" });
+        const l = child(c, "L");
+        if (l) l.componentPropertyReferences = { characters: renamed };
+        const r = await write(w, [comp("Go")]);
+        ok("[COMPONENTS] #322 a property renamed by hand keeps its name and its layer", r.ok && !!defsOf(c)[renamed] && keyOf(defsOf(c), "Label") === undefined && refsOf(l).characters === renamed && warned(r).includes("keeps the name 'Caption'"));
+        const next = await write(w, [comp("New")]);
+        ok("[COMPONENTS] #322 …and still takes a default the new spec changes", next.ok && defsOf(c)[renamed]?.defaultValue === "New" && l?.characters === "New");
+        const gone = await write(w, [comp("New", { drop: true })]);
+        ok("[COMPONENTS] #322 …and is deleted when the new spec drops it", gone.ok && defsOf(c)[renamed] === undefined && same(rowOf(gone).propsRemoved, ["Caption"]));
+      }
+      {
+        const { w, c, key } = await start();
+        (c.deleteComponentProperty as (k: string) => void)(key("Label"));
+        const r = await write(w, [comp("Go")]);
+        ok("[COMPONENTS] #322 a property deleted by hand that the spec still declares is added again and wired, as a deleted layer is, and said", r.ok && keyOf(defsOf(c), "Label") !== undefined && refsOf(child(c, "L")).characters === key("Label") && warned(r).includes("had been deleted in Figma"));
+      }
+    },
+  },
+  {
     name: "a spec of the same batch cannot use a component the batch makes: refused with 'create it in an earlier call'",
     async run() {
       const w = await treeWorld();

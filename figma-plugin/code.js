@@ -8640,8 +8640,10 @@
           if (r && r.updates !== void 0) {
             const comp = componentRootOf(o.tree);
             const inMain = !comp && r.component !== void 0;
-            const tail = [r.removes ? "removes " + plural2(r.removes, "layer") : void 0, comp || inMain ? followTail(r) : void 0].filter((t) => t !== void 0).join("; ");
-            lines.push({ head: (comp ? "Updates component '" : inMain ? "Main component '" + String(r.component) + "': updates '" : "Updates '") + r.updates + "' in place", rows: [], ...tail ? { tail } : {}, ops: [i] });
+            const props = r.properties;
+            const rows = props ? props.edits.map((e) => ({ field: "property '" + e.name + "'", from: e.from, to: e.to })) : [];
+            const tail = [r.removes ? "removes " + plural2(r.removes, "layer") : void 0, ...props ? props.deletes.map((n) => "deletes the property '" + n + "'").concat(props.keeps) : [], comp || inMain ? followTail(r) : void 0].filter((t) => t !== void 0).join("; ");
+            lines.push({ head: (comp ? "Updates component '" : inMain ? "Main component '" + String(r.component) + "': updates '" : "Updates '") + r.updates + "' in place", rows, ...tail ? { tail } : {}, ops: [i] });
             return;
           }
           const c = summary.component;
@@ -12681,7 +12683,22 @@
   };
   var sameJson = (a, b) => JSON.stringify(a === void 0 ? null : a) === JSON.stringify(b === void 0 ? null : b);
   var defsChange = (p) => p.add.length > 0 || p.edit.length > 0 || p.remove.length > 0;
-  function planDefs(owner, spec, refs2, bad) {
+  var shownDefault = (v) => typeof v === "string" ? quoted2(v) : String(v);
+  function renamedDef(name, type, kept, held2, declared) {
+    let found = null;
+    for (const k of kept) {
+      for (const f of PROP_REF_FIELDS) {
+        if (!k.old.propRefs || k.old.propRefs[f] !== name) continue;
+        const key = refsNow(k.ref)[f];
+        if (key === void 0) continue;
+        const h = held2.get(key);
+        if (!h || h.type !== type || declared(h.name) || found && found !== h) return null;
+        found = h;
+      }
+    }
+    return found;
+  }
+  function planDefs(owner, last3, spec, kept, refs2, bad) {
     let defs;
     try {
       defs = refs2 ? fileDefs(spec, refs2) : propDefsOf(spec).map(([name, d]) => ({ name, type: d.type, defaultValue: d.default }));
@@ -12694,35 +12711,134 @@
     } catch {
       current5 = {};
     }
+    const said2 = new Map(propDefsOf(spec)), before = new Map(propDefsOf(last3));
     const have = /* @__PURE__ */ new Map();
+    const held2 = /* @__PURE__ */ new Map();
     for (const key of Object.keys(current5)) {
       const d = current5[key];
       if (!d || d.type === "VARIANT") continue;
-      const name = bareName(key);
-      if (!have.has(name)) have.set(name, { key, type: d.type, defaultValue: d.defaultValue, ...d.preferredValues ? { preferredValues: d.preferredValues } : {} });
+      const h = { key, name: bareName(key), type: d.type, defaultValue: d.defaultValue, ...d.preferredValues ? { preferredValues: d.preferredValues } : {} };
+      held2.set(key, h);
+      const first2 = have.get(h.name);
+      if (!first2 || !wiredTo(first2.key, h.name, kept) && wiredTo(key, h.name, kept)) have.set(h.name, h);
     }
-    const plan = { owner, defs, keys: /* @__PURE__ */ new Map(), add: [], edit: [], remove: [], wiring: [] };
-    const wanted2 = /* @__PURE__ */ new Set();
+    const plan = { owner, keys: /* @__PURE__ */ new Map(), add: [], edit: [], remove: [], wiring: [], keeps: [] };
+    const mine = /* @__PURE__ */ new Set();
+    const at3 = (name) => "property '" + name + "' of " + label3(owner);
+    for (const [name, d] of before) {
+      const h = have.get(name) || renamedDef(name, d.type, kept, held2, (n) => said2.has(n) || before.has(n));
+      if (!h) continue;
+      if (h.type === d.type) mine.add(h.key);
+      if (said2.has(name)) {
+        if (h.name !== name) {
+          have.set(name, h);
+          plan.keeps.push(at3(name) + " keeps the name '" + h.name + "' it was given in Figma");
+        }
+      } else if (h.type === d.type && !said2.has(h.name)) plan.remove.push({ key: h.key, name: h.name });
+    }
     let ok = true;
     for (const d of defs) {
-      wanted2.add(d.name);
       const h = have.get(d.name);
+      const now = said2.get(d.name), was = before.get(d.name);
       if (!h) {
         plan.add.push(d);
+        if (was) plan.keeps.push(at3(d.name) + " had been deleted in Figma; the spec still declares it, so it is added again (leave it out of `props` to drop it)");
         continue;
       }
+      mine.add(h.key);
       if (h.type !== d.type) {
         bad("tree.props[" + JSON.stringify(d.name) + "]: '" + d.name + "' is a " + h.type + " property on " + label3(owner) + "; its type cannot change in place \u2014 give it a new name (or drop it in one call and declare it again in the next)");
         ok = false;
         continue;
       }
       plan.keys.set(d.name, h.key);
-      const prefs = d.type === "INSTANCE_SWAP" ? d.preferredValues || [] : void 0;
-      const hadPrefs = d.type === "INSTANCE_SWAP" ? h.preferredValues || [] : void 0;
-      if (h.defaultValue !== d.defaultValue || !sameJson(prefs, hadPrefs)) plan.edit.push({ key: h.key, def: d, was: { defaultValue: h.defaultValue, ...h.preferredValues ? { preferredValues: h.preferredValues } : {} } });
+      const swap = d.type === "INSTANCE_SWAP";
+      const next = {}, back = {};
+      if (h.defaultValue !== d.defaultValue) {
+        if (!was || !now || was.type !== now.type || was.default !== now.default) {
+          next.defaultValue = d.defaultValue;
+          back.defaultValue = h.defaultValue;
+        } else if (!swap) plan.keeps.push(at3(d.name) + " keeps the default " + shownDefault(h.defaultValue) + " it was given in Figma; the spec still says " + shownDefault(d.defaultValue) + ", as last time (send another default to change it)");
+        else if (refs2) plan.keeps.push(at3(d.name) + " keeps the default component it was given in Figma; the spec still says '" + String(now.default) + "', as last time (send another default to change it)");
+      }
+      if (swap && !sameJson(d.preferredValues || [], h.preferredValues || [])) {
+        if (!was || !now || was.type !== now.type || !sameJson(was.preferredValues || [], now.preferredValues || [])) {
+          next.preferredValues = d.preferredValues || [];
+          back.preferredValues = h.preferredValues || [];
+        } else if (refs2) plan.keeps.push(at3(d.name) + " keeps the suggested components it was given in Figma");
+      }
+      if (Object.keys(next).length) plan.edit.push({ key: h.key, name: h.name, type: d.type, next, was: back });
     }
-    for (const [name, h] of have) if (!wanted2.has(name)) plan.remove.push({ key: h.key, name });
+    for (const h of held2.values()) if (!mine.has(h.key)) plan.keeps.push(at3(h.name) + " was added in Figma, and stays");
     return ok ? plan : null;
+  }
+  var wiredTo = (key, name, kept) => kept.some((k) => PROP_REF_FIELDS.some((f) => !!k.old.propRefs && k.old.propRefs[f] === name && refsNow(k.ref)[f] === key));
+  function leaveBound(plan, defs) {
+    const steps2 = new Map(defs.wiring.map((w) => [w.ref, w]));
+    const ofSpec = new Set(defs.keys.values());
+    const wants = /* @__PURE__ */ new Map();
+    const left = (n, what, key) => {
+      defs.keeps.push("the new " + what + " of " + label3(n) + " was not set: it follows the property '" + bareName(key) + "' it was bound to in Figma (change that property, or unbind the layer)");
+    };
+    for (const u of plan.updates) {
+      const w = steps2.get(u.ref);
+      if (!u.set || !w) continue;
+      const now = refsNow(u.ref);
+      const byHand = (f) => u.spec.propRefs && u.spec.propRefs[f] !== void 0 ? void 0 : now[f];
+      const want = (key, v) => {
+        const e = wants.get(key) || { refs: [], values: [] };
+        e.refs.push(u.ref);
+        e.values.push(v);
+        wants.set(key, e);
+      };
+      if (w.stays.indexOf("characters") >= 0) {
+        const key = byHand("characters");
+        if (key !== void 0) {
+          if (u.set.runs !== void 0) left(u.ref, "`runs`", key);
+          else if (u.set.text !== void 0) want(key, u.set.text);
+        }
+        delete u.set.text;
+        delete u.set.runs;
+      }
+      if (w.stays.indexOf("visible") >= 0) {
+        const key = byHand("visible");
+        if (key !== void 0 && u.set.hidden !== void 0) want(key, u.set.hidden !== true);
+        delete u.set.hidden;
+      }
+      if (!Object.keys(u.set).length) u.set = null;
+    }
+    let current5;
+    try {
+      current5 = defs.owner.componentPropertyDefinitions;
+    } catch {
+      current5 = {};
+    }
+    for (const b of plan.builds) {
+      if (!b.replaces) continue;
+      const now = refsNow(b.replaces);
+      for (const f of PROP_REF_FIELDS) {
+        const key = now[f];
+        if (key === void 0 || b.was && b.was.propRefs && b.was.propRefs[f] !== void 0 || b.spec.propRefs && b.spec.propRefs[f] !== void 0) continue;
+        defs.keeps.push(b.path + ": " + label3(b.replaces) + " is built anew (" + (b.why || "it changed") + "), and the new layer no longer follows the property '" + bareName(key) + "' it was bound to in Figma");
+      }
+    }
+    for (const [key, e] of wants) {
+      const d = own2(current5, key) ? current5[key] : void 0;
+      const value = e.values[0];
+      const follow = defs.wiring.filter((w) => PROP_REF_FIELDS.some((f) => w.stays.indexOf(f) >= 0 && refsNow(w.ref)[f] === key)).length;
+      if (d && value !== void 0 && (d.type === "TEXT" || d.type === "BOOLEAN") && !ofSpec.has(key) && e.values.every((v) => v === value) && follow === e.refs.length) {
+        if (d.defaultValue !== value) defs.edit.push({ key, name: bareName(key), type: d.type, next: { defaultValue: value }, was: { defaultValue: d.defaultValue } });
+      } else for (const n of e.refs) left(n, typeof value === "string" ? "text" : "visibility", key);
+    }
+  }
+  function defsSaid(p) {
+    const edits = [];
+    for (const e of p.edit) {
+      const swap = e.type === "INSTANCE_SWAP";
+      if (e.next.defaultValue !== void 0) edits.push({ name: e.name, from: swap ? "its component" : shownDefault(e.was.defaultValue), to: swap ? "another component" : shownDefault(e.next.defaultValue) });
+      else edits.push({ name: e.name, from: "its suggested components", to: "other ones" });
+    }
+    return { edits, deletes: p.remove.map((r) => r.name), keeps: p.keeps.slice() };
   }
   var own2 = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   function refsNow(n) {
@@ -12776,7 +12892,7 @@
     return out;
   }
   function textsFollowing(p) {
-    const edited = new Set(p.edit.filter((e) => e.def.type === "TEXT").map((e) => e.key));
+    const edited = new Set(p.edit.filter((e) => e.type === "TEXT").map((e) => e.key));
     const out = [];
     for (const w of p.wiring) {
       const k = refsNow(w.ref).characters;
@@ -12823,17 +12939,13 @@
     }
     for (const e of p.edit) {
       consent2();
-      const next = { defaultValue: e.def.defaultValue };
-      if (e.def.type === "INSTANCE_SWAP") next.preferredValues = e.def.preferredValues || [];
-      const key = owner.editComponentProperty(e.key, next);
-      const back = { defaultValue: e.was.defaultValue };
-      if (e.def.type === "INSTANCE_SWAP") back.preferredValues = e.was.preferredValues || [];
-      changes.push({ applied: { id: owner.id }, kind: "edited property", what: "the property '" + e.def.name + "' of " + label3(owner), on: owner, restore() {
-        owner.editComponentProperty(key, back);
+      const key = owner.editComponentProperty(e.key, e.next);
+      changes.push({ applied: { id: owner.id }, kind: "edited property", what: "the property '" + e.name + "' of " + label3(owner), on: owner, restore() {
+        owner.editComponentProperty(key, e.was);
       } });
       propertyCalled();
-      keys.set(e.def.name, key);
-      changed.set(e.def.name, key);
+      for (const [name, k] of p.keys) if (k === e.key) keys.set(name, key);
+      changed.set(e.name, key);
     }
     const touched = new Set(unwired);
     const fresh = built.map(([n]) => n);
@@ -12979,11 +13091,20 @@
         steps2.push({ index, op: op.op, problem: m });
       }, "component")) continue;
       const old = readOld(found.ours, componentKey(c.name));
-      const orphans = old ? await orphanWarnings(planUpdate(old, checked.expanded).removals) : [];
+      const plan = old ? planUpdate(old, checked.expanded) : null;
+      const orphans = plan ? await orphanWarnings(plan.removals) : [];
       if (goneFrom(found.ours, (m) => {
         steps2.push({ index, op: op.op, problem: m });
       }, "component")) continue;
-      steps2.push({ index, op: op.op, plan: { create: [], update: [what] }, affects: { instances }, change: "would update " + what + " in place (" + instances + " instance" + (instances === 1 ? "" : "s") + " follow)" + orphans.map((w) => "; " + w).join("") });
+      const defs = old && plan ? planDefs(found.ours, old.spec, checked.expanded, plan.kept, null, () => {
+      }) : null;
+      if (defs && plan) {
+        defs.wiring = planWiring(defs, plan.kept);
+        leaveBound(plan, defs);
+      }
+      const said2 = defs ? defsSaid(defs) : { edits: [], deletes: [], keeps: [] };
+      const props = [...said2.edits.map((e) => "property '" + e.name + "': " + e.from + " \u2192 " + e.to), ...said2.deletes.map((n) => "deletes the property '" + n + "'"), ...said2.keeps];
+      steps2.push({ index, op: op.op, plan: { create: [], update: [what] }, affects: { instances }, change: "would update " + what + " in place (" + instances + " instance" + (instances === 1 ? "" : "s") + " follow)" + [...orphans, ...props].map((w) => "; " + w).join("") });
     }
     return steps2;
   }
@@ -16493,7 +16614,7 @@
       }
       for (const m of lockProblems(plan)) bad(what + ": " + m);
       const owner = root;
-      const defs = comp && owner.type !== "FRAME" ? planDefs(owner, t.spec, t.refs, bad) : null;
+      const defs = comp && owner.type !== "FRAME" ? planDefs(owner, old.spec, t.spec, plan.kept, t.refs, bad) : null;
       if (defs) {
         defs.wiring = planWiring(defs, plan.kept);
         leaveBound(plan, defs);
@@ -16534,16 +16655,6 @@
       if (problems.length === before) t.update = { key, root, plan, patches, carried, ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
     }
     return { problems };
-  }
-  function leaveBound(plan, defs) {
-    const bound = new Map(defs.wiring.map((w) => [w.ref, w.stays]));
-    for (const u of plan.updates) {
-      const stays = bound.get(u.ref);
-      if (!u.set || !stays) continue;
-      if (stays.indexOf("characters") >= 0) delete u.set.text;
-      if (stays.indexOf("visible") >= 0) delete u.set.hidden;
-      if (!Object.keys(u.set).length) u.set = null;
-    }
   }
   function lockProblems(plan) {
     const out = [];
@@ -16733,7 +16844,7 @@
         const ids = /* @__PURE__ */ new Set();
         const plan = planUpdate(old, checked.expanded);
         plan.removals = plan.removals.filter((r) => !legacyIn(r, key));
-        const defs = comp && root.type !== "FRAME" ? planDefs(root, checked.expanded, null, () => {
+        const defs = comp && root.type !== "FRAME" ? planDefs(root, old.spec, checked.expanded, plan.kept, null, () => {
         }) : null;
         if (defs) {
           defs.wiring = planWiring(defs, plan.kept);
@@ -17078,6 +17189,7 @@
       stillAsShown(root);
       const synced = syncComponent(u.component.defs, unwired, made2.pairs, consent2, changes);
       asLeft(root);
+      for (const m of u.component.defs.keeps) t.landed.push(m);
       props = synced.props;
       rewired = synced.rewired;
     }
@@ -17738,7 +17850,7 @@
     for (let p = n; p; p = p.parent) if (p.id === of.id) return true;
     return false;
   }
-  var wiredTo = (n, field2) => {
+  var wiredTo2 = (n, field2) => {
     const refs2 = "componentPropertyReferences" in n ? n.componentPropertyReferences : null;
     const k = refs2 ? refs2[field2] : void 0;
     return typeof k === "string" ? k : void 0;
@@ -17877,7 +17989,7 @@
   }
   function pairVisible(f, c, at3, defs, p) {
     if (f.visible === c.visible) return;
-    const key = wiredTo(c, "visible");
+    const key = wiredTo2(c, "visible");
     const d = key !== void 0 && has2(defs, key) ? defs[key] : void 0;
     if (key !== void 0 && d && d.type === "BOOLEAN") {
       putOwn2(p.props, key, f.visible);
@@ -17889,7 +18001,7 @@
   }
   function pairText(f, c, at3, defs, p) {
     if (f.characters === c.characters) return;
-    const key = wiredTo(c, "characters");
+    const key = wiredTo2(c, "characters");
     const d = key !== void 0 && has2(defs, key) ? defs[key] : void 0;
     p.carried.push("text '" + c.name + "': " + quote(f.characters));
     if (key !== void 0 && d && d.type === "TEXT") {
@@ -19362,6 +19474,7 @@
               read.updates = tt.update.root.name;
               const removes = removalCount(tt.update);
               if (removes) read.removes = removes;
+              if (tt.update.component) read.properties = defsSaid(tt.update.component.defs);
               const root = tt.update.root;
               const changed2 = changedBy(tt.update.plan, tt.update.key);
               ids.push(root.id);
