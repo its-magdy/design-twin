@@ -69,6 +69,25 @@
     return fitName(safe(name), MAX_STEM - tail.length) + tail;
   }
   var pageDirName = (page) => fitName(safe(page), MAX_PAGE_DIR);
+  function holdsPage(d, p) {
+    if (p.fileKey && d.fileKeys && d.fileKeys.length && d.fileKeys.indexOf(p.fileKey) < 0) return false;
+    return p.pageId && d.pageId ? p.pageId === d.pageId : (p.page || "") === (d.page || "");
+  }
+  function pickPageDir(base2, page, known) {
+    const low = base2.toLowerCase();
+    const inFamily = (dir) => {
+      const d = dir.toLowerCase();
+      return d === low || d.slice(0, low.length + 1) === low + "_" && /^[1-9]\d*$/.test(d.slice(low.length + 1));
+    };
+    const owned = known.filter((d) => inFamily(d.dir) && holdsPage(d, page));
+    const own4 = owned.filter((d) => !!d.pageId)[0] || owned[0];
+    if (own4) return own4.dir;
+    const taken = new Set(known.map((d) => d.dir.toLowerCase()));
+    if (!taken.has(low)) return base2;
+    let i = 2;
+    while (taken.has(low + "_" + i)) i++;
+    return base2 + "_" + i;
+  }
   function screenStem(name, id) {
     return nodeStem(name || "layer", id);
   }
@@ -137,31 +156,23 @@
     })(root, true);
     return out;
   }
-  function buildPageLayout(layersDoc, sep) {
+  function buildPageLayout(layersDoc, sep, onDisk = []) {
     const doc = layersDoc || {};
     const { layers, index, ...rest } = doc;
     const join = (...parts) => ["pages"].concat(parts).join(sep);
     const byPage = /* @__PURE__ */ new Map();
     const pages = [];
     const layerFiles = [];
-    const usedDirs = /* @__PURE__ */ new Set();
-    const uniqueDir = (name) => {
-      const base2 = pageDirName(name) || "page";
-      if (!usedDirs.has(base2)) {
-        usedDirs.add(base2);
-        return base2;
-      }
-      let i = 2;
-      while (usedDirs.has(base2 + "_" + i)) i++;
-      usedDirs.add(base2 + "_" + i);
-      return base2 + "_" + i;
-    };
+    let known = onDisk.slice();
     (layers || []).forEach((l, i) => {
       const pageName = l.page || "(no page)";
       const key = l.pageId || "name:" + pageName;
       let bucket = byPage.get(key);
       if (!bucket) {
-        const dir = uniqueDir(pageName);
+        const identity = { page: pageName, pageId: l.pageId, fileKey: doc.sourceFileKey };
+        const dir = pickPageDir(pageDirName(pageName) || "page", identity, known);
+        known = known.filter((d) => d.dir !== dir);
+        known.push({ dir, page: pageName, pageId: l.pageId || null, ...doc.sourceFileKey ? { fileKeys: [doc.sourceFileKey] } : {} });
         bucket = { page: pageName, ...ifDefined("pageId", l.pageId), dir, index: join(dir, "index.json"), entries: [] };
         byPage.set(key, bucket);
         pages.push(bucket);
@@ -176,7 +187,7 @@
       const title = l.tree ? deriveTitle(l.tree) : void 0;
       const texts = l.tree ? collectTexts(l.tree) : void 0;
       const lost = l.tree ? unreadableIn([l.tree]).layers.length : 0;
-      bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...ifDefined("unreadable", lost || void 0), ...rowSrc, file: join(bucket.dir, base2) }));
+      bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...ifDefined("unreadable", lost || void 0), ...ifDefined("exportedAt", doc.exportedAt), ...rowSrc, file: join(bucket.dir, base2) }));
     });
     const pageDirs = pages.map((b) => ({ page: b.page, ...ifDefined("pageId", b.pageId), dir: b.dir, index: b.index, layers: b.entries.length }));
     const meta = Object.assign(rest, { pageDirs, layers: pages.flatMap((b) => b.entries) });
