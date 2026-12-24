@@ -69,6 +69,12 @@ list of merged PRs.
   - A change by rule (`patchWhere`) skips locked layers and says how many and which.
   - The card of a main component change says how many of the instances that follow are locked.
   - A layer you lock while the card is up, or while the write runs, is not changed unseen.
+- Sending a component again keeps the property changes you made by hand. Before, it put every default back to the spec's
+  and deleted the properties you had added. Update the Figma plugin and the CLI together.
+  - A default or list of suggested components you changed stays unless the new spec changes it. So do a property you added
+    and a name you gave one.
+  - The reply and the dry run say what was kept. The review card says that too, and shows each default the write replaces
+    and each property it deletes.
 - `setReactions` on a layer that has a drag interaction is refused before anything runs, in the dry run too, since Figma would not let the
   plugin put the drag back.
 - A batch that deletes two layers no longer fails with one already gone when you move one of them inside the other while

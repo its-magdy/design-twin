@@ -44,7 +44,7 @@ import { addDefs, arrangeVariants, fileDefs, propRecord, wireAll } from "./compo
 import { setPlannedComponents } from "./batch-plan";
 import { markCreated } from "./session";
 import { editsAllowedNow } from "./edits";
-import { readIndex, stampNode, writeIndex } from "./keyed-store";
+import { PROPS_DATA, propIdData, readIndex, stampNode, writeIndex } from "./keyed-store";
 import type { KeyedUpdate } from "./keyed";
 import { batchMade, type Change, type OpProblem } from "./write-batch";
 import type { BoundSpec } from "./bind";
@@ -301,6 +301,7 @@ async function buildComponent(t: TreeTarget, type: ComponentRootType, name: stri
     }
     await finish(made, START, holdingDest(t.dest, consent));
     const keys = addDefs(root, fileDefs(t.spec, t.refs));
+    root.setPluginData(PROPS_DATA, propIdData(keys));
     wireAll(made.pairs, keys);
     landed = land(root, t.dest, t.spec);
     t.landed.push(...landed.warnings);

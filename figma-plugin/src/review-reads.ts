@@ -23,6 +23,7 @@ import { createdThisSession } from "./session";
 import { componentHolding, layersDeletedWith, movedComponents } from "./structure";
 import { errMsg } from "./util";
 import { updatedSources, type CreateResolution } from "./creates";
+import { defsSaid } from "./component-build";
 import { nodeById } from "./node-lookup";
 import type { SwapTarget } from "./swaps";
 import { layersTaken } from "./session";
@@ -377,6 +378,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             read.updates = tt.update.root.name;
             const removes = removalCount(tt.update);
             if (removes) read.removes = removes;
+            if (tt.update.component) read.properties = defsSaid(tt.update.component.defs);
             const root = tt.update.root;
             // The existing layers the update plan changes, moves or removes (keyed.ts changedBy); Show me starts at the root.
             const changed = changedBy(tt.update.plan, tt.update.key);
