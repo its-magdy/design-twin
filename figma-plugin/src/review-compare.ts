@@ -7,6 +7,7 @@
 // `meaning`: a bound field by its variable, a hugging axis by its mode), so a change beside them asks nothing. A layer
 // that goes (a delete, a swap, a re-send's removals) is read with everything below it. Reads only, and
 // never throws.
+import { linksToSwapped } from "./swaps";
 import type { WriteOp } from "../../bridge/src/commands.ts";
 import type { ResolvedTargets } from "./review-reads";
 import { addSize, boundId, canonical, inFlow, meaning, watch } from "./kept";
@@ -342,6 +343,11 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
     }
     if ((op.op === "createFrame" || op.op === "createText") && op.parentId) { const n = await nodeById(op.parentId); if (n) layer(i, n, () => ({ main: main(n) })); }
   };
+  // A link to a layer a swap replaces is lost with it, and the card names the ones there are. One entry per page, checked
+  // with the layers that go (`ids`), right before the first is removed.
+  if (t.swaps) for (const l of linksToSwapped(t.swaps)) {
+    put(l.op, "links " + l.page.id, l.who, () => ({ links: l.read() }), null, () => l.ids);
+  }
   for (const [i, op] of list.entries()) {
     // What cannot be read is said by the op itself (or the card waits for it, review-reads.ts): never an error here.
     try { await read(i, op); } catch { put(i, "unread", "", () => ({})); }

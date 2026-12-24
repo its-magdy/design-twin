@@ -7,7 +7,7 @@ import { cardLines, lineText, valueText, type CardLine } from "../bridge/src/rev
 import { NO_PICTURE, PICTURE_H, PICTURE_MAX, PICTURE_W, pictureScale, rankScreens, tooTall } from "../bridge/src/review-picture.ts";
 import { describeTree, sizePhrase } from "../bridge/src/tree-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
-import { writeOpPreview, type WriteOp } from "../bridge/src/commands.ts";
+import { writeOpError, writeOpPreview, type WriteOp } from "../bridge/src/commands.ts";
 
 const facts = (f: Partial<ReviewFacts> = {}): ReviewFacts => ({ checkbox: false, sourceEdits: 0, bulkByRule: false, existingDeletes: 0, layers: 0, sinceApproval: 0, ...f });
 
@@ -112,5 +112,42 @@ const ranked = rankScreens(["a", "b", "b", "c", "c", "c", "d", "e", "f"]);
 check("screens are pictured by how many changed layers they hold, ties by first seen, at most 4; the rest counted",
   PICTURE_MAX === 4 && ranked.ids.join(",") === "c,b,a,d" && ranked.more === 2 && rankScreens([]).ids.length === 0 && rankScreens([]).more === 0);
 check("every side with no picture says why in plain words", Object.values(NO_PICTURE).every((t) => t.length > 0 && !/undefined|null/.test(t)) && /^New/.test(NO_PICTURE.new) && /Undo/.test(NO_PICTURE.deleted));
+
+console.log("\nwhat a row may not leave out:");
+const solid = (color: string, more: Record<string, unknown> = {}): Record<string, unknown> => ({ type: "solid", color, ...more });
+const fills = (from: unknown, to: unknown[]): string => firstLine(cardLines([patch("1:1", { fills: to })], [{ name: "A", old: { fills: from } }]));
+const says = (what: string, got: string, want: string): void => { check(`${what} (got ${got})`, got === want); };
+says("a paint whose opacity alone changes", fills([solid("#3b82f6")], [solid("#3b82f6", { opacity: 0.5 })]), "Layer 'A': fills #3b82f6 → #3b82f6 at 50%");
+says("…given as the hex's fourth pair", fills([solid("#3b82f6", { opacity: 0.2 })], [solid("#3b82f680")]), "Layer 'A': fills #3b82f6 at 20% → #3b82f6 at 50%");
+says("…a short hex with a fourth digit, and an opacity of its own", fills([solid("#000")], [solid("#0008", { opacity: 0.5 })]), "Layer 'A': fills #000 → #000000 at 27%");
+says("a text bound to a variable, where the two differ", firstLine(cardLines([{ op: "setText", nodeId: "1:1", text: "x".repeat(60) + "NEW" }], [{ name: "T", old: { text: { boundTo: "copy", value: "x".repeat(60) + "OLD" } } }])), "Text 'T': text variable 'copy' (“…xxxxxxxxxxxxOLD”) → “…xxxxxxxxxxxxNEW”");
+says("a colour bound to a variable is named, with its value", fills([solid("#3b82f6", { tokens: { color: "color/accent" } })], [solid("#3b82f6")]), "Layer 'A': fills variable 'color/accent' (#3b82f6) → #3b82f6");
+says("…and so is one the patch binds", fills([solid("#3b82f6")], [solid("#3b82f6", { tokens: { color: "color/accent" } })]), "Layer 'A': fills #3b82f6 → variable 'color/accent' (#3b82f6)");
+says("a change below the first paint", fills([solid("#ffffff"), solid("#000000")], [solid("#ffffff"), solid("#111111")]), "Layer 'A': fills #ffffff + #000000 → #ffffff + #111111");
+says("a number bound to a variable", firstLine(cardLines([patch("1:1", { radius: 8 })], [{ name: "A", old: { radius: { boundTo: "radius/md", value: 8 } } }])), "Layer 'A': radius variable 'radius/md' (8) → 8");
+const long = "By continuing you agree to the terms of service and the privacy policy, ";
+const longText = firstLine(cardLines([{ op: "setText", nodeId: "1:1", text: long + "valid from May" }], [{ name: "T", old: { text: long + "valid from June" } }]));
+says("two long texts that start alike show where they differ", longText, "Text 'T': text “… valid from June” → “… valid from May”");
+check("two layers whose long texts differ late are 'mixed', not one value", /text mixed → /.test(firstLine(cardLines(["1:1", "1:2"].map((nodeId): WriteOp => ({ op: "setText", nodeId, text: "x" })), [{ old: { text: long + "a" } }, { old: { text: long + "b" } }]))));
+const runsText = firstLine(cardLines([patch("1:1", { runs: [{ text: long }, { text: "new" }] })], [{ name: "T", old: { runs: long + "old" } }]));
+check(`styled runs too (got ${runsText})`, /old” → “….*new” in 2 styled runs/.test(runsText));
+const styled = firstLine(cardLines([{ op: "setStyle", style: "Brand", set: { paints: [solid("#3b82f6", { opacity: 0.5 })] } }], [{ name: "Brand", old: { paints: [solid("#3b82f6")] }, follows: 1 }]));
+says("a style's paint opacity", styled, "Style 'Brand': paints #3b82f6 → #3b82f6 at 50% — 1 layer follows");
+const resend = (r: Parameters<typeof cardLines>[1]): string => firstLine(cardLines([{ op: "createTree", tree: { key: "home", name: "Home" } }], r));
+says("a keyed re-send says how many layers it removes", resend([{ updates: "Home", removes: 3 }]), "Updates 'Home' in place — removes 3 layers");
+says("…and nothing when it removes none", resend([{ updates: "Home" }]), "Updates 'Home' in place");
+says("…before what follows", resend([{ updates: "Home", component: "Card", removes: 1, follows: 2 }]), "Main component 'Card': updates 'Home' in place — removes 1 layer; 2 layers follow");
+const varLine = (r: NonNullable<Parameters<typeof cardLines>[1]>[number]): string => firstLine(cardLines([{ op: "setVariable", variable: "gap", value: 8 }], [{ name: "gap", old: { Default: 4 }, ...r }]));
+says("followers that cannot be read are not 'nothing uses it yet'", varLine({ follows: 0, followsUnread: true }), "Variable 'gap': 4 → 8 — what uses it could not be read");
+says("…and a count that may be low says so", varLine({ follows: 2, followsUnread: true }), "Variable 'gap': 4 → 8 — at least 2 layers follow (not all of what uses it could be read)");
+
+console.log("\nwhat Figma refuses fails the dry run:");
+const refusal = (o: Record<string, unknown>): string => String(writeOpError(o, 0));
+for (const name of ["space.md", "{gap}", "a.b/c", "a//b", "/a", "a/", "$a", "a/$b"]) check(`a variable named '${name}' (got ${refusal({ op: "createVariables", collection: "C", variables: [[name, "number", 1]] })})`, /ops\[0\]\.variables\[0\]\[0\]: Figma refuses/.test(refusal({ op: "createVariables", collection: "C", variables: [[name, "number", 1]] })));
+check("…a group with '/' is fine", writeOpError({ op: "createVariables", collection: "C", variables: [["space/md", "number", -4], ["a$b", "number", 1], ["a / b", "number", 1]] }, 0) === null);
+for (const [o, field] of [[{ op: "createFrame", width: -10, height: 20 }, "width"], [{ op: "createFrame", width: 10, height: -1 }, "height"], [{ op: "createText", text: "a", fontSize: -12 }, "fontSize"], [{ op: "createFrame", padding: [0, -4, 0, 0] }, "padding"]] as Array<[Record<string, unknown>, string]>) {
+  check(`a negative ${field} (got ${refusal(o)})`, new RegExp("ops\\[0\\]\\." + field + "` is not ").test(refusal(o)));
+}
+check("…0 is 'not given', and a negative gap is Figma's to have", writeOpError({ op: "createFrame", width: 0, height: 0, itemSpacing: -8 }, 0) === null);
 
 report();

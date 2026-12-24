@@ -38,6 +38,20 @@ list of merged PRs.
 
 ### Fixed
 
+- A mistyped argument to an MCP tool is refused by name, before anything runs. `figma_write {ops, dry_run: true}` was
+  applied for real, because the unknown argument was dropped; `figma_export_full {pages: […]}` exported the current page.
+  A field no op has is refused too, `dryRun` inside an op included. `figma_write` also reads `ops` sent as a JSON string.
+- A dry run reports variable names Figma refuses (with `.`, `{` or `}`, an empty part, or a part that starts with `$`) and negative widths, heights, font sizes and
+  padding.
+- The review card says what it left out. Update the Figma plugin and the CLI together:
+  - A colour's opacity ("#3b82f6 → #3b82f6 at 50%") and the variable a value is bound to now. Long texts that start
+    alike are shown where they differ.
+  - How many layers a re-sent design removes.
+  - "what uses it could not be read" when that is so, instead of "nothing uses it yet".
+- `replaceWithInstance` keeps the replaced layer's hidden state, opacity and prototype links. It lists what it cannot
+  keep: links to the layer, links on layers inside it, the flow it starts, a link that starts on drag.
+- `setReactions` on a layer that has a drag interaction is refused before anything runs, in the dry run too, since Figma would not let the
+  plugin put the drag back.
 - A pull no longer loses what earlier pulls into the same directory wrote:
   - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
     disk but `pages/index.json` no longer listed them.
