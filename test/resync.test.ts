@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { check, report } from "./assert.ts";
 import { cliRunner } from "./cli-runner.ts";
+import { fakeWorld } from "./fake-figma.ts";
+import type { FakeVariable } from "./fake-figma.ts";
 import { codeMap, must, screenExport, tokens } from "./fixtures.ts";
 import type { NodeInput } from "./fixtures.ts";
 import { mergeVariablesDoc } from "../bridge/src/variables-merge.ts";
@@ -133,6 +135,49 @@ console.log("\ntoken diff: names, scopes and the rest:");
   check("a mode that is itself called aliasOf keeps its text", slice([a("new")], slice([a("a"), { name: "s", key: "k4", type: "STRING", values: { aliasOf: "a" } }]).doc).doc.variables?.[1]?.values.aliasOf === "a");
   check("a changed value keeps an unresolved collection and the private mark, not outdated extensions", (() => { const d = slice([a("a", { remote: true, values: { M: "#ffffff" } })], slice([a("a", { collection: "Theme", hiddenFromPublishing: true, extensions: uses.extensions })]).doc).doc.variables?.[0]; return d?.collection === "Theme" && d.hiddenFromPublishing === true && d.extensions === undefined; })());
   check("a pull that did not see an extension, or a private mark, does not clear it", (() => { const d = slice([a("a", { remote: true })], slice([a("a", { hiddenFromPublishing: true, extensions: uses.extensions })]).doc).doc.variables?.[0]; return d?.hiddenFromPublishing === true && d.extensions?.length === 1; })());
+}
+
+console.log("\nvariables.json: a hygiene line a later pull fixed:");
+{
+  type Vars = NonNullable<Parameters<typeof tokens>[0]["variables"]>;
+  const V = (name: string, key: string, more: object = {}) => ({ name, key, type: "COLOR" as const, values: { M: "#000000" }, ...more });
+  const all = (name: string) => `ALL_SCOPES on '${name}' (pollutes every picker)`;
+  const raw = (name: string) => `semantic color '${name}' holds a raw value in a multi-mode collection (breaks theming)`;
+  const broken = (name: string) => `broken alias in '${name}' — target V:9 could not be resolved`;
+  const pull = (prev: unknown, variables: Vars, hygiene: string[], screen = "A") => mergeVariablesDoc(prev, { ...tokens({ variables }), hygiene }, { screen, at: "2026-12-01T00:00:00Z" }).doc;
+  const lines = (first: [Vars, string[]], ...later: [Vars, string[], string?][]): string => JSON.stringify(later.reduce((d, [v, h, s]) => pull(d, v, h, s), pull(null, ...first)).hygiene);
+  const is = (got: string, want: string[]): boolean => got === JSON.stringify(want);
+
+  check("renamed, still wrong: one line, under the new name", is(lines([[V("a", "k1")], [all("a")]], [[V("b", "k1")], [all("b")]]), [all("b")]));
+  check("scopes narrowed, same name: the line goes", is(lines([[V("a", "k1")], [all("a")]], [[V("a", "k1")], []]), []));
+  check("both at once: the line goes", is(lines([[V("a", "k1")], [all("a")]], [[V("b", "k1")], []]), []));
+  check("each kind of line about a variable", is(lines([[V("it's 'x'", "k1")], [all("it's 'x'"), raw("it's 'x'"), broken("it's 'x'")]], [[V("b", "k1")], []]), []));
+  check("one problem fixed: the other line stays", is(lines([[V("a", "k1")], [all("a"), raw("a")]], [[V("a", "k1")], [raw("a")]]), [raw("a")]));
+  check("a variable only another screen carried keeps its line", is(lines([[V("a", "k1")], [all("a")]], [[V("z", "k2")], [all("z")], "B"]), [all("a"), all("z")]));
+  check("two variables of one name, one pulled again: the line may be the other's, so it stays", is(lines([[V("a", "k1"), V("a", "k2")], [all("a")]], [[V("b", "k1")], [], "B"]), [all("a")]));
+  check("a line an earlier version left about a name nothing has goes", is(lines([[V("b", "k1")], [all("a")]], [[V("z", "k2")], [], "B"]), []));
+  check("a line about something else stays", is(lines([[V("a", "k1")], ["3 variable(s) referenced by this file"]], [[V("a", "k1")], []]), ["3 variable(s) referenced by this file"]));
+  const changed = lines([[V("a", "k1")], []], [[V("a", "k1", { values: { M: "#ffffff" } })], [], "B"], [[V("b", "k1", { values: { M: "#ffffff" } })], [], "B"]);
+  check("a value conflict is a record of what happened, so it stays", /CONFLICT: 'a'/.test(changed));
+
+  const ext = { extensions: [{ collection: "Brand", collectionKey: "x", values: { M: { aliasOf: "gone" } }, overrides: ["M"] }] };
+  check("a broken alias in a brand this pull did not read stays, under the variable's new name", is(lines([[V("a", "k1", ext)], [all("a"), broken("a")]], [[V("b", "k1")], [], "B"]), [broken("b")]));
+  check("…and goes once a pull reads the brand without it", is(lines([[V("a", "k1", ext)], [broken("a")]], [[V("a", "k1", { extensions: [{ ...must(ext.extensions[0], "extension"), values: { M: "#111111" } }] })], [], "B"]), []));
+
+  // The lines are the plugin's own text: its real code writes them here, so a reworded one fails.
+  const read = async (name: string, more: Partial<FakeVariable>) => {
+    const coll = { id: "C:1", name: "Theme", key: "c1", defaultModeId: "m1", modes: [{ modeId: "m1", name: "Light" }, { modeId: "m2", name: "Dark" }] };
+    const black = { r: 0, g: 0, b: 0, a: 1 };
+    const v = (id: string, o: Partial<FakeVariable>): FakeVariable => ({ id, key: id, name: "x", resolvedType: "COLOR", variableCollectionId: "C:1", scopes: ["FRAME_FILL"], codeSyntax: {}, remote: false, valuesByMode: { m1: black, m2: black }, ...o });
+    const ds = await fakeWorld({ collections: { "C:1": coll }, variables: { "V:1": v("V:1", { name, ...more }), "V:2": v("V:2", { name: "base", resolvedType: "FLOAT", valuesByMode: { m1: 1, m2: 2 } }) } }).api.buildDesignSystem();
+    return { collections: ds.collections, variables: ds.variables, hygiene: ds.hygiene };
+  };
+  const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
+  const bad = [await read("accent/main", { scopes: ["ALL_SCOPES"] }), await read("accent/main", { valuesByMode: { m1: alias("V:gone"), m2: alias("V:gone") } })];
+  const good = await read("accent/primary", { resolvedType: "FLOAT", valuesByMode: { m1: alias("V:2"), m2: alias("V:2") } });
+  const said = bad.flatMap((d) => d.hygiene);
+  check(`the plugin says all three kinds (${said.length} lines)`, [/^ALL_SCOPES on/, /^semantic color/, /^broken alias in/].every((re) => said.some((h) => re.test(h) && h.includes("'accent/main'"))) && !good.hygiene.length);
+  check("…and none is left after the variable is renamed and fixed", bad.every((d) => mergeVariablesDoc(mergeVariablesDoc(null, d, { screen: "A" }).doc, good, { screen: "A" }).doc.hygiene.every((h) => /^CONFLICT/.test(h))));
 }
 
 console.log("\nscreen diff: a frame moved on the canvas:");

@@ -146,6 +146,31 @@ const withUnseen = (v: Variable, before: Variable): Variable => Object.assign({}
   v.collection === undefined ? { ...ifDefined("collection", before.collection), ...ifDefined("collectionKey", before.collectionKey) } : {},
   v.remote ? ifDefined("hiddenFromPublishing", before.hiddenFromPublishing) : {});
 
+// The hygiene lines about ONE variable, which they know by name only. The wording is figma-plugin/src/variables.ts's;
+// test/resync.test.ts runs that code, so a reworded line fails there.
+const BROKEN_ALIAS = /^broken alias in '(.*)' — target /s;
+const VARIABLE_LINES = [/^ALL_SCOPES on '(.*)' \(/s, /^semantic color '(.*)' holds a raw value /s, BROKEN_ALIAS];
+
+/** The earlier hygiene lines that still hold. A pull that read a variable again says itself what is wrong with it, so an
+ *  earlier line about it goes, and so does one about a name no variable had. A line stays while a variable of that name was
+ *  not read again: it may be about that one. `merged` is a variable's record after the merge. */
+function linesStillHeld(lines: readonly string[], before: readonly Variable[], next: readonly Variable[], merged: (v: Variable) => Variable | undefined): string[] {
+  const read = new Map(next.map((v) => [varId(v), v]));
+  const named = new Map<string, Variable[]>();
+  for (const v of before) if (v) named.set(v.name, [...(named.get(v.name) ?? []), v]);
+  return lines.flatMap((line) => {
+    const text = String(line);
+    const name = VARIABLE_LINES.map((re) => re.exec(text)?.[1]).find((n) => n !== undefined);
+    if (name === undefined) return [line];
+    const held = (named.get(name) ?? []).filter((v) => {
+      const now = read.get(varId(v));
+      // An alias can be broken in a library brand only: a pull that did not read the brand cannot say it is fixed.
+      return !now || (BROKEN_ALIAS.test(text) && now.extensions === undefined && merged(v)?.extensions !== undefined);
+    });
+    return held.map((v) => text.replace(`'${name}'`, () => `'${merged(v)?.name ?? name}'`));
+  });
+}
+
 export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | undefined, slice?: SliceInput): MergeResult {
   const nextDoc: VariablesDoc = next || {};
   const prev = asMergedDoc(prevRaw);
@@ -237,7 +262,9 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
 
   const hygiene: string[] = [];
   const seenHy = new Set<string>();
-  for (const h of (Array.isArray(prev.hygiene) ? prev.hygiene : []).concat(Array.isArray(nextDoc.hygiene) ? nextDoc.hygiene : [])) {
+  const held = linesStillHeld(Array.isArray(prev.hygiene) ? prev.hygiene : [], prevVariables, Array.isArray(nextDoc.variables) ? nextDoc.variables : [],
+    (v) => variables[varIndex.get(varId(v)) ?? -1]);
+  for (const h of held.concat(Array.isArray(nextDoc.hygiene) ? nextDoc.hygiene : [])) {
     const s = String(h);
     if (seenHy.has(s)) continue;
     seenHy.add(s);
