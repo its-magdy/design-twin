@@ -50,6 +50,15 @@ list of merged PRs.
   - "what uses it could not be read" when that is so, instead of "nothing uses it yet".
 - `replaceWithInstance` keeps the replaced layer's hidden state, opacity and prototype links. It lists what it cannot
   keep: links to the layer, links on layers inside it, the flow it starts, a link that starts on drag.
+- A write respects locked layers. A layer counts as locked when it, or a layer it is inside, is locked. Update the Figma
+  plugin and the CLI together:
+  - Changing a locked layer's text, colour, prototype links or any other value now always waits for your Apply, even with
+    "Review each change first" clear. The card names the locked layers in its first line, and the dry run names them too.
+  - Nothing new is put into a locked layer or section, and sending a screen or component again no longer adds, reorders or
+    removes layers inside one.
+  - A change by rule (`patchWhere`) skips locked layers and says how many and which.
+  - The card of a main component change says how many of the instances that follow are locked.
+  - A layer you lock while the card is up, or while the write runs, is not changed unseen.
 - `setReactions` on a layer that has a drag interaction is refused before anything runs, in the dry run too, since Figma would not let the
   plugin put the drag back.
 - `capture-page` no longer loses, doubles or moves content without saying so:

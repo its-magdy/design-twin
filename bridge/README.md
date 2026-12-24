@@ -1372,7 +1372,15 @@ file as it is before the batch runs (an earlier op of the batch does not change 
 carries `match: {total, pages: [{page, count}], samples (3), token, needsToken}`, never the full list; a real run over
 25 matches must carry `token`, and one whose matches changed since is refused, as is one matching nothing or over
 2000. Each match is checked and applied as a patch by id (a misfit refuses the batch, counted with a few named), it
-always waits for the designer's review, and the reply is `{matched, pages}`.
+always waits for the designer's review, and the reply is `{matched, pages}`. A locked layer the rule fits is skipped: it
+is in neither the counts nor the token, `match.locked` and the reply's `skippedLocked` name it, and a rule that fits only
+locked layers is refused.
+
+A **locked layer** (one the designer locked, or one inside it, whoever made it) is kept as they left it. A `createFrame`,
+`createText` or `createTree` into a locked parent or section is refused before anything runs, and so is a keyed or
+component re-send that would add or reorder a layer inside one, or remove one. A `patch`, `setFill`, `setText`,
+`setReactions` or variable mode on one, and a re-send that updates one, always waits for the designer's review; the card
+and the dry run's `locked` name the layers. The lock is read again right before each change.
 
 `move` and `delete` take any layer of the file, the designer's own included (one this plugin session did not create
 since its window was opened). A delete takes everything below the node; one that takes a layer this session did not
@@ -1646,6 +1654,7 @@ resolves against the file then waits on a card in the window instead of running.
   variable mode, prototype interactions, a layer made, moved, deleted or swapped inside it): other layers follow it;
 - is a bulk change by rule (`patchWhere`); on Apply its matches are counted again, and the batch is refused when they
   are not the ones the card showed;
+- changes a locked layer, or one inside a locked layer: the card's first line names them;
 - deletes a layer this plugin session did not create (with everything inside it): only the designer's Undo in Figma
   brings it back, so the card says how many layers go and how many are theirs;
 - takes the existing layers changed since the designer's last approval over **25** (patched, moved or deleted — a delete counts every layer it takes — plus the
