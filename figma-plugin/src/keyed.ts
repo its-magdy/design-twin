@@ -189,7 +189,10 @@ function strays(old: OldNode<SceneNode>, spec: TreeNodeSpec, plan: Plan<SceneNod
   for (const k of plan.kept) stays.add(k.ref.id);
   const lost: string[] = [], said: string[] = [];
   const where = (s: Stray<SceneNode>): string => s.path + ": " + label(s.ref) + " is in " + (s.ref.parent ? label(s.ref.parent) : "no frame") + " now, not " + (s.home ? "in " + label(s.home) + " " : "") + "where the spec has it";
-  for (const s of straysOf(old, spec, plan)) {
+  // A layer whose frame is inside it now can go back only once that frame has: listed after the others.
+  const waits = (s: Stray<SceneNode>): boolean => { for (let p: BaseNode | null = s.home; p; p = p.parent) if (p === s.ref) return true; return false; };
+  const found = straysOf(old, spec, plan);
+  for (const s of [...found.filter((x) => !waits(x)), ...found.filter(waits)]) {
     // Dropped but left in place (stamped with no node id): nothing of it goes.
     if (!goes.has(s.ref.id) && !stays.has(s.ref.id)) continue;
     if (s.edited) lost.push(where(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (s.home

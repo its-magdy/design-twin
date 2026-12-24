@@ -371,7 +371,11 @@ export const cases: Case[] = [{
       named(w, "T").characters = "Total due";
       into(named(w, "B"), named(w, "S"));
       into(named(w, "A"), named(w, "B"));
-      await fails(w, "two frames moved into each other, a layer in them edited", first, /'B' .* is in 'S' .* now, not in 'A'/);
+      await fails(w, "two frames moved into each other, a layer in them edited", first, /'A' .* is in 'B' .* now, not in 'S'.*'B' .* is in 'S' .* now, not in 'A'/s);
+      const moves = [...String((await send(w, [first])).error).matchAll(/nodeId: "([^"]+)", parentId: "([^"]+)"/g)].map((m): WriteOp => ({ op: "move", nodeId: String(m[1]), parentId: String(m[2]) }));
+      for (const m of moves) { const r = await send(w, [m]); if (!r.ok) ok(`[KEEP-RESEND] …its moves run in the order it lists them (${String(r.error)})`, false); }
+      const r = await send(w, [first]);
+      ok(`[KEEP-RESEND] …the moves it names, in their order, then the spec: the edit is there (${moves.length}; ${String(r.error)})`, moves.length === 2 && r.ok && named(w, "T").characters === "Total due" && named(w, "T").parent === named(w, "B"));
     }
     // Moved by an op of the batch that re-sends the design: the frame on record is still the design's.
     {
@@ -394,6 +398,21 @@ export const cases: Case[] = [{
       await fails(w, "moved, and its frame deleted", first, /'T' .* is in 'B' .* now, not where the spec has it.*the frame it was in is gone, so send the spec with this layer where it is now/);
       const r = await send(w, [S({ name: "A" }, { ...B, children: [...(B.children as Spec[]), t] })]);
       ok(`[KEEP-RESEND] …the spec with the layer where it is now: kept, edit and all (${String(r.error)})`, r.ok && named(w, "T") === n && n.characters === "Total due");
+    }
+    // Its frame deleted, and the spec changed: known by its name in a frame built again, never in one that stays.
+    for (const [what, home, next, refused] of [
+      ["its frame is built again, its words changed", { name: "C" }, [{ name: "A", children: [{ ...T, text: "Sum" }] }, B, { name: "C" }], true],
+      ["a layer that is now a frame holds it", { name: "C", text: "x", handle: "c" }, [B, { name: "C", handle: "c", children: [T] }], true],
+      ["dropped, with another of its name new in a frame that stays", { name: "C" }, [B, { name: "C", children: [{ text: "Unrelated words", name: "T" }] }], false],
+    ] as Array<[string, Spec, Spec[], boolean]>) {
+      const w = await world(S({ name: "A", children: [T] }, B, home));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      into(n, named(w, "B"));
+      call(named(w, "A"), "remove");
+      if (refused) { await fails(w, "moved, its frame deleted; " + what, S(...next), /'T' .* is in 'B' .* now, not where the spec has it/); continue; }
+      const r = await send(w, [S(...next)]);
+      ok(`[KEEP-RESEND] moved, its frame deleted; ${what}: it lands (${String(r.error)})`, r.ok && !w.alive().includes(n) && named(w, "T").characters === "Unrelated words");
     }
     // Into a copy, whose own layers have no spec: a group's, and a frame's.
     for (const kind of ["group", "frame"]) {

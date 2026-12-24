@@ -105,21 +105,23 @@ export function straysOf<T>(old: OldNode<T>, spec: TreeNodeSpec, plan: Plan<T>):
   list(spec, "tree");
   const wholes = olds.map(wholeOld);
   const only = <X>(xs: readonly X[], is: (x: X) => boolean): X | null => { const f = xs.filter(is); return f.length === 1 ? f[0] as X : null; };
+  const within = (path: string, b: { path: string }): boolean => path.indexOf(b.path + ".") === 0;
   const twin = (n: OldNode<T>): { path: string } | null => {
     if (n.spec.handle !== undefined) return only(news, (x) => x.s.handle === n.spec.handle && nodeKind(x.s) === nodeKind(n.spec));
     const whole = wholeOld(n);
     const same = wholes.filter((w) => w === whole).length === 1 ? only(news, (x) => x.whole === whole) : null;
-    // One that is known to have been moved may have been changed by the spec too: then by its name.
+    // One that is known to have been moved may have been changed by the spec too: then by its name, in a frame that is
+    // built again as its own has to be (one of that name new in a frame that stays is another layer).
     if (same || n.home !== "gone" || n.spec.name === undefined || !only(olds, (o) => o.spec.name === n.spec.name)) return same;
-    return only(news, (x) => x.s.name === n.spec.name && nodeKind(x.s) === nodeKind(n.spec));
+    const named = only(news, (x) => x.s.name === n.spec.name && nodeKind(x.s) === nodeKind(n.spec));
+    return named && plan.builds.some((b) => within(named.path, b)) ? named : null;
   };
-  const fresh = plan.builds.filter((b) => b.replaces === null);
   for (const b of plan.builds) if (b.replaces !== null) keptAs.set(b.replaces, b.spec);
   for (const n of lone) {
     // An earlier build's result has no record of the frame: only a layer that would go, for one built in a frame that stays.
     if (n.home === "unknown" && keptAs.has(n.ref)) continue;
     const t = twin(n);
-    const b = t && fresh.filter((f) => (n.home === "gone" ? (t.path + ".").indexOf(f.path + ".") === 0 : t.path === f.path))[0];
+    const b = t && plan.builds.filter((f) => f.replaces !== n.ref && (n.home === "gone" ? t.path === f.path || within(t.path, f) : f.replaces === null && t.path === f.path))[0];
     if (!t || !b) continue;
     const edited = editedIn(n);
     if (edited || !keptAs.has(n.ref)) out.push({ ref: n.ref, home: t.path === b.path ? b.parent : null, path: t.path, edited });
