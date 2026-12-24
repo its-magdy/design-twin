@@ -2,7 +2,7 @@
 // state, the ancestor chain and the backdrop each node sits on, through the walk's own interface on small
 // hand-built trees. The last block runs audit.ts and cross-check.ts on one tree: they must name the same backdrop.
 //   bun test/visible-tree.test.ts
-import { walkWithHidden, walkVisible, walkNodes, visibility, hiddenIds, hiddenRoots, paintedOver } from "../design-to-code/visible-tree.ts";
+import { walkWithHidden, walkVisible, walkNodes, visibility, hiddenIds, hiddenRoots, paintedInside } from "../design-to-code/visible-tree.ts";
 import type { WalkContext } from "../design-to-code/visible-tree.ts";
 import { audit } from "../design-to-code/audit.ts";
 import { crossCheck } from "../design-to-code/cross-check-core.ts";
@@ -146,9 +146,11 @@ console.log("visible-tree — audit and cross-check name the same backdrop:");
   check("cross-check: no row judges either against the page under the hero", !rows.some((r) => r.bg === "Bg/Page"));
 }
 
-console.log("visible-tree — what a control paints inside (paintedOver):");
+console.log("visible-tree — what a control paints inside (paintedInside):");
 {
   const white = { r: 255, g: 255, b: 255, a: 1 };
+  const paintedOver = (under: typeof white, layers: IrNode[], tokenColor?: Parameters<typeof paintedInside>[2]) =>
+    paintedInside(under, layers.map((n) => ({ node: n, beneath: [] })), tokenColor);
   const layer = (fills: NonNullable<NodeInput["fills"]>, extra: Partial<NodeInput> = {}) => node({ type: "FRAME", id: "x", fills, ...extra });
   check("nothing painted → null", paintedOver(white, [layer([]), node({ type: "TEXT", id: "t", fills: [solid("#000000")] })]) === null);
   check("an opacity-0 or invisible paint and a fully transparent solid paint nothing",

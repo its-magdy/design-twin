@@ -796,6 +796,48 @@ export const cases: Case[] = [{
     await once(w2, [{ op: "patch", nodeId: String(main.id), set: { opacity: 0.5 } }, { op: "delete", nodeId: String(seed.applied[0]?.handles?.h) }], "a main component patched, a frame holding its instance deleted");
   },
 }, {
+  name: "the card of a component sent again shows each default it replaces, each property it deletes and what it keeps (#322)",
+  async run() {
+    const w = await reviewed();
+    const comp = (label: string, hint: boolean): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", props: { Label: { type: "TEXT", default: label }, On: { type: "BOOLEAN", default: true }, ...(hint ? { Hint: { type: "TEXT", default: "h" } } : {}) },
+      children: [{ name: "L", text: label, propRefs: { characters: "Label", visible: "On" } }] } });
+    const made = await send(w, [comp("Go", true)]);
+    if (!made.ok) throw new Error(made.error);
+    const c = named(w, "Pill");
+    const key = (n: string): string => Object.keys(c.componentPropertyDefinitions as object).find((k) => k.startsWith(n + "#")) ?? "";
+    call(c, "editComponentProperty", key("Label"), { defaultValue: "Designer" });
+    call(c, "editComponentProperty", key("On"), { defaultValue: false });
+    call(c, "addComponentProperty", "Mine", "BOOLEAN", true);
+    const { reply, card } = await carded(w, [comp("New", false)]);
+    const text = JSON.stringify(card);
+    ok("[KEEP] the card shows the designer's default beside the new one, and the property that goes", text.includes("property 'Label'") && text.includes("“Designer”") && text.includes("“New”") && text.includes("deletes the property 'Hint'"));
+    ok("[KEEP] …and what stays", text.includes("keeps the default false") && text.includes("'Mine'") && text.includes("was added in Figma, and stays") && text.indexOf("nothing uses it yet") > 0 && text.indexOf("nothing uses it yet") < text.indexOf("keeps the default false"));
+    await press(w, card, "apply");
+    const r = await reply;
+    ok("[KEEP] …and Apply does just that", r.ok && key("Mine") !== "" && key("Hint") === "" && (c.componentPropertyDefinitions as Record<string, { defaultValue: unknown }>)[key("On")]?.defaultValue === false);
+  },
+}, {
+  name: "Apply: a locked layer bound to a property while the write that sets it is starting keeps its text (#322)",
+  async run() {
+    const w = await reviewed();
+    const pill = (t: string, size: number): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", children: [{ name: "L", text: t }, { name: "Z", text: "z", font: { size } }] } });
+    await send(w, [pill("One", 12)]);
+    await send(w, [{ op: "createTree", tree: { name: "Side", children: [{ name: "Extra", text: "One" }] } }]);
+    const c = named(w, "Pill"), l = named(w, "L"), extra = named(w, "Extra"), z = named(w, "Z");
+    const mine = String(call(c, "addComponentProperty", "Mine", "TEXT", "One"));
+    l.componentPropertyReferences = { characters: mine };
+    call(c, "appendChild", extra);
+    const { reply, card } = await carded(w, [pill("Two", 20)]);
+    // As the batch sets a sibling's font, before it gets to the property.
+    let size: unknown = z.fontSize, done = false;
+    Object.defineProperty(z, "fontSize", { configurable: true, enumerable: true, get: () => size, set: (v: unknown) => { size = v; if (!done) { done = true; extra.componentPropertyReferences = { characters: mine }; extra.locked = true; } } });
+    void press(w, card, "apply");
+    let r: WriteResult | undefined;
+    void reply.then((x) => { r = x; });
+    await tick(() => r !== undefined || showing(w, card) !== String(card.id));
+    ok("[KEEP] the locked layer keeps its text: the write stops, or is shown again", done && extra.characters === "One" && !(r && r.ok));
+  },
+}, {
   name: "Apply: something Figma moves that the check does not know is put back and run again, the designer's edits still seen (#285)",
   async run() {
     for (const edit of [false, true]) {
@@ -1074,6 +1116,14 @@ export const cases: Case[] = [{
         await send(w, [component("Initial")]);
         const c = named(w, "Pill");
         return { ops: [component("Proposed")], edit: () => { call(c, "addComponentProperty", "Mine", "BOOLEAN", true); }, kept: () => Object.keys(defs(c)).some((k) => k.startsWith("Mine")) };
+      },
+      "a text sent again bound to another property of the designer's": async (w) => {
+        const pill = (t: string): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", children: [{ name: "L", text: t }] } });
+        await send(w, [pill("One")]);
+        const c = named(w, "Pill"), l = named(w, "L");
+        const a = String(call(c, "addComponentProperty", "A", "TEXT", "One")), b = String(call(c, "addComponentProperty", "B", "TEXT", "One"));
+        l.componentPropertyReferences = { characters: a };
+        return { ops: [pill("Two")], edit: () => { l.componentPropertyReferences = { characters: b }; }, kept: () => defs(c)[a]?.defaultValue === "One" && defs(c)[b]?.defaultValue === "One" };
       },
       "an unused property's default changed on a component to be deleted": async (w) => {
         await send(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Pill", props: { On: { type: "BOOLEAN", default: true } }, children: [{ name: "L", propRefs: { visible: "On" } }] } }]);

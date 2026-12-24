@@ -341,7 +341,8 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
         const owner = u.component.defs.owner;
         const changes = defsChange(u.component.defs);
         layer(i, owner, () => ({ definitions: definitions(owner), ...(changes ? { lock: lockOf(owner) } : {}), ...(owner.type === "COMPONENT_SET" && u.plan.builds.length ? under(owner, { box: true }) : {}) }), "defs");
-        for (const w of u.component.defs.wiring) if (w.unwire.length || w.wire.length) layer(i, w.ref, () => ({ lock: lockOf(w.ref), wiring: getF(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
+        // …and the bindings it leaves: what a layer follows decides how its new text is set (component-build.ts leaveBound).
+        for (const w of u.component.defs.wiring) layer(i, w.ref, () => ({ ...(w.unwire.length || w.wire.length ? { lock: lockOf(w.ref) } : {}), wiring: getF(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
       }
       for (const n of removalsOf(u)) going(i, n, "gone " + n.id);
       for (const o of u.plan.orders) {

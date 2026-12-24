@@ -272,7 +272,10 @@ in place (below). It lands like a frame: on `page`, beside the existing frames, 
   instance on it. Only old variants left over (rows dropped) are removed — their instances lose their main component,
   and the reply's `warnings` and the dry run's `change` say how many ("removing variant 'Size=sm, State=default' of
   'Button' leaves 3 instances without a main component"); rows left over are built. Property definitions are added,
-  edited (`default`, `preferredValues`) or deleted so they equal the spec; a layer's references to a property that goes
+  edited (`default`, `preferredValues`) or deleted where your spec differs from the one sent last time. What the designer
+  changed by hand stays otherwise: a default, suggestions, a new name, a property they added (one they deleted is added
+  again while your spec declares it); `warnings` and the dry run's `change` say each, so tell the designer. To replace a
+  default they set, send one other than last time's. A layer's references to a property that goes
   are removed first, and the definition itself is deleted last of all. A wired field follows an edited default, and
   each layer whose `propRefs` changed is wired again. A variant or a property deleted cannot be brought back: a failure
   after one names it in the error and in `applied`. A component of that name made by hand, two of that name, or a single component sent as a set (or

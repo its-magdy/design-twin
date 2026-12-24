@@ -40,8 +40,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { hiddenSelf, paintedOver, walkVisible, walkWithHidden } from "./visible-tree.ts";
-import type { Backdrop, WalkContext, WalkFrame } from "./visible-tree.ts";
+import { hiddenSelf, layerOpacity, paintedInside, throughLayers, walkVisible, walkWithHidden } from "./visible-tree.ts";
+import type { WalkContext, WalkFrame } from "./visible-tree.ts";
 import { parseHex, contrastRatio, compositeOver, colorKey, formatHex, normHex } from "./color.ts";
 import { isLayerFile, isScreenDoc, isScreenExport, screenRoots } from "./export-shape.ts";
 import type { Rgba } from "./color.ts";
@@ -105,12 +105,15 @@ const CHROME_TOP = /status ?bar|9:41|battery|signal|dynamic island|notch/i;
 const CHROME_BOTTOM = /home ?indicator|gesture ?bar|navigation ?handle/i;
 const STATE_KEYS = ["loading", "empty", "error"] as const;
 const STATE_WORDS: Record<ScreenStateKey, RegExp> = {
-  loading: /\b(loading|skeleton|spinner|shimmer|placeholder)\b/i,
+  // "placeholder" is not one: it names an input's hint text and an image's stand-in far more often than a loading state.
+  loading: /\b(loading|skeleton|spinner|shimmer)\b/i,
   // An empty state is usually a SENTENCE ("No items added yet.", "Add your first project"), not a
   // layer called "Empty" — `no … yet/added/created/found/available` within one clause (a non-breaking
   // space counts: `\s`/`[^…]` both match U+00A0, which designers' copy often carries).
   empty: /\b(empty|no results?|no data|nothing (here|found|to show|yet)|zero ?state|(add|create) your first)\b|\bno\b[^.!?\n]{0,40}?\b(yet|added|created|found|available)\b/i,
-  error: /\b(error|failed|failure|offline|retry|something went wrong|not found|404|500)\b/i,
+  // A status code counts only where it is one ("404", "404 page", "HTTP 500"). Elsewhere it is a number: "1,500 customers",
+  // "$404", and a bare "500" (a stat, a colour swatch).
+  error: /\b(error|failed|failure|offline|retry|something went wrong|not found)\b|^\s*404\s*$|\b(http|status)\s*[-:]?\s*(404|500)\b|(?<![\d.,$€£]\s?)\b(404|500)\s*[-:]?\s*(page|screen)\b(?!\s+views?\b)/i,
 };
 // Form-validation copy: evidence that a validation state was drawn for a screen with inputs.
 const VALIDATION_WORDS = /\b((is|are) required|required field|invalid|is not valid|must (be|contain|include|match)|please (enter|select|provide|fill)|too (short|long)|already (exists|taken|in use))\b/i;
@@ -277,7 +280,7 @@ interface AddFinding {
   (severity: "warning" | "info", code: AuditFindingCode, message: string, node: IrNode | null, ctx: Here | null, extra?: FindingExtras): number;
 }
 interface RawColor { count: number; nodeId: string; nodeName: string; rgb: Rgba }
-interface Boundary { nodes: IrNode[]; here: Here; stroke: string; backdrop: string; ratio: number; assumed: boolean; strokeToken?: string; backdropToken?: string; hasFill: boolean }
+interface Boundary { nodes: IrNode[]; here: Here; stroke: string; backdrop: string; ratio: number; opacity: number; assumed: boolean; strokeToken?: string; backdropToken?: string; hasFill: boolean }
 interface Picker { node: IrNode; here: Here; useKey: string; cue: string }
 interface InstanceText { node: IrNode; here: Here; inst: IrNode }
 interface OpenState { node: IrNode; here: Here; cue: string; nodes: string[] }
@@ -617,7 +620,7 @@ function visit(ac: AuditCtx, node: IrNode, w: WalkContext, ctx: WalkCtx): void {
         if (!cBound) noteRaw(ac, r.font.color, node);
       }
     }
-    if (!hiddenBranch) textChecks(ac, node, w.backdrop, here);
+    if (!hiddenBranch) textChecks(ac, node, w, here);
     // A text a TEXT property drives (`propRefs.characters`) is never reported as a `characters` override,
     // so only the others can be judged; an instance whose override list was capped says nothing either way.
     const inst = [...ancestors].reverse().find((a) => a.type === "INSTANCE");
@@ -705,7 +708,10 @@ function noteRaw(ac: AuditCtx, hex: unknown, node: IrNode): void {
   rawColors.set(h, e);
 }
 
-function textChecks(ac: AuditCtx, node: IrNode, backdrop: Backdrop, here: Here): void {
+// How a contrast finding says that layer opacity is part of its number.
+const atOpacity = (o: number): string => (o < 1 ? ` at ${Math.max(1, Math.round(o * 100))}% layer opacity` : "");
+
+function textChecks(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): void {
   const { add } = ac;
   const font: FontSpec = node.font || {};
   // Fixed text box: no autoResize means Figma's "fixed size" — it will clip once text grows
@@ -713,32 +719,37 @@ function textChecks(ac: AuditCtx, node: IrNode, backdrop: Backdrop, here: Here):
   if (!node.autoResize && !node.truncate && !node.maxLines) {
     add("warning", "fixed-size-text", `${cite(node)} is a fixed-size text box with no truncation rule — it will clip under font scaling or longer translations; decide wrap / truncate / grow`, node, here, textExtra(node));
   }
-  // Contrast against what it sits on (visible-tree.ts: the ancestors and the siblings beneath, composited).
+  // Contrast against what it sits on (visible-tree.ts: the ancestors and the siblings beneath, composited). WCAG exempts
+  // an inactive component's text, which kits draw by fading it (boundaryCheck and cross-check exempt it too).
   const fg = parseHex(font.color);
-  if (!fg) return;
-  const { color: bg, complex } = backdrop;
+  if (!fg || isDisabledLayer(node) || w.ancestors.some((a) => isDisabledLayer(a.node))) return;
+  const opacity = w.ancestors.reduce((o, a) => o * layerOpacity(a.node), layerOpacity(node));
+  if (opacity <= 0) return; // renders nothing
+  const { color: bg } = w.backdrop;
   const size = typeof font.size === "number" ? font.size : null;
   const bold = (font.weightValue || 0) >= 700 || /bold|black|heavy/i.test(font.weight || "");
   const large = size != null && (size >= 24 || (size >= 18.66 && bold));
   const need = large ? 3 : 4.5;
-  if (complex) { add("info", "contrast-manual", `${cite(node)} sits on a gradient/image — check text contrast manually (needs ${need}:1)`, node, here, textExtra(node)); return; }
   const assumed = !bg;
   const base = bg || WHITE;
-  const ratio = contrastRatio(over(fg, base), base);
+  const behind = throughLayers(base, w.ancestors);
+  if (w.backdrop.complex || behind.complex) { add("info", "contrast-manual", `${cite(node)} sits on a gradient/image — check text contrast manually (needs ${need}:1)`, node, here, textExtra(node)); return; }
+  const ink = over({ ...fg, a: fg.a * layerOpacity(node) }, base);
+  const ratio = contrastRatio(throughLayers(ink, w.ancestors).color, behind.color);
   if (ratio < need) {
-    add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(ratio)}:1 is below WCAG AA ${need}:1 (${large ? "large" : "normal"} text, ${font.color} on ${assumed ? "an assumed white page" : "its background"})`, node, here, { ratio: r1(ratio), required: need, ...textExtra(node) });
+    add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(ratio)}:1 is below WCAG AA ${need}:1 (${large ? "large" : "normal"} text, ${font.color}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})`, node, here, { ratio: r1(ratio), required: need, ...textExtra(node) });
   }
 }
 
 // WCAG 1.4.11 asks 3:1 between a control's visual boundary and the colour ADJACENT to it — the colour
 // around the control, not its own inside (W3C Understanding 1.4.11: a white-inside input with a dark border on
 // a white page is judged border vs page). So: a stroked layer that is (or sits within 3 levels of) an input,
-// select or toggle, its stroke over the backdrop vs the backdrop. The backdrop is what lies ABOVE the control's
+// select or toggle, its stroke as it renders vs the backdrop. The backdrop is what lies ABOVE the control's
 // outermost layer in that window — kits put the fill on the instance and the border on an inner frame, and the
 // control's own fill is never the adjacent colour. The fills from that layer down to the stroked one reaching 3:1
 // against the backdrop already mark the boundary (no finding); visible text inside does not. A disabled variant
 // is exempt (inactive components are). A gradient/image backdrop is not judged (contrast-manual covers text only),
-// nor one the control paints inside and leaves uncovered (visible-tree.ts paintedOver, shared with cross-check);
+// nor one the control paints inside and leaves uncovered (visible-tree.ts paintedInside, shared with cross-check);
 // a fully transparent stroke paints nothing (no border to measure).
 function boundaryCheck(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): void {
   const { boundaries } = ac;
@@ -758,21 +769,35 @@ function boundaryCheck(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): 
   const inside = frames.slice(frames.length - 1 - outer);
   const back = inside[0]?.backdrop ?? w.backdrop;
   if (back.complex) return;
+  // Layer opacity: the control's own layers fade its stroke; the layers around it fade the stroke and the backdrop alike.
+  const around = frames.slice(0, frames.length - 1 - outer);
+  const opacity = frames.reduce((o, f) => o * layerOpacity(f.node), 1);
+  if (opacity <= 0) return; // renders nothing
   const base = back.color || WHITE;
-  const ratio = contrastRatio(over(sc, base), base);
+  const behind = throughLayers(base, around);
+  if (behind.complex) return;
+  const against = (c: Rgba): number => contrastRatio(throughLayers(c, around).color, behind.color);
+  // An inside stroke is one more paint over its layer's fills. Any other lies, at least in part, over what is around the
+  // control.
+  const own = inside.reduce((o, f) => o * layerOpacity(f.node), 1);
+  const ink = strokes?.align === "inside"
+    ? paintedInside(base, [...inside.slice(0, -1), { node: { ...node, fills: [...(Array.isArray(node.fills) ? node.fills : []), { type: "solid", color: hex }] }, beneath: w.beneath }])
+    : { color: over({ ...sc, a: sc.a * own }, base), complex: false };
+  if (!ink || ink.complex) return;
+  const ratio = against(ink.color);
   if (ratio >= 3) return;
   // a gradient / image left uncovered in there makes the rescue unknown: not judged (cross-check's rule too)
-  const painted = paintedOver(base, inside.flatMap((f, i) => [...(i > 0 ? f.beneath : []), f.node]));
+  const painted = paintedInside(base, inside);
   if (painted && painted.complex) return;
   const inner = painted && painted.color;
-  if (inner && contrastRatio(inner, base) >= 3) return;
-  const stroke = normHex(hex) ?? hex, backdrop = formatHex(base), assumed = !back.color;
-  const k = `${here.label}|${stroke}|${backdrop}|${assumed}`;
+  if (inner && against(inner) >= 3) return;
+  const stroke = normHex(hex) ?? hex, backdrop = formatHex(behind.color), assumed = !back.color;
+  const k = `${here.label}|${stroke}|${backdrop}|${assumed}|${atOpacity(opacity)}`;
   const row = boundaries.get(k);
   if (row) { row.nodes.push(node); return; }
   const st = node.tokens && node.tokens.strokes;
   const strokeToken = Array.isArray(st) ? st[0] : st;
-  boundaries.set(k, { nodes: [node], here, stroke, backdrop, ratio, assumed, hasFill: !!inner, ...ifDefined("strokeToken", strokeToken), ...ifDefined("backdropToken", assumed ? undefined : back.token ?? undefined) });
+  boundaries.set(k, { nodes: [node], here, stroke, backdrop, ratio, opacity, assumed, hasFill: !!inner, ...ifDefined("strokeToken", strokeToken), ...ifDefined("backdropToken", assumed || backdrop !== formatHex(base) ? undefined : back.token ?? undefined) });
 }
 
 // ---- near-duplicate raw colors (likely one token typed twice)
@@ -830,7 +855,7 @@ function nonTextContrast(ac: AuditCtx): void {
     const [first, ...more] = b.nodes;
     if (!first) continue;
     add(b.assumed ? "info" : "warning", "non-text-contrast",
-      `'${first.name}'${more.length ? ` and ${more.length} more` : ""}: the control's border ${b.stroke}${b.strokeToken ? ` (${b.strokeToken})` : ""} is ${r1(b.ratio)}:1 against ${b.assumed ? "an assumed white page" : `the colour around it, ${b.backdrop}${b.backdropToken ? ` (${b.backdropToken})` : ""}`} — ` +
+      `'${first.name}'${more.length ? ` and ${more.length} more` : ""}: the control's border ${b.stroke}${b.strokeToken ? ` (${b.strokeToken})` : ""}${atOpacity(b.opacity)} is ${r1(b.ratio)}:1 against ${b.assumed ? "an assumed white page" : `the colour around it, ${b.backdrop}${b.backdropToken ? ` (${b.backdropToken})` : ""}`} — ` +
         `below the 3:1 WCAG 1.4.11 asks of a control's boundary, and ${b.hasFill ? "its fill does not set it apart either" : "it has no fill to set it apart"}. Build it to pass (a border or fill that reaches 3:1) and ask the designer — a contrast failure is never kept as designed`,
       first, b.here, { nodeIds: b.nodes.map((n) => n.id), stroke: b.stroke, backdrop: b.backdrop, ...ifDefined("strokeToken", b.strokeToken), ...ifDefined("backdropToken", b.backdropToken), ratio: r1(b.ratio), required: 3 });
   }
