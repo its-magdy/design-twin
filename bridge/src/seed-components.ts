@@ -237,6 +237,9 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   const found: Array<{ name: string; identifier: string | undefined; nodeId: string | undefined; source: string }> = [];
   for (const f of ordered) {
     const rel = path.relative(codeRoot, f);
+    // What `source` says when the file names none. components.json is shared between machines, so a batch file's path has
+    // "/" on Windows too; the older forms write the path as the system does, and that stays as it was.
+    const own = BATCH_EXT.test(f) ? rel.split(path.sep).join("/") : rel;
     let mappings: Mapping[] = [];
     if (BATCH_EXT.test(f)) {
       const batch = readBatchFile(f);
@@ -261,7 +264,7 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
         // `source` this way, and their output stays as it was.)
         if (BATCH_EXT.test(f)) continue;
       }
-      found.push({ name, identifier: mp.identifier, nodeId, source: mp.source || rel });
+      found.push({ name, identifier: mp.identifier, nodeId, source: mp.source || own });
     }
   }
   const list = (items: string[]): string => items.slice(0, LISTED).join(", ") + (items.length > LISTED ? ` and ${items.length - LISTED} more` : "");
