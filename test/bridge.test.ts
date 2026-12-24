@@ -20,7 +20,7 @@ import { fakePlugin, HANG, type FakePlugin, type Handler, type Handlers } from "
 import { ok, report } from "./assert.ts";
 import { addressAt, settingsAt } from "./bridge-settings.ts";
 import { maxPayloadFromEnv } from "../bridge/src/settings.ts";
-import { bunSync, dtwinSync, startChild } from "./children.ts";
+import { bun, bunSync, dtwinSync, startChild } from "./children.ts";
 import { clientRow, collection, component, malformed, manifest, must, node, screenReply, variable } from "./fixtures.ts";
 import { screenPaths } from "../bridge/src/pages-layout.ts";
 import { ifDefined, isRecord } from "../bridge/src/json-util.ts";
@@ -314,6 +314,97 @@ console.log("\nseed-components — `dtwin seed` (routed by figma-pull.ts before 
     && !fs.existsSync(path.join(rootBad, "design")));
   ok("[seed-cli] the script run directly refuses it the same way", (() => { const r = direct(rootBad, ["src", "--bogus"]); return r.status === 2 && r.stderr === bad.stderr; })());
   fs.rmSync(cfgDir, { recursive: true, force: true });
+}
+
+console.log("\nseed-components — a components.json it cannot read is never replaced:");
+{
+  // One template (Button) and the given components.json; null writes none.
+  const seedOver = (name: string, map: string | null, args: string[] = []) => {
+    const root = path.join(tmp, name), out = path.join(root, "design", "components.json");
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.mkdirSync(path.join(root, "design"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src", "button.figma.tsx"), tpl("Button", "1-2", "Button.tsx"));
+    if (map !== null) fs.writeFileSync(out, map);
+    const r = bunSync([seed, "src", "design", ...args], { cwd: root, timeoutMs: 10000 });
+    return { status: r.status, stderr: r.stderr, text: fs.existsSync(out) ? fs.readFileSync(out, "utf8") : null, files: fs.readdirSync(path.join(root, "design")) };
+  };
+  const card = '{\n  "Card": { "import": "@acme/ui", "props": { "Size": "size" } }\n}\n';
+  const refused: Array<[string, string, RegExp]> = [
+    ["conflict markers", `<<<<<<< HEAD\n${card}=======\n{}\n>>>>>>> theirs\n`, /is not valid JSON — /],
+    ["a trailing comma", '{ "Card": { "import": "@acme/ui" }, }', /is not valid JSON — /],
+    ["an empty file", "", /is not valid JSON — /],
+    ["a list", '[{ "name": "Card", "import": "@acme/ui" }]', /is not a JSON object/],
+    ["a string", '"Card"', /is not a JSON object/],
+    ["null", "null", /is not a JSON object/],
+  ];
+  for (const [i, [what, text, why]] of refused.entries()) {
+    for (const args of [[], ["--dry-run"]]) {
+      const r = seedOver(`unreadable-${i}${args.length ? "-dry" : ""}`, text, args);
+      ok(`[seed-map] ${what}${args.length ? " (--dry-run)" : ""}: refused with the reason, exit 2, the file untouched`,
+        r.status === 2 && r.text === text && r.files.length === 1 && why.test(r.stderr)
+        && r.stderr.startsWith(`[seed-components] error: ${path.join("design", "components.json")} `) && r.stderr.trim().split("\n").length === 1);
+    }
+  }
+  const root = path.join(tmp, "unreadable-dir");
+  fs.mkdirSync(path.join(root, "design", "components.json"), { recursive: true });
+  const dir = bunSync([seed, ".", "design"], { cwd: root, timeoutMs: 10000 });
+  ok("[seed-map] a directory in its place is refused by name", dir.status === 2 && /components\.json could not be read \(EISDIR/.test(dir.stderr));
+
+  const latin = path.join(tmp, "latin-1"), latinMap = path.join(latin, "design", "components.json");
+  const latinBytes = Buffer.from('{ "Card": { "import": "@acme/caf\u00e9" } }', "latin1");
+  fs.mkdirSync(path.dirname(latinMap), { recursive: true });
+  fs.writeFileSync(path.join(latin, "button.figma.tsx"), tpl("Button", "1-2", "Button.tsx"));
+  fs.writeFileSync(latinMap, latinBytes);
+  const enc = bunSync([seed, ".", "design"], { cwd: latin, timeoutMs: 10000 });
+  ok("[seed-map] a map that is not UTF-8 is refused, its bytes untouched", enc.status === 2 && enc.stderr.includes("is not UTF-8 text") && fs.readFileSync(latinMap).equals(latinBytes));
+
+  // A map saved while the scan runs. A FIFO among the sources holds the scan: it has a reader only once the map was read.
+  const holdScan = async (name: string, before: string | null, during: string, mode = 0o644) => {
+    const at = path.join(tmp, name), map = path.join(at, "design", "components.json"), fifo = path.join(at, "src", "held.figma.tsx");
+    fs.mkdirSync(path.dirname(map), { recursive: true });
+    fs.mkdirSync(path.dirname(fifo), { recursive: true });
+    if (before !== null) fs.writeFileSync(map, before);
+    if (spawnSync("mkfifo", [fifo]).status !== 0) return null;
+    const run = bun([seed, "src", "design"], { cwd: at, timeoutMs: 15000 });
+    let fd: number | undefined;
+    for (const end = Date.now() + 10000; fd === undefined && Date.now() < end;) {
+      try { fd = fs.openSync(fifo, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK); } catch { await new Promise((r) => setTimeout(r, 10)); }
+    }
+    if (fd !== undefined) {
+      fs.writeFileSync(map, during);
+      fs.chmodSync(map, mode);
+      fs.writeSync(fd, tpl("Button", "1-2", "Button.tsx"));
+      fs.closeSync(fd);
+    }
+    const r = await run;
+    fs.chmodSync(map, 0o644);
+    return { status: r.status, stderr: r.stderr, text: fs.readFileSync(map, "utf8") };
+  };
+  if (process.platform === "win32") console.log("  (skipped: a map saved during the scan — no FIFO on Windows)");
+  else {
+    for (const [what, name, before] of [["changed", "saved-changed", card], ["created", "saved-created", null]] as const) {
+      const r = await holdScan(name, before, `<<<<<<< HEAD\n${card}`);
+      ok(`[seed-map] a map ${what} during the scan is not written over`, r?.status === 2 && r.text === `<<<<<<< HEAD\n${card}` && r.stderr.includes("changed while the code was being scanned"));
+    }
+    if (process.getuid?.() !== 0) { // root reads it whatever its mode
+      const shut = await holdScan("saved-unreadable", null, card, 0o000);
+      ok("[seed-map] a map created unreadable during the scan is not taken for a missing one", shut?.status === 2 && shut.text === card && shut.stderr.includes("permission denied"));
+    }
+    const same = await holdScan("saved-same", card, card);
+    ok("[seed-map] …and one saved with the same content is merged into", same?.status === 0 && same.text.includes('"Button"') && same.text.includes("@acme/ui"));
+  }
+
+  const entries = (text: string | null) => JSON.parse((text ?? "").replace(/^\ufeff/, "")) as Record<string, ComponentsEntry>;
+  const none = seedOver("map-missing", null);
+  ok("[seed-map] no file yet: written as before", none.status === 0 && Object.keys(entries(none.text)).join() === "Button");
+  const empty = seedOver("map-empty-object", "{}");
+  ok("[seed-map] `{}`: filled as before", empty.status === 0 && Object.keys(entries(empty.text)).join() === "Button");
+  for (const [what, name, bom] of [["a valid map", "map-valid", ""], ["a valid map with a byte order mark", "map-bom", "\ufeff"]] as const) {
+    const r = seedOver(name, bom + card);
+    const map = entries(r.text);
+    ok(`[seed-map] ${what}: merged into, the hand-written entry kept`, r.status === 0 && Object.keys(map).join() === "Card,Button"
+      && JSON.stringify(map.Card) === '{"import":"@acme/ui","props":{"Size":"size"}}' && r.text?.startsWith("\ufeff") === (bom !== ""));
+  }
 }
 
 console.log("\nseed-components — Code Connect batch files (.figma.batch.json):");
