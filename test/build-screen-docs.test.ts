@@ -654,7 +654,7 @@ console.log("build-screen docs (assets):");
     !/the `transform3d` pose\) goes on a wrapper/.test(mot));
   check("motion card: transitions are collected recursively (conditionalBlocks[].actions); motion.timelines is membership metadata; move_out / scroll_animate listed; matchLayers adds to a directional transition",
     /Walk each reaction's `actions\[\]` \*\*recursively\*\*: a `conditional` action keeps its own actions under\s+`conditionalBlocks\[\]\.actions`/.test(mot) &&
-    /`motion\.timelines` alone\s+never means a node animates: it is membership metadata/.test(mot) && /membership only, static nodes carry it too/.test(mot) &&
+    /`motion\.timelines` alone\s+never means a node animates: it is membership metadata/.test(mot) && /on the root of the export only \(every layer in it shares them\)/.test(mot) &&
     /`move_in`\/`move_out`\/`push`\/`slide_in`\/`slide_out`/.test(mot) && /`scroll_animate` = an animated scroll/.test(mot) &&
     /`matchLayers: true` on one adds that layer matching to the directional move \(it does not replace it\)/.test(mot) &&
     /`scroll_animate`, `move_in`\/`move_out`/.test(irf) && /A `conditional` action's transitions sit in its `conditionalBlocks\[\]\.actions`/.test(irf));

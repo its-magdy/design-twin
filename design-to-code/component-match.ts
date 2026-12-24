@@ -78,7 +78,10 @@ interface Signature { verified: boolean; score: number; reasons: string[] }
 // ranks candidates that share a name.
 function signature(inst: MatchInstance, cand: CatalogComponent): Signature {
   const props: Record<string, ComponentPropDef> = {};
-  for (const [k, v] of Object.entries(cand.props || {})) props[baseProp(k)] = v;
+  for (const [k, v] of Object.entries(cand.props || {})) {
+    props[k] = v; // two properties of one name are told apart by the whole key
+    if (props[baseProp(k)]?.type !== "VARIANT") props[baseProp(k)] = v;
+  }
   const reasons: string[] = [];
   let score = 40, verified = true;
   reasons.push("name matches catalog entry verbatim");
@@ -97,10 +100,11 @@ function signature(inst: MatchInstance, cand: CatalogComponent): Signature {
   } else {
     verified = false; reasons.push(`instance sets no variant but the catalog entry is a ${cand.type}`);
   }
-  const own = Object.keys(inst.props || {}).filter((k) => !variant || !(baseProp(k) in variant));
+  const own = Object.keys(inst.props || {}).filter((k) => !variant || !(k in variant));
   if (own.length) {
     const typed = own.filter((k) => {
-      const d = props[baseProp(k)], v = inst.props[k];
+      // a property beside another of its name (`Status#2:0` beside the axis `Status`) is only itself: the axis is no stand-in
+      const base = baseProp(k), d = props[k] ?? (k !== base && Object.hasOwn(inst.props, base) ? undefined : props[base]), v = inst.props[k];
       if (!d) return false;
       if (typeof v === "boolean") return d.type === "BOOLEAN";
       return d.type === "TEXT" || d.type === "INSTANCE_SWAP" || d.type === "VARIANT";

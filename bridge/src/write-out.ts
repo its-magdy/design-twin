@@ -296,7 +296,7 @@ function writeDesignSystem(dir: string, designSystem: DesignSystemDoc | null | u
   const name = designSystem ? designSystem.file : undefined;
   const sameFile = keyBefore && o.fileKey ? keyBefore === o.fileKey : before && before.file && name ? before.file === name : undefined;
   if (sameFile === false) {
-    w.add(`design-system/ held the design system of '${before?.file ?? "another file"}'${before?.exportedAt ? ` (pulled ${before.exportedAt})` : ""} and now holds '${name ?? "this file"}''s — ` +
+    w.add(`design-system/ held the design system of '${before?.file ?? "another file"}'${before?.exportedAt ? ` (pulled ${before.exportedAt})` : ""} and now holds that of '${name ?? "this file"}' — ` +
       "one export directory holds one design system. Pull each Figma file into its own output directory; ignore this if the file was only renamed");
   }
   let doc = designSystem;

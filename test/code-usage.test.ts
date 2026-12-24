@@ -2,7 +2,9 @@
 //   bun test/code-usage.test.ts
 import { codeUsageOf, figmaUsageOf } from "../design-to-code/code-usage.ts";
 import { check, report } from "./assert.ts";
-import type { CodeUsageWarningCode, MapEntry } from "../design-to-code/types.ts";
+import { matchByNameAndSignature, nameVerdict } from "../design-to-code/component-match.ts";
+import { catalog, component } from "./fixtures.ts";
+import type { CodeUsageWarningCode, ComponentPropDef, MapEntry } from "../design-to-code/types.ts";
 
 const entry = (over: Partial<MapEntry> = {}): MapEntry => ({ figma: { name: "Button", key: "K" }, code: { module: "@/ui/Button", export: "Button" }, status: "active", ...over });
 const codes = (r: { warnings: Array<{ code: CodeUsageWarningCode }> }): string[] => r.warnings.map((w) => w.code);
@@ -58,6 +60,18 @@ check("a value of the wrong type is warned about", codes(codeUsageOf(entry({ pro
   check("two map keys with one base name are not translated", Object.keys(r.usage?.props ?? { x: 1 }).length === 0 && codes(r).join() === "ambiguous-prop");
 }
 {
+  const r = codeUsageOf(entry({ props: { State: { kind: "string", codeProp: "state" }, "State#4:0": { kind: "string", codeProp: "caption" } } }), { variant: { State: "On" }, props: { State: "On", "State#4:0": "Ready" } });
+  check("two properties of one name, each mapped by its whole key, are both translated", r.usage?.props.state === "On" && r.usage.props.caption === "Ready" && codes(r).length === 0);
+}
+{
+  const small: MapEntry["variantOverrides"] = [{ when: { Size: "Small" }, code: { module: "@/small", export: "SmallChip" } }];
+  const r = codeUsageOf(entry({ variantOverrides: small, props: { Size: { kind: "string", codeProp: "size" }, "Size#2:0": { kind: "boolean", codeProp: "sized" } } }), { props: { Size: "Small", "Size#2:0": true } });
+  check("an override on a variant axis holds beside another property of its name", r.usage?.module === "@/small");
+  const both = (when: Record<string, string>) => codeUsageOf(entry({ variantOverrides: [{ when, code: { module: "@/ready", export: "Ready" } }] }), { props: { Status: "Off", "Status#2:0": "Ready" } }).usage?.module;
+  check("an override with a condition on each holds only when both do, in any order",
+    both({ Status: "On", "Status#2:0": "Ready" }) === "@/ui/Button" && both({ "Status#2:0": "Ready", Status: "On" }) === "@/ui/Button" && both({ Status: "Off", "Status#2:0": "Ready" }) === "@/ready");
+}
+{
   const p: MapEntry["props"] = { A: { kind: "instance", slot: "icon" }, B: { kind: "instance", slot: "icon" } };
   const r = codeUsageOf(entry({ props: p }), { props: { A: "1:1", B: "2:2" } });
   check("two swaps with different components for one slot: neither is picked", r.usage?.slots.icon === undefined && codes(r).join() === "conflicting-code-prop");
@@ -67,6 +81,14 @@ check("a value of the wrong type is warned about", codes(codeUsageOf(entry({ pro
   check("an override does not hold on an instance prop that is ambiguous", amb.usage?.module === "@/ui/Button" && codes(amb).join() === "ambiguous-prop");
 }
 check("an instance prop with no slot and no codeProp is warned about", codes(codeUsageOf(entry({ props: { I: { kind: "instance" } } }), { props: { I: "1:1" } })).join() === "no-slot-name");
+
+{
+  // two sets of one name with the same axis; only one has the instance's second property of that name
+  const set = (id: string, more: Record<string, ComponentPropDef>) => component({ id, key: "k" + id, name: "Toggle", type: "COMPONENT_SET", props: { Status: { key: "Status", type: "VARIANT", options: ["On", "Off"] }, ...more } });
+  const inst = { nodeId: "1:2", layer: "Toggle", name: "Toggle", remote: false, variant: { Status: "On" }, props: { Status: "On", "Status#2:0": "Ready" } };
+  const row = matchByNameAndSignature([inst], catalog([set("9:1", {}), set("9:2", { "Status#2:0": { key: "Status#2:0", type: "TEXT" } })])).rows[0];
+  check("a variant axis is no stand-in for a text property of its name", row?.match?.id === "9:2" && nameVerdict(row).status === "matched");
+}
 
 console.log("the code target:");
 {

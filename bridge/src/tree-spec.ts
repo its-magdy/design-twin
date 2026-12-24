@@ -390,6 +390,7 @@ const RUN_RULES: Record<keyof TextRun, Rule> = {
   list: listType,
   indent,
   textStyle: nonEmpty, // a reference (`ref`, defined below)
+  fills: refuse("a run is painted with one solid here: give `font.color`, or bind `tokens.fills`; a gradient or image goes on the whole text's `fills`"),
   fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
   tokens: (v) => {
     if (!isObj(v)) return "must be an object {fills: colour variable}";
@@ -481,7 +482,7 @@ const STROKE_RULES: Record<keyof Strokes, Rule> = {
   align: oneOf("inside", "outside", "center"),
   paints: refuse("only solid stroke `colors` can be written yet"),
   // The read writes `{profile:"uniform"}` on an ordinary stroke: that default is accepted (it sets nothing); a taper is not yet.
-  variableWidth: (v) => (isObj(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null
+  order: refuse("it is read-only (how a mixed stroke stacks)"), variableWidth: (v) => (isObj(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null
     : "only the default {profile:\"uniform\"} can be written yet (a tapered or custom-width stroke cannot)"),
   dash: NOT_YET, cap: NOT_YET, join: NOT_YET, miter: NOT_YET, complex: NOT_YET,
 };
@@ -695,7 +696,7 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule; svg: R
   layoutGrids: NOT_YET, scroll: NOT_YET,
   gridColumnSpan: NOT_YET, gridRowSpan: NOT_YET, gridColumnStart: NOT_YET, gridRowStart: NOT_YET, gridJustifySelf: NOT_YET,
   gridAlignSelf: NOT_YET, pin: NOT_YET, fixedChildren: NOT_YET, strokesInLayout: trueOnly,
-  radiusFull: refuse("set `radius` to the size it should render at"), rotation: NOT_YET, flipped: NOT_YET, skew: NOT_YET,
+  radiusFull: refuse("set `radius` to the size it should render at"), ownSize: refuse("it is a turned layer's own size, and `rotation` cannot be written yet; give `box` for an upright one"), rotation: NOT_YET, flipped: NOT_YET, skew: NOT_YET,
   transformOrigin: NOT_YET, transform3d: NOT_YET, scene3d: NOT_YET,
   blendMode: NOT_YET, mask: NOT_YET, maskType: NOT_YET, cornerSmoothing: NOT_YET, aspectRatio: NOT_YET, arc: NOT_YET,
   shape: NOT_YET, booleanOp: NOT_YET, textPath: NOT_YET, modifiers: NOT_YET, exportSettings: NOT_YET,

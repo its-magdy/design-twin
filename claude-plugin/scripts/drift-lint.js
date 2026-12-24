@@ -835,7 +835,10 @@ var baseProp = (p) => String(p).split("#")[0] ?? "";
 var SHARED_PAGE = /shared|style ?guide|foundation|core|global|design.?system|librar|banner|badge/i;
 function signature(inst, cand) {
   const props = {};
-  for (const [k, v] of Object.entries(cand.props || {})) props[baseProp(k)] = v;
+  for (const [k, v] of Object.entries(cand.props || {})) {
+    props[k] = v;
+    if (props[baseProp(k)]?.type !== "VARIANT") props[baseProp(k)] = v;
+  }
   const reasons = [];
   let score = 40, verified = true;
   reasons.push("name matches catalog entry verbatim");
@@ -870,10 +873,10 @@ function signature(inst, cand) {
     verified = false;
     reasons.push(`instance sets no variant but the catalog entry is a ${cand.type}`);
   }
-  const own = Object.keys(inst.props || {}).filter((k) => !variant || !(baseProp(k) in variant));
+  const own = Object.keys(inst.props || {}).filter((k) => !variant || !(k in variant));
   if (own.length) {
     const typed = own.filter((k) => {
-      const d = props[baseProp(k)], v = inst.props[k];
+      const base = baseProp(k), d = props[k] ?? (k !== base && Object.hasOwn(inst.props, base) ? void 0 : props[base]), v = inst.props[k];
       if (!d) return false;
       if (typeof v === "boolean") return d.type === "BOOLEAN";
       return d.type === "TEXT" || d.type === "INSTANCE_SWAP" || d.type === "VARIANT";

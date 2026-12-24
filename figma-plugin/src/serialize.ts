@@ -6,7 +6,7 @@ import type {
   Annotation as IrAnnotation, ExportSetting as IrExportSetting, Overlay as IrOverlay,
   TransformModifier as IrTransformModifier,
 } from "../../bridge/src/doc-types.ts";
-import { round, lower, propName, rgbaToHex, nonEmpty, putNonEmpty, xy, numProp, isList, errMsg, readOr } from "./util";
+import { round, lower, propNames, rgbaToHex, nonEmpty, putNonEmpty, xy, numProp, isList, errMsg, readOr } from "./util";
 import { run } from "./run";
 import { layout, GRID_SELF, simplifyGrids } from "./layout";
 import { simplifyFills } from "./paint";
@@ -130,6 +130,7 @@ function bakeTransform(out: IrNode): void {
   if (out.rotation !== undefined) { st.rotation = out.rotation; delete out.rotation; }
   if (out.flipped) { st.flipped = true; delete out.flipped; }
   if (out.skew !== undefined) { st.skew = out.skew; delete out.skew; }
+  delete out.ownSize; // the file is drawn turned, at `box`'s size
   if (out.transform3d) { st.transform3d = out.transform3d; delete out.transform3d; }
   if (out.transformOrigin) { st.transformOrigin = out.transformOrigin; delete out.transformOrigin; }
   putNonEmpty(out, "sourceTransform", st);
@@ -266,10 +267,12 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
     const propEntries = Object.entries(componentProperties);
     // One await for the whole prop set rather than one per property — the bindings are independent.
     const bound = await Promise.all(propEntries.map(([, cp]) => resolveBoundMap(cp.boundVariables)));
+    const names = propNames(propEntries.map(([k]) => k));
     propEntries.forEach(([k, cp], i) => {
-      props[propName(k)] = cp.value;
+      const name = names.get(k) || k;
+      props[name] = cp.value;
       const bv = bound[i];
-      if (bv && bv.value) propTokens[propName(k)] = bv.value;
+      if (bv && bv.value) propTokens[name] = bv.value;
     });
     putNonEmpty(out, "props", props);
     putNonEmpty(out, "propTokens", propTokens);
@@ -422,6 +425,12 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
       if (Math.abs(skewDeg) > 0.01) out.skew = round(skewDeg);
     }
   }
+  // `box` is the upright box AROUND the layer, so one that is turned or skewed, itself or by a layer above it, loses its own
+  // width and height there.
+  if (out.box && "width" in node && typeof node.width === "number" && typeof node.height === "number") {
+    const size = { w: round(node.width), h: round(node.height) };
+    if (Math.abs(size.w - out.box.w) > 0.02 || Math.abs(size.h - out.box.h) > 0.02) out.ownSize = size;
+  }
   // The 3D transform (Figma beta): each only when it differs from Figma's default (transform3d.ts).
   const transformOrigin = transformOriginOf(node);
   if (transformOrigin) out.transformOrigin = transformOrigin;
@@ -526,7 +535,7 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
   }
   // Motion/animation keyframes & timelines (opt-in) — new free read plane (Plugin API Update 130).
   if (r.reads.motion) {
-    const m = await collectMotion(node);
+    const m = await collectMotion(node, depth === 0 || (assets === "none" && node.type === "COMPONENT")); // the walk's own root
     if (m) out.motion = m;
   }
   // Cross-plugin shared data (opt-in) — e.g. Tokens Studio applied tokens.

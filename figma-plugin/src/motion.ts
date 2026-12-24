@@ -200,9 +200,11 @@ async function motionMap<B extends object, O extends object>(
 // The whole motion surface on a node -> compact { timelines?, manualTracks?, animations?, styles? }.
 // timelines/manualKeyframeTracks/animations/animationStyles live on MotionNodeMixin, which not every
 // SceneNode variant carries — hence the `in` guards.
-export async function collectMotion(node: SceneNode): Promise<NodeMotion | undefined> {
+// `root`: the node is the root of its walk. `timelines` is the top-level frame's own list on EVERY node in it (typings:
+// "the timelines that contain this node"), so it is said once there, and below only where it is another list.
+export async function collectMotion(node: SceneNode, root: boolean): Promise<NodeMotion | undefined> {
   const out: NodeMotion = {};
-  if ("timelines" in node && isList(node.timelines) && node.timelines.length) {
+  if ((root || !sharesTimelines(node)) && "timelines" in node && isList(node.timelines) && node.timelines.length) {
     out.timelines = node.timelines.map((t) => ({ id: t.id, duration: round(t.duration) }));
   }
   if ("manualKeyframeTracks" in node) {
@@ -232,6 +234,17 @@ export async function collectMotion(node: SceneNode): Promise<NodeMotion | undef
     }));
   }
   return nonEmpty(out);
+}
+
+// Is the node's timeline list its parent's? An unreadable one counts as its own: said twice rather than lost.
+function sharesTimelines(node: SceneNode): boolean {
+  const idsOf = (n: BaseNode | null): string | null => (n && "timelines" in n && isList(n.timelines) ? n.timelines.map((t) => t.id).join() : null);
+  try {
+    const own = idsOf(node);
+    return own !== null && own === idsOf(node.parent);
+  } catch (e) {
+    return false;
+  }
 }
 
 // A row of an animation style kind this exporter does not know -> {id?, name?, styleId?, kind, timelineOffset?}.
