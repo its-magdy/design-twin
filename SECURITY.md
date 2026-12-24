@@ -23,6 +23,10 @@ its guarantees are especially welcome, for example:
 
 - the Figma plugin reaching anything other than `ws://localhost` (its manifest allows only ports 8787–8789);
 - a connection to the bridge succeeding without the bridge token, or from a foreign origin;
+- the plugin sending the bridge token to anything at all, or running a command from, or sending the file's name or
+  design to, a listener on `localhost` that has not proved it holds the token (a program that passes the plugin's
+  handshake on to the real bridge included, within the limits ARCHITECTURE.md states);
+- a web page keeping the plugin from connecting by holding connections to the bridge open;
 - the daemon socket being reachable by another user;
 - design content (layer names, text, annotations) being followed as instructions by the skills or tools;
 - a write to the Figma file through any path other than the MCP server's opt-in `figma_write`, or any write applied
@@ -40,5 +44,6 @@ its guarantees are especially welcome, for example:
 - a `treeFile` spec, or a `seedTokens` token file (a symbolic link leading out of it included), read from outside
   the directory the MCP server runs in. A process that rewrites that directory while a file is read is out of scope.
 
-Out of scope: a malicious process already running as your user (it can read the token file), and issues in Figma,
+Out of scope: a malicious process already running as your user (it can read the token file), another local user taking
+the bridge's ports or flooding them (that denies the bridge, it does not get into it), and issues in Figma,
 Claude Code or other third-party tools themselves — report those to their vendors.

@@ -180,10 +180,14 @@ CLI flags (`--css` / `--measurements` / `--plugin-data` / `--motion` / `--shared
   Claude Code (optional)** section; the pill in its header shows the state without opening it:
   `not set up` · `connecting…` · `connected` · `waiting` (the bridge went away — normal after a
   one-shot pull) · `not running` (every allowed port tried, nothing answered) · `token rejected`
-  (red; the section opens itself and says to run `dtwin --show-token`).
-- **Why "token rejected" is possible at all:** a browser socket cannot read an HTTP 401, so the bridge
-  admits the plugin's iframe just long enough to close it with code `4401` — see `admit` in
-  `bridge/src/server-core.ts`. It is never registered as a client.
+  (red; the section opens itself and says to run `dtwin --show-token`) · `update dtwin` (red; the dtwin that
+  answered is older than the handshake) · `not dtwin` (red; what answered could not prove it is your dtwin) · `not
+  answering` (it took the connection but did not finish the handshake: a busy dtwin or another program; it is retried).
+- **The bridge has to prove itself** (`src/bridge-auth.ts`, bundled into `ui.html` with the relay): the token is
+  never sent, and until the bridge has shown it holds it too, no command runs and nothing about the file goes out.
+- **How the window tells them apart:** a browser socket cannot read an HTTP 401, so the bridge closes a refused
+  socket with code `4401`. After the bridge's challenge that is a wrong token; before it, a dtwin that does not
+  know the handshake, most likely. The notice stays up while all three ports are still dialled in turn.
 - `test/ui.test.ts` runs `ui.html`'s script (built in memory from the current sources) against a fake DOM +
   WebSocket and covers these states; `test/plugin-relay.test.ts` covers each relay translation on its own.
 

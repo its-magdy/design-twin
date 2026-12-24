@@ -17,7 +17,7 @@ import fs from "node:fs";
 import * as acorn from "acorn";
 import * as esbuild from "esbuild";
 import { check, report } from "./assert.ts";
-import { CODE_JS, pluginBuildOptions } from "../figma-plugin/build-options.ts";
+import { CODE_JS, pluginBuildOptions, relayBuildOptions } from "../figma-plugin/build-options.ts";
 
 // null = parses as an ES2019 script; otherwise acorn's message (with its line:col).
 function es2019Error(code: string): string | null {
@@ -49,6 +49,15 @@ check("the un-lowered (esnext) bundle of the sources parses as ES2019", nextErr 
 check("no esbuild lowering helper or temp in the es2019 build (__async, __spread*, __privateGet, `var _a;`)",
   !/\b__(?:async|spread\w*|objRest|publicField|privateGet|privateSet|privateAdd|forAwait|template)\b/.test(b2019) && !/^\s*var _a;$/m.test(b2019));
 check("the committed code.js carries no lowered-nullish residue (`(_a = x) != null`)", !/\(_a = [^;]*\) (?:!=|==) null\b/.test(committed));
+
+// The window's half (src/relay.ts and what it imports, spliced into ui.html) is a bundle of its own: the same check.
+async function relayBundle(target: string): Promise<string> {
+  const r = await esbuild.build({ ...relayBuildOptions(), write: false, target });
+  return r.outputFiles[0]?.text ?? "";
+}
+const [r2019, rNext] = await Promise.all([relayBundle("es2019"), relayBundle("esnext")]);
+check("the window's bundle: es2019 build == esnext build (nothing to lower), and it parses as ES2019",
+  r2019.length > 1000 && r2019.includes("auth-hello") && r2019 === rNext && es2019Error(rNext) === null);
 
 // ---- 3. negative controls
 const NEWER: Array<[string, string]> = [
