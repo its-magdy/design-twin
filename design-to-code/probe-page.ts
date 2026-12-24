@@ -109,6 +109,7 @@ export interface CollectOutput {
  */
 export function collectCandidates(input: CollectInput): CollectOutput {
   const dt = window.__dt;
+  dt.calm(true);
   const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
   const norm = (s: string | null): string => (s || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
   const pageRect = (r: PageRect): Rect => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -345,7 +346,11 @@ export interface MeasureItem {
   /** the spec is an exported asset: report what draws it (styles.assetIdentity) */
   assetSpec?: boolean;
   /** the spec states its border side by side: a collapsed table's cell then says who shares each edge (styles.sharedEdges) */
-  sidesSpec?: boolean;
+  sidesSpec?: number[];
+  /** the design stacks solid fills on it: does the build lay anything over its background (styles.layersOver)? */
+  layersSpec?: boolean;
+  /** the spec's x or width is the design's ink: the text's own ink is measured too (textBox.ink) */
+  inkSpec?: boolean;
 }
 export interface MeasureInput {
   /** the frame root's rect, PAGE coordinates — x/y/textBox are reported relative to it */
@@ -382,6 +387,7 @@ export interface MeasureResult {
  */
 export function measureElements(input: MeasureInput): MeasureResult[] {
   const dt = window.__dt;
+  dt.calm(true);
   const px = (v: string): number | null => { const n = parseFloat(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null; };
   const r2 = (n: number): number => Math.round(n * 100) / 100;
   const pageRect = (r: PageRect): Rect => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -442,7 +448,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
   // a table's cells by row and column (spans filled in), in the order the rows are drawn: a header group first, a footer
   // last. null: not a plain table — a changed display (CSS then wraps the parts in tables of its own), generated content
   // among the rows, a collapsed row, cells that overlap — so who borders whom is not worked out.
-  interface Grid { rows: Array<Array<PageElement | undefined>>; spans: Map<PageElement, { row: number; col: number; rows: number; cols: number }> }
+  interface Grid { rows: Array<Array<PageElement | undefined>>; trs: PageElement[]; spans: Map<PageElement, { row: number; col: number; rows: number; cols: number }> }
   const grids = new Map<PageElement, Grid | null>();
   const gridOf = (table: PageElement): Grid | null => {
     const show = (e: PageElement): string => getComputedStyle(e).getPropertyValue("display").trim();
@@ -477,12 +483,13 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       if (d === "table-row" && last && last.rank === 3) last.rows.push(g);
       else groups.push({ rank: d === "table-row" ? 3 : rank, rows });
     }
-    const grid: Grid = { rows: [], spans: new Map() };
+    const grid: Grid = { rows: [], trs: [], spans: new Map() };
     for (const g of [...groups.filter((x) => x.rank === 0), ...groups.filter((x) => x.rank === 1 || x.rank === 3), ...groups.filter((x) => x.rank === 2)]) {
       const first = grid.rows.length, end = first + g.rows.length;
       for (let r = first; r < end; r++) grid.rows[r] = [];
       for (const [k, tr] of g.rows.entries()) {
         const row = first + k, cells = parts(tr, /^table-cell$/);
+        grid.trs[row] = tr;
         if (!cells) return null;
         let col = 0;
         for (const c of cells) {
@@ -527,15 +534,27 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         if (controlText(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
         // over the owner's OWN text nodes only — a Range over the whole element spans its icon children too
         // (<button><svg/>Filter</button> read 50.9 wide for a 28.9 label)
-        let left = Infinity, right = -Infinity;
+        let left = Infinity, right = -Infinity, words = "";
         for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
           if (n.nodeType !== 3 || !(n.nodeValue || "").trim()) continue;
           const range = document.createRange(); range.selectNodeContents(n);
           const rr = pageRect(range.getBoundingClientRect());
           if (rr.w <= 0) continue;
-          left = Math.min(left, rr.x); right = Math.max(right, rr.x + rr.w);
+          left = Math.min(left, rr.x); right = Math.max(right, rr.x + rr.w); words += n.nodeValue || "";
         }
-        if (Number.isFinite(left)) textBox = { x: r2(left - fr.x), w: r2(right - left) };
+        if (Number.isFinite(left)) {
+          // where the ink starts and ends: the first and the last character's side bearings, in the font the text is drawn in
+          const tt = typoCs.getPropertyValue("text-transform").trim(), up = words.trim(), chars = Array.from(tt === "uppercase" ? up.toUpperCase() : tt === "lowercase" ? up.toLowerCase() : up);
+          const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
+          let ink: { x: number; w: number } | undefined;
+          if (pen) {
+            pen.font = typoCs.getPropertyValue("font");
+            const a = pen.measureText(chars[0] ?? ""), z = pen.measureText(chars[chars.length - 1] ?? "");
+            const start = -(a.actualBoundingBoxLeft ?? 0), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop) };
+          }
+          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}) };
+        }
         else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
     }
@@ -553,6 +572,15 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     let strokeMemo: Stroke | null | undefined;
     // alpha 0: rgba()'s FOURTH component, or a slash alpha — never a 0 blue channel (rgb(255, 0, 0) is opaque red)
     const transparentColour = (c: string | null): boolean => c === null || c === "transparent" || /^rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?%?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
+    if (item.layersSpec) {
+      // (a gradient whose every colour is fully transparent draws nothing)
+      const picture = (v: string): boolean => v !== "" && v !== "none" && (/url\(|image\(/.test(v) || (v.match(/rgba?\([^)]*\)|color\([^)]*\)|okl\w+\([^)]*\)/g) ?? ["?"]).some((c) => c === "?" || !transparentColour(c)));
+      const drawn = (e: PageElement, ps: string | null): boolean => { const s = getComputedStyle(e, ps), bg = s.getPropertyValue("background-image").trim(); return picture(bg) || !/^(transparent|rgba\([^)]*,\s*0\))?$/.test(s.getPropertyValue("background-color").trim()); };
+      const generated = (ps: string): boolean => { const s = getComputedStyle(el, ps), c = s.getPropertyValue("content").trim(); return c !== "" && c !== "none" && c !== "normal" && s.getPropertyValue("display") !== "none" && drawn(el, ps); };
+      const own = cs.getPropertyValue("background-image").trim(), box = el.getBoundingClientRect();
+      styles.layersOver = picture(own) || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after")
+        || Array.from(el.querySelectorAll("*")).slice(0, 500).some((c) => { const r = c.getBoundingClientRect(); return r.left <= box.left + 2 && r.top <= box.top + 2 && r.right >= box.right - 2 && r.bottom >= box.bottom - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null); });
+    }
     const splitTop = (v: string, sep: RegExp): string[] => {
       const out: string[] = [];
       let depth = 0, cur = "";
@@ -675,7 +703,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     const fill = (): { v: string | null; why: string; source?: MeasureResult["fillSource"] } => {
       if (!item.isPaint) return { v: null, why: "not a vector/SVG node — its colour is backgroundColor" };
       if (tag === "img" || tag === "canvas" || tag === "picture") return { v: null, why: `an <${tag}>: its paint is pixels, not a CSS property`, source: "img" };
-      const shapes = [...(el.matches(SHAPES) ? [el] : []), ...Array.from(el.querySelectorAll(SHAPES))];
+      // (the shapes of a mask, clip path, pattern, marker or symbol are not the drawing's own paint)
+      const shapes = [...(el.matches(SHAPES) ? [el] : []), ...Array.from(el.querySelectorAll(SHAPES)).filter((s) => s.closest("defs, clipPath, mask, symbol, pattern, marker") === null)];
       let stroke: string | null = null;
       for (const s of shapes) {
         const scs = getComputedStyle(s);
@@ -697,51 +726,84 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       return { v: null, why: shapes.length ? "no SVG shape has a fill" : "no SVG shape, no background: nothing paints this node", source: "css" };
     };
 
-    // border-collapse: two neighbouring cells draw ONE line on their shared edge, and each one's computed border-width
-    // says so. Per side [top, right, bottom, left]: the cells across it and the line drawn there. By the table's grid (rows,
-    // spans, direction), never by boxes: a transform moves a cell's box, not its sides. `line` null: not worked out.
-    type Edge = { dt: string | null; line: number | null; outer?: true };
-    const sharedEdges = (): PValue | null => {
-      if (tag !== "td" && tag !== "th") return null;
-      const NAMES = ["top", "right", "bottom", "left"], none: Edge[][] = [[], [], [], []];
+    // A table's lines. border-collapse: collapse draws ONE line on an edge, whoever states it: the two cells there, their
+    // rows, their row groups. Separate borders: a row or a group draws none at all, whatever its computed border-width says.
+    // Per side [top, right, bottom, left] of a cell or a row: who is across it, the line drawn there, and the rows and groups
+    // (for a row, its cells) whose design may state that same line. By the table's grid (rows, spans, direction), never by
+    // boxes: a transform moves a cell's box, not its sides. `line` null: not worked out.
+    type Party = { dt: string | null; side: number; table?: true };
+    type Edge = { dt: string | null; line: number | null; outer?: true; by?: Party[]; row?: true };
+    type Line = { style: string; width: number; color: string | null; el: PageElement | null };
+    let edgeColours: Array<string | null> = []; // the colour of the first line drawn on each side
+    const sharedEdges = (): Edge[][] | null => {
+      if (tag !== "td" && tag !== "th" && tag !== "tr") return null;
+      const NAMES = ["top", "right", "bottom", "left"], none: Edge[][] = [[], [], [], []], own = cs.getPropertyValue("display").trim();
+      edgeColours = [];
       const table = el.closest("table");
-      if (!table) return none;
-      const ts = getComputedStyle(table);
-      if (ts.getPropertyValue("border-collapse").trim() !== "collapse" || cs.getPropertyValue("display").trim() !== "table-cell") return none;
+      if (!table || own !== (tag === "tr" ? "table-row" : "table-cell")) return none;
+      const ts = getComputedStyle(table), collapse = ts.getPropertyValue("border-collapse").trim() === "collapse";
       const known = grids.get(table), grid = known === undefined ? gridOf(table) : known;
       grids.set(table, grid);
-      const at = grid?.spans.get(el);
-      // (a vertical table's rows run sideways: which side faces whom is not worked out either)
-      if (!grid || !at || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb") return NAMES.map((): Edge[] => [{ dt: null, line: null }]);
-      const ltr = ts.getPropertyValue("direction").trim() !== "rtl";
+      const y = tag === "tr" ? grid?.trs.indexOf(el) ?? -1 : -1, w = Math.max(0, ...(grid?.rows ?? []).map((r) => r.length));
+      const at = tag === "tr" ? (y >= 0 ? { row: y, col: 0, rows: 1, cols: w } : undefined) : grid?.spans.get(el);
+      // (a vertical table's rows run sideways: which side faces whom is not worked out either; nor is a column's own border)
+      if (!grid || !at || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb"
+        || (collapse && Array.from(table.querySelectorAll("col, colgroup")).some((c) => c.closest("table") === table && NAMES.some((n) => getComputedStyle(c).getPropertyValue(`border-${n}-style`).trim() !== "none"))))
+        return collapse || tag === "tr" ? NAMES.map((): Edge[] => [{ dt: null, line: null }]) : none;
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e: PageElement): string | null => e.getAttribute("data-dt-node");
       const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
-      const border = (c: PageElement, side: string): { style: string; width: number; clear: boolean } => {
-        const s = getComputedStyle(c), v = (k: string): string => s.getPropertyValue(`border-${side}-${k}`).trim();
-        return { style: v("style"), width: px(v("width")) ?? 0, clear: transparentColour(rgba(v("color"))) };
+      const border = (e: PageElement, side: number): Line => {
+        const s = getComputedStyle(e), v = (k: string): string => s.getPropertyValue(`border-${NAMES[side] ?? ""}-${k}`).trim();
+        return { style: v("style"), width: px(v("width")) ?? 0, color: rgba(v("color")), el: e };
       };
-      /** the line on screen: `hidden` removes it, else the wider wins, then the stronger style, then the cell above or before
-       *  (CSS 2.2 §17.6.2.1); a transparent winner shows nothing */
-      const drawn = (first: ReturnType<typeof border>, second: ReturnType<typeof border>): number => {
-        if (first.style === "hidden" || second.style === "hidden") return 0;
-        const by = first.width - second.width || STYLES.indexOf(first.style) - STYLES.indexOf(second.style), won = by >= 0 ? first : second;
-        return won.clear ? 0 : won.width;
-      };
-      const range = (from: number, n: number): number[] => Array.from({ length: n }, (_, k) => from + k);
-      const across: Array<Array<PageElement | undefined>> = [
-        range(at.col, at.cols).map((c) => grid.rows[at.row - 1]?.[c]),
-        range(at.row, at.rows).map((r) => grid.rows[r]?.[ltr ? at.col + at.cols : at.col - 1]),
-        range(at.col, at.cols).map((c) => grid.rows[at.row + at.rows]?.[c]),
-        range(at.row, at.rows).map((r) => grid.rows[r]?.[ltr ? at.col - 1 : at.col + at.cols]),
-      ];
-      return across.map((slots, i): Edge[] => {
-        const cells = [...new Set(slots)];
-        if (cells.every((c) => c === undefined)) return []; // the table's own edge (or an empty slot): this cell's line alone
-        const own = border(el, NAMES[i] ?? ""), ownFirst = i === 2 || i === (ltr ? 1 : 3);
-        return cells.map((c): Edge => {
-          if (c === undefined) return { dt: null, line: own.style === "hidden" || own.clear ? 0 : own.width, outer: true };
-          const theirs = border(c, NAMES[(i + 2) % 4] ?? "");
-          return { dt: c.getAttribute("data-dt-node"), line: ownFirst ? drawn(own, theirs) : drawn(theirs, own) };
-        });
+      const shown = (l: Line): number => (transparentColour(l.color) ? 0 : l.width);
+      /** the line on screen: `hidden` removes it, else the wider wins, then the stronger style, then the first of the list —
+       *  cells before rows before groups before the table, and of two alike the one above or before (CSS 2.2 §17.6.2.1); a
+       *  transparent winner shows nothing */
+      const winner = (all: Line[]): Line => (all.some((l) => l.style === "hidden") ? { style: "none", width: 0, color: null, el: null }
+        : all.reduce((a, b) => ((b.width - a.width || STYLES.indexOf(b.style) - STYLES.indexOf(a.style)) > 0 ? b : a)));
+      const group = (r: number): PageElement | null => { const g = grid.trs[r]?.parentElement ?? null; return g === null || g === table ? null : g; };
+      return NAMES.map((_, i): Edge[] => {
+        const out: Edge[] = [], seen = new Set<string>(), back = (i + 2) % 4, updown = i === 0 || i === 2;
+        // `before`: this element is above or before the line, so its own border is asked first
+        const before = i === 2 || i === (ltr ? 1 : 3), step = before ? 1 : -1;
+        for (let k = 0; k < (updown ? at.cols : at.rows); k++) {
+          const r = updown ? (i === 0 ? at.row : at.row + at.rows - 1) : at.row + k, c = updown ? at.col + k : before ? at.col + at.cols - 1 : at.col;
+          const cell = grid.rows[r]?.[c], r2nd = updown ? r + step : r, across = updown ? grid.rows[r2nd]?.[c] : grid.rows[r]?.[c + step];
+          if (cell && cell === across) { // a cell that spans the edge: no line there, a gap in a row's
+            if (tag === "tr" && !seen.has("gap")) { seen.add("gap"); out.push({ dt: null, line: 0, outer: true, row: true }); }
+            continue;
+          }
+          const order = <T>(mine: T, theirs: T): T[] => (before ? [mine, theirs] : [theirs, mine]);
+          // the rows and groups with a border on this very edge
+          const parts: Array<{ e: PageElement; side: number }> = [];
+          const add = (e: PageElement | null | undefined, side: number): void => { if (e) parts.push({ e, side }); };
+          if (updown) {
+            for (const [e, s] of order<[PageElement | undefined, number]>([grid.trs[r], i], [grid.trs[r2nd], back])) add(e, s);
+            if (group(r) !== group(r2nd)) for (const [e, s] of order<[PageElement | null, number]>([group(r), i], [group(r2nd), back])) add(e, s);
+          } else if (c + step < 0 || c + step >= w) { add(grid.trs[r], i); add(group(r), i); }
+          const cells = order(cell ? border(cell, i) : null, across ? border(across, back) : null).filter((l): l is Line => l !== null);
+          const edge = updown ? r2nd < 0 || r2nd >= grid.trs.length : c + step < 0 || c + step >= w;
+          let win: Line;
+          if (collapse) {
+            const lines = [...cells, ...parts.map((p) => border(p.e, p.side)), ...(edge ? [border(table, i)] : [])];
+            if (!lines.length) continue;
+            win = winner(lines);
+          } else {
+            if (!cell) continue;
+            win = border(cell, i);
+          }
+          const drawnByPart = win.el !== null && parts.some((p) => p.e === win.el);
+          const by: Party[] = [...[...(tag === "tr" && cell ? [{ dt: idOf(cell), side: i }] : []),
+            ...parts.filter((p) => p.e !== el && (idOf(p.e) !== null || p.e === win.el)).map((p) => ({ dt: idOf(p.e), side: p.side }))].filter((p) => p.dt !== null || drawnByPart),
+            ...(collapse && edge && (idOf(table) !== null || win.el === table || border(table, i).style === "hidden") ? [{ dt: idOf(table), side: i, table: true as const }] : [])];
+          if (edgeColours[i] == null && shown(win) > 0) edgeColours[i] = win.color;
+          const e: Edge = { dt: collapse && across ? idOf(across) : null, line: shown(win), ...(across && collapse ? {} : { outer: true as const }), ...(by.length ? { by } : {}), ...(drawnByPart || tag === "tr" ? { row: true as const } : {}) };
+          const key = JSON.stringify([e, across ? idOf(across) ?? grid.spans.get(across) : null]);
+          if (!seen.has(key)) { seen.add(key); out.push(e); }
+        }
+        // nobody else has a say on this side: the cell's own width decides
+        return tag !== "tr" && out.every((e) => e.outer && !e.by && !e.row) ? [] : out;
       });
     };
     // Is the picture on screen turned or mirrored? Every `rotate`, `scale` and `transform` from the element up the flat tree,
@@ -847,6 +909,11 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           const ws = sides((s) => `border-${s}-width`);
           const i = ws.findIndex((w) => w !== null && w > 0);
           const st = i === -1 ? drawnStroke() : null;
+          // a table's line drawn by another part of it (a cell's by its row, a row's by its cells): that line's colour
+          if (!st && item.sidesSpec && (tag === "tr" || i === -1) && sharedEdges() !== null) {
+            const line = edgeColours.find((c, k) => c != null && (item.sidesSpec?.[k] ?? 0) > 0);
+            if (line != null) { put(k, line, ""); putStroke(); break; }
+          }
           put(k, st ? st.color : i === -1 ? null : rgba(cs.getPropertyValue(`border-${["top", "right", "bottom", "left"][i]}-color`)), "no border (border-width 0 on every side) and no ring (box-shadow 0 0 0 Npx) or outline at offset 0 / -width / -width/2");
           putStroke();
           break;

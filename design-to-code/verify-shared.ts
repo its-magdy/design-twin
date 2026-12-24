@@ -42,7 +42,7 @@ export function normColor(v: unknown): string | null {
   if (v == null) return null;
   const s = String(v).trim().toLowerCase();
   const key = colorKey(s); // color.ts: every hex spelling -> "#rrggbbaa"
-  if (key) return key;
+  if (key) return key.endsWith("00") ? "transparent" : key; // (the design's #00000000 is the page's rgba(0, 0, 0, 0))
   const c = parseCssColor(s); // color.ts: rgb()/rgba() as the probe reads them back, transparent, oklab()/oklch()
   if (c === null) return s;
   if (c.a === 0) return "transparent"; // rgba(0,0,0,0) is "no background", whatever the channels say
@@ -367,7 +367,7 @@ export const measuredKeysDoc = (): Record<string, string> => ({
     `unmeasured): ${STYLE_KEYS.map((k) => k + (STYLE_KEY_SHAPE[k] ? ` (${STYLE_KEY_SHAPE[k]})` : "")).join(" ")}`,
   "nodes[].unmeasured": "{<styles key>: why} for every styles key reported null — a null is listed as not measured, never as checked",
   "nodes[].styles.fill": "an SVG's paint: getComputedStyle(<path|rect|circle>).fill — never background-color",
-  "nodes[].styles.textBox": "{x,w} of a Range over a TEXT node's characters, frame-relative — required for every TEXT node: its x/width are never read off the element's box",
+  "nodes[].styles.textBox": "{x,w} of a Range over a TEXT node's characters, frame-relative — required for every TEXT node: its x/width are never read off the element's box; optional ink {x,w}: the same for the glyphs' ink",
   "nodes[].styles.display": "getComputedStyle(el).display — a FRAME/INSTANCE id on an inline element measures its text's box, not a frame's",
   "nodes[].styles.strokeFrom / strokeAlign": "where borderWidth/borderColor were read: border, or a ring (box-shadow spread / outline) and its side (inside | outside)",
   "nodes[].styles.gapVisual": "the rendered distance between consecutive children — required for a <table> (border-spacing, not gap)",

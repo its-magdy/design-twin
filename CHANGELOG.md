@@ -126,7 +126,20 @@ list of merged PRs.
     that is not in the design, it is listed as unverifiable.
   - An icon drawn from another exported file but turned by a CSS rotation or flip (a down arrow used as the up arrow) is
     listed as unverifiable, to check by eye, instead of a wrong icon.
+  - A layer that fades or slides in with a CSS animation that keeps its last state (`forwards`, `both`) is measured as
+    it ends. Before, it and everything in it was listed as not measured. A layer that fades out for good is now listed as
+    not measured.
+  - A table line is compared as one line also when the page or the design puts it on the row. A row border the design does
+    not have is a finding, and so is one in a table with separate borders, where a row border is never drawn.
+  - The start and width of a large title are compared with its letters' ink, not only its text box.
+  - Of several solid fills, the colour they show together is expected, not the bottom one. Run `--expect` again to get it.
+  - An icon's colour is no longer read from a shape inside its `<mask>` or `<clipPath>`.
+  - A stroke or fill the design has fully transparent (`#00000000`) matches a transparent one on the page.
+- The behaviour checks no longer fail these: the other tabs and radios of a group (the arrow keys are tried), a focus ring
+  on a field's wrapper, a dialog that moves focus within a second, an accordion inside a dialog, and a tooltip that takes
+  the first Escape.
 - The verify step no longer passes these differences:
+  - A container that paints nothing itself but is built see-through, which fades everything in it.
   - Design values it does not compare are listed under "Excluded by method", to check by eye: shadows, blurs, gradient,
     image and stacked fills or strokes, dashed strokes, italics, underline and strikethrough. A missing shadow or a
     gradient built flat used to go unmentioned. Run `--expect` again to get the list.

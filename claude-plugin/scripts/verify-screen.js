@@ -2173,7 +2173,7 @@ function normColor(v) {
   if (v == null) return null;
   const s = String(v).trim().toLowerCase();
   const key = colorKey(s);
-  if (key) return key;
+  if (key) return key.endsWith("00") ? "transparent" : key;
   const c = parseCssColor(s);
   if (c === null) return s;
   if (c.a === 0) return "transparent";
@@ -2479,7 +2479,7 @@ var measuredKeysDoc = () => ({
   "nodes[].styles": `computed values, EVERY key on every node \u2014 lengths as px numbers (a "20px" string is read as 20; %, other units and keywords are not) \u2014 (null when it cannot be read, with the reason under unmeasured): ${STYLE_KEYS.map((k) => k + (STYLE_KEY_SHAPE[k] ? ` (${STYLE_KEY_SHAPE[k]})` : "")).join(" ")}`,
   "nodes[].unmeasured": "{<styles key>: why} for every styles key reported null \u2014 a null is listed as not measured, never as checked",
   "nodes[].styles.fill": "an SVG's paint: getComputedStyle(<path|rect|circle>).fill \u2014 never background-color",
-  "nodes[].styles.textBox": "{x,w} of a Range over a TEXT node's characters, frame-relative \u2014 required for every TEXT node: its x/width are never read off the element's box",
+  "nodes[].styles.textBox": "{x,w} of a Range over a TEXT node's characters, frame-relative \u2014 required for every TEXT node: its x/width are never read off the element's box; optional ink {x,w}: the same for the glyphs' ink",
   "nodes[].styles.display": "getComputedStyle(el).display \u2014 a FRAME/INSTANCE id on an inline element measures its text's box, not a frame's",
   "nodes[].styles.strokeFrom / strokeAlign": "where borderWidth/borderColor were read: border, or a ring (box-shadow spread / outline) and its side (inside | outside)",
   "nodes[].styles.gapVisual": "the rendered distance between consecutive children \u2014 required for a <table> (border-spacing, not gap)",
@@ -4818,11 +4818,33 @@ var idSuffix = (id) => {
 };
 var PAINT_TYPES = /* @__PURE__ */ new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "POLYGON", "LINE"]);
 function isSharedEdges(x) {
-  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true)));
+  return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true) && (!("row" in n) || n.row === true) && (!("by" in n) || Array.isArray(n.by) && n.by.every((b) => typeof b === "object" && b !== null && "dt" in b && (b.dt === null || typeof b.dt === "string") && "side" in b && (b.side === 0 || b.side === 1 || b.side === 2 || b.side === 3)))));
 }
 
 // design-to-code/verify-expect.ts
-var firstSolid = (fills) => (fills || []).find((f) => !!f && f.type === "solid" && f.visible !== false);
+function paintsShown(fills) {
+  const shown = fills.filter((p) => !!p && p.visible !== false);
+  const cover = shown.findLastIndex((p) => p.type === "solid" && !p.blend && parseCssColor(p.color)?.a === 1);
+  return shown.slice(Math.max(0, cover));
+}
+function solidDrawn(fills) {
+  const shown = paintsShown(fills), from = shown.findIndex((p) => p.type === "solid");
+  if (from < 0) return null;
+  const rest = shown.slice(from), end = rest.findIndex((p) => p.type !== "solid");
+  const run = (end < 0 ? rest : rest.slice(0, end)).filter((p) => p.type === "solid");
+  const base = run[0];
+  if (!base) return null;
+  if (run.length === 1) return { color: normColor(base.color) };
+  let seen = parseCssColor(base.color);
+  for (const p of run.slice(1)) {
+    const top = parseCssColor(p.color);
+    if (!top || !seen || p.blend) return { color: null };
+    const a = top.a + seen.a * (1 - top.a), mix = (t, u, ua) => a === 0 ? 0 : (t * top.a + u * ua * (1 - top.a)) / a;
+    seen = { r: mix(top.r, seen.r, seen.a), g: mix(top.g, seen.g, seen.a), b: mix(top.b, seen.b, seen.a), a };
+  }
+  const under = normColor(base.color);
+  return { color: seen && normColor(formatHex(seen)), ...under !== null ? { under } : {} };
+}
 var STATE_WORD = /(?:^|[^a-z])(hover(?:ed)?|pressed|focus(?:ed)?)(?:[^a-z]|$)/i;
 var normState = (w) => /^hover/i.test(w) ? "hover" : /^press/i.test(w) ? "pressed" : "focus";
 function drawnStateOf(n) {
@@ -4996,12 +5018,14 @@ function expectFont({ n, spec, skip }) {
   if (n.font.color) spec.color = normColor(n.font.color);
 }
 function expectPaint({ n, spec, paints }) {
-  const fill = firstSolid(Array.isArray(n.fills) ? n.fills : null);
+  const fill = solidDrawn(Array.isArray(n.fills) ? n.fills : []);
   if (fill && n.type !== "TEXT") {
-    if (isPaintNode(n)) spec.fill = normColor(fill.color);
-    else spec.backgroundColor = normColor(fill.color);
+    if (fill.color === null) spec.decorated = true;
+    else if (isPaintNode(n)) spec.fill = fill.color;
+    else spec.backgroundColor = fill.color;
+    if (fill.under !== void 0) spec.paintUnder = fill.under;
   }
-  if (fill && n.type === "TEXT" && !spec.color) spec.color = normColor(fill.color);
+  if (fill && fill.color !== null && n.type === "TEXT" && !spec.color) spec.color = fill.color;
   if (Array.isArray(n.effects) && n.effects.length > 0 || paints.some((p) => p && p.type !== "solid" && p.visible !== false)) spec.decorated = true;
 }
 function expectPlaceholder({ spec, placeholder, placeholderFrom }) {
@@ -5021,7 +5045,7 @@ function expectPlaceholder({ spec, placeholder, placeholderFrom }) {
 function expectStroke({ n, spec }) {
   const st = n.strokes;
   if (st && typeof st === "object" && Array.isArray(st.colors) && st.colors.length) {
-    spec.borderColor = normColor(st.colors[0]);
+    spec.borderColor = st.paints ? normColor(st.colors[0]) : solidDrawn(st.colors.map((color) => ({ type: "solid", color })))?.color ?? normColor(st.colors[0]);
     if (typeof st.weight === "number") spec.borderWidth = st.weight;
     else if (st.weights && typeof st.weights === "object") {
       const ws = st.weights;
@@ -5185,9 +5209,9 @@ function expectUncompared({ n, skip, paints }) {
   const listPaint = (p, on, stacked) => {
     if (p.type === "gradient") skip(`gradient ${on}`, (p.stops ?? []).map((s) => s.color).join(" \u2192 ") || null, byEye(`a gradient (a build may draw it as one flat colour) is`));
     else if (p.type !== "solid") skip(`${p.type} ${on}`, null, byEye(`a ${p.type} ${on} is`));
-    else if (stacked) skip(`stacked ${on}`, p.color, byEye(`a solid on top of another ${on} is`));
+    else if (stacked) skip(`stacked ${on}`, p.color, byEye(`a see-through or blended solid on top of another ${on} is`));
   };
-  const shown = paints.filter((p) => p && p.visible !== false);
+  const shown = paintsShown(paints);
   const first = shown.findIndex((p) => p.type === "solid");
   shown.forEach((p, i) => {
     listPaint(p, "fill", i !== first);
@@ -5195,7 +5219,9 @@ function expectUncompared({ n, skip, paints }) {
   const st = n.strokes;
   if (st && typeof st === "object") {
     for (const p of Array.isArray(st.paints) ? st.paints : []) if (p && p.visible !== false) listPaint(p, "stroke", true);
-    if (Array.isArray(st.colors)) for (const c of st.colors.slice(1)) skip("stacked stroke", c, byEye("a solid on top of another stroke is"));
+    if (Array.isArray(st.colors)) {
+      for (const p of (st.paints ? st.colors.map((color) => ({ type: "solid", color })) : paintsShown(st.colors.map((color) => ({ type: "solid", color })))).slice(1)) if (p.type === "solid") skip("stacked stroke", p.color, byEye("a solid on top of another stroke is"));
+    }
     if (Array.isArray(st.dash) && st.dash.some((d) => d > 0)) skip("dashed stroke", st.dash, byEye("a dash pattern (a build may draw a solid border) is"));
   }
   if (n.type !== "TEXT") return;
@@ -5801,6 +5827,7 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   "placeholderSource",
   // who shares each edge of a collapsed table's cell (an optional key)
   "sharedEdges",
+  "layersOver",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
   "fontDrawn",
   // free text, never read for a judgement — tolerated on either level
@@ -6005,7 +6032,7 @@ var LIMITS = [
   "Asset identity is by content: a rendered file that matches the node's exported asset is verified and one that matches ANOTHER exported asset is a delta. Anything else is listed under `unverifiable`, never passed and never failed: a re-encoded image, a rewritten (optimised) SVG, a <use> sprite, a CSS background and a native build cannot be matched, and an exported file (the right one too) turned by a CSS rotation or flip must be looked at (a wrong one turned by less than 5\xB0 is still a delta). An SVG's colour is not part of its identity.",
   'Numbers are read as px: a number or a px string ("20px"). A percentage, another unit or a keyword (other than letter-spacing: normal = 0) is listed as not measured; so is a value CSS cannot produce (a negative gap, padding or size).',
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
-  "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A fixed- or fill-width text is compared at its ink width within 3px \u2014 an empirical bound (field runs: \u22120.6\u2026+2.4px); heavy italics or overhanging glyphs may exceed it.",
+  "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A fixed- or fill-width text is compared at its ink width within 3px \u2014 an empirical bound (field runs: \u22120.6\u2026+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned overlay painting over it is not seen \u2014 when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no painter (compared as transparent).",
   "Border widths are compared as CSS draws them: Chromium floors a computed border width to whole px, at least 1 (a 1.5px stroke is a 1px border). A ring (box-shadow spread, outline) is compared with the design's own width.",
   "Severity follows the match: a node matched by position or a non-canonical rule is at most low, by text-ordinal or another screen's id (tag-alias) at most medium; a matched element far from the design's size gets one 'match (size)' row and its other deltas are capped at low (cappedFrom keeps the original, cappedBy says which cap). An open capped delta blocks a plain pass (verdict incomplete, never fail on its own); a waiver on 'match (size)' lifts only the size cap \u2014 a match-confidence cap stays."
@@ -6751,6 +6778,11 @@ function checkProperties(cx, n) {
     const v = admit(a, want);
     if (v) COMPARE[s.compare](a, want, v);
   }
+  const seen = n.spec.opacity === void 0 && n.spec.unseen !== true && !n.spec.assetOnly && !n.isText && !/^(input|select|textarea)$/.test(n.tagLc) && !(n.state && n.measuredIn === "rest") ? cssPx(n.got.opacity) : null;
+  if (seen !== null && seen >= 0 && 1 - seen > TOLERANCE.opacity) {
+    cx.fieldsChecked++;
+    cx.push(n.spec, "opacity", "medium", { want: 1, got: seen, delta: Number((1 - seen).toFixed(3)) }, { note: "the design draws this layer fully opaque; everything in it is faded", ...matchedByOf(n) });
+  }
 }
 var matchedByOf = (n) => ifDefined("matchedBy", n.matchedBy !== "id" ? n.matchedBy || void 0 : void 0);
 function sharedLine(cx, n, i, want, have, tol) {
@@ -6766,17 +6798,28 @@ function sharedLine(cx, n, i, want, have, tol) {
     return !!s && !isRing(s) && Array.isArray(s.borderWidths) && isSharedEdges(s.sharedEdges);
   };
   let unknown = false;
-  for (const { dt, line, outer } of across) {
+  const partOf = (p, other, line) => {
+    if (p.table && p.dt === null) return (n.spec.ancestorIds ?? []).map((id) => cx.specById.get(id)).map((s2) => s2?.borderWidths?.[p.side] ?? s2?.borderWidth ?? 0).find((w) => w > 0 && Math.abs(drawnStroke(w, false).want - line) <= tol) ?? 0;
+    const near = p.dt ?? (p.side === i ? n.spec : other)?.ancestorIds?.[0];
+    const s = near === void 0 ? void 0 : cx.specById.get(near);
+    return isRing(stylesOf(s) ?? {}) ? 0 : s?.borderWidths?.[p.side] ?? s?.borderWidth ?? 0;
+  };
+  for (const { dt, line, outer, by, row } of across) {
     if (line === null) {
       unknown = true;
       continue;
     }
     const other = dt === null ? void 0 : cx.specById.get(dt);
     const theirs = isRing(stylesOf(other) ?? {}) ? 0 : other?.borderWidths?.[(i + 2) % 4] ?? other?.borderWidth ?? 0;
-    const designed = drawnStroke(Math.max(want, theirs), false).want;
+    const designed = drawnStroke(Math.max(want, theirs, ...(by ?? []).map((p) => partOf(p, other, line))), false).want;
     if (Math.abs(designed - line) <= tol) continue;
-    if (ownRight && line >= have && reports(other)) continue;
-    if (!other && !outer && want === 0) {
+    if (want === 0 && (by ?? []).some((p) => p.table && p.dt === null)) {
+      unknown = true;
+      continue;
+    }
+    if (ownRight && line < designed && Math.max(want, theirs) < designed && (by ?? []).some((p) => p.dt !== null && partOf(p, other, line) > Math.max(want, theirs) && (p.table ? cx.byId.has(p.dt) : reports(cx.specById.get(p.dt))))) continue;
+    if (!row && ownRight && line >= have && reports(other)) continue;
+    if (!other && !outer && want === 0 && (!row || (by ?? []).every((p) => p.side !== i || p.dt !== null))) {
       unknown = true;
       continue;
     }
@@ -6836,7 +6879,10 @@ var COMPARE = {
         cx.paintedVia.push({ nodeId: spec.nodeId, how: `${pb.via === "child" ? "child" : "ancestor"} <${pb.tag}>` });
       }
     }
-    const bad = compareField(p, s, want, have);
+    let bad = compareField(p, s, want, have);
+    if (bad && (s.spec === "backgroundColor" || s.spec === "fill") && spec.paintUnder !== void 0 && normColor(have) === normColor(spec.paintUnder) && got.layersOver !== false) bad = null;
+    const ink = n.isText ? n.tb?.ink : void 0, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : void 0;
+    if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
     if (!bad) {
       if (s.spec === "fontFamily") fontAsDrawn(cx, n, s, want);
       return;
@@ -6900,13 +6946,13 @@ var COMPARE = {
           name: spec.name,
           field: `${s.label} (${side})`,
           expected: want,
-          why: "a collapsed table draws one line between this cell and its neighbour, and whose it is cannot be told (the neighbour is no node of this design, or the table is not a plain one): check it by eye"
+          why: "a collapsed table draws one line between this cell and its neighbour, and whose it is cannot be told (the neighbour is no node of this design, the table is not a plain one, or a column has a border): check it by eye"
         });
         return;
       }
       if (shared) {
         const off = Number(Math.abs(shared.want - shared.got).toFixed(3));
-        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: "the one line a collapsed table shows on this edge of the cell" });
+        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: n.tagLc === "tr" ? "the line the table shows on this edge of the row (a row's own border is drawn only in a collapsed table)" : "the one line a collapsed table shows on this edge of the cell" });
         return;
       }
       cx.push(spec, `${s.label} (${side})`, "medium", { want, got: h, delta: Number(d.toFixed(3)) }, { unit: "px", ...note ? { note } : {} });
