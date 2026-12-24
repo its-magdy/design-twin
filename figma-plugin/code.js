@@ -8130,14 +8130,16 @@
   async function collectNode(rawId, opts) {
     return withAllInstanceChildren(() => collectNodeTree(rawId, opts));
   }
+  function refuseContainer(node, nodeId, pageStep) {
+    if (node.type !== "PAGE" && node.type !== "DOCUMENT") return;
+    throw new Error("'" + node.name + "' (" + nodeId + ") is a " + (node.type === "PAGE" ? "page" : "whole file") + ", not a layer \u2014 " + (node.type === "PAGE" ? pageStep + " of a frame on it (`dtwin list children " + nodeId + "`)" : "pass the id of a frame, or list its pages with `dtwin list` (MCP: figma_list_pages)") + ".");
+  }
   async function collectNodeTree(rawId, opts) {
     const r = claimRun();
     const nodeId = toNodeId(rawId);
     if (!nodeId) throw new Error(NO_NODE_ID);
     const node = await findNodeById(nodeId, r.warn);
-    if (node.type === "PAGE" || node.type === "DOCUMENT") {
-      throw new Error("'" + node.name + "' (" + nodeId + ") is a " + (node.type === "PAGE" ? "page" : "whole file") + ", not a layer \u2014 " + (node.type === "PAGE" ? "pull it with `dtwin pull --page " + nodeId + "` (MCP: figma_export_full with page), or pass the id of a frame on it (`dtwin list children " + nodeId + "`)" : "pass the id of a frame, or list its pages with `dtwin list` (MCP: figma_list_pages)") + ".");
-    }
+    refuseContainer(node, nodeId, "pull it with `dtwin pull --page " + nodeId + "` (MCP: figma_export_full with page), or pass the id");
     r.useReads(autoCss(opts, node));
     const page = readOr(() => pageOf(node), null);
     const tree = await rootTree(r, node);
@@ -8153,10 +8155,12 @@
     const nodeId = toNodeId(rawId);
     if (!nodeId) throw new Error(NO_NODE_ID);
     const node = await findNodeById(nodeId, r.warn);
+    refuseContainer(node, nodeId, "pass the id");
     const reference = await collectReference(node, opts);
     checkCancelled();
     if (!reference) {
-      throw new Error("Node " + nodeId + " could not be rendered (hidden, zero-size, or the export failed \u2014 see warnings).");
+      const why = manifestOf(r).warnings;
+      throw new Error("Node " + nodeId + " could not be rendered" + (why.length ? ": " + why.join("; ") : " (hidden, zero-size, or a layer Figma cannot export)") + ".");
     }
     const size2 = "width" in node && "height" in node ? { w: round(node.width), h: round(node.height) } : {};
     return { id: node.id, name: node.name, type: node.type, ...size2, scale: referenceScale(node, opts), reference, manifest: manifestOf(r), assets: r.assets.slice() };

@@ -148,4 +148,23 @@ console.log("\n`dtwin outline`, the real CLI:");
   check("a bad budget, a missing file and a non-screen file are errors", run(file, "--budget", "x").status === 1 && run("/no/such.json").status === 1 && run(path.join(import.meta.dirname, "..", "package.json")).status === 1);
 }
 
+console.log("\ndtwin outline: every file a pull writes");
+{
+  const dir = fs.mkdtempSync(path.join(import.meta.dirname, "..", "node_modules", ".outline-"));
+  const run = (doc: unknown): { status: number | null; out: string; err: string } => {
+    const f = path.join(dir, "s.json");
+    fs.writeFileSync(f, JSON.stringify(doc));
+    const r = spawnSync(process.execPath, ["--no-install", "--no-env-file", path.join(import.meta.dirname, "..", "bridge", "src", "figma-pull.ts"), "outline", f], { encoding: "utf8" });
+    return { status: r.status, out: r.stdout, err: r.stderr };
+  };
+  const tree: IrNode = { type: "FRAME", name: "Sign in / v2", id: "7:1", box: { w: 100, h: 50 }, children: [{ type: "TEXT", name: "Hi", id: "7:2", text: "Hi", box: { w: 10, h: 10 } }] };
+  const layer = run({ name: "Sign in / v2", id: "7:1", page: "Flows", sourceFile: "App", reference: "assets/7_1_ref.png", tree });
+  check("a --page layer file: its name, id, page, file, picture and every node", layer.status === 0 && layer.out.includes('screen="Sign in / v2" #7:1 page="Flows" file="App"') && layer.out.includes("Reference image: assets/7_1_ref.png") && layer.out.includes("#7:2"));
+  const node = run({ screen: "Sign in / v2", nodeId: "7:1", page: "Flows", sourceFile: "App", nodes: [{ ...tree, reference: "assets/7_1_ref.png" }] });
+  check("a --node file of the same frame prints the same outline", node.status === 0 && node.out === layer.out);
+  const other = run({ layers: [] });
+  check("a file that is neither is still refused", other.status === 1 && /not a screen or layer/.test(other.err) && run(null).status === 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 report();

@@ -631,16 +631,21 @@ export async function collectNode(rawId: string, opts?: CollectOpts): Promise<Sc
   return withAllInstanceChildren(() => collectNodeTree(rawId, opts));
 }
 
+// A page or the whole file is not a layer: it has no box to serialize or render. `pageStep` is what to do with a page
+// instead, up to "the id" of a frame on it.
+function refuseContainer(node: BaseNode, nodeId: string, pageStep: string): asserts node is SceneNode {
+  if (node.type !== "PAGE" && node.type !== "DOCUMENT") return;
+  throw new Error("'" + node.name + "' (" + nodeId + ") is a " + (node.type === "PAGE" ? "page" : "whole file") + ", not a layer — " + (node.type === "PAGE"
+    ? pageStep + " of a frame on it (`dtwin list children " + nodeId + "`)"
+    : "pass the id of a frame, or list its pages with `dtwin list` (MCP: figma_list_pages)") + ".");
+}
+
 async function collectNodeTree(rawId: string, opts?: CollectOpts): Promise<ScreenResult> {
   const r = claimRun();
   const nodeId = toNodeId(rawId);
   if (!nodeId) throw new Error(NO_NODE_ID);
   const node = await findNodeById(nodeId, r.warn);
-  if (node.type === "PAGE" || node.type === "DOCUMENT") {
-    throw new Error("'" + node.name + "' (" + nodeId + ") is a " + (node.type === "PAGE" ? "page" : "whole file") + ", not a layer — " + (node.type === "PAGE"
-      ? "pull it with `dtwin pull --page " + nodeId + "` (MCP: figma_export_full with page), or pass the id of a frame on it (`dtwin list children " + nodeId + "`)"
-      : "pass the id of a frame, or list its pages with `dtwin list` (MCP: figma_list_pages)") + ".");
-  }
+  refuseContainer(node, nodeId, "pull it with `dtwin pull --page " + nodeId + "` (MCP: figma_export_full with page), or pass the id");
   r.useReads(autoCss(opts, node)); // single-node export → auto-enable the CSS oracle when the tree is small
   // Deliberately NOT brought into view: no page switch, no selection, no scroll. Every read by id is a
   // CLI/MCP request (the plugin window has no by-id read), often an agent's between two of its own writes —
@@ -672,15 +677,18 @@ async function collectScreenshotOf(rawId: string, opts?: { scale?: number }): Pr
   const nodeId = toNodeId(rawId);
   if (!nodeId) throw new Error(NO_NODE_ID);
   const node = await findNodeById(nodeId, r.warn);
-  const reference = await collectReference(node as SceneNode, opts);
+  refuseContainer(node, nodeId, "pass the id");
+  const reference = await collectReference(node, opts);
   checkCancelled(); // a cancel during the render: nobody is waiting for the picture any more
   if (!reference) {
-    throw new Error("Node " + nodeId + " could not be rendered (hidden, zero-size, or the export failed — see warnings).");
+    // The reply that would carry the warnings is never sent, so they are said here.
+    const why = manifestOf(r).warnings;
+    throw new Error("Node " + nodeId + " could not be rendered" + (why.length ? ": " + why.join("; ") : " (hidden, zero-size, or a layer Figma cannot export)") + ".");
   }
   // What was rendered — the node's own size and the scale used (the same referenceScale the
   // render just used), so a caller can tell a 2x render of a small node from a capped big one.
   const size = "width" in node && "height" in node ? { w: round(node.width), h: round(node.height) } : {};
-  return { id: node.id, name: node.name, type: node.type, ...size, scale: referenceScale(node as SceneNode, opts), reference, manifest: manifestOf(r), assets: r.assets.slice() };
+  return { id: node.id, name: node.name, type: node.type, ...size, scale: referenceScale(node, opts), reference, manifest: manifestOf(r), assets: r.assets.slice() };
 }
 
 // Containers first, then loose top-level canvas content — a standalone TEXT note, a logo VECTOR, an

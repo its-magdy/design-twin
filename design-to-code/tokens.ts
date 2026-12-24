@@ -41,6 +41,7 @@
 // them after every base block under `[data-theme-<collection>="<mode>"]`; a value it merely inherits is not written, so
 // it keeps following the parent's own blocks. DTCG carries them in $extensions["figma.com"].extensionOverrides, the
 // resolver in a modifier whose default context is off. tokens-native.ts writes the collection as a full type of its own.
+// Two of them with one name are told apart by key in every file (variable-resolve.ts brandsOf).
 //
 // Defensive by construction: a collision or missing value is skipped + reported, never silently
 // producing an illegal DTCG node or `--x: undefined;`. See docs/design-to-code-spec.md.
@@ -56,7 +57,7 @@ import { sourcesOf, type SliceSources } from "./slice-sources.ts";
 import { normHex, clampOpacityPct } from "./color.ts";
 import { segs, commentText } from "./tokens-core.ts";
 import { classifyVariable, isLengthClass, isSentinel, unitDecision, type UnitOpts, type VariableClass } from "./variable-class.ts";
-import { variableResolver, defaultModeName, baseValue, extensionOverrides, extensionRow, type VariableResolver } from "./variable-resolve.ts";
+import { variableResolver, defaultModeName, baseValue, extensionOverrides, extensionRow, brandsOf, type VariableResolver } from "./variable-resolve.ts";
 import { toNative, platformOf } from "./tokens-native.ts";
 import { cssVarName, disambiguated, keyTag, tailwindVarName, type TwKind } from "./token-naming.ts";
 import { errMsg } from "../bridge/src/errmsg.ts";
@@ -107,7 +108,7 @@ export interface DtcgFigmaExtension {
   unit?: "percent";
   codeSyntax?: Variable["codeSyntax"];
   originalType?: "boolean";
-  /** per extended collection: the modes it overrides (a composed colour's opacity half beside them, as modeOpacity) */
+  /** per extended collection (by name; "<name> (<key>)" when two have one name): the modes it overrides (a composed colour's opacity half beside them, as modeOpacity) */
   extensionOverrides?: Record<string, { modes: Record<string, DtcgLeafValue>; modeOpacity?: Record<string, DtcgOpacity> }>;
 }
 export interface DtcgLeaf { $type: DtcgType; $value: DtcgLeafValue; $description?: string; $extensions?: { "figma.com": DtcgFigmaExtension } }
@@ -118,7 +119,7 @@ const isLeaf = (n: DtcgGroup | DtcgLeaf | undefined): n is DtcgLeaf => n !== und
 // ---- the DTCG Resolver Module document (toResolver)
 export interface ResolverRef { $ref: string }
 export interface ResolverSet { description: string; sources: ResolverRef[]; $extensions: { "figma.com": { collection: string | null } } }
-export interface ResolverModifier { description: string; contexts: Record<string, ResolverRef[]>; default: string; $extensions: { "figma.com": { collection: string | null; defaultMode: string } } }
+export interface ResolverModifier { description: string; contexts: Record<string, ResolverRef[]>; default: string; $extensions: { "figma.com": { collection: string | null; collectionKey?: string; defaultMode: string } } }
 /** toResolver()'s document: version, sets and resolutionOrder are always written; modifiers only when some collection has 2+ modes. */
 export interface ResolverDoc { $schema: string; name?: string; version: typeof RESOLVER_VERSION; sets: Record<string, ResolverSet>; modifiers?: Record<string, ResolverModifier>; resolutionOrder: ResolverRef[] }
 
@@ -519,6 +520,7 @@ function buildTree(designSystem: TokensDoc | null | undefined, warn: (m: string)
   const ds: TokensDoc = designSystem || {};
   const { colorProfile } = ds;
   plan = plan || dtcgPlan(designSystem);
+  const brands = brandsOf(designSystem);
   const ref = (referrer: Variable) => (name: string): string => {
     const t = aliasTargetId(plan, name, referrer, warn);
     return t ? "{" + t.id.split(DTCG_SEP).join(".") + "}" : dtcgRef(name);
@@ -623,7 +625,7 @@ function buildTree(designSystem: TokensDoc | null | undefined, warn: (m: string)
       const dv2 = dtcgValue(webNumber(v, value), colorProfile, dimension, aliasRef);
       if (dv2 === null) continue;
       const overrides = (ext.extensionOverrides ??= nullProto());
-      const layer = (overrides[extension.collection] ??= { modes: nullProto() });
+      const layer = (overrides[brands.label(extension.collection, extension.collectionKey)] ??= { modes: nullProto() });
       layer.modes[mode] = dv2;
       const o = dtcgOpacity(value, aliasRef);
       if (o !== undefined) (layer.modeOpacity ??= nullProto())[mode] = o;
@@ -736,6 +738,9 @@ function cssPlan(designSystem: TokensDoc | null | undefined): IdPlan {
 /** What a block's selector is scoped by — handed to opts.selector. */
 export interface ModeScope { collection: string | undefined; attribute: string }
 interface ModeScopePlan {
+  /** the extended collections' values `v` gets a line for: not those of a brand the export does not list, which would
+   *  land under the selector of the one it does list by that name */
+  overridesOf: (v: Variable) => ReturnType<typeof extensionOverrides>;
   groupOf: (v: Variable) => string;
   scope: (group: string, mode: string) => ModeScope;
   warnings: string[];
@@ -759,6 +764,8 @@ function collectionOf(v: Variable, collections: readonly VariableCollection[]): 
 function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePlan {
   const collections = (designSystem && designSystem.collections) || [];
   const vars = (designSystem && designSystem.variables) || [];
+  const brands = brandsOf(designSystem);
+  const overridesOf = (v: Variable): ReturnType<typeof extensionOverrides> => extensionOverrides(v).filter((o) => brands.listed(o.extension));
   const groupIds = new Map<VariableCollection, string>();
   collections.forEach((c, i) => groupIds.set(c, "c" + i));
   const groupOf = (v: Variable): string => { const c = collectionOf(v, collections); return c ? groupIds.get(c) ?? "" : ""; };
@@ -783,7 +790,7 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
   const overrideCount = new Map<string, number>();
   for (const v of vars) {
     if (!segs(v.name).length || !emitted(v)) continue;
-    for (const { extension } of extensionOverrides(v)) {
+    for (const { extension } of overridesOf(v)) {
       const g = groupOf(extensionRow(v, extension));
       overrideCount.set(g, (overrideCount.get(g) ?? 0) + 1);
     }
@@ -807,8 +814,8 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
   const used = new Set<string>();
   for (const g of qualified) {
     const slug = slugOf(g);
-    const key = collOfGroup.get(g)?.key;
-    let attr = "data-theme-" + slug + ((slugCount.get(slug) ?? 0) > 1 && key ? "-" + suffixSlug(keyTag(key)) : "");
+    const c = collOfGroup.get(g), key = c?.key;
+    let attr = "data-theme-" + slug + ((slugCount.get(slug) ?? 0) > 1 && key ? "-" + suffixSlug((c.extended && brands.tag(c.name, key)) || keyTag(key)) : "");
     for (let n = 2; used.has(attr); n++) attr = "data-theme-" + slug + "-" + n; // no key to tell them apart
     used.add(attr);
     attrOf.set(g, attr);
@@ -826,7 +833,7 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
     const list = groupsPerMode.get(m) || [];
     return { collection: nameOf(g), attribute: list.length > 1 || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
   };
-  return { groupOf, scope, warnings };
+  return { groupOf, overridesOf, scope, warnings };
 }
 /** Non-default-mode lines, grouped by (collection, mode) in first-seen order. */
 interface ModeBlocks { set: (v: Variable, mode: string, prop: string, line: string) => void; render: (selector?: EmitOpts["selector"]) => string }
@@ -893,7 +900,7 @@ function toCSS(designSystem: TokensDoc | null | undefined, opts?: EmitOpts, note
       if (JSON.stringify(values[m]) === baseStr) continue; // dedup vs the EMITTED base (handles undefined-default)
       perMode.set(v, m, varName, `  ${varName}: ${val(values[m])};`);
     }
-    for (const { extension, mode, value } of extensionOverrides(v)) overrides.set(extensionRow(v, extension), mode, varName, `  ${varName}: ${val(value)};`);
+    for (const { extension, mode, value } of scopes.overridesOf(v)) overrides.set(extensionRow(v, extension), mode, varName, `  ${varName}: ${val(value)};`);
   }
   const out = rootLines.size ? ":root {\n" + [...rootLines.values()].join("\n") + "\n}\n" : "";
   return out + perMode.render(opts && opts.selector) + overrides.render(opts && opts.selector);
@@ -1045,7 +1052,7 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
       if (JSON.stringify(values[m]) === baseStr) continue;
       perMode.set(v, m, name, `  ${name}: ${val(values[m])};`);
     }
-    for (const { extension, mode, value } of extensionOverrides(v)) overrides.set(extensionRow(v, extension), mode, name, `  ${name}: ${val(value)};`);
+    for (const { extension, mode, value } of scopes.overridesOf(v)) overrides.set(extensionRow(v, extension), mode, name, `  ${name}: ${val(value)};`);
   }
   if (leftOut.length) {
     warnings.push(`theme.css leaves out ${leftOut.length} STRING token(s) that are not font families (${leftOut.slice(0, 4).map((n) => `'${n}'`).join(", ")}${leftOut.length > 4 ? `, … +${leftOut.length - 4} more` : ""}) — ` +
@@ -1082,6 +1089,7 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
 //                           differs in nothing and gets the empty array, no file.
 //   single-mode collection -> set only, no modifier (a 1-context modifier is a set; tools SHOULD error).
 //   extended collection   -> a modifier whose contexts are its modes (each file holds ONLY that mode's overrides)
+//                           (two brands of one name: each modifier is "<name> (<key>)")
 //                           plus a default, empty context: the layer is off unless chosen, as in tokens.css.
 //   resolutionOrder       -> every set, then every modifier. Sets are unconditional foundations;
 //                           modifiers must be able to override them.
@@ -1218,9 +1226,11 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
     modifierRefs.push({ $ref: `#/modifiers/${ptrEsc(modName)}` });
   }
 
+  const brands = brandsOf(ds);
   for (const c of collections) {
     if (!c || c.extended !== true) continue;
-    const label = String(c.name);
+    const name = String(c.name), label = brands.label(name, c.key), tag = brands.tag(name, c.key);
+    const fileBase = fileSlug(tag ? `${name}-${tag}` : name, "tokens");
     let off = "none";
     for (let n = 2; (c.modes || []).includes(off); n++) off = "none-" + n;
     const contexts: Record<string, ResolverRef[]> = nullProto();
@@ -1228,18 +1238,18 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
     let overridden = 0;
     for (const m of c.modes || []) {
       const tree = buildTree(ds, warn, opts, (v) => {
-        const hit = extensionOverrides(v).find((o) => o.extension.collection === c.name && o.mode === m);
+        const hit = extensionOverrides(v).find((o) => brands.owns(c, o.extension) && o.mode === m);
         return hit ? hit.value : SKIP;
       }, false, plan);
       if (!Object.keys(tree).length) { contexts[m] = []; continue; }
-      const file = reserveFile(`${fileSlug(label, "tokens")}.${fileSlug(m, "mode")}`, ".json", `extended collection '${label}' mode '${m}'`);
+      const file = reserveFile(`${fileBase}.${fileSlug(m, "mode")}`, ".json", `extended collection '${label}' mode '${m}'`);
       files[file] = tree;
       contexts[m] = [{ $ref: file }];
       overridden += 1;
     }
     if (!overridden) continue;
     const modName = reserveKey(label, "modifier");
-    modifiers[modName] = { description: `${label} overrides (extended collection)`, contexts, default: off, $extensions: { "figma.com": { collection: label, defaultMode: off } } };
+    modifiers[modName] = { description: `${label} overrides (extended collection)`, contexts, default: off, $extensions: { "figma.com": { collection: name, ...ifDefined("collectionKey", tag ? c.key : undefined), defaultMode: off } } };
     modifierRefs.push({ $ref: `#/modifiers/${ptrEsc(modName)}` });
   }
 
@@ -1290,6 +1300,11 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
     ...ifDefined("scopes", v.scopes), values: Object.fromEntries(extensionOverrides(v).filter((o) => o.extension === e).map((o) => [o.mode, o.value])) }))));
   const files = cssFilesOf(opts);
   const inCss = files.join("/") || "the CSS";
+  for (const b of brandsOf(designSystem).clashes) {
+    warnings.push(`several extended collections are named '${b.name}': each is told apart by its key (${b.labels.map((l) => `'${l}'`).join(", ") || "none has one"})` +
+      (b.keyless ? " — but one of them has no key in this export, so its values may be mixed with another's: pull again, or give them different names in Figma" : "") +
+      (b.undeclared.length ? ` — but this export does not list ${b.undeclared.map((l) => `'${l}'`).join(", ")} as a collection, so only tokens.dtcg.json has its values: pull again` : ""));
+  }
   // Several collections with a block for one mode name: scoped per collection (planModeScopes).
   warnings.push(...planModeScopes(designSystem).warnings);
   // Dangling aliases: an aliasOf whose target isn't a defined token.
