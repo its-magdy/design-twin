@@ -18,7 +18,8 @@
 //     reachable by its exact id (getVariableCollectionByIdAsync answers for it) and works like a local one.
 import { INHERITED, type WriteOp } from "../../bridge/src/commands.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
-import type { Change, OpProblem } from "./write-batch";
+import { newRestorePass, type Change, type OpProblem } from "./write-batch";
+import { keptSentence, watch } from "./kept";
 import { nodeById, stillInDocument } from "./node-lookup";
 
 type ModeNode = BaseNode & ExplicitVariableModesMixin;
@@ -124,16 +125,27 @@ export function applyMode(t: ModeTarget): Change {
   const { node, collection, modeId } = t;
   stillInDocument(node); // resolved before the batch ran: deleted since, it fails as its lookup would have
   const prev: string | undefined = (node.explicitVariableModes || {})[collection.id];
+  const key = "mode:" + collection.id;
+  const w = watch(node);
+  w.add({ key, label: "'" + collection.name + "' mode", read: () => (node.explicitVariableModes || {})[collection.id], show: (v) => modeName(collection, typeof v === "string" ? v : null) });
   if (modeId === null) node.clearExplicitVariableModeForCollection(collection);
   else node.setExplicitVariableModeForCollection(collection, modeId);
+  w.settle();
   return {
     applied: { id: node.id, collection: collection.name, from: modeName(collection, prev), to: modeName(collection, modeId) },
     kind: "variable mode change",
     what: "the '" + collection.name + "' mode on node " + node.id,
     on: node,
-    restore() {
-      if (prev === undefined) node.clearExplicitVariableModeForCollection(collection);
-      else node.setExplicitVariableModeForCollection(collection, prev);
+    // Only while it is still the mode this set: one the designer picked since stays, and is said.
+    restore(_allowed, _ours, pass = newRestorePass()) {
+      w.decide(pass);
+      const to = w.to(key);
+      if (!w.kept(key)) {
+        if (to === undefined) node.clearExplicitVariableModeForCollection(collection);
+        else node.setExplicitVariableModeForCollection(collection, String(to));
+      }
+      const parts = w.finish(pass);
+      return parts.length ? keptSentence("node " + node.id, parts) : undefined;
     },
   };
 }

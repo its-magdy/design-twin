@@ -77,6 +77,7 @@ import { StepError, closeCapped, contextOptions, endBrowser, openSession, record
 import type { VisualCapture, VisualPrep } from "./probe-visual.ts";
 import { systemGit } from "./report-freshness.ts";
 import type { Git } from "./report-freshness.ts";
+import { codeBefore, measuredCode } from "./measured-code.ts";
 import { joinRun, liveStatusFile } from "./verify-run.ts";
 import { writeFileAtomic } from "../bridge/src/atomic-write.ts";
 import type { StatusWrite } from "./verify-run.ts";
@@ -1314,6 +1315,9 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
   if (participant?.measuringRecorded) console.error(`status ${shellArg(liveStatusFile(statusBase))}`);
   if (gate) console.error(gate.startNote);
 
+  // the screen's code, hashed before the browser starts and again once it has closed: --compare holds these numbers to it
+  const before = expectation && f.expected ? codeBefore(f.expected, expectation, f.steps !== undefined ? path.resolve(f.steps) : undefined) : null;
+
   // one bound over launch → measure → close. Past it the browser is closed (at most 10 s more) and nothing is written.
   const held: { browser?: Browser; timedOut?: boolean } = {};
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1502,6 +1506,8 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
   let visual: MeasuredVisual = { version: 1, ran: false, why: prep.ok ? "not captured" : prep.why };
   let diffPng: Buffer | null = null;
   if (prep.ok) ({ visual, diffPng } = finishVisual({ expectation, prep, capture: visualCap, diffPath: diffPath.split(path.sep).join("/"), captureMs }));
+  const code = before ? measuredCode(before) : undefined;
+  if (code?.changed) notes.push(`the code changed while the screen was being measured: ${code.changed.join(", ")} — the page may show either version; --compare asks for another measurement when the plan it uses lists it`);
   const allNotes = [...notes, ...r.notes, ...(driveNote !== null ? [driveNote] : [])];
   // The measured file but its visual part (which says whether the diff image got written), built before the status
   // lock is taken: the git state spawns git (up to its timeout), and the lock is held only for the writes.
@@ -1523,6 +1529,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     ...(run.consoleErrors.length ? { consoleErrors: run.consoleErrors } : {}),
     runId: participant.runId,
     build: { ...run.build, ...gitState(project) },
+    ...(code ? { code } : {}),
     ...(stepsSource !== null ? { reach: { steps, sha256: stepsSha256(steps), source: stepsSource, url: r.url } } : {}),
     page: r.page,
     ...(driven ? { interactions: driven } : {}),
@@ -1573,6 +1580,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     `${pg.scrollWidth > pg.clientWidth + 1 ? (pg.scrollable ? ` — scrolls sideways (widest: ` +
       `${pg.offenders.slice(0, 3).map((o) => o.dt ? `data-dt-node="${o.dt}"` : o.path).join(", ") || "?"})` : " — overflows but clipped") : ""}`);
   for (const ev of driven || []) console.error(`drive ${ev.nodeId} ${ev.trigger ?? ""} → ${ev.ok === true ? "ok" : "ok:null"} · ${ev.detail ?? ""}`);
+  console.error(code ? `code  ${Object.keys(code.files).length} file(s) of the screen's plan recorded` : "code  no plan describes this frame — the measured file does not record which code it measured");
   console.error(behaviourLine(behaviour));
   console.error(visualLine(visual));
   for (const n of allNotes) console.error(`note  ${n}`);

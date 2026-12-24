@@ -153,7 +153,7 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
 designer's Cmd-Z in Figma.
 
 A keyed re-send overwrites: it changes the existing screen's nodes in place (a designer's hand edit to a field the new
-spec changes is lost) and removes every node the new spec drops. Its dry run does not read the file, so it cannot list
+spec changes is lost, any other stays) and removes every node the new spec drops. Its dry run does not read the file, so it cannot list
 those: the step counts as a `creates`, its `change` describes the whole spec and says that an existing result of that
 key is updated in place instead. Tell the user plainly which screen it updates and what your spec adds, changes and
 drops against the one you sent last time; the real reply then lists `changed`, `created` and `removed`.

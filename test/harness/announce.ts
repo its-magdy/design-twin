@@ -118,11 +118,12 @@ export const cases: Case[] = [{
     ok(`[ANNOUNCE] an op that failed and put itself back: refused, nothing changed, and why (got ${JSON.stringify(w.notified.slice(t))} for ${JSON.stringify(failed)})`,
       !failed.ok && failed.applied.length === 0 && !failed.restored && /cornerRadius/.test(String(failed.error)) && saidOnce(w, t, p, HEAD + String(failed.error)) && !w.alive().some((n) => n.name === "Trapped"));
 
-    // An op whose node read fails as it runs (nothing landed): the same. The review's own read, before it, succeeds (one
+    // An op whose node read fails as it runs (nothing landed): the same. The review's own two reads, before it, succeed (the
+    // card's, and what it is compared with at Apply; one
     // that fails makes the batch wait: test/harness/forced-review.ts).
     const realGet = w.figma.getNodeByIdAsync;
     let reads = 0;
-    w.figma.getNodeByIdAsync = async (id: string) => { if (reads++ < 1) return realGet(id); throw new Error("the file went away"); };
+    w.figma.getNodeByIdAsync = async (id: string) => { if (reads++ < 2) return realGet(id); throw new Error("the file went away"); };
     t = w.notified.length;
     p = w.posted.length;
     const lostPosted = await bridgeWrite(w, "h4", [{ op: "setText", nodeId: "1:2", text: "x" }]);
@@ -3015,8 +3016,9 @@ cases.push({
       let at = w.posted.length;
       await w.send({ type: "review-answer", id: card, action: "put-back" });
       await tick(() => w.posted.slice(at).some((m) => m.type === "review-state" && m.state === "waiting"));
-      // Their Cmd-Z brings x:1 back; Preview again; this put-back cannot all go back.
+      // Their Cmd-Z brings x:1 back, as it was before the preview; Preview again; this put-back cannot all go back.
       x1.removed = false;
+      x1.name = "Old 1";
       refuse = true;
       at = w.posted.length;
       await w.send({ type: "review-answer", id: card, action: "preview" });

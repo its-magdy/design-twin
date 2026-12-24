@@ -29,8 +29,10 @@
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import { checkReactions, DEFAULT_DURATION, DEFAULT_EASING, isReactionList, type DestinationRef, type WriteAction, type WriteReaction, type WriteTransition } from "../../bridge/src/reaction-spec.ts";
-import { RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { goneFrom, inDocument, nodeById, noNode, stillInDocument } from "./node-lookup";
+import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
+import { keptSentence, watch } from "./kept";
+import { backFrom, flowAdded, stillAsShown } from "./card-guard";
+import { goneFrom, inDocument, nodeById, noNode, removedWith, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 import { errMsg } from "./util";
 
@@ -309,6 +311,9 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
   const flowKey = (p: { nodeId: string; name: string }): string => p.nodeId + "\u0000" + p.name;
   const flowsBefore = page ? page.flowStartingPoints.map(flowKey) : [];
   consent();
+  const w = watch(node);
+  w.add({ key: "reactions", label: "prototype interactions", read: () => plain(node.reactions) });
+  stillAsShown(node);
   try { await node.setReactionsAsync(plain(t.reactions) as Reaction[]); } catch (e) {
     if (!inDocument(node)) throw new Error(noNode(node.id));
     throw new Error("Figma refused the reactions for '" + t.name + "': " + errMsg(e));
@@ -323,12 +328,17 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
   const applied: AppliedWrite = { id: node.id, reactions: t.reactions.length, replaced: prev.length };
   const firstAdded = added[0];
   if (firstAdded) applied.flowAdded = firstAdded.name;
+  // A page's first connection starts a flow of its own (Figma's doing): a later op on that flow expects it.
+  if (!removedWith(node)) { backFrom(node, ["reactions", "flow"]); if (firstAdded) flowAdded(firstAdded.nodeId); w.settle(); }
   const change: Change = {
     applied,
     kind: "prototype change",
     what: "the prototype interactions of '" + t.name + "' (" + node.id + ")",
     on: node,
-    async restore(allowed) {
+    async restore(allowed, _ours, pass = newRestorePass()) {
+      // Interactions the designer wired since stay (and the flow they start from), and are said.
+      w.decide(pass);
+      if (w.kept("reactions")) { const parts = w.finish(pass); return parts.length ? keptSentence("'" + t.name + "' (" + node.id + ")", parts) : undefined; }
       await node.setReactionsAsync(prev);
       if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
       // The flow Figma added for this connection goes with it (one the designer renamed since stays), and nothing else.
@@ -337,6 +347,8 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
         const now = page.flowStartingPoints;
         if (now.some((p) => flowKey(p) === gone)) page.flowStartingPoints = now.filter((p) => flowKey(p) !== gone).map((p) => ({ nodeId: p.nodeId, name: p.name }));
       }
+      w.finish(pass);
+      return undefined;
     },
   };
   changes.push(change);
@@ -376,23 +388,29 @@ export function applyFlow(t: FlowTarget): Change {
     what: "the flow starting points of page '" + page.name + "'",
     on: node,
     // Only this frame's entry goes back, and only while it is what the op left: the page's other flows (another
-    // editor's, added or changed since) stay as they are now.
+    // editor's, added or changed since) stay as they are now. A flow of this frame's changed since stays too, and is said.
     restore() {
-      if (page.removed) return;
+      if (page.removed) return undefined;
       const now = page.flowStartingPoints.map((p) => ({ nodeId: p.nodeId, name: p.name }));
       const entry = now.filter((p) => p.nodeId === node.id)[0];
       if (wrote === null) {
         // Cleared: back at its old place, unless the frame starts a flow again or the name is taken since.
-        if (!mine || entry || now.some((p) => p.name === mine.name)) return;
+        if (!mine || (entry && entry.name === mine.name)) return undefined;
+        if (entry) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
+        if (now.some((p) => p.name === mine.name)) return "the flow '" + mine.name + "' of '" + t.name + "' (" + node.id + ") was not started again: another flow took that name since";
         now.splice(Math.min(at, now.length), 0, { nodeId: mine.nodeId, name: mine.name });
       } else {
-        if (!entry || entry.name !== wrote) return;
+        if (!entry && !mine) return undefined;
+        if (!entry) return "'" + t.name + "' (" + node.id + ") starts no flow, changed since";
+        if (mine && entry.name === mine.name) return undefined;
+        if (entry.name !== wrote) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
         if (mine) {
-          if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return;
+          if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return "'" + t.name + "' (" + node.id + ") keeps its flow '" + wrote + "': another flow took the name '" + mine.name + "' since";
           entry.name = mine.name;
         } else now.splice(now.indexOf(entry), 1);
       }
       page.flowStartingPoints = now;
+      return undefined;
     },
   };
 }

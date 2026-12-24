@@ -308,12 +308,19 @@ Then, in a later call: `{"component": "Button", "props": {"Size": "sm", "Label":
 A root `key` is stored on the result. Sending a spec with the same key while that result is in the file updates it
 instead of building a second one:
 
-- nodes are matched to last time's by `handle`, then by a name unique among siblings, then in order;
+- nodes are matched to last time's by `handle`, then by a name unique among siblings, then by an identical spec, then by
+  what they have in common (their words first), in order. A child dropped or added leaves its siblings alone. Give a
+  `handle` to children you may reword or remove. One that could be either of two layers, one of which the designer changed
+  by hand, refuses the batch: send the last spec again with a `handle` on each (nothing changes), then yours with the same
+  handles;
 - a matched node keeps its id and gets only the fields that differ from the spec sent last time, so a designer's hand
   edit stays unless the new spec changes that field; a field the spec drops goes back to a fresh build's value (effects
   dropped: none; a paint or effect style dropped: the spec's own paints or effects, set again);
+- a plain text's `font` changes in place: the words and colour the designer gave it stay;
 - a node the spec adds is built, one it drops is removed, one whose type or component changed (or whose change cannot
-  be made in place) is built anew in its place;
+  be made in place) is built anew in its place. A text built anew takes over the words, colour and name the designer gave
+  it by hand, unless the new spec changes them; `warnings` says so. New `runs` over words they edited are refused: put
+  their words in the spec. So are new words over a text they coloured in part: say its `fills`;
 - `page` and `section` must be absent or the result's (an update never moves it, nor makes a page or section for it); a key appears once per batch; if the result was deleted, a new one is
   built. Removing a node that holds a layer the key did not build refuses the batch.
 

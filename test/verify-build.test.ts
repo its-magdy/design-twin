@@ -27,7 +27,7 @@ import { STYLE_KEYS } from "../design-to-code/verify-shared.ts";
 import type { BehaviourCheck, CodeConnectMap, MeasuredBehaviour, MeasuredNode, MeasuredStyles, Plan, PlanComputedStatus, PlanHookRecord, PlanTokenRow, PlanVerification } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
 import { hookRunsScript } from "./plugin-invocation.ts";
-import { codeMap, must, parseAs, readFixture, screenExport } from "./fixtures.ts";
+import { codeOfFiles, codeMap, must, parseAs, readFixture, screenExport } from "./fixtures.ts";
 import { isPlan, isVerifyExpectation, isVerifyReport, parsePlan } from "../design-to-code/doc-guards.ts";
 import { isScreenExport } from "../design-to-code/export-shape.ts";
 import { isCodeConnectMap } from "../design-to-code/map-validate-core.ts";
@@ -854,7 +854,9 @@ console.log("freshness by content, never by clock:");
   const hook = () => runSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: root }) });
   const st = () => planStatus(root).status(readFixture(planFile, isPlan), { planFile });
   const x = vs(["--expect", `${E}/${JR}.json`]);
-  fs.writeFileSync(path.join(root, "design/verify/m.json"), JSON.stringify({ measuredAt: "2026-09-23T00:00:00Z", renderer: "test", nodes: [] }));
+  // a measurement of the code as it is now (the probe records its hashes: measured.code)
+  const measure = () => fs.writeFileSync(path.join(root, "design/verify/m.json"), JSON.stringify({ measuredAt: "2026-09-23T00:00:00Z", renderer: "test", nodes: [], code: codeOfFiles(root, ["app/src/layout/Header.tsx"]) }));
+  measure();
   vs(["--compare", `design/verify/${JR}.expected.json`, "design/verify/m.json"]);
   const repFile = path.join(root, "design/verify", JR + ".report.json");
   const rep = readFixture(repFile, isVerifyReport);
@@ -904,10 +906,18 @@ console.log("freshness by content, never by clock:");
   fs.writeFileSync(repFile, JSON.stringify(noCode));
   check("a report with no inputs.code is never verified — it cannot say which code it measured", /does not record which code it measured/.test(st().reasons.join(" ")));
 
-  // pass-with-deviations and the plan's waivers[]/descopes[]. A fresh --compare of
+  // --compare on the measurements taken before the edit: never a pass, and the status does not come back (#280)
+  const again = vs(["--compare", `design/verify/${JR}.expected.json`, "design/verify/m.json"]);
+  const stale = readFixture(repFile, isVerifyReport), s4c = st();
+  check(`--compare again on the measurements taken before the edit → integrity says to re-measure, incomplete, still unverified (got ${stale.verdict} / ${s4c.status})`,
+    again.status === 1 && stale.verdict === "incomplete" && (stale.integrity ?? []).some((r) => /^the code changed since it was measured: app\/src\/layout\/Header\.tsx — re-measure/.test(r)) && s4c.status === "unverified");
+
+  // pass-with-deviations and the plan's waivers[]/descopes[]. The screen measured again, and a fresh --compare of
   // the code as it is now; its verdict is set by hand like the "pass" above.
+  measure();
   vs(["--compare", `design/verify/${JR}.expected.json`, "design/verify/m.json"]);
   const fresh = readFixture(repFile, isVerifyReport);
+  check("…measured again: no integrity reason about the code is left", !(fresh.integrity ?? []).some((r) => /the code changed|which code/.test(r)));
   const withReport = (verdict: string, waivers: { plan: string; sha256: string } | null) => {
     const r = structuredClone(fresh);
     r.verdict = verdict;
@@ -952,7 +962,7 @@ console.log("freshness by content, never by clock:");
   check(`a failing report stays failed after the owner accepts something, and says to re-compare (got ${g5.status})`,
     g5.status === "failed" && /waivers changed since the last compare/.test(g5.reasons.join(" ")));
   // the plan maps a shared shell the report never hashed (a report written before the shell was
-  // mapped) → unverified, the shell labelled "(not recorded)": one re-compare records it
+  // mapped) → unverified, the shell labelled "(not recorded)": measuring again records it
   const shellPlan = readFixture(planFile, isPlan);
   withReport("pass", { plan: `design/plan/${JR}.json`, sha256: waiversHash(shellPlan) });
   fs.writeFileSync(path.join(root, "app/src/layout/Shell.tsx"), "export const Shell = () => null;\n");

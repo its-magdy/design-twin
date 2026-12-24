@@ -159,7 +159,7 @@ export function planStatus(root: string, o: { cached?: CachedBytes | undefined; 
     // "incomplete" (nothing failed, but not everything was measured/probed) or no verdict at all is not a pass — and not
     // a failure the build caused either
     const notPass = found.filter((r) => !isPassingVerdict(r.verdict));
-    if (notPass.length) return { status: "unverified", reasons: notPass.map(said) };
+    if (notPass.length) return { status: "unverified", reasons: notPass.map((r) => said(r) + (r.headline && r.integrity?.length ? ` — ${r.integrity.join("; ")}` : "")) };
     for (const r of found) {
       const stale = fresh.judge(r.rel, r.inputs, { plan, exportDoc: exp ? exp.doc : null })[0];
       if (stale !== undefined) return { status: "unverified", reasons: [staleText(r.rel, stale)] };

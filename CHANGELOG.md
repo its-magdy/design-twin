@@ -39,6 +39,20 @@ list of merged PRs.
   - `--motion` writes the frame's timeline once, not on every layer.
 - `--node` with a page's id says it is a page and what to run instead. `dtwin list` includes text on a path and repeat
   groups, and says which other top-level layers it leaves out. A cancel during a screenshot no longer returns the picture.
+- What you change by hand while Claude Code edits the file is kept:
+  - **Put back** restores only what still is as the preview left it. Words you fixed, a colour, a child's width, a
+    variable's value or anything else you changed meanwhile stays as you made it, and the window and Claude Code are told
+    what was kept. The same goes for a write that fails partway.
+  - **Apply** and **Preview on canvas** compare the file with the card first. If a value the write would overwrite changed
+    while the card was up, or while the write was starting, nothing is applied: the card shows the new values, says what
+    changed, and waits again.
+  - Sending a keyed screen again with another font or font size changes the text in place, so your words, your colour and
+    its id stay. A text that still has to be built anew takes over the words, colour and name you gave it, and the reply
+    says so. When it cannot (you coloured part of a text and the new words leave that colour no place), the write is
+    refused instead. A font you set by hand on such a text is not kept, and the reply says that too.
+  - Removing one child of a keyed screen no longer rewrites or rebuilds its same-named or unnamed siblings. Children are
+    recognised by what they hold, and by their order only when that is all there is. When that could put your edit on the
+    wrong layer, the write is refused and says how to tell the layers apart.
 - One layer Figma cannot read no longer stops the whole pull. Before, an instance of a component set with errors (two
   variants with the same values, say) failed the pull with a message that named no layer.
   - That instance is now exported without its `props`, marked `propsUnreadable`, and a warning gives its name and id.
@@ -59,6 +73,11 @@ list of merged PRs.
     listed as unverifiable, to check by eye, instead of a wrong icon.
 - The verify step no longer passes the right icon or image when a CSS rotation or flip turns it (an up arrow drawn
   pointing down). It is listed as unverifiable, to check by eye.
+- `verify-screen --compare` no longer reports changed code as `verified` from old measurements. The code is hashed when the
+  screen is measured, and a file edited, added or removed since, or edited while the page was measured, makes the
+  result `incomplete` with a message to measure again. A `measured.json` from an earlier version records no code, so
+  measure those screens once more. For a file written by hand (native), send `--status --phase measuring` before the first
+  capture.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
   that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
 - The verify step rates a colour that is at most 1 step out of 255 off in each channel (`#121319` built as `#121318`)
