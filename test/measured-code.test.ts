@@ -548,6 +548,12 @@ function flowProject() {
   const inner = p.run("--expect", "other/Inner.json", PANEL);
   check(`[flow] …or one's layer has the other's id: refused (got ${inner.status}: ${inner.stderr})`, inner.status === 2 && /both hold the node id 2:1/.test(inner.stderr));
   p.put("other/Empty.json", { nodes: [] });
+  const root = { type: "FRAME" as const, id: "5:1", name: "Odd", box: { w: 100, h: 100 } };
+  p.put("other/Double.json", { screen: "Odd", nodes: [root, root] });
+  const double = p.run("--expect", EXPORT, "other/Double.json");
+  check(`[flow] an export that holds one screen twice: refused (got ${double.status}: ${double.stderr})`, double.status === 2 && /holds two screens of the node id 5:1/.test(double.stderr));
+  p.put("other/Odd.json", { screen: "Odd", nodes: [{ ...root, children: [{ ...root, id: "5:2", children: {} }] }] });
+  check("[flow] a layer whose children is no list: read as before", p.run("--expect", EXPORT, "other/Odd.json").status === 0);
   const empty = p.run("--expect", EXPORT, "other/Empty.json");
   check(`[flow] an export that holds no screen: refused (got ${empty.status}: ${empty.stderr})`, empty.status === 2 && /Empty\.json holds no screen/.test(empty.stderr));
   const LINK = "other/Panel.json", link = path.join(p.root, LINK);

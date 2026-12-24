@@ -100,12 +100,14 @@ function flowProblem(docs: readonly ExpectInput[]): string | null {
   for (const d of docs) {
     const roots = screenRoots(d.doc);
     if (!roots.length) return `${d.file} holds no screen — pull it again, or leave it out`;
+    const twice = roots.find((r, i) => r.id && roots.findIndex((x) => x.id === r.id) !== i);
+    if (twice) return `${d.file} holds two screens of the node id ${twice.id} — a build cannot be matched to both; pull it again`;
     let shared: { id: string; file: string | undefined } | null = null;
     const walk = (n: IrNode): void => {
       const had = n.id ? inFile.get(n.id) : undefined;
       if (had && had !== d) shared ??= { id: n.id, file: had.file };
       else if (n.id) inFile.set(n.id, d);
-      for (const c of n.children ?? []) walk(c);
+      if (Array.isArray(n.children)) n.children.forEach(walk);
     };
     for (const r of roots) walk(r);
     const hit = shared as { id: string; file: string | undefined } | null;
