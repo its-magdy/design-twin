@@ -5972,7 +5972,8 @@ function figmaUsageOf(entry, codeProps, text, codeName, slots) {
         const mapped = entry.props !== void 0 && Object.hasOwn(entry.props, key);
         const k = mapped ? writeName(entry, key) : isWholeKey(key) ? key : propBase(key);
         if (k === null) continue;
-        const said = mapped || fromCode.has(k) ? k : [...fromCode].find((x) => propBase(x) === k) ?? k;
+        const alone = !mapped && !fromCode.has(k) && keysOfBase(first.when, propBase(key)).length === 1;
+        const said = (alone ? [...fromCode].find((x) => propBase(x) === propBase(key)) : void 0) ?? k;
         const had = Object.prototype.hasOwnProperty.call(props, said) ? props[said] : void 0;
         if (fromCode.has(said) && had !== void 0 && String(had) !== want) {
           warn({ code: "conflicting-code-prop", prop: k, message: `'${name}'.${k}: the element's code props say '${String(had)}', the variantOverride for ${codeName} says '${want}': the code props' value is written` });

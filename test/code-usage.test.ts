@@ -170,6 +170,10 @@ console.log("two properties of one name, written to Figma (figmaUsageOf):");
   const own = (when: Record<string, string>) => figmaUsageOf(entry({ props: { "State#4:0": caption }, variantOverrides: [{ when, code: { module: "@/ui/Live", export: "Live" } }] }), { caption: "Ready" }, undefined, "Live");
   check("a variantOverride's bare name never beats what the code passed for the whole key: warned", same(own({ State: "Idle" }).props, { "State#4:0": "Ready" }) && codes(own({ State: "Idle" })).join() === "conflicting-code-prop");
   check("…the same value is no conflict, and is written once", same(own({ State: "Ready" }).props, { "State#4:0": "Ready" }) && codes(own({ State: "Ready" })).length === 0);
+  const bare = (props: MapEntry["props"], when: Record<string, string>) => figmaUsageOf(entry({ ...(props ? { props } : {}), variantOverrides: [{ when, code: { module: "@/ui/Live", export: "Live" } }] }), code, undefined, "Live");
+  const spelled = [bare({ State: caption }, { "State#4:0": "Idle" }), bare({ State: axis }, { "State#4:0": "Off" })];
+  check("…nor does its whole key beat what the code passed for the bare name: warned", same(spelled.map((x) => x.props), [{ State: "Ready" }, { State: "On" }]) && spelled.every((x) => codes(x).join() === "conflicting-code-prop"));
+  check("…but a variantOverride that names both properties writes the one the map does not have", same(bare({ State: axis }, { State: "On", "State#4:0": "Idle" }).props, { State: "On", "State#4:0": "Idle" }) && same(bare({ "State#4:0": caption }, { State: "On", "State#4:0": "Ready" }).props, { "State#4:0": "Ready", State: "On" }));
   check("a name that holds a '#' itself is told apart too", same(figmaUsageOf(entry({ props: { State: axis, "State#Note#4:0": caption } }), code).props, { State: "On", "State#Note#4:0": "Ready" }));
   check("a variantOverride on a property that cannot be told apart writes nothing", same(over({ Label: caption, "Label#2:0": { kind: "string", codeProp: "hint" } }, { Label: "x" }).props, {}));
 }
