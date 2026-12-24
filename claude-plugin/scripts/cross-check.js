@@ -1944,7 +1944,7 @@ function tokenBindings(n) {
     for (const [k, v] of Object.entries(map || {})) for (const name of Array.isArray(v) ? v : [v]) if (typeof name === "string" && name) out.push([field ?? k, name]);
   };
   const paints = (list, field) => {
-    for (const p of list || []) {
+    for (const p of Array.isArray(list) ? list : []) {
       add(p?.tokens, field);
       if (p?.type === "gradient") for (const s of p.stops || []) add(s?.tokens, field);
     }

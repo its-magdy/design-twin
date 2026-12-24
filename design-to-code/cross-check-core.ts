@@ -232,8 +232,8 @@ function tokenBindings(n: IrNode): Array<[string, string]> {
   const add = (map: TokenMap | undefined, field?: string): void => {
     for (const [k, v] of Object.entries(map || {})) for (const name of Array.isArray(v) ? v : [v]) if (typeof name === "string" && name) out.push([field ?? k, name]);
   };
-  const paints = (list: readonly Paint[] | undefined, field: string): void => {
-    for (const p of list || []) {
+  const paints = (list: Paint[] | undefined, field: string): void => {
+    for (const p of Array.isArray(list) ? list : []) {
       add(p?.tokens, field);
       if (p?.type === "gradient") for (const s of p.stops || []) add(s?.tokens, field);
     }

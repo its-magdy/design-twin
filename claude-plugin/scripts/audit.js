@@ -1010,7 +1010,7 @@ function tokenBindings(n) {
     for (const [k, v] of Object.entries(map || {})) for (const name of Array.isArray(v) ? v : [v]) if (typeof name === "string" && name) out.push([field ?? k, name]);
   };
   const paints = (list, field) => {
-    for (const p of list || []) {
+    for (const p of Array.isArray(list) ? list : []) {
       add(p?.tokens, field);
       if (p?.type === "gradient") for (const s of p.stops || []) add(s?.tokens, field);
     }
@@ -3842,8 +3842,8 @@ function boundaryCheck(ac, node, w, here) {
   const behind = throughLayers(base, around);
   if (behind.complex) return;
   const against = (c) => contrastRatio(throughLayers(c, around).color, behind.color);
-  const under = strokes?.align === "inside" ? node.fills ?? [] : [];
-  const ink = paintedInside(base, [...inside2.slice(0, -1), { node: { ...node, fills: [...under, { type: "solid", color: hex }] }, beneath: w.beneath }]);
+  const own = inside2.reduce((o, f) => o * layerOpacity(f.node), 1);
+  const ink = strokes?.align === "inside" ? paintedInside(base, [...inside2.slice(0, -1), { node: { ...node, fills: [...Array.isArray(node.fills) ? node.fills : [], { type: "solid", color: hex }] }, beneath: w.beneath }]) : { color: over({ ...sc, a: sc.a * own }, base), complex: false };
   if (!ink || ink.complex) return;
   const ratio = against(ink.color);
   if (ratio >= 3) return;

@@ -1232,6 +1232,11 @@ console.log("input fields: border on an inner frame:");
   const seen = (pageFill: string, fill: string, stroke: string, opacity: number) => codes(page([field({}, { opacity, fills: solid(fill), strokes: { colors: [stroke], weight: 1, align: "inside" } })], { fills: solid(pageFill) }), "non-text-contrast");
   const lost = seen("#777777", "#aaaaaa", "#000000bf", 0.9);
   check("[opacity] a translucent inside border is measured over its own fill (2.85:1, not 3.35:1)", lost.length === 1 && Math.abs((lost[0]?.ratio ?? 0) - 2.85) < 0.02);
+  const outside = codes(page([field({ fills: solid("#aaaaaa") }, { strokes: { colors: ["#00000066"], weight: 1, align: "outside" } })]), "non-text-contrast");
+  check("[opacity] a translucent outside border is measured over the page, not over the field's fill (2.85:1)", outside.length === 1 && Math.abs((outside[0]?.ratio ?? 0) - 2.85) < 0.02);
+  const odd: unknown = field({}, { strokes: { colors: ["#eeeeee"], weight: 1, align: "inside" } });
+  Object.assign(must((odd as NodeInput).children?.[0], "the box"), { fills: false });
+  check("[opacity] fills that are no list are read as none, not a crash", ntc(odd as NodeInput).length === 1);
   check("[opacity] …and one that passes that way is not reported", seen("#ffffff", "#555555", "#00000099", 0.5).length === 0);
 }
 

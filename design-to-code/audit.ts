@@ -777,10 +777,12 @@ function boundaryCheck(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): 
   const behind = throughLayers(base, around);
   if (behind.complex) return;
   const against = (c: Rgba): number => contrastRatio(throughLayers(c, around).color, behind.color);
-  // The stroke as one more paint of its layer: an inside one lies over the layer's own fills, any other over what is
-  // under the layer.
-  const under = strokes?.align === "inside" ? node.fills ?? [] : [];
-  const ink = paintedInside(base, [...inside.slice(0, -1), { node: { ...node, fills: [...under, { type: "solid", color: hex }] }, beneath: w.beneath }]);
+  // An inside stroke is one more paint over its layer's fills. Any other lies, at least in part, over what is around the
+  // control.
+  const own = inside.reduce((o, f) => o * layerOpacity(f.node), 1);
+  const ink = strokes?.align === "inside"
+    ? paintedInside(base, [...inside.slice(0, -1), { node: { ...node, fills: [...(Array.isArray(node.fills) ? node.fills : []), { type: "solid", color: hex }] }, beneath: w.beneath }])
+    : { color: over({ ...sc, a: sc.a * own }, base), complex: false };
   if (!ink || ink.complex) return;
   const ratio = against(ink.color);
   if (ratio >= 3) return;
