@@ -1356,6 +1356,29 @@ var LIBRARY_FILE_NAMES = [TOKENS2, ...STYLE_KINDS.map((row) => row.file), COMPON
 
 // design-to-code/design-diff.ts
 var TOKEN_IGNORED = /* @__PURE__ */ new Set(["values", "extensions", "key", "collection", "collectionKey", "tier", "remote", "publish"]);
+function brandModeLabels(oldDoc, newDoc, nameNow) {
+  const nameOf2 = (name, key) => nameNow.get(key ?? "") ?? name;
+  const keys = /* @__PURE__ */ new Map(), shared = /* @__PURE__ */ new Set();
+  for (const doc of [oldDoc, newDoc]) {
+    const here = /* @__PURE__ */ new Map();
+    const add = (name, key) => {
+      if (key) getOrInit(here, nameOf2(name, key), () => /* @__PURE__ */ new Set()).add(key);
+    };
+    for (const c of doc.collections || []) if (c.extended) add(c.name, c.key);
+    for (const v of doc.variables || []) for (const e of v.extensions || []) add(e.collection, e.collectionKey);
+    for (const [name, ks] of here) {
+      if (ks.size > 1) shared.add(name);
+      for (const k of ks) getOrInit(keys, name, () => /* @__PURE__ */ new Set()).add(k);
+    }
+  }
+  return (e, mode) => {
+    const name = nameOf2(e.collection, e.collectionKey), key = e.collectionKey;
+    if (!key || !shared.has(name)) return `${name} / ${mode}`;
+    let n = KEY_TAG_LEN;
+    while (n < key.length && [...keys.get(name) || []].some((k) => k !== key && k.startsWith(key.slice(0, n)))) n++;
+    return `${name} (key ${key.slice(0, n)}\u2026) / ${mode}`;
+  };
+}
 function diffTokens(oldDoc, newDoc) {
   const idOf = (v) => typeof v.key === "string" && v.key ? "k:" + v.key : "n:" + JSON.stringify([v.collection || "", v.name]);
   const keyed = (doc) => new Map((doc.variables || []).map((v) => [idOf(v), v]));
@@ -1396,12 +1419,22 @@ function diffTokens(oldDoc, newDoc) {
     const n = c.key ? newCollection.get(c.key) : void 0;
     return n !== void 0 && n !== c.name ? [JSON.stringify([c.name, n])] : [];
   }));
+  const brandMode = brandModeLabels(oldDoc, newDoc, newCollection);
+  const valuesOf = (v) => {
+    const out = { ...v.values };
+    for (const { extension, mode, value } of extensionOverrides(v)) {
+      const at = brandMode(extension, mode);
+      let id = at;
+      for (let n = 2; Object.hasOwn(out, id); n++) id = `${at} (${n})`;
+      out[id] = value;
+    }
+    return out;
+  };
   const changed = [];
   for (const [k, b] of B) {
     const pk = pairs.get(k);
     const a = pk !== void 0 ? A.get(pk) : null;
     if (!a) continue;
-    const valuesOf = (v) => ({ ...v.values, ...Object.fromEntries(extensionOverrides(v).map((o) => [`${newCollection.get(o.extension.collectionKey ?? "") ?? o.extension.collection} / ${o.mode}`, o.value])) });
     const av = renameAliases(valuesOf(a), renamed), bv = valuesOf(b);
     const modes = [.../* @__PURE__ */ new Set([...Object.keys(av), ...Object.keys(bv)])].filter((m) => !same(av[m], bv[m]));
     const fields = [];

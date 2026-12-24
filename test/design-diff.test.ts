@@ -341,6 +341,38 @@ check("tokens: the same NAME in two collections is two tokens", (() => {
   const c0 = d.changed[0];
   return d.changed.length === 1 && c0?.name === "Space / size/md" && c0?.modes[0]?.after === "20";
 })());
+// ---- #362: brands (extended collections) that share a name are compared by key; every other report is unchanged
+{
+  type Brand = [name: string, key: string | undefined, sun?: number]; // no `sun`: the brand inherits the base value
+  const doc = (brands: Brand[], listed = true) => tokens({
+    collections: [{ name: "Base", key: "KB", modes: ["Light"], default: "Light" }, ...(listed ? brands.map(([name, key]) => ({ name, ...(key ? { key } : {}), modes: ["Sun"], default: "Sun", extended: true as const, parent: "Base", root: "Base" })) : [])],
+    variables: [variable({ name: "gap", key: "V1", type: "FLOAT", collection: "Base", collectionKey: "KB", values: { Light: 1 },
+      extensions: brands.map(([collection, key, sun]) => ({ collection, ...(key ? { collectionKey: key } : {}), values: { Sun: sun ?? 1 }, overrides: sun === undefined ? [] : ["Sun"] })) })],
+  });
+  const values = (a: TokensDoc, b: TokensDoc): string => diffTokens(a, b).changed.flatMap((c) => c.modes.map((m) => `${m.mode}: ${m.before} > ${m.after}`)).join("; ");
+  const K1 = "aaaaaaaa11", K2 = "bbbbbbbb22", K1b = "aaaaaaaa33";
+  const is = (name: string, a: Brand[], b: Brand[], want: string, listed = true): void => { const got = values(doc(a, listed), doc(b, listed)); check(`[brands] ${name}${got === want ? "" : ` (got "${got}")`}`, got === want); };
+  const two: Brand[] = [["Brand", K1, 5], ["Brand", K2, 9]];
+  is("two of one name: a change in the first is listed under its key", two, [["Brand", K1, 6], ["Brand", K2, 9]], "Brand (key aaaaaaaa…) / Sun: 5 > 6");
+  is("two of one name: a change in the second too", two, [["Brand", K1, 5], ["Brand", K2, 8]], "Brand (key bbbbbbbb…) / Sun: 9 > 8");
+  is("two of one name the file lists no collections for", two, [["Brand", K1, 6], ["Brand", K2, 9]], "Brand (key aaaaaaaa…) / Sun: 5 > 6", false);
+  is("two of one name, only one of them overriding: the change still says which", [["Brand", K1, 5], ["Brand", K2]], [["Brand", K1, 6], ["Brand", K2]], "Brand (key aaaaaaaa…) / Sun: 5 > 6");
+  is("two of one name, unchanged: nothing", two, two, "");
+  is("two of one name in another order: nothing", two, [["Brand", K2, 9], ["Brand", K1, 5]], "");
+  is("keys that start alike are shown up to where they differ", [["Brand", K1, 5], ["Brand", K1b, 9]], [["Brand", K1, 6], ["Brand", K1b, 9]], "Brand (key aaaaaaaa1…) / Sun: 5 > 6");
+  is("one of the two deleted is not the other one changing", two, [["Brand", K1, 5]], "Brand (key bbbbbbbb…) / Sun: 9 > undefined");
+  is("a second of the name added is not the first one changing", [["Brand", K1, 5]], two, "Brand (key bbbbbbbb…) / Sun: undefined > 9");
+  is("one of the two renamed: no value changed", two, [["Brand", K1, 5], ["Other", K2, 9]], "");
+  is("a brand renamed to the name another had", [["Brand", K1, 5], ["Other", K2, 9]], [["Brand", K1, 6], ["Brand", K2, 9]], "Brand (key aaaaaaaa…) / Sun: 5 > 6");
+  is("two of one name and no keys: a change in the first is listed", [["Brand", undefined, 5], ["Brand", undefined, 9]], [["Brand", undefined, 6], ["Brand", undefined, 9]], "Brand / Sun: 5 > 6");
+  is("one brand keeps its plain name", [["Brand", K1, 5]], [["Brand", K1, 6]], "Brand / Sun: 5 > 6");
+  is("one brand, unchanged: nothing", [["Brand", K1, 5]], [["Brand", K1, 5]], "");
+  is("one brand from an export without keys is the same brand", [["Brand", undefined, 5]], [["Brand", K1, 5]], "");
+  is("one brand made again with a new key is compared by name", [["Brand", K1, 5]], [["Brand", K2, 6]], "Brand / Sun: 5 > 6");
+  is("one brand renamed is compared under today's name", [["Brand", K1, 5]], [["Fresh", K1, 6]], "Fresh / Sun: 5 > 6");
+  is("brands of different names keep their plain names", [["Brand", K1, 5], ["Other", K2, 9]], [["Brand", K1, 6], ["Other", K2, 8]], "Brand / Sun: 5 > 6; Other / Sun: 9 > 8");
+  is("no brands: nothing", [], [], "");
+}
 check("tokens: a new MODE on a collection is reported", (() => {
   const t = (modes: string[]) => tokens({ collections: [{ name: "Theme", modes, default: "Light" }], variables: [] });
   const d = diffTokens(t(["Light", "Dark"]), t(["Light", "Dark", "High contrast"]));
