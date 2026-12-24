@@ -5,6 +5,7 @@
 //
 // Read per op, one entry per layer (or variable, or style): only the fields the op sets, each as what it means (kept.ts
 // `meaning`: a bound field by its variable, a hugging axis by its mode), so a change beside them asks nothing. A layer
+// A lock on a layer it changes, or above it, is one of its fields: the card names it (locks.ts). A layer
 // that goes (a delete, a swap, a re-send's removals) is read with everything below it. Reads only, and
 // never throws.
 import { linksToSwapped } from "./swaps";
@@ -18,7 +19,9 @@ import { runsMean } from "./text-merge";
 import { swapped, UNREADABLE, type Guarded, type Reading } from "./card-guard";
 import { nodesBelow } from "./structure";
 import { pageHolding } from "./places";
-import { removalsOf } from "./keyed";
+import { movedIn, removalsOf } from "./keyed";
+import { defsChange } from "./component-build";
+import { lockOf } from "./locks";
 import { inDocument, nodeById } from "./node-lookup";
 
 /** One layer, variable or style a write changes, and what it holds under the fields the write sets: `value` as read, `now`
@@ -295,17 +298,18 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
   };
   const read = async (i: number, op: WriteOp): Promise<void> => {
     const p = t.patches.get(i);
-    if (p) layer(i, p.node, () => ({ main: main(p.node), ...under(p.node, { ...p.set }) }));
+    if (p) layer(i, p.node, () => ({ main: main(p.node), lock: lockOf(p.node), ...under(p.node, { ...p.set }) }));
     const r = t.rules.get(i);
+    // (Its locks are its matches: one locked or unlocked since is refused by the rule's token.)
     if (r) for (const m of r.matches) layer(i, m.node, () => ({ main: main(m.node), ...under(m.node, { ...m.set }) }));
     if ((op.op === "setFill" || op.op === "setText") && op.nodeId) {
       const n = await nodeById(op.nodeId);
-      if (n && n.type !== "PAGE" && n.type !== "DOCUMENT") layer(i, n, () => ({ main: main(n), ...under(n, op.op === "setFill" ? { fills: true } : { text: true }) }));
+      if (n && n.type !== "PAGE" && n.type !== "DOCUMENT") layer(i, n, () => ({ main: main(n), lock: lockOf(n), ...under(n, op.op === "setFill" ? { fills: true } : { text: true }) }));
     }
     const mode = t.modes.get(i);
-    if (mode) layer(i, mode.node, () => ({ main: main(mode.node), mode: (mode.node.explicitVariableModes || {})[mode.collection.id] }));
+    if (mode) layer(i, mode.node, () => ({ main: main(mode.node), lock: lockOf(mode.node), mode: (mode.node.explicitVariableModes || {})[mode.collection.id] }));
     const proto = t.protos.get(i);
-    if (proto) layer(i, proto.node, () => (proto.kind === "reactions" ? { main: main(proto.node), reactions: proto.node.reactions } : { flow: proto.page.flowStartingPoints.filter((f) => f.nodeId === proto.node.id).map((f) => f.name) }));
+    if (proto) layer(i, proto.node, () => (proto.kind === "reactions" ? { main: main(proto.node), lock: lockOf(proto.node), reactions: proto.node.reactions } : { flow: proto.page.flowStartingPoints.filter((f) => f.nodeId === proto.node.id).map((f) => f.name) }));
     const move = t.moves.get(i);
     if (move) layer(i, move.node, () => ({ ...where(move.node), into: inDocument(move.parent) ? main(move.parent) : null }));
     // A place among others is said by its number: what is there has to be what the card was made from. (On the frame it goes
@@ -329,17 +333,21 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
       for (const x of u.plan.updates) {
         const direct: Record<string, unknown> = {};
         for (const e of x.extras) direct[e] = true;
-        layer(i, x.ref, () => under(x.ref, { ...(x.set || {}), ...direct, ...(x.font ? { font: true } : {}) }));
+        layer(i, x.ref, () => ({ lock: lockOf(x.ref), ...under(x.ref, { ...(x.set || {}), ...direct, ...(x.font ? { font: true } : {}) }) }));
       }
       // A component: its property definitions, brought to the spec whole (its variants' are their names), the wiring this
       // changes, and a set's size, which new variants grow.
       if (u.component) {
         const owner = u.component.defs.owner;
-        layer(i, owner, () => ({ definitions: definitions(owner), ...(owner.type === "COMPONENT_SET" && u.plan.builds.length ? under(owner, { box: true }) : {}) }), "defs");
-        for (const w of u.component.defs.wiring) if (w.unwire.length || w.wire.length) layer(i, w.ref, () => ({ wiring: getF(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
+        const changes = defsChange(u.component.defs);
+        layer(i, owner, () => ({ definitions: definitions(owner), ...(changes ? { lock: lockOf(owner) } : {}), ...(owner.type === "COMPONENT_SET" && u.plan.builds.length ? under(owner, { box: true }) : {}) }), "defs");
+        for (const w of u.component.defs.wiring) if (w.unwire.length || w.wire.length) layer(i, w.ref, () => ({ lock: lockOf(w.ref), wiring: getF(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
       }
       for (const n of removalsOf(u)) going(i, n, "gone " + n.id);
-      for (const o of u.plan.orders) layer(i, o.parent, () => ({ order: "children" in o.parent ? o.parent.children.map((c) => c.id) : [] }), "order " + o.parent.id);
+      for (const o of u.plan.orders) {
+        const moves = movedIn(o);
+        layer(i, o.parent, () => ({ order: "children" in o.parent ? o.parent.children.map((c) => c.id) : [], locks: moves.map((n) => (inDocument(n) ? lockOf(n) : null)) }), "order " + o.parent.id);
+      }
     }
     if ((op.op === "createFrame" || op.op === "createText") && op.parentId) { const n = await nodeById(op.parentId); if (n) layer(i, n, () => ({ main: main(n) })); }
   };

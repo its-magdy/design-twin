@@ -28,14 +28,18 @@ import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import type { SourceValue, TextStyleTokenField } from "../../bridge/src/source-spec.ts";
 import { setBatchPlan, type BatchPlan, type Planned } from "./batch-plan";
-import { applyStyle, effectOf, fontAfter, followersOfMany, LINE_UNITS, styleSnapshot, styleUses, TEXT_CASES, TEXT_DECORATIONS, writeImpact, type StyleTarget } from "./sources";
+import { applyStyle, effectOf, fontAfter, followersOfMany, LAYER_OPS, LINE_UNITS, styleSnapshot, styleUses, TEXT_CASES, TEXT_DECORATIONS, writeImpact, type StyleTarget } from "./sources";
 import { solid } from "./tree";
 import { componentImpact } from "./component-build";
 import { keyedImpact } from "./keyed";
 import { createdThisSession } from "./session";
-import { bindImpact } from "./bind";
+import { bindImpact, bindTreeOps, type BoundSpec } from "./bind";
 import { structureImpact } from "./structure";
 import { swapImpact } from "./swaps";
+import { lockedAround, lockedAs } from "./locks";
+import { nodeById } from "./node-lookup";
+import { intoLockedProblems, resolveDests, type Dest } from "./places";
+import { lockedLayers, type LockedLayer } from "../../bridge/src/lock-spec.ts";
 import { resolveRefs, slotImpact, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg } from "./util";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
@@ -879,7 +883,8 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
   // A component spec: made, or updated in place (with its instances), or refused by the file (component-build.ts).
   const components = await componentImpact(ops);
   // A `bind: true` spec: what the file would bind (bind.ts), against the file and the batch's create tables.
-  const binds = ops.some((o) => o.op === "createTree" && o.bind === true) ? await bindImpact(ops, await resolveCreateOps(ops)) : [];
+  const bound = ops.some((o) => o.op === "createTree" && o.bind === true) ? await bindTreeOps(ops, await resolveCreateOps(ops)) : new Map<number, BoundSpec>();
+  const binds = bindImpact(bound);
   // A bulk patch by rule: its matches per page, a few samples and the token a real run sends back (rules.ts). The names
   // its patch uses resolve as the real run's do: against the file and what the batch's create tables make.
   let rules: WriteImpactStep[] = [];
@@ -899,11 +904,15 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
   // A keyed re-send: how many existing layers it changes (keyed.ts), for the review's count — on the op's step when it
   // has one (a component spec's), else a step of its own.
   const unread: string[] = [];
-  for (const k of await keyedImpact(ops, createdThisSession, (m) => { unread.push(m); })) {
+  const locked = new Map<string, LockedLayer>();
+  const sets = (n: SceneNode): void => { const l = locked.has(n.id) ? null : lockedAround(n); if (l) locked.set(n.id, lockedAs(n, l)); };
+  const keyed = await keyedImpact(ops, bound, createdThisSession, (m) => { unread.push(m); }, sets);
+  for (const k of keyed) {
     const at = steps.filter((x) => x.index === k.index)[0];
     if (at) {
       if (k.changedLayers !== undefined) at.changedLayers = k.changedLayers;
       if (k.affects) at.affects = k.affects;
+      if (k.problem !== undefined) at.problem = at.problem !== undefined ? at.problem + "; " + k.problem : k.problem;
     } else steps.push(k);
   }
   // A createTree's slots left at their default (tree-refs.ts slotImpact): on the op's step when it has one.
@@ -912,7 +921,21 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
     if (at && s.slotsLeft) at.slotsLeft = s.slotsLeft;
     else if (!at) steps.push(s);
   }
+  // The designer's locks (locks.ts): the locked layers an op sets a value of, which make the write wait, and the new layers
+  // it would refuse for a locked parent or section. A createTree that updates a result in place lands nowhere.
+  for (const op of ops) {
+    if (LAYER_OPS.indexOf(op.op) < 0 || !op.nodeId) continue;
+    let n: BaseNode | null = null;
+    try { n = await nodeById(op.nodeId); } catch { n = null; } // the write itself says so
+    if (n && n.type !== "PAGE" && n.type !== "DOCUMENT") sets(n);
+  }
+  const dests = ops.some((o) => o.op === "createTree" && o.section !== undefined) ? (await resolveDests(ops)).dests : new Map<number, Dest>();
+  for (const p of await intoLockedProblems(ops, (i) => { const d = dests.get(i); return d && !keyed.some((k) => k.index === i) ? d : null; })) {
+    const at = steps.filter((x) => x.index === p.index)[0], op = ops[p.index];
+    if (!at && op) steps.push({ index: p.index, op: op.op, problem: p.message });
+    if (at) at.problem = at.problem !== undefined ? at.problem + "; " + p.message : p.message;
+  }
   steps.sort((a, b) => a.index - b.index);
   const warnings = [...(sources.warnings || []), ...(creates.warnings || []), ...unread].filter((m, i, all) => all.indexOf(m) === i);
-  return warnings.length ? { steps, warnings } : { steps };
+  return { steps, ...(locked.size ? { locked: lockedLayers([...locked.values()]) } : {}), ...(warnings.length ? { warnings } : {}) };
 }

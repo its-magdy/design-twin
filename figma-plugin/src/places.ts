@@ -44,6 +44,7 @@ import { idLike, MAX_NEW_PAGES, MAX_NEW_SECTIONS, nodeIdLike, SECTION_PAD } from
 import { asLeft, joined, stillAsShown } from "./card-guard";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
 import { inDocument, nodeById, noNode } from "./node-lookup";
+import { intoLocked, refuseIntoLocked } from "./locks";
 
 /** How far right of the rightmost existing frame a placed tree lands (Figma's usual gap between screens). */
 export const PLACE_GAP = 100;
@@ -205,6 +206,21 @@ export async function resolveDests(ops: readonly WriteOp[]): Promise<{ dests: Ma
     bad(miss + (m.candidates.length ? "; closest: " + quoteList(m.candidates) : "") + make);
   }
   return { dests, problems };
+}
+
+/** The ops that would put a new layer into a locked parent (createFrame, createText) or section (`destOf`: where a
+ *  createTree lands; null for one that updates a result in place). A section still to be made is not locked. */
+export async function intoLockedProblems(ops: readonly WriteOp[], destOf: (index: number) => Dest | null): Promise<OpProblem[]> {
+  const out: OpProblem[] = [];
+  for (const [index, op] of ops.entries()) {
+    let at: BaseNode | null = null;
+    if ((op.op === "createFrame" || op.op === "createText") && op.parentId) {
+      try { at = await nodeById(op.parentId); } catch { at = null; } // the op itself says so
+    } else if (op.op === "createTree") { const d = destOf(index); at = d && d.section ? d.section.node : null; }
+    const wrong = at && inDocument(at) ? intoLocked(at, op.op === "createTree" ? "section" : "parent") : null;
+    if (wrong !== null) out.push({ index, op: op.op, message: wrong });
+  }
+  return out;
 }
 
 /** What `ref` (an id-like page, in any form, that is no page's id) is the id of, as the refusal says it: a link's form
@@ -565,6 +581,8 @@ export function land(root: SceneNode, dest: Dest, spec: Pick<TreeNodeSpec, "x" |
   if (!page) throw new Error("the page '" + dest.page.name + "' was not made before the batch built on it");
   const section = dest.section ? dest.section.node : null;
   if (dest.section && !section) throw new Error("the section '" + dest.section.name + "' was not made before the batch built in it");
+  // Refused before the batch ran when it was locked (writes.ts lockedParents): locked since, nothing lands in it.
+  if (section) refuseIntoLocked(section, "section");
   // What it will cover: its size through its turn (a copy keeps its source's rotation), as the layers it goes beside
   // are measured (occupied).
   const placed = new Canvas(root.id).place(dest, spec, footprint(root.width, root.height, root), root.name);

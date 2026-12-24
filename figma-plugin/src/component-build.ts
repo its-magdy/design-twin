@@ -31,6 +31,7 @@ import { resolveRefs, treeUses, type ResolvedRefs } from "./tree-refs";
 import { setPlannedComponents } from "./batch-plan";
 import type { Change } from "./write-batch";
 import { goneFrom, inDocument, noNode } from "./node-lookup";
+import { stillUnlocked } from "./locks";
 
 export type Owner = ComponentNode | ComponentSetNode;
 const label = (n: BaseNode): string => "'" + n.name + "' (" + n.id + ")";
@@ -168,11 +169,15 @@ export interface DefsPlan {
   wiring: WiringStep[];
 }
 
-/** Plan the definitions of the component a re-send updates; `bad` hears what cannot change in place. */
-export function planDefs(owner: Owner, spec: TreeNodeSpec, refs: ResolvedRefs, bad: (m: string) => void): DefsPlan | null {
+/** Whether a re-send changes the component's own definitions. */
+export const defsChange = (p: DefsPlan): boolean => p.add.length > 0 || p.edit.length > 0 || p.remove.length > 0;
+
+/** Plan the definitions of the component a re-send updates; `bad` hears what cannot change in place. `refs` null (a dry
+ *  run, which resolves no name): a swap's default is taken as changed. */
+export function planDefs(owner: Owner, spec: TreeNodeSpec, refs: ResolvedRefs | null, bad: (m: string) => void): DefsPlan | null {
   // A swap default that did not resolve throws here; resolveRefs already reported it, so the batch is refused cleanly.
   let defs: FileDef[];
-  try { defs = fileDefs(spec, refs); } catch { return null; }
+  try { defs = refs ? fileDefs(spec, refs) : propDefsOf(spec).map(([name, d]) => ({ name, type: d.type, defaultValue: d.default })); } catch { return null; }
   let current: ComponentPropertyDefinitions;
   try { current = owner.componentPropertyDefinitions; } catch { current = {}; }
   const have = new Map<string, { key: string; type: string; defaultValue: string | boolean; preferredValues?: InstanceSwapPreferredValue[] }>();
@@ -272,6 +277,7 @@ export function unwireGoing(p: DefsPlan, consent: () => void, changes: Change[])
     for (const f of PROP_REF_FIELDS) { const v = was[f]; if (v !== undefined && w.unwire.indexOf(f) < 0) next[f] = v; }
     if (sameRefs(was, next)) continue;
     consent();
+    stillUnlocked(n);
     changes.push({ applied: { id: n.id }, kind: "unwired layer", what: "the property wiring of " + label(n), on: n, restore() { if ("componentPropertyReferences" in n) n.componentPropertyReferences = liveRefs(p.owner, was); } });
     if ("componentPropertyReferences" in n) n.componentPropertyReferences = next;
     out.push(n);
@@ -288,6 +294,7 @@ export function syncComponent(p: DefsPlan, unwired: readonly SceneNode[], built:
   const owner = p.owner;
   const changed = new Map<string, string>();
   const keys = new Map(p.keys);
+  if (p.add.length || p.edit.length) stillUnlocked(owner);
   for (const d of p.add) {
     consent();
     const key = owner.addComponentProperty(d.name, d.type, d.defaultValue, d.preferredValues ? { preferredValues: d.preferredValues } : undefined);
@@ -310,11 +317,14 @@ export function syncComponent(p: DefsPlan, unwired: readonly SceneNode[], built:
     changed.set(e.def.name, key);
   }
   const touched = new Set<SceneNode>(unwired);
+  // (What the re-send just built is its own: a copy of a locked layer is locked too.)
+  const fresh = built.map(([n]) => n);
   const wire = (n: SceneNode, r: Refs): void => {
     if (!("componentPropertyReferences" in n)) return;
     const was = refsNow(n);
     if (sameRefs(was, r)) return;
     consent();
+    if (fresh.indexOf(n) < 0) stillUnlocked(n);
     changes.push({ applied: { id: n.id }, kind: "wired layer", what: "the property wiring of " + label(n), on: n, restore() { n.componentPropertyReferences = liveRefs(owner, was); } });
     n.componentPropertyReferences = r;
     touched.add(n);

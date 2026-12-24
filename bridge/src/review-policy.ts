@@ -9,6 +9,7 @@
 //   - it edits a source: a variable, a style, or a main component (or a layer in one), by any op (commands.ts WRITE_OPS
 //     `source`) — one change other layers follow;
 //   - it is a bulk change by rule (`patchWhere`, figma-plugin/src/rules.ts: `bulkByRule`);
+//   - it changes a layer the designer locked, or one inside a locked layer (`lockedLayers`, decision 27), whoever made it;
 //   - it deletes a layer this plugin session did not create (`existingDeletes`, decision 24): the one change the batch's
 //     put-back cannot undo (only the designer's Cmd-Z in Figma brings it back);
 //   - the existing layers changed since the designer's last approval, this batch included, exceed REVIEW_LAYER_LIMIT.
@@ -31,6 +32,8 @@ export interface ReviewFacts {
   sourceEdits: number;
   /** the batch changes layers it picks by a rule (a patchWhere) */
   bulkByRule: boolean;
+  /** how many locked layers it changes the values of (each once; the session's own included) */
+  lockedLayers: number;
   /** how many layers this plugin session did not create its deletes take (each once; an instance is one layer) */
   existingDeletes: number;
   /** the existing layers it changes (see the header), each once */
@@ -53,6 +56,7 @@ export function reviewDecision(f: ReviewFacts): ReviewDecision {
   const reasons: string[] = [];
   if (f.sourceEdits) reasons.push("it changes " + (f.sourceEdits === 1 ? "a variable, style or main component" : f.sourceEdits + " variables, styles or main components") + " that other layers follow");
   if (f.bulkByRule) reasons.push("it changes layers it picks by a rule");
+  if (f.lockedLayers) reasons.push("it changes " + plural(f.lockedLayers, "locked layer"));
   if (f.existingDeletes) reasons.push("it deletes " + plural(f.existingDeletes, "existing layer") + " (only Undo in Figma brings " + (f.existingDeletes === 1 ? "it" : "them") + " back)");
   const total = f.sinceApproval + f.layers;
   if (total > REVIEW_LAYER_LIMIT) {

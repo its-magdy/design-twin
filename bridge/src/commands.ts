@@ -24,6 +24,7 @@ import type { Asset, DesignSystemDoc, LayersDoc, Manifest, ScreenExport, Variabl
 import { isRecord } from "./json-util.ts";
 import { READ_OPTS, type ReadOptName } from "./read-opts.ts";
 import { checkPatch, describePatch, isPatchSet, patchRefusal, patchRows, type PatchRow, type PatchSet } from "./patch-spec.ts";
+import type { LockedLayers } from "./lock-spec.ts";
 import { checkRule, describeScope, describeWhere, RULE_TOKEN_MIN, type RuleMatch, type RuleScope, type RuleWhere } from "./rule-spec.ts";
 import { checkCreateStyles, checkCreateVariables, describeCreateStyles, describeCreateVariables } from "./create-spec.ts";
 import { checkStyleSet, checkVariableEdit, describeStyleEdit, describeVariableEdit, isStyleSet, sourceRefusal, styleRows, type SourceValue, type StyleField, type StyleSet } from "./source-spec.ts";
@@ -629,6 +630,8 @@ export interface AppliedWrite {
   bind?: BindCounts;
   /** patchWhere: how many layers it changed, and on how many pages */
   matched?: number;
+  /** patchWhere: the locked layers the rule fits, left as they are (absent: none) */
+  skippedLocked?: LockedLayers;
   pages?: number;
   /** createTree: the id of each node the spec gave a `handle`, by handle (absent when none did). A keyed re-send lists
    *  only the handles that are new: on a node it built, or given to a node that had none. */
@@ -860,6 +863,9 @@ export interface WriteImpactStep {
 /** writeImpact's reply: the dry run's file-side half. `warnings`: pages that could not be read, so a count may be low. */
 export interface WriteImpactReply {
   steps: WriteImpactStep[];
+  /** the locked layers the batch changes the values of, each once: one is enough to make a real write wait for the designer.
+   *  Absent when it changes none, and from a plugin built before this. */
+  locked?: LockedLayers;
   warnings?: string[];
 }
 
