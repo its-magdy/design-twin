@@ -1200,7 +1200,7 @@ console.log("cross-check — each colour of a text in several colours is read:")
   ok("[runs] a large part needs 3:1 in a mode nobody drew, a small one 4.5:1", greys(32) === "" && greys(14) === "Mid");
   ok("[runs] one failing token on a large and a small part: the row has the small one's 4.5:1", rows(go([at("a", "#3a3a40", "Dim", 32), at("b", "#3a3a40", "Dim", 14), part("c", "#ffffff", "Main")], ["Dim", "Main"]))[0]?.required === 4.5);
   const oddStops: unknown = [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: {} }];
-  ok("[runs] gradient stops that are no list are read as none, not a crash", rows(go([part("a", "#ffffff", "Main"), part("b", undefined as unknown as string, undefined, { fills: oddStops as NonNullable<Runs[number]["fills"]> })], [])).length === 0);
+  ok("[runs] gradient stops that are no list are read as none, not a crash", rows(go([part("a", "#ffffff", "Main"), { text: "b", font: { family: "Inter", size: 14 }, fills: oddStops as NonNullable<Runs[number]["fills"]> }], [])).length === 0);
   const stop = go([part("a", "#ffffff", "Main"), { text: "b", font: { family: "Inter", size: 14 }, fills: [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: [{ pos: 0, color: "#1d1b20", tokens: { color: "Kit/Glow" } }] }] }], []);
   ok("[runs] a variable bound on a run's gradient stop counts for the mixed modes", stop.findings.find((f) => f.code === "mixed-mode-bindings")?.nodeId === "2:1");
   const paint = go([part("a", "#ffffff", "Main"), part("b", "#1d1b20", undefined, { fills: [{ type: "image" }, { type: "solid", color: "#1d1b2080", tokens: { color: "Kit/Glow" } }] })], []);
