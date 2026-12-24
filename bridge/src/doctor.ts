@@ -277,6 +277,9 @@ function checkPlugin(r: PluginProbe, waitSec?: number): Check {
     const stale = (r.clients ?? []).some((cl) => cl.pluginStale);
     return { id: "plugin", title, status: stale ? "warn" as const : "ok" as const, detail: c.detail, ...(c.next ? { next: c.next } : {}) };
   }
+  if (r.badToken?.proof) {
+    return fail("plugin", title, `a plugin tried to connect, but its proof of the token does not match — most likely it has a different token (expected fingerprint ${r.expected})`, pasteToken);
+  }
   if (r.badToken) {
     return fail("plugin", title, `a plugin IS running, but with a different token (fingerprint ${r.badToken.fingerprint || "none — its token field is empty"} vs expected ${r.expected})`, pasteToken);
   }

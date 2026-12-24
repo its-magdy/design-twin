@@ -41,7 +41,7 @@ export type Holding =
   | { heldBy: "websocket" | "http" | "unknown"; detail?: string; port: PortProbe; refused: string | null };
 
 /** A token the probe bridge refused (server-core authStats().lastBadToken). */
-export interface BadToken { at: number; fingerprint: string | null }
+export interface BadToken { at: number; fingerprint: string | null; proof?: boolean }
 
 /** What a bridge of this process's own saw in its window. */
 export type OwnView =
@@ -73,8 +73,8 @@ export function bridgeObserver(settings: BridgeSettings): BridgeObserver {
   };
 }
 
-// Is the port free, and if not, what kind of thing holds it? Binds exactly as the bridge does (127.0.0.1), then lets
-// go at once. Never opens a WebSocket — see the header.
+// Is the port free, and if not, what kind of thing holds it? Binds 127.0.0.1 as the bridge does, then lets go at once.
+// (The bridge takes [::1] too; a program holding only that is the watch's bind error, which says so.) Never opens a WebSocket — see the header.
 export function probePort(port: number): Promise<PortProbe> {
   return new Promise<PortProbe>((resolve) => {
     const srv = net.createServer();

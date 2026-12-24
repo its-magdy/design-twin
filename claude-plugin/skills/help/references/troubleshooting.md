@@ -17,7 +17,7 @@ Loaded from the `help` skill. Find the symptom, give the fix — don't debug fro
 **Connection-shaped problem (hangs, timeouts, `EADDRINUSE`, token rejected, "nothing connected")? Run
 `dtwin doctor` first.** It checks Bun (≥ 1.4.2), the token (incl. an env var shadowing the saved one), the
 daemon, the port and who holds it, whether the plugin connects — and if a plugin is running with the
-*wrong* token it says so with both fingerprints — then the project (`design/`, export age, maps,
+*wrong* token it says so — then the project (`design/`, export age, maps,
 `.mcp.json`). Each check is ✓ / ! / ✗ with the next step; it changes nothing (mints no token, writes no
 file). `--wait 30` waits longer for the plugin; `--json` for machine output. The entries below are the
 detail behind its findings, and everything it can't see. (Commands below are written as flags; the
@@ -63,8 +63,15 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
     is a WS *client* — start one (`dtwin --serve`, any `dtwin` pull, or the MCP server); it
     auto-connects (it retries every second).
   - `waiting` — it WAS connected and the bridge went away. Normal after a one-shot `dtwin` pull ends.
-  - `token rejected` (red, and the section opens itself) — a bridge is running but refused the token;
-    see the next entry.
+  - `token rejected` (red, and the section opens itself) — a bridge is running with a different token: run
+    `dtwin --show-token`, paste the result into **Bridge token** + Save.
+  - `update dtwin` (red, and the section opens itself) — most likely the dtwin that is running is older than the
+    plugin and cannot prove it is yours. Update it (`bun add -g @design-twin/dtwin@latest` or `brew upgrade dtwin`), then
+    `dtwin --stop` and reopen Claude Code, so nothing old holds the port.
+  - `not dtwin` (red) — another program answered on 8787-8789 and could not prove it holds the token. Nothing was
+    sent to it. Stop it, or start dtwin on another of the three ports (`FIGMA_BRIDGE_PORT`).
+  - `not answering` — something took the connection but did not finish it (a busy dtwin, or another program
+    on the port); the plugin keeps retrying. If it stays, `dtwin doctor` says who holds the port.
 - **"The plugin is connected but sent nothing for '<cmd>'"** (stall message) → the plugin socket is up but
   the file's plugin is busy: an earlier export is still running in that file (the plugin runs one at a
   time), or it is a long cold first read of a large page. It is not a dead connection. Retry; with a warm

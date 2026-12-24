@@ -6,7 +6,7 @@
 //     on: { ping: () => ({ pong: true, page: "Home", file: "Sample App" }),
 //           exportNode: (args, ctx) => (hang ? HANG : screenReply({ … })) },
 //   });
-//   await p.opened;                       // dialled, authenticated (the first-frame token), and the hello sent
+//   await p.opened;                       // dialled, both sides proved, and the hello sent
 //   p.commands("exportNode"); p.cancels; // what the bridge sent it
 //
 // Between its socket and its handlers sits the plugin's REAL relay (figma-plugin/src/relay.ts, what ui.html runs):
@@ -22,7 +22,7 @@
 // listens and after it drops the socket. It adds no waits of its own: a suite's timing is its own.
 import type { Cmd, Commands, WhoamiReply } from "../bridge/src/commands.ts";
 import type { AuthFrame, BridgeFrame, CancelFrame, CommandFrame, HelloFrame, PluginWireFrame, ProgressFrame } from "../bridge/src/server-core.ts";
-import { createRelay, type Relay } from "../figma-plugin/src/relay.ts";
+import { createBridgeAuth, createRelay, nonceHex, type Relay } from "../figma-plugin/src/relay.ts";
 import type { UIToMain } from "../figma-plugin/src/messages.ts";
 import { WsClient, type HandshakeRefusal, type RawData } from "./ws-client.ts";
 
@@ -45,8 +45,10 @@ export type Handler<C extends Cmd> = (args: Commands[C]["args"], ctx: CommandCtx
 export type Handlers = { [C in Cmd]?: Handler<C> };
 
 export interface FakePluginOptions {
-  /** sent as the socket's first frame, `{type:"auth", token}`, as ui.html does (#189) */
+  /** what it proves in the handshake (bridge-auth.ts, as ui.html runs it); never sent */
   token: string;
+  /** the handshake of plugins up to 0.3.1: `{type:"auth", token}` as the first frame (the bridge still takes it) */
+  sendsToken?: boolean;
   /** the handshake of plugins before #189: the token in the URL's `?token=` (the bridge still takes it, deprecated) */
   legacyUrlToken?: boolean;
   /** the Origin header; the plugin's iframe sends "null" (the default). `null`: no Origin header. */
@@ -66,7 +68,7 @@ export interface FakePluginOptions {
 }
 
 export interface FakePlugin {
-  /** settles once the first socket is open AND the bridge has read its auth frame (and its hello, when one is sent):
+  /** settles once the first socket is open AND the handshake is done (and its hello read, when one is sent):
    *  a ping sent after them is answered only once the bridge has handled every frame before it. Rejects on a dial
    *  error, or a close before that (a refused token), when not redialling */
   readonly opened: Promise<void>;
@@ -158,12 +160,17 @@ export function fakePlugin(port: number, opts: FakePluginOptions): FakePlugin {
   };
 
   const dial = (): WsClient => {
+    const dialled = performance.now();
     const c = new WsClient(url, { ...(origin !== null ? { origin } : {}), ...(opts.headers ? { headers: opts.headers } : {}), ...(opts.raw ? { raw: true } : {}) });
-    const relay: Relay = createRelay({ toSocket: (f) => sendOn(c, f), toMain: (m) => mainThread(c, relay, m) });
+    const nonce = nonceHex(crypto);
+    if (nonce === null) throw new Error("no crypto.getRandomValues");
+    const auth = createBridgeAuth({ token: opts.token, port, nonce, dialledAt: () => Math.floor(Date.now() - (performance.now() - dialled)) });
+    let proved = false;
+    const relay: Relay = createRelay({ toSocket: (f) => { if (proved) sendOn(c, f); }, toMain: (m) => mainThread(c, relay, m) });
     relays.set(c, relay);
     // Without redial, a socket that never opens settles `opened`: a dial error, a refused handshake (the raw client
     // reports it as `unexpected-response`, then closes, with no `error`), or any close before open.
-    // Once open, only the bridge refusing the token (4401, or 4408 for no auth frame) rejects it; any other close
+    // Once open, only the bridge refusing the token (4401, or 4408 for no handshake) rejects it; any other close
     // before the fence (the bridge shut down first) settles it as opened, as an open always did.
     let wasOpen = false;
     let authed = false;
@@ -176,15 +183,27 @@ export function fakePlugin(port: number, opts: FakePluginOptions): FakePlugin {
     });
     // The ping fence: the bridge reads a socket's frames in order, so its pong says the auth frame and the hello were handled.
     c.on("pong", () => { if (!authed) { authed = true; resolveOpened(); } });
-    c.on("open", () => {
-      wasOpen = true;
-      if (!opts.legacyUrlToken) sendOn(c, { type: "auth", token: opts.token } satisfies AuthFrame); // first, as ui.html sends it
+    const ready = (): void => {
+      proved = true;
       relay.socketOpened(); // the main thread answers get-identity: the hello
       c.ping();
+    };
+    c.on("open", () => {
+      wasOpen = true;
+      if (opts.sendsToken) sendOn(c, { type: "auth", token: opts.token } satisfies AuthFrame);
+      if (opts.legacyUrlToken || opts.sendsToken) ready();
+      else sendOn(c, auth.hello);
     });
     c.on("close", () => relay.socketClosed());
     c.on("message", (raw: RawData) => {
       const text = String(raw);
+      if (!proved) {
+        const step = auth.receive(text);
+        if (step.kind === "send") sendOn(c, step.frame);
+        else if (step.kind === "open") ready();
+        else c.close();
+        return;
+      }
       let v: unknown;
       try { v = JSON.parse(text) as unknown; } catch { v = undefined; }
       if (isBridgeFrame(v)) frames.push({ frame: v, at: Date.now() });
