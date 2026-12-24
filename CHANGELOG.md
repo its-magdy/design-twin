@@ -37,7 +37,8 @@ list of merged PRs.
       and entities XML does not define. The message says what to change.
 - The Homebrew install gets fixed versions of 7 indirect dependencies (`@hono/node-server`, `body-parser`, `cross-spawn`,
   `fast-uri`, `hono`, `ip-address`, `qs`), which clears the 20 advisories `bun audit` listed. None is known to be
-  reachable through `dtwin`. If you installed with bun or npm, reinstall to pick the fixed versions up.
+  reachable through `dtwin`. A bun or npm install keeps the versions it
+  has when you upgrade: uninstall `dtwin` and install it again to get the fixed ones.
 
 ### Changed
 
