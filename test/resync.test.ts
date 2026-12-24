@@ -240,6 +240,22 @@ console.log("\nvariables.json: brands (extended collections) read by different p
   for (const s of older?.doc._slices ?? []) if (s.screen === "Old") delete s.brands;
   is("nothing is called deleted while a slice of an older dtwin may have read it", String(mergeVariablesDoc(older?.doc, read([]), { screen: "B", sourceFile: "Product" }).stats.goneBrands), "undefined");
 
+  is("…nor while a damaged file does not say what a slice read", String(mergeVariablesDoc({ ...older?.doc, _slices: [{ screen: "Old", brands: {} }] }, read([]), { screen: "B", sourceFile: "Product" }).stats.goneBrands), "undefined");
+  // Two files with a screen of the same name and id, each in its own page directory.
+  const at = (dir: string, sourceFile: string) => ({ screen: "S", file: `pages/${dir}/S.json`, sourceFile });
+  const shared = [[read([local("a")]), at("K", "Kit")], [read([lib("a")]), at("P", "Product")], [read([local("a")]), at("K", "Kit")], [read([]), at("K", "Kit")]] as const;
+  is("a screen of the same name in another file does not hide that the other file uses the brand", show(shared.reduce<ReturnType<typeof run>>((r, [d, s]) => mergeVariablesDoc(r?.doc, d, s), null)), A);
+  const met = read([], { bare: [lib("a")] });
+  for (const c of met.collections ?? []) if (c.extended) { delete c.parent; delete c.parentKey; delete c.parentModes; }
+  is("a brand only met as a bound variable's collection was not read", show(run([read([lib("a")]), "A"], [met, "B"])), A);
+  is("a variable the pull did not carry loses a brand that was read without it", show(run([read([lib("a"), lib("b")]), "A"], [read([], { bare: [lib("a")], none: true }), "B"])), B);
+  is("what a brand inherited from a deleted one is not kept as current", show(run([read([local("a"), lib("c", { parent: "a", dark: "#0a0a0a" })]), "A"], [read([]), "B"])), "c:Sun=#cccccc");
+  is("…on a variable the pull did not carry too", show(run([read([local("a"), lib("c", { parent: "a", dark: "#0a0a0a" })]), "A"], [read([], { none: true }), "B"])), "c:Sun=#cccccc");
+  const cannot = "extended collection 'a': values unreadable for 1 variable(s) — their inherited/override values are missing";
+  const unread = run([read([], { bare: [lib("a")], hygiene: [cannot] }), "A"], [read([lib("b")]), "B"]);
+  is("the line about a brand that could not be read stays while no pull reads it", String(unread?.doc.hygiene.includes(cannot)), "true");
+  is("…and goes once one does", String(mergeVariablesDoc(unread?.doc, read([lib("a")]), { screen: "A", sourceFile: "Product" }).doc.hygiene.includes(cannot)), "false");
+
   // The base value changed.
   const moved = { light: "#eeeeee", dark: "#111111" };
   is("the base changed: an unread brand keeps its override, and inherits the new value", show(run([read([lib("a")]), "A"], [read([lib("b")], moved), "B"])), "a:Sun=#aaaaaa,Night=#111111 b:Sun=#bbbbbb,Night=#111111");
@@ -257,6 +273,7 @@ console.log("\nvariables.json: brands (extended collections) read by different p
   is("tokens.json: both library brands, the unread one on the new base", keep(read([lib("a")]), read([lib("b")], moved)), "a=#aaaaaa,#111111 b=#bbbbbb,#111111 | Base,b,a | ");
   is("tokens.json: a deleted local brand goes", keep(read([local("a"), lib("b")]), read([lib("b")])), "b=#bbbbbb,#000000 | Base,b | a");
   is("…from a library variable this pull did not reach too", keep(read([local("a"), lib("b")]), read([], { none: true })), "b=#bbbbbb,#000000 | Base,b | a");
+  is("…and one the pull only met keeps its values and lineage", keep(read([lib("a")]), met) + (keepLibraryVariables(read([lib("a")]), { collections: met.collections ?? [], variables: [] }).collections.find((c) => c.name === "a")?.parent ?? "none"), "a=#aaaaaa,#000000 | Base,a | Base");
   is("tokens.json: a brand that was read and no longer holds the variable loses it", keep(read([lib("a")]), read([], { bare: [lib("a")] })), " | Base,a | ");
 }
 

@@ -371,7 +371,8 @@ export async function dumpVariables(opts?: { asLibrary?: string }): Promise<Vari
     await Promise.all(coll.variableIds.map(async (id) => {
       try {
         const v = localById.get(id) || (await run().varName.obj(id));
-        if (!v || v.variableCollectionId === coll.id) return; // the collection's own variable: its row carries its values
+        if (!v) { unreadable++; return; }
+        if (v.variableCollectionId === coll.id) return; // the collection's own variable: its row carries its values
         const values = await v.valuesByModeForCollectionAsync(coll);
         const list = extensionsOf.get(id);
         if (list) list.push({ coll, values }); else extensionsOf.set(id, [{ coll, values }]);

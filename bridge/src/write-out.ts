@@ -300,12 +300,12 @@ function writeDesignSystem(dir: string, designSystem: DesignSystemDoc | null | u
       "one export directory holds one design system. Pull each Figma file into its own output directory; ignore this if the file was only renamed");
   }
   let doc = designSystem;
-  if (doc && sameFile && !o.complete) {
+  if (doc && sameFile) {
     const prev = readJsonOr(path.join(dir, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES.TOKENS), null);
     const { collections, variables, kept, gone } = keepLibraryVariables(prev, { collections: doc.collections ?? [], variables: doc.variables ?? [], hygiene: doc.hygiene ?? [] });
     if (gone.length) w.add(goneBrandsLine(gone, "design-system/"));
-    doc = { ...doc, collections, variables };
-    if (kept) {
+    if (!o.complete) doc = { ...doc, collections, variables };
+    if (kept && !o.complete) {
       const said = `${kept} library variable(s) that this pull did not reach were kept from an earlier pull of this file, with the values read then — pull the pages that use them (or --all-pages) to refresh them`;
       doc.hygiene = [...(doc.hygiene ?? []), said];
       if (log) log("info  " + said);
@@ -1405,16 +1405,15 @@ const goneBrandsLine = (names: readonly string[], from: string): string =>
 // the raw per-pull slice is kept verbatim under variables/<Screen>.json, and variables.json is the
 // union of every slice, keyed on each variable's Figma key. See variables-merge.ts for the rules.
 function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesDoc, log?: Log, w: Warnings = warnings(log), pull: { exportedAt?: string | undefined; sourceFile?: string | undefined; sourceFileKey?: string | undefined } = {}): { total: number; fromThisScreen: number; added: number; conflicts: number; screens: number } {
-  // Dated: the screen file beside it can be a later walk's, and a rebuild (variablesFromSlices) merges oldest first.
-  writeJson(dir, paths.variables, { ...slice, ...ifDefined("exportedAt", slice.exportedAt ?? pull.exportedAt) }, true);
-
   const target = path.join(dir, MERGED_VARIABLES_FILE);
   const before = readToMerge(target, (d) => isRecord(d) && (Array.isArray(d.variables) || Array.isArray(d.collections)));
   let prev = before.doc;
   if (before.broken) {
-    prev = variablesFromSlices(dir, paths.variables);
+    prev = variablesFromSlices(dir, paths.variables); // before this screen's earlier slice is replaced
     w.add(`${MERGED_VARIABLES_FILE} ${before.broken} — kept as ${setAside(target)}, and written again from the screens' own .vars.json files`);
   }
+  // Dated: the screen file beside it can be a later walk's, and a rebuild (variablesFromSlices) merges oldest first.
+  writeJson(dir, paths.variables, { ...slice, ...ifDefined("exportedAt", slice.exportedAt ?? pull.exportedAt) }, true);
   const { doc, stats } = mergeVariablesDoc(prev, slice, { screen: paths.base, file: paths.screen, ...ifDefined("sourceFile", pull.sourceFile), ...ifDefined("sourceFileKey", pull.sourceFileKey) });
   writeJson(dir, MERGED_VARIABLES_FILE, doc, true);
   if (stats.goneBrands) w.add(goneBrandsLine(stats.goneBrands, MERGED_VARIABLES_FILE));
@@ -1446,19 +1445,20 @@ function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesD
   return { total: doc.variables.length, fromThisScreen: Array.isArray(slice.variables) ? slice.variables.length : 0, added: stats.added, conflicts: stats.conflicts.length, screens: doc._slices.length };
 }
 
-// The union again, from the slice each screen keeps beside it (all but `own`, this pull's: it is merged next), oldest
-// first so the newest value wins as it did; null when there is none.
+// The union again, from the slice each screen keeps beside it, oldest first so the newest value wins as it did;
+// null when there is none. `own`: this pull's, still the earlier one. The screen file beside it is already the new one, so
+// it does not say which Figma file that slice came from.
 function variablesFromSlices(dir: string, own: string): unknown {
   const slices: Array<{ slice: VariablesDoc; file: string; screen: string; at: string; sourceFile?: string; sourceFileKey?: string }> = [];
   for (const d of fs.readdirSync(path.join(dir, "pages"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
     for (const name of fs.readdirSync(path.join(dir, "pages", d)).sort()) {
       const rel = `pages/${d}/${name}`;
-      if (!name.endsWith(".vars.json") || rel === own) continue;
+      if (!name.endsWith(".vars.json")) continue;
       const slice = readJsonOr(path.join(dir, rel), null);
       if (!isRecord(slice)) continue;
       const screen = name.slice(0, -".vars.json".length), file = `pages/${d}/${screen}.json`;
       // an older slice has no date: its screen's, when the screen file is of the same pull (a walk's has no `nodes`)
-      const beside = readJsonOr(path.join(dir, file), null), doc = isRecord(beside) && Array.isArray(beside.nodes) ? beside : {};
+      const beside = readJsonOr(path.join(dir, file), null), doc = isRecord(beside) && Array.isArray(beside.nodes) && rel !== own ? beside : {};
       const at = [slice.exportedAt, doc.exportedAt].find((t) => typeof t === "string") ?? fs.statSync(path.join(dir, rel)).mtime.toISOString();
       const text = (x: unknown): string | undefined => (typeof x === "string" && x ? x : undefined);
       slices.push({ slice, file, screen, at, ...ifDefined("sourceFile", text(doc.sourceFile)), ...ifDefined("sourceFileKey", text(doc.sourceFileKey)) });

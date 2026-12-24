@@ -192,15 +192,21 @@ await group("brands (extended collections) read by different pulls:", () => {
   fs.writeFileSync(path.join(dir, "variables.json"), "<<<<<<< ours");
   screen(dir, "1:5", [["b", true]]);
   check(`a rebuild from the screens' own files knows the same (got ${has(dir)})`, has(dir) === "a,b");
+  fs.writeFileSync(path.join(dir, "variables.json"), "<<<<<<< ours");
+  screen(dir, "1:1", [["b", true]]);
+  check(`…also a brand only the pulled screen's own earlier file had (got ${has(dir)})`, has(dir).split(",").includes("a"));
 
   const ds = tmp("brands-ds");
-  const catalog = (brands: Array<[string, boolean]>): string[] => {
-    const res = OUT.writeExport(ds, { designSystem: { ...designSystem({}), variables: [base(brands.map(([n]) => n))], collections: brands.map(([n, r]) => brand(n, r)) } });
+  const catalog = (brands: Array<[string, boolean]>, all = false): string[] => {
+    const res = OUT.writeExport(ds, { ...(all ? { assets: [], layersDoc: { exportedAt: "2026-12-01T00:00:00.000Z", scope: "all-pages", manifest: manifest({}), index: [], layers: [] } } : {}), designSystem: { ...designSystem({}), variables: [base(brands.map(([n]) => n))], collections: brands.map(([n, r]) => brand(n, r)) } });
     return ("warnings" in res.wrote && res.wrote.warnings) || [];
   };
   catalog([["a", true], ["c", false]]);
   const gone = catalog([["b", true]]);
   check(`design-system/tokens.json follows the same rules (got ${has(ds, "design-system/tokens.json")}; ${gone.join()})`, has(ds, "design-system/tokens.json") === "a,b" && gone.length === 1 && /'c'/.test(gone[0] ?? ""));
+  catalog([["b", true], ["c", false]]);
+  const every = catalog([["b", true]], true);
+  check(`a walk of every page names a deleted brand too, and keeps only what it read (got ${has(ds, "design-system/tokens.json")}; ${every.join()})`, has(ds, "design-system/tokens.json") === "b" && every.some((w) => /'c'/.test(w)));
 });
 
 await group("the design system of a second file, and of the same one:", () => {

@@ -5077,7 +5077,11 @@
       await Promise.all(coll.variableIds.map(async (id) => {
         try {
           const v = localById.get(id) || await run().varName.obj(id);
-          if (!v || v.variableCollectionId === coll.id) return;
+          if (!v) {
+            unreadable++;
+            return;
+          }
+          if (v.variableCollectionId === coll.id) return;
           const values2 = await v.valuesByModeForCollectionAsync(coll);
           const list = extensionsOf.get(id);
           if (list) list.push({ coll, values: values2 });

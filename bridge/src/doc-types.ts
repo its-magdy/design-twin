@@ -902,7 +902,8 @@ export interface VariableCollection {
   default?: string;
   theming: boolean;
   extended?: true;
-  /** extended only: the collection it extends (its name; the raw id when unreadable) and that collection's key */
+  /** extended only: the collection it extends (its name; the raw id when unreadable) and that collection's key. Absent on
+   *  one met only as a bound variable's own collection, whose values were not read (no `extensions` entry names it). */
   parent?: string;
   parentKey?: string;
   /** extended only: the collection at the top of the extension chain */

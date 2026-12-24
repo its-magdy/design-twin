@@ -84,7 +84,8 @@ list of merged PRs.
   - When a variable's base value changed, a brand that pull did not read keeps the values it overrides, and the modes it
     inherits follow the new base.
   - A brand deleted from the file is removed from `variables.json` and `design-system/tokens.json`, and the pull names it.
-    A library brand is kept until a pull reads it again, since a pull cannot tell a deleted one from an unused one.
+    A library brand is kept until a pull reads it again, since a pull cannot tell a deleted one from an unused one. An `--all-pages` pull still leaves only what it read in
+    `design-system/tokens.json`.
   - `design-system/tokens.json` no longer keeps an unread brand's inherited values from before the base changed, or a
     variable a brand no longer holds.
 - A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
