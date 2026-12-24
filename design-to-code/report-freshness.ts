@@ -89,10 +89,17 @@ export function reportInputs(report: { inputs?: unknown }): ReportInputs {
   };
 }
 
+/** A screen the export index files under a file (`filed`) that is missing or cannot be read, while `file`, the export it was
+ *  read from before, is still on disk. Project-relative paths. */
+export interface MissingExport { nodeId: string | null; filed: string; file: string }
+/** What looking an export up gives: its doc, or why there is none to read; null: not found. */
+export type FoundExport = { doc: unknown } | { missing: MissingExport } | null;
+
 /** Why a report no longer describes the design, expectation, code or waivers on disk. */
 export type StaleReason =
   | { kind: "no-export-sha" }
   | { kind: "no-export"; file?: string }
+  | ({ kind: "export-missing" } & MissingExport)
   | { kind: "export-changed"; was: string; now: string; file?: string }
   | { kind: "expectation-changed"; expectation: string }
   | { kind: "no-code" }
@@ -109,6 +116,7 @@ export function staleText(rel: string, r: StaleReason): string {
     case "no-export-sha": return `${rel} does not record the content hash of the export it measured (inputs.exportContentSha256) — re-run ${scriptCmd("verify-screen")} --expect and --compare`;
     case "no-export": if (r.file !== undefined) return `cannot find ${r.file}, one of the screens ${rel} was computed from — pull it again, or re-run --expect and --compare on the screens there are`;
       return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 — give the plan its \`file\` header`;
+    case "export-missing": return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read, so ${r.file} may be an older design and was not read — pull the screen again`;
     case "export-changed": return `the design changed since ${rel} was computed (${r.file !== undefined ? `${r.file}: ` : ""}export content sha256 ${r.was.slice(0, 12)}… → ${r.now.slice(0, 12)}…, timestamps ignored) — re-run --expect and --compare`;
     case "expectation-changed": return `${rel} was computed against a different ${r.expectation} than the one on disk (inputs.expectationSha256 no longer matches) — re-run --compare`;
     case "no-code": return `${rel} does not record which code it measured (inputs.code) — re-measure the screen from the project root, where design/plan/ lists this screen's files, then --compare`;
@@ -217,7 +225,7 @@ export interface ReportFreshness {
    *  and export, in order — [] = fresh. A flow's report is of all its screens: every export it was computed from is found
    *  again (`exportOf`) and has to be the same, the plan's own among them, and so has the code of every frame's plan.
    *  `planFile`: the plan's file, whose name may carry its node */
-  judge(rel: string, inputs: ReportInputs, now: { plan: Plan; planFile?: string | undefined; exportDoc: unknown; exportOf?: (x: ExportInput) => unknown }): StaleReason[];
+  judge(rel: string, inputs: ReportInputs, now: { plan: Plan; planFile?: string | undefined; exportDoc: unknown; exportOf?: (x: ExportInput) => FoundExport }): StaleReason[];
   /** whether the plan's waivers/descopes are not the ones the report applied (a report that recorded none applied none) */
   waiversChanged(inputs: ReportInputs, plan: Plan): boolean;
 }
@@ -234,14 +242,16 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
   }
 
   /** why the design is not the one the report was computed from — null: it is */
-  function exportStale(inputs: ReportInputs, was: string, exportDoc: unknown, exportOf: ((x: ExportInput) => unknown) | undefined): StaleReason | null {
+  function exportStale(inputs: ReportInputs, was: string, exportDoc: unknown, exportOf: ((x: ExportInput) => FoundExport) | undefined): StaleReason | null {
     if (!exportDoc) return { kind: "no-export" };
     const own = exportContentSha256(exportDoc);
     if (!inputs.exports || !exportOf) return own === was ? null : { kind: "export-changed", was, now: own };
     const docs: unknown[] = [];
     for (const x of inputs.exports) {
-      const doc = exportOf(x);
-      if (!doc) return { kind: "no-export", file: x.file };
+      const found = exportOf(x);
+      if (!found) return { kind: "no-export", file: x.file };
+      if ("missing" in found) return { kind: "export-missing", ...found.missing };
+      const doc = found.doc;
       const now = exportContentSha256(doc);
       if (now !== x.contentSha256) return { kind: "export-changed", was: x.contentSha256, now, file: x.file };
       docs.push(doc);
@@ -304,7 +314,7 @@ export function reportFreshness(root: string, o: { git?: Git; cached?: CachedByt
         return out;
       }
       const design = exportStale(inputs, inputs.exportContentSha256, now.exportDoc, now.exportOf);
-      if (design?.kind === "no-export") return [design];
+      if (design?.kind === "no-export" || design?.kind === "export-missing") return [design];
       if (design) out.push(design);
       if (exp !== null) out.push({ kind: "expectation-changed", expectation: exp });
       // a plan that lists no files[] has no code to tie a report to, whatever was recorded

@@ -3272,6 +3272,8 @@ function staleText(rel, r) {
     case "no-export":
       if (r.file !== void 0) return `cannot find ${r.file}, one of the screens ${rel} was computed from \u2014 pull it again, or re-run --expect and --compare on the screens there are`;
       return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 \u2014 give the plan its \`file\` header`;
+    case "export-missing":
+      return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read, so ${r.file} may be an older design and was not read \u2014 pull the screen again`;
     case "export-changed":
       return `the design changed since ${rel} was computed (${r.file !== void 0 ? `${r.file}: ` : ""}export content sha256 ${r.was.slice(0, 12)}\u2026 \u2192 ${r.now.slice(0, 12)}\u2026, timestamps ignored) \u2014 re-run --expect and --compare`;
     case "expectation-changed":
@@ -3315,8 +3317,10 @@ function reportFreshness(root, o = {}) {
     if (!inputs.exports || !exportOf) return own === was ? null : { kind: "export-changed", was, now: own };
     const docs = [];
     for (const x of inputs.exports) {
-      const doc = exportOf(x);
-      if (!doc) return { kind: "no-export", file: x.file };
+      const found = exportOf(x);
+      if (!found) return { kind: "no-export", file: x.file };
+      if ("missing" in found) return { kind: "export-missing", ...found.missing };
+      const doc = found.doc;
       const now = exportContentSha256(doc);
       if (now !== x.contentSha256) return { kind: "export-changed", was: x.contentSha256, now, file: x.file };
       docs.push(doc);
@@ -3367,7 +3371,7 @@ function reportFreshness(root, o = {}) {
         return out;
       }
       const design = exportStale(inputs, inputs.exportContentSha256, now.exportDoc, now.exportOf);
-      if (design?.kind === "no-export") return [design];
+      if (design?.kind === "no-export" || design?.kind === "export-missing") return [design];
       if (design) out.push(design);
       if (exp !== null) out.push({ kind: "expectation-changed", expectation: exp });
       const measured = inputs.code && listedFiles(now.plan).size ? inputs.code : null;
@@ -3597,6 +3601,10 @@ function exportIndexOf(exportDir, cache) {
   }
   return ix;
 }
+function missingExport(hit, cwd) {
+  if (!hit || hit.doc !== null) return null;
+  return { nodeId: hit.nodeId, filed: path17.relative(cwd, hit.file).split(path17.sep).join("/"), file: hit.staleFile ?? "" };
+}
 var docNodeId = (doc) => screenExportOf(doc)?.nodeId || screenRoots(doc)[0]?.id || null;
 var sameFile = (a, b) => path17.resolve(a) === path17.resolve(b) || canonical2(a) === canonical2(b);
 function sourceOf(doc) {
@@ -3642,13 +3650,11 @@ function locateExport(plan, planFile, cwd, cache) {
   }
   let staleFile = null;
   let noRow = false;
-  if (hit && plan.file) {
-    const id = docNodeId(hit.doc) || plan.nodeId || null;
-    const header = hit;
-    const filed = (id ? rows.filter((r) => r.id === id) : []).flatMap((r) => {
-      const now = tryRow(r);
-      return now ? [{ r, now }] : [];
-    });
+  let headerId = null;
+  if (hit?.doc && plan.file) {
+    const header = { file: hit.file, doc: hit.doc };
+    const id = headerId = docNodeId(header.doc) || plan.nodeId || null;
+    const filed = (id ? rows.filter((r) => r.id === id && typeof r.file === "string" && r.file) : []).map((r) => ({ r, now: tryRow(r) ?? { file: ix.fileOf(r) ?? path17.resolve(exportDir, r.file), doc: null } }));
     const own = filed.find((x) => sameFile(x.now.file, header.file));
     if (own) {
       if (!row || row.id === id) row = own.r;
@@ -3656,7 +3662,8 @@ function locateExport(plan, planFile, cwd, cache) {
       const src = sourceOf(header.doc);
       const fromSource = filed.filter((x) => sameSource(x.r, src) === true);
       const unknown = filed.filter((x) => sameSource(x.r, src) === null && (src !== null || !x.r.sourceFile || oneSource(rows)));
-      const pick = fromSource.length === 1 ? fromSource[0] : !fromSource.length && unknown.length === 1 ? unknown[0] : void 0;
+      const candidates = fromSource.length ? fromSource : unknown, readable = candidates.filter((x) => x.now.doc);
+      const pick = readable.length === 1 ? readable[0] : !readable.length && (fromSource.length || unknown.length === 1) ? candidates[0] : void 0;
       if (pick) {
         hit = pick.now;
         row = pick.r;
@@ -3669,10 +3676,10 @@ function locateExport(plan, planFile, cwd, cache) {
   }
   if (!hit && row) hit = tryRow(row);
   if (!hit) return null;
-  const root = screenRoots(hit.doc)[0];
-  const exp = screenExportOf(hit.doc);
-  const nodeId = docNodeId(hit.doc);
-  const layerName = String(exp && exp.screen || root && root.name || "");
+  const root = hit.doc ? screenRoots(hit.doc)[0] : void 0;
+  const exp = hit.doc && screenExportOf(hit.doc);
+  const nodeId = hit.doc ? docNodeId(hit.doc) : headerId;
+  const layerName = String(exp && exp.screen || root && root.name || !hit.doc && row?.name || "");
   if (!row && !noRow) row = rows.find((r) => r.id === nodeId) || null;
   return Object.assign(hit, { row, nodeId, layerName, sameNameRows: rows.filter((r) => String(r.name || "").trim() === layerName.trim()).length, staleFile });
 }
@@ -3799,6 +3806,10 @@ function planStatus(root, o = {}) {
     return h.kind !== "passed" || !h.complete;
   };
   const reports = (plan, planFile, exp) => locateReports(plan, planFile, root, exp, o.locate);
+  const exportGone = (exp) => {
+    const missing = missingExport(exp, root);
+    return missing && staleText("", { kind: "export-missing", ...missing });
+  };
   function reportVerdict(plan, planFile, exp, found) {
     const ev = verificationEvidence(plan, found, { cwd: root });
     const f = ev.facts;
@@ -3814,12 +3825,17 @@ function planStatus(root, o = {}) {
     if (failing.length) return { status: "failed", reasons: failing.map((r) => said(r) + (fresh.waiversChanged(r.inputs, plan) ? ` \u2014 ${WAIVERS_CHANGED}` : "")) };
     const notPass = found.filter((r) => !isPassingVerdict(r.verdict));
     if (notPass.length) return { status: "unverified", reasons: notPass.map((r) => said(r) + (r.headline && r.integrity?.length ? ` \u2014 ${r.integrity.join("; ")}` : "")) };
+    const gone = exportGone(exp);
+    if (gone !== null) return { status: "unverified", reasons: [gone] };
     for (const r of found) {
       const stale = fresh.judge(r.rel, r.inputs, {
         plan,
         planFile,
         exportDoc: exp ? exp.doc : null,
-        exportOf: (x) => locateExport({ file: x.file, ...ifDefined("nodeId", x.nodeId) }, void 0, root, o.locate)?.doc ?? null
+        exportOf: (x) => {
+          const hit = locateExport({ file: x.file, ...ifDefined("nodeId", x.nodeId) }, void 0, root, o.locate), missing = missingExport(hit, root);
+          return missing ? { missing } : hit && { doc: hit.doc };
+        }
       })[0];
       if (stale !== void 0) return { status: "unverified", reasons: [staleText(r.rel, stale)] };
     }
@@ -3868,6 +3884,8 @@ function planStatus(root, o = {}) {
     }
     const unhashed = "unhashed" in h ? h.unhashed : [];
     const unhashedWhy = unhashed.length ? [`hook: not hashed by the hook's last check (its record predates hashing of mapped modules), so not a change: ${listed2(unhashed)} \u2014 the hook's next check of this plan records it; until then an edit to it does not reopen the plan (\`verify-build <plan>\` re-checks now)`] : [];
+    const gone = rv.status === "unverified" ? exportGone(exp) : null;
+    if (gone !== null && !rv.reasons.includes(gone)) rv.reasons.unshift(gone);
     const reportWhy = rv.reasons.map((r) => (hookState ? "report: " : "") + r);
     if (rv.status === "failed") return { status: "failed", reasons: notes.concat(reportWhy, hookWhy.map((x) => "hook: " + x), unhashedWhy), reports: found };
     if (hookState) return { status: hookState, reasons: notes.concat(hookWhy, reportWhy, unhashedWhy), reports: found };
@@ -4378,7 +4396,7 @@ function profileOf(plan, cwd) {
 var isWebProfile = (p) => !!p && /^web(-|$)/i.test(p);
 function tagCoverageOf(plan, exp, files) {
   const anchors = plan.anchors || {};
-  const vis = exp ? visibility(screenRoots(exp.doc)).visible : null;
+  const vis = exp?.doc ? visibility(screenRoots(exp.doc)).visible : null;
   const ids = Object.keys(anchors).filter((id) => {
     const a = anchors[id];
     return anchored(a) && !(a && typeof a.omitted === "string" && a.omitted.trim()) && (!vis || vis.has(id));
@@ -4547,6 +4565,9 @@ function checkPlan({ plan, file }, cwd, opts) {
   const exp = o.export === void 0 ? locateExport(plan, file, cwd) : o.export;
   if (!exp) {
     warnings.push(`could not find this plan's screen export (no \`file\`/\`nodeId\` header, and no node id in its name) \u2014 the anchor check did not run; the plan-skeleton script writes the header`);
+  } else if (exp.doc === null) {
+    const missing = missingExport(exp, cwd);
+    if (missing) warnings.push(`${staleText("", { kind: "export-missing", ...missing })}; the anchor check did not run`);
   } else {
     if (exp.staleFile) {
       const now = path20.relative(cwd, exp.file).split(path20.sep).join("/");

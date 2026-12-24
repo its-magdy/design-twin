@@ -194,6 +194,10 @@ list of merged PRs.
   `--compare` once more.
 - When the screens of a flow have a plan each, a file added to the plan `--compare` used, or edited, reopens the other
   plans straight away, not only after the next `--compare`.
+- `verify-build --status` no longer says `verified` for a screen whose current export is missing. When the export index
+  files the screen under a new file that is not on disk or cannot be read, the old export left beside it was judged
+  instead. The screen, and any flow it is part of, is now `unverified`, with the missing file named and a message to pull
+  it again.
 - `verify-screen --compare` run from the wrong folder no longer adds a note about `mapModule` paths that are fine in the
   right one.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
