@@ -133,7 +133,8 @@ export function pickPageDir(base: string, page: PageIdentity, known: readonly Kn
     const d = dir.toLowerCase();
     return d === low || (d.slice(0, low.length + 1) === low + "_" && /^[1-9]\d*$/.test(d.slice(low.length + 1)));
   };
-  const own = known.filter((d) => inFamily(d.dir) && holdsPage(d, page))[0];
+  const owned = known.filter((d) => inFamily(d.dir) && holdsPage(d, page));
+  const own = owned.filter((d) => !!d.pageId)[0] || owned[0]; // an id match before one by name alone
   if (own) return own.dir;
   const taken = new Set(known.map((d) => d.dir.toLowerCase()));
   if (!taken.has(low)) return base;
@@ -301,7 +302,7 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
   const pages: PageBucket[] = [];
   const layerFiles: Array<PageLayoutFile<LayerFile>> = [];
   // Every directory taken so far, each with its page: those on disk, then the ones this walk picks (pickPageDir).
-  const known: KnownPageDir[] = onDisk.slice();
+  let known: KnownPageDir[] = onDisk.slice();
   (layers || []).forEach((l, i) => {
     const pageName = l.page || "(no page)";
     // Bucket on the page ID, not its name. Figma's Plugin API documents NO uniqueness constraint on
@@ -318,6 +319,9 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
       // suffixes the duplicate, exactly as it does for distinct names that fold alike.
       const identity: PageIdentity = { page: pageName, pageId: l.pageId, fileKey: doc.sourceFileKey };
       const dir = pickPageDir(pageDirName(pageName) || "page", identity, known);
+      // The directory is this page's from here on: one without a page id would otherwise be taken again, by name, by a
+      // second page of the same name.
+      known = known.filter((d) => d.dir !== dir);
       known.push({ dir, page: pageName, pageId: l.pageId || null, ...(doc.sourceFileKey ? { fileKeys: [doc.sourceFileKey] } : {}) });
       // `index` is a POINTER, like every layer entry's `file`, not something the consumer reassembles
       // from `dir` — a consumer rebuilding `pages/<dir>/index.json` would be right on exactly one of

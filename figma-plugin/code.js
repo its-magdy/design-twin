@@ -79,7 +79,8 @@
       const d = dir.toLowerCase();
       return d === low || d.slice(0, low.length + 1) === low + "_" && /^[1-9]\d*$/.test(d.slice(low.length + 1));
     };
-    const own4 = known.filter((d) => inFamily(d.dir) && holdsPage(d, page))[0];
+    const owned = known.filter((d) => inFamily(d.dir) && holdsPage(d, page));
+    const own4 = owned.filter((d) => !!d.pageId)[0] || owned[0];
     if (own4) return own4.dir;
     const taken = new Set(known.map((d) => d.dir.toLowerCase()));
     if (!taken.has(low)) return base2;
@@ -162,7 +163,7 @@
     const byPage = /* @__PURE__ */ new Map();
     const pages = [];
     const layerFiles = [];
-    const known = onDisk.slice();
+    let known = onDisk.slice();
     (layers || []).forEach((l, i) => {
       const pageName = l.page || "(no page)";
       const key = l.pageId || "name:" + pageName;
@@ -170,6 +171,7 @@
       if (!bucket) {
         const identity = { page: pageName, pageId: l.pageId, fileKey: doc.sourceFileKey };
         const dir = pickPageDir(pageDirName(pageName) || "page", identity, known);
+        known = known.filter((d) => d.dir !== dir);
         known.push({ dir, page: pageName, pageId: l.pageId || null, ...doc.sourceFileKey ? { fileKeys: [doc.sourceFileKey] } : {} });
         bucket = { page: pageName, ...ifDefined("pageId", l.pageId), dir, index: join(dir, "index.json"), entries: [] };
         byPage.set(key, bucket);

@@ -19,9 +19,9 @@ import { buildDesignSystemLayout, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES } from 
 import type { DesignSystemLayout } from "./design-system-layout.ts";
 import { buildLibraryLayout, mergeLibrariesIndex, ROOT, INDEX } from "./library-layout.ts";
 import { keepLibraryVariables, mergeVariablesDoc } from "./variables-merge.ts";
-import { mergeWalk, readPriorIndexes, readToMerge, setAside, staleLines } from "./export-indexes.ts";
+import { mergeWalk, readPriorIndexes, readToMerge, setAside, staleLines, walkIsComplete, withoutScreen } from "./export-indexes.ts";
 import type { PriorIndexes } from "./export-indexes.ts";
-import { withFileLock } from "./file-lock.ts";
+import { LockBusy, LockLost, withFileLock } from "./file-lock.ts";
 import type { HeldLock } from "./file-lock.ts";
 import { sha1Hex, normalizeForCompare, ContentIndex, contentKey, fileKeyCache, type ContentKey } from "./asset-compare.ts";
 import { isRasterShell } from "./svg-normalize.ts";
@@ -142,11 +142,21 @@ function assertInsideCwd(outDir?: string | null, what = "outDir"): string {
 const WRITE_LOCK = ".write.lock";
 const WRITE_LOCK_WAIT_MS = 60_000;
 let held: HeldLock | null = null;
-function locked<T>(dir: string, write: () => T): T {
+function locked<T>(dir: string, write: () => T, waitMs = WRITE_LOCK_WAIT_MS): T {
   return withFileLock(path.join(dir, WRITE_LOCK), (lock) => {
     held = lock;
     try { return write(); } finally { held = null; }
-  }, { waitMs: WRITE_LOCK_WAIT_MS });
+  }, { waitMs });
+}
+/** Runs `write` (a writer given `lockWaitMs: 0`) as soon as the export's lock is free, without blocking meanwhile: the
+ *  lock's own wait stops the whole process, which the MCP server cannot afford — it holds the plugin's connection. */
+export async function whenFree<T>(write: () => T, waitMs = WRITE_LOCK_WAIT_MS): Promise<T> {
+  for (const t0 = Date.now(); ;) {
+    try { return write(); } catch (e) {
+      if (!(e instanceof LockBusy) || e instanceof LockLost || Date.now() - t0 >= waitMs) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
 }
 
 /** A write's warnings: each printed as it is found, and returned to the caller (`wrote.warnings`) — an MCP client sees
@@ -649,6 +659,7 @@ function writeAssets(dir: string, assets: Asset[] | null | undefined, log?: Log,
       while (claimed.has(lower) && guard++ < 5) { baseName = stem + "-" + shortHashOf(a, bytes) + "_" + guard + ext; lower = baseName.toLowerCase(); }
     }
     const file = path.join(adir, baseName);
+    if (held) held.assertMine(); // the name was free when this write listed the directory; another writer may have it now
     fs.writeFileSync(file, bytes);
     claimed.set(lower, baseName);
     byContent.add(baseName, key); // so a LATER asset in this same call also dedups against it
@@ -769,9 +780,9 @@ const REF_DIR = "assets";
 // `opts.keepPrev`: a change report, like the other writers' — always empty: writeAssets never replaces a file with
 // different bytes, so a screenshot has nothing to keep.
 function writeScreenshot(...args: Parameters<typeof screenshotInto>): ReturnType<typeof screenshotInto> {
-  return locked(resolveOutDir(args[0]), () => screenshotInto(...args));
+  return locked(resolveOutDir(args[0]), () => screenshotInto(...args), args[3]?.lockWaitMs);
 }
-function screenshotInto(outDir: string | null | undefined, r: ScreenshotReply, log?: Log, opts?: { scale?: number | undefined; keepPrev?: boolean | undefined }): { outDir: string; reference: string; png?: { w: number; h: number }; wrote: { screenshot: true; assets: number; reference: string }; changes?: ChangeReport } {
+function screenshotInto(outDir: string | null | undefined, r: ScreenshotReply, log?: Log, opts?: WriteAnyOpts): { outDir: string; reference: string; png?: { w: number; h: number }; wrote: { screenshot: true; assets: number; reference: string }; changes?: ChangeReport } {
   const dir = resolveOutDir(outDir);
   fs.mkdirSync(dir, { recursive: true });
   const scale = opts && typeof opts.scale === "number" && opts.scale > 0 ? opts.scale : undefined;
@@ -801,9 +812,9 @@ function screenshotInto(outDir: string | null | undefined, r: ScreenshotReply, l
 // Under keepPrev the result also carries `changes` (ChangeReport): those .prev paths, every pages/ layer file that was
 // on disk before this write, and the .prev files earlier spills left (prevFilesUnder) — for the spill's note.
 function writeExport(...args: Parameters<typeof exportInto>): ReturnType<typeof exportInto> {
-  return locked(resolveOutDir(args[0]), () => exportInto(...args));
+  return locked(resolveOutDir(args[0]), () => exportInto(...args), args[3]?.lockWaitMs);
 }
-function exportInto(outDir: string | null | undefined, r: Stamped<FullExportReply | DesignSystemReply>, log?: Log, opts?: { keepPrev?: boolean | undefined }) {
+function exportInto(outDir: string | null | undefined, r: Stamped<FullExportReply | DesignSystemReply>, log?: Log, opts?: WriteAnyOpts) {
   const dir = resolveOutDir(outDir);
   const keep: string[] | undefined = opts && opts.keepPrev ? [] : undefined;
   const replaced: string[] = [];
@@ -827,7 +838,7 @@ function exportInto(outDir: string | null | undefined, r: Stamped<FullExportRepl
   }
   // The page walk half, present on a full pull only — narrowed on the field that IS the walk.
   const full: Stamped<FullExportReply> | null = "layersDoc" in r ? r : null;
-  const ds = writeDesignSystem(dir, r.designSystem, log, keep, { fileKey: r.sourceFileKey, complete: !!full && full.layersDoc.scope === "all-pages", warn: w });
+  const ds = writeDesignSystem(dir, r.designSystem, log, keep, { fileKey: r.sourceFileKey, complete: !!full && full.layersDoc.scope === "all-pages" && walkIsComplete(full.layersDoc), warn: w });
   // On a file that CONSUMES a library, the variables flagged `remote` are only the library ones something
   // here references — not that library's catalog. Say so while the pull's log is being read.
   const vars = r.designSystem.variables || [];
@@ -975,9 +986,9 @@ function otherScreenTrees(dir: string, ownAssets: string, keys: ReadonlySet<stri
 // sets it only on an implicit spill — an explicit pull overwriting its own file is the point of the pull. Under it the
 // result also carries `changes` (ChangeReport): that .prev, or — when this write kept none — the one an earlier spill left.
 function writeScreen(...args: Parameters<typeof screenInto>): ReturnType<typeof screenInto> {
-  return locked(resolveOutDir(args[0]), () => screenInto(...args));
+  return locked(resolveOutDir(args[0]), () => screenInto(...args), args[3]?.lockWaitMs);
 }
-function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, log?: Log, opts?: { keepPrev?: boolean | undefined }) {
+function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, log?: Log, opts?: WriteAnyOpts) {
   const dir = resolveOutDir(outDir);
   const w = warnings(log);
   const prior = readPriorIndexes(dir);
@@ -1019,7 +1030,7 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   }
   if (log) { const d = danglingPointers(dir, r.screen.nodes); if (d.length) log(`warn  ${d.length} asset pointer(s) name a file that is not on disk: ${d.slice(0, 3).join(", ")}${d.length > 3 ? ", …" : ""}`); }
   // `variables` is always on a real screen reply; a hand-built one (the tests) may omit it.
-  const variables = r.variables ? writeScreenVariables(dir, paths, r.variables, log, w) : null;
+  const variables = r.variables ? writeScreenVariables(dir, paths, r.variables, log, w, r.screen.exportedAt) : null;
   const assetIndex = writeScreenAssets(dir, paths, r.assets, r.screen.nodes, contentIndex);
   // A screen whose icons largely fell back to raw geometry
   // (figma-plugin/src/assets.ts geometryOf) instead of a real SVG export gets a warning AT PULL TIME,
@@ -1086,7 +1097,9 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   const rowsBefore: unknown[] = pageBefore && Array.isArray(pageBefore.layers) ? pageBefore.layers : [];
   const over = rowsBefore.find((l) => isRecord(l) && l.file === entry.file);
   if (isRecord(over) && over.sourceFile && entry.sourceFile && !sameFigmaFile(over, entry)) w.add(otherFileLine([entry.file]));
-  keepBroken(dir, [paths.index, paths.rootIndex], prior, w);
+  const others = withoutScreen(prior, entry, paths.dir);
+  keepBroken(dir, [paths.index, ...others.map((f) => f.path), paths.rootIndex], prior, w);
+  for (const f of others) writeJson(dir, f.path, f.data, true);
   const pageIndex = mergeScreenIndex(pageBefore, Object.assign({}, entry, { page: paths.page, pageId: paths.pageId }));
   writeJson(dir, paths.index, pageIndex, true);
   writeJson(dir, paths.rootIndex, mergeRootIndex(prior.root, paths, pageIndex.layers.length, entry), true);
@@ -1359,8 +1372,9 @@ function writeScreenAssets(dir: string, paths: ScreenPaths, assets: Asset[] | nu
 // — pulling screen B would delete screen A's tokens. It accumulates:
 // the raw per-pull slice is kept verbatim under variables/<Screen>.json, and variables.json is the
 // union of every slice, keyed on each variable's Figma key. See variables-merge.ts for the rules.
-function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesDoc, log?: Log, w: Warnings = warnings(log)): { total: number; fromThisScreen: number; added: number; conflicts: number; screens: number } {
-  writeJson(dir, paths.variables, slice, true);
+function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesDoc, log?: Log, w: Warnings = warnings(log), exportedAt?: string): { total: number; fromThisScreen: number; added: number; conflicts: number; screens: number } {
+  // Dated: the screen file beside it can be a later walk's, and a rebuild (variablesFromSlices) merges oldest first.
+  writeJson(dir, paths.variables, { ...slice, ...ifDefined("exportedAt", slice.exportedAt ?? exportedAt) }, true);
 
   const target = path.join(dir, MERGED_VARIABLES_FILE);
   const before = readToMerge(target, (d) => isRecord(d) && (Array.isArray(d.variables) || Array.isArray(d.collections)));
@@ -1410,8 +1424,9 @@ function variablesFromSlices(dir: string, own: string): unknown {
       const slice = readJsonOr(path.join(dir, rel), null);
       if (!isRecord(slice)) continue;
       const screen = name.slice(0, -".vars.json".length), file = `pages/${d}/${screen}.json`;
-      const doc = readJsonOr(path.join(dir, file), null);
-      const at = isRecord(doc) && typeof doc.exportedAt === "string" ? doc.exportedAt : fs.statSync(path.join(dir, rel)).mtime.toISOString();
+      // an older slice has no date: its screen's, when the screen file is of the same pull (a walk's has no `nodes`)
+      const doc = typeof slice.exportedAt === "string" ? slice : readJsonOr(path.join(dir, file), null);
+      const at = isRecord(doc) && typeof doc.exportedAt === "string" && (doc === slice || Array.isArray(doc.nodes)) ? doc.exportedAt : fs.statSync(path.join(dir, rel)).mtime.toISOString();
       slices.push({ slice, file, screen, at });
     }
   }
@@ -1426,13 +1441,14 @@ function variablesFromSlices(dir: string, own: string): unknown {
 // or without a page walk — so `in` narrows the union to the writer's own reply type.
 // Overloaded so a caller that knows its reply's kind gets that writer's own result back (the CLI prints a
 // screenshot's path and pixel size from it); a caller holding the union gets the union.
-type WriteAnyOpts = { scale?: number | undefined; keepPrev?: boolean | undefined };
+/** `lockWaitMs`: how long to block for another pull's write (default 60 s; 0 with whenFree). */
+type WriteAnyOpts = { scale?: number | undefined; keepPrev?: boolean | undefined; lockWaitMs?: number | undefined };
 function writeAny(outDir: string | null | undefined, r: Stamped<ScreenshotReply>, log?: Log, opts?: WriteAnyOpts): ReturnType<typeof writeScreenshot>;
 function writeAny(outDir: string | null | undefined, r: Stamped<ExportReply>, log?: Log, opts?: WriteAnyOpts): ReturnType<typeof writeScreen> | ReturnType<typeof writeScreenshot> | ReturnType<typeof writeExport>;
 function writeAny(outDir: string | null | undefined, r: Stamped<ExportReply>, log?: Log, opts?: WriteAnyOpts) {
-  if ("screen" in r) return writeScreen(outDir, r, log, opts && opts.keepPrev !== undefined ? { keepPrev: opts.keepPrev } : undefined);
+  if ("screen" in r) return writeScreen(outDir, r, log, opts);
   if ("reference" in r) return writeScreenshot(outDir, r, log, opts);
-  return writeExport(outDir, r, log, opts && opts.keepPrev !== undefined ? { keepPrev: opts.keepPrev } : undefined);
+  return writeExport(outDir, r, log, opts);
 }
 
 // How many characters an INLINE tool result may be before the MCP client truncates it. Claude Code caps

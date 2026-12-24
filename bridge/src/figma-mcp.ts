@@ -149,7 +149,7 @@ function stripAssets(r: ExportReply): object {
 // This matters more than it looks: the CLI cannot be used as the disk path WHILE the MCP server is
 // running, because both call createBridge() and bind port 8787 — the second to start hits EADDRINUSE
 // and exits (server-core.ts). Before this, an MCP-only session had no way to get assets at all.
-import { writeAny, assertInsideCwd, inlineLimitChars } from "./write-out.ts";
+import { writeAny, whenFree, assertInsideCwd, inlineLimitChars } from "./write-out.ts";
 import { decideDelivery, describeWrite } from "./delivery.ts";
 import { compactJsonWithin } from "./json-size.ts";
 import { screenOutline } from "./outline.ts";
@@ -248,7 +248,7 @@ function preflightOut(a: WriteArgs): void {
 
 // One export, delivered: the pure step (delivery.ts) decides inline / written / refused and words the note, from the
 // change report write-out returns for an implicit spill; this does the measuring, the writing and the bookkeeping.
-function exportResult(tool: string, a: WriteArgs, run: ReadRun<ReadCmd>, opts?: { scale?: number | undefined }) {
+async function exportResult(tool: string, a: WriteArgs, run: ReadRun<ReadCmd>, opts?: { scale?: number | undefined }) {
   const r: Stamped<ExportReply> = run.reply;
   // The clock rides along inline too (top level); `write` is 0 — nothing was written. The text only when it fits: a
   // real export is tens of megabytes, so the size is measured without serialising it.
@@ -260,7 +260,8 @@ function exportResult(tool: string, a: WriteArgs, run: ReadRun<ReadCmd>, opts?: 
   const dir = assertInsideCwd(a.outDir);
   // An IMPLICIT spill must not silently replace what is on disk: it keeps `.prev` copies (keepPrev), and the change
   // report says which — kept, replaced, and the earlier ones still there. An explicit write keeps nothing.
-  const { changes, ...written } = run.write((stamped) => writeAny(a.outDir, stamped, wlog, { scale: opts && opts.scale, keepPrev: d.implicit }));
+  // Another process may be writing there (a CLI pull): waited for without blocking this server (whenFree).
+  const { changes, ...written } = await whenFree(() => run.write((stamped) => writeAny(a.outDir, stamped, wlog, { scale: opts && opts.scale, keepPrev: d.implicit, lockWaitMs: 0 })));
   const wrote = written.wrote;
   const said = describeWrite(d, "screen" in wrote ? { kind: "screen", dir, screen: wrote.screen, changes }
     : "reference" in wrote ? { kind: "screenshot", dir, reference: wrote.reference, changes }
@@ -276,7 +277,7 @@ function exportResult(tool: string, a: WriteArgs, run: ReadRun<ReadCmd>, opts?: 
 // writeToDisk:true take the JSON path above unchanged. The JSON keeps deciding what is written: a screen too big
 // to return as JSON still spills to disk on its own (a read of it took minutes, and the files are the source of truth),
 // and its outline then comes beside that index. writeToDisk:false never writes, so it gets the outline alone.
-function screenAnswer(tool: string, a: WriteArgs & { format?: "outline" | "json" | undefined }, run: ReadRun<ReadCmd>) {
+async function screenAnswer(tool: string, a: WriteArgs & { format?: "outline" | "json" | undefined }, run: ReadRun<ReadCmd>) {
   const r: Stamped<ExportReply> = run.reply;
   if (a.format === "json" || a.writeToDisk === true || !("screen" in r)) return exportResult(tool, a, run);
   const limit = inlineLimitChars();
@@ -289,7 +290,7 @@ function screenAnswer(tool: string, a: WriteArgs & { format?: "outline" | "json"
     const outline = screenOutline(source, { limit, more, durationMs });
     return outline ? textResult(outline.text) : exportResult(tool, a, run);
   }
-  const written = exportResult(tool, a, run);
+  const written = await exportResult(tool, a, run);
   const index = written.content[0].text;
   const outline = screenOutline(source, { limit: limit - index.length - 1, more, durationMs });
   return outline ? { content: [written.content[0], { type: "text" as const, text: outline.text }] } : written;

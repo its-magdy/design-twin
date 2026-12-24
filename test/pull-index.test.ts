@@ -11,6 +11,7 @@ import { check, report } from "./assert.ts";
 import { manifest, node, screenReply, variable } from "./fixtures.ts";
 import type { NodeInput, VariableInput } from "./fixtures.ts";
 import * as OUT from "../bridge/src/write-out.ts";
+import { acquireFileLock } from "../bridge/src/file-lock.ts";
 import { readExportIndex } from "../bridge/src/export-reader.ts";
 import { buildPageLayout } from "../bridge/src/pages-layout.ts";
 import type { LayersDoc, Manifest, Variable } from "../bridge/src/doc-types.ts";
@@ -204,6 +205,89 @@ await group("the plugin's own warnings:", () => {
     const res = run(log);
     check(`[${how}] are printed, and returned`, log.includes("warn  fonts missing: 2 node(s)") && res.warnings.includes("fonts missing: 2 node(s)"));
   }
+});
+
+await group("exports an older dtwin wrote, and writes that were cut short:", () => {
+  const legacy = tmp("legacy-root");
+  walk(legacy, [{ id: "10:1", name: "One" }], { at: "2026-11-01T00:00:00.000Z" });
+  walk(legacy, [{ id: "20:1", name: "Two", ...PREFS }]);
+  // 0.3.1's root: the last walk's page alone
+  const root = path.join(legacy, "pages/index.json");
+  fs.writeFileSync(root, JSON.stringify({ ...read(root), pageDirs: dirs(legacy).filter((d) => d.dir === "Settings"), layers: rows(legacy).filter((r) => r.id === "20:1") }));
+  walk(legacy, [{ id: "20:1", name: "Two", ...PREFS }]);
+  check(`a page only its own index lists is in the root again (got ${ids(rows(legacy))})`, ids(rows(legacy)) === "10:1,20:1" && dirs(legacy).length === 2);
+
+  const cut = tmp("cut");
+  walk(cut, [{ id: "10:1", name: "One" }]);
+  const before = fs.readFileSync(path.join(cut, "pages/index.json"));
+  walk(cut, [{ id: "10:2", name: "New" }]);
+  fs.writeFileSync(path.join(cut, "pages/index.json"), before); // stopped between the page index and the root
+  pull(cut, { id: "20:1", name: "Two", ...PREFS });
+  check(`the next pull completes the root from the page index (got ${ids(rows(cut))})`, ids(rows(cut)) === "10:2,20:1");
+
+  const empty = tmp("empty-root");
+  pull(empty, { id: "10:1", name: "One" });
+  fs.writeFileSync(path.join(empty, "pages/index.json"), "{}");
+  pull(empty, { id: "20:1", name: "Two", ...PREFS });
+  check("a root index of `{}` is kept aside and rebuilt", ids(rows(empty)) === "10:1,20:1" && fs.existsSync(path.join(empty, "pages/index.json.broken")));
+
+  const noIds = tmp("no-page-ids");
+  walk(noIds, [{ id: "10:1", name: "One" }]);
+  const { pageId: _, ...bare } = read(noIds, "pages/Home/index.json");
+  fs.writeFileSync(path.join(noIds, "pages/Home/index.json"), JSON.stringify(bare));
+  walk(noIds, [{ id: "10:1", name: "One" }, { id: "30:1", name: "Other", page: "Home", pageId: "3:1" }]);
+  check(`two pages of one name do not both take a directory with no page id (got ${dirs(noIds).map((d) => d.dir).join()})`, dirs(noIds).length === 2 && new Set(dirs(noIds).map((d) => d.dir)).size === 2);
+
+  const renamed = tmp("page-renamed");
+  walk(renamed, [{ id: "10:1", name: "One" }, { id: "10:2", name: "Two" }]);
+  walk(renamed, [{ id: "10:1", name: "One", page: "Start" }, { id: "10:2", name: "Two", page: "Start" }]);
+  walk(renamed, [{ id: "10:1", name: "One", page: "Start" }]);
+  check(`a screen deleted after its page was renamed does not come back from the old directory (got ${ids(readExportIndex(renamed).rows)})`, ids(readExportIndex(renamed).rows) === "10:1" && dirs(renamed).length === 1);
+  pull(renamed, { id: "10:1", name: "One", page: "Begin" });
+  check("…nor after a single pull under the new name", rows(renamed, "pages/Start/index.json").length === 0);
+});
+
+await group("what the review found in the merges:", () => {
+  const copy = tmp("copied-file");
+  pull(copy, { id: "10:1", name: "One" }, { vars: [v("a", "ka")] });
+  walk(copy, [{ id: "10:1", name: "One" }], { file: "Website" });
+  check("another file's row does not point at the first file's variables", rows(copy)[0]?.sourceFile === "Website" && rows(copy)[0]?.variables === undefined);
+
+  const partial = tmp("partial-all");
+  walk(partial, [{ id: "10:1", name: "One" }], { vars: [v("brand/a", "ra", { remote: true })] });
+  for (const m of [{ truncated: 1 }, { unreadable: 1 }, { warnings: ["page 'Home' could not be read (not loaded) — its frames are missing from this export: x"] }]) {
+    walk(partial, [{ id: "20:1", name: "Two", ...PREFS }], { doc: { scope: "all-pages" }, manifest: m });
+    check(`an --all-pages walk that missed something keeps library variables (${Object.keys(m).join()})`, (read(partial, "design-system/tokens.json").variables as unknown[]).length === 1);
+  }
+
+  const order = tmp("slice-order");
+  pull(order, { id: "10:1", name: "One" }, { vars: [v("a", "ka", { values: { "Mode 1": "#000000" } })], at: "2026-11-01T00:00:00.000Z" });
+  pull(order, { id: "20:1", name: "Two", ...PREFS }, { vars: [v("a", "ka", { values: { "Mode 1": "#ffffff" } })], at: "2026-11-02T00:00:00.000Z" });
+  walk(order, [{ id: "10:1", name: "One" }]);
+  fs.writeFileSync(path.join(order, "variables.json"), "<<<<<<<");
+  pull(order, { id: "20:2", name: "Three", ...PREFS }, { vars: [] });
+  check("a rebuilt variables.json keeps the newest value, though the older screen was walked since", JSON.stringify((read(order, "variables.json").variables as Variable[])[0]?.values) === '{"Mode 1":"#ffffff"}');
+});
+
+await group("a busy export:", async () => {
+  const dir = tmp("busy"), lock = path.join(dir, ".write.lock");
+  const other = acquireFileLock(lock);
+  let ticks = 0;
+  const timer = setInterval(() => { ticks++; }, 10);
+  setTimeout(() => other.release(), 300);
+  await OUT.whenFree(() => OUT.writeAny(dir, screenReply({ screenName: "One", nodeId: "10:1", page: "Home", pageId: "1:1", screen: { nodes: [{ id: "10:1", type: "FRAME" }] } }), undefined, { lockWaitMs: 0 }));
+  clearInterval(timer);
+  check(`the MCP server's wait does not block it (${ticks} ticks), and the write lands`, ticks > 5 && rows(dir).length === 1);
+
+  // the lock taken over while this write is under way: nothing more is written, assets included
+  const svg = { id: "10:2", name: "Icon", format: "svg" as const, file: "icon.svg", text: "<svg/>" };
+  let threw = "";
+  try {
+    OUT.writeScreen(dir, screenReply({ screenName: "One", nodeId: "10:1", page: "Home", pageId: "1:1", screen: { nodes: [{ id: "10:1", type: "FRAME" }] },
+      assets: [new Proxy(svg, { get: (t, k, self) => { if (k === "text") fs.writeFileSync(lock, "another writer"); return Reflect.get(t, k, self) as unknown; } })] }));
+  } catch (e) { threw = e instanceof Error ? e.name : ""; }
+  check(`a write that lost its lock writes no asset (got ${threw})`, threw === "LockLost" && !fs.existsSync(path.join(dir, "assets/icon.svg")));
+  fs.rmSync(lock);
 });
 
 for (const d of made) fs.rmSync(d, { recursive: true, force: true });
