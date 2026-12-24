@@ -294,6 +294,25 @@ export const cases: Case[] = [{
     }
   },
 }, {
+  name: "a keyed result moved into a frame the batch deletes while it ran: refused, never lost and reported as updated (#306)",
+  async run() {
+    const K = (text: string): WriteOp => ({ op: "createTree", tree: { key: "k", name: "K", children: [{ text, name: "T" }] } });
+    for (const nested of [true, false]) {
+      const w = await designerWorld();
+      const seed = await write(w, [K("Old"), { op: "createTree", tree: { name: "Else", children: [{ text: "x", handle: "t" }] } }, { op: "createTree", tree: { name: "Bin", handle: "b" } }, { op: "createTree", tree: { name: "Stays" } }]);
+      const of = (name: string): FakeNode => { const n = w.alive().find((x) => x.name === name); if (!n) throw new Error("no " + name); return n; };
+      const k = of("K"), kId = String(k.id), bin = String(of("Bin").id);
+      let on = false;
+      w.hooks.onStyle = async () => { if (!on) { on = true; (of(nested ? "Bin" : "Stays").appendChild as (c: FakeNode) => void)(k); } };
+      const r = await write(w, [K("New"), { op: "patch", nodeId: seed.applied[1]?.handles?.t ?? "?", set: { styles: { text: "Body" } } }, { op: "delete", nodeId: bin }]);
+      w.hooks.onStyle = undefined;
+      const kept = (await w.figma.getNodeByIdAsync(kId)) !== null, binKept = (await w.figma.getNodeByIdAsync(bin)) !== null;
+      const text = kept ? kids(k)[0]?.characters : "gone";
+      if (nested) ok(`[KEYED-RACE] into the frame to delete: refused, the result is there with its old text (${r.error ?? "ok"})`, on && r.ok === false && r.failedAt === 2 && kept && binKept && text === "Old" && /part of the result the keyed re-send in ops\[0\] updates .*moved while the batch ran; no delete ran/.test(r.error ?? ""));
+      else ok(`[KEYED-RACE] into a frame that stays: the batch lands (${r.error ?? "ok"})`, on && r.ok === true && kept && !binKept && text === "New");
+    }
+  },
+}, {
   name: "a batch's deletes take at most 500 existing layers",
   async run() {
     const w = await designerWorld();

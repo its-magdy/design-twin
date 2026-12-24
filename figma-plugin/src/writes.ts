@@ -971,6 +971,11 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const nested = nestedNow(structure.deletes, instances);
   const nestedOp = nested ? list[nested.index] : undefined;
   if (nested && nestedOp) return fail(nested.index, nestedOp, new Error(nested.message));
+  // …and so does a keyed result moved into a layer about to go: its re-send would be reported as applied.
+  const still = new Map([...structure.deletes].filter(([, t]) => inDocument(t.node)));
+  const taken = keyedDeleteConflicts(trees.targets, still, new Map())[0];
+  const takenOp = taken ? list[taken.index] : undefined;
+  if (taken && takenOp) return fail(taken.index, takenOp, new Error(taken.message + " (a layer was moved while the batch ran; no delete ran)"));
   // Every delete is checked before the first one runs: a deleted node cannot be brought back, so a check that fails
   // must fail while the batch can still be put back whole.
   for (const [i, t] of structure.deletes) {

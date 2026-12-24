@@ -283,7 +283,9 @@ export function nestedNow(deletes: ReadonlyMap<number, DeleteTarget>, made: Read
     const outer = around(t.node.parent);
     if (outer) return { index, message: "node " + label(t.node) + " is now inside " + label(outer.node) + ", which ops[" + outer.index + "] " + (made.has(index) ? "replaces" : "deletes") + " too" + why + "move it out, or drop one of the two, and send the batch again" };
     const inst = made.get(index);
-    if (!inst || !inDocument(inst)) continue;
+    if (!inst) continue;
+    // Deleted, or gone with a layer it was moved into: removing the layer it stands for would leave neither.
+    if (!inDocument(inst)) return { index, message: "the instance made for " + label(t.node) + " was deleted while the batch ran; no delete ran — send the batch again" };
     const holds = around(inst.parent);
     if (holds) return { index, message: "the instance made for " + label(t.node) + " is now inside " + label(holds.node) + ", which ops[" + holds.index + "] replaces" + why + "send the batch again" };
   }

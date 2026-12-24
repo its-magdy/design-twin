@@ -15163,7 +15163,8 @@
       const outer = around2(t.node.parent);
       if (outer) return { index, message: "node " + label5(t.node) + " is now inside " + label5(outer.node) + ", which ops[" + outer.index + "] " + (made2.has(index) ? "replaces" : "deletes") + " too" + why + "move it out, or drop one of the two, and send the batch again" };
       const inst = made2.get(index);
-      if (!inst || !inDocument(inst)) continue;
+      if (!inst) continue;
+      if (!inDocument(inst)) return { index, message: "the instance made for " + label5(t.node) + " was deleted while the batch ran; no delete ran \u2014 send the batch again" };
       const holds2 = around2(inst.parent);
       if (holds2) return { index, message: "the instance made for " + label5(t.node) + " is now inside " + label5(holds2.node) + ", which ops[" + holds2.index + "] replaces" + why + "send the batch again" };
     }
@@ -21511,6 +21512,10 @@
     const nested = nestedNow(structure.deletes, instances);
     const nestedOp = nested ? list[nested.index] : void 0;
     if (nested && nestedOp) return fail(nested.index, nestedOp, new Error(nested.message));
+    const still = new Map([...structure.deletes].filter(([, t]) => inDocument(t.node)));
+    const taken = keyedDeleteConflicts(trees.targets, still, /* @__PURE__ */ new Map())[0];
+    const takenOp = taken ? list[taken.index] : void 0;
+    if (taken && takenOp) return fail(taken.index, takenOp, new Error(taken.message + " (a layer was moved while the batch ran; no delete ran)"));
     for (const [i, t] of structure.deletes) {
       const op = list[i];
       if (!op) continue;
