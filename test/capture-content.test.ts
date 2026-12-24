@@ -226,9 +226,9 @@ async function cases(browser: Browser): Promise<void> {
       const r = await capture(`<div class="e">${long}</div><div class="e">Fits</div><div class="c">${long} ${long}</div><div class="e"><svg width="16" height="16"></svg>${long}</div>`,
         ".e { width: 120px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .c { width: 120px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }");
       const cut = all(r).filter((p) => p.n.text === long);
-      check(`text cut off with an ellipsis is a truncated text of its box's width (${JSON.stringify(cut.map((p) => [p.n.truncate, p.n.box]))})`, cut.length === 2 && cut.every((p) => p.n.truncate === true && (p.n.box?.w ?? 999) <= 120) && text(r, "Fits")?.n.truncate === undefined);
+      check(`text cut off with an ellipsis is a truncated text of its box's width (${JSON.stringify(cut.map((p) => [p.n.truncate, p.n.box]))})`, cut.length === 2 && cut.every((p) => p.n.truncate === true && p.n.maxLines === 1 && p.n.autoResize === "height" && (p.n.box?.w ?? 999) <= 120) && text(r, "Fits")?.n.truncate === undefined);
       const clamp = text(r, `${long} ${long}`)?.n;
-      check(`…line-clamp: 2 is truncated at two lines (${JSON.stringify([clamp?.truncate, clamp?.box, clamp?.maxLines])})`, clamp?.truncate === true && clamp.maxLines === 2 && near(clamp.box?.h, 48));
+      check(`…line-clamp: 2 is truncated at two lines (${JSON.stringify([clamp?.truncate, clamp?.box, clamp?.maxLines])})`, clamp?.truncate === true && clamp.autoResize === "height" && clamp.maxLines === 2 && near(clamp.box?.h, 48));
     }
 
     console.log("the summary line:");

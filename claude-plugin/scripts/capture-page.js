@@ -5192,6 +5192,7 @@ function captureSpec(doc) {
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, line * t.cut)) };
       n.truncate = true;
       n.maxLines = t.cut;
+      n.autoResize = "height";
       if (!inFlex && origin) {
         n.x = r2(box.x - origin.x);
         n.y = r2(box.y - origin.y);

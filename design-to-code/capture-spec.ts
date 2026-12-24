@@ -297,6 +297,8 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, line * t.cut)) };
       n.truncate = true;
       n.maxLines = t.cut;
+      // Figma keeps no maxLines on a fixed box, and then wraps the text into it without an ellipsis (seen live)
+      n.autoResize = "height";
       if (!inFlex && origin) { n.x = r2(box.x - origin.x); n.y = r2(box.y - origin.y); }
       return n;
     }
