@@ -15,8 +15,322 @@ import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { parseArgs as parseArgs2 } from "node:util";
 import { setTimeout as sleep7 } from "node:timers/promises";
 
+// bridge/src/hex-color.ts
+function formatHex(c) {
+  const to = (x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, "0");
+  const a = Math.round(c.a * 255);
+  return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
+}
+
+// design-to-code/color.ts
+var HEX = /^#?([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+function normHex(v) {
+  if (typeof v !== "string") return null;
+  const g = HEX.exec(v.trim())?.[1];
+  if (g === void 0) return null;
+  const h = g.toLowerCase();
+  return "#" + (h.length <= 4 ? h.split("").map((c) => c + c).join("") : h);
+}
+function colorKey(v) {
+  const h = normHex(v);
+  return h === null ? null : h.length === 7 ? h + "ff" : h;
+}
+function parseHex(v) {
+  const k = colorKey(v);
+  if (k === null) return null;
+  const n = (i) => parseInt(k.slice(i, i + 2), 16);
+  return { r: n(1), g: n(3), b: n(5), a: n(7) / 255 };
+}
+var NUM = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?";
+var PCT = `${NUM}%`;
+var CH = `${NUM}%?`;
+var CH_OR_NONE = `(?:${CH}|none)`;
+var legacy = (ch) => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
+var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
+var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var comp = (x, pct2) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct2 : Number(x);
+var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
+var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
+function parseCssColor(v) {
+  if (typeof v !== "string") return null;
+  const t = v.trim().toLowerCase();
+  if (t === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+  if (t.startsWith("#")) return parseHex(t);
+  const leg = RGB_LEGACY.exec(t);
+  const rgb = leg ? leg[1] !== void 0 ? leg.slice(1, 5) : leg.slice(5, 9) : RGB_MODERN.exec(t)?.slice(1, 5);
+  if (rgb) {
+    const ch = (x) => clamp(comp(x, 255), 255);
+    const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const ok = OK.exec(t);
+  if (ok) {
+    const L = comp(ok[2], 1);
+    let a, b;
+    if (ok[1] === "oklab") {
+      a = comp(ok[3], 0.4);
+      b = comp(ok[4], 0.4);
+    } else {
+      const C = comp(ok[3], 0.4), h = comp(ok[4], 1) * Math.PI / 180;
+      a = C * Math.cos(h);
+      b = C * Math.sin(h);
+    }
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const enc = (c2) => Math.round(255 * clamp(c2 <= 31308e-7 ? 12.92 * c2 : 1.055 * c2 ** (1 / 2.4) - 0.055, 1));
+    const c = {
+      r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
+      g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
+      b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
+      a: alphaOf(ok[5])
+    };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const srgb = SRGB.exec(t);
+  if (srgb) {
+    const ch = (x) => Math.round(clamp(comp(x, 1) * 255, 255));
+    const c = { r: ch(srgb[1]), g: ch(srgb[2]), b: ch(srgb[3]), a: alphaOf(srgb[4]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  return null;
+}
+
+// design-to-code/verify-shared.ts
+var TOLERANCE = {
+  fontSize: 0.5,
+  // a browser rounds; a different token does not
+  fontWeight: 0,
+  // 500 vs 600 is a different style, never a rendering artifact
+  lineHeight: 2,
+  // normal/unitless line-heights and font-metric rounding genuinely differ
+  letterSpacing: 0.2,
+  radius: 0.5,
+  padding: 1,
+  gap: 1,
+  // 1, not 2: a 2px box error is exactly a border put on the wrong side of the box — the filter button
+  // measured 111.83×38 against 110×36, which an inclusive 2px tolerance would let through.
+  size: 1,
+  // Frame-relative x/y. Loose enough for sub-pixel layout and a glyph's side-bearing, tight enough that
+  // a column 18.94px out of place or a bar 130px below the frame cannot hide.
+  position: 2,
+  opacity: 0.02,
+  // a stroke's own tolerance, inclusive — a lost 1px border (1 → 0) is a delta; the padding tolerance (1) would let it pass
+  stroke: 0.5,
+  // a fixed/fill-width TEXT's INK width (renderBox.w) against a Range's width (the layout advance box,
+  // side bearings included). Empirical: hand-written textBox.w − renderBox.w was −0.63..+2.41 px (p5..p95, n=157)
+  // in the field runs. Known miss: heavy italics/overhang can exceed it.
+  textInk: 3
+};
+function normColor(v) {
+  if (v == null) return null;
+  const s = String(v).trim().toLowerCase();
+  const key = colorKey(s);
+  if (key) return key;
+  const c = parseCssColor(s);
+  if (c === null) return s;
+  if (c.a === 0) return "transparent";
+  return colorKey(formatHex(c)) ?? s;
+}
+var WEIGHTS = {
+  thin: 100,
+  extralight: 200,
+  ultralight: 200,
+  light: 300,
+  normal: 400,
+  regular: 400,
+  book: 400,
+  medium: 500,
+  semibold: 600,
+  demibold: 600,
+  bold: 700,
+  extrabold: 800,
+  ultrabold: 800,
+  black: 900,
+  heavy: 900
+};
+function normWeight(v) {
+  if (v == null) return null;
+  if (typeof v === "number") return v;
+  const s = String(v).trim();
+  if (/^\d+(?:\.\d+)?$/.test(s)) return Number(s);
+  const name = s.toLowerCase().replace(/[^a-z]/g, "");
+  const key = name === "italic" || name === "oblique" ? "regular" : name.replace(/(italic|oblique)$/, "");
+  return WEIGHTS[key] != null ? WEIGHTS[key] : null;
+}
+function normFamily(v) {
+  if (v == null) return null;
+  const s = String(v).trim();
+  const q = s[0];
+  if (q === '"' || q === "'") {
+    let out = "";
+    for (let i = 1; i < s.length; i++) {
+      const c = s[i];
+      if (c === "\\" && i + 1 < s.length) {
+        out += s[++i];
+        continue;
+      }
+      if (c === q) return out.trim().toLowerCase();
+      out += c;
+    }
+    return out.trim().toLowerCase();
+  }
+  return (s.split(",")[0] ?? "").trim().toLowerCase();
+}
+var PAD_SIDES = ["top", "right", "bottom", "left"];
+var scaleText = (n) => `${Math.round(n * 1e4) / 1e4}x`;
+var BOX_RULES = ["leaf", "inline"];
+var ASSET_IDENTITY = "asset identity";
+var CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"];
+var field = (key, label, tol, extra = {}) => ({ spec: key, label, measured: key, census: key, parse: tol !== null && !extra.parse ? "px" : "norm", compare: "field", tol, ...extra });
+var PROPERTIES = [
+  { key: "fontFamily", norm: normFamily, typography: true, applies: [], shapes: [field("fontFamily", "font-family", null)] },
+  { key: "fontSize", unit: "px", high: true, typography: true, applies: [], shapes: [field("fontSize", "font-size", TOLERANCE.fontSize, { nonNegative: true, paints: true })] },
+  { key: "fontWeight", norm: normWeight, high: true, typography: true, applies: [], shapes: [field("fontWeight", "font-weight", TOLERANCE.fontWeight, { parse: "norm" })] },
+  { key: "lineHeight", unit: "px", typography: true, applies: [], shapes: [field("lineHeight", "line-height", TOLERANCE.lineHeight, { nonNegative: true })] },
+  { key: "letterSpacing", unit: "px", typography: true, applies: [], shapes: [field("letterSpacing", "letter-spacing", TOLERANCE.letterSpacing)] },
+  { key: "color", norm: normColor, high: true, colour: true, typography: true, applies: ["drawnState"], shapes: [field("color", "color", null, { paints: true })] },
+  { key: "backgroundColor", norm: normColor, high: true, colour: true, applies: ["drawnState", "leaf"], shapes: [field("backgroundColor", "background", null, { paints: true })] },
+  { key: "fill", norm: normColor, high: true, colour: true, pixels: true, applies: ["drawnState"], shapes: [field("fill", "fill (SVG paint)", null, { paints: true, doc: "an SVG's paint" })] },
+  {
+    key: "placeholderColor",
+    norm: normColor,
+    high: true,
+    colour: true,
+    optional: true,
+    applies: ["drawnState"],
+    shapes: [field("placeholderColor", "placeholder colour", null, {
+      doc: "the ::placeholder colour",
+      absentWhy: "a ::placeholder colour is not readable from getComputedStyle(el) \u2014 report placeholderColor to have it checked"
+    })]
+  },
+  { key: "borderColor", norm: normColor, colour: true, applies: ["drawnState", "leaf"], shapes: [field("borderColor", "border-color", null, { paints: true })] },
+  // one border width, or four sides (a divider with only a bottom stroke) — read off a border, or a ring (box-shadow/outline)
+  { key: "border", unit: "px", applies: ["leaf"], shapes: [
+    field("borderWidth", "border-width", TOLERANCE.stroke, { nonNegative: true, paints: true }),
+    {
+      spec: "borderWidths",
+      label: "border-width",
+      parts: PAD_SIDES,
+      measured: "borderWidths",
+      census: "borderWidths",
+      parse: "sides",
+      compare: "sides",
+      tol: TOLERANCE.stroke,
+      as: "px border widths [t,r,b,l]",
+      noun: "a border width",
+      doc: "[t,r,b,l] \u2014 a ring's sides when it draws the stroke",
+      paints: true
+    }
+  ] },
+  // one radius, or four unequal corners (a table header rounded only at the top) — both read off borderRadius
+  { key: "radius", unit: "px", applies: [...BOX_RULES, "rowTag"], shapes: [
+    field("borderRadius", "border-radius", TOLERANCE.radius, { parse: "corners", as: "a px radius", noun: "a radius", doc: "number | [tl,tr,br,bl]", paints: true }),
+    {
+      spec: "radiusCorners",
+      label: "border-radius",
+      parts: CORNERS,
+      measured: "borderRadius",
+      census: "borderRadius",
+      parse: "corners",
+      compare: "corners",
+      tol: TOLERANCE.radius,
+      as: "a px radius",
+      noun: "a radius",
+      paints: true
+    }
+  ] },
+  { key: "gap", unit: "px", applies: ["leaf", "tableGap"], shapes: [field("gap", "gap", TOLERANCE.gap, { read: "gapVisual", nonNegative: true })] },
+  { key: "width", unit: "px", box: true, applies: [...BOX_RULES, "textDiffers", "textBoxAbsent", "textOnContainer"], shapes: [
+    field("width", "width (text ink)", TOLERANCE.textInk, { when: "textInk", read: "textBox", nonNegative: true }),
+    field("width", "width", TOLERANCE.size, { read: "textBox", nonNegative: true })
+  ] },
+  { key: "height", unit: "px", box: true, applies: [...BOX_RULES, "textOnContainer", "textHeight"], shapes: [field("height", "height", TOLERANCE.size, { nonNegative: true })] },
+  { key: "x", unit: "px", box: true, applies: [...BOX_RULES, "textDiffers", "textBoxAbsent", "textOnContainer"], shapes: [field("x", "x (frame-relative)", TOLERANCE.position, { read: "textBox" })] },
+  { key: "y", unit: "px", box: true, applies: [...BOX_RULES, "textOnContainer"], shapes: [field("y", "y (frame-relative)", TOLERANCE.position)] },
+  { key: "opacity", applies: ["revealed"], shapes: [field("opacity", "opacity", TOLERANCE.opacity, { nonNegative: true, paints: true })] },
+  // a fixed-width TEXT's box in a parent that hugs its width: the width of the text's own element
+  {
+    key: "textBoxWidth",
+    unit: "px",
+    applies: ["boxOnContainer"],
+    shapes: [{ spec: "boxWidth", label: "width (text box)", measured: "width", census: "width", parse: "px", compare: "textBox", tol: TOLERANCE.size, nonNegative: true }]
+  },
+  {
+    key: "padding",
+    unit: "px",
+    applies: ["tableRow", ...BOX_RULES],
+    shapes: [{ spec: "padding", label: "padding", measured: "padding", census: "padding", parse: "sides", compare: "padding", tol: TOLERANCE.padding, as: "px padding [t,r,b,l]", noun: "padding", doc: "[t,r,b,l]" }]
+  },
+  { key: "placeholderText", applies: [], shapes: [{
+    spec: "placeholderText",
+    label: "placeholder text",
+    measured: "placeholderText",
+    census: "placeholderText",
+    parse: "string",
+    compare: "placeholder",
+    tol: null,
+    doc: "el.placeholder",
+    absentWhy: "this layer is an input placeholder: report el.placeholder as placeholderText (textContent of an empty input is '')",
+    paints: true
+  }] },
+  { key: "text", applies: [], shapes: [{
+    spec: "text",
+    label: "text",
+    measured: "text",
+    census: "text",
+    parse: "string",
+    compare: "copy",
+    tol: null,
+    absent: "unlisted",
+    nullWhy: "the probe reported text: null \u2014 an element with child elements still has text; report its textContent",
+    paints: true
+  }] },
+  // the exported file this node draws: never a CSS property, so a probe that cannot say leaves it unverified, not unmeasured
+  { key: "assetIdentity", optional: true, applies: [], shapes: [{
+    spec: "assetIdentity",
+    label: ASSET_IDENTITY,
+    measured: "assetIdentity",
+    census: "assetIdentity",
+    parse: "string",
+    compare: "asset",
+    tol: null,
+    doc: "{from, src?, id?, why?} \u2014 what draws the node and its content identity (content-hash.ts assetIdentity)",
+    absentWhy: "the probe did not report which file this node draws (a native or hand-written measurement) \u2014 compare the asset by eye"
+  }] }
+];
+var SHAPES = PROPERTIES.flatMap((p) => p.shapes.map((s) => ({ p, s })));
+var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
+var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
+  key: s.spec,
+  tol: s.tol,
+  ...p.norm ? { norm: p.norm } : {},
+  label: s.label,
+  ...p.unit ? { unit: p.unit } : {},
+  ...p.high ? { high: true } : {},
+  ...p.colour ? { colour: true } : {},
+  ...p.box ? { box: true } : {},
+  ...p.optional ? { optional: true } : {}
+}] : []);
+var STYLE_KEYS = [...FIELDS.map((f) => f.key), "borderWidths", "padding", "gapVisual", "text", "tag", "textBox", "placeholderText", "display", "assetIdentity"];
+var STYLE_KEY_SHAPE = {
+  ...Object.fromEntries(SHAPES.flatMap(({ s }) => s.doc ? [[s.measured, s.doc]] : [])),
+  textBox: "{x,w} of a Range over the text",
+  tag: "tagName, lower-case",
+  display: "getComputedStyle(el).display"
+};
+var pctText = (n) => n > 0 && n < 0.05 ? "<0.1" : (Math.round(n * 10) / 10).toFixed(1);
+
 // design-to-code/probe-fonts.ts
 async function renderedFamilies(context, page, paths) {
+  const out = /* @__PURE__ */ new Map();
+  for (const [p, fonts] of await platformFonts(context, page, paths)) {
+    const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+  }
+  return out;
+}
+async function platformFonts(context, page, paths) {
   const out = /* @__PURE__ */ new Map();
   if (!paths.length) return out;
   const s = await context.newCDPSession(page);
@@ -29,8 +343,7 @@ async function renderedFamilies(context, page, paths) {
         const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
         if (!q.nodeId) continue;
         const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
-        const best = [...f.fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-        if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+        out.set(p, f.fonts);
       } catch {
       }
     }
@@ -38,6 +351,59 @@ async function renderedFamilies(context, page, paths) {
     await s.detach().catch(() => void 0);
   }
   return out;
+}
+var plain = (f) => f.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+var STAND_INS = {
+  arial: ["liberationsans", "arimo", "helvetica"],
+  helvetica: ["liberationsans", "arimo", "arial", "nimbussans", "texgyreheros"],
+  timesnewroman: ["liberationserif", "tinos", "times"],
+  times: ["liberationserif", "tinos", "timesnewroman", "nimbusroman"],
+  couriernew: ["liberationmono", "cousine", "courier"]
+};
+var GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/;
+var covers = (f, cp) => !f.unicodeRange || f.unicodeRange.split(",").some((r) => {
+  const m = /^\s*u\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(r), from = m?.[1];
+  return from !== void 0 && cp >= parseInt(from.replace(/\?/g, "0"), 16) && cp <= parseInt(m?.[2] ?? from.replace(/\?/g, "f"), 16);
+});
+function facesOfStyle(faces, style) {
+  const slanted = (s) => /^(italic|oblique)/.test(s ?? ""), own = faces.filter((f) => slanted(f.style) === slanted(style));
+  return own.length ? own : faces;
+}
+function facesOfWeight(faces, weight) {
+  if (weight === null) return faces;
+  const range = (f) => {
+    const [a = 400, b = a] = (f.weight ?? "400").split(/\s+/).map((v) => v === "normal" ? 400 : v === "bold" ? 700 : Number(v));
+    return [Math.min(a, b), Math.max(a, b)];
+  };
+  const rank = (f) => {
+    const [lo, hi] = range(f);
+    if (weight >= lo && weight <= hi) return 0;
+    if (lo > weight) return weight >= 400 && weight <= 500 && lo <= 500 ? lo - weight : (weight > 500 ? 0 : 2e3) + lo - weight;
+    return (weight > 500 ? 2e3 : 1e3) + weight - hi;
+  };
+  const best = Math.min(...faces.map(rank));
+  return faces.filter((f) => rank(f) === best);
+}
+function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal") {
+  const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
+  const want = plain(family), css = normFamily(family) ?? "";
+  if (!fonts.length || GENERIC.test(css)) return null;
+  const named = (d) => {
+    const got = plain(d.familyName);
+    return got !== "" && (got.startsWith(want) || want.startsWith(got) || (STAND_INS[want] ?? []).includes(got));
+  };
+  const others = fonts.filter((d) => !named(d));
+  if (!others.length) return null;
+  const chars = [...new Set(text)].filter((c) => c.trim() !== "").map((c) => c.codePointAt(0) ?? 0);
+  const own = facesOfWeight(facesOfStyle(faces.filter((f) => normFamily(f.family) === css), style), weight);
+  const has = (status, cp) => own.some((f) => f.status === status && covers(f, cp));
+  const by = [...new Set(others.map((d) => d.familyName))].join(", ");
+  if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
+  if (others.length < fonts.length) return null;
+  if (fonts.some((d) => d.isCustomFont)) return own.length ? null : { family: by, why: "missing" };
+  if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
+  if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };
+  return own.length ? null : { family: by, why: "missing" };
 }
 
 // design-to-code/probe-page.ts
@@ -70,6 +436,57 @@ function collectCandidates(input) {
     for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) d++;
     return el === document.body ? 0 : d + 1;
   };
+  const css = (e, prop) => getComputedStyle(e).getPropertyValue(prop).trim();
+  const memo = /* @__PURE__ */ new Map();
+  const emptyClip = (e) => {
+    const known = memo.get(e);
+    if (known !== void 0) return known;
+    const zero = e !== document.body && e !== document.documentElement && (e.clientWidth === 0 || e.clientHeight === 0) && /^(block|flow-root|flex|grid|list-item|table-cell|inline-(block|flex|grid))$/.test(css(e, "display")) && (e.clientWidth === 0 && css(e, "overflow-x") !== "visible" || e.clientHeight === 0 && css(e, "overflow-y") !== "visible") && !(css(e, "overflow-x") === "clip" && css(e, "overflow-y") === "clip" && parseFloat(css(e, "overflow-clip-margin").replace(/^[a-z-]+\s+/, "")) > 0);
+    memo.set(e, zero);
+    return zero;
+  };
+  const holds = (e) => ["transform", "translate", "rotate", "scale", "perspective", "filter", "backdrop-filter"].some((k) => {
+    const v = css(e, k);
+    return v !== "" && v !== "none";
+  }) || /\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/.test(css(e, "will-change")) || /\b(layout|paint|strict|content)\b/.test(css(e, "contain"));
+  const inTopLayer = (e) => e.matches(":modal, :popover-open");
+  const clippedAway = (el) => {
+    let pos = css(el, "position");
+    if (inTopLayer(el)) return false;
+    for (let p = dt.parent(el); p; p = dt.parent(p)) {
+      if (css(p, "display") === "contents") continue;
+      const own = css(p, "position");
+      if (!(pos === "fixed" && !holds(p) || pos === "absolute" && own === "static" && !holds(p))) {
+        if (emptyClip(p)) return true;
+        pos = own;
+      }
+      if (inTopLayer(p)) return false;
+    }
+    return false;
+  };
+  const faint = (el) => {
+    for (let p = el; p; p = dt.parent(p)) {
+      if (css(p, "display") !== "contents" && Number(css(p, "opacity")) === 0 && css(p, "opacity") !== "") return true;
+      if (inTopLayer(p)) return false;
+    }
+    return false;
+  };
+  const overlays = (el) => {
+    const parent = el.parentElement;
+    if (!parent || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || faint(parent)) return false;
+    const r = el.getBoundingClientRect();
+    const meets = (e) => {
+      const q2 = e.getBoundingClientRect();
+      return q2.width > 0 && q2.height > 0 && q2.x < r.right && q2.right > r.x && q2.y < r.bottom && q2.bottom > r.y;
+    };
+    const generated = (e) => ["::before", "::after"].some((ps) => {
+      const s = getComputedStyle(e, ps), v = (k) => s.getPropertyValue(k).trim();
+      return !/^(none|normal)?$/.test(v("content")) && v("display") !== "none" && v("visibility") === "visible" && Number(v("opacity")) !== 0 && (!/^(["'])\s*\1$/.test(v("content")) || alphaOf2(v("background-color")) > 0 || !/^(none)?$/.test(v("background-image")) || !/^(none)?$/.test(v("box-shadow")) || ["top", "right", "bottom", "left"].some((k) => parseFloat(v(`border-${k}-width`)) > 0 && alphaOf2(v(`border-${k}-color`)) > 0));
+    });
+    if (generated(parent) || Array.from(parent.querySelectorAll("*")).some((e) => e !== el && dt.visible(e) && !faint(e) && (meets(e) || generated(e)))) return true;
+    const q = parent.getBoundingClientRect();
+    return Math.abs(q.width - r.width) <= 8 && Math.abs(q.height - r.height) <= 8 && (alphaOf2(css(parent, "background-color")) > 0 || !/^(none)?$/.test(css(parent, "background-image")) || parseFloat(css(parent, "border-top-width")) > 0 && alphaOf2(css(parent, "border-top-color")) > 0);
+  };
   const cand = (el, withRange) => {
     const r = el.getBoundingClientRect();
     let rangeRect = null;
@@ -85,6 +502,7 @@ function collectCandidates(input) {
       if (v !== null) tagged2.push(v);
     }
     const box = el.getClientRects().length > 0;
+    const opacity0 = box && faint(el);
     return {
       path: pathOf(el),
       tag: el.tagName.toLowerCase(),
@@ -98,7 +516,10 @@ function collectCandidates(input) {
         zeroSize: r.width === 0 || r.height === 0,
         inClosedDialog: el.closest("dialog:not([open])") !== null,
         inert: el.closest("[inert]") !== null,
-        opacity0: box && !el.checkVisibility({ opacityProperty: true }),
+        opacity0,
+        clipped: box && clippedAway(el),
+        collapsed: box && emptyClip(el),
+        ...opacity0 && overlays(el) ? { overlay: true } : {},
         ariaHidden: el.closest('[aria-hidden="true"]') !== null
       },
       taggedAncestors: tagged2,
@@ -108,13 +529,13 @@ function collectCandidates(input) {
     };
   };
   let ctx = null;
-  const alphaOf2 = (css) => {
-    const m = /^rgba?\(([^)]*)\)$/.exec(css.trim());
+  const alphaOf2 = (css2) => {
+    const m = /^rgba?\(([^)]*)\)$/.exec(css2.trim());
     if (m) {
       const p = (m[1] || "").split(/[\s,/]+/).filter(Boolean);
       return p.length >= 4 ? Number(p[3]) : 1;
     }
-    if (css.trim() === "transparent") return 0;
+    if (css2.trim() === "transparent") return 0;
     if (!ctx) {
       const c = document.createElement("canvas");
       c.width = 1;
@@ -124,7 +545,7 @@ function collectCandidates(input) {
     if (!ctx) return 1;
     ctx.clearRect(0, 0, 1, 1);
     ctx.fillStyle = "#000";
-    ctx.fillStyle = css;
+    ctx.fillStyle = css2;
     ctx.fillRect(0, 0, 1, 1);
     return (ctx.getImageData(0, 0, 1, 1).data[3] ?? 255) / 255;
   };
@@ -606,6 +1027,7 @@ function measureElements(input) {
         return o !== null && (o === p || o.tagName.toLowerCase() === "svg");
       };
       const drawn = (p) => p !== root && p.hasAttribute("transform") && root.contains(p);
+      const degrees = ([xx = 1, xy = 0, , yx = 0, yy = 1]) => Math.round(Math.max(Math.abs(Math.atan2(yx, xx)), Math.abs(Math.atan2(-xy, yy))) * 18e4 / Math.PI) / 1e3;
       const seen = (e) => {
         let all = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         for (let p = e; p; p = dt.parent(p)) {
@@ -614,16 +1036,20 @@ function measureElements(input) {
           if (p !== e && (inSvg(p) || s.getPropertyValue("transform-style").trim() !== "preserve-3d")) all = all.map((v, i) => i > 5 ? 0 : v);
           all = mul(own(s, drawn(p)), all);
         }
-        return isTurn(all);
+        return isTurn(all) ? degrees(all) : null;
       };
       if (root.tagName.toLowerCase() !== "svg") return seen(root);
       const parts = Array.from(root.querySelectorAll(`g, a, svg, foreignObject, image, ${SHAPES2}`)).filter((p) => p.closest("defs, clipPath, mask, symbol, pattern") === null);
       if (!parts.some((p) => isTurn(own(getComputedStyle(p), drawn(p))))) return seen(root);
-      return parts.some((p) => p.matches(`image, ${SHAPES2}`) && p.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && seen(p));
+      const by = parts.filter((p) => p.matches(`image, ${SHAPES2}`) && p.checkVisibility({ visibilityProperty: true, opacityProperty: true })).flatMap((p) => {
+        const d = seen(p);
+        return d === null ? [] : [d];
+      });
+      return by.length ? Math.max(...by) : null;
     };
     const assetOf = () => {
       const of = (e) => {
-        const t = turned(e) ? { turned: true } : {};
+        const by = turned(e), t = by !== null ? { turned: true, turnedBy: by } : {};
         return e.tagName.toLowerCase() === "svg" ? { from: "svg", markup: e.outerHTML ?? "", ...t } : { from: "img", src: e.currentSrc || e.src || "", ...t };
       };
       if (tag === "img" || tag === "svg") return of(el);
@@ -809,6 +1235,19 @@ function measureElements(input) {
     }
     return res;
   });
+}
+function declaredFonts(paths) {
+  const out = [];
+  if (document.fonts) document.fonts.forEach((f) => {
+    out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style });
+  });
+  return { faces: out, runs: paths.map((p) => {
+    const el = window.__dt.find(p);
+    return !el ? [] : [el, ...Array.from(el.querySelectorAll("*"))].flatMap((e) => {
+      const c = window.__dt.controlText(e), text = c === null ? window.__dt.ownText(e) : "text" in c ? c.text : "", s = getComputedStyle(e);
+      return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim() }] : [];
+    });
+  }) };
 }
 function freeHoverPoint(arg) {
   const INTERACTIVE = "a, button, input, select, textarea, [role=button], [role=link], [role=checkbox], [tabindex]:not([tabindex='-1'])";
@@ -1463,85 +1902,37 @@ async function registerPathEngine(selectors) {
 }
 var byPath = (page, path18) => page.locator(pathEngine ? `${PATH_ENGINE}=${path18}` : path18);
 
-// bridge/src/hex-color.ts
-function formatHex(c) {
-  const to = (x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, "0");
-  const a = Math.round(c.a * 255);
-  return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
-}
-
-// design-to-code/color.ts
-var HEX = /^#?([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-function normHex(v) {
-  if (typeof v !== "string") return null;
-  const g = HEX.exec(v.trim())?.[1];
-  if (g === void 0) return null;
-  const h = g.toLowerCase();
-  return "#" + (h.length <= 4 ? h.split("").map((c) => c + c).join("") : h);
-}
-function colorKey(v) {
-  const h = normHex(v);
-  return h === null ? null : h.length === 7 ? h + "ff" : h;
-}
-function parseHex(v) {
-  const k = colorKey(v);
-  if (k === null) return null;
-  const n = (i) => parseInt(k.slice(i, i + 2), 16);
-  return { r: n(1), g: n(3), b: n(5), a: n(7) / 255 };
-}
-var NUM = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?";
-var PCT = `${NUM}%`;
-var CH = `${NUM}%?`;
-var CH_OR_NONE = `(?:${CH}|none)`;
-var legacy = (ch) => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
-var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
-var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var comp = (x, pct2) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct2 : Number(x);
-var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
-var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
-function parseCssColor(v) {
-  if (typeof v !== "string") return null;
-  const t = v.trim().toLowerCase();
-  if (t === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
-  if (t.startsWith("#")) return parseHex(t);
-  const leg = RGB_LEGACY.exec(t);
-  const rgb = leg ? leg[1] !== void 0 ? leg.slice(1, 5) : leg.slice(5, 9) : RGB_MODERN.exec(t)?.slice(1, 5);
-  if (rgb) {
-    const ch = (x) => clamp(comp(x, 255), 255);
-    const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+// design-to-code/probe-capture.ts
+async function scrollThrough(arg) {
+  const de = document.documentElement;
+  const body = document.body;
+  const inBody = body !== null && de.scrollHeight <= innerHeight + 1 && body.scrollHeight > body.clientHeight + 1 && body !== document.scrollingElement && /auto|scroll|hidden/.test(getComputedStyle(body).getPropertyValue("overflow-y"));
+  const box = inBody && body ? body : document.scrollingElement || de;
+  const heightNow = () => inBody ? box.scrollHeight : Math.max(de.scrollHeight, body ? body.scrollHeight : 0);
+  const height = heightNow(), view = Math.max(1, inBody ? box.clientHeight : innerHeight);
+  if (height <= view + 1) return { height, reached: height, grew: 0 };
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync("html,body{scroll-snap-type:none!important}");
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  const x = box.scrollLeft, y = box.scrollTop, end = Date.now() + arg.capMs;
+  const frames = () => new Promise((done) => {
+    setTimeout(done, 200);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setTimeout(done, 0);
+      });
+    });
+  });
+  let reached = 0;
+  for (let top = 0; top < height && reached < height && Date.now() < end; top += Math.ceil(view / 2)) {
+    box.scrollTo({ left: x, top, behavior: "instant" });
+    await frames();
+    if (box.scrollTop <= reached + 1) reached = Math.min(height, Math.max(reached, Math.ceil(box.scrollTop) + view));
   }
-  const ok = OK.exec(t);
-  if (ok) {
-    const L = comp(ok[2], 1);
-    let a, b;
-    if (ok[1] === "oklab") {
-      a = comp(ok[3], 0.4);
-      b = comp(ok[4], 0.4);
-    } else {
-      const C = comp(ok[3], 0.4), h = comp(ok[4], 1) * Math.PI / 180;
-      a = C * Math.cos(h);
-      b = C * Math.sin(h);
-    }
-    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-    const enc = (c2) => Math.round(255 * clamp(c2 <= 31308e-7 ? 12.92 * c2 : 1.055 * c2 ** (1 / 2.4) - 0.055, 1));
-    const c = {
-      r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
-      g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
-      b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
-      a: alphaOf(ok[5])
-    };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
-  }
-  const srgb = SRGB.exec(t);
-  if (srgb) {
-    const ch = (x) => Math.round(clamp(comp(x, 1) * 255, 255));
-    const c = { r: ch(srgb[1]), g: ch(srgb[2]), b: ch(srgb[3]), a: alphaOf(srgb[4]) };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
-  }
-  return null;
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+  box.scrollTo({ left: x, top: y, behavior: "instant" });
+  await frames();
+  return { height, reached, grew: Math.max(0, heightNow() - height) };
 }
 
 // design-to-code/content-hash.ts
@@ -1724,9 +2115,19 @@ function buildPool(collect, specs, expectedIds, frames, primaryFrameId) {
 }
 function textUsable(c, spec) {
   const f = c.flags;
-  return f.box && f.visible && !f.zeroSize && !f.inClosedDialog && !f.inert && (!f.opacity0 || spec.drawnState !== void 0);
+  return f.box && f.visible && !f.zeroSize && !f.inClosedDialog && !f.inert && (spec.drawnState !== void 0 || !(f.opacity0 || f.clipped || f.collapsed));
 }
 var tagVisible = (c) => c.flags.box && c.flags.visible && !c.flags.inClosedDialog;
+var shows = (c, spec) => tagVisible(c) && (spec.drawnState !== void 0 || spec.unseen === true || spec.opacity === 0 || !fadedOrClipped(c, spec));
+var fadedOrClipped = (c, spec) => c.flags.opacity0 && c.flags.overlay !== true || c.flags.clipped || spec.type === "TEXT" && c.flags.collapsed;
+var notShowing = (specs, tagged) => {
+  const byTag = /* @__PURE__ */ new Map();
+  for (const c of tagged) if (c.dt !== null && tagVisible(c)) getOrInit(byTag, c.dt, () => []).push(c);
+  return specs.filter((s) => {
+    const hits = byTag.get(s.nodeId);
+    return hits !== void 0 && !hits.some((c) => shows(c, s));
+  }).map((s) => s.nodeId);
+};
 var hiddenWhy = (cs) => {
   const n = (p) => cs.filter(p).length;
   const parts = [
@@ -1735,10 +2136,12 @@ var hiddenWhy = (cs) => {
     [n((c) => c.flags.box && !c.flags.visible), "visibility hidden"],
     [n((c) => c.flags.inert), "inert"],
     [n((c) => c.flags.zeroSize), "0\xD70"],
-    [n((c) => c.flags.opacity0), "opacity 0"]
+    [n((c) => c.flags.opacity0), "opacity 0"],
+    [n((c) => c.flags.clipped || c.flags.collapsed), "in a collapsed box that clips it (no height or width, overflow hidden)"]
   ];
   return parts.filter(([k]) => k > 0).map(([k, w]) => `${k} ${w}`).join(", ");
 };
+var hiddenTag = (id, hits) => `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})`;
 function frameOfSpec(spec, pool) {
   const id = spec.frameId ?? pool.primaryFrameId;
   return { id, frame: id === null ? null : pool.frames.get(id) ?? null };
@@ -1749,11 +2152,12 @@ function chooseMatch(spec, pool, opts) {
   if (frameId !== null && frame === null) return { nodeId: id, why: `frame ${frameId} not rendered (no data-dt-node="${frameId}" and no element of its size that paints)` };
   if (frame && id === frame.nodeId) {
     const hits2 = pool.byTag.get(id) || [];
-    return { nodeId: id, matchedBy: frame.via === "tag" ? "tag" : "frame", selector: frame.selector, ...frame.via === "tag" ? { selectorCount: hits2.length } : {}, path: frame.path, cand: hits2.find(tagVisible) ?? null };
+    if (frame.via === "tag" && hits2.some(tagVisible) && !hits2.some((c) => shows(c, spec))) return { nodeId: id, why: hiddenTag(id, hits2) };
+    return { nodeId: id, matchedBy: frame.via === "tag" ? "tag" : "frame", selector: frame.selector, ...frame.via === "tag" ? { selectorCount: hits2.length } : {}, path: frame.path, cand: hits2.find((c) => shows(c, spec)) ?? null };
   }
   const hits = pool.byTag.get(id) || [];
   if (hits.length) {
-    const vis = hits.find(tagVisible) ?? (spec.drawnState !== void 0 ? hits.find((c) => c.flags.box && !c.flags.inClosedDialog) : void 0);
+    const vis = hits.find((c) => shows(c, spec)) ?? (spec.drawnState !== void 0 ? hits.find((c) => c.flags.box && !c.flags.inClosedDialog) : void 0);
     if (vis) return { nodeId: id, matchedBy: "tag", selector: vis.mapped ? vis.path : attrSelector(id), selectorCount: hits.length, path: vis.path, cand: vis };
     const first = hits.find((c) => !c.flags.inClosedDialog);
     if (spec.drawnState === "hover" && first) {
@@ -1762,17 +2166,17 @@ function chooseMatch(spec, pool, opts) {
         if (anc) return { nodeId: id, matchedBy: "tag", selector: first.mapped ? first.path : attrSelector(id), selectorCount: hits.length, path: first.path, cand: first, hoverVia: anc.path };
       }
     }
-    return { nodeId: id, why: `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none rendered (${hiddenWhy(hits)})` };
+    return { nodeId: id, why: hiddenTag(id, hits) };
   }
   const sfx = idSuffix(id);
   if (sfx !== null) {
-    const shared = (pool.bySuffix.get(sfx) || []).filter(tagVisible);
+    const shared = (pool.bySuffix.get(sfx) || []).filter((c) => shows(c, spec));
     const only = shared.length === 1 ? shared[0] : void 0;
     if (only && only.dt !== null) return { nodeId: id, matchedBy: "tag-shared-path", selector: attrSelector(only.dt), selectorCount: 1, path: only.path, cand: only };
   }
   const aliases = [...new Set(spec.aliases || [])].filter((a) => a !== id && !pool.expectedIds.has(a));
   if (aliases.length) {
-    const hitsA = aliases.flatMap((a) => (pool.byTag.get(a) || []).filter(tagVisible));
+    const hitsA = aliases.flatMap((a) => (pool.byTag.get(a) || []).filter((c) => shows(c, spec)));
     const onlyA = hitsA.length === 1 ? hitsA[0] : void 0;
     if (onlyA && onlyA.dt !== null) return { nodeId: id, matchedBy: "tag-alias", selector: attrSelector(onlyA.dt), selectorCount: 1, path: onlyA.path, cand: onlyA };
     if (hitsA.length > 1) {
@@ -1914,7 +2318,7 @@ async function identifyAssets(nodes, read2) {
   const settle2 = async (styles) => {
     const raw = styles?.assetIdentity;
     if (!styles || !raw) return;
-    const turned = raw.turned === true ? { turned: true } : {};
+    const turned = raw.turned === true ? { turned: true, ...typeof raw.turnedBy === "number" ? { turnedBy: raw.turnedBy } : {} } : {};
     if (raw.from === "svg") {
       const id = svgIdentity(String(raw.markup ?? ""));
       styles.assetIdentity = { from: "svg", ...id !== null ? { id } : { why: NO_DRAWING }, ...turned };
@@ -1983,231 +2387,6 @@ function census(nodes, notMeasured) {
   for (const n of nodes) if (isMatchedBy(n.matchedBy)) c[KEY[n.matchedBy]]++;
   return c;
 }
-
-// design-to-code/verify-shared.ts
-var TOLERANCE = {
-  fontSize: 0.5,
-  // a browser rounds; a different token does not
-  fontWeight: 0,
-  // 500 vs 600 is a different style, never a rendering artifact
-  lineHeight: 2,
-  // normal/unitless line-heights and font-metric rounding genuinely differ
-  letterSpacing: 0.2,
-  radius: 0.5,
-  padding: 1,
-  gap: 1,
-  // 1, not 2: a 2px box error is exactly a border put on the wrong side of the box — the filter button
-  // measured 111.83×38 against 110×36, which an inclusive 2px tolerance would let through.
-  size: 1,
-  // Frame-relative x/y. Loose enough for sub-pixel layout and a glyph's side-bearing, tight enough that
-  // a column 18.94px out of place or a bar 130px below the frame cannot hide.
-  position: 2,
-  opacity: 0.02,
-  // a stroke's own tolerance, inclusive — a lost 1px border (1 → 0) is a delta; the padding tolerance (1) would let it pass
-  stroke: 0.5,
-  // a fixed/fill-width TEXT's INK width (renderBox.w) against a Range's width (the layout advance box,
-  // side bearings included). Empirical: hand-written textBox.w − renderBox.w was −0.63..+2.41 px (p5..p95, n=157)
-  // in the field runs. Known miss: heavy italics/overhang can exceed it.
-  textInk: 3
-};
-function normColor(v) {
-  if (v == null) return null;
-  const s = String(v).trim().toLowerCase();
-  const key = colorKey(s);
-  if (key) return key;
-  const c = parseCssColor(s);
-  if (c === null) return s;
-  if (c.a === 0) return "transparent";
-  return colorKey(formatHex(c)) ?? s;
-}
-var WEIGHTS = {
-  thin: 100,
-  extralight: 200,
-  ultralight: 200,
-  light: 300,
-  normal: 400,
-  regular: 400,
-  book: 400,
-  medium: 500,
-  semibold: 600,
-  demibold: 600,
-  bold: 700,
-  extrabold: 800,
-  ultrabold: 800,
-  black: 900,
-  heavy: 900
-};
-function normWeight(v) {
-  if (v == null) return null;
-  if (typeof v === "number") return v;
-  const s = String(v).trim();
-  if (/^\d+(?:\.\d+)?$/.test(s)) return Number(s);
-  const name = s.toLowerCase().replace(/[^a-z]/g, "");
-  const key = name === "italic" || name === "oblique" ? "regular" : name.replace(/(italic|oblique)$/, "");
-  return WEIGHTS[key] != null ? WEIGHTS[key] : null;
-}
-function normFamily(v) {
-  if (v == null) return null;
-  const s = String(v).trim();
-  const q = s[0];
-  if (q === '"' || q === "'") {
-    let out = "";
-    for (let i = 1; i < s.length; i++) {
-      const c = s[i];
-      if (c === "\\" && i + 1 < s.length) {
-        out += s[++i];
-        continue;
-      }
-      if (c === q) return out.trim().toLowerCase();
-      out += c;
-    }
-    return out.trim().toLowerCase();
-  }
-  return (s.split(",")[0] ?? "").trim().toLowerCase();
-}
-var PAD_SIDES = ["top", "right", "bottom", "left"];
-var scaleText = (n) => `${Math.round(n * 1e4) / 1e4}x`;
-var BOX_RULES = ["leaf", "inline"];
-var ASSET_IDENTITY = "asset identity";
-var CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"];
-var field = (key, label, tol, extra = {}) => ({ spec: key, label, measured: key, census: key, parse: tol !== null && !extra.parse ? "px" : "norm", compare: "field", tol, ...extra });
-var PROPERTIES = [
-  { key: "fontFamily", norm: normFamily, typography: true, applies: [], shapes: [field("fontFamily", "font-family", null)] },
-  { key: "fontSize", unit: "px", high: true, typography: true, applies: [], shapes: [field("fontSize", "font-size", TOLERANCE.fontSize, { nonNegative: true, paints: true })] },
-  { key: "fontWeight", norm: normWeight, high: true, typography: true, applies: [], shapes: [field("fontWeight", "font-weight", TOLERANCE.fontWeight, { parse: "norm" })] },
-  { key: "lineHeight", unit: "px", typography: true, applies: [], shapes: [field("lineHeight", "line-height", TOLERANCE.lineHeight, { nonNegative: true })] },
-  { key: "letterSpacing", unit: "px", typography: true, applies: [], shapes: [field("letterSpacing", "letter-spacing", TOLERANCE.letterSpacing)] },
-  { key: "color", norm: normColor, high: true, colour: true, typography: true, applies: ["drawnState"], shapes: [field("color", "color", null, { paints: true })] },
-  { key: "backgroundColor", norm: normColor, high: true, colour: true, applies: ["drawnState", "leaf"], shapes: [field("backgroundColor", "background", null, { paints: true })] },
-  { key: "fill", norm: normColor, high: true, colour: true, pixels: true, applies: ["drawnState"], shapes: [field("fill", "fill (SVG paint)", null, { paints: true, doc: "an SVG's paint" })] },
-  {
-    key: "placeholderColor",
-    norm: normColor,
-    high: true,
-    colour: true,
-    optional: true,
-    applies: ["drawnState"],
-    shapes: [field("placeholderColor", "placeholder colour", null, {
-      doc: "the ::placeholder colour",
-      absentWhy: "a ::placeholder colour is not readable from getComputedStyle(el) \u2014 report placeholderColor to have it checked"
-    })]
-  },
-  { key: "borderColor", norm: normColor, colour: true, applies: ["drawnState", "leaf"], shapes: [field("borderColor", "border-color", null, { paints: true })] },
-  // one border width, or four sides (a divider with only a bottom stroke) — read off a border, or a ring (box-shadow/outline)
-  { key: "border", unit: "px", applies: ["leaf"], shapes: [
-    field("borderWidth", "border-width", TOLERANCE.stroke, { nonNegative: true, paints: true }),
-    {
-      spec: "borderWidths",
-      label: "border-width",
-      parts: PAD_SIDES,
-      measured: "borderWidths",
-      census: "borderWidths",
-      parse: "sides",
-      compare: "sides",
-      tol: TOLERANCE.stroke,
-      as: "px border widths [t,r,b,l]",
-      noun: "a border width",
-      doc: "[t,r,b,l] \u2014 a ring's sides when it draws the stroke",
-      paints: true
-    }
-  ] },
-  // one radius, or four unequal corners (a table header rounded only at the top) — both read off borderRadius
-  { key: "radius", unit: "px", applies: [...BOX_RULES, "rowTag"], shapes: [
-    field("borderRadius", "border-radius", TOLERANCE.radius, { parse: "corners", as: "a px radius", noun: "a radius", doc: "number | [tl,tr,br,bl]", paints: true }),
-    {
-      spec: "radiusCorners",
-      label: "border-radius",
-      parts: CORNERS,
-      measured: "borderRadius",
-      census: "borderRadius",
-      parse: "corners",
-      compare: "corners",
-      tol: TOLERANCE.radius,
-      as: "a px radius",
-      noun: "a radius",
-      paints: true
-    }
-  ] },
-  { key: "gap", unit: "px", applies: ["leaf", "tableGap"], shapes: [field("gap", "gap", TOLERANCE.gap, { read: "gapVisual", nonNegative: true })] },
-  { key: "width", unit: "px", box: true, applies: [...BOX_RULES, "textDiffers", "textBoxAbsent", "textOnContainer"], shapes: [
-    field("width", "width (text ink)", TOLERANCE.textInk, { when: "textInk", read: "textBox", nonNegative: true }),
-    field("width", "width", TOLERANCE.size, { read: "textBox", nonNegative: true })
-  ] },
-  { key: "height", unit: "px", box: true, applies: [...BOX_RULES, "textOnContainer", "textHeight"], shapes: [field("height", "height", TOLERANCE.size, { nonNegative: true })] },
-  { key: "x", unit: "px", box: true, applies: [...BOX_RULES, "textDiffers", "textBoxAbsent", "textOnContainer"], shapes: [field("x", "x (frame-relative)", TOLERANCE.position, { read: "textBox" })] },
-  { key: "y", unit: "px", box: true, applies: [...BOX_RULES, "textOnContainer"], shapes: [field("y", "y (frame-relative)", TOLERANCE.position)] },
-  { key: "opacity", applies: ["revealed"], shapes: [field("opacity", "opacity", TOLERANCE.opacity, { nonNegative: true, paints: true })] },
-  // a fixed-width TEXT's box in a parent that hugs its width: the width of the text's own element
-  {
-    key: "textBoxWidth",
-    unit: "px",
-    applies: ["boxOnContainer"],
-    shapes: [{ spec: "boxWidth", label: "width (text box)", measured: "width", census: "width", parse: "px", compare: "textBox", tol: TOLERANCE.size, nonNegative: true }]
-  },
-  {
-    key: "padding",
-    unit: "px",
-    applies: ["tableRow", ...BOX_RULES],
-    shapes: [{ spec: "padding", label: "padding", measured: "padding", census: "padding", parse: "sides", compare: "padding", tol: TOLERANCE.padding, as: "px padding [t,r,b,l]", noun: "padding", doc: "[t,r,b,l]" }]
-  },
-  { key: "placeholderText", applies: [], shapes: [{
-    spec: "placeholderText",
-    label: "placeholder text",
-    measured: "placeholderText",
-    census: "placeholderText",
-    parse: "string",
-    compare: "placeholder",
-    tol: null,
-    doc: "el.placeholder",
-    absentWhy: "this layer is an input placeholder: report el.placeholder as placeholderText (textContent of an empty input is '')",
-    paints: true
-  }] },
-  { key: "text", applies: [], shapes: [{
-    spec: "text",
-    label: "text",
-    measured: "text",
-    census: "text",
-    parse: "string",
-    compare: "copy",
-    tol: null,
-    absent: "unlisted",
-    nullWhy: "the probe reported text: null \u2014 an element with child elements still has text; report its textContent",
-    paints: true
-  }] },
-  // the exported file this node draws: never a CSS property, so a probe that cannot say leaves it unverified, not unmeasured
-  { key: "assetIdentity", optional: true, applies: [], shapes: [{
-    spec: "assetIdentity",
-    label: ASSET_IDENTITY,
-    measured: "assetIdentity",
-    census: "assetIdentity",
-    parse: "string",
-    compare: "asset",
-    tol: null,
-    doc: "{from, src?, id?, why?} \u2014 what draws the node and its content identity (content-hash.ts assetIdentity)",
-    absentWhy: "the probe did not report which file this node draws (a native or hand-written measurement) \u2014 compare the asset by eye"
-  }] }
-];
-var SHAPES = PROPERTIES.flatMap((p) => p.shapes.map((s) => ({ p, s })));
-var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
-var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
-  key: s.spec,
-  tol: s.tol,
-  ...p.norm ? { norm: p.norm } : {},
-  label: s.label,
-  ...p.unit ? { unit: p.unit } : {},
-  ...p.high ? { high: true } : {},
-  ...p.colour ? { colour: true } : {},
-  ...p.box ? { box: true } : {},
-  ...p.optional ? { optional: true } : {}
-}] : []);
-var STYLE_KEYS = [...FIELDS.map((f) => f.key), "borderWidths", "padding", "gapVisual", "text", "tag", "textBox", "placeholderText", "display", "assetIdentity"];
-var STYLE_KEY_SHAPE = {
-  ...Object.fromEntries(SHAPES.flatMap(({ s }) => s.doc ? [[s.measured, s.doc]] : [])),
-  textBox: "{x,w} of a Range over the text",
-  tag: "tagName, lower-case",
-  display: "getComputedStyle(el).display"
-};
-var pctText = (n) => n > 0 && n < 0.05 ? "<0.1" : (Math.round(n * 10) / 10).toFixed(1);
 
 // design-to-code/doc-guards.ts
 function optArrayOf(x, each) {
@@ -3114,7 +3293,7 @@ function openerState(arg) {
   const disabled = el.closest(':disabled, [disabled], [aria-disabled="true" i]') !== null;
   let hoverPath = null, hoverDt = null;
   if (!visible) {
-    let plain = null;
+    let plain2 = null;
     for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
       if (!sees(p, false)) continue;
       const dt2 = p.getAttribute("data-dt-node");
@@ -3123,9 +3302,9 @@ function openerState(arg) {
         hoverDt = dt2;
         break;
       }
-      if (!plain) plain = p;
+      if (!plain2) plain2 = p;
     }
-    if (hoverPath === null && plain) hoverPath = pathOf(plain);
+    if (hoverPath === null && plain2) hoverPath = pathOf(plain2);
   }
   return { count: 1, path: pathOf(el), visible, disabled, hoverPath, hoverDt };
 }
@@ -3270,8 +3449,8 @@ function ownMark(_arg) {
     if (!e || e === ctl || ctl.contains(e) || css(e, "visibility") !== "visible" || !plainBox(e)) continue;
     const r = e.getBoundingClientRect();
     const hugs = e.contains(ctl) && r.x >= c.x - 8 && r.y >= c.y - 8 && r.right <= c.right + 8 && r.bottom <= c.bottom + 8;
-    const covers = r.x <= x0 + 1 && r.y <= y0 + 1 && r.right >= x1 - 1 && r.bottom >= y1 - 1 && plainFill(e);
-    if (hugs || covers) {
+    const covers2 = r.x <= x0 + 1 && r.y <= y0 + 1 && r.right >= x1 - 1 && r.bottom >= y1 - 1 && plainFill(e);
+    if (hugs || covers2) {
       e.setAttribute("data-dt-own-keep", "");
       keep++;
     }
@@ -3678,8 +3857,8 @@ async function ownPixels(page, o) {
     if (typeof k === "string") return { ctl, why: k };
     const n = await shot("N", a.clip);
     if (typeof n === "string") return { ctl, why: n };
-    const plain = plainKept(decodePng(k.png), decodePng(n.png), k.clip, k.keep);
-    return { ctl, why: plain === null ? null : `a box kept as the opener's decoration is not a plain fill \u2014 ${plain} (alone it must paint one uniform colour)` };
+    const plain2 = plainKept(decodePng(k.png), decodePng(n.png), k.clip, k.keep);
+    return { ctl, why: plain2 === null ? null : `a box kept as the opener's decoration is not a plain fill \u2014 ${plain2} (alone it must paint one uniform colour)` };
   } catch (e) {
     return { ctl, why: `its own content could not be compared by pixels (${firstLine(e)})` };
   } finally {
@@ -4964,7 +5143,7 @@ function scrimRead(_arg) {
   const br = box ? box.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0, right: 0, bottom: 0 };
   const dist = (x, y) => Math.hypot(Math.max(br.x - x, 0, x - br.right), Math.max(br.y - y, 0, y - br.bottom));
   const CONTROL = 'a[href], button, input, select, textarea, summary, label, [role=button i], [role=link i], [role=menuitem i], [role=option i], [role=checkbox i], [role=tab i], [onclick], [tabindex]:not([tabindex^="-"])';
-  const covers = (e) => {
+  const covers2 = (e) => {
     const r = e.getBoundingClientRect();
     return Math.max(0, Math.min(r.right, vw) - Math.max(r.x, 0)) * Math.max(0, Math.min(r.bottom, vh) - Math.max(r.y, 0)) >= 0.9 * vw * vh;
   };
@@ -5011,7 +5190,7 @@ function scrimRead(_arg) {
         safe2 = false;
         break;
       }
-      if (!covers(e) || !layered(e)) {
+      if (!covers2(e) || !layered(e)) {
         safe2 = false;
         break;
       }
@@ -8122,6 +8301,9 @@ function gitState(dir, git = systemGit) {
 var QUIET_MS = 500;
 var QUIET_CAP_MS = 1e4;
 var POLL_MS4 = 100;
+var APPEAR_MS = 2e3;
+var APPEAR_POLL_MS = 250;
+var SCROLL_CAP_MS = 5e3;
 function errorKind(e, page) {
   const kind = pwErrorKind(e, page);
   return kind === "timeout" ? "other" : kind;
@@ -8560,7 +8742,28 @@ async function pass(page, log, o) {
     const navsAtReach = log.docLoads;
     const reachedUrl = page.url();
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
-    const collected = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...o.tags ? { pathTags: o.tags.list } : {} });
+    const collect = () => page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...o.tags ? { pathTags: o.tags.list } : {} });
+    let collected = await collect();
+    const unshown = notShowing(specs, collected.tagged).length;
+    if (unshown) {
+      let left = unshown;
+      const appear = async () => {
+        for (const until = Date.now() + APPEAR_MS; left && Date.now() < until; ) {
+          await sleep7(APPEAR_POLL_MS);
+          collected = await collect();
+          left = notShowing(specs, collected.tagged).length;
+        }
+      };
+      await appear();
+      if (left) {
+        await page.evaluate(scrollThrough, { capMs: SCROLL_CAP_MS });
+        await appear();
+      }
+      if (left < unshown) {
+        await sleep7(QUIET_MS);
+        collected = await collect();
+      }
+    }
     if (o.tags && collected.pathTags) o.tags.result = { found: collected.pathTags.found, missing: collected.pathTags.missing };
     const domTagged = collected.pathTags ? collected.pathTags.domTagged : collected.tagged;
     const frames = /* @__PURE__ */ new Map();
@@ -8673,6 +8876,10 @@ async function pass(page, log, o) {
         if (r) {
           const shaped = shapeNode(spec, m, r, STYLE_KEYS);
           if (shaped.styles) nameEdges(shaped.styles, found);
+          if (shaped.styles && !o.tags && spec.type === "TEXT") {
+            await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep7(APPEAR_MS, void 0, { ref: false })]);
+            await readFontsDrawn(page, [{ spec, path: m.path, styles: shaped.styles }]);
+          }
           node.states = { [state]: { styles: shaped.styles || {}, ...shaped.unmeasured ? { unmeasured: shaped.unmeasured } : {} } };
         }
       } catch (e) {
@@ -8699,7 +8906,10 @@ async function pass(page, log, o) {
         }
       }
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks \u2014 as the capture wrote them`);
-    }
+    } else await readFontsDrawn(page, matches.flatMap(({ spec, m }) => {
+      const st = nodes.get(spec.nodeId)?.styles;
+      return st && isMatch(m) ? [{ spec, path: m.path, styles: st }] : [];
+    }));
     await identifyAssets(nodes.values(), (url) => paintedBytes(page, url));
     const png = await page.screenshot({ animations: "disabled", caret: "hide" });
     const { compatMode, ...overflow } = await page.evaluate(readPageOverflow, null);
@@ -8710,7 +8920,8 @@ async function pass(page, log, o) {
     const components = [];
     for (const i of exp.instances || []) {
       if (hiddenIds.has(i.nodeId)) continue;
-      if ((pool.byTag.get(i.nodeId) || []).some((c) => c.flags.box && c.flags.visible)) components.push({ nodeId: i.nodeId, ...i.setName !== void 0 ? { setName: i.setName } : {} });
+      const own = specs.find((s) => s.nodeId === i.nodeId);
+      if ((pool.byTag.get(i.nodeId) || []).some((c) => c.flags.box && c.flags.visible && (own === void 0 || c.flags.inClosedDialog || shows(c, own)))) components.push({ nodeId: i.nodeId, ...i.setName !== void 0 ? { setName: i.setName } : {} });
     }
     const notes = [settleNote, ...[...frames.values()].map((f) => f?.note ?? null), ...stateNotes].filter((n) => typeof n === "string");
     return {
@@ -8731,6 +8942,16 @@ async function pass(page, log, o) {
     if (errorKind(e, page) === "gone") throw gone(e);
     if (errorKind(e) === "navigated") throw new NavigatedError(firstLine(e));
     throw e;
+  }
+}
+async function readFontsDrawn(page, items) {
+  const texts = items.flatMap(({ spec, path: p, styles }) => spec.type === "TEXT" && spec.fontFamily !== void 0 && typeof styles.fontFamily === "string" && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles }] : []);
+  if (!texts.length) return;
+  const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
+  const { faces, runs } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  for (const [i, t] of texts.entries()) {
+    const found = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(t.family)).flatMap((r) => fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
+    t.styles.fontDrawn = found.find((d) => d.why === "failed") ?? found[0] ?? null;
   }
 }
 async function hoverDrawnState(page, spec, m, own, byTag) {
