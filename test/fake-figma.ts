@@ -931,7 +931,7 @@ export interface FakePropDef { type: string; defaultValue: unknown; preferredVal
 /**
  * Figma's component property API on a fake main component or component set (`node`, its own fields): addComponentProperty
  * returns a new `name#id` key (`nextId` makes the id), editComponentProperty changes a definition's default or suggestions
- * (a new name gives a new key; a layer bound to it takes a new TEXT or BOOLEAN default, through followsDefault),
+ * (a new name gives a new key with the same id; a layer bound to it takes a new TEXT or BOOLEAN default, through followsDefault),
  * deleteComponentProperty removes one and every reference to it among `layers()`, and
  * componentPropertyDefinitions answers them all — a set's with its VARIANT properties first, read from its variants'
  * `variantProperties` (options in variant order, the first variant's value the default). A variant (a component inside a
@@ -985,7 +985,7 @@ export function componentApi(node: FakeNode, layers: () => readonly FakeNode[], 
     const d = defs.get(key);
     if (!d) throw new Error("in Figma: no property " + key);
     const next: FakePropDef = { ...d, ...(value.defaultValue !== undefined ? { defaultValue: value.defaultValue } : {}), ...(value.preferredValues !== undefined ? { preferredValues: value.preferredValues } : {}) };
-    if (value.name !== undefined && value.name !== bare(key)) { defs.delete(key); const k2 = value.name + "#" + nextId(); defs.set(k2, next); ended("editComponentProperty"); return k2; }
+    if (value.name !== undefined && value.name !== bare(key)) { defs.delete(key); const k2 = value.name + key.slice(key.lastIndexOf("#")); defs.set(k2, next); ended("editComponentProperty"); return k2; }
     defs.set(key, next);
     // A layer bound to the property shows its new default (its text, its visibility), as in Figma.
     const field = d.type === "TEXT" ? "characters" : d.type === "BOOLEAN" ? "visible" : null;

@@ -69,6 +69,12 @@ list of merged PRs.
   - A change by rule (`patchWhere`) skips locked layers and says how many and which.
   - The card of a main component change says how many of the instances that follow are locked.
   - A layer you lock while the card is up, or while the write runs, is not changed unseen.
+- Sending a component again keeps the property changes you made by hand. Before, it put every default back to the spec's
+  and deleted the properties you had added. Update the Figma plugin and the CLI together.
+  - A default or list of suggested components you changed stays unless the new spec changes it. So do a property you added
+    and a name you gave one.
+  - The reply and the dry run say what was kept. The review card says that too, and shows each default the write replaces
+    and each property it deletes.
 - `setReactions` on a layer that has a drag interaction is refused before anything runs, in the dry run too, since Figma would not let the
   plugin put the drag back.
 - A batch that deletes two layers no longer fails with one already gone when you move one of them inside the other while
@@ -239,6 +245,15 @@ list of merged PRs.
     processes, or `K=pkill; $K node`. A PID the verifier recorded itself (`kill $DEV_PID`) is allowed as before.
   - `command -v yarn` is no longer refused, since it only looks the program up. Neither are `kill -0`, which only asks
     whether a process runs, `pkill -P $DEV_PID`, and `kill -- -$(ps -o pgid= -p $DEV_PID)`.
+- The audit and cross-check no longer report these problems that are not there, and find some they missed:
+  - A screen that uses the right variable is no longer blocked by a `token-name-collision` because the design system has
+    another variable of the same name. A value none of them has is still a blocker.
+  - `foreign-token-library` looks at the collections of this screen, not at those of every screen pulled so far.
+  - A token bound in a list, on part of a text, or on an effect, gradient, layout grid or component property counts as
+    used. A collision on one is now a blocker, where it was a warning.
+  - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
+    10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
+  - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
 
 ## [0.3.1] - 2026-12-22
 
