@@ -215,7 +215,7 @@ export interface PageVisibleOpts { sized?: boolean; opacity?: boolean }
 /** a CSS animation as the page runtime handles it (`animationName`: only a CSSAnimation has one) */
 export interface PageAnimation {
   animationName?: string; playState: string; timeline: object | null;
-  effect: { target: PageElement | null; pseudoElement: string | null; getComputedTiming(): { delay?: unknown; endTime?: unknown; direction?: string }; getKeyframes(): Array<{ opacity?: string; transform?: string; translate?: string }> } | null;
+  effect: { target: PageElement | null; pseudoElement: string | null; getComputedTiming(): { delay?: unknown; endTime?: unknown; direction?: string; iterations?: number }; getKeyframes(): Array<{ opacity?: string; transform?: string; translate?: string }> } | null;
   cancel(): void; finish(): void;
 }
 /** The probe's page-side runtime (page-runtime.ts), installed as window.__dt in every probe document: the one thing a

@@ -597,9 +597,12 @@ export function installPageRuntime(): void {
           if (!s || (Number(s.getPropertyValue("opacity")) !== 0 && s.getPropertyValue("visibility").trim() === "visible")) continue;
         }
         const kf = [...(a.effect?.getKeyframes() ?? [])], op = (k: { opacity?: string } | undefined): number => Number(k?.opacity ?? 1);
-        if (t.direction === "reverse") kf.reverse();
-        const from = kf[0], to = kf[kf.length - 1], moved = (k: typeof from): boolean => /translate\w*\([^)]*[1-9]/.test(k?.transform ?? "") || /[1-9]/.test(k?.translate ?? "");
-        if (target && (op(from) < op(to) || (op(from) === op(to) && moved(from) && !moved(to) && Number(t.endTime) <= SLIDE_MS))) entering.set(target, (entering.get(target) ?? new Set<string>()).add(a.animationName));
+        // the keyframe it starts from and the one it ends at, as its direction plays them
+        const way = t.direction ?? "normal", back = way.endsWith("reverse"), turns = way.startsWith("alternate") && Math.ceil(t.iterations ?? 1) % 2 === 0;
+        const from = kf[back ? kf.length - 1 : 0], to = kf[back !== turns ? 0 : kf.length - 1];
+        // how far a keyframe holds its element from its place
+        const far = (k: typeof from): number => Math.max(0, ...`${/translate\w*\([^)]*\)/.exec(k?.transform ?? "")?.[0].replace(/^\w+/, "") ?? ""} ${k?.translate ?? ""}`.match(/\d*\.?\d+/g)?.map(Number) ?? []);
+        if (target && (op(from) < op(to) || (op(from) === op(to) && far(from) > far(to) && Number(t.endTime) <= SLIDE_MS))) entering.set(target, (entering.get(target) ?? new Set<string>()).add(a.animationName));
         a.finish();
       } catch { /* one that cannot be finished stays as it is */ }
     }

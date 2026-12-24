@@ -579,7 +579,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       const generated = (ps: string): boolean => { const s = getComputedStyle(el, ps), c = s.getPropertyValue("content").trim(); return c !== "" && c !== "none" && c !== "normal" && s.getPropertyValue("display") !== "none" && drawn(el, ps); };
       const own = cs.getPropertyValue("background-image").trim(), box = el.getBoundingClientRect();
       styles.layersOver = picture(own) || cs.getPropertyValue("box-shadow").includes("inset") || generated("::before") || generated("::after")
-        || Array.from(el.querySelectorAll("*")).slice(0, 500).some((c) => { const r = c.getBoundingClientRect(); return r.width >= box.width - 2 && r.height >= box.height - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null); });
+        || Array.from(el.querySelectorAll("*")).slice(0, 500).some((c) => { const r = c.getBoundingClientRect(); return r.left <= box.left + 2 && r.top <= box.top + 2 && r.right >= box.right - 2 && r.bottom >= box.bottom - 2 && dt.visible(c, { sized: true, opacity: true }) && drawn(c, null); });
     }
     const splitTop = (v: string, sep: RegExp): string[] => {
       const out: string[] = [];

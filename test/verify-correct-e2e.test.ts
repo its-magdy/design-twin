@@ -107,7 +107,10 @@ const BUILDS: Record<string, Build> = {
   longSlide: { css: "@keyframes go{from{transform:translateX(-300px)}to{transform:translateX(0)}}", panel: "transform:translateX(-300px);animation:go 3s", extra: "<script>document.querySelector('.panel').addEventListener('animationend',(e)=>{e.target.style.transform='none'})</script>" },
   // a 3 s fade-out played backwards from its own keyframes: what comes after it is not on the page yet
   longLeave: { css: FADE, panel: "animation:in 3s reverse", extra: "<script>document.querySelector('.panel').addEventListener('animationend',(e)=>{e.target.remove()})</script>" },
+  halfSlide: { css: ".panel{position:relative;left:150px;transform:translateX(-140%)}@keyframes go{from{transform:translateX(-140%)}to{transform:translateX(-50%)}}", panel: "animation:go 3s", extra: "<script>document.querySelector('.panel').addEventListener('animationend',(e)=>{e.target.style.transform='translateX(-50%)'})</script>" },
+  altLeave: { css: FADE, panel: "animation:in 3s alternate-reverse", extra: "<script>document.querySelector('.panel').addEventListener('animationend',(e)=>{e.target.remove()})</script>" },
   // ---- wrong pages
+  parkedVeil: { veiled: "#fff;overflow:hidden", extra: "<script>document.querySelector('[data-dt-node=\"70:6\"]').innerHTML='<b style=\"display:block;height:20px;margin-left:90px;width:80px;background:#00000080\"></b>'</script>" },
   clearVeil: { veiled: "linear-gradient(#0000,rgba(0,0,0,0)),#fff" },
   tableThick: { cells: `${ON_ROWS}.cells{border-bottom:8px solid #445566}` },
   tableHidden: { cells: `${ON_ROWS}.cells{border-bottom-style:hidden}` },
@@ -225,10 +228,10 @@ check("…an entrance with `forwards` or `both`, delayed, from a class added on 
 check("…an animation that never rests (endless, scroll-driven) or leaves later: the element's own style", ["endless", "leaves", "scrolled"].every(clean));
 check("…a 5 s timer bar does not turn the page over at once", clean("timer"));
 check("…a see-through fill on another, built as a layer of its own", clean("layered"));
-check("…a line the table's own border draws; an entrance in a shadow root; a 3 s entrance whose animationend shows the layer", ["onTable", "shadow", "longEntrance", "longSlide", "longLeave", "veilInside"].every(clean));
+check("…a line the table's own border draws; an entrance in a shadow root; a 3 s entrance whose animationend shows the layer", ["onTable", "shadow", "longEntrance", "longSlide", "longLeave", "halfSlide", "altLeave", "veilInside"].every(clean));
 const lastCells = (v: string, px: number): boolean => ["70:25", "70:26"].every((id) => of(v).deltas.some((d) => d.nodeId === id && d.field === "border-width (bottom)" && d.actual === px));
 check("a table border that is wider than the last cells' line, or hides it: a delta on them", lastCells("tableThick", 8) && lastCells("tableHidden", 0));
-check("a fill list built without its see-through layer: a delta", only("bareVeil", ["6 background"]) && only("clearVeil", ["6 background"]));
+check("a fill list built without its see-through layer: a delta", only("bareVeil", ["6 background"]) && only("clearVeil", ["6 background"]) && only("parkedVeil", ["6 background"]));
 check("a cell that spans the row's line leaves a gap in it: a delta on the row", of("gap").deltas.some((d) => d.nodeId === "70:11" && d.field === "border-width (bottom)" && d.actual === 0));
 check("a table with no lines: a delta on the row and on every cell that has one", only("noLines", ["11 border-width (bottom)", "22 border-width (bottom)", "23 border-width (bottom)", "25 border-width (bottom)", "26 border-width (bottom)"]));
 check("a row border in a table with separate borders draws nothing: a delta on the row", only("rowOnly", ["11 border-width (bottom)"]));
