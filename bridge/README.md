@@ -332,6 +332,10 @@ component name) is named through `<outDir>/export/design-system.json` (or `<outD
 older flat layout), so export the design system first;
 without it such mappings are skipped and a warning names them.
 
+A `components.json` that is there but cannot be read — not valid JSON (a merge conflict's markers, a trailing comma), or
+not an object — is never replaced: the run says why, writes nothing and exits 2, with `--dry-run` too. Fix the file or
+move it aside, then run it again.
+
 A batch entry's component is its `component`, else the `// component=` line of its template, else its
 `componentName` or `name`; `source` is found the same way, in the entry and then the template. Entries
 that share the template's component are filed under their own `componentName` or `name` until an export

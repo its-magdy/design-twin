@@ -26,6 +26,8 @@ import { ID, parseNodeId } from "./node-id.ts";
 import { ifDefined, isRecord, nullProto } from "./json-util.ts";
 import { exportInDesignDir, readComponentCatalog } from "./export-reader.ts";
 import { writeJsonLike } from "./json-file.ts";
+import { readJson } from "./read-json.ts";
+import type { DocGuard } from "./read-json.ts";
 import { BATCH_EXT, readBatchFile, templateHeader } from "./code-connect-batch.ts";
 import { exitCli, runCli } from "./stdio.ts";
 import { SEED_HELP } from "./verbs.ts"; // the one help text, shared with `dtwin seed --help`
@@ -154,8 +156,17 @@ function extractMappings(text: string): Mapping[] {
   return out;
 }
 
-function loadJson(p: string): unknown {
-  try { return JSON.parse(fs.readFileSync(p, "utf8")) as unknown; } catch { return undefined; }
+const componentMap: DocGuard<Record<string, ComponentsEntry | undefined>> = Object.assign(
+  (x: unknown): x is Record<string, ComponentsEntry | undefined> => isRecord(x), { expected: "a JSON object of components by name" });
+
+/** The map to merge into; empty when there is no file yet. One that is there but cannot be read ends the run: a person
+ *  wrote its `import` and `props`, and writing over it would lose them. */
+function loadMap(file: string): Record<string, ComponentsEntry | undefined> {
+  const read = readJson(file, componentMap);
+  if ("doc" in read) return read.doc;
+  if (read.missing) return {};
+  console.error(`[seed-components] error: ${file} ${read.error}. Nothing was written, so your own entries are safe: fix the file or move it aside, then run this again`);
+  exitCli(2);
 }
 
 // id -> component name, from an existing export (optional; only needed for Code Connect forms that
@@ -207,9 +218,6 @@ export function main(argv: string[]): void {
 }
 
 function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
-  const { idToName, problem } = loadIdToName(outDir);
-  if (problem) console.error(`[seed-components] warning: ${problem} — node-id-only mappings cannot be named`);
-
   const outPath = path.join(outDir, "components.json");
   // Null-prototype: this map is keyed by UNTRUSTED component names. On a plain object a component
   // named "__proto__" (or "constructor"/"toString") resolves to an inherited Object.prototype member,
@@ -217,7 +225,10 @@ function run({ codeRoot, outDir, dryRun }: SeedOptions): void {
   // `cur.x = ...` backfills below land on Object.prototype, after which every OTHER entry's
   // `=== undefined` check is false and its source/nodeId are never filled either. Object.assign onto
   // a null-prototype target turns those names back into ordinary own keys. JSON.stringify is unaffected.
-  const existing: Record<string, ComponentsEntry | undefined> = Object.assign(nullProto<ComponentsEntry | undefined>(), loadJson(outPath) || {});
+  const existing: Record<string, ComponentsEntry | undefined> = Object.assign(nullProto<ComponentsEntry | undefined>(), loadMap(outPath));
+
+  const { idToName, problem } = loadIdToName(outDir);
+  if (problem) console.error(`[seed-components] warning: ${problem} — node-id-only mappings cannot be named`);
 
   const files: string[] = [];
   walk(codeRoot, files);
