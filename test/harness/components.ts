@@ -410,6 +410,72 @@ export const cases: Case[] = [
         const r = await write(w, [comp("Go")]);
         ok("[COMPONENTS] #322 a property deleted by hand that the spec still declares is added again and wired, as a deleted layer is, and said", r.ok && keyOf(defsOf(c), "Label") !== undefined && refsOf(child(c, "L")).characters === key("Label") && warned(r).includes("had been deleted in Figma"));
       }
+      const bind = (l: FakeNode | undefined, characters: string): void => { if (l) l.componentPropertyReferences = { characters }; };
+      const del = (c: FakeNode, k: string): void => { (c.deleteComponentProperty as (k: string) => void)(k); };
+      for (const name of ["Mine", "Label"]) {
+        const { w, c, add, key } = await start();
+        const first = key("Label");
+        const mine = add(name, "TEXT", "Go");
+        if (name === "Mine") del(c, first);
+        bind(child(c, "L"), mine);
+        const r = await write(w, [comp("Go", { drop: true })]);
+        ok(`[COMPONENTS] #322 dropping a property deletes the one a write made, never the designer's '${name}' its layer follows`, r.ok && !!defsOf(c)[mine] && defsOf(c)[first] === undefined);
+      }
+      {
+        const { w, c, edit, add, key } = await start();
+        const caption = edit(key("Label"), { name: "Caption" });
+        bind(child(c, "L"), caption);
+        const fresh = add("Label", "TEXT", "Theirs");
+        const r = await write(w, [comp("New")]);
+        ok("[COMPONENTS] #322 a new default goes to the renamed property, not to the designer's new one under the old name", r.ok && defsOf(c)[caption]?.defaultValue === "New" && child(c, "L")?.characters === "New" && defsOf(c)[fresh]?.defaultValue === "Theirs");
+        const both = await write(w, [comp("New", { drop: true, props: { Caption: { type: "TEXT", default: "New" } } })]);
+        ok("[COMPONENTS] #322 a spec that takes over the new name keeps the property", both.ok && !!defsOf(c)[caption] && rowOf(both).propsRemoved === undefined);
+      }
+      {
+        const { w, c, add } = await start();
+        const mine = add("Mine", "TEXT", "Go");
+        bind(child(c, "L"), mine);
+        const r = await write(w, [comp("Go")]);
+        ok("[COMPONENTS] #322 a layer the designer bound to another property stays bound to it", r.ok && refsOf(child(c, "L")).characters === mine);
+        const next = await write(w, [comp("New")]);
+        ok("[COMPONENTS] #322 …and a new default that does not show there is said", next.ok && defsOf(c)[mine]?.defaultValue === "Go" && warned(next).includes("the new text of 'L'"));
+      }
+      {
+        const { w, c, add } = await start();
+        const mine = add("Mine", "TEXT", "Same");
+        const body = child(c, "Body");
+        bind(body, mine);
+        await write(w, [{ op: "createTree", tree: { name: "Side", children: [{ name: "Extra", text: "Same" }] } }]);
+        const extra = one(w, "TEXT", "Extra");
+        if (!extra) throw new Error("no Extra");
+        (c.appendChild as (n: FakeNode) => void)(extra);
+        bind(extra, mine);
+        const r = await write(w, [comp("Go", { body: "Fresh" })]);
+        ok("[COMPONENTS] #322 a layer the designer added that follows the property keeps its text: the new one is left, and said", r.ok && defsOf(c)[mine]?.defaultValue === "Same" && warned(r).includes("the new text of 'Body'"));
+        extra.componentPropertyReferences = {};
+        const again = await write(w, [comp("Go", { body: "Fresh" })]);
+        ok("[COMPONENTS] #322 …the same spec sets it once nothing else follows", again.ok && defsOf(c)[mine]?.defaultValue === "Fresh" && !warned(again).includes("was not set"));
+        if (body) body.locked = true;
+        const dry = await impact(w, [comp("Go", { body: "Newer" })]);
+        ok("[COMPONENTS] #322 a locked layer whose text changes through that property counts as a locked one", (dry?.locked?.count ?? 0) > 0);
+      }
+      {
+        const { w, edit, key } = await start();
+        const minus = one(w, "COMPONENT", "Icon/Minus");
+        edit(key("Pick"), { defaultValue: minus?.id, preferredValues: [] });
+        const say = async (o: WriteOp): Promise<string> => (await impact(w, [o]))?.steps.map((s) => s.change ?? "").join() ?? "";
+        const keep = await say(comp("Go")), now = await say(comp("Go", { pick: "Icon/Minus" }));
+        ok("[COMPONENTS] #322 the dry run says a swap's kept default and suggestions, and no change where the file has the new one", keep.includes("keeps the default component") && keep.includes("keeps the suggested components") && !now.includes("another component"));
+      }
+      {
+        const { w, c, edit, key } = await start();
+        (c.setPluginData as (k: string, v: string) => void)("dtwin.props", ""); // made by an earlier build
+        const caption = edit(key("Label"), { name: "Caption" });
+        bind(child(c, "L"), caption);
+        edit(key("On"), { defaultValue: false });
+        const r = await write(w, [comp("Go")]);
+        ok("[COMPONENTS] #322 a component an earlier build made: a rename and a default stay", r.ok && !!defsOf(c)[caption] && keyOf(defsOf(c), "Label") === undefined && defsOf(c)[key("On")]?.defaultValue === false);
+      }
     },
   },
   {

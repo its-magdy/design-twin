@@ -227,9 +227,10 @@ screens.
     change, with a warning, and is refused when new `runs` leave the edited words no place.
     A component's property definitions follow the same rule (#322, `component-build.ts` `planDefs`): each default and list
     of suggestions is compared between the last spec and the new one, never with the file. One the designer changed stays
-    unless the new spec changes it, one they renamed is found through the layers wired to it, and one they added is never
-    deleted. A text or visibility the new spec changes on a layer they bound to a property of their own is set through that
-    property's default, when every layer that follows it changes alike. One they deleted and the spec still declares is
+    unless the new spec changes it, one they renamed is found by the id in its key, which the write that made it records on
+    the component (`dtwin.props`), and one they added is never deleted. A text or visibility the new spec changes on a layer they bound to a property of their own is set through that
+    property's default, when every layer that follows it changes alike; else
+    it is left, and the stored spec keeps the old value, so the same spec tries again. One they deleted and the spec still declares is
     added again, as a deleted layer is built again. The reply's `warnings`, the dry run and the card say each.
 12. **Images and icons.** An icon is a component instance. An image is a path on disk (the bridge reads
     the bytes) or a reference to an image already in the file. Never base64 in a spec. As built, an image is a

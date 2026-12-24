@@ -439,6 +439,7 @@ export function updatedNodes(plan: Plan<SceneNode>, defs?: DefsPlan | null): Sce
   if (defs && defsChange(defs)) out.add(defs.owner);
   for (const u of plan.updates) if (u.set || u.extras.length || u.font) out.add(u.ref);
   for (const o of plan.orders) for (const n of movedIn(o)) out.add(n);
+  if (defs) for (const n of defs.sets) out.add(n);
   if (defs) for (const w of defs.wiring) if (w.unwire.length || w.wire.length) out.add(w.ref);
   return [...out].filter(inDocument);
 }

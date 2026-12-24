@@ -9964,6 +9964,21 @@
   var KEY_DATA = "dtwin.key";
   var SPEC_DATA = "dtwin.spec";
   var ID_DATA = "dtwin.id";
+  var PROPS_DATA = "dtwin.props";
+  var propId = (key) => key.slice(key.lastIndexOf("#") + 1);
+  var propIdData = (keys) => keys.size ? JSON.stringify([...keys].map(([name, key]) => [name, propId(key)])) : "";
+  function readPropIds(n) {
+    let v;
+    try {
+      v = JSON.parse(n.getPluginData(PROPS_DATA));
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(v)) return null;
+    const out = /* @__PURE__ */ new Map();
+    for (const e of v) if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string") out.set(e[0], e[1]);
+    return out;
+  }
   var indexEntry = (key) => "dtwin.key:" + key;
   function markNode(n, key) {
     n.setPluginData(KEY_DATA, key);
@@ -12712,29 +12727,43 @@
       current5 = {};
     }
     const said2 = new Map(propDefsOf(spec)), before = new Map(propDefsOf(last3));
-    const have = /* @__PURE__ */ new Map();
     const held2 = /* @__PURE__ */ new Map();
     for (const key of Object.keys(current5)) {
       const d = current5[key];
       if (!d || d.type === "VARIANT") continue;
-      const h = { key, name: bareName(key), type: d.type, defaultValue: d.defaultValue, ...d.preferredValues ? { preferredValues: d.preferredValues } : {} };
-      held2.set(key, h);
-      const first2 = have.get(h.name);
-      if (!first2 || !wiredTo(first2.key, h.name, kept) && wiredTo(key, h.name, kept)) have.set(h.name, h);
+      held2.set(key, { key, name: bareName(key), type: d.type, defaultValue: d.defaultValue, ...d.preferredValues ? { preferredValues: d.preferredValues } : {} });
     }
-    const plan = { owner, keys: /* @__PURE__ */ new Map(), add: [], edit: [], remove: [], wiring: [], keeps: [] };
-    const mine = /* @__PURE__ */ new Set();
+    const plan = { owner, keys: /* @__PURE__ */ new Map(), add: [], edit: [], remove: [], wiring: [], keeps: [], sets: [] };
     const at3 = (name) => "property '" + name + "' of " + label3(owner);
+    const ids = readPropIds(owner) || /* @__PURE__ */ new Map();
+    const recorded = new Set(ids.values());
+    const byName2 = (name) => {
+      const all = [...held2.values()].filter((h) => h.name === name && !mine.has(h.key) && !recorded.has(propId(h.key)));
+      return all.filter((h) => wiredTo(h.key, name, kept))[0] || all[0];
+    };
+    const have = /* @__PURE__ */ new Map();
+    const mine = /* @__PURE__ */ new Set();
     for (const [name, d] of before) {
-      const h = have.get(name) || renamedDef(name, d.type, kept, held2, (n) => said2.has(n) || before.has(n));
-      if (!h) continue;
-      if (h.type === d.type) mine.add(h.key);
+      const id = ids.get(name);
+      const known = id !== void 0 ? [...held2.values()].filter((h) => propId(h.key) === id)[0] : byName2(name) || (said2.has(name) ? renamedDef(name, d.type, kept, held2, (n) => said2.has(n) || before.has(n)) || void 0 : void 0);
+      if (!known) continue;
       if (said2.has(name)) {
-        if (h.name !== name) {
-          have.set(name, h);
-          plan.keeps.push(at3(name) + " keeps the name '" + h.name + "' it was given in Figma");
-        }
-      } else if (h.type === d.type && !said2.has(h.name)) plan.remove.push({ key: h.key, name: h.name });
+        mine.add(known.key);
+        have.set(name, known);
+        if (known.name !== name) plan.keeps.push(at3(name) + " keeps the name '" + known.name + "' it was given in Figma");
+      } else if (known.type === d.type) {
+        mine.add(known.key);
+        plan.remove.push({ key: known.key, name: known.name });
+      }
+    }
+    for (const d of defs) {
+      if (have.has(d.name)) continue;
+      const renamed = before.has(d.name) ? void 0 : plan.remove.filter((r) => r.name === d.name)[0];
+      const h = renamed ? held2.get(renamed.key) : byName2(d.name);
+      if (!h) continue;
+      if (renamed) plan.remove.splice(plan.remove.indexOf(renamed), 1);
+      mine.add(h.key);
+      have.set(d.name, h);
     }
     let ok = true;
     for (const d of defs) {
@@ -12745,7 +12774,6 @@
         if (was) plan.keeps.push(at3(d.name) + " had been deleted in Figma; the spec still declares it, so it is added again (leave it out of `props` to drop it)");
         continue;
       }
-      mine.add(h.key);
       if (h.type !== d.type) {
         bad("tree.props[" + JSON.stringify(d.name) + "]: '" + d.name + "' is a " + h.type + " property on " + label3(owner) + "; its type cannot change in place \u2014 give it a new name (or drop it in one call and declare it again in the next)");
         ok = false;
@@ -12773,11 +12801,29 @@
     return ok ? plan : null;
   }
   var wiredTo = (key, name, kept) => kept.some((k) => PROP_REF_FIELDS.some((f) => !!k.old.propRefs && k.old.propRefs[f] === name && refsNow(k.ref)[f] === key));
+  function followersIn(n, key) {
+    const out = [];
+    const now = refsNow(n);
+    if (PROP_REF_FIELDS.some((f) => now[f] === key)) out.push(n);
+    if (n.type !== "INSTANCE" && "children" in n) for (const c of n.children) out.push(...followersIn(c, key));
+    return out;
+  }
   function leaveBound(plan, defs) {
     const steps2 = new Map(defs.wiring.map((w) => [w.ref, w]));
     const ofSpec = new Set(defs.keys.values());
     const wants = /* @__PURE__ */ new Map();
-    const left = (n, what, key) => {
+    const left = (n, what, key, retry = []) => {
+      const was = plan.kept.filter((k) => k.ref === n)[0];
+      for (const f of retry) {
+        for (const st of plan.stamps) {
+          if (st.ref !== n || !was) continue;
+          const spec = { ...st.spec };
+          if (was.old[f] === void 0) delete spec[f];
+          else Object.assign(spec, { [f]: was.old[f] });
+          st.spec = spec;
+        }
+        for (const u of plan.updates) if (u.ref === n) u.fields = u.fields.filter((x) => x !== f);
+      }
       defs.keeps.push("the new " + what + " of " + label3(n) + " was not set: it follows the property '" + bareName(key) + "' it was bound to in Figma (change that property, or unbind the layer)");
     };
     for (const u of plan.updates) {
@@ -12785,6 +12831,10 @@
       if (!u.set || !w) continue;
       const now = refsNow(u.ref);
       const byHand = (f) => u.spec.propRefs && u.spec.propRefs[f] !== void 0 ? void 0 : now[f];
+      const rebound = (f) => {
+        const p = u.spec.propRefs && u.spec.propRefs[f];
+        return p !== void 0 && now[f] !== defs.keys.get(p) ? now[f] : void 0;
+      };
       const want = (key, v) => {
         const e = wants.get(key) || { refs: [], values: [] };
         e.refs.push(u.ref);
@@ -12794,15 +12844,19 @@
       if (w.stays.indexOf("characters") >= 0) {
         const key = byHand("characters");
         if (key !== void 0) {
-          if (u.set.runs !== void 0) left(u.ref, "`runs`", key);
+          if (u.set.runs !== void 0) left(u.ref, "`runs`", key, ["text", "runs"]);
           else if (u.set.text !== void 0) want(key, u.set.text);
         }
+        const other = rebound("characters");
+        if (other !== void 0 && u.set.text !== void 0) left(u.ref, "text", other);
         delete u.set.text;
         delete u.set.runs;
       }
       if (w.stays.indexOf("visible") >= 0) {
         const key = byHand("visible");
         if (key !== void 0 && u.set.hidden !== void 0) want(key, u.set.hidden !== true);
+        const other = rebound("visible");
+        if (other !== void 0 && u.set.hidden !== void 0) left(u.ref, "visibility", other);
         delete u.set.hidden;
       }
       if (!Object.keys(u.set).length) u.set = null;
@@ -12825,11 +12879,17 @@
     for (const [key, e] of wants) {
       const d = own2(current5, key) ? current5[key] : void 0;
       const value = e.values[0];
-      const follow = defs.wiring.filter((w) => PROP_REF_FIELDS.some((f) => w.stays.indexOf(f) >= 0 && refsNow(w.ref)[f] === key)).length;
-      if (d && value !== void 0 && (d.type === "TEXT" || d.type === "BOOLEAN") && !ofSpec.has(key) && e.values.every((v) => v === value) && follow === e.refs.length) {
-        if (d.defaultValue !== value) defs.edit.push({ key, name: bareName(key), type: d.type, next: { defaultValue: value }, was: { defaultValue: d.defaultValue } });
-      } else for (const n of e.refs) left(n, typeof value === "string" ? "text" : "visibility", key);
+      const alike2 = followersIn(defs.owner, key).every((n) => e.refs.indexOf(n) >= 0);
+      if (d && value !== void 0 && (d.type === "TEXT" || d.type === "BOOLEAN") && !ofSpec.has(key) && e.values.every((v) => v === value) && alike2) {
+        if (d.defaultValue === value) continue;
+        defs.sets.push(...e.refs);
+        defs.edit.push({ key, name: bareName(key), type: d.type, next: { defaultValue: value }, was: { defaultValue: d.defaultValue }, layers: e.refs });
+      } else for (const n of e.refs) {
+        if (typeof value === "string") left(n, "text", key, ["text"]);
+        else left(n, "visibility", key, ["hidden"]);
+      }
     }
+    plan.updates = plan.updates.filter((u) => u.fields.length > 0 || u.set !== null || u.extras.length > 0 || u.font !== void 0);
   }
   function defsSaid(p) {
     const edits = [];
@@ -12881,8 +12941,8 @@
       for (const f of PROP_REF_FIELDS) {
         const was = k.old.propRefs ? k.old.propRefs[f] : void 0;
         const now = k.spec.propRefs ? k.spec.propRefs[f] : void 0;
-        const changed = was !== now || now !== void 0 && !p.keys.has(now);
         const has3 = cur[f];
+        const changed = was !== now || now !== void 0 && !p.keys.has(now) && has3 === void 0;
         if (has3 !== void 0 && (changed || dropped.has(has3))) step.unwire.push(f);
         else if (has3 !== void 0) step.stays.push(f);
         if (now !== void 0 && changed) step.wire.push(f);
@@ -12926,6 +12986,16 @@
     const owner = p.owner;
     const changed = /* @__PURE__ */ new Map();
     const keys = new Map(p.keys);
+    const recordIds = (of) => {
+      const ids = propIdData(of), had = owner.getPluginData(PROPS_DATA);
+      if (ids === had) return;
+      consent2();
+      changes.push({ applied: {}, kind: "stored spec", what: "the property ids stored on " + label3(owner), restore() {
+        if (!owner.removed) owner.setPluginData(PROPS_DATA, had);
+      } });
+      owner.setPluginData(PROPS_DATA, ids);
+    };
+    recordIds(p.keys);
     if (p.add.length || p.edit.length) stillUnlocked(owner);
     for (const d of p.add) {
       consent2();
@@ -12939,6 +13009,7 @@
     }
     for (const e of p.edit) {
       consent2();
+      for (const n of e.layers || []) stillUnlocked(n);
       const key = owner.editComponentProperty(e.key, e.next);
       changes.push({ applied: { id: owner.id }, kind: "edited property", what: "the property '" + e.name + "' of " + label3(owner), on: owner, restore() {
         owner.editComponentProperty(key, e.was);
@@ -12972,6 +13043,7 @@
       wire(w.ref, r);
     }
     for (const [n, s] of built) if (s.propRefs) wire(n, refsFor(s, keys) || {});
+    if (!p.add.length || propertyUndoSteps() > steps.calls) recordIds(keys);
     return { props: changed, rewired: touched.size };
   }
   function removeDefs(p, consent2, gone) {
@@ -13054,11 +13126,13 @@
       const checked = checkTree(op.tree);
       if (!checked.problems.length && checked.expanded) specs.set(index, { spec: checked.expanded, labels: checked.labels });
     }
+    let refs2 = null;
     if (planned.size) {
       setPlannedComponents(planned);
       try {
         const uses = treeUses(specs).filter((u) => u.kind === "component");
         const r = await resolveRefs(uses, async () => null);
+        refs2 = r.refs;
         for (const p of r.problems) steps2.push({ index: p.index, op: "createTree", problem: p.message });
       } finally {
         setPlannedComponents(/* @__PURE__ */ new Map());
@@ -13096,7 +13170,8 @@
       if (goneFrom(found.ours, (m) => {
         steps2.push({ index, op: op.op, problem: m });
       }, "component")) continue;
-      const defs = old && plan ? planDefs(found.ours, old.spec, checked.expanded, plan.kept, null, () => {
+      const defs = old && plan ? planDefs(found.ours, old.spec, checked.expanded, plan.kept, refs2, () => {
+      }) || planDefs(found.ours, old.spec, checked.expanded, plan.kept, null, () => {
       }) : null;
       if (defs && plan) {
         defs.wiring = planWiring(defs, plan.kept);
@@ -14273,6 +14348,7 @@
       }
       await finish(made2, START2, holdingDest(t.dest, consent2));
       const keys = addDefs(root, fileDefs(t.spec, t.refs));
+      root.setPluginData(PROPS_DATA, propIdData(keys));
       wireAll(made2.pairs, keys);
       landed = land(root, t.dest, t.spec);
       t.landed.push(...landed.warnings);
@@ -16774,6 +16850,7 @@
     if (defs && defsChange(defs)) out.add(defs.owner);
     for (const u of plan.updates) if (u.set || u.extras.length || u.font) out.add(u.ref);
     for (const o of plan.orders) for (const n of movedIn(o)) out.add(n);
+    if (defs) for (const n of defs.sets) out.add(n);
     if (defs) {
       for (const w of defs.wiring) if (w.unwire.length || w.wire.length) out.add(w.ref);
     }
@@ -20998,7 +21075,7 @@
           const owner = u.component.defs.owner;
           const changes = defsChange(u.component.defs);
           layer(i, owner, () => ({ definitions: definitions(owner), ...changes ? { lock: lockOf(owner) } : {}, ...owner.type === "COMPONENT_SET" && u.plan.builds.length ? under2(owner, { box: true }) : {} }), "defs");
-          for (const w of u.component.defs.wiring) if (w.unwire.length || w.wire.length) layer(i, w.ref, () => ({ lock: lockOf(w.ref), wiring: getF6(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
+          for (const w of u.component.defs.wiring) layer(i, w.ref, () => ({ ...w.unwire.length || w.wire.length ? { lock: lockOf(w.ref) } : {}, wiring: getF6(w.ref, "componentPropertyReferences") || null }), "wiring " + w.ref.id);
         }
         for (const n of removalsOf(u)) going(i, n, "gone " + n.id);
         for (const o of u.plan.orders) {

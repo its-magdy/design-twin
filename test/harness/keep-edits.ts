@@ -1096,6 +1096,14 @@ export const cases: Case[] = [{
         const c = named(w, "Pill");
         return { ops: [component("Proposed")], edit: () => { call(c, "addComponentProperty", "Mine", "BOOLEAN", true); }, kept: () => Object.keys(defs(c)).some((k) => k.startsWith("Mine")) };
       },
+      "a text sent again bound to another property of the designer's": async (w) => {
+        const pill = (t: string): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", children: [{ name: "L", text: t }] } });
+        await send(w, [pill("One")]);
+        const c = named(w, "Pill"), l = named(w, "L");
+        const a = String(call(c, "addComponentProperty", "A", "TEXT", "One")), b = String(call(c, "addComponentProperty", "B", "TEXT", "One"));
+        l.componentPropertyReferences = { characters: a };
+        return { ops: [pill("Two")], edit: () => { l.componentPropertyReferences = { characters: b }; }, kept: () => defs(c)[a]?.defaultValue === "One" && defs(c)[b]?.defaultValue === "One" };
+      },
       "an unused property's default changed on a component to be deleted": async (w) => {
         await send(w, [{ op: "createTree", tree: { type: "COMPONENT", name: "Pill", props: { On: { type: "BOOLEAN", default: true } }, children: [{ name: "L", propRefs: { visible: "On" } }] } }]);
         const c = named(w, "Pill"), key = Object.keys(defs(c))[0] ?? "";

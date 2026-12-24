@@ -14,6 +14,20 @@ export const SPEC_DATA = "dtwin.spec";
  *  data with it, the key included, so the key alone does not say the key built it: the id stamped beside it is the
  *  original's, not the copy's. */
 export const ID_DATA = "dtwin.id";
+/** On a component a write made: the id of each property its spec declares, by the spec's name for it (JSON). A property's
+ *  key is its name and its id ("Label#12:0"), and a rename in Figma changes the name alone. */
+export const PROPS_DATA = "dtwin.props";
+export const propId = (key: string): string => key.slice(key.lastIndexOf("#") + 1);
+export const propIdData = (keys: ReadonlyMap<string, string>): string => (keys.size ? JSON.stringify([...keys].map(([name, key]) => [name, propId(key)])) : "");
+/** The recorded ids, or null when there is no record (a component an earlier build made). */
+export function readPropIds(n: BaseNode): Map<string, string> | null {
+  let v: unknown;
+  try { v = JSON.parse(n.getPluginData(PROPS_DATA)) as unknown; } catch { return null; }
+  if (!Array.isArray(v)) return null;
+  const out = new Map<string, string>();
+  for (const e of v as unknown[]) if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string") out.set(e[0], e[1]);
+  return out;
+}
 const indexEntry = (key: string): string => "dtwin.key:" + key;
 
 /** Mark `n` as one of `key`'s nodes, bound to its own id (`key` "" clears the mark). */
