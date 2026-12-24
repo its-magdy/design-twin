@@ -56,6 +56,7 @@ import { walkWithHidden } from "./visible-tree.ts";
 import { isComponentsCatalog, isStringRecord, isTokensDoc } from "./doc-guards.ts";
 import type { DocGuard } from "../bridge/src/read-json.ts";
 import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
+import { renameAliases, renamedVariables } from "../bridge/src/variables-merge.ts";
 import { ifDefined, isStringArray } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
@@ -78,6 +79,11 @@ import { runCli, runSync } from "./proc.ts";
 // `[collection, name]` is only the fallback for a row with no key (hand-written
 // or very old files), and the human LABEL: a name shared by several variables is labelled with its
 // collection and its key, so the report says WHICH one changed.
+//
+// A rename is a change of its own, and only that: an alias names its target and an extension its collection, so both
+// are read through the renames before their values are compared. Not compared: what is derived (`tier`) or says where
+// the record was read (`remote`, `publish`, `collectionKey`).
+const TOKEN_IGNORED = new Set(["values", "extensions", "key", "collection", "collectionKey", "tier", "remote", "publish"]);
 function diffTokens(oldDoc: TokensDoc, newDoc: TokensDoc): TokensDiff {
   const idOf = (v: Variable): string => (typeof v.key === "string" && v.key ? "k:" + v.key : "n:" + JSON.stringify([v.collection || "", v.name]));
   const keyed = (doc: TokensDoc): Map<string, Variable> => new Map((doc.variables || []).map((v): [string, Variable] => [idOf(v), v]));
@@ -105,16 +111,27 @@ function diffTokens(oldDoc: TokensDoc, newDoc: TokensDoc): TokensDiff {
   };
   const added = [...B].filter(([k]) => !pairs.has(k)).map(([, v]) => label(v));
   const removed = [...A].filter(([k]) => !pairedA.has(k)).map(([, v]) => label(v));
+  // The old values are read (and shown) with today's names: `aliasOf: "a"` on both sides is a change when "a" is another variable now.
+  const renamed = renamedVariables([...A.values()], [...B.values()]);
+  const newCollection = new Map((newDoc.collections || []).flatMap((c): Array<[string, string]> => c.key ? [[c.key, c.name]] : []));
+  const renamedCollections = new Set((oldDoc.collections || []).flatMap((c) => { const n = c.key ? newCollection.get(c.key) : undefined; return n !== undefined && n !== c.name ? [JSON.stringify([c.name, n])] : []; }));
   const changed: TokensDiff["changed"] = [];
   for (const [k, b] of B) {
     const pk = pairs.get(k); // every paired B id maps to an A id
     const a = pk !== undefined ? A.get(pk) : null;
     if (!a) continue;
     // An extended collection's overrides diff like modes of their own: "<collection> / <mode>".
-    const valuesOf = (v: Variable): Record<string, VariableValue> => ({ ...v.values, ...Object.fromEntries(extensionOverrides(v).map((o) => [`${o.extension.collection} / ${o.mode}`, o.value])) });
-    const av = valuesOf(a), bv = valuesOf(b);
+    const valuesOf = (v: Variable): Record<string, VariableValue> => ({ ...v.values, ...Object.fromEntries(extensionOverrides(v).map((o) => [`${newCollection.get(o.extension.collectionKey ?? "") ?? o.extension.collection} / ${o.mode}`, o.value])) });
+    const av = renameAliases(valuesOf(a), renamed), bv = valuesOf(b);
     const modes = [...new Set([...Object.keys(av), ...Object.keys(bv)])].filter((m) => !same(av[m], bv[m]));
-    if (modes.length) changed.push({ name: label(b), ...ifDefined("collection", b.collection), ...ifDefined("key", b.key), modes: modes.map((m) => ({ mode: m, before: brief(av[m]), after: brief(bv[m]) })) });
+    const fields: FieldDiff[] = [];
+    // (a collection renamed as a whole is reported once, below)
+    if (a.collection !== b.collection && !renamedCollections.has(JSON.stringify([a.collection, b.collection]))) fields.push(...fieldDiffs("collection", a.collection, b.collection, "tokens"));
+    const scopesOf = (v: Variable): string | undefined => v.scopes && [...v.scopes].sort().join(", ");
+    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (!TOKEN_IGNORED.has(key)) fields.push(...(key === "scopes" ? fieldDiffs(key, scopesOf(a), scopesOf(b), "tokens") : fieldDiffs(key, bag(a)[key], bag(b)[key], "tokens")));
+    }
+    if (modes.length || fields.length) changed.push({ name: label(b), ...ifDefined("collection", b.collection), ...ifDefined("key", b.key), modes: modes.map((m) => ({ mode: m, before: brief(av[m]), after: brief(bv[m]) })), fields });
   }
   // A new or renamed MODE changes every themed token at once, yet no single variable says so.
   // Collections too are keyed by key where there is one: the same export holds TWO collections called
@@ -123,7 +140,7 @@ function diffTokens(oldDoc: TokensDoc, newDoc: TokensDoc): TokensDiff {
   for (const c of [...(oldDoc.collections || []), ...(newDoc.collections || [])]) collNames.set(c.name, (collNames.get(c.name) || new Set<string>()).add(c.key || c.name));
   // colLabel only sees collections of oldDoc/newDoc, all registered just above, so `?? 0` is inert.
   const colLabel = (c: VariableCollection): string => ((collNames.get(c.name)?.size ?? 0) > 1 && c.key ? `${c.name} (key ${String(c.key).slice(0, 8)}…)` : c.name);
-  const cols = (doc: TokensDoc) => new Map((doc.collections || []).map((c): [string, { label: string; v: { modes: string[]; default?: string } }] => [c.key ? "k:" + c.key : "n:" + c.name, { label: colLabel(c), v: { modes: c.modes, ...ifDefined("default", c.default) } }]));
+  const cols = (doc: TokensDoc) => new Map((doc.collections || []).map((c): [string, { label: string; v: Pick<VariableCollection, "name" | "modes" | "default" | "hiddenFromPublishing"> }] => [c.key ? "k:" + c.key : "n:" + c.name, { label: colLabel(c), v: { name: c.name, modes: c.modes, ...ifDefined("default", c.default), ...ifDefined("hiddenFromPublishing", c.hiddenFromPublishing) } }]));
   const CA = cols(oldDoc), CB = cols(newDoc), collections: FieldDiff[] = [];
   // new Map([...CA, ...CB]): CA's ids then CB's new ones (Set insertion order), each holding CB's entry else CA's.
   for (const [id, e] of new Map([...CA, ...CB])) collections.push(...fieldDiffs(e.label, CA.get(id)?.v, CB.get(id)?.v, "collection"));
@@ -249,7 +266,9 @@ function markdown(d: DiffReport, label: string): string {
   }
   const line = (f: FieldDiff): string => `  - \`${f.field}\`: ${f.before === undefined ? "—" : f.before} → ${f.after === undefined ? "—" : f.after}`;
   if (d.kind === "tokens") {
-    if (d.changed.length) L.push("## Token values changed", ...d.changed.map((c) => `- \`${c.name}\` — ${c.modes.map((m) => `${m.mode}: ${m.before} → ${m.after}`).join("; ")}`), "");
+    const values = d.changed.filter((c) => c.modes.length), facts = d.changed.filter((c) => c.fields.length);
+    if (values.length) L.push("## Token values changed", ...values.map((c) => `- \`${c.name}\` — ${c.modes.map((m) => `${m.mode}: ${m.before} → ${m.after}`).join("; ")}`), "");
+    if (facts.length) L.push("## Tokens renamed, or their scopes or other details changed", ...facts.map((c) => `- \`${c.name}\` — ${c.fields.map((f) => `${f.field}: ${f.before ?? "—"} → ${f.after ?? "—"}`).join("; ")}`), "");
     if (d.collections.length) L.push("## Collections / modes changed", ...d.collections.map(line), "");
     if (d.added.length) L.push("## Tokens added", ...d.added.map((n) => `- \`${n}\``), "");
     if (d.removed.length) L.push("## Tokens removed", ...d.removed.map((n) => `- \`${n}\``), "");

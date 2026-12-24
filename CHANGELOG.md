@@ -122,6 +122,17 @@ list of merged PRs.
   that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
 - The verify step rates a colour that is at most 1 step out of 255 off in each channel (`#121319` built as `#121318`)
   as low instead of high. It stays listed. A bigger difference is rated as before.
+- Updating a built screen after a design change no longer works from stale answers or misses changes:
+  - Re-running the plan (`plan-skeleton --out`) asks again about a token once the hidden layer that used it is shown, and
+    about an instance swapped for another component, which it names. An instance whose properties changed takes the module
+    the component map gives for the new ones. Your own answers stay. A row an earlier version left on the old module is
+    named in a warning.
+  - `design-diff` reports renamed variables and collections, and changed scopes, code syntax and descriptions, instead of
+    "Nothing changed". `variables.json` takes a variable's new name too; it used to keep the old one when the value was
+    the same.
+  - Moving a whole frame on the canvas is no longer a change, and icons are no longer listed as removed when one of the
+    two pulls used `--no-assets`. A warning names them, since a redrawn one would not show. A
+    layer pulled on its own from inside another frame gets a warning with its old and new position instead.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
 

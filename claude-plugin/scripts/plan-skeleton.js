@@ -2808,6 +2808,7 @@ function normValue(type, raw) {
   }
   return raw;
 }
+var HIDDEN_DECISION = "bound only by hidden layers \u2014 not built, so no code token is needed";
 function buildTokens(doc, vars, ds, resolvedModes) {
   const uses = /* @__PURE__ */ new Map();
   walkNodes2(doc, (n, ctx) => {
@@ -2891,7 +2892,7 @@ function buildTokens(doc, vars, ds, resolvedModes) {
     row.codeToken = null;
     if (!u.visible) {
       row.verdict = "hidden-only";
-      row.decision = "bound only by hidden layers \u2014 not built, so no code token is needed";
+      row.decision = HIDDEN_DECISION;
     } else row.verdict = null;
     rows.push({ ...row, codeToken: row.codeToken ?? null, verdict: row.verdict ?? null });
   }
@@ -3070,7 +3071,7 @@ function skeleton({ doc, vars, ds, catalog, library, mapKeys, screenFile, cwd, r
 var FILLED_TOKEN = ["codeToken", "verdict", "decision", "acknowledged", "seededFrom"];
 var FILLED_COMPONENT = ["mapModule", "verdict", "decision", "matchedByName", "seededFrom"];
 function merge(fresh, prev) {
-  if (!prev || typeof prev !== "object") return { plan: fresh, dropped: { tokens: 0, components: 0, anchors: 0 } };
+  if (!prev || typeof prev !== "object") return { plan: fresh, dropped: { tokens: 0, components: 0, anchors: 0 }, swapped: [] };
   const out = Object.assign({}, prev, {
     anchorsSuggested: fresh.anchorsSuggested,
     // skeleton-owned: refreshed, like hidden[]
@@ -3090,17 +3091,30 @@ function merge(fresh, prev) {
   out.tokens = fresh.tokens.map((t) => {
     const p = prevTok.get(tk(t)) || prevTok.get(t.figmaName);
     const row = Object.assign({}, t);
+    const shown = p?.verdict === "hidden-only" && t.verdict !== "hidden-only";
     if (p) {
-      for (const f of FILLED_TOKEN) if (p[f] !== void 0 && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
+      for (const f of FILLED_TOKEN) if (!(shown && (f === "verdict" || f === "decision" && p[f] === HIDDEN_DECISION)) && p[f] !== void 0 && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
     }
     return row;
   });
   dropped.tokens = [...prevTok.keys()].filter((k) => !fresh.tokens.some((t) => tk(t) === k || t.figmaName === k)).length;
   const prevComp = new Map((prev.components || []).filter((c) => !!(c && c.nodeId)).map((c) => [c.nodeId, c]));
+  const keysOf = (c) => [c.key, c.setKey].filter((k) => !!k);
+  const isSwap = (p, c) => {
+    const was = keysOf(p), now = keysOf(c);
+    return was.length > 0 && now.length > 0 && !was.some((k) => now.includes(k));
+  };
+  const swapped = [], oldModule = /* @__PURE__ */ new Map();
   out.components = fresh.components.map((c) => {
     const p = c.nodeId ? prevComp.get(c.nodeId) : void 0;
     const row = Object.assign({}, c);
-    const fromMap = c.propsUnreadable && p?.codeUsage && p.mapModule === p.codeUsage.module;
+    if (p && c.nodeId && isSwap(p, c)) {
+      if (FILLED_COMPONENT.some((f) => p[f])) swapped.push(`${c.layer ?? c.name} (${c.nodeId}): ${p.name} \u2192 ${c.name}`);
+      if (p.mapModule) oldModule.set(c.nodeId, p.mapModule);
+      return row;
+    }
+    const fromMap = !!p?.codeUsage && p.mapModule === p.codeUsage.module && !p.mapModuleOwn;
+    if (p?.mapModule && !fromMap && p.mapModule === c.codeUsage?.module) row.mapModuleOwn = true;
     if (p) {
       for (const f of FILLED_COMPONENT) if (!(f === "mapModule" && fromMap) && p[f] !== void 0 && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
     }
@@ -3110,11 +3124,18 @@ function merge(fresh, prev) {
   const pa = prev.anchors || {};
   out.anchors = {};
   for (const [id, a] of Object.entries(fresh.anchors)) {
-    const p = pa[id];
-    out.anchors[id] = Object.assign({}, a, p && typeof p === "object" ? Object.fromEntries(Object.entries(p).filter(([k, v]) => !["name", "type", "parent"].includes(k) && v !== "" && v != null)) : {});
+    const p = pa[id], gone = oldModule.get(id);
+    out.anchors[id] = Object.assign({}, a, p && typeof p === "object" ? Object.fromEntries(Object.entries(p).filter(([k, v]) => !["name", "type", "parent"].includes(k) && !(k === "mapModule" && v === gone) && v !== "" && v != null)) : {});
   }
   dropped.anchors = Object.keys(pa).filter((id) => !(id in fresh.anchors)).length;
-  return { plan: out, dropped };
+  return { plan: out, dropped, swapped };
+}
+function otherModuleOfEntry(rows, mapKeys) {
+  return rows.flatMap((c) => {
+    const now = c.codeUsage?.module, entry = [c.key, c.setKey].map((k) => k ? mapKeys.get(k)?.entry : void 0).find(Boolean);
+    if (!now || !c.mapModule || c.mapModule === now || !entry) return [];
+    return [entry.code.module, ...(entry.variantOverrides || []).map((o) => o.code.module)].includes(c.mapModule) ? [`${c.layer ?? c.name} (${c.nodeId ?? "no id"}): ${c.mapModule}, now ${now}`] : [];
+  });
 }
 var isEmpty = (v) => v === void 0 || v === null || v === "";
 var SEED_TOKEN = ["codeToken", "verdict", "decision"];
@@ -3273,12 +3294,12 @@ function main(argv) {
       console.error(`plan-skeleton: ${out} exists but ${why} \u2014 refusing to overwrite it`);
       return 1;
     }
-    let done = { prev: null, dropped: { tokens: 0, components: 0, anchors: 0 }, seeded: [] };
+    let done = { prev: null, dropped: { tokens: 0, components: 0, anchors: 0 }, swapped: [], other: [], seeded: [] };
     try {
       const changed = updatePlan(out, (raw) => {
         const prev2 = raw === null ? null : parsePlanText(raw, out);
-        const { plan, dropped: dropped2 } = merge(structuredClone(fresh), prev2);
-        done = { prev: prev2, dropped: dropped2, seeded: seedAll(plan) };
+        const { plan, dropped: dropped2, swapped: swapped2 } = merge(structuredClone(fresh), prev2);
+        done = { prev: prev2, dropped: dropped2, swapped: swapped2, other: otherModuleOfEntry(plan.components || [], mapKeys), seeded: seedAll(plan) };
         return plan;
       });
       if (!changed) {
@@ -3290,7 +3311,10 @@ function main(argv) {
       return 1;
     }
     for (const l of done.seeded) console.error(l);
-    const { prev, dropped } = done;
+    const { prev, dropped, swapped, other } = done;
+    const some = (l) => l.slice(0, MAX_USAGE_WARNINGS).join("; ") + (l.length > MAX_USAGE_WARNINGS ? `; +${l.length - MAX_USAGE_WARNINGS} more` : "");
+    if (swapped.length) console.error(`plan-skeleton: ${swapped.length} instance(s) show another component now, so what was filled in for the old one was dropped \u2014 decide them again: ${some(swapped)}`);
+    if (other.length) console.error(`plan-skeleton: warn  ${other.length} row(s) hold a mapModule the component map gives for other properties of that component \u2014 unless you chose it, empty it and re-run: ${some(other)}`);
     console.error(`plan-skeleton: ${prev ? "merged into" : "wrote"} ${out}` + (prev ? ` (kept every filled field; dropped ${dropped.tokens} token row(s), ${dropped.components} component row(s), ${dropped.anchors} anchor(s) no longer in the export)` : ""));
   }
   console.error(`plan-skeleton: ${c.tokens} bound token(s) (${c.tokensVisible} on visible nodes), ${c.instances} visible instance(s), ${c.anchors} visible node anchor slot(s), ${c.hiddenNodes} hidden node(s) excluded, ${fresh.anchorsSuggested.length} suggested anchor root(s) (anchorsSuggested)`);

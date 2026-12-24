@@ -199,6 +199,7 @@ function normValue(type: VariableType | undefined, raw: ConcreteValue | undefine
   return raw;
 }
 
+const HIDDEN_DECISION = "bound only by hidden layers — not built, so no code token is needed";
 /** A token row as the skeleton writes it: `sites` is always present here (PlanTokenRow leaves it optional). */
 export interface SkeletonTokenRow extends PlanTokenRow { figmaName: string; sites: { visible: number; hidden: number } }
 /** The same row while buildTokens is still filling it (codeToken/verdict come last). */
@@ -284,7 +285,7 @@ function buildTokens(doc: ScreenDoc | null | undefined, vars: TokensDoc | null |
     row.codeToken = null;
     if (!u.visible) {
       row.verdict = "hidden-only";
-      row.decision = "bound only by hidden layers — not built, so no code token is needed";
+      row.decision = HIDDEN_DECISION;
     } else row.verdict = null;
     rows.push({ ...row, codeToken: row.codeToken ?? null, verdict: row.verdict ?? null });
   }
@@ -509,14 +510,18 @@ function skeleton({ doc, vars, ds, catalog, library, mapKeys, screenFile, cwd, r
   };
 }
 
-export interface MergeResult { plan: Plan; dropped: { tokens: number; components: number; anchors: number } }
+export interface MergeResult { plan: Plan; dropped: { tokens: number; components: number; anchors: number };
+  /** the instances that show another component now, one line each: their earlier answers were not kept */
+  swapped: string[] }
 
-// Merge a fresh skeleton into an existing plan without losing anything a person or the model wrote.
+// Merge a fresh skeleton into an existing plan without losing anything a person or the model wrote. What the design no longer
+// supports is not kept: a "hidden-only" verdict (and the skeleton's own decision beside it) on a token now bound by a visible
+// layer, every answer about a component the instance no longer shows, and a mapModule the map gave, which follows the map.
 const FILLED_TOKEN = ["codeToken", "verdict", "decision", "acknowledged", "seededFrom"] as const;
 const FILLED_COMPONENT = ["mapModule", "verdict", "decision", "matchedByName", "seededFrom"] as const;
 
 function merge(fresh: SkeletonPlan, prev: Plan | null | undefined): MergeResult {
-  if (!prev || typeof prev !== "object") return { plan: fresh, dropped: { tokens: 0, components: 0, anchors: 0 } };
+  if (!prev || typeof prev !== "object") return { plan: fresh, dropped: { tokens: 0, components: 0, anchors: 0 }, swapped: [] };
   const out: Plan = Object.assign({}, prev, {
     anchorsSuggested: fresh.anchorsSuggested, // skeleton-owned: refreshed, like hidden[]
     schema: fresh.schema,
@@ -537,16 +542,28 @@ function merge(fresh: SkeletonPlan, prev: Plan | null | undefined): MergeResult 
   out.tokens = fresh.tokens.map((t) => {
     const p = prevTok.get(tk(t)) || prevTok.get(t.figmaName);
     const row: PlanTokenRow = Object.assign({}, t);
-    if (p) for (const f of FILLED_TOKEN) if (p[f] !== undefined && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
+    const shown = p?.verdict === "hidden-only" && t.verdict !== "hidden-only";
+    if (p) for (const f of FILLED_TOKEN) if (!(shown && (f === "verdict" || (f === "decision" && p[f] === HIDDEN_DECISION))) && p[f] !== undefined && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
     return row;
   });
   dropped.tokens = [...prevTok.keys()].filter((k) => !fresh.tokens.some((t) => tk(t) === k || t.figmaName === k)).length;
   const prevComp = new Map((prev.components || []).filter((c): c is PlanComponentRow & { nodeId: string } => !!(c && c.nodeId)).map((c): [string, PlanComponentRow] => [c.nodeId, c]));
+  // Another component: both rows name theirs by key and share none (a set's variants share the set's).
+  const keysOf = (c: PlanComponentRow): string[] => [c.key, c.setKey].filter((k): k is string => !!k);
+  const isSwap = (p: PlanComponentRow, c: PlanComponentRow): boolean => { const was = keysOf(p), now = keysOf(c); return was.length > 0 && now.length > 0 && !was.some((k) => now.includes(k)); };
+  const swapped: string[] = [], oldModule = new Map<string, string>(); // a swapped instance's id -> the old component's module
   out.components = fresh.components.map((c) => {
     const p = c.nodeId ? prevComp.get(c.nodeId) : undefined; // prevComp has no falsy-id keys
     const row: PlanComponentRow = Object.assign({}, c);
-    // the module an earlier run took from the map, not a person's answer: with the props unreadable now it may be the wrong one
-    const fromMap = c.propsUnreadable && p?.codeUsage && p.mapModule === p.codeUsage.module;
+    if (p && c.nodeId && isSwap(p, c)) {
+      if (FILLED_COMPONENT.some((f) => p[f])) swapped.push(`${c.layer ?? c.name} (${c.nodeId}): ${p.name} → ${c.name}`);
+      if (p.mapModule) oldModule.set(c.nodeId, p.mapModule);
+      return row;
+    }
+    // the module an earlier run took from the map, not a person's answer: other props, or another map, may give another one
+    const fromMap = !!p?.codeUsage && p.mapModule === p.codeUsage.module && !p.mapModuleOwn;
+    // …and a person's answer the map now agrees with is marked, or the next run would take it for the map's
+    if (p?.mapModule && !fromMap && p.mapModule === c.codeUsage?.module) row.mapModuleOwn = true;
     if (p) for (const f of FILLED_COMPONENT) if (!(f === "mapModule" && fromMap) && p[f] !== undefined && p[f] !== null && p[f] !== "") Object.assign(row, { [f]: p[f] });
     return row;
   });
@@ -554,11 +571,21 @@ function merge(fresh: SkeletonPlan, prev: Plan | null | undefined): MergeResult 
   const pa: Record<string, PlanAnchor> = prev.anchors || {};
   out.anchors = {};
   for (const [id, a] of Object.entries(fresh.anchors)) {
-    const p = pa[id];
-    out.anchors[id] = Object.assign({}, a, p && typeof p === "object" ? Object.fromEntries(Object.entries(p).filter(([k, v]) => !["name", "type", "parent"].includes(k) && v !== "" && v != null)) : {});
+    const p = pa[id], gone = oldModule.get(id);
+    out.anchors[id] = Object.assign({}, a, p && typeof p === "object" ? Object.fromEntries(Object.entries(p).filter(([k, v]) => !["name", "type", "parent"].includes(k) && !(k === "mapModule" && v === gone) && v !== "" && v != null)) : {});
   }
   dropped.anchors = Object.keys(pa).filter((id) => !(id in fresh.anchors)).length;
-  return { plan: out, dropped };
+  return { plan: out, dropped, swapped };
+}
+
+// A row whose mapModule is not the module the map gives for its props but another one of the same map entry: an earlier version
+// kept the one of the old props. It could be a person's choice, so it is named and left.
+function otherModuleOfEntry(rows: readonly PlanComponentRow[], mapKeys: Map<string, MapKeyEntry>): string[] {
+  return rows.flatMap((c) => {
+    const now = c.codeUsage?.module, entry = [c.key, c.setKey].map((k) => k ? mapKeys.get(k)?.entry : undefined).find(Boolean);
+    if (!now || !c.mapModule || c.mapModule === now || !entry) return [];
+    return [entry.code.module, ...(entry.variantOverrides || []).map((o) => o.code.module)].includes(c.mapModule) ? [`${c.layer ?? c.name} (${c.nodeId ?? "no id"}): ${c.mapModule}, now ${now}`] : [];
+  });
 }
 
 // ---------------------------------------------------------------- --seed-from
@@ -730,18 +757,21 @@ export function main(argv: string[]): number {
     // hand-answered plan, and in the file's own format (indent, CRLF, BOM), so a merge is not a whole-file diff. It
     // skips identical bytes, so an unchanged plan is touched: verify-build treats a plan untouched for 12 h as a
     // leftover and skips it. The merge may run again (the plan changed under it), so it starts from a copy of `fresh`.
-    let done: { prev: Plan | null; dropped: MergeResult["dropped"]; seeded: string[] } = { prev: null, dropped: { tokens: 0, components: 0, anchors: 0 }, seeded: [] };
+    let done: { prev: Plan | null; dropped: MergeResult["dropped"]; swapped: string[]; other: string[]; seeded: string[] } = { prev: null, dropped: { tokens: 0, components: 0, anchors: 0 }, swapped: [], other: [], seeded: [] };
     try {
       const changed = updatePlan(out, (raw) => {
         const prev = raw === null ? null : parsePlanText(raw, out);
-        const { plan, dropped } = merge(structuredClone(fresh), prev);
-        done = { prev, dropped, seeded: seedAll(plan) }; // after the own-plan merge: this plan's own answers always win
+        const { plan, dropped, swapped } = merge(structuredClone(fresh), prev);
+        done = { prev, dropped, swapped, other: otherModuleOfEntry(plan.components || [], mapKeys), seeded: seedAll(plan) }; // after the own-plan merge: this plan's own answers always win
         return plan;
       });
       if (!changed) { const now = new Date(); fs.utimesSync(out, now, now); }
     } catch (e) { console.error(`plan-skeleton: ${out}: ${errMsg(e)} — not written`); return 1; }
     for (const l of done.seeded) console.error(l);
-    const { prev, dropped } = done;
+    const { prev, dropped, swapped, other } = done;
+    const some = (l: string[]): string => l.slice(0, MAX_USAGE_WARNINGS).join("; ") + (l.length > MAX_USAGE_WARNINGS ? `; +${l.length - MAX_USAGE_WARNINGS} more` : "");
+    if (swapped.length) console.error(`plan-skeleton: ${swapped.length} instance(s) show another component now, so what was filled in for the old one was dropped — decide them again: ${some(swapped)}`);
+    if (other.length) console.error(`plan-skeleton: warn  ${other.length} row(s) hold a mapModule the component map gives for other properties of that component — unless you chose it, empty it and re-run: ${some(other)}`);
     console.error(`plan-skeleton: ${prev ? "merged into" : "wrote"} ${out}` + (prev ? ` (kept every filled field; dropped ${dropped.tokens} token row(s), ${dropped.components} component row(s), ${dropped.anchors} anchor(s) no longer in the export)` : ""));
   }
   console.error(`plan-skeleton: ${c.tokens} bound token(s) (${c.tokensVisible} on visible nodes), ${c.instances} visible instance(s), ${c.anchors} visible node anchor slot(s), ${c.hiddenNodes} hidden node(s) excluded, ${fresh.anchorsSuggested.length} suggested anchor root(s) (anchorsSuggested)`);
