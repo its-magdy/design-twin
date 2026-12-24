@@ -70,7 +70,7 @@ export interface FakePluginOptions {
 export interface FakePlugin {
   /** settles once the first socket is open AND the handshake is done (and its hello read, when one is sent):
    *  a ping sent after them is answered only once the bridge has handled every frame before it. Rejects on a dial
-   *  error, or a close before that (a refused token), when not redialling */
+   *  error, or when the bridge refuses the socket before that (REFUSED), when not redialling */
   readonly opened: Promise<void>;
   /** the URL it dials (no token in it, unless legacyUrlToken) */
   readonly url: string;
@@ -93,6 +93,12 @@ export interface FakePlugin {
   /** stop redialling and drop the socket */
   stop(): void;
 }
+
+/** The closes with which the bridge refuses a socket it has not registered (server-core.ts CLOSE_*): a wrong token, no
+ *  handshake in time, a dial from before it was listening, too many waiting. The one from before it was listening is met
+ *  by a plugin that races a starting CLI: Windows retries a refused loopback connect for about 2 s, so a dial sent just
+ *  before the bridge binds lands on it after. */
+const REFUSED: readonly number[] = [4401, 4408, 4409, 1013];
 
 const isFailure = (a: unknown): a is Failure => typeof a === "object" && a !== null && "failure" in a && typeof a.failure === "string";
 function isBridgeFrame(v: unknown): v is BridgeFrame {
@@ -170,7 +176,7 @@ export function fakePlugin(port: number, opts: FakePluginOptions): FakePlugin {
     relays.set(c, relay);
     // Without redial, a socket that never opens settles `opened`: a dial error, a refused handshake (the raw client
     // reports it as `unexpected-response`, then closes, with no `error`), or any close before open.
-    // Once open, only the bridge refusing the token (4401, or 4408 for no handshake) rejects it; any other close
+    // Once open, only the bridge refusing the socket (REFUSED) rejects it; any other close
     // before the fence (the bridge shut down first) settles it as opened, as an open always did.
     let wasOpen = false;
     let authed = false;
@@ -178,7 +184,7 @@ export function fakePlugin(port: number, opts: FakePluginOptions): FakePlugin {
     c.on("unexpected-response", (r: HandshakeRefusal) => { if (!opts.redial) rejectOpened(new Error(`handshake refused: HTTP ${r.statusCode} ${r.body}`)); });
     c.on("close", (code: number) => {
       if (opts.redial || authed) return;
-      if (!wasOpen || code === 4401 || code === 4408) rejectOpened(new Error(`closed before it authenticated (code ${code})`));
+      if (!wasOpen || REFUSED.includes(code)) rejectOpened(new Error(`closed before it authenticated (code ${code})`));
       else resolveOpened();
     });
     // The ping fence: the bridge reads a socket's frames in order, so its pong says the auth frame and the hello were handled.
