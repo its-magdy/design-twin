@@ -193,10 +193,10 @@ dtwin doctor --wait 60    # every check, with the next step for each failure
 ```
 
 - Before the user's Figma steps, doctor's plugin check fails. That is expected.
-- If Claude Code has already started the MCP server, doctor asks it about the plugin. It answers at once and `--wait`
-  has no effect, so if no plugin is connected yet, run doctor again after the user's Figma steps.
-- If doctor can't ask whatever holds the port (another program, a one-shot `dtwin pull`, an MCP server from an older
-  install), it skips the plugin check and exits 1. When its `next` line names `figma_status`, call
+- If Claude Code has already started the MCP server, doctor asks it about the plugin. It reports the connection as it is
+  now, and `--wait` has no effect, so if no plugin is connected yet, run doctor again after the user's Figma steps.
+- If something doctor can't ask holds the port (another program, a one-shot `dtwin pull`, an MCP server from an older
+  install or one that could not share its bridge), it skips the plugin check and exits 1. When its `next` line names `figma_status`, call
   `mcp__designtwin__figma_status`; a connected file there means it worked.
 - On any other ✗, do its `next` line. If that doesn't clear it, run `/designtwin:help <symptom>`. Its
   troubleshooting reference matches each `dtwin doctor` failure to a fix.

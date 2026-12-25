@@ -293,9 +293,9 @@ list of merged PRs.
   - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
     10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
   - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
-- Docs that no longer matched the code: `dtwin doctor` does check the plugin while Claude Code's MCP server runs, a
-  custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows are
-  missing from the generated CSS and Tailwind files but not from the native ones, and the README's command table lists
+- Docs that no longer matched the code: `dtwin doctor` asks Claude Code's MCP server about the plugin when it can reach
+  it, a custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows
+  are left out of the generated CSS and Tailwind files but not of the native ones, and the README's command table lists
   `dtwin changes` and `dtwin outline`.
 
 ## [0.3.1] - 2026-12-22
