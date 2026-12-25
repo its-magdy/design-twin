@@ -6767,6 +6767,10 @@ function matchSpec(cx, spec) {
   }
   if (!m) {
     let why = probeWhy.get(String(spec.nodeId)) ?? "no measurement for this node id";
+    if (spec.assetOnly && cx.expectation.wrappers !== void 0 && why.startsWith("hidden:") && !spec.unseen && spec.drawnState === void 0) {
+      notMeasured.push({ nodeId: spec.nodeId, name: spec.name, ...ifDefined("path", spec.path), why });
+      return null;
+    }
     const anchor = anchors[spec.nodeId];
     const into = anchor && typeof anchor.foldedInto === "string" && anchor.foldedInto.trim() ? anchor.foldedInto.trim() : null;
     const paint = paintOf2(spec);

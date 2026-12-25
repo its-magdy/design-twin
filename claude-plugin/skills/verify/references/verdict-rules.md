@@ -205,7 +205,10 @@ counts `verified`, `wrong` and `unverified`.
   or hand-written measurement. A placeholder image from elsewhere lands here too — read these rows.
 
 An image layer with no other value to compare gets a row for its identity alone (no size is graded); with no matching
-element, or drawn in a hover/focus state measured at rest, it is unverifiable rather than not measured. Re-run `--expect` after a pull to pick the manifest up; without one nothing is
+element, or drawn in a hover/focus state measured at rest, it is unverifiable rather than not measured. One whose tagged
+element is hidden (the reason starts with `hidden:`) is not on screen: that is not measured, and blocks the pass, unless the
+design does not show the layer either. A tag on a `display: contents` element has no box to measure: put it on the `<img>`
+or `<svg>` itself, or the row stays unverifiable. Re-run `--expect` after a pull to pick the manifest up; without one nothing is
 checked, and `--expect` says so.
 
 ## Opacity, table rows, strokes

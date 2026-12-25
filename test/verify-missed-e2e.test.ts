@@ -153,7 +153,7 @@ check("the right page: only the sort caret, low; layers the design itself has at
 check("an absolute panel in a collapsed box shows (that box does not hold it), and so does everything in a <body> of no height", clean("escapes") && clean("bodyless"));
 check("a panel that appears 0.9 s after the probe first saw it hidden is waited for", clean("fades"));
 check("an open popover, and a fixed text in it, show although the box around them is at opacity 0 and collapsed", clean("popover"));
-check("the frame's own root at opacity 0: it and everything in it not measured", missing("rootFaded") === "60:1 60:10 60:13 60:2 60:3 60:4 60:5 60:7");
+check("the frame's own root at opacity 0: it and everything in it not measured", missing("rootFaded") === "60:1 60:10 60:13 60:2 60:3 60:4 60:5 60:6 60:7");
 check("overflow-clip-margin does not open an overflow:hidden box", missing("clipMargin") === "60:3 60:4");
 check(`a web font whose file for one character failed, beside one that loaded: a delta on the text that has it, only there (${of("subset").deltas.map((d) => d.nodeId).join(" ")})`,
   of("subset").deltas.map((d) => `${d.nodeId} ${d.field}`).join() === "60:5 font-family");
