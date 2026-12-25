@@ -1049,6 +1049,10 @@ Behaviour worth knowing:
   a read option is refused rather than silently dropping the export you typed.
 - A stale socket left by a crashed daemon reads as "no daemon" and is replaced, rather than making
   every later run fail against a file nobody is listening on.
+- A daemon that is **busy** (a very large export can block it for a few seconds) still counts as running: every command
+  waits up to 10 s for its answer, and says so on stderr after 1.5 s. If nothing answers by then, it may be a stuck
+  daemon or another program, so nothing is stopped or replaced: `--stop`, `--serve` and `--daemon-status` exit 1 and
+  name the socket, and other commands go on without a daemon.
 - A second `--serve` is **refused**, not allowed to steal the live socket.
 - **Idle shutdown after 120 min** (`FIGMA_DAEMON_IDLE_MIN`, `0` disables). A daemon outlives the
   terminal that started it, so this reaps abandoned ones instead of leaving port 8787 held by a

@@ -807,10 +807,15 @@ async function stopDaemonForTokenChange(settings: BridgeSettings): Promise<void>
   if (tokenOverridden(settings.token)) return;
   for (const port of ALLOWED_PORTS) {
     const at = daemonAddressOf(settings, port);
-    // Looked up first (status: creates nothing), so a token command never makes a socket directory.
-    if (!(await daemon.status(at).catch(() => null))) continue;
     let stopped = false;
-    try { stopped = await daemon.stop(at); } catch { /* a refused socket location: no daemon of ours is there */ }
+    try {
+      // Looked up first (status: creates nothing), so a token command never makes a socket directory.
+      if (!(await daemon.status(at))) continue;
+      stopped = await daemon.stop(at);
+    } catch (e) {
+      // Anything else (a refused socket location, a status of another shape) is no daemon of ours.
+      if (e instanceof daemon.SilentHolderError) console.error(`[dtwin] ${e.message} (port ${port}; a daemon that is only busy closes by itself once it sees that its token was replaced or deleted)`);
+    }
     if (stopped) console.error(`[dtwin] stopped the running daemon on port ${port} first — it was using the old token. Start it again with \`dtwin serve\`.`);
   }
 }

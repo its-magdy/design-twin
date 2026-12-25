@@ -47,6 +47,10 @@ list of merged PRs.
 
 ### Fixed
 
+- A `dtwin serve` that is busy for more than 1.5 seconds no longer counts as stopped. `dtwin --stop` said "no daemon is
+  running" and exited 0 while it ran on, and other commands tried to open a bridge of their own on its port. They now
+  wait up to 10 seconds for its answer. If none comes, `--stop`, `--serve` and `--daemon-status` say so and exit 1, and
+  `dtwin doctor` no longer reports "none running".
 - Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
   size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
   0.1 seconds.
