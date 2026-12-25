@@ -57,8 +57,8 @@ profiles — no `data-dt-node` tag in any plan's files, and a hand edit of `veri
 The rest warns: merged Figma tokens, missing a11y/coverage evidence, tag coverage below 50%, `[16px]` where a token
 exists, a `reused` module nothing that renders the screen imports, a colour `codeToken` declared nowhere (looked
 for in every plan's files and in the project's `.css`, Sass, Less and Stylus files, `src/design/` included but not
-Design Twin's own `design/`; skipped when the project has a `tailwind.config.*` — Tailwind v3 colours live there), a no-token row (`codeToken:
-null`/`MISSING`) without a `decision` ("no token exists, kept as a one-off literal" is complete), header gaps, a
+Design Twin's own `design/`; a name Sass or Less puts together, `--color-#{$name}`, is not read; skipped when the
+project has a `tailwind.config.*` — Tailwind v3 colours live there), a no-token row (`codeToken: null`/`MISSING`) without a `decision` ("no token exists, kept as a one-off literal" is complete), header gaps, a
 deviation without `{nodeId, field, designed, built, reason}` or one that says a node was left out while the plan
 still reuses or anchors it, and an `auditGate` whose `overridden` misses a current blocker id or whose `reason` is
 empty.

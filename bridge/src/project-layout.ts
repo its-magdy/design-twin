@@ -90,14 +90,14 @@ export function looksLikeExportDir(dir: string): boolean {
 }
 
 /** Is `dir` (a folder named design somewhere in a project) one Design Twin keeps its files in, and not the app's own source?
- *  Stricter than looksLikeExportDir: an app's src/design/ can have pages/ or assets/ of its own, so only files that Design Twin
- *  writes count. */
+ *  Stricter than looksLikeExportDir: an app's src/design/ can have pages/ or assets/ of its own, so only the names
+ *  of files Design Twin writes count (what is in them is not checked). */
 export function isDesignTwinDir(dir: string): boolean {
   const has = (...p: string[]): boolean => fs.existsSync(path.join(dir, ...p));
   const holdsExport = (...at: string[]): boolean =>
     has(...at, "design-system.json") || has(...at, "design-system", "tokens.json") || has(...at, "pages", "index.json");
   const holdsPlan = (): boolean => { try { return listPlans(path.join(dir, path.basename(PLAN_DIR))).length > 0; } catch { return false; } };
-  return has(path.basename(TARGET_FILE)) || has(path.basename(MAP_FILE)) || holdsExport(EXPORT_SUBDIR) || holdsExport() || holdsPlan();
+  return has(path.basename(TARGET_FILE)) || has(path.basename(MAP_FILE)) || holdsExport(EXPORT_SUBDIR) || has(EXPORT_SUBDIR, MERGED_VARIABLES_FILE) || has(EXPORT_SUBDIR, "libraries") || holdsExport() || holdsPlan();
 }
 
 // Where THIS project's export actually is. Prefers the current layout; falls back to the legacy one

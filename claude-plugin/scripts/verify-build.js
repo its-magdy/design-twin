@@ -818,6 +818,7 @@ var PLAN_DIR = path2.join(DESIGN_DIR, "plan");
 var AUDIT_DIR = path2.join(DESIGN_DIR, "audit");
 var VERIFY_DIR = path2.join(DESIGN_DIR, "verify");
 var SNAPSHOT_DIR = path2.join(DESIGN_DIR, ".sync");
+var MERGED_VARIABLES_FILE = "variables.json";
 var TAILWIND_SOURCE_NOT_NOTE = `Tailwind v4 scans every file git does not ignore, ${DESIGN_DIR}/ included, so class names quoted in ${DESIGN_DIR}/ notes, audits and plans end up in your CSS. Next to \`@import "tailwindcss";\` in your CSS entry, add \`@source not "<path from that CSS file to ${DESIGN_DIR}/>";\` (e.g. \`@source not "../${DESIGN_DIR}";\` for src/app.css) \u2014 Tailwind v4.1+`;
 var VITE_WATCH_IGNORED_NOTE = `With Tailwind v4's automatic source detection, rewriting an existing text file under ${DESIGN_DIR}/ (a re-export, a verify report) makes Vite fully reload the open page. Either add \`server: { watch: { ignored: ['**/${DESIGN_DIR}/**'] } }\` in vite.config (merge it with any existing \`server.watch\` options), or the Tailwind \`@source not\` above \u2014 both stop it`;
 var slashed = (p) => p.split(path2.sep).join("/");
@@ -832,7 +833,7 @@ function isDesignTwinDir(dir) {
       return false;
     }
   };
-  return has(path2.basename(TARGET_FILE)) || has(path2.basename(MAP_FILE)) || holdsExport(EXPORT_SUBDIR) || holdsExport() || holdsPlan();
+  return has(path2.basename(TARGET_FILE)) || has(path2.basename(MAP_FILE)) || holdsExport(EXPORT_SUBDIR) || has(EXPORT_SUBDIR, MERGED_VARIABLES_FILE) || has(EXPORT_SUBDIR, "libraries") || holdsExport() || holdsPlan();
 }
 function listPlans(dir) {
   if (!fs3.existsSync(dir)) return [];
@@ -2831,7 +2832,7 @@ function projectScan(cwd, limit = 2e3) {
       if (e.isDirectory()) {
         if (!SKIP_DIRS.has(e.name) && !(e.name === DESIGN_DIR && (dir === cwd || isDesignTwinDir(abs)))) walk2(abs);
       } else if (e.isFile() && TW_CONFIG.test(e.name)) tailwindConfig = true;
-      else if (e.isFile() && isStylesheet(e.name)) {
+      else if (e.isFile() && e.name.includes(".") && isStylesheet(e.name)) {
         const list = extOf(e.name) === "css" ? css : preprocessed;
         if (list.length >= limit) continue;
         try {

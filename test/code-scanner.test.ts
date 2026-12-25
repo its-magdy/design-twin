@@ -261,10 +261,10 @@ check("importsOf reads ES/CJS/dynamic/CSS imports",
     === "packages/ui/design/theme/b.css,src/design/a.css,src/design/export/e.css,src/design/pages/c.css");
   check("[scan] the project's own design/ is left out whole, with or without an export in it",
     scanOf({ "design/tokens.css": "", "design/export/tokens.css": "", "design/tailwind.config.js": "", "app.css": "" }).rels === "app.css" && !scanOf({ "design/tailwind.config.js": "" }).tailwindConfig);
-  for (const mark of ["target.json", "codeconnect.local.json", "plan/home.json", "export/pages/index.json", "export/design-system/tokens.json", "export/design-system.json", "pages/index.json", "design-system/tokens.json"])
+  for (const mark of ["target.json", "codeconnect.local.json", "plan/home.json", "export/pages/index.json", "export/design-system/tokens.json", "export/design-system.json", "export/variables.json", "export/libraries/kit-1a2b3c4d/pages/index.json", "pages/index.json", "design-system/tokens.json"])
     check(`[scan] the design/ of another project below the root is left out (${mark})`, scanOf({ [`apps/web/design/${mark}`]: "{}", "apps/web/design/export/tokens.css": "", "apps/web/design/tokens.css": "", "apps/web/src/design/a.css": "" }).rels === "apps/web/src/design/a.css");
   check("[scan] Sass, Less and Stylus files are read; node_modules and build output are not, also inside a folder named design", scanOf({
-    "a.scss": "", "b.sass": "", "c.less": "", "d.styl": "", "e.ts": "", "src/design/node_modules/x/f.scss": "", "src/design/dist/g.css": "", "node_modules/design/h.css": "", "build/i.scss": "" }).rels === "a.scss,b.sass,c.less,d.styl");
+    "a.scss": "", "b.sass": "", "c.less": "", "d.styl": "", "e.ts": "", "bin/less": "", "src/design/node_modules/x/f.scss": "", "src/design/dist/g.css": "", "node_modules/design/h.css": "", "build/i.scss": "" }).rels === "a.scss,b.sass,c.less,d.styl");
   check("[scan] a tailwind.config in a source folder named design is found", scanOf({ "src/design/tailwind.config.js": "" }).tailwindConfig);
   const declares = (rel: string, text: string): string => [...declaredCustomProps([{ rel, text }])].join();
   check("[scan] a preprocessor's own variable or a selector is no declaration of a custom property", [

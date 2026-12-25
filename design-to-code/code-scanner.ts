@@ -541,7 +541,7 @@ function projectScan(cwd: string, limit = 2000): StyleScan {
       const abs = path.join(dir, e.name);
       if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name) && !(e.name === DESIGN_DIR && (dir === cwd || isDesignTwinDir(abs)))) walk(abs); }
       else if (e.isFile() && TW_CONFIG.test(e.name)) tailwindConfig = true;
-      else if (e.isFile() && isStylesheet(e.name)) {
+      else if (e.isFile() && e.name.includes(".") && isStylesheet(e.name)) { // a file named just `less` is a program
         const list = extOf(e.name) === "css" ? css : preprocessed;
         if (list.length >= limit) continue;
         try { list.push({ rel: path.relative(cwd, abs).split(path.sep).join("/"), text: fs.readFileSync(abs, "utf8") }); } catch { /* unreadable: skip */ }
