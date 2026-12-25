@@ -71,6 +71,9 @@ list of merged PRs.
   say the copy is newer.
 - `dtwin outline` reads the files a `--page` or `--all-pages` pull writes, not only `--node` ones. The outline's first
   line shows the layer's real name instead of the file-name form.
+- `dtwin doctor --wait N` waits for the plugin when `dtwin serve` or Claude Code's MCP server holds the bridge, too. It
+  asked once and failed at once. Now it asks again every second, and ends as soon as a plugin connects, when the time is
+  up, or when the daemon stops. Without `--wait` a running daemon is still asked only once.
 - `dtwin doctor` explains every exit code 1: with no token the plugin check is a ✗, and when it could not run because the
   port is held, the last line says so.
 - `dtwin init --dry-run` with no token says it would create one, not that it could not be saved.
