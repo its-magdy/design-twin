@@ -117,12 +117,15 @@ console.log("bridge/README.md, each tool's parameters:");
     if (tool !== "figma_write") agree(`${tool}: the required ones`, params(required), tools.find((t) => t.name === tool)?.inputSchema.required ?? []);
   }
 
-  // The tool list says the read flags again: what the frame walks take, then what figma_export_design_system does.
-  const list = sentences("Tools (");
-  const said = list.slice(Math.max(0, list.findIndex((s) => s.includes("`css`")))).join(" ").split("`figma_export_design_system`");
-  const catalog = published("figma_export_design_system").filter((p) => !shared("figma_export_design_system").includes(p));
-  agree("the tool list: figma_export_design_system's read flags", params(said[1] ?? ""), catalog);
-  agree("the tool list: the frame-walking tools' read flags", params(said[0] ?? ""), walk);
+  // The tool list says the read flags again, in any order: the walk options, and no other flag. A clause about
+  // figma_export_design_system names only what that tool takes, up to a "not": what it does not take may be said too.
+  const list = sentences("Tools (").join(" ");
+  agree("the tool list: the read flags", params(list), walk);
+  const catalog = published("figma_export_design_system");
+  const claimed = list.split(/[.;] /).filter((c) => c.includes("`figma_export_design_system`"))
+    .flatMap((c) => params(c.split(/\b(?:not|never|cannot|except)\b|n't\b/)[0] ?? ""));
+  const wrong = claimed.filter((p) => !catalog.includes(p));
+  check(`the tool list: figma_export_design_system takes what it says${say("not in the code", wrong)}`, wrong.length === 0);
 }
 
 console.log("ARCHITECTURE.md, the write ops:");
