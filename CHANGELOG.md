@@ -143,6 +143,9 @@ list of merged PRs.
 - Sending a design again no longer takes many seconds to plan when one frame has hundreds of unnamed rows and all of them
   changed. In Figma, 498 rows of 200 characters with a word added to each now take 0.3 seconds to plan, and about 2.4 when
   every text is a new one. The same rows are matched as before. Update the Figma plugin.
+- Sending a design again with hundreds of changed texts is applied about as fast as building them. In Figma, 498 texts of
+  200 characters with a word added to each now take about 4 seconds in all instead of 14. The plugin loaded a font it
+  already had again for every text. Clearing "Allow edits" partway still stops the write. Update the Figma plugin.
 - Sending a component set again with a variant column renamed, added or dropped now works. So does swapping two variants'
   values, or giving a variant the values of one that goes. The write was refused with "changed while the write was being
   applied" though nobody had edited the file. Variants keep their ids and instances follow. If the set has a variant the

@@ -35,6 +35,7 @@ src/
   keyed.ts       a keyed spec re-sent: its earlier result updated in place (keyed-store.ts: what it keeps in plugin data;
                  hand-edits.ts: what the designer changed on it since)
   patch.ts       patch: an existing node's fields, by id
+  fonts.ts       the fonts already loaded, so a batch does not wait for one again at every text; still a wait every 100 ms
   structure.ts   move / delete of any layer, within limits; a delete of one this session did not create waits for review
                  (session.ts keeps the list of what it created)
   sources.ts     setVariable / setStyle and changes to a main component, and the dry run's writeImpact count

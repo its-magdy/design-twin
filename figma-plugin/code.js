@@ -975,7 +975,7 @@
   // ../bridge/src/name-match.ts
   function distance(a, b) {
     let row = Array.from({ length: b.length + 1 }, (_, j) => j);
-    let last3 = b.length;
+    let last4 = b.length;
     for (let i = 1; i <= a.length; i++) {
       const next = [i];
       let diag = i - 1;
@@ -987,9 +987,9 @@
         left = cur;
       }
       row = next;
-      last3 = left;
+      last4 = left;
     }
-    return last3;
+    return last4;
   }
   var MAX_CANDIDATES = 3;
   function nearestNames(ref2, names, max = MAX_CANDIDATES) {
@@ -1369,8 +1369,8 @@
           return;
         }
         const cells = row;
-        const last3 = cells[names.length];
-        const over = cells.length === names.length + 1 && isObj2(last3) ? last3 : null;
+        const last4 = cells[names.length];
+        const over = cells.length === names.length + 1 && isObj2(last4) ? last4 : null;
         if (cells.length !== names.length && !over) {
           say2(r + ": must be " + shape);
           return;
@@ -1712,8 +1712,8 @@
         if (sure && /^[ \t\r\n\f]*$/.test(buf)) buf = "";
         else sure = false;
       } else {
-        const last3 = t.charAt(t.length - 1);
-        if (/^url/i.test(t) ? last3 !== ")" : t.length < 2 || last3 !== t.charAt(0)) formed = false;
+        const last4 = t.charAt(t.length - 1);
+        if (/^url/i.test(t) ? last4 !== ")" : t.length < 2 || last4 !== t.charAt(0)) formed = false;
         buf += t;
       }
     }
@@ -5344,8 +5344,8 @@
     if (a.kind === "reference") return safe(a.id.replace(/:ref$/, "")) + "_ref";
     if (a.kind === "fallback") return safe(a.id.replace(/:fallback$/, "")) + "_fallback";
     if (a.kind === "source") return safe(a.id);
-    const last3 = String(a.name || "").split("/").pop() || "";
-    const cleaned = assetSafe(last3.trim()).replace(/^[-_]+|[-_]+$/g, "");
+    const last4 = String(a.name || "").split("/").pop() || "";
+    const cleaned = assetSafe(last4.trim()).replace(/^[-_]+|[-_]+$/g, "");
     return fitName(cleaned, MAX_ASSET_NAME) || safe(a.id);
   }
   function register(a) {
@@ -9231,13 +9231,13 @@
   function comparer(os, ns, m) {
     const O = (i) => os[i], N = (j) => ns[j];
     const rows = [];
-    let last3 = null;
+    let last4 = null;
     const shared = (i, j) => {
       const row = rows[i] || (rows[i] = new Float64Array(ns.length).fill(-1));
       const known = row[j];
       if (known !== -1) return known;
-      const o = O(i), n = N(j), s = last3 === n ? m.shared(n, o) : m.shared(o, n);
-      last3 = n;
+      const o = O(i), n = N(j), s = last4 === n ? m.shared(n, o) : m.shared(o, n);
+      last4 = n;
       row[j] = s;
       return s;
     };
@@ -11478,8 +11478,8 @@
     const g = what === "fills" ? FILL2 : what === "lists" ? LISTS : STYLED[0];
     const out = [];
     for (const r of t.runs) {
-      const v = view(g, r), last3 = out[out.length - 1];
-      if (last3 && last3[1] === v) last3[0] = r.end;
+      const v = view(g, r), last4 = out[out.length - 1];
+      if (last4 && last4[1] === v) last4[0] = r.end;
       else out.push([r.end, v]);
     }
     return out.length > 1 ? canonical3([t.chars, out]) : canonical3(out.map((x) => x[1]));
@@ -11596,11 +11596,28 @@
         const src = covering(from[k] || [], start) || covering(now.runs, start);
         for (const f of g.fields) if (src && f in src) r[f] = src[f];
       });
-      const last3 = runs[runs.length - 1];
-      if (last3 && groups.every((g) => view(g, last3) === view(g, r))) last3.end = end2;
+      const last4 = runs[runs.length - 1];
+      if (last4 && groups.every((g) => view(g, last4) === view(g, r))) last4.end = end2;
       else runs.push(r);
     }
     return { chars: to, runs, whole: false, kept, back, said: said2 };
+  }
+
+  // src/fonts.ts
+  var PAUSE_MS = 100;
+  var loaded2 = /* @__PURE__ */ new Set();
+  var last2 = 0;
+  var keyOf = (f) => f.family + "|" + f.style;
+  function fontReady(f) {
+    const since = Date.now() - last2;
+    return loaded2.has(keyOf(f)) && since >= 0 && since < PAUSE_MS;
+  }
+  async function loadFontAgain(f) {
+    const ok = await figma.loadFontAsync(f).then(() => true, () => false);
+    last2 = Date.now();
+    if (ok) loaded2.add(keyOf(f));
+    else loaded2.delete(keyOf(f));
+    return ok;
   }
 
   // src/patch.ts
@@ -11743,13 +11760,13 @@
     const targets = /* @__PURE__ */ new Map();
     const problems = [];
     const uses = [];
-    const loaded3 = /* @__PURE__ */ new Map();
+    const loaded4 = /* @__PURE__ */ new Map();
     const loadFont = (f) => {
       const key = f.family + "|" + f.style;
-      let p = loaded3.get(key);
+      let p = loaded4.get(key);
       if (!p) {
         p = figma.loadFontAsync(f).then(() => null, () => "font '" + f.family + " " + f.style + "' is not available in this file");
-        loaded3.set(key, p);
+        loaded4.set(key, p);
       }
       return p;
     };
@@ -12019,11 +12036,12 @@
     const fonts = await fontsToKeep(t);
     still();
     for (const f of fonts) {
-      const failed = await figma.loadFontAsync(f).then(() => false, () => true);
+      if (fontReady(f)) continue;
+      const failed = !await loadFontAgain(f);
       still();
       if (failed) throw new Error("'" + t.name + "' uses the font '" + f.family + " " + f.style + "', which is not available, so a change to it could not be put back");
     }
-    const loaded3 = new Set(fonts.map(fontId));
+    const loaded4 = new Set(fonts.map(fontId));
     const read = () => readText(t);
     const was = read();
     const nodeParts = watch(t);
@@ -12078,11 +12096,11 @@
       let now = read();
       if (after && !same2(now, after)) {
         for (const f of await fontsToKeep(t)) {
-          if (loaded3.has(fontId(f))) continue;
+          if (loaded4.has(fontId(f))) continue;
           const failed = await figma.loadFontAsync(f).then(() => false, () => true);
           check();
           if (failed) throw new Error("it was changed since, and uses the font '" + f.family + " " + f.style + "', which is not available");
-          loaded3.add(fontId(f));
+          loaded4.add(fontId(f));
         }
         for (const [id, v] of await variablesById(boundIds2(now).filter((x) => !vars.has(x)))) vars.set(id, v);
         check();
@@ -12640,7 +12658,8 @@
       const fonts = await fontsToKeep(t.node);
       still();
       for (const f of fonts) {
-        const failed = await figma.loadFontAsync(f).then(() => false, () => true);
+        if (fontReady(f)) continue;
+        const failed = !await loadFontAgain(f);
         still();
         if (failed) throw new Error("'" + t.node.name + "' uses the font '" + f.family + " " + f.style + "', which is not available in this file, so it cannot be changed");
       }
@@ -12973,7 +12992,7 @@
     }
     return found;
   }
-  function planDefs(owner, last3, spec, kept, refs2, bad) {
+  function planDefs(owner, last4, spec, kept, refs2, bad) {
     let defs;
     try {
       defs = refs2 ? fileDefs(spec, refs2) : propDefsOf(spec).map(([name, d]) => ({ name, type: d.type, defaultValue: d.default }));
@@ -12986,7 +13005,7 @@
     } catch {
       current5 = {};
     }
-    const said2 = new Map(propDefsOf(spec)), before = new Map(propDefsOf(last3));
+    const said2 = new Map(propDefsOf(spec)), before = new Map(propDefsOf(last4));
     const held2 = /* @__PURE__ */ new Map();
     for (const key of Object.keys(current5)) {
       const d = current5[key];
@@ -14420,7 +14439,7 @@
     const cloneRefs = [];
     const cloneTargets = [];
     const problems = [];
-    const loaded3 = /* @__PURE__ */ new Map();
+    const loaded4 = /* @__PURE__ */ new Map();
     let available = null;
     const availableNames = () => {
       if (!available) available = figma.listAvailableFontsAsync().then((fs) => fs.map((f) => f.fontName.family + " " + f.fontName.style), () => []);
@@ -14428,13 +14447,13 @@
     };
     const load = (family, weight) => {
       const key = family + "|" + weight;
-      let p = loaded3.get(key);
+      let p = loaded4.get(key);
       if (!p) {
         p = figma.loadFontAsync({ family, style: weight }).then(() => null, async () => {
           const near6 = nearestNames(family + " " + weight, await availableNames());
           return "font '" + family + " " + weight + "' is not available in this file" + (near6.length ? "; closest: " + quoteList(near6) : "");
         });
-        loaded3.set(key, p);
+        loaded4.set(key, p);
       }
       return p;
     };
@@ -14827,9 +14846,9 @@
     if (!v) throw new Error("variable '" + ref2 + "' was not resolved before the batch ran");
     return v;
   }
-  function runDeps(refs2, still, loaded3 = true) {
+  function runDeps(refs2, still, loaded4 = true) {
     return {
-      loaded: loaded3,
+      loaded: loaded4,
       textStyle: (ref2) => {
         const st = refs2.textStyles.get(ref2);
         if (!st) throw new Error("text style '" + ref2 + "' was not resolved before the batch ran");
@@ -16118,13 +16137,13 @@
     const problems = [];
     const uses = [];
     const empty = () => ({ instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), effectStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() });
-    const loaded3 = /* @__PURE__ */ new Map();
+    const loaded4 = /* @__PURE__ */ new Map();
     const loadFont = (f) => {
       const key = f.family + "|" + f.style;
-      let p = loaded3.get(key);
+      let p = loaded4.get(key);
       if (!p) {
         p = figma.loadFontAsync(f).then(() => null, () => "font '" + f.family + " " + f.style + "' is not available in this file");
-        loaded3.set(key, p);
+        loaded4.set(key, p);
       }
       return p;
     };
@@ -17289,13 +17308,13 @@
   async function resolveKeyed(ops, targets) {
     const problems = [];
     const seen = /* @__PURE__ */ new Map();
-    const loaded3 = /* @__PURE__ */ new Map();
+    const loaded4 = /* @__PURE__ */ new Map();
     const loadFont = (f) => {
       const k = f.family + "|" + f.style;
-      let p = loaded3.get(k);
+      let p = loaded4.get(k);
       if (!p) {
         p = figma.loadFontAsync(f).then(() => null, () => "font '" + f.family + " " + f.style + "' is not available in this file");
-        loaded3.set(k, p);
+        loaded4.set(k, p);
       }
       return p;
     };
@@ -17520,18 +17539,18 @@
       own4.forEach((r, i) => {
         out.set(r.n, places[i]);
       });
-      let last3 = -1;
+      let last4 = -1;
       run2.forEach((r, i) => {
         const mine = out.get(r.n);
         if (mine) {
-          last3 = free.indexOf(mine);
+          last4 = free.indexOf(mine);
           return;
         }
         const after = run2.slice(i + 1).map((x) => out.get(x.n)).filter((x) => !!x)[0];
-        const c = free[last3 + 1];
+        const c = free[last4 + 1];
         if (c && c !== after) {
           out.set(r.n, c);
-          last3++;
+          last4++;
         }
       });
       run2 = [];
@@ -18222,13 +18241,13 @@
     const matches = /* @__PURE__ */ new Map();
     const problems = [];
     const uses = [];
-    const loaded3 = /* @__PURE__ */ new Map();
+    const loaded4 = /* @__PURE__ */ new Map();
     const loadFont = (f) => {
       const key = f.family + "|" + f.style;
-      let p = loaded3.get(key);
+      let p = loaded4.get(key);
       if (!p) {
         p = figma.loadFontAsync(f).then(() => null, () => "font '" + f.family + " " + f.style + "' is not available in this file");
-        loaded3.set(key, p);
+        loaded4.set(key, p);
       }
       return p;
     };
@@ -19273,13 +19292,13 @@
         }
       }
     }
-    const loaded3 = /* @__PURE__ */ new Map();
+    const loaded4 = /* @__PURE__ */ new Map();
     const loadFont = (f) => {
       const k = f.family + "|" + f.style;
-      let p = loaded3.get(k);
+      let p = loaded4.get(k);
       if (!p) {
         p = figma.loadFontAsync(f).then(() => null, () => "font '" + f.family + " " + f.style + "' is not available in this file");
-        loaded3.set(k, p);
+        loaded4.set(k, p);
       }
       return p;
     };
@@ -19321,9 +19340,9 @@
     return { targets, problems, plan, imports: r.imports, importCount: r.importCount, refs: r.refs };
   }
   async function loops(targets, rows, refs2) {
-    const keyOf = (r) => r.existing ? "id:" + r.existing.id : "row:" + r.op + ":" + r.index;
+    const keyOf2 = (r) => r.existing ? "id:" + r.existing.id : "row:" + r.op + ":" + r.index;
     const byKey = /* @__PURE__ */ new Map();
-    for (const r of rows) byKey.set(keyOf(r), r);
+    for (const r of rows) byKey.set(keyOf2(r), r);
     const listedModes = /* @__PURE__ */ new Map();
     for (const [i, t] of targets) if (t.kind === "variables") listedModes.set(i, new Set(t.modes.map((m) => m.modeId).filter((m) => m !== null)));
     const fileEdges = async (id, skip) => {
@@ -19348,7 +19367,7 @@
       const out2 = [];
       for (const t of r.targets) {
         if (!t) continue;
-        if ("row" in t) out2.push(keyOf(t.row));
+        if ("row" in t) out2.push(keyOf2(t.row));
         else {
           const v = refs2.variables.get(t.ref);
           if (v) out2.push("id:" + v.id);
@@ -19360,7 +19379,7 @@
     const out = [];
     for (const start of rows) {
       if (!start.targets.some((t) => t !== void 0)) continue;
-      const from = keyOf(start);
+      const from = keyOf2(start);
       const back = /* @__PURE__ */ new Map();
       const queue = [from];
       let found = null;
@@ -20083,14 +20102,14 @@
     };
     const canvas = new Canvas();
     const treeAfter = (i) => list.slice(i + 1).some((o) => o.op === "createTree");
-    const loaded3 = async (n) => {
+    const loaded4 = async (n) => {
       const pg = n.type === "PAGE" ? n : pageHolding(n);
       if (pg) await pg.loadAsync();
     };
     const patched = async (i, n, set) => {
       const b = set.box;
       if (!b || typeof b !== "object" || !treeAfter(i)) return;
-      await loaded3(n);
+      await loaded4(n);
       const g = canvas.geometry(n);
       canvas.reshape(n, g.x, g.y, typeof b.w === "number" ? b.w : g.w, typeof b.h === "number" ? b.h : g.h);
     };
@@ -20318,7 +20337,7 @@
             answered = true;
             const into = op.parentId ? p : figma.currentPage;
             if (op.op === "createFrame" && into && treeAfter(i)) {
-              await loaded3(into);
+              await loaded4(into);
               const w = op.width, h = op.height;
               canvas.add(into, op.name || "Frame", w && h ? { x: 0, y: 0, width: w, height: h } : { x: 0, y: 0, width: 100, height: 100 });
             }
@@ -20332,8 +20351,8 @@
               ids.push(m.node.id);
               await followMains(movedComponents(m));
               if (treeAfter(i)) {
-                await loaded3(m.node);
-                await loaded3(m.parent);
+                await loaded4(m.node);
+                await loaded4(m.parent);
                 canvas.move(m.node, m.parent);
               }
             }
@@ -20691,7 +20710,7 @@
   // src/review.ts
   var KEY2 = "reviewWrites";
   var saved = null;
-  var loaded2 = (async () => {
+  var loaded3 = (async () => {
     try {
       const v = await figma.clientStorage.getAsync(KEY2);
       saved = typeof v === "boolean" ? v : null;
@@ -20701,11 +20720,11 @@
     }
   })();
   async function reviewWrites() {
-    await loaded2;
+    await loaded3;
     return saved !== false;
   }
   async function setReviewWrites(value) {
-    await loaded2;
+    await loaded3;
     saved = value;
     try {
       await figma.clientStorage.setAsync(KEY2, value);
@@ -20745,9 +20764,9 @@
   var FINISHED_KEEP = 20;
   var FINISHED_MS = 30 * 6e4;
   var finished = /* @__PURE__ */ new Map();
-  var last2 = null;
+  var last3 = null;
   function lastWrite() {
-    return last2;
+    return last3;
   }
   function waitingTicket() {
     return current4 ? current4.ticket : null;
@@ -20755,7 +20774,7 @@
   function remember(ticket, r, unseen) {
     const outcome = r.refused ? r.refused : r.ok ? "applied" : "failed";
     const text = r.ok ? r.applied.length + " op(s) applied" : r.error || "not applied";
-    last2 = { ...ticket ? { ticket } : {}, at: (/* @__PURE__ */ new Date()).toISOString(), outcome, text, ...unseen ? { unseen: true } : {} };
+    last3 = { ...ticket ? { ticket } : {}, at: (/* @__PURE__ */ new Date()).toISOString(), outcome, text, ...unseen ? { unseen: true } : {} };
     if (!ticket) return;
     finished.set(ticket, { result: r, at: Date.now() });
     while (finished.size > FINISHED_KEEP) {
@@ -20797,7 +20816,7 @@
       return { head: l.head, rows: l.rows, ...l.tail !== void 0 ? { tail: l.tail } : {}, ...s && s.ids.length ? { show: { n: s.ids.length, total: s.total } } : s && s.spot ? { show: { n: 0, total: 0, spot: true } } : {} };
     });
     post2({ type: "review", id: card.shown, lines, details: input.details, why: input.why, previewable: input.previewable, waitMs: up < 1e3 ? REVIEW_CARD_MAX_MS : Math.max(0, REVIEW_CARD_MAX_MS - up) });
-    last2 = { ticket: card.ticket, at: (/* @__PURE__ */ new Date()).toISOString(), outcome: "waiting", text: input.lines.map(lineText).join("; ") };
+    last3 = { ticket: card.ticket, at: (/* @__PURE__ */ new Date()).toISOString(), outcome: "waiting", text: input.lines.map(lineText).join("; ") };
     if (input.goes && (input.goes.deleted.length || input.goes.removed.length)) void drawGoes(card, input.goes);
   }
   function refresh(card, s) {
@@ -21082,10 +21101,10 @@
     }
     const f = finished.get(ticket);
     if (f && Date.now() - f.at <= FINISHED_MS) {
-      if (last2 && last2.ticket === ticket && last2.unseen) {
-        const seen = { ...last2 };
+      if (last3 && last3.ticket === ticket && last3.unseen) {
+        const seen = { ...last3 };
         delete seen.unseen;
-        last2 = seen;
+        last3 = seen;
       }
       return f.result;
     }
@@ -21239,15 +21258,15 @@
     }
   }
   function record(r) {
-    const last3 = ring[ring.length - 1];
-    if (r.type === "change" && last3 && last3.type === "change" && last3.kind === r.kind && last3.id === r.id && last3.origin === r.origin) {
+    const last4 = ring[ring.length - 1];
+    if (r.type === "change" && last4 && last4.type === "change" && last4.kind === r.kind && last4.id === r.id && last4.origin === r.origin) {
       ring.pop();
-      const props = (last3.properties || []).slice();
+      const props = (last4.properties || []).slice();
       for (const p of r.properties || []) if (props.indexOf(p) < 0) props.push(p);
-      const merged = { ...last3, ...r, properties: props };
-      if (r.name === void 0 && last3.name !== void 0) merged.name = last3.name;
-      if (r.parentId === void 0 && last3.parentId !== void 0) merged.parentId = last3.parentId;
-      if (r.ancestors === void 0 && last3.ancestors !== void 0) merged.ancestors = last3.ancestors;
+      const merged = { ...last4, ...r, properties: props };
+      if (r.name === void 0 && last4.name !== void 0) merged.name = last4.name;
+      if (r.parentId === void 0 && last4.parentId !== void 0) merged.parentId = last4.parentId;
+      if (r.ancestors === void 0 && last4.ancestors !== void 0) merged.ancestors = last4.ancestors;
       push(merged);
       return;
     }
