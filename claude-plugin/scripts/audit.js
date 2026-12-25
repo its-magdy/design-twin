@@ -557,10 +557,6 @@ function colouredRuns(n) {
   if (runs[0]?.key !== "") paints.delete("");
   return paints.size > 1 ? runs : null;
 }
-function firstColour(n) {
-  const first = drawnRuns(n)[0];
-  return (first ? first.font : n.font)?.color;
-}
 
 // design-to-code/control-kind.ts
 var TOGGLE_WORD = /\b(checkbox|check box|radio|switch|toggle)\b/i;
@@ -3955,25 +3951,39 @@ function noteRaw(ac, hex, node) {
   rawColors.set(h, e);
 }
 var atOpacity = (o) => o < 1 ? ` at ${Math.max(1, Math.round(o * 100))}% layer opacity` : "";
+function contrastNeed(f) {
+  const size = typeof f.size === "number" ? f.size : null;
+  const bold = (f.weightValue || 0) >= 700 || /bold|black|heavy/i.test(f.weight || "");
+  return size != null && (size >= 24 || size >= 18.66 && bold) ? 3 : 4.5;
+}
+function contrastParts(n) {
+  const several2 = colouredRuns(n);
+  if (several2) return { parts: several2, quote: true };
+  const runs = (Array.isArray(n.runs) ? n.runs : []).filter((r) => r && typeof r.text === "string");
+  const shown = drawnRuns(n), stated = shown.filter((r) => r.key !== "");
+  if (runs.length && !shown.length) return { parts: [], quote: false };
+  const among = stated.length ? stated : shown;
+  const strictest = among.toSorted((a, b) => contrastNeed(b.font) - contrastNeed(a.font))[0];
+  const quote = !!strictest && among.some((r) => contrastNeed(r.font) !== contrastNeed(strictest.font));
+  const paints = (Array.isArray(n.fills) ? n.fills : []).filter((p) => p && typeof p.type === "string" && p.visible !== false);
+  const stack = paints.length > 1 || paints.some((p) => p.type !== "solid");
+  const bottom = paints.find((p) => p.type === "solid");
+  const from031 = stack && !!bottom && !runs.some((r) => r.fills) && strictest?.font.color === bottom.color;
+  if (strictest && stated.length && !from031) return { parts: [strictest], quote };
+  const whole = { text: strictest?.text ?? (typeof n.text === "string" ? n.text : n.name), font: strictest?.font ?? n.font ?? {}, ...stack ? { fills: paints } : {} };
+  return { parts: drawnRuns({ ...n, runs: [whole] }), quote };
+}
 function textChecks(ac, node, w, here) {
   const { add } = ac;
-  const font = node.font || {};
   if (!node.autoResize && !node.truncate && !node.maxLines) {
     add("warning", "fixed-size-text", `${cite(node)} is a fixed-size text box with no truncation rule \u2014 it will clip under font scaling or longer translations; decide wrap / truncate / grow`, node, here, textExtra(node));
   }
-  const runs = colouredRuns(node);
-  const colour = firstColour(node), fg = parseHex(colour);
-  if (!(fg || runs) || isDisabledLayer(node) || w.ancestors.some((a) => isDisabledLayer(a.node))) return;
+  const { parts, quote } = contrastParts(node);
+  if (!parts.some((r) => r.byEye || r.solids.length) || isDisabledLayer(node) || w.ancestors.some((a) => isDisabledLayer(a.node))) return;
   const opacity = w.ancestors.reduce((o, a) => o * layerOpacity(a.node), layerOpacity(node));
   if (opacity <= 0) return;
   const { color: bg } = w.backdrop;
-  const isLarge = (f) => {
-    const size = typeof f.size === "number" ? f.size : null;
-    const bold = (f.weightValue || 0) >= 700 || /bold|black|heavy/i.test(f.weight || "");
-    return size != null && (size >= 24 || size >= 18.66 && bold);
-  };
-  const needs = (f) => isLarge(f) ? 3 : 4.5;
-  const need = runs ? Math.max(...runs.map((r) => needs(r.font))) : needs(font);
+  const need = Math.max(...parts.map((r) => contrastNeed(r.font)));
   const assumed = !bg;
   const base = bg || WHITE2;
   const behind = throughLayers(base, w.ancestors);
@@ -3982,25 +3992,20 @@ function textChecks(ac, node, w, here) {
     return;
   }
   const ratioOf = (ink) => contrastRatio(throughLayers(ink, w.ancestors).color, behind.color);
-  if (runs) {
-    const byEye = runs.filter((r) => r.byEye);
-    if (byEye.length) add("info", "contrast-manual", `${cite(node)} has ${byEye.length > 1 ? "parts" : "a part"} painted with a gradient, an image or a blended colour (${byEye.map((r) => quoted(r.text)).join(", ")}) \u2014 check text contrast manually (needs ${Math.max(...byEye.map((r) => needs(r.font)))}:1)`, node, here, textExtra(node));
-    const low = runs.filter((r) => !r.byEye && r.solids.length).map((r) => {
-      const drawn = r.solids.reduce((under, c) => over(c, under), base);
-      return { r, need: needs(r.font), ratio: ratioOf(over({ ...drawn, a: layerOpacity(node) }, base)), colour: formatHex(r.solids.length === 1 && r.solids[0] ? r.solids[0] : drawn) };
-    }).filter((x) => x.ratio < x.need).sort((a, b) => a.ratio / a.need - b.ratio / b.need);
-    const worst = low[0];
-    if (worst) {
-      const rest = low.slice(1).map((x) => `${quoted(x.r.text)} ${r1(x.ratio)}:1 of ${x.need}:1 (${x.colour})`);
-      add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(worst.ratio)}:1 is below WCAG AA ${worst.need}:1 on the part ${quoted(worst.r.text)} (${worst.need === 3 ? "large" : "normal"} text, ${worst.colour}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})${rest.length ? `; also ${rest.join(", ")}` : ""}`, node, here, { ratio: r1(worst.ratio), required: worst.need, ...textExtra(node) });
-    }
-    return;
+  const byEye = parts.filter((r) => r.byEye);
+  if (byEye.length) {
+    const some = parts.length > 1;
+    const what = some ? `has ${byEye.length > 1 ? "parts" : "a part"}` : "is";
+    add("info", "contrast-manual", `${cite(node)} ${what} painted with a gradient, an image or a blended colour${some ? ` (${byEye.map((r) => quoted(r.text)).join(", ")})` : ""} \u2014 check text contrast manually (needs ${Math.max(...byEye.map((r) => contrastNeed(r.font)))}:1)`, node, here, textExtra(node));
   }
-  if (!fg) return;
-  const ratio = ratioOf(over({ ...fg, a: fg.a * layerOpacity(node) }, base));
-  if (ratio < need) {
-    add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(ratio)}:1 is below WCAG AA ${need}:1 (${need === 3 ? "large" : "normal"} text, ${colour}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})`, node, here, { ratio: r1(ratio), required: need, ...textExtra(node) });
-  }
+  const low = parts.filter((r) => !r.byEye && r.solids.length).map((r) => {
+    const drawn = r.solids.reduce((under, c) => over(c, under), base);
+    return { r, need: contrastNeed(r.font), ratio: ratioOf(over({ ...drawn, a: layerOpacity(node) }, base)), colour: formatHex(r.solids.length === 1 && r.solids[0] ? r.solids[0] : drawn) };
+  }).filter((x) => x.ratio < x.need).sort((a, b) => a.ratio / a.need - b.ratio / b.need);
+  const worst = low[0];
+  if (!worst) return;
+  const rest = low.slice(1).map((x) => `${quoted(x.r.text)} ${r1(x.ratio)}:1 of ${x.need}:1 (${x.colour})`);
+  add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(worst.ratio)}:1 is below WCAG AA ${worst.need}:1${quote ? ` on the part ${quoted(worst.r.text)}` : ""} (${worst.need === 3 ? "large" : "normal"} text, ${worst.colour}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})${rest.length ? `; also ${rest.join(", ")}` : ""}`, node, here, { ratio: r1(worst.ratio), required: worst.need, ...textExtra(node) });
 }
 function boundaryCheck(ac, node, w, here) {
   const { boundaries } = ac;
