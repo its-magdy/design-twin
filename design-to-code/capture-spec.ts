@@ -277,16 +277,20 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   };
 
   /** Every line of it ends at a line break of its own: as many lines as its text has (an empty one draws nothing to count).
-   *  Lines set closer than half their glyphs' height are counted as one, so of text that tight it is not known. */
-  const unwrapped = (t: CapText): boolean => (t.font.lineHeight === null || t.font.lineHeight >= t.font.size * 0.8) && t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
+   *  Lines set closer than half their glyphs' height are counted as one (`rect` is the measured box), so it is not known of
+   *  text that tight, nor of text a line taller than its count says (a bigger inline font: 1.6 is a tall font's own box). */
+  const unwrapped = (t: CapText): boolean => {
+    const lh = t.font.lineHeight ?? t.font.size * 1.6;
+    return lh >= t.font.size * 0.8 && t.rect.h <= lh * (t.text.split("\n").length - 1) + t.font.size * 1.6 && t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
+  };
 
   /**
    * A TEXT node for `t`. `box` is the box it fills (the element it replaces, or its frame's content box); `inFlex`: it is
    * an auto-layout child (no x/y); `fill`: its width follows the parent (stretched or grown), so it wraps there; `own`: it
-   * is an item of a flex row by itself, as wide as its text, which text-align does not move; `keep`: its box stays as wide
-   * as measured even where the text fills it.
+   * is an item of a flex row by itself, as wide as its text, which text-align does not move; `free`: its lines are its
+   * own (unwrapped, of the measured text) and its box may be wider than measured, so it hugs where it fills the box.
    */
-  const textNode = (t: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string, own = false, keep = false): TreeNodeSpec => {
+  const textNode = (t: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string, own = false, free = false): TreeNodeSpec => {
     stats.texts++;
     if (t.mixed) approx("mixed-inline", at);
     const n: TreeNodeSpec = { text: t.text, font: fontOf(t.font, at) };
@@ -312,7 +316,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
     // in a box with no room to spare, lines the page did not wrap must not wrap in Figma either (a text wider than its box
     // overflows it: hugging would move what is aligned to the box, or beside it)
-    const tight = !keep && near(box.w, t.rect.w) && unwrapped(t);
+    const tight = free && near(box.w, t.rect.w);
     const hug = tight || (single && !fill && (own || !aligned(t.font) || box.w <= t.rect.w + 1));
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
@@ -630,7 +634,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       // a flex item wider than its text keeps its width: the flow after it depends on it (in a wrapping row even one its
       // text fills: a fraction more would send the row's last item to the next line)
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
-      const n = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at, false, inFlex && pf !== null && pf.wrap);
+      const n = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at, false, unwrapped(el.text) && !(inFlex && pf !== null && pf.wrap));
       pagePaths.set(n, at);
       if (el.opacity < 1) n.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at);
@@ -688,7 +692,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.text) {
       // a painted or padded text: its frame, the TEXT inside its content box
       const cb = contentBox(el);
-      const t = textNode(el.text, el.text.control ? cb : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at, row);
+      const t = textNode(el.text, el.text.control ? cb : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at, row, unwrapped(el.text));
       kids.push(t);
     } else if (!el.media) {
       for (const c of list) {
@@ -697,7 +701,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
           if (k) kids.push(k);
         } else {
           const box = runBox(c);
-          const k = textNode({ ...c, rect: box }, box, self.flex ? null : el.rect, self.flex !== null, false, at);
+          const k = textNode({ ...c, rect: box }, box, self.flex ? null : el.rect, self.flex !== null, false, at, false, unwrapped(c));
           place(k, { ...c, rect: box }, self, true);
           kids.push(k);
         }

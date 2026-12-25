@@ -5323,8 +5323,11 @@ function captureSpec(doc) {
     const a = f.textAlign;
     return a === "center" || a === "-webkit-center" || a === "right" || a === "end" || a === "justify" || a === "start" && f.direction === "rtl";
   };
-  const unwrapped = (t) => (t.font.lineHeight === null || t.font.lineHeight >= t.font.size * 0.8) && t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
-  const textNode = (t, box, origin, inFlex, fill, at2, own2 = false, keep = false) => {
+  const unwrapped = (t) => {
+    const lh = t.font.lineHeight ?? t.font.size * 1.6;
+    return lh >= t.font.size * 0.8 && t.rect.h <= lh * (t.text.split("\n").length - 1) + t.font.size * 1.6 && t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
+  };
+  const textNode = (t, box, origin, inFlex, fill, at2, own2 = false, free = false) => {
     stats.texts++;
     if (t.mixed) approx("mixed-inline", at2);
     const n = { text: t.text, font: fontOf2(t.font, at2) };
@@ -5353,7 +5356,7 @@ function captureSpec(doc) {
       return n;
     }
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
-    const tight = !keep && near(box.w, t.rect.w) && unwrapped(t);
+    const tight = free && near(box.w, t.rect.w);
     const hug = tight || single && !fill && (own2 || !aligned(t.font) || box.w <= t.rect.w + 1);
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
@@ -5646,7 +5649,7 @@ function captureSpec(doc) {
     }
     if (parent && asText(el) && el.text) {
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
-      const n2 = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2, false, inFlex && pf !== null && pf.wrap);
+      const n2 = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2, false, unwrapped(el.text) && !(inFlex && pf !== null && pf.wrap));
       pagePaths.set(n2, at2);
       if (el.opacity < 1) n2.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at2);
@@ -5698,7 +5701,7 @@ function captureSpec(doc) {
     const kids = [];
     if (el.text) {
       const cb = contentBox(el);
-      const t = textNode(el.text, el.text.control ? cb : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at2, row);
+      const t = textNode(el.text, el.text.control ? cb : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at2, row, unwrapped(el.text));
       kids.push(t);
     } else if (!el.media) {
       for (const c of list) {
@@ -5707,7 +5710,7 @@ function captureSpec(doc) {
           if (k) kids.push(k);
         } else {
           const box = runBox(c);
-          const k = textNode({ ...c, rect: box }, box, self.flex ? null : el.rect, self.flex !== null, false, at2);
+          const k = textNode({ ...c, rect: box }, box, self.flex ? null : el.rect, self.flex !== null, false, at2, false, unwrapped(c));
           place(k, { ...c, rect: box }, self, true);
           kids.push(k);
         }

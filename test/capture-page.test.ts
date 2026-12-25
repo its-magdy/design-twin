@@ -244,6 +244,11 @@ console.log("converter:");
   const cut = cell("Tall\ncell", 31.03, 2); if (cut.text) cut.text.cut = 2;
   const area = cell("Tall\ncell", 31.03, 2); if (area.text) area.text.control = "lines";
   check("text cut off with an ellipsis, and a textarea's, keep their box", one(cut, "cut")?.autoResize === "height" && one(area, "textarea")?.autoResize === undefined && one(area, "textarea")?.box?.w === 31.03);
+  // a bigger inline font set tight: Chromium draws three lines 1 px apart, the count says two, the height says more
+  const big = cell("ABCD EFGH\nIJKL", 120, 2, 0, { size: 20 }); if (big.text) { big.text.rect.h = 94; big.rect.h = 94; }
+  const inline = one(big, "bigger inline font"), bigRun = one(txt("ABCD EFGH\nIJKL", { x: 10, y: 0, w: 120, h: 94 }, { size: 20 }, 2), "bigger inline run");
+  check("text a line taller than its count says keeps its width, a run too", inline !== undefined && at(inline, 0)?.autoResize === "height" && bigRun?.autoResize === "height" && bigRun.box?.w === 120);
+  check("…a run of a tall line height still hugs", hugs(one(txt("Tall\ncell", { x: 10, y: 0, w: 31.03, h: 58 }, { lineHeight: 40 }, 2), "tall line height")));
   // a text wider than its box (nowrap) keeps the box: what is aligned to it, or beside it, must not move
   const over = one(cell("ABCDEFGHIJ\nKL", 120, 2, -72, { textAlign: "right" }), "overflow");
   check(`text that overflows its box keeps the box (${JSON.stringify(over?.box)})`, over?.autoResize === "height" && over.box?.w === 48);
