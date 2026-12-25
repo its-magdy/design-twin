@@ -2454,17 +2454,20 @@ function inArbitraryValue(text, index) {
 function featureQueries(text) {
   const out = [];
   const closed = (open) => {
-    let end = open, depth = 0;
-    do {
-      const c = text.charAt(end++);
+    for (let end = open, depth = 0, seen = 0; end < text.length && seen < 500; end++) {
+      const c = text.charAt(end);
+      if (/\s/.test(c)) continue;
+      seen++;
       depth += c === "(" ? 1 : c === ")" ? -1 : 0;
-    } while (depth > 0 && end < Math.min(text.length, open + 500));
-    return end;
+      if (depth === 0) return end + 1;
+    }
+    return Math.min(text.length, open + 500);
   };
+  const TERM = /\s*(?:(?:not|and|or)\b\s*)*[\w-]*\(/y;
   for (const m of text.matchAll(/@supports\b|\bsupports-\[[^\s\]]*|\bCSS\.supports(?=\()/g)) {
     let end = m.index + m[0].length;
     if (m[0].startsWith("CSS")) end = closed(end);
-    else if (m[0].startsWith("@")) for (let t; t = /^\s*(?:(?:not|and|or)\b\s*)*[\w-]*\(/.exec(text.slice(end, end + 100)); ) end = closed(end + t[0].length - 1);
+    else if (m[0].startsWith("@")) for (TERM.lastIndex = end; TERM.test(text); TERM.lastIndex = end) end = closed(TERM.lastIndex - 1);
     out.push([m.index, end]);
   }
   return out;
@@ -2591,6 +2594,7 @@ function blocksOf(text) {
   return out;
 }
 var enclosingHeads = (text, index) => blocksOf(text).filter((b) => b.open < index && index <= b.close).sort((a, b) => a.open - b.open).map((b) => b.head);
+var inParens = (text, index) => blocksOf(text).some((b) => b.open < index && index <= b.close && text.charAt(b.open) === "(" && text.charAt(b.close) === ")");
 function isDefinitionAt(file, index, codeToken) {
   let lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
   const inTernary = (start) => /\?\s*$/.test(file.text.slice(Math.max(0, start - 200), start));
@@ -2604,7 +2608,7 @@ function isDefinitionAt(file, index, codeToken) {
   if (m && names(m[2], m.index + (m[1] ?? "").length)) return true;
   if (names(INLINE_PROPERTY.exec(before)?.[1], 0)) return true;
   const sass = stylesheet ? SASS_VARIABLE.exec(before)?.[1] : void 0;
-  return sass !== void 0 ? names("--" + sass, 0) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
+  return sass !== void 0 ? names("--" + sass, 0) && !inParens(file.text, lineStart) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
 var isUse = (file, index, codeTokens) => !codeTokens.some((t) => isDefinitionAt(file, index, t));
 function literalUses(code, literal, codeTokens, exempt = []) {

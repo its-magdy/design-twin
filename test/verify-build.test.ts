@@ -133,6 +133,11 @@ check("[defs] two spellings used are two problems; allowing one by value leaves 
   const one = redBuild("#ff0000", card, { allowedLiterals: [{ value: "rgb(255 0 0)", reason: "canvas" }] });
   return redBuild("#ff0000", card).length === 2 && one.length === 1 && has(one, /raw colour hsl\(0 100% 50%\)/) && redBuild("#ff0000", card, { allowedLiterals: [{ value: "#ff0000", reason: "canvas" }] }).length === 0;
 })());
+check("[defs] a Sass argument with no indentation blocks; a colour after a long comment in an @supports condition does not (#420)", (() => {
+  const scss = (text: string): string[] => problems({ "theme.scss": "$brand-600: #ff0000;", "a.scss": text }, { files: ["theme.scss", "a.scss"], tokens: [RED], verification: STATIC });
+  const arg = scss(".x {\n@include btn(\n$brand-600: #ff0000\n);\n}"), query = `@supports (color: red) /* ${"why ".repeat(30)}*/ and (color: #ff0000)`;
+  return arg.length === 1 && has(arg, /raw colour #ff0000 in a\.scss/) && scss(`${query} { .x { color: $brand-600; } }`).length === 0 && has(scss(`${query} { .x { color: #ff0000; } }`), /raw colour #ff0000 in a\.scss/);
+})());
 check("[defs] Tailwind's bg-[rgb(255_0_0)] blocks; custom-hsl(…), comments, prose and var() do not",
   has(redBuild("#ff0000", '<div className="bg-[rgb(255_0_0)]" />'), /raw colour rgb\(255_0_0\) in Card\.tsx/)
   && redBuild("hsl(0 100% 50%)", "// rgb(255 0 0)\nconst note = \"the brand colour is oklch(0.628 0.2577 29.23deg) in dark\"; const c = `custom-hsl(0 100% 50%)`; const d = 'bg-[rgb(var(--r)_0_0)]';").length === 0);

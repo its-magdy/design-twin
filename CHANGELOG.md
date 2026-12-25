@@ -384,6 +384,9 @@ list of merged PRs.
   - More ways to define a token are recognised: a quoted key that starts its line (`'brand-600':
     '#ff0000'`), a top-level Sass or Less variable, a custom property in a `style` attribute or a Tailwind class, a value
     on the line below its name, and `light-dark(…)`.
+- The build check reads two rare spellings right (#420): a raw colour passed to a Sass or Less mixin on a line with no
+  indentation (`$brand-600: #ff0000` inside `@include btn(…)`) is a use, not the token's definition, and a long comment
+  in an `@supports` condition no longer makes a colour after it block the build.
 - Docs that no longer matched the code: `dtwin doctor` asks Claude Code's MCP server about the plugin when it can reach
   it, a custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows
   are left out of the generated CSS and Tailwind files while a native file has those its platform can hold, and the
