@@ -4878,6 +4878,62 @@ function isSharedEdges(x) {
   return Array.isArray(x) && x.length === 4 && x.every((side) => Array.isArray(side) && side.every((n) => typeof n === "object" && n !== null && "dt" in n && (n.dt === null || typeof n.dt === "string") && "line" in n && (n.line === null || typeof n.line === "number" && n.line >= 0) && (!("outer" in n) || n.outer === true) && (!("row" in n) || n.row === true) && (!("by" in n) || Array.isArray(n.by) && n.by.every((b) => typeof b === "object" && b !== null && "dt" in b && (b.dt === null || typeof b.dt === "string") && "side" in b && (b.side === 0 || b.side === 1 || b.side === 2 || b.side === 3)))));
 }
 
+// design-to-code/text-runs.ts
+var BLANK = /^[\s\u200b-\u200d\u2060\ufeff]*$/;
+var oneName = (t) => {
+  const n = Array.isArray(t) && t.length === 1 ? t[0] : t;
+  return typeof n === "string" && n ? n : null;
+};
+function paintOf(r, font) {
+  let solids = [], byEye = false, token = null;
+  const stack = Array.isArray(r.fills) && r.fills.length > 0;
+  const paints = stack ? r.fills ?? [] : font.color ? [{ type: "solid", color: font.color }] : [];
+  for (const p of paints) {
+    if (!p || p.visible === false || p.opacity === 0) continue;
+    if (p.type !== "solid") {
+      byEye = true;
+      continue;
+    }
+    const c = parseHex(p.color);
+    if (!c || c.a <= 0) continue;
+    const under = solids[0];
+    if (p.blend) byEye = true;
+    else if (c.a >= 1) {
+      solids = [c];
+      byEye = false;
+      token = stack ? oneName(p.tokens?.color) : oneName(r.tokens?.fills);
+    } else if (solids.length === 1 && under && under.a >= 1) {
+      solids = [compositeOver(c, under)];
+      token = null;
+    } else {
+      token = solids.length ? null : stack ? oneName(p.tokens?.color) : oneName(r.tokens?.fills);
+      solids.push(c);
+    }
+  }
+  return { solids, byEye, token: byEye ? null : token };
+}
+function drawnRuns(n) {
+  const out = [];
+  for (const r of Array.isArray(n.runs) ? n.runs : []) {
+    if (!r || typeof r.text !== "string" || BLANK.test(r.text)) continue;
+    const font = r.font || {};
+    const paint = paintOf(r, font);
+    if (!paint.byEye && !paint.solids.length && font.color) continue;
+    out.push({ text: r.text, font, ...paint, key: paint.byEye ? JSON.stringify(r.fills) : paint.solids.map(formatHex).join() });
+  }
+  return out;
+}
+function colouredRuns(n) {
+  const runs = drawnRuns(n);
+  const paints = new Set(runs.map((r) => r.key));
+  if (runs[0]?.key !== "") paints.delete("");
+  return paints.size > 1 ? runs : null;
+}
+function firstColour(n) {
+  const first = drawnRuns(n)[0];
+  return (first ? first.font : n.font)?.color;
+}
+
 // design-to-code/verify-expect.ts
 function paintsShown(fills) {
   const shown = fills.filter((p) => !!p && p.visible !== false);
@@ -5072,7 +5128,22 @@ function expectFont({ n, spec, skip }) {
     if (String(ls.unit).toLowerCase() !== "percent") spec.letterSpacing = ls.value;
     else if (typeof n.font.size === "number") spec.letterSpacing = r2(ls.value / 100 * n.font.size);
   }
-  if (n.font.color) spec.color = normColor(n.font.color);
+  const runs = colouredRuns(n), colour = firstColour(n);
+  if (!runs) {
+    if (colour) spec.color = normColor(colour);
+    return;
+  }
+  const shows = (r) => {
+    const c = r && !r.byEye && r.solids.length === 1 ? r.solids[0] : void 0;
+    return c ? normColor(formatHex(c)) : null;
+  };
+  const first = shows(runs[0]);
+  if (first !== null) {
+    spec.color = first;
+    spec.colorOf = runs[0]?.text ?? "";
+  }
+  const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c) => typeof c === "string" && c !== first);
+  if (later.length) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} \u2014 ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
 function expectPaint({ n, spec, paints }) {
   const fill = solidDrawn(Array.isArray(n.fills) ? n.fills : []);
@@ -6195,7 +6266,7 @@ var PAINT_KEYS = [
   ...PAINT_SHAPES.filter((s) => s.parse === "string").map((s) => s.spec),
   ...PAINT_SHAPES.filter((s) => s.parse !== "string").map((s) => s.spec)
 ];
-var paintOf = (s) => PAINT_KEYS.filter((k) => s[k] !== void 0);
+var paintOf2 = (s) => PAINT_KEYS.filter((k) => s[k] !== void 0);
 var MATCH_BUCKET = {
   tag: "tag",
   "data-dt-node": "tag",
@@ -6618,7 +6689,7 @@ function matchSpec(cx, spec) {
     let why = probeWhy.get(String(spec.nodeId)) ?? "no measurement for this node id";
     const anchor = anchors[spec.nodeId];
     const into = anchor && typeof anchor.foldedInto === "string" && anchor.foldedInto.trim() ? anchor.foldedInto.trim() : null;
-    const paint = paintOf(spec);
+    const paint = paintOf2(spec);
     const frameId = frameOf(spec).nodeId;
     if (into) {
       const refuse = paint.length ? `it states ${paint.join("/")} \u2014 a node that paints or carries copy is built, never folded` : !((spec.ancestorIds || []).includes(into) || into === frameId) ? `${into} is not an ancestor of this node in the export` : !(byId.has(into) || viaSharedPath(into) || frameMeasured(into)) ? `${into} was not measured, so nothing stands in for this node` : null;

@@ -1521,6 +1521,18 @@ function measureElements(input) {
     const first = owners[0];
     return first ? { owner: first, mixed } : null;
   };
+  const holderOf = (el, words) => {
+    const flat = (t) => t.replace(/\s+/g, " ").trim().toLowerCase();
+    const want = flat(words), kids = Array.from(el.children);
+    for (const n of controlText(el) === null ? Array.from(el.childNodes) : []) {
+      const child = n.nodeType === 3 ? void 0 : kids.find((c) => c === n);
+      const t = n.nodeType === 3 ? flat(n.nodeValue || "") : "";
+      if (t && (t.startsWith(want) || want.startsWith(t))) return el;
+      const found = child && (dt.visible(child, { opacity: true }) || getComputedStyle(child).getPropertyValue("display").trim() === "contents") ? holderOf(child, words) : null;
+      if (found) return found;
+    }
+    return null;
+  };
   const SHAPES2 = "path, rect, circle, ellipse, polygon, polyline, line, use, text";
   const grids = /* @__PURE__ */ new Map();
   const gridOf = (table) => {
@@ -1963,9 +1975,11 @@ function measureElements(input) {
           put2(k, v === "normal" ? 0 : px(v), "no computed letter-spacing");
           break;
         }
-        case "color":
-          put2(k, rgba(typoCs.getPropertyValue("color")), "no computed color");
+        case "color": {
+          const first = item.colourOf !== void 0 ? holderOf(el, item.colourOf) : null;
+          put2(k, rgba((first ? getComputedStyle(first) : typoCs).getPropertyValue("color")), "no computed color");
           break;
+        }
         case "backgroundColor": {
           const bg = rgba(cs.getPropertyValue("background-color"));
           put2(k, bg, "no computed background-color");
