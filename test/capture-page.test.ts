@@ -248,6 +248,7 @@ console.log("converter:");
   const big = cell("ABCD EFGH\nIJKL", 120, 2, 0, { size: 20 }); if (big.text) { big.text.rect.h = 94; big.rect.h = 94; }
   const inline = one(big, "bigger inline font"), bigRun = one(txt("ABCD EFGH\nIJKL", { x: 10, y: 0, w: 120, h: 94 }, { size: 20 }, 2), "bigger inline run");
   check("text a line taller than its count says keeps its width, a run too", inline !== undefined && at(inline, 0)?.autoResize === "height" && bigRun?.autoResize === "height" && bigRun.box?.w === 120);
+  check("…with a bigger numeral in it (28 px in 20 px text, 63 px tall for 60) still hugs", hugs(one(txt("Title 1\nNext", { x: 10, y: 0, w: 58.19, h: 63 }, { size: 20, lineHeight: 30 }, 2), "bigger numeral")));
   check("…a run of a tall line height still hugs", hugs(one(txt("Tall\ncell", { x: 10, y: 0, w: 31.03, h: 58 }, { lineHeight: 40 }, 2), "tall line height")));
   // a text wider than its box (nowrap) keeps the box: what is aligned to it, or beside it, must not move
   const over = one(cell("ABCDEFGHIJ\nKL", 120, 2, -72, { textAlign: "right" }), "overflow");

@@ -278,10 +278,10 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
 
   /** Every line of it ends at a line break of its own: as many lines as its text has (an empty one draws nothing to count).
    *  Lines set closer than half their glyphs' height are counted as one (`rect` is the measured box), so it is not known of
-   *  text that tight, nor of text a line taller than its count says (a bigger inline font: 1.6 is a tall font's own box). */
+   *  text that tight, nor of text about a line taller than its count says (a bigger inline font hides one; a bigger numeral alone adds less). */
   const unwrapped = (t: CapText): boolean => {
-    const lh = t.font.lineHeight ?? t.font.size * 1.6;
-    return lh >= t.font.size * 0.8 && t.rect.h <= lh * (t.text.split("\n").length - 1) + t.font.size * 1.6 && t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
+    const lh = t.font.lineHeight ?? t.font.size * 1.3;
+    return lh >= t.font.size * 0.8 && t.rect.h <= lh * t.text.split("\n").length + t.font.size && t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
   };
 
   /**

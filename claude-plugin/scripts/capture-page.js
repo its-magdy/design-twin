@@ -5324,8 +5324,8 @@ function captureSpec(doc) {
     return a === "center" || a === "-webkit-center" || a === "right" || a === "end" || a === "justify" || a === "start" && f.direction === "rtl";
   };
   const unwrapped = (t) => {
-    const lh = t.font.lineHeight ?? t.font.size * 1.6;
-    return lh >= t.font.size * 0.8 && t.rect.h <= lh * (t.text.split("\n").length - 1) + t.font.size * 1.6 && t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
+    const lh = t.font.lineHeight ?? t.font.size * 1.3;
+    return lh >= t.font.size * 0.8 && t.rect.h <= lh * t.text.split("\n").length + t.font.size && t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
   };
   const textNode = (t, box, origin, inFlex, fill, at2, own2 = false, free = false) => {
     stats.texts++;
