@@ -315,7 +315,11 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     // one line with spaces before it (preformatted) is not where text-align puts what is left of it: the page's place is
     const placed = !inFlex && /^\s/.test(t.text);
     const hug = tight || (single && !fill && (own || placed || !aligned(t.font) || box.w <= t.rect.w + 1));
-    const w = hug ? t.rect.w : box.w;
+    // lines the page wrapped, the longest one filling the box: Figma breaks that one inside a word (seen live) without room to
+    // spare (half a pixel: a whole one can fit the next word on a line). In a flow, and where text-align would move the
+    // lines, the box keeps its width.
+    const full = t.lines > 1 && !t.unwrapped && !inFlex && alignOf(t.font) === "left" && near(box.w, t.rect.w);
+    const w = hug ? t.rect.w : full ? Math.max(box.w, t.rect.w + 0.5) : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
     if (!inFlex && origin) {
@@ -698,10 +702,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
           if (k) kids.push(k);
         } else {
           const box = runBox(c);
-          // Its box is as wide as its longest line. When the page wrapped it, Figma breaks that line inside a word (seen live)
-          // without room to spare (half a pixel: a whole one can fit the next word on a line); in a flow, and where text-align would move the lines, it keeps its width.
-          const spare = c.lines > 1 && !c.unwrapped && !self.flex && alignOf(c.font) === "left" ? 0.5 : 0;
-          const k = textNode({ ...c, rect: box }, { ...box, w: box.w + spare }, self.flex ? null : el.rect, self.flex !== null, false, at);
+          const k = textNode({ ...c, rect: box }, box, self.flex ? null : el.rect, self.flex !== null, false, at);
           place(k, { ...c, rect: box }, self, true);
           kids.push(k);
         }

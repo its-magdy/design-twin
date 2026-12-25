@@ -5607,7 +5607,8 @@ function captureSpec(doc) {
     const tight = !keep && t.unwrapped === true && near(box.w, t.rect.w);
     const placed = !inFlex && /^\s/.test(t.text);
     const hug = tight || single && !fill && (own2 || placed || !aligned(t.font) || box.w <= t.rect.w + 1);
-    const w = hug ? t.rect.w : box.w;
+    const full = t.lines > 1 && !t.unwrapped && !inFlex && alignOf(t.font) === "left" && near(box.w, t.rect.w);
+    const w = hug ? t.rect.w : full ? Math.max(box.w, t.rect.w + 0.5) : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
     if (!inFlex && origin) {
@@ -5959,8 +5960,7 @@ function captureSpec(doc) {
           if (k) kids.push(k);
         } else {
           const box = runBox(c);
-          const spare = c.lines > 1 && !c.unwrapped && !self.flex && alignOf(c.font) === "left" ? 0.5 : 0;
-          const k = textNode({ ...c, rect: box }, { ...box, w: box.w + spare }, self.flex ? null : el.rect, self.flex !== null, false, at2);
+          const k = textNode({ ...c, rect: box }, box, self.flex ? null : el.rect, self.flex !== null, false, at2);
           place(k, { ...c, rect: box }, self, true);
           kids.push(k);
         }
