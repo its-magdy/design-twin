@@ -1835,6 +1835,7 @@ export const cases: Case[] = [{
       ["a variant added with a dropped row's value", abc, ab, ({ set, w }) => { add(set, w, "M=c"); type(set); }, "S=a | S=b | S=c | S=c 2"],
       ["an option renamed, a column dropped", demo(["S", "T"], [["a", "n"], ["b", "m"]]), demo(["S"], [["a"], ["b"]], styled("Body")), ({ set }) => { (kids(set)[1] as FakeNode).name = "S=mine"; }, "S=a, T=n | S=mine, T=m"],
       ["an option renamed, a column added", demo(["S"], [["a"], ["b"]]), demo(["S", "T"], [["a", "n"], ["b", "n"]], styled("Body")), ({ set }) => { (kids(set)[1] as FakeNode).name = "S=mine, T=n"; }, "S=a | S=mine"],
+      ["an option renamed, the columns reordered and one renamed", demo(["S", "T"], [["a", "n"], ["b", "m"]]), demo(["T", "M"], [["n", "a"], ["m", "b"]], styled("Body")), ({ set }) => { (kids(set)[1] as FakeNode).name = "T=m, M=mine"; }, "S=a, T=n | S=mine, T=m"],
       ["the kept property renamed, a column dropped", demo(["S", "T"], [["a", "n"], ["b", "m"]]), demo(["S"], [["a"], ["b"]], styled("Body")), ({ set }) => rename(set, (n) => n.replace("S=", "Kind=")), "Kind=a, T=n | Kind=b, T=m"],
     ];
     for (const [what, first, next, edit, back, kept] of edits) {

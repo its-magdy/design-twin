@@ -17083,10 +17083,10 @@
     const nowAt = [...now.keys()], oldAt = [...old.keys()], setAt = [...set.keys()];
     const out = [];
     const used = new Set(setAt);
-    oldAt.forEach((c, i) => {
-      const at3 = setAt[i];
-      const became = set.has(c) ? c : at3 !== void 0 && !old.has(at3) ? at3 : null;
-      if (became === null) {
+    const fresh = setAt.filter((c) => !old.has(c)), went = oldAt.filter((c) => !set.has(c));
+    oldAt.forEach((c) => {
+      const became = set.has(c) ? c : fresh[went.indexOf(c)];
+      if (became === void 0) {
         out.push(c + "=" + old.get(c));
         return;
       }

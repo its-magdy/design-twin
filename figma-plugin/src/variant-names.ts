@@ -145,11 +145,11 @@ function underOld(theirs: string, was: string, to: string, ownValues = false): s
   const nowAt = [...now.keys()], oldAt = [...old.keys()], setAt = [...set.keys()];
   const out: string[] = [];
   const used = new Set<string>(setAt);
-  oldAt.forEach((c, i) => {
-    // The property it became: the same one, or a new one in the place of one that went.
-    const at = setAt[i];
-    const became = set.has(c) ? c : at !== undefined && !old.has(at) ? at : null;
-    if (became === null) { out.push(c + "=" + old.get(c)); return; } // the write had dropped it
+  // The property each one became: the same one, or, for those that went, the new ones in their order.
+  const fresh = setAt.filter((c) => !old.has(c)), went = oldAt.filter((c) => !set.has(c));
+  oldAt.forEach((c) => {
+    const became = set.has(c) ? c : fresh[went.indexOf(c)];
+    if (became === undefined) { out.push(c + "=" + old.get(c)); return; } // the write had dropped it
     // …and what the designer calls that one now.
     const place = nowAt[setAt.indexOf(became)];
     const called = now.has(became) ? became : place !== undefined && !set.has(place) ? place : null;
