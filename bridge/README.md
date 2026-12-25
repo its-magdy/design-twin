@@ -918,7 +918,7 @@ bun design-to-code/tokens.ts design/export/libraries/acme-kit-ab12cd34/tokens.js
 ```
 The generated `tokens.css` / `theme.css` start with a provenance line (`designtwin-source: <dir>/<input> · <n>
 variables · sha256 <12>`); `tokens.js <input> --check <file>` exits 0 when the file is current, 1 when the
-input has changed since (stale), 2 when the file has no such line (regenerate once) or names a different source file (pass that one; a design-system `tokens.json` and a library's are told apart by their parent directory) or the command line is wrong (usage errors are 2 there, never 1). `--lookup <hex>`
+input has changed since (stale), 2 when the file has no such line (regenerate once; `--web` never replaces such a file, so move it away first) or names a different source file (pass that one; a design-system `tokens.json` and a library's are told apart by their parent directory) or the command line is wrong (usage errors are 2 there, never 1). `--lookup <hex>`
 (repeatable; `ffbc1c` or a quoted `'#ffbc1c'`) lists the COLOR variables with that exact value, per mode, following aliases.
 With `--native <platform>` it also reads the style files beside the input (`styles.text.json`, `styles.effect.json`:
 each text style becomes the platform's text style, each effect style its shadows and blurs), and the native file's line adds ` · <n> styles · sha256 <12>` for them.

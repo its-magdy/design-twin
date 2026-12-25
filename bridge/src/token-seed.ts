@@ -13,7 +13,8 @@
 //                         and a style alike, and a colour variable's modeOpacity) into the one-mode collection;
 //                         design-to-code writes no `modes` for one mode, only the $value. A style takes no opacity.
 //   tokens.resolver.json  a DTCG resolver: each set is a collection (its $extensions["figma.com"].collection, else the
-//                         set's name), and the modifier of that collection gives its modes (the default first). A
+//                         set's name; the set's name too when two sets of one collection name have different
+//                         collectionKeys), and the modifier of that collection gives its modes (the default first). A
 //                         context file holds only what differs from the set's values. A token is typed by its set, else
 //                         by the default context (never by the context listed first); a context of another kind of
 //                         $type is refused. A name only modifiers give is the first collection's whose modifier gives
@@ -896,8 +897,8 @@ export function refProblem(ref: unknown): string | null {
   return null;
 }
 
-interface ResolverSetDef { name: string; collection: string; sources: unknown[] }
-interface ResolverModDef { name: string; collection: string | null; contexts: Array<[string, unknown[]]>; dflt: string | null }
+interface ResolverSetDef { name: string; collection: string; key: string | null; sources: unknown[] }
+interface ResolverModDef { name: string; collection: string | null; key: string | null; contexts: Array<[string, unknown[]]>; dflt: string | null }
 /** A resolver's sets and modifiers in resolution order, or the problem with it. */
 function resolverParts(doc: Obj): { sets: ResolverSetDef[]; mods: ResolverModDef[] } | { error: string } {
   const setsV = own(doc, "sets"), modsV = own(doc, "modifiers"), orderV = own(doc, "resolutionOrder");
@@ -908,11 +909,12 @@ function resolverParts(doc: Obj): { sets: ResolverSetDef[]; mods: ResolverModDef
     const c = own(f, "collection");
     return typeof c === "string" && c.trim() ? c : null;
   };
+  const extKey = (o: Obj): string | null => { const f = figmaExt(o), k = f ? own(f, "collectionKey") : undefined; return typeof k === "string" && k ? k : null; };
   const asSet = (name: string, o: unknown): string | null => {
     if (!isObj(o)) return "set '" + name + "' is not an object";
     const src = own(o, "sources");
     if (!Array.isArray(src)) return "set '" + name + "' has no `sources` list";
-    sets.push({ name, collection: extCollection(o) || name, sources: src });
+    sets.push({ name, collection: extCollection(o) || name, key: extKey(o), sources: src });
     return null;
   };
   const asMod = (name: string, o: unknown): string | null => {
@@ -928,7 +930,7 @@ function resolverParts(doc: Obj): { sets: ResolverSetDef[]; mods: ResolverModDef
     const d = own(o, "default");
     const dm = f ? own(f, "defaultMode") : undefined;
     const ec = extCollection(o);
-    mods.push({ name, collection: ec === undefined ? null : ec === null ? name : ec, contexts, dflt: typeof d === "string" ? d : typeof dm === "string" ? dm : null });
+    mods.push({ name, collection: ec === undefined ? null : ec === null ? name : ec, key: extKey(o), contexts, dflt: typeof d === "string" ? d : typeof dm === "string" ? dm : null });
     return null;
   };
   const unptr = (s: string): string => s.replace(/~1/g, "/").replace(/~0/g, "~");
@@ -956,6 +958,12 @@ function resolverParts(doc: Obj): { sets: ResolverSetDef[]; mods: ResolverModDef
     if (isObj(setsV)) for (const [k, v] of Object.entries(setsV)) { const bad = asSet(k, v); if (bad) return { error: bad }; }
     if (isObj(modsV)) for (const [k, v] of Object.entries(modsV)) { const bad = asMod(k, v); if (bad) return { error: bad }; }
   }
+  // Two collections of one name (design-to-code writes each one's collectionKey) stay two: Figma's create tables go by
+  // name, so each is called by its set's name, "<name> (<key>)", and a modifier follows the set that has its key.
+  const shared = sets.filter((s) => s.key !== null && sets.some((o) => o.collection === s.collection && o.key !== null && o.key !== s.key));
+  const renamed = shared.map((s) => ({ was: s.collection, key: s.key, now: s.name }));
+  for (const s of shared) s.collection = s.name;
+  for (const m of mods) { const r = m.key === null ? undefined : renamed.find((x) => x.was === m.collection && x.key === m.key); if (r) m.collection = r.now; }
   return { sets, mods };
 }
 
