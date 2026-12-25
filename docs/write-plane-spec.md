@@ -81,7 +81,8 @@ or several `--width`s, each in a fresh context with the probe's init script; it 
 optional `--ready` selector, scrolls through the document once (half a viewport at a time, over the height it had at the
 start, at most 10 s: content shown on scroll is there, and a feed that keeps growing is noted, not chased), waits for a
 quiet DOM, and captures the whole document's height (or one `--root` element). A
-walker (`probe-capture.ts`) reads which elements show and their layout facts; the probe's reader (`measureElements`)
+walker (`probe-capture.ts`) reads which elements show and their layout facts (`flow-start` / `flow-end`, Chromium 159's
+names for `flex-start` / `flex-end`, under the older names); the probe's reader (`measureElements`)
 every visual value; CDP says which font family Chromium drew each text with. The pure converter (`capture-spec.ts`)
 maps flex to auto-layout (a reversed direction reverses the children, stretch and grow become `alignSelf` and
 `grow`), a grid of one column or one row to a column or a row and one of several columns to a wrapping row of
@@ -226,6 +227,12 @@ screens.
     with a warning. A plain text's `font` is set in place (only the fields that differ); what still needs a new text (its
     runs, truncation, sizing mode, a dropped style) carries over hand-edited words, colour and name the new spec does not
     change, with a warning, and is refused when new `runs` leave the edited words no place.
+    A layer moved into another frame of the result (#372, `bridge/src/tree-stray.ts`): children are matched frame by frame,
+    so it would count as new in the one and dropped in the other. Each node records the frame it was in when last built
+    or updated (`dtwin.parent`); the update is planned again with the moved layers back there, and one matched then is one
+    the spec still has. Changed by hand, it refuses the batch, with the `move` that puts it back; otherwise it is built again
+    and `warnings` says so. One the spec has where it is now stays. When that frame was deleted since, or there is no record
+    (an older plugin's result), a layer is known by its handle, or by a spec only one layer on each side has.
     A component's property definitions follow the same rule (#322, `component-build.ts` `planDefs`): each default and list
     of suggestions is compared between the last spec and the new one, never with the file. One the designer changed stays
     unless the new spec changes it, one they renamed is found by the id in its key, which the write that made it records on

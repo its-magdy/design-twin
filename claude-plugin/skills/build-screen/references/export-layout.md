@@ -183,7 +183,8 @@ layer list).
   other row whose file is on disk: other pages', and screens of the same page pulled with `--node`. Each row's
   `exportedAt` is its own. A screen that has left the page in Figma leaves the index; its file stays, and the pull says so
   (`STALE:`). An export from dtwin 0.3.1 or earlier may still have a root that lists its last walk only. The shipped
-  scripts (resolve-screen, audit, cross-check, verify) read the root and every page index on disk; when a screen you
+  scripts (resolve-screen, audit, cross-check, verify) read the root and every page index on disk, and take a screen's
+  row from its page's index when that one is dated later than the root's and its file can be read; when a screen you
   expect is missing from the root, look for its page's own index before re-pulling. The root's
   `flows` (prototype flow starts) are that walk's pages' only; each page index keeps its own page's in `flows`, which
   flow-map merges — it names a page whose flows an older export lost and leaves its screens out of `unreached`.

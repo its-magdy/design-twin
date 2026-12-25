@@ -342,6 +342,10 @@ an object, or not UTF-8 — is never replaced: the run says why, writes nothing 
 move it aside, then run it again. A run that would write also stops when the file was changed while the code
 was being scanned.
 
+Each entry has to be an object. When a Code Connect file maps a component whose entry is something else, such as
+`"Button": "src/Button.tsx"`, the run names every such entry, writes nothing and exits 2, with `--dry-run` too. `null` counts
+as an entry not filled in yet, so it is filled. What no Code Connect file maps, such as a `$schema` or a note, is left as it is.
+
 A batch entry's component is its `component`, else the `// component=` line of its template, else its
 `componentName` or `name`; `source` is found the same way, in the entry and then the template. Entries
 that share the template's component are filed under their own `componentName` or `name` until an export
@@ -581,6 +585,7 @@ Worth knowing:
   or description is taken from the newest pull too, and an alias from another screen follows the new name.
   A `hygiene` line about a variable goes once a later pull reads that variable without the problem. It stays while the
   problem is in something that pull did not read: another screen's variable, or a library brand whose values are still in this file.
+  The line that counts library variables is one line for the whole file: it counts those in `variables.json`, not those of the last pull.
   Brands (extended collections, a variable's `extensions`) merge one by one: a pull replaces the brands it read and keeps
   the others, since a library's brand is read only when a pulled frame uses it. When the base value changed, a brand that
   was not read keeps what it overrides, and the modes it inherits take the new base value (one whose parent mode is not
@@ -662,8 +667,8 @@ MCP twin: `figma_screenshot`.
 dtwin --list-clients
 ```
 The bridge accepts **one connection per open Figma file**, so a design file and the library it draws
-on can both be connected. Each plugin announces itself on connect (and on every reconnect), so the
-listing shows what you can address:
+on can both be connected. Each plugin announces itself on connect (and on every reconnect), and again
+within about a second when its file is renamed, so the listing shows what you can address:
 
 ```
 2 Figma files connected:
@@ -809,8 +814,10 @@ Limits, all measured in Figma:
   only edited in the window stays under `changed`. A child added to a frame gets a record; the frame does not;
 - a style's event id changes on every event, so a style record's `id` is its stable part up to and including the
   comma (`S:<hash>,`) — the style's own id, as the design-system export and `figma_write` spell it;
-- undoing a style's creation removes it with no event at all, so no delete record appears (re-pull the design system
-  if it matters); a style edit may also list `name` among its properties when only its paint changed.
+- undoing a style's creation often removes it with no event at all, or with a stray `change` after the delete. So each call checks the styles created or deleted
+  since the plugin started against the file, and adds the missing `delete` record itself (or `create`, for one that is
+  back after Redo), dated when it was noticed and without an `origin`. A style list Figma cannot read changes nothing;
+- a style edit may also list `name` among its properties when only its paint changed.
 
 MCP twin: `figma_get_changes` (optional `since`).
 
@@ -1382,7 +1389,12 @@ same key comes back and the result is still in the file, it is updated instead o
   takes over the words, colour and name the designer gave the old one by hand, unless the new spec changes them, and
   `warnings` says so (and says when a font they set by hand is not kept); new `runs` over words they edited, or new words
   over a text they coloured in part, are refused;
-- a frame whose children change order is reordered, and a layer the designer added inside keeps its place.
+- a frame whose children change order is reordered, and a layer the designer added inside keeps its place;
+- a layer moved into another frame of the result since the last send, which the spec still has where it was: if it, or a
+  layer in it, was changed by hand, the batch is refused, and the error gives the `move` that puts it back (send that in
+  a write of its own, then the spec again; with the frame it was in deleted, the error says to send the spec with the
+  layer where it is now). With no change the plugin can tell, it is built again in its frame, the
+  moved one is removed, and `warnings` says so. A spec that has the layer where it was moved to keeps it there.
 
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses
 the batch (move the layer out, or keep the node in the spec). So does one that someone moves another layer of the same
