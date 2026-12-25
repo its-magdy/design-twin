@@ -10,6 +10,7 @@ import { compare } from "../design-to-code/verify-compare.ts";
 import { ASSET_IDENTITY } from "../design-to-code/verify-shared.ts";
 import type { MeasuredAsset, MeasuredNode, ScreenDoc, VerifySpec } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
+import { usingPlan } from "./fixtures.ts";
 
 const shell = (d: string): string => `<svg width="24" height="24" fill="none"><g clip-path="url(#a)"><path d="${d}" fill="#123456"/></g><defs><clipPath id="a"><rect width="24" height="24"/></clipPath></defs></svg>`;
 const enc = (s: string): Uint8Array => Buffer.from(s, "utf8");
@@ -109,6 +110,18 @@ console.log("the comparison:");
   const only: VerifySpec = { nodeId: "1:5", name: "Lonely", type: "RECTANGLE", assetOnly: true, assetIdentity: { files: ["assets/pic.png"], ids: ["b:right"] } };
   const lone = compare({ frame: {}, nodes: [spec, only], assetIds: expectation.assetIds }, { nodes: [{ nodeId: "1:2", styles: { assetIdentity: { from: "img", id: "b:right" } }, matchedBy: "tag" }] });
   check("an image row with nothing else to check and no element: unverified, not 'not measured', not expected", lone.notMeasured.length === 0 && lone.unverifiable.some((u) => u.nodeId === "1:5") && lone.coverage.nodesExpected === 1);
+  // tagged, but nobody sees it: the probe's reason starts with `hidden:` (#423)
+  const HIDDEN = 'hidden: data-dt-node="1:5" is on 1 element(s), none showing (1 opacity 0)';
+  const unmatched = (s: VerifySpec, why: string, opts: Parameters<typeof compare>[2] = {}) => compare({ frame: { nodeId: "1:1" }, nodes: [spec, s], assetIds: expectation.assetIds },
+    { nodes: [{ nodeId: "1:1", styles: {} }, { nodeId: "1:2", styles: { assetIdentity: { from: "img", id: "b:right" } }, matchedBy: "tag" }], notMeasured: [{ nodeId: "1:5", why }] }, opts);
+  const blocked = (r: ReturnType<typeof unmatched>) => r.notMeasured.some((n) => n.nodeId === "1:5" && n.why === HIDDEN) && !r.unverifiable.some((u) => u.nodeId === "1:5") && r.coverage.nodesExpected === 2
+    && r.why.some((x) => /^1 of 2 node spec\(s\) were never measured/.test(x));
+  const open = (r: ReturnType<typeof unmatched>) => r.notMeasured.length === 0 && r.unverifiable.some((u) => u.nodeId === "1:5") && r.coverage.nodesExpected === 1;
+  check("an image row whose tagged element is hidden: not measured, which blocks the pass, with the probe's reason", blocked(unmatched(only, HIDDEN)));
+  check("…one the design fades too", blocked(unmatched({ ...only, assetOpacity: 0.4 }, HIDDEN)));
+  check("…one a plan anchor folds into its parent: a picture is no wrapper", blocked(unmatched({ ...only, ancestorIds: [] }, HIDDEN, { plan: usingPlan({ anchors: { "1:5": { foldedInto: "1:1" } } }) })));
+  check("…with no tagged element: still unverified", open(unmatched(only, 'no data-dt-node and no text; tag it with data-dt-node="1:5"')));
+  check("…one the design does not show either, or draws in a hover/focus state: still unverified", open(unmatched({ ...only, unseen: true }, HIDDEN)) && open(unmatched({ ...only, drawnState: "focus" }, HIDDEN)));
   const state = { ...spec, drawnState: "hover", drawnStateWhy: "Status=Hover" } satisfies VerifySpec;
   const rest = compare({ frame: {}, nodes: [state], assetIds: expectation.assetIds }, { nodes: [{ nodeId: "1:2", styles: { assetIdentity: { from: "img", id: "b:other" } }, matchedBy: "tag" }] });
   check("a node drawn in a state, measured at rest: unverified, never the resting file's delta", rest.deltas.every((x) => x.field !== ASSET_IDENTITY) && rest.unverifiable.some((u) => u.field === ASSET_IDENTITY) && !rest.fieldsNotMeasured.some((g) => g.field === ASSET_IDENTITY));

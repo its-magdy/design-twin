@@ -768,7 +768,8 @@ export interface VerifySpec {
   assetIdentity?: { files: string[]; ids: string[];
     /** the designer tilted the layer, by more than quarter turns and flips (its file holds that): another file turned a little may be the same picture */
     turned?: true };
-  /** the row exists only for its asset identity: no matching element leaves it unverified, not "not measured" */
+  /** the row exists only for its asset identity: no matching element leaves it unverified, not "not measured"
+   *  (a tagged element that is hidden is not measured) */
   assetOnly?: true;
   /** an assetOnly layer's own opacity, when the design fades it (`opacity` is not stated: its file may hold it already) */
   assetOpacity?: number;
