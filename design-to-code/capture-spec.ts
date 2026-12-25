@@ -699,8 +699,8 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
         } else {
           const box = runBox(c);
           // Its box is as wide as its longest line. When the page wrapped it, Figma breaks that line inside a word (seen live)
-          // without a pixel to spare; in a flow, and where text-align would move the lines, it keeps its width.
-          const spare = c.lines > 1 && !c.unwrapped && !self.flex && !aligned(c.font) ? 1 : 0;
+          // without room to spare (half a pixel: a whole one can fit the next word on a line); in a flow, and where text-align would move the lines, it keeps its width.
+          const spare = c.lines > 1 && !c.unwrapped && !self.flex && alignOf(c.font) === "left" ? 0.5 : 0;
           const k = textNode({ ...c, rect: box }, { ...box, w: box.w + spare }, self.flex ? null : el.rect, self.flex !== null, false, at);
           place(k, { ...c, rect: box }, self, true);
           kids.push(k);

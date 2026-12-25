@@ -308,7 +308,10 @@ async function cases(browser: Browser): Promise<void> {
       const hugs = ["abcdefg\nhi", "ab\nabcde"].map((t) => text(r, t)?.n.autoResize);
       const w = text(await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:10ch"><div>Head</div>a\n    abcdefgh\nb</div>`), "a\n    abcdefgh\nb");
       const word = text(await capture(`<span style="font:20px/24px monospace">abcdefgh</span>`), "abcdefgh")?.n.box?.w ?? 0;
-      check(`a text the page wraps has a pixel to spare beside its longest line: Figma would break that one inside its word (${JSON.stringify([w?.n.box?.w, word])})`, w?.n.autoResize === "height" && near(w.n.box?.w, word + 1, 0.1));
+      check(`a text the page wraps has half a pixel to spare beside its longest line: Figma would break that one inside its word (${JSON.stringify([w?.n.box?.w, word])})`, w?.n.autoResize === "height" && near(w.n.box?.w, word + 0.5, 0.1));
+      const right = await capture(["left", "right"].map((a) => `<div align="${a}" style="font:20px/24px monospace;width:10ch"><div>Head</div>aaaa bbbb ${a}s cc</div>`).join(""));
+      const [lw, rw] = ["left", "right"].map((a) => all(right).find((q) => q.n.text?.includes(`${a}s`))?.n.box?.w ?? 0);
+      check(`…but not where it would move the lines (align="right": ${JSON.stringify([lw, rw])})`, rw !== undefined && lw !== undefined && near(lw - 0.5, 9 * word / 8, 0.1) && near(rw, 9 * word / 8, 0.1));
       check(`spaces the page wraps outside the text do not make it a wrapped one (${JSON.stringify(hugs)})`, same(hugs, ["width_and_height", "width_and_height"]));
     }
 
