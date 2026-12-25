@@ -106,7 +106,7 @@ console.log("bridge/README.md, each tool's parameters:");
     // "every `figma_*` tool", but the ones the sentence names
     ...(clientRule.includes("`figma_*`") && tool.startsWith("figma_") && !quoted(clientRule).has(tool) ? params(clientRule) : []),
     // "every export tool", and the ones the sentence names
-    ...((/export tool/i.test(diskRule) && tool.startsWith("figma_export_")) || quoted(diskRule).has(tool) ? params(diskRule) : []),
+    ...((/\bexports?\b/i.test(diskRule) && tool.startsWith("figma_export_")) || quoted(diskRule).has(tool) ? params(diskRule) : []),
   ];
   const rows = new Map([...raw.matchAll(/^\| `((?:figma|design)_[a-z_]+)` \|(.*)\|\s*$/gm)].map((m) => [m[1] ?? "", (m[2] ?? "").split(/(?<!\\)\|/)]));
   for (const tool of NAMES) {
@@ -138,7 +138,7 @@ console.log("ARCHITECTURE.md, the write ops:");
   const own = ops.filter((o): o is string => typeof o === "string" && !(WRITE_OP_NAMES as readonly string[]).includes(o));
   const unsaid = own.filter((o) => !text.includes("`" + o + "`"));
   // …and what the diagram names beside figma_write is an op it takes.
-  const gone = params(/figma_write \(([^)]*)\)/.exec(text)?.[1] ?? "").filter((n) => !ops.includes(n));
+  const gone = params(/figma_write \(((?:[^()]|\([^()]*\))*)\)/.exec(text)?.[1] ?? "").filter((n) => !ops.includes(n));
   check(`the diagram names no op figma_write does not take${say("unknown", gone)}`, gone.length === 0);
   check(`names the ops only the MCP server has${say("missing", unsaid)}`, unsaid.length === 0);
 }
