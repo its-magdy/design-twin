@@ -524,6 +524,17 @@ function collectCandidates(input) {
     const q = parent.getBoundingClientRect();
     return Math.abs(q.width - r.width) <= 8 && Math.abs(q.height - r.height) <= 8 && (alphaOf2(css(parent, "background-color")) > 0 || !/^(none)?$/.test(css(parent, "background-image")) || parseFloat(css(parent, "border-top-width")) > 0 && alphaOf2(css(parent, "border-top-color")) > 0);
   };
+  const drawsIn = (el) => {
+    const all2 = [], add = (e) => {
+      for (const k of [...Array.from(e.shadowRoot?.children ?? []), ...Array.from(e.children)]) {
+        all2.push(k);
+        add(k);
+      }
+    };
+    add(el);
+    const pictures = all2.filter((e) => /^(img|svg|canvas|object|video)$/i.test(e.tagName));
+    return (pictures.length ? pictures : all2).some((e) => e.getClientRects().length > 0 && dt.visible(e) && !faint(e) && !clippedAway(e));
+  };
   const cand = (el, withRange) => {
     const r = el.getBoundingClientRect();
     let rangeRect = null;
@@ -557,6 +568,7 @@ function collectCandidates(input) {
         clipped: box && clippedAway(el),
         collapsed: box && emptyClip(el),
         ...opacity0 && overlays(el) ? { overlay: true } : {},
+        ...!box && css(el, "display") === "contents" && drawsIn(el) ? { contents: true } : {},
         ariaHidden: el.closest('[aria-hidden="true"]') !== null
       },
       taggedAncestors: tagged2,
@@ -2336,8 +2348,13 @@ var fadedOrClipped = (c, spec) => c.flags.opacity0 && c.flags.overlay !== true |
 var notShowing = (specs, tagged) => {
   const byTag = /* @__PURE__ */ new Map();
   for (const c of tagged) if (c.dt !== null && tagVisible(c)) getOrInit(byTag, c.dt, () => []).push(c);
+  const elsewhere = (s) => {
+    if (!s.assetOnly) return void 0;
+    const sfx = idSuffix(s.nodeId), cs = [...byTag].flatMap(([dt, c]) => s.aliases?.includes(dt) || sfx !== null && idSuffix(dt) === sfx ? c : []);
+    return cs.length ? cs : void 0;
+  };
   return specs.filter((s) => {
-    const hits = byTag.get(s.nodeId);
+    const hits = byTag.get(s.nodeId) ?? elsewhere(s);
     return hits !== void 0 && !hits.some((c) => shows(c, s));
   }).map((s) => s.nodeId);
 };
@@ -2354,7 +2371,14 @@ var hiddenWhy = (cs) => {
   ];
   return parts.filter(([k]) => k > 0).map(([k, w]) => `${k} ${w}`).join(", ");
 };
-var hiddenTag = (id, hits) => `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})`;
+var hiddenTag = (id, hits) => hits.some((c) => c.flags.contents && !c.flags.inClosedDialog) ? `data-dt-node="${id}" is on a display: contents element, which has no box to measure; put it on the element inside that draws the layer` : `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})`;
+function hiddenElsewhere(spec, aliases, pool) {
+  const byAlias = aliases.flatMap((a) => pool.byTag.get(a) || []), sfx = idSuffix(spec.nodeId);
+  const shared = sfx !== null && [...pool.expectedIds].filter((x) => idSuffix(x) === sfx).length === 1 ? pool.bySuffix.get(sfx) || [] : [];
+  const hits = (byAlias.length ? byAlias : shared.length === 1 ? shared : []).filter(tagVisible);
+  const dt = hits[0]?.dt;
+  return dt == null || hits.some((c) => shows(c, spec)) ? null : hiddenTag(dt, hits.filter((c) => c.dt === dt));
+}
 function frameOfSpec(spec, pool) {
   const id = spec.frameId ?? pool.primaryFrameId;
   return { id, frame: id === null ? null : pool.frames.get(id) ?? null };
@@ -2462,7 +2486,7 @@ function chooseMatch(spec, pool, opts) {
     if (only) return { nodeId: id, matchedBy: "position", selector: only.path, selectorCount: 1, path: only.path, cand: only };
     if (at.length > 1 && !textWhy) return { nodeId: id, why: `${at.length} elements sit at this node's box; tag it with data-dt-node="${id}"` };
   }
-  return { nodeId: id, why: textWhy ?? `no data-dt-node and no text; tag it with data-dt-node="${id}"` };
+  return { nodeId: id, why: textWhy ?? (spec.assetOnly ? hiddenElsewhere(spec, aliases, pool) : null) ?? `no data-dt-node and no text; tag it with data-dt-node="${id}"` };
 }
 function claimOnce(results) {
   const byPath2 = /* @__PURE__ */ new Map();

@@ -35,6 +35,7 @@ import { goneFrom, inDocument, noNode } from "./node-lookup";
 import { stillUnlocked } from "./locks";
 import { quoted } from "./kept";
 import { ShownChanged } from "./card-guard";
+import type { VariantNames } from "./variant-names";
 
 export type Owner = ComponentNode | ComponentSetNode;
 const label = (n: BaseNode): string => "'" + n.name + "' (" + n.id + ")";
@@ -556,7 +557,7 @@ export function removeDefs(p: DefsPlan, consent: () => void, gone: (name: string
 
 /** The variants among `removed` (a set's COMPONENT children) whose instances lose their main component, each as a
  *  warning: "removing variant 'Size=sm' leaves 3 instances without a main component". */
-export async function orphanWarnings(removed: readonly SceneNode[]): Promise<string[]> {
+export async function orphanWarnings(removed: readonly SceneNode[], names?: VariantNames): Promise<string[]> {
   const out: string[] = [];
   for (const n of removed) {
     if (n.removed || n.type !== "COMPONENT" || !n.parent || n.parent.type !== "COMPONENT_SET") continue;
@@ -564,7 +565,7 @@ export async function orphanWarnings(removed: readonly SceneNode[]): Promise<str
     try { count = (await n.getInstancesAsync()).length; } catch { continue; }
     // Deleted meanwhile (node-lookup.ts): it leaves no instances behind that this write removes, and its name throws.
     if (!inDocument(n)) continue;
-    if (count) out.push("removing variant '" + n.name + "' of '" + n.parent.name + "' leaves " + count + " instance" + (count === 1 ? "" : "s") + " without a main component");
+    if (count) out.push("removing variant '" + ((names && names.standIns.get(n)) || n.name) + "' of '" + n.parent.name + "' leaves " + count + " instance" + (count === 1 ? "" : "s") + " without a main component");
   }
   return out;
 }

@@ -4,7 +4,7 @@ import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { MAX_TREE_NODES, NUMBER_TOKEN_FIELDS } from "../../bridge/src/tree-spec.ts";
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
-import { assignedPaints, charText, componentApi, fakeSvgImport, paintBound, followsDefault, markRemoved, MIXED, TEXT_RANGE_DEFAULTS, TEXT_RANGE_METHODS, textRuns, variantValues, type FakeCollection, type FakeNode, type FakeVariable, type Scene } from "../fake-figma.ts";
+import { assignedPaints, charText, componentApi, fakeSvgImport, paintBound, followsDefault, markRemoved, MIXED, TEXT_RANGE_DEFAULTS, TEXT_RANGE_METHODS, textRuns, variantPropertiesOf, type FakeCollection, type FakeNode, type FakeVariable, type Scene } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
@@ -425,7 +425,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     }
     if (type === "COMPONENT") {
       // A variant's values are read from its name, as Figma reads them (null outside a set).
-      Object.defineProperty(fields, "variantProperties", { enumerable: false, configurable: true, get: () => (parentOf(fields)?.type === "COMPONENT_SET" ? variantValues(String(fields.name)) : null) });
+      Object.defineProperty(fields, "variantProperties", { enumerable: false, configurable: true, get: () => variantPropertiesOf(String(fields.name), parentOf(fields)) });
       fields.createInstance = () => node("INSTANCE", n);
       fields.getInstancesAsync = async () => made.filter((m) => !m.removed && m.type === "INSTANCE" && m.mainComponent === n);
     }

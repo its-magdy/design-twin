@@ -143,6 +143,11 @@ list of merged PRs.
 - Sending a design again no longer takes many seconds to plan when one frame has hundreds of unnamed rows and all of them
   changed. In Figma, 498 rows of 200 characters with a word added to each now take 0.3 seconds to plan, and about 2.4 when
   every text is a new one. The same rows are matched as before. Update the Figma plugin.
+- Sending a component set again with a variant column renamed, added or dropped now works. So does swapping two variants'
+  values, or giving a variant the values of one that goes. The write was refused with "changed while the write was being
+  applied" though nobody had edited the file. Variants keep their ids and instances follow. If the set has a variant the
+  spec did not make, or a property renamed in Figma, that would not go with the new names, the write is refused before
+  anything changes and says which one. Update the Figma plugin.
 - Sending a design again no longer loses your edits on a layer that the design itself moves to another frame, or puts a
   new frame around. The write is refused, names the layer and says how to move it so that it keeps your edits. The layer
   is recognised by its `handle`, or, if it has none, by a spec that no other layer has. Update the Figma plugin.
@@ -220,6 +225,9 @@ list of merged PRs.
   - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
+  - A very long text right after a block or an icon, such as a log of thousands of lines, no longer takes the page read
+    past `--timeout`, which exported nothing. An 8,500-line log that took over 30 seconds is read in about one. One that stays
+    beside an icon through CSS columns is still slow.
   - The summary line says how much was skipped, dropped and approximated at each width.
 - A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
   when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
@@ -306,6 +314,9 @@ list of merged PRs.
   an image) built at 50%, a faded element the page adds around a layer, and a group the design fades and the build does
   not are each one finding, however many layers they fade. The same opacity on a wrapper of the page's, or on each layer of
   a faded group, is no longer reported. Run `verify-screen --expect` again to get it.
+- The verify step no longer passes an image or icon layer that the page builds hidden, for example at `opacity: 0`. It was
+  listed as unverifiable; now it is listed as not measured, which blocks the pass. An image with no tagged element is still
+  unverifiable, and one the design does not show either is not held against the page. Run `verify-screen --expect` again to get it.
 - The verify step no longer passes the right icon or image when a CSS rotation or flip turns it (an up arrow drawn
   pointing down). It is listed as unverifiable, to check by eye.
 - `verify-screen --compare` no longer reports changed code as `verified` from old measurements. The code is hashed when the
