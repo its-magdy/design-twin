@@ -876,7 +876,7 @@ function twSlug(name) {
   return slug || "token";
 }
 var tailwindVarName = (tokenName, kind) => "--" + (kind ? TW_NAMESPACE[kind] + "-" : "") + TW_PREFIX + twSlug(tokenName);
-var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
+var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fallthrough,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
 var words = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean);
 function nativeIdentifier(parts) {
   const w = parts.flatMap(words);
@@ -2597,19 +2597,31 @@ function aliasNames(v) {
   if (isAlias(v.composed.opacity)) out.push(v.composed.opacity.aliasOf);
   return out;
 }
-var CSS_UNSAFE = /[\\\n\r\f;{}]/g;
+var CSS_UNSAFE = /[\0\\\n\r\f;{}]/g;
 var hexEsc = (c) => "\\" + (c.codePointAt(0) ?? 0).toString(16) + " ";
-function cssUnbalanced(s) {
-  let depth = 0, dq = 0, sq = 0;
-  for (const ch of String(s)) {
-    if (ch === "(") depth++;
-    else if (ch === ")") {
-      depth--;
-      if (depth < 0) return true;
-    } else if (ch === '"') dq++;
-    else if (ch === "'") sq++;
+var CSS_URL_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))url\((?!\s*["'])/iy;
+var CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
+function cssBareBangs(s) {
+  const open = [], bangs = [];
+  for (let i = 0; i < s.length; i++) {
+    CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = i;
+    if (bangs.at(-1) !== i - 1 && CSS_URL_OPEN.test(s)) {
+      if (!CSS_URL.test(s)) return null;
+      i = CSS_URL.lastIndex - 1;
+      continue;
+    }
+    const ch = s.charAt(i);
+    if (ch === '"' || ch === "'") {
+      i = s.indexOf(ch, i + 1);
+      if (i < 0) return null;
+    } else if (ch === "(") open.push(")");
+    else if (ch === "[") open.push("]");
+    else if (ch === ")" || ch === "]") {
+      if (open.pop() !== ch) return null;
+    } else if (s.startsWith("<!--", i)) i += 3;
+    else if (ch === "!" && !open.length) bangs.push(i);
   }
-  return depth !== 0 || dq % 2 !== 0 || sq % 2 !== 0;
+  return open.length ? null : bangs;
 }
 var cssNeedsEscape = (s) => typeof s === "string" && cssEscapeText(s) !== s;
 var CSS_ATTR_UNSAFE = /["\\]/g;
@@ -2619,7 +2631,9 @@ function cssEscapeText(s) {
   const raw = String(s);
   let out = raw.replace(CSS_UNSAFE, hexEsc);
   out = out.replace(/\/\*/g, "/" + hexEsc("*")).replace(/\*\//g, hexEsc("*") + "/");
-  if (cssUnbalanced(raw)) out = out.replace(/[()"']/g, hexEsc);
+  const bangs = cssBareBangs(out);
+  if (bangs === null) return out.replace(/[()[\]"'!]/g, hexEsc);
+  for (const i of bangs.reverse()) out = out.slice(0, i) + hexEsc("!") + out.slice(i + 1);
   return out;
 }
 var isP3 = (colorProfile) => colorProfile === "display_p3" || colorProfile === "display-p3";
@@ -2635,7 +2649,7 @@ function hexToColorValue(hex, colorProfile) {
 var DTCG_TYPE = { COLOR: "color", FLOAT: "number", STRING: "string" };
 var EMITTED_TYPES = /* @__PURE__ */ new Set(["COLOR", "FLOAT", "STRING", "BOOLEAN"]);
 var emitted = (v) => EMITTED_TYPES.has(v.type);
-function dtcgValue(raw, colorProfile, dimension, ref) {
+function dtcgValue(type, raw, colorProfile, dimension, ref) {
   if (isAlias(raw)) return ref ? ref(raw.aliasOf) : dtcgRef(raw.aliasOf);
   if (isComposed(raw)) {
     const { color } = raw.composed;
@@ -2646,7 +2660,7 @@ function dtcgValue(raw, colorProfile, dimension, ref) {
     const n = typeof raw === "number" ? raw : Number(raw);
     return Number.isFinite(n) ? { value: n, unit: "px" } : raw;
   }
-  const c = isHexish(raw) ? hexToColorValue(raw, colorProfile) : null;
+  const c = type === "COLOR" && isHexish(raw) ? hexToColorValue(raw, colorProfile) : null;
   return c || raw;
 }
 function dtcgOpacity(raw, ref) {
@@ -2734,7 +2748,7 @@ function buildTree(designSystem, warn, opts, pick, withExtensions, plan) {
       continue;
     }
     const aliasRef = ref(v);
-    const dv = dtcgValue(webNumber(v, bv), colorProfile, dimension, aliasRef);
+    const dv = dtcgValue(v.type, webNumber(v, bv), colorProfile, dimension, aliasRef);
     if (dv === null) {
       warn(`token '${v.name}' has a non-scalar value ${JSON.stringify(bv)} \u2014 skipped`);
       continue;
@@ -2768,7 +2782,7 @@ function buildTree(designSystem, warn, opts, pick, withExtensions, plan) {
     if (modeKeys.length > 1) {
       const modes = nullProto();
       for (const m of modeKeys) {
-        const mv = values[m] === void 0 ? null : dtcgValue(webNumber(v, values[m]), colorProfile, dimension, aliasRef);
+        const mv = values[m] === void 0 ? null : dtcgValue(v.type, webNumber(v, values[m]), colorProfile, dimension, aliasRef);
         if (mv !== null) modes[m] = mv;
       }
       ext.modes = modes;
@@ -2785,7 +2799,7 @@ function buildTree(designSystem, warn, opts, pick, withExtensions, plan) {
     }
     if (typeof v.key === "string" && v.key) ext.key = v.key;
     for (const { extension, mode, value: value2 } of extensionOverrides(v)) {
-      const dv2 = dtcgValue(webNumber(v, value2), colorProfile, dimension, aliasRef);
+      const dv2 = dtcgValue(v.type, webNumber(v, value2), colorProfile, dimension, aliasRef);
       if (dv2 === null) continue;
       const overrides = ext.extensionOverrides ??= nullProto();
       const layer = overrides[brands.label(extension.collection, extension.collectionKey)] ??= { modes: nullProto() };
@@ -2828,15 +2842,15 @@ function cssPercentVar(plan, v, opts) {
     return classifyVariable(x, opts) === "percent" && vals.length > 0 && vals.every((val) => isAlias(val) || typeof val === "number" || typeof val === "string" && NUMERIC_TEXT.test(val));
   });
 }
-function cssValue(raw, unit, ref, pctRef) {
+function cssValue(type, raw, unit, ref, pctRef) {
   if (isAlias(raw)) return "var(" + (ref ? ref(raw.aliasOf) : cssVarName(raw.aliasOf)) + ")";
   if (isComposed(raw)) {
     const { color, opacity } = raw.composed;
-    const c = cssValue(color, "", ref);
-    const pct = isAlias(opacity) ? pctRef && pctRef(opacity.aliasOf) ? cssValue(opacity, "", ref) : null : cssPercent(String(opacity));
+    const c = cssValue("COLOR", color, "", ref);
+    const pct = isAlias(opacity) ? pctRef && pctRef(opacity.aliasOf) ? cssValue("FLOAT", opacity, "", ref) : null : cssPercent(String(opacity));
     return pct === null ? c : `color-mix(in srgb, ${c} ${pct}, transparent)`;
   }
-  const e = isHexish(raw) ? normHex(raw) : null;
+  const e = type === "COLOR" && isHexish(raw) ? normHex(raw) : null;
   if (e) return e;
   const fmtNum = (s) => unit === "%" ? cssPercent(s) : s === "0" ? "0" : unit ? s + unit : s;
   if (typeof raw === "number") return fmtNum(String(raw));
@@ -2982,7 +2996,7 @@ function toCSS(designSystem, opts, notes) {
     const unit = numberUnit(v, opts);
     const r = ref(v), p = pctRef(v);
     const font = fontNames.format.has(varName);
-    const val = (raw) => font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(webNumber(v, raw), unit, r, p);
+    const val = (raw) => font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(v.type, webNumber(v, raw), unit, r, p);
     rootLines.set(varName, `  ${varName}: ${val(base)};`);
     for (const m of Object.keys(values)) {
       if (m === def || values[m] === void 0) continue;
@@ -3088,7 +3102,7 @@ function toTailwind(designSystem, opts, notes) {
       return t ? t.id : tailwindVarName(n, null);
     };
     const pctRef = (n) => cssPercentVar(plan, aliasTarget(plan, n, v), opts);
-    const val = (raw) => font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(webNumber(v, raw), unit, ref, pctRef);
+    const val = (raw) => font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(v.type, webNumber(v, raw), unit, ref, pctRef);
     const baseStr = JSON.stringify(base);
     theme.set(name, `  ${name}: ${val(base)};`);
     const values = v.values || {};
@@ -3305,14 +3319,12 @@ function lintNames(designSystem, opts, warnings) {
       if (txt !== null && pctOutOfRange(Number(txt))) warnings.push(`token '${v.name}' (mode ${m}) is an opacity of ${txt}, outside Figma's 0\u2013100 range; clamped to ${clampOpacityPct(Number(txt))}% in ${inCss} (as Figma does); tokens.dtcg.json keeps ${txt}`);
     }
   }
-  for (const v of vars) {
+  const brands = brandsOf(designSystem);
+  for (const [i, v] of vars.entries()) {
     if (v.type !== "STRING") continue;
-    for (const m of Object.keys(v.values || {})) {
-      if (cssNeedsEscape(v.values[m])) {
-        warnings.push(`token '${v.name}' (mode ${m}) contains CSS-structural characters; escaped for safety in ${inCss}`);
-        break;
-      }
-    }
+    const modes = Object.keys(v.values || {}).filter((m) => cssNeedsEscape(v.values[m]));
+    const of = i < base.length ? "" : ` of '${brands.label(v.collection ?? "", v.collectionKey)}'`;
+    if (modes.length) warnings.push(`token '${v.name}' (mode ${modes.join(", ")}${of}) contains CSS-structural characters; escaped for safety in ${inCss}`);
   }
   const modeNames = /* @__PURE__ */ new Set();
   for (const c of designSystem && designSystem.collections || []) for (const m of c.modes || []) modeNames.add(m);

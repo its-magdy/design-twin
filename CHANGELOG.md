@@ -355,6 +355,14 @@ list of merged PRs.
     stops included, when it looks for colours bound in different modes.
   - Verify lists the later parts' colours as not compared (`run colours`), so you know to check them by eye. It reads the
     first part's colour where those words are: `<p><b>Total</b> due</p>` with the right colours is no longer reported.
+- A text token can no longer break `tokens.css`. An unclosed `[` took the rest of its block with it, and a bare `!`
+  ("Save!") lost the token or marked it `!important`. Both are now written as CSS escapes, with the warning other escaped
+  values get. That warning now names every mode it is about, and the brand. Balanced values such as `[full-start] 1fr`,
+  and a `!` or an apostrophe inside quotes, stay as they are.
+- A text token `#123` stays text. `tokens.dtcg.json` and the resolver files held a colour object under
+  `$type: "string"`, and `tokens.css` spelled it `#112233`. Colour variables are written as before.
+- A token named `fallthrough` is called `fallthroughToken` in the native files. It is a Swift keyword, so
+  `DesignTokens.swift` did not compile. The Compose, Flutter and React Native files use the same name.
 
 ## [0.3.1] - 2026-12-22
 
