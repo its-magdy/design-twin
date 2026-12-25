@@ -80,10 +80,11 @@ the app you are building.
    /designtwin:build-screen <Figma frame link>
    ```
 
-Something not working? `dtwin doctor` checks every piece and prints the next step for each failure (while Claude
-Code's MCP server holds the port, it skips the plugin check and asks you to call `figma_status` instead), and
-`/designtwin:help` covers the rest. To check a web build against the design afterwards, `/designtwin:verify` needs
-your dev server running and Playwright in the project (it asks before installing anything).
+Something not working? `dtwin doctor` checks every piece and prints the next step for each failure, and
+`/designtwin:help` covers the rest. Doctor also works while Claude Code's MCP server or `dtwin serve` is running: it
+asks that process about the plugin. It skips the plugin check only when it can't, for example when another program
+holds the port. To check a web build against the design afterwards, `/designtwin:verify` needs your dev server running
+and Playwright in the project (it asks before installing anything).
 
 Other install routes (npm, a clone), what `dtwin init` writes, the steps an agent can run for you, and
 upgrading are in [`docs/setup.md`](docs/setup.md).
@@ -180,7 +181,8 @@ There are three ways to get a design out of Figma:
 
 Supported target stacks: `web-tailwind`, `web-css-modules`, `react-native`, `swiftui`,
 `android-compose`, `flutter`. To add another, copy
-`claude-plugin/skills/build-screen/profiles/_template.md` to `profiles/<name>.md` in your project.
+[`_template.md`](claude-plugin/skills/build-screen/profiles/_template.md) to `design/profile.md` in your project, fill
+it in, and set `profile` in `design/target.json` to its name (start a web stack's name with `web-`).
 
 ---
 
@@ -287,7 +289,9 @@ Every flag, the daemon, the token and the limits are in [`bridge/README.md`](bri
 | `dtwin list children <id\|url>` | Direct children of one node |
 | `dtwin screenshot <id\|url> [--scale N]` | PNG of one node → `design/export/assets/` |
 | `dtwin pull [outDir] [flags]` | Export (see flags below) |
+| `dtwin outline <screen.json> [--budget N]` | One line per node of a screen already pulled (offline) |
 | `dtwin whoami` | Which Figma file/plugin is connected |
+| `dtwin changes [--since <cursor>] [--client <file>]` | What changed in the open file since the plugin started, on the pages opened since then (JSON) |
 | `dtwin serve \| stop \| status` | Keep a background daemon connected so pulls skip the reconnect |
 | `dtwin token [status\|show\|rotate\|forget]` | Manage the bridge token |
 | `dtwin plugin [install\|update\|status\|path\|uninstall] [--open]` | The Figma plugin's per-user copy, imported once |

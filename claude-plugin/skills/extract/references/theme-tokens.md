@@ -103,7 +103,8 @@ renamed to avoid a collision — are informational.
 ## Wiring it into the app
 
 The file is generated: say where it landed and how to wire it in (its header comment shows the one
-line), leave it unedited, and re-run it after the next token pull. Variables only — text styles and
-shadows are not emitted yet. If the project already has a theme file, keep it and its names, and add no second
+line), leave it unedited, and re-run it after the next token pull. The CSS and Tailwind files (and the generic DTCG
+set) hold variables only: text styles and shadows are not emitted there yet. A `--native` file has them when the style
+files are beside its input (see Generate). If the project already has a theme file, keep it and its names, and add no second
 one beside it; show the user the difference and ask which is the source of truth. A new file moves into the app's
 source tree (ask where), is listed in the plan's `files[]`, and every screen imports it.
