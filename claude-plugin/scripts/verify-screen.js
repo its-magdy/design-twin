@@ -6127,7 +6127,7 @@ function applyCssTransform(t, tt) {
   if (v === "capitalize") return t.replace(/(^|[\s\-\u2010-\u2015])([^\p{L}\p{N}\s\-]*)([\p{L}\p{N}])/gu, (_m, b, punct, ch) => b + punct + ch.toUpperCase());
   return null;
 }
-var nbspTrim = (t) => t.replace(/\u00a0/g, " ").trim();
+var nbspTrim = (t) => t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "").trim();
 var HTML_WS = /[ \t\n\r\f]+/g;
 var looseCollapse = (t) => nbspTrim(t).replace(HTML_WS, " ");
 var strictCollapse = (t) => t.trim().replace(HTML_WS, " ").replace(/\u00a0/g, " ");
@@ -6193,7 +6193,7 @@ function whitespaceWhy(want, have) {
   if (w.tabs > h.tabs) return `the design has ${tabs(w.tabs)} here and the build ${tabs(h.tabs)} \u2014 HTML collapses a tab like a space (a run of spaces and tabs becomes one space) unless white-space is pre, pre-wrap or break-spaces, which keep it at its tab stop; use a space, or keep the gap one of those ways if it is meant to show`;
   if (h.tabs > w.tabs) return `the build has ${tabs(h.tabs)} here and the design ${tabs(w.tabs)} \u2014 HTML collapses a tab like a space unless white-space is pre, pre-wrap or break-spaces, which keep it at its tab stop, so it reads as designed unless one of those is set`;
   if (w.spaces > h.spaces) return "the design has repeated spaces where the build has fewer \u2014 HTML collapses a run of spaces and tabs to one space unless white-space is pre, pre-wrap or break-spaces, or the extra ones are &nbsp; (the built-in probe reports the spaces the page shows). Keep the gap one of those ways if it is meant to show; otherwise it is a stray space in the design";
-  if (h.spaces > w.spaces) return "the build's text has a run of spaces where the design has fewer \u2014 HTML collapses it to one space when rendered unless white-space is pre, pre-wrap or break-spaces, so it reads as designed unless one of those is set";
+  if (h.spaces > w.spaces) return "the build's text has a run of spaces where the design has fewer \u2014 it shows only if white-space is pre, pre-wrap or break-spaces (the built-in probe reports the spaces the page shows); HTML collapses it to one space otherwise, and it reads as designed";
   return "it sits beside a line break or in another order \u2014 it renders the same once HTML collapses it, unless white-space is pre, pre-wrap or break-spaces";
 }
 function gapWidthWhy(want, have) {

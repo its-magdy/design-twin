@@ -906,7 +906,7 @@ function walkCapture(input) {
     if (!(r.width > 0 && r.height > 0)) return null;
     return { rect: pageRect(r), lines: linesIn(nodes, style, range) };
   };
-  const softWraps = (nodes, style) => {
+  const softWraps = (nodes, style, start) => {
     const all = nodes.map((n) => n.textContent || "").join("");
     if (all.length > 2e3) {
       const canWrap = (s) => !/^pre$|nowrap/.test(s.getPropertyValue("white-space").trim());
@@ -915,13 +915,16 @@ function walkCapture(input) {
     }
     const bidi = style.getPropertyValue("direction").trim() === "rtl" || /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(all);
     const range = document.createRange();
-    let last = null, seen = false;
+    const end = endOf(nodes, style, null);
+    let last = null, seen = false, inText = !start;
     const wraps = (n, s) => {
       if (n.nodeType === 3) {
         const v = n.nodeValue || "", { breaks, spaces } = dt.whiteSpace(s);
         for (let i = 0; i < v.length; i++) {
           if (breaks && v[i] === "\n") last = null;
-          if (!(v[i] || "").trim() && !(spaces && SPACE.test(v[i] || ""))) continue;
+          if (start && n === start.node && i >= start.offset) inText = true;
+          if (end && n === end.node && i >= end.offset) inText = false;
+          if (!(v[i] || "").trim() && !(inText && spaces && SPACE.test(v[i] || ""))) continue;
           range.setStart(n, i);
           range.setEnd(n, i + 1);
           const r = range.getClientRects()[0];
@@ -1351,7 +1354,7 @@ function walkCapture(input) {
         const box = rangeBox(nodes, cs, start);
         if (box) {
           const cutAt = cutAfter(e);
-          el.text = { rect: box.rect, lines: box.lines, ...softWraps(nodes, cs) ? {} : { unwrapped: true }, mixed: e.children.length > 0 && mixedIn(e), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
+          el.text = { rect: box.rect, lines: box.lines, ...softWraps(nodes, cs, start) ? {} : { unwrapped: true }, mixed: e.children.length > 0 && mixedIn(e), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
@@ -1454,17 +1457,18 @@ function walkCapture(input) {
     const own2 = getComputedStyle(e), spaced = dt.whiteSpace(own2).spaces;
     const blank = (n) => n !== void 0 && n.nodeType === 3 && !(n.nodeValue || "").trim();
     const add = (nodes, from, to, gap) => {
-      const start = startOf(nodes, own2, from);
+      let start = startOf(nodes, own2, from);
       if (!start) return;
       let text = drawnText(nodes, own2, start, to);
       if (!text) return;
       let box = rangeBox(nodes, own2, start, to);
       if (gap && box && box.lines === 1 && /^\s/.test(text) && !text.includes("\n")) {
         text = text.trimStart();
-        box = rangeBox(nodes, own2, startOf(nodes, own2, from, true), to);
+        start = startOf(nodes, own2, from, true);
+        box = rangeBox(nodes, own2, start, to);
       }
       if (!box) return;
-      const out = { kind: "run", text, rect: box.rect, lines: box.lines, ...softWraps(nodes, own2) ? {} : { unwrapped: true } };
+      const out = { kind: "run", text, rect: box.rect, lines: box.lines, ...softWraps(nodes, own2, start) ? {} : { unwrapped: true } };
       if (cutAfter(e) === 1 && box.lines === 1) {
         const r = e.getBoundingClientRect();
         const edge = r22(r.left + e.clientLeft + e.clientWidth - px(own2, "padding-right") + scrollX);
@@ -5601,7 +5605,8 @@ function captureSpec(doc) {
     }
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
     const tight = !keep && t.unwrapped === true && near(box.w, t.rect.w);
-    const hug = tight || single && !fill && (own2 || !aligned(t.font) || box.w <= t.rect.w + 1);
+    const placed = !inFlex && /^\s/.test(t.text);
+    const hug = tight || single && !fill && (own2 || placed || !aligned(t.font) || box.w <= t.rect.w + 1);
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";

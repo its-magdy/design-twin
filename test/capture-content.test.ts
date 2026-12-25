@@ -277,6 +277,7 @@ async function cases(browser: Browser): Promise<void> {
         ["…a tab too: it ends at the line's own stop", `${icon}\tone`, "white-space:pre", [["one", 8, 0, 3, 24]]],
         ["…the lines under it start at the edge, with their spaces", `${icon}one\n    two\n  three`, "white-space:pre", [["one", 0, 0, 3, 24, 20], ["    two\n  three", 0, 24, 7, 48]]],
         ["beside a tall float the lines stay one text", `${tall}one\n  two\nthree`, "white-space:pre", [["one\n  two\nthree", 0, 0, 5, 72, 20]]],
+        ["one centred line with its own spaces stays where the page draws it", "  one", "white-space:pre;text-align:center;width:15ch", [["  one", 5, 0, 5, 24]]],
         ["a line the page wraps after its spaces is one more (pre-wrap)", `${block}a\n    abcdefgh\nb`, "white-space:pre-wrap;width:10ch", [head, ["a\n    abcdefgh\nb", 0, 24, 8, 96]]],
         // the page draws none of these spaces
         ["none: pre-line", "  one\n    two  \n  a   b", "white-space:pre-line", [["one\ntwo\na b", 0, 0, 3, 72]]],
@@ -298,6 +299,14 @@ async function cases(browser: Browser): Promise<void> {
           return g !== undefined && g.t === t && near(g.x, px + x * ch, 1) && near(g.y, y, 1) && g.h === h && (!g.hug || near(g.w, w * ch, 1));
         }));
       }
+    }
+
+    {
+      // the page wraps only spaces that are not in the text (the gap beside the icon, those at its end): its lines hug
+      const r = await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:7.5ch"><svg width="20" height="24" style="vertical-align:top"></svg>  abcdefg\nhi</div>` +
+        `<div style="font:20px/24px monospace;white-space:break-spaces;width:5ch"><div>Head</div>ab\nabcde   </div>`);
+      const hugs = ["abcdefg\nhi", "ab\nabcde"].map((t) => text(r, t)?.n.autoResize);
+      check(`spaces the page wraps outside the text do not make it a wrapped one (${JSON.stringify(hugs)})`, same(hugs, ["width_and_height", "width_and_height"]));
     }
 
     console.log("alignment:");

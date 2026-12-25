@@ -298,11 +298,12 @@ export function walkCapture(input: WalkInput): WalkOutput {
   };
   // Whether the page wrapped a line of `nodes` itself. Between two line breaks (a <br>, a newline that shows) a text only
   // moves on: a character on another height that starts back over the one before it, or wholly above it (the next column),
-  // begins a line the page made (a space that shows is a character: a word can wrap right after its line's indentation). Read from the characters, not from a line count: a bigger inline font or a tight line
-  // height makes that one or two off. Right-to-left text moves both ways: there any other height begins one. What it does not read
+  // begins a line the page made. A space that shows is a character too (a word can wrap right after its line's indentation),
+  // but only from `start` to the last letter: those outside are not in the text. Read from the characters, not from a line
+  // count: a bigger inline font or a tight line height makes that one or two off. Right-to-left text moves both ways: there any other height begins one. What it does not read
   // (a slot, a text too long to read character by character) counts as wrapped, but for a long text the page never wraps
   // (white-space pre, nowrap, all through it): that is said without reading it.
-  const softWraps = (nodes: readonly PageNode[], style: PageStyle): boolean => {
+  const softWraps = (nodes: readonly PageNode[], style: PageStyle, start: Place | null): boolean => {
     const all = nodes.map((n) => n.textContent || "").join("");
     if (all.length > 2000) {
       const canWrap = (s: PageStyle): boolean => !/^pre$|nowrap/.test(s.getPropertyValue("white-space").trim());
@@ -311,13 +312,16 @@ export function walkCapture(input: WalkInput): WalkOutput {
     }
     const bidi = style.getPropertyValue("direction").trim() === "rtl" || /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(all);
     const range = document.createRange();
-    let last: PageRect | null = null, seen = false;
+    const end = endOf(nodes, style, null);
+    let last: PageRect | null = null, seen = false, inText = !start;
     const wraps = (n: PageNode, s: PageStyle): boolean => {
       if (n.nodeType === 3) {
         const v = n.nodeValue || "", { breaks, spaces } = dt.whiteSpace(s);
         for (let i = 0; i < v.length; i++) {
           if (breaks && v[i] === "\n") last = null;
-          if (!(v[i] || "").trim() && !(spaces && SPACE.test(v[i] || ""))) continue;
+          if (start && n === start.node && i >= start.offset) inText = true;
+          if (end && n === end.node && i >= end.offset) inText = false;
+          if (!(v[i] || "").trim() && !(inText && spaces && SPACE.test(v[i] || ""))) continue;
           range.setStart(n, i);
           range.setEnd(n, i + 1);
           const r: PageRect | undefined = range.getClientRects()[0];
@@ -721,7 +725,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
         const box = rangeBox(nodes, cs, start);
         if (box) {
           const cutAt = cutAfter(e);
-          el.text = { rect: box.rect, lines: box.lines, ...(softWraps(nodes, cs) ? {} : { unwrapped: true as const }), mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
+          el.text = { rect: box.rect, lines: box.lines, ...(softWraps(nodes, cs, start) ? {} : { unwrapped: true as const }), mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
@@ -732,9 +736,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
   };
   /** Whether a run starts beside a box on its line (an inline icon: `beside`, viewport), and where it comes back to the line's
    *  edge below it: the place in its text a line starts at (its spaces that show included, as in a text's box), or null when
-   *  none does (one box holds it then). Each character read costs a
-   *  layout query, slower the longer the text: only the first is read unless the run starts beside the box, then the first
-   *  of each line, up to the one that comes back. */
+   *  none does (one box holds it then). Each character read costs a layout query, slower the longer the text: only the first
+   *  is read unless the run starts beside the box, then the first of each line, up to the one that comes back. */
   const wrapsUnder = (nodes: readonly PageNode[], style: PageStyle, beside: PageRect | null, rtl: boolean): { starts: boolean; back: Place | null } => {
     if (!beside) return { starts: false, back: null };
     const range = document.createRange();
@@ -810,7 +813,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const blank = (n: PageNode | undefined): boolean => n !== undefined && n.nodeType === 3 && !(n.nodeValue || "").trim();
     // `gap`: it starts beside a box on its line
     const add = (nodes: readonly PageNode[], from: Place | null, to: Place | null, gap: boolean): void => {
-      const start = startOf(nodes, own, from);
+      let start = startOf(nodes, own, from);
       if (!start) return;
       let text = drawnText(nodes, own, start, to);
       if (!text) return;
@@ -818,10 +821,11 @@ export function walkCapture(input: WalkInput): WalkOutput {
       // the spaces between a box and the one line beside it are the gap between the two, not the text's
       if (gap && box && box.lines === 1 && /^\s/.test(text) && !text.includes("\n")) {
         text = text.trimStart();
-        box = rangeBox(nodes, own, startOf(nodes, own, from, true), to);
+        start = startOf(nodes, own, from, true);
+        box = rangeBox(nodes, own, start, to);
       }
       if (!box) return;
-      const out: WalkRun = { kind: "run", text, rect: box.rect, lines: box.lines, ...(softWraps(nodes, own) ? {} : { unwrapped: true as const }) };
+      const out: WalkRun = { kind: "run", text, rect: box.rect, lines: box.lines, ...(softWraps(nodes, own, start) ? {} : { unwrapped: true as const }) };
       // cut off by its parent's ellipsis: the part of the line that shows
       if (cutAfter(e) === 1 && box.lines === 1) {
         const r = e.getBoundingClientRect();

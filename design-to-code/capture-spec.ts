@@ -312,7 +312,9 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     // in a box with no room to spare, lines the page did not wrap must not wrap in Figma either (a text wider than its box
     // overflows it: hugging would move what is aligned to the box, or beside it)
     const tight = !keep && t.unwrapped === true && near(box.w, t.rect.w);
-    const hug = tight || (single && !fill && (own || !aligned(t.font) || box.w <= t.rect.w + 1));
+    // one line with spaces before it (preformatted) is not where text-align puts what is left of it: the page's place is
+    const placed = !inFlex && /^\s/.test(t.text);
+    const hug = tight || (single && !fill && (own || placed || !aligned(t.font) || box.w <= t.rect.w + 1));
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";

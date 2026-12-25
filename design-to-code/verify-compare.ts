@@ -172,8 +172,9 @@ function applyCssTransform(t: string, tt: string): string | null {
   return null;
 }
 /** A copy string as the text and placeholder compares read it: a non-breaking space (Figma's auto-substitution) is the
- *  same copy as a plain space, and the ends are trimmed. Interior whitespace runs are kept as they are. */
-const nbspTrim = (t: string): string => t.replace(/\u00a0/g, " ").trim();
+ *  same copy as a plain space, and the ends are trimmed, those of its lines too (spaces before a line break cannot be seen).
+ *  Interior whitespace runs are kept as they are. */
+const nbspTrim = (t: string): string => t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "").trim();
 /** HTML's collapsible whitespace — spaces, tabs and segment breaks (MDN white-space; a form feed is ASCII whitespace
  *  too). The set the built-in probe collapses (probe-page.ts), and the one a whitespace-only copy difference is judged
  *  by. Every other space character (U+3000, U+2009, …) is kept as written and renders its own width. */
@@ -256,8 +257,8 @@ function whitespaceWhy(want: string, have: string): string {
     `stop, so it reads as designed unless one of those is set`;
   if (w.spaces > h.spaces) return "the design has repeated spaces where the build has fewer — HTML collapses a run of spaces and tabs to one space unless white-space is pre, pre-wrap or break-spaces, or the extra " +
     "ones are &nbsp; (the built-in probe reports the spaces the page shows). Keep the gap one of those ways if it is meant to show; otherwise it is a stray space in the design";
-  if (h.spaces > w.spaces) return "the build's text has a run of spaces where the design has fewer — HTML collapses it to one space when rendered unless white-space is pre, pre-wrap or break-spaces, so it reads as " +
-    "designed unless one of those is set";
+  if (h.spaces > w.spaces) return "the build's text has a run of spaces where the design has fewer — it shows only if white-space is pre, pre-wrap or break-spaces (the built-in probe reports the spaces the page shows); HTML collapses it " +
+    "to one space otherwise, and it reads as designed";
   return "it sits beside a line break or in another order — it renders the same once HTML collapses it, unless white-space is pre, pre-wrap or break-spaces";
 }
 /** For copy that is the same except for the width of a gap that holds a non-breaking space and renders wider in the build:
