@@ -20,7 +20,8 @@
 //   - block flow → a frame without auto-layout, each child at its x/y; an absolute or fixed child of an auto-layout
 //     frame → `absolute: true` at its x/y;
 //   - a text sits where the page draws its lines: a box taller than them that places them itself (a button, a table
-//     cell, a grid with place-items) is a frame of its size, the TEXT inside at its line's place;
+//     cell, a grid with place-items) is a frame of its size, the TEXT inside at its line's place; an empty line
+//     between two others counts as one of them;
 //   - an element whose content is text and inline elements → one TEXT (inline styles flattened to the element's own,
 //     counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width; lines
 //     that come only from line breaks hug where they fill their box (Figma may need a fraction more than the browser, and
