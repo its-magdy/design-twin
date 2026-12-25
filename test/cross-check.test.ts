@@ -1230,6 +1230,10 @@ console.log("cross-check — each colour of a text in several colours is read:")
   const whole = (fills: NonNullable<NodeInput["fills"]>, names: string[]) => crossCheck({ variables: alike, screens: [{ label: "S", doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: { Theme: "Dark" }, tokens: { fills: "Page" }, fills: [{ type: "solid", color: "#121319", tokens: { color: "Page" } }],
     children: [{ type: "TEXT", id: "2:1", name: "Label", text: "a", font: { family: "Inter", size: 14, color: "#ffffff" }, fills, tokens: { fills: names.length === 1 ? names[0] ?? "" : names } }] }], { screen: "S" }) }] });
   ok("[runs] a text in one format: its hidden variable is no pair", quiet(whole(under("Page").fills, ["Page"])));
+  const wash = { type: "gradient" as const, kind: "GRADIENT_LINEAR" as const, stops: [{ pos: 0, color: "#3a3a40", tokens: { color: "Dim" } }] };
+  const white = { type: "solid" as const, color: "#ffffff" }, dim = { type: "solid" as const, color: "#3a3a40", tokens: { color: "Dim" } };
+  ok("[runs] …nor is one on a gradient's stop under an opaque solid", quiet(whole([wash, white], ["Dim"])) && quiet(same([part("a", "#ffffff"), part("b", "#ffffff", undefined, { fills: [wash, white] })], ["Dim"])));
+  ok("[runs] …but one that is blended, or under a see-through tint, still shows", rows(whole([{ ...dim, blend: "multiply" }], ["Dim"])).length === 1 && rows(whole([dim, { ...white, color: "#ffffff0a" }], ["Dim"])).length === 1);
   ok("[runs] …the one on top is", derived(whole(under("Page", "Same").fills, ["Page", "Same"])) === "Same");
   ok("[runs] …and one plain variable is judged as before", derived(whole([{ type: "solid", color: "#ffffff", tokens: { color: "Same" } }], ["Same"])) === "Same");
 }

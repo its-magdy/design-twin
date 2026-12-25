@@ -1213,9 +1213,18 @@ function alikeParts(n: IrNode): DrawnRun[] | null {
   const own = textToken(n);
   if (first === undefined || (!others.length && first === own)) return null;
   if (others.length || first !== null) return parts;
-  // no part shows a variable: the layer's is hidden when a part names it, else the export does not say whose it is
-  const named = runs.flatMap((r) => [r?.tokens?.fills, ...(Array.isArray(r?.fills) ? r.fills : []).map((p) => p?.tokens?.color)]).flat();
-  return own !== null && named.includes(own) ? parts : null;
+  // no part shows a variable of its own: the layer's is dropped only when opaque solids cover it wherever a part names it
+  const covered = new Set<unknown>(), showing = new Set<unknown>();
+  for (const r of runs) {
+    const paints = (Array.isArray(r?.fills) ? r.fills : []).filter((p) => p && p.visible !== false && p.opacity !== 0);
+    const top = paints.findLastIndex((p) => p.type === "solid" && !p.blend && (parseHex(p.color)?.a ?? 0) >= 1);
+    paints.forEach((p, i) => { for (const t of paintTokens(p)) (i < top ? covered : showing).add(t); });
+  }
+  return covered.has(own) && !showing.has(own) ? parts : null;
+}
+// The variables one paint names: its colour's, or its gradient stops'.
+function paintTokens(p: Paint): unknown[] {
+  return [p.tokens?.color, ...(p.type === "gradient" && Array.isArray(p.stops) ? p.stops : []).map((s) => s?.tokens?.color)].flat();
 }
 // The colour token of each part of a text, with the font it is drawn in; null on any other node, and on a text its layer's own
 // token speaks for. A part painted with more than one solid has no one token, and a part with none is not a token pair:

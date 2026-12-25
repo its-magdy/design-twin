@@ -1833,8 +1833,18 @@ function alikeParts(n) {
   const own = textToken(n);
   if (first === void 0 || !others.length && first === own) return null;
   if (others.length || first !== null) return parts;
-  const named = runs.flatMap((r) => [r?.tokens?.fills, ...(Array.isArray(r?.fills) ? r.fills : []).map((p) => p?.tokens?.color)]).flat();
-  return own !== null && named.includes(own) ? parts : null;
+  const covered = /* @__PURE__ */ new Set(), showing = /* @__PURE__ */ new Set();
+  for (const r of runs) {
+    const paints = (Array.isArray(r?.fills) ? r.fills : []).filter((p) => p && p.visible !== false && p.opacity !== 0);
+    const top = paints.findLastIndex((p) => p.type === "solid" && !p.blend && (parseHex(p.color)?.a ?? 0) >= 1);
+    paints.forEach((p, i) => {
+      for (const t of paintTokens(p)) (i < top ? covered : showing).add(t);
+    });
+  }
+  return covered.has(own) && !showing.has(own) ? parts : null;
+}
+function paintTokens(p) {
+  return [p.tokens?.color, ...(p.type === "gradient" && Array.isArray(p.stops) ? p.stops : []).map((s) => s?.tokens?.color)].flat();
 }
 function runTokens(n) {
   const runs = n.type === "TEXT" ? colouredRuns(n) ?? alikeParts(n) : null;
