@@ -58,6 +58,12 @@ export async function boundTokens(node: SceneNode, left: TextPaint | null = null
     const [first, ...rest] = isList(left.fills) ? [...(await paintTokens(left.fills.filter((p) => p.visible !== false)))] : [];
     if (first === undefined) delete out.fills;
     else out.fills = rest.length ? [first, ...rest] : first;
+    if (out.textRangeFills !== undefined) { // only a variable some part is still bound to
+      const drawn = await paintTokens(left.drawn), had = out.textRangeFills;
+      const [one, ...more] = (Array.isArray(had) ? had : [had]).filter((n) => drawn.has(n));
+      if (one === undefined) delete out.textRangeFills;
+      else out.textRangeFills = more.length ? [one, ...more] : one;
+    }
   }
   // The node's own lists name a variable per paint, hidden ones too: a name that only hidden paints use is taken out. The
   // others stay as Figma lists them (a gradient's stops, say).

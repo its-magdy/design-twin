@@ -59,6 +59,9 @@ export const cases: Case[] = [{
     const nameB = must(scene.variables[must(varB, "a second variable")], "it").name;
     const to = await read(leftover("lo:7", two([bound(varB)], [bound(varB)]).map((s) => ({ ...s, fillStyleId: "" })), [bound(varA)], old));
     ok(`the variable every part is bound to is (${said(to.tokens)})`, to.tokens?.fills === nameB && to.fills?.[0]?.tokens?.color === nameB);
+    const ranges = { boundVariables: { fills: old.boundVariables.fills, textRangeFills: [alias(must(varA, "a variable")), alias(must(varB, "a second variable"))] } };
+    const some = await read(leftover("lo:12", two([bound(varB)], [grey]), [bound(varA)], ranges)), none = await read(leftover("lo:13", two([grey], [grey]), [bound(varA)], ranges));
+    ok(`a range variable no part is bound to any more is left out (${said([some.tokens, none.tokens])})`, said(some.tokens) === said({ textRangeFills: nameB }) && none.tokens === undefined);
 
     // parts that differ only in weight keep the layer's own paint, variable and style
     const kept = await read(leftover("lo:8", two([bound(varA)], [bound(varA)]).map((s) => ({ ...s, fillStyleId: "S:old" })), [bound(varA)], old));

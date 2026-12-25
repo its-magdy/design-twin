@@ -16,7 +16,7 @@ import { boundTokens, nodeStyles, variableModes, resolveBoundMap } from "./varia
 import { simplifyReactions } from "./prototype";
 import { collectAsset, collectFallback, type AssetPolicy } from "./assets";
 import { fallbackRisks } from "../../bridge/src/fallback-risk.ts";
-import { leftoverPaint } from "./text-paint";
+import { leftoverPaint, type TextPaint } from "./text-paint";
 import { descendantRisky, mixedTextPaints } from "./fallback-scan";
 import { instanceComponentRef, componentPropRefs, instanceOverrides } from "./instance-refs";
 import { collectMotion } from "./motion";
@@ -41,8 +41,8 @@ function readScaleFactor(node: InstanceNode): number | undefined {
 // The blend modes of a node's visible SOLID strokes, lowercased: the IR keeps a solid stroke as a bare hex
 // (paint.ts simplifyStrokes), so fallbackRisks gets its blend from here. NORMAL (and no blend) is left out.
 // A text with per-range fills: are any of its range paints a risk (fallback-scan.ts mixedTextPaints)?
-function textRangesRisky(node: SceneNode): boolean {
-  const paints = mixedTextPaints(node);
+function textRangesRisky(node: SceneNode, left: TextPaint | null): boolean {
+  const paints = mixedTextPaints(node, left ? left.fills : "fills" in node ? node.fills : undefined);
   return paints.length > 0 && fallbackRisks({ type: node.type, fills: paints }).length > 0;
 }
 
@@ -574,7 +574,7 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
   // are never serialized, so its visible descendants are asked too (fallback-scan.ts).
   const flattened = !!asset && !("skipped" in asset && asset.skipped === "hidden") && "children" in node && isList(node.children) && node.children.length > 0;
   if (r.reads.fallbacks && assets === "run" && !hidden &&
-    (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node) || (flattened && descendantRisky(node)))) {
+    (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node, left) || (flattened && descendantRisky(node)))) {
     const fb = await collectFallback(node);
     if (fb) out.fallback = fb;
   }

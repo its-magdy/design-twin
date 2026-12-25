@@ -144,7 +144,9 @@ Read these before writing ANY script against an export JSON (field names guessed
   `href` external link / `linkNode` internal link, `list` ordered/unordered, `indent`).
   **`runs[].fills`** appears when the run is painted with more than one solid (a gradient, an image, a stack; same shape
   as a node's `fills`, bottom first): paint the run with it, not with `font.color` alone.
-  Where the node's own `fills` disagrees with the runs, the runs are right (exports up to 0.3.1 can carry a text's old paint there).
+  An export up to 0.3.1 has no `runs[].fills`, and its node `fills` can be a paint the text no longer shows: runs that
+  state another colour are right; runs with no colour, or with the bottom solid of the node's `fills`, leave a gradient
+  or a stack to the node's `fills`.
   **`runs[].textWrap`** (`balance`/`pretty`) appears only when paragraphs use different wrap styles
   (the node then has no `font.textWrap`); apply it to that run's paragraph. Likewise
   **`runs[].paragraphSpacing`** / **`runs[].paragraphIndent`** (px) appear only when paragraphs differ

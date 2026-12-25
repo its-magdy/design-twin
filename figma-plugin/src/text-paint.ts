@@ -3,10 +3,11 @@
 // black, one drawn in a solid still answered its old gradient). Its styled-text segments are what is drawn, so they win.
 import { isList } from "./util";
 
-/** `fills` / `styleId` are figma.mixed when the parts differ, as Figma answers for a text it knows is mixed. */
-export interface TextPaint { fills: ReadonlyArray<Paint> | PluginAPI["mixed"]; styleId: string | PluginAPI["mixed"] }
+/** `fills` / `styleId` are figma.mixed when the parts differ, as Figma answers for a text it knows is mixed. `drawn`: every
+ *  visible paint of every part. */
+export interface TextPaint { fills: ReadonlyArray<Paint> | PluginAPI["mixed"]; styleId: string | PluginAPI["mixed"]; drawn: ReadonlyArray<Paint> }
 
-const visible = (paints: ReadonlyArray<Paint>): ReadonlyArray<Paint> => paints.filter((p) => p.visible !== false);
+const visible = (paints: ReadonlyArray<Paint>): Paint[] => paints.filter((p) => p.visible !== false);
 const idOf = (id: unknown): string => (typeof id === "string" ? id : "");
 
 /** What `node` is painted with when its own `fills` or fill style is left over; null when they are right, when Figma
@@ -15,7 +16,7 @@ export function leftoverPaint(node: SceneNode): TextPaint | null {
   if (node.type !== "TEXT" && node.type !== "TEXT_PATH") return null;
   const own = node.fills;
   if (!isList(own)) return null;
-  const parts: TextPaint[] = [];
+  const parts: Array<{ fills: ReadonlyArray<Paint>; styleId: string }> = [];
   try {
     for (const s of node.getStyledTextSegments(["fills", "fillStyleId"])) {
       if (!isList(s.fills)) return null;
@@ -27,8 +28,10 @@ export function leftoverPaint(node: SceneNode): TextPaint | null {
   const first = parts[0];
   if (!first) return null; // an empty text: the layer's own paint is all there is
   // Compared as they show: a hidden paint is never exported.
-  const look = (p: TextPaint): string => JSON.stringify(isList(p.fills) ? visible(p.fills) : []);
-  const oneLook = parts.every((p) => look(p) === look(first)), oneStyle = parts.every((p) => p.styleId === first.styleId);
-  if (oneLook && oneStyle && look(first) === look({ fills: own, styleId: "" }) && first.styleId === idOf(node.fillStyleId)) return null;
-  return { fills: oneLook ? first.fills : figma.mixed, styleId: oneStyle ? first.styleId : figma.mixed };
+  const look = (fills: ReadonlyArray<Paint>): string => JSON.stringify(visible(fills));
+  const oneLook = parts.every((p) => look(p.fills) === look(first.fills)), oneStyle = parts.every((p) => p.styleId === first.styleId);
+  if (oneLook && oneStyle && look(first.fills) === look(own) && first.styleId === idOf(node.fillStyleId)) return null;
+  const drawn: Paint[] = [];
+  for (const p of parts) drawn.push(...visible(p.fills));
+  return { fills: oneLook ? first.fills : figma.mixed, styleId: oneStyle ? first.styleId : figma.mixed, drawn };
 }

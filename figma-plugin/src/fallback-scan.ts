@@ -55,8 +55,8 @@ function shownFills(node: SceneNode): ReadonlyArray<Paint> | typeof figma.mixed 
 
 /** A text whose fills differ per range reads `fills` as figma.mixed, and the IR keeps only each run's colour, so a
  *  range painted with a diamond gradient or a linear-burn blend is invisible to fallbackRisks. Its visible range
- *  paints, from Figma's styled-text segments; [] for a text with uniform fills (those are in its IR) or any other node. */
-export function mixedTextPaints(node: SceneNode, fills = shownFills(node)): IrPaint[] {
+ *  paints, from Figma's styled-text segments (`fills`: the node's as they show); [] for a text with uniform fills (those are in its IR) or any other node. */
+export function mixedTextPaints(node: SceneNode, fills: ReadonlyArray<Paint> | typeof figma.mixed | undefined): IrPaint[] {
   if ((node.type !== "TEXT" && node.type !== "TEXT_PATH") || fills !== figma.mixed) return [];
   const out: IrPaint[] = [];
   try {

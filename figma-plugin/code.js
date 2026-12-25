@@ -4885,6 +4885,12 @@
       const [first2, ...rest] = isList(left.fills) ? [...await paintTokens(left.fills.filter((p) => p.visible !== false))] : [];
       if (first2 === void 0) delete out.fills;
       else out.fills = rest.length ? [first2, ...rest] : first2;
+      if (out.textRangeFills !== void 0) {
+        const drawn = await paintTokens(left.drawn), had = out.textRangeFills;
+        const [one, ...more] = (Array.isArray(had) ? had : [had]).filter((n) => drawn.has(n));
+        if (one === void 0) delete out.textRangeFills;
+        else out.textRangeFills = more.length ? [one, ...more] : one;
+      }
     }
     for (const key of ["fills", "strokes"]) {
       if (left && key === "fills") continue;
@@ -6310,10 +6316,12 @@
     }
     const first2 = parts[0];
     if (!first2) return null;
-    const look = (p) => JSON.stringify(isList(p.fills) ? visible(p.fills) : []);
-    const oneLook = parts.every((p) => look(p) === look(first2)), oneStyle = parts.every((p) => p.styleId === first2.styleId);
-    if (oneLook && oneStyle && look(first2) === look({ fills: own4, styleId: "" }) && first2.styleId === idOf(node.fillStyleId)) return null;
-    return { fills: oneLook ? first2.fills : figma.mixed, styleId: oneStyle ? first2.styleId : figma.mixed };
+    const look = (fills) => JSON.stringify(visible(fills));
+    const oneLook = parts.every((p) => look(p.fills) === look(first2.fills)), oneStyle = parts.every((p) => p.styleId === first2.styleId);
+    if (oneLook && oneStyle && look(first2.fills) === look(own4) && first2.styleId === idOf(node.fillStyleId)) return null;
+    const drawn = [];
+    for (const p of parts) drawn.push(...visible(p.fills));
+    return { fills: oneLook ? first2.fills : figma.mixed, styleId: oneStyle ? first2.styleId : figma.mixed, drawn };
   }
 
   // src/fallback-scan.ts
@@ -6361,7 +6369,7 @@
     const left = leftoverPaint(node);
     return left ? left.fills : "fills" in node ? node.fills : void 0;
   }
-  function mixedTextPaints(node, fills = shownFills(node)) {
+  function mixedTextPaints(node, fills) {
     if (node.type !== "TEXT" && node.type !== "TEXT_PATH" || fills !== figma.mixed) return [];
     const out = [];
     try {
@@ -6730,8 +6738,8 @@
       return void 0;
     }
   }
-  function textRangesRisky(node) {
-    const paints3 = mixedTextPaints(node);
+  function textRangesRisky(node, left) {
+    const paints3 = mixedTextPaints(node, left ? left.fills : "fills" in node ? node.fills : void 0);
     return paints3.length > 0 && fallbackRisks({ type: node.type, fills: paints3 }).length > 0;
   }
   function solidStrokeBlends(node) {
@@ -7123,7 +7131,7 @@
     if (varModes) out.variableModes = varModes;
     if (css) out.css = css;
     const flattened = !!asset && !("skipped" in asset && asset.skipped === "hidden") && "children" in node && isList(node.children) && node.children.length > 0;
-    if (r.reads.fallbacks && assets === "run" && !hidden2 && (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node) || flattened && descendantRisky(node))) {
+    if (r.reads.fallbacks && assets === "run" && !hidden2 && (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node, left) || flattened && descendantRisky(node))) {
       const fb = await collectFallback(node);
       if (fb) out.fallback = fb;
     }
