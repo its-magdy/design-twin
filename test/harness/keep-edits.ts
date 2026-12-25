@@ -646,6 +646,17 @@ export const cases: Case[] = [{
       const r = await send(w, [next]);
       ok(`[KEEP-MOVED] …the move, then the spec: placed as the spec says (${String(n.x)},${String(n.y)}; ${String(r.error)})`, r.ok && n.x === 10 && n.y === 20 && n.characters === "Total due");
     }
+    // Into an auto-layout frame, which the spec then makes a plain one.
+    {
+      const at: Spec = { ...T, x: 10, y: 20 };
+      const w = await world(S({ name: "Row", layout: { display: "flex", flexDirection: "row" } }, at));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      call(named(w, "Row"), "appendChild", n);
+      n.x = 77; n.y = 0;
+      const r = await send(w, [S({ name: "Row", children: [at] })]);
+      ok(`[KEEP-MOVED] moved into an auto-layout frame that is a plain one now: placed as the spec says (${String(n.x)},${String(n.y)}; ${String(r.error)})`, r.ok && n.x === 10 && n.y === 20 && n.characters === "Total due");
+    }
     // Deep: what tells a layer is worked out once a level.
     {
       let deep: Spec = { name: "T", text: "Total" };
