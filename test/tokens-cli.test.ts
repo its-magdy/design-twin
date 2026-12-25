@@ -296,6 +296,44 @@ console.log("tokens CLI — --native and the style files beside the catalog:");
   ok(`a style file that is not JSON fails loud (exit 2, names it) rather than being skipped (got ${bad.status}: ${bad.err.trim()})`, bad.status === 2 && /styles\.text\.json/.test(bad.err));
 }
 
+// ---------- a bad style file stops the run before its first write (#422) ----------
+console.log("tokens CLI — a style file that cannot be read, and what the run leaves on disk:");
+{
+  const dir = path.join(tmp, "bad-styles"), ds = path.join(dir, "design-system"), out = path.join(dir, "out");
+  fs.mkdirSync(ds, { recursive: true });
+  const cat = path.join(ds, "tokens.json");
+  fs.writeFileSync(cat, catalog(BASE));
+  const GOOD = { "styles.text.json": JSON.stringify({ styles: [{ name: "Body", size: 16 }] }), "styles.effect.json": JSON.stringify({ styles: [{ name: "Raised", effects: [{ type: "drop_shadow", color: "#00000033", offset: { x: 0, y: 2 }, radius: 4 }] }] }) } as const;
+  const FILES = ["styles.text.json", "styles.effect.json"] as const;
+  const reset = (): void => { for (const f of FILES) { fs.rmSync(path.join(ds, f), { recursive: true, force: true }); fs.writeFileSync(path.join(ds, f), GOOD[f]); } fs.rmSync(out, { recursive: true, force: true }); };
+  // every file under out/ with its text: what a run left behind
+  const left = (): string => JSON.stringify(fs.readdirSync(out, { recursive: true }).map(String).sort().map((f) => [f, fs.statSync(path.join(out, f)).isDirectory() ? null : readOr(path.join(out, f))]));
+  const ALL = ["--web", "tailwind", "--native", "compose", "--also-generic"];
+  const BAD: readonly (readonly [string, (f: string) => void])[] = [
+    ["malformed", (f) => { fs.writeFileSync(f, "{ not json"); }],
+    ["not a style document", (f) => { fs.writeFileSync(f, '{"styles":7}'); }],
+    ["a directory", (f) => { fs.rmSync(f); fs.mkdirSync(f); }],
+  ];
+  for (const name of FILES) for (const [kind, spoil] of BAD) {
+    reset(); spoil(path.join(ds, name));
+    const r = run(dir, cat, "out", ...ALL);
+    ok(`${name} ${kind}: exit 2, the file named, no output directory made (got ${r.status}: ${r.err.trim()})`, r.status === 2 && r.err.includes(name) && r.out === "" && !fs.existsSync(out));
+    ok("…and a run without --native does not read it", run(dir, cat, "out", "--web", "tailwind", "--also-generic").status === 0 && run(dir, cat, "out").status === 0);
+  }
+  // over the output of an earlier run: every file stays as it was, though the catalog has changed since
+  reset();
+  ok("good style files: every file is written", run(dir, cat, "out", ...ALL).status === 0 && ["DesignTokens.kt", "theme.css", "tokens", "tokens.css", "tokens.dtcg.json", "tokens.resolver.json"].join() === fs.readdirSync(out).sort().join());
+  const before = left();
+  fs.writeFileSync(cat, catalog([...BASE, prim("Y/700", "#a07000", "k3")]));
+  fs.writeFileSync(path.join(ds, "styles.effect.json"), "{ not json");
+  ok("a bad style file leaves an earlier run's output untouched", run(dir, cat, "out", ...ALL).status === 2 && left() === before);
+  for (const name of FILES) {
+    reset(); fs.rmSync(path.join(ds, name));
+    const r = run(dir, cat, "out", ...ALL);
+    ok(`a missing ${name} is fine: the other one is read`, r.status === 0 && / · 1 styles · /.test(readOr(path.join(out, "DesignTokens.kt"))));
+  }
+}
+
 // ---------- text tokens: what tokens.css / tokens.dtcg.json make of a STRING ----------
 console.log("tokens CLI — text tokens stay text and stay inside their declaration:");
 {
