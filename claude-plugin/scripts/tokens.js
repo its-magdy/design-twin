@@ -3517,7 +3517,8 @@ function main(args) {
        additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).
        A CSS / native file already there with no \`designtwin-source:\` line (a hand-written one) is never replaced: the run writes nothing and exits 1.
        Without a target flag, only the generic set is written (unchanged).
-       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects.
+       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects;
+       one that is there but cannot be read ends the run with exit 2 and nothing written.
        Every CSS / native file it writes starts with a \`designtwin-source:\` line (input as <parent dir>/<name>, variable count, hash of its content;
        a native file's also counts and hashes those style files).
        ${scriptCmd("tokens")} <catalog> --check <generated file>   writes nothing: exit 0 when the file is current, 1 when the catalog has changed since, 2 when it has no source line or was generated from a different file or the command line is wrong
@@ -3595,9 +3596,12 @@ ${USAGE}`);
     console.error(`Nothing was written. Pass another directory, or move ${refused.length > 1 ? "those files" : "that file"} away (or delete ${refused.length > 1 ? "them, if they are old generated ones" : "it, if it is an old generated one"}) and run this again.`);
     return 1;
   }
-  fs3.mkdirSync(outDir, { recursive: true });
   const { dtcg, css, tailwind, resolver, resolverFiles, warnings } = emitTokens(ds, { tailwind: web !== void 0, sources: sourcesOf(ds, input), cssFiles });
   const genericCount = Object.keys(resolverFiles).length;
+  const styles = native === void 0 ? null : stylesBeside(input);
+  const nativeOut = styles && toNative(ds, native, { ...ifDefined("package", kotlinPackage || void 0), textStyles: styles.text, effectStyles: styles.effect });
+  const nativeText = styles && nativeOut && provenanceLine(input, ds, "line", styles) + nativeOut.text;
+  fs3.mkdirSync(outDir, { recursive: true });
   if (writeGeneric) {
     fs3.writeFileSync(path4.join(outDir, "tokens.dtcg.json"), JSON.stringify(dtcg, null, 2));
     fs3.writeFileSync(path4.join(outDir, "tokens.css"), provenanceLine(input, ds, "css") + css);
@@ -3618,13 +3622,11 @@ ${USAGE}`);
     else if (tw.tokens > tw.utilities) warnings.push(`--web ${web}: ${tw.tokens - tw.utilities} of ${tw.tokens} token(s) match no Tailwind namespace (unitless FLOATs like opacity/font-weight, booleans, strings a font family aliases) \u2014 emitted as plain --figma-* properties, usable via var() but generating no utility`);
   }
   let styleCounts = "";
-  if (native !== void 0) {
-    const styles = stylesBeside(input);
-    const n = toNative(ds, native, { ...ifDefined("package", kotlinPackage || void 0), textStyles: styles.text, effectStyles: styles.effect });
-    fs3.writeFileSync(path4.join(outDir, n.file), provenanceLine(input, ds, "line", styles) + n.text);
+  if (styles && nativeOut && nativeText !== null) {
+    fs3.writeFileSync(path4.join(outDir, nativeOut.file), nativeText);
     styleCounts = `, ${styles.text.length} text styles, ${styles.effect.length} effect styles`;
-    warnings.push(...n.warnings);
-    canonicalFile = n.file;
+    warnings.push(...nativeOut.warnings);
+    canonicalFile = nativeOut.file;
   }
   const vars = ds.variables || [];
   const slice = /\.vars\.json$/i.test(input) || path4.basename(input) === MERGED_VARIABLES_FILE;

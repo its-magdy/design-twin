@@ -175,6 +175,9 @@ list of merged PRs.
   line, it writes nothing at all, names the file and exits 1. Generated files are still replaced, except those from
   before that line existed: move or delete such a file once. The JSON files it writes have no such line and are replaced
   as before.
+- `tokens --native` no longer leaves half its output behind when `styles.text.json` or `styles.effect.json` beside the
+  input cannot be read. It still names the file and exits 2, but now before it writes anything. A missing style file is
+  fine, as before, and a run without `--native` does not read them.
 - Two ordinary collections with the same name are no longer one set in `tokens.resolver.json`. Each is a set of its own,
   with its own modes and default, called `Spacing (<key>)` as same-named brands are, in
   `tokens/spacing-<first 8 of the key>.json` (more of the key when two start alike). Before, one could get the other's
