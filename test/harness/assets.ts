@@ -4,7 +4,7 @@ import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
 import { diffScreens } from "../../design-to-code/screen-diff.ts";
 import type { FakeNode } from "../fake-figma.ts";
-import { gate, settle, type Case } from "./helpers.ts";
+import { shownRun, gate, settle, type Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
 // --- [NOASSETS-SHAPE]'s icon sheet (the [MANIFEST] checks read over it too)
@@ -333,7 +333,7 @@ export const cases: Case[] = [{
     ok("[ASSET-RELEASE] error: the run failed and retains nothing", thrownRun.err?.message === "boom" && retained() === EMPTY);
 
     // a run cancelled mid-walk (rel:x registers, rel:y arms the cancel, rel:z's checkpoint throws)
-    w.figma.currentPage.selection = [frame("rel:2", [icon("rel:x", "<svg>x</svg>"), icon("rel:y", "<svg>y</svg>", () => { api.requestCancel(); }),
+    w.figma.currentPage.selection = [frame("rel:2", [icon("rel:x", "<svg>x</svg>"), icon("rel:y", "<svg>y</svg>", () => { api.requestCancel(shownRun(w.posted)); }),
       icon("rel:z", "<svg>z</svg>")])];
     const cancelled = await settle(api.serializeRun(() => api.collectSelection({ css: false }), { source: "ui", label: "rel-cancel" }));
     ok("[ASSET-RELEASE] cancel: the run was cancelled and retains nothing", cancelled.err !== null && retained() === EMPTY);

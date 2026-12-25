@@ -2,7 +2,7 @@
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
 import { MIXED, type FakeCollection, type FakeNode } from "../fake-figma.ts";
-import { settle, type Case } from "./helpers.ts";
+import { cancelClick, settle, type Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
 const png = async (): Promise<Uint8Array> => new Uint8Array([137, 80, 78, 71]);
@@ -171,9 +171,9 @@ export const cases: Case[] = [{
 }, {
   name: "[VALUES] a cancel during a screenshot is not answered with the picture",
   async run() {
-    const { api, scene, figma } = world();
+    const { api, scene, figma, posted } = world();
     const handler = must(figma.ui.onmessage, "figma.ui.onmessage");
-    scene.nodes["ev:15"] = frame("ev:15", { exportAsync: async () => { await handler({ type: "cancel" }); return png(); } });
+    scene.nodes["ev:15"] = frame("ev:15", { exportAsync: async () => { await handler(cancelClick(posted)); return png(); } });
     const r = await settle(api.serializeRun(() => api.collectScreenshot("ev:15"), { source: "ui", label: "ev" }));
     ok("it fails as cancelled", r.v === null && r.err?.message === "export cancelled by the designer in Figma");
   },

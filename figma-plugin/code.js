@@ -575,8 +575,11 @@
     return fn;
   }
   var WARN_EXAMPLES = 10;
+  var lastRunId = 0;
   var Run = class {
     constructor(info) {
+      /** Which run this is: sent with its run-begin, and back with a Cancel click (progress.ts requestCancel). */
+      this.id = ++lastRunId;
       this.readOpts = readOptDefaults();
       this.readsFixed = false;
       this.delivery = { sourceBytes: true };
@@ -628,8 +631,8 @@
       this.collectionIds = () => this.collections.ids();
       /** Who asked this run to stop, if anyone: the designer's Cancel button, or the bridge giving up on the request
        *  (progress.ts requestAbandon). One field rather than two flags so the run fails with exactly one, truthful
-       *  message. Starts null with the run, so a cancel that landed while nothing was running — or after the run it
-       *  was meant for had already finished — cannot kill the next one. */
+       *  message. Starts null with the run, so a flag set too late to reach a safe point cannot stop the next one; a click
+       *  that arrives once the next run has begun is refused by its run id. */
       this.cancel = null;
       /** Called once when `cancel` is set (progress.ts requestCancel / requestAbandon): how a run that is WAITING rather
        *  than walking — a write held for the designer's review (review.ts) — learns at once that it was stopped, where a
@@ -799,8 +802,8 @@
     } catch (e) {
     }
   }
-  function postRunBegin(info) {
-    post({ type: "run-begin", source: info.source, label: info.label, ...ifDefined("requestId", info.requestId) });
+  function postRunBegin(info, runId) {
+    post({ type: "run-begin", runId, source: info.source, label: info.label, ...ifDefined("requestId", info.requestId) });
   }
   function postRunEnd(threw) {
     post(threw === "abandoned" ? { type: "run-end", abandoned: true } : threw === "cancelled" ? { type: "run-end", cancelled: true } : threw === "failed" ? { type: "run-end", failed: true } : { type: "run-end" });
@@ -813,9 +816,9 @@
     if (run2.source !== "bridge") return;
     post({ type: "progress", phase: "start", source: "bridge", label: run2.label, ...ifDefined("requestId", run2.requestId) });
   }
-  function requestCancel() {
+  function requestCancel(runId) {
     const r = activeRun();
-    if (!r || !r.info) return null;
+    if (!r || !r.info || r.id !== runId) return null;
     r.cancel = "designer";
     wake(r);
     return r.info;
@@ -844,7 +847,7 @@
     const now = Date.now();
     if (!force && now - r.lastPost < MIN_INTERVAL_MS) return;
     r.lastPost = now;
-    post({ type: "progress", phase, source: r.info.source, label: r.info.label, ...ifDefined("page", r.page), ...extra });
+    post({ type: "progress", runId: r.id, phase, source: r.info.source, label: r.info.label, ...ifDefined("page", r.page), ...extra });
   }
   function enterPage(phase, index, of, name, pageId, extra) {
     const r = activeRun();
@@ -913,7 +916,7 @@
   }
   async function bracket(fn, run2) {
     const ctx = openRun(run2);
-    postRunBegin(run2);
+    postRunBegin(run2, ctx.id);
     let threw;
     try {
       return await fn();
@@ -23378,8 +23381,8 @@
           cancelBridgeRuns();
           break;
         }
-        const hit = requestCancel();
-        post3({ type: "cancel-ack", accepted: !!hit, label: hit ? hit.label : null });
+        const hit = raw.runId === void 0 ? null : requestCancel(raw.runId);
+        post3({ type: "cancel-ack", accepted: !!hit, label: hit ? hit.label : null, ...ifDefined("runId", raw.runId) });
         break;
       }
       case "bridge": {

@@ -24,6 +24,11 @@ export const gate = (): { p: Promise<void>; open: () => void } => {
 export const settle = <T>(p: Promise<T>): Promise<{ v: T | null; err: Thrown | null }> =>
   p.then((v) => ({ v, err: null }), (e: unknown) => ({ v: null, err: thrown(e) }));
 
+/** The run the window is showing: the last run-begin it was sent (0, no run's id, before any). */
+export const shownRun = (posted: ReadonlyArray<{ type: string; runId?: number }>): number => posted.findLast((m) => m.type === "run-begin")?.runId ?? 0;
+/** What the window sends when its Cancel button is clicked now. */
+export const cancelClick = (posted: ReadonlyArray<{ type: string; runId?: number }>): { type: "cancel"; runId: number } => ({ type: "cancel", runId: shownRun(posted) });
+
 // ---- reading union-typed output without narrowing first (the assertions check `type` themselves)
 /** Every field any member of a discriminated union may carry, all optional. Each member is assignable
  *  to it, so `flat()` is a widening, not a cast: a field the actual member lacks reads `undefined`,

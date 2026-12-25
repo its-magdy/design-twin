@@ -1,7 +1,7 @@
 // Structural exports must preserve hidden instance descendants regardless of the host's initial skip flag.
 import { ok } from "../assert.ts";
 import { skipAwareInstance, type FakeNode } from "../fake-figma.ts";
-import { settle, type Case } from "./helpers.ts";
+import { shownRun, settle, type Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
 function fixture(initial: boolean) {
@@ -67,7 +67,7 @@ export const cases: Case[] = [{
   async run() {
     for (const initial of [false, true]) {
       const { w, instance } = fixture(initial);
-      instance.getCSSAsync = async () => { w.api.requestCancel(); return {}; };
+      instance.getCSSAsync = async () => { w.api.requestCancel(shownRun(w.posted)); return {}; };
       const cancelled = await settle(w.api.serializeRun(() => w.api.collectNode("hp:1", { css: true }), { source: "bridge", label: "exportNode", requestId: "hp-cancel" }));
       ok(`[HIDDEN-PRESERVE] cancel restores flag, initial ${initial}`,
         cancelled.err?.message === "export cancelled by the designer in Figma" && w.figma.skipInvisibleInstanceChildren === initial);

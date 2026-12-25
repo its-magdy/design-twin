@@ -41,15 +41,15 @@ check("a bridge-result with no id (no bridge request waits on it) → nothing on
 })());
 check("run-begin of a bridge run → {progress, phase:start} carrying its requestId; a UI run's → nothing", (() => {
   const h = harness();
-  h.relay.fromMain({ type: "run-begin", source: "bridge", label: "exportNode", requestId: "rA-1" });
-  h.relay.fromMain({ type: "run-begin", source: "bridge", label: "exportNode" });
-  h.relay.fromMain({ type: "run-begin", source: "ui", label: "current selection" });
+  h.relay.fromMain({ type: "run-begin", runId: 1, source: "bridge", label: "exportNode", requestId: "rA-1" });
+  h.relay.fromMain({ type: "run-begin", runId: 1, source: "bridge", label: "exportNode" });
+  h.relay.fromMain({ type: "run-begin", runId: 1, source: "ui", label: "current selection" });
   return h.wire().join("|") === '{"type":"progress","phase":"start","requestId":"rA-1"}|{"type":"progress","phase":"start"}';
 })());
 check("a bridge run's progress tick → phase, page, nodes, assets copied; a UI run's tick and run-end → nothing", (() => {
   const h = harness();
-  h.relay.fromMain({ type: "progress", phase: "pages", source: "bridge", label: "exportFull", page: { index: 2, of: 5, name: "P2" }, nodes: 120, assets: 3 });
-  h.relay.fromMain({ type: "progress", phase: "pages", source: "ui", label: "full file", nodes: 1 });
+  h.relay.fromMain({ type: "progress", runId: 1, phase: "pages", source: "bridge", label: "exportFull", page: { index: 2, of: 5, name: "P2" }, nodes: 120, assets: 3 });
+  h.relay.fromMain({ type: "progress", runId: 1, phase: "pages", source: "ui", label: "full file", nodes: 1 });
   h.relay.fromMain({ type: "run-end" });
   return h.wire().join("|") === '{"type":"progress","phase":"pages","page":{"index":2,"of":5,"name":"P2"},"nodes":120,"assets":3}';
 })());
