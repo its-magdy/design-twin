@@ -1177,7 +1177,7 @@ console.log("cross-check — each colour of a text in several colours is read:")
     ],
   });
   const part = (t: string, color: string, token?: string, extra: Partial<Runs[number]> = {}): Runs[number] => ({ text: t, font: { family: "Inter", size: 14, color }, ...(token ? { tokens: { fills: token } } : {}), ...extra });
-  const go = (runs: Runs, names: string[], modes: Record<string, string> = { Theme: "Dark", Kit: "Light" }) => crossCheck({ variables: vars, screens: [{ label: "S", doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: modes, tokens: { fills: "Page" }, fills: [{ type: "solid", color: "#121319", tokens: { color: "Page" } }],
+  const go = (runs: Runs, names: string[], modes: Record<string, string> = { Theme: "Dark", Kit: "Light" }, doc = vars) => crossCheck({ variables: doc, screens: [{ label: "S", doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: modes, tokens: { fills: "Page" }, fills: [{ type: "solid", color: "#121319", tokens: { color: "Page" } }],
     // a mixed text lists every run's variable on the node, as Figma does
     children: [text("2:9", "Inter", null, "Main"), { type: "TEXT", id: "2:1", name: "Label", text: runs.map((r) => r.text).join(""), font: runs[0]?.font ?? {}, runs, ...(names.length ? { tokens: { textRangeFills: names.length === 1 ? names[0] ?? "" : names } } : {}) }] }], { screen: "S" }) }] });
   const rows = (r: ReturnType<typeof go>) => r.findings.find((f) => f.code === "token-pair-contrast")?.tokenPairs ?? [];
@@ -1205,6 +1205,38 @@ console.log("cross-check — each colour of a text in several colours is read:")
   ok("[runs] a variable bound on a run's gradient stop counts for the mixed modes", stop.findings.find((f) => f.code === "mixed-mode-bindings")?.nodeId === "2:1");
   const paint = go([part("a", "#ffffff", "Main"), part("b", "#1d1b20", undefined, { fills: [{ type: "image" }, { type: "solid", color: "#1d1b2080", tokens: { color: "Kit/Glow" } }] })], []);
   ok("[runs] …and one on a stacked fill of a run", paint.findings.find((f) => f.code === "mixed-mode-bindings")?.nodeId === "2:1");
+
+  // parts that look the same in the drawn mode but use different variables (#373): Main and Same are equal in Dark only
+  const alike = tokens({ collections: vars.collections ?? [], variables: [...(vars.variables ?? []),
+    { name: "Same", collection: "Theme", key: "a6", type: "COLOR", values: { Dark: "#ffffff", Light: "#dddddd" } },
+    { name: "Grey", collection: "Theme", key: "a7", type: "COLOR", values: { Dark: "#ffffff", Light: "#888888" } },
+    { name: "Dim2", collection: "Theme", key: "a8", type: "COLOR", values: { Dark: "#3a3a40", Light: "#121319" } }] });
+  const same = (runs: Runs, names: string[]) => go(runs, names, { Theme: "Dark" }, alike);
+  ok("[runs] a second variable of the same colour is judged in the mode nobody drew", derived(same([part("a", "#ffffff", "Main"), part("b", "#ffffff", "Same")], ["Main", "Same"])) === "Same");
+  ok("[runs] …whichever part has it", derived(same([part("a", "#ffffff", "Same"), part("b", "#ffffff", "Main")], ["Same", "Main"])) === "Same");
+  ok("[runs] …beside a part with a raw colour", derived(same([part("a", "#ffffff"), part("b", "#ffffff", "Same")], ["Same"])) === "Same");
+  const grey = (size: number) => derived(same([part("a", "#ffffff", "Main"), at("b", "#ffffff", "Grey", size)], ["Main", "Grey"]));
+  ok("[runs] …a large part at 3:1, a small one at 4.5:1", grey(32) === "" && grey(14) === "Grey");
+  ok("[runs] …and each of them in the drawn mode", rows(same([part("a", "#3a3a40", "Dim"), part("b", "#3a3a40", "Dim2")], ["Dim", "Dim2"])).map((r) => r.fg).toSorted().join() === "Dim,Dim2");
+  const under = (hidden: string, top?: string) => ({ fills: [{ type: "solid" as const, color: "#121319", tokens: { color: hidden } }, { type: "solid" as const, color: "#ffffff", ...(top ? { tokens: { color: top } } : {}) }] });
+  const quiet = (r: ReturnType<typeof go>) => rows(r).length === 0 && derived(r) === "";
+  ok("[runs] a variable hidden under an opaque solid is no pair in a text of one colour", quiet(same([part("a", "#ffffff"), part("b", "#ffffff", undefined, under("Page"))], ["Page"])));
+  ok("[runs] …nor when every part has it", quiet(same([at("a", "#ffffff", "", 14), at("b", "#ffffff", "", 20)].map((r) => ({ ...r, ...under("Page") })), ["Page"])));
+  ok("[runs] …and the variable on top of it is judged", derived(same([part("a", "#ffffff", "Same"), part("b", "#ffffff", undefined, under("Page", "Same"))], ["Same", "Page"])) === "Same");
+  const one = same([part("a", "#3a3a40", "Dim"), at("b", "#3a3a40", "Dim", 32)], ["Dim"]);
+  ok("[runs] one variable over several parts is one row on one layer", rows(one).length === 1 && rows(one)[0]?.nodes.join() === "2:1" && derived(one) === "");
+  ok("[runs] runs that do not name their variable (an older export) are judged by the layer's", rows(same([part("a", "#3a3a40"), part("b", "#3a3a40")], ["Dim"]))[0]?.fg === "Dim");
+  // a text in one format: its paints are on the layer
+  const whole = (fills: NonNullable<NodeInput["fills"]>, names: string[]) => crossCheck({ variables: alike, screens: [{ label: "S", doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: { Theme: "Dark" }, tokens: { fills: "Page" }, fills: [{ type: "solid", color: "#121319", tokens: { color: "Page" } }],
+    children: [{ type: "TEXT", id: "2:1", name: "Label", text: "a", font: { family: "Inter", size: 14, color: "#ffffff" }, fills, tokens: { fills: names.length === 1 ? names[0] ?? "" : names } }] }], { screen: "S" }) }] });
+  ok("[runs] a text in one format: its hidden variable is no pair", quiet(whole(under("Page").fills, ["Page"])));
+  const wash = { type: "gradient" as const, kind: "GRADIENT_LINEAR" as const, stops: [{ pos: 0, color: "#3a3a40", tokens: { color: "Dim" } }] };
+  const white = { type: "solid" as const, color: "#ffffff" }, dim = { type: "solid" as const, color: "#3a3a40", tokens: { color: "Dim" } };
+  ok("[runs] …nor is one on a gradient's stop under an opaque solid", quiet(whole([wash, white], ["Dim"])) && quiet(same([part("a", "#ffffff"), part("b", "#ffffff", undefined, { fills: [wash, white] })], ["Dim"])));
+  ok("[runs] …nor is one that only a space has", quiet(same([part("a", "#ffffff"), part(" ", "#3a3a40", "Dim"), part("b", "#ffffff")], ["Dim"])) && quiet(same([part("a", "#ffffff"), part(" ", "#3a3a40", undefined, { fills: [white, dim] }), part("b", "#ffffff")], ["Dim"])));
+  ok("[runs] …but one that is blended, or under a see-through tint, still shows", rows(whole([{ ...dim, blend: "multiply" }], ["Dim"])).length === 1 && rows(whole([dim, { ...white, color: "#ffffff0a" }], ["Dim"])).length === 1);
+  ok("[runs] …the one on top is", derived(whole(under("Page", "Same").fills, ["Page", "Same"])) === "Same");
+  ok("[runs] …and one plain variable is judged as before", derived(whole([{ type: "solid", color: "#ffffff", tokens: { color: "Same" } }], ["Same"])) === "Same");
 }
 
 report();

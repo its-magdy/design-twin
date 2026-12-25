@@ -2795,8 +2795,30 @@ function textToken(n) {
   for (const x of [t.fills, t.textRangeFills, fillToken(n), tt.fills]) if (typeof x === "string" && x) return x;
   return null;
 }
+function alikeParts(n) {
+  const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ text: n.text ?? "", font: n.font ?? {}, ...ifDefined("fills", n.fills) }];
+  const parts = drawnRuns({ ...n, runs });
+  const [first, ...others] = new Set(parts.map((r) => r.token));
+  const own = textToken(n);
+  if (first === void 0 || !others.length && first === own) return null;
+  if (others.length || first !== null) return parts;
+  const covered = /* @__PURE__ */ new Set(), showing = /* @__PURE__ */ new Set();
+  for (const r of runs) {
+    const paints = (Array.isArray(r?.fills) ? r.fills : []).filter((p) => p && p.visible !== false && p.opacity !== 0);
+    const top = paints.findLastIndex((p) => p.type === "solid" && !p.blend && (parseHex(p.color)?.a ?? 0) >= 1);
+    const shows = drawnRuns({ ...n, runs: [r] }).length > 0;
+    if (!shows) for (const t of [r?.tokens?.fills].flat()) covered.add(t);
+    paints.forEach((p, i) => {
+      for (const t of paintTokens(p)) (i < top || !shows ? covered : showing).add(t);
+    });
+  }
+  return covered.has(own) && !showing.has(own) ? parts : null;
+}
+function paintTokens(p) {
+  return [p.tokens?.color, ...(p.type === "gradient" && Array.isArray(p.stops) ? p.stops : []).map((s) => s?.tokens?.color)].flat();
+}
 function runTokens(n) {
-  const runs = n.type === "TEXT" ? colouredRuns(n) : null;
+  const runs = n.type === "TEXT" ? colouredRuns(n) ?? alikeParts(n) : null;
   return runs && runs.toSorted((a, b) => Number(isLargeText(a.font)) - Number(isLargeText(b.font))).flatMap((r) => r.token !== null ? [{ fg: r.token, font: r.font }] : []);
 }
 function colourBindings(n) {

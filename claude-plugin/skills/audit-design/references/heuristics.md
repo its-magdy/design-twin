@@ -73,8 +73,10 @@ hover = hover/hovered. Focus and loading are still worth asking about even when 
 - **Contrast** of text in several colours is judged part by part (`runs[]`), each at its own size, as one finding per layer:
   the worst part, then the others. A part with no colour in the export (one painted with a gradient, pulled before
   `runs[].fills` existed) is not mentioned: pull again. Text in one colour is judged at the part that needs the most
-  contrast; parts of spaces or with no opacity do not count. Contrast ignores blend modes, text shadows, and overlapping
-  siblings inside auto layout. White text in a component whose background is an instance-level override may be
+  contrast; parts of spaces or with no opacity do not count. The cross-check's token pairs go by the variable each part
+  shows, also when two variables look the same in the mode drawn; one hidden under an opaque solid is no pair. (In
+  the drawn mode, a text with one variable in several sizes is judged there at its first part's size.)
+  Contrast ignores blend modes, text shadows, and overlapping siblings inside auto layout. White text in a component whose background is an instance-level override may be
   mis-composited — check the screenshot.
 - **Touch targets** use the visual `box`; a 24px icon inside a padded 44pt row is fine if the row is the
   tap target. The audit only knows what's marked tappable.
