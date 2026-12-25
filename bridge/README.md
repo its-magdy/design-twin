@@ -1595,7 +1595,7 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   is listed in `partly`). A file is a resolver when it has a `resolutionOrder` list or a set with a
   `sources` list, so a token tree may have a group or a token named `sets`.
 - Names and values: the path joined with `/` (`color.brand.primary` is `color/brand/primary`), and `{a.b}` is an
-  alias of `a/b`. A colour is a hex (an sRGB colour from its components, each from 0 to 1; another colour space only through its `hex`);
+  alias of `a/b`. A colour is a hex (an sRGB colour from its components, each from 0 to 1, or past it by a rounding error; another colour space only through its `hex`);
   a numeric `opacity` in `$extensions["figma.com"]` goes into the alpha. A dimension in px is a number, rem and em
   count 16 px. `number`, `string`, `fontFamily` (the first of a list), `fontWeight` (a named weight is its number), and
   a string token whose `$extensions["figma.com"].originalType` is `boolean`. A group's `$type` holds for the tokens

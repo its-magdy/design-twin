@@ -300,7 +300,8 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
       const past = skipOver(k, b);
       if (past !== k) {
         if (src.charAt(k) !== "/") out += src.slice(k, past);
-        else { const before = out.charAt(out.length - 1); out += !joined || ((NAME_CH(before) || before === "@" || before === "#") && NAME_CH(src.charAt(past))) ? " " : ""; }
+        else if (!joined) out += " "; // `out` not read here: that takes quadratic time over many comments
+        else { const before = out.charAt(out.length - 1); out += (NAME_CH(before) || before === "@" || before === "#") && NAME_CH(src.charAt(past)) ? " " : ""; }
         k = past;
         continue;
       }

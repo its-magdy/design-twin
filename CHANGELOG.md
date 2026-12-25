@@ -272,7 +272,7 @@ list of merged PRs.
 - `figma_write` reads token and spec files more carefully:
   - A JSON token file (`seedTokens`) or spec (`treeFile`) saved with a UTF-8 byte order mark is read. It was refused as
     invalid JSON.
-  - A CSS token file with very long white space inside a value no longer takes minutes to read.
+  - A CSS token file with very long white space, or very many comments, inside a value no longer takes minutes to read.
   - An sRGB colour with a component outside 0 to 1 (`[255, 0, 0]`, say) is listed in `unmapped` with the reason, as one
     with such an alpha already was. It was seeded as another colour without a word. A rounding error past 0 or 1 is
     still read.

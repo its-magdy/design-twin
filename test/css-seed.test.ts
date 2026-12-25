@@ -314,6 +314,9 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const t6 = Date.now();
   const spaced = css(":root { --x: a" + gap + "b; --y: 1px" + gap + "!" + gap + "important; --y: 2px }");
   check(`long white space in a value is read in linear time (${Date.now() - t6} ms)`, Date.now() - t6 < 5000 && same(rowOf(spaced, "x"), ["x", "string", "a b"]) && same(rowOf(spaced, "y"), ["y", "number", 1]));
+  const t7 = Date.now();
+  const remarks = css(":root { --x: a" + " /**/".repeat(400_000) + "b }");
+  check(`many comments in a value are read in linear time (${Date.now() - t7} ms)`, Date.now() - t7 < 3000 && same(rowOf(remarks, "x"), ["x", "string", "a b"]));
   const impOf = (v: string): unknown => { const r = cssDeclarations(":root { --x: " + v + "; }"); return "error" in r ? r.error : r.read.decls.map((d) => [d.value, d.important]); };
   check("!important is read with any spacing, comments and case", ["1px!important", "1px !important", "1px  !  important  ", "1px\t!\n important", "1px/**/!/**/important/**/", "1px !IMPORTANT"].every((v) => same(impOf(v), [["1px", true]])));
   check("…and not where it is not the value's end, or in a string", same(impOf("1px !important x"), [["1px !important x", false]]) && same(impOf("1px !importantly"), [["1px !importantly", false]]) && same(impOf("important"), [["important", false]]) && same(impOf("\"a !important\""), [["\"a !important\"", false]]));
