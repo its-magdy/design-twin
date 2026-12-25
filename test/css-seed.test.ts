@@ -309,7 +309,7 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const t2 = Date.now();
   cssTokenValue("1".repeat(32000) + "?");
   check(`a long bad number is read in linear time (${Date.now() - t2} ms)`, Date.now() - t2 < 200);
-  // #290: long white space in a value. A pattern that tries each space takes about 10 s for either value; the limit is far from both.
+  // #290: long white space in a value. A pattern that tries each space takes about 10 s for the first one; the limit is far from that and from the fix.
   const gap = " ".repeat(200_000);
   const t6 = Date.now();
   const spaced = css(":root { --x: a" + gap + "b; --y: 1px" + gap + "!" + gap + "important; --y: 2px }");
