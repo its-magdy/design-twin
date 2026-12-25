@@ -47,6 +47,11 @@ list of merged PRs.
 
 ### Fixed
 
+- The audit no longer misses two kinds of hard-to-read text:
+  - A text in one colour with parts of different sizes is judged at its strictest part, not at its first. `#888888` on
+    white with a 32px part and a 14px part is now reported, and the message quotes the small part.
+  - A whole text painted with a gradient or an image gets "check by eye" (`contrast-manual`), as a part painted that way
+    already did. Several solid colours on top of each other are measured as the one colour they make.
 - Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
   size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
   0.1 seconds.
