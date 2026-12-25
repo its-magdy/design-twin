@@ -248,6 +248,10 @@ list of merged PRs.
   files the screen under a new file that is not on disk or cannot be read, the old export left beside it was judged
   instead. The screen, and any flow it is part of, is now `unverified`, with the missing file named and a message to pull
   it again.
+- A screen is no longer judged by an older export when a newer one is on disk and only `pages/index.json` is out of date (a
+  pull that was stopped, or an earlier copy of the file put back). When the page's own index is dated later, every
+  command that looks a screen up uses it, and `verify-build` says that the plan names the old file. Prototype flow starts
+  follow the same rule, and when a page was renamed, the pull dates decide, not the files' times.
 - `verify-screen --compare` run from the wrong folder no longer adds a note about `mapModule` paths that are fine in the
   right one.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
@@ -284,6 +288,10 @@ list of merged PRs.
     processes, or `K=pkill; $K node`. A PID the verifier recorded itself (`kill $DEV_PID`) is allowed as before.
   - `command -v yarn` is no longer refused, since it only looks the program up. Neither are `kill -0`, which only asks
     whether a process runs, `pkill -P $DEV_PID`, and `kill -- -$(ps -o pgid= -p $DEV_PID)`.
+- Docs that no longer matched the code: `dtwin doctor` asks Claude Code's MCP server about the plugin when it can reach
+  it, a custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows
+  are left out of the generated CSS and Tailwind files while a native file has those its platform can hold, and the
+  README's command table lists `dtwin changes` and `dtwin outline`.
 - The audit and cross-check no longer report these problems that are not there, and find some they missed:
   - A screen that uses the right variable is no longer blocked by a `token-name-collision` because the design system has
     another variable of the same name. A value none of them has is still a blocker.
@@ -293,10 +301,13 @@ list of merged PRs.
   - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
     10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
   - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
-- Docs that no longer matched the code: `dtwin doctor` asks Claude Code's MCP server about the plugin when it can reach
-  it, a custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows
-  are left out of the generated CSS and Tailwind files while a native file has those its platform can hold, and the README's command table lists
-  `dtwin changes` and `dtwin outline`.
+- A text in several colours is no longer judged by its first colour alone:
+  - The audit measures the contrast of each part and quotes the ones that fail. It says "check by eye" for a part painted
+    with a gradient or an image.
+  - Cross-check judges the variable of each colour on its background, and counts the variables of every part, gradient
+    stops included, when it looks for colours bound in different modes.
+  - Verify lists the later parts' colours as not compared (`run colours`), so you know to check them by eye. It reads the
+    first part's colour where those words are: `<p><b>Total</b> due</p>` with the right colours is no longer reported.
 
 ## [0.3.1] - 2026-12-22
 

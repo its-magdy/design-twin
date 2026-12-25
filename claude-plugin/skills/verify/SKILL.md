@@ -72,7 +72,8 @@ Five things to know before running the commands above:
   every step has one place to look; a null profile means nobody has decided, and the plan's own
   `target` field is then the better answer. Ask if neither has it.
 - **The export lives in the `pages/` tree**, at `design/export/pages/<Page>/<Screen>__<node-id>.json`
-  — reached through the root `pages/index.json`, never by guessing a filename. The reference PNG is
+  — found with `resolve-screen` (the root `pages/index.json` can be behind a page's own index after a pull that was
+  stopped), never by guessing a filename. The reference PNG is
   `nodes[0].reference` (a single-screen pull puts the field on the node, not the root), a path
   relative to `design/export/`. Missing or stale → `/designtwin:extract` first; compare against the
   export, not the PNG alone. A project from before the `export/` split has the same tree directly under `design/`.

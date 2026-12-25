@@ -443,6 +443,25 @@ console.log("#342 — verified, then its index row moved to a file that is missi
   check(`pulled again, the design changed: unverified, the design changed (got ${p.status().reasons.join(" | ")})`, p.status().status === "unverified" && /the design changed/.test(p.status().reasons.join()));
   p.done();
 }
+console.log("#363 — verified, then pulled again under a new name by a pull that wrote the page index and not the root:");
+{
+  const p = project(), NEW = "design/export/pages/Garden/Plots_Renamed__1_1.json", DIR = "design/export/pages/Garden/index.json";
+  const row = (file: string, day: string) => ({ id: "1:1", name: "Garden Plots", page: "Garden", pageId: "0:1", sourceFile: "Farm", exportedAt: `2026-10-0${day}T00:00:00Z`, file: file.slice("design/export/".length) });
+  const pageIndex = (file: string, day: string): void => p.put(DIR, { page: "Garden", pageId: "0:1", layers: [row(file, day)] });
+  p.put("design/export/pages/index.json", { pageDirs: [], layers: [row(EXPORT, "1")] });
+  pageIndex(EXPORT, "1");
+  p.measure();
+  check("the indexes agree: verified", p.compare().verdict === "pass" && p.status().status === "verified");
+  p.put(NEW, { ...exportDoc, notes: "x" });
+  pageIndex(NEW, "2");
+  const s = p.status();
+  check(`the root still names the old export, the design changed: unverified (got ${s.status}: ${s.reasons.join(" | ")})`, s.status === "unverified" && /the design changed/.test(s.reasons.join()));
+  const cli = verifyBuild(["--status", PLAN], { cwd: p.root }).stdout;
+  check(`verify-build --status prints the same (got ${cli})`, /the design changed/.test(cli) && !/says pass/.test(cli));
+  p.put(NEW, exportDoc);
+  check(`…the design unchanged: still verified (got ${p.status().reasons.join(" | ")})`, p.status().status === "verified");
+  p.done();
+}
 
 // ---------------------------------------------------------------- a flow of two exported screens (#311, #323)
 /** Two screens, an export and a plan each, built into one expectation by the real --expect, measured and compared. */
