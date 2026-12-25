@@ -837,6 +837,16 @@ else {
     items: [{ nodeId: "80:9", path: '[data-dt-node="80:9"]', isText: false, isPaint: false, isPlaceholder: false, sharesWith: null }] });
   check(`a 2px outline at offset −1px (a centre stroke) → borderWidth 2, its colour, strokeAlign center (got ${JSON.stringify(ring?.styles)})`,
     ring?.styles.borderWidth === 2 && ring.styles.borderColor === "rgb(255, 0, 0)" && ring.styles.strokeFrom === "outline" && ring.styles.strokeAlign === "center");
+  // a text in several colours (#315): the colour is the first part's, wherever the build put the element around it
+  await pg.setContent(`<!doctype html><html><body style="margin:0;color:rgb(51, 51, 51)"><p data-dt-node="81:1"><b style="color:rgb(176, 0, 32)">Total</b> due</p>` +
+    `<p data-dt-node="81:2">Total <b style="color:rgb(176, 0, 32)">due</b></p><p data-dt-node="81:3"><i style="position:absolute;color:rgb(0, 0, 255)">New:</i>Total <b style="color:rgb(176, 0, 32)">due</b></p>` +
+    `<p data-dt-node="81:4"><b style="color:rgb(176, 0, 32)">Sum</b> due</p><p data-dt-node="81:5"><i style="display:none;color:rgb(0, 0, 255)">Total</i><b style="color:rgb(176, 0, 32)">Total</b> due</p>` +
+    `<p data-dt-node="81:6"><i style="opacity:0;color:rgb(0, 0, 255)">Total</i><b style="color:rgb(176, 0, 32)">Total</b> due</p><p data-dt-node="81:7"><b style="display:contents;color:rgb(176, 0, 32)">Total</b> due</p></body>`);
+  await pg.evaluate(PAGE_RUNTIME);
+  const firsts = await pg.evaluate(measureElements, { frameRect: { x: 0, y: 0, w: 800, h: 600 }, keys: ["color"], items: ["81:1", "81:2", "81:3", "81:4", "81:5", "81:6", "81:7"].flatMap((id) => [undefined, "Total "].map((colourOf) =>
+    ({ nodeId: id, path: `[data-dt-node="${id}"]`, isText: true, isPaint: false, isPlaceholder: false, sharesWith: null, ...(colourOf === undefined ? {} : { colourOf }) }))) });
+  const reads = firsts.map((r) => r.styles.color === "rgb(176, 0, 32)" ? "red" : r.styles.color === "rgb(51, 51, 51)" ? "grey" : String(r.styles.color));
+  check(`[runs] a text in several colours is read where its first part's words are, else (and for any other text) as before (got ${reads.join()})`, reads.join() === "grey,red,grey,grey,grey,grey,grey,grey,grey,red,grey,red,grey,red");
   // One element path for every pass (page-runtime.ts): a button inside a web component's open shadow root, named as the drive and
   // behaviour passes name what they reach (dt.path), is the element the measure pass resolves (measureElements, focusablePath)
   // and the one Playwright's locator — what the drive clicks and the battery reads — resolves (the host's light child is
