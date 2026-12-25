@@ -770,6 +770,8 @@ export interface VerifySpec {
     turned?: true };
   /** the row exists only for its asset identity: no matching element leaves it unverified, not "not measured" */
   assetOnly?: true;
+  /** an assetOnly layer's own opacity, when the design fades it (`opacity` is not stated: its file may hold it already) */
+  assetOpacity?: number;
   /** padding sides that cannot be compared (a fixed axis that is overfull or centres its content) */
   paddingSkip?: Array<"top" | "right" | "bottom" | "left">;
   /** how each axis is sized in auto layout (absent = fixed) — a growing hug axis alone is no size suspect */
@@ -779,6 +781,16 @@ export interface VerifySpec {
   /** the design's stroke takes layout space (strokesIncludedInLayout) — a hug box drawn with a ring instead is noted */
   strokesInLayout?: true;
 }
+/** a visible layer with no value of its own to compare, so no row in `nodes`: only how see-through it is counts. */
+export interface VerifyWrapper { nodeId: string; name: string; path?: string;
+  /** stated when the design fades it (absent: 1) */
+  opacity?: number;
+  /** as VerifySpec.ancestorIds and frameId */
+  ancestorIds: string[]; frameId?: string;
+  /** it draws something this method does not compare (VerifySpec.decorated): judged by itself, not only by what it holds */
+  paints?: true;
+  /** drawn in a hover/focus/pressed state: not looked for at rest */
+  drawnState?: DrawnState }
 export interface VerifyFrame { nodeId: string; name: string; w?: number; h?: number; x?: number; y?: number; clip?: boolean;
   /** the frame root's prototype scroll direction (IrNode.scroll) — a frame designed to scroll sideways is no overflowX delta */
   scroll?: "horizontal" | "vertical" | "both" }
@@ -818,6 +830,8 @@ export interface VerifyExpectation {
   tolerance?: Record<string, number>;
   counts?: { nodes: number; instances: number; interactions: number; notComparable: number; hidden: { layers: number; nodes: number; specsSkipped: number; instancesSkipped: number; interactionsSkipped: number } };
   nodes: VerifySpec[];
+  /** the visible layers without a row (absent on an older expectation: then no opacity but a row's own is compared) */
+  wrappers?: VerifyWrapper[];
   instances?: VerifyInstance[];
   interactions?: VerifyInteraction[];
   notComparable?: NotComparable[];
@@ -864,6 +878,16 @@ export type MeasuredAsset = { from: "img" | "svg" | "css" | "none"; src?: string
 /** `failed`: the page's @font-face for the family did not load; `loading`: it had not yet; `missing`: the page declares none
  *  and the machine that measured has no such font. */
 export interface FontDrawn { family: string; why: "failed" | "loading" | "missing" }
+/** What fades a measured layer besides its own element: every see-through element (opacity below 1) around it, nearest first, up
+ *  to the nearest measured layer it sits in (`in`, null: none — then up to the top of the page, or of the top layer it is
+ *  painted in), and the ones between it and its text's own characters. */
+export interface Fades { in: string | null; by: Fader[];
+  /** a text written straight into `in`'s element: its own opacity is that layer's */
+  shared?: true }
+/** `path` names the element; `dt` its data-dt-node (or the page map's id) */
+export interface Fader { path: string; tag: string; opacity: number; dt?: string }
+/** measured.wrappers: a layer of expectation.wrappers found on the page by its tag */
+export interface MeasuredWrapper { nodeId: string; path: string; tag: string; opacity: number; fades: Fades }
 export interface MeasuredStyles {
   fontFamily?: string | null;
   fontSize?: number | null;
@@ -884,6 +908,8 @@ export interface MeasuredStyles {
   /** only where the design stacks solid fills: does the element draw anything over its own background (a background image, an
    *  inset shadow, generated content, a child laid over it)? */
   layersOver?: boolean;
+  /** the see-through elements around it (absent: a hand-written measurement, or an older probe) */
+  fades?: Fades;
   borderRadius?: number | number[] | string | null;
   padding?: Array<number | null> | null;
   gap?: number | Array<number | null> | null;
@@ -1161,6 +1187,8 @@ export interface VerifyMeasured {
   reason?: string;
   nodes?: MeasuredNode[];
   components?: MeasuredComponent[];
+  /** the layers of expectation.wrappers found by their tag: how see-through each is */
+  wrappers?: MeasuredWrapper[];
   interactions?: InteractionEvidence[];
   consoleErrors?: JsonValue[];
   /** `{nodeId, why}` from the shipped probe; hand-written probes wrote bare ids or `{nodeId, reason}` */
