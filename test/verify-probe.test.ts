@@ -1288,6 +1288,16 @@ console.log("verify-probe — tag-alias, display, rings, foreign tags:");
   const hiddenOnly = spec({ nodeId: "I60:5;8:7", type: "FRAME", aliases: ["I71:9;3:7"] });
   t("an alias only on a hidden element → no alias match (falls through to 'tag it')", () =>
     /no data-dt-node and no text; tag it/.test(whyOf(chooseMatch(hiddenOnly, pool([hiddenOnly], { tagged: [cand({ dt: "I71:9;3:7", flags: { box: false, visible: false } })] }), { position: false }))));
+  // an image layer is found by its tag alone: one that is there under another screen's id, but hidden, is said to be (#423)
+  const pic = spec({ nodeId: "I60:5;8:7", type: "VECTOR", assetOnly: true, aliases: ["I71:9;3:7"] });
+  const picWhy = (tagged: Candidate[], specs: VerifySpec[] = [pic]): string => whyOf(chooseMatch(pic, pool(specs, { tagged }), { position: false }));
+  const faint = { opacity0: true };
+  t("an image layer whose alias, or shared path, is only on a hidden element → hidden", () => /^hidden: data-dt-node="I71:9;3:7".*opacity 0/.test(picWhy([cand({ dt: "I71:9;3:7", flags: faint })])) && /^hidden: data-dt-node="I80:1;8:7"/.test(picWhy([cand({ dt: "I80:1;8:7", flags: faint })])));
+  t("…a shared path on two hidden elements, or that two layers here have: whose it is is unknown → 'tag it'", () => /^no data-dt-node/.test(picWhy([cand({ dt: "I80:1;8:7", flags: faint }), cand({ dt: "I80:2;8:7", flags: faint })]))
+    && /^no data-dt-node/.test(picWhy([cand({ dt: "I80:1;8:7", flags: faint })], [pic, spec({ nodeId: "I60:6;8:7", type: "VECTOR", assetOnly: true })])));
+  t("…it is waited for, as its own tag is; another layer's is not", () => PM.notShowing([pic], [cand({ dt: "I71:9;3:7", flags: faint })]).length === 1 && PM.notShowing([pic], [cand({ dt: "I80:1;8:7", flags: faint })]).length === 1
+    && PM.notShowing([pic], [cand({ dt: "I80:1;8:9", flags: faint })]).length === 0 && PM.notShowing([hiddenOnly], [cand({ dt: "I71:9;3:7", flags: faint })]).length === 0);
+  t("a tag on a display: contents element with something showing in it is not hidden: it has no box", () => /^data-dt-node="I60:5;8:7" is on a display: contents element/.test(picWhy([cand({ dt: "I60:5;8:7", flags: { box: false, contents: true } })])));
   const own = spec({ nodeId: "I60:5;8:3", type: "FRAME", aliases: ["60:9"] });
   t("an alias that is one of the expectation's own ids is that node's, never this one's", () =>
     !isMatch(chooseMatch(own, pool([own, spec({ nodeId: "60:9", type: "FRAME" })], { tagged: [cand({ dt: "60:9" })] }), { position: false })));

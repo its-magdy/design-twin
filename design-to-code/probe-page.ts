@@ -45,6 +45,8 @@ export interface ElemFlags {
   inert: boolean;
   /** it or an ancestor has opacity 0 */
   opacity0: boolean;
+  /** it is display: contents (no box of its own) and something in it shows */
+  contents?: true;
   /** an ancestor that clips has no size, so nothing of this element shows (a collapsed `height: 0; overflow: hidden` box) */
   clipped: boolean;
   /** it is such a box itself: its text does not show (its own border still may) */
@@ -224,6 +226,7 @@ export function collectCandidates(input: CollectInput): CollectOutput {
         clipped: box && clippedAway(el),
         collapsed: box && emptyClip(el),
         ...(opacity0 && overlays(el) ? { overlay: true as const } : {}),
+        ...(!box && css(el, "display") === "contents" && Array.from(el.querySelectorAll("*")).some((e) => e.getClientRects().length > 0 && dt.visible(e) && !faint(e) && !clippedAway(e)) ? { contents: true as const } : {}),
         ariaHidden: el.closest('[aria-hidden="true"]') !== null,
       },
       taggedAncestors: tagged,

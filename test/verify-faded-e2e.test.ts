@@ -49,6 +49,7 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-25T00:00:00Z", sc
     { type: "VECTOR", name: "Up Pale", id: "80:19", box: { w: 24, h: 24 }, asset: "assets/up.svg", opacity: 0.4 },
     { type: "VECTOR", name: "Up Unseen", id: "80:31", box: { w: 24, h: 24 }, asset: "assets/up.svg", opacity: 0 },
     layer("32", "Unseen Group", [{ type: "VECTOR", name: "Up In Unseen", id: "80:33", box: { w: 24, h: 24 }, asset: "assets/up.svg" }], { opacity: 0 }),
+    { type: "VECTOR", name: "Up Shell", id: "I80:34;7:1", box: { w: 24, h: 24 }, asset: "assets/up.svg" },
     layer("20", "Tick Box", [{ type: "RECTANGLE", name: "Tick", id: "80:21", box: { w: 16, h: 16 } }]),
   ] }] }));
 fs.writeFileSync(screen.replace(/\.json$/, ".assets.json"), JSON.stringify({ files: [{ file: "assets/up.svg", node: "80:18" }] }));
@@ -75,6 +76,7 @@ ${put("22", put("23", put("24", "", "width:400px;height:20px;background:#def")),
 ${put("28", put("29", "", "width:400px;height:20px;background:#def") + p("30", "Rail"), "width:400px;height:40px;background:#eee")}
 ${put("25", put("26", put("27", "", "width:400px;height:20px;background:#def", "div", "tabindex=0")), "width:400px;height:20px;background:#fff")}
 ${img("18")}${img("19", "opacity:.4")}<div style="position:absolute;left:200px;top:300px">${img("31", "opacity:0")}${put("32", img("33"), "opacity:0")}</div>
+<img data-dt-node="I99:1;7:1" class="shell" src="/up.svg" style="position:absolute;left:250px;top:300px">
 <label style="position:absolute;left:300px;top:320px">${put("20", put("21", "", "position:absolute;width:16px;height:16px;margin:0;opacity:0", "input", 'type="checkbox"') + '<i style="display:block;width:16px;height:16px;background:#123"></i>')}</label>
 `, "width:400px;height:360px;background:#fff")}</div>${b.script ? `<script>${b.script}</script>` : ""}`;
 };
@@ -100,10 +102,12 @@ const BUILDS: Record<string, Build> = {
   top: { css: ".n2{border:0;padding:0;margin:0;background:none;inset:0 auto auto 0;width:400px}", w: { 2: "opacity:.3", 15: "opacity:.3" },
     script: "const e=document.querySelector('.n2');e.popover='manual';e.showPopover();const o=document.querySelector('.n15'),d=document.createElement('dialog');o.replaceWith(d);d.append(o);d.showModal()" },
   // an image that fades in late, by a class put on it; images with no tag, one of them hidden; layers the design does not show, not rendered
-  images: { untag: ["19"], css: ".n18{opacity:0;transition:opacity .2s}.n18.on{opacity:1}", s: { 19: "opacity:0", 31: "display:none", 32: "display:none" }, script: "setTimeout(()=>document.querySelector('.n18').classList.add('on'),1200)" },
+  images: { untag: ["19"], css: ".n18,.shell{opacity:0;transition:opacity .2s}.n18.on,.shell.on{opacity:1}", s: { 19: "opacity:0", 31: "display:none", 32: "display:none" }, script: "setTimeout(()=>document.querySelectorAll('.n18,.shell').forEach((e)=>e.classList.add('on')),1200)" },
+  // the tag on a display: contents element around the image that shows
+  boxless: { untag: ["18"], script: "const i=document.querySelector('.n18'),s=document.createElement('span');s.style.display='contents';s.dataset.dtNode='80:18';i.before(s);s.append(i)" },
   // ---- wrong pages
-  // an image at opacity 0: itself, or by a wrapper
-  gone: { s: { 18: "opacity:0" }, w: { 19: "opacity:0" } },
+  // an image at opacity 0: itself, by a wrapper, or tagged with the id another screen gives it
+  gone: { css: ".shell{opacity:0}", s: { 18: "opacity:0" }, w: { 19: "opacity:0" } },
   // a group; a gradient; the design's 50% group built opaque; an image; a wrapper around a native control; at 50% in the hover
   // state, by a wrapper and by the design's group; a background with the text beside it built inside
   tagged: { css: ".w14{opacity:0}.n12:hover .w14{opacity:.5}.n23{opacity:0}.n22:hover .n23{opacity:.5}", s: { 2: "opacity:.5", 5: "opacity:1", 9: "opacity:.5", 18: "opacity:.5", 29: "opacity:.5" }, w: { 14: "", 20: "opacity:.5" }, script: into("30", "29") },
@@ -174,10 +178,11 @@ check("the design's 50% on a wrapper the page adds, and finished fade-ins: as de
 check("the design's 50% on each layer of the group; a transition still running (read where it ends); a wrapper or a group that shows on hover or focus only", clean("moving"));
 check("display: contents fades nothing; an endless pulse and a backwards animation; a text built inside the background drawn beside it, both shown on hover", clean("odd"));
 check("a popover and a modal dialog are painted above the faded box they sit in", of("top").ran && of("top").deltas.length + of("top").notMeasured.length === 0);
-check("an image built at opacity 0, itself or by a wrapper: not measured, which blocks the pass (#423)", of("gone").deltas.length === 0 && of("gone").notMeasured.join(" ") === "80:18 80:19"
-  && of("gone").verdict === "incomplete" && of("gone").reasons.some((r) => /^2 of \d+ node spec\(s\) were never measured/.test(r)) && !of("gone").unverifiable.some((id) => id === "80:18" || id === "80:19"));
-check("an image that fades in late is measured; one with no tag, and those the design draws at opacity 0, are held against nobody", clean("images") && !of("images").unverifiable.includes("80:18") && of("images").unverifiable.includes("80:19")
+check("an image built at opacity 0, itself or by a wrapper, tagged with its own id or another screen's: not measured, which blocks the pass (#423)", of("gone").deltas.length === 0 && of("gone").notMeasured.join(" ") === "80:18 80:19 I80:34;7:1"
+  && of("gone").verdict === "incomplete" && of("gone").reasons.some((r) => /^3 of \d+ node spec\(s\) were never measured/.test(r)) && !of("gone").unverifiable.some((id) => id === "80:18" || id === "80:19"));
+check("an image that fades in late is measured; one with no tag, and those the design draws at opacity 0, are held against nobody", clean("images") && !of("images").unverifiable.some((id) => id === "80:18" || id === "I80:34;7:1") && of("images").unverifiable.includes("80:19")
   && ["80:31", "80:33"].every((id) => !of("right").unverifiable.includes(id)));
+check("an image that shows, its tag on a display: contents element around it: unverifiable, not hidden", clean("boxless") && of("boxless").unverifiable.includes("80:18"));
 check("a faded wrapper with no row: one finding, on it", has("tagged", "2 opacity 1→0.5"));
 check("…untagged: one finding, on the first layer in it; two in one another: their product", has("bare", around("3", "0.5"), around("17", "0.4")));
 check("a layer with nothing else to compare (a gradient) at 50%, or not showing at all", has("tagged", "9 opacity 1→0.5") && has("bare", "9 opacity 1→0"));

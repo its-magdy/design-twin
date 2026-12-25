@@ -140,10 +140,16 @@ const fadedOrClipped = (c: Candidate, spec: Pick<VerifySpec, "type">): boolean =
   (c.flags.opacity0 && c.flags.overlay !== true) || c.flags.clipped || (spec.type === "TEXT" && c.flags.collapsed);
 /** The specs whose tagged element is there but does not show — what an entrance fade looks like before it ran, so the probe
  *  gives these a moment (verify-probe.ts). */
-export const notShowing = (specs: ReadonlyArray<Pick<VerifySpec, "nodeId" | "type" | "drawnState" | "unseen" | "opacity">>, tagged: readonly Candidate[]): string[] => {
+export const notShowing = (specs: ReadonlyArray<Pick<VerifySpec, "nodeId" | "type" | "drawnState" | "unseen" | "opacity" | "assetOnly" | "aliases">>, tagged: readonly Candidate[]): string[] => {
   const byTag = new Map<string, Candidate[]>();
   for (const c of tagged) if (c.dt !== null && tagVisible(c)) getOrInit(byTag, c.dt, () => []).push(c);
-  return specs.filter((s) => { const hits = byTag.get(s.nodeId); return hits !== undefined && !hits.some((c) => shows(c, s)); }).map((s) => s.nodeId);
+  // (an image layer's own element may carry the id it has on another screen: hiddenElsewhere)
+  const elsewhere = (s: Pick<VerifySpec, "nodeId" | "assetOnly" | "aliases">): Candidate[] | undefined => {
+    if (!s.assetOnly) return undefined;
+    const sfx = idSuffix(s.nodeId), cs = [...byTag].flatMap(([dt, c]) => (s.aliases?.includes(dt) || (sfx !== null && idSuffix(dt) === sfx) ? c : []));
+    return cs.length ? cs : undefined;
+  };
+  return specs.filter((s) => { const hits = byTag.get(s.nodeId) ?? elsewhere(s); return hits !== undefined && !hits.some((c) => shows(c, s)); }).map((s) => s.nodeId);
 };
 const hiddenWhy = (cs: Candidate[]): string => {
   const n = (p: (c: Candidate) => boolean): number => cs.filter(p).length;
@@ -156,7 +162,19 @@ const hiddenWhy = (cs: Candidate[]): string => {
   return parts.filter(([k]) => k > 0).map(([k, w]) => `${k} ${w}`).join(", ");
 };
 
-const hiddenTag = (id: string, hits: Candidate[]): string => `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})`;
+const hiddenTag = (id: string, hits: Candidate[]): string => hits.some((c) => c.flags.contents && !c.flags.inClosedDialog)
+  ? `data-dt-node="${id}" is on a display: contents element, which has no box to measure; put it on the element inside that draws the layer`
+  : `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})`;
+
+/** Why an image layer has no element, when the one that carries its id from another screen (an alias, or the same
+ *  component-internal path — asked only where one element and one layer here have it) is hidden. An image is found by its tag alone. */
+function hiddenElsewhere(spec: VerifySpec, aliases: string[], pool: MatchPool): string | null {
+  const byAlias = aliases.flatMap((a) => pool.byTag.get(a) || []), sfx = idSuffix(spec.nodeId);
+  const shared = sfx !== null && [...pool.expectedIds].filter((x) => idSuffix(x) === sfx).length === 1 ? pool.bySuffix.get(sfx) || [] : [];
+  const hits = byAlias.length ? byAlias : shared.length === 1 ? shared : [];
+  const dt = hits[0]?.dt;
+  return dt == null || hits.some((c) => shows(c, spec)) ? null : hiddenTag(dt, hits.filter((c) => c.dt === dt));
+}
 
 /** The frame a spec belongs to (its frameId, else the first frame). */
 export function frameOfSpec(spec: VerifySpec, pool: MatchPool): { id: string | null; frame: ResolvedFrame | null } {
@@ -301,7 +319,7 @@ export function chooseMatch(spec: VerifySpec, pool: MatchPool, opts: MatchOption
     if (at.length > 1 && !textWhy) return { nodeId: id, why: `${at.length} elements sit at this node's box; tag it with data-dt-node="${id}"` };
   }
 
-  return { nodeId: id, why: textWhy ?? `no data-dt-node and no text; tag it with data-dt-node="${id}"` };
+  return { nodeId: id, why: textWhy ?? (spec.assetOnly ? hiddenElsewhere(spec, aliases, pool) : null) ?? `no data-dt-node and no text; tag it with data-dt-node="${id}"` };
 }
 
 /**

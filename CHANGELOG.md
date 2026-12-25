@@ -299,7 +299,7 @@ list of merged PRs.
   a faded group, is no longer reported. Run `verify-screen --expect` again to get it.
 - The verify step no longer passes an image or icon layer that the page builds hidden, for example at `opacity: 0`. It was
   listed as unverifiable; now it is listed as not measured, which blocks the pass. An image with no tagged element is still
-  unverifiable, and one the design does not show either is not held against the page.
+  unverifiable, and one the design does not show either is not held against the page. Run `verify-screen --expect` again to get it.
 - The verify step no longer passes the right icon or image when a CSS rotation or flip turns it (an up arrow drawn
   pointing down). It is listed as unverifiable, to check by eye.
 - `verify-screen --compare` no longer reports changed code as `verified` from old measurements. The code is hashed when the
