@@ -774,7 +774,70 @@ function walkCapture(input) {
     }
     return null;
   };
-  const rangeBox = (first, last, at2 = null, before = false) => {
+  const emptyLines = (nodes, style, range) => {
+    let on = false, done = false, ended = false, open = 0, empty = 0, last = null;
+    const ink = () => {
+      empty += open;
+      open = 0;
+      ended = false;
+    };
+    const lineBreak = () => {
+      if (ended) open++;
+      ended = true;
+    };
+    const walk = (n, s) => {
+      if (done) return;
+      if (n.nodeType === 3) {
+        const starts = n === range.startContainer, ends = n === range.endContainer, v = n.nodeValue || "";
+        if (starts) on = true;
+        if (on) {
+          const white = s.getPropertyValue("white-space");
+          const breaks = /pre|break-spaces/.test(white), spaces = breaks && !/pre-line|preserve-breaks/.test(white);
+          const from = starts ? range.startOffset : 0, to = ends ? range.endOffset : v.length;
+          for (let i = to - 1; i >= from; i--) if (/[^\s\p{Default_Ignorable_Code_Point}]/u.test(v[i] || "")) {
+            last = { node: n, offset: i };
+            break;
+          }
+          const text = v.slice(from, to).replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+          (breaks ? text.split("\n") : [text]).forEach((line, i) => {
+            if (i > 0) lineBreak();
+            if (spaces ? line !== "" : /[^ \t\n\r\f]/.test(line)) ink();
+          });
+        }
+        if (ends) done = true;
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const e = n, own2 = getComputedStyle(e);
+      if (own2.getPropertyValue("display").trim() === "none") return;
+      if (e.tagName.toLowerCase() === "br") {
+        if (on) lineBreak();
+        return;
+      }
+      for (const c of Array.from(e.childNodes)) walk(c, own2);
+    };
+    for (const n of nodes) walk(n, style);
+    return { empty, last };
+  };
+  const linesIn = (nodes, style, range) => {
+    const lines = linesOf(range.getClientRects());
+    if (/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim())) return lines;
+    const { empty, last } = emptyLines(nodes, style, range);
+    if (!empty || !last) return lines;
+    const letter = document.createRange();
+    const at2 = (node, offset) => {
+      letter.setStart(node, offset);
+      letter.setEnd(node, offset + 1);
+      return letter.getClientRects()[0];
+    };
+    const a = at2(range.startContainer, range.startOffset), z = at2(last.node, last.offset);
+    if (!a || !z) return lines;
+    const pitch = parseFloat(style.getPropertyValue("line-height")) || z.height;
+    return lines + Math.min(empty, Math.max(0, Math.round((z.top - a.top) / pitch) + 1 - lines));
+  };
+  const rangeBox = (nodes, style, at2 = null, before = false) => {
+    const first = nodes[0], last = nodes[nodes.length - 1];
+    if (!first || !last) return null;
     const range = document.createRange();
     range.setStartBefore(first);
     range.setEndAfter(last);
@@ -785,7 +848,7 @@ function walkCapture(input) {
     else if (at2) range.setStart(at2.node, at2.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
-    return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
+    return { rect: pageRect(r), lines: linesIn(nodes, style, range) };
   };
   const softWraps = (nodes, style) => {
     const all = nodes.map((n) => n.textContent || "").join("");
@@ -1231,9 +1294,8 @@ function walkCapture(input) {
       const inlineOnly = Array.from(e.children).every(isInline);
       const drawn = !el.control && inlineOnly && hidesSome(e) ? drawnText(e) : null;
       const shown = el.control ? "" : drawn ?? dt.shownText(e);
-      const first = nodes[0], last = nodes[nodes.length - 1];
-      if (!el.control && shown && first && last && inlineOnly) {
-        const box = rangeBox(first, last);
+      if (!el.control && shown && inlineOnly) {
+        const box = rangeBox(nodes, cs);
         if (box) {
           const cutAt = cutAfter(e);
           el.text = { rect: box.rect, lines: box.lines, ...softWraps(nodes, cs) ? {} : { unwrapped: true }, mixed: e.children.length > 0 && mixedIn(e), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
@@ -1335,14 +1397,12 @@ function walkCapture(input) {
     const own2 = getComputedStyle(e);
     const blank = (n) => n !== void 0 && n.nodeType === 3 && !(n.nodeValue || "").trim();
     const add = (nodes, from, before) => {
-      const first = nodes[0], last = nodes[nodes.length - 1];
-      if (!first || !last) return;
       const runShown = visible(own2);
       cut = from ? { ...from, before, passed: false } : null;
       const text = broken(nodes.map((n) => drawnChars(n, runShown, BR)).join(""));
       cut = null;
       if (!text) return;
-      const box = rangeBox(first, last, from, before);
+      const box = rangeBox(nodes, own2, from, before);
       if (!box) return;
       const out = { kind: "run", text, rect: box.rect, lines: box.lines, ...softWraps(nodes, own2) ? {} : { unwrapped: true } };
       if (cutAfter(e) === 1 && box.lines === 1) {
