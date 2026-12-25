@@ -662,8 +662,8 @@ MCP twin: `figma_screenshot`.
 dtwin --list-clients
 ```
 The bridge accepts **one connection per open Figma file**, so a design file and the library it draws
-on can both be connected. Each plugin announces itself on connect (and on every reconnect), so the
-listing shows what you can address:
+on can both be connected. Each plugin announces itself on connect (and on every reconnect), and again
+within about a second when its file is renamed, so the listing shows what you can address:
 
 ```
 2 Figma files connected:
