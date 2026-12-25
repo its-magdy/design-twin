@@ -7,7 +7,8 @@
 //
 // sets all three, rebuilds the plugin (code.js carries the version), refreshes bun.lock (it records the workspaces'
 // versions) and turns CHANGELOG.md's "## [Unreleased]" notes into the "## [x.y.z] - <date>" entry (refusing a release
-// with no notes). Then: commit, merge, tag the merged commit v<x.y.z> and push the tag (release.yml).
+// with no notes). A version npm would refuse at publish (versionProblem) stops it before any file changes. Then: commit,
+// merge, tag the merged commit v<x.y.z> and push the tag (release.yml).
 //
 //   bun bridge/release-bump.ts --notes <x.y.z>   prints that version's CHANGELOG.md entry (release.yml's GitHub Release
 //                                                 notes); exits 1 if it has none.
@@ -64,6 +65,23 @@ export function promoteUnreleased(text: string, version: string, date: string): 
   return out;
 }
 
+const ID = "(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)";
+const SEMVER_RE = new RegExp(`^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-(${ID})(?:\\.${ID})*)?$`);
+/**
+ * Why npm would refuse to publish `version`, or null when it can be released. release.yml publishes a prerelease under
+ * the dist-tag its first identifier names (0.4.0-alpha.1 → `alpha`), and npm takes no tag that reads as a version range:
+ * a number or an `x`, with or without a leading `v` (0.4.0-1 → `1`).
+ */
+export function versionProblem(version: string): string | null {
+  const m = SEMVER_RE.exec(version);
+  if (!m) return `"${version}" is not a version (x.y.z or x.y.z-alpha.N, no leading zeros)`;
+  const tag = m[1];
+  if (tag !== undefined && /^v*(?:0|[1-9]\d*|[xX])$/.test(tag)) {
+    return `${version} would be published under the npm tag "${tag}", which npm refuses: it reads as a version range. Start the prerelease with a name, like ${version.slice(0, version.indexOf("-"))}-alpha.1`;
+  }
+  return null;
+}
+
 export function readVersion(rel: string): string | null {
   const v: unknown = (JSON.parse(fs.readFileSync(path.join(REPO, rel), "utf8")) as Record<string, unknown>)["version"];
   return typeof v === "string" ? v : null;
@@ -101,7 +119,9 @@ if (import.meta.main && process.argv[2] === "--notes") {
   console.log(releaseNotes(entry));
 } else if (import.meta.main) {
   const version = process.argv[2] ?? "";
-  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) {
+  const problem = versionProblem(version);
+  if (problem !== null) {
+    if (version !== "") console.error(`[release:bump] ${problem}`);
     console.error("usage: bun run release:bump <x.y.z> (or x.y.z-alpha.N)");
     process.exit(1);
   }
