@@ -27,6 +27,8 @@ export interface WalkRect { x: number; y: number; w: number; h: number }
 /** A run of text beside an element's box children (an anonymous box's text): its shown text, its Range box, its lines. */
 export interface WalkRun {
   kind: "run"; text: string; rect: WalkRect; lines: number;
+  /** every line of it ends at a line break of its own: the page wrapped none (absent: it did, or it is not known) */
+  unwrapped?: true;
   /** the parent cuts it off with an ellipsis: how many lines show (its rect is the part of the line that does) */
   cut?: number;
   /** a list item's marker, drawn in the item's font (`of`: the item's path) and this colour; placed out of the flow */
@@ -76,8 +78,8 @@ export interface WalkEl {
    *  child is styled differently (bold, a colour, a size) — the capture flattens it to the element's own font. `drawn`:
    *  its characters when part of its content is not drawn (an inline child at visibility hidden, opacity 0 or display
    *  none) — the measured `text` (the verify runtime's shownText) counts that content; absent, the measured text is it. `cut`: it is cut off with an ellipsis (text-overflow, line-clamp),
-   *  after this many lines */
-  text: { rect: WalkRect; lines: number; mixed: boolean; drawn?: string; cut?: number } | null;
+   *  after this many lines. `unwrapped`: as a run's */
+  text: { rect: WalkRect; lines: number; unwrapped?: true; mixed: boolean; drawn?: string; cut?: number } | null;
   /** a text field, a textarea or a select: the string it shows (its value, or its placeholder); `multiline`: a
    *  textarea, whose line breaks and spaces show */
   control: { text: string; placeholder: boolean; multiline: boolean } | null;
@@ -197,6 +199,44 @@ export function walkCapture(input: WalkInput): WalkOutput {
     if (!(r.width > 0 && r.height > 0)) return null;
     return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
   };
+  // Whether the page wrapped a line of `nodes` itself. Between two line breaks (a <br>, a newline that shows) a text only
+  // moves on: a character on another height that starts back over the one before it, or wholly above it (the next column),
+  // begins a line the page made. Read from the characters, not from a line count: a bigger inline font or a tight line
+  // height makes that one or two off. Right-to-left text moves both ways: there any other height begins one. What it does not read
+  // (a slot, a text too long to read character by character) counts as wrapped.
+  const softWraps = (nodes: readonly PageNode[], style: PageStyle): boolean => {
+    const all = nodes.map((n) => n.textContent || "").join("");
+    if (all.length > 2000) return true;
+    const bidi = style.getPropertyValue("direction").trim() === "rtl" || /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(all);
+    const range = document.createRange();
+    let last: PageRect | null = null, seen = false;
+    const wraps = (n: PageNode, s: PageStyle): boolean => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", breaks = /pre|break-spaces/.test(s.getPropertyValue("white-space"));
+        for (let i = 0; i < v.length; i++) {
+          if (breaks && v[i] === "\n") last = null;
+          if (!(v[i] || "").trim()) continue;
+          range.setStart(n, i);
+          range.setEnd(n, i + 1);
+          const r: PageRect | undefined = range.getClientRects()[0];
+          if (!r || !(r.width > 0)) continue;
+          seen = true;
+          const p = last;
+          last = r;
+          if (!p || (Math.abs(r.top - p.top) <= 0.5 && Math.abs(r.bottom - p.bottom) <= 0.5)) continue;
+          if (bidi || r.bottom <= p.top || p.right - r.left > Math.min(r.width, p.width) / 2) return true;
+        }
+        return false;
+      }
+      if (n.nodeType !== 1) return false;
+      const e = n as PageElement, tag = e.tagName.toLowerCase(), own = getComputedStyle(e);
+      if (own.getPropertyValue("display").trim() === "none") return false;
+      if (tag === "br") { last = null; return false; }
+      if (tag === "slot") return true;
+      return Array.from(e.childNodes).some((c) => wraps(c, own));
+    };
+    return nodes.some((n) => wraps(n, style)) || !seen;
+  };
   const collapse = (s: string): string => s.replace(/\s+/g, " ");
   // Text as the page DRAWS it: no space is added at an inline element's edges (<span>$</span><span>100</span> reads "$100");
   // an inline element at display none or opacity 0 draws nothing inside it; visibility hidden hides its own characters, but
@@ -225,8 +265,11 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const s = getComputedStyle(c);
     return s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0 || !visible(s);
   });
-  // an inline-only element's drawn text, its <br>s as line breaks (a private-use mark survives the whitespace collapse)
-  const drawnText = (e: PageElement): string => collapse(drawnChars(e, true, "")).replace(/ ? ?/g, "\n").trim();
+  // an inline-only element's drawn text, its <br>s as line breaks (the mark survives the whitespace collapse; it is a
+  // noncharacter, as an icon font's glyphs are private-use ones)
+  const BR = "\uFDD0";
+  const broken = (s: string): string => collapse(s).replace(/ ?\uFDD0 ?/g, "\n").trim();
+  const drawnText = (e: PageElement): string => broken(drawnChars(e, true, BR));
   const transparent = (c: string): boolean => c === "transparent" || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
   // a box-shadow that draws something: an entry whose colour is not transparent (Tailwind computes unused ones as
   // `rgba(0, 0, 0, 0) 0px 0px 0px 0px`); whether it is a ring the measurement says (strokeFrom "box-shadow")
@@ -579,7 +622,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
         const box = rangeBox(first, last);
         if (box) {
           const cutAt = cutAfter(e);
-          el.text = { rect: box.rect, lines: box.lines, mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
+          el.text = { rect: box.rect, lines: box.lines, ...(softWraps(nodes, cs) ? {} : { unwrapped: true as const }), mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
@@ -628,15 +671,15 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const add = (nodes: readonly PageNode[], from: { node: PageNode; offset: number } | null, before: boolean): void => {
       const first = nodes[0], last = nodes[nodes.length - 1];
       if (!first || !last) return;
-      // the run's characters as the page has them (drawnChars); a <br> breaks the line, which the one-line run shows as a space
+      // the run's characters as the page has them (drawnChars), a <br> as a line break
       const runShown = visible(own);
       cut = from ? { ...from, before, passed: false } : null;
-      const text = collapse(nodes.map((n) => drawnChars(n, runShown, " ")).join("")).trim();
+      const text = broken(nodes.map((n) => drawnChars(n, runShown, BR)).join(""));
       cut = null;
       if (!text) return;
       const box = rangeBox(first, last, from, before);
       if (!box) return;
-      const out: WalkRun = { kind: "run", text, rect: box.rect, lines: box.lines };
+      const out: WalkRun = { kind: "run", text, rect: box.rect, lines: box.lines, ...(softWraps(nodes, own) ? {} : { unwrapped: true as const }) };
       // cut off by its parent's ellipsis: the part of the line that shows
       if (cutAfter(e) === 1 && box.lines === 1) {
         const r = e.getBoundingClientRect();

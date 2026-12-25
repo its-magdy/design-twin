@@ -787,6 +787,42 @@ function walkCapture(input) {
     if (!(r.width > 0 && r.height > 0)) return null;
     return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
   };
+  const softWraps = (nodes, style) => {
+    const all = nodes.map((n) => n.textContent || "").join("");
+    if (all.length > 2e3) return true;
+    const bidi = style.getPropertyValue("direction").trim() === "rtl" || /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(all);
+    const range = document.createRange();
+    let last = null, seen = false;
+    const wraps = (n, s) => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", breaks = /pre|break-spaces/.test(s.getPropertyValue("white-space"));
+        for (let i = 0; i < v.length; i++) {
+          if (breaks && v[i] === "\n") last = null;
+          if (!(v[i] || "").trim()) continue;
+          range.setStart(n, i);
+          range.setEnd(n, i + 1);
+          const r = range.getClientRects()[0];
+          if (!r || !(r.width > 0)) continue;
+          seen = true;
+          const p = last;
+          last = r;
+          if (!p || Math.abs(r.top - p.top) <= 0.5 && Math.abs(r.bottom - p.bottom) <= 0.5) continue;
+          if (bidi || r.bottom <= p.top || p.right - r.left > Math.min(r.width, p.width) / 2) return true;
+        }
+        return false;
+      }
+      if (n.nodeType !== 1) return false;
+      const e = n, tag = e.tagName.toLowerCase(), own2 = getComputedStyle(e);
+      if (own2.getPropertyValue("display").trim() === "none") return false;
+      if (tag === "br") {
+        last = null;
+        return false;
+      }
+      if (tag === "slot") return true;
+      return Array.from(e.childNodes).some((c) => wraps(c, own2));
+    };
+    return nodes.some((n) => wraps(n, style)) || !seen;
+  };
   const collapse = (s) => s.replace(/\s+/g, " ");
   const visible = (s) => {
     const v = s.getPropertyValue("visibility").trim();
@@ -819,7 +855,9 @@ function walkCapture(input) {
     const s = getComputedStyle(c);
     return s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0 || !visible(s);
   });
-  const drawnText = (e) => collapse(drawnChars(e, true, "\uE000")).replace(/ ? ?/g, "\n").trim();
+  const BR = "\uFDD0";
+  const broken = (s) => collapse(s).replace(/ ?\uFDD0 ?/g, "\n").trim();
+  const drawnText = (e) => broken(drawnChars(e, true, BR));
   const transparent = (c) => c === "transparent" || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
   const drawsShadow = (v) => {
     const t = v.trim();
@@ -1198,7 +1236,7 @@ function walkCapture(input) {
         const box = rangeBox(first, last);
         if (box) {
           const cutAt = cutAfter(e);
-          el.text = { rect: box.rect, lines: box.lines, mixed: e.children.length > 0 && mixedIn(e), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
+          el.text = { rect: box.rect, lines: box.lines, ...softWraps(nodes, cs) ? {} : { unwrapped: true }, mixed: e.children.length > 0 && mixedIn(e), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
@@ -1248,12 +1286,12 @@ function walkCapture(input) {
       if (!first || !last) return;
       const runShown = visible(own2);
       cut = from ? { ...from, before, passed: false } : null;
-      const text = collapse(nodes.map((n) => drawnChars(n, runShown, " ")).join("")).trim();
+      const text = broken(nodes.map((n) => drawnChars(n, runShown, BR)).join(""));
       cut = null;
       if (!text) return;
       const box = rangeBox(first, last, from, before);
       if (!box) return;
-      const out = { kind: "run", text, rect: box.rect, lines: box.lines };
+      const out = { kind: "run", text, rect: box.rect, lines: box.lines, ...softWraps(nodes, own2) ? {} : { unwrapped: true } };
       if (cutAfter(e) === 1 && box.lines === 1) {
         const r = e.getBoundingClientRect();
         const edge = r22(r.left + e.clientLeft + e.clientWidth - px(own2, "padding-right") + scrollX);
@@ -5360,7 +5398,7 @@ function captureSpec(doc) {
     const a = f.textAlign;
     return a === "center" || a === "-webkit-center" || a === "right" || a === "end" || a === "justify" || a === "start" && f.direction === "rtl";
   };
-  const textNode = (t, box, origin, inFlex, fill, at2, own2 = false) => {
+  const textNode = (t, box, origin, inFlex, fill, at2, own2 = false, keep = false) => {
     stats.texts++;
     if (t.mixed) approx("mixed-inline", at2);
     const n = { text: t.text, font: fontOf2(t.font, at2) };
@@ -5389,7 +5427,8 @@ function captureSpec(doc) {
       return n;
     }
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
-    const hug = single && !fill && !(!own2 && aligned(t.font) && box.w > t.rect.w + 1);
+    const tight = !keep && t.unwrapped === true && near(box.w, t.rect.w);
+    const hug = tight || single && !fill && (own2 || !aligned(t.font) || box.w <= t.rect.w + 1);
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
@@ -5551,9 +5590,10 @@ function captureSpec(doc) {
     delete n.x;
     delete n.y;
     if (!isEl(src)) return;
-    if (src.flexGrow > 0 && parent.flex.grow) n.grow = 1;
+    const hugs = isText && n.autoResize === "width_and_height";
+    if (src.flexGrow > 0 && parent.flex.grow && !(hugs && parent.flex.dir === "row")) n.grow = 1;
     const a = selfAlign(src, parent.flex, contentBox(parent.el), isText);
-    if (a) n.alignSelf = a;
+    if (a && !(hugs && a === "stretch")) n.alignSelf = a;
   };
   const collapsed = (outer) => {
     let el = outer;
@@ -5680,7 +5720,7 @@ function captureSpec(doc) {
     }
     if (parent && asText(el) && el.text) {
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
-      const n2 = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2);
+      const n2 = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2, false, inFlex && pf !== null && pf.wrap);
       pagePaths.set(n2, at2);
       if (el.opacity < 1) n2.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at2);
@@ -5696,7 +5736,7 @@ function captureSpec(doc) {
     const notes = [];
     let lay = el.media || !parent && doc.document ? none : layoutOf(el, at2, notes);
     const strokesIn = lay.layout !== null && el.border !== null && el.border.from === "border" && el.border.widths.some((w) => w > 0) && !(el.image && el.image.from === "screenshot" || el.backgroundImage && el.backgroundImage.from === "screenshot");
-    let self = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, "") } : null };
+    let self = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, ""), wrap: lay.layout?.flexWrap === "wrap" } : null };
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at2, notes);
     if (lay.layout && self.flex && !el.text && !el.media) {
       const flow = list.filter((c) => !outOfFlow(c));
@@ -7135,7 +7175,7 @@ async function captureWidth(browser, width, o) {
       return { widths, color, from, align: align === "outside" || align === "center" ? align : "inside" };
     };
     const runText = (r3, parent) => {
-      const t = { kind: "text", text: r3.text, rect: r3.rect, lines: r3.lines, font: fontOf2(parent), ...r3.cut !== void 0 ? { cut: r3.cut } : {} };
+      const t = { kind: "text", text: r3.text, rect: r3.rect, lines: r3.lines, ...r3.unwrapped ? { unwrapped: true } : {}, font: fontOf2(parent), ...r3.cut !== void 0 ? { cut: r3.cut } : {} };
       const m = r3.marker;
       const item = m ? parent.children.find((c) => c.kind === "el" && c.path === m.of) : void 0;
       if (!m || !item) return t;
@@ -7207,7 +7247,7 @@ async function captureWidth(browser, width, o) {
         else namedUnmapped[e.codeName] = (namedUnmapped[e.codeName] ?? 0) + 1;
       }
       if (e.text) {
-        el.text = { kind: "text", text: e.text.drawn ?? (str2(s.text) || ""), rect: e.text.rect, lines: e.text.lines, font: fontOf2(e), ...e.text.mixed ? { mixed: true } : {}, ...e.text.cut !== void 0 ? { cut: e.text.cut } : {} };
+        el.text = { kind: "text", text: e.text.drawn ?? (str2(s.text) || ""), rect: e.text.rect, lines: e.text.lines, ...e.text.unwrapped ? { unwrapped: true } : {}, font: fontOf2(e), ...e.text.mixed ? { mixed: true } : {}, ...e.text.cut !== void 0 ? { cut: e.text.cut } : {} };
         if (!el.text.text) el.text = null;
       }
       if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };

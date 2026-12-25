@@ -180,6 +180,8 @@ list of merged PRs.
     grows while it is scrolled, or is too long to finish, is noted in the report.
   - List markers, a textarea's line breaks, every background image of an element and text cut off with an ellipsis are
     kept. Text that starts beside an inline icon and wraps no longer lands on the icon.
+  - Text broken only by line breaks no longer wraps inside a word in Figma when a line fills its box exactly: it sizes to
+    its content there. Text the page wraps keeps its width. Text beside a block keeps its `<br>`s too.
   - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
