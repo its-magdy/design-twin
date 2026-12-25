@@ -140,7 +140,7 @@ const fadedOrClipped = (c: Candidate, spec: Pick<VerifySpec, "type">): boolean =
   (c.flags.opacity0 && c.flags.overlay !== true) || c.flags.clipped || (spec.type === "TEXT" && c.flags.collapsed);
 /** The specs whose tagged element is there but does not show — what an entrance fade looks like before it ran, so the probe
  *  gives these a moment (verify-probe.ts). */
-export const notShowing = (specs: readonly VerifySpec[], tagged: readonly Candidate[]): string[] => {
+export const notShowing = (specs: ReadonlyArray<Pick<VerifySpec, "nodeId" | "type" | "drawnState" | "unseen" | "opacity">>, tagged: readonly Candidate[]): string[] => {
   const byTag = new Map<string, Candidate[]>();
   for (const c of tagged) if (c.dt !== null && tagVisible(c)) getOrInit(byTag, c.dt, () => []).push(c);
   return specs.filter((s) => { const hits = byTag.get(s.nodeId); return hits !== undefined && !hits.some((c) => shows(c, s)); }).map((s) => s.nodeId);

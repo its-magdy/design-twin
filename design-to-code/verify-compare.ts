@@ -25,11 +25,11 @@ import type {
   MeasuredNode, MeasuredStyles, InferredRow, PageOverflowCoverage, PaintedBy, ProbeFrame, ReportBehaviour,
   ReportVisual, VerifyDelta, VerifyCoverageV2, VerifyInteraction, VerifyInteractionResult, VerifyMeasured, VerifyAgainst, VerifyReport, VerifyReportV2,
   VerifyRootFrame, VerifySpec, VerifyVerdict,
-} from "./types.ts";
+  Fader, Fades, MeasuredWrapper, VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
 import {
-  ASSET_IDENTITY, CHECK_ORDER, EXPECTATION_SCHEMA, PAD_SIDES, PROPERTIES, REPORT_SCHEMA, RULES, STYLE_KEYS, TEXT_BOX_HEIGHT, TOLERANCE, cssPx, fourSides, normColor, normFamily, num, oneStepColour, pctText, r2,
+  ASSET_IDENTITY, CHECK_ORDER, EXPECTATION_SCHEMA, PAD_SIDES, PROPERTIES, REPORT_SCHEMA, RULES, STYLE_KEYS, TEXT_BOX_HEIGHT, TOLERANCE, cssPx, fourSides, normColor, normFamily, num, oneStepColour, pctText, r2, wrappersOf
 } from "./verify-shared.ts";
 import type { CompareKind, Expectation, Property, PropertyShape, Rule } from "./verify-shared.ts";
 
@@ -55,6 +55,8 @@ const KNOWN_STYLE_KEYS = new Set([
   "placeholderSource",
   // who shares each edge of a collapsed table's cell (an optional key)
   "sharedEdges", "layersOver",
+  // what fades it from around (an optional key)
+  "fades",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
   "fontDrawn",
   // free text, never read for a judgement — tolerated on either level
@@ -382,6 +384,8 @@ const INTEGRITY_PHRASES = {
 interface CoverageNow {
   notMeasured: Array<{ nodeId: string }>; fieldsNotMeasured: Array<{ nodeId: string; field: string; why: string }>; unverifiable: Array<{ nodeId: string; field: string; why: string }>;
   specIds: Set<string>; absent: Set<string>; sameMeasured: boolean;
+  /** a previous finding about what fades a layer from around, or about a layer without a row, that nothing was read of this round */
+  fadesUnread?: (d: VerifyDelta) => boolean;
   /** nodes whose `placement` (derived from the box) could not be judged this round — absent = an input
    *  (x/y/width/height) was not reported or null (lost coverage), else one was reported but is not a number */
   placementGaps?: Map<string, { absent: boolean; why: string }>;
@@ -441,6 +445,7 @@ function deltaChanges(prev: VerifyDelta[], cur: VerifyDelta[], now: CoverageNow)
     }
     if (!now.specIds.has(d.nodeId)) continue; // the spec left the expectation: neither fixed nor lost
     if (unmeasuredNodes.has(d.nodeId)) { out.lostCoverage.push({ nodeId: d.nodeId, field: d.field, was: was(d), why: "the node was not measured this round" }); continue; }
+    if (now.fadesUnread?.(d)) { out.lostCoverage.push({ nodeId: d.nodeId, field: d.field, was: was(d), why: "how see-through it is was not read this round (is its data-dt-node still there?)" }); continue; }
     const gapRow = now.fieldsNotMeasured.find((g) => sameField(g, d));
     const absent = gapRow ? now.absent.has(`${gapRow.nodeId}\u0000${gapRow.field}`) : now.absent.has(k)
       || [...now.absent].some((a) => a.startsWith(`${d.nodeId}\u0000`) && fieldBase(a.slice(d.nodeId.length + 1)) === fieldBase(d.field));
@@ -491,7 +496,7 @@ const MEASURED_TOP_KEYS = {
   measuredAt: true, renderer: true, viewport: true, theme: true, artifacts: true, expectationSha256: true, mode: true, reason: true,
   nodes: true, components: true, interactions: true, consoleErrors: true, notMeasured: true, componentsMissing: true, probe: true,
   frame: true, frames: true, navigation: true, matchedByCensus: true, notes: true, runId: true, build: true, code: true,
-  tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true,
+  tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true, wrappers: true,
 } as const satisfies Record<keyof VerifyMeasured, true>;
 // (a hand-written probe's top-level `navEvents` object is its page-wide navigation log — the canonical key is
 // `navigation`; the per-interaction count lives on each interactions[] row, never up here)
@@ -566,8 +571,14 @@ interface CompareCtx extends MeasuredIndex {
   fontsNotDrawn: Map<string, { spec: VerifySpec; label: string; want: JsonValue; drawn: Set<string>; why: "loading" | "missing"; more: number }>;
   paintedVia: Array<{ nodeId: string; how: string }>; lineBoxWhyOf: Map<string, string>;
   gap: (spec: VerifySpec, field: string, why: string, absent?: boolean) => number;
-  push: (spec: VerifySpec, field: string, severity: DeltaSeverity, bad: Bad, extra?: Partial<VerifyDelta>) => number;
+  push: (spec: Pick<VerifySpec, "nodeId" | "name" | "path">, field: string, severity: DeltaSeverity, bad: Bad, extra?: Partial<VerifyDelta>) => number;
   plan: PlanBinding; folded: VerifyReportV2["folded"]; probeFrames: ProbeFrame[]; multiFrame: boolean; frameMeasured: (id: string) => boolean;
+  /** the design's own opacity of every layer, and the faded surroundings the walk read (fadesAround) */
+  designOpacity: ReadonlyMap<string, number>; faded: Surroundings[];
+  /** the page's layers without a row that paint nothing, by id, and the ones a measured layer is in (seenThrough) */
+  bareWrappers: ReadonlyMap<string, MeasuredWrapper>; holding: Set<string>;
+  /** expectation.wrappers by id, and every layer whose surroundings were read this round */
+  wrappers: ReadonlyMap<string, VerifyWrapper>; fadeRead: Set<string>;
   builtTexts: Map<string, string[]>; inputNotes: string[]; reopened: VerifyReportV2["waivers"]["reopened"]; unused: VerifyReportV2["waivers"]["unused"];
 }
 /** One measured spec as the checks read it: the measurement and how it was found, the styles compared (a drawn state's
@@ -654,6 +665,7 @@ export function compare(expectation: Expectation, measured: VerifyMeasured | nul
   const cx = compareCtx(expectation, measured || {}, opts || {});
   for (const spec of cx.specs) compareSpec(cx, spec);
   fontsNotDrawnRows(cx);
+  fadedRows(cx);
   const { pageNotes, rootF, pageOverflow } = pageOverflowOf(cx);
   typographyNotes(cx);
   const { measuredIdsNotInExpectation } = idsNotInExpectation(cx);
@@ -776,7 +788,7 @@ function compareCtx(expectation: Expectation, measured: VerifyMeasured, opts: Co
     if (absent) absentGaps.add(`${spec.nodeId}\u0000${field}`);
     return fieldsNotMeasured.push({ nodeId: spec.nodeId, name: spec.name, field, why });
   };
-  const push = (spec: VerifySpec, field: string, severity: DeltaSeverity, bad: Bad, extra?: Partial<VerifyDelta>): number => deltas.push(Object.assign({
+  const push = (spec: Pick<VerifySpec, "nodeId" | "name" | "path">, field: string, severity: DeltaSeverity, bad: Bad, extra?: Partial<VerifyDelta>): number => deltas.push(Object.assign({
     severity, nodeId: spec.nodeId, name: spec.name, ...ifDefined("path", spec.path), field,
     expected: bad.want, actual: bad.got, delta: bad.delta,
   }, extra));
@@ -803,7 +815,7 @@ function compareCtx(expectation: Expectation, measured: VerifyMeasured, opts: Co
   return {
     expectation, measured, opts, hiddenSet, legacy, specs, specById: new Map(specs.map((s) => [String(s.nodeId), s])), frameOf, byId, duplicateNodeIds, unknownKeys, keysSeen, expectedIds, viaSharedPath, probeWhy, deltas, notMeasured, fieldsNotMeasured, unverifiable, census,
       tally, fieldsChecked, assetsVerified: 0, assetsWrong: 0, assetsUnplaced: 0, nodesMeasured, nodesMatchedByComponentPath, fieldsReportedNull, matchedByCensus, typographyOn, matchKind, matchCapOf, absentGaps, placementGaps, undrawnStates, fontsNotDrawn: new Map(), paintedVia, lineBoxWhyOf, gap,
-      push, plan, folded, probeFrames, multiFrame, frameMeasured, builtTexts, inputNotes, reopened, unused,
+      push, designOpacity: designOpacities(expectation), faded: [], bareWrappers: bareWrappers(expectation, measured), holding: new Set(), wrappers: new Map(wrappersOf(expectation).map((w) => [w.nodeId, w])), fadeRead: new Set(), plan, folded, probeFrames, multiFrame, frameMeasured, builtTexts, inputNotes, reopened, unused,
   };
 }
 
@@ -1067,6 +1079,7 @@ function admit(a: At, want: JsonValue): Admitted | null {
 }
 /** every stated property of a measured node: counted, its element rules, admitted, compared */
 function checkProperties(cx: CompareCtx, n: NodeCtx): void {
+  const evenedOut = fadesAround(cx, n);
   for (const { p, s, want } of statedShapes(n.spec, n.isText)) {
     // Elements whose paint is pixels (an <img src="icon.svg">): the SVG's fill is unverifiable by this method, never not measured.
     if (p.pixels && (PIXEL_TAGS.has(n.tagLc) || n.m.fillSource === "img")) {
@@ -1085,14 +1098,171 @@ function checkProperties(cx: CompareCtx, n: NodeCtx): void {
     cx.tally(s.census, a.r.present);
     if (RULES.some((rule) => p.applies.includes(rule) && RULE[rule](a))) continue;
     const v = admit(a, want);
+    if (v && s.spec === "opacity" && evenedOut) { cx.fieldsChecked++; continue; }
     if (v) COMPARE[s.compare](a, want, v);
   }
   // A layer that paints nothing itself states no opacity (the export leaves out 1): built see-through, it fades all it holds.
   // (Not a native control: one at opacity 0 lies over the control drawn for it.)
-  const seen = n.spec.opacity === undefined && n.spec.unseen !== true && !n.spec.assetOnly && !n.isText && !/^(input|select|textarea)$/.test(n.tagLc) && !(n.state && n.measuredIn === "rest") ? cssPx(n.got.opacity) : null;
-  if (seen !== null && seen >= 0 && 1 - seen > TOLERANCE.opacity) {
+  const seen = n.spec.opacity === undefined && n.spec.unseen !== true && !n.isText && !/^(input|select|textarea)$/.test(n.tagLc) && !(n.state && n.measuredIn === "rest") ? cssPx(n.got.opacity) : null;
+  // (an exported file may hold the layer's own opacity already: then 1 is right too)
+  const full = n.spec.assetOpacity ?? 1;
+  if (seen !== null && seen >= 0 && 1 - seen > TOLERANCE.opacity && Math.abs(full - seen) > TOLERANCE.opacity && !evenedOut) {
     cx.fieldsChecked++;
-    cx.push(n.spec, "opacity", "medium", { want: 1, got: seen, delta: Number((1 - seen).toFixed(3)) }, { note: "the design draws this layer fully opaque; everything in it is faded", ...matchedByOf(n) });
+    cx.push(n.spec, "opacity", "medium", { want: full, got: seen, delta: Number(Math.abs(full - seen).toFixed(3)) }, { note: full === 1 ? "the design draws this layer fully opaque; everything in it is faded" : "the design fades this layer to another opacity", ...matchedByOf(n) });
+  }
+}
+
+// ---------------------------------------------------------------- see-through surroundings
+//
+// A layer is as faded as everything around it. Between a measured layer and the nearest measured layer it sits in (judged on
+// its own row) the page may have see-through elements the design has no layer for, or a layer without a row
+// (expectation.wrappers); the design may have faded layers the page has no element for. The two products are compared, and one
+// see-through element is one finding however many layers it fades.
+
+/** a layer's surroundings on both sides: `by` the page's see-through elements, `ids` the design's faded layers, `chain` all of the design's */
+interface Surroundings { of: Pick<VerifySpec, "nodeId" | "name" | "path">; by: Around[]; ids: string[]; chain: string[] }
+/** `holds`: the outermost layer without a row that is in it, around the one measured */
+type Around = Fader & { holds?: string;
+  /** no element of its own: the measured layer it sits in on the page, which the design does not have around it */
+  astray?: string };
+const near = (a: number, b: number): boolean => Math.abs(a - b) <= TOLERANCE.opacity;
+const pageFade = (by: readonly Fader[]): number => by.reduce((p, f) => p * f.opacity, 1);
+const designFade = (cx: CompareCtx, ids: readonly string[]): number => ids.reduce((p, id) => p * (cx.designOpacity.get(id) ?? 1), 1);
+/** probe-page's Fades, as the measured file holds it */
+const isFades = (x: unknown): x is Fades => isJsonObject(x) && (x.in === null || typeof x.in === "string") && Array.isArray(x.by)
+  && x.by.every((f: unknown) => isJsonObject(f) && typeof f.path === "string" && typeof f.tag === "string" && num(f.opacity) && f.opacity >= 0 && f.opacity <= 1);
+function designOpacities(e: Expectation): Map<string, number> {
+  return new Map([...(e.nodes || []).map((s) => [s.nodeId, s.opacity ?? s.assetOpacity ?? 1] as const), ...wrappersOf(e).map((w) => [w.nodeId, num(w.opacity) ? w.opacity : 1] as const)]);
+}
+/** the measured layers without a row that paint nothing: only what they hold shows how see-through they are */
+function bareWrappers(e: Expectation, measured: VerifyMeasured): Map<string, MeasuredWrapper> {
+  const paints = new Map(wrappersOf(e).map((w) => [w.nodeId, w.paints === true]));
+  return new Map((Array.isArray(measured.wrappers) ? measured.wrappers : []).filter((m) => m && paints.get(m.nodeId) === false && num(m.opacity) && isFades(m.fades)).map((m) => [m.nodeId, m]));
+}
+/** A layer's surroundings past every such layer around it, up to one that is judged by itself: its opacity may as well be on a
+ *  wrapper around it or on each layer in it. A text written into its element has that element's opacity as its own. */
+function seenThrough(cx: CompareCtx, fades: Fades): Omit<Fades, "by"> & { by: Around[] } {
+  let { in: inside, shared } = fades, by: Around[] = fades.by;
+  const passed = new Set<string>(); // (a hand-written file may name them in a ring)
+  for (;;) {
+    const w = inside === null || passed.has(inside) ? undefined : cx.bareWrappers.get(inside);
+    if (!w) break;
+    passed.add(w.nodeId);
+    cx.holding.add(w.nodeId);
+    by = [...by, ...(shared || w.opacity >= 1 ? [] : [{ path: w.path, tag: w.tag, opacity: w.opacity, dt: w.nodeId }]), ...w.fades.by.map((f) => ({ ...f, holds: w.nodeId }))];
+    inside = w.fades.in; shared = undefined;
+  }
+  return { in: inside, by: [...by], ...ifDefined("shared", shared) };
+}
+/** the layers of the design around one, nearest first, its frame last */
+function designChain(cx: CompareCtx, l: Pick<VerifySpec, "nodeId" | "ancestorIds" | "frameId">): string[] {
+  const root = l.frameId ?? cx.expectation.frame?.nodeId;
+  return [...(l.ancestorIds ?? []), ...(root !== undefined && root !== l.nodeId ? [root] : [])];
+}
+/** the layers judged by themselves around one that sits in the measured layer `inside`: that one, and what is around it */
+function judgedAround(cx: CompareCtx, inside: string | null): string[] {
+  const holder = inside === null ? undefined : cx.specById.get(inside) ?? cx.wrappers.get(inside);
+  return holder ? [holder.nodeId, ...designChain(cx, holder)] : [];
+}
+const fadedIds = (cx: CompareCtx, ids: string[], judged: readonly string[]): string[] => ids.filter((id) => !judged.includes(id) && (cx.designOpacity.get(id) ?? 1) !== 1);
+/** Is a measured layer as faded as designed — by itself, or with the elements around it — in `state` (at rest, when it was read
+ *  at rest only)? One that was not measured counts as designed. */
+function asDrawn(cx: CompareCtx, id: string, state: string): boolean {
+  const m = cx.byId.get(id), l = cx.specById.get(id), want = cx.designOpacity.get(id) ?? 1;
+  if (!m || !l) return true;
+  const st: MeasuredStyles = (state === "rest" ? undefined : m.states?.[state]) ?? m, s = isJsonObject(st.styles) ? st.styles : st, at = cssPx(s.opacity);
+  if (at === null || near(at, want)) return at !== null;
+  if (!isFades(s.fades)) return false;
+  const { in: inside, by } = seenThrough(cx, s.fades);
+  return near(at * pageFade(by), want * designFade(cx, fadedIds(cx, designChain(cx, l), judgedAround(cx, inside))));
+}
+/** Notes a layer's surroundings, the page's against the design's. True: they fade it otherwise than designed, and its own opacity
+ *  makes up for it (the design's group is at 50%, the build faded what is in it) — as faded as designed, so neither is a finding. */
+function surroundings(cx: CompareCtx, l: VerifySpec | VerifyWrapper, read: Fades, own: { want: number; got: number } | null, state = "rest"): boolean {
+  const { in: inside, by } = seenThrough(cx, read), chain = designChain(cx, l);
+  for (const id of [l.nodeId, ...chain]) cx.fadeRead.add(id);
+  // what the measured layer it sits in is, or sits in, itself is judged there
+  const judged = judgedAround(cx, inside), ids = fadedIds(cx, chain, judged);
+  // …but the design may not have it in there: then what fades that one fades this one too, undesigned. (Only where it is as faded
+  // as designed: otherwise that is a finding of its own.)
+  for (const id of judged.filter((x) => !chain.includes(x) && x !== l.nodeId)) {
+    const opacity = cx.designOpacity.get(id) ?? 1;
+    if (opacity < 1 && asDrawn(cx, id, state)) by.push({ path: `layer ${id}`, tag: "", opacity, astray: id });
+  }
+  const want = designFade(cx, ids), got = pageFade(by);
+  if (!near(want, got) && own && near(want * own.want, got * own.got)) return true;
+  if (ids.length || by.length) cx.faded.push({ of: l, by, ids, chain });
+  return false;
+}
+/** a measured layer's surroundings; true when its own opacity is not to be compared (surroundings, or a text that is written into another
+ *  layer's element, which is judged for both) */
+function fadesAround(cx: CompareCtx, n: NodeCtx): boolean {
+  const { spec, got } = n;
+  if (cx.expectation.wrappers === undefined || spec.unseen) return false;
+  // (a layer without a row around one drawn in a state is judged with it, in that state: at rest it may be waiting for the hover)
+  if (n.state && isFades(n.base.fades)) seenThrough(cx, n.base.fades);
+  if (!isFades(got.fades) || (n.state && n.measuredIn === "rest")) return false;
+  const control = /^(input|select|textarea)$/.test(n.tagLc), at = cssPx(got.opacity), want = spec.opacity ?? spec.assetOpacity ?? 1;
+  if (got.fades.shared && !cx.bareWrappers.has(got.fades.in ?? "")) {
+    surroundings(cx, spec, got.fades, null, n.measuredIn);
+    return want === 1 && !(control && cx.specById.get(got.fades.in ?? "")?.opacity === undefined);
+  }
+  return surroundings(cx, spec, got.fades, at === null || at < 0 || (control && spec.opacity === undefined) ? null : { want, got: at }, n.measuredIn);
+}
+/** The findings: the layers without a row that are see-through themselves, then what fades the measured layers from around. */
+function fadedRows(cx: CompareCtx): void {
+  const { wrappers } = cx;
+  const finding = (of: Surroundings["of"], field: string, want: number, got: number, note: string): void => {
+    cx.fieldsChecked++;
+    const r3 = (v: number): number => Number(v.toFixed(3));
+    cx.push(of, field, "medium", { want: r3(want), got: r3(got), delta: r3(Math.abs(want - got)) }, { note });
+  };
+  // (the inner ones first: they mark the ones they are in as judged through them)
+  for (const m of Array.isArray(cx.measured.wrappers) ? [...cx.measured.wrappers].reverse() : []) {
+    const w = m && wrappers.get(m.nodeId);
+    // (what it holds was measured: judged there)
+    if (!w || cx.hiddenSet.has(m.nodeId) || cx.holding.has(m.nodeId) || !num(m.opacity) || !isFades(m.fades)) continue;
+    const want = w.opacity ?? 1, own = /^(input|select|textarea)$/.test(m.tag) ? null : { want, got: m.opacity };
+    if (surroundings(cx, w, m.fades, own) || !own) continue;
+    cx.fadeRead.add(w.nodeId);
+    if (near(want, m.opacity)) cx.fieldsChecked++;
+    else finding(w, "opacity", want, m.opacity, want === 1 ? "the design draws this layer fully opaque; everything in it is faded" : "it fades everything in it");
+  }
+  // What is right on both sides is settled; then the fewest surroundings first: what is settled or reported there is taken out of
+  // the ones further in.
+  const told = { by: new Set<string>(), ids: new Set<string>() }, asDesigned = (s: Surroundings): boolean => near(designFade(cx, s.ids), pageFade(s.by));
+  // A design layer found with its own element is judged against that one first, once, and leaves both sides.
+  const designed = (f: Around): number => cx.designOpacity.get(f.dt ?? "") ?? 1;
+  const faded = cx.faded.map((s): Surroundings => {
+    const all = s.by.filter((f) => f.dt !== undefined && s.ids.includes(f.dt)), own = asDesigned(s) ? all.filter((f) => near(f.opacity, designed(f))) : all;
+    for (const f of own) if (!near(f.opacity, designed(f)) && !told.by.has(f.path)) {
+      told.by.add(f.path);
+      finding(wrappers.get(f.dt ?? "") ?? s.of, "opacity", designed(f), f.opacity, `what is in this layer is not as see-through as designed — on the page <${f.tag}> (${f.path})`);
+    }
+    return own.length ? { ...s, by: s.by.filter((f) => !own.includes(f)), ids: s.ids.filter((id) => !own.some((f) => f.dt === id)) } : s;
+  });
+  const right = faded.filter(asDesigned);
+  for (const s of faded.filter((x) => !asDesigned(x)).sort((a, b) => a.by.length + a.ids.length - b.by.length - b.ids.length)) {
+    let { by, ids } = s;
+    for (const r of right) if (r.by.every((f) => by.some((x) => x.path === f.path)) && r.ids.every((id) => ids.includes(id))) {
+      by = by.filter((f) => !r.by.some((x) => x.path === f.path)); ids = ids.filter((id) => !r.ids.includes(id));
+    }
+    by = by.filter((f) => !told.by.has(f.path)); ids = ids.filter((id) => !told.ids.has(id));
+    const want = designFade(cx, ids), got = pageFade(by);
+    if (near(want, got)) { if (by.length || ids.length) right.push({ ...s, by, ids }); continue; }
+    for (const f of by) told.by.add(f.path);
+    for (const id of ids) told.ids.add(id);
+    // named by the design's layer without a row, when there is one; else by the first layer it fades
+    // (one the design does not have around it is not to blame: the layer in it is)
+    const around = (id: string | undefined): VerifyWrapper | undefined => (id !== undefined && s.chain.includes(id) ? wrappers.get(id) : undefined);
+    const layer = [...by.map((f) => f.dt), ...ids].map(around).find((w) => w !== undefined);
+    const of = layer ?? around(by[0]?.holds) ?? s.of;
+    const inIt = faded.filter((o) => o !== s && !asDesigned(o) && (by.length ? o.by.some((f) => by.some((x) => x.path === f.path)) : o.ids.some((id) => ids.includes(id)))).length;
+    const more = inIt ? ` (and ${inIt} more)` : "", nameOf = (id: string): string => `${(cx.specById.get(id) ?? wrappers.get(id))?.name ?? id} (${id})`;
+    const page = by.map((f) => f.astray !== undefined ? `it sits in ${nameOf(f.astray)} at opacity ${f.opacity}, which the design does not have around it` : `<${f.tag}> at opacity ${f.opacity} (${f.path})`).join(", ");
+    const design = ids.map((id) => `${nameOf(id)} at ${cx.designOpacity.get(id) ?? 1}`).join(", ");
+    finding(of, layer ? "opacity" : "opacity (inherited)", want, got,
+      `${layer ? `what is in this layer is not as see-through as designed: '${s.of.name}'${more}` : `not this layer's own opacity: it${more} is faded by what is around it`} — on the page ${page || "nothing around it is see-through"}; in the design ${design || "nothing is"}`);
   }
 }
 
@@ -2215,7 +2385,7 @@ function againstOf(cx: CompareCtx, g: Pick<Graded, "pageOverflow" | "probeIdenti
       probeChanged: prevSha === null && curSha === null ? null : prevSha !== curSha,
       expectationChanged: prevExp && opts.expectationSha256 ? prevExp !== opts.expectationSha256 : null,
       ...(Array.isArray(prev.deltas) ? { deltas: deltaChanges(prev.deltas, deltas,
-        { notMeasured, fieldsNotMeasured, unverifiable, notComparable: expectation.notComparable || [], specIds: new Set(specs.map((sp) => String(sp.nodeId))), absent: absentGaps, placementGaps, pageOverflow,
+        { notMeasured, fieldsNotMeasured, unverifiable, notComparable: expectation.notComparable || [], specIds: new Set([...specs, ...cx.wrappers.values()].map((sp) => String(sp.nodeId))), fadesUnread: (d) => (d.field === "opacity (inherited)" || cx.wrappers.has(d.nodeId)) && !cx.fadeRead.has(d.nodeId), absent: absentGaps, placementGaps, pageOverflow,
         sameMeasured: !!(opts.measuredSha256 && prev.inputs && prev.inputs.measuredSha256 === opts.measuredSha256) }) } : {}),
       // unknown when either side's hash is partial (bodies left out) — never "the same build" on a partial hash
       sameBuild: prevBuild && buildNow && !prevBuild.unhashed && !buildNow.unhashed ? prevBuild.assetsSha256 === buildNow.assetsSha256 : null,
