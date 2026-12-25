@@ -147,6 +147,10 @@ list of merged PRs.
   - A brand named like the collection it extends no longer puts its values into that collection's native type.
   - If your file has such brands, generate the tokens again: `--check` compares only the catalog, so it still calls the
     old files current. Files for brands with different names do not change.
+- The change report (`design-diff.ts`, used by `sync-design`) no longer says "Nothing changed" when one of two library
+  brands with the same name changes. It compares such brands by key and names the one that changed, as in
+  `Brand (key 1a2b3c4d…) / Sun: 5 → 6`. It also no longer lists a change when only the order of the two brands differs.
+  Reports for brands with different names do not change.
 - A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
   first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
   result carries the same lines in `wrote.warnings`.
