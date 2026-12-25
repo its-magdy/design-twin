@@ -1387,6 +1387,8 @@ function model(designSystem, warnings, opts) {
   const brands = brandsOf(designSystem);
   const typeNames = /* @__PURE__ */ new Set();
   const out = [];
+  const emitted2 = /* @__PURE__ */ new Set();
+  const twinTypes = [];
   for (const c of collections) {
     const brand = c.extended === true, brandTag = brand ? brands.tag(c.name, c.key) : void 0;
     const namesake = collections.some((o) => o.name === c.name && o.extended === true !== brand);
@@ -1406,6 +1408,7 @@ function model(designSystem, warnings, opts) {
     let type = `${typeBase}Tokens`;
     for (let n = 2; typeNames.has(type); n++) type = `${typeBase}Tokens${n}`;
     typeNames.add(type);
+    if (twins.length) twinTypes.push({ name: c.name, type });
     if (!mine.length || firstModeName === void 0) continue;
     const ids = /* @__PURE__ */ new Set();
     const fields = [];
@@ -1506,9 +1509,10 @@ function model(designSystem, warnings, opts) {
     };
     const modes = [modeOf(firstModeName), ...otherModeNames.map(modeOf)];
     const defMode = modes.find((m) => m.name === String(c.default)) ?? modes[0];
+    if (!brand) emitted2.add(c.name);
     out.push({ name: brands.label(c.name, brand ? c.key : void 0), type, modes, default: defMode.name, defaultId: defMode.id, fields });
   }
-  return out;
+  return { cols: out, taken: /* @__PURE__ */ new Set([...out.map((c) => c.type), ...twinTypes.filter((u) => emitted2.has(u.name)).map((u) => u.type)]) };
 }
 var finite = (x) => typeof x === "number" && Number.isFinite(x);
 function lenOf(spec) {
@@ -1785,8 +1789,7 @@ function m3Plan(cols, warnings) {
   }
   return plans[0] ?? null;
 }
-function freeTypeName(base, cols) {
-  const taken = new Set(cols.map((c) => c.type));
+function freeTypeName(base, taken) {
   let name = `${base}Tokens`;
   for (let n = 2; taken.has(name); n++) name = `${base}Tokens${n}`;
   return name;
@@ -2379,9 +2382,9 @@ function toNative(designSystem, platform, opts) {
   const p = platformOf(platform);
   if (!p) throw new Error(`unknown native platform "${String(platform)}" \u2014 use one of: ${Object.keys(PLATFORMS).join(", ")}`);
   const warnings = [];
-  const cols = model(designSystem, warnings, opts);
-  const textType = freeTypeName("Typography", cols);
-  const effectType = freeTypeName("Effect", cols);
+  const { cols, taken } = model(designSystem, warnings, opts);
+  const textType = freeTypeName("Typography", taken);
+  const effectType = freeTypeName("Effect", taken);
   const styles = {
     text: textModel(opts && opts.textStyles, designSystem, textType, warnings),
     textType,
