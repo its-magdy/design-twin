@@ -32,7 +32,8 @@ const watched: Watched[] = [];
 // Library styles seen (stable ids): a delete's event has no style to ask, so one of these is known by its id alone.
 const libraryStyles = new Set<string>();
 // The file's own styles seen created or deleted this session, by stable id, and whether the records say each one exists.
-// Figma often sends no event when Undo removes a new style (seen live), so getChanges checks these against the file.
+// Figma often sends no event when Undo removes a new style, or a stray change after its delete (both seen live), so
+// getChanges checks these against the file.
 // `seq`: that of its last record, to tell an event that came during a check.
 interface StyleState { exists: boolean; seq: number; styleType?: string }
 const styleStates = new Map<string, StyleState>();

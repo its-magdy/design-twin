@@ -303,6 +303,21 @@ export const cases: Case[] = [{
     ok("Figma's own delete event is always recorded", real.changes.map((x) => x.type + " " + x.origin).join() === "delete local" && styles(await changes(w)).transient === 1);
   },
 }, {
+  // The other thing Undo sends (seen live): a delete, then a change of [name] with no style, which read as "it is back".
+  name: "a delete followed by a stray change: the style is gone all the same",
+  async run() {
+    const { w, st, on, off } = styleFile();
+    on(st);
+    w.events.styleChanges([styleEvent("STYLE_CREATE", "aa", 1, st)]);
+    const made = await changes(w);
+    off(st);
+    w.events.styleChanges([styleEvent("STYLE_DELETE", "aa", 2), styleEvent("STYLE_PROPERTY_CHANGE", "aa", 2, undefined, ["name"])]);
+    const since = await changes(w, { since: made.cursor });
+    ok("since the create: deleted, not changed", styles(since).deleted.map((x) => x.id).join() === "S:aa," && styles(since).changed.length === 0);
+    const all = styles(await changes(w));
+    ok("over the whole session: not created", all.created.length === 0 && all.transient === 1);
+  },
+}, {
   name: "Redo brings the style back: listed as created again, with an event or without, and a later real delete is listed",
   async run() {
     for (const event of [false, true]) {
