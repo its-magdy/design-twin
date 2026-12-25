@@ -15,8 +15,8 @@
 // A selector list with :root and a theme selector (`:root, [data-theme="light"]`) names the default mode.
 //
 // What (cssTokenValue): `var(--x)` is an alias of x (a fallback is not read); hex, rgb(), hsl(), hwb(), oklab(),
-// oklch(), color(srgb …), a named colour and `transparent` are a colour (sRGB hex; an oklab or oklch colour outside sRGB
-// is clipped, and said); px, rem and em are a dimension; a bare number a number; a quoted string or words a string
+// oklch(), color(srgb …), a named colour and `transparent` are a colour (sRGB hex; an oklab, oklch or color(srgb …)
+// colour outside sRGB is clipped, and said); px, rem and em are a dimension; a bare number a number; a quoted string or words a string
 // (a font list's first family). Anything else (calc(), a shorthand of several parts, another unit, a colour space other
 // than sRGB, light-dark(), a CSS-wide keyword) is a reason, never a value.
 //
@@ -528,6 +528,13 @@ function oklabRgb(L: number, a: number, b: number): [number, number, number] {
   return [gamma(lin[0] ?? 0), gamma(lin[1] ?? 0), gamma(lin[2] ?? 0)];
 }
 
+/** The note on a colour hexOf clips: a channel outside 0 to 1 by more than half an 8-bit step (less is a conversion's
+ *  rounding, which the hex does not show). */
+function clippedNote(rgb: readonly number[], fn: string): string | undefined {
+  const EPS = 0.5 / 255;
+  return rgb.some((ch) => ch < -EPS || ch > 1 + EPS) ? "its " + fn + " colour is outside sRGB; it was clipped to the nearest sRGB channels" : undefined;
+}
+
 /** A colour function's arguments: three components, and the alpha (after `/`, or a legacy fourth). */
 function colorArgs(inner: string): { c: string[]; alpha: string | undefined } | null {
   const [main = "", alpha, ...more] = inner.split("/");
@@ -591,10 +598,10 @@ export function cssColor(raw: string): { hex: string; note?: string } | { bad: s
       a = C * Math.cos(H); b = C * Math.sin(H);
     }
     rgb = oklabRgb(L, a, b);
-    const EPS = 0.5 / 255;
-    if (rgb.every((ch) => Number.isFinite(ch)) && rgb.some((ch) => ch < -EPS || ch > 1 + EPS)) note = "its " + name + "() colour is outside sRGB; it was clipped to the nearest sRGB channels";
+    note = clippedNote(rgb, name + "()");
   } else {
     rgb = [component(c0, 1), component(c1, 1), component(c2, 1)];
+    note = clippedNote(rgb, "color(srgb …)");
   }
   if (!rgb.every((ch) => Number.isFinite(ch))) return bad;
   const hex = hexOf(rgb[0], rgb[1], rgb[2], alpha);
@@ -615,9 +622,22 @@ function familyOf(s: string): string | null {
   return WORDS_RE.test(t) ? t.replace(/\s+/g, " ") : null;
 }
 
-/** `v` with every quoted string emptied (`"a;b"` → `""`), to look for syntax outside them. */
+/** `v` with every quoted string emptied (`"a;b"` → `""`), to look for syntax outside them. One scan, so linear: an
+ *  escaped quote outside a string (`\"`) starts none. A string never closed is kept as it is. */
 function outsideStrings(v: string): string {
-  return v.replace(/"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'/g, "\"\"");
+  let out = "", from = 0;
+  for (let k = 0; k < v.length; k++) {
+    const quote = v.charAt(k);
+    if (quote === "\\") { k++; continue; }
+    if (quote !== "\"" && quote !== "'") continue;
+    let e = k + 1;
+    while (e < v.length && v.charAt(e) !== quote) e += v.charAt(e) === "\\" ? 2 : 1;
+    if (e >= v.length) break;
+    out += v.slice(from, k) + "\"\"";
+    from = e + 1;
+    k = e;
+  }
+  return out + v.slice(from);
 }
 /** The value as one whole `var(--name[, fallback])` (its `)` the value's last character), or null when it is not one;
  *  a `var(` whose name cannot be read is a reason. */
@@ -652,8 +672,9 @@ export function cssTokenValue(raw: string): CssValue {
     if ("bad" in alias) return alias;
     return alias.fallback !== undefined ? { alias: alias.name, note: "its var() fallback (" + shown(alias.fallback) + ") is not seeded; the alias is" } : { alias: alias.name };
   }
-  if (/[{}]/.test(outsideStrings(v))) return { bad: "a value holding a {} block (" + shown(v) + "); a Figma variable holds one colour, number or string" };
-  if (/\bvar\(/i.test(outsideStrings(v))) return { bad: "a value that mixes var() with more (calc(), a shorthand, a colour function…): a Figma variable holds one value or one alias (" + shown(v) + ")" };
+  const bare = outsideStrings(v);
+  if (/[{}]/.test(bare)) return { bad: "a value holding a {} block (" + shown(v) + "); a Figma variable holds one colour, number or string" };
+  if (/\bvar\(/i.test(bare)) return { bad: "a value that mixes var() with more (calc(), a shorthand, a colour function…): a Figma variable holds one value or one alias (" + shown(v) + ")" };
   const lower = v.toLowerCase();
   if (CSS_WIDE.has(lower)) return { bad: "'" + v + "' is a CSS-wide keyword, not a value" };
   const color = cssColor(v);

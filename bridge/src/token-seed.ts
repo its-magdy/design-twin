@@ -298,7 +298,9 @@ function parseDimension(v: unknown): Parsed<number> {
   if (isNum(v)) n = v;
   else if (isObj(v)) { n = own(v, "value"); unit = own(v, "unit"); }
   else if (typeof v === "string") {
-    const m = /^\s*(-?(?:\d+\.?\d*|\.\d+))\s*(px|rem|em)?\s*$/.exec(v);
+    // Trimmed first, and `\d+(?:\.\d*)?` rather than `\d+\.?\d*`: one way to split a run of digits or of white space, so
+    // a long bad value is read in linear time.
+    const m = /^(-?(?:\d+(?:\.\d*)?|\.\d+))\s*(px|rem|em)?$/.exec(v.trim());
     if (m) { n = Number(m[1]); unit = m[2] || "px"; }
   }
   if (!isNum(n)) return { bad: "not a dimension: " + shownValue(v) };

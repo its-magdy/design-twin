@@ -359,6 +359,10 @@ list of merged PRs.
   - An sRGB colour with a component outside 0 to 1 (`[255, 0, 0]`, say) is listed in `unmapped` with the reason, as one
     with such an alpha already was. It was seeded as another colour without a word. A rounding error past 0 or 1 is
     still read.
+  - A CSS `color(srgb …)` with a channel outside 0 to 1 (`color(srgb 1.2 0 0)`) is listed in `partly` as clipped, as an
+    `oklch()` or `oklab()` colour outside sRGB already was. It was clipped without a word.
+  - A very long dimension written as a string (thousands of digits or spaces) in a JSON token file, and a CSS value with
+    thousands of escaped quotes, no longer take seconds to read.
 - `dtwin seed` reads Code Connect batch files (`*.figma.batch.json`), in both forms Figma documents. Before, it skipped them
   without a word. It also warns about what it could not use: a batch file or entry that is broken, another Code Connect
   file it could not understand, and a mapping it left out (no component name, or a name another component has).

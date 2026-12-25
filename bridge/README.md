@@ -1653,8 +1653,8 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   browser's cascade would give an element in that mode (`!important`, then `@layer` order, a layer's own declarations
   after its sublayers', then specificity, so `:root` over `html`, then the later one), and `partly` says so when the values differ. A `\r\n` file reads like a
   `\n` one. Values: `var(--x)` is an alias of `x` (a fallback is not read, and said); hex, `rgb()`,
-  `hsl()`, `hwb()`, `oklab()`, `oklch()`, `color(srgb …)`, a named colour and `transparent` are a colour (an `oklab`
-  or `oklch` colour outside sRGB is clipped, and said); px, rem and em are a dimension (rem and em count 16 px); a
+  `hsl()`, `hwb()`, `oklab()`, `oklch()`, `color(srgb …)`, a named colour and `transparent` are a colour (an `oklab`,
+  `oklch` or `color(srgb …)` colour outside sRGB is clipped, and `partly` says so); px, rem and em are a dimension (rem and em count 16 px); a
   bare number is a number; a quoted string or plain words are a string (a font stack's first family, and said).
   Listed in `unmapped` with the reason: `calc()` and any other value the browser works out, a value that mixes `var()`
   with more, a shorthand of several parts (a shadow, a border), another unit (`%`, `vh`, `ms`), `lab()`, `lch()` and
