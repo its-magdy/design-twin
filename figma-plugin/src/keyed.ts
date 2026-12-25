@@ -23,7 +23,7 @@
 //
 // A component spec (a COMPONENT or COMPONENT_SET root) is keyed by its name (component-build.ts): the one local component
 // of that name a write made is its earlier result. A set's variants pair by handle, name, then order (tree-diff.ts), so a
-// renamed variant keeps its node; every rename is a patch, so it lands before a new variant is built. Its property
+// renamed variant keeps its node; all are renamed in one step, before a new variant is built (variant-names.ts). Its property
 // definitions and its layers' wiring are brought to the new spec too: each reference that goes is unwired before the
 // patches (unwireGoing), a field that stays bound is never patched (it follows the property's default), definitions are
 // added and edited and new references wired after the builds (syncComponent), and a definition the spec drops is
@@ -54,6 +54,7 @@ import { idLike } from "../../bridge/src/place-spec.ts";
 import { followersOf, mainComponentOf } from "./sources";
 import { intoLocked, lockedAround, refuseIntoLocked, stillUnlocked } from "./locks";
 import { layersTaken } from "./session";
+import { renameVariants, variantNamesProblem, type VariantNames } from "./variant-names";
 
 /** A createTree op that updates the result its key names. */
 export interface KeyedUpdate {
@@ -74,6 +75,8 @@ export interface KeyedUpdate {
   strayed: string[];
   /** the frame each node of the result was in when the update was planned, by id */
   frames: ReadonlyMap<string, string>;
+  /** a set's variants as this update renamed them, once it has (variant-names.ts) */
+  names?: VariantNames;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -347,6 +350,8 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       if (f) bad(what + ": " + label(r) + " is no longer in the spec, but it holds " + label(f) + ", which this " + (comp ? "component's spec" : "key") + " did not build; move that layer out, or keep the node in the spec");
     }
     for (const m of lockProblems(plan)) bad(what + ": " + m);
+    const unreadable = variantNamesProblem(root, plan);
+    if (unreadable !== null) bad(what + ": " + unreadable);
     // A component: its definitions and its layers' wiring planned first, so a patch never writes a field that stays bound
     // to a property (its text or visibility follows the property's default instead; Figma refuses the write).
     const owner = root;
@@ -596,6 +601,8 @@ export async function keyedImpact(ops: readonly WriteOp[], bound: ReadonlyMap<nu
       const defs = comp && root.type !== "FRAME" ? planDefs(root, old.spec, checked.expanded, plan.kept, null, () => {}) : null;
       if (defs) { defs.wiring = planWiring(defs, plan.kept); leaveBound(plan, defs); }
       const locks = [...strays(old, checked.expanded, plan).lost, ...lockProblems(plan)];
+      const unreadable = variantNamesProblem(root, plan);
+      if (unreadable !== null) locks.push(unreadable);
       for (const n of updatedNodes(plan, defs)) updates(n);
       for (const id of changedBy(plan, key)) if (!own(id)) ids.add(id);
       // A component spec's own instances are counted by its step (component-build.ts componentImpact).
@@ -853,6 +860,13 @@ function restamp(stamps: Plan<SceneNode>["stamps"], key: string, changes: Change
   for (const s of stamps) stampNode(s.ref, key, s.spec);
 }
 
+/** A variant's patch once its name is set; none when it set nothing else. */
+function withoutName(p: PatchTarget): PatchTarget | undefined {
+  const set = { ...p.set };
+  delete set.name;
+  return Object.keys(set).length ? { ...p, set } : undefined;
+}
+
 /**
  * Apply a planned update: every change it makes goes onto `changes` as it lands, so the batch can put all of it back.
  * `consent` is checked before each step and after each await. The nodes to remove are left to the batch (removalsOf).
@@ -866,9 +880,12 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   // A component: every reference that goes away is unwired before the patches (so they can write those fields).
   if (u.component) stillAsShown(u.root);
   const unwired = u.component ? unwireGoing(u.component.defs, consent, changes) : [];
+  // …and a set's variants are renamed together, before anything else of them (variant-names.ts).
+  const names = u.component ? renameVariants(u.root, plan, consent, changes) : null;
+  if (names) u.names = names;
   if (u.component) asLeft(u.root);
   for (const [i, up] of plan.updates.entries()) {
-    const p = u.patches.get(i);
+    const p = u.patches.get(i) && names && names.renamed.has(up.ref) ? withoutName(u.patches.get(i) as PatchTarget) : u.patches.get(i);
     stillInDocument(up.ref);
     // The clip as it was goes to the patch too: its put-back comes before this one's (the Changes go back last first),
     // and the patch's paints and effects must go back over the old clip (patch.ts clipWas).

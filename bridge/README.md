@@ -1700,7 +1700,9 @@ component by name, key or id), and sending the same name again updates the one c
 place, through the keyed re-send (same ids, so its instances follow): variants pair with the old ones by a row's
 `handle`, then exact name, then order, so a changed value or a column added, renamed or dropped renames them in place;
 only a dropped row's variant is removed (the reply's `warnings` and the dry run say how many instances it leaves
-without a main component). Property definitions are added, edited or deleted where the new spec differs from the last
+without a main component). Figma cannot read a set whose variants name different properties, or two of which have the
+same values. So a new name that would not go with a variant the spec did not make, or with a property renamed in Figma,
+is refused before anything runs, and the variant is named: give the set and the spec the same columns, then send again. Property definitions are added, edited or deleted where the new spec differs from the last
 one, and layers whose wiring changed are wired again. What the designer changed of them by hand stays: a default or
 suggestions the new spec does not change, a new name, a property they added. `warnings`, the dry run and the review card
 say what was kept. A wired text's `text` (or a wired layer's `hidden`) must match its property's default, and
