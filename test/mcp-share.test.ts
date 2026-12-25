@@ -11,6 +11,7 @@ import { DTWIN, startChild, startMcp } from "./children.ts";
 import { fakePlugin } from "./fake-plugin.ts";
 import * as daemon from "../bridge/src/daemon.ts";
 import { addressAt } from "./bridge-settings.ts";
+import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
 import { check, report } from "./assert.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -60,14 +61,15 @@ void (async () => {
   const docDir = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-share-doctor-"));
   const doc = startChild([DTWIN, "doctor", "--wait", "120"], { cwd: docDir, env });
   check("doctor --wait says it waits on the running bridge", await doc.waitFor(/waiting up to 120s .* to connect to the daemon/, 20_000, { stream: "stdout" }));
-  const plugin = fakePlugin(8789, { token: env.FIGMA_BRIDGE_TOKEN, hello: { instanceId: "fig-1", file: "Sample App" } });
+  const plugin = fakePlugin(8789, { token: env.FIGMA_BRIDGE_TOKEN, hello: { instanceId: "fig-1", file: "Sample App", pluginVersion: BRIDGE_VERSION } });
   await plugin.opened;
   check("…and ends when a plugin joins, naming its file, long before the limit",
-    await until(() => doc.exit(), 30_000) && /^. Figma plugin: connected \(through the daemon\): Sample App/m.test(doc.stdout()));
+    await until(() => doc.exit(), 30_000) && /^✓ Figma plugin: connected \(through the daemon\): Sample App/m.test(doc.stdout()));
+  check(`…with exit 0 (got ${doc.exit()?.code}: ${doc.stdout().split("\n").filter((l) => l.startsWith("✗")).join(" | ")})`, doc.exit()?.code === 0);
   doc.kill();
   plugin.stop();
   b.send({ id: 4, method: "tools/call", params: { name: "figma_status", arguments: {} } });
-  check("…leaving both sessions as they were", await until(() => b.reply(4)) && a.code === undefined && b.code === undefined);
+  check("…leaving both sessions as they were", await until(() => b.reply(4)) && !/"isError":true/.test(b.reply(4) ?? "") && a.code === undefined && b.code === undefined);
   fs.rmSync(docDir, { recursive: true, force: true });
 
   a.proc.kill();

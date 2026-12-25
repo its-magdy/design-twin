@@ -3902,6 +3902,15 @@ void (async () => {
   await new Promise<void>((r) => httpSrv.listen(0, "127.0.0.1", r));
   const httpProbe = await doctor.probePort((httpSrv.address() as AddressInfo).port);
   ok("[doctor] probePort: a plain HTTP server is identified as not-a-bridge", httpProbe.free === false && httpProbe.holder === "http");
+  // A server whose body never ends: the probe lets go of it, or doctor's process would never exit.
+  let streamClosed = false;
+  const streamSrv = http.createServer((_q, s) => { s.on("close", () => { streamClosed = true; }); s.write("x"); });
+  await new Promise<void>((r) => streamSrv.listen(0, "127.0.0.1", r));
+  await doctor.probePort((streamSrv.address() as AddressInfo).port);
+  for (const t = Date.now(); !streamClosed && Date.now() - t < 5000;) await sleep(20);
+  ok("[doctor] probePort: a response that never ends is dropped once its status is read", streamClosed);
+  streamSrv.closeAllConnections();
+  streamSrv.close();
   const freed = (httpSrv.address() as AddressInfo).port;
   await new Promise<void>((r) => httpSrv.close(() => r()));
   ok("[doctor] probePort: a free port is free, and the probe leaves nothing listening",

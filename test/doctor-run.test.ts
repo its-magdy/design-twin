@@ -113,8 +113,10 @@ console.log("\ndoctor.run — --wait while a daemon holds the bridge (#404):");
   check("nobody in time: a failure (exit 1) naming the limit", nobody.r.ok === false && nobody.plugin?.status === "fail" && /within 7s/.test(nobody.plugin.detail) && (nobody.plugin.next ?? "").includes(PLUGIN_MENU));
   const stopped = await runWith({ holding: none, daemon: { status: null, port: { free: true } } });
   check("the daemon stopped meanwhile: a failure saying that", stopped.r.ok === false && /daemon stopped while/.test(stopped.plugin?.detail ?? "") && /run doctor again/.test(stopped.plugin?.next ?? ""));
+  check("…and the daemon and port checks say it too, once each", /none running/.test(stopped.byId("daemon")?.detail ?? "") && /is free/.test(stopped.byId("port")?.detail ?? "")
+    && stopped.r.checks.filter((c) => c.id === "daemon" || c.id === "port").length === 2);
   const taken = await runWith({ holding: none, daemon: { status: null, port: { free: false, holder: "http", detail: "an HTTP server, answered 200" } } });
-  check("…and another program took its port: said", taken.plugin?.status === "fail" && /another program took its port .*answered 200/.test(taken.plugin.detail));
+  check("…and another program took its port: said", taken.plugin?.status === "fail" && /another program took its port .*answered 200/.test(taken.plugin.detail) && taken.byId("port")?.status === "fail");
   const mute = await runWith({ holding: none, daemon: { status: null, port: { free: false, holder: "unknown" } } });
   check("a daemon that no longer answers: a failure saying that", mute.plugin?.status === "fail" && /within 7s, and the daemon no longer answers/.test(mute.plugin.detail));
   const already = await runWith({ holding: daemonAt({ pluginConnected: true, clients: [current("App")] }) });

@@ -50,7 +50,7 @@ import type { ClientRow } from "./server-core.ts";
 import { exitCli } from "./stdio.ts";
 import { readSettings } from "./settings.ts";
 import type { BridgeSettings, SettingsResult } from "./settings.ts";
-import { bridgeObserver, probePlugin, probePort } from "./bridge-observer.ts";
+import { bridgeObserver, daemonGone, probePlugin, probePort } from "./bridge-observer.ts";
 import type { BadToken, BridgeObserver, DaemonWait, PortProbe } from "./bridge-observer.ts";
 import { presence } from "./presence.ts";
 import { pasteToken, pickClient, runPlugin } from "./hints.ts";
@@ -525,6 +525,11 @@ async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, ob
         const waited = await look.awaitDaemon(waitSec * 1000);
         // The report says who is on the daemon now, not before the wait (a streamed line has said that already).
         if (waited.status) checks[daemonAt] = checkDaemon(waited.status, s.port, null, tokenNote);
+        else if (daemonGone(waited.port)) {
+          const now = [checkDaemon(null, s.port, null, tokenNote), checkPort(s.port, waited.port, null, env.FIGMA_BRIDGE_PORT)];
+          checks.splice(daemonAt, 2, ...now);
+          if (onCheck) now.forEach(onCheck);
+        }
         pluginCheck = checkDaemonWait(waited, waitSec);
       } else pluginCheck = checkDaemonPlugin(st);
     } else if ("heldBy" in seen) {

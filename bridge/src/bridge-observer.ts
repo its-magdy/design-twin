@@ -101,6 +101,9 @@ const NAME_GRACE_MS = 2000;
 const ASK_MAX_MS = 5000;
 const ASK_MIN_MS = 1000;
 
+/** With no daemon answering: whether the port shows it has stopped (free, or a plain HTTP server on it now). */
+export const daemonGone = (port: PortProbe): boolean => port.free || port.holder === "http";
+
 /** The wait behind awaitDaemon, over `look` (the daemon's status, the port) and a clock. A daemon that does not answer
  *  is not taken for gone at once: it may be busy, or another MCP server may be taking the bridge over. The wait ends
  *  early only when two looks in a row find no daemon and the port free or held by a plain HTTP server. */
@@ -119,7 +122,7 @@ export async function awaitDaemonPlugin(
     if (!status) {
       nameBy = null;
       const port = await look.port();
-      gone = port.free || port.holder === "http" ? gone + 1 : 0;
+      gone = daemonGone(port) ? gone + 1 : 0;
       if (gone >= 2 || clock.now() >= end) return { status: null, port };
       continue;
     }
@@ -139,7 +142,7 @@ export function probePort(port: number): Promise<PortProbe> {
     srv.once("error", (e: NodeJS.ErrnoException) => {
       if (e.code !== "EADDRINUSE") return resolve({ free: false, holder: "unknown", detail: errMsg(e) });
       const req = http.get({ host: "127.0.0.1", port, path: "/", timeout: 1500 }, (res) => {
-        res.resume();
+        res.destroy(); // the status is all that is read: a body that never ends must not keep doctor from exiting
         resolve(res.statusCode === 426 ? { free: false, holder: "websocket" } : { free: false, holder: "http", detail: `an HTTP server, answered ${res.statusCode}` });
       });
       req.on("timeout", () => req.destroy(new Error("no HTTP answer")));
