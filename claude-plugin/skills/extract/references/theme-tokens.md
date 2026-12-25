@@ -49,8 +49,8 @@ only that target's file to the given directory by default — pass `--also-gener
 generic handoff set (`tokens.dtcg.json`, `tokens.css`, `tokens.resolver.json`, `tokens/`) written
 there, and keep that set under `design/`, not the app's source tree.
 
-Two collections with one name become two native types, `SpacingTokens` and `SpacingTokens2` in the export's order, each
-with its own variables (by `collectionKey`; a variable of an older export without one is in both).
+Two collections with one name become `SpacingTokens` and `SpacingTokens2`, in the export's order, each with its own
+variables (by `collectionKey`; a variable of an older export without one is in both). One with no variables gets no type.
 
 A `--native` file also carries the design system's **text and effect styles**: `tokens.js` reads `styles.text.json`
 and `styles.effect.json` from the

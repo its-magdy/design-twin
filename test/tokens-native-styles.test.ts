@@ -323,6 +323,12 @@ console.log("native token files — plain collections that share a name:");
   check("[same name] with a brand of that name too: three types, each with its own values",
     /gapA: 4,/.test(branded.spacingTokens ?? "") && /gapA: 8,/.test(branded.spacingTokens2 ?? "") && /gapA: 40,/.test(branded.spacingTokens3 ?? "") && !/onlyTwo/.test(branded.spacingTokens3 ?? ""));
 
+  // type names are what they were before the split, whichever twin is left without a type
+  const noMode = types(rn([{ ...one, modes: [] }, two], [len("a", "k1", "c1", {}), len("b", "k2", "c2", { D: 8, T: 8 })]).text);
+  check("[same name] a collection with no mode to read gets no type, and the other keeps its name", !("spacingTokens" in noMode) && /b: 8,/.test(noMode.spacingTokens2 ?? ""));
+  const emptyFirst = types(rn([one, { ...brand, parentKey: "c2" }, two], [{ ...len("b", "k2", "c2", { D: 8, T: 8 }), extensions: ext }]).text);
+  check("[same name] an empty collection beside a brand of its name takes no type name (as before)", /b: 40,/.test(emptyFirst.spacingTokens ?? "") && /b: 8,/.test(emptyFirst.spacingTokens2 ?? "") && !("spacingTokens3" in emptyFirst));
+
   // a unique name asks for no key: a stale or missing collectionKey changes nothing
   const unique = types(rn([one], [len("a", "k1", "c1", { M: 1 }), len("b", "k2", "gone", { M: 2 }), len("c", "k3", undefined, { M: 3 })]).text);
   check("[unique name] every variable of that name is in the type, whatever its collectionKey", /a: 1,[\s\S]*b: 2,[\s\S]*c: 3,/.test(unique.spacingTokens ?? ""));
