@@ -13,7 +13,10 @@
 //   - a deleted node's own record names nothing (its name no longer reads), and the children deleted with it get no
 //     record of their own; a child added to a frame gets a record, its parent does not;
 //   - a style event's id (`S:<hash>,<n>:<n>`) changes its suffix on every event: a style record's `id` is the part
-//     up to and including the comma (the style's own id), the one part that stays.
+//     up to and including the comma (the style's own id), the one part that stays;
+//   - Figma often sends no event when Undo removes a new style: getChanges checks the styles created or deleted since
+//     the plugin started against the file, and adds the missing "delete" (or "create", when one is back) itself, with no
+//     `origin`.
 //
 // Pure and dependency-free: the plugin imports its types, and the bridge its summary.
 
@@ -51,6 +54,7 @@ export interface ChangeRecord {
   styleKey?: string;
   /** a change: the properties Figma said changed (consecutive changes to one node fold into one record, unioned) */
   properties?: string[];
+  /** absent when Figma did not say, as on a style record the plugin added itself because no event came */
   origin?: ChangeOrigin;
 }
 

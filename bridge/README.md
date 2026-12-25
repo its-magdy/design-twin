@@ -809,8 +809,10 @@ Limits, all measured in Figma:
   only edited in the window stays under `changed`. A child added to a frame gets a record; the frame does not;
 - a style's event id changes on every event, so a style record's `id` is its stable part up to and including the
   comma (`S:<hash>,`) — the style's own id, as the design-system export and `figma_write` spell it;
-- undoing a style's creation removes it with no event at all, so no delete record appears (re-pull the design system
-  if it matters); a style edit may also list `name` among its properties when only its paint changed.
+- undoing a style's creation often removes it with no event at all, or with a stray `change` after the delete. So each call checks the styles created or deleted
+  since the plugin started against the file, and adds the missing `delete` record itself (or `create`, for one that is
+  back after Redo), dated when it was noticed and without an `origin`. A style list Figma cannot read changes nothing;
+- a style edit may also list `name` among its properties when only its paint changed.
 
 MCP twin: `figma_get_changes` (optional `since`).
 

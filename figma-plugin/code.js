@@ -4653,8 +4653,8 @@
     ping: { run: "identity", export: false },
     whoami: { run: "identity", export: false },
     getSelection: { run: "scene", export: false },
-    // The change feed (figma-plugin/src/change-feed.ts): a copy out of the plugin's own ring, no node read — answered at
-    // once, DURING an export too.
+    // The change feed (figma-plugin/src/change-feed.ts): a copy out of the plugin's own ring, no node read (the
+    // file's style lists at most) — answered without waiting for an export that is running.
     getChanges: { run: "identity", export: false },
     listPages: { run: "scene", export: false },
     listChildren: { run: "scene", export: false },
@@ -15695,7 +15695,7 @@
       })();
       return libVars;
     };
-    const localStyles = () => {
+    const localStyles2 = () => {
       if (!styles) styles = (async () => {
         const out = [];
         out.push(...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync());
@@ -15752,7 +15752,7 @@
         return { error: "variable '" + ref2 + "' matches no local variable of this file (a library's variable is changed in that library)" + (m.candidates.length ? "; closest: " + quoteList(m.candidates) : "") };
       },
       async style(ref2, kind) {
-        const all = await localStyles();
+        const all = await localStyles2();
         const exact = all.filter((st) => st.id === ref2 || st.key === ref2);
         const first2 = exact[0];
         if (first2 && exact.length === 1) return { ok: first2 };
@@ -18671,7 +18671,7 @@
       allRows.push(...rows);
       targets.set(index, { kind: "variables", name, collection: coll, modes, unlisted, rows });
     }
-    let localStyles = null;
+    let localStyles2 = null;
     const styleOps = /* @__PURE__ */ new Map();
     for (const [index, op] of ops.entries()) {
       if (op.op !== "createStyles") continue;
@@ -18683,8 +18683,8 @@
         bad("the table did not pass its check");
         continue;
       }
-      if (!localStyles) localStyles = [...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync()];
-      const all = localStyles;
+      if (!localStyles2) localStyles2 = [...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync()];
+      const all = localStyles2;
       const out = [];
       let ok = true;
       for (const [i, row] of rows.entries()) {
@@ -20677,6 +20677,8 @@
   var startedAt = "";
   var watched = [];
   var libraryStyles = /* @__PURE__ */ new Set();
+  var styleStates = /* @__PURE__ */ new Map();
+  var checking = Promise.resolve();
   function str3(read) {
     try {
       const v = read();
@@ -20814,11 +20816,16 @@
       const at3 = (/* @__PURE__ */ new Date()).toISOString();
       for (const c of list) {
         if (!isRecord(c)) continue;
-        const type = typeOf(STYLE_TYPES, c.type);
+        let type = typeOf(STYLE_TYPES, c.type);
         if (type === void 0 || typeof c.id !== "string") continue;
         const id = stableStyleId(c.id);
         const style = c.style;
-        if (isLibraryStyle(id, type, style, c.origin)) continue;
+        if (isLibraryStyle(id, type, style, c.origin)) {
+          styleStates.delete(id);
+          continue;
+        }
+        const state = styleStates.get(id);
+        if (type === "change" && state && !state.exists && isRecord(style)) type = "create";
         const rec = { seq: 0, at: at3, kind: "style", type, id };
         if (isRecord(style) && type !== "delete") {
           const name = str3(() => style.name);
@@ -20833,9 +20840,61 @@
         if (origin) rec.origin = origin;
         rec.seq = nextSeq();
         record(rec);
+        if (type !== "change" || state) {
+          const now = { exists: type !== "delete", seq: rec.seq };
+          const styleType = rec.styleType !== void 0 ? rec.styleType : state && state.styleType;
+          if (styleType !== void 0) now.styleType = styleType;
+          styleStates.set(id, now);
+        }
       }
     } catch (e) {
     }
+  }
+  async function localStyles() {
+    const found = /* @__PURE__ */ new Map();
+    const read = /* @__PURE__ */ new Set();
+    const list = async (type, get) => {
+      try {
+        const styles = await get();
+        for (const s of styles) found.set(stableStyleId(s.id), s);
+        read.add(type);
+      } catch (e) {
+      }
+    };
+    const all = [
+      ["PAINT", () => figma.getLocalPaintStylesAsync()],
+      ["TEXT", () => figma.getLocalTextStylesAsync()],
+      ["EFFECT", () => figma.getLocalEffectStylesAsync()],
+      ["GRID", async () => figma.getLocalGridStylesAsync ? figma.getLocalGridStylesAsync() : []],
+      ["CUSTOM_ANIMATION", async () => figma.getLocalCustomAnimationStylesAsync ? figma.getLocalCustomAnimationStylesAsync() : []]
+    ];
+    await Promise.all(all.map(([type, get]) => list(type, get)));
+    return { found, surelyGone: (t) => t !== void 0 && all.some(([type]) => type === t) ? read.has(t) : read.size === all.length };
+  }
+  async function checkStyles() {
+    if (!styleStates.size) return;
+    const before = /* @__PURE__ */ new Map();
+    styleStates.forEach((s, id) => before.set(id, s.seq));
+    const { found, surelyGone } = await localStyles();
+    const at3 = (/* @__PURE__ */ new Date()).toISOString();
+    before.forEach((seen, id) => {
+      const state = styleStates.get(id);
+      if (!state || state.seq !== seen) return;
+      const style = found.get(id);
+      const listedType = style && str3(() => style.type);
+      if (listedType !== void 0) state.styleType = listedType;
+      if (state.exists === (style !== void 0) || !style && !surelyGone(state.styleType)) return;
+      const rec = { seq: nextSeq(), at: at3, kind: "style", type: style ? "create" : "delete", id };
+      if (style) {
+        const name = str3(() => style.name), key = str3(() => style.key);
+        if (name !== void 0) rec.name = name;
+        if (listedType !== void 0) rec.styleType = listedType;
+        if (key !== void 0) rec.styleKey = key;
+      }
+      record(rec);
+      state.exists = style !== void 0;
+      state.seq = rec.seq;
+    });
   }
   function watchPage(page, atStart) {
     const pageId = str3(() => page.id);
@@ -20885,7 +20944,12 @@
     if (evictedThrough > since) return true;
     return ring.some((r) => r.seq > since && r.kind === "node" && r.type !== "create" && ids.has(r.id) && Date.parse(r.at) >= from);
   }
-  function getChanges(since) {
+  async function getChanges(since) {
+    const newest = seq2;
+    checking = checking.then(checkStyles).catch((e) => {
+      console.error("[export] change feed: could not check the styles:", e);
+    });
+    await checking;
     const from = since === void 0 || since === 0 ? base : since;
     const first2 = ring[0];
     const pages = [];
@@ -20896,7 +20960,7 @@
     }
     const changes = [];
     for (const r of ring) if (r.seq > from) changes.push({ ...r, ...r.properties ? { properties: r.properties.slice() } : {}, ...r.ancestors ? { ancestors: r.ancestors.slice() } : {} });
-    const dropped = from < base || from < evictedThrough || from > seq2;
+    const dropped = from < base || from < evictedThrough || from > newest;
     return { cursor: seq2, oldest: first2 ? first2.seq : seq2 + 1, dropped, watching: { startedAt, pages }, changes };
   }
 
@@ -22588,10 +22652,11 @@
       }
       case "getSelection":
         return async () => figma.currentPage.selection.map((n) => ({ id: n.id, name: n.name, type: n.type }));
-      // The change feed's records after `since` (change-feed.ts): a copy out of the plugin's own ring, no node read.
+      // The change feed's records after `since` (change-feed.ts): a copy out of the plugin's own ring. It reads no
+      // node, only the file's style lists, and those only when a style was created or deleted this session.
       case "getChanges": {
         const since = req.args.since;
-        return async () => getChanges(since);
+        return () => getChanges(since);
       }
       // Scene reads, these three and getSelection: the cheap maps you consult to decide WHICH deep pull to run.
       // They mutate none of the per-run state an exclusive run owns, but they wait for the run ahead of them (it
