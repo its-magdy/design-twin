@@ -99,7 +99,8 @@ Figma ──▶ extractor ─────┤                        ──▶ pe
 - **Drift-lint beats the paid tool.** Figma Code Connect keys on node-id and has an open, unfixed bug
   (github.com/figma/code-connect/issues/337): a deleted/moved mapped component makes `publish` succeed
   *silently* with a broken link. Because we key on the stable `key`, `design-to-code/drift-lint.ts` catches
-  exactly that — plus unmapped components, prop-name mismatches, and prop-type/enum-value mismatches —
+  exactly that — plus unmapped components, prop-name mismatches, prop-type/enum-value mismatches, and
+  `variantOverrides` conditions on a property or option that is gone —
   at lint time. A pure rename produces zero drift. Optionally, with `FIGMA_FILE_KEY` and `FIGMA_TOKEN` set,
   the drift-lint CLI asks Figma's REST API for the file's `last_modified` and warns when the file changed after
   the snapshot was exported; without them it makes no network call.

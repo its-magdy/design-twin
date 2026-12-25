@@ -515,6 +515,56 @@ console.log("drift — two properties of one name:");
   check("[same-name] no clash: an #id on one side still joins by the name", lint({ "State#1:0": axis }, { State: figmaAxis }) === "" && lint({ State: axis }, { "State#1:0": figmaText }) === "kind-mismatch:State");
 }
 
+console.log("drift — variantOverrides[].when (#291):");
+{
+  type Component = ComponentsCatalog["components"][number];
+  type Props = NonNullable<Component["props"]>;
+  const lint = (when: Record<string, string> | Array<Record<string, string>>, def: Props | undefined, comp: Partial<Component> = {}, props?: MapEntry["props"]) => {
+    const variantOverrides = (Array.isArray(when) ? when : [when]).map((w) => ({ when: w, code: { module: "@/ui/other", export: "Other" } }));
+    const r = driftLint(codeMap({ K: { figma: { key: "K", name: "Btn" }, variantOverrides, ...(props ? { props } : {}) } }), catalog([{ key: "K", name: "Btn", type: "COMPONENT_SET", ...(def ? { props: def } : {}), ...comp }]));
+    const of = (list: typeof r.errors) => list.filter((f) => f.message.includes("variantOverrides")).map((f) => `${f.code}:${String(f.prop)}`).join(" ");
+    return { errors: of(r.errors), warnings: of(r.warnings), text: [...r.errors, ...r.warnings].map((f) => f.message).join("\n") };
+  };
+  const clean = (r: ReturnType<typeof lint>): boolean => r.errors === "" && r.warnings === "";
+  const size: Props = { Size: { key: "Size", type: "VARIANT", options: ["Small", "Large"] } };
+  check("[when] a property and option Figma has: clean", clean(lint({ Size: "Small" }, size)));
+  const gone = lint([{ Size: "Small" }, { Size: "Tiny" }], size);
+  check("[when] an option Figma no longer has: an error naming the override, the property and the option", gone.errors === "unknown-variant-value:Size" && gone.text.includes("'K'.variantOverrides[1].when.Size") && gone.text.includes("'Tiny'"));
+  check("[when] a property Figma no longer has: an error", lint({ Tone: "Danger", Size: "Large" }, size).errors === "stale-prop:Tone");
+  check("[when] every condition is checked, not only the first", lint({ Size: "Tiny", Tone: "Danger" }, size).errors === "unknown-variant-value:Size stale-prop:Tone");
+  check("[when] an option is compared exactly, as an instance's value is", lint({ Size: "small" }, size).errors === "unknown-variant-value:Size");
+  check("[when] a property named like an Object method is not taken for one that exists", lint({ constructor: "x" }, size).errors === "stale-prop:constructor");
+  check("[when] an empty when has nothing to check", clean(lint({}, size)));
+  // the #id suffix, on either side
+  check("[when] an #id on the map's side still joins by the name, and its option is checked", clean(lint({ "Size#1:0": "Small" }, size)) && lint({ "Size#1:0": "Tiny" }, size).errors === "unknown-variant-value:Size#1:0");
+  const caption: Props = { Caption: { key: "Caption#3:0", type: "TEXT" } };
+  check("[when] a text property takes whatever text, by its name or its whole key", clean(lint({ Caption: "Ready" }, caption)) && clean(lint({ "Caption#3:0": "Ready" }, caption)));
+  const old = lint({ "Caption#2:0": "Ready" }, caption);
+  check("[when] a property made again under a new id: a warning, since the override still holds", old.errors === "" && old.warnings === "stale-prop:Caption#2:0" && old.text.includes("Caption#3:0"));
+  // two properties of one name (#316)
+  const both: Props = { State: { key: "State", type: "VARIANT", options: ["On", "Off"] }, "State#4:0": { key: "State#4:0", type: "TEXT" } };
+  check("[when] two properties of one name: each condition is checked against its own", clean(lint({ State: "On", "State#4:0": "any text" }, both)) && lint({ State: "any text", "State#4:0": "On" }, both).errors === "unknown-variant-value:State");
+  check("[when] …a whole key that is neither's is gone", lint({ "State#9:9": "On" }, both).errors === "stale-prop:State#9:9");
+  const twins: Props = { Label: { key: "Label#1:0", type: "BOOLEAN" }, "Label#2:0": { key: "Label#2:0", type: "TEXT" } };
+  check("[when] …the whole key of the one the catalog lists by its bare name is found", clean(lint({ "Label#1:0": "true" }, twins)) && lint({ "Label#1:0": "Hello" }, twins).errors === "unknown-variant-value:Label#1:0");
+  const unsure = lint({ "Label#1:0": "Hello" }, { ...twins, Label: { key: "", type: "BOOLEAN" } });
+  check("[when] …with a catalog that lacks the whole keys: a warning, not an error", unsure.errors === "" && unsure.warnings === "ambiguous-prop:Label#1:0");
+  // booleans
+  const flag: Props = { Featured: { key: "Featured#5:0", type: "BOOLEAN" } };
+  check("[when] a boolean property takes 'true' and 'false'", clean(lint([{ Featured: "true" }, { "Featured#5:0": "false" }], flag)));
+  check("[when] …and nothing else: 'True' was a variant option, and never holds now", lint({ Featured: "True" }, flag).errors === "unknown-variant-value:Featured");
+  check("[when] a True/False variant axis takes its own spelling", clean(lint({ On: "True" }, { On: { key: "On", type: "VARIANT", options: ["True", "False"] } })) && lint({ On: "true" }, { On: { key: "On", type: "VARIANT", options: ["True", "False"] } }).errors === "unknown-variant-value:On");
+  check("[when] an instance-swap value is not checked", clean(lint({ Icon: "7:7" }, { Icon: { key: "Icon#6:0", type: "INSTANCE_SWAP" } })));
+  // what the catalog cannot say is a warning, never an error
+  const bare = lint([{ Size: "Small" }, { Size: "Large" }], { Size: { key: "Size", type: "VARIANT" } });
+  check("[when] no option list in the catalog: one warning for the property", bare.errors === "" && bare.warnings === "no-variant-options:Size");
+  const sampled: Props = { Size: { key: "Size", type: "VARIANT", observed: ["Small"] } };
+  check("[when] a sampled library component: a value seen is fine, another cannot be verified", clean(lint({ Size: "Small" }, sampled)) && lint({ Size: "Large" }, sampled).errors === "" && lint({ Size: "Large" }, sampled).warnings === "no-variant-options:Size");
+  const unread = lint({ Size: "Small" }, undefined), unsampled = lint({ Size: "Small" }, undefined, { type: "COMPONENT", derivedFrom: "instances" });
+  check("[when] a component set whose properties could not be read, or a sample without any: a warning", [unread, unsampled].every((r) => r.errors === "" && r.warnings === "no-variant-options:Size"));
+  check("[when] a plain component that has no properties: the property is gone", lint({ Size: "Small" }, undefined, { type: "COMPONENT" }).errors === "stale-prop:Size");
+}
+
 console.log("validator — uncovered rules:");
 check("[map-valid] invalid status rejected", !ok({ version: 1, components: { K: { figma: { name: "B" }, code: { module: "m", export: "E" }, status: "bogus" } } }));
 check("[map-valid] figma.key non-string rejected", !ok({ version: 1, components: { K: { figma: { name: "B", key: 5 }, code: { module: "m", export: "E" } } } }));
