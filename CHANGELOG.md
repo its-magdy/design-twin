@@ -205,7 +205,8 @@ list of merged PRs.
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
   - A very long text right after a block or an icon, such as a log of thousands of lines, no longer takes the page read
-    past `--timeout`, which exported nothing. An 8,500-line log that took over 30 seconds is read in about one.
+    past `--timeout`, which exported nothing. An 8,500-line log that took over 30 seconds is read in about one. One that stays
+    beside an icon through CSS columns is still slow.
   - The summary line says how much was skipped, dropped and approximated at each width.
 - A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
   when the component map has both keys. `capture-page` writes each value to its own property, and the drift check

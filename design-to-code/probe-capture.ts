@@ -644,7 +644,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       if (n.nodeType === 1) return Array.from(n.childNodes).some(read);
       if (n.nodeType !== 3) return false;
       range.selectNodeContents(n);
-      const boxes = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+      const boxes = Array.from(range.getClientRects());
       if (!boxes.length) return false;
       const v = n.nodeValue || "", ink: number[] = [];
       for (let i = 0; i < v.length; i++) if ((v[i] || "").trim()) ink.push(i);

@@ -769,6 +769,7 @@ async function hideRestores(): Promise<void> {
       ["leading spaces that show, a first line below that is indented", `${svg}  abc\n      def\n  ghi\njkl`, "white-space:pre", "ltr", ["abc def", "ghi jkl"]],
       ["nested inline elements", `${svg}<b> <i>abc</i> <u>def <s>ghi</s></u></b> jkl`, "width:130px", "ltr", ["abc def", "ghi jkl"]],
       ["a first character that draws nothing", `${svg} \u200b<span>abc def ghi jkl</span>`, "width:130px", "ltr", ["\u200babc def", "ghi jkl"]],
+      ["a first word drawn in no width at all (negative letter spacing)", `${svg}<span style="letter-spacing:-1em">Menu</span> abc def ghi jkl`, "width:130px;font-family:Arial", "ltr", ["Menu abc def ghi jkl"]],
       ["beside a float of two lines", `<div style="float:left;width:40px;height:45px"></div>abc def ghi jkl mno pqr`, "width:130px", "ltr", ["abc def ghi jkl", "mno pqr"]],
       ["a second column", `<div style="float:left;width:40px;height:120px"></div>abc def ghi jkl mno`, "width:180px;columns:2;column-gap:20px;height:48px;column-fill:auto", "ltr", ["abc def ghi jkl mno"]],
     ];
