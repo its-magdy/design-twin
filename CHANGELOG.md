@@ -428,6 +428,9 @@ list of merged PRs.
   `$type: "string"`, and `tokens.css` spelled it `#112233`. Colour variables are written as before.
 - A token named `fallthrough` is called `fallthroughToken` in the native files. It is a Swift keyword, so
   `DesignTokens.swift` did not compile. The Compose, Flutter and React Native files use the same name.
+- `drift-lint` (and MCP `design_drift_lint`) checks the `when` of each `variantOverrides` entry. A property or an option
+  there that Figma no longer has is now an error: such an override never holds, so its instances silently got the
+  entry's own code component. Where the catalog has no option list it is a warning.
 
 ## [0.3.1] - 2026-12-22
 
