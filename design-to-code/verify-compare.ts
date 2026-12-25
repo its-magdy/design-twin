@@ -255,7 +255,7 @@ function whitespaceWhy(want: string, have: string): string {
   if (h.tabs > w.tabs) return `the build has ${tabs(h.tabs)} here and the design ${tabs(w.tabs)} — HTML collapses a tab like a space unless white-space is pre, pre-wrap or break-spaces, which keep it at its tab ` +
     `stop, so it reads as designed unless one of those is set`;
   if (w.spaces > h.spaces) return "the design has repeated spaces where the build has fewer — HTML collapses a run of spaces and tabs to one space unless white-space is pre, pre-wrap or break-spaces, or the extra " +
-    "ones are &nbsp; (the built-in probe reports the build's spaces collapsed either way). Keep the gap one of those ways if it is meant to show; otherwise it is a stray space in the design";
+    "ones are &nbsp; (the built-in probe reports the spaces the page shows). Keep the gap one of those ways if it is meant to show; otherwise it is a stray space in the design";
   if (h.spaces > w.spaces) return "the build's text has a run of spaces where the design has fewer — HTML collapses it to one space when rendered unless white-space is pre, pre-wrap or break-spaces, so it reads as " +
     "designed unless one of those is set";
   return "it sits beside a line break or in another order — it renders the same once HTML collapses it, unless white-space is pre, pre-wrap or break-spaces";
@@ -1521,7 +1521,7 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
       `'${String(got.text).trim()}'${rt.transform !== null ? `, text-transform ${rt.transform}` : ", text-transform not reported"})`;
   // Whitespace. With each run of HTML-collapsible whitespace read as one space (strictCollapse) the same: a difference
   // in those runs alone, not a copy change — HTML collapses them unless white-space keeps them, and the built-in probe
-  // reports the build's spaces collapsed. The same once each space character HTML keeps is one space
+  // reports only the ones the page shows. The same once each space character HTML keeps is one space
   // (spaceNorm): they differ in that kind of space (U+3000, U+2009, …).
   // A non-breaking space on either side is judged by rendered width (gapCmp): the design's gaps are as wide as their
   // spaces (Figma never collapses one), the build's collapse each run of plain spaces to one and keep every non-breaking

@@ -750,25 +750,25 @@ async function hideRestores(): Promise<void> {
       const w = await pg.evaluate(walkCapture, { root: "#split", maxElements: 100 });
       return { runs: w.root ? w.root.children.flatMap((c) => (c.kind === "run" ? [c.text] : [])) : [], reads: Number(await pg.evaluate("window.__reads")) };
     };
-    // a preformatted text's lines, without the spaces at their ends
-    const lined = (s: string): string => s.replace(/ *\n */g, "\n").trim();
+    // a preformatted text, without the white space at its end
+    const lined = (s: string): string => s.trimEnd();
     const afterBlock = await split(`<div>Head</div>${longLog("")}`, "white-space:pre");
     check(`a long text below a block is not read character by character (${afterBlock.reads} reads)`, same(afterBlock.runs, [lined(longLog(""))]) && afterBlock.reads < 20);
     const returns = await split(`${svg} ${longLog("")}`, "white-space:pre");
     check(`…one beside an icon is read up to the line that comes back to the edge (${returns.reads} reads)`, same(returns.runs, ["line 0 of a log", lined(longLog("").slice(16))]) && returns.reads < 40);
     const oneLine = await split(`${svg} ${longLog("")}`, "white-space:nowrap");
     check(`…one that stays on the icon's line is one text (${oneLine.reads} reads)`, same(oneLine.runs, [longLog("").replace(/\s+/g, " ").trim()]) && oneLine.reads < 60);
-    for (const [what, html] of [["indented lines beside an icon", `${svg} ${longLog("      ")}`], ["lines beside a tall float", `${tall}${longLog("")}`]] as const) {
-      const r = await split(html, "white-space:pre");
-      check(`…${what} never come back: one text, a few reads a line (${r.reads} reads)`, r.runs.length === 1 && r.runs[0] === lined(longLog("")) && r.reads < 400 * 10);
-    }
+    const indented = await split(`${svg} ${longLog("      ")}`, "white-space:pre");
+    check(`…indented lines beside an icon start at the edge again, with their spaces (${indented.reads} reads)`, same(indented.runs, ["line 0 of a log", lined(longLog("      ").slice(longLog("      ").indexOf("\n") + 1))]) && indented.reads < 40);
+    const floated = await split(`${tall}${longLog("")}`, "white-space:pre");
+    check(`…lines beside a tall float never come back: one text, a few reads a line (${floated.reads} reads)`, same(floated.runs, [lined(longLog(""))]) && floated.reads < 400 * 10);
     // where the text is split stays the same (20px monospace: the icon and a space, then the words that fit)
     const cases: Array<[string, string, string, string, string[]]> = [
       // (Hebrew comes from another font, of another width on each system: a <br> ends its line, not the box)
       ["right-to-left", `${svg} \u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5<br>\u05d6\u05d7\u05d8 \u05d9\u05db\u05dc`, "white-space:nowrap", "rtl", ["\u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5", "\u05d6\u05d7\u05d8 \u05d9\u05db\u05dc"]],
       ["left-to-right words on a right-to-left line", `${svg} abc def ghi jkl`, "width:130px", "rtl", ["abc def", "ghi jkl"]],
       ["leading spaces", `${svg}      abc def ghi jkl`, "width:130px", "ltr", ["abc def", "ghi jkl"]],
-      ["leading spaces that show, a first line below that is indented", `${svg}  abc\n      def\n  ghi\njkl`, "white-space:pre", "ltr", ["abc\ndef", "ghi\njkl"]],
+      ["leading spaces that show, a first line below that is indented", `${svg}  abc\n      def\n  ghi\njkl`, "white-space:pre", "ltr", ["abc", "      def\n  ghi\njkl"]],
       ["nested inline elements", `${svg}<b> <i>abc</i> <u>def <s>ghi</s></u></b> jkl`, "width:130px", "ltr", ["abc def", "ghi jkl"]],
       ["a first character that draws nothing", `${svg} \u200b<span>abc def ghi jkl</span>`, "width:130px", "ltr", ["\u200babc def", "ghi jkl"]],
       ["a first word drawn in no width at all (negative letter spacing)", `${svg}<span style="letter-spacing:-1em">Menu</span> abc def ghi jkl`, "width:130px;font-family:Arial", "ltr", ["Menu abc def ghi jkl"]],

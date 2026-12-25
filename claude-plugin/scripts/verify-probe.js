@@ -1662,41 +1662,62 @@ function installPageRuntime() {
     return { why: `an <input type="${type}"> draws its own text \u2014 its value is not the string shown` };
   };
   const ownText = (el) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join("");
-  const keepsBreaks = (e) => {
-    const s = getComputedStyle(e);
-    const c = s.getPropertyValue("white-space-collapse").trim();
-    if (c) return c === "preserve" || c === "preserve-breaks" || c === "break-spaces";
-    return /^(pre|pre-wrap|pre-line|break-spaces)$/.test(s.getPropertyValue("white-space").trim());
+  const whiteSpace = (s) => {
+    const v = (s.getPropertyValue("white-space-collapse").trim() || s.getPropertyValue("white-space").trim()).split(" ")[0] || "";
+    const spaces = /^(preserve|break-spaces|pre|pre-wrap)$/.test(v);
+    return { breaks: spaces || /^(preserve-breaks|pre-line)$/.test(v), spaces };
+  };
+  const markSpaces = (v, s) => {
+    if (!/\s/.test(v)) return v;
+    const { breaks, spaces } = whiteSpace(s);
+    const t = breaks ? v.replace(/\r\n?|\n/g, "\uFDD0") : v;
+    return spaces ? t.replace(/ /g, "\uFDD1").replace(/\t/g, "\uFDD2").replace(/\u00a0/g, "\uFDD3") : t;
+  };
+  const showSpaces = (marked, s) => {
+    let end = marked.length;
+    while (end > 0 && /[\s\uFDD0-\uFDD3]/.test(marked[end - 1] || "")) end--;
+    const t = marked.slice(0, end).replace(/[ \t\n\r\f]+/g, " ").replace(/ ?\uFDD0 ?/g, "\uFDD0").replace(/^[\s\uFDD0-\uFDD3]*\uFDD0/, "").trimStart();
+    if (!/[\uFDD0-\uFDD3]/.test(t)) return t;
+    let stop = 8;
+    if (t.includes("\uFDD2")) {
+      const size = s.getPropertyValue("tab-size").trim(), n = parseFloat(size);
+      if (n >= 0) stop = Math.round(/[a-z]$/.test(size) ? n / (0.6 * (parseFloat(s.getPropertyValue("font-size")) || 16)) : n);
+    }
+    return t.split("\uFDD0").map((line) => {
+      if (!line.includes("\uFDD2")) return line;
+      let out = "", column = 0;
+      for (const ch of line) {
+        const c = ch !== "\uFDD2" ? ch : stop > 0 ? " ".repeat(stop - column % stop) : "";
+        out += c;
+        column += ch === "\uFDD2" ? c.length : 1;
+      }
+      return out;
+    }).join("\n").replace(/\uFDD1/g, " ").replace(/\uFDD3/g, "\xA0");
   };
   const shownText = (root, lines = true) => {
     let out = "";
     const walk = (e) => {
-      let keep = null;
+      let style = null;
       let k = 0;
       for (const n of Array.from(e.childNodes)) {
         if (n.nodeType === 3) {
           const v = n.nodeValue || "";
-          if (!/[\n\r]/.test(v)) {
-            out += v;
-            continue;
-          }
-          if (lines) keep ??= keepsBreaks(e);
-          out += keep ? v.replace(/\r\n?/g, "\n") : v.replace(/[\n\r]/g, " ");
+          out += lines && /\s/.test(v) ? markSpaces(v, style ??= getComputedStyle(e)) : v;
         } else if (n.nodeType === 1) {
           const c = e.children[k++];
           if (!c) continue;
-          if (c.tagName.toLowerCase() === "br") out += lines ? "\n" : " ";
+          if (c.tagName.toLowerCase() === "br") out += lines ? "\uFDD0" : " ";
           else if (c.tagName === "SELECT" || c.tagName === "TEXTAREA") {
             const t = controlText(c);
             if (t === null || !("text" in t)) walk(c);
-            else out += ` ${t.text} `;
+            else out += ` ${lines ? t.text.replace(/\n/g, "\uFDD0") : t.text} `;
           } else if (!lines && c.querySelectorAll("br, select, textarea").length === 0) out += c.textContent || "";
           else walk(c);
         }
       }
     };
     walk(root);
-    return lines ? out.replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() : out.replace(/\s+/g, " ").trim();
+    return lines ? showSpaces(out, getComputedStyle(root)) : out.replace(/\s+/g, " ").trim();
   };
   const visible = (el, o = {}) => {
     if (el.getClientRects().length === 0) return false;
@@ -2096,6 +2117,9 @@ function installPageRuntime() {
     find,
     controlText,
     ownText,
+    whiteSpace,
+    markSpaces,
+    showSpaces,
     shownText,
     visible,
     viewport,
