@@ -546,7 +546,10 @@ console.log("drift — variantOverrides[].when (#291):");
   check("[when] two properties of one name: each condition is checked against its own", clean(lint({ State: "On", "State#4:0": "any text" }, both)) && lint({ State: "any text", "State#4:0": "On" }, both).errors === "unknown-variant-value:State");
   check("[when] …a whole key that is neither's is gone", lint({ "State#9:9": "On" }, both).errors === "stale-prop:State#9:9");
   const twins: Props = { Label: { key: "Label#1:0", type: "BOOLEAN" }, "Label#2:0": { key: "Label#2:0", type: "TEXT" } };
-  check("[when] …the whole key of the one the catalog lists by its bare name is found", clean(lint({ "Label#1:0": "true" }, twins)) && lint({ "Label#1:0": "Hello" }, twins).errors === "unknown-variant-value:Label#1:0");
+  const whole = lint({ "Label#1:0": "true" }, twins);
+  check("[when] …the whole key of the one an export calls by its bare name: there, but a warning names the spelling that holds", whole.errors === "" && whole.warnings === "ambiguous-prop:Label#1:0" && whole.text.includes("write 'Label'"));
+  check("[when] …its bare name is clean, and its value is checked by either", clean(lint({ Label: "true" }, twins)) && lint({ Label: "Hello" }, twins).errors === "unknown-variant-value:Label" && lint({ "Label#1:0": "Hello" }, twins).errors === "unknown-variant-value:Label#1:0");
+  check("[when] …a bare name the catalog gives to neither: a warning, not an error", lint({ Label: "true" }, { "Label#1:0": { key: "Label#1:0", type: "BOOLEAN" }, "Label#2:0": { key: "Label#2:0", type: "TEXT" } }).errors === "");
   const unsure = lint({ "Label#1:0": "Hello" }, { ...twins, Label: { key: "", type: "BOOLEAN" } });
   check("[when] …with a catalog that lacks the whole keys: a warning, not an error", unsure.errors === "" && unsure.warnings === "ambiguous-prop:Label#1:0");
   // booleans
