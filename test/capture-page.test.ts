@@ -494,6 +494,10 @@ const WRAPS = [
   `<p style="width:20px;text-align:center">W i<br>m</p>`,
   `<p style="width:20px;text-align:right">W i<br>m</p>`,
   `<p style="width:60px" dir="rtl">\u05d0\u05d1\u05d2\u05d3 \u05d4\u05d5\u05d6\u05d7 \u05d8\u05d9\u05db\u05dc<br>\u05d0</p>`,
+  `<p style="width:4ch;font:20px/24px monospace">ABCD <br style="display:none">EFGH<br>IJKL</p>`,
+  `<p style="width:4ch;font:20px/24px monospace">ABCD <span style="display:none">x<br></span>EFGH<br>IJKL</p>`,
+  `<p style="width:4ch;font:20px/24px monospace" dir="rtl">ABCD EFGH<br>IJKL</p>`,
+  `<p style="width:60px">\u05d0\u05d1\u05d2\u05d3 \u05d4\u05d5\u05d6\u05d7 \u05d8\u05d9\u05db\u05dc<br>\u05d0</p>`,
   `<p style="width:200px;columns:2;column-gap:0">One<br>two three four five six seven</p>`,
 ];
 const BREAKS = [
@@ -507,6 +511,8 @@ const BREAKS = [
   `<p style="width:max-content;white-space:pre">Pre one\nand two</p>`,
   `<p style="width:max-content;text-align:center">Centred<br>i</p>`,
   `<p style="width:max-content" dir="rtl">\u05d0\u05d1\u05d2 <b>\u05d3\u05d4</b><br>\u05d5\u05d6</p>`,
+  `<p style="width:max-content" dir="rtl">Latin one<br>and two</p>`,
+  `<p style="width:max-content">\u05d0\u05d1\u05d2 12<br>\u05d5\u05d6</p>`,
   `<p style="width:max-content">One line</p>`,
 ];
 const hideHtml = `<!doctype html><body><div id="x" style="color: rgb(1, 2, 3) !important; border: 2px solid; text-shadow: none">own text<span style="visibility: visible">kid</span><b>bold <i style="visibility: visible">deep</i></b><x-host id="host"></x-host></div>` +
@@ -521,6 +527,7 @@ const hideHtml = `<!doctype html><body><div id="x" style="color: rgb(1, 2, 3) !i
   // text the page wraps, then text whose lines come only from breaks (#327)
   `<section id="wraps" style="font:20px/24px Arial">` + WRAPS.join("") + BREAKS.join("") + `</section>` +
   `<section id="wraprun" style="font:20px/24px monospace;width:4ch">ABCD EFGH<br>IJKL<div>Block</div></section><section id="breakrun" style="font:20px/24px monospace;width:4ch">ABCD<br>IJKL<div>Block</div></section>` +
+  `<section id="log"><pre>${"a line of a log\n".repeat(200)}</pre></section>` +
   `<section id="icon">A&#xE000;B<div>Details</div></section></body>`;
 // code components (#187): by data-component (with data-props), and by a React dev build's fibers (made by hand here: a
 // forwardRef "Badge" around a function component "Inner", both first-host-wrapping the element; a lone "Widget")
@@ -723,6 +730,9 @@ async function hideRestores(): Promise<void> {
     const run1 = await pg.evaluate(walkCapture, { root: "#wraprun", maxElements: 100 }), run2 = await pg.evaluate(walkCapture, { root: "#breakrun", maxElements: 100 });
     const ofRun = (w: typeof run1): unknown => { const c = w.root?.children[0]; return c?.kind === "run" ? c.unwrapped === true : null; };
     check("…in a run beside a block too", ofRun(run1) === false && ofRun(run2) === true);
+    const long = await pg.evaluate(walkCapture, { root: "#log", maxElements: 100 });
+    const log = long.root?.children[0];
+    check("a text too long to read character by character is not judged (it keeps its width)", log?.kind === "el" && log.text !== null && log.text.unwrapped === undefined);
     const icon = await pg.evaluate(walkCapture, { root: "#icon", maxElements: 100 });
     check("a private-use character (an icon font's glyph) in a run is not taken for a <br>", icon.root?.children[0]?.kind === "run" && icon.root.children[0].text === "A\uE000B");
     check(`…and an element of inline content only (one TEXT) carries its drawn characters, a <br> a line break (${JSON.stringify(inlText)})`, inlText === "ShownBack\nNext");

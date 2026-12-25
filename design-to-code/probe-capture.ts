@@ -201,9 +201,12 @@ export function walkCapture(input: WalkInput): WalkOutput {
   // Whether the page wrapped a line of `nodes` itself. Between two line breaks (a <br>, a newline that shows) a text only
   // moves on: a character on another height that starts back over the one before it, or wholly above it (the next column),
   // begins a line the page made. Read from the characters, not from a line count: a bigger inline font or a tight line
-  // height makes that one or two off. What it cannot read (a slot) counts as wrapped.
+  // height makes that one or two off. Right-to-left text moves both ways: there any other height begins one. What it does not read
+  // (a slot, a text too long to read character by character) counts as wrapped.
   const softWraps = (nodes: readonly PageNode[], style: PageStyle): boolean => {
-    const rtl = style.getPropertyValue("direction").trim() === "rtl";
+    const all = nodes.map((n) => n.textContent || "").join("");
+    if (all.length > 2000) return true;
+    const bidi = style.getPropertyValue("direction").trim() === "rtl" || /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(all);
     const range = document.createRange();
     let last: PageRect | null = null, seen = false;
     const wraps = (n: PageNode, s: PageStyle): boolean => {
@@ -220,15 +223,15 @@ export function walkCapture(input: WalkInput): WalkOutput {
           const p = last;
           last = r;
           if (!p || (Math.abs(r.top - p.top) <= 0.5 && Math.abs(r.bottom - p.bottom) <= 0.5)) continue;
-          if (r.bottom <= p.top || (rtl ? r.right - p.left : p.right - r.left) > Math.min(r.width, p.width) / 2) return true;
+          if (bidi || r.bottom <= p.top || p.right - r.left > Math.min(r.width, p.width) / 2) return true;
         }
         return false;
       }
       if (n.nodeType !== 1) return false;
-      const e = n as PageElement, tag = e.tagName.toLowerCase();
+      const e = n as PageElement, tag = e.tagName.toLowerCase(), own = getComputedStyle(e);
+      if (own.getPropertyValue("display").trim() === "none") return false;
       if (tag === "br") { last = null; return false; }
       if (tag === "slot") return true;
-      const own = getComputedStyle(e);
       return Array.from(e.childNodes).some((c) => wraps(c, own));
     };
     return nodes.some((n) => wraps(n, style)) || !seen;

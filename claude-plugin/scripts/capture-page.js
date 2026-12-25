@@ -788,7 +788,9 @@ function walkCapture(input) {
     return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
   };
   const softWraps = (nodes, style) => {
-    const rtl = style.getPropertyValue("direction").trim() === "rtl";
+    const all = nodes.map((n) => n.textContent || "").join("");
+    if (all.length > 2e3) return true;
+    const bidi = style.getPropertyValue("direction").trim() === "rtl" || /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(all);
     const range = document.createRange();
     let last = null, seen = false;
     const wraps = (n, s) => {
@@ -805,18 +807,18 @@ function walkCapture(input) {
           const p = last;
           last = r;
           if (!p || Math.abs(r.top - p.top) <= 0.5 && Math.abs(r.bottom - p.bottom) <= 0.5) continue;
-          if (r.bottom <= p.top || (rtl ? r.right - p.left : p.right - r.left) > Math.min(r.width, p.width) / 2) return true;
+          if (bidi || r.bottom <= p.top || p.right - r.left > Math.min(r.width, p.width) / 2) return true;
         }
         return false;
       }
       if (n.nodeType !== 1) return false;
-      const e = n, tag = e.tagName.toLowerCase();
+      const e = n, tag = e.tagName.toLowerCase(), own2 = getComputedStyle(e);
+      if (own2.getPropertyValue("display").trim() === "none") return false;
       if (tag === "br") {
         last = null;
         return false;
       }
       if (tag === "slot") return true;
-      const own2 = getComputedStyle(e);
       return Array.from(e.childNodes).some((c) => wraps(c, own2));
     };
     return nodes.some((n) => wraps(n, style)) || !seen;
