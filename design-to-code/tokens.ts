@@ -58,7 +58,7 @@ import { normHex, clampOpacityPct } from "./color.ts";
 import { segs, commentText } from "./tokens-core.ts";
 import { classifyVariable, isLengthClass, isSentinel, unitDecision, type UnitOpts, type VariableClass } from "./variable-class.ts";
 import { variableResolver, defaultModeName, baseValue, extensionOverrides, extensionRow, brandsOf, type VariableResolver } from "./variable-resolve.ts";
-import { toNative, platformOf } from "./tokens-native.ts";
+import { toNative, platformOf, PLATFORMS } from "./tokens-native.ts";
 import { cssVarName, disambiguated, KEY_TAG_LEN, keyTag, tailwindVarName, type TwKind } from "./token-naming.ts";
 import { errMsg } from "../bridge/src/errmsg.ts";
 import { sha256Hex } from "../bridge/src/hash.ts";
@@ -1575,8 +1575,8 @@ function mixedRootModes(ds: TokensDoc): string | null {
 // The source line of a generated file's text: one of its first lines.
 const sourceLineOf = (text: string): RegExpExecArray | null => PROVENANCE_RE.exec(text.slice(0, 4096));
 
-// Why `--web` must not write `file`, or null: theme.css is a name people use for their own file, so one that is there
-// without a source line is not ours to replace. One that cannot be read may be theirs too.
+// Why main() must not write `file`, or null: tokens.css, theme.css and the native names are names people use for their own
+// files, so one that is there without a source line is not ours to replace. One that cannot be read may be theirs too.
 function notOurs(file: string): string | null {
   let text: string;
   try { text = fs.readFileSync(file, "utf8"); } catch (e) {
@@ -1595,7 +1595,7 @@ function checkGenerated(ds: TokensDoc, input: string, generated: string, cmd: st
   }
   const m = sourceLineOf(text);
   if (!m) {
-    console.error(`no designtwin-source line in '${generated}' — it was generated before the line existed, or by hand: regenerate once with ${cmd} <outDir> [the same flags], then --check works (--web never replaces a file without the line: move this one away first).`);
+    console.error(`no designtwin-source line in '${generated}' — it was generated before the line existed, or by hand: regenerate once with ${cmd} <outDir> [the same flags], then --check works (a file without the line is never replaced: move this one away first).`);
     return 2;
   }
   const now = catalogProvenance(ds);
@@ -1631,7 +1631,7 @@ export function main(args: string[]): number {
     "       [--native swiftui|compose|flutter|react-native] [--package <kotlin.package>] [--web tailwind] [--also-generic]\n" +
     "       With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to\n" +
     "       additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).\n" +
-    "       --web never replaces a theme.css that has no `designtwin-source:` line (a hand-written one): it writes nothing and exits 1.\n" +
+    "       A CSS / native file already there with no `designtwin-source:` line (a hand-written one) is never replaced: the run writes nothing and exits 1.\n" +
     "       Without a target flag, only the generic set is written (unchanged).\n" +
     "       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects.\n" +
     "       Every CSS / native file it writes starts with a `designtwin-source:` line (input as <parent dir>/<name>, variable count, hash of its content;\n" +
@@ -1675,15 +1675,6 @@ export function main(args: string[]): number {
     }
     return status;
   }
-  // Before anything is written, so a refused run leaves no other file behind either.
-  if (webFile !== undefined) {
-    const themeFile = path.join(outDir, webFile), why = notOurs(themeFile);
-    if (why !== null) {
-      console.error(`error  --web ${web} would overwrite '${themeFile}': ${why}. Nothing was written. Pass another directory, or move that file away (or delete it, if it is an old generated one) and run this again.`);
-      return 1;
-    }
-  }
-  fs.mkdirSync(outDir, { recursive: true }); // documented usage is `… ./out`; don't die on a raw ENOENT
   // a --web/--native target would otherwise get the generic set (dtcg/css/resolver/tokens/)
   // written on top of it, with no indication of which file the app actually
   // consumes. So: a target selected -> ONLY that target's file(s) are written to outDir, unless
@@ -1692,6 +1683,19 @@ export function main(args: string[]): number {
   const writeGeneric = !hasTarget || alsoGeneric;
   // The CSS files actually written, so a warning names those — not tokens.css when only theme.css is.
   const cssFiles = [...(writeGeneric ? ["tokens.css"] : []), ...(webFile !== undefined ? [webFile] : [])];
+  // Every file that carries a source line, checked before anything is written: a refused run leaves no other file
+  // behind either. (The generic set's JSON files have no such line, so nothing tells ours from a hand-written one.)
+  const nativeFile = PLATFORMS[platformOf(native) ?? ""]?.file;
+  const refused = [...cssFiles, ...(nativeFile !== undefined ? [nativeFile] : [])].flatMap((name) => {
+    const file = path.join(outDir, name), why = notOurs(file);
+    return why === null ? [] : [`error  this would overwrite '${file}': ${why}.`];
+  });
+  if (refused.length) {
+    refused.forEach((line) => console.error(line));
+    console.error(`Nothing was written. Pass another directory, or move ${refused.length > 1 ? "those files" : "that file"} away (or delete ${refused.length > 1 ? "them, if they are old generated ones" : "it, if it is an old generated one"}) and run this again.`);
+    return 1;
+  }
+  fs.mkdirSync(outDir, { recursive: true }); // documented usage is `… ./out`; don't die on a raw ENOENT
   // one pass: emit + lint share the same opts and traversal, and a name collision is reported once
   // across every output it touches, naming the screen(s) each colliding variable came from.
   const { dtcg, css, tailwind, resolver, resolverFiles, warnings } = emitTokens(ds, { tailwind: web !== undefined, sources: sourcesOf(ds, input), cssFiles });
