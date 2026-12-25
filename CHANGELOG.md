@@ -184,6 +184,12 @@ list of merged PRs.
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
   - The summary line says how much was skipped, dropped and approximated at each width.
+- A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
+  when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
+  compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and
+  leave the property out. A text, boolean or swap the map lists under a whole key (`State#4:0`) is now always written
+  under that key, so it no longer lands on another property called `State`.
+  The drift check warns when Figma's key for it has changed.
 - The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
   - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the
     one at the bottom.

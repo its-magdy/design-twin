@@ -141,8 +141,9 @@ or `--map`) is resolved in the write direction (`design-to-code/code-usage.ts` `
 boolean as it is, a `children` string from the rendered text, the `when` values of the one variantOverride whose code
 target is the element's and not the entry's own — a value decoded from a code prop the element passed wins, warned when
 they differ; a code prop the element does not pass reads back as the one option the read direction writes no code prop
-for — mapped to null, or the default with `omitDefault` — else it is left out; what cannot be read back is left at the
-component's default and warned). That element lands as an INSTANCE (by the entry's key, else id, else name) at its
+for — mapped to null, or the default with `omitDefault` — else it is left out; a property mapped under
+its whole key `Name#1:2` is written under that key, so two properties of one name are told apart, a variant axis going by
+its plain name; what cannot be read back is left at the component's default and warned). That element lands as an INSTANCE (by the entry's key, else id, else name) at its
 place and size, nothing inside it captured — an inline one too (it is never folded into the text around it), and a
 `--root` element the map names is that instance inside the keyed screen frame; a component the file lacks refuses the
 batch with candidates, as any name does. A slot (an instance prop the entry maps, `kind: "instance"`) is set to the component the map names for the code component the element puts in its `codeProp` (else `slot`): a component element passed as that prop (a React dev build's fibers) or a string naming one (`data-props`); one left empty or holding a component the map does not name keeps its default, warned, and the dry run's `slotsLeft` counts it (an instance of a library component as `unread`). A swap to a library component the file lacks is imported with the batch. Parts repeated with no component are

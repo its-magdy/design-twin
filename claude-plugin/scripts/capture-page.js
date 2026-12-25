@@ -5889,15 +5889,8 @@ function isRecord(x) {
 
 // design-to-code/map-props.ts
 var propBase = (k) => String(k).split("#")[0] ?? "";
-function propsByBase(raw) {
-  const props = nullProto(), collisions = [];
-  for (const [orig, value] of Object.entries(raw || {})) {
-    const base = propBase(orig), prev = props[base];
-    if (prev !== void 0 && prev.orig !== orig) collisions.push({ base, first: prev.orig, second: orig });
-    props[base] = { orig, value };
-  }
-  return { props, collisions, ambiguous: new Set(collisions.map((c) => c.base)) };
-}
+var keysOfBase = (raw, base) => Object.keys(raw || {}).filter((k) => propBase(k) === base).sort();
+var isWholeKey = (k) => /#\d+:\d+$/.test(k);
 
 // design-to-code/code-usage.ts
 var isPlaceholderModule = (module) => !module || /^TODO/.test(module);
@@ -5907,6 +5900,13 @@ function componentRef(entry) {
   if (f.key && KEY_40_HEX.test(f.key)) return f.key;
   return f.id || f.name;
 }
+function writeName(entry, key) {
+  const isAxis = (k) => entry.props?.[k]?.kind === "enum";
+  if (isWholeKey(key) && !isAxis(key)) return key;
+  const base = propBase(key), others = keysOfBase(entry.props, base).filter((k) => k !== key);
+  if (!others.length) return base;
+  return key === base && isAxis(key) && others.every((k) => isWholeKey(k) && !isAxis(k)) ? base : null;
+}
 function figmaUsageOf(entry, codeProps, text, codeName, slots) {
   const warnings = [];
   const warn = (w) => {
@@ -5914,12 +5914,20 @@ function figmaUsageOf(entry, codeProps, text, codeName, slots) {
   };
   const name = entry.figma.name;
   const props = nullProto();
-  const mapIdx = propsByBase(entry.props);
-  for (const c of mapIdx.collisions) warn({ code: "ambiguous-prop", prop: c.base, message: `'${name}' has two props with base name '${c.base}' ('${c.first}', '${c.second}'): not written` });
+  const rows = [];
+  const untold = /* @__PURE__ */ new Map();
+  for (const [key, p] of Object.entries(entry.props || {})) {
+    const as = writeName(entry, key);
+    if (as !== null) rows.push({ base: as, p });
+    else untold.set(propBase(key), [...untold.get(propBase(key)) ?? [], key]);
+  }
+  for (const [base, keys] of untold) {
+    const all = keysOfBase(entry.props, base), quoted = (l) => l.map((k) => `'${k}'`).join(", ");
+    warn({ code: "ambiguous-prop", prop: base, message: `'${name}' has ${all.length === 2 ? "two" : all.length} props with base name '${base}' (${quoted(all)}): ${keys.length === all.length ? "" : `${quoted(keys)} `}not written` });
+  }
   const has = (k) => Object.prototype.hasOwnProperty.call(codeProps, k);
   const fromCode = /* @__PURE__ */ new Set();
-  for (const [base, { value: p }] of Object.entries(mapIdx.props)) {
-    if (mapIdx.ambiguous.has(base)) continue;
+  for (const { base, p } of rows) {
     if (p.kind === "instance") {
       const prop = p.codeProp ?? p.slot;
       if (!slots) {
@@ -5999,13 +6007,18 @@ function figmaUsageOf(entry, codeProps, text, codeName, slots) {
     const first = hits[0];
     if (hits.length > 1) warn({ code: "ambiguous-variant-override", message: `${hits.length} variantOverrides of '${name}' name the code target ${codeName}: their variant values are not written` });
     else if (first && !names(entry.code)) {
-      for (const [k, v] of Object.entries(propsByBase(first.when).props)) {
-        const had = Object.prototype.hasOwnProperty.call(props, k) ? props[k] : void 0;
-        if (fromCode.has(k) && had !== void 0 && String(had) !== v.value) {
-          warn({ code: "conflicting-code-prop", prop: k, message: `'${name}'.${k}: the element's code props say '${String(had)}', the variantOverride for ${codeName} says '${v.value}': the code props' value is written` });
+      for (const [key, want] of Object.entries(first.when)) {
+        const mapped = entry.props !== void 0 && Object.hasOwn(entry.props, key);
+        const k = mapped ? writeName(entry, key) : isWholeKey(key) ? key : propBase(key);
+        if (k === null) continue;
+        const alone = !mapped && !fromCode.has(k) && keysOfBase(first.when, propBase(key)).length === 1;
+        const said = (alone ? [...fromCode].find((x) => propBase(x) === propBase(key)) : void 0) ?? k;
+        const had = Object.prototype.hasOwnProperty.call(props, said) ? props[said] : void 0;
+        if (fromCode.has(said) && had !== void 0 && String(had) !== want) {
+          warn({ code: "conflicting-code-prop", prop: k, message: `'${name}'.${k}: the element's code props say '${String(had)}', the variantOverride for ${codeName} says '${want}': the code props' value is written` });
           continue;
         }
-        props[k] = v.value;
+        if (said === k) props[k] = want;
       }
     }
   }

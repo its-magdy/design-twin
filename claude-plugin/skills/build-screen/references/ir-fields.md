@@ -333,6 +333,8 @@ Read these before writing ANY script against an export JSON (field names guessed
   join to `design/codeconnect.local.json` and the catalogs by `key`/`setKey`, never by name.
 - Two properties with one display name: the second is written under its whole Figma key (`Label#12:3`), in `props`, in
   `propRefs` and in the catalog's `props` alike.
+  Map both under those exact keys: with only one of them in the component map, the pair is reported as `ambiguous-prop`
+  and left out.
 - **`props`** `{name: value}` — the instance's variant values, booleans, text and swaps → the code
   component's props. **`propTokens`** — a prop value driven by a variable.
 - **`propRefs`** (which prop drives this sublayer's `visible`/`characters`/`mainComponent`),
