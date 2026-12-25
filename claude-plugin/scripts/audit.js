@@ -1837,8 +1837,10 @@ function alikeParts(n) {
   for (const r of runs) {
     const paints = (Array.isArray(r?.fills) ? r.fills : []).filter((p) => p && p.visible !== false && p.opacity !== 0);
     const top = paints.findLastIndex((p) => p.type === "solid" && !p.blend && (parseHex(p.color)?.a ?? 0) >= 1);
+    const shows = drawnRuns({ ...n, runs: [r] }).length > 0;
+    if (!shows) for (const t of [r?.tokens?.fills].flat()) covered.add(t);
     paints.forEach((p, i) => {
-      for (const t of paintTokens(p)) (i < top ? covered : showing).add(t);
+      for (const t of paintTokens(p)) (i < top || !shows ? covered : showing).add(t);
     });
   }
   return covered.has(own) && !showing.has(own) ? parts : null;

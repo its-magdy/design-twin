@@ -1213,12 +1213,15 @@ function alikeParts(n: IrNode): DrawnRun[] | null {
   const own = textToken(n);
   if (first === undefined || (!others.length && first === own)) return null;
   if (others.length || first !== null) return parts;
-  // no part shows a variable of its own: the layer's is dropped only when opaque solids cover it wherever a part names it
+  // no part shows a variable of its own: the layer's is dropped only when opaque solids cover it, or only spaces
+  // have it, wherever a part names it
   const covered = new Set<unknown>(), showing = new Set<unknown>();
   for (const r of runs) {
     const paints = (Array.isArray(r?.fills) ? r.fills : []).filter((p) => p && p.visible !== false && p.opacity !== 0);
     const top = paints.findLastIndex((p) => p.type === "solid" && !p.blend && (parseHex(p.color)?.a ?? 0) >= 1);
-    paints.forEach((p, i) => { for (const t of paintTokens(p)) (i < top ? covered : showing).add(t); });
+    const shows = drawnRuns({ ...n, runs: [r] }).length > 0; // (a part of spaces shows none of its own)
+    if (!shows) for (const t of [r?.tokens?.fills].flat()) covered.add(t);
+    paints.forEach((p, i) => { for (const t of paintTokens(p)) (i < top || !shows ? covered : showing).add(t); });
   }
   return covered.has(own) && !showing.has(own) ? parts : null;
 }
