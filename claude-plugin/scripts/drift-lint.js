@@ -1280,6 +1280,36 @@ function indexPropsByBase(rawProps, subject, push, warnings, mapKey, byKey) {
   for (const c of idx.collisions) if (!byKey(c.base)) push(warnings, "ambiguous-prop", `${subject} has two props with base name '${c.base}' ('${c.first}', '${c.second}') \u2014 comparison skipped`, { mapKey, prop: c.base });
   return idx;
 }
+function checkOverrides(mapKey, e, comp, catProps, push, errors, warnings) {
+  const props = comp.props || {};
+  const unverified = /* @__PURE__ */ new Set();
+  const cannotVerify = (key, why) => {
+    if (!unverified.has(key)) push(warnings, "no-variant-options", `'${mapKey}'.variantOverrides: ${why} \u2014 the 'when' values of '${key}' can't be verified`, { mapKey, prop: key });
+    unverified.add(key);
+  };
+  for (const [i, o] of (e.variantOverrides || []).entries()) for (const [key, want] of Object.entries(o.when)) {
+    const at = `'${mapKey}'.variantOverrides[${i}].when.${key}`, base = propBase(key);
+    const extra = { mapKey, prop: key };
+    const twins = catProps.ambiguous.has(base);
+    const listedAs = Object.hasOwn(props, key) || !twins ? void 0 : Object.keys(props).find((k) => props[k]?.key === key);
+    const def = Object.hasOwn(props, key) ? props[key] : listedAs !== void 0 ? props[listedAs] : twins ? void 0 : catProps.props[base]?.value;
+    if (listedAs !== void 0 && isWholeKey(key)) push(warnings, "ambiguous-prop", `${at}: the component has two properties named '${base}', and an export calls this one '${listedAs}' \u2014 write '${listedAs}' in the 'when', or the override does not hold when a screen is built`, extra);
+    if (!def) {
+      if (!Object.keys(props).length && (comp.type === "COMPONENT_SET" || comp.derivedFrom === "instances")) cannotVerify(key, "the catalog has no properties for this component (Figma could not read them)");
+      else if (twins && (key === base || keysOfBase(props, base).some((k) => !props[k]?.key))) push(warnings, "ambiguous-prop", `${at}: the component has ${keysOfBase(props, base).length} properties named '${base}' and the catalog does not say which this is \u2014 comparison skipped`, extra);
+      else push(errors, "stale-prop", `${at} does not exist on the Figma component \u2014 this override never holds`, extra);
+      continue;
+    }
+    if (def.type === "VARIANT") {
+      if (def.options?.length) {
+        if (!def.options.includes(want)) push(errors, "unknown-variant-value", `${at}: '${want}' is not a Figma variant option (${def.options.join(", ")}) \u2014 this override never holds`, extra);
+      } else if (!def.observed?.includes(want)) cannotVerify(key, "component exposes no variant options");
+      continue;
+    }
+    if (def.type === "BOOLEAN" && want !== "true" && want !== "false") push(errors, "unknown-variant-value", `${at}: '${want}' is not a value of a Figma boolean ('true' or 'false') \u2014 this override never holds`, extra);
+    if (def.key && isWholeKey(key) && isWholeKey(def.key) && key !== def.key) push(warnings, "stale-prop", `${at}: Figma's key for it is now '${def.key}' \u2014 a write to Figma under the old key is refused; update the map`, extra);
+  }
+}
 function driftLint(map, catalog, opts) {
   const errors = [], warnings = [];
   const push = (arr, code, message, extra) => arr.push(Object.assign({ code, message }, extra || {}));
@@ -1335,7 +1365,8 @@ function driftLint(map, catalog, opts) {
       push(warnings, "stale-name", `map entry '${mapKey}' remembers name '${f.name}' but component is now '${comp.name}' (rename \u2014 refresh advisory metadata)`, { mapKey, from: f.name, to: comp.name });
     }
     const wholeKeys = (base) => sameKeysOfBase(e.props, comp.props, base);
-    const { props: catProps, ambiguous: catAmbiguous } = indexPropsByBase(comp.props, `component '${comp.name}'`, push, warnings, mapKey, wholeKeys);
+    const catIdx = indexPropsByBase(comp.props, `component '${comp.name}'`, push, warnings, mapKey, wholeKeys);
+    const { props: catProps, ambiguous: catAmbiguous } = catIdx;
     const { props: mapProps, ambiguous: mapAmbiguous } = indexPropsByBase(e.props, `map entry '${mapKey}'`, push, warnings, mapKey, wholeKeys);
     for (const [pn, mp] of Object.entries(mapProps)) if (!(pn in catProps)) push(errors, "stale-prop", `'${mapKey}'.props.${mp.orig} does not exist on the Figma component`, { mapKey, prop: pn });
     for (const [pn, cp] of Object.entries(catProps)) if (!(pn in mapProps)) push(warnings, "uncovered-prop", `'${mapKey}': Figma prop '${cp.orig}' (${cp.value.type}) is not mapped`, { mapKey, prop: pn });
@@ -1371,6 +1402,7 @@ function driftLint(map, catalog, opts) {
         for (const opt of def.options) if (!(opt in values)) push(warnings, "unmapped-variant-value", `'${mapKey}'.props.${mp.orig}: variant option '${opt}' has no code mapping (will be omitted)`, { mapKey, prop: pn });
       }
     }
+    checkOverrides(mapKey, e, comp, catIdx, push, errors, warnings);
   }
   for (const [comp, keys] of compToEntries) if (keys.length > 1) push(errors, "double-mapped", `component '${comp.name}' is mapped by ${keys.length} entries (${keys.join(", ")}) \u2014 only one code target may win`, { keys });
   let catalogComponents = 0;

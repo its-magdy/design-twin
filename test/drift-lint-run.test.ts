@@ -129,6 +129,21 @@ console.log("parity — the CLI and the MCP tool give one answer:");
   check("…and the same catalogs read, in the same order", JSON.stringify(cli.catalogs) === JSON.stringify(tool.catalogs) && cli.catalogs.length === 4);
 }
 {
+  const p = project("parity-override");
+  const over = (tone: string) => ({ when: { Tone: tone }, code: { module: "src/ui/Other.tsx", export: "Other" } });
+  put(p.catalog, { ...stamp, components: [{ key: "TONE", id: "9:1", name: "Tag", type: "COMPONENT_SET", props: { Tone: { key: "Tone", type: "VARIANT", options: ["Calm", "Loud"] } } }] });
+  const props = { Tone: { kind: "enum", codeProp: "tone", values: { Calm: "calm", Loud: "loud" } } };
+  const run = async (tone: string): Promise<[Answer, Answer]> => {
+    put(p.map, { version: 1, components: { TONE: { ...entry("TONE", "Tag"), props, variantOverrides: [over(tone)] } } });
+    return [viaCli(p, { map: p.rel(p.map), catalog: p.rel(p.catalog) }), await viaMcp(p, { map: p.map, catalog: p.catalog })];
+  };
+  const [cli, tool] = await run("Quiet");
+  check(`a variantOverride on an option Figma no longer has fails both (cli ${show(cli)} · mcp ${show(tool)})`,
+    same(cli, tool) && !cli.clean && cli.findings.length === 1 && String(cli.findings[0]).startsWith("[unknown-variant-value] 'TONE'.variantOverrides[0].when.Tone"));
+  const [okCli, okTool] = await run("Loud");
+  check(`…and one it has passes both (cli ${show(okCli)} · mcp ${show(okTool)})`, same(okCli, okTool) && okCli.clean && okCli.findings.length === 0);
+}
+{
   // drift 1: a file that is not a component catalog — the CLI refused it (exit 2), the tool linted it as "no catalog".
   const p = project("parity-not-catalog");
   const cli = viaCli(p, { map: p.rel(p.map), catalog: p.rel(p.notCatalog) });

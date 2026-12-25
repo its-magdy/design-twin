@@ -34,7 +34,7 @@ import { loadCatalogSet, unionCatalog, catalogSetLine, type CatalogSource } from
 import { runCli } from "./proc.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
-import { isWholeKey, keysOfBase, propsByBase, sameKeysOfBase, type PropsByBase } from "./map-props.ts";
+import { isWholeKey, keysOfBase, propBase, propsByBase, sameKeysOfBase, type PropsByBase } from "./map-props.ts";
 
 /** A catalog read beside the named one (components.library.json, libraries/<dir>/components.json, a --catalog). */
 export interface ExtraCatalog { file: string; catalog: ComponentsCatalog }
@@ -99,6 +99,44 @@ function indexPropsByBase<T>(rawProps: Record<string, T> | undefined, subject: s
   const idx = propsByBase(rawProps);
   for (const c of idx.collisions) if (!byKey(c.base)) push(warnings, "ambiguous-prop", `${subject} has two props with base name '${c.base}' ('${c.first}', '${c.second}') — comparison skipped`, { mapKey, prop: c.base });
   return idx;
+}
+
+// Every `when` of the entry's variantOverrides against the component's properties: a condition on a property or an
+// option Figma no longer has never holds, so its instances silently get the entry's own code target. A key is looked up
+// as code-usage.ts reads it: that very key first, then the only property of that name; one more lookup, by Figma's whole
+// key, tells a property that is there under another spelling from one that is gone. What the catalog cannot say (no
+// option list, unreadable properties) is a warning, never an error.
+function checkOverrides(mapKey: string, e: MapEntry, comp: CatalogEntry, catProps: PropsByBase<ComponentPropDef>, push: Push, errors: DriftFinding[], warnings: DriftFinding[]): void {
+  const props = comp.props || {};
+  const unverified = new Set<string>(); // one warning per property, however many overrides name it
+  const cannotVerify = (key: string, why: string): void => {
+    if (!unverified.has(key)) push(warnings, "no-variant-options", `'${mapKey}'.variantOverrides: ${why} — the 'when' values of '${key}' can't be verified`, { mapKey, prop: key });
+    unverified.add(key);
+  };
+  for (const [i, o] of (e.variantOverrides || []).entries()) for (const [key, want] of Object.entries(o.when)) {
+    const at = `'${mapKey}'.variantOverrides[${i}].when.${key}`, base = propBase(key);
+    const extra = { mapKey, prop: key };
+    // Two properties of one name: the catalog lists one of them by the bare name, with its whole key in `key`.
+    const twins = catProps.ambiguous.has(base);
+    const listedAs = Object.hasOwn(props, key) || !twins ? undefined : Object.keys(props).find((k) => props[k]?.key === key);
+    const def = Object.hasOwn(props, key) ? props[key] : listedAs !== undefined ? props[listedAs] : twins ? undefined : catProps.props[base]?.value;
+    if (listedAs !== undefined && isWholeKey(key)) push(warnings, "ambiguous-prop", `${at}: the component has two properties named '${base}', and an export calls this one '${listedAs}' — write '${listedAs}' in the 'when', or the override does not hold when a screen is built`, extra);
+    if (!def) {
+      // A component set always has a property, and a sample without any was not read: neither says this one is gone.
+      if (!Object.keys(props).length && (comp.type === "COMPONENT_SET" || comp.derivedFrom === "instances")) cannotVerify(key, "the catalog has no properties for this component (Figma could not read them)");
+      else if (twins && (key === base || keysOfBase(props, base).some((k) => !props[k]?.key))) push(warnings, "ambiguous-prop", `${at}: the component has ${keysOfBase(props, base).length} properties named '${base}' and the catalog does not say which this is — comparison skipped`, extra);
+      else push(errors, "stale-prop", `${at} does not exist on the Figma component — this override never holds`, extra);
+      continue;
+    }
+    if (def.type === "VARIANT") {
+      if (def.options?.length) {
+        if (!def.options.includes(want)) push(errors, "unknown-variant-value", `${at}: '${want}' is not a Figma variant option (${def.options.join(", ")}) — this override never holds`, extra);
+      } else if (!def.observed?.includes(want)) cannotVerify(key, "component exposes no variant options");
+      continue;
+    }
+    if (def.type === "BOOLEAN" && want !== "true" && want !== "false") push(errors, "unknown-variant-value", `${at}: '${want}' is not a value of a Figma boolean ('true' or 'false') — this override never holds`, extra);
+    if (def.key && isWholeKey(key) && isWholeKey(def.key) && key !== def.key) push(warnings, "stale-prop", `${at}: Figma's key for it is now '${def.key}' — a write to Figma under the old key is refused; update the map`, extra);
+  }
 }
 
 function driftLint(map: CodeConnectMap | null | undefined, catalog: ComponentsCatalog | null | undefined, opts?: DriftLintOptions): DriftLintResult {
@@ -172,7 +210,8 @@ function driftLint(map: CodeConnectMap | null | undefined, catalog: ComponentsCa
     // record the base so we DON'T emit an order-dependent kind/enum error on an ambiguous prop — unless the map
     // and the component have the very same whole keys of that name: then each is compared with its own.
     const wholeKeys = (base: string): boolean => sameKeysOfBase(e.props, comp.props, base);
-    const { props: catProps, ambiguous: catAmbiguous } = indexPropsByBase<ComponentPropDef>(comp.props, `component '${comp.name}'`, push, warnings, mapKey, wholeKeys);
+    const catIdx = indexPropsByBase<ComponentPropDef>(comp.props, `component '${comp.name}'`, push, warnings, mapKey, wholeKeys);
+    const { props: catProps, ambiguous: catAmbiguous } = catIdx;
     const { props: mapProps, ambiguous: mapAmbiguous } = indexPropsByBase<PropMap>(e.props, `map entry '${mapKey}'`, push, warnings, mapKey, wholeKeys);
 
     for (const [pn, mp] of Object.entries(mapProps)) if (!(pn in catProps)) push(errors, "stale-prop", `'${mapKey}'.props.${mp.orig} does not exist on the Figma component`, { mapKey, prop: pn });
@@ -201,6 +240,7 @@ function driftLint(map: CodeConnectMap | null | undefined, catalog: ComponentsCa
         for (const opt of def.options) if (!(opt in values)) push(warnings, "unmapped-variant-value", `'${mapKey}'.props.${mp.orig}: variant option '${opt}' has no code mapping (will be omitted)`, { mapKey, prop: pn });
       }
     }
+    checkOverrides(mapKey, e, comp, catIdx, push, errors, warnings);
   }
 
   // Double-mapping: two entries targeting one component is conflicting drift.

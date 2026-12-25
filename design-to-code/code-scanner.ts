@@ -88,17 +88,24 @@ function inArbitraryValue(text: string, index: number): boolean {
 // Tailwind's `supports-[…]`. Each is [start, end).
 function featureQueries(text: string): Array<[number, number]> {
   const out: Array<[number, number]> = [];
-  // the end of the bracket opened at `open` (looked for in the next 500 characters only)
+  // The end of the bracket opened at `open`, looked for in the next 500 characters that are not blank: a comment in it is
+  // blanks here, however long. One that does not close there, or only past the `{` of a block, ends after 500 characters of any kind.
   const closed = (open: number): number => {
-    let end = open, depth = 0;
-    do { const c = text.charAt(end++); depth += c === "(" ? 1 : c === ")" ? -1 : 0; } while (depth > 0 && end < Math.min(text.length, open + 500));
-    return end;
+    for (let end = open, depth = 0, seen = 0; end < text.length && seen < 500; end++) {
+      const c = text.charAt(end);
+      if (/\s/.test(c)) continue;
+      seen++;
+      depth += c === "(" ? 1 : c === ")" ? -1 : 0;
+      if (depth === 0) return end < open + 500 || !/[^#$]\{/.test(text.slice(open, end)) ? end + 1 : open + 500;
+    }
+    return Math.min(text.length, open + 500);
   };
+  const first = /\s*(?:not\b\s*)?[\w-]*\(/y, next = /\s*(?:and|or)\b\s*(?:not\b\s*)?[\w-]*\(/y;
   for (const m of text.matchAll(/@supports\b|\bsupports-\[[^\s\]]*|\bCSS\.supports(?=\()/g)) {
     let end = m.index + m[0].length;
     if (m[0].startsWith("CSS")) end = closed(end);
-    // a condition is bracketed terms joined by not/and/or: what follows its last bracket is not in it
-    else if (m[0].startsWith("@")) for (let t; (t = /^\s*(?:(?:not|and|or)\b\s*)*[\w-]*\(/.exec(text.slice(end, end + 100))); ) end = closed(end + t[0].length - 1);
+    // a condition is bracketed terms joined by and/or: what follows its last bracket is not in it
+    else if (m[0].startsWith("@")) for (let term = first; (term.lastIndex = end, term.test(text)); term = next) end = closed(term.lastIndex - 1);
     out.push([m.index, end]);
   }
   return out;
@@ -198,7 +205,8 @@ const DECLARATION = /(^|[\s;{,(])(--[\w-]+|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$/;
 // Forms DECLARATION does not see. Each keeps to its own quotes and brackets, so nothing after the value counts as it:
 // a quoted key that starts its line (`'brand-600': "#5b5fc7"`)…
 const QUOTED_KEY = /^\s*(["'])([\w$-]+)\1\s*:\s*["'`]?[^;,}\n"'`[\]]*$/;
-// …a Sass or Less variable at the top level of its file (an indented one is local to a rule)…
+// …a Sass or Less variable at the top level of its file (an indented one is local to a rule, and one inside an open `(` is
+// an argument or a parameter: inParens)…
 const SASS_VARIABLE = /^[$@]([\w-]+)\s*:[^;,}\n]*$/;
 // …and a custom property further along the line: in a style object or attribute, in a Tailwind class
 // (`[--brand-600:#5b5fc7]`), or either colour of a light-dark(…).
@@ -265,6 +273,11 @@ function blocksOf(text: string): Block[] {
 export const enclosingHeads = (text: string, index: number): string[] =>
   blocksOf(text).filter((b) => b.open < index && index <= b.close).sort((a, b) => a.open - b.open).map((b) => b.head);
 
+// Is `index` between a `(` and its `)`? A `(` that a `}` or the end of the text closes lost its own to a `//` that was no
+// comment (`url(//host/a.css)`), and holds nothing. `@use "theme" with (…)` sets the module's own variables: not counted.
+const inParens = (text: string, index: number): boolean =>
+  blocksOf(text).some((b) => b.open < index && index <= b.close && text.charAt(b.open) === "(" && text.charAt(b.close) === ")" && !/@(?:use|forward)\b[^;{}()]*\bwith\s*$/.test(text.slice(Math.max(0, b.open - 500), b.open)));
+
 /** Is the value at `index` of `file` (scanText'd) — the start of a literal — the value of a declaration of `codeToken`? */
 export function isDefinitionAt(file: FileText, index: number, codeToken: string): boolean {
   let lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
@@ -282,7 +295,8 @@ export function isDefinitionAt(file: FileText, index: number, codeToken: string)
   if (m && names(m[2], m.index + (m[1] ?? "").length)) return true;
   if (names(INLINE_PROPERTY.exec(before)?.[1], 0)) return true;
   const sass = stylesheet ? SASS_VARIABLE.exec(before)?.[1] : undefined;
-  return sass !== undefined ? names("--" + sass, 0) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
+  // asked at the name: a call in the value (`$brand-600: darken(#…)`) is not around it
+  return sass !== undefined ? names("--" + sass, 0) && !inParens(file.text, lineStart) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
 // An occurrence is a DEFINITION when it is the value of a declaration of one of `codeTokens` — every plan token that resolves
 // to this value, not only the row being checked: `--color-surface: #1d1d1f; --color-canvas: #1d1d1f;` defines two tokens that
