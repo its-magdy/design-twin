@@ -581,6 +581,7 @@ Worth knowing:
   or description is taken from the newest pull too, and an alias from another screen follows the new name.
   A `hygiene` line about a variable goes once a later pull reads that variable without the problem. It stays while the
   problem is in something that pull did not read: another screen's variable, or a library brand whose values are still in this file.
+  The line that counts library variables is one line for the whole file: it counts those in `variables.json`, not those of the last pull.
   Brands (extended collections, a variable's `extensions`) merge one by one: a pull replaces the brands it read and keeps
   the others, since a library's brand is read only when a pulled frame uses it. When the base value changed, a brand that
   was not read keeps what it overrides, and the modes it inherits take the new base value (one whose parent mode is not
