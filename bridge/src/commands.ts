@@ -928,8 +928,8 @@ const COMMAND_TRAITS = {
   ping: { run: "identity", export: false },
   whoami: { run: "identity", export: false },
   getSelection: { run: "scene", export: false },
-  // The change feed (figma-plugin/src/change-feed.ts): a copy out of the plugin's own ring, no node read — answered at
-  // once, DURING an export too.
+  // The change feed (figma-plugin/src/change-feed.ts): a copy out of the plugin's own ring, no node read (the
+  // file's style lists at most) — answered without waiting for an export that is running.
   getChanges: { run: "identity", export: false },
   listPages: { run: "scene", export: false },
   listChildren: { run: "scene", export: false },

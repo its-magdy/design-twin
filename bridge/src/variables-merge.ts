@@ -279,6 +279,15 @@ function linesStillHeld(lines: readonly string[], before: readonly Variable[], n
   });
 }
 
+// The plugin's line on how many of the variables ONE pull read are a library's (figma-plugin/src/variables.ts).
+const LIBRARY_COUNT = /^\d+(?= variable\(s\) referenced by this file come from a published LIBRARY)/;
+/** `lines` with one library count, that of `variables`, where the first count was; none when no library variable is left. */
+function withOneLibraryCount(lines: readonly string[], variables: readonly Variable[]): string[] {
+  const count = variables.filter((v) => v && v.remote === true).length;
+  const first = lines.findIndex((l) => LIBRARY_COUNT.test(String(l)));
+  return lines.flatMap((l, i) => (!LIBRARY_COUNT.test(String(l)) ? [l] : i === first && count ? [String(l).replace(LIBRARY_COUNT, String(count))] : []));
+}
+
 export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | undefined, slice?: SliceInput): MergeResult {
   const nextDoc: VariablesDoc = next || {};
   const prev = asMergedDoc(prevRaw);
@@ -380,7 +389,7 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
   const held = linesStillHeld(Array.isArray(prev.hygiene) ? prev.hygiene : [], prevVariables, Array.isArray(nextDoc.variables) ? nextDoc.variables : [],
     (v) => variables[varIndex.get(varId(v)) ?? -1], (v) => collections[collIndex.get(collId({ key: v.collectionKey, name: v.collection })) ?? -1]?.modes,
     (name) => collections.some((c) => c.name === name && c.extended && !read.has(collId(c)) && !gone.has(collId(c))));
-  for (const h of held.concat(Array.isArray(nextDoc.hygiene) ? nextDoc.hygiene : [])) {
+  for (const h of withOneLibraryCount(held.concat(Array.isArray(nextDoc.hygiene) ? nextDoc.hygiene : []), variables)) {
     const s = String(h);
     if (seenHy.has(s)) continue;
     seenHy.add(s);

@@ -19,7 +19,7 @@
 // bundle, and color.ts imports nothing back). The formatter lives in bridge/src/hex-color.ts because the
 // plugin writes every exported colour with it, and bridge/src never imports design-to-code.
 
-import { formatHex } from "../bridge/src/hex-color.ts";
+import { formatHex, hslRgb } from "../bridge/src/hex-color.ts";
 import type { Rgba } from "../bridge/src/hex-color.ts";
 export { formatHex };
 export type { Rgba };
@@ -66,6 +66,12 @@ const CH_OR_NONE = `(?:${CH}|none)`;
 const legacy = (ch: string): string => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
 const RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
 const RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+// §7: legacy `hsl( <hue>, <percentage>, <percentage>, <alpha-value>? )` (commas; no `none`, no plain-number s or l) and modern
+// `hsl( [<hue> | none] [<percentage> | <number> | none]{2} [ / [<alpha-value> | none] ]? )`, a plain s or l being its
+// percentage; <hue> is a number (degrees) or an angle; hsla() is the same function.
+const HUE = `${NUM}(?:deg|grad|rad|turn)?`;
+const HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
+const HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 const OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 const SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 
@@ -76,12 +82,19 @@ const comp = (x: string | undefined, pct: number): number =>
 const clamp = (n: number, hi: number): number => Math.min(hi, Math.max(0, n));
 /** Alpha: absent is opaque; out-of-range values clamp to [0, 1] (§4.2: "not invalid, but are clamped"). */
 const alphaOf = (x: string | undefined): number => (x === undefined ? 1 : clamp(comp(x, 1), 1));
+/** A hue in degrees: a number is degrees already, `none` is 0. */
+const DEGREES: ReadonlyArray<[string, number]> = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]]; // "grad" before "rad": it ends with it
+const degreesOf = (x: string | undefined): number => {
+  const unit = DEGREES.find(([u]) => x?.endsWith(u));
+  return x !== undefined && unit ? Number(x.slice(0, -unit[0].length)) * unit[1] : comp(x, 1);
+};
 
 /**
  * A CSS colour as sRGB channels 0–255 (not rounded: formatHex rounds) plus alpha 0–1; null when it is not
  * one this reads. Reads, case-insensitively with surrounding whitespace ignored: `transparent`; a hex
  * colour WITH its `#` (CSS hex notation; see the rule at the top); rgb()/rgba() in the legacy comma and the
- * modern space syntax (number or percentage channels, number or percentage alpha); oklab()/oklch(),
+ * modern space syntax (number or percentage channels, number or percentage alpha); hsl()/hsla() in both
+ * syntaxes, the hue in any angle unit, saturation and lightness clamped to 0–100%; oklab()/oklch(),
  * converted to sRGB and clipped to its gamut; color(srgb …). Out-of-range rgb() channels clamp to 0–255
  * (§5.1: "clamped to the ranges defined here at parsed-value time"). Named colours other than
  * `transparent`, and other colour spaces (lab(), lch(), color(display-p3 …)), are not read.
@@ -97,6 +110,13 @@ export function parseCssColor(v: unknown): Rgba | null {
   if (rgb) {
     const ch = (x: string | undefined): number => clamp(comp(x, 255), 255);
     const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const hsl = HSL_LEGACY.exec(t) ?? HSL_MODERN.exec(t);
+  if (hsl) {
+    const sl = (x: string | undefined): number => clamp(comp(x, 100), 100) / 100;
+    const [r, g, b] = hslRgb(degreesOf(hsl[1]), sl(hsl[2]), sl(hsl[3]));
+    const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
   const ok = OK.exec(t);
