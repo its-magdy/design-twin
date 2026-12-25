@@ -514,9 +514,13 @@ async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, ob
     // is still the one the setup points at.
     const tokenFile = s.token.ok ? s.token.resolved.path : (env.FIGMA_BRIDGE_TOKEN_FILE || null);
     const tokenNote = sharedTokenNote(tokenFile, env.USERPROFILE || os.homedir());
-    add(checkDaemon(st, s.port, seen.refused, tokenNote));
+    // Something on the daemon's socket that does not answer is not "none running", nor is a held port another program's.
+    const silent = "via" in seen && seen.via === "daemon" ? undefined : seen.silent;
+    add(silent ? warn("daemon", "Daemon", silent) : checkDaemon(st, s.port, seen.refused, tokenNote));
     const daemonAt = checks.length - 1;
-    add(checkPort(s.port, seen.port, st, env.FIGMA_BRIDGE_PORT));
+    add(silent && !seen.port.free
+      ? warn("port", "Port", `${s.port} is held, by the process on the daemon socket or by another program`, `\`lsof -i :${s.port}\` names the process`)
+      : checkPort(s.port, seen.port, st, env.FIGMA_BRIDGE_PORT));
 
     if (st) {
       viaDaemon = true;

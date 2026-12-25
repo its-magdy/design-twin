@@ -49,6 +49,10 @@ list of merged PRs.
 
 - Clicking Cancel in the plugin window just as an export ends no longer stops the next one waiting. The click now names
   the run the window was showing, and is refused if that run has ended.
+- A `dtwin serve` that is busy for more than 1.5 seconds no longer counts as stopped. `dtwin --stop` said "no daemon is
+  running" and exited 0 while it ran on, and other commands tried to open a bridge of their own on its port. They now
+  wait up to 10 seconds for its answer. If none comes, `--stop`, `--serve` and `--daemon-status` say so and exit 1, and
+  `dtwin doctor` no longer reports "none running".
 - The audit no longer misses two kinds of hard-to-read text:
   - A text in one colour with parts of different sizes is judged at its strictest part, not at its first. `#888888` on
     white with a 32px part and a 14px part is now reported, and the message quotes the small part.
