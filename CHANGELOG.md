@@ -225,6 +225,8 @@ list of merged PRs.
     kept. Text that starts beside an inline icon and wraps no longer lands on the icon.
   - Text broken only by line breaks no longer wraps inside a word in Figma when a line fills its box exactly: it sizes to
     its content there. Text the page wraps keeps its width. Text beside a block keeps its `<br>`s too.
+  - Text with an empty line in it is as tall as on the page and starts where the page starts it. Each empty line made it
+    one line too short, and half a line too low.
   - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.

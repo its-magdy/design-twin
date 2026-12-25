@@ -131,6 +131,10 @@ export interface PageRange {
   /** …and over part of a text node */
   setStart(node: PageNode, offset: number): void;
   setEnd(node: PageNode, offset: number): void;
+  readonly startContainer: PageNode;
+  readonly startOffset: number;
+  readonly endContainer: PageNode;
+  readonly endOffset: number;
   getBoundingClientRect(): PageRect;
   getClientRects(): ArrayLike<PageRect>;
 }
