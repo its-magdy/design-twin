@@ -244,6 +244,9 @@ console.log("converter:");
   const cut = cell("Tall\ncell", 31.03, 2); if (cut.text) cut.text.cut = 2;
   const area = cell("Tall\ncell", 31.03, 2); if (area.text) area.text.control = "lines";
   check("text cut off with an ellipsis, and a textarea's, keep their box", one(cut, "cut")?.autoResize === "height" && one(area, "textarea")?.autoResize === undefined && one(area, "textarea")?.box?.w === 31.03);
+  // a text wider than its box (nowrap) keeps the box: what is aligned to it, or beside it, must not move
+  const over = one(cell("ABCDEFGHIJ\nKL", 120, 2, -72, { textAlign: "right" }), "overflow");
+  check(`text that overflows its box keeps the box (${JSON.stringify(over?.box)})`, over?.autoResize === "height" && over.box?.w === 48);
   // auto-layout children: one that fills its parent and has no room neither stretches nor grows (that is a fixed width again)
   const flexOf = (o: Partial<CapEl>, w: number, kid: CapEl): TreeNodeSpec => one(el({ display: "flex", rect: { x: 10, y: 0, w, h: 48 }, background: "rgb(9, 9, 9)", ...o, children: [kid] }), "flex child") ?? {};
   const col = flexOf({ flexDirection: "column" }, 31.03, cell("Tall\ncell", 31.03, 2)), colWide = flexOf({ flexDirection: "column" }, 200, cell("Tall\ncell", 31.03, 2, 168.97));
@@ -488,7 +491,9 @@ const hideHtml = `<!doctype html><body><div id="x" style="color: rgb(1, 2, 3) !i
   // …and only what is drawn: a hidden span, one at opacity 0, one at display none — but a visible child of a hidden span shows
   `<section id="hid"><span>Shown</span><span style="visibility:hidden">Hidden<i style="visibility:visible">Back</i></span><span style="opacity:0">Faded</span><span style="display:none">Gone</span><div>Details</div></section>` +
   // the same rule for an element of inline content only (one TEXT): its drawn characters, its <br> a line break
-  `<section id="inl"><p>Shown<span style="visibility:hidden">Hidden<span style="visibility:visible">Back</span></span><span style="opacity:0">Faded</span><br>Next</p><div>Details</div></section></body>`;
+  `<section id="inl"><p>Shown<span style="visibility:hidden">Hidden<span style="visibility:visible">Back</span></span><span style="opacity:0">Faded</span><br>Next</p><div>Details</div></section>` +
+  `<section id="compact" style="font:20px/8px monospace"><p style="width:4ch;margin:0">ABCD EFGH<br>IJKL</p><p style="width:4ch;margin:0">ABCD<br>IJKL</p></section>` +
+  `<section id="icon">A&#xE000;B<div>Details</div></section></body>`;
 // code components (#187): by data-component (with data-props), and by a React dev build's fibers (made by hand here: a
 // forwardRef "Badge" around a function component "Inner", both first-host-wrapping the element; a lone "Widget")
 const identityHtml = `<!doctype html><body><section id="ids">` +
@@ -683,6 +688,11 @@ async function hideRestores(): Promise<void> {
     const inl = await pg.evaluate(walkCapture, { root: "#inl", maxElements: 100 });
     const para = inl.root ? inl.root.children.find((c) => c.kind === "el") : undefined;
     const inlText = para && para.kind === "el" && para.text ? para.text.drawn : undefined;
+    const tightLines = await pg.evaluate(walkCapture, { root: "#compact", maxElements: 100 });
+    const counted = tightLines.root ? tightLines.root.children.flatMap((c) => (c.kind === "el" && c.text ? [c.text.lines] : [])) : [];
+    check(`lines set closer than half their height are each counted, so a wrapped one is known (${JSON.stringify(counted)})`, same(counted, [3, 2]));
+    const icon = await pg.evaluate(walkCapture, { root: "#icon", maxElements: 100 });
+    check("a private-use character (an icon font's glyph) in a run is not taken for a <br>", icon.root?.children[0]?.kind === "run" && icon.root.children[0].text === "A\uE000B");
     check(`…and an element of inline content only (one TEXT) carries its drawn characters, a <br> a line break (${JSON.stringify(inlText)})`, inlText === "ShownBack\nNext");
   } finally {
     await browser.close();

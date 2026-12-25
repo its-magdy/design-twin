@@ -746,11 +746,11 @@ function walkCapture(input) {
     inlineMemo.set(e, ok);
     return ok;
   };
-  const linesOf = (rects) => {
+  const linesOf = (rects, pitch) => {
     const tops = [];
     for (const r of Array.from(rects)) {
       if (!(r.width > 0 && r.height > 0)) continue;
-      if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, r.height / 2))) tops.push(r.top);
+      if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, (pitch > 0 ? Math.min(pitch, r.height) : r.height) / 2))) tops.push(r.top);
     }
     return Math.max(1, tops.length);
   };
@@ -785,7 +785,9 @@ function walkCapture(input) {
     else if (at2) range.setStart(at2.node, at2.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
-    return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
+    const block = first.parentElement;
+    const pitch = block ? parseFloat(getComputedStyle(block).getPropertyValue("line-height")) : NaN;
+    return { rect: pageRect(r), lines: linesOf(range.getClientRects(), pitch) };
   };
   const collapse = (s) => s.replace(/\s+/g, " ");
   const visible = (s) => {
@@ -819,8 +821,8 @@ function walkCapture(input) {
     const s = getComputedStyle(c);
     return s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0 || !visible(s);
   });
-  const BR = "\uE000";
-  const broken = (s) => collapse(s).replace(/ ? ?/g, "\n").trim();
+  const BR = "\uFDD0";
+  const broken = (s) => collapse(s).replace(/ ?\uFDD0 ?/g, "\n").trim();
   const drawnText = (e) => broken(drawnChars(e, true, BR));
   const transparent = (c) => c === "transparent" || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
   const drawsShadow = (v) => {
@@ -5353,7 +5355,7 @@ function captureSpec(doc) {
       return n;
     }
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
-    const tight = !keep && box.w <= t.rect.w + 1 && unwrapped(t);
+    const tight = !keep && near(box.w, t.rect.w) && unwrapped(t);
     const hug = tight || single && !fill && (own2 || !aligned(t.font) || box.w <= t.rect.w + 1);
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };

@@ -32,6 +32,7 @@ export interface PageNode {
   childNodes: ArrayLike<PageNode>;
   /** the page capture's run of text: whether two text nodes adjoin (probe-capture.ts) */
   nextSibling?: PageNode | null;
+  parentElement?: PageElement | null;
   previousSibling?: PageNode | null;
   /** the slot a slotted node is shown in (the flat tree a click's event path follows) */
   assignedSlot?: PageElement | null;

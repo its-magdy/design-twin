@@ -91,10 +91,12 @@ does not reproduce them — a margin, `margin: auto`, a grid row taller than its
 several lines — is not written, its children keeping their x/y (counted as approximated); block flow to a frame whose children keep
 their x/y, absolute children of an auto-layout frame to `absolute: true`, an element of inline text to one TEXT
 (inline styles flattened, counted) and text beside blocks to a TEXT per run (two when it starts beside an inline icon and
-wraps below it), text to its box's width, except that lines which come only from line breaks hug a box they fill (Figma can
-need a fraction more than the browser, and would wrap inside a word; in a wrapping row the box is kept), a list marker to a TEXT beside its item, a textarea to its lines, text cut off with an ellipsis to a
-truncated TEXT; text its box does not draw from the top (a button, a table cell, a grid's `place-items`) to a frame of the
-box with the TEXT at its line's place; borders and rings to strokes, radius,
+wraps below it), a single line to a TEXT that hugs it (or keeps its box's width: aligned in a wider box, stretched or
+grown), several lines to their box's width, except that lines which come only from line breaks hug a box they fill (Figma
+can need a fraction more than the browser, and would wrap inside a word; in a wrapping row the box is kept), a list marker
+to a TEXT beside its item, a textarea to its lines, text cut off with an ellipsis to a truncated TEXT; text its box does
+not draw from the top (a button, a table cell, a grid's `place-items`) to a frame of the box with the TEXT at its line's
+place; borders and rings to strokes, radius,
 opacity and clipping as they are; an element with no paint and one child of its box collapses into it. A weight is
 named by Figma's common style names (400 italic is "Italic"); a font the file lacks is refused by the plugin's own
 check, which lists every missing font with the closest the file has, and is never swapped. Pictures the page loaded

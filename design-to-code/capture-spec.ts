@@ -309,8 +309,9 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       return n;
     }
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
-    // in a box with no room to spare, lines the page did not wrap must not wrap in Figma either
-    const tight = !keep && box.w <= t.rect.w + 1 && unwrapped(t);
+    // in a box with no room to spare, lines the page did not wrap must not wrap in Figma either (a text wider than its box
+    // overflows it: hugging would move what is aligned to the box, or beside it)
+    const tight = !keep && near(box.w, t.rect.w) && unwrapped(t);
     const hug = tight || (single && !fill && (own || !aligned(t.font) || box.w <= t.rect.w + 1));
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };

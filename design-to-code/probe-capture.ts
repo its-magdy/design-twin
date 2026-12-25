@@ -157,11 +157,12 @@ export function walkCapture(input: WalkInput): WalkOutput {
     inlineMemo.set(e, ok);
     return ok;
   };
-  const linesOf = (rects: ArrayLike<PageRect>): number => {
+  // (`pitch`: the line height, NaN for normal; lines set closer than half their glyphs' height are still lines)
+  const linesOf = (rects: ArrayLike<PageRect>, pitch: number): number => {
     const tops: number[] = [];
     for (const r of Array.from(rects)) {
       if (!(r.width > 0 && r.height > 0)) continue;
-      if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, r.height / 2))) tops.push(r.top);
+      if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, (pitch > 0 ? Math.min(pitch, r.height) : r.height) / 2))) tops.push(r.top);
     }
     return Math.max(1, tops.length);
   };
@@ -194,7 +195,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     else if (at) range.setStart(at.node, at.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
-    return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
+    const block = first.parentElement;
+    const pitch = block ? parseFloat(getComputedStyle(block).getPropertyValue("line-height")) : NaN;
+    return { rect: pageRect(r), lines: linesOf(range.getClientRects(), pitch) };
   };
   const collapse = (s: string): string => s.replace(/\s+/g, " ");
   // Text as the page DRAWS it: no space is added at an inline element's edges (<span>$</span><span>100</span> reads "$100");
@@ -224,9 +227,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const s = getComputedStyle(c);
     return s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0 || !visible(s);
   });
-  // an inline-only element's drawn text, its <br>s as line breaks (a private-use mark survives the whitespace collapse)
-  const BR = "";
-  const broken = (s: string): string => collapse(s).replace(/ ? ?/g, "\n").trim();
+  // an inline-only element's drawn text, its <br>s as line breaks (the mark, a code point no text may use, survives the whitespace collapse; an icon font's glyphs are private-use ones)
+  const BR = "\uFDD0";
+  const broken = (s: string): string => collapse(s).replace(/ ?\uFDD0 ?/g, "\n").trim();
   const drawnText = (e: PageElement): string => broken(drawnChars(e, true, BR));
   const transparent = (c: string): boolean => c === "transparent" || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
   // a box-shadow that draws something: an entry whose colour is not transparent (Tailwind computes unused ones as
