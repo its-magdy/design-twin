@@ -1233,10 +1233,13 @@ function fadedRows(cx: CompareCtx): void {
   const told = { by: new Set<string>(), ids: new Set<string>() }, asDesigned = (s: Surroundings): boolean => near(designFade(cx, s.ids), pageFade(s.by));
   const right = cx.faded.filter(asDesigned);
   for (const s of cx.faded.filter((x) => !asDesigned(x)).sort((a, b) => a.by.length + a.ids.length - b.by.length - b.ids.length)) {
-    let by = s.by.filter((f) => !told.by.has(f.path)), ids = s.ids.filter((id) => !told.ids.has(id));
+    // (a design layer's own element, as faded as designed, is right too: taken out in pairs, or the reported half alone would go)
+    const own = s.by.filter((f) => f.dt !== undefined && s.ids.includes(f.dt) && near(f.opacity, cx.designOpacity.get(f.dt) ?? 1));
+    let by = s.by.filter((f) => !own.includes(f)), ids = s.ids.filter((id) => !own.some((f) => f.dt === id));
     for (const r of right) if (r.by.every((f) => by.some((x) => x.path === f.path)) && r.ids.every((id) => ids.includes(id))) {
       by = by.filter((f) => !r.by.some((x) => x.path === f.path)); ids = ids.filter((id) => !r.ids.includes(id));
     }
+    by = by.filter((f) => !told.by.has(f.path)); ids = ids.filter((id) => !told.ids.has(id));
     const want = designFade(cx, ids), got = pageFade(by);
     if (near(want, got)) { if (by.length || ids.length) right.push({ ...s, by, ids }); continue; }
     for (const f of by) told.by.add(f.path);

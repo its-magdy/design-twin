@@ -1,5 +1,5 @@
 // End-to-end tests for see-through wrappers (#343): the BUILT verify-probe.js in a real chromium between the real
-// `verify-screen --expect` and `--compare`, on one invented screen built several times. A layer is as faded as everything
+// `verify-screen --expect` and `--compare`, on one invented screen built a dozen times. A layer is as faded as everything
 // around it: a wrapper the expectation has no row for, or one the page adds, is one finding; the right pages beside them
 // (a design wrapper at 50%, a finished fade-in, a hover state, the top layer, display: contents) stay clean.
 //
@@ -77,61 +77,42 @@ ${img("18")}${img("19", "opacity:.4")}
 `, "width:400px;height:360px;background:#fff")}</div>${b.script ? `<script>${b.script}</script>` : ""}`;
 };
 const FADE = "@keyframes in{from{opacity:0}to{opacity:1}}";
+const into = (inner: string, outer: string): string => `document.querySelector('.n${outer}').append(document.querySelector('.n${inner}'));`;
+// Each page run costs seconds, so one page holds several cases, on layers that have nothing to do with one another.
 const BUILDS: Record<string, Build> = {
   // ---- right pages
   right: {},
   untagged: { untag: ["2", "5", "9", "13", "15", "16"] },
-  // the design's 50% on a wrapper of the page's; on each layer in the group; on a painted layer's wrapper; on an asset's
-  onWrapper: { s: { 5: "opacity:1", 10: "opacity:1", 19: "opacity:1" }, w: { 5: "opacity:.5", 10: "opacity:.5", 19: "opacity:.4" } },
-  onEach: { s: { 5: "opacity:1", 6: "opacity:.5", 8: "opacity:.5" } },
-  inFile: { s: { 19: "opacity:1" } },
-  fadesIn: { css: FADE, s: { 2: "opacity:0;animation:in .4s .2s forwards" }, w: { 15: "opacity:0;animation:in .3s both" } },
-  // a transition still running when measured: where it ends
-  transition: { css: ".w15{opacity:.3;transition:opacity 60s}.w15.on{opacity:1}", w: { 15: "" }, script: "const w=document.querySelector('.w15');getComputedStyle(w).opacity;w.classList.add('on')" },
-  // the row's tools show on hover only, through a wrapper
-  hover: { css: ".w14{opacity:0;transition:opacity 5s}.n12:hover .w14{opacity:1}", w: { 14: "" } },
-  // the design's own group, tagged, shows on hover or focus only
-  reveals: { css: ".n23{opacity:0}.n22:hover .n23{opacity:1}.n26{opacity:.6}.n26:focus-within{opacity:1}" },
-  // a text built inside the background drawn beside it, both shown on hover
-  backdrop: { css: ".n29{opacity:0}.n28:hover .n29{opacity:1}", script: "document.querySelector('.n29').append(document.querySelector('.n30'))" },
-  // the page's own animations: a pulse that never ends, a fade played backwards
-  pulse: { w: { 2: "", 15: "" }, script: "document.querySelector('.w2').animate([{opacity:1},{opacity:.4}],{duration:900,iterations:Infinity,direction:'alternate'});document.querySelector('.w15').animate([{opacity:1},{opacity:.2}],{duration:60000,direction:'reverse',fill:'both'})" },
-  // painted in the top layer: nothing around it fades it
-  popover: { css: ".n2{border:0;padding:0;margin:0;background:none;inset:0 auto auto 0;width:400px}", w: { 2: "opacity:.3" }, script: "const e=document.querySelector('.n2');e.popover='manual';e.showPopover()" },
-  // (the modal dialog covers the row, so its hover state is not read)
-  dialog: { w: { 15: "opacity:.3" }, script: "const o=document.querySelector('.n15'),d=document.createElement('dialog');o.replaceWith(d);d.append(o);d.showModal()" },
-  contents: { w: { 2: "display:contents;opacity:.3", 15: "display:contents;opacity:.3" } },
+  // the design's 50% on a wrapper of the page's (a group, a painted layer, an asset); finished fade-ins
+  wrapped: { css: FADE, s: { 5: "opacity:1", 10: "opacity:1", 19: "opacity:1", 2: "opacity:0;animation:in .4s .2s forwards" }, w: { 5: "opacity:.5", 10: "opacity:.5", 19: "opacity:.4", 15: "opacity:0;animation:in .3s both" } },
+  // the design's 50% on each layer in the group; an asset whose file may hold its opacity; a transition still running when
+  // measured; what shows on hover or focus only: by a wrapper (14), or by the design's own group, tagged (23, 26)
+  moving: { s: { 5: "opacity:1", 6: "opacity:.5", 8: "opacity:.5", 19: "opacity:1" }, w: { 14: "", 15: "" },
+    css: ".w15{opacity:.3;transition:opacity 60s}.w15.on{opacity:1}.w14{opacity:0;transition:opacity 5s}.n12:hover .w14{opacity:1}.n23{opacity:0}.n22:hover .n23{opacity:1}.n26{opacity:.6}.n26:focus-within{opacity:1}",
+    script: "const w=document.querySelector('.w15');getComputedStyle(w).opacity;w.classList.add('on')" },
+  // display: contents; the page's own animations (a pulse that never ends, a fade played backwards); a text built inside the
+  // background drawn beside it, both shown on hover
+  odd: { css: ".n29{opacity:0}.n28:hover .n29{opacity:1}", w: { 2: "display:contents;opacity:.3", 15: "display:contents;opacity:.3", 6: "", 9: "" },
+    script: `${into("30", "29")}document.querySelector('.w6').animate([{opacity:1},{opacity:.4}],{duration:900,iterations:Infinity,direction:'alternate'});document.querySelector('.w9').animate([{opacity:1},{opacity:.2}],{duration:60000,direction:'reverse',fill:'both'})` },
+  // painted in the top layer: nothing around it fades it (the modal dialog covers the rows, so their hover state is not read)
+  top: { css: ".n2{border:0;padding:0;margin:0;background:none;inset:0 auto auto 0;width:400px}", w: { 2: "opacity:.3", 15: "opacity:.3" },
+    script: "const e=document.querySelector('.n2');e.popover='manual';e.showPopover();const o=document.querySelector('.n15'),d=document.createElement('dialog');o.replaceWith(d);d.append(o);d.showModal()" },
   // ---- wrong pages
-  revealsHalf: { css: ".n23{opacity:0}.n22:hover .n23{opacity:.5}" },
-  backdropHalf: { s: { 29: "opacity:.5" }, script: "document.querySelector('.n29').append(document.querySelector('.n30'))" },
-  // an opaque layer built inside one the design fades beside it: a painted one, a group without a row
-  astray: { script: "document.querySelector('.n10').append(document.querySelector('.n17'))" },
-  astrayGroup: { script: "document.querySelector('.n5').append(document.querySelector('.n17'))" },
-  // …the layer in it drawn on hover; the 50% on a wrapper around the painted one
-  astrayHover: { script: "document.querySelector('.n10').append(document.querySelector('.n24'))" },
-  astrayWrapped: { s: { 10: "opacity:1" }, w: { 10: "opacity:.5" }, script: "document.querySelector('.n10').append(document.querySelector('.n17'))" },
-  // the design's 50% on a wrapper that also holds the opaque layer beside the group
-  tooWide: { s: { 5: "opacity:1" }, script: "const w=document.createElement('div'),a=document.querySelector('.n2'),b=document.querySelector('.n5');w.style.opacity=.5;a.before(w);w.append(a,b)" },
-  assetFaint: { s: { 19: "opacity:.05" } },
-  group: { s: { 2: "opacity:.5" } },
-  groupUntagged: { untag: ["2"], s: { 2: "opacity:.5" } },
-  added: { w: { both: "opacity:.5" } },
-  addedAround: { w: { 6: "opacity:.5" } },
-  leaf: { s: { 9: "opacity:.5" } },
-  leafGone: { s: { 9: "opacity:0" } },
-  notFaded: { s: { 5: "opacity:1" } },
-  notFadedUntagged: { untag: ["5"], s: { 5: "opacity:1" } },
-  tooFaint: { untag: ["5"], s: { 5: "opacity:.2" } },
-  nested: { untag: ["15", "16"], s: { 15: "opacity:.5" }, w: { 17: "opacity:.8" } },
-  // the design's 50% right, on an untagged element, and one more wrapper inside it
-  oneMore: { untag: ["5"], w: { 7: "opacity:.6" } },
-  inText: { inner: '<span style="opacity:.5">Heron</span>' },
-  hoverHalf: { css: ".w14{opacity:0}.n12:hover .w14{opacity:.5}", w: { 14: "" } },
-  aroundFrame: { around: "opacity:.5" },
-  asset: { s: { 18: "opacity:.5" } },
-  assetWrapped: { w: { 18: "opacity:.5" } },
-  control: { w: { 20: "opacity:.5" } },
-  shadow: { w: { 15: "" }, script: "const w=document.querySelector('.w15');w.attachShadow({mode:'open'}).innerHTML='<div style=\"opacity:.5\"><slot></slot></div>'" },
+  // a group; a gradient; the design's 50% group built opaque; an image; a wrapper around a native control; at 50% in the hover
+  // state, by a wrapper and by the design's group; a background with the text beside it built inside
+  tagged: { css: ".w14{opacity:0}.n12:hover .w14{opacity:.5}.n23{opacity:0}.n22:hover .n23{opacity:.5}", s: { 2: "opacity:.5", 5: "opacity:1", 9: "opacity:.5", 18: "opacity:.5", 29: "opacity:.5" }, w: { 14: "", 20: "opacity:.5" }, script: into("30", "29") },
+  // no tag on the group; a gradient that does not show; the design's 50% too faint; two wrappers in one another; an image's
+  // wrapper; an asset the design fades, much fainter
+  bare: { untag: ["2", "5", "15", "16"], s: { 2: "opacity:.5", 5: "opacity:.2", 9: "opacity:0", 15: "opacity:.5", 19: "opacity:.05" }, w: { 17: "opacity:.8", 18: "opacity:.5" } },
+  // one element around two texts; one more wrapper inside the design's own 50%, which is right; one in a shadow root; an opaque
+  // layer drawn on hover, built inside a painted one the design fades
+  added: { untag: ["5"], w: { both: "opacity:.5", 7: "opacity:.6", 15: "" }, script: `${into("24", "10")}const w=document.querySelector('.w15');w.attachShadow({mode:'open'}).innerHTML='<div style="opacity:.5"><slot></slot></div>'` },
+  // a wrapper inside the design's faded group; the element that holds a text's characters; an opaque layer built in that group
+  inside: { w: { 6: "opacity:.5" }, inner: '<span style="opacity:.5">Heron</span>', script: into("17", "5") },
+  // around the whole frame; the 50% group built opaque, untagged; an opaque text built inside a painted layer the design fades
+  outside: { around: "opacity:.5", untag: ["5"], s: { 5: "opacity:1" }, script: into("17", "10") },
+  // the design's 50% on a wrapper that also holds the opaque group beside it; on one around the painted layer, an opaque text in it
+  tooWide: { s: { 5: "opacity:1", 10: "opacity:1" }, w: { 10: "opacity:.5" }, script: `${into("17", "10")}const w=document.createElement('div'),a=document.querySelector('.n2'),b=document.querySelector('.n5');w.style.opacity=.5;a.before(w);w.append(a,b)` },
 };
 const server = http.createServer((req, res) => {
   const u = new URL(req.url || "/", "http://x");
@@ -176,31 +157,31 @@ const of = (v: string): Judged => got.get(v) ?? NONE;
 const found = (v: string): string => of(v).deltas.map((d) => `${d.nodeId.slice(3)} ${d.field} ${String(d.expected)}→${String(d.actual)}`).join(", ");
 for (const v of Object.keys(BUILDS)) console.log(`  ${v}: ${found(v) || "no delta"} · not measured ${of(v).notMeasured.join(" ") || "none"} · unread fields ${of(v).gaps}`);
 const clean = (v: string): boolean => { const r = of(v); return r.ran && r.deltas.length + r.notMeasured.length + r.gaps === 0; };
-const one = (v: string, want: string): boolean => found(v) === want && of(v).notMeasured.length === 0;
+/** the page's findings are these and no other */
+const rows = (v: string): string[] => found(v).split(", ").sort();
+const only = (v: string, want: string[]): boolean => JSON.stringify(rows(v)) === JSON.stringify([...want].sort()) && of(v).notMeasured.length === 0;
+const has = (v: string, ...want: string[]): boolean => want.every((w) => rows(v).includes(w));
+const around = (id: string, got: string): string => `${id} opacity (inherited) 1→${got}`;
 
 check("the right page, its wrappers tagged or not: nothing against it", clean("right") && clean("untagged"));
-check("the design's 50% on a wrapper the page adds, or on each layer of the faded group: as designed", clean("onWrapper") && clean("onEach"));
-check("an asset the design fades, built from its file alone (which may hold the opacity): not a finding", clean("inFile"));
-check("a finished fade-in, and a transition still running (read where it ends)", clean("fadesIn") && clean("transition"));
-check("a wrapper that shows its layer on hover only", clean("hover"));
-check("a popover and a modal dialog are painted above the faded box they sit in; display: contents fades nothing", ["popover", "contents"].every(clean) && of("dialog").ran && of("dialog").deltas.length === 0);
-check("a faded wrapper with no row: one finding, on it, tagged or not", one("group", "2 opacity 1→0.5") && of("groupUntagged").deltas.length === 1 && found("groupUntagged") === "3 opacity (inherited) 1→0.5");
-check("a faded wrapper the page adds around two texts: one finding, on the first, naming the element", one("added", "3 opacity (inherited) 1→0.5") && /and 1 more.*<section> at opacity 0\.5/.test(of("added").deltas[0]?.note ?? ""));
-check("…around a layer in the design's own faded group: only what the page adds", one("addedAround", "6 opacity (inherited) 1→0.5") && one("oneMore", "7 opacity (inherited) 1→0.6"));
-check("a layer with nothing else to compare (a gradient) at 50%, or not showing at all", one("leaf", "9 opacity 1→0.5") && one("leafGone", "9 opacity 1→0"));
-check("a group the design fades, built opaque or too faint: one finding, on the group", one("notFaded", "5 opacity 0.5→1") && one("notFadedUntagged", "5 opacity 0.5→1") && one("tooFaint", "5 opacity 0.5→0.2"));
-check("two untagged wrappers in one another: one finding, their product", one("nested", "17 opacity (inherited) 1→0.4"));
-check("the element inside a text that holds its characters", one("inText", "3 opacity (inherited) 1→0.5"));
-check("a wrapper at 50% in the hover state its layer is drawn in", one("hoverHalf", "14 opacity (inherited) 1→0.5"));
-check("a faded element around the whole frame; one in a shadow root", one("aroundFrame", "1 opacity (inherited) 1→0.5") && one("shadow", "15 opacity (inherited) 1→0.5"));
-check("an image layer at 50%, itself or by a wrapper", one("asset", "18 opacity 1→0.5") && one("assetWrapped", "18 opacity (inherited) 1→0.5"));
-check("a wrapper around a native control: the wrapper, never the control at opacity 0", one("control", "20 opacity (inherited) 1→0.5"));
-check("a group that shows on hover or focus only is judged in that state: clean, and one finding when it is half faded there", clean("reveals") && one("revealsHalf", "23 opacity 1→0.5"));
-check("a text built inside the background drawn beside it: clean when both show on hover, one finding when that is faded", clean("backdrop") && one("backdropHalf", "29 opacity 1→0.5"));
-check("an endless pulse, and an animation played backwards: not a finding", clean("pulse"));
-check("an opaque layer built inside a faded one that is right itself: one finding, on the layer", found("astray") === "17 opacity (inherited) 1→0.5" && found("astrayGroup") === "17 opacity (inherited) 1→0.5"
-  && found("astrayHover") === "24 opacity (inherited) 1→0.5" && found("astrayWrapped") === "17 opacity (inherited) 1→0.5");
-check("a page wrapper that holds the design's faded group and the opaque one beside it: one finding, on that one", one("tooWide", "2 opacity (inherited) 1→0.5"));
-check("an asset the design fades, built much fainter", one("assetFaint", "19 opacity 0.4→0.05"));
+check("the design's 50% on a wrapper the page adds, and finished fade-ins: as designed", clean("wrapped"));
+check("the design's 50% on each layer of the group; a transition still running (read where it ends); a wrapper or a group that shows on hover or focus only", clean("moving"));
+check("display: contents fades nothing; an endless pulse and a backwards animation; a text built inside the background drawn beside it, both shown on hover", clean("odd"));
+check("a popover and a modal dialog are painted above the faded box they sit in", of("top").ran && of("top").deltas.length + of("top").notMeasured.length === 0);
+check("a faded wrapper with no row: one finding, on it", has("tagged", "2 opacity 1→0.5"));
+check("…untagged: one finding, on the first layer in it; two in one another: their product", has("bare", around("3", "0.5"), around("17", "0.4")));
+check("a layer with nothing else to compare (a gradient) at 50%, or not showing at all", has("tagged", "9 opacity 1→0.5") && has("bare", "9 opacity 1→0"));
+check("a group the design fades, built opaque or too faint: one finding, on the group, tagged or not", has("tagged", "5 opacity 0.5→1") && has("bare", "5 opacity 0.5→0.2") && has("outside", "5 opacity 0.5→1"));
+check("an image layer at 50%, itself or by a wrapper; an asset the design fades, built much fainter", has("tagged", "18 opacity 1→0.5") && has("bare", around("18", "0.5"), "19 opacity 0.4→0.05"));
+check("a wrapper around a native control: the wrapper, never the control at opacity 0", has("tagged", around("20", "0.5")));
+check("at 50% in the hover state its layer is drawn in, by a wrapper or by the design's group", has("tagged", around("14", "0.5"), "23 opacity 1→0.5"));
+check("…and no other finding on those two pages (a faded background with the text beside it built inside: one)",
+  only("tagged", ["2 opacity 1→0.5", "9 opacity 1→0.5", "5 opacity 0.5→1", "18 opacity 1→0.5", around("20", "0.5"), around("14", "0.5"), "23 opacity 1→0.5", "29 opacity 1→0.5"])
+  && only("bare", [around("3", "0.5"), around("17", "0.4"), "9 opacity 1→0", "5 opacity 0.5→0.2", around("18", "0.5"), "19 opacity 0.4→0.05"]));
+check("an element the page adds around two texts: one finding, on the first, naming the element; one inside the design's own 50%; one in a shadow root; an opaque layer drawn on hover inside a faded one",
+  only("added", [around("3", "0.5"), around("7", "0.6"), around("15", "0.5"), around("24", "0.5")]) && /and 1 more.*<section> at opacity 0\.5/.test(of("added").deltas.find((d) => d.nodeId === "80:3")?.note ?? ""));
+check("a wrapper in the design's faded group; the element inside a text that holds its characters; an opaque layer built in that group", only("inside", [around("6", "0.5"), around("3", "0.5"), around("17", "0.5")]));
+check("a faded element around the whole frame; an opaque text built inside a painted layer the design fades", only("outside", [around("1", "0.5"), "5 opacity 0.5→1", around("17", "0.5")]));
+check("a page wrapper that holds the design's faded group and the opaque one beside it: one finding, on that one; the text in a painted layer whose wrapper has its 50%", only("tooWide", [around("2", "0.5"), around("17", "0.5")]));
 finish();
 report();
