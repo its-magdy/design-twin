@@ -224,6 +224,7 @@ console.log("converter:");
   const cell = (text: string, w: number, lines: number, room = 0, f: Partial<CapFont> = {}, o: Partial<CapEl> = {}): CapEl => {
     const e = textEl(text, { x: 10, y: 0, w: w + room, h: 24 * lines }, o, f, lines);
     if (e.text) e.text.rect = { x: 10 + (f.textAlign === "center" ? room / 2 : f.textAlign === "right" ? room : 0), y: 0, w, h: 24 * lines };
+    if (e.text && !text.startsWith("Wrapped")) e.text.unwrapped = true;
     return e;
   };
   const one = (e: CapEl | CapText, label: string): TreeNodeSpec | undefined => at(spec(docOf(page([e])), label), 0);
@@ -235,21 +236,15 @@ console.log("converter:");
     const n = one(cell("Tall\ncell", 31.03, 2, 0, { textAlign }), textAlign), wide = one(cell("Tall\ncell", 31.03, 2, 100, { textAlign }), textAlign);
     check(`…${textAlign}-aligned: hugs a box it fills, keeps a wider one, and the alignment in both`, hugs(n) && n?.x === 10 && n.font?.align === textAlign && wide?.autoResize === "height" && wide.x === 10 && wide.box?.w === 131.03 && wide.font?.align === textAlign);
   }
-  check("…a run beside a block", hugs(one(txt("Tall\ncell", { x: 10, y: 0, w: 31.03, h: 48 }, {}, 2), "run")));
+  check("…a run beside a block", hugs(one({ ...txt("Tall\ncell", { x: 10, y: 0, w: 31.03, h: 48 }, {}, 2), unwrapped: true }, "run")));
   const padded = one(cell("Tall\ncell", 31.03, 2, 0, {}, { background: "rgb(9, 9, 9)" }), "in a frame");
   check("…in a painted box: the frame keeps its size, the text in it hugs", padded?.box?.w === 31.03 && padded.autoResize === undefined && hugs(at(padded, 0)));
   // text the page wrapped keeps its width, whatever breaks it has beside
-  const wraps: Array<[string, CapEl]> = [["no break", cell("A long text that wraps", 120, 2)], ["a break and a wrapped line", cell("Title\nA long text that wraps", 120, 3)], ["lines so close that the count merges them", textEl("ABCD EFGH\nIJKL", { x: 10, y: 0, w: 120, h: 16 }, {}, { size: 20 }, 2)], ["an empty line and a wrapped one", cell("A long text that wraps\n\nEnd", 120, 3)]];
+  const wraps: Array<[string, CapEl]> = [["no break", cell("Wrapped, a long text", 120, 2)], ["a break and a wrapped line", cell("Wrapped title\na long text", 120, 3)], ["as many lines counted as its breaks make", cell("Wrapped once\nEnd", 120, 2)], ["an empty line and a wrapped one", cell("Wrapped, a long text\n\nEnd", 120, 3)]];
   for (const [what, e] of wraps) { const n = one(e, what); check(`wrapped text that fills its box keeps its width (${what})`, n?.autoResize === "height" && n.box?.w === 120); }
   const cut = cell("Tall\ncell", 31.03, 2); if (cut.text) cut.text.cut = 2;
   const area = cell("Tall\ncell", 31.03, 2); if (area.text) area.text.control = "lines";
   check("text cut off with an ellipsis, and a textarea's, keep their box", one(cut, "cut")?.autoResize === "height" && one(area, "textarea")?.autoResize === undefined && one(area, "textarea")?.box?.w === 31.03);
-  // a bigger inline font set tight: Chromium draws three lines 1 px apart, the count says two, the height says more
-  const big = cell("ABCD EFGH\nIJKL", 120, 2, 0, { size: 20 }); if (big.text) { big.text.rect.h = 94; big.rect.h = 94; }
-  const inline = one(big, "bigger inline font"), bigRun = one(txt("ABCD EFGH\nIJKL", { x: 10, y: 0, w: 120, h: 94 }, { size: 20 }, 2), "bigger inline run");
-  check("text a line taller than its count says keeps its width, a run too", inline !== undefined && at(inline, 0)?.autoResize === "height" && bigRun?.autoResize === "height" && bigRun.box?.w === 120);
-  check("…with a bigger numeral in it (28 px in 20 px text, 63 px tall for 60) still hugs", hugs(one(txt("Title 1\nNext", { x: 10, y: 0, w: 58.19, h: 63 }, { size: 20, lineHeight: 30 }, 2), "bigger numeral")));
-  check("…a run of a tall line height still hugs", hugs(one(txt("Tall\ncell", { x: 10, y: 0, w: 31.03, h: 58 }, { lineHeight: 40 }, 2), "tall line height")));
   // a text wider than its box (nowrap) keeps the box: what is aligned to it, or beside it, must not move
   const over = one(cell("ABCDEFGHIJ\nKL", 120, 2, -72, { textAlign: "right" }), "overflow");
   check(`text that overflows its box keeps the box (${JSON.stringify(over?.box)})`, over?.autoResize === "height" && over.box?.w === 48);
@@ -259,7 +254,7 @@ console.log("converter:");
   check(`a stretched item its lines fill hugs, not stretched; one with room stays stretched (${JSON.stringify([col?.children, colWide?.children])})`, col?.layout !== undefined && hugs(at(col, 0)) && at(col, 0)?.alignSelf === undefined && at(colWide, 0)?.alignSelf === "stretch" && at(colWide, 0)?.autoResize === "height");
   const row = flexOf({}, 31.03, cell("Tall\ncell", 31.03, 2, 0, {}, { flexGrow: 1 })), rowWide = flexOf({}, 200, cell("Tall\ncell", 31.03, 2, 168.97, {}, { flexGrow: 1 }));
   check("…a growing one the same", row?.layout !== undefined && hugs(at(row, 0)) && at(row, 0)?.grow === undefined && at(rowWide, 0)?.grow === 1 && at(rowWide, 0)?.autoResize === "height");
-  const long = flexOf({ flexDirection: "column" }, 120, cell("A long text that wraps", 120, 2));
+  const long = flexOf({ flexDirection: "column" }, 120, cell("Wrapped, a long text", 120, 2));
   check("…and wrapped text stays stretched", at(long, 0)?.alignSelf === "stretch" && at(long, 0)?.autoResize === "height");
   const wrapRow = flexOf({ flexWrap: "wrap" }, 31.03, cell("Tall\ncell", 31.03, 2));
   check("in a wrapping row the box stays: a wider one would send the row's last item to the next line", wrapRow?.layout?.flexWrap === "wrap" && at(wrapRow, 0)?.autoResize === "height" && at(wrapRow, 0)?.box?.w === 31.03);
@@ -489,6 +484,31 @@ const stallHtml = "<!doctype html><body style=\"font-family: Stalled, sans-serif
 // two boxes of one size and background (an SVG, which Figma does not take: a screenshot), one with its own text
 const BG_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='%234f46e5'/%3E%3C/svg%3E";
 const bgTextHtml = `<!doctype html><style>body { margin: 0; } .bg { width: 120px; height: 40px; margin: 0 0 20px; background: url("${BG_SVG}") 0 0 / 100% 100% no-repeat; font: 16px/40px Arial, sans-serif; color: #ffffff; text-shadow: 0 1px 0 #000000; }</style><body><div id="a" class="bg">Label</div><div id="b" class="bg"></div></body>`;
+/** Paragraphs Chromium wraps, and ones whose every line ends at a break: what a line count or a height gets wrong. */
+const WRAPS = [
+  `<p style="width:100px">Plain text that wraps<br>here</p>`,
+  `<p style="width:4ch;font:20px/8px monospace">ABCD EFGH<br>IJKL</p>`,
+  `<p style="width:4ch;font:20px/1px monospace">ABCD EFGH<br>IJKL</p>`,
+  `<p style="width:144.2px;font:20px/24px monospace">A<span style="font:60px/1px monospace">BCD EFGH<br>IJKL</span></p>`,
+  `<p style="width:min-content">Settings <span style="font-size:150%;line-height:12px">Header</span><br>Details</p>`,
+  `<p style="width:20px;text-align:center">W i<br>m</p>`,
+  `<p style="width:20px;text-align:right">W i<br>m</p>`,
+  `<p style="width:60px" dir="rtl">\u05d0\u05d1\u05d2\u05d3 \u05d4\u05d5\u05d6\u05d7 \u05d8\u05d9\u05db\u05dc<br>\u05d0</p>`,
+  `<p style="width:200px;columns:2;column-gap:0">One<br>two three four five six seven</p>`,
+];
+const BREAKS = [
+  `<p style="width:max-content">Tall<br>cell<br>here</p>`,
+  `<p style="width:max-content">Tall<br><br>here</p>`,
+  `<p style="width:max-content;font-size:14px;line-height:3">Loose<br>lines</p>`,
+  `<p style="width:max-content;line-height:8px">Tight<br>lines</p>`,
+  `<p style="width:max-content"><b>Bold</b> and<br><i>plain</i></p>`,
+  `<p style="width:max-content">Title <span style="font-size:28px">1</span><br>Next <span style="font-size:28px">2</span><br>Then <span style="font-size:28px">3</span><br>Last <span style="font-size:28px">4</span></p>`,
+  `<p style="width:max-content">x<sup>2</sup> + y<sub>1</sub><br>H<sub>2</sub>O</p>`,
+  `<p style="width:max-content;white-space:pre">Pre one\nand two</p>`,
+  `<p style="width:max-content;text-align:center">Centred<br>i</p>`,
+  `<p style="width:max-content" dir="rtl">\u05d0\u05d1\u05d2 <b>\u05d3\u05d4</b><br>\u05d5\u05d6</p>`,
+  `<p style="width:max-content">One line</p>`,
+];
 const hideHtml = `<!doctype html><body><div id="x" style="color: rgb(1, 2, 3) !important; border: 2px solid; text-shadow: none">own text<span style="visibility: visible">kid</span><b>bold <i style="visibility: visible">deep</i></b><x-host id="host"></x-host></div>` +
   // an open shadow root's element that says visibility: visible itself (querySelectorAll does not reach it)
   `<script>document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = '<em style="visibility: visible; color: red">shadow</em>';</script>` +
@@ -498,6 +518,9 @@ const hideHtml = `<!doctype html><body><div id="x" style="color: rgb(1, 2, 3) !i
   `<section id="hid"><span>Shown</span><span style="visibility:hidden">Hidden<i style="visibility:visible">Back</i></span><span style="opacity:0">Faded</span><span style="display:none">Gone</span><div>Details</div></section>` +
   // the same rule for an element of inline content only (one TEXT): its drawn characters, its <br> a line break
   `<section id="inl"><p>Shown<span style="visibility:hidden">Hidden<span style="visibility:visible">Back</span></span><span style="opacity:0">Faded</span><br>Next</p><div>Details</div></section>` +
+  // text the page wraps, then text whose lines come only from breaks (#327)
+  `<section id="wraps" style="font:20px/24px Arial">` + WRAPS.join("") + BREAKS.join("") + `</section>` +
+  `<section id="wraprun" style="font:20px/24px monospace;width:4ch">ABCD EFGH<br>IJKL<div>Block</div></section><section id="breakrun" style="font:20px/24px monospace;width:4ch">ABCD<br>IJKL<div>Block</div></section>` +
   `<section id="icon">A&#xE000;B<div>Details</div></section></body>`;
 // code components (#187): by data-component (with data-props), and by a React dev build's fibers (made by hand here: a
 // forwardRef "Badge" around a function component "Inner", both first-host-wrapping the element; a lone "Widget")
@@ -693,6 +716,13 @@ async function hideRestores(): Promise<void> {
     const inl = await pg.evaluate(walkCapture, { root: "#inl", maxElements: 100 });
     const para = inl.root ? inl.root.children.find((c) => c.kind === "el") : undefined;
     const inlText = para && para.kind === "el" && para.text ? para.text.drawn : undefined;
+    const lines = await pg.evaluate(walkCapture, { root: "#wraps", maxElements: 100 });
+    const judged = lines.root ? lines.root.children.map((c) => c.kind === "el" && c.text?.unwrapped === true) : [];
+    const wrong = [...WRAPS, ...BREAKS].filter((_, i) => judged[i] !== (i >= WRAPS.length));
+    check(`a line the page wrapped is told from one a break ends, whatever the fonts, line heights, alignment and direction (${wrong.length} wrong: ${wrong.join(" ")})`, judged.length === WRAPS.length + BREAKS.length && wrong.length === 0);
+    const run1 = await pg.evaluate(walkCapture, { root: "#wraprun", maxElements: 100 }), run2 = await pg.evaluate(walkCapture, { root: "#breakrun", maxElements: 100 });
+    const ofRun = (w: typeof run1): unknown => { const c = w.root?.children[0]; return c?.kind === "run" ? c.unwrapped === true : null; };
+    check("…in a run beside a block too", ofRun(run1) === false && ofRun(run2) === true);
     const icon = await pg.evaluate(walkCapture, { root: "#icon", maxElements: 100 });
     check("a private-use character (an icon font's glyph) in a run is not taken for a <br>", icon.root?.children[0]?.kind === "run" && icon.root.children[0].text === "A\uE000B");
     check(`…and an element of inline content only (one TEXT) carries its drawn characters, a <br> a line break (${JSON.stringify(inlText)})`, inlText === "ShownBack\nNext");
