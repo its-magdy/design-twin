@@ -463,15 +463,18 @@ const noop = (): void => {};
  *  PageNode.loadAsync first ("the node is a PageNode, you must first call PageNode.loadAsync"). The rest of a page (its
  *  name, id, parent, `on`…) has no such note and stays readable, and so does a layer found by id on such a page. */
 const PAGE_NEEDS_LOAD = ["children", "appendChild", "insertChild", "findChildren", "findChild", "findAll", "findOne", "findAllWithCriteria", "findWidgetNodesByWidgetId", "exportAsync"] as const;
-/** How a gated page asks the world that last handed it out (a page object may be put in a second world). */
+/** How a gated page asks the world that last handed it out. A page object put in a second world answers for that one from
+ *  then on, in the first too (not modelled: two worlds reading one page in turn). */
 const pageGates = new WeakMap<FakeNode, { refused(): boolean; loaded(): void }>();
 /** The getters gatePage put on pages, so a page seen again is not wrapped twice. */
 const gateGetters = new WeakSet<object>();
 /** Whether the plugin's own code reads the field, rather than a test or a fake's method (whose appendChild reads the
- *  page's `children`): the frame right above the getter is in the plugin bundle. */
+ *  page's `children`): the first frame above the getter, past the engine's own (Reflect.get, Object.assign), is in the
+ *  plugin bundle. */
 function readByPlugin(): boolean {
   const frames = (new Error().stack ?? "").split("\n").filter((l) => /^\s*at /.test(l));
-  return (frames[2] ?? "").includes(PLUGIN_BUNDLE_NAME); // [0] this function, [1] the getter, [2] who reads
+  // [0] this function, [1] the getter, then who reads
+  return (frames.slice(2).find((l) => !/\(?(native|unknown|\[native code\])(:\d+)*\)?$/.test(l.trim())) ?? "").includes(PLUGIN_BUNDLE_NAME);
 }
 /** Make page `p` refuse, to the plugin only, what Figma refuses before its load. In place, so a page keeps its identity;
  *  a field a case sets later goes through (or is wrapped when the page is next seen). A stub with no `loadAsync` cannot
@@ -488,13 +491,17 @@ function gatePage(p: FakeNode, gate: { refused(): boolean; loaded(): void }): vo
       ? function (): unknown {
           const load = read();
           if (typeof load !== "function") return load;
-          return async (): Promise<void> => { await load.call(p); pageGates.get(p)?.loaded(); };
+          // The world that asked for the load is the one it counts for.
+          return async (): Promise<void> => { const asked = pageGates.get(p); await load.call(p); asked?.loaded(); };
         }
       : function (): unknown {
-          if (pageGates.get(p)?.refused() && typeof p.loadAsync === "function" && readByPlugin()) {
+          const refused = (): boolean => pageGates.get(p)?.refused() === true && typeof p.loadAsync === "function";
+          if (refused() && readByPlugin()) {
             const refuse = (): never => { throw new Error("in " + (key === "children" ? "get_children" : key) + ": the page " + JSON.stringify(p.name) + " is not loaded; call page.loadAsync() first (fake Figma, dynamic-page)"); };
-            // A method is there to be read (`typeof page.findAll`), and refuses when called.
-            return key === "children" ? refuse() : refuse;
+            if (key === "children") return refuse();
+            // A method is there to be read (`typeof page.findAll`), and refuses when called, unless the page has loaded by then.
+            const method = read();
+            return typeof method === "function" ? (...args: unknown[]): unknown => (refused() ? refuse() : method.apply(p, args)) : method;
           }
           return read();
         };
@@ -538,6 +545,9 @@ export function fakeWorld(base: Scene, delta: Scene = {}, overrides: FakeOverrid
   let everyPage = false;
   const loadedPages = new WeakSet<FakeNode>([currentPage]);
   const gated = (p: FakeNode): void => gatePage(p, { refused: () => !everyPage && !loadedPages.has(p), loaded: () => { loadedPages.add(p); } });
+  const gatePageOf = (n: FakeNode | null): void => {
+    for (let a = n; a && !removedFields.has(a); a = (a.parent as FakeNode | null | undefined) ?? null) if (a.type === "PAGE") { gated(a); return; }
+  };
   const adopt = (p: FakeNode): void => { gated(p); if (p.parent === undefined) p.parent = root; };
   const root: FakeFigma["root"] = {
     type: "DOCUMENT", id: "0:0", parent: null, removed: false,
@@ -642,10 +652,18 @@ export function fakeWorld(base: Scene, delta: Scene = {}, overrides: FakeOverrid
   Object.assign(figma, dsStyles);
   Object.assign(figma.variables, dsVariables);
   Object.defineProperty(figma, "currentPage", { configurable: true, enumerable: true, get: () => openPage, set: (p: FakePage) => { openPage = p; gated(p); loadedPages.add(p); } });
+  // Whatever answers a lookup (a case may put its own in), the page the node is on, or is, is gated.
+  let lookup: FakeFigma["getNodeByIdAsync"] = figma.getNodeByIdAsync;
+  Object.defineProperty(figma, "getNodeByIdAsync", {
+    configurable: true, enumerable: true,
+    // What it is when read, so a case can wrap the one before it.
+    get: () => { const now = lookup; return async (id: string): Promise<FakeNode | null> => { const n = await now(id); gatePageOf(n); return n; }; },
+    set: (f: FakeFigma["getNodeByIdAsync"]) => { lookup = f; },
+  });
   let loadAll: unknown = figma.loadAllPagesAsync;
   Object.defineProperty(figma, "loadAllPagesAsync", {
     configurable: true, enumerable: true,
-    get: () => (typeof loadAll === "function" ? async (): Promise<void> => { await (loadAll as () => Promise<void>)(); everyPage = true; } : loadAll),
+    get: () => { const now = loadAll; return typeof now === "function" ? async (): Promise<void> => { await (now as () => Promise<void>)(); everyPage = true; } : now; },
     set: (v: unknown) => { loadAll = v; },
   });
   const { variables: varOverrides, ...rest } = overrides;

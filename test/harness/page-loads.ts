@@ -10,7 +10,7 @@ import vm from "node:vm";
 import type { WriteOp } from "../../bridge/src/commands.ts";
 import { ok } from "../assert.ts";
 import { PLUGIN_BUNDLE_NAME, markRemoved, type FakeNode } from "../fake-figma.ts";
-import { thrown, type Case } from "./helpers.ts";
+import { gate, thrown, type Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 import { treeWorld } from "./writes.ts";
 
@@ -61,11 +61,19 @@ export const cases: Case[] = [{
       ok(`[UNLOADED] ${key} is refused when called`, NOT_LOADED.test(pluginRead(screens, key, args)));
       ok(`[UNLOADED] …and is there to be looked at (typeof page.${key})`, pluginRead(screens, key) === "read");
     }
+    for (const [how, code] of [["Reflect.get", "(p) => Reflect.get(p, 'children')"], ["Object.assign", "(p) => Object.assign({}, p)"], ["a callback", "(p) => [p].map((x) => x.children)"]] as const) {
+      const read = new vm.Script(code, { filename: PLUGIN_BUNDLE_NAME }).runInNewContext() as (p: FakeNode) => unknown;
+      let said = "read";
+      try { read(screens); } catch (e) { said = thrown(e).message; }
+      ok(`[UNLOADED] its children are refused through ${how} too`, NOT_LOADED.test(said));
+    }
+    const held = asPlugin(screens, "findAll") as (f: () => boolean) => unknown[];
     ok("[UNLOADED] its name, id and parent are readable", ["name", "id", "parent"].every((k) => pluginRead(screens, k) === "read"));
     ok("[UNLOADED] a layer on it is readable", pluginRead(w.far, "children") === "read");
     ok("[UNLOADED] a test reads it directly", kids(screens).length === 2 && (screens.findAll as (f: () => boolean) => unknown[])(() => true).length === 3);
     ok("[UNLOADED] the current page is readable with no load", pluginRead(current, "children") === "read" && pluginRead(current, "findAll", [() => true]) === "read");
     await (screens.loadAsync as () => Promise<void>)();
+    ok("[UNLOADED] a method the plugin took before the load works after it", held(() => true).length === 3);
     ok("[UNLOADED] once loaded, it is readable", pluginRead(screens, "children") === "read" && calls.every(([key, args]) => pluginRead(screens, key, args) === "read"));
   },
 }, {
@@ -90,6 +98,22 @@ export const cases: Case[] = [{
     ok("[UNLOADED] loadAllPagesAsync loads every page", !refused(broken) && !refused(late));
     const second = world({ currentPage: page("Other"), pages: [there] });
     ok("[UNLOADED] loaded in one world, the same page is not loaded in the next", second.figma.root.children.length === 1 && refused(there));
+    const slow = page("Slow"), open = gate();
+    slow.loadAsync = () => open.p;
+    const one = world({ currentPage: here, pages: [here, slow] });
+    const loading = (one.figma.root.children[1]?.loadAsync as () => Promise<void>)();
+    const two = world({ currentPage: page("Else"), pages: [slow] });
+    open.open();
+    await loading;
+    ok("[UNLOADED] a load asked for in one world does not count in another", two.figma.root.children.length === 1 && refused(slow));
+    const off = page("Off"), layer: FakeNode = { type: "FRAME", id: "off:1", name: "Layer", parent: off };
+    const looked = world({ currentPage: here, pages: [here], nodes: { "off:1": layer } });
+    await looked.figma.getNodeByIdAsync("off:1");
+    ok("[UNLOADED] a page known only as a found layer's parent is refused", refused(off));
+    const own = page("Own");
+    looked.figma.getNodeByIdAsync = async () => own;
+    await looked.figma.getNodeByIdAsync("p:Own");
+    ok("[UNLOADED] …and one a case's own lookup answers with", refused(own));
     markRemoved(there);
     ok("[UNLOADED] a removed page still says it does not exist", second.figma.root.children.length === 1 && /does not exist/.test(pluginRead(there, "children")));
   },
@@ -120,11 +144,11 @@ export const cases: Case[] = [{
     ok(`[UNLOADED] a destination on another page: the page is loaded before its frames are read (${r.error ?? ""})`, r.ok === true && Array.isArray(w.row.reactions) && w.row.reactions.length === 1);
   },
 }, {
-  name: "a resize on a page that is not open, before a new frame: that page is loaded before the canvas is read",
+  name: "a resize on a page that is not open, before a new frame: that page is loaded before the canvas reads what is on it",
   async run() {
     const w = await farWorld();
     const r = await write(w, [{ op: "patch", nodeId: id(w.far), set: { box: { w: 500, h: 400 } } }, { op: "createTree", tree: { name: "Added" } }]);
-    ok(`[UNLOADED] a resize on another page: the page is loaded before the canvas reads it (${r.error ?? ""})`, r.ok === true && loadedFar(w));
+    ok(`[UNLOADED] a resize on another page: the page is loaded before the canvas reads what is on it (${r.error ?? ""})`, r.ok === true && loadedFar(w));
   },
 }, {
   name: "a copy of a screen on a page that is not open: that page is loaded before the source's layers are read",
