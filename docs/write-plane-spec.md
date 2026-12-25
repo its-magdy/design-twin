@@ -225,8 +225,8 @@ screens.
     identical spec, then between those by the in-order pairing with the most in common — words first, fields where there
     are none; place alone decides only when nothing else does. Each layer is read once per re-send, and a whole subtree is
     compared by a short id from one table for the old and the new tree (#416). Two rows are compared at most once
-    per frame, and only where a pairing with them could be the best or as good as it: rows far from each other are left out
-    when a pairing already found is worth more than any with them could be (#421). The plugin marks the layers the designer changed by hand
+    per frame. The in-order pairing leaves out rows far from each other when a pairing already found is worth more than any
+    with them could be (#421). The plugin marks the layers the designer changed by hand
     (`hand-edits.ts`: words, colour, name, opacity, visibility, as far as the stored spec tells): a pairing that is no better than another is
     refused when one of them is involved, since their edit could land on the wrong layer, and the error gives the way
     out (the same spec with handles, then the new one). A lone child whose words all changed is taken as the same layer,

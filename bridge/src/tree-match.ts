@@ -242,7 +242,7 @@ const BAND = 8;
 function align(rows: number, cols: number, worth: (i: number, j: number) => number | null, top: number, close: number): { pairs: Array<[number, number]>; rival(i: number, j: number): boolean } {
   const most = Math.min(rows, cols);
   const near = band(rows, cols, worth, Math.min(BAND, most));
-  // The least width outside which every pairing is worth less than the one found, by more than `close`.
+  // A width outside which every pairing is worth less than the one found, by more than `close`.
   const width = Math.min(most, Math.max(0, most - Math.floor((near.best - close - 1e-6) / top)));
   let enough = width <= near.width ? near : band(rows, cols, worth, width);
   const pairs = enough.pairs() || (enough = band(rows, cols, worth, most)).pairs() || [];
@@ -288,7 +288,7 @@ function band(rows: number, cols: number, worth: (i: number, j: number) => numbe
       const at = i * span + j - i - low, c = w[at] as number;
       return c < 0 ? -Infinity : (head[at] as number) + c + (tail[at + span] as number);
     },
-    /** the first best pairing, or null when the band is too narrow to tell which that is */
+    /** the first best pairing, or null when it leaves the band (`align`'s width leaves no room for that) */
     pairs(): Array<[number, number]> | null {
       const out: Array<[number, number]> = [];
       for (let i = 0, j = 0; i < rows && j < cols;) {

@@ -9303,7 +9303,7 @@
         const at3 = i * span + j - i - low, c = w[at3];
         return c < 0 ? -Infinity : head[at3] + c + tail[at3 + span];
       },
-      /** the first best pairing, or null when the band is too narrow to tell which that is */
+      /** the first best pairing, or null when it leaves the band (`align`'s width leaves no room for that) */
       pairs() {
         const out = [];
         for (let i = 0, j = 0; i < rows && j < cols; ) {

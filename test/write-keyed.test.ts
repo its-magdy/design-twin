@@ -426,6 +426,14 @@ console.log("\nhundreds of rows with no name, every one reworded (#421):");
   }
   check(`1500 random lists: matched exactly as before (${pairsSeen} pairs, ${unsureSeen} unsure, ${placeSeen} by place; ${hash})`, hash === -1703506536);
 
+  // Rows moved together, just far enough off the straight way that looking a little less far would miss the best pairing: the
+  // edited row 16 would then be said to be unsure.
+  const alike = (what: string, letters: string, k: number): string => what + " " + (letters[k] as string).repeat(9);
+  const stood = Array.from({ length: 20 }, (_, i): TreeNodeSpec => (i >= 14 ? { name: "f", text: alike("far", "abcdef", i - 14) } : i >= 8 ? { name: "g", text: alike("near", "uvwxyz", i - 8) } : { name: "a", text: "p" + i }));
+  const stands = Array.from({ length: 20 }, (_, j): TreeNodeSpec => (j < 6 ? { ...(stood[14 + j] as TreeNodeSpec), opacity: 0.5 } : j >= 9 && j < 15 ? { ...(stood[j - 1] as TreeNodeSpec), opacity: 0.5 } : { name: "b", text: "q" + j }));
+  const far = matchChildren(stood.map((s, i) => ({ ...old(s, String(i)), ...(i === 16 ? { edited: true } : {}) })), stands, matcher(fieldsOf, canonical));
+  check("a block of rows moved past another, one changed by hand: each found, none unsure", far.unsure.length === 0 && far.pairs.every((p, j) => (p ? p.ref : "") === (j < 6 ? String(14 + j) : j >= 9 && j < 15 ? String(j - 1) : "")));
+
   // What two texts share is the letter pairs of one that the other has too, each as often as both have it. The matcher counts
   // them another way, which must come to exactly the same number: another number could be another match.
   const slow = (a: string, b: string): number => {
