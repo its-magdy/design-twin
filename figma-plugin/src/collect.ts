@@ -524,16 +524,17 @@ function isDefaultBg(paints: ReadonlyArray<Paint>): boolean {
 // A prototype background nobody set is black at exactly 0%.
 function isUnsetPrototypeBg(paints: ReadonlyArray<Paint>): boolean {
   const only = paints[0];
-  return paints.length === 1 && only !== undefined && only.type === "SOLID" && only.opacity === 0 && !(only.boundVariables && only.boundVariables.color) && solidHex(only) === "#00000000";
+  return paints.length === 1 && only !== undefined && only.type === "SOLID" && only.opacity === 0 && !(only.boundVariables && only.boundVariables.color) && only.color.r === 0 && only.color.g === 0 && only.color.b === 0;
 }
 // Reuses simplifyFills rather than hand-reading `.color`: page backgrounds are full Paint[] (an image
 // or gradient canvas is legal), and a second reader here would be a permanently-lagging copy of paint.ts.
 async function pageBackground(page: PageNode): Promise<Pick<PageSettings, "background" | "prototypeBackground"> | undefined> {
   const out: Pick<PageSettings, "background" | "prototypeBackground"> = {};
-  const bg = await simplifyFills(page.backgrounds);
-  if (bg && !isDefaultBg(page.backgrounds)) out.background = bg;
-  const proto = await simplifyFills(page.prototypeBackgrounds);
-  if (proto && !isDefaultBg(page.prototypeBackgrounds) && !isUnsetPrototypeBg(page.prototypeBackgrounds)) out.prototypeBackground = proto;
+  const { backgrounds, prototypeBackgrounds } = page; // read once: the page can change while the paints are simplified
+  const bg = await simplifyFills(backgrounds);
+  if (bg && !isDefaultBg(backgrounds)) out.background = bg;
+  const proto = await simplifyFills(prototypeBackgrounds);
+  if (proto && !isDefaultBg(prototypeBackgrounds) && !isUnsetPrototypeBg(prototypeBackgrounds)) out.prototypeBackground = proto;
   return nonEmpty(out);
 }
 

@@ -8057,14 +8057,15 @@
   }
   function isUnsetPrototypeBg(paints3) {
     const only = paints3[0];
-    return paints3.length === 1 && only !== void 0 && only.type === "SOLID" && only.opacity === 0 && !(only.boundVariables && only.boundVariables.color) && solidHex(only) === "#00000000";
+    return paints3.length === 1 && only !== void 0 && only.type === "SOLID" && only.opacity === 0 && !(only.boundVariables && only.boundVariables.color) && only.color.r === 0 && only.color.g === 0 && only.color.b === 0;
   }
   async function pageBackground(page) {
     const out = {};
-    const bg = await simplifyFills(page.backgrounds);
-    if (bg && !isDefaultBg(page.backgrounds)) out.background = bg;
-    const proto = await simplifyFills(page.prototypeBackgrounds);
-    if (proto && !isDefaultBg(page.prototypeBackgrounds) && !isUnsetPrototypeBg(page.prototypeBackgrounds)) out.prototypeBackground = proto;
+    const { backgrounds, prototypeBackgrounds } = page;
+    const bg = await simplifyFills(backgrounds);
+    if (bg && !isDefaultBg(backgrounds)) out.background = bg;
+    const proto = await simplifyFills(prototypeBackgrounds);
+    if (proto && !isDefaultBg(prototypeBackgrounds) && !isUnsetPrototypeBg(prototypeBackgrounds)) out.prototypeBackground = proto;
     return nonEmpty(out);
   }
   function countNodes(tree) {

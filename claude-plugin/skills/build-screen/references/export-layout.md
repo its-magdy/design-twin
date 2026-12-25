@@ -188,7 +188,8 @@ layer list).
   `flows` (prototype flow starts) are that walk's pages' only; each page index keeps its own page's in `flows`, which
   flow-map merges — it names a page whose flows an older export lost and leaves its screens out of `unreached`.
 - **Canvas backgrounds and redlines beside the rows.** The root's `pageSettings` (a page's canvas `background` and
-  `prototypeBackground`, each only when it is not a light or unset default; a page without an entry has those defaults.
+  `prototypeBackground`, each only when it is bound to a variable or
+  is not a light or unset default; a page without an entry has those defaults.
   `#1e1e1e` can be a choice or the untouched canvas of a file made in Figma's dark theme: Figma reports both alike, so do
   not take that colour alone for the designer's) and `measurements` (with `--measurements`) hold every pulled page's entries, each
   with its `pageId` and its own `exportedAt`. Pulling a page again replaces its entries: a pull without `--measurements`

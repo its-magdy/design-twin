@@ -51,6 +51,7 @@ export const cases: Case[] = [{
       ["proto-black", solid(LIGHT), solid(0)],
       ["proto-faint", solid(LIGHT), solid(0, 0.1)],
       ["proto-trace", solid(LIGHT), solid(0, 0.001)],
+      ["proto-tint", solid(LIGHT), solid(0, 0, { color: { r: 0.001, g: 0, b: 0 } })],
       ["proto-bound", solid(LIGHT), solid(0, 0, bound)],
       ["proto-bound-gone", solid(LIGHT), solid(0, 0, gone)],
       ["near-light", solid(0.9568627450980393), UNSET],
@@ -70,6 +71,7 @@ export const cases: Case[] = [{
     is("a prototype background set to black is listed", "proto-black", "- #000000");
     is("and one that is only nearly transparent", "proto-faint", "- #0000001a");
     is("even at 0.1%, which the colour rounds to 0", "proto-trace", "- #00000000");
+    is("and one at 0% whose colour only rounds to black", "proto-tint", "- #00000000");
     is("and one bound to a variable, even at 0%", "proto-bound", "- #00000000");
     is("also when that variable cannot be found", "proto-bound-gone", "- #00000000");
     is("a canvas one step away from the light default is listed, without the unset prototype background", "near-light", "#f4f4f4 -");
