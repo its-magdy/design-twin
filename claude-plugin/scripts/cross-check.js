@@ -2795,8 +2795,18 @@ function textToken(n) {
   for (const x of [t.fills, t.textRangeFills, fillToken(n), tt.fills]) if (typeof x === "string" && x) return x;
   return null;
 }
+function alikeParts(n) {
+  const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ text: n.text ?? "", font: n.font ?? {}, ...ifDefined("fills", n.fills) }];
+  const parts = drawnRuns({ ...n, runs });
+  const [first, ...others] = new Set(parts.map((r) => r.token));
+  const own = textToken(n);
+  if (first === void 0 || !others.length && first === own) return null;
+  if (others.length || first !== null) return parts;
+  const named = runs.flatMap((r) => [r?.tokens?.fills, ...(Array.isArray(r?.fills) ? r.fills : []).map((p) => p?.tokens?.color)]).flat();
+  return own !== null && named.includes(own) ? parts : null;
+}
 function runTokens(n) {
-  const runs = n.type === "TEXT" ? colouredRuns(n) : null;
+  const runs = n.type === "TEXT" ? colouredRuns(n) ?? alikeParts(n) : null;
   return runs && runs.toSorted((a, b) => Number(isLargeText(a.font)) - Number(isLargeText(b.font))).flatMap((r) => r.token !== null ? [{ fg: r.token, font: r.font }] : []);
 }
 function colourBindings(n) {

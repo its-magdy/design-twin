@@ -33,7 +33,8 @@ import { findingIds } from "./finding-id.ts";
 // Every walk here is visible-tree.ts's walkVisible: a layer with `hidden: true` and its whole subtree are skipped,
 // and the contrast checks read the backdrop it works out (the same one the audit reads).
 import { paintedInside, walkVisible } from "./visible-tree.ts";
-import { colouredRuns } from "./text-runs.ts";
+import { colouredRuns, drawnRuns } from "./text-runs.ts";
+import type { DrawnRun } from "./text-runs.ts";
 import { outermostControl, isDisabledLayer } from "./control-kind.ts";
 import { parseHex, contrastRatio, compositeOver } from "./color.ts";
 import { variableResolver } from "./variable-resolve.ts";
@@ -42,7 +43,7 @@ import type { SliceSources } from "./slice-sources.ts";
 import { screenExportOf, screenRoots } from "./export-shape.ts";
 import type {
   CatalogComponent, CodeConnectMap, ComponentProposal, ComponentsCatalog, ContrastFailure, TokenPairRow, CoverageBucket, FindingExtras, CrossCheckCoverage, CrossCheckFinding, CrossCheckFindingCode, CrossCheckReport,
-  BlockerCode, FontSpec, IrNode, TokenMap, MatchResult, MatchRow, Paint, ScreenDoc, Severity, TextStyle, TextStylesDoc, TokensDoc, Variable, VariableCollection,
+  BlockerCode, FontSpec, IrNode, TokenMap, MatchResult, MatchRow, Paint, ScreenDoc, Severity, TextRun, TextStyle, TextStylesDoc, TokensDoc, Variable, VariableCollection,
 } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
@@ -1203,10 +1204,24 @@ function textToken(n: IrNode): string | null {
   for (const x of [t.fills, t.textRangeFills, fillToken(n), tt.fills]) if (typeof x === "string" && x) return x;
   return null;
 }
-// The colour token of each part of a text in several colours, with the font it is drawn in; null on any other text. A part
-// painted with more than one solid has no one token, and a part with none is not a token pair: neither is listed.
+// The parts of a text that looks painted one way, when its layer's one token does not say what they show: they use different
+// variables (equal in the mode drawn, not in every other), or the layer's token is hidden under other paint. null: it does.
+function alikeParts(n: IrNode): DrawnRun[] | null {
+  const runs: TextRun[] = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ text: n.text ?? "", font: n.font ?? {}, ...ifDefined("fills", n.fills) }];
+  const parts = drawnRuns({ ...n, runs });
+  const [first, ...others] = new Set(parts.map((r) => r.token));
+  const own = textToken(n);
+  if (first === undefined || (!others.length && first === own)) return null;
+  if (others.length || first !== null) return parts;
+  // no part shows a variable: the layer's is hidden when a part names it, else the export does not say whose it is
+  const named = runs.flatMap((r) => [r?.tokens?.fills, ...(Array.isArray(r?.fills) ? r.fills : []).map((p) => p?.tokens?.color)]).flat();
+  return own !== null && named.includes(own) ? parts : null;
+}
+// The colour token of each part of a text, with the font it is drawn in; null on any other node, and on a text its layer's own
+// token speaks for. A part painted with more than one solid has no one token, and a part with none is not a token pair:
+// neither is listed.
 function runTokens(n: IrNode): Array<{ fg: string; font: FontSpec }> | null {
-  const runs = n.type === "TEXT" ? colouredRuns(n) : null;
+  const runs = n.type === "TEXT" ? colouredRuns(n) ?? alikeParts(n) : null;
   // (smallest text first: a pair is reported once, with the ratio its first text needs)
   return runs && runs.toSorted((a, b) => Number(isLargeText(a.font)) - Number(isLargeText(b.font))).flatMap((r) => (r.token !== null ? [{ fg: r.token, font: r.font }] : []));
 }

@@ -465,6 +465,10 @@ list of merged PRs.
   and no `tokens.fills`, also when one part is still bound: read `runs`. A run in one colour now names its variable in
   `runs[].tokens.fills`, where the export had left it out, so cross-check can judge each part's variable. `--fallbacks`
   goes by the paint that shows too. Update the Figma plugin, then pull again.
+- Cross-check judges the variable of each part of a text that looks one colour. Two variables that are equal in the mode
+  drawn were read as one text, so `derived-mode-contrast` said nothing when one of them fails in a mode nobody drew. And a
+  variable hidden under an opaque solid is no longer reported as a failing pair, also in a text with a single format: the
+  variable on top is judged instead. Pull again with the updated Figma plugin, so that each part names its variable.
 
 ## [0.3.1] - 2026-12-22
 
