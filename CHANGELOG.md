@@ -47,6 +47,17 @@ list of merged PRs.
 
 ### Fixed
 
+- In the `tokens.css` and `theme.css` that `tokens` writes, an alias now follows the mode of the section it is used in.
+  It stayed at its default value inside a `data-theme="Dark"` section. A section can also go back to the default mode
+  inside another one (`data-theme="Light"` in a Dark section), which changed nothing before. An alias with modes or brand
+  overrides of its own keeps them there; that part needs a browser with `@scope` (Chrome 118, Safari 17.4, Firefox 146),
+  and an older one shows such an alias as before. When two collections share a default mode's name, a warning says which
+  attribute goes back to it. Run `tokens` again to get the fix.
+- `seedTokens` still reads those files back, but the base mode has its own name (`Light`), not `Default`. If you seeded
+  an earlier `tokens.css` into a file, rename that collection's `Default` mode before you seed the new one. A token
+  that one brand sets to its base value and another changes goes into the table of the one that changes it. The files
+  are longer, so a very large one with many brands can pass the 20,000 declarations a seed reads. CSS you wrote
+  yourself is read as before.
 - Clicking Cancel in the plugin window just as an export ends no longer stops the next one waiting. The click now names
   the run the window was showing, and is refused if that run has ended.
 - A `dtwin serve` that is busy for more than 1.5 seconds no longer counts as stopped. `dtwin --stop` said "no daemon is

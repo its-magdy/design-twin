@@ -20,7 +20,8 @@
 //                             context carries ONLY what differs (same dedup as toCSS).
 //   toCSS(ds[, opts])      -> :root + one block per (collection, mode): [data-theme="mode"], or
 //                             [data-theme-<collection>="mode"] when collections share the mode name
-//                             (see planModeScopes) — custom properties, zero-dependency.
+//                             (see planModeScopes) — custom properties, zero-dependency. The attribute works on
+//                             any element: aliases follow the section they are used in (see themeBlocks).
 //   lintTokens(ds[, opts]) -> string[] of problems (never-silent guarantee): group/leaf collisions,
 //                             duplicate names, malformed/missing color, missing default-mode value,
 //                             dangling aliases, CSS var-name collisions, empty names.
@@ -66,11 +67,11 @@ import { runCli } from "./proc.ts";
 import { ifDefined, nullProto } from "../bridge/src/json-util.ts";
 import { sharedCollectionName } from "../bridge/src/mode-names.ts";
 import { getOrInit } from "./map-util.ts";
-import { MERGED_VARIABLES_FILE, TAILWIND_SOURCE_NOT_NOTE } from "../bridge/src/project-layout.ts";
+import { CSS_MODES_NOTE, MERGED_VARIABLES_FILE, TAILWIND_SOURCE_NOT_NOTE } from "../bridge/src/project-layout.ts";
 
 /** The options every emitter shares (opts.unitless is honoured by the ONE classifyVariable, in variable-class.ts). */
 export interface EmitOpts extends UnitOpts {
-  /** toCSS: the selector a non-default mode's block lives under. Default `[<scope.attribute>="<mode>"]`,
+  /** toCSS: the selector a mode's block lives under (the default mode's too, beside `:root`). Default `[<scope.attribute>="<mode>"]`,
    *  where scope.attribute is `data-theme`, or `data-theme-<collection>` when several collections have a
    *  block for that mode name (see planModeScopes). `scope.collection` is the collection's name. */
   selector?: (mode: string, scope: ModeScope) => string;
@@ -325,6 +326,10 @@ function aliasTarget(plan: IdPlan, name: string, referrer: Variable | null | und
   return t ? t.v : null;
 }
 
+/** The planned identifiers `raw`'s aliases point at (those the output has). */
+const aliasIds = (plan: IdPlan, referrer: Variable, raw: VariableValue): string[] =>
+  aliasNames(raw).flatMap((name) => aliasTargetId(plan, name, referrer)?.id ?? []);
+
 // One message per SET of colliding variables, however many outputs it showed up in — the same
 // `Space 4` pair collides in tokens.dtcg.json, tokens.css and theme.css, and three near-identical
 // paragraphs is how a warning stops being read.
@@ -439,9 +444,9 @@ const cssNeedsEscape = (s: unknown): boolean => typeof s === "string" && cssEsca
 // context, not a value context, so cssEscapeText's rules don't apply: only `"` and `\` are structural
 // there, and either one closes the string early and lets the rest of the name inject arbitrary
 // selectors and declarations. Mode names are free-form designer strings (the Plugin API documents no
-// restriction on them), so escape the two characters that matter. cssAttrNeedsEscape derives from the
+// restriction on them), so escape the characters that end it (a line break does too). cssAttrNeedsEscape derives from the
 // escaper for the same reason as cssNeedsEscape above — one rule, no twin to keep in sync.
-const CSS_ATTR_UNSAFE = /["\\]/g;
+const CSS_ATTR_UNSAFE = /["\\\n\r\f]/g;
 const cssAttrEscape = (s: string): string => String(s).replace(CSS_ATTR_UNSAFE, hexEsc);
 const cssAttrNeedsEscape = (s: string): boolean => cssAttrEscape(s) !== String(s);
 
@@ -764,6 +769,11 @@ interface ModeScopePlan {
   overridesOf: (v: Variable) => ReturnType<typeof extensionOverrides>;
   groupOf: (v: Variable) => string;
   scope: (group: string, mode: string) => ModeScope;
+  /** the modes `v`'s collection can be switched to and back: its default, and the others (none: it has one mode) */
+  modesOf: (v: Variable) => { def: string | undefined; others: string[] };
+  /** where the default mode is set again inside another mode's section: the attributes the collection's other modes use,
+   *  except a plain `data-theme` whose value would name another collection's mode too (the collection's own attribute then) */
+  defaultScopes: (group: string, mode: string) => ModeScope[];
   warnings: string[];
 }
 // Which collection a variable belongs to. Variables carry only the collection NAME, and real exports have
@@ -799,16 +809,16 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
   // counts once it has ANY emittable variable — whichever record tokens.css's or theme.css's plan keeps
   // as canonical, its group is in this list, so neither file can fall back to a bare selector for it.
   // The no-collection group ("") declares the non-default modes its variables have values for.
-  const declared = (g: string, v: Variable): string[] => {
+  const modesIn = (g: string, v: Variable): { def: string | undefined; others: string[] } => {
     const c = collOfGroup.get(g);
-    if (c) { const def = c.default ?? (c.modes || [])[0]; return (c.modes || []).filter((m) => m !== def); }
-    const def = defaultModeName(v, collections);
-    return Object.keys(v.values || {}).filter((m) => m !== def);
+    const def = c ? c.default ?? (c.modes || [])[0] : defaultModeName(v, collections);
+    return { def, others: (c ? c.modes || [] : Object.keys(v.values || {})).filter((m) => m !== def) };
   };
   // An extended collection always has its own attribute, and never counts as sharing a mode name: it inherits its
   // parent's mode names, so counting it would flip the parent's plain [data-theme="Dark"] for every file with a brand.
   const isExtended = (g: string): boolean => collOfGroup.get(g)?.extended === true;
   const overrideCount = new Map<string, number>();
+  const defaultOf = new Map<string, Set<string>>(); // default mode name -> the groups with other modes to come back from
   for (const v of vars) {
     if (!segs(v.name).length || !emitted(v)) continue;
     for (const { extension } of overridesOf(v)) {
@@ -818,7 +828,9 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
     if (baseValue(v, collections) === undefined) continue;
     const g = groupOf(v);
     if (isExtended(g)) continue;
-    for (const m of declared(g, v)) {
+    const { def, others } = modesIn(g, v);
+    if (def !== undefined && others.length) getOrInit(defaultOf, def, () => new Set()).add(g);
+    for (const m of others) {
       const list = getOrInit(groupsPerMode, m, () => []);
       if (!list.includes(g)) list.push(g);
     }
@@ -830,50 +842,175 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
   const nameOf = (g: string): string | undefined => collOfGroup.get(g)?.name;
   const slugOf = (g: string): string => suffixSlug(nameOf(g) ?? "no collection") || "collection";
   const slugCount = new Map<string, number>();
-  for (const g of qualified) slugCount.set(slugOf(g), (slugCount.get(slugOf(g)) ?? 0) + 1);
   const attrOf = new Map<string, string>();
   const used = new Set<string>();
-  for (const g of qualified) {
-    const slug = slugOf(g);
-    const c = collOfGroup.get(g), key = c?.key;
-    let attr = "data-theme-" + slug + ((slugCount.get(slug) ?? 0) > 1 && key ? "-" + suffixSlug((c.extended && brands.tag(c.name, key)) || keyTag(key)) : "");
-    for (let n = 2; used.has(attr); n++) attr = "data-theme-" + slug + "-" + n; // no key to tell them apart
-    used.add(attr);
-    attrOf.set(g, attr);
-  }
+  const nameAttrs = (groups: Iterable<string>): void => {
+    const list = [...groups];
+    for (const g of list) slugCount.set(slugOf(g), (slugCount.get(slugOf(g)) ?? 0) + 1);
+    for (const g of list) {
+      const slug = slugOf(g);
+      const c = collOfGroup.get(g), key = c?.key;
+      let attr = "data-theme-" + slug + ((slugCount.get(slug) ?? 0) > 1 && key ? "-" + suffixSlug((c.extended && brands.tag(c.name, key)) || keyTag(key)) : "");
+      for (let n = 2; used.has(attr); n++) attr = "data-theme-" + slug + "-" + n; // no key to tell them apart
+      used.add(attr);
+      attrOf.set(g, attr);
+    }
+  };
+  nameAttrs(qualified);
+  const isShared = (m: string): boolean => (groupsPerMode.get(m) || []).length > 1;
+  // A default mode's name that another collection has too cannot be a plain data-theme value: setting one collection
+  // back would set the other as well. Named after `qualified`, so no attribute above changes.
+  const plainModes = (g: string): boolean => [...groupsPerMode].some(([m, list]) => list.includes(g) && !isShared(m));
+  const sharedDefault = (g: string, m: string): boolean =>
+    [...(defaultOf.get(m) || []), ...(groupsPerMode.get(m) || [])].some((o) => o !== g);
+  const ownDefault = new Map<string, string[]>(); // such a mode name -> its collections
+  for (const [m, groups] of defaultOf) for (const g of groups) if (plainModes(g) && sharedDefault(g, m)) getOrInit(ownDefault, m, () => []).push(g);
+  nameAttrs(new Set([...ownDefault.values()].flat().filter((g) => !attrOf.has(g))));
   const warnings: string[] = [];
   for (const [m, list] of groupsPerMode) {
     if (list.length < 2) continue;
     const label = (g: string): string => nameOf(g) ?? "(no collection)";
     warnings.push(`mode '${m}' exists in ${list.length} collections (${list.map(label).join(", ")}); their blocks are scoped per collection instead of [data-theme="${m}"]: set ${list.map((g) => `${attrOf.get(g) ?? "data-theme"}="${m}"`).join(" / ")} on the element that picks each collection's mode`);
   }
+  for (const [m, list] of ownDefault) {
+    const attrs = list.map((g) => `${attrOf.get(g) ?? "data-theme"}="${m}"`).join(" / ");
+    warnings.push(`default mode '${m}' is also a mode of another collection: to go back to it inside a section in another mode, set ${attrs}, not data-theme="${m}"`);
+  }
   for (const [g, n] of overrideCount) {
     warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection; inherited values keep following the parent collection's own blocks`);
   }
   const scope = (g: string, m: string): ModeScope => {
-    const list = groupsPerMode.get(m) || [];
-    return { collection: nameOf(g), attribute: list.length > 1 || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
+    return { collection: nameOf(g), attribute: isShared(m) || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
   };
-  return { groupOf, overridesOf, scope, warnings };
+  const defaultScopes = (g: string, m: string): ModeScope[] => {
+    const attrs = new Set<string>();
+    for (const [other, list] of groupsPerMode) {
+      if (!list.includes(g)) continue;
+      attrs.add(isShared(other) || sharedDefault(g, m) ? attrOf.get(g) ?? "data-theme" : "data-theme");
+    }
+    // None: the collection declares no other mode, though a variable of it has a value for one.
+    return attrs.size ? [...attrs].map((attribute) => ({ collection: nameOf(g), attribute })) : [scope(g, m)];
+  };
+  return { groupOf, overridesOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
-/** Non-default-mode lines, grouped by (collection, mode) in first-seen order. */
-interface ModeBlocks { set: (v: Variable, mode: string, prop: string, line: string) => void; render: (selector?: EmitOpts["selector"]) => string }
-function modeBlocks(plan: ModeScopePlan): ModeBlocks {
-  const blocks = new Map<string, { group: string; mode: string; lines: Map<string, string> }>();
-  return {
-    set(v, mode, prop, line) {
-      const group = plan.groupOf(v);
-      getOrInit(blocks, group + "\u0000" + mode, () => ({ group, mode, lines: new Map<string, string>() })).lines.set(prop, line);
-    },
-    render(selector) {
-      let out = "";
-      for (const b of blocks.values()) {
-        const sc = plan.scope(b.group, b.mode);
-        out += `\n${selector ? selector(b.mode, sc) : `[${sc.attribute}="${cssAttrEscape(b.mode)}"]`} {\n` + [...b.lines.values()].join("\n") + "\n}\n";
-      }
-      return out;
-    },
+
+// --- the mode blocks of tokens.css and theme.css -------------------------------------------------
+// The browser substitutes a var() on the element that DECLARES the property; what is inherited is the result. So an
+// alias declared at :root alone keeps its :root value inside a section that switches what it points at. Every alias is
+// therefore declared again on each element that switches a variable it reaches:
+//   · one with the same value in every mode: `[…="Light"], […="Dark"] { --alias: var(--x); }`.
+//   · one with modes or brand overrides of its own: which of its values holds there depends on the nearest element that
+//     picks one, and a plain rule would put back its default. `@scope (<that mode>) to (<its other modes>)` asks exactly
+//     that. A browser without @scope skips the rule, and such an alias keeps what it inherits.
+// And a section can go back to a mode inside another one, so a variable that differs in SOME mode has a line in each,
+// the default's under `:root, […="<default>"]` (what :root says already; first, so every other mode still wins).
+/** One value of a declaration: its CSS, and the properties it reads. */
+interface DeclValue { css: string; deps: readonly string[] }
+/** An element that picks one of a declaration's values: `key` names the (collection, mode). */
+interface DeclState { key: string; value: DeclValue }
+interface ThemeBlocks {
+  /** the declaration of `v` as `prop`, with `base` at the root; `value` writes one of its raw values */
+  declare: (v: Variable, prop: string, base: VariableValue, value: (raw: VariableValue) => DeclValue) => void;
+  /** the root lines, in the order declared */
+  root: () => string[];
+  render: (selector?: EmitOpts["selector"]) => string;
+}
+/** A mode's selector, and where its block stands in the cascade. */
+interface Sel { css: string; rank: number; group: string | null }
+const ROOT: Sel = { css: ":root", rank: -1, group: null };
+function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
+  type Block = { group: string; mode: string; kind: "default" | "mode" | "brand"; lines: string[] };
+  // Three layers, in cascade order (the selectors are equally specific): defaults, modes, then brand overrides.
+  const layers = { default: new Map<string, Block>(), mode: new Map<string, Block>(), brand: new Map<string, Block>() };
+  const decls = new Map<string, { base: DeclValue; states: DeclState[] }>();
+  /** The lines that say the base again in a mode: added last, so they move no block and no line before them. */
+  const repeats: Array<() => void> = [];
+  const line = (prop: string, value: DeclValue): string => `  ${prop}: ${value.css};`;
+
+  const declare: ThemeBlocks["declare"] = (v, prop, base, value) => {
+    const states: DeclState[] = [];
+    const add = (kind: Block["kind"], group: string, mode: string, val: DeclValue): void => {
+      // A Map keyed by (collection, mode), never a plain object: mode names are free-form designer strings, and one
+      // named "__proto__" resolved to Object.prototype on a plain object and crashed the CLI half-way through writing.
+      const key = group + "\u0000" + mode;
+      getOrInit(layers[kind], key, () => ({ group, mode, kind, lines: [] })).lines.push(line(prop, val));
+      states.push({ key, value: val });
+    };
+    const values = v.values || {}, baseStr = JSON.stringify(base), baseValueOf = value(base), group = scopes.groupOf(v);
+    const { def, others } = scopes.modesOf(v);
+    const differs = (m: string): boolean => values[m] !== undefined && JSON.stringify(values[m]) !== baseStr;
+    const modes = [...new Set([...Object.keys(values), ...others])].filter((m) => m !== def);
+    if (modes.some(differs)) {
+      for (const m of modes) { const raw = values[m]; if (raw !== undefined && differs(m)) add("mode", group, m, value(raw)); }
+      for (const m of modes) if (!differs(m)) repeats.push(() => add("mode", group, m, baseValueOf));
+      if (def !== undefined) add("default", group, def, baseValueOf);
+    }
+    for (const { extension, mode, value: raw } of scopes.overridesOf(v)) add("brand", scopes.groupOf(extensionRow(v, extension)), mode, value(raw));
+    decls.set(prop, { base: baseValueOf, states });
   };
+
+  /** The (collection, mode) keys whose elements can change what `value` resolves to: those of every property it reaches. */
+  const switchesOf = (value: DeclValue): Set<string> => {
+    const seen = new Set<string>(), todo = [...value.deps], keys = new Set<string>();
+    for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+      const d = seen.has(id) ? undefined : decls.get(id);
+      seen.add(id);
+      if (!d) continue;
+      todo.push(...d.base.deps);
+      for (const s of d.states) { keys.add(s.key); todo.push(...s.value.deps); }
+    }
+    return keys;
+  };
+
+  const render = (selector: EmitOpts["selector"]): string => {
+    for (const add of repeats.splice(0)) add();
+    const text = (mode: string, sc: ModeScope): string => (selector ? selector(mode, sc) : `[${sc.attribute}="${cssAttrEscape(mode)}"]`);
+    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.brand.values()];
+    const selectors = new Map<string, Sel>();
+    let out = blocks.length ? "\n" + CSS_MODES_NOTE + "\n" : "";
+    blocks.forEach((b, rank) => {
+      const list = b.kind === "default" ? scopes.defaultScopes(b.group, b.mode) : [scopes.scope(b.group, b.mode)];
+      const css = list.map((sc) => text(b.mode, sc)).join(", ");
+      selectors.set(b.group + "\u0000" + b.mode, { css, rank, group: b.group });
+      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css} {\n${b.lines.join("\n")}\n}\n`;
+    });
+    const pickSel = (keys: Iterable<string>) => [...keys].flatMap((k) => { const x = selectors.get(k); return x ? [x] : []; }).sort((x, y) => x.rank - y.rank);
+    const listOf = (sels: ReadonlyArray<{ css: string }>): string => sels.map((x) => x.css).join(", ");
+
+    const rules = new Map<string, { scope: string | null; on: string; lines: string[] }>();
+    const again = (scope: string | null, on: string, l: string): void => { getOrInit(rules, scope + "\u0000" + on, () => ({ scope, on, lines: [] })).lines.push(l); };
+    for (const [prop, d] of decls) {
+      if (!d.states.length) {
+        const on = pickSel(switchesOf(d.base));
+        if (on.length) again(null, listOf(on), line(prop, d.base));
+        continue;
+      }
+      const own = new Set(d.states.map((s) => s.key));
+      const byValue = new Map<string, { value: DeclValue; keys: string[] }>([[d.base.css, { value: d.base, keys: [] }]]);
+      for (const s of d.states) getOrInit(byValue, s.value.css, () => ({ value: s.value, keys: [] })).keys.push(s.key);
+      for (const { value, keys } of byValue.values()) {
+        const on = pickSel([...switchesOf(value)].filter((k) => !own.has(k)));
+        if (!on.length) continue;
+        const from = pickSel(keys), to = pickSel(d.states.filter((s) => s.value.css !== value.css).map((s) => s.key));
+        // One element can pick a mode of two collections (its own and a brand's), and <html> is :root too: the later
+        // block wins there. So a root that also matches a later `to` is none (a limit does not end a scope on its own
+        // root), and an element that also matches a later `from` is no limit.
+        const except = (x: Sel, others: readonly Sel[]): string => {
+          const later = others.filter((o) => o.rank > x.rank && o.group !== x.group);
+          return later.length ? `${/,/.test(x.css) ? `:is(${x.css})` : x.css}:not(${listOf(later)})` : x.css;
+        };
+        const roots = (value.css === d.base.css ? [ROOT, ...from] : from).map((f) => except(f, to)).join(", ");
+        const ends = to.map((t) => except(t, from));
+        again(`@scope (${roots})` + (ends.length ? ` to (${ends.join(", ")})` : ""), listOf(on), line(prop, value));
+      }
+    }
+    if (rules.size) out += "\n/* Aliases, declared again where a mode changes what they point at: var() is resolved where it is declared. */\n";
+    for (const r of rules.values()) {
+      out += r.scope === null ? `${r.on} {\n${r.lines.join("\n")}\n}\n` : `${r.scope} {\n  ${r.on} {\n${r.lines.map((l) => "  " + l).join("\n")}\n  }\n}\n`;
+    }
+    return out;
+  };
+  return { declare, root: () => [...decls].map(([prop, d]) => line(prop, d.base)), render };
 }
 
 // `notes` (internal): see toDTCG.
@@ -890,41 +1027,25 @@ function toCSS(designSystem: TokensDoc | null | undefined, opts?: EmitOpts, note
   if (notes) notes.push(...plan.notes);
   const ref = (referrer: Variable) => (name: string): string => { const t = aliasTargetId(plan, name, referrer); return t ? t.id : cssVarName(name); };
   const pctRef = (referrer: Variable) => (name: string): boolean => cssPercentVar(plan, aliasTarget(plan, name, referrer), opts);
-  const rootLines = new Map<string, string>();
-  // A Map keyed by (collection, mode), never a plain object: mode names are free-form designer strings
-  // reaching us through JSON.parse, and a mode literally named "__proto__" once resolved to
-  // Object.prototype on a plain object and crashed the CLI half-way through writing its outputs.
-  const scopes = planModeScopes(designSystem);
-  const perMode = modeBlocks(scopes);
-  // A second block list so every override lands AFTER every base block: same specificity, so order decides.
-  const overrides = modeBlocks(scopes);
+  const blocks = themeBlocks(planModeScopes(designSystem));
   const fontNames = fontFamilyNames(plan, vars, opts);
   for (const v of vars) {
     if (!segs(v.name).length) continue; // skip empty names (would emit invalid `--:`)
     if (!emitted(v)) continue; // EASING/TIMING: no CSS value (toDTCG reports the skip)
     const varName = plan.canonical.get(v);
     if (varName === undefined) continue;
-    const values = v.values || {};
-    const def = defaultModeName(v, collections);
-    const base = baseValue(v, collections, def);
+    const base = baseValue(v, collections);
     if (base === undefined) continue; // never emit `--x: undefined;`
-    const baseStr = JSON.stringify(base); // hoisted: base is invariant across the mode loop below
     const unit = numberUnit(v, opts);
     const r = ref(v), p = pctRef(v);
     // A font-family STRING (the same test theme.css uses) is written as a font-family value, quoted when
     // it is not one identifier — `font-family: var(--Heading)` must not get `Inter Display 2` bare.
     const font = fontNames.format.has(varName);
     const val = (raw: VariableValue): string => (font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(v.type, webNumber(v, raw), unit, r, p));
-    rootLines.set(varName, `  ${varName}: ${val(base)};`);
-    for (const m of Object.keys(values)) {
-      if (m === def || values[m] === undefined) continue;
-      if (JSON.stringify(values[m]) === baseStr) continue; // dedup vs the EMITTED base (handles undefined-default)
-      perMode.set(v, m, varName, `  ${varName}: ${val(values[m])};`);
-    }
-    for (const { extension, mode, value } of scopes.overridesOf(v)) overrides.set(extensionRow(v, extension), mode, varName, `  ${varName}: ${val(value)};`);
+    blocks.declare(v, varName, base, (raw) => ({ css: val(raw), deps: aliasIds(plan, v, raw) }));
   }
-  const out = rootLines.size ? ":root {\n" + [...rootLines.values()].join("\n") + "\n}\n" : "";
-  return out + perMode.render(opts && opts.selector) + overrides.render(opts && opts.selector);
+  const root = blocks.root();
+  return (root.length ? ":root {\n" + root.join("\n") + "\n}\n" : "") + blocks.render(opts && opts.selector);
 }
 
 // --- Tailwind v4 theme ------------------------------------------------------------------------
@@ -1036,10 +1157,8 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
   const warnings: string[] = [];
   if (notes) notes.push(...plan.notes);
   else warnings.push(...collisionMessages(plan.notes, opts));
-  const theme = new Map<string, string>();
   const scopes = planModeScopes(designSystem);
-  const perMode = modeBlocks(scopes); // the same (collection, mode) selectors as tokens.css
-  const overrides = modeBlocks(scopes); // after every base block, as tokens.css
+  const blocks = themeBlocks(scopes); // the same selectors and layers as tokens.css
   warnings.push(...scopes.warnings);
   // a STRING that is not a font family ("Semi Bold", a label) is not a usable value in @theme and
   // earns no utility, so it is left out — unless a font-family token aliases it (then the var() must resolve).
@@ -1052,8 +1171,7 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
     if (!emitted(v)) continue; // EASING/TIMING: no CSS value (toDTCG reports the skip)
     const name = plan.canonical.get(v);
     if (name === undefined) continue;
-    const def = defaultModeName(v, collections);
-    const base = baseValue(v, collections, def);
+    const base = baseValue(v, collections);
     if (base === undefined) continue;
     const kind = twKind(v, opts);
     const font = fontNames.format.has(name);
@@ -1065,15 +1183,7 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
     const ref = (n: string): string => { const t = aliasTargetId(plan, n, v); return t ? t.id : tailwindVarName(n, null); };
     const pctRef = (n: string): boolean => cssPercentVar(plan, aliasTarget(plan, n, v), opts);
     const val = (raw: VariableValue): string => (font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(v.type, webNumber(v, raw), unit, ref, pctRef));
-    const baseStr = JSON.stringify(base);
-    theme.set(name, `  ${name}: ${val(base)};`);
-    const values = v.values || {};
-    for (const m of Object.keys(values)) {
-      if (m === def || values[m] === undefined) continue;
-      if (JSON.stringify(values[m]) === baseStr) continue;
-      perMode.set(v, m, name, `  ${name}: ${val(values[m])};`);
-    }
-    for (const { extension, mode, value } of scopes.overridesOf(v)) overrides.set(extensionRow(v, extension), mode, name, `  ${name}: ${val(value)};`);
+    blocks.declare(v, name, base, (raw) => ({ css: val(raw), deps: aliasIds(plan, v, raw) }));
   }
   if (leftOut.length) {
     warnings.push(`theme.css leaves out ${leftOut.length} STRING token(s) that are not font families (${leftOut.slice(0, 4).map((n) => `'${n}'`).join(", ")}${leftOut.length > 4 ? `, … +${leftOut.length - 4} more` : ""}) — ` +
@@ -1083,9 +1193,10 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
     "/* GENERATED by Design Twin (tokens.js --web tailwind) — do not edit by hand; re-run after a token pull.\n" +
     "   Every design-system variable sits under a `figma-` name (rounded-figma-xl, p-figma-space-4, bg-figma-…),\n" +
     "   so Tailwind's own scale (rounded-xl, p-4, …) keeps its framework meaning. */\n";
-  if (theme.size) out += "\n@theme {\n" + [...theme.values()].join("\n") + "\n}\n";
-  out += perMode.render() + overrides.render();
-  return { text: out, utilities, tokens: theme.size, warnings };
+  const theme = blocks.root();
+  if (theme.length) out += "\n@theme {\n" + theme.join("\n") + "\n}\n";
+  out += blocks.render();
+  return { text: out, utilities, tokens: theme.length, warnings };
 }
 
 // --- DTCG Resolver Module (2025.10) -------------------------------------------------------------
@@ -1405,7 +1516,7 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
   for (const c of (designSystem && designSystem.collections) || []) for (const m of c.modes || []) modeNames.add(m);
   for (const v of vars) for (const m of Object.keys(v.values || {})) modeNames.add(m);
   for (const m of modeNames) {
-    if (cssAttrNeedsEscape(m)) warnings.push(`mode '${m}' contains a quote or backslash; escaped in its ${inCss} selector`);
+    if (cssAttrNeedsEscape(m)) warnings.push(`mode '${m}' contains a quote, backslash or line break; escaped in its ${inCss} selector`);
   }
 
   // One pass per variable for the three name-derived checks below; `segs`/`cssVarName` are split +

@@ -187,3 +187,7 @@ Commit both halves. If your .gitignore ignores \`design/\`, un-ignore this half 
 \`!design/target.json\`, \`!design/codeconnect.local.json\`, \`!design/plan/\` — or the work is lost
 with the next clone.
 `;
+
+/** The comment tokens.css / theme.css carry before their mode blocks (design-to-code/tokens.ts). seedTokens knows by it
+ *  that a base value the file says again in a mode is no change of it (token-seed.ts seedFromCss). */
+export const CSS_MODES_NOTE = "/* Modes: set the attribute on any element. The base values and the aliases are said again below, for a section in another mode. */";
