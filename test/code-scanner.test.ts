@@ -61,6 +61,10 @@ check("[hsl] colorLiterals reads hsl() and hsla() literals, keyed like every oth
 })());
 check("[hsl] a var(), a template placeholder, a Sass variable, calc(), a relative colour and Compose's Color.hsl(…) are not literals",
   colorLiterals("hsl(var(--x)) hsl(var(--x) / 0.5) hsl(var(--h), 50%, 50%) hsl(${h}, 50%, 50%) hsl(${h} 50% 50% / ${a}) hsl(#{$h}, 50%, 50%) hsl($h, 50%, 50%) hsl(calc(1 + 2) 50% 50%) hsl(from red h s l) Color.hsl(210f, 0.5f, 0.5f) hsl(210, 0.5, 0.5)").size === 0);
+check("[hsl] any case, and after Tailwind's `_`; another function whose name ends in hsl is not one", (() => {
+  const c = colorLiterals("color: HSL(0 100% 50%); shadow-[0_1px_2px_hsl(120,100%,50%)] custom-hsl(240, 100%, 50%) toHsl(240, 100%, 50%)");
+  return c.get("#ff0000ff") === "HSL(0 100% 50%)" && c.has("#00ff00ff") && c.size === 2;
+})());
 // Only the first spelling of a colour is kept: an hsl() definition above an rgb() use must not hide the use.
 check("[hsl] where one colour is also written as #hex or rgb(), that spelling is still the one reported",
   colorLiterals("--red: hsl(0 100% 50%); color: rgb(255 0 0)").get("#ff0000ff") === "rgb(255 0 0)" && colorLiterals("--red: hsl(0 100% 50%); color: #f00").get("#ff0000ff") === "#f00");

@@ -2452,7 +2452,7 @@ function colorLiterals(source) {
     const c = parseCssColor(m[0]);
     if (c) add(colorKey(formatHex(c)), m[0]);
   }
-  for (const m of source.matchAll(/hsla?\([^()]*\)/g)) {
+  for (const m of source.matchAll(/(?<![a-z0-9-])hsla?\([^()]*\)/gi)) {
     const c = parseCssColor(m[0]);
     if (c) add(colorKey(formatHex(c)), m[0]);
   }

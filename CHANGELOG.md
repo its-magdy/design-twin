@@ -288,8 +288,8 @@ list of merged PRs.
   - A hard-coded `hsl(0 100% 50%)` whose value the plan resolved to a token now blocks the build check, as
     `rgb(255 0 0)` already did. `hsl(var(--x))` and a token's own definition line do not.
   - A code token written in `hsl()` joins the Figma token of the same value in the plan.
-  - `seedTokens` rounds an `hsl()` or `hwb()` channel halfway between two steps up, as browsers do. `hsl(0 75% 40%)` is
-    `#b31a1a`; it was `#b31919`.
+  - `seedTokens` rounds an `hsl()` channel halfway between two steps up, as browsers do. `hsl(0 75% 40%)` is `#b31a1a`;
+    it was `#b31919`.
 - The audit and cross-check no longer report these problems that are not there, and find some they missed:
   - A screen that uses the right variable is no longer blocked by a `token-name-collision` because the design system has
     another variable of the same name. A value none of them has is still a blocker.
