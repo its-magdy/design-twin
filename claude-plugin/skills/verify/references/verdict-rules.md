@@ -214,6 +214,16 @@ checked, and `--expect` says so.
 `opacity: 0.5` is a delta (at 0 a tagged layer is not measured at all: see Unmeasured is not passed). A node drawn in a hover/focus state whose opacity was only measured at rest is not measured
 for opacity (a hover-revealed control reads 0 at rest).
 
+**What is around a layer fades it too.** The probe reads every see-through element between a measured layer and the
+nearest measured layer it sits in, and `--compare` holds their product against the design's own faded layers there. So a
+wrapper with nothing else to compare (it has no row), one the page adds, and a group the design fades and the build does
+not are each one finding, however many layers they fade: field `opacity` on the design's layer when it is one, else
+`opacity (inherited)` on the first layer it fades. The note names the page's element, so fix that one, not the layer in the
+row. The same opacity somewhere else (on a wrapper around the layer, or on each layer of a faded group) is as designed. A
+transition still running is read where it ends; an endless one of the page's own at its most opaque; what is painted in the top layer (a modal dialog, an open popover) is not
+faded by what it sits in. Not seen: a wrapper with no row that is not tagged and holds no measured layer; `filter` and
+`mask`; a hand-written measurement without `fades`, or an expectation written before this check (re-run `--expect`).
+
 **Rows don't draw corners.** `border-radius` on a `<tr>` (or `<thead>`/`<tbody>`/`<tfoot>`) does not render,
 whatever the computed style says: radius on such an id is not measured — report the corner cells' radii under the
 id, or tag the cells.

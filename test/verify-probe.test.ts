@@ -714,7 +714,7 @@ function newPage() {
       if (typeof fn === "string" && fn.startsWith("document.fonts")) return true;
       if (typeof fn === "string" && fn.startsWith("[window.__dtProbeDoc")) return ["doc" + doc, "1:1"];
       if (typeof fn === "function" && fn.name === "collectCandidates") return { viewport: { w: 1280, h: 800, scrollX: 0, scrollY: 0 }, tagged: [], frames: {}, text: {}, placeholders: {}, positions: {} };
-      if (typeof fn === "function" && fn.name === "measureElements") return [];
+      if (typeof fn === "function" && (fn.name === "measureElements" || fn.name === "readFades")) return [];
       if (typeof fn === "function" && fn.name === "readPageOverflow") return { compatMode: "CSS1Compat", viewport: { w: 1280, h: 800 }, scrollWidth: 1280, clientWidth: 1280, overflowX: "visible", scrollable: false, offenders: [] };
       throw new Error("stub: " + (typeof fn === "function" ? fn.name : fn) + " is not stubbed");
     },
