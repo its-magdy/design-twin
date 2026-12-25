@@ -97,8 +97,8 @@ function post(m: ProgressPost): void {
 
 /** A run has begun executing. Posted by the scheduler (state.ts bracket) — i.e. at the moment the run really
  *  begins, not when it was queued — so the two can never disagree about what is executing. */
-export function postRunBegin(info: RunInfo): void {
-  post({ type: "run-begin", source: info.source, label: info.label, ...ifDefined("requestId", info.requestId) });
+export function postRunBegin(info: RunInfo, runId: number): void {
+  post({ type: "run-begin", runId, source: info.source, label: info.label, ...ifDefined("requestId", info.requestId) });
 }
 
 /** A run has ended. `threw` says how, when it did not complete — from what the run actually THREW: a cancel or
@@ -121,11 +121,12 @@ export function postStarted(run: RunInfo): void {
   post({ type: "progress", phase: "start", source: "bridge", label: run.label, ...ifDefined("requestId", run.requestId) });
 }
 
-/** The UI's Cancel click. Returns the run it applies to, or null when nothing is running — the caller
- *  reports that back so a click on a stale button is visibly a no-op rather than a silently armed flag. */
-export function requestCancel(): RunInfo | null {
+/** The UI's Cancel click on run `runId` — the run the window was showing. Returns that run, or null when it is not the
+ *  one executing: it has ended, and the next one may already have begun, which nobody asked to stop. The caller reports
+ *  that back so a click on a stale button is visibly a no-op rather than a silently armed flag. */
+export function requestCancel(runId: number): RunInfo | null {
   const r = activeRun();
-  if (!r || !r.info) return null;
+  if (!r || !r.info || r.id !== runId) return null;
   r.cancel = "designer"; // a designer's click overrides an earlier abandonment (a human did ask)
   wake(r);
   return r.info;
@@ -175,7 +176,7 @@ export function progress(phase: Phase, extra?: ProgressCounters, force?: boolean
   const now = Date.now();
   if (!force && now - r.lastPost < MIN_INTERVAL_MS) return;
   r.lastPost = now;
-  post({ type: "progress", phase, source: r.info.source, label: r.info.label, ...ifDefined("page", r.page), ...extra });
+  post({ type: "progress", runId: r.id, phase, source: r.info.source, label: r.info.label, ...ifDefined("page", r.page), ...extra });
 }
 
 /** Cross a page boundary: remember the page on the run (Figma allows duplicate page names, so it carries `pageId`

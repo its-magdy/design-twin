@@ -117,7 +117,7 @@ export function cancelBridgeRuns(): number {
 // — which is the exact gap progress exists to close.
 async function bracket<T>(fn: () => Promise<T>, run: RunInfo): Promise<T> {
   const ctx = openRun(run);
-  postRunBegin(run);
+  postRunBegin(run, ctx.id);
   let threw: RunFailure | undefined;
   try {
     return await fn();

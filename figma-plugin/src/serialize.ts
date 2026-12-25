@@ -16,6 +16,7 @@ import { boundTokens, nodeStyles, variableModes, resolveBoundMap } from "./varia
 import { simplifyReactions } from "./prototype";
 import { collectAsset, collectFallback, type AssetPolicy } from "./assets";
 import { fallbackRisks } from "../../bridge/src/fallback-risk.ts";
+import { leftoverPaint, type TextPaint } from "./text-paint";
 import { descendantRisky, mixedTextPaints } from "./fallback-scan";
 import { instanceComponentRef, componentPropRefs, instanceOverrides } from "./instance-refs";
 import { collectMotion } from "./motion";
@@ -40,8 +41,8 @@ function readScaleFactor(node: InstanceNode): number | undefined {
 // The blend modes of a node's visible SOLID strokes, lowercased: the IR keeps a solid stroke as a bare hex
 // (paint.ts simplifyStrokes), so fallbackRisks gets its blend from here. NORMAL (and no blend) is left out.
 // A text with per-range fills: are any of its range paints a risk (fallback-scan.ts mixedTextPaints)?
-function textRangesRisky(node: SceneNode): boolean {
-  const paints = mixedTextPaints(node);
+function textRangesRisky(node: SceneNode, left: TextPaint | null): boolean {
+  const paints = mixedTextPaints(node, left ? left.fills : "fills" in node ? node.fills : undefined);
   return paints.length > 0 && fallbackRisks({ type: node.type, fills: paints }).length > 0;
 }
 
@@ -392,10 +393,12 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
   // `scroll` (overflowDirection) read is table-driven above.
   if ("clipsContent" in node && node.clipsContent) out.clip = true;
 
+  // A text recoloured part by part keeps its old paint on the layer: every read of its fill below takes the shown one.
+  const left = leftoverPaint(node);
   // Three INDEPENDENT paint reads that each end in resolveBoundMap (a getVariableByIdAsync round trip
   // on a cache miss), awaited one after another for no reason — none consumes another's result, and
   // they write distinct keys. Same treatment as the fan-out at the end of this function.
-  const { fills, strokes, effects } = await nodePaints(node);
+  const { fills, strokes, effects } = await nodePaints(node, left);
   if (fills) out.fills = fills;
   if (strokes) out.strokes = strokes;
   // Whether stroke weight counts toward auto-layout size (border-box vs content-box).
@@ -547,9 +550,9 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
   // These hit the Plugin API independently and write distinct keys — resolve concurrently.
   const [mainRef, tokens, styles, asset, reactions, varModes, css] = await Promise.all([
     instanceComponentRef(node),
-    boundTokens(node),
-    nodeStyles(node),
-    collectAsset(node, hidden, assets),
+    boundTokens(node, left),
+    nodeStyles(node, left),
+    collectAsset(node, hidden, assets, left),
     simplifyReactions(node),
     variableModes(node),
     r.reads.css ? nodeCss(node) : Promise.resolve(undefined),
@@ -571,7 +574,7 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
   // are never serialized, so its visible descendants are asked too (fallback-scan.ts).
   const flattened = !!asset && !("skipped" in asset && asset.skipped === "hidden") && "children" in node && isList(node.children) && node.children.length > 0;
   if (r.reads.fallbacks && assets === "run" && !hidden &&
-    (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node) || (flattened && descendantRisky(node)))) {
+    (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node, left) || (flattened && descendantRisky(node)))) {
     const fb = await collectFallback(node);
     if (fb) out.fallback = fb;
   }

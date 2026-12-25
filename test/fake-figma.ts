@@ -60,6 +60,8 @@ export interface PostedMessage {
   type: string; source?: string; label?: string; phase?: string;
   page?: { index: number; of: number; name: string; pageId?: string };
   nodes?: number; assets?: number;
+  /** progress.ts run-begin / progress, main.ts `cancel-ack`: which run; `cancel-ack`: whether the click stopped it */
+  runId?: number; accepted?: boolean;
   /** progress.ts run-begin / queued: the bridge request a run serves */
   requestId?: string;
   /** main.ts `bridge-result` */
@@ -211,7 +213,7 @@ export interface DesignExportApi {
   collectLibraryComponents(sink?: (m: string) => void): Promise<CatalogComponent[]>;
   applyWrites(ops?: ReadonlyArray<WriteOp | ContractWriteOp>, images?: Record<string, string>): Promise<WriteResult>;
   serializeRun<T>(fn: () => Promise<T>, run: RunInfo): Promise<T>;
-  requestCancel(): RunInfo | null;
+  requestCancel(runId: number): RunInfo | null;
   collectScreenshot(rawId: string, opts?: { scale?: number }): Promise<ScreenshotOut>;
   /** run.ts assetRetention: entries the run-owned asset array and dedupe tables still hold. */
   assetRetention(): { assets: number; byContent: number; byName: number };

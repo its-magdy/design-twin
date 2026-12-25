@@ -5,6 +5,7 @@ import type {
   VariableAlias as IrVariableAlias, VariableComposedColor as IrVariableComposedColor, VariableExtension as IrVariableExtension,
 } from "../../bridge/src/doc-types.ts";
 import { anyProp, isList, readOr, rgbaToHex, nonEmpty, putNonEmpty } from "./util";
+import type { TextPaint } from "./text-paint";
 import { run } from "./run";
 import { isUnknownArray, ifDefined } from "../../bridge/src/json-util.ts";
 import { sharedCollectionName } from "../../bridge/src/mode-names.ts";
@@ -49,11 +50,26 @@ export async function resolveBoundMap(bound: BoundVariableMap | null | undefined
 }
 
 // node.boundVariables -> { property: tokenName }
-export async function boundTokens(node: SceneNode): Promise<TokenMap | undefined> {
+// `left`: what a text shows when its own paint is left over (text-paint.ts). The node then names a
+// variable the text no longer shows, or only a part of it does, so `fills` names the shown paint's instead (none when the
+// parts differ: each run has its own).
+export async function boundTokens(node: SceneNode, left: TextPaint | null = null): Promise<TokenMap | undefined> {
   const out: TokenMap = (await resolveBoundMap(node.boundVariables)) || {};
+  if (left) {
+    const [first, ...rest] = isList(left.fills) ? [...(await paintTokens(left.fills.filter((p) => p.visible !== false)))] : [];
+    if (first === undefined) delete out.fills;
+    else out.fills = rest.length ? [first, ...rest] : first;
+    if (out.textRangeFills !== undefined) { // only a variable some part is still bound to
+      const drawn = await paintTokens(left.drawn), had = out.textRangeFills;
+      const [one, ...more] = (Array.isArray(had) ? had : [had]).filter((n) => drawn.has(n));
+      if (one === undefined) delete out.textRangeFills;
+      else out.textRangeFills = more.length ? [one, ...more] : one;
+    }
+  }
   // The node's own lists name a variable per paint, hidden ones too: a name that only hidden paints use is taken out. The
   // others stay as Figma lists them (a gradient's stops, say).
   for (const key of ["fills", "strokes"] as const) {
+    if (left && key === "fills") continue;
     const paints: ReadonlyArray<Paint> | PluginAPI["mixed"] | undefined = key === "fills" ? ("fills" in node ? node.fills : undefined) : "strokes" in node ? node.strokes : undefined;
     if (out[key] === undefined || !isList(paints) || paints.every((p) => p.visible !== false)) continue;
     const shown = await paintTokens(paints.filter((p) => p.visible !== false));
@@ -94,11 +110,12 @@ const STYLE_FIELDS: Array<[string, keyof StyleRefs]> = [
   ["gridStyleId", "grid"], // a frame referencing a shared layout-grid style
 ];
 
-export async function nodeStyles(node: SceneNode): Promise<StyleRefs | undefined> {
+export async function nodeStyles(node: SceneNode, left: TextPaint | null = null): Promise<StyleRefs | undefined> {
   const names = await Promise.all(
     STYLE_FIELDS.map(([field]) => {
       if (!(field in node)) return Promise.resolve(undefined);
       // Style-id fields are `string | figma.mixed`; styleName already returns undefined for mixed.
+      if (left && field === "fillStyleId") return styleName(left.styleId);
       const id = anyProp(node, field);
       return typeof id === "string" || id === figma.mixed ? styleName(id) : Promise.resolve(undefined);
     })

@@ -47,6 +47,8 @@ list of merged PRs.
 
 ### Fixed
 
+- Clicking Cancel in the plugin window just as an export ends no longer stops the next one waiting. The click now names
+  the run the window was showing, and is refused if that run has ended.
 - A `dtwin serve` that is busy for more than 1.5 seconds no longer counts as stopped. `dtwin --stop` said "no daemon is
   running" and exited 0 while it ran on, and other commands tried to open a bridge of their own on its port. They now
   wait up to 10 seconds for its answer. If none comes, `--stop`, `--serve` and `--daemon-status` say so and exit 1, and
@@ -454,6 +456,13 @@ list of merged PRs.
 - `drift-lint` (and MCP `design_drift_lint`) checks the `when` of each `variantOverrides` entry. A property or an option
   there that Figma no longer has is now an error: such an override never holds, so its instances silently got the
   entry's own code component. Where the catalog has no option list it is a warning.
+- A text whose parts a plugin (`figma_write` too) recoloured one by one exports the paint it shows. Figma keeps the
+  text's earlier colour, gradient or image on the layer, and the export wrote that as the layer's `fills`,
+  `tokens.fills` and `styles.fill` beside the right `runs`. So the outline showed the old colour, cross-check could judge
+  the old variable, and the audit could count a raw colour as bound. When the parts differ, the layer has no `fills`
+  and no `tokens.fills`, also when one part is still bound: read `runs`. A run in one colour now names its variable in
+  `runs[].tokens.fills`, where the export had left it out, so cross-check can judge each part's variable. `--fallbacks`
+  goes by the paint that shows too. Update the Figma plugin, then pull again.
 
 ## [0.3.1] - 2026-12-22
 

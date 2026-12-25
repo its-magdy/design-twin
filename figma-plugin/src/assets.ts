@@ -2,6 +2,7 @@
 // and Dev-Mode resource links.
 import type { Geometry, DevResource as IrDevResource, AssetFormat, AssetKind } from "../../bridge/src/doc-types.ts";
 import { fitName, MAX_ASSET_NAME, safe, toBase64, errMsg, round, normalizeSvgText, lower, readOr } from "./util";
+import type { TextPaint } from "./text-paint";
 import { type Asset, run } from "./run";
 import { checkCancelled, progress } from "./progress";
 
@@ -253,13 +254,14 @@ function geometryOf(node: SceneNode): Geometry | undefined {
 // `hidden`: the node is `visible:false` itself or sits under a hidden ancestor (serialize.ts threads
 // that down). Figma renders nothing for such a node — every one of 477 geometry fallbacks in a real
 // export was hidden, and not one hidden node exported — so the call is not made at all.
-export async function collectAsset(node: SceneNode, hidden: boolean, policy: AssetPolicy): Promise<AssetResult> {
+// `left`: what a text shows when its own `fills` are left over (text-paint.ts): an image it no longer shows is no asset.
+export async function collectAsset(node: SceneNode, hidden: boolean, policy: AssetPolicy, left: TextPaint | null = null): Promise<AssetResult> {
   const r = run();
   const stats = r.stats;
   const isVector = VECTOR_TYPES.has(node.type);
   // node.fills / node.children are Plugin-API GETTERS — each read crosses the sandbox bridge and
   // materializes a fresh array of paint/node wrappers. Read each once per node, not three times.
-  const rawFills = "fills" in node ? node.fills : undefined;
+  const rawFills = left ? left.fills : "fills" in node ? node.fills : undefined;
   const fills: ReadonlyArray<Paint> | null = Array.isArray(rawFills) ? rawFills : null;
   const kids: readonly SceneNode[] | null = "children" in node && Array.isArray(node.children) ? node.children : null;
   // A visible image fill makes a LEAF (rectangle/shape) exportable as a PNG. But a CONTAINER that

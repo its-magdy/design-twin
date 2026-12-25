@@ -205,7 +205,7 @@
     var bridgeToken = "";
     var busy = false;        // an export is in flight — block a second run (the main thread serializes too)
     var lastSelCount = 0;    // last-known selection count, so we restore run-sel state after a run ends
-    // The run currently walking the file ({source,label}), or null. Driven by run-begin/run-end from
+    // The run currently walking the file ({runId,source,label}), or null. Driven by run-begin/run-end from
     // the main thread rather than by our own button clicks, so a BRIDGE-triggered export — which no
     // one clicked here — puts the window into exactly the same visible state.
     var running = null;
@@ -505,7 +505,7 @@
         runEnd();
         // Bridge-triggered runs never produce a `files`/`error` message here, so this is the ONLY
         // place a designer learns how one ended. A pull goes by what the run itself says ended it, never by the click: one
-        // that came too late stopped nothing (or stopped the run after it).
+        // that came too late stopped nothing.
         if (pull ? m.cancelled : wasCancelled) setStatus("Export cancelled — nothing was delivered.", true);
         // `abandoned` is set only when the run died because the BRIDGE gave up on the request that
         // asked for it (its caller timed out, stalled out, or disconnected) — no one here clicked
@@ -545,7 +545,10 @@
         return;
       }
       if (m.type === "cancel-ack") {
-        // Refused (nothing was running) — say so and put the window back, rather than leaving a
+        // A late answer about a run that has ended, with the next one already showing: that run's Cancel button, progress
+        // and line are not this answer's to touch.
+        if (running && running.runId !== m.runId) return;
+        // Refused (that run had ended) — say so and put the window back, rather than leaving a
         // "Cancelling…" that will never resolve. A run-end that came first has said how the run ended: that stays.
         if (!m.accepted) {
           var cs = $("status");
@@ -828,7 +831,7 @@
           // Honest about the latency: the walk only aborts at its safe points (each node, between
           // pages and top-level frames, at each asset export), so the last exportAsync still finishes.
           setStatus(CANCELLING_LINE);
-          parent.postMessage({ pluginMessage: { type: "cancel" } }, "*");
+          parent.postMessage({ pluginMessage: { type: "cancel", runId: running.runId } }, "*");
         };
         var st = $("save-token"); if (st) st.onclick = function () {
           var t = $("token"); bridgeToken = (t && t.value ? t.value : "").trim();

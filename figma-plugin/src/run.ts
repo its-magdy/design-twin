@@ -102,7 +102,12 @@ function memoName<T extends Named>(fetch: NamedFetch<T>, unavailable?: (id: stri
 // unchanged — still a flat string[] — so every consumer ("read warnings first") keeps working.
 const WARN_EXAMPLES = 10;
 
+// Run ids count up for as long as the plugin is open, so an id never names two runs.
+let lastRunId = 0;
+
 export class Run {
+  /** Which run this is: sent with its run-begin, and back with a Cancel click (progress.ts requestCancel). */
+  readonly id = ++lastRunId;
   /** Who asked for this run, or null for a run driven directly (no scheduler — the `__designExport` test
    *  surface): such a run posts no progress and no cancel can reach it. */
   readonly info: RunInfo | null;
@@ -171,8 +176,8 @@ export class Run {
   private annotationCategories: Promise<Map<string, string>> | undefined;
   /** Who asked this run to stop, if anyone: the designer's Cancel button, or the bridge giving up on the request
    *  (progress.ts requestAbandon). One field rather than two flags so the run fails with exactly one, truthful
-   *  message. Starts null with the run, so a cancel that landed while nothing was running — or after the run it
-   *  was meant for had already finished — cannot kill the next one. */
+   *  message. Starts null with the run, so a flag set too late to reach a safe point cannot stop the next one; a click
+   *  that arrives once the next run has begun is refused by its run id. */
   cancel: "designer" | "abandoned" | null = null;
   /** Called once when `cancel` is set (progress.ts requestCancel / requestAbandon): how a run that is WAITING rather
    *  than walking — a write held for the designer's review (review.ts) — learns at once that it was stopped, where a

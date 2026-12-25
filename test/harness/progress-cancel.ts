@@ -2,7 +2,7 @@
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
 import type { FakeNode, FullResult, RunInfo } from "../fake-figma.ts";
-import { thrown, type Case, type Thrown } from "./helpers.ts";
+import { shownRun, thrown, type Case, type Thrown } from "./helpers.ts";
 import { world } from "./scene.ts";
 
 export const cases: Case[] = [{
@@ -53,7 +53,7 @@ export const cases: Case[] = [{
     posted.length = 0;
     let cancelHit = null as RunInfo | null; // widened: TS cannot see the getter below assign it
     const trapPage = { id: "p:trap", name: "Trap", loadAsync: async () => {}, findAllWithCriteria: () => [],
-      get children() { cancelHit = api.requestCancel(); return [scrollFrame]; } };
+      get children() { cancelHit = api.requestCancel(shownRun(posted)); return [scrollFrame]; } };
     figma.root.children = [trapPage, pc2];
     let cancelErr: Thrown | null = null, cancelled: FullResult | null = null;
     try {
@@ -78,7 +78,7 @@ export const cases: Case[] = [{
     posted.length = 0;
     figma.skipInvisibleInstanceChildren = false;
     const catA = { id: "p:catA", name: "Cat A", children: [], loadAsync: async () => {},
-      findAllWithCriteria: () => { api.requestCancel(); return []; } };
+      findAllWithCriteria: () => { api.requestCancel(shownRun(posted)); return []; } };
     figma.root.children = [catA, pcPage("p:catB", "Cat B", [])];
     let dsErr: Thrown | null = null;
     try { await api.serializeRun(() => api.collectDesignSystemOnly({}), { source: "ui", label: "exportDesignSystem" }); } catch (e) { dsErr = thrown(e); }
@@ -95,10 +95,10 @@ export const cases: Case[] = [{
     ok("[CANCEL] …and reports progress normally again", posted.some((m) => m.type === "progress" && m.phase === "pages"));
 
     // (d): a cancel that landed on a run which finished before reaching a safe point must not carry
-    // over. The flag is cleared at the START of every run precisely so a stale one can't kill the next.
-    await api.serializeRun(async () => { api.requestCancel(); return "done"; }, { source: "ui", label: "stale" });
+    // over: the flag is the run's own and ends with it.
+    await api.serializeRun(async () => { api.requestCancel(shownRun(posted)); return "done"; }, { source: "ui", label: "stale" });
     const survivor = await api.serializeRun(() => api.collectFull({ allPages: true, css: false }), { source: "ui", label: "next" });
     ok("[CANCEL] a STALE cancel does not abort the following export", survivor.layersDoc.layers.length > 0);
-    ok("[CANCEL] a cancel with nothing running is refused outright, not armed for later", api.requestCancel() === null);
+    ok("[CANCEL] a cancel with nothing running is refused outright, not armed for later", api.requestCancel(shownRun(posted)) === null);
   },
 }];

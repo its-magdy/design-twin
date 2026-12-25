@@ -243,6 +243,29 @@ export const cases: Case[] = [{
     ok(`[FALLBACKS] a flattened icon with a linear-dodge pattern inside gets one (got ${String(at("fp:i").fallback)})`, at("fp:i").fallback === "assets/fp_i_fallback.png");
   },
 }, {
+  name: "[FALLBACKS] a text recoloured part by part is judged by the paint that shows, not the layer's old one",
+  async run() {
+    const calls: ExportCall[] = [];
+    const black = { type: "SOLID", visible: true, color: { r: 0, g: 0, b: 0 }, opacity: 1, blendMode: "NORMAL" };
+    const burn = { ...black, blendMode: "LINEAR_BURN" };
+    const diamond = { type: "GRADIENT_DIAMOND", visible: true, opacity: 1, blendMode: "NORMAL", gradientStops: [{ position: 0, color: { r: 1, g: 0, b: 0, a: 1 } }, { position: 1, color: { r: 0, g: 0, b: 1, a: 1 } }] };
+    const text = (id: string, old: unknown[], first: unknown[], second: unknown[]): FakeNode => ({ type: "TEXT", name: "T", visible: true, id, characters: "ab", width: 80, height: 16,
+      fontSize: 14, fontName: { family: "Inter", style: "Regular" }, fills: old,
+      getStyledTextSegments: () => [first, second].map((fills, i) => ({ characters: "ab"[i], start: i, end: i + 1, fills, fontName: { family: "Inter", style: i ? "Bold" : "Regular" }, fontSize: 14 })),
+      exportAsync: async (st: unknown) => { calls.push({ id, settings: st }); return png(id); } });
+    const icon = (id: string, child: FakeNode): FakeNode => ({ type: "FRAME", name: "icon/x", visible: true, id, width: 24, height: 24, findOne: () => null, children: [child],
+      exportAsync: async (st: { format?: string }) => { calls.push({ id, settings: st }); return st && st.format === "SVG_STRING" ? "<svg><path d=\"M0 0\"/></svg>" : png(id); } });
+    const { api } = world({ selection: [card("fl:r", {}, calls, { children: [
+      text("fl:was", [diamond], [black], [black]), text("fl:now", [black], [diamond], [diamond]), text("fl:part", [black], [black], [burn]), text("fl:real", [diamond], [diamond], [diamond]),
+      icon("fl:i1", text("fl:c1", [diamond], [black], [black])), icon("fl:i2", text("fl:c2", [black], [black], [burn]))] })] });
+    const r = await api.collectSelection({ fallbacks: true });
+    const has = (id: string): boolean => must(findNode(r.screen.nodes, id), id).fallback !== undefined;
+    ok("[FALLBACKS] an old diamond gradient that no longer shows gets none", !has("fl:was"));
+    ok("[FALLBACKS] a diamond gradient set on every part gets one, and so does one the layer still has", has("fl:now") && has("fl:real"));
+    ok("[FALLBACKS] a linear-burn part under a plain old paint gets one", has("fl:part"));
+    ok("[FALLBACKS] the same inside a flattened icon", !has("fl:i1") && has("fl:i2"));
+  },
+}, {
   name: "[FALLBACKS] identical renders share one file",
   async run() {
     const calls: ExportCall[] = [];
