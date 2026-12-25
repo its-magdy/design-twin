@@ -182,17 +182,26 @@ function model(designSystem: TokensDoc | null | undefined, warnings: string[], o
     // A brand can have its parent's name: then a variable is the parent's own by key, and a brand's by its extensions.
     const namesake = collections.some((o) => o.name === c.name && (o.extended === true) !== brand);
     const keyed = (v: Variable): boolean => !!v.collectionKey && collections.some((o) => o.name === c.name && o.key === v.collectionKey);
-    const own = (v: Variable): boolean => v.collection === c.name && (!(namesake || brandTag) || (keyed(v) ? v.collectionKey === c.key : !brand || !namesake));
+    // Two plain collections can share a name too: each holds the variables that carry its key. A variable whose key none
+    // of them has is a keyless one's; one with no key (an older export) stays in each, since nothing says whose it is.
+    const twins = brand ? [] : collections.filter((o) => o !== c && o.name === c.name && o.extended !== true);
+    const elsewhere = (v: Variable): boolean => !!v.collectionKey && !!c.key && twins.some((o) => !o.key);
+    const own = (v: Variable): boolean => v.collection === c.name
+      && (!(namesake || brandTag || twins.length) || (keyed(v) ? v.collectionKey === c.key : (!brand || !namesake) && !elsewhere(v)));
     const views = (e: VariableExtension): boolean => (brand || !namesake) && brands.owns(c, e);
     const mine = vars.filter((v) => own(v) || (v.extensions || []).some(views));
     const modeNames = (c.modes && c.modes.length ? c.modes : [...new Set(mine.flatMap((v) => Object.keys(v.values || {})))]).map(String);
     const [firstModeName, ...otherModeNames] = modeNames;
-    if (!mine.length || firstModeName === undefined) continue;
+    // A collection with no variable of its own gets no type, but keeps its name when one of the same name has variables:
+    // that one's type would otherwise take it over (`SpacingTokens2` would become `SpacingTokens`).
+    const nameOnly = !mine.length && twins.length > 0 && vars.some((v) => v.collection === c.name);
+    if (!nameOnly && (!mine.length || firstModeName === undefined)) continue;
     // Two brands of one name: the key tag, not a counter — a counter would swap the types when the export's order changes.
     const typeBase = pascal(brandTag ? [c.name, brandTag] : [c.name]);
     let type: NativeTypeName = `${typeBase}Tokens`;
     for (let n = 2; typeNames.has(type); n++) type = `${typeBase}Tokens${n}`;
     typeNames.add(type);
+    if (nameOnly || firstModeName === undefined) continue;
     const ids = new Set<string>();
     const fields: NativeField[] = [];
     const cands: Candidate[] = [];

@@ -143,6 +143,11 @@ list of merged PRs.
   - A brand named like the collection it extends no longer puts its values into that collection's native type.
   - If your file has such brands, generate the tokens again: `--check` compares only the catalog, so it still calls the
     old files current. Files for brands with different names do not change.
+- Two ordinary collections with the same name no longer get each other's tokens in the native files (`--native`). Each
+  type now holds only its own collection's tokens, and a token name both have is no longer given a key suffix (`gap/a` is
+  `gapA` in both, not `gapA_1a2b3c4d`). The type names are the same as before. If your file has such collections,
+  generate the native file again and fix the code that used a suffixed name or read a token from the other type. In an
+  older export, a token that does not say which collection it is from stays in both types.
 - A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
   first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
   result carries the same lines in `wrote.warnings`.

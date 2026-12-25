@@ -271,4 +271,61 @@ const noScheme = (t: string): boolean => !t.includes("ColorScheme(") && !t.inclu
     /import androidx\.compose\.material3\.ColorScheme\nimport androidx\.compose\.material3\.darkColorScheme\nimport androidx\.compose\.material3\.lightColorScheme\nimport androidx\.compose\.runtime\.Immutable\n/.test(four.text));
 }
 
+// ---------- #291: two plain collections with one name ----------
+console.log("native token files — plain collections that share a name:");
+{
+  type Vars = NonNullable<TokensDoc["variables"]>;
+  type Cols = NonNullable<TokensDoc["collections"]>;
+  const len = (name: string, key: string, collectionKey: string | undefined, values: Vars[number]["values"], collection = "Spacing"): Vars[number] =>
+    ({ name, key, type: "FLOAT", tier: "primitive", scopes: ["GAP"], collection, ...(collectionKey ? { collectionKey } : {}), values });
+  const rn = (collections: Cols, variables: Vars) => toNative({ collections, variables }, "react-native");
+  // each exported object's (or interface's) text by name
+  const types = (text: string): Record<string, string> => Object.fromEntries([...text.matchAll(/^export (?:const|interface) (\w+)[^{\n]*\{\n([\s\S]*?)^\}/gm)].map((m) => [m[1] ?? "", m[2] ?? ""]));
+  const one: Cols[number] = { name: "Spacing", key: "c1", modes: ["M"], default: "M", theming: false };
+  const two: Cols[number] = { name: "Spacing", key: "c2", modes: ["D", "T"], default: "D", theming: false };
+  const vars = [len("gap/a", "aaaaaaaa1", "c1", { M: 4 }), len("gap/a", "bbbbbbbb1", "c2", { D: 8, T: 6 }), len("only/one", "cccccccc1", "c1", { M: 1 }), len("only/two", "dddddddd1", "c2", { D: 2, T: 3 })];
+
+  for (const p of PLATFORMS) {
+    const n = toNative({ collections: [one, two], variables: vars }, p);
+    const at = n.text.search(/[sS]pacingTokens2/);
+    const first = n.text.slice(0, at), second = n.text.slice(at);
+    check(`[same name] ${p}: each type holds its own collection's tokens only`,
+      at > 0 && first.includes("onlyOne") && !first.includes("onlyTwo") && second.includes("onlyTwo") && !second.includes("onlyOne"));
+    check(`[same name] ${p}: a name both collections have needs no key suffix and no warning`, !/gapA_/.test(n.text) && /\bgapA\b/.test(first) && /\bgapA\b/.test(second) && n.warnings.length === 0);
+  }
+  const both = types(rn([one, two], vars).text);
+  check("[same name] the values are each collection's own", /gapA: 4,/.test(both.spacingTokens ?? "") && /d: \{\n\s+gapA: 8,/.test(both.spacingTokens2 ?? "") && /t: \{\n\s+gapA: 6,/.test(both.spacingTokens2 ?? ""));
+
+  const clash = rn([one, two], [...vars, len("gap/a", "eeeeeeee1", "c1", { M: 5 })]);
+  check("[same name] two different variables of one name INSIDE a collection still carry their keys, the other collection's does not",
+    /gapA_aaaaaaaa: 4,/.test(types(clash.text).spacingTokens ?? "") && /gapA_eeeeeeee: 5,/.test(types(clash.text).spacingTokens ?? "") && !/gapA_/.test(types(clash.text).spacingTokens2 ?? "")
+    && clash.warnings.length === 1 && /2 different variables fold onto "gapA" in SpacingTokens and DIFFER/.test(clash.warnings[0] ?? ""));
+
+  // nothing says whose a variable is: it stays in both, as before
+  for (const [what, key] of [["no collectionKey (an older export)", undefined], ["a collectionKey neither collection has", "c9"]] as const) {
+    const t = types(rn([one, two], [...vars, len("old", "ffffffff1", key, { M: 9 })]).text);
+    check(`[same name] a variable with ${what} is in both types, not lost`, /old: 9,/.test(t.spacingTokens ?? "") && /old: 9,/.test(t.spacingTokens2 ?? "") && !/onlyTwo/.test(t.spacingTokens ?? ""));
+  }
+  const bare = ({ key: _, ...c }: Cols[number]): Cols[number] => c;
+  const allOld = types(rn([bare(one), bare(two)], vars.map(({ collectionKey: _, ...v }) => v)).text);
+  check("[same name] an export with no collection keys at all: every variable in both types", [allOld.spacingTokens, allOld.spacingTokens2].every((x) => /onlyOne/.test(x ?? "") && /onlyTwo/.test(x ?? "")));
+  const half = types(rn([one, bare(two)], [...vars, len("old", "ffffffff1", undefined, { M: 9 })]).text);
+  check("[same name] one collection without a key: it holds the variables whose key the other has not; a keyless variable is in both",
+    !/onlyTwo/.test(half.spacingTokens ?? "") && /onlyTwo/.test(half.spacingTokens2 ?? "") && !/onlyOne/.test(half.spacingTokens2 ?? "") && /old/.test(half.spacingTokens ?? "") && /old/.test(half.spacingTokens2 ?? ""));
+
+  const empty = rn([one, two], vars.filter((v) => v.collectionKey === "c2"));
+  check("[same name] a collection with no variable gets no type, and the other keeps its name (SpacingTokens2)", !("spacingTokens" in types(empty.text)) && /onlyTwo/.test(types(empty.text).spacingTokens2 ?? ""));
+
+  // a brand of the same name beside the two: it holds what it extends, and neither plain collection holds its values
+  const brand: Cols[number] = { name: "Spacing", key: "x1", modes: ["M"], default: "M", theming: false, extended: true, parent: "Spacing", parentKey: "c1" };
+  const ext = [{ collection: "Spacing", collectionKey: "x1", values: { M: 40 }, overrides: ["M"] }];
+  const branded = types(rn([one, two, brand], vars.map((v) => v.name === "gap/a" && v.collectionKey === "c1" ? { ...v, extensions: ext } : v)).text);
+  check("[same name] with a brand of that name too: three types, each with its own values",
+    /gapA: 4,/.test(branded.spacingTokens ?? "") && /gapA: 8,/.test(branded.spacingTokens2 ?? "") && /gapA: 40,/.test(branded.spacingTokens3 ?? "") && !/onlyTwo/.test(branded.spacingTokens3 ?? ""));
+
+  // a unique name asks for no key: a stale or missing collectionKey changes nothing
+  const unique = types(rn([one], [len("a", "k1", "c1", { M: 1 }), len("b", "k2", "gone", { M: 2 }), len("c", "k3", undefined, { M: 3 })]).text);
+  check("[unique name] every variable of that name is in the type, whatever its collectionKey", /a: 1,[\s\S]*b: 2,[\s\S]*c: 3,/.test(unique.spacingTokens ?? ""));
+}
+
 report();
