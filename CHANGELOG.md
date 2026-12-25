@@ -127,6 +127,8 @@ list of merged PRs.
   refused before anything changes, and the error gives the move that puts the layer back. Before, the layer was built
   again from the design, with your words and colours gone and no warning. A moved layer with no edit the plugin can tell
   is still built again in its frame, and the reply now says so. Update the Figma plugin.
+- Sending a design again no longer freezes the plugin when it has many unnamed frames nested in each other. The time
+  doubled with every level. Now it grows with the number of layers. Update the Figma plugin.
 - Sending a design again no longer loses your edits on a layer that the design itself moves to another frame, or puts a
   new frame around. The write is refused, names the layer and says how to move it so that it keeps your edits. The layer
   is recognised by its `handle`, or, if it has none, by a spec that no other layer has. Update the Figma plugin.
