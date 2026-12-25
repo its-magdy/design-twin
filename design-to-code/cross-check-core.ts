@@ -33,6 +33,7 @@ import { findingIds } from "./finding-id.ts";
 // Every walk here is visible-tree.ts's walkVisible: a layer with `hidden: true` and its whole subtree are skipped,
 // and the contrast checks read the backdrop it works out (the same one the audit reads).
 import { paintedInside, walkVisible } from "./visible-tree.ts";
+import { colouredRuns } from "./text-runs.ts";
 import { outermostControl, isDisabledLayer } from "./control-kind.ts";
 import { parseHex, contrastRatio, compositeOver } from "./color.ts";
 import { variableResolver } from "./variable-resolve.ts";
@@ -41,7 +42,7 @@ import type { SliceSources } from "./slice-sources.ts";
 import { screenExportOf, screenRoots } from "./export-shape.ts";
 import type {
   CatalogComponent, CodeConnectMap, ComponentProposal, ComponentsCatalog, ContrastFailure, TokenPairRow, CoverageBucket, FindingExtras, CrossCheckCoverage, CrossCheckFinding, CrossCheckFindingCode, CrossCheckReport,
-  BlockerCode, IrNode, TokenMap, MatchResult, MatchRow, Paint, ScreenDoc, Severity, TextStyle, TextStylesDoc, TokensDoc, Variable, VariableCollection,
+  BlockerCode, FontSpec, IrNode, TokenMap, MatchResult, MatchRow, Paint, ScreenDoc, Severity, TextStyle, TextStylesDoc, TokensDoc, Variable, VariableCollection,
 } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
@@ -235,7 +236,7 @@ function tokenBindings(n: IrNode): Array<[string, string]> {
   const paints = (list: Paint[] | undefined, field: string): void => {
     for (const p of Array.isArray(list) ? list : []) {
       add(p?.tokens, field);
-      if (p?.type === "gradient") for (const s of p.stops || []) add(s?.tokens, field);
+      if (p?.type === "gradient") for (const s of Array.isArray(p.stops) ? p.stops : []) add(s?.tokens, field);
     }
   };
   add(n.tokens);
@@ -1134,18 +1135,20 @@ function contrastPerMode(screens: CrossCheckScreen[], variables: TokensDoc | nul
   if (!modes.size) return; // every mode of this system was exported — nothing is being derived
   if (!rendered.size) return; // nothing was resolved at all: no basis for calling any mode "derived"
 
-  const pairs = new Map<string, { fg: string; bg: string; nodes: string[]; sample: string }>(); // "fg|bg" -> { fg, bg, nodes:[], sample }
+  const pairs = new Map<string, { fg: string; bg: string; nodes: string[]; sample: string; required: number }>(); // "fg|bg" -> the pair, and the strictest ratio a text of it needs
   for (const s of screens) {
     for (const root of screenRoots(s.doc)) {
       walkVisible(root, (n, ctx) => {
         const bgToken = ctx.backdrop.token;
         if (n.type !== "TEXT" || !bgToken) return;
-        const fg = (n.tokens && (n.tokens.fills || n.tokens.textRangeFills)) ||
+        const own = (n.tokens && (n.tokens.fills || n.tokens.textRangeFills)) ||
           ((n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean));
-        if (!fg || typeof fg !== "string") return;
-        const key = fg + "|" + bgToken;
-        const pair = getOrInit(pairs, key, () => ({ fg, bg: bgToken, nodes: [], sample: n.name }));
-        if (pair.nodes.length < 4) pair.nodes.push(n.id);
+        for (const { fg, font } of runTokens(n) ?? [{ fg: own, font: undefined }]) {
+          if (!fg || typeof fg !== "string") continue;
+          const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name, required: 0 }));
+          pair.required = Math.max(pair.required, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST); // (a whole text: 4.5 at any size)
+          if (pair.nodes.length < 4 && !pair.nodes.includes(n.id)) pair.nodes.push(n.id);
+        }
       });
     }
   }
@@ -1163,7 +1166,7 @@ function contrastPerMode(screens: CrossCheckScreen[], variables: TokensDoc | nul
       // (color.ts compositeOver — the conventional reading). An opaque fg is used as is, so opaque
       // pairs compute exactly what they did before.
       const r = contrastRatio(fg.a < 1 ? compositeOver(fg, bg) : fg, bg);
-      if (r >= MIN_CONTRAST) continue;
+      if (r >= p.required) continue;
       failures.push({ mode, fg: p.fg, bg: p.bg, ratio: Number(r.toFixed(2)), nodes: p.nodes, sample: p.sample });
     }
   }
@@ -1200,13 +1203,28 @@ function textToken(n: IrNode): string | null {
   for (const x of [t.fills, t.textRangeFills, fillToken(n), tt.fills]) if (typeof x === "string" && x) return x;
   return null;
 }
-// Every COLOUR binding on a node, for the mixed-mode check: fill / stroke keys of `tokens`, bound fill paints, text fills.
+// The colour token of each part of a text in several colours, with the font it is drawn in; null on any other text. A part
+// painted with more than one solid has no one token, and a part with none is not a token pair: neither is listed.
+function runTokens(n: IrNode): Array<{ fg: string; font: FontSpec }> | null {
+  const runs = n.type === "TEXT" ? colouredRuns(n) : null;
+  // (smallest text first: a pair is reported once, with the ratio its first text needs)
+  return runs && runs.toSorted((a, b) => Number(isLargeText(a.font)) - Number(isLargeText(b.font))).flatMap((r) => (r.token !== null ? [{ fg: r.token, font: r.font }] : []));
+}
+// Every COLOUR binding on a node, for the mixed-mode check: fill / stroke keys of `tokens`, bound fill paints, text fills
+// (whole or per run, a run's gradient stops too).
 function colourBindings(n: IrNode): string[] {
   const out: string[] = [];
   const add = (x: unknown): void => { for (const s of Array.isArray(x) ? x : [x]) if (typeof s === "string" && s && !out.includes(s)) out.push(s); };
   for (const [k, v] of Object.entries(n.tokens || {})) if (/fill|stroke/i.test(k)) add(v);
   for (const f of n.fills || []) add(f && f.tokens && f.tokens.color);
   add((n.textTokens || {}).fills);
+  for (const r of Array.isArray(n.runs) ? n.runs : []) {
+    add(r?.tokens?.fills);
+    for (const p of Array.isArray(r?.fills) ? r.fills : []) {
+      add(p?.tokens?.color);
+      if (p?.type === "gradient") for (const s of Array.isArray(p.stops) ? p.stops : []) add(s?.tokens?.color);
+    }
+  }
   return out;
 }
 
@@ -1313,8 +1331,7 @@ function mixedModeBindings(screens: CrossCheckScreen[], variables: TokensDoc | n
 // audit's contrast-manual / low-contrast cover it). Disabled variants (control-kind.ts isDisabledLayer, and
 // everything inside them) are exempt under both SCs. LINE nodes (dividers) and transparent strokes are not checked.
 const LARGE_TEXT_PX = 24, LARGE_BOLD_TEXT_PX = 18.66, NON_TEXT_CONTRAST = 3;
-function isLargeText(n: IrNode): boolean {
-  const f = n.font;
+function isLargeText(f: FontSpec | undefined): boolean {
   const size = f && typeof f.size === "number" ? f.size : 0;
   const bold = !!f && (typeof f.weightValue === "number" ? f.weightValue >= 700 : /(^|\s)(extra\s*)?(bold|black|heavy)/i.test(f.weight || "") && !/semi|demi/i.test(f.weight || ""));
   return size >= LARGE_TEXT_PX || (size >= LARGE_BOLD_TEXT_PX && bold);
@@ -1360,8 +1377,8 @@ function contrastRendered(screens: CrossCheckScreen[], variables: TokensDoc | nu
         if (isDisabledVariant(n) || ctx.ancestors.some((a) => isDisabledVariant(a.node))) return;
         const above = ctx.backdrop.token;
         if (n.type === "TEXT") {
-          const fg = textToken(n);
-          if (fg && above) check("text", fg, above, isLargeText(n) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
+          for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: n.font }])
+            if (fg && above) check("text", fg, above, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
         } else if (n.type !== "LINE") {
           const st = n.tokens && n.tokens.strokes;
           const w = n.strokes ? Math.max(n.strokes.weight || 0, ...Object.values(n.strokes.weights || {}).map((x) => x || 0)) : 0;

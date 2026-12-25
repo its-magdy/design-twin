@@ -55,6 +55,9 @@ list of merged PRs.
   file was the one connected or named. Now the linked file is picked, or the command is refused with both files named
   (`--node`, `--children`, `--screenshot`, and the MCP tools that take a link). A link from before a
   file was renamed is refused as well: pass the bare id, or name the file with `--client`.
+- A file renamed while its plugin is connected goes by its new name within about a second, in `dtwin list clients`,
+  `--client`, pasted links and messages. `dtwin serve` and the MCP server kept the old name for as long as the plugin
+  stayed connected. Update the Figma plugin to get this.
 - `dtwin init` no longer picks a React profile for Vue, Angular, Svelte or plain Node projects. It writes `profile: null`
   and says what it saw, so build-screen asks. In a project set up earlier, correct `profile` in `design/target.json`.
 - `dtwin init --mcp` and `dtwin doctor` understand `${VAR}` in a `.mcp.json` entry. A working entry was reported as
@@ -73,6 +76,9 @@ list of merged PRs.
 - `dtwin changes` (MCP: `figma_get_changes`) no longer lists a library's styles as created. Figma announces every one as
   it loads, which on a large file filled the feed with hundreds of entries seconds after the plugin started and could
   push real edits out of it. The file's own styles are listed as before. Update the Figma plugin.
+- `dtwin changes` (MCP: `figma_get_changes`) no longer goes on listing a style as created after Undo removed it. Figma
+  often sends no event for that, or a misleading one, so the plugin now checks the file's styles itself. A style that Redo brings back is
+  listed again. Update the Figma plugin.
 - A mistyped argument to an MCP tool is refused by name, before anything runs. `figma_write {ops, dry_run: true}` was
   applied for real, because the unknown argument was dropped; `figma_export_full {pages: […]}` exported the current page.
   A field no op has is refused too, `dryRun` inside an op included. `figma_write` also reads `ops` sent as a JSON string.
@@ -111,6 +117,10 @@ list of merged PRs.
 - Sending a design again no longer loses a layer you move, while the write runs, into a frame the new design drops. The
   write is refused before anything is removed. Before, a new or kept layer went with the
   frame while the reply said the write succeeded. Update the Figma plugin.
+- Sending a design again no longer loses your edits on a layer you had moved into another of its frames. The write is
+  refused before anything changes, and the error gives the move that puts the layer back. Before, the layer was built
+  again from the design, with your words and colours gone and no warning. A moved layer with no edit the plugin can tell
+  is still built again in its frame, and the reply now says so. Update the Figma plugin.
 - A pull no longer loses what earlier pulls into the same directory wrote:
   - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
     disk but `pages/index.json` no longer listed them.
@@ -119,6 +129,9 @@ list of merged PRs.
     page's own `index.json` has its page's. A page that is pulled again has only what that pull read: to keep its
     measurements, pull it with `--measurements` again. Update the Figma plugin and
     the CLI together. (#325)
+  - `pageSettings` no longer lists a page only because its prototype background is the transparent one every new page has.
+    A background bound to a variable is now listed even when its colour is a default. `#1e1e1e` stays listed: a file made
+    in Figma's dark theme starts on it, and Figma reports a page set to it the same way. Update the Figma plugin. (#369)
   - Two pages whose names become the same directory (names in a non-Latin script, or names that differ only by case) each
     get their own, on later pulls too. Before, the second page's index replaced the first's.
   - Two pulls at once take turns writing, so neither loses index rows or variables.
@@ -143,6 +156,10 @@ list of merged PRs.
   - A brand named like the collection it extends no longer puts its values into that collection's native type.
   - If your file has such brands, generate the tokens again: `--check` compares only the catalog, so it still calls the
     old files current. Files for brands with different names do not change.
+- The change report (`design-diff.ts`, used by `sync-design`) no longer says "Nothing changed" when one of two library
+  brands with the same name changes. It compares such brands by key and names the one that changed, as in
+  `Brand (key 1a2b3c4d…) / Sun: 5 → 6`. It also no longer lists a change when only the order of the two brands differs.
+  Reports for brands with different names do not change.
 - A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
   first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
   result carries the same lines in `wrote.warnings`.
@@ -157,6 +174,9 @@ list of merged PRs.
     grows while it is scrolled, or is too long to finish, is noted in the report.
   - List markers, a textarea's line breaks, every background image of an element and text cut off with an ellipsis are
     kept. Text that starts beside an inline icon and wraps no longer lands on the icon.
+  - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
+    `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
+    `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
   - The summary line says how much was skipped, dropped and approximated at each width.
 - The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
   - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the
@@ -196,6 +216,9 @@ list of merged PRs.
     instead of removed, and the verify step stays incomplete until the layer is fixed and pulled again.
 
   Update the Figma plugin and the CLI together.
+- The `hygiene` line that counts the variables from a published library no longer counts one that is not a library's: a
+  variable the file uses that Figma lists neither as the file's own nor as a library's. Its row is still exported. Update
+  the Figma plugin. (#385)
 - The verify step raises fewer false alarms:
   - A layer with no tag of its own is no longer measured on an element tagged as another layer just because the words
     match (a redesigned table read against the old one's cells). It is listed as not measured, and the reason names
@@ -248,6 +271,10 @@ list of merged PRs.
   files the screen under a new file that is not on disk or cannot be read, the old export left beside it was judged
   instead. The screen, and any flow it is part of, is now `unverified`, with the missing file named and a message to pull
   it again.
+- A screen is no longer judged by an older export when a newer one is on disk and only `pages/index.json` is out of date (a
+  pull that was stopped, or an earlier copy of the file put back). When the page's own index is dated later, every
+  command that looks a screen up uses it, and `verify-build` says that the plan names the old file. Prototype flow starts
+  follow the same rule, and when a page was renamed, the pull dates decide, not the files' times.
 - `verify-screen --compare` run from the wrong folder no longer adds a note about `mapModule` paths that are fine in the
   right one.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
@@ -265,10 +292,22 @@ list of merged PRs.
   - Moving a whole frame on the canvas is no longer a change, and icons are no longer listed as removed when one of the
     two pulls used `--no-assets`. A warning names them, since a redrawn one would not show. A
     layer pulled on its own from inside another frame gets a warning with its old and new position instead.
+  - The layers inside an icon frame with no width or no height are no longer listed as removed, or as added, when one of
+    the two pulls used `--no-assets`: that pull left them out. The same goes for a boolean group with no visible paint.
+    Update the Figma plugin; the first diff against an older `--no-assets` pull still lists them as added.
 - `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
+- `variables.json` has one `hygiene` line for how many of its variables come from a published library, with the count of
+  the whole file. Before, it kept the counts of the single screens. The next pull corrects a file that already has them.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
+- `figma_write` reads token and spec files more carefully:
+  - A JSON token file (`seedTokens`) or spec (`treeFile`) saved with a UTF-8 byte order mark is read. It was refused as
+    invalid JSON.
+  - A CSS token file with very long white space, or very many comments, inside a value no longer takes minutes to read.
+  - An sRGB colour with a component outside 0 to 1 (`[255, 0, 0]`, say) is listed in `unmapped` with the reason, as one
+    with such an alpha already was. It was seeded as another colour without a word. A rounding error past 0 or 1 is
+    still read.
 - `dtwin seed` reads Code Connect batch files (`*.figma.batch.json`), in both forms Figma documents. Before, it skipped them
   without a word. It also warns about what it could not use: a batch file or entry that is broken, another Code Connect
   file it could not understand, and a mapping it left out (no component name, or a name another component has).
@@ -276,6 +315,10 @@ list of merged PRs.
   instead of an object), which lost every `import` and `props` written by hand. It says why, writes nothing and exits 2.
   The same goes for a file that is not UTF-8. A run about to write also stops when you saved the file while it was
   scanning. A file saved with a UTF-8 byte order mark is read now; it was replaced too.
+- `dtwin seed` no longer ends in a stack trace when a component's entry in `components.json` is text instead of an object,
+  such as `"Button": "src/Button.tsx"`. It names each such entry, says what it expects, writes nothing and exits 2. The same
+  goes for a number, a list, `true`, `false` and empty text; some of those were replaced, or reported as filled when
+  nothing was. `null` is still filled in, and an entry no Code Connect file maps is still left alone.
 - The build check that runs when a screen build stops is no longer skipped when the session's shell is in a subfolder of
   the project, or outside it. `verify-build --status` finds the plans from a subfolder too.
 - The visual-verifier's guard reads more of what a shell command runs:
@@ -293,10 +336,17 @@ list of merged PRs.
   - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
     10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
   - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
+- A text in several colours is no longer judged by its first colour alone:
+  - The audit measures the contrast of each part and quotes the ones that fail. It says "check by eye" for a part painted
+    with a gradient or an image.
+  - Cross-check judges the variable of each colour on its background, and counts the variables of every part, gradient
+    stops included, when it looks for colours bound in different modes.
+  - Verify lists the later parts' colours as not compared (`run colours`), so you know to check them by eye. It reads the
+    first part's colour where those words are: `<p><b>Total</b> due</p>` with the right colours is no longer reported.
 - A text token can no longer break `tokens.css`. An unclosed `[` took the rest of its block with it, and a bare `!`
   ("Save!") lost the token or marked it `!important`. Both are now written as CSS escapes, with the warning other escaped
-  values get. That warning now names every mode it is about, and the brand. Balanced values such as `[full-start] 1fr`, and a `!` or an
-  apostrophe inside quotes, stay as they are.
+  values get. That warning now names every mode it is about, and the brand. Balanced values such as `[full-start] 1fr`,
+  and a `!` or an apostrophe inside quotes, stay as they are.
 - A text token `#123` stays text. `tokens.dtcg.json` and the resolver files held a colour object under
   `$type: "string"`, and `tokens.css` spelled it `#112233`. Colour variables are written as before.
 - A token named `fallthrough` is called `fallthroughToken` in the native files. It is a Swift keyword, so

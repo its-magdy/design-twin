@@ -15,10 +15,11 @@ export const MAX_SPEC_FILE_BYTES = 2 * 1024 * 1024;
 
 const SPEC_WORDS = { noun: "a spec file", inside: "a spec file", retry: "send it again" };
 
-/** A project file's bytes as JSON, or null when they are not JSON. The parser's own message is never passed on: it can
+/** A project file's bytes as JSON (one leading byte-order mark dropped), or null when they are not JSON. The parser's own message is never passed on: it can
  *  quote the file's text (Bun names the token it stopped at), and a reply goes to the model. */
 export function parseProjectJson(bytes: Buffer): { json: unknown } | null {
-  try { return { json: JSON.parse(bytes.toString("utf8")) as unknown }; } catch { return null; }
+  const text = bytes.toString("utf8");
+  try { return { json: JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as unknown }; } catch { return null; }
 }
 
 /** An op as figma_write receives it: the wire fields, and `treeFile`. */

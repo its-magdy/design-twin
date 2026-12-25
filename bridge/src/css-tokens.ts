@@ -300,7 +300,8 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
       const past = skipOver(k, b);
       if (past !== k) {
         if (src.charAt(k) !== "/") out += src.slice(k, past);
-        else { const before = out.charAt(out.length - 1); out += !joined || ((NAME_CH(before) || before === "@" || before === "#") && NAME_CH(src.charAt(past))) ? " " : ""; }
+        else if (!joined) out += " "; // `out` not read here: that takes quadratic time over many comments
+        else { const before = out.charAt(out.length - 1); out += (NAME_CH(before) || before === "@" || before === "#") && NAME_CH(src.charAt(past)) ? " " : ""; }
         k = past;
         continue;
       }
@@ -344,8 +345,9 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
         // A custom property's value runs on to the `;` outside every bracket and {} block it opens.
         const j = valueEnd(colon + 1, end);
         let value = text(colon + 1, j);
-        const imp = /\s*!\s*important\s*$/i.exec(value);
-        if (imp) value = value.slice(0, imp.index);
+        // `value` is trimmed. No `\s*` before the `!`: tried from each space of a long run, it takes quadratic time.
+        const imp = /!\s*important$/i.exec(value);
+        if (imp) value = trimCss(value.slice(0, imp.index));
         decls.push({ name: cssUnescape(rawName.slice(2)), value, target, skipped, line: lineAt(colon), important: imp !== null, layer, order: decls.length });
         k = j + 1;
         continue;

@@ -16,11 +16,12 @@
 //          (pages-layout.ts sameScreenRow, the rule mergeScreenIndex replaces a row by: the same file, or the same node
 //          of the same Figma file — the key when both rows carry one, else the file name; an unstamped row and a
 //          stamped one by their pageId), so a reader never keeps a row the next write would replace. The root's row
-//          (the newest write) beats a page index's. Between two page indexes' rows of one screen — a page renamed in
-//          Figma between pulls files the screen under a second dir, and the old dir's index keeps the old row — the
-//          row whose screen file was written last wins: every export rewrites the screen's file, while an index's own
-//          write time says nothing of its rows (a single-screen pull rewrites a page index and carries its other rows
-//          over unchanged).
+//          beats a page index's, unless the page index's is dated later and its file can be read: a pull writes the
+//          page index first, so one stopped before the root (or an older root put back) leaves the root behind.
+//          Between two page indexes' rows of one screen — a page renamed in Figma between pulls files the screen under
+//          a second dir, and the old dir's index keeps the old row — the one pulled later wins (pulledLater): by the
+//          rows' own dates, an undated one's being when its screen file was written. An index's own write time says nothing of
+//          its rows (a single-screen pull rewrites a page index and carries its other rows over unchanged).
 //        - isExported(id): some index lists the node.
 //        - fileOf(row): the row's screen file, inside the export root only (a hand-edited `file` with `..` reads nothing).
 //        - exportedAtOf(row): when the row's screen was pulled — its own stamp, else (a page walk stamps its root index
@@ -29,7 +30,9 @@
 //        - flows: the prototype flow starts, merged the same way, since a walk replaces the root's `flows` with its own
 //          pages' alone. A page's flows are KNOWN from the root's `flows`, or from its page index's `flows` (a walk
 //          writes them there, empty for a page with none); one page's flows come from one source — the root first,
-//          then the first page index that has them (each pageDirs entry's index before the leftovers). An export none
+//          then the first page index that has them (each pageDirs entry's index before the leftovers); a page index
+//          whose `walk` is of the same Figma file and dated later than the source so far replaces it (the root is
+//          behind, as above). An export none
 //          of whose page indexes carries `flows` (written before they did) knows the flows of the root's own pages
 //          (its pageDirs). Every other indexed page's flows are UNKNOWN — an earlier walk's page whose index predates
 //          `flows`, a page only single-screen pulls filed — and flowsKnown(row) / flowsUnknownPages say which, so a
@@ -49,9 +52,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { EXPORT_DIR, EXPORT_SUBDIR, findExportDir, looksLikeExportDir } from "./project-layout.ts";
-import { sameScreenRow } from "./pages-layout.ts";
+import { sameFigmaFile, sameScreenRow } from "./pages-layout.ts";
 import { DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES } from "./design-system-layout.ts";
 import { isRecord } from "./json-util.ts";
+import { isScreenDoc } from "./screen-shape.ts";
 import { readJson } from "./read-json.ts";
 import type { DocGuard, ReadResult } from "./read-json.ts";
 import type { DesignSystemManifest, DesignSystemStamp, IndexRow, PageDirEntry, PrototypeFlow } from "./doc-types.ts";
@@ -108,7 +112,7 @@ const isPagesRootIndex: DocGuard<RootIndexOnDisk> = /* @__PURE__ */ Object.assig
   (x: unknown): x is RootIndexOnDisk => isRecord(x) && Array.isArray(x.pageDirs) && x.pageDirs.every((d) => isRecord(d) && optStr(d.dir) && optStr(d.index))
     && (x.layers === undefined || isRowList(x.layers)) && optStr(x.exportedAt),
   { expected: "the export's pages/index.json: an object with a `pageDirs` array (and `layers`, when present, an array of {id, name, file})" });
-interface PageIndexOnDisk { layers: Array<IndexRow | null>; page?: unknown; pageId?: unknown; flows?: unknown }
+interface PageIndexOnDisk { layers: Array<IndexRow | null>; page?: unknown; pageId?: unknown; flows?: unknown; walk?: unknown }
 const isPageIndex: DocGuard<PageIndexOnDisk> = /* @__PURE__ */ Object.assign(
   (x: unknown): x is PageIndexOnDisk => isRecord(x) && isRowList(x.layers),
   { expected: "a page index (pages/<Page>/index.json): an object with a `layers` array of {id, name, file}" });
@@ -154,6 +158,14 @@ export function findExportRoot(dir: string): string | null {
 }
 
 // ---------------------------------------------------------------- every screen
+/** Whether the index row `a` is a later pull of its screen than `b`: by the rows' own dates (a checkout or a copy resets a
+ *  file's time, not a row's date), an undated row's being the time its screen file was written; equal dates by those times.
+ *  One order for any number of rows, whichever is read first. `written` is -1 for a file that is not there: never the later one. */
+export function pulledLater(a: { at: string | undefined; written: number }, b: { at: string | undefined; written: number }): boolean {
+  const when = (x: typeof a): number => { const t = Date.parse(x.at ?? ""); return Number.isNaN(t) ? x.written : t; };
+  return a.written >= 0 && b.written >= 0 && when(a) !== when(b) ? when(a) > when(b) : a.written > b.written;
+}
+
 /** One export's index, read once. */
 export interface ExportIndex {
   /** the export root, as given */
@@ -186,8 +198,10 @@ export interface ExportIndex {
    *  page walk stamps its root index once); undefined when neither is there */
   exportedAtOf(row: IndexRow): string | undefined;
   /** the latest page index's row of the same screen pulled later than `row`, by its own date, that `rows` left out (its
-   *  file is missing, or the root index is behind): `row` is an older pull of the screen. undefined: none is known */
+   *  file is missing or cannot be read): `row` is an older pull of the screen. undefined: none is known */
   newerLeftOutOf(row: IndexRow): IndexRow | undefined;
+  /** the rows that gave way to another row of their screen: older pulls, whose files may still be on disk */
+  readonly leftOut: readonly IndexRow[];
 }
 
 // A page's identity: its id, else (an export from before page ids) its name — buildPageLayout's bucket key.
@@ -221,7 +235,8 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   const byId = new Map<string, IndexRow[]>();
   const files = new Set<string>();
   const fromRoot = new Set<IndexRow>();
-  const leftOut: IndexRow[] = []; // page index rows dropped beside another row of their screen
+  const leftOut: IndexRow[] = []; // rows dropped beside another row of their screen
+  const overRoot = new Set<IndexRow>(); // page index rows that replaced a root row: what takes their place must be able to take the root's
   // when the row's screen file was last written; -1 when it cannot be read (it loses to any row whose file is there)
   const written = new Map<IndexRow, number>();
   const writtenAt = (row: IndexRow): number => {
@@ -245,17 +260,24 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     if (hasFile(row)) files.add(row.file);
     if (isRoot) fromRoot.add(row);
   };
+  const rootStamp = rootDoc?.exportedAt || undefined;
+  const exportedAtOf = (row: IndexRow): string | undefined => (typeof row.exportedAt === "string" && row.exportedAt) || (fromRoot.has(row) ? rootStamp : undefined);
+  const dateOf = (row: IndexRow): number => Date.parse(exportedAtOf(row) ?? "");
+  // a page index's row a root row gives way to must be one a reader can use: its file is there and holds a screen
+  const readable = (row: IndexRow): boolean => { const f = inside(root, row.file); return f !== null && "doc" in readJson(f, isScreenDoc); };
   // one screen, one row (see the top of the file). The root's rows come first: the writer merged them already, and the
-  // first of two it left is kept. A page index's row is dropped beside a root row of its screen; beside page rows of its
-  // screen it replaces every one of them when its screen file was written after each, else it is dropped.
+  // first of two it left is kept. A page index's row replaces the rows of its screen kept so far when it was pulled after
+  // each of them, else it is dropped.
   const take = (row: IndexRow, isRoot: boolean): void => {
     const candidates = [...(byId.get(row.id) ?? []), ...(hasFile(row) && files.has(row.file) ? rows.filter((k) => k.file === row.file && k.id !== row.id) : [])];
     if (isRoot) { if (!candidates.some((k) => sameScreen(row, k))) keep(row, true); return; }
-    const newer = (k: IndexRow): boolean => writtenAt(row) > writtenAt(k);
-    const conflicts = candidates.filter((k) => (fromRoot.has(k) || !newer(k) ? sameScreen(row, k) : sameScreen(k, row)));
+    const newer = (k: IndexRow): boolean =>
+      fromRoot.has(k) || overRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+    const conflicts = candidates.filter((k) => (newer(k) ? sameScreen(k, row) : sameScreen(row, k)));
     if (!conflicts.length) { keep(row, false); return; }
-    if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) { if (hasFile(row)) leftOut.push(row); return; }
+    if (conflicts.some((k) => !newer(k))) { if (hasFile(row)) leftOut.push(row); return; }
     const at = Math.min(...conflicts.map((k) => rows.indexOf(k))); // the earliest: removing the others leaves it in place
+    if (conflicts.some((k) => fromRoot.has(k) || overRoot.has(k))) overRoot.add(row);
     for (const k of conflicts) {
       if (hasFile(k)) leftOut.push(k);
       rows.splice(rows.indexOf(k), 1);
@@ -278,6 +300,12 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     if (list) list.push(fl); else flowsByPage.set(k, [fl]);
   }
   const fromRootFlows = new Set(flowsByPage.keys());
+  // the walk that found them: when it ran, and the Figma file it read (page ids repeat across files)
+  const walkOf = (w: Record<string, unknown>): { at: number; source: Pick<IndexRow, "sourceFile" | "sourceFileKey"> } => ({
+    at: typeof w.exportedAt === "string" ? Date.parse(w.exportedAt) : NaN,
+    source: { ...(typeof w.sourceFile === "string" ? { sourceFile: w.sourceFile } : {}), ...(typeof w.sourceFileKey === "string" ? { sourceFileKey: w.sourceFileKey } : {}) },
+  });
+  const flowsFrom = new Map([...fromRootFlows].map((k) => [k, walkOf(isRecord(rootDoc) ? rootDoc : {})]));
   let pageIndexFlows = false;
   for (const f of pageIndexFiles(root, rootDoc?.pageDirs ?? [])) {
     const page = readJson(f, isPageIndex);
@@ -288,7 +316,12 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     if (!Array.isArray(page.doc.flows)) continue;
     pageIndexFlows = true;
     const k = pageKey(page.doc.pageId, page.doc.page);
-    if (!flowsByPage.has(k)) flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
+    const walk = walkOf(isRecord(page.doc.walk) ? page.doc.walk : {}), had = flowsFrom.get(k);
+    const id = { page: typeof page.doc.page === "string" ? page.doc.page : null, pageId: typeof page.doc.pageId === "string" ? page.doc.pageId : null };
+    if (had && !(walk.at > had.at && sameFigmaFile({ ...id, ...had.source }, { ...id, ...walk.source }))) continue;
+    flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
+    flowsFrom.set(k, walk);
+    fromRootFlows.delete(k);
   }
   // an export from before page indexes carried flows: the root's flows are those of the pages its walk covered — by
   // pageSettings' identity, else the walk's page name(s). A page a later single-screen pull added to pageDirs was not
@@ -317,13 +350,10 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     unknownPages.set(k, p);
   }
   // the root's flows in their order, then each other known page's
-  const flows = [...rootFlows, ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
-  const rootStamp = rootDoc?.exportedAt || undefined;
+  const flows = [...rootFlows.filter((fl) => fromRootFlows.has(pageKey(fl.pageId, fl.page))), ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
   const label = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : undefined;
-  const exportedAtOf = (row: IndexRow): string | undefined => (typeof row.exportedAt === "string" && row.exportedAt) || (fromRoot.has(row) ? rootStamp : undefined);
   const newerLeftOutOf = (row: IndexRow): IndexRow | undefined => {
-    const dateOf = (r: IndexRow): number => Date.parse(exportedAtOf(r) ?? "");
     return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
   };
   return {
@@ -341,6 +371,7 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     fileOf: (row) => inside(root, row.file),
     exportedAtOf,
     newerLeftOutOf,
+    leftOut,
   };
 }
 

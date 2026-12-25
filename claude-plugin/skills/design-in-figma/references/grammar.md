@@ -319,6 +319,9 @@ instead of building a second one:
 - a matched node keeps its id and gets only the fields that differ from the spec sent last time, so a designer's hand
   edit stays unless the new spec changes that field; a field the spec drops goes back to a fresh build's value (effects
   dropped: none; a paint or effect style dropped: the spec's own paints or effects, set again);
+- a layer the designer moved into another frame of the result and changed by hand, which your spec still has where it was,
+  refuses the batch: send the `move` the error gives in a write of its own, then the spec again (or put the layer in your
+  spec where it is now). One with no change the plugin can tell is built again, and `warnings` says so;
 - a plain text's `font` changes in place: the words and colour the designer gave it stay;
 - a node the spec adds is built, one it drops is removed, one whose type or component changed (or whose change cannot
   be made in place) is built anew in its place. A text built anew takes over the words, colour and name the designer gave
@@ -543,7 +546,7 @@ passes through the call. It goes first in a batch, like the tables; the 50-op li
   value (where a name is set twice, the cascade's pick: `!important`, layer, specificity, then the later). A name is the property's without `--` (`\/` keeps a group); `var(--x)` is an alias of `x`; hex, `rgb()`,
   `hsl()`, `hwb()`, `oklch()`, `oklab()`, named colours → colour; px / rem / em → number; words or a quoted string →
   string. `calc()`, shorthands, other units and other selectors are listed in `unmapped`, with why.
-- Names: the path joined with `/`; `{a.b}` is an alias of `a/b`. color → hex, dimension → px (rem × 16), number,
+- Names: the path joined with `/`; `{a.b}` is an alias of `a/b`. color → hex (sRGB components from 0 to 1, a rounding error aside, else `unmapped`), dimension → px (rem × 16), number,
   string, fontFamily, fontWeight, a boolean kept as a string token → boolean; `typography` → a text style, `shadow` → an
   effect style, their `{ref}`s bound (a style has no modes: the default's value, a differing mode listed).
 - `unmapped` lists each token in no table, with why (gradient, duration, an alias to nothing, a loop, a token inside a

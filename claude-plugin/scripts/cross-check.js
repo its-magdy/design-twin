@@ -364,20 +364,22 @@ function readOptionalDoc(file, what, guard) {
 import fs5 from "node:fs";
 import path3 from "node:path";
 
-// design-to-code/export-shape.ts
+// bridge/src/screen-shape.ts
 function isIrNode(x) {
-  return isJsonObject(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
+  return isRecord(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
 }
 function isScreenExport(x) {
-  return isJsonObject(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
+  return isRecord(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
 }
 function isLayerFile(x) {
-  return isJsonObject(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
+  return isRecord(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
 }
-function isScreenDoc(x) {
-  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
-}
-isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
+var isScreenDoc = /* @__PURE__ */ Object.assign(
+  (x) => isScreenExport(x) || isLayerFile(x) || isIrNode(x),
+  { expected: "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}" }
+);
+
+// design-to-code/export-shape.ts
 function screenRoots(doc) {
   if (isScreenExport(doc)) return doc.nodes;
   if (isLayerFile(doc)) return [doc.tree];
@@ -845,6 +847,13 @@ function exportRootOfScreen(screenFile) {
   const root = pagesRootOfScreen(screenFile);
   return root !== null && hasExportIndex(root) ? root : null;
 }
+function pulledLater(a, b) {
+  const when = (x) => {
+    const t = Date.parse(x.at ?? "");
+    return Number.isNaN(t) ? x.written : t;
+  };
+  return a.written >= 0 && b.written >= 0 && when(a) !== when(b) ? when(a) > when(b) : a.written > b.written;
+}
 var pageKey = (pageId, page) => typeof pageId === "string" && pageId ? "id:" + pageId : "name:" + (typeof page === "string" && page ? page : "(no page)");
 function pageIndexFiles(root, pageDirs) {
   const files = [];
@@ -874,6 +883,7 @@ function readExportIndex(exportRoot) {
   const files = /* @__PURE__ */ new Set();
   const fromRoot = /* @__PURE__ */ new Set();
   const leftOut = [];
+  const overRoot = /* @__PURE__ */ new Set();
   const written = /* @__PURE__ */ new Map();
   const writtenAt = (row) => {
     let t = written.get(row);
@@ -902,23 +912,31 @@ function readExportIndex(exportRoot) {
     if (hasFile(row)) files.add(row.file);
     if (isRoot) fromRoot.add(row);
   };
+  const rootStamp = rootDoc?.exportedAt || void 0;
+  const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
+  const dateOf = (row) => Date.parse(exportedAtOf(row) ?? "");
+  const readable = (row) => {
+    const f = inside(root, row.file);
+    return f !== null && "doc" in readJson(f, isScreenDoc);
+  };
   const take = (row, isRoot) => {
     const candidates = [...byId.get(row.id) ?? [], ...hasFile(row) && files.has(row.file) ? rows.filter((k) => k.file === row.file && k.id !== row.id) : []];
     if (isRoot) {
       if (!candidates.some((k) => sameScreen(row, k))) keep(row, true);
       return;
     }
-    const newer = (k) => writtenAt(row) > writtenAt(k);
-    const conflicts = candidates.filter((k) => fromRoot.has(k) || !newer(k) ? sameScreen(row, k) : sameScreen(k, row));
+    const newer = (k) => fromRoot.has(k) || overRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+    const conflicts = candidates.filter((k) => newer(k) ? sameScreen(k, row) : sameScreen(row, k));
     if (!conflicts.length) {
       keep(row, false);
       return;
     }
-    if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) {
+    if (conflicts.some((k) => !newer(k))) {
       if (hasFile(row)) leftOut.push(row);
       return;
     }
     const at = Math.min(...conflicts.map((k) => rows.indexOf(k)));
+    if (conflicts.some((k) => fromRoot.has(k) || overRoot.has(k))) overRoot.add(row);
     for (const k of conflicts) {
       if (hasFile(k)) leftOut.push(k);
       rows.splice(rows.indexOf(k), 1);
@@ -941,6 +959,11 @@ function readExportIndex(exportRoot) {
     else flowsByPage.set(k, [fl]);
   }
   const fromRootFlows = new Set(flowsByPage.keys());
+  const walkOf = (w) => ({
+    at: typeof w.exportedAt === "string" ? Date.parse(w.exportedAt) : NaN,
+    source: { ...typeof w.sourceFile === "string" ? { sourceFile: w.sourceFile } : {}, ...typeof w.sourceFileKey === "string" ? { sourceFileKey: w.sourceFileKey } : {} }
+  });
+  const flowsFrom = new Map([...fromRootFlows].map((k) => [k, walkOf(isRecord(rootDoc) ? rootDoc : {})]));
   let pageIndexFlows = false;
   for (const f of pageIndexFiles(root, rootDoc?.pageDirs ?? [])) {
     const page = readJson(f, isPageIndex);
@@ -951,7 +974,12 @@ function readExportIndex(exportRoot) {
     if (!Array.isArray(page.doc.flows)) continue;
     pageIndexFlows = true;
     const k = pageKey(page.doc.pageId, page.doc.page);
-    if (!flowsByPage.has(k)) flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
+    const walk2 = walkOf(isRecord(page.doc.walk) ? page.doc.walk : {}), had = flowsFrom.get(k);
+    const id = { page: typeof page.doc.page === "string" ? page.doc.page : null, pageId: typeof page.doc.pageId === "string" ? page.doc.pageId : null };
+    if (had && !(walk2.at > had.at && sameFigmaFile({ ...id, ...had.source }, { ...id, ...walk2.source }))) continue;
+    flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
+    flowsFrom.set(k, walk2);
+    fromRootFlows.delete(k);
   }
   if (!pageIndexFlows) {
     const walked = /* @__PURE__ */ new Set();
@@ -977,13 +1005,10 @@ function readExportIndex(exportRoot) {
     if (typeof row.pageId === "string" && row.pageId) p.pageId = row.pageId;
     unknownPages.set(k, p);
   }
-  const flows = [...rootFlows, ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
-  const rootStamp = rootDoc?.exportedAt || void 0;
+  const flows = [...rootFlows.filter((fl) => fromRootFlows.has(pageKey(fl.pageId, fl.page))), ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
   const label = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : void 0;
-  const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
   const newerLeftOutOf = (row) => {
-    const dateOf = (r) => Date.parse(exportedAtOf(r) ?? "");
     return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
   };
   return {
@@ -1000,7 +1025,8 @@ function readExportIndex(exportRoot) {
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
     exportedAtOf,
-    newerLeftOutOf
+    newerLeftOutOf,
+    leftOut
   };
 }
 
@@ -1681,6 +1707,58 @@ function findingIds(findings) {
   });
 }
 
+// design-to-code/text-runs.ts
+var BLANK = /^[\s\u200b-\u200d\u2060\ufeff]*$/;
+var oneName = (t) => {
+  const n = Array.isArray(t) && t.length === 1 ? t[0] : t;
+  return typeof n === "string" && n ? n : null;
+};
+function paintOf(r, font) {
+  let solids = [], byEye = false, token = null;
+  const stack = Array.isArray(r.fills) && r.fills.length > 0;
+  const paints = stack ? r.fills ?? [] : font.color ? [{ type: "solid", color: font.color }] : [];
+  for (const p of paints) {
+    if (!p || p.visible === false || p.opacity === 0) continue;
+    if (p.type !== "solid") {
+      byEye = true;
+      continue;
+    }
+    const c = parseHex(p.color);
+    if (!c || c.a <= 0) continue;
+    const under = solids[0];
+    if (p.blend) byEye = true;
+    else if (c.a >= 1) {
+      solids = [c];
+      byEye = false;
+      token = stack ? oneName(p.tokens?.color) : oneName(r.tokens?.fills);
+    } else if (solids.length === 1 && under && under.a >= 1) {
+      solids = [compositeOver(c, under)];
+      token = null;
+    } else {
+      token = solids.length ? null : stack ? oneName(p.tokens?.color) : oneName(r.tokens?.fills);
+      solids.push(c);
+    }
+  }
+  return { solids, byEye, token: byEye ? null : token };
+}
+function drawnRuns(n) {
+  const out = [];
+  for (const r of Array.isArray(n.runs) ? n.runs : []) {
+    if (!r || typeof r.text !== "string" || BLANK.test(r.text)) continue;
+    const font = r.font || {};
+    const paint = paintOf(r, font);
+    if (!paint.byEye && !paint.solids.length && font.color) continue;
+    out.push({ text: r.text, font, ...paint, key: paint.byEye ? JSON.stringify(r.fills) : paint.solids.map(formatHex).join() });
+  }
+  return out;
+}
+function colouredRuns(n) {
+  const runs = drawnRuns(n);
+  const paints = new Set(runs.map((r) => r.key));
+  if (runs[0]?.key !== "") paints.delete("");
+  return paints.size > 1 ? runs : null;
+}
+
 // design-to-code/control-kind.ts
 var TOGGLE_WORD = /\b(checkbox|check box|radio|switch|toggle)\b/i;
 function controlKind(name) {
@@ -2007,7 +2085,7 @@ function tokenBindings(n) {
   const paints = (list, field) => {
     for (const p of Array.isArray(list) ? list : []) {
       add(p?.tokens, field);
-      if (p?.type === "gradient") for (const s of p.stops || []) add(s?.tokens, field);
+      if (p?.type === "gradient") for (const s of Array.isArray(p.stops) ? p.stops : []) add(s?.tokens, field);
     }
   };
   add(n.tokens);
@@ -2666,11 +2744,13 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
       walkVisible(root, (n, ctx) => {
         const bgToken = ctx.backdrop.token;
         if (n.type !== "TEXT" || !bgToken) return;
-        const fg = n.tokens && (n.tokens.fills || n.tokens.textRangeFills) || (n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean);
-        if (!fg || typeof fg !== "string") return;
-        const key = fg + "|" + bgToken;
-        const pair = getOrInit(pairs, key, () => ({ fg, bg: bgToken, nodes: [], sample: n.name }));
-        if (pair.nodes.length < 4) pair.nodes.push(n.id);
+        const own = n.tokens && (n.tokens.fills || n.tokens.textRangeFills) || (n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean);
+        for (const { fg, font } of runTokens(n) ?? [{ fg: own, font: void 0 }]) {
+          if (!fg || typeof fg !== "string") continue;
+          const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name, required: 0 }));
+          pair.required = Math.max(pair.required, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST);
+          if (pair.nodes.length < 4 && !pair.nodes.includes(n.id)) pair.nodes.push(n.id);
+        }
       });
     }
   }
@@ -2682,7 +2762,7 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
       const bg = resolve(p.bg, mode);
       if (!fg || !bg) continue;
       const r = contrastRatio(fg.a < 1 ? compositeOver(fg, bg) : fg, bg);
-      if (r >= MIN_CONTRAST) continue;
+      if (r >= p.required) continue;
       failures.push({ mode, fg: p.fg, bg: p.bg, ratio: Number(r.toFixed(2)), nodes: p.nodes, sample: p.sample });
     }
   }
@@ -2709,6 +2789,10 @@ function textToken(n) {
   for (const x of [t.fills, t.textRangeFills, fillToken(n), tt.fills]) if (typeof x === "string" && x) return x;
   return null;
 }
+function runTokens(n) {
+  const runs = n.type === "TEXT" ? colouredRuns(n) : null;
+  return runs && runs.toSorted((a, b) => Number(isLargeText(a.font)) - Number(isLargeText(b.font))).flatMap((r) => r.token !== null ? [{ fg: r.token, font: r.font }] : []);
+}
 function colourBindings(n) {
   const out = [];
   const add = (x) => {
@@ -2717,6 +2801,13 @@ function colourBindings(n) {
   for (const [k, v] of Object.entries(n.tokens || {})) if (/fill|stroke/i.test(k)) add(v);
   for (const f of n.fills || []) add(f && f.tokens && f.tokens.color);
   add((n.textTokens || {}).fills);
+  for (const r of Array.isArray(n.runs) ? n.runs : []) {
+    add(r?.tokens?.fills);
+    for (const p of Array.isArray(r?.fills) ? r.fills : []) {
+      add(p?.tokens?.color);
+      if (p?.type === "gradient") for (const s of Array.isArray(p.stops) ? p.stops : []) add(s?.tokens?.color);
+    }
+  }
   return out;
 }
 function mixedModeBindings(screens, variables, tokens, push) {
@@ -2787,8 +2878,7 @@ function mixedModeBindings(screens, variables, tokens, push) {
 var LARGE_TEXT_PX = 24;
 var LARGE_BOLD_TEXT_PX = 18.66;
 var NON_TEXT_CONTRAST = 3;
-function isLargeText(n) {
-  const f = n.font;
+function isLargeText(f) {
   const size = f && typeof f.size === "number" ? f.size : 0;
   const bold = !!f && (typeof f.weightValue === "number" ? f.weightValue >= 700 : /(^|\s)(extra\s*)?(bold|black|heavy)/i.test(f.weight || "") && !/semi|demi/i.test(f.weight || ""));
   return size >= LARGE_TEXT_PX || size >= LARGE_BOLD_TEXT_PX && bold;
@@ -2828,8 +2918,8 @@ function contrastRendered(screens, variables, tokens, push) {
         if (isDisabledVariant(n) || ctx.ancestors.some((a) => isDisabledVariant(a.node))) return;
         const above = ctx.backdrop.token;
         if (n.type === "TEXT") {
-          const fg = textToken(n);
-          if (fg && above) check("text", fg, above, isLargeText(n) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
+          for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: n.font }])
+            if (fg && above) check("text", fg, above, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
         } else if (n.type !== "LINE") {
           const st = n.tokens && n.tokens.strokes;
           const w = n.strokes ? Math.max(n.strokes.weight || 0, ...Object.values(n.strokes.weights || {}).map((x) => x || 0)) : 0;
