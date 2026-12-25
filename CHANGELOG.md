@@ -216,6 +216,9 @@ list of merged PRs.
     instead of removed, and the verify step stays incomplete until the layer is fixed and pulled again.
 
   Update the Figma plugin and the CLI together.
+- The `hygiene` line that counts the variables from a published library no longer counts one that is not a library's: a
+  variable the file uses that Figma lists neither as the file's own nor as a library's. Its row is still exported. Update
+  the Figma plugin. (#385)
 - The verify step raises fewer false alarms:
   - A layer with no tag of its own is no longer measured on an element tagged as another layer just because the words
     match (a redesigned table read against the old one's cells). It is listed as not measured, and the reason names
