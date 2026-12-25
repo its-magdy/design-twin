@@ -1038,7 +1038,8 @@ export async function patchCopy(t: PatchTarget, node: SceneNode, consent: () => 
   if (problems.length) throw new Error("'" + name + "' (" + node.id + ", a layer of a copy): " + problems.join("; "));
   if (on.fontsLater && node.type === "TEXT") {
     for (const f of await fontsToKeep(node)) {
-      try { await figma.loadFontAsync(f); } catch { throw new Error("'" + name + "' uses the font '" + f.family + " " + f.style + "', which is not available in this file, so it cannot be changed"); }
+      if (fontReady(f)) continue;
+      if (!(await loadFontAgain(f))) throw new Error("'" + name + "' uses the font '" + f.family + " " + f.style + "', which is not available in this file, so it cannot be changed");
     }
   }
   const held = holding(node, consent);

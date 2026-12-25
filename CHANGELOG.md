@@ -157,6 +157,10 @@ list of merged PRs.
 - Sending a design again with hundreds of changed texts is applied about as fast as building them. In Figma, 498 texts of
   200 characters with a word added to each now take about 4 seconds in all instead of 14. The plugin loaded a font it
   already had again for every text. Clearing "Allow edits" partway still stops the write. Update the Figma plugin.
+- `setText` on many texts is faster, and so is a copy whose texts are edited in the same call as a variable, or get a run
+  with its own weight over their text style. In Figma, 498 texts now take about 2.7 seconds with `setText` instead of 6.7,
+  and those copies about 4.8 instead of 8.7 and 6.3 instead of 10.8. The plugin loaded a font it already had again for
+  every text. Update the Figma plugin.
 - Sending a component set again with a variant column renamed, added or dropped now works. So does swapping two variants'
   values, or giving a variant the values of one that goes. The write was refused with "changed while the write was being
   applied" though nobody had edited the file. Variants keep their ids and instances follow. If the set has a variant the
