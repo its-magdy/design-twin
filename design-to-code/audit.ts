@@ -47,7 +47,8 @@ import { isLayerFile, isScreenDoc, isScreenExport, screenRoots } from "./export-
 import type { Rgba } from "./color.ts";
 import { SEVERITY_ORDER, crossCheck } from "./cross-check-core.ts";
 import { crossCheckInputOf, readScreenInputs, withCatalog } from "./screen-inputs.ts";
-import { colouredRuns, firstColour } from "./text-runs.ts";
+import { colouredRuns, drawnRuns } from "./text-runs.ts";
+import type { DrawnRun } from "./text-runs.ts";
 import { controlKind, outermostControl, isDisabledLayer, DISABLED_WORD } from "./control-kind.ts";
 import type { CrossCheckScreen } from "./cross-check-core.ts";
 import { readDocFile, readOptionalDoc, readSplitFile } from "./catalog-input.ts";
@@ -715,9 +716,37 @@ function noteRaw(ac: AuditCtx, hex: unknown, node: IrNode): void {
 // How a contrast finding says that layer opacity is part of its number.
 const atOpacity = (o: number): string => (o < 1 ? ` at ${Math.max(1, Math.round(o * 100))}% layer opacity` : "");
 
+/** The contrast WCAG AA asks of text in this font: 3:1 when large (24px, or 18.66px bold), else 4.5:1. */
+function contrastNeed(f: FontSpec): number {
+  const size = typeof f.size === "number" ? f.size : null;
+  const bold = (f.weightValue || 0) >= 700 || /bold|black|heavy/i.test(f.weight || "");
+  return size != null && (size >= 24 || (size >= 18.66 && bold)) ? 3 : 4.5;
+}
+
+/** The parts of a text to judge the contrast of. In several colours: each that shows. In one paint: the one that needs the
+ *  most contrast, as the rest pass when it does. `quote`: name the part in a low-contrast finding. */
+function contrastParts(n: IrNode): { parts: DrawnRun[]; quote: boolean } {
+  const several = colouredRuns(n);
+  if (several) return { parts: several, quote: true };
+  const runs = (Array.isArray(n.runs) ? n.runs : []).filter((r) => r && typeof r.text === "string");
+  const shown = drawnRuns(n), stated = shown.filter((r) => r.key !== "");
+  if (runs.length && !shown.length) return { parts: [], quote: false }; // only spaces, or transparent
+  const among = stated.length ? stated : shown;
+  const strictest = among.toSorted((a, b) => contrastNeed(b.font) - contrastNeed(a.font))[0];
+  const quote = !!strictest && among.some((r) => contrastNeed(r.font) !== contrastNeed(strictest.font));
+  // The layer's own paints, when one colour cannot say them. 0.3.1 wrote them only here, with their bottom solid as each
+  // run's colour. Beside any other colour they are left over: Figma keeps them when every part is recoloured on its own.
+  const paints = (Array.isArray(n.fills) ? n.fills : []).filter((p) => p && typeof p.type === "string" && p.visible !== false);
+  const stack = paints.length > 1 || paints.some((p) => p.type !== "solid");
+  const bottom = paints.find((p) => p.type === "solid");
+  const from031 = stack && !!bottom && !runs.some((r) => r.fills) && strictest?.font.color === bottom.color;
+  if (strictest && stated.length && !from031) return { parts: [strictest], quote };
+  const whole = { text: strictest?.text ?? (typeof n.text === "string" ? n.text : n.name), font: strictest?.font ?? n.font ?? {}, ...(stack ? { fills: paints } : {}) };
+  return { parts: drawnRuns({ ...n, runs: [whole] }), quote };
+}
+
 function textChecks(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): void {
   const { add } = ac;
-  const font: FontSpec = node.font || {};
   // Fixed text box: no autoResize means Figma's "fixed size" — it will clip once text grows
   // (localization +30–40%, Dynamic Type / font scale up to 200–310%).
   if (!node.autoResize && !node.truncate && !node.maxLines) {
@@ -725,44 +754,32 @@ function textChecks(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): voi
   }
   // Contrast against what it sits on (visible-tree.ts: the ancestors and the siblings beneath, composited). WCAG exempts
   // an inactive component's text, which kits draw by fading it (boundaryCheck and cross-check exempt it too).
-  const runs = colouredRuns(node); // in several colours: each part is judged on its own
-  const colour = firstColour(node), fg = parseHex(colour);
-  if (!(fg || runs) || isDisabledLayer(node) || w.ancestors.some((a) => isDisabledLayer(a.node))) return;
+  const { parts, quote } = contrastParts(node);
+  if (!parts.some((r) => r.byEye || r.solids.length) || isDisabledLayer(node) || w.ancestors.some((a) => isDisabledLayer(a.node))) return;
   const opacity = w.ancestors.reduce((o, a) => o * layerOpacity(a.node), layerOpacity(node));
   if (opacity <= 0) return; // renders nothing
   const { color: bg } = w.backdrop;
-  const isLarge = (f: FontSpec): boolean => {
-    const size = typeof f.size === "number" ? f.size : null;
-    const bold = (f.weightValue || 0) >= 700 || /bold|black|heavy/i.test(f.weight || "");
-    return size != null && (size >= 24 || (size >= 18.66 && bold));
-  };
-  const needs = (f: FontSpec): number => (isLarge(f) ? 3 : 4.5);
-  const need = runs ? Math.max(...runs.map((r) => needs(r.font))) : needs(font);
+  const need = Math.max(...parts.map((r) => contrastNeed(r.font)));
   const assumed = !bg;
   const base = bg || WHITE;
   const behind = throughLayers(base, w.ancestors);
   if (w.backdrop.complex || behind.complex) { add("info", "contrast-manual", `${cite(node)} sits on a gradient/image — check text contrast manually (needs ${need}:1)`, node, here, textExtra(node)); return; }
   const ratioOf = (ink: Rgba): number => contrastRatio(throughLayers(ink, w.ancestors).color, behind.color);
-  if (runs) {
-    // one finding per layer (its id is the code and the node): the part that falls shortest, then the others
-    const byEye = runs.filter((r) => r.byEye);
-    if (byEye.length) add("info", "contrast-manual", `${cite(node)} has ${byEye.length > 1 ? "parts" : "a part"} painted with a gradient, an image or a blended colour (${byEye.map((r) => quoted(r.text)).join(", ")}) — check text contrast manually (needs ${Math.max(...byEye.map((r) => needs(r.font)))}:1)`, node, here, textExtra(node));
-    const low = runs.filter((r) => !r.byEye && r.solids.length).map((r) => {
-      const drawn = r.solids.reduce((under, c) => over(c, under), base);
-      return { r, need: needs(r.font), ratio: ratioOf(over({ ...drawn, a: layerOpacity(node) }, base)), colour: formatHex(r.solids.length === 1 && r.solids[0] ? r.solids[0] : drawn) };
-    }).filter((x) => x.ratio < x.need).sort((a, b) => a.ratio / a.need - b.ratio / b.need);
-    const worst = low[0];
-    if (worst) {
-      const rest = low.slice(1).map((x) => `${quoted(x.r.text)} ${r1(x.ratio)}:1 of ${x.need}:1 (${x.colour})`);
-      add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(worst.ratio)}:1 is below WCAG AA ${worst.need}:1 on the part ${quoted(worst.r.text)} (${worst.need === 3 ? "large" : "normal"} text, ${worst.colour}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})${rest.length ? `; also ${rest.join(", ")}` : ""}`, node, here, { ratio: r1(worst.ratio), required: worst.need, ...textExtra(node) });
-    }
-    return;
+  // one finding per layer (its id is the code and the node): the part that falls shortest, then the others
+  const byEye = parts.filter((r) => r.byEye);
+  if (byEye.length) {
+    const some = parts.length > 1; // else the whole text is
+    const what = some ? `has ${byEye.length > 1 ? "parts" : "a part"}` : "is";
+    add("info", "contrast-manual", `${cite(node)} ${what} painted with a gradient, an image or a blended colour${some ? ` (${byEye.map((r) => quoted(r.text)).join(", ")})` : ""} — check text contrast manually (needs ${Math.max(...byEye.map((r) => contrastNeed(r.font)))}:1)`, node, here, textExtra(node));
   }
-  if (!fg) return;
-  const ratio = ratioOf(over({ ...fg, a: fg.a * layerOpacity(node) }, base));
-  if (ratio < need) {
-    add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(ratio)}:1 is below WCAG AA ${need}:1 (${need === 3 ? "large" : "normal"} text, ${colour}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})`, node, here, { ratio: r1(ratio), required: need, ...textExtra(node) });
-  }
+  const low = parts.filter((r) => !r.byEye && r.solids.length).map((r) => {
+    const drawn = r.solids.reduce((under, c) => over(c, under), base);
+    return { r, need: contrastNeed(r.font), ratio: ratioOf(over({ ...drawn, a: layerOpacity(node) }, base)), colour: formatHex(r.solids.length === 1 && r.solids[0] ? r.solids[0] : drawn) };
+  }).filter((x) => x.ratio < x.need).sort((a, b) => a.ratio / a.need - b.ratio / b.need);
+  const worst = low[0];
+  if (!worst) return;
+  const rest = low.slice(1).map((x) => `${quoted(x.r.text)} ${r1(x.ratio)}:1 of ${x.need}:1 (${x.colour})`);
+  add(assumed ? "info" : "warning", "low-contrast", `${cite(node)} text contrast ${r1(worst.ratio)}:1 is below WCAG AA ${worst.need}:1${quote ? ` on the part ${quoted(worst.r.text)}` : ""} (${worst.need === 3 ? "large" : "normal"} text, ${worst.colour}${atOpacity(opacity)} on ${assumed ? "an assumed white page" : "its background"})${rest.length ? `; also ${rest.join(", ")}` : ""}`, node, here, { ratio: r1(worst.ratio), required: worst.need, ...textExtra(node) });
 }
 
 // WCAG 1.4.11 asks 3:1 between a control's visual boundary and the colour ADJACENT to it — the colour
