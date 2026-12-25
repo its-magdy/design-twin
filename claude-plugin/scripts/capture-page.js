@@ -5959,7 +5959,8 @@ function captureSpec(doc) {
           if (k) kids.push(k);
         } else {
           const box = runBox(c);
-          const k = textNode({ ...c, rect: box }, box, self.flex ? null : el.rect, self.flex !== null, false, at2);
+          const spare = c.lines > 1 && !c.unwrapped && !self.flex && !aligned(c.font) ? 1 : 0;
+          const k = textNode({ ...c, rect: box }, { ...box, w: box.w + spare }, self.flex ? null : el.rect, self.flex !== null, false, at2);
           place(k, { ...c, rect: box }, self, true);
           kids.push(k);
         }
