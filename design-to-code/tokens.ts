@@ -1633,7 +1633,8 @@ export function main(args: string[]): number {
     "       additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).\n" +
     "       A CSS / native file already there with no `designtwin-source:` line (a hand-written one) is never replaced: the run writes nothing and exits 1.\n" +
     "       Without a target flag, only the generic set is written (unchanged).\n" +
-    "       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects.\n" +
+    "       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects;\n" +
+    "       one that is there but cannot be read ends the run with exit 2 and nothing written.\n" +
     "       Every CSS / native file it writes starts with a `designtwin-source:` line (input as <parent dir>/<name>, variable count, hash of its content;\n" +
     "       a native file's also counts and hashes those style files).\n" +
     `       ${scriptCmd("tokens")} <catalog> --check <generated file>   writes nothing: exit 0 when the file is current, 1 when the catalog has changed since, 2 when it has no source line or was generated from a different file or the command line is wrong\n` +
@@ -1695,11 +1696,18 @@ export function main(args: string[]): number {
     console.error(`Nothing was written. Pass another directory, or move ${refused.length > 1 ? "those files" : "that file"} away (or delete ${refused.length > 1 ? "them, if they are old generated ones" : "it, if it is an old generated one"}) and run this again.`);
     return 1;
   }
-  fs.mkdirSync(outDir, { recursive: true }); // documented usage is `… ./out`; don't die on a raw ENOENT
   // one pass: emit + lint share the same opts and traversal, and a name collision is reported once
   // across every output it touches, naming the screen(s) each colliding variable came from.
   const { dtcg, css, tailwind, resolver, resolverFiles, warnings } = emitTokens(ds, { tailwind: web !== undefined, sources: sourcesOf(ds, input), cssFiles });
   const genericCount = Object.keys(resolverFiles).length;
+  // The native file is built before the first write too: a style file beside the catalog that cannot be read ends the
+  // run here, with no other file written. Without --native those files are not read at all.
+  // The text styles beside the catalog (design-system/ and libraries/<dir>/ keep styles.text.json there; a
+  // variables.json or a screen's .vars.json has none) become the file's typography.
+  const styles = native === undefined ? null : stylesBeside(input);
+  const nativeOut = styles && toNative(ds, native, { ...ifDefined("package", kotlinPackage || undefined), textStyles: styles.text, effectStyles: styles.effect });
+  const nativeText = styles && nativeOut && provenanceLine(input, ds, "line", styles) + nativeOut.text;
+  fs.mkdirSync(outDir, { recursive: true }); // documented usage is `… ./out`; don't die on a raw ENOENT
   if (writeGeneric) {
     fs.writeFileSync(path.join(outDir, "tokens.dtcg.json"), JSON.stringify(dtcg, null, 2));
     fs.writeFileSync(path.join(outDir, "tokens.css"), provenanceLine(input, ds, "css") + css);
@@ -1726,15 +1734,11 @@ export function main(args: string[]): number {
     else if (tw.tokens > tw.utilities) warnings.push(`--web ${web}: ${tw.tokens - tw.utilities} of ${tw.tokens} token(s) match no Tailwind namespace (unitless FLOATs like opacity/font-weight, booleans, strings a font family aliases) — emitted as plain --figma-* properties, usable via var() but generating no utility`);
   }
   let styleCounts = "";
-  if (native !== undefined) {
-    // The text styles beside the catalog (design-system/ and libraries/<dir>/ keep styles.text.json there; a
-    // variables.json or a screen's .vars.json has none) become the file's typography.
-    const styles = stylesBeside(input);
-    const n = toNative(ds, native, { ...ifDefined("package", kotlinPackage || undefined), textStyles: styles.text, effectStyles: styles.effect });
-    fs.writeFileSync(path.join(outDir, n.file), provenanceLine(input, ds, "line", styles) + n.text);
+  if (styles && nativeOut && nativeText !== null) {
+    fs.writeFileSync(path.join(outDir, nativeOut.file), nativeText);
     styleCounts = `, ${styles.text.length} text styles, ${styles.effect.length} effect styles`;
-    warnings.push(...n.warnings);
-    canonicalFile = n.file;
+    warnings.push(...nativeOut.warnings);
+    canonicalFile = nativeOut.file;
   }
   // a catalog whose variables are ALL library (remote) ones is a consuming file's design-system pull — the
   // library variables something in that file references, not the library's catalog. Mixed → nothing to say.
