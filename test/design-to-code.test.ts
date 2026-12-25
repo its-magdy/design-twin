@@ -552,6 +552,8 @@ console.log("drift — variantOverrides[].when (#291):");
   check("[when] …a bare name the catalog gives to neither: a warning, not an error", lint({ Label: "true" }, { "Label#1:0": { key: "Label#1:0", type: "BOOLEAN" }, "Label#2:0": { key: "Label#2:0", type: "TEXT" } }).errors === "");
   const unsure = lint({ "Label#1:0": "Hello" }, { ...twins, Label: { key: "", type: "BOOLEAN" } });
   check("[when] …with a catalog that lacks the whole keys: a warning, not an error", unsure.errors === "" && unsure.warnings === "ambiguous-prop:Label#1:0");
+  const icons: Props = { "Icon ": { key: "Icon #1", type: "VARIANT", options: ["x", "y"] }, "Icon #2": { key: "Icon #2", type: "VARIANT", options: ["x", "y"] } };
+  check("[when] two axes with a '#' in their own names: each by its name is clean, one that is gone is an error", clean(lint({ "Icon #1": "x", "Icon #2": "y" }, icons)) && lint({ "Icon #3": "x" }, icons).errors === "stale-prop:Icon #3");
   // booleans
   const flag: Props = { Featured: { key: "Featured#5:0", type: "BOOLEAN" } };
   check("[when] a boolean property takes 'true' and 'false'", clean(lint([{ Featured: "true" }, { "Featured#5:0": "false" }], flag)));

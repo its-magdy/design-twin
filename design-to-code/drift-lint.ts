@@ -120,11 +120,11 @@ function checkOverrides(mapKey: string, e: MapEntry, comp: CatalogEntry, catProp
     const twins = catProps.ambiguous.has(base);
     const listedAs = Object.hasOwn(props, key) || !twins ? undefined : Object.keys(props).find((k) => props[k]?.key === key);
     const def = Object.hasOwn(props, key) ? props[key] : listedAs !== undefined ? props[listedAs] : twins ? undefined : catProps.props[base]?.value;
-    if (listedAs !== undefined) push(warnings, "ambiguous-prop", `${at}: the component has two properties named '${base}', and an export calls this one '${listedAs}' — write '${listedAs}' in the 'when', or the override does not hold when a screen is built`, extra);
+    if (listedAs !== undefined && isWholeKey(key)) push(warnings, "ambiguous-prop", `${at}: the component has two properties named '${base}', and an export calls this one '${listedAs}' — write '${listedAs}' in the 'when', or the override does not hold when a screen is built`, extra);
     if (!def) {
       // A component set always has a property, and a sample without any was not read: neither says this one is gone.
       if (!Object.keys(props).length && (comp.type === "COMPONENT_SET" || comp.derivedFrom === "instances")) cannotVerify(key, "the catalog has no properties for this component (Figma could not read them)");
-      else if (twins && (!isWholeKey(key) || keysOfBase(props, base).some((k) => !props[k]?.key))) push(warnings, "ambiguous-prop", `${at}: the component has ${keysOfBase(props, base).length} properties named '${base}' and the catalog does not say which this is — comparison skipped`, extra);
+      else if (twins && (key === base || keysOfBase(props, base).some((k) => !props[k]?.key))) push(warnings, "ambiguous-prop", `${at}: the component has ${keysOfBase(props, base).length} properties named '${base}' and the catalog does not say which this is — comparison skipped`, extra);
       else push(errors, "stale-prop", `${at} does not exist on the Figma component — this override never holds`, extra);
       continue;
     }

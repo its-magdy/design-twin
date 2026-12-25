@@ -1293,10 +1293,10 @@ function checkOverrides(mapKey, e, comp, catProps, push, errors, warnings) {
     const twins = catProps.ambiguous.has(base);
     const listedAs = Object.hasOwn(props, key) || !twins ? void 0 : Object.keys(props).find((k) => props[k]?.key === key);
     const def = Object.hasOwn(props, key) ? props[key] : listedAs !== void 0 ? props[listedAs] : twins ? void 0 : catProps.props[base]?.value;
-    if (listedAs !== void 0) push(warnings, "ambiguous-prop", `${at}: the component has two properties named '${base}', and an export calls this one '${listedAs}' \u2014 write '${listedAs}' in the 'when', or the override does not hold when a screen is built`, extra);
+    if (listedAs !== void 0 && isWholeKey(key)) push(warnings, "ambiguous-prop", `${at}: the component has two properties named '${base}', and an export calls this one '${listedAs}' \u2014 write '${listedAs}' in the 'when', or the override does not hold when a screen is built`, extra);
     if (!def) {
       if (!Object.keys(props).length && (comp.type === "COMPONENT_SET" || comp.derivedFrom === "instances")) cannotVerify(key, "the catalog has no properties for this component (Figma could not read them)");
-      else if (twins && (!isWholeKey(key) || keysOfBase(props, base).some((k) => !props[k]?.key))) push(warnings, "ambiguous-prop", `${at}: the component has ${keysOfBase(props, base).length} properties named '${base}' and the catalog does not say which this is \u2014 comparison skipped`, extra);
+      else if (twins && (key === base || keysOfBase(props, base).some((k) => !props[k]?.key))) push(warnings, "ambiguous-prop", `${at}: the component has ${keysOfBase(props, base).length} properties named '${base}' and the catalog does not say which this is \u2014 comparison skipped`, extra);
       else push(errors, "stale-prop", `${at} does not exist on the Figma component \u2014 this override never holds`, extra);
       continue;
     }
