@@ -19,6 +19,7 @@ src/
   effects.ts     shadows / blur / noise / glass / texture / shader (Effect union)
   layout.ts      auto-layout & grid -> flex/grid intent
   text.ts        TEXT / TEXT_PATH typography + styled-text runs
+  text-paint.ts  the paint a text shows when the layer's own `fills` are left over from before a recolour
   variables.ts   design tokens, style refs, variable modes, boundVariables resolution
   prototype.ts   reactions / actions / transitions (the free interaction layer)
   components.ts  instances, component-prop refs/overrides, whole-file design-system catalog

@@ -235,7 +235,7 @@ export async function serializeText(node: TextNode | TextPathNode | TextSublayer
         if (fs) r.fillStyle = fs;
         if (bv) r.tokens = bv; // per-run variable bindings (color/size/etc.)
         // `font.color` is one solid. A run painted any other way (a gradient, an image, several paints) says so whole: the
-        // node's own `fills` is figma.mixed here, so this is the only place they are.
+        // node's own `fills` is left out when its parts differ, so this is then the only place they are.
         const paints = isList(s.fills) ? s.fills.filter((p) => p.visible !== false) : [];
         if (paints.length > 1 || paints.some((p) => p.type !== "SOLID")) {
           const fills = await simplifyFills(paints);

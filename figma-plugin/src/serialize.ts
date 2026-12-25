@@ -16,6 +16,7 @@ import { boundTokens, nodeStyles, variableModes, resolveBoundMap } from "./varia
 import { simplifyReactions } from "./prototype";
 import { collectAsset, collectFallback, type AssetPolicy } from "./assets";
 import { fallbackRisks } from "../../bridge/src/fallback-risk.ts";
+import { leftoverPaint } from "./text-paint";
 import { descendantRisky, mixedTextPaints } from "./fallback-scan";
 import { instanceComponentRef, componentPropRefs, instanceOverrides } from "./instance-refs";
 import { collectMotion } from "./motion";
@@ -392,10 +393,12 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
   // `scroll` (overflowDirection) read is table-driven above.
   if ("clipsContent" in node && node.clipsContent) out.clip = true;
 
+  // A text recoloured part by part keeps its old paint on the layer: every read of its fill below takes the shown one.
+  const left = leftoverPaint(node);
   // Three INDEPENDENT paint reads that each end in resolveBoundMap (a getVariableByIdAsync round trip
   // on a cache miss), awaited one after another for no reason — none consumes another's result, and
   // they write distinct keys. Same treatment as the fan-out at the end of this function.
-  const { fills, strokes, effects } = await nodePaints(node);
+  const { fills, strokes, effects } = await nodePaints(node, left);
   if (fills) out.fills = fills;
   if (strokes) out.strokes = strokes;
   // Whether stroke weight counts toward auto-layout size (border-box vs content-box).
@@ -547,9 +550,9 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
   // These hit the Plugin API independently and write distinct keys — resolve concurrently.
   const [mainRef, tokens, styles, asset, reactions, varModes, css] = await Promise.all([
     instanceComponentRef(node),
-    boundTokens(node),
-    nodeStyles(node),
-    collectAsset(node, hidden, assets),
+    boundTokens(node, left),
+    nodeStyles(node, left),
+    collectAsset(node, hidden, assets, left),
     simplifyReactions(node),
     variableModes(node),
     r.reads.css ? nodeCss(node) : Promise.resolve(undefined),

@@ -6,14 +6,15 @@ import type { Box, Paint, Strokes, Effect, RadiusCorners, CatalogComponent } fro
 import { round, numProp, nonEmpty } from "./util";
 import { simplifyFills, simplifyStrokes } from "./paint";
 import { simplifyEffects } from "./effects";
+import type { TextPaint } from "./text-paint";
 
 type Size = Pick<Box, "w" | "h"> | undefined;
 
 /** The three paint-side reads (fills, strokes, effects). Independent, each ending in a variable lookup, so
- *  they run at once. */
-export async function nodePaints(node: SceneNode): Promise<{ fills?: Paint[]; strokes?: Strokes; effects?: Effect[] }> {
+ *  they run at once. `left`: what a text shows when its own `fills` are left over (text-paint.ts). */
+export async function nodePaints(node: SceneNode, left: TextPaint | null = null): Promise<{ fills?: Paint[]; strokes?: Strokes; effects?: Effect[] }> {
   const [fills, strokes, effects] = await Promise.all([
-    simplifyFills("fills" in node ? node.fills : undefined),
+    simplifyFills(left ? left.fills : "fills" in node ? node.fills : undefined),
     simplifyStrokes(node),
     simplifyEffects("effects" in node ? node.effects : undefined),
   ]);
