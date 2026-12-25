@@ -436,7 +436,9 @@ contradicts it (`.every()`, not `.some()`); `[unit-mixed]`/`[unit-pure]` in `tes
 - [ ] **Structured color**: a primitive color `$value` is `{colorSpace, components:[r,g,b], hex}` (a
       semi-transparent token also carries `alpha` and an 8-digit `hex`). If your file is P3, `colorSpace` is `display-p3`.
 - [ ] **Modes → theming** in `out/tokens.css`: primitives sit in `:root`; each extra mode has a
-      `[data-theme="…"]` block that overrides only the semantic tokens that differ.
+      `[data-theme="…"]` block that overrides only the semantic tokens that differ. The default mode has one too
+      (`:root, [data-theme="…"]`), and aliases of those tokens are declared again at the end, so a section in another mode
+      shows that mode's colours.
 - [ ] **Units**: spacing/radius/size vars end in `px`; any opacity/font-weight var is unitless. No bare
       number like `--x: 16;` on a length, and no `--x: 0.5px;` on an opacity.
 - [ ] **Never-silent**: any warning the CLI prints (`warn …`) is a REAL issue in your file (a dangling

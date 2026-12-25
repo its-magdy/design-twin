@@ -2565,6 +2565,7 @@ function aliasTarget(plan, name, referrer) {
   const t = aliasTargetId(plan, name, referrer);
   return t ? t.v : null;
 }
+var aliasIds = (plan, referrer, raw) => aliasNames(raw).flatMap((name) => aliasTargetId(plan, name, referrer)?.id ?? []);
 function collisionMessages(notes, opts) {
   const sources = opts && opts.sources || null;
   const bySet = /* @__PURE__ */ new Map();
@@ -2903,17 +2904,14 @@ function planModeScopes(designSystem) {
   const collOfGroup = /* @__PURE__ */ new Map();
   for (const [c, id] of groupIds) collOfGroup.set(id, c);
   const groupsPerMode = /* @__PURE__ */ new Map();
-  const declared = (g, v) => {
+  const modesIn = (g, v) => {
     const c = collOfGroup.get(g);
-    if (c) {
-      const def2 = c.default ?? (c.modes || [])[0];
-      return (c.modes || []).filter((m) => m !== def2);
-    }
-    const def = defaultModeName(v, collections);
-    return Object.keys(v.values || {}).filter((m) => m !== def);
+    const def = c ? c.default ?? (c.modes || [])[0] : defaultModeName(v, collections);
+    return { def, others: (c ? c.modes || [] : Object.keys(v.values || {})).filter((m) => m !== def) };
   };
   const isExtended = (g) => collOfGroup.get(g)?.extended === true;
   const overrideCount = /* @__PURE__ */ new Map();
+  const defaultOf = /* @__PURE__ */ new Map();
   for (const v of vars) {
     if (!segs(v.name).length || !emitted(v)) continue;
     for (const { extension } of overridesOf(v)) {
@@ -2923,7 +2921,9 @@ function planModeScopes(designSystem) {
     if (baseValue(v, collections) === void 0) continue;
     const g = groupOf(v);
     if (isExtended(g)) continue;
-    for (const m of declared(g, v)) {
+    const { def, others } = modesIn(g, v);
+    if (def !== void 0 && others.length) getOrInit(defaultOf, def, () => /* @__PURE__ */ new Set()).add(g);
+    for (const m of others) {
       const list = getOrInit(groupsPerMode, m, () => []);
       if (!list.includes(g)) list.push(g);
     }
@@ -2934,50 +2934,157 @@ function planModeScopes(designSystem) {
   const nameOf = (g) => collOfGroup.get(g)?.name;
   const slugOf = (g) => suffixSlug(nameOf(g) ?? "no collection") || "collection";
   const slugCount = /* @__PURE__ */ new Map();
-  for (const g of qualified) slugCount.set(slugOf(g), (slugCount.get(slugOf(g)) ?? 0) + 1);
   const attrOf = /* @__PURE__ */ new Map();
   const used = /* @__PURE__ */ new Set();
-  for (const g of qualified) {
-    const slug = slugOf(g);
-    const c = collOfGroup.get(g), key = c?.key;
-    let attr = "data-theme-" + slug + ((slugCount.get(slug) ?? 0) > 1 && key ? "-" + suffixSlug(c.extended && brands.tag(c.name, key) || keyTag(key)) : "");
-    for (let n = 2; used.has(attr); n++) attr = "data-theme-" + slug + "-" + n;
-    used.add(attr);
-    attrOf.set(g, attr);
-  }
+  const nameAttrs = (groups) => {
+    const list = [...groups];
+    for (const g of list) slugCount.set(slugOf(g), (slugCount.get(slugOf(g)) ?? 0) + 1);
+    for (const g of list) {
+      const slug = slugOf(g);
+      const c = collOfGroup.get(g), key = c?.key;
+      let attr = "data-theme-" + slug + ((slugCount.get(slug) ?? 0) > 1 && key ? "-" + suffixSlug(c.extended && brands.tag(c.name, key) || keyTag(key)) : "");
+      for (let n = 2; used.has(attr); n++) attr = "data-theme-" + slug + "-" + n;
+      used.add(attr);
+      attrOf.set(g, attr);
+    }
+  };
+  nameAttrs(qualified);
+  const isShared = (m) => (groupsPerMode.get(m) || []).length > 1;
+  const plainModes = (g) => [...groupsPerMode].some(([m, list]) => list.includes(g) && !isShared(m));
+  const sharedDefault = (g, m) => [...defaultOf.get(m) || [], ...groupsPerMode.get(m) || []].some((o) => o !== g);
+  const ownDefault = /* @__PURE__ */ new Map();
+  for (const [m, groups] of defaultOf) for (const g of groups) if (plainModes(g) && sharedDefault(g, m)) getOrInit(ownDefault, m, () => []).push(g);
+  nameAttrs(new Set([...ownDefault.values()].flat().filter((g) => !attrOf.has(g))));
   const warnings = [];
   for (const [m, list] of groupsPerMode) {
     if (list.length < 2) continue;
     const label = (g) => nameOf(g) ?? "(no collection)";
     warnings.push(`mode '${m}' exists in ${list.length} collections (${list.map(label).join(", ")}); their blocks are scoped per collection instead of [data-theme="${m}"]: set ${list.map((g) => `${attrOf.get(g) ?? "data-theme"}="${m}"`).join(" / ")} on the element that picks each collection's mode`);
   }
+  for (const [m, list] of ownDefault) {
+    const attrs = list.map((g) => `${attrOf.get(g) ?? "data-theme"}="${m}"`).join(" / ");
+    warnings.push(`default mode '${m}' is also a mode of another collection: to go back to it inside a section in another mode, set ${attrs}, not data-theme="${m}"`);
+  }
   for (const [g, n] of overrideCount) {
     warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection; inherited values keep following the parent collection's own blocks`);
   }
   const scope = (g, m) => {
-    const list = groupsPerMode.get(m) || [];
-    return { collection: nameOf(g), attribute: list.length > 1 || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
+    return { collection: nameOf(g), attribute: isShared(m) || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
   };
-  return { groupOf, overridesOf, scope, warnings };
-}
-function modeBlocks(plan) {
-  const blocks = /* @__PURE__ */ new Map();
-  return {
-    set(v, mode, prop, line) {
-      const group = plan.groupOf(v);
-      getOrInit(blocks, group + "\0" + mode, () => ({ group, mode, lines: /* @__PURE__ */ new Map() })).lines.set(prop, line);
-    },
-    render(selector) {
-      let out = "";
-      for (const b of blocks.values()) {
-        const sc = plan.scope(b.group, b.mode);
-        out += `
-${selector ? selector(b.mode, sc) : `[${sc.attribute}="${cssAttrEscape(b.mode)}"]`} {
-` + [...b.lines.values()].join("\n") + "\n}\n";
-      }
-      return out;
+  const defaultScopes = (g, m) => {
+    const attrs = /* @__PURE__ */ new Set();
+    for (const [other, list] of groupsPerMode) {
+      if (!list.includes(g)) continue;
+      attrs.add(isShared(other) || sharedDefault(g, m) ? attrOf.get(g) ?? "data-theme" : "data-theme");
     }
+    return [...attrs].map((attribute) => ({ collection: nameOf(g), attribute }));
   };
+  return { groupOf, overridesOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
+}
+var ROOT = { css: ":root", rank: -1, group: null };
+function themeBlocks(scopes) {
+  const layers = { default: /* @__PURE__ */ new Map(), mode: /* @__PURE__ */ new Map(), brand: /* @__PURE__ */ new Map() };
+  const decls = /* @__PURE__ */ new Map();
+  const repeats = [];
+  const line = (prop, value) => `  ${prop}: ${value.css};`;
+  const declare = (v, prop, base, value) => {
+    const states = [];
+    const add = (kind, group2, mode, val) => {
+      const key = group2 + "\0" + mode;
+      getOrInit(layers[kind], key, () => ({ group: group2, mode, kind, lines: [] })).lines.push(line(prop, val));
+      states.push({ key, value: val });
+    };
+    const values = v.values || {}, baseStr = JSON.stringify(base), baseValueOf = value(base), group = scopes.groupOf(v);
+    const { def, others } = scopes.modesOf(v);
+    const differs = (m) => values[m] !== void 0 && JSON.stringify(values[m]) !== baseStr;
+    const modes = [.../* @__PURE__ */ new Set([...Object.keys(values), ...others])].filter((m) => m !== def);
+    if (modes.some(differs)) {
+      for (const m of modes) {
+        const raw = values[m];
+        if (raw !== void 0 && differs(m)) add("mode", group, m, value(raw));
+      }
+      for (const m of modes) if (!differs(m)) repeats.push(() => add("mode", group, m, baseValueOf));
+      if (def !== void 0) add("default", group, def, baseValueOf);
+    }
+    for (const { extension, mode, value: raw } of scopes.overridesOf(v)) add("brand", scopes.groupOf(extensionRow(v, extension)), mode, value(raw));
+    decls.set(prop, { base: baseValueOf, states });
+  };
+  const switchesOf = (value) => {
+    const seen = /* @__PURE__ */ new Set(), todo = [...value.deps], keys = /* @__PURE__ */ new Set();
+    for (let id = todo.pop(); id !== void 0; id = todo.pop()) {
+      const d = seen.has(id) ? void 0 : decls.get(id);
+      seen.add(id);
+      if (!d) continue;
+      todo.push(...d.base.deps);
+      for (const s of d.states) {
+        keys.add(s.key);
+        todo.push(...s.value.deps);
+      }
+    }
+    return keys;
+  };
+  const render = (selector) => {
+    for (const add of repeats.splice(0)) add();
+    const text = (mode, sc) => selector ? selector(mode, sc) : `[${sc.attribute}="${cssAttrEscape(mode)}"]`;
+    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.brand.values()];
+    const selectors = /* @__PURE__ */ new Map();
+    let out = "";
+    blocks.forEach((b, rank) => {
+      const list = b.kind === "default" ? scopes.defaultScopes(b.group, b.mode) : [scopes.scope(b.group, b.mode)];
+      const css = list.map((sc) => text(b.mode, sc)).join(", ");
+      selectors.set(b.group + "\0" + b.mode, { css, rank, group: b.group });
+      out += `
+${b.kind === "default" ? ":root, " : ""}${css} {
+${b.lines.join("\n")}
+}
+`;
+    });
+    const pickSel = (keys) => [...keys].flatMap((k) => {
+      const x = selectors.get(k);
+      return x ? [x] : [];
+    }).sort((x, y) => x.rank - y.rank);
+    const listOf = (sels) => sels.map((x) => x.css).join(", ");
+    const rules = /* @__PURE__ */ new Map();
+    const again = (scope, on, l) => {
+      getOrInit(rules, scope + "\0" + on, () => ({ scope, on, lines: [] })).lines.push(l);
+    };
+    for (const [prop, d] of decls) {
+      if (!d.states.length) {
+        const on = pickSel(switchesOf(d.base));
+        if (on.length) again(null, listOf(on), line(prop, d.base));
+        continue;
+      }
+      const own = new Set(d.states.map((s) => s.key));
+      const byValue = /* @__PURE__ */ new Map([[d.base.css, { value: d.base, keys: [] }]]);
+      for (const s of d.states) getOrInit(byValue, s.value.css, () => ({ value: s.value, keys: [] })).keys.push(s.key);
+      for (const { value, keys } of byValue.values()) {
+        const on = pickSel([...switchesOf(value)].filter((k) => !own.has(k)));
+        if (!on.length) continue;
+        const from = pickSel(keys), to = pickSel(d.states.filter((s) => s.value.css !== value.css).map((s) => s.key));
+        const except = (x, others) => {
+          const later = others.filter((o) => o.rank > x.rank && o.group !== x.group);
+          return later.length ? `${/,/.test(x.css) ? `:is(${x.css})` : x.css}:not(${listOf(later)})` : x.css;
+        };
+        const roots = (value.css === d.base.css ? [ROOT, ...from] : from).map((f) => except(f, to)).join(", ");
+        const ends = to.map((t) => except(t, from));
+        again(`@scope (${roots})` + (ends.length ? ` to (${ends.join(", ")})` : ""), listOf(on), line(prop, value));
+      }
+    }
+    if (rules.size) out += "\n/* Aliases, declared again where a mode changes what they point at: var() is resolved where it is declared. */\n";
+    for (const r of rules.values()) {
+      out += r.scope === null ? `${r.on} {
+${r.lines.join("\n")}
+}
+` : `${r.scope} {
+  ${r.on} {
+${r.lines.map((l) => "  " + l).join("\n")}
+  }
+}
+`;
+    }
+    return out;
+  };
+  return { declare, root: () => [...decls].map(([prop, d]) => line(prop, d.base)), render };
 }
 function toCSS(designSystem, opts, notes) {
   const collections = designSystem && designSystem.collections || [];
@@ -2989,35 +3096,23 @@ function toCSS(designSystem, opts, notes) {
     return t ? t.id : cssVarName(name);
   };
   const pctRef = (referrer) => (name) => cssPercentVar(plan, aliasTarget(plan, name, referrer), opts);
-  const rootLines = /* @__PURE__ */ new Map();
-  const scopes = planModeScopes(designSystem);
-  const perMode = modeBlocks(scopes);
-  const overrides = modeBlocks(scopes);
+  const blocks = themeBlocks(planModeScopes(designSystem));
   const fontNames = fontFamilyNames(plan, vars, opts);
   for (const v of vars) {
     if (!segs(v.name).length) continue;
     if (!emitted(v)) continue;
     const varName = plan.canonical.get(v);
     if (varName === void 0) continue;
-    const values = v.values || {};
-    const def = defaultModeName(v, collections);
-    const base = baseValue(v, collections, def);
+    const base = baseValue(v, collections);
     if (base === void 0) continue;
-    const baseStr = JSON.stringify(base);
     const unit = numberUnit(v, opts);
     const r = ref(v), p = pctRef(v);
     const font = fontNames.format.has(varName);
     const val = (raw) => font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(v.type, webNumber(v, raw), unit, r, p);
-    rootLines.set(varName, `  ${varName}: ${val(base)};`);
-    for (const m of Object.keys(values)) {
-      if (m === def || values[m] === void 0) continue;
-      if (JSON.stringify(values[m]) === baseStr) continue;
-      perMode.set(v, m, varName, `  ${varName}: ${val(values[m])};`);
-    }
-    for (const { extension, mode, value } of scopes.overridesOf(v)) overrides.set(extensionRow(v, extension), mode, varName, `  ${varName}: ${val(value)};`);
+    blocks.declare(v, varName, base, (raw) => ({ css: val(raw), deps: aliasIds(plan, v, raw) }));
   }
-  const out = rootLines.size ? ":root {\n" + [...rootLines.values()].join("\n") + "\n}\n" : "";
-  return out + perMode.render(opts && opts.selector) + overrides.render(opts && opts.selector);
+  const root = blocks.root();
+  return (root.length ? ":root {\n" + root.join("\n") + "\n}\n" : "") + blocks.render(opts && opts.selector);
 }
 var twName = (v, opts) => tailwindVarName(v.name, twKind(v, opts));
 var TW_KIND = { color: "color", length: "dimension", radius: "radius", fontSize: "fontSize", fontFamily: "fontFamily" };
@@ -3084,10 +3179,8 @@ function toTailwind(designSystem, opts, notes) {
   const warnings = [];
   if (notes) notes.push(...plan.notes);
   else warnings.push(...collisionMessages(plan.notes, opts));
-  const theme = /* @__PURE__ */ new Map();
   const scopes = planModeScopes(designSystem);
-  const perMode = modeBlocks(scopes);
-  const overrides = modeBlocks(scopes);
+  const blocks = themeBlocks(scopes);
   warnings.push(...scopes.warnings);
   const fontNames = fontFamilyNames(plan, vars, opts);
   const leftOut = [];
@@ -3097,8 +3190,7 @@ function toTailwind(designSystem, opts, notes) {
     if (!emitted(v)) continue;
     const name = plan.canonical.get(v);
     if (name === void 0) continue;
-    const def = defaultModeName(v, collections);
-    const base = baseValue(v, collections, def);
+    const base = baseValue(v, collections);
     if (base === void 0) continue;
     const kind = twKind(v, opts);
     const font = fontNames.format.has(name);
@@ -3114,23 +3206,16 @@ function toTailwind(designSystem, opts, notes) {
     };
     const pctRef = (n) => cssPercentVar(plan, aliasTarget(plan, n, v), opts);
     const val = (raw) => font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(v.type, webNumber(v, raw), unit, ref, pctRef);
-    const baseStr = JSON.stringify(base);
-    theme.set(name, `  ${name}: ${val(base)};`);
-    const values = v.values || {};
-    for (const m of Object.keys(values)) {
-      if (m === def || values[m] === void 0) continue;
-      if (JSON.stringify(values[m]) === baseStr) continue;
-      perMode.set(v, m, name, `  ${name}: ${val(values[m])};`);
-    }
-    for (const { extension, mode, value } of scopes.overridesOf(v)) overrides.set(extensionRow(v, extension), mode, name, `  ${name}: ${val(value)};`);
+    blocks.declare(v, name, base, (raw) => ({ css: val(raw), deps: aliasIds(plan, v, raw) }));
   }
   if (leftOut.length) {
     warnings.push(`theme.css leaves out ${leftOut.length} STRING token(s) that are not font families (${leftOut.slice(0, 4).map((n) => `'${n}'`).join(", ")}${leftOut.length > 4 ? `, \u2026 +${leftOut.length - 4} more` : ""}) \u2014 a value like 'Semi Bold' is not usable in @theme and generates no utility. They are kept in tokens.dtcg.json and tokens.css (written with --also-generic); scope a font-family STRING to FONT_FAMILY in Figma to get a --font-figma-* utility`);
   }
   let out = '@import "tailwindcss";\n/* GENERATED by Design Twin (tokens.js --web tailwind) \u2014 do not edit by hand; re-run after a token pull.\n   Every design-system variable sits under a `figma-` name (rounded-figma-xl, p-figma-space-4, bg-figma-\u2026),\n   so Tailwind\'s own scale (rounded-xl, p-4, \u2026) keeps its framework meaning. */\n';
-  if (theme.size) out += "\n@theme {\n" + [...theme.values()].join("\n") + "\n}\n";
-  out += perMode.render() + overrides.render();
-  return { text: out, utilities, tokens: theme.size, warnings };
+  const theme = blocks.root();
+  if (theme.length) out += "\n@theme {\n" + theme.join("\n") + "\n}\n";
+  out += blocks.render();
+  return { text: out, utilities, tokens: theme.length, warnings };
 }
 var RESOLVER_VERSION = "2025.10";
 var RESOLVER_SCHEMA = "https://www.designtokens.org/schemas/2025.10/resolver.json";

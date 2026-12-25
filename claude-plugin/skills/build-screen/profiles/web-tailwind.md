@@ -64,6 +64,7 @@ and are written there in plain CSS. This file gives the Tailwind form and what i
 - Mode selectors: a mode name that only one collection declares (besides its default) is `data-theme="<mode>"`; when several collections
   share a mode name (two "Dark"s) the generated file scopes each as `data-theme-<collection>="<mode>"` and
   `tokens.js` warns which attributes to set — set the ones the screen's `resolvedModes`/`variableModes` name.
+  They work on any element, not only `<html>`: aliases follow the section, and the default mode's name goes back to it.
 - **`dark:` is `prefers-color-scheme`-only by default** — a `className="dark"` wrapper does nothing unless
   the project has opted into a selector-driven dark variant. In v4 that's one line of CSS:
   `@custom-variant dark (&:where(.dark, .dark *));` (or `(&:where([data-theme=dark], [data-theme=dark] *))`).

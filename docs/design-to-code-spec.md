@@ -60,7 +60,8 @@ Figma ──▶ extractor ─────┤                        ──▶ pe
   tiers must be references. A "semantic" token holding a raw hex is a themeability smell → flag it.
 - **Modes → theme axis.** Primitives once under `:root`; semantic layer per mode
   (`[data-theme="dark"]`, …); `defaultModeId` → base. What shipped (`tokens.ts`, `tokens-native.ts`):
-  web `[data-theme]` blocks (`[data-theme-<collection>]` when collections share a mode name); SwiftUI a
+  web `[data-theme]` blocks (`[data-theme-<collection>]` when collections share a mode name) that work on any element: aliases are declared
+  again where a mode changes what they point at, under `@scope` when they have modes of their own; SwiftUI a
   struct with one instance per mode and an `EnvironmentValues` entry; Compose an `@Immutable` data class
   with one instance per mode and a `staticCompositionLocalOf`; Flutter a `ThemeExtension`; React Native
   typed objects keyed by mode. Text and effect styles (`styles.text.json`, `styles.effect.json` beside the catalog) ride in the same file as
