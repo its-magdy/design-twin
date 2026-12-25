@@ -339,6 +339,10 @@ list of merged PRs.
   - A code token written in `hsl()` joins the Figma token of the same value in the plan.
   - `seedTokens` rounds an `hsl()` channel halfway between two steps up, as browsers do. `hsl(0 75% 40%)` is `#b31a1a`;
     it was `#b31919`.
+- Docs that no longer matched the code: `dtwin doctor` asks Claude Code's MCP server about the plugin when it can reach
+  it, a custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows
+  are left out of the generated CSS and Tailwind files while a native file has those its platform can hold, and the
+  README's command table lists `dtwin changes` and `dtwin outline`.
 - The audit and cross-check no longer report these problems that are not there, and find some they missed:
   - A screen that uses the right variable is no longer blocked by a `token-name-collision` because the design system has
     another variable of the same name. A value none of them has is still a blocker.
