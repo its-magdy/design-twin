@@ -134,6 +134,9 @@ list of merged PRs.
   is still built again in its frame, and the reply now says so. Update the Figma plugin.
 - Sending a design again no longer freezes the plugin when it has many unnamed frames nested in each other. The time
   doubled with every level. Now it grows with the number of layers. Update the Figma plugin.
+- Sending a design again no longer takes many seconds to plan when one frame has hundreds of unnamed rows and all of them
+  changed. In Figma, 498 rows of 200 characters with a word added to each now take 0.3 seconds to plan, and about 2.4 when
+  every text is a new one. The same rows are matched as before. Update the Figma plugin.
 - Sending a design again no longer loses your edits on a layer that the design itself moves to another frame, or puts a
   new frame around. The write is refused, names the layer and says how to move it so that it keeps your edits. The layer
   is recognised by its `handle`, or, if it has none, by a spec that no other layer has. Update the Figma plugin.
