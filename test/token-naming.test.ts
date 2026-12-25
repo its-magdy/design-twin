@@ -20,6 +20,8 @@ check("[tailwind] every kind sits under its namespace and the figma- prefix; an 
   && tailwindVarName("(Space 3)", "dimension") === "--spacing-figma-space-3" && tailwindVarName("!!!", "color") === "--color-figma-token");
 check("[native] camelCase from the segments; a leading digit and a reserved word are made legal",
   nativeIdentifier(["Schemes", "On Primary"]) === "schemesOnPrimary" && nativeIdentifier(["4xl"]) === "n4xl" && nativeIdentifier(["default"]) === "defaultToken" && nativeIdentifier([]) === "token");
+check("[native] Swift's `fallthrough` is reserved (`let fallthrough` does not compile); a name that only contains it is not",
+  nativeIdentifier(["fallthrough"]) === "fallthroughToken" && nativeIdentifier(["Fallthrough"]) === "fallthroughToken" && nativeIdentifier(["fallthrough", "color"]) === "fallthroughColor");
 check("[key] the key tag is the key's first 8 characters, lower-cased; none without a key",
   keyTag("E26D506EAAAA") === "e26d506e" && keyTag("") === null && keyTag(undefined) === null);
 check("[key] a colliding identifier carries the tag: `-` on the web, `_` in native code",

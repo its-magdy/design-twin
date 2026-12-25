@@ -293,6 +293,14 @@ list of merged PRs.
   - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
     10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
   - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
+- A text token can no longer break `tokens.css`. An unclosed `[` took the rest of its block with it, and a bare `!`
+  ("Save!") lost the token or marked it `!important`. Both are now written as CSS escapes, with the warning other escaped
+  values get, also when only a brand's own value needs it. Balanced values such as `[full-start] 1fr`, and a `!` or an
+  apostrophe inside quotes, stay as they are.
+- A text token `#123` stays text. `tokens.dtcg.json` and the resolver files held a colour object under
+  `$type: "string"`, and `tokens.css` spelled it `#112233`. Colour variables are written as before.
+- A token named `fallthrough` is called `fallthroughToken` in the native files. It is a Swift keyword, so
+  `DesignTokens.swift` did not compile. The Compose, Flutter and React Native files use the same name.
 
 ## [0.3.1] - 2026-12-22
 
