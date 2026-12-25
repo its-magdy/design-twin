@@ -1884,4 +1884,56 @@ export const cases: Case[] = [{
     const { r } = await apply(s.w, demo(["M"], [["a"], ["b2"]]));
     ok(`[VARIANT-NAMES] the property renamed in Figma first, then in the spec: it lands, the designer's variant kept (${names(s.set)}; ${String(r.error)})`, r.ok && names(s.set) === "M=a | M=b2 | M=mine");
   },
+}, {
+  name: "Re-send: many changed texts load their font once, and an edit or \"Allow edits\" cleared partway is still seen (#433)",
+  async run() {
+    const N = 40;
+    const tree = (word: string): WriteOp => ({ op: "createTree", tree: { key: "many", name: "Many", layout: { display: "flex", flexDirection: "column" }, children: Array.from({ length: N }, (_, i) => ({ text: `${word} ${i}`, name: `T${i}` })) } });
+    const words = (w: World): string[] => Array.from({ length: N }, (_, i) => String(named(w, `T${i}`).characters));
+    const all = (w: World, word: string, but: Record<number, string> = {}): boolean => words(w).every((t, i) => t === (but[i] ?? `${word} ${i}`));
+    /** Run `go` on a clock that moves 10 ms each time the plugin asks it; `at(n)` runs inside the n-th font load the update
+     *  itself makes (not the ones made before the batch starts). Returns how many loads Figma was asked for, and those. */
+    const timed = async <T>(w: World, go: () => Promise<T>, at: (n: number) => void | Promise<void> = () => {}): Promise<{ loads: number; own: number; r: T }> => {
+      const real = Date.now, load = w.figma.loadFontAsync;
+      let now = real(), loads = 0, own = 0;
+      Date.now = () => (now += 10);
+      w.figma.loadFontAsync = async (f) => { loads++; if (/keepText|loadFontAgain/.test(new Error().stack ?? "")) await at(++own); return load?.(f); };
+      try { const r = await go(); return { loads, own, r }; } finally { Date.now = real; if (load) w.figma.loadFontAsync = load; }
+    };
+    const start = async (): Promise<World> => {
+      const w = await reviewed();
+      const seed = await send(w, [tree("Old")]);
+      if (!seed.ok) throw new Error(seed.error);
+      return w;
+    };
+    const w = await start();
+    const a = await timed(w, () => send(w, [tree("New")]));
+    ok(`[RESEND-FONTS] ${N} texts, one font: loaded a few times, not once a text (${a.loads}; ${String(a.r.error)})`, a.r.ok && all(w, "New") && a.loads < N / 4);
+    ok(`[RESEND-FONTS] …and still waited for as the time goes by, so Figma gets a turn (${a.own})`, a.own >= 3);
+
+    // A later batch asks again: a font that no longer loads fails it at its first text, before anything is set.
+    const b = await timed(w, () => send(w, [tree("Newer")]), () => { throw new Error("no such font"); });
+    ok(`[RESEND-FONTS] a font gone by a later batch fails it, nothing changed (${String(b.r.error)})`, !b.r.ok && /not available/.test(b.r.error ?? "") && all(w, "New"));
+    // …and one gone partway puts the whole batch back.
+    const c = await timed(w, () => send(w, [tree("Newer")]), (n) => { if (n === 3) throw new Error("no such font"); });
+    ok(`[RESEND-FONTS] a font gone partway: every text is put back (${String(c.r.error)})`, !c.r.ok && /not available/.test(c.r.error ?? "") && all(w, "New"));
+
+    // "Allow edits" cleared partway: no text after it is changed.
+    let done = -1;
+    const w2 = await start();
+    const d = await timed(w2, () => send(w2, [tree("New")]), async (n) => { if (n === 3) { done = words(w2).filter((t) => t.startsWith("New")).length; await w2.send({ type: "set-allow-edits", allowed: false }); } });
+    const changed = words(w2).filter((t) => t.startsWith("New")).length;
+    ok(`[RESEND-FONTS] "Allow edits" cleared partway: it stops there (${changed} of ${N} changed, ${done} by then; ${String(d.r.error)})`, !d.r.ok && done > 0 && done < N && changed === done);
+
+    // An approved batch: a text further down typed over partway stays, and the batch goes back whole.
+    const w3 = await start();
+    await w3.send({ type: "set-review-writes", on: true });
+    const { reply, card, from } = await carded(w3, [tree("New")]);
+    let typed = false;
+    await timed(w3, () => press(w3, card, "apply"), (n) => { if (n === 3 && !typed) { typed = true; named(w3, "T35").characters = "Mine"; } });
+    ok(`[RESEND-FONTS] a later text typed over partway: it stays, the rest goes back, the card is shown anew (${String(stateOf(w3)?.note)})`,
+      typed && all(w3, "Old", { 35: "Mine" }) && stateOf(w3)?.state === "waiting" && w3.posted.slice(from).filter((m) => m.type === "review").length === 2);
+    await press(w3, card, "reject");
+    await reply;
+  },
 }];

@@ -36,6 +36,7 @@ import { addField, addPlace, addSize, addStyled, boundId, coordTo, fieldTo, kept
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { stillUnlocked } from "./locks";
 import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
+import { fontReady, loadFontAgain } from "./fonts";
 import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
 
 /** A patch op whose node, fonts and names all resolved. */
@@ -459,13 +460,15 @@ const asSegment = (r: Run): Segment => r as Run & Segment;
  *  range property on top of it (RANGE_PROPS: font, size, spacing, case, decoration and its details, paragraph and list
  *  settings, link, paints), its paint style; then, last, the variables its runs were bound to (a raw value set above
  *  unbinds one). An empty text has no runs: the same properties are kept on the node. Every font it needs to be put back
- *  (fontsToKeep) is loaded here, before the caller changes anything; one that does not load is an error. `still` is called
- *  after each of those awaits, before the text is read again: it throws when the text is gone by then (holding). */
+ *  (fontsToKeep) is loaded here, before the caller changes anything; one that does not load is an error (one loaded just
+ *  now is not waited for again: fonts.ts). `still` is called after each of those awaits, before the text is read again:
+ *  it throws when the text is gone by then (holding). */
 export async function keepText(t: TextNode, still: () => void = () => {}): Promise<Restore> {
   const fonts = await fontsToKeep(t);
   still();
   for (const f of fonts) {
-    const failed = await figma.loadFontAsync(f).then(() => false, () => true);
+    if (fontReady(f)) continue;
+    const failed = !(await loadFontAgain(f));
     still();
     if (failed) throw new Error("'" + t.name + "' uses the font '" + f.family + " " + f.style + "', which is not available, so a change to it could not be put back");
   }
@@ -1062,7 +1065,8 @@ export async function applyPatch(t: PatchTarget, consent: () => void, allowed: (
     const fonts = await fontsToKeep(t.node);
     still();
     for (const f of fonts) {
-      const failed = await figma.loadFontAsync(f).then(() => false, () => true);
+      if (fontReady(f)) continue;
+      const failed = !(await loadFontAgain(f));
       still();
       if (failed) throw new Error("'" + t.node.name + "' uses the font '" + f.family + " " + f.style + "', which is not available in this file, so it cannot be changed");
     }
