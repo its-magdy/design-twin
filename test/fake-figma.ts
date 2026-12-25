@@ -1017,7 +1017,7 @@ export interface FakePropDef { type: string; defaultValue: unknown; preferredVal
  * deleteComponentProperty removes one and every reference to it among `layers()`, and
  * componentPropertyDefinitions answers them all — a set's with its VARIANT properties first, read from its variants'
  * `variantProperties` (options in variant order, the first variant's value the default). A variant (a component inside a
- * set) throws on every one of them, as Figma's does. Definitions are kept in a Map and answered as own properties, so a
+ * set) throws on every one of them, as Figma's does, and so do the definitions of a set with errors (setHasErrors). Definitions are kept in a Map and answered as own properties, so a
  * property may be called "__proto__", "constructor" or "toString". With `undo` (the world's box), each successful add,
  * edit and delete ends an undo step, as Figma's does (World.undo).
  */
@@ -1037,6 +1037,7 @@ export function componentApi(node: FakeNode, layers: () => readonly FakeNode[], 
     enumerable: true, configurable: true,
     get() {
       guard("componentPropertyDefinitions");
+      if (setHasErrors(node)) throw new Error("in get_componentPropertyDefinitions: Component set has existing errors");
       const out: Record<string, unknown> = {};
       if (node.type === "COMPONENT_SET") {
         const options = new Map<string, string[]>();
@@ -1157,6 +1158,20 @@ export function assignedPaints(list: unknown, valueOf: (id: string) => { r: numb
     if (paint.type !== "SOLID" || want === null || !FRESH.has(paint) || paint.opacity === undefined) return paint;
     return { ...paint, color: { r: want.r, g: want.g, b: want.b }, opacity: 1 };
   });
+}
+
+/** Whether a component set is one Figma calls broken: its variants name different properties, or two have the same values.
+ *  Every read of its definitions, of a variant's values and of an instance's properties then throws (seen live, #435). */
+export function setHasErrors(set: { type?: unknown; children?: readonly { name?: unknown }[] | undefined } | null | undefined): boolean {
+  if (!set || set.type !== "COMPONENT_SET") return false;
+  const rows = (set.children ?? []).map((v) => Object.entries(variantValues(String(v.name))).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return new Set(rows.map((r) => JSON.stringify(r.map(([k]) => k)))).size > 1 || new Set(rows.map((r) => JSON.stringify(r))).size < rows.length;
+}
+/** …a variant's own values, as Figma answers them (null outside a set). */
+export function variantPropertiesOf(name: string, set: Parameters<typeof setHasErrors>[0]): Record<string, string> | null {
+  if (!set || set.type !== "COMPONENT_SET") return null;
+  if (setHasErrors(set)) throw new Error("in get_variantProperties: Component set for node has existing errors");
+  return variantValues(name);
 }
 
 /** A variant's VARIANT property values, from its name as Figma reads it ("Size=md, State=default"). */
