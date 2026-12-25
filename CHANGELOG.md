@@ -295,7 +295,7 @@ list of merged PRs.
   - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
 - Docs that no longer matched the code: `dtwin doctor` asks Claude Code's MCP server about the plugin when it can reach
   it, a custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows
-  are left out of the generated CSS and Tailwind files but not of the native ones, and the README's command table lists
+  are left out of the generated CSS and Tailwind files while a native file has those its platform can hold, and the README's command table lists
   `dtwin changes` and `dtwin outline`.
 
 ## [0.3.1] - 2026-12-22

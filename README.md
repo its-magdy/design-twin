@@ -81,8 +81,8 @@ the app you are building.
    ```
 
 Something not working? `dtwin doctor` checks every piece and prints the next step for each failure, and
-`/designtwin:help` covers the rest. While `dtwin serve` or Claude Code's MCP server is running, doctor asks it about the
-plugin. If the port is taken and doctor can't reach either of them, it skips the plugin check and says so. To check a
+`/designtwin:help` covers the rest. When doctor can reach a running `dtwin serve` or Claude Code's MCP server, it
+asks that about the plugin. If the port is taken and it can't reach either, it skips the plugin check and says so. To check a
 web build against the design afterwards, `/designtwin:verify` needs your dev server running and Playwright in the
 project (it asks before installing anything).
 
@@ -289,9 +289,9 @@ Every flag, the daemon, the token and the limits are in [`bridge/README.md`](bri
 | `dtwin list children <id\|url>` | Direct children of one node |
 | `dtwin screenshot <id\|url> [--scale N]` | PNG of one node → `design/export/assets/` |
 | `dtwin pull [outDir] [flags]` | Export (see flags below) |
-| `dtwin outline <screen.json> [--budget N]` | Compact outline of a screen already pulled, one line per node; shortened to fit `--budget` (offline) |
+| `dtwin outline <screen.json> [--budget N]` | Compact outline of a screen already pulled (offline); a tight `--budget` cuts it down to a list of sections |
 | `dtwin whoami` | Which Figma file/plugin is connected |
-| `dtwin changes [--since <cursor>] [--client <file>]` | Recent changes since the plugin started (JSON): layers on the pages opened since then, and local styles |
+| `dtwin changes [--since <cursor>] [--client <file>]` | Recent changes since the plugin started (JSON): layers on the pages it watches, and local styles |
 | `dtwin serve \| stop \| status` | Keep a background daemon connected so pulls skip the reconnect |
 | `dtwin token [status\|show\|rotate\|forget]` | Manage the bridge token |
 | `dtwin plugin [install\|update\|status\|path\|uninstall] [--open]` | The Figma plugin's per-user copy, imported once |
