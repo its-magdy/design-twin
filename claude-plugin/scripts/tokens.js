@@ -3149,13 +3149,28 @@ function toResolver(designSystem, warnings, opts) {
   const ds = designSystem || {};
   const collections = ds.collections || [];
   const vars = ds.variables || [];
+  const declared = /* @__PURE__ */ new Map(), plain = /* @__PURE__ */ new Map();
+  for (const c of collections) {
+    if (!c || c.name == null) continue;
+    const name = String(c.name);
+    if (!declared.has(name)) declared.set(name, c);
+    if (c.extended === true) continue;
+    const list = getOrInit(plain, name, () => []);
+    if (!c.key || !list.some((o) => o.key === c.key)) list.push(c);
+  }
   const groups = /* @__PURE__ */ new Map();
   for (const v of vars) {
-    const key = String(v && v.collection || "");
-    getOrInit(groups, key, () => []).push(v);
+    const name = String(v && v.collection || ""), named = plain.get(name) ?? [];
+    const own = named.filter((c) => c.key).length > 1 ? collectionOf(v, named) : void 0;
+    const twin = own?.key ? { collection: own, key: own.key } : void 0;
+    getOrInit(groups, twin ? twin.collection : name, () => ({ name, ...ifDefined("twin", twin), vars: [] })).vars.push(v);
   }
-  const declared = /* @__PURE__ */ new Map();
-  for (const c of collections) if (c && c.name != null && !declared.has(String(c.name))) declared.set(String(c.name), c);
+  const twinTag = (name, key) => {
+    const others = (plain.get(name) ?? []).filter((o) => o.key !== key);
+    let n = KEY_TAG_LEN;
+    while (n < key.length && others.some((o) => o.key?.slice(0, n).toLowerCase() === key.slice(0, n).toLowerCase())) n++;
+    return key.slice(0, n).toLowerCase();
+  };
   const plan = dtcgPlan(ds);
   const takenFiles = /* @__PURE__ */ new Map();
   function reserveFile(base, ext, owner) {
@@ -3186,16 +3201,18 @@ function toResolver(designSystem, warnings, opts) {
   const files = nullProto();
   const resolutionOrder = [];
   const modifierRefs = [];
-  for (const [collName, groupVars] of groups) {
-    const c = declared.get(collName);
-    const label = collName || "tokens";
+  for (const { name: collName, twin, vars: groupVars } of groups.values()) {
+    const c = twin ? twin.collection : declared.get(collName);
+    const label = twin ? sharedCollectionName(collName, twin.key) : collName || "tokens";
+    const fileBase = fileSlug(twin ? `${collName}-${twinTag(collName, twin.key)}` : label, "tokens");
+    const figma = { collection: collName || null, ...ifDefined("collectionKey", twin?.key) };
     const sub = { ...ifDefined("colorProfile", ds.colorProfile), collections, variables: groupVars };
     const base = buildTree(sub, warn, opts, (v) => baseValue(v, collections), false, plan);
     if (!Object.keys(base).length) continue;
     const setName = reserveKey(label, "set");
-    const setFile = reserveFile(fileSlug(label, "tokens"), ".json", `set '${label}'`);
+    const setFile = reserveFile(fileBase, ".json", `set '${label}'`);
     files[setFile] = base;
-    sets[setName] = { description: `${label} (default mode values)`, sources: [{ $ref: setFile }], $extensions: { "figma.com": { collection: collName || null } } };
+    sets[setName] = { description: `${label} (default mode values)`, sources: [{ $ref: setFile }], $extensions: { "figma.com": figma } };
     resolutionOrder.push({ $ref: `#/sets/${ptrEsc(setName)}` });
     const modes = [];
     for (const m of c && c.modes || []) if (!modes.includes(m)) modes.push(m);
@@ -3215,7 +3232,7 @@ function toResolver(designSystem, warnings, opts) {
         contexts[m] = [];
         continue;
       }
-      const file = reserveFile(`${fileSlug(label, "tokens")}.${fileSlug(m, "mode")}`, ".json", `collection '${label}' mode '${m}'`);
+      const file = reserveFile(`${fileBase}.${fileSlug(m, "mode")}`, ".json", `collection '${label}' mode '${m}'`);
       files[file] = tree;
       contexts[m] = [{ $ref: file }];
       nonEmpty += 1;
@@ -3223,7 +3240,7 @@ function toResolver(designSystem, warnings, opts) {
     if (!nonEmpty) continue;
     const modName = reserveKey(label, "modifier");
     const def = c && c.default != null && modes.includes(c.default) ? c.default : modes[0] ?? "";
-    modifiers[modName] = { description: `${label} mode`, contexts, default: def, $extensions: { "figma.com": { collection: collName || null, defaultMode: def } } };
+    modifiers[modName] = { description: `${label} mode`, contexts, default: def, $extensions: { "figma.com": { ...figma, defaultMode: def } } };
     modifierRefs.push({ $ref: `#/modifiers/${ptrEsc(modName)}` });
   }
   const brands = brandsOf(ds);
@@ -3449,17 +3466,28 @@ function mixedRootModes(ds) {
   const named = (cs) => cs.map((c) => `'${c.name}'${assumed(c) ? " (the export names no default mode \u2014 its first mode assumed)" : ""}`).join(", ");
   return `:root mixes modes: ` + groups.map(([mode, cs], i) => `${named(cs)} ${i ? "" : cs.length > 1 ? "default " : "defaults "}to '${mode}'`).join("; ") + ` \u2014 :root takes each collection's DEFAULT mode, so a screen drawn in one of these modes shows the other mode's values for the other collections' tokens. Set each collection's mode on the screen's root element (its export's resolvedModes says which), or have the designer give these collections one default`;
 }
-function checkGenerated(ds, input, generated, cmd) {
-  let head;
+var sourceLineOf = (text) => PROVENANCE_RE.exec(text.slice(0, 4096));
+function notOurs(file) {
+  let text;
   try {
-    head = fs3.readFileSync(generated, "utf8").slice(0, 4096);
+    text = fs3.readFileSync(file, "utf8");
+  } catch (e) {
+    const code = e instanceof Error && "code" in e ? e.code : void 0;
+    return code === "ENOENT" || code === "ENOTDIR" ? null : `it is there and could not be read (${errMsg(e)})`;
+  }
+  return sourceLineOf(text) ? null : "it has no designtwin-source line, so it may be hand-written";
+}
+function checkGenerated(ds, input, generated, cmd) {
+  let text;
+  try {
+    text = fs3.readFileSync(generated, "utf8");
   } catch (e) {
     console.error(`error  --check: '${generated}' could not be read (${errMsg(e)}).`);
     return 2;
   }
-  const m = PROVENANCE_RE.exec(head);
+  const m = sourceLineOf(text);
   if (!m) {
-    console.error(`no designtwin-source line in '${generated}' \u2014 it was generated before the line existed, or by hand: regenerate once with ${cmd} <outDir> [the same flags], then --check works.`);
+    console.error(`no designtwin-source line in '${generated}' \u2014 it was generated before the line existed, or by hand: regenerate once with ${cmd} <outDir> [the same flags], then --check works (--web never replaces a file without the line: move this one away first).`);
     return 2;
   }
   const now = catalogProvenance(ds);
@@ -3486,6 +3514,7 @@ function main(args) {
        [--native swiftui|compose|flutter|react-native] [--package <kotlin.package>] [--web tailwind] [--also-generic]
        With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to
        additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).
+       --web never replaces a theme.css that has no \`designtwin-source:\` line (a hand-written one): it writes nothing and exits 1.
        Without a target flag, only the generic set is written (unchanged).
        --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects.
        Every CSS / native file it writes starts with a \`designtwin-source:\` line (input as <parent dir>/<name>, variable count, hash of its content;
@@ -3551,6 +3580,13 @@ ${USAGE}`);
       }
     }
     return status;
+  }
+  if (webFile !== void 0) {
+    const themeFile = path4.join(outDir, webFile), why = notOurs(themeFile);
+    if (why !== null) {
+      console.error(`error  --web ${web} would overwrite '${themeFile}': ${why}. Nothing was written. Pass another directory, or move that file away (or delete it, if it is an old generated one) and run this again.`);
+      return 1;
+    }
   }
   fs3.mkdirSync(outDir, { recursive: true });
   const hasTarget = web !== void 0 || native !== void 0;

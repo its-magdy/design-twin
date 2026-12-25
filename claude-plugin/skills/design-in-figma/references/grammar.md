@@ -535,7 +535,8 @@ passes through the call. It goes first in a batch, like the tables; the 50-op li
   (`$ref`s next to it), and a CSS file of custom properties (`.css`: `tokens.css`, Tailwind's `theme.css`). Not read:
   Sass, Less, native token files (Swift, Kotlin, Dart). Every file must be inside the project, JSON (or UTF-8 CSS), at
   most 2 MB; a `$ref` that is a URL, absolute, or a `#` pointer is refused.
-- A resolver: each set is a collection, its modifier's contexts are the modes (the default first). A `tokens.dtcg.json`:
+- A resolver: each set is a collection, its modifier's contexts are the modes (the default first). Two sets of one
+  collection name with different `collectionKey`s stay two, each named as its set, `Spacing (<key>)`. A `tokens.dtcg.json`:
   the modes are `$extensions["figma.com"].modes` (the default first: its `defaultMode`, else the mode whose value is the
   `$value`), the collection is `collection`; tokens with other modes go into `<collection> (<mode> / <mode>)`, numbered
   on a clash.
