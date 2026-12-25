@@ -167,14 +167,17 @@ function literal(vars: VariableResolver, v: Variable, req: ModeRequest): string 
   const r = vars.resolve(v, req).value;
   return isNativeScalar(r) ? r : undefined;
 }
-// → [{ name, type, modes:[{name,id}], default, fields:[{id, kind, source, values:{modeName: concrete}}] }]
-function model(designSystem: TokensDoc | null | undefined, warnings: string[], opts?: NativeOpts): NativeCollection[] {
+// → cols: [{ name, type, modes:[{name,id}], default, fields:[{id, kind, source, values:{modeName: concrete}}] }], and
+// taken: the type names the styles' types must not use (every collection's, and those a same-named one left unused)
+function model(designSystem: TokensDoc | null | undefined, warnings: string[], opts?: NativeOpts): { cols: NativeCollection[]; taken: Set<string> } {
   const collections = (designSystem && designSystem.collections) || [];
   const vars = (designSystem && designSystem.variables) || [];
   const resolver = variableResolver(designSystem);
   const brands = brandsOf(designSystem);
   const typeNames = new Set<string>();
   const out: NativeCollection[] = [];
+  const emitted = new Set<string>(); // the plain collections' names with a type in the file
+  const twinTypes: Array<{ name: string; type: string }> = []; // every same-named one's type name, used or not
   for (const c of collections) {
     // An extended collection becomes a type of its own, holding every token it inherits: a native constant cannot
     // fall back to the parent at run time.
@@ -182,17 +185,28 @@ function model(designSystem: TokensDoc | null | undefined, warnings: string[], o
     // A brand can have its parent's name: then a variable is the parent's own by key, and a brand's by its extensions.
     const namesake = collections.some((o) => o.name === c.name && (o.extended === true) !== brand);
     const keyed = (v: Variable): boolean => !!v.collectionKey && collections.some((o) => o.name === c.name && o.key === v.collectionKey);
-    const own = (v: Variable): boolean => v.collection === c.name && (!(namesake || brandTag) || (keyed(v) ? v.collectionKey === c.key : !brand || !namesake));
+    const named = (v: Variable): boolean => v.collection === c.name && (!(namesake || brandTag) || (keyed(v) ? v.collectionKey === c.key : !brand || !namesake));
+    // Two plain collections can share a name too: each holds the variables that carry its key. A variable whose key none
+    // of them has is a keyless one's; one with no key (an older export) stays in each, since nothing says whose it is.
+    const twins = brand ? [] : collections.filter((o) => o !== c && o.name === c.name && o.extended !== true);
+    const own = (v: Variable): boolean => named(v) && (!twins.length || (keyed(v) ? v.collectionKey === c.key : !v.collectionKey || !c.key || twins.every((o) => !!o.key)));
     const views = (e: VariableExtension): boolean => (brand || !namesake) && brands.owns(c, e);
-    const mine = vars.filter((v) => own(v) || (v.extensions || []).some(views));
-    const modeNames = (c.modes && c.modes.length ? c.modes : [...new Set(mine.flatMap((v) => Object.keys(v.values || {})))]).map(String);
+    const viewed = (v: Variable): boolean => (v.extensions || []).some(views);
+    const mine = vars.filter((v) => own(v) || viewed(v));
+    const modesIn = (list: Variable[]): string[] => (c.modes && c.modes.length ? c.modes : [...new Set(list.flatMap((v) => Object.keys(v.values || {})))]).map(String);
+    const modeNames = modesIn(mine);
     const [firstModeName, ...otherModeNames] = modeNames;
-    if (!mine.length || firstModeName === undefined) continue;
+    // The type's name is taken by the variables of the collection's NAME: a twin left with none of its own gets no type,
+    // but the next one is still `SpacingTokens2` — it must not become `SpacingTokens`, which was another collection's.
+    const byName = twins.length ? vars.filter((v) => named(v) || viewed(v)) : mine;
+    if (!byName.length || !modesIn(byName).length) continue;
     // Two brands of one name: the key tag, not a counter — a counter would swap the types when the export's order changes.
     const typeBase = pascal(brandTag ? [c.name, brandTag] : [c.name]);
     let type: NativeTypeName = `${typeBase}Tokens`;
     for (let n = 2; typeNames.has(type); n++) type = `${typeBase}Tokens${n}`;
     typeNames.add(type);
+    if (twins.length) twinTypes.push({ name: c.name, type });
+    if (!mine.length || firstModeName === undefined) continue;
     const ids = new Set<string>();
     const fields: NativeField[] = [];
     const cands: Candidate[] = [];
@@ -287,9 +301,10 @@ function model(designSystem: TokensDoc | null | undefined, warnings: string[], o
     // modes[i].name === modeNames[i] (built just above), so "the first mode named c.default, else the first
     // mode" is the mode whose name is `modeNames.includes(c.default) ? c.default : firstModeName`.
     const defMode = modes.find((m) => m.name === String(c.default)) ?? modes[0];
+    if (!brand) emitted.add(c.name);
     out.push({ name: brands.label(c.name, brand ? c.key : undefined), type, modes, default: defMode.name, defaultId: defMode.id, fields });
   }
-  return out;
+  return { cols: out, taken: new Set([...out.map((c) => c.type), ...twinTypes.filter((u) => emitted.has(u.name)).map((u) => u.type)]) };
 }
 
 // ------------------------------------------------------------------------------------ styles
@@ -494,9 +509,8 @@ function m3Plan(cols: NativeCollection[], warnings: string[]): M3Plan | null {
   return plans[0] ?? null;
 }
 
-/** The first `<base>`, `<base>2`, … no collection type took. */
-function freeTypeName(base: string, cols: NativeCollection[]): NativeTypeName {
-  const taken = new Set(cols.map((c) => c.type));
+/** The first `<base>`, `<base>2`, … not in `taken` (model()'s). */
+function freeTypeName(base: string, taken: ReadonlySet<string>): NativeTypeName {
   let name: NativeTypeName = `${base}Tokens`;
   for (let n = 2; taken.has(name); n++) name = `${base}Tokens${n}`;
   return name;
@@ -983,9 +997,9 @@ function toNative(designSystem: TokensDoc | null | undefined, platform: unknown,
   const p = platformOf(platform);
   if (!p) throw new Error(`unknown native platform "${String(platform)}" — use one of: ${Object.keys(PLATFORMS).join(", ")}`);
   const warnings: string[] = [];
-  const cols = model(designSystem, warnings, opts);
-  const textType = freeTypeName("Typography", cols);
-  const effectType = freeTypeName("Effect", cols);
+  const { cols, taken } = model(designSystem, warnings, opts);
+  const textType = freeTypeName("Typography", taken);
+  const effectType = freeTypeName("Effect", taken);
   const styles: NativeStyles = {
     text: textModel(opts && opts.textStyles, designSystem, textType, warnings), textType,
     effects: effectModel(opts && opts.effectStyles, designSystem, effectType, warnings), effectType, warnings,

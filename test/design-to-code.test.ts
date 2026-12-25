@@ -2368,11 +2368,11 @@ await (async () => {
     variables: [{ ...num("level", []), extensions: [{ collection: "Base", collectionKey: K1, values: { Light: 5, Dark: 2 }, overrides: ["Light"] }] }] });
   check("[brand named like its parent] native: the parent's type has the base value, the brand's its override",
     native(like, "baseTokens") === "{light:{level:1,},dark:{level:2,}," && native(like, "baseTokens2") === "{light:{level:5,},dark:{level:2,},");
-  // Two plain collections of one name are not brands: their native types stay as they were.
+  // Two plain collections of one name are not brands: no clash is reported, and each type holds its own collection's tokens (#291).
   const spacing = (name: string, key: string, values: Record<string, number>) => ({ name, type: "FLOAT" as const, collection: "Spacing", collectionKey: key, tier: "primitive" as const, key: "k-" + name, values });
   const plain = tokens({ collections: [{ name: "Spacing", key: "p1", modes: ["M"], default: "M", theming: false }, { name: "Spacing", key: "p2", modes: ["D", "T"], default: "D", theming: false }],
     variables: [spacing("a", "p1", { M: 1 }), spacing("b", "p2", { D: 1, T: 3 })] });
-  check("[no brands] native types of two plain collections with one name are unchanged", native(plain, "spacingTokens2") === "{d:{a:1,b:1,},t:{a:1,b:3,}," && clash(plain).length === 0);
+  check("[no brands] native types of two plain collections with one name: each its own tokens, the type names unchanged", native(plain, "spacingTokens2") === "{d:{b:1,},t:{b:3,}," && clash(plain).length === 0);
 }
 
 report();

@@ -162,6 +162,11 @@ list of merged PRs.
   - A brand named like the collection it extends no longer puts its values into that collection's native type.
   - If your file has such brands, generate the tokens again: `--check` compares only the catalog, so it still calls the
     old files current. Files for brands with different names do not change.
+- Two ordinary collections with the same name no longer get each other's tokens in the native files (`--native`). Each
+  type now holds only its own collection's tokens, and a token name both have is no longer given a key suffix (`gap/a` is
+  `gapA` in both, not `gapA_1a2b3c4d`). The type names are the same as before. If your file has such collections,
+  generate the native file again and fix the code that used a suffixed name or read a token from the other type. In an
+  older export, a token that does not say which collection it is from stays in both types.
 - The change report (`design-diff.ts`, used by `sync-design`) no longer says "Nothing changed" when one of two library
   brands with the same name changes. It compares such brands by key and names the one that changed, as in
   `Brand (key 1a2b3c4d…) / Sun: 5 → 6`. It also no longer lists a change when only the order of the two brands differs.
