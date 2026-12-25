@@ -734,10 +734,13 @@ function contrastParts(n: IrNode): { parts: DrawnRun[]; quote: boolean } {
   const among = stated.length ? stated : shown;
   const strictest = among.toSorted((a, b) => contrastNeed(b.font) - contrastNeed(a.font))[0];
   const quote = !!strictest && among.some((r) => contrastNeed(r.font) !== contrastNeed(strictest.font));
-  // The layer's own paints, when one colour cannot say them. An export from before `runs[].fills` has them only here.
+  // The layer's own paints, when one colour cannot say them. 0.3.1 wrote them only here, with their bottom solid as each
+  // run's colour. Beside any other colour they are left over: Figma keeps them when every part is recoloured on its own.
   const paints = (Array.isArray(n.fills) ? n.fills : []).filter((p) => p && typeof p.type === "string" && p.visible !== false);
   const stack = paints.length > 1 || paints.some((p) => p.type !== "solid");
-  if (strictest && stated.length && !(stack && !runs.some((r) => r.fills))) return { parts: [strictest], quote };
+  const bottom = paints.find((p) => p.type === "solid");
+  const from031 = stack && !!bottom && !runs.some((r) => r.fills) && strictest?.font.color === bottom.color;
+  if (strictest && stated.length && !from031) return { parts: [strictest], quote };
   const whole = { text: strictest?.text ?? (typeof n.text === "string" ? n.text : n.name), font: strictest?.font ?? n.font ?? {}, ...(stack ? { fills: paints } : {}) };
   return { parts: drawnRuns({ ...n, runs: [whole] }), quote };
 }

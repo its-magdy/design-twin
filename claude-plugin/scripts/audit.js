@@ -3967,7 +3967,9 @@ function contrastParts(n) {
   const quote = !!strictest && among.some((r) => contrastNeed(r.font) !== contrastNeed(strictest.font));
   const paints = (Array.isArray(n.fills) ? n.fills : []).filter((p) => p && typeof p.type === "string" && p.visible !== false);
   const stack = paints.length > 1 || paints.some((p) => p.type !== "solid");
-  if (strictest && stated.length && !(stack && !runs.some((r) => r.fills))) return { parts: [strictest], quote };
+  const bottom = paints.find((p) => p.type === "solid");
+  const from031 = stack && !!bottom && !runs.some((r) => r.fills) && strictest?.font.color === bottom.color;
+  if (strictest && stated.length && !from031) return { parts: [strictest], quote };
   const whole = { text: strictest?.text ?? (typeof n.text === "string" ? n.text : n.name), font: strictest?.font ?? n.font ?? {}, ...stack ? { fills: paints } : {} };
   return { parts: drawnRuns({ ...n, runs: [whole] }), quote };
 }

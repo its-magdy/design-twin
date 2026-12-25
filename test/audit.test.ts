@@ -1318,6 +1318,9 @@ console.log("input fields: border on an inner frame:");
   const v031 = (fills: NonNullable<NodeInput["fills"]>, color: string) => both({ ...mixed([part("Big", color, {}, 32), part("small", color)]), fills });
   const covered = v031([solid("#888888"), solid("#000000")], "#888888"), pale = v031([solid("#000000"), solid("#888888")], "#000000"), graded = v031([solid("#888888"), gradient], "#888888");
   check("[whole] …and a stack from it is measured as it shows, not by its bottom colour", covered.low.length + covered.eye.length === 0 && pale.low.length === 1 && /on the part "small".*#888888/.test(pale.low[0]?.message ?? "") && graded.eye.length === 1 && graded.low.length === 0);
+  // Figma keeps the layer's old paint when every part is recoloured on its own (seen live)
+  const left = (fills: NonNullable<NodeInput["fills"]>, second: number) => both({ ...mixed([part("Big", "#888888", {}, 32), part("other", "#888888", {}, second)]), fills });
+  check("[whole] a paint left over on the layer is not what the parts show", [[gradient], [solid("#000000"), gradient], [solid("#000000")]].every((fills) => { const large = left(fills, 28), small = left(fills, 14); return large.eye.length + large.low.length === 0 && small.eye.length === 0 && small.low.length === 1; }));
   const broken = (extra: Record<string, unknown>) => both({ ...whole([], "#cccccc"), ...extra });
   check("[whole] runs that cannot be read leave the layer's own colour to judge", [[null], [{}]].every((runs) => broken({ runs }).low.length === 1));
   check("[whole] a paint with no type is not taken for a gradient", [["#cccccc"], [{ color: "#cccccc" }]].every((fills) => { const r = broken({ fills }); return r.eye.length === 0 && r.low.length === 1; }));
