@@ -386,7 +386,13 @@ console.log("\nhundreds of rows with no name, every one reworded (#421):");
   const olds = (edited: readonly number[]): Array<OldNode<string>> => was.map((text, i) => ({ ...old({ text }, String(i)), ...(edited.includes(i) ? { edited: true } : {}) }));
   const reworded = was.map((text): TreeNodeSpec => ({ text: text + " " + word() }));
 
-  // Counted, not timed: a pair of rows is compared once, however many of the steps ask about it.
+  // Counted, not timed (Figma takes some ten times longer than Bun). Rows still much like they were are matched without
+  // comparing each with every other: only pairs that could be in the best match, or in one as good, are looked at.
+  const near = matcher(fieldsOf, canonical);
+  const added = matchChildren(olds([9]), reworded, near);
+  check("each row reworded, one changed by hand: every one is matched with its own", added.unsure.length + added.byPlace.length === 0 && added.pairs.every((p, i) => p?.ref === String(i)));
+  check(`…a small part of the ${ROWS * ROWS} pairs of rows compared (${near.work.texts})`, near.work.texts > 0 && near.work.texts < (ROWS * ROWS) / 5);
+  // Every row changed by hand: whether another is more like it is asked of every pair, and a pair is compared once, however many steps ask.
   const inOrder = matcher(fieldsOf, canonical);
   const every = matchChildren(olds(was.map((_, i) => i)), reworded, inOrder);
   check("each row reworded, all changed by hand: every one is matched with its own", every.unsure.length + every.byPlace.length === 0 && every.pairs.every((p, i) => p?.ref === String(i)));
@@ -398,6 +404,27 @@ console.log("\nhundreds of rows with no name, every one reworded (#421):");
   const moved = matchChildren(olds([]), [...reworded.slice(1), { text: was[0] as string }], past);
   check("each row reworded and moved past one that was not: every one is found again", moved.unsure.length === 0 && moved.pairs.every((p, i) => p?.ref === String((i + 1) % ROWS)));
   check(`…each pair of rows compared once at most there too (${past.work.texts} texts)`, past.work.texts > 0 && past.work.texts <= ROWS * ROWS);
+
+  // The same matches as before the pairs were cut down: what the matcher that compared every pair (0.3.1 with #425) said of
+  // these lists, as one number. A change that is meant to match some of them otherwise needs a new number.
+  const few = ["a", "the", "then", "Total", "total", "\u65e5\u672c", "x y", "0", "one two", "price"];
+  const row = (): TreeNodeSpec => {
+    const text = Array.from({ length: random(5) }, () => few[random(few.length)]).join(" ");
+    return { ...(random(5) ? { text } : { children: random(2) ? [{ text }] : [] }), ...(random(8) ? {} : { name: "n" + random(3) }), ...(random(4) ? {} : { opacity: 0.5 }) };
+  };
+  let hash = 0, pairsSeen = 0, unsureSeen = 0, placeSeen = 0;
+  for (let k = 0; k < 1500; k++) {
+    const before = Array.from({ length: 1 + random(k % 10 ? 12 : 60) }, row);
+    let after = before.map((s): TreeNodeSpec => (random(3) ? s : s.text === undefined ? row() : { ...s, text: s.text + " " + few[random(few.length)] })).filter(() => random(10) > 0);
+    if (!random(4)) after.splice(random(after.length + 1), 0, row(), row());
+    if (!random(6)) after = after.reverse();
+    const of = before.map((s, i) => ({ ...old(s, String(i)), ...(random(6) ? {} : { edited: true }) }));
+    const got = matchChildren(of, after, matcher(fieldsOf, canonical));
+    pairsSeen += got.pairs.filter((p) => p).length; unsureSeen += got.unsure.length; placeSeen += got.byPlace.length;
+    const said = JSON.stringify([got.pairs.map((p) => p && p.ref), got.unsure.map((u) => [u.child, u.olds.map((o) => o.ref)]), got.byPlace]);
+    for (let c = 0; c < said.length; c++) hash = (Math.imul(hash, 31) + said.charCodeAt(c)) | 0;
+  }
+  check(`1500 random lists: matched exactly as before (${pairsSeen} pairs, ${unsureSeen} unsure, ${placeSeen} by place; ${hash})`, hash === -1703506536);
 
   // What two texts share is the letter pairs of one that the other has too, each as often as both have it. The matcher counts
   // them another way, which must come to exactly the same number: another number could be another match.

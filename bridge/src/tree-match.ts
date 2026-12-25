@@ -151,22 +151,37 @@ function alike(a: Side, b: Side): number {
   return all ? same / all : 1;
 }
 
-/** The old children `O` against the new ones `N`, by index: each pair is compared once, however often it is asked for. */
-function comparer(O: (i: number) => Side, N: (j: number) => Side, cols: number, m: Matcher) {
-  /** By old child, then new one: -1 until it is asked for. */
-  const table = (of: (o: Side, n: Side) => number) => {
-    const rows = new Map<number, Float64Array>();
-    return (i: number, j: number): number => {
-      let r = rows.get(i);
-      if (r === undefined) { r = new Float64Array(cols).fill(-1); rows.set(i, r); }
-      if (r[j] === -1) r[j] = of(O(i), N(j));
-      return r[j] as number;
-    };
-  };
+/** The old children `os` against the new ones `ns`, by index (none at the ones already paired): each pair is compared once,
+ *  however often it is asked for. Figma runs this without compiling it, so what runs for each pair is kept short. */
+function comparer(os: ReadonlyArray<Side | undefined>, ns: ReadonlyArray<Side | undefined>, m: Matcher) {
+  const O = (i: number): Side => os[i] as Side, N = (j: number): Side => ns[j] as Side;
+  // By old child, then new one: -1 until it is asked for.
+  const rows: Float64Array[] = [];
   // Asked row by row or column by column: the side that stays goes first.
   let last: Side | null = null;
-  const shared = table((o, n) => { const s = last === n ? m.shared(n, o) : m.shared(o, n); last = n; return s; });
-  const fields = table(m.alike);
+  const shared = (i: number, j: number): number => {
+    const row = rows[i] || (rows[i] = new Float64Array(ns.length).fill(-1));
+    const known = row[j] as number;
+    if (known !== -1) return known;
+    const o = O(i), n = N(j), s = last === n ? m.shared(n, o) : m.shared(o, n);
+    last = n;
+    row[j] = s;
+    return s;
+  };
+  // The fields: a value only one side has is like no other, whatever it is, so rows that differ in nothing but their words are
+  // all of one sort, and two sorts are compared once.
+  const inOld = new Set<number>(), inNew = new Set<number>();
+  for (const x of os) if (x) for (const v of x.fields.values) inOld.add(v);
+  for (const x of ns) if (x) for (const v of x.fields.values) inNew.add(v);
+  const { idOf } = numbered<string>();
+  const sortOf = (x: Side | undefined): number => (x ? idOf(x.fields.ids.join() + "|" + x.fields.values.map((v) => (inOld.has(v) && inNew.has(v) ? v : -1)).join()) : -1);
+  const oldSort = os.map(sortOf), newSort = ns.map(sortOf);
+  const sorts: number[][] = [];
+  const fields = (i: number, j: number): number => {
+    const x = oldSort[i] as number, y = newSort[j] as number, row = sorts[x] || (sorts[x] = []);
+    const known = row[y];
+    return known !== undefined ? known : (row[y] = m.alike(O(i), N(j)));
+  };
   const named = (o: Side, n: Side): boolean => o.spec.name !== undefined && n.spec.name !== undefined && o.spec.name !== n.spec.name;
   /** What two children have in common: their words, or their fields when neither says a word. */
   const common = (i: number, j: number): number => (O(i).count || N(j).count ? shared(i, j) : fields(i, j));
@@ -181,10 +196,21 @@ function comparer(O: (i: number) => Side, N: (j: number) => Side, cols: number, 
       const o = O(i), n = N(j);
       if (named(o, n)) return null;
       if (o.kind !== n.kind) return 0.1; // built anew in its place
-      return 1 + 4 * common(i, j) + 0.5 * fields(i, j);
+      const f = fields(i, j);
+      return 1 + 4 * (o.count || n.count ? shared(i, j) : f) + 0.5 * f;
+    },
+    /** The most `score` can be for one of `a` with one of `b`: that of the same words, and of the two sorts most alike. */
+    most(a: readonly number[], b: readonly number[]): number {
+      const one = (all: readonly number[], sort: readonly number[]): number[] => { const seen = new Set<number>(); return all.filter((x) => { const k = sort[x] as number; if (seen.has(k)) return false; seen.add(k); return true; }); };
+      const news = one(b, newSort);
+      let f = 0;
+      for (const i of one(a, oldSort)) for (const j of news) f = Math.max(f, fields(i, j));
+      return 5 + 0.5 * f;
     },
   };
 }
+/** What a pair with the same spec is worth that is to be kept before another (1). */
+const SAME = 1.001;
 /** Two pairings this close are as good as each other. */
 const CLOSE = 0.6;
 /** Past this many combinations a gap is paired in order alone (a list of many hundreds of rows all changed at once), and
@@ -205,35 +231,75 @@ function increasing(seq: readonly number[]): number[] {
   return out;
 }
 
-/** The best in-order pairing of `rows` with `cols` under `worth`, and every pair some pairing as good has. */
-function align(rows: number, cols: number, worth: (i: number, j: number) => number | null, close: number): { pairs: Array<[number, number]>; rivals(j: number): number[] } {
-  const w: Array<Array<number | null>> = [];
-  for (let i = 0; i < rows; i++) { const r: Array<number | null> = []; for (let j = 0; j < cols; j++) r.push(worth(i, j)); w.push(r); }
-  const grid = (): number[][] => Array.from({ length: rows + 1 }, () => new Array<number>(cols + 1).fill(0));
-  const at = (g: number[][], i: number, j: number): number => (g[i] as number[])[j] as number;
-  const cell = (i: number, j: number): number | null => (w[i] as Array<number | null>)[j] as number | null;
-  const head = grid(), tail = grid();
-  for (let i = 1; i <= rows; i++) for (let j = 1; j <= cols; j++) {
-    const c = cell(i - 1, j - 1);
-    (head[i] as number[])[j] = Math.max(at(head, i - 1, j), at(head, i, j - 1), c === null ? 0 : at(head, i - 1, j - 1) + c);
+/** How far from the straight way through a grid the first try looks. */
+const BAND = 8;
+/** The best in-order pairing of `rows` with `cols` under `worth` (null: cannot pair; else over 0, at most `top`), and which
+ *  pairs another pairing as good (within `close`) has.
+ *
+ *  Only what can matter is looked at. A pair `d` places off the straight way leaves `d` rows or columns out, so a pairing with
+ *  it is worth at most `top` for each of the others: when that is less than a pairing already found, no pair so far off is in
+ *  the best one or in one as good. A list whose rows are mostly still like themselves needs a narrow band of the grid. */
+function align(rows: number, cols: number, worth: (i: number, j: number) => number | null, top: number, close: number): { pairs: Array<[number, number]>; rival(i: number, j: number): boolean } {
+  const most = Math.min(rows, cols);
+  const near = band(rows, cols, worth, Math.min(BAND, most));
+  // The least width outside which every pairing is worth less than the one found, by more than `close`.
+  const width = Math.min(most, Math.max(0, most - Math.floor((near.best - close - 1e-6) / top)));
+  let enough = width <= near.width ? near : band(rows, cols, worth, width);
+  const pairs = enough.pairs() || (enough = band(rows, cols, worth, most)).pairs() || [];
+  return { pairs, rival: (i, j) => enough.through(i, j) >= enough.best - close };
+}
+
+/** `align` over the pairs at most `width` places off the straight way (all of them, from the lesser of `rows` and `cols` on). */
+function band(rows: number, cols: number, worth: (i: number, j: number) => number | null, width: number) {
+  // Row by row, `span` cells to each: column j of row i is at i * span + j - i - low. One cell more on each side stays 0.
+  const low = Math.min(0, cols - rows) - width - 1, high = Math.max(0, cols - rows) + width + 1;
+  const span = high - low + 1;
+  const w = new Float64Array((rows + 1) * span).fill(-1), head = new Float64Array((rows + 1) * span), tail = new Float64Array((rows + 1) * span);
+  for (let i = 0; i < rows; i++) for (let j = Math.max(0, i + low + 1), end = Math.min(cols - 1, i + high - 1); j <= end; j++) {
+    const c = worth(i, j);
+    if (c !== null) w[i * span + j - i - low] = c;
   }
-  for (let i = rows - 1; i >= 0; i--) for (let j = cols - 1; j >= 0; j--) {
-    const c = cell(i, j);
-    (tail[i] as number[])[j] = Math.max(at(tail, i + 1, j), at(tail, i, j + 1), c === null ? 0 : at(tail, i + 1, j + 1) + c);
+  // Cell (i + 1, j) is `span - 1` after (i, j), and (i + 1, j + 1) is `span` after it.
+  for (let i = 0; i <= rows; i++) for (let j = Math.max(0, i + low + 1), end = Math.min(cols, i + high - 1); j <= end; j++) {
+    const at = i * span + j - i - low;
+    let x = 0;
+    if (j > 0) x = head[at - 1] as number;
+    if (i > 0) {
+      const up = head[at - span + 1] as number;
+      if (up > x) x = up;
+      if (j > 0) { const c = w[at - span] as number, y = (head[at - span] as number) + c; if (c >= 0 && y > x) x = y; }
+    }
+    head[at] = x;
   }
-  const pairs: Array<[number, number]> = [];
-  for (let i = 0, j = 0; i < rows && j < cols;) {
-    const c = cell(i, j);
-    if (c !== null && Math.abs(at(tail, i, j) - (c + at(tail, i + 1, j + 1))) < 1e-9) { pairs.push([i, j]); i++; j++; }
-    else if (at(tail, i + 1, j) >= at(tail, i, j + 1)) i++;
-    else j++;
+  for (let i = rows - 1; i >= 0; i--) for (let j = Math.min(cols - 1, i + high - 1), end = Math.max(0, i + low + 1); j >= end; j--) {
+    const at = i * span + j - i - low;
+    const down = tail[at + span - 1] as number, right = tail[at + 1] as number, c = w[at] as number, y = (tail[at + span] as number) + c;
+    let x = down > right ? down : right;
+    if (c >= 0 && y > x) x = y;
+    tail[at] = x;
   }
-  const most = at(head, rows, cols);
   return {
-    pairs,
-    rivals(j) {
-      const out: number[] = [];
-      for (let i = 0; i < rows; i++) { const c = cell(i, j); if (c !== null && at(head, i, j) + c + at(tail, i + 1, j + 1) >= most - close) out.push(i); }
+    width,
+    /** what the best pairing is worth */
+    best: head[rows * span + cols - rows - low] as number,
+    /** what the best pairing with (i, j) in it is worth (-Infinity when they cannot pair, or it is past the band) */
+    through(i: number, j: number): number {
+      if (j - i <= low || j - i >= high) return -Infinity;
+      const at = i * span + j - i - low, c = w[at] as number;
+      return c < 0 ? -Infinity : (head[at] as number) + c + (tail[at + span] as number);
+    },
+    /** the first best pairing, or null when the band is too narrow to tell which that is */
+    pairs(): Array<[number, number]> | null {
+      const out: Array<[number, number]> = [];
+      for (let i = 0, j = 0; i < rows && j < cols;) {
+        if (j - i <= low || j - i >= high) return null;
+        const at = i * span + j - i - low, c = w[at] as number;
+        if (c >= 0 && Math.abs((tail[at] as number) - (c + (tail[at + span] as number))) < 1e-9) { out.push([i, j]); i++; j++; continue; }
+        // A cell past the band has no worth of its own to compare.
+        if ((i + 1 < rows && j - i - 1 <= low) || (j + 1 < cols && j + 1 - i >= high)) return null;
+        if ((tail[at + span - 1] as number) >= (tail[at + 1] as number)) i++;
+        else j++;
+      }
       return out;
     },
   };
@@ -267,11 +333,10 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
   const freeNew = (): number[] => news.map((_, j) => j).filter((j) => of[j] === null);
   if (!freeOld().length || !freeNew().length) return done();
 
-  const os = new Map<number, Side>(), ns = new Map<number, Side>();
-  for (const i of freeOld()) os.set(i, m.ofOld(old(i)).side);
-  for (const j of freeNew()) ns.set(j, m.ofNew(news[j] as TreeNodeSpec).side);
-  const O = (i: number): Side => os.get(i) as Side, N = (j: number): Side => ns.get(j) as Side;
-  const { shared, common, may, score } = comparer(O, N, news.length, m);
+  const os = olds.map((o, i) => (used.has(i) || o.spec.handle !== undefined ? undefined : m.ofOld(o).side));
+  const ns = news.map((n, j) => (of[j] !== null ? undefined : m.ofNew(n).side));
+  const O = (i: number): Side => os[i] as Side, N = (j: number): Side => ns[j] as Side;
+  const { shared, common, may, score, most } = comparer(os, ns, m);
   const edited = new Map<number, boolean>();
   const isEdited = (i: number): boolean => { let e = edited.get(i); if (e === undefined) { e = editedIn(old(i)); edited.set(i, e); } return e; };
 
@@ -281,11 +346,14 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
   const group = (k: number): { olds: number[]; news: number[] } => { let g = groups.get(k); if (!g) { g = { olds: [], news: [] }; groups.set(k, g); } return g; };
   for (const i of freeOld()) group(O(i).whole).olds.push(i);
   for (const j of freeNew()) group(N(j).whole).news.push(j);
-  const alone: number[] = freeOld(), wanted = freeNew();
-  const fewer = alone.length > wanted.length;
+  const left = freeOld(), wanted = freeNew();
+  const fewer = left.length > wanted.length;
   const doubtful = new Set<number>(); // alike with one changed by hand, and fewer of them now
-  if (alone.length * wanted.length <= MAX_CELLS && [...groups.values()].some((g) => g.olds.length && g.news.length)) {
-    for (const [a, b] of align(alone.length, wanted.length, (a, b) => { const i = alone[a] as number, j = wanted[b] as number; return O(i).whole === N(j).whole ? ((fewer ? isEdited(i) : a === b) ? 1.001 : 1) : null; }, 0).pairs) pair(wanted[b] as number, alone[a] as number);
+  if (left.length * wanted.length <= MAX_CELLS) {
+    // Only the old ones some new one is like; `at`: their places among all that are left.
+    const at = left.map((_, a) => a).filter((a) => group(O(left[a] as number).whole).news.length > 0);
+    const worth = (a: number, b: number): number | null => { const i = left[at[a] as number] as number; return O(i).whole === N(wanted[b] as number).whole ? ((fewer ? isEdited(i) : at[a] === b) ? SAME : 1) : null; };
+    if (at.length) for (const [a, b] of align(at.length, wanted.length, worth, SAME, 0).pairs) pair(wanted[b] as number, left[at[a] as number] as number);
   }
   for (const g of groups.values()) {
     // The same ones in another place.
@@ -312,7 +380,7 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
       a.forEach((i, k) => { const j = b[k]; if (j !== undefined && may(i, j)) pair(j, i); });
       continue;
     }
-    const best = align(a.length, b.length, (x, y) => score(a[x] as number, b[y] as number), CLOSE);
+    const best = align(a.length, b.length, (x, y) => score(a[x] as number, b[y] as number), most(a, b), CLOSE);
     // In order is not always right (a list turned round, each row reworded): a layer changed by hand that has more in
     // common with another child than with the one it got (or that child with it than with its own) is not told for sure.
     const got = new Map<number, number>(best.pairs.map(([x, y]) => [x, y] as const)), by = new Map<number, number>(best.pairs.map(([x, y]) => [y, x] as const));
@@ -331,10 +399,10 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
       const i = a[x] as number, j = b[y] as number;
       pair(j, i);
       if (crossed.has(x)) continue;
-      const rivals = best.rivals(y).map((r) => a[r] as number);
+      const rivals = a.filter((i, r) => isEdited(i) && best.rival(r, y)).length ? a.filter((_, r) => best.rival(r, y)) : [];
       const words = common(i, j);
       if (doubtful.has(i)) unsure.push({ child: j, olds: (groups.get(O(i).whole) as { olds: number[] }).olds.map(old) });
-      else if (rivals.length > 1 && rivals.some(isEdited)) unsure.push({ child: j, olds: rivals.map(old) });
+      else if (rivals.length > 1) unsure.push({ child: j, olds: rivals.map(old) });
       else if (words === 0 && isEdited(i)) { if (a.length === 1 && b.length === 1) byPlace.push(j); else unsure.push({ child: j, olds: [old(i)] }); }
     }
   }

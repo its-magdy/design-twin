@@ -9177,26 +9177,31 @@
     const all = p.ids.length + q.ids.length - both;
     return all ? same3 / all : 1;
   }
-  function comparer(O, N, cols, m) {
-    const table = (of) => {
-      const rows = /* @__PURE__ */ new Map();
-      return (i, j) => {
-        let r = rows.get(i);
-        if (r === void 0) {
-          r = new Float64Array(cols).fill(-1);
-          rows.set(i, r);
-        }
-        if (r[j] === -1) r[j] = of(O(i), N(j));
-        return r[j];
-      };
-    };
+  function comparer(os, ns, m) {
+    const O = (i) => os[i], N = (j) => ns[j];
+    const rows = [];
     let last3 = null;
-    const shared = table((o, n) => {
-      const s = last3 === n ? m.shared(n, o) : m.shared(o, n);
+    const shared = (i, j) => {
+      const row = rows[i] || (rows[i] = new Float64Array(ns.length).fill(-1));
+      const known = row[j];
+      if (known !== -1) return known;
+      const o = O(i), n = N(j), s = last3 === n ? m.shared(n, o) : m.shared(o, n);
       last3 = n;
+      row[j] = s;
       return s;
-    });
-    const fields2 = table(m.alike);
+    };
+    const inOld = /* @__PURE__ */ new Set(), inNew = /* @__PURE__ */ new Set();
+    for (const x of os) if (x) for (const v of x.fields.values) inOld.add(v);
+    for (const x of ns) if (x) for (const v of x.fields.values) inNew.add(v);
+    const { idOf: idOf2 } = numbered();
+    const sortOf = (x) => x ? idOf2(x.fields.ids.join() + "|" + x.fields.values.map((v) => inOld.has(v) && inNew.has(v) ? v : -1).join()) : -1;
+    const oldSort = os.map(sortOf), newSort = ns.map(sortOf);
+    const sorts = [];
+    const fields2 = (i, j) => {
+      const x = oldSort[i], y = newSort[j], row = sorts[x] || (sorts[x] = []);
+      const known = row[y];
+      return known !== void 0 ? known : row[y] = m.alike(O(i), N(j));
+    };
     const named3 = (o, n) => o.spec.name !== void 0 && n.spec.name !== void 0 && o.spec.name !== n.spec.name;
     const common2 = (i, j) => O(i).count || N(j).count ? shared(i, j) : fields2(i, j);
     return {
@@ -9210,10 +9215,28 @@
         const o = O(i), n = N(j);
         if (named3(o, n)) return null;
         if (o.kind !== n.kind) return 0.1;
-        return 1 + 4 * common2(i, j) + 0.5 * fields2(i, j);
+        const f = fields2(i, j);
+        return 1 + 4 * (o.count || n.count ? shared(i, j) : f) + 0.5 * f;
+      },
+      /** The most `score` can be for one of `a` with one of `b`: that of the same words, and of the two sorts most alike. */
+      most(a, b) {
+        const one = (all, sort) => {
+          const seen = /* @__PURE__ */ new Set();
+          return all.filter((x) => {
+            const k = sort[x];
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+          });
+        };
+        const news = one(b, newSort);
+        let f = 0;
+        for (const i of one(a, oldSort)) for (const j of news) f = Math.max(f, fields2(i, j));
+        return 5 + 0.5 * f;
       }
     };
   }
+  var SAME = 1.001;
   var CLOSE = 0.6;
   var MAX_CELLS = 25e4;
   function increasing(seq3) {
@@ -9232,43 +9255,69 @@
     for (let i = end2; i >= 0; i = back[i]) out.unshift(i);
     return out;
   }
-  function align(rows, cols, worth, close) {
-    const w = [];
-    for (let i = 0; i < rows; i++) {
-      const r = [];
-      for (let j = 0; j < cols; j++) r.push(worth(i, j));
-      w.push(r);
+  var BAND = 8;
+  function align(rows, cols, worth, top, close) {
+    const most = Math.min(rows, cols);
+    const near6 = band(rows, cols, worth, Math.min(BAND, most));
+    const width = Math.min(most, Math.max(0, most - Math.floor((near6.best - close - 1e-6) / top)));
+    let enough = width <= near6.width ? near6 : band(rows, cols, worth, width);
+    const pairs = enough.pairs() || (enough = band(rows, cols, worth, most)).pairs() || [];
+    return { pairs, rival: (i, j) => enough.through(i, j) >= enough.best - close };
+  }
+  function band(rows, cols, worth, width) {
+    const low = Math.min(0, cols - rows) - width - 1, high = Math.max(0, cols - rows) + width + 1;
+    const span = high - low + 1;
+    const w = new Float64Array((rows + 1) * span).fill(-1), head = new Float64Array((rows + 1) * span), tail = new Float64Array((rows + 1) * span);
+    for (let i = 0; i < rows; i++) for (let j = Math.max(0, i + low + 1), end2 = Math.min(cols - 1, i + high - 1); j <= end2; j++) {
+      const c = worth(i, j);
+      if (c !== null) w[i * span + j - i - low] = c;
     }
-    const grid = () => Array.from({ length: rows + 1 }, () => new Array(cols + 1).fill(0));
-    const at3 = (g, i, j) => g[i][j];
-    const cell = (i, j) => w[i][j];
-    const head = grid(), tail = grid();
-    for (let i = 1; i <= rows; i++) for (let j = 1; j <= cols; j++) {
-      const c = cell(i - 1, j - 1);
-      head[i][j] = Math.max(at3(head, i - 1, j), at3(head, i, j - 1), c === null ? 0 : at3(head, i - 1, j - 1) + c);
+    for (let i = 0; i <= rows; i++) for (let j = Math.max(0, i + low + 1), end2 = Math.min(cols, i + high - 1); j <= end2; j++) {
+      const at3 = i * span + j - i - low;
+      let x = 0;
+      if (j > 0) x = head[at3 - 1];
+      if (i > 0) {
+        const up = head[at3 - span + 1];
+        if (up > x) x = up;
+        if (j > 0) {
+          const c = w[at3 - span], y = head[at3 - span] + c;
+          if (c >= 0 && y > x) x = y;
+        }
+      }
+      head[at3] = x;
     }
-    for (let i = rows - 1; i >= 0; i--) for (let j = cols - 1; j >= 0; j--) {
-      const c = cell(i, j);
-      tail[i][j] = Math.max(at3(tail, i + 1, j), at3(tail, i, j + 1), c === null ? 0 : at3(tail, i + 1, j + 1) + c);
+    for (let i = rows - 1; i >= 0; i--) for (let j = Math.min(cols - 1, i + high - 1), end2 = Math.max(0, i + low + 1); j >= end2; j--) {
+      const at3 = i * span + j - i - low;
+      const down = tail[at3 + span - 1], right = tail[at3 + 1], c = w[at3], y = tail[at3 + span] + c;
+      let x = down > right ? down : right;
+      if (c >= 0 && y > x) x = y;
+      tail[at3] = x;
     }
-    const pairs = [];
-    for (let i = 0, j = 0; i < rows && j < cols; ) {
-      const c = cell(i, j);
-      if (c !== null && Math.abs(at3(tail, i, j) - (c + at3(tail, i + 1, j + 1))) < 1e-9) {
-        pairs.push([i, j]);
-        i++;
-        j++;
-      } else if (at3(tail, i + 1, j) >= at3(tail, i, j + 1)) i++;
-      else j++;
-    }
-    const most = at3(head, rows, cols);
     return {
-      pairs,
-      rivals(j) {
+      width,
+      /** what the best pairing is worth */
+      best: head[rows * span + cols - rows - low],
+      /** what the best pairing with (i, j) in it is worth (-Infinity when they cannot pair, or it is past the band) */
+      through(i, j) {
+        if (j - i <= low || j - i >= high) return -Infinity;
+        const at3 = i * span + j - i - low, c = w[at3];
+        return c < 0 ? -Infinity : head[at3] + c + tail[at3 + span];
+      },
+      /** the first best pairing, or null when the band is too narrow to tell which that is */
+      pairs() {
         const out = [];
-        for (let i = 0; i < rows; i++) {
-          const c = cell(i, j);
-          if (c !== null && at3(head, i, j) + c + at3(tail, i + 1, j + 1) >= most - close) out.push(i);
+        for (let i = 0, j = 0; i < rows && j < cols; ) {
+          if (j - i <= low || j - i >= high) return null;
+          const at3 = i * span + j - i - low, c = w[at3];
+          if (c >= 0 && Math.abs(tail[at3] - (c + tail[at3 + span])) < 1e-9) {
+            out.push([i, j]);
+            i++;
+            j++;
+            continue;
+          }
+          if (i + 1 < rows && j - i - 1 <= low || j + 1 < cols && j + 1 - i >= high) return null;
+          if (tail[at3 + span - 1] >= tail[at3 + 1]) i++;
+          else j++;
         }
         return out;
       }
@@ -9308,11 +9357,10 @@
     const freeOld = () => olds.map((_, i) => i).filter((i) => !used.has(i) && old(i).spec.handle === void 0);
     const freeNew = () => news.map((_, j) => j).filter((j) => of[j] === null);
     if (!freeOld().length || !freeNew().length) return done();
-    const os = /* @__PURE__ */ new Map(), ns = /* @__PURE__ */ new Map();
-    for (const i of freeOld()) os.set(i, m.ofOld(old(i)).side);
-    for (const j of freeNew()) ns.set(j, m.ofNew(news[j]).side);
-    const O = (i) => os.get(i), N = (j) => ns.get(j);
-    const { shared, common: common2, may, score } = comparer(O, N, news.length, m);
+    const os = olds.map((o2, i) => used.has(i) || o2.spec.handle !== void 0 ? void 0 : m.ofOld(o2).side);
+    const ns = news.map((n2, j) => of[j] !== null ? void 0 : m.ofNew(n2).side);
+    const O = (i) => os[i], N = (j) => ns[j];
+    const { shared, common: common2, may, score, most } = comparer(os, ns, m);
     const edited = /* @__PURE__ */ new Map();
     const isEdited = (i) => {
       let e = edited.get(i);
@@ -9333,14 +9381,16 @@
     };
     for (const i of freeOld()) group(O(i).whole).olds.push(i);
     for (const j of freeNew()) group(N(j).whole).news.push(j);
-    const alone = freeOld(), wanted2 = freeNew();
-    const fewer = alone.length > wanted2.length;
+    const left = freeOld(), wanted2 = freeNew();
+    const fewer = left.length > wanted2.length;
     const doubtful = /* @__PURE__ */ new Set();
-    if (alone.length * wanted2.length <= MAX_CELLS && [...groups.values()].some((g) => g.olds.length && g.news.length)) {
-      for (const [a, b] of align(alone.length, wanted2.length, (a2, b2) => {
-        const i = alone[a2], j = wanted2[b2];
-        return O(i).whole === N(j).whole ? (fewer ? isEdited(i) : a2 === b2) ? 1.001 : 1 : null;
-      }, 0).pairs) pair(wanted2[b], alone[a]);
+    if (left.length * wanted2.length <= MAX_CELLS) {
+      const at3 = left.map((_, a) => a).filter((a) => group(O(left[a]).whole).news.length > 0);
+      const worth = (a, b) => {
+        const i = left[at3[a]];
+        return O(i).whole === N(wanted2[b]).whole ? (fewer ? isEdited(i) : at3[a] === b) ? SAME : 1 : null;
+      };
+      if (at3.length) for (const [a, b] of align(at3.length, wanted2.length, worth, SAME, 0).pairs) pair(wanted2[b], left[at3[a]]);
     }
     for (const g of groups.values()) {
       const rest = g.olds.filter((i) => !used.has(i)).sort((a, b) => Number(isEdited(b)) - Number(isEdited(a)) || a - b);
@@ -9374,7 +9424,7 @@
         });
         continue;
       }
-      const best = align(a.length, b.length, (x, y) => score(a[x], b[y]), CLOSE);
+      const best = align(a.length, b.length, (x, y) => score(a[x], b[y]), most(a, b), CLOSE);
       const got = new Map(best.pairs.map(([x, y]) => [x, y])), by = new Map(best.pairs.map(([x, y]) => [y, x]));
       const like = (x, y) => {
         const i = a[x], j = b[y];
@@ -9397,10 +9447,10 @@
         const i = a[x], j = b[y];
         pair(j, i);
         if (crossed.has(x)) continue;
-        const rivals = best.rivals(y).map((r) => a[r]);
+        const rivals = a.filter((i2, r) => isEdited(i2) && best.rival(r, y)).length ? a.filter((_, r) => best.rival(r, y)) : [];
         const words3 = common2(i, j);
         if (doubtful.has(i)) unsure.push({ child: j, olds: groups.get(O(i).whole).olds.map(old) });
-        else if (rivals.length > 1 && rivals.some(isEdited)) unsure.push({ child: j, olds: rivals.map(old) });
+        else if (rivals.length > 1) unsure.push({ child: j, olds: rivals.map(old) });
         else if (words3 === 0 && isEdited(i)) {
           if (a.length === 1 && b.length === 1) byPlace.push(j);
           else unsure.push({ child: j, olds: [old(i)] });
