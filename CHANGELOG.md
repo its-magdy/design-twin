@@ -170,6 +170,14 @@ list of merged PRs.
   `gapA` in both, not `gapA_1a2b3c4d`). The type names are the same as before. If your file has such collections,
   generate the native file again and fix the code that used a suffixed name or read a token from the other type. In an
   older export, a token that does not say which collection it is from stays in both types.
+- `tokens --web tailwind` no longer overwrites a `theme.css` you wrote yourself. When the file that is there has no
+  `designtwin-source:` line, it writes nothing at all, says why and exits 1. A generated `theme.css` is still replaced.
+- Two ordinary collections with the same name are no longer one set in `tokens.resolver.json`. Each is a set of its own,
+  with its own modes and default, called `Spacing (<key>)` as same-named brands are, in
+  `tokens/spacing-<first 8 of the key>.json` (more of the key when two start alike). Before, one could get the other's
+  default, and an empty mode. `seedTokens` makes two collections from such a file. If your file has such collections,
+  generate the tokens again; the old `tokens/spacing*.json` files are not removed. An older export, whose collections
+  have no key, and collections with different names give the same files as before.
 - The change report (`design-diff.ts`, used by `sync-design`) no longer says "Nothing changed" when one of two library
   brands with the same name changes. It compares such brands by key and names the one that changed, as in
   `Brand (key 1a2b3c4d…) / Sun: 5 → 6`. It also no longer lists a change when only the order of the two brands differs.

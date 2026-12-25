@@ -2375,4 +2375,56 @@ await (async () => {
   check("[no brands] native types of two plain collections with one name: each its own tokens, the type names unchanged", native(plain, "spacingTokens2") === "{d:{b:1,},t:{b:3,}," && clash(plain).length === 0);
 }
 
+// ---- #291: plain collections that share a name are a set and a modifier each in the resolver, told apart by key
+{
+  const K1 = "aaaa1111".padEnd(40, "0"), K2 = "bbbb2222".padEnd(40, "0");
+  const coll = (key: string | undefined, modes: string[], def: string, name = "Spacing") => ({ name, ...(key ? { key } : {}), modes, default: def, theming: false });
+  const num = (name: string, key: string | undefined, values: Record<string, number>, collection = "Spacing") =>
+    ({ name, type: "FLOAT" as const, collection, ...(key ? { collectionKey: key } : {}), tier: "primitive" as const, key: "k-" + name, values });
+  const one = num("a", K1, { M: 1 }), two = num("b", K2, { D: 2, T: 3 });
+  const S1 = `Spacing (${K1})`, S2 = `Spacing (${K2})`;
+  type Out = ReturnType<typeof toResolver>;
+  const names = (r: Out, ref: string | undefined): string => Object.keys((ref && r.files[ref]) || {}).join();
+  const setOf = (r: Out, s: string): string => { const ref = r.resolver.sets[s]?.sources[0]?.$ref; return `${ref} ${names(r, ref)}`; };
+  const shape = (r: Out): string => JSON.stringify(Object.entries(r.resolver.modifiers ?? {}).map(([n, m]) => [n, m.default, Object.keys(m.contexts)]));
+
+  const warnings: string[] = [];
+  const cols = [coll(K1, ["M"], "M"), coll(K2, ["D", "T"], "T")];
+  const r = toResolver(tokens({ collections: cols, variables: [one, two] }), warnings);
+  check("[same-name collections] resolver: a set each, holding its own tokens only",
+    Object.keys(r.resolver.sets).join("|") === `${S1}|${S2}` && setOf(r, S1) === "tokens/spacing-aaaa1111.json a" && setOf(r, S2) === "tokens/spacing-bbbb2222.json b");
+  check("[same-name collections] resolver: the modifier has its own collection's modes and default", shape(r) === JSON.stringify([[S2, "T", ["D", "T"]]]));
+  check("[same-name collections] resolver: the base set is the default mode's value, the other mode a file of its own",
+    JSON.stringify(r.files["tokens/spacing-bbbb2222.json"]).includes('"value":3') && JSON.stringify(r.files["tokens/spacing-bbbb2222.d.json"]).includes('"value":2'));
+  check("[same-name collections] resolver: the set and the modifier say which collection they are, every $ref is a file, and nothing is warned",
+    r.resolver.sets[S1]?.$extensions["figma.com"].collectionKey === K1 && r.resolver.modifiers?.[S2]?.$extensions["figma.com"].collectionKey === K2 &&
+    r.resolver.sets[S1]?.$extensions["figma.com"].collection === "Spacing" && Object.keys(r.files).length === 3 && r.resolver.resolutionOrder.length === 3 && warnings.length === 0);
+  const flipped = toResolver(tokens({ collections: [...cols].reverse(), variables: [two, one] }));
+  check("[same-name collections] resolver: the names do not depend on the export's order", setOf(flipped, S1) === setOf(r, S1) && setOf(flipped, S2) === setOf(r, S2) && shape(flipped) === shape(r));
+  const near = "aaaa1111f".padEnd(40, "0");
+  const alike = toResolver(tokens({ collections: [coll(K1, ["M"], "M"), coll(near, ["D", "T"], "T")], variables: [one, num("b", near, { D: 2, T: 3 })] }));
+  check("[same-name collections] resolver: keys that start alike give a longer key part", setOf(alike, S1) === "tokens/spacing-aaaa11110.json a" && setOf(alike, `Spacing (${near})`) === "tokens/spacing-aaaa1111f.json b");
+  const loose = toResolver(tokens({ collections: cols, variables: [one, two, num("c", undefined, { D: 5, T: 6 })] }));
+  check("[same-name collections] resolver: a variable without a key goes where tokens.css puts it, by its modes", setOf(loose, S2).endsWith(" b,c") && setOf(loose, S1).endsWith(" a"));
+
+  const third = toResolver(tokens({ collections: [...cols, coll(undefined, ["X", "Y"], "Y")], variables: [one, two, num("q", undefined, { X: 1, Y: 2 })] }));
+  check("[same-name collections] resolver: one without a key beside two with keys has the plain name, and its own modes and default",
+    setOf(third, "Spacing") === "tokens/spacing.json q" && shape(third) === JSON.stringify([[S2, "T", ["D", "T"]], ["Spacing", "Y", ["X", "Y"]]]));
+
+  // The other side: with nothing to tell apart, no key appears anywhere.
+  const NAME = "tokens/spacing.json a,b";
+  const plainOnly = (d: Parameters<typeof tokens>[0], want = NAME): boolean => {
+    const o = toResolver(tokens(d));
+    return setOf(o, "Spacing") === want && !/collectionKey|aaaa1111|bbbb2222/.test(JSON.stringify(o.resolver)) && Object.keys(o.files).every((f) => /^tokens\/spacing(\.\w+)?\.json$/.test(f));
+  };
+  const theme = [num("a", K1, { L: 1, D: 2 }), num("b", K1, { L: 3, D: 4 })];
+  check("[one collection of a name] resolver: the plain names", plainOnly({ collections: [coll(K1, ["L", "D"], "L")], variables: theme }));
+  check("[one collection of a name] resolver: one listed twice is one", plainOnly({ collections: [coll(K1, ["L", "D"], "L"), coll(K1, ["L", "D"], "L")], variables: theme }));
+  check("[one collection of a name] resolver: an older export without keys, or with one, stays one set",
+    [undefined, K1].every((k) => plainOnly({ collections: [coll(k, ["M"], "M"), coll(undefined, ["D", "T"], "D")], variables: [num("a", k, { M: 1 }), num("b", undefined, { D: 2, T: 3 })] })));
+  const brand = { ...coll(K2, ["L", "D"], "L"), extended: true as const, parent: "Spacing", root: "Spacing" };
+  check("[one collection of a name] resolver: a brand named like the collection it extends does not split it",
+    Object.keys(toResolver(tokens({ collections: [coll(K1, ["L", "D"], "L"), brand], variables: theme })).resolver.sets).join() === "Spacing");
+}
+
 report();

@@ -352,5 +352,38 @@ console.log("tokens CLI — text tokens stay text and stay inside their declarat
     && hash.css.includes("--after: #112233;") && hash.css.includes("--after: #abcdef80;"));
 }
 
+// ---------- --web never replaces a hand-written theme.css (#291) ----------
+console.log("tokens CLI — --web tailwind and a theme.css that is already there:");
+{
+  const dir = path.join(tmp, "own-theme"); fs.mkdirSync(dir);
+  const vars = path.join(dir, "variables.json"), theme = path.join(dir, "out", "theme.css");
+  fs.writeFileSync(vars, catalog(BASE));
+  const web = (...more: string[]) => run(dir, vars, "out", "--web", "tailwind", ...more);
+  const first = web();
+  const generated = readOr(theme);
+  ok("an absent theme.css (and directory) is written", first.status === 0 && generated.includes("--color-figma-y-500"));
+  ok("our own file is written again, byte for byte", web().status === 0 && readOr(theme) === generated);
+  fs.writeFileSync(theme, generated.replace(/\n/g, "\r\n"));
+  ok("…with CRLF line endings too", web().status === 0 && readOr(theme) === generated);
+  fs.writeFileSync(theme, "\ufeff" + generated);
+  ok("…and with a byte order mark", web().status === 0 && readOr(theme) === generated);
+  fs.writeFileSync(vars, catalog([...BASE, prim("Y/700", "#a07000", "k3")]));
+  ok("…and after the catalog changed", web().status === 0 && readOr(theme).includes("--color-figma-y-700"));
+
+  for (const [what, text] of [["a hand-written theme.css", '@import "tailwindcss";\n@theme {\n  --color-brand: #123456;\n}\n'], ["an empty one", ""]] as const) {
+    fs.writeFileSync(theme, text);
+    const r = web("--also-generic", "--native", "swiftui");
+    ok(`${what} is refused: exit 1, the file named, the reason and the way out said`,
+      r.status === 1 && r.err.includes("theme.css") && /no designtwin-source line/.test(r.err) && /Nothing was written/.test(r.err) && /move that file away/.test(r.err) && !/wrote/.test(r.out));
+    ok("…and nothing at all is written: not the file, the generic set or the native file", readOr(theme) === text && fs.readdirSync(path.dirname(theme)).join() === "theme.css");
+  }
+  ok("--check on such a file says --web will not replace it", /move this one away first/.test(run(dir, vars, "--check", theme).err));
+  fs.rmSync(theme); fs.mkdirSync(theme);
+  const unreadable = web("--also-generic");
+  ok("a theme.css that cannot be read (a directory) is refused the same way", unreadable.status === 1 && /could not be read/.test(unreadable.err) && fs.readdirSync(path.dirname(theme)).join() === "theme.css");
+  fs.rmdirSync(theme); fs.writeFileSync(theme, "/* mine */\n");
+  ok("without --web the generic set still goes beside a hand-written theme.css", run(dir, vars, "out").status === 0 && readOr(theme) === "/* mine */\n" && readOr(path.join(dir, "out", "tokens.css")).includes(":root"));
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 report();
