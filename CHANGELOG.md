@@ -293,6 +293,10 @@ list of merged PRs.
   - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
     10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
   - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
+- Re-running a release from the start no longer fails because its GitHub Release already exists, so Homebrew gets the
+  new version. The release's notes are left as they are. Any other failure still stops the run.
+- `bun run release:bump` refuses a version npm would only refuse at the end of a release, like `0.4.0-1`, before it
+  changes any file.
 
 ## [0.3.1] - 2026-12-22
 

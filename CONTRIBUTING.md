@@ -76,7 +76,8 @@ to re-bundle `claude-plugin/scripts/`.
   the body.
 - If users will notice the change, add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), written for
   them rather than as a commit message. A release turns those notes into its entry (`bun run release:bump <x.y.z>`),
-  and the GitHub Release opens with them.
+  and the GitHub Release opens with them. A prerelease starts with a name (`0.4.0-alpha.1`), which becomes its npm tag;
+  `release:bump` refuses one like `0.4.0-1`, because npm takes no tag that reads as a version.
 - Keep a pull request to one concern, and fill in the template.
 - CI must be green; the required check is **test result**.
 

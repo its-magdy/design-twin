@@ -206,12 +206,18 @@ jobs:
           name: release-notes
           path: ${{ runner.temp }}/release-notes
 
-      # The CHANGELOG.md entry preflight checked, then GitHub's generated list of merged PRs after it.
+      # The CHANGELOG.md entry preflight checked, then GitHub's generated list of merged PRs after it. Safe to re-run: a
+      # release already published for the tag is left as it is (its notes may have been edited since), so the Homebrew job
+      # still follows. Anything else, a lookup that fails or a draft included, goes on to create, whose failure fails the job.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = "false" ]; then
+            echo "The GitHub Release $TAG already exists, leaving it as it is"
+            exit 0
+          fi
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "$RUNNER_TEMP/release-notes/notes.md" --generate-notes $prerelease
