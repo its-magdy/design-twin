@@ -238,6 +238,12 @@ console.log("what is around a layer fades it too:");
     const faded = against(measured([text("6:2", "Di", [fader("w", 0.5)])]), measured([text("6:2", "Di", undefined)]));
     return fixed?.fixed === 1 && lost?.fixed === 0 && lost.lostCoverage.length === 1 && faded?.fixed === 0 && faded.lostCoverage.length === 1;
   });
+  // nested: X (50%, tagged) holds Y (80%, no tag on the page) holds two texts; beside X an opaque text
+  const nest = buildExpectation([doc([box("7:1", [box("7:2", [word("7:3", "Flo"), word("7:4", "Gus")], 0.8)], 0.5), word("7:5", "Hal")])]);
+  const x = (opacity: number) => ({ ...fader("x", opacity), dt: "7:1" }), y = fader("y", 0.8), w = fader("w", 0.5), hal = text("7:5", "Hal", []);
+  safe("a wrapper around one text, in two faded groups that are right: on that text, by its own factor", () => rows([text("7:3", "Flo", [y, x(0.5)]), text("7:4", "Gus", [w, y, x(0.5)]), hal], nest) === "7:4 opacity (inherited) 1→0.5");
+  safe("…with an opaque text misplaced inside it too: nothing on the groups", () => rows([text("7:3", "Flo", [y, x(0.5)]), text("7:4", "Gus", [w, y, x(0.5)]), text("7:5", "Hal", [w, y, x(0.5)])], nest).split(", ").every((r) => r.startsWith("7:4 ") || r.startsWith("7:5 ")));
+  safe("a group at 30% for 50%, an opaque text misplaced in it: one finding, on the group", () => rows([text("7:3", "Flo", [y, x(0.3)]), text("7:4", "Gus", [y, x(0.3)]), text("7:5", "Hal", [x(0.3)])], nest) === "7:1 opacity 0.5→0.3");
   safe("wrappers that name each other (a damaged file) end", () => { const w = (id: string, inside: string) => ({ nodeId: id, path: id, tag: "div", opacity: 1, fades: { in: inside, by: [] } });
     return compare(e, measured([text("5:2", "Ann", [])], { wrappers: [w("5:1", "5:4"), w("5:4", "5:1")] })).deltas.length >= 0; });
 }

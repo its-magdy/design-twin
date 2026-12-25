@@ -1231,11 +1231,19 @@ function fadedRows(cx: CompareCtx): void {
   // What is right on both sides is settled; then the fewest surroundings first: what is settled or reported there is taken out of
   // the ones further in.
   const told = { by: new Set<string>(), ids: new Set<string>() }, asDesigned = (s: Surroundings): boolean => near(designFade(cx, s.ids), pageFade(s.by));
-  const right = cx.faded.filter(asDesigned);
-  for (const s of cx.faded.filter((x) => !asDesigned(x)).sort((a, b) => a.by.length + a.ids.length - b.by.length - b.ids.length)) {
-    // (a design layer's own element, as faded as designed, is right too: taken out in pairs, or the reported half alone would go)
-    const own = s.by.filter((f) => f.dt !== undefined && s.ids.includes(f.dt) && near(f.opacity, cx.designOpacity.get(f.dt) ?? 1));
-    let by = s.by.filter((f) => !own.includes(f)), ids = s.ids.filter((id) => !own.some((f) => f.dt === id));
+  // A design layer found with its own element is judged against that one first, once, and leaves both sides.
+  const designed = (f: Around): number => cx.designOpacity.get(f.dt ?? "") ?? 1;
+  const faded = cx.faded.map((s): Surroundings => {
+    const all = s.by.filter((f) => f.dt !== undefined && s.ids.includes(f.dt)), own = asDesigned(s) ? all.filter((f) => near(f.opacity, designed(f))) : all;
+    for (const f of own) if (!near(f.opacity, designed(f)) && !told.by.has(f.path)) {
+      told.by.add(f.path);
+      finding(wrappers.get(f.dt ?? "") ?? s.of, "opacity", designed(f), f.opacity, `what is in this layer is not as see-through as designed — on the page <${f.tag}> (${f.path})`);
+    }
+    return own.length ? { ...s, by: s.by.filter((f) => !own.includes(f)), ids: s.ids.filter((id) => !own.some((f) => f.dt === id)) } : s;
+  });
+  const right = faded.filter(asDesigned);
+  for (const s of faded.filter((x) => !asDesigned(x)).sort((a, b) => a.by.length + a.ids.length - b.by.length - b.ids.length)) {
+    let { by, ids } = s;
     for (const r of right) if (r.by.every((f) => by.some((x) => x.path === f.path)) && r.ids.every((id) => ids.includes(id))) {
       by = by.filter((f) => !r.by.some((x) => x.path === f.path)); ids = ids.filter((id) => !r.ids.includes(id));
     }
@@ -1249,7 +1257,7 @@ function fadedRows(cx: CompareCtx): void {
     const around = (id: string | undefined): VerifyWrapper | undefined => (id !== undefined && s.chain.includes(id) ? wrappers.get(id) : undefined);
     const layer = [...by.map((f) => f.dt), ...ids].map(around).find((w) => w !== undefined);
     const of = layer ?? around(by[0]?.holds) ?? s.of;
-    const inIt = cx.faded.filter((o) => o !== s && !asDesigned(o) && (by.length ? o.by.some((f) => by.some((x) => x.path === f.path)) : o.ids.some((id) => ids.includes(id)))).length;
+    const inIt = faded.filter((o) => o !== s && !asDesigned(o) && (by.length ? o.by.some((f) => by.some((x) => x.path === f.path)) : o.ids.some((id) => ids.includes(id)))).length;
     const more = inIt ? ` (and ${inIt} more)` : "", nameOf = (id: string): string => `${(cx.specById.get(id) ?? wrappers.get(id))?.name ?? id} (${id})`;
     const page = by.map((f) => f.astray !== undefined ? `it sits in ${nameOf(f.astray)} at opacity ${f.opacity}, which the design does not have around it` : `<${f.tag}> at opacity ${f.opacity} (${f.path})`).join(", ");
     const design = ids.map((id) => `${nameOf(id)} at ${cx.designOpacity.get(id) ?? 1}`).join(", ");
