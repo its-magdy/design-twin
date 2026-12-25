@@ -1353,6 +1353,64 @@ function measureElements(input) {
     return res;
   });
 }
+function readFades(input) {
+  const dt = window.__dt;
+  dt.calm(true);
+  const pathOf = dt.paths();
+  const index = (list) => {
+    const m = /* @__PURE__ */ new Map();
+    for (const x of list) {
+      const e = dt.find(x.path);
+      if (e && !m.has(e)) m.set(e, x.nodeId);
+    }
+    return m;
+  };
+  const marks = index(input.marks), mapped = index(input.mapped ?? []), marked = new Set(marks.values());
+  const seen = /* @__PURE__ */ new Map();
+  const opacityOf = (e) => {
+    const known = seen.get(e);
+    if (known !== void 0) return known;
+    const s = getComputedStyle(e);
+    let v = s.getPropertyValue("display").trim() === "contents" ? 1 : parseFloat(s.getPropertyValue("opacity"));
+    if (v < 1) for (const a of e.getAnimations?.() ?? []) {
+      if (a.animationName !== void 0 || a.playState !== "running" || !Number.isFinite(Number(a.effect?.getComputedTiming().endTime)) || (a.effect?.pseudoElement ?? null) !== null) continue;
+      const kf = a.effect?.getKeyframes() ?? [], end = parseFloat(kf[kf.length - 1]?.opacity ?? "");
+      if (Number.isFinite(end)) v = end;
+    }
+    v = Number.isFinite(v) ? Math.round(v * 1e3) / 1e3 : 1;
+    seen.set(e, v);
+    return v;
+  };
+  const top = (e) => e.matches(":modal, :popover-open");
+  const holder = (el) => {
+    const own = (e) => dt.ownText(e).trim() !== "";
+    const owners = [el, ...Array.from(el.querySelectorAll("*"))].filter(own);
+    return dt.controlText(el) === null && owners.length === 1 && owners[0] ? owners[0] : el;
+  };
+  return input.items.map((item) => {
+    const el = dt.find(item.path);
+    if (!el) return null;
+    const by = [];
+    const add = (e) => {
+      const o = opacityOf(e), id = mapped.get(e) ?? e.getAttribute("data-dt-node");
+      if (o < 1) by.push({ path: pathOf(e), tag: e.tagName.toLowerCase(), opacity: o, ...id !== null ? { dt: id } : {} });
+    };
+    if (item.inner) for (let p = holder(el); p && p !== el; p = dt.parent(p)) add(p);
+    const read2 = { tag: el.tagName.toLowerCase(), opacity: opacityOf(el) };
+    if (item.sharesWith !== void 0 && marked.has(item.sharesWith)) return { ...read2, fades: { in: item.sharesWith, by, shared: true } };
+    let inside = null;
+    if (!top(el)) for (let p = dt.parent(el); p; p = dt.parent(p)) {
+      const id = marks.get(p);
+      if (id !== void 0) {
+        inside = id;
+        break;
+      }
+      add(p);
+      if (top(p)) break;
+    }
+    return { ...read2, fades: { in: inside, by } };
+  });
+}
 function declaredFonts(paths) {
   const out = [];
   if (document.fonts) document.fonts.forEach((f) => {
@@ -9046,6 +9104,7 @@ async function pass(page, log, o) {
   const specs = (exp.nodes || []).filter((s) => !hiddenIds.has(s.nodeId));
   const frameRows = (exp.frames && exp.frames.length ? exp.frames : [exp.frame || {}]).filter((f) => typeof f.nodeId === "string");
   const frameIn = frameRows.map((f) => ({ nodeId: String(f.nodeId), w: typeof f.w === "number" ? f.w : null, h: typeof f.h === "number" ? f.h : null }));
+  const bare = (exp.wrappers || []).filter((w) => !hiddenIds.has(w.nodeId) && w.drawnState === void 0);
   const reached = await reachPage(page, log, o);
   const settleNote = reached.note;
   try {
@@ -9055,14 +9114,15 @@ async function pass(page, log, o) {
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
     const collect = () => page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...o.tags ? { pathTags: o.tags.list } : {} });
     let collected = await collect();
-    const unshown = notShowing(specs, collected.tagged).length;
+    const waited = [...specs, ...bare.map((w) => ({ nodeId: w.nodeId, type: "GROUP" }))];
+    const unshown = notShowing(waited, collected.tagged).length;
     if (unshown) {
       let left = unshown;
       const appear = async () => {
         for (const until = Date.now() + APPEAR_MS; left && Date.now() < until; ) {
           await sleep7(APPEAR_POLL_MS);
           collected = await collect();
-          left = notShowing(specs, collected.tagged).length;
+          left = notShowing(waited, collected.tagged).length;
         }
       };
       await appear();
@@ -9142,6 +9202,24 @@ async function pass(page, log, o) {
         nodes.set(spec.nodeId, node);
       });
     }
+    const wrapperItems = bare.flatMap((w) => {
+      const hits = collected.tagged.filter((c) => c.dt === w.nodeId && c.flags.box && c.flags.visible && !c.flags.inClosedDialog);
+      const p = hits.length ? hits.length === 1 ? hits[0]?.path : void 0 : frames.get(w.nodeId)?.path;
+      return p === void 0 ? [] : [{ nodeId: w.nodeId, path: p }];
+    });
+    const fadeItem = (spec, m) => ({ nodeId: spec.nodeId, path: m.path, ...spec.type === "TEXT" && spec.placeholder !== true ? { inner: true } : {}, ...m.sharesWith !== void 0 ? { sharesWith: m.sharesWith } : {} });
+    const matched = matches.flatMap(({ spec, m }) => isMatch(m) ? [{ spec, m }] : []);
+    const marks = [...matched.filter(({ m }) => m.sharesWith === void 0).map(({ m }) => ({ nodeId: m.nodeId, path: m.path })), ...wrapperItems];
+    const fadesOf = (items) => items.length ? page.evaluate(readFades, { items, marks, ...o.tags ? { mapped: o.tags.list } : {} }) : Promise.resolve([]);
+    const fadesRead = await fadesOf([...matched.map(({ spec, m }) => fadeItem(spec, m)), ...wrapperItems]);
+    matched.forEach(({ spec }, i) => {
+      const st = nodes.get(spec.nodeId)?.styles, f = fadesRead[i];
+      if (st && f) st.fades = f.fades;
+    });
+    const wrappers = wrapperItems.flatMap((w, i) => {
+      const f = fadesRead[matched.length + i];
+      return f ? [{ nodeId: w.nodeId, path: w.path, ...f }] : [];
+    });
     const stateNotes = /* @__PURE__ */ new Set();
     for (const { spec, m } of matches) {
       const node = nodes.get(spec.nodeId);
@@ -9190,6 +9268,8 @@ async function pass(page, log, o) {
         if (r) {
           const shaped = shapeNode(spec, m, r, STYLE_KEYS);
           if (shaped.styles) nameEdges(shaped.styles, found);
+          const [f] = await fadesOf([fadeItem(spec, m)]);
+          if (shaped.styles && f) shaped.styles.fades = f.fades;
           if (shaped.styles && !o.tags && spec.type === "TEXT") {
             await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep7(APPEAR_MS, void 0, { ref: false })]);
             await readFontsDrawn(page, [{ spec, path: m.path, styles: shaped.styles }]);
@@ -9243,6 +9323,7 @@ async function pass(page, log, o) {
       notMeasured: matches.flatMap(({ m }) => isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }]),
       frames: [...frames.values()].filter((f) => f !== null),
       components,
+      wrappers,
       png,
       notes,
       tagsNotInExpectation: foreignTags(domTagged, expectedIds, new Set(frameIn.map((f) => f.nodeId))),
@@ -9936,6 +10017,7 @@ ${USAGE}`);
     nodes: r.nodes,
     notMeasured: r.notMeasured,
     components: r.components,
+    ...r.wrappers.length ? { wrappers: r.wrappers } : {},
     tagsNotInExpectation: r.tagsNotInExpectation,
     ...run.consoleErrors.length ? { consoleErrors: run.consoleErrors } : {},
     runId: participant.runId,

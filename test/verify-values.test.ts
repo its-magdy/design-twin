@@ -208,6 +208,31 @@ console.log("NEVER MEASURED counts the nodes that state the field:");
   safe("a one-node field the probe sent under another name (radius) still reaches the headline", () => /NEVER MEASURED: 'borderRadius' present on 0 of 1 nodes that state it \(probe sent 'radius'\)/.test(hinted.headline));
 }
 
+// ---------------------------------------------------------------- see-through surroundings (test/verify-faded-e2e.test.ts has the page's side)
+console.log("what is around a layer fades it too:");
+{
+  const word = (id: string, text: string): NodeInput => ({ type: "TEXT", id, name: text, text, font: { family: "Inter", size: 14 } });
+  const box = (id: string, children: NodeInput[], opacity?: number): NodeInput => ({ type: "FRAME", id, name: `Box ${id}`, box: { w: 100, h: 20 }, children, ...(opacity === undefined ? {} : { opacity }) });
+  const e = buildExpectation([doc([box("5:1", [word("5:2", "Ann"), word("5:3", "Bo")]), box("5:4", [word("5:5", "Cy")], 0.5)])]);
+  safe("the expectation lists the visible layers without a row, with the design's opacity", () => JSON.stringify((e.wrappers ?? []).map((w) => [w.nodeId, w.opacity ?? 1])) === JSON.stringify([["5:1", 1], ["5:4", 0.5]]));
+  const fader = (path: string, opacity: number): { path: string; tag: string; opacity: number } => ({ path, tag: "div", opacity });
+  const text = (id: string, t: string, by: ReturnType<typeof fader>[] | undefined, opacity = 1): MeasuredNode => ({ nodeId: id, styles: { fontFamily: "Inter", fontSize: 14, text: t, opacity, ...(by ? { fades: { in: null, by } } : {}) } });
+  const right = text("5:5", "Cy", [fader("g", 0.5)]);
+  const rows = (nodes: MeasuredNode[], ex = e): string => compare(ex, measured(nodes)).deltas.map((d) => `${d.nodeId} ${d.field} ${String(d.expected)}→${String(d.actual)}`).join(", ");
+  safe("as designed: none", () => rows([text("5:2", "Ann", []), text("5:3", "Bo", []), right]) === "");
+  safe("within the tolerance: none", () => rows([text("5:2", "Ann", [fader("w", 0.99)]), text("5:3", "Bo", []), right]) === "");
+  safe("one wrapper around two layers: one medium finding", () => rows([text("5:2", "Ann", [fader("w", 0.5)]), text("5:3", "Bo", [fader("w", 0.5)]), right]) === "5:2 opacity (inherited) 1→0.5");
+  safe("two wrappers: two findings", () => rows([text("5:2", "Ann", [fader("w", 0.5)]), text("5:3", "Bo", [fader("v", 0.5)]), right]) === "5:2 opacity (inherited) 1→0.5, 5:3 opacity (inherited) 1→0.5");
+  safe("one more wrapper inside a reported one: its own factor", () => rows([text("5:2", "Ann", [fader("w", 0.5)]), text("5:3", "Bo", [fader("v", 0.4), fader("w", 0.5)]), right]) === "5:2 opacity (inherited) 1→0.5, 5:3 opacity (inherited) 1→0.4");
+  safe("the design's 50% missing from the page: on the group", () => rows([text("5:2", "Ann", []), text("5:3", "Bo", []), text("5:5", "Cy", [])]) === "5:4 opacity 0.5→1");
+  safe("…or put on the text itself: as designed", () => rows([text("5:2", "Ann", []), text("5:3", "Bo", []), text("5:5", "Cy", [], 0.5)]) === "");
+  safe("no `fades` (a hand-written file), a damaged one, or an older expectation: not compared, no crash", () => rows([text("5:2", "Ann", undefined), text("5:5", "Cy", undefined)]) === ""
+    && rows([{ nodeId: "5:2", styles: loose({ fontFamily: "Inter", fontSize: 14, text: "Ann", opacity: 1, fades: { in: null, by: [{ path: "w", opacity: "half" }] } }) }]) === ""
+    && rows([text("5:2", "Ann", [fader("w", 0.5)])], (({ wrappers: _w, ...old }) => old)(e)) === "");
+  safe("wrappers that name each other (a damaged file) end", () => { const w = (id: string, inside: string) => ({ nodeId: id, path: id, tag: "div", opacity: 1, fades: { in: inside, by: [] } });
+    return compare(e, measured([text("5:2", "Ann", [])], { wrappers: [w("5:1", "5:4"), w("5:4", "5:1")] })).deltas.length >= 0; });
+}
+
 // ---------------------------------------------------------------- top-level keys
 console.log("top-level keys verify-screen does not read are listed:");
 {

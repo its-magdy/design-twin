@@ -103,7 +103,7 @@ export interface PageElement extends PageNode {
   style: PageInlineStyle;
   shadowRoot?: PageShadowRoot | null;
   getRootNode?(): { host?: PageElement; children?: ArrayLike<PageElement> } | null;
-  getAnimations?(opts?: { subtree?: boolean }): Array<{ playState: string; finished: Promise<unknown> }>;
+  getAnimations?(opts?: { subtree?: boolean }): Array<PageAnimation & { finished: Promise<unknown> }>;
   getAttribute(name: string): string | null;
   hasAttribute(name: string): boolean;
   setAttribute(name: string, value: string): void;

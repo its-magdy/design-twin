@@ -17,6 +17,7 @@
 // Every decision — which element is a spec's, which frame root wins, what a null means — is in
 // probe-match.ts, which is pure and unit-tested without a browser.
 
+import type { Fader, Fades } from "./types.ts";
 import type { PageCanvasContext, PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
 
 // ---------------------------------------------------------------- the page, as far as these functions use it (page-dom.ts)
@@ -1022,6 +1023,69 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       if (td) styles.textDecoration = td;
     }
     return res;
+  });
+}
+
+// ---------------------------------------------------------------- what fades a layer
+/** One measured element. `inner`: it is a text's, so what lies between it and its characters counts too. `sharesWith`: the
+ *  layer whose element a text is written straight into. */
+export interface FadeItem { nodeId: string; path: string; inner?: true; sharesWith?: string }
+export interface FadesRead { tag: string; opacity: number; fades: Fades }
+/** In the page: how see-through each of `items` is, and every see-through element around it up to the nearest element of
+ *  `marks` (the measured layers), in the flat tree; what the top layer paints (a modal dialog, an open popover) is faded by
+ *  nothing around it, and `display: contents` fades nothing. null: the element is gone. SELF-CONTAINED — see the file header. */
+export function readFades(input: { items: FadeItem[]; marks: Array<{ nodeId: string; path: string }>; mapped?: Array<{ nodeId: string; path: string }> }): Array<FadesRead | null> {
+  const dt = window.__dt;
+  dt.calm(true);
+  const pathOf = dt.paths();
+  const index = (list: Array<{ nodeId: string; path: string }>): Map<PageElement, string> => {
+    const m = new Map<PageElement, string>();
+    for (const x of list) { const e = dt.find(x.path); if (e && !m.has(e)) m.set(e, x.nodeId); }
+    return m;
+  };
+  const marks = index(input.marks), mapped = index(input.mapped ?? []), marked = new Set(marks.values());
+  const seen = new Map<PageElement, number>();
+  const opacityOf = (e: PageElement): number => {
+    const known = seen.get(e);
+    if (known !== undefined) return known;
+    const s = getComputedStyle(e);
+    let v = s.getPropertyValue("display").trim() === "contents" ? 1 : parseFloat(s.getPropertyValue("opacity"));
+    // on its way (a transition, element.animate): where it ends. CSS animations are at rest already (dt.calm)
+    if (v < 1) for (const a of e.getAnimations?.() ?? []) {
+      if (a.animationName !== undefined || a.playState !== "running" || !Number.isFinite(Number(a.effect?.getComputedTiming().endTime)) || (a.effect?.pseudoElement ?? null) !== null) continue;
+      const kf = a.effect?.getKeyframes() ?? [], end = parseFloat(kf[kf.length - 1]?.opacity ?? "");
+      if (Number.isFinite(end)) v = end;
+    }
+    v = Number.isFinite(v) ? Math.round(v * 1000) / 1000 : 1;
+    seen.set(e, v);
+    return v;
+  };
+  const top = (e: PageElement): boolean => e.matches(":modal, :popover-open");
+  // the one element that holds all the characters (a text split over several has no single one)
+  const holder = (el: PageElement): PageElement => {
+    const own = (e: PageElement): boolean => dt.ownText(e).trim() !== "";
+    const owners = [el, ...Array.from(el.querySelectorAll("*"))].filter(own);
+    return dt.controlText(el) === null && owners.length === 1 && owners[0] ? owners[0] : el;
+  };
+  return input.items.map((item) => {
+    const el = dt.find(item.path);
+    if (!el) return null;
+    const by: Fader[] = [];
+    const add = (e: PageElement): void => {
+      const o = opacityOf(e), id = mapped.get(e) ?? e.getAttribute("data-dt-node");
+      if (o < 1) by.push({ path: pathOf(e), tag: e.tagName.toLowerCase(), opacity: o, ...(id !== null ? { dt: id } : {}) });
+    };
+    if (item.inner) for (let p: PageElement | null = holder(el); p && p !== el; p = dt.parent(p)) add(p);
+    const read = { tag: el.tagName.toLowerCase(), opacity: opacityOf(el) };
+    if (item.sharesWith !== undefined && marked.has(item.sharesWith)) return { ...read, fades: { in: item.sharesWith, by, shared: true as const } };
+    let inside: string | null = null;
+    if (!top(el)) for (let p = dt.parent(el); p; p = dt.parent(p)) {
+      const id = marks.get(p);
+      if (id !== undefined) { inside = id; break; }
+      add(p);
+      if (top(p)) break;
+    }
+    return { ...read, fades: { in: inside, by } };
   });
 }
 

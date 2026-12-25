@@ -56,10 +56,10 @@ import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
 import { fontNotDrawn, platformFonts, renderedFamilies } from "./probe-fonts.ts";
-import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint } from "./probe-page.ts";
+import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough } from "./probe-capture.ts";
-import type { Candidate, CollectOutput, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
+import type { Candidate, CollectOutput, FadeItem, FadesRead, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
 import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
 import { STYLE_KEYS, normFamily, normWeight } from "./verify-shared.ts";
@@ -68,7 +68,7 @@ import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { isJsonObject } from "./types.ts";
 import type { BuildIdentity, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, MeasuredStyles, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
-  VerifySpec } from "./types.ts";
+  VerifySpec, MeasuredWrapper } from "./types.ts";
 import { describeStep, parseSteps, stepsSha256 } from "./probe-steps.ts";
 import { drivable, driveInteractions, raf2, readPageOverflow, submitGuard } from "./probe-drive.ts";
 import type { DriveResult } from "./probe-drive.ts";
@@ -636,6 +636,7 @@ interface PassResult {
   notMeasured: ProbeNotMeasured[];
   frames: ResolvedFrame[];
   components: MeasuredComponent[];
+  wrappers: MeasuredWrapper[];
   png: Buffer;
   notes: string[];
   tagsNotInExpectation: NonNullable<VerifyMeasured["tagsNotInExpectation"]>;
@@ -699,6 +700,9 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
   const frameRows = (exp.frames && exp.frames.length ? exp.frames : [exp.frame || {}]).filter((f) => typeof f.nodeId === "string");
   const frameIn = frameRows.map((f) => ({ nodeId: String(f.nodeId), w: typeof f.w === "number" ? f.w : null, h: typeof f.h === "number" ? f.h : null }));
 
+  // the visible layers without a row, looked for by their tag at rest
+  const bare = (exp.wrappers || []).filter((w) => !hiddenIds.has(w.nodeId) && w.drawnState === undefined);
+
   const reached = await reachPage(page, log, o);
   const settleNote = reached.note;
 
@@ -715,10 +719,12 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     // a tagged layer at opacity 0 or in a collapsed box may be about to appear (an entrance fade the quiet window does not
     // see: it changes no element): waited for, then left to finish, before it is called hidden
     // — and one the page shows only once it was scrolled to is scrolled to, as the reader would
-    const unshown = notShowing(specs, collected.tagged).length;
+    // (a layer without a row too: it may be all there is of what fades in)
+    const waited = [...specs, ...bare.map((w) => ({ nodeId: w.nodeId, type: "GROUP" as const }))];
+    const unshown = notShowing(waited, collected.tagged).length;
     if (unshown) {
       let left = unshown;
-      const appear = async (): Promise<void> => { for (const until = Date.now() + APPEAR_MS; left && Date.now() < until;) { await sleep(APPEAR_POLL_MS); collected = await collect(); left = notShowing(specs, collected.tagged).length; } };
+      const appear = async (): Promise<void> => { for (const until = Date.now() + APPEAR_MS; left && Date.now() < until;) { await sleep(APPEAR_POLL_MS); collected = await collect(); left = notShowing(waited, collected.tagged).length; } };
       await appear();
       if (left) { await page.evaluate(scrollThrough, { capMs: SCROLL_CAP_MS }); await appear(); }
       if (left < unshown) { await sleep(QUIET_MS); collected = await collect(); }
@@ -773,6 +779,21 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS); if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
     }
 
+    // how see-through each measured layer is made by what is around it, and the layers without a row themselves (one element each)
+    const wrapperItems: FadeItem[] = bare.flatMap((w) => {
+      const hits = collected.tagged.filter((c) => c.dt === w.nodeId && c.flags.box && c.flags.visible && !c.flags.inClosedDialog);
+      const p = hits.length ? (hits.length === 1 ? hits[0]?.path : undefined) : frames.get(w.nodeId)?.path;
+      return p === undefined ? [] : [{ nodeId: w.nodeId, path: p }];
+    });
+    const fadeItem = (spec: VerifySpec, m: Match): FadeItem => ({ nodeId: spec.nodeId, path: m.path, ...(spec.type === "TEXT" && spec.placeholder !== true ? { inner: true as const } : {}), ...(m.sharesWith !== undefined ? { sharesWith: m.sharesWith } : {}) });
+    const matched = matches.flatMap(({ spec, m }) => (isMatch(m) ? [{ spec, m }] : []));
+    // (a text written into another layer's element comes after that layer: the element is the layer's)
+    const marks = [...matched.filter(({ m }) => m.sharesWith === undefined).map(({ m }) => ({ nodeId: m.nodeId, path: m.path })), ...wrapperItems];
+    const fadesOf = (items: FadeItem[]): Promise<Array<FadesRead | null>> => (items.length ? page.evaluate(readFades, { items, marks, ...(o.tags ? { mapped: o.tags.list } : {}) }) : Promise.resolve([]));
+    const fadesRead = await fadesOf([...matched.map(({ spec, m }) => fadeItem(spec, m)), ...wrapperItems]);
+    matched.forEach(({ spec }, i) => { const st = nodes.get(spec.nodeId)?.styles, f = fadesRead[i]; if (st && f) st.fades = f.fades; });
+    const wrappers: MeasuredWrapper[] = wrapperItems.flatMap((w, i) => { const f = fadesRead[matched.length + i]; return f ? [{ nodeId: w.nodeId, path: w.path, ...f }] : []; });
+
     const stateNotes = new Set<string>();
     // a minimal hover / focus for specs drawn in that state (pressed stays with the agent)
     for (const { spec, m } of matches) {
@@ -820,6 +841,8 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
           // nulls stay (with their reasons): a value the probe could not read in the state is not the resting one
           const shaped = shapeNode(spec, m, r, STYLE_KEYS);
           if (shaped.styles) nameEdges(shaped.styles, found);
+          const [f] = await fadesOf([fadeItem(spec, m)]);
+          if (shaped.styles && f) shaped.styles.fades = f.fades;
           if (shaped.styles && !o.tags && spec.type === "TEXT") {
             // (a font only this state asks for starts to load now)
             await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep(APPEAR_MS, undefined, { ref: false })]);
@@ -878,6 +901,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       notMeasured: matches.flatMap(({ m }) => (isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }])),
       frames: [...frames.values()].filter((f): f is ResolvedFrame => f !== null),
       components,
+      wrappers,
       png,
       notes,
       tagsNotInExpectation: foreignTags(domTagged, expectedIds, new Set(frameIn.map((f) => f.nodeId))),
@@ -1565,6 +1589,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     nodes: r.nodes,
     notMeasured: r.notMeasured,
     components: r.components,
+    ...(r.wrappers.length ? { wrappers: r.wrappers } : {}),
     tagsNotInExpectation: r.tagsNotInExpectation,
     ...(run.consoleErrors.length ? { consoleErrors: run.consoleErrors } : {}),
     runId: participant.runId,
