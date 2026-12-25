@@ -32,6 +32,7 @@ import * as LAYOUT from "./project-layout.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
 import { exitCli } from "./stdio.ts";
 import { errMsg } from "./errmsg.ts";
+import { ALLOWED_PORTS, parsePortEnv } from "./ports.ts";
 import { hiddenHint, importStep, installPlugin, nextSteps, pluginHome, statusWords } from "./plugin-install.ts";
 import { bunxCacheOf, installOf, stableBunPath, stableKegPath } from "./install-layout.ts";
 import { pasteToken, runPlugin, sentence } from "./hints.ts";
@@ -77,6 +78,8 @@ export interface PlanOptions {
   refuseMcp?: string;
   /** How entries already in .mcp.json are looked at (mcpEntryProblems). */
   probe?: EntryProbe;
+  /** FIGMA_BRIDGE_PORT as init was started with it: which port the note on a new MCP entry names. */
+  portEnv?: string;
   /** The resolved bridge token (token-store resolve()) — only these fields are read. */
   token: Pick<ResolvedToken, "source" | "path" | "created" | "persistError">;
 }
@@ -298,9 +301,18 @@ function detectProfile(cwd: string): { profile: string; because: string } | null
   return null;
 }
 
+// Which port the MCP server will hold. The entry sets none: the server reads FIGMA_BRIDGE_PORT from the environment
+// Claude Code is started with, which need not be this shell's — so a port other than the default is named with that condition.
+function mcpPortNote(raw: string | undefined): string {
+  const { port, invalid } = parsePortEnv(raw);
+  if (invalid !== undefined) return `It will not start where FIGMA_BRIDGE_PORT=${invalid} is set: the port must be one of ${ALLOWED_PORTS.join(", ")}`;
+  const held = port === ALLOWED_PORTS[0] ? `port ${port}` : `port ${port} if Claude Code is started with FIGMA_BRIDGE_PORT=${port} too, else port ${ALLOWED_PORTS[0]}`;
+  return `While it runs it holds ${held} — use its writeToDisk:true instead of one-shot dtwin pulls`;
+}
+
 // Pure planner: what init WOULD do in `cwd`. Returns { actions:[{kind, path?, content?, note}], steps:[…] }.
 // Split from the writer so the test suite can assert the plan without touching a real HOME.
-function plan(cwd: string, { mcp = false, mcpEntry, refuseMcp, probe, token }: PlanOptions): InitAction[] {
+function plan(cwd: string, { mcp = false, mcpEntry, refuseMcp, probe, portEnv, token }: PlanOptions): InitAction[] {
   const actions: InitAction[] = [];
   const rel = (p: string) => path.relative(cwd, p) || ".";
 
@@ -406,7 +418,7 @@ function plan(cwd: string, { mcp = false, mcpEntry, refuseMcp, probe, token }: P
         const next = { ...doc, mcpServers: { ...servers, [MCP_KEY]: mcpEntry } };
         // merge:true — the ONE write allowed onto an existing file: it re-serialises the user's own
         // document with one key added. Everything else is written with "wx" and cannot clobber.
-        actions.push({ kind: "write", merge: fs.existsSync(file), path: rel(file), content: JSON.stringify(next, null, 2) + "\n", note: `registered the "${MCP_KEY}" MCP server (restart Claude Code here and approve it when asked; /mcp shows its status). While it runs it holds port 8787 — use its writeToDisk:true instead of one-shot dtwin pulls` });
+        actions.push({ kind: "write", merge: fs.existsSync(file), path: rel(file), content: JSON.stringify(next, null, 2) + "\n", note: `registered the "${MCP_KEY}" MCP server (restart Claude Code here and approve it when asked; /mcp shows its status). ${mcpPortNote(portEnv)}` });
       }
     }
   }
@@ -490,7 +502,7 @@ function main(argv: string[]): void {
   const cache = layout.bunxCache;
   const refuseMcp = cache ? bunxRefusal(cache) : undefined;
   if (cache && !argv.includes("--mcp")) log(`note    this dtwin runs from a bunx cache (${cache}) — install it for good (\`bun add -g @design-twin/dtwin\`, or in a clone: \`bun install\`, then \`cd bridge && bun link\`) to have \`dtwin\` on PATH and to register the MCP server`);
-  const actions = plan(cwd, { mcp: argv.includes("--mcp"), mcpEntry, ...ifDefined("refuseMcp", refuseMcp), token });
+  const actions = plan(cwd, { mcp: argv.includes("--mcp"), mcpEntry, ...ifDefined("refuseMcp", refuseMcp), ...ifDefined("portEnv", process.env.FIGMA_BRIDGE_PORT), token });
   if (dry) for (const a of actions) log(`${a.kind === "write" ? "would write" : a.kind === "mkdir" ? "would create" : a.kind} ${"path" in a ? a.path + " — " : ""}${a.note}`);
   else apply(cwd, actions, log);
 
