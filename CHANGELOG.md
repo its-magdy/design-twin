@@ -452,8 +452,8 @@ list of merged PRs.
 - A text whose parts a plugin (`figma_write` too) recoloured one by one exports the paint it shows. Figma keeps the
   text's earlier colour, gradient or image on the layer, and the export wrote that as the layer's `fills`,
   `tokens.fills` and `styles.fill` beside the right `runs`. So the outline showed the old colour, cross-check could judge
-  the old variable, and the audit could count a raw colour as bound. When the parts differ, the layer states no fill and
-  no fill variable, also when one part is still bound to it: read `runs`. Each run now names its own colour variable in
+  the old variable, and the audit could count a raw colour as bound. When the parts differ, the layer has no `fills`
+  and no `tokens.fills`, also when one part is still bound: read `runs`. A run in one colour now names its variable in
   `runs[].tokens.fills`, where the export had left it out, so cross-check can judge each part's variable. `--fallbacks`
   goes by the paint that shows too. Update the Figma plugin, then pull again.
 

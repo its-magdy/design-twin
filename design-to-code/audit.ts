@@ -620,8 +620,9 @@ function visit(ac: AuditCtx, node: IrNode, w: WalkContext, ctx: WalkCtx): void {
       const typoBound = !!(r.textStyle || (node.styles && node.styles.text) || (r.tokens && (r.tokens.fontSize || r.tokens.fontFamily || r.tokens.lineHeight)) || (node.textTokens && (node.textTokens.fontSize || node.textTokens.fontFamily)));
       tally("typography", typoBound);
       if (r.font && r.font.color) {
-        // (a stack's colour is its top solid, whose variable is on the paint)
-        const top = Array.isArray(r.fills) ? r.fills.findLast((f) => f && f.type === "solid" && f.visible !== false) : undefined;
+        // (a stack's colour is the top solid that shows, whose variable is on the paint: figma-plugin/src/util.ts solidFromFills)
+        const solids = (Array.isArray(r.fills) ? r.fills : []).filter((f) => f && f.type === "solid" && f.visible !== false);
+        const top = solids.findLast((f) => f.type === "solid" && parseHex(f.color)?.a !== 0) ?? solids.at(-1);
         const cBound = !!((r.tokens && r.tokens.fills) || top?.tokens?.color || r.fillStyle || (node.textTokens && node.textTokens.fills) || hasTok(node, "fills") || (node.styles && node.styles.fill));
         tally("color", cBound);
         if (!cBound) noteRaw(ac, r.font.color, node);

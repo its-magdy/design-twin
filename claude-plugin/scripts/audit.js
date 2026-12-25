@@ -3875,7 +3875,8 @@ function visit(ac, node, w, ctx) {
       const typoBound = !!(r.textStyle || node.styles && node.styles.text || r.tokens && (r.tokens.fontSize || r.tokens.fontFamily || r.tokens.lineHeight) || node.textTokens && (node.textTokens.fontSize || node.textTokens.fontFamily));
       tally("typography", typoBound);
       if (r.font && r.font.color) {
-        const top = Array.isArray(r.fills) ? r.fills.findLast((f) => f && f.type === "solid" && f.visible !== false) : void 0;
+        const solids = (Array.isArray(r.fills) ? r.fills : []).filter((f) => f && f.type === "solid" && f.visible !== false);
+        const top = solids.findLast((f) => f.type === "solid" && parseHex(f.color)?.a !== 0) ?? solids.at(-1);
         const cBound = !!(r.tokens && r.tokens.fills || top?.tokens?.color || r.fillStyle || node.textTokens && node.textTokens.fills || hasTok(node, "fills") || node.styles && node.styles.fill);
         tally("color", cBound);
         if (!cBound) noteRaw(ac, r.font.color, node);
