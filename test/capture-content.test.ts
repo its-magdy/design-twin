@@ -245,8 +245,9 @@ async function cases(browser: Browser): Promise<void> {
         const got = all(r).flatMap((q) => (q.n.text !== undefined && q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 ? [[q.n.text, q.y - i * 200, q.n.box?.h] as const] : []));
         check(`${what} (${JSON.stringify(got)})`, got.length === want.length && want.every(([t, y, h], k) => got[k]?.[0] === t && near(got[k][1], y, 1) && got[k][2] === h));
       }
+      // (its letters: 33 to 36 px by the system's monospace font; the icon with them: 20 more)
       const one = all(r).filter((q) => q.n.text === "one" && q.x !== null);
-      check(`a first line beside the icon starts after it, as wide as its letters (${JSON.stringify(one.map((q) => [q.x, q.n.box?.w]))})`, one.length === 3 && one.every((q) => near(q.x ?? undefined, 20, 1) && near(q.n.box?.w, 36)));
+      check(`a first line beside the icon starts after it, as wide as its letters (${JSON.stringify(one.map((q) => [q.x, q.n.box?.w]))})`, one.length === 3 && one.every((q) => near(q.x ?? undefined, 20, 1) && (q.n.box?.w ?? 99) < 45));
       // its box is its longest line's width: Figma must not wrap that line, however long the text
       const log = Array.from({ length: 200 }, (_, i) => `line ${i} of a log`).join("\n");
       const l = await capture(`<pre style="margin:0">${block}${log}</pre>`);
