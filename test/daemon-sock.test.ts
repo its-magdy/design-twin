@@ -9,6 +9,7 @@ import path from "node:path";
 import * as daemon from "../bridge/src/daemon.ts";
 import type { DaemonBridge } from "../bridge/src/daemon.ts";
 import type { Cmd, Commands } from "../bridge/src/commands.ts";
+import type { UpstreamRequest } from "../bridge/src/route.ts";
 import { checkDaemon, sharedTokenNote } from "../bridge/src/doctor.ts";
 import { ipcKey, pipeName, serverHandshake } from "../bridge/src/daemon-auth.ts";
 import { check, report } from "./assert.ts";
@@ -61,6 +62,80 @@ const A = (port: number, p: Place = {}): daemon.DaemonAddress => daemon.daemonAd
   check("…and with one, the pipe and its handshake key, resolved once as values (no directory, no legacy socket)",
     pipe.ok && pipe.pipe && pipe.auth?.name === pipe.sock && pipe.auth.key.equals(ipcKey(T)) && pipe.dir === null && pipe.legacy === null);
   fs.rmSync(base, { recursive: true, force: true });
+}
+
+// Large replies through a served daemon, over this platform's own socket (on Windows the pipe).
+{
+  const PORT = 8798;
+  const P: Place = { handshake: process.platform === "win32", token: "l".repeat(48) };
+  const big = "aé😀b".repeat(1_000_000); // 8 MB on the wire
+  const at = A(PORT, P);
+  const bridge: DaemonBridge = {
+    port: PORT, isConnected: () => true, close: () => { /* nothing held */ },
+    request: async <C extends Cmd>(_cmd: C, _args: Commands[C]["args"] | undefined, o: UpstreamRequest) => {
+      for (let i = 1; i <= 3; i++) o.onProgress?.({ phase: "tokens", page: null, nodes: i, assets: null });
+      return { reply: malformed<Commands[C]["reply"]>({ pong: true, page: big, file: "f" }), client: null };
+    },
+  };
+  const h = await daemon.serve(bridge, at, { idleMs: 0, signals: false, crashHandlers: false });
+  // The largest single write any socket of this process makes: the served side's replies among them.
+  const realWrite = net.Socket.prototype.write;
+  let largest = 0;
+  net.Socket.prototype.write = function (this: net.Socket, ...a: unknown[]): boolean {
+    const d = a[0];
+    largest = Math.max(largest, typeof d === "string" ? Buffer.byteLength(d) : d instanceof Uint8Array ? d.byteLength : 0);
+    return Reflect.apply(realWrite, this, a) as boolean;
+  };
+  const conn = await daemon.connect(at);
+  const ask = async (onProgress?: () => void): Promise<boolean> => {
+    if (!conn) return false;
+    const r = await conn.request({ cmd: "ping", timeoutMs: 30000 }, { guardMs: 30000, ...ifDefined("onProgress", onProgress) });
+    return r.reply.page === big;
+  };
+  try {
+    let ticks = 0;
+    check("a large reply arrives whole", await ask(() => { ticks++; }));
+    check("…after its progress frames", ticks === 3);
+    check("…and never in one write: at most 64 KB at a time", largest > 0 && largest <= 64 * 1024);
+    check("two large replies at once both arrive whole", (await Promise.all([ask(), ask()])).every(Boolean));
+
+    if (process.platform !== "win32") {
+      // Raw clients (POSIX: no handshake). Each asks for three replies on one connection.
+      const requests = '{"id":"1","cmd":"ping"}\n{"id":"2","cmd":"__ping"}\n{"id":"3","cmd":"ping"}\n';
+      const read = (halfClose: boolean): Promise<string[]> => new Promise((resolve, reject) => {
+        const c = net.createConnection({ path: h.sock, allowHalfOpen: true });
+        c.setEncoding("utf8");
+        const got: string[] = [];
+        let first = true;
+        c.on("data", daemon.framer((l) => { got.push(l); if (got.length === 3 && !halfClose) c.end(); }));
+        // Half-closed once every reply is on its way: the first bytes are here, the rest is still being sent.
+        c.on("data", () => { if (first && halfClose) c.end(); first = false; });
+        c.on("error", reject);
+        c.on("close", () => resolve(got));
+        c.on("connect", () => c.write(requests));
+      });
+      const whole = (got: string[]): boolean => {
+        const r = got.map((l) => JSON.parse(l) as { id: string; result: { page?: string; daemon?: boolean } });
+        return r.length === 3 && r.filter((x) => x.result.page === big).length === 2 && r.some((x) => x.id === "2" && x.result.daemon === true);
+      };
+      check("several replies on one connection arrive whole, none inside another", whole(await read(false)));
+      check("a client that ends its own side mid-reply still gets the rest, and the connection closes", whole(await read(true)));
+
+      const left = new Promise<void>((resolve, reject) => {
+        const c = net.createConnection(h.sock);
+        c.once("data", () => { c.destroy(); });
+        c.on("error", reject);
+        c.on("close", () => resolve());
+        c.on("connect", () => c.write(requests));
+      });
+      await left;
+      check("a client that leaves mid-reply does not take the daemon with it", await ask());
+      check("…and leaves no request behind", h.activity().inFlight === 0);
+    }
+  } finally {
+    net.Socket.prototype.write = realWrite;
+    h.shutdown();
+  }
 }
 
 // The handshake, end to end through a served daemon (in-process). `handshake: true` makes POSIX take the exact

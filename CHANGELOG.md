@@ -47,6 +47,9 @@ list of merged PRs.
 
 ### Fixed
 
+- Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
+  size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
+  0.1 seconds.
 - A mistyped `dtwin` command no longer starts a full pull into a folder of that name. `dtwin lst`, `dtwin lsit` and
   `dtwin LIST` suggest the command. A pasted Figma link or a bare node id points at `dtwin pull --node`. Extra words are
   refused instead of ignored. `dtwin my-dir` still pulls into `./my-dir`, and `./name` or an existing folder is always
