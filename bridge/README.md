@@ -360,14 +360,18 @@ causes apart, marks each check ✓ / ! / ✗, and gives the one next step:
 
 ```
 dtwin doctor            # exit code 1 if a check is ✗, or if the plugin check could not run; a note (!) is not a failure
-dtwin doctor --wait 30  # wait longer for the plugin to connect (default 10s; it retries every second)
+dtwin doctor --wait 30  # wait up to 30s for the plugin to connect (default 10s; it retries every second)
 dtwin doctor --json     # { ok, checks: [{ id, title, status, detail, next, skipped }] }
 ```
 
 `ok` is false when a check is ✗ **or** `skipped` (a check that could not run — the plugin probe while something
 else holds the port, or before a token exists — is a ! marked `skipped: true`, since nothing it would have verified was).
 
-Once a plugin connects, the probe can run up to ~6.5 s past `--wait`: the bridge's settle (so a second
+When `dtwin serve` or the MCP server holds the bridge, doctor asks it about the plugin and answers at once. With `--wait`
+it asks again every second until a plugin connects or the time is up. It stops early, with a ✗, if the daemon stops
+meanwhile.
+
+On a bridge of doctor's own, once a plugin connects, the probe can run up to ~6.5 s past `--wait`: the bridge's settle (so a second
 open file is seen), then each file's `hello` (so it is named).
 
 1. **Bun** version against this package's `engines.bun` (≥ 1.4.2).

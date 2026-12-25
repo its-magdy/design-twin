@@ -21,7 +21,7 @@
 //     probe bridge; the one server-core helper doctor needs, daemonRowStalenessNote, lives in staleness.ts.
 //
 //   dtwin doctor            # human report; exit 1 if a check is ✗, or could not run
-//   dtwin doctor --wait 30  # wait longer for the plugin to connect (default 10s)
+//   dtwin doctor --wait 30  # wait longer for the plugin to connect (default 10s; none when a daemon holds the bridge)
 //   dtwin doctor --json     # { ok, checks: [{ id, title, status, detail, next, skipped }] }
 
 import fs from "node:fs";
@@ -51,7 +51,7 @@ import { exitCli } from "./stdio.ts";
 import { readSettings } from "./settings.ts";
 import type { BridgeSettings, SettingsResult } from "./settings.ts";
 import { bridgeObserver, probePlugin, probePort } from "./bridge-observer.ts";
-import type { BadToken, BridgeObserver, PortProbe } from "./bridge-observer.ts";
+import type { BadToken, BridgeObserver, DaemonWait, PortProbe } from "./bridge-observer.ts";
 import { presence } from "./presence.ts";
 import { pasteToken, pickClient, runPlugin } from "./hints.ts";
 
@@ -436,22 +436,41 @@ function checkProject(cwd: string, now: number = Date.now(), env: NodeJS.Process
 // environment the warnings read. A suite passes fakes.
 export interface RunOptions {
   cwd?: string;
+  /** The seconds asked for with --wait. Absent: OWN_WAIT_SEC on a bridge of doctor's own, and a daemon is asked once. */
   waitSec?: number;
   onCheck?: (c: Check) => void;
-  onWait?: (sec: number) => void;
+  /** `on`: whose bridge the wait is on. */
+  onWait?: (sec: number, on: "own" | "daemon") => void;
   settings: SettingsResult;
   observer: (settings: BridgeSettings) => BridgeObserver;
   token?: TokenStatus;
   env?: NodeJS.ProcessEnv;
 }
 
+// How long doctor's own bridge waits when --wait is not given: the plugin has only just been given something to connect
+// to. A daemon was there before doctor, so without --wait its answer now is the answer.
+const OWN_WAIT_SEC = 10;
+
+// The plugin check after waiting on a daemon that had no plugin (bridge-observer.ts awaitDaemon).
+function checkDaemonWait(w: DaemonWait, waitSec: number): Check {
+  if (w.status) return checkDaemonPlugin(w.status, waitSec);
+  const lost = w.port.free
+    ? "the daemon stopped while doctor was waiting for a plugin"
+    : w.port.holder === "http"
+      ? `the daemon stopped while doctor was waiting for a plugin, and another program took its port (${w.port.detail ?? "an HTTP server"})`
+      : `no plugin connected within ${waitSec}s, and the daemon no longer answers`;
+  return fail("plugin", "Figma plugin", lost, "run doctor again: it looks afresh at who holds the bridge");
+}
+
 // The plugin check when a daemon holds the bridge: its view IS the answer — no second bridge needed (or possible).
 // Status is `ok` unless a connected client is running a stale plugin bundle — that demotion is independent of, and
 // composes with, the shadowed-token classification, which reads the plugin check's status to decide whether the
 // token warning is real.
-function checkDaemonPlugin(st: DaemonStatusView): Check {
+// `waited`: the seconds a plugin was waited for (none: the daemon was asked once).
+function checkDaemonPlugin(st: DaemonStatusView, waited?: number): Check {
   if (!st.pluginConnected) {
-    return fail("plugin", "Figma plugin", "the daemon is running, but no plugin is connected to it", `${runPlugin}; if its window says the token is wrong, ${pasteToken}`);
+    return fail("plugin", "Figma plugin", waited ? `the daemon is running, but no plugin connected to it within ${waited}s` : "the daemon is running, but no plugin is connected to it",
+      `${runPlugin}; if its window says the token is wrong, ${pasteToken}${waited ? "" : "; `--wait 30` waits for it"}`);
   }
   // daemonRowStalenessNote: staleness.ts, not server-core — see connectedDetail's comment
   const c = connectedDetail(st.clients, "connected (through the daemon)");
@@ -462,7 +481,7 @@ function checkDaemonPlugin(st: DaemonStatusView): Check {
   return { id: "plugin", title: "Figma plugin", status: stale ? "warn" : "ok", detail: c.detail, ...(c.next ? { next: c.next } : {}) };
 }
 
-async function run({ cwd = process.cwd(), waitSec = 10, onCheck, onWait, settings, observer, token, env = process.env }: RunOptions): Promise<Report> {
+async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, observer, token, env = process.env }: RunOptions): Promise<Report> {
   const checks: Check[] = [];
   const add = (...cs: Check[]) => { for (const c of cs) { checks.push(c); if (onCheck) onCheck(c); } };
   // A package.json without `engines.bun` reads as null — checkBun then reports the range as unreadable.
@@ -494,20 +513,29 @@ async function run({ cwd = process.cwd(), waitSec = 10, onCheck, onWait, setting
     // The file the effective token is read from (none for FIGMA_BRIDGE_TOKEN); a token file that cannot be read
     // is still the one the setup points at.
     const tokenFile = s.token.ok ? s.token.resolved.path : (env.FIGMA_BRIDGE_TOKEN_FILE || null);
-    add(checkDaemon(st, s.port, seen.refused, sharedTokenNote(tokenFile, env.USERPROFILE || os.homedir())));
+    const tokenNote = sharedTokenNote(tokenFile, env.USERPROFILE || os.homedir());
+    add(checkDaemon(st, s.port, seen.refused, tokenNote));
+    const daemonAt = checks.length - 1;
     add(checkPort(s.port, seen.port, st, env.FIGMA_BRIDGE_PORT));
 
     if (st) {
       viaDaemon = true;
-      pluginCheck = checkDaemonPlugin(st);
+      if (waitSec && !st.pluginConnected) {
+        if (onWait) onWait(waitSec, "daemon");
+        const waited = await look.awaitDaemon(waitSec * 1000);
+        // The report says who is on the daemon now, not before the wait (a streamed line has said that already).
+        if (waited.status) checks[daemonAt] = checkDaemon(waited.status, s.port, null, tokenNote);
+        pluginCheck = checkDaemonWait(waited, waitSec);
+      } else pluginCheck = checkDaemonPlugin(st);
     } else if ("heldBy" in seen) {
       pluginCheck = checkPlugin({ skipped: `port ${s.port} is held by something else, and probing it would disturb it`, ...(seen.heldBy === "websocket" ? { next: "if that is the MCP server, ask Claude Code to call figma_status — it reports the plugin connection" } : {}) });
     } else if (s.token.ok && s.token.resolved.source === "ephemeral") {
       // ✗, not a note: with no token here and no daemon holding one, nothing can connect until init has run.
       pluginCheck = { ...checkPlugin({ skipped: "there is no token yet, and doctor never creates one", next: "run `dtwin init`, paste the token into the plugin, then run doctor again" }), status: "fail" };
     } else {
-      if (onWait) onWait(waitSec);
-      pluginCheck = checkPlugin(await look.watch(waitSec * 1000), waitSec);
+      const sec = waitSec ?? OWN_WAIT_SEC;
+      if (onWait) onWait(sec, "own");
+      pluginCheck = checkPlugin(await look.watch(sec * 1000), sec);
     }
     add(pluginCheck);
   }
@@ -538,7 +566,7 @@ function verdict(report: Report): string {
 }
 
 async function main(argv: string[]): Promise<void> {
-  let waitSec = 10;
+  let waitSec: number | undefined;
   let json = false;
   const usage = "Usage: dtwin doctor [--wait <seconds>] [--json]";
   for (let i = 0; i < argv.length; i++) {
@@ -546,7 +574,7 @@ async function main(argv: string[]): Promise<void> {
     if (a === undefined) continue; // cannot happen: i < argv.length
     if (a === "--json") json = true;
     else if (a === "--help" || a === "-h") {
-      console.log("dtwin doctor [--wait <seconds>] [--json]\n\n  Checks the whole setup and says what to do next: Bun version, bridge token, daemon, port,\n  whether the Figma plugin can connect (and whether it has the right token), and the project in\n  the current directory. Changes nothing: no token is created, no file is written.\n  --wait N   seconds to wait for the plugin to connect (default 10; it retries every second); once it has,\n             up to ~6.5 s more so every open file is seen and named\n  --json     machine output: { ok, checks: [{ id, title, status, detail, next, skipped }] }\n\n  Exit code 1 when a check is ✗, or when the plugin check could not run (the port is held by another program);\n  the last line says which. Any other note (!) is not a failure.");
+      console.log("dtwin doctor [--wait <seconds>] [--json]\n\n  Checks the whole setup and says what to do next: Bun version, bridge token, daemon, port,\n  whether the Figma plugin can connect (and whether it has the right token), and the project in\n  the current directory. Changes nothing: no token is created, no file is written.\n  --wait N   seconds to wait for the plugin to connect (default 10; it retries every second); once it has,\n             up to ~6.5 s more so every open file is seen and named. When `dtwin serve` or the MCP server\n             holds the bridge, doctor asks it once, and waits for a plugin only if you give --wait\n  --json     machine output: { ok, checks: [{ id, title, status, detail, next, skipped }] }\n\n  Exit code 1 when a check is ✗, or when the plugin check could not run (the port is held by another program);\n  the last line says which. Any other note (!) is not a failure.");
       exitCli(0);
     } else if (a === "--wait" || a.startsWith("--wait=")) {
       const v = a === "--wait" ? argv[++i] : a.slice("--wait=".length);
@@ -558,11 +586,14 @@ async function main(argv: string[]): Promise<void> {
   // The settings, read once: the observer and every check below see the same ones.
   const settings = readSettings();
   const deps = { settings, observer: bridgeObserver };
-  const report = await run(json ? { waitSec, ...deps } : {
+  const wait = ifDefined("waitSec", waitSec);
+  const report = await run(json ? { ...wait, ...deps } : {
     ...deps,
-    waitSec,
+    ...wait,
     onCheck: (c) => console.log(formatCheck(c)),
-    onWait: (sec) => console.log(`… waiting up to ${sec}s for the Figma plugin to connect, then a few seconds more for every open file to say its name (run it in Figma now; --wait 0 skips)`),
+    onWait: (sec, on) => console.log(on === "daemon"
+      ? `… waiting up to ${sec}s for the Figma plugin to connect to the daemon (run it in Figma now)`
+      : `… waiting up to ${sec}s for the Figma plugin to connect, then a few seconds more for every open file to say its name (run it in Figma now; --wait 0 skips)`),
   });
   console.log(json ? JSON.stringify(report, null, 2) : "\n" + verdict(report));
   // exitCode, not exit(): let stdout drain (a piped --json would otherwise be cut short).

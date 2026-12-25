@@ -774,11 +774,12 @@ export async function stopLegacy(at: DaemonAddress): Promise<string | null> {
 // a large export may take a moment to read it — the budget the separate request after a __ping used to get.
 const STATUS_TIMEOUT_MS = 5000;
 
-/** The live daemon's own __status, or null when none is running at `at` — one connection: the __status is the probe. */
-export async function status(at: DaemonAddress): Promise<DaemonStatusView | null> {
+/** The live daemon's own __status, or null when none is running at `at` (or none answered within `timeoutMs`) — one
+ *  connection: the __status is the probe. */
+export async function status(at: DaemonAddress, timeoutMs = STATUS_TIMEOUT_MS): Promise<DaemonStatusView | null> {
   const a = lookup(at);
   if (!a) return null;
-  const { held, reply } = await ask(a.sock, a.auth, "__status", STATUS_TIMEOUT_MS);
+  const { held, reply } = await ask(a.sock, a.auth, "__status", timeoutMs);
   if (held !== "live" || !reply) return null;
   if (!reply.ok) throw new Error(reply.error);
   // `daemon: true` is checked, the rest is read as optional (a daemon from an OLDER bridge may omit newer

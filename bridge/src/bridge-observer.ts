@@ -16,6 +16,9 @@
 //             committed, so a token nobody saved is never minted to disk), for up to `waitMs`, then closed —
 //             { via: "own", clients, badToken, expected }, or { error } when it could not be opened (the port taken
 //             since holder() looked, too: openBridge's held-port error, never server-core's exit).
+//   awaitDaemon()  only after holder() said daemon: ask that daemon (`dtwin serve`, or the MCP server) for its status
+//             again, once a second, until a plugin is on it or `waitMs` is over. One small question at a time, on a
+//             connection of its own, which the daemon answers itself: its plugins and other clients see nothing.
 //
 // doctor.run takes an observer as a dependency (a suite passes a fake) and only words what it says.
 import net from "node:net";
@@ -24,6 +27,8 @@ import type { DaemonStatusView } from "./daemon.ts";
 import type { BridgeSettings } from "./settings.ts";
 import { daemonSide, openBridge } from "./bridge-holder.ts";
 import { errMsg } from "./errmsg.ts";
+import { systemClock } from "./clock.ts";
+import type { Clock } from "./clock.ts";
 import type { Bridge, ClientRow } from "./server-core.ts";
 
 /** probePort()'s answer: the port free, or what kind of thing holds it. */
@@ -48,10 +53,18 @@ export type OwnView =
   | { via: "own"; clients: ClientRow[]; badToken: BadToken | null; expected: string | null }
   | { error: string };
 
+/** How the wait on a daemon ended: its last status (a plugin on it, or none in time), or no daemon answering any more
+ *  and what the port probe said then. */
+export type DaemonWait =
+  | { status: DaemonStatusView }
+  | { status: null; port: PortProbe };
+
 export interface BridgeObserver {
   holder(): Promise<Holding>;
   /** Only when holder() said `free`. Always closes what it opened. */
   watch(waitMs: number): Promise<OwnView>;
+  /** Only when holder() said `daemon`, with no plugin on it. */
+  awaitDaemon(waitMs: number): Promise<DaemonWait>;
 }
 
 /** The real observer, for `settings` (read once, at the entry). */
@@ -70,7 +83,52 @@ export function bridgeObserver(settings: BridgeSettings): BridgeObserver {
       return { heldBy: port.holder ?? "unknown", ...(port.detail !== undefined ? { detail: port.detail } : {}), port, refused };
     },
     watch: (waitMs) => probePlugin(settings, waitMs),
+    awaitDaemon(waitMs) {
+      const side = daemonSide(settings);
+      return awaitDaemonPlugin({ status: (ms) => side.status(ms), port: () => probePort(settings.port) }, waitMs);
+    },
   };
+}
+
+// How often a daemon is asked again, and how often once a plugin is there but has not said its file name yet.
+const DAEMON_POLL_MS = 1000;
+const NAME_POLL_MS = 250;
+// How long a connected plugin gets to name its file (its `hello` comes a beat after the socket; an old build never
+// sends one). This, too, may run past the wait.
+const NAME_GRACE_MS = 2000;
+// One status question's budget: a busy daemon may be slow to read it, but near the end of the wait it is cut short,
+// so a daemon that hangs cannot hold doctor much past its limit.
+const ASK_MAX_MS = 5000;
+const ASK_MIN_MS = 1000;
+
+/** The wait behind awaitDaemon, over `look` (the daemon's status, the port) and a clock. A daemon that does not answer
+ *  is not taken for gone at once: it may be busy, or another MCP server may be taking the bridge over. The wait ends
+ *  early only when two looks in a row find no daemon and the port free or held by a plain HTTP server. */
+export async function awaitDaemonPlugin(
+  look: { status(timeoutMs: number): Promise<DaemonStatusView | null>; port(): Promise<PortProbe> },
+  waitMs: number, clock: Clock = systemClock,
+): Promise<DaemonWait> {
+  const end = clock.now() + waitMs;
+  let nameBy: number | null = null; // set while a plugin is connected but not named
+  let gone = 0;
+  for (;;) {
+    const left = (nameBy ?? end) - clock.now();
+    await new Promise<void>((r) => { clock.after(Math.min(nameBy === null ? DAEMON_POLL_MS : NAME_POLL_MS, Math.max(0, left)), r); });
+    const budget = Math.min(ASK_MAX_MS, Math.max(ASK_MIN_MS, end - clock.now()));
+    const status = await look.status(budget).catch(() => null);
+    if (!status) {
+      nameBy = null;
+      const port = await look.port();
+      gone = port.free || port.holder === "http" ? gone + 1 : 0;
+      if (gone >= 2 || clock.now() >= end) return { status: null, port };
+      continue;
+    }
+    gone = 0;
+    if (!status.pluginConnected) nameBy = null;
+    else if ((status.clients ?? []).every((c) => c.identified !== false)) return { status };
+    else nameBy ??= clock.now() + NAME_GRACE_MS;
+    if (clock.now() >= (nameBy ?? end)) return { status };
+  }
 }
 
 // Is the port free, and if not, what kind of thing holds it? Binds 127.0.0.1 as the bridge does, then lets go at once.

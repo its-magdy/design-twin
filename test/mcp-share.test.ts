@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import type { ChildProcess } from "node:child_process";
-import { startMcp } from "./children.ts";
+import { DTWIN, startChild, startMcp } from "./children.ts";
+import { fakePlugin } from "./fake-plugin.ts";
 import * as daemon from "../bridge/src/daemon.ts";
 import { addressAt } from "./bridge-settings.ts";
 import { check, report } from "./assert.ts";
@@ -54,6 +55,21 @@ void (async () => {
   b.send({ method: "notifications/initialized" });
   b.send({ id: 2, method: "tools/call", params: { name: "figma_list_clients", arguments: {} } });
   check("a tool call through the shared bridge answers", await until(() => b.reply(2)) && /Nothing connected/.test(b.reply(2) ?? ""));
+  // `dtwin doctor --wait` while an MCP server holds the bridge (#404): it asked once and failed at once. The plugin
+  // dials only when doctor says it is waiting, so nothing here depends on how long doctor takes to start.
+  const docDir = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-share-doctor-"));
+  const doc = startChild([DTWIN, "doctor", "--wait", "120"], { cwd: docDir, env });
+  check("doctor --wait says it waits on the running bridge", await doc.waitFor(/waiting up to 120s .* to connect to the daemon/, 20_000, { stream: "stdout" }));
+  const plugin = fakePlugin(8789, { token: env.FIGMA_BRIDGE_TOKEN, hello: { instanceId: "fig-1", file: "Sample App" } });
+  await plugin.opened;
+  check("…and ends when a plugin joins, naming its file, long before the limit",
+    await until(() => doc.exit(), 30_000) && /^. Figma plugin: connected \(through the daemon\): Sample App/m.test(doc.stdout()));
+  doc.kill();
+  plugin.stop();
+  b.send({ id: 4, method: "tools/call", params: { name: "figma_status", arguments: {} } });
+  check("…leaving both sessions as they were", await until(() => b.reply(4)) && a.code === undefined && b.code === undefined);
+  fs.rmSync(docDir, { recursive: true, force: true });
+
   a.proc.kill();
   await until(() => a.code !== undefined || a.proc.killed);
   await sleep(500);
