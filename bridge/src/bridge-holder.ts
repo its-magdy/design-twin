@@ -54,7 +54,8 @@ export interface DaemonSide {
   refused(): string | null;
   /** the live daemon's connection, or null */
   connect(): Promise<DaemonConnection | null>;
-  status(): Promise<DaemonStatusView | null>;
+  /** `timeoutMs`: how long to wait for its answer (daemon.ts's own budget when absent) */
+  status(timeoutMs?: number): Promise<DaemonStatusView | null>;
   /** throws when a live daemon (or a foreign holder) already has the socket */
   assertNoDaemon(): Promise<string>;
   serve(bridge: DaemonBridge, o: { idleMs: number; signals: boolean; log: (m: string) => void }): Promise<ServeHandle>;
@@ -66,7 +67,7 @@ export function daemonSide(settings: BridgeSettings): DaemonSide {
   return {
     refused: () => daemon.sockProblem(at),
     connect: () => daemon.connect(at),
-    status: () => daemon.status(at),
+    status: (timeoutMs) => daemon.status(at, timeoutMs),
     assertNoDaemon: () => daemon.assertNoDaemon(at),
     serve: (bridge, o) => daemon.serve(bridge, at, o),
   };

@@ -53,6 +53,15 @@ function formatHex(c) {
   const a = Math.round(c.a * 255);
   return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
 }
+function hslRgb(h, s, l) {
+  const hue = (h % 360 + 360) % 360;
+  const f = (n) => {
+    const k = (n + hue / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 1e12) / 1e12;
+  };
+  return [f(0), f(8), f(4)];
+}
 
 // design-to-code/color.ts
 var HEX = /^#?([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
@@ -80,11 +89,19 @@ var CH_OR_NONE = `(?:${CH}|none)`;
 var legacy = (ch) => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
 var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
 var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
+var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
+var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
 var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
 var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
+var DEGREES = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]];
+var degreesOf = (x) => {
+  const unit = DEGREES.find(([u]) => x?.endsWith(u));
+  return x !== void 0 && unit ? Number(x.slice(0, -unit[0].length)) * unit[1] : comp(x, 1);
+};
 function parseCssColor(v) {
   if (typeof v !== "string") return null;
   const t = v.trim().toLowerCase();
@@ -95,6 +112,13 @@ function parseCssColor(v) {
   if (rgb) {
     const ch = (x) => clamp(comp(x, 255), 255);
     const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const hsl = HSL_LEGACY.exec(t) ?? HSL_MODERN.exec(t);
+  if (hsl) {
+    const sl = (x) => clamp(comp(x, 100), 100) / 100;
+    const [r, g, b] = hslRgb(degreesOf(hsl[1]), sl(hsl[2]), sl(hsl[3]));
+    const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
   const ok = OK.exec(t);

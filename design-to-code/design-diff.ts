@@ -49,6 +49,7 @@ import type {
 import { bag, isJsonObject } from "./types.ts";
 import type { VariableValue } from "./types.ts";
 import { extensionOverrides } from "./variable-resolve.ts";
+import { KEY_TAG_LEN } from "./token-naming.ts";
 import { isLayerFile, isScreenExport, screenRoots } from "./export-shape.ts";
 import { brief, diffScreens, fieldDiffs, same } from "./screen-diff.ts";
 import { readJsonFile } from "./catalog-input.ts";
@@ -83,7 +84,52 @@ import { runCli, runSync } from "./proc.ts";
 // A rename is a change of its own, and only that: an alias names its target and an extension its collection, so both
 // are read through the renames before their values are compared. Not compared: what is derived (`tier`) or says where
 // the record was read (`remote`, `publish`, `collectionKey`).
+//
+// Brands (extended collections) repeat names as well. Where either export has several of one name, their overrides are
+// labelled and compared by key; one brand of a name on each side is one brand by its name, whatever key it has (an
+// export without keys, a brand that was made again).
 const TOKEN_IGNORED = new Set(["values", "extensions", "key", "collection", "collectionKey", "tier", "remote", "publish"]);
+/** One value the token diff compares: `id` pairs it with the other export's, `label` is only what the report prints. */
+interface ModeValue { id: string; label: string; value: VariableValue }
+/** Reads a variable's values: its own modes, then each brand's overrides as "<brand> / <mode>", the brand by today's
+ *  name (`nameNow`: key -> name). */
+function modeValuesReader(oldDoc: TokensDoc, newDoc: TokensDoc, nameNow: ReadonlyMap<string, string>): (v: Variable) => ModeValue[] {
+  const nameOf = (name: string, key: string | undefined): string => nameNow.get(key ?? "") ?? name;
+  const keys = new Map<string, Set<string>>(), shared = new Set<string>();
+  for (const doc of [oldDoc, newDoc]) {
+    const here = new Map<string, Set<string>>();
+    const add = (name: string, key: string | undefined): void => { if (key) getOrInit(here, nameOf(name, key), () => new Set<string>()).add(key); };
+    for (const c of doc.collections || []) if (c.extended) add(c.name, c.key);
+    for (const v of doc.variables || []) {
+      const keyless = new Set((v.extensions || []).filter((e) => !e.collectionKey).map((e) => e.collection));
+      for (const e of v.extensions || []) {
+        add(e.collection, e.collectionKey);
+        // One variable never holds one brand twice: a keyed and a keyless row there are two brands.
+        const name = nameOf(e.collection, e.collectionKey);
+        if (e.collectionKey && keyless.has(name)) shared.add(name);
+      }
+    }
+    for (const [name, ks] of here) {
+      if (ks.size > 1) shared.add(name);
+      for (const k of ks) getOrInit(keys, name, () => new Set<string>()).add(k);
+    }
+  }
+  const shortKey = (name: string, key: string): string => {
+    let n = KEY_TAG_LEN; // more when a same-named brand's key starts with those too
+    while (n < key.length && [...(keys.get(name) || [])].some((k) => k !== key && k.startsWith(key.slice(0, n)))) n++;
+    return key.slice(0, n);
+  };
+  return (v) => [
+    ...Object.entries(v.values || {}).map(([mode, value]) => ({ id: JSON.stringify([mode]), label: mode, value })),
+    ...extensionOverrides(v).map(({ extension: e, mode, value }) => {
+      const key = e.collectionKey, name = nameOf(e.collection, key);
+      if (key && shared.has(name)) return { id: JSON.stringify([name, key, mode]), label: `${name} (key ${shortKey(name, key)}…) / ${mode}`, value };
+      // Brands with one name and no key are told apart by their place, overriding or not.
+      const at = key ? 0 : (v.extensions || []).filter((x) => !x.collectionKey && x.collection === e.collection).indexOf(e);
+      return { id: JSON.stringify([name, at, mode]), label: `${name}${at ? ` (${at + 1})` : ""} / ${mode}`, value };
+    }),
+  ];
+}
 function diffTokens(oldDoc: TokensDoc, newDoc: TokensDoc): TokensDiff {
   const idOf = (v: Variable): string => (typeof v.key === "string" && v.key ? "k:" + v.key : "n:" + JSON.stringify([v.collection || "", v.name]));
   const keyed = (doc: TokensDoc): Map<string, Variable> => new Map((doc.variables || []).map((v): [string, Variable] => [idOf(v), v]));
@@ -115,15 +161,17 @@ function diffTokens(oldDoc: TokensDoc, newDoc: TokensDoc): TokensDiff {
   const renamed = renamedVariables([...A.values()], [...B.values()]);
   const newCollection = new Map((newDoc.collections || []).flatMap((c): Array<[string, string]> => c.key ? [[c.key, c.name]] : []));
   const renamedCollections = new Set((oldDoc.collections || []).flatMap((c) => { const n = c.key ? newCollection.get(c.key) : undefined; return n !== undefined && n !== c.name ? [JSON.stringify([c.name, n])] : []; }));
+  const modeValues = modeValuesReader(oldDoc, newDoc, newCollection);
+  const byId = (vals: ModeValue[]): Record<string, VariableValue> => Object.fromEntries(vals.map((m) => [m.id, m.value]));
   const changed: TokensDiff["changed"] = [];
   for (const [k, b] of B) {
     const pk = pairs.get(k); // every paired B id maps to an A id
     const a = pk !== undefined ? A.get(pk) : null;
     if (!a) continue;
-    // An extended collection's overrides diff like modes of their own: "<collection> / <mode>".
-    const valuesOf = (v: Variable): Record<string, VariableValue> => ({ ...v.values, ...Object.fromEntries(extensionOverrides(v).map((o) => [`${newCollection.get(o.extension.collectionKey ?? "") ?? o.extension.collection} / ${o.mode}`, o.value])) });
-    const av = renameAliases(valuesOf(a), renamed), bv = valuesOf(b);
-    const modes = [...new Set([...Object.keys(av), ...Object.keys(bv)])].filter((m) => !same(av[m], bv[m]));
+    const was = modeValues(a), is = modeValues(b);
+    const av = renameAliases(byId(was), renamed), bv = byId(is);
+    const labels = new Map([...was, ...is].map((m) => [m.id, m.label]));
+    const modes = [...labels].filter(([id]) => !same(av[id], bv[id]));
     const fields: FieldDiff[] = [];
     // (a collection renamed as a whole is reported once, below)
     if (a.collection !== b.collection && !renamedCollections.has(JSON.stringify([a.collection, b.collection]))) fields.push(...fieldDiffs("collection", a.collection, b.collection, "tokens"));
@@ -131,7 +179,7 @@ function diffTokens(oldDoc: TokensDoc, newDoc: TokensDoc): TokensDiff {
     for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
       if (!TOKEN_IGNORED.has(key)) fields.push(...(key === "scopes" ? fieldDiffs(key, scopesOf(a), scopesOf(b), "tokens") : fieldDiffs(key, bag(a)[key], bag(b)[key], "tokens")));
     }
-    if (modes.length || fields.length) changed.push({ name: label(b), ...ifDefined("collection", b.collection), ...ifDefined("key", b.key), modes: modes.map((m) => ({ mode: m, before: brief(av[m]), after: brief(bv[m]) })), fields });
+    if (modes.length || fields.length) changed.push({ name: label(b), ...ifDefined("collection", b.collection), ...ifDefined("key", b.key), modes: modes.map(([id, mode]) => ({ mode, before: brief(av[id]), after: brief(bv[id]) })), fields });
   }
   // A new or renamed MODE changes every themed token at once, yet no single variable says so.
   // Collections too are keyed by key where there is one: the same export holds TWO collections called

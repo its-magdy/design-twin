@@ -84,6 +84,8 @@ bun test/ui.test.ts                   # expect: all checks pass, exit 0 — the 
                                        # the relay wired in, and that the committed ui.html is what its sources build to
 bun test/plugin-relay.test.ts         # expect: all checks pass, exit 0 — the plugin's half of the bridge protocol
                                        # (figma-plugin/src/relay.ts), each translation main thread <-> socket on its own
+bun test/renamed-file.test.ts         # expect: all checks pass, exit 0 — a file renamed while connected: the plugin
+                                       # says its new name, and listings, --client and pasted links go by it
 bun test/cross-check.test.ts          # expect: all checks pass, exit 0 — the JOIN between a screen and the
                                        # design system: a duplicated file that re-keys every collection, a catalog
                                        # covering 0% of the screen, token names that collide on different values,
@@ -404,6 +406,7 @@ Paint/Text/Effect/Grid style system, plus custom animation styles), `components.
 seeds `design/components.json`. Verify it finds your mappings and fills `component`/`source`/`nodeId` without
 clobbering hand-authored fields, and that it warns about each Code Connect file it could not understand.
 Put a conflict marker in `design/components.json` and run it again: it must refuse, exit 2 and leave the file as it was.
+Do the same with a mapped component's entry written as text (`"Button": "src/Button.tsx"`): it must also name the entry.
 
 ---
 
