@@ -240,6 +240,25 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const pitch = parseFloat(style.getPropertyValue("line-height")) || z.height;
     return lines + Math.min(empty, Math.max(0, Math.round((z.top - a.top) / pitch) + 1 - lines));
   };
+  // the place after the last character drawn in `nodes` before `at` (null: none is)
+  const inkBefore = (nodes: readonly PageNode[], at: { node: PageNode; offset: number }): { node: PageNode; offset: number } | null => {
+    let end: { node: PageNode; offset: number } | null = null;
+    // true: `at` is reached
+    const read = (n: PageNode, shown: boolean): boolean => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", length = (n === at.node ? v.slice(0, at.offset) : v).trimEnd().length;
+        if (shown && length) end = { node: n, offset: length };
+        return n === at.node;
+      }
+      if (n.nodeType !== 1) return false;
+      const s = getComputedStyle(n as PageElement);
+      if (s.getPropertyValue("display").trim() === "none") return false;
+      const own = shown && parseFloat(s.getPropertyValue("opacity")) !== 0;
+      return Array.from(n.childNodes).some((c) => read(c, own && (c.nodeType !== 3 || visible(s))));
+    };
+    nodes.some((n) => read(n, true));
+    return end;
+  };
   // a Range over `nodes` (siblings, `style` their parent's): its box and its lines, the empty ones between them too
   // (`at`: only the part before, or from, that place)
   const rangeBox = (nodes: readonly PageNode[], style: PageStyle, at: { node: PageNode; offset: number } | null = null, before = false): { rect: WalkRect; lines: number } | null => {
@@ -252,7 +271,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const head = edgeText(first, last, false), tail = edgeText(last, first, true);
     if (head) range.setStart(head, (head.nodeValue || "").search(/\S/));
     if (tail) range.setEnd(tail, (tail.nodeValue || "").trimEnd().length);
-    if (at && before) range.setEnd(at.node, at.offset);
+    // up to its last character: the line break and the spaces that start the next line have a box at that line's start
+    const end = at && before ? inkBefore(nodes, at) || at : null;
+    if (end) range.setEnd(end.node, end.offset);
     else if (at) range.setStart(at.node, at.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;

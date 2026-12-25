@@ -229,6 +229,8 @@ async function cases(browser: Browser): Promise<void> {
         ["…in an inline element of its own", `${block}one\nmore <span style="white-space:pre">two\nthree</span>`, "", [["Head", 0, 24], ["one more two\nthree", 24, 48]]],
         ["…beside an icon", `${icon}one\n    two`, "white-space:pre", [["one\ntwo", 0, 48]]],
         ["…beside an icon, back under it", `${icon}one\ntwo\nthree`, "white-space:pre", [["one", 0, 24], ["two\nthree", 24, 48]]],
+        ["…the line back under it indented by less than the icon", `${icon}one\n two\n three`, "white-space:pre", [["one", 0, 24], ["two\nthree", 24, 48]]],
+        ["…a line of spaces before that line", `${icon}<b>one</b>\n   \n<i>two</i>`, "white-space:pre", [["one", 0, 24], ["two", 48, 24]]],
         ["…a part of it hidden, no block", `one\ntwo<span style="opacity:0">gone</span>`, "white-space:pre", [["one\ntwo", 0, 48]]],
         // no line more than the page draws
         ["none: ordinary text", `${block}one\n  two\nthree`, "", [["Head", 0, 24], ["one two three", 24, 24]]],
@@ -243,6 +245,8 @@ async function cases(browser: Browser): Promise<void> {
         const got = all(r).flatMap((q) => (q.n.text !== undefined && q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 ? [[q.n.text, q.y - i * 200, q.n.box?.h] as const] : []));
         check(`${what} (${JSON.stringify(got)})`, got.length === want.length && want.every(([t, y, h], k) => got[k]?.[0] === t && near(got[k][1], y, 1) && got[k][2] === h));
       }
+      const one = all(r).filter((q) => q.n.text === "one" && q.x !== null);
+      check(`a first line beside the icon starts after it, as wide as its letters (${JSON.stringify(one.map((q) => [q.x, q.n.box?.w]))})`, one.length === 3 && one.every((q) => near(q.x ?? undefined, 20, 1) && near(q.n.box?.w, 36)));
       // its box is its longest line's width: Figma must not wrap that line, however long the text
       const log = Array.from({ length: 200 }, (_, i) => `line ${i} of a log`).join("\n");
       const l = await capture(`<pre style="margin:0">${block}${log}</pre>`);

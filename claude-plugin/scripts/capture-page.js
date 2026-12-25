@@ -835,6 +835,23 @@ function walkCapture(input) {
     const pitch = parseFloat(style.getPropertyValue("line-height")) || z.height;
     return lines + Math.min(empty, Math.max(0, Math.round((z.top - a.top) / pitch) + 1 - lines));
   };
+  const inkBefore = (nodes, at2) => {
+    let end = null;
+    const read = (n, shown) => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", length = (n === at2.node ? v.slice(0, at2.offset) : v).trimEnd().length;
+        if (shown && length) end = { node: n, offset: length };
+        return n === at2.node;
+      }
+      if (n.nodeType !== 1) return false;
+      const s = getComputedStyle(n);
+      if (s.getPropertyValue("display").trim() === "none") return false;
+      const own2 = shown && parseFloat(s.getPropertyValue("opacity")) !== 0;
+      return Array.from(n.childNodes).some((c) => read(c, own2 && (c.nodeType !== 3 || visible(s))));
+    };
+    nodes.some((n) => read(n, true));
+    return end;
+  };
   const rangeBox = (nodes, style, at2 = null, before = false) => {
     const first = nodes[0], last = nodes[nodes.length - 1];
     if (!first || !last) return null;
@@ -844,7 +861,8 @@ function walkCapture(input) {
     const head = edgeText(first, last, false), tail = edgeText(last, first, true);
     if (head) range.setStart(head, (head.nodeValue || "").search(/\S/));
     if (tail) range.setEnd(tail, (tail.nodeValue || "").trimEnd().length);
-    if (at2 && before) range.setEnd(at2.node, at2.offset);
+    const end = at2 && before ? inkBefore(nodes, at2) || at2 : null;
+    if (end) range.setEnd(end.node, end.offset);
     else if (at2) range.setStart(at2.node, at2.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
