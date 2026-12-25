@@ -114,6 +114,7 @@ esac
     const exists = step("v0.4.0", "false", 1);
     check(`the release exists: the step passes and only looks (${exists.calls.join(" | ")})`,
       exists.code === 0 && exists.calls.length === 1 && exists.calls[0]?.startsWith("release view v0.4.0 --repo owner/repo ") === true);
+    check("a failed lookup is never taken for an existing release: create decides", none.calls.length === 2 && none.calls[0]?.startsWith("release view ") === true);
     const failed = step("v0.4.0", "", 1);
     check("the lookup and create both fail: the step fails", failed.code === 1 && created(failed.calls).length === 1);
     const draft = step("v0.4.0", "true", 1);

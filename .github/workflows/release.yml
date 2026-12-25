@@ -208,7 +208,8 @@ jobs:
 
       # The CHANGELOG.md entry preflight checked, then GitHub's generated list of merged PRs after it. Safe to re-run: a
       # release already published for the tag is left as it is (its notes may have been edited since), so the Homebrew job
-      # still follows. Anything else, a lookup that fails or a draft included, goes on to create, whose failure fails the job.
+      # still follows. Anything else, a lookup that fails or a draft included, goes on to create, whose failure fails the job:
+      # GitHub refuses a second published release for a tag, so this step passes only once the release is out.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
