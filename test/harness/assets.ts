@@ -2,6 +2,7 @@
 // and the source-image container format.
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
+import { diffScreens } from "../../design-to-code/screen-diff.ts";
 import type { FakeNode } from "../fake-figma.ts";
 import { gate, settle, type Case } from "./helpers.ts";
 import { world } from "./scene.ts";
@@ -97,6 +98,68 @@ export const cases: Case[] = [{
     ok("[NOASSETS-SHAPE] the counter matches the exports that would REALLY have happened (1, not 2)",
       iconSkipped.screen.manifest.assetsSkipped === 1);
     ok("[NOASSETS-SHAPE] no assetSkipped flag leaks into a normal run", nNode.assetSkipped === undefined);
+  },
+}, {
+  name: "[NOASSETS-NOAREA] a graphic that draws nothing is the same node with and without --no-assets",
+  async run() {
+    // --no-assets was asked before "does this draw anything", so an icon frame with no width or height was a leaf there
+    // while the normal pull walked into it: design-diff then listed its layers as removed.
+    let renders = 0;
+    const glyph = (id: string, more: Partial<FakeNode> = {}): FakeNode => ({ ...iconVec(0), id, name: "glyph " + id,
+      exportAsync: async () => { renders++; return `<svg id="${id}"/>`; }, ...more });
+    const iconFrame = (id: string, w: number, h: number, children: FakeNode[], more: Partial<FakeNode> = {}): FakeNode => ({ type: "FRAME", name: "icon/" + id, visible: true, id,
+      width: w, height: h, children, findOne: () => null, exportAsync: async () => { renders++; return `<svg id="${id}"/>`; }, ...more });
+    const unpainted = [{ type: "SOLID", visible: false, color: { r: 0, g: 0, b: 0 } }];
+    const sheet = (noWidthKids: FakeNode[]): FakeNode => ({ type: "FRAME", name: "Sheet", visible: true, id: "na:0", width: 100, height: 100,
+      exportAsync: async () => new Uint8Array([137, 80, 78, 71]), children: [
+        iconFrame("na:w", 0, 16, noWidthKids),
+        iconFrame("na:h", 16, 0, [glyph("na:h1"), iconFrame("na:h2", 0, 0, [glyph("na:h3")])]),
+        iconFrame("na:e", 0, 0, []),
+        iconFrame("na:hid", 0, 16, [glyph("na:hid1")], { visible: false }),
+        iconFrame("na:asset", 0, 200, [glyph("na:asset1")], { name: "Mark", isAsset: true }),
+        iconFrame("na:ok", 24, 24, [glyph("na:ok1"), glyph("na:ok2")]),
+        glyph("na:line", { type: "LINE", height: 0 }),
+        glyph("na:union", { type: "BOOLEAN_OPERATION", fills: unpainted, strokes: [], children: [glyph("na:union1")] }),
+      ] });
+    const both = (): FakeNode[] => [glyph("na:w1"), glyph("na:w2")];
+    const w = world({ selection: [sheet(both())] });
+    const pull = async (skipAssets: boolean) => {
+      renders = 0;
+      const { screen, assets } = await w.api.collectSelection({ css: false, ...(skipAssets ? { skipAssets } : {}) });
+      return { screen, assets, renders };
+    };
+    const kid = (r: Awaited<ReturnType<typeof pull>>, id: string) => must(r.screen.nodes[0]?.children?.find((n) => n.id === id), id);
+    const ids = (r: Awaited<ReturnType<typeof pull>>, id: string): string => (kid(r, id).children ?? []).map((n) => n.id).join();
+
+    const full = await pull(false), lean = await pull(true);
+    for (const [id, want] of [["na:w", "na:w1,na:w2"], ["na:h", "na:h1,na:h2"], ["na:hid", "na:hid1"], ["na:asset", "na:asset1"], ["na:union", "na:union1"], ["na:e", ""], ["na:line", ""]] as const) {
+      ok(`${id}: the normal pull has its layers (${want || "none"})`, ids(full, id) === want);
+      ok(`${id}: …and so does --no-assets (got ${ids(lean, id) || "none"})`, ids(lean, id) === want);
+      ok(`${id}: …with no assetSkipped mark: no render was skipped`, kid(lean, id).assetSkipped === undefined && kid(full, id).assetSkipped === undefined);
+    }
+    ok("the two pulls have the same number of nodes", full.screen.manifest.nodes === lean.screen.manifest.nodes);
+    ok(`both count the same 8 graphics that draw nothing (got ${full.screen.manifest.assetsSkippedInvisible}, ${lean.screen.manifest.assetsSkippedInvisible})`,
+      full.screen.manifest.assetsSkippedInvisible === 8 && lean.screen.manifest.assetsSkippedInvisible === 8);
+    for (const [label, a, b] of [["normal, then --no-assets", full, lean], ["--no-assets, then normal", lean, full]] as const) {
+      const d = diffScreens(a.screen, b.screen);
+      ok(`${label}: nothing is added, removed or changed (got ${JSON.stringify(d.summary)})`, !d.added.length && !d.removed.length && !d.changed.length);
+    }
+
+    // The ordinary icon beside them is what it was: one file, or one marked leaf.
+    ok("an ordinary icon is one file in a normal pull", typeof kid(full, "na:ok").asset === "string" && !kid(full, "na:ok").children);
+    ok("…and one marked leaf with --no-assets", kid(lean, "na:ok").assetSkipped === true && !kid(lean, "na:ok").children);
+    // 8 real renders: w1 w2 h1 h3 asset1 ok union1, + the hidden na:hid1, which is skipped by the flag here.
+    ok(`--no-assets renders nothing and counts each render it skipped (got ${lean.renders} renders, ${lean.screen.manifest.assetsSkipped} skipped, ${full.renders} in a normal pull)`,
+      lean.renders === 0 && full.renders === 7 && lean.screen.manifest.assetsSkipped === 8);
+    ok("…and its note is still there", lean.screen.manifest.warnings.some((x) => x.startsWith("--no-assets: 8 node(s)")));
+    ok("neither pull failed an asset", full.screen.manifest.assetsFailed === 0 && lean.screen.manifest.assetsFailed === 0);
+
+    // A layer really deleted from the zero-width frame is still reported, whichever side skipped the assets.
+    w.figma.currentPage.selection = [sheet([glyph("na:w1")])];
+    for (const [label, a, b] of [["normal, then --no-assets", full, await pull(true)], ["--no-assets, then normal", lean, await pull(false)]] as const) {
+      const d = diffScreens(a.screen, b.screen);
+      ok(`${label}: the deleted layer is the one removal (got ${d.removed.map((n) => n.id).join()})`, d.removed.map((n) => n.id).join() === "na:w2" && !d.added.length);
+    }
   },
 }, {
   name: "asset NAMING and DEDUPE",

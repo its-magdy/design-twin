@@ -5460,27 +5460,25 @@
         iconLike = false;
       }
     }
-    if ((policy === "none" || r.reads.skipAssets) && (isVector || iconLike || hasImage)) {
-      if (policy !== "none") stats.assetsSkipped++;
+    const graphic = isVector || iconLike || hasImage;
+    if (policy === "none" && graphic) return { skipped: true };
+    if ((isVector || iconLike) && paintsNothing(node, isVector, fills)) {
+      stats.assetsSkippedInvisible++;
+      return void 0;
+    }
+    if (r.reads.skipAssets && graphic) {
+      stats.assetsSkipped++;
       return { skipped: true };
     }
-    if (hidden2 && (isVector || iconLike || hasImage)) {
-      if ((isVector || iconLike) && paintsNothing(node, isVector, fills)) {
-        stats.assetsSkippedInvisible++;
-        return void 0;
-      }
+    if (hidden2 && graphic) {
       stats.assetsHidden++;
       return { skipped: "hidden" };
     }
-    if (isVector || iconLike || hasImage) {
+    if (graphic) {
       checkCancelled();
       progress("assets", { nodes: stats.nodes, assets: r.assets.length });
     }
     if (isVector || iconLike) {
-      if (paintsNothing(node, isVector, fills)) {
-        stats.assetsSkippedInvisible++;
-        return void 0;
-      }
       let svg = null;
       let reason = "empty/invalid SVG";
       try {

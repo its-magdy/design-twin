@@ -292,6 +292,9 @@ list of merged PRs.
   - Moving a whole frame on the canvas is no longer a change, and icons are no longer listed as removed when one of the
     two pulls used `--no-assets`. A warning names them, since a redrawn one would not show. A
     layer pulled on its own from inside another frame gets a warning with its old and new position instead.
+  - The layers inside an icon frame with no width or no height are no longer listed as removed, or as added, when one of
+    the two pulls used `--no-assets`: that pull left them out. The same goes for a boolean group with no visible paint.
+    Update the Figma plugin; the first diff against an older `--no-assets` pull still lists them as added.
 - `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - `variables.json` has one `hygiene` line for how many of its variables come from a published library, with the count of

@@ -308,7 +308,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   `components.local.json`; `design-to-code/get-component.ts` follows the pointer. Neither `drift-lint.ts` nor
   `map-bootstrap.ts` reads the detail files. Flag off, the catalog is unchanged.
 - **Assets and renders:** vector/image export rules are under **Assets** above. Invisible or zero-area vectors
-  are skipped before `exportAsync` and counted as `assetsSkippedInvisible`, not failures; a genuine export
+  and zero-area icon frames are skipped before `exportAsync` and counted as `assetsSkippedInvisible`, not
+  failures, and `--no-assets` asks this first too, so both pulls walk into the same layers; a genuine export
   failure falls back to `geometry {fills,strokes,w,h}` from `fillGeometry`/`strokeGeometry` (not
   `vectorPaths`, which Figma documents as incomplete); `isAsset` is OR'd into the icon heuristic. Image
   source bytes are exported once per hash (asset `kind:"source"`), and the image-fill PNG export uses
