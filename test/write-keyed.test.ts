@@ -8,7 +8,8 @@ import path from "node:path";
 import { check, report } from "./assert.ts";
 import { loadSpecFiles, MAX_SPEC_FILE_BYTES } from "../bridge/src/spec-file.ts";
 import { checkPatch } from "../bridge/src/patch-spec.ts";
-import { ownSpec, planUpdate, type OldNode } from "../bridge/src/tree-diff.ts";
+import { canonical, ownSpec, planUpdate, type OldNode } from "../bridge/src/tree-diff.ts";
+import { matcher } from "../bridge/src/tree-match.ts";
 import { MAX_KEY_LENGTH, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { writeOpError, writeOpPreview } from "../bridge/src/commands.ts";
@@ -325,6 +326,52 @@ console.log("\nwhich child is which (#285):");
   check("handles added to the same spec: nothing changes but what is stored", step.is === "#0,#1" && step.updates.length + step.builds.length + step.removals.length + step.unsure.length === 0 && step.stamps.length === 2);
   const after = plan(named, [t("Address", { handle: "phone" })], [1]);
   check("…then the handle says which", after.is === "#1" && after.unsure.length === 0 && after.removals.join() === "#0");
+}
+
+console.log("\nmany frames nested in each other (#416):");
+{
+  /** `levels` frames with no name around one text, with a second text beside each frame. */
+  const nest = (levels: number, text: string, beside = ""): TreeNodeSpec => {
+    let s: TreeNodeSpec = { text };
+    for (let i = 0; i < levels; i++) s = { children: beside ? [{ text: `${beside} ${i}` }, s] : [s] };
+    return { key: "n", children: [s] };
+  };
+  // Twice as long for each level more before: 25 levels took seconds, and the deepest a spec may be would never end. So the
+  // deeper ones are planned only when these were quick.
+  const timed = (was: TreeNodeSpec, now: TreeNodeSpec, edit: (o: OldNode<string>) => void = () => {}) => { const o = old(was); edit(o); const t0 = performance.now(); return { p: planUpdate(o, now), ms: performance.now() - t0 }; };
+  const some = timed(nest(25, "Hello"), nest(25, "Good evening"));
+  check(`25 levels, the text changed: planned at once (${Math.round(some.ms)} ms)`, some.ms < 1000);
+  check("…only the text is updated, every frame kept", some.p.kept.length === 27 && some.p.updates.length === 1 && some.p.updates[0]?.set?.text === "Good evening" && some.p.builds.length + some.p.removals.length + some.p.unsure.length === 0);
+  if (some.ms < 1000) {
+    const deep = timed(nest(38, "Hello", "Step"), nest(38, "Good evening", "Step"), (o) => { let n = o; while (n.children.length) n = n.children[n.children.length - 1] as OldNode<string>; n.edited = true; });
+    check(`38 levels with a text beside each, the innermost changed by hand: planned at once, all kept (${Math.round(deep.ms)} ms)`,
+      deep.ms < 1000 && deep.p.kept.length === 78 && deep.p.builds.length + deep.p.removals.length + deep.p.unsure.length === 0 && deep.p.byPlace.length === 1);
+  } else check("38 levels: not run, as 25 took too long", false);
+
+  // A layer's id says what the whole text of it and all below it said: the same for the same layers, old or new, and never
+  // for two that differ. Random trees of few values, so that many are alike, some with text that looks like an id or JSON.
+  let seed = 416;
+  const random = (n: number): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor((seed / 4294967296) * n); };
+  const texts = ["0", "1", "[0]", "[0,1]", '"', '\\"', ""];
+  const make = (depth: number): TreeNodeSpec => {
+    if (depth === 0 || random(3) === 0) return { text: texts[random(texts.length)] as string };
+    return { ...(random(4) === 0 ? { name: "0" } : {}), ...(random(5) === 0 ? { opacity: 0.5 } : {}), children: Array.from({ length: random(4) }, () => make(depth - 1)) };
+  };
+  let reads = 0;
+  const m = matcher((s) => { reads++; return ownSpec(s) as Record<string, unknown>; }, canonical);
+  const byText = new Map<string, number>(), byId = new Map<number, string>();
+  let wrong = 0, seen = 0, alike = 0;
+  const see = (text: string, id: number): void => {
+    seen++;
+    if (byText.has(text)) alike++;
+    if ((byText.get(text) ?? id) !== id || (byId.get(id) ?? text) !== text) wrong++;
+    byText.set(text, id); byId.set(id, text);
+  };
+  const seeNew = (s: TreeNodeSpec): void => { see(canonical(s.text === undefined ? { ...s, children: s.children ?? [] } : s), m.ofNew(s).side.whole); (s.children ?? []).forEach(seeNew); };
+  const seeOld = (o: OldNode<string>, s: TreeNodeSpec): void => { see(canonical(s.text === undefined ? { ...s, children: s.children ?? [] } : s), m.ofOld(o).side.whole); o.children.forEach((c, i) => seeOld(c, (s.children ?? [])[i] as TreeNodeSpec)); };
+  for (let i = 0; i < 600; i++) { const s = make(4); if (i % 2) seeNew(s); else seeOld(old(s), s); }
+  check(`${seen} random layers, ${alike} of them like an earlier one: the same id exactly when they are the same`, wrong === 0 && alike > 100 && byId.size > 100);
+  check(`…each read once, however many frames it is in (${reads})`, reads === seen);
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

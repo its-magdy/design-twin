@@ -31,8 +31,9 @@ type Say = (v: unknown) => string;
 /** Whether the designer changed `o`, or a layer below it, by hand. */
 export const editedIn = <T>(o: OldNode<T>): boolean => o.edited === true || o.children.some(editedIn);
 
-/** One child on either side, with what it is compared by. */
-interface Side { spec: TreeNodeSpec; kind: string; fields: Map<string, string>; whole: string; words: Map<string, number>; count: number }
+/** One child on either side, with what it is compared by. `whole`: the id of everything it says, itself and below; two sides of
+ *  one matcher have the same id exactly when they say the same. */
+interface Side { spec: TreeNodeSpec; kind: string; fields: Map<string, string>; whole: number; words: Map<string, number>; count: number }
 
 const kindOf = (s: TreeNodeSpec): string => nodeKind(s) || "FRAME";
 /** Everything a spec node says in words, itself and below: enough of it to tell two apart. */
@@ -53,17 +54,28 @@ function bigrams(text: string): { words: Map<string, number>; count: number } {
   return { words, count: t.length - 1 };
 }
 
-function matcher(fieldsOf: Fields, say: Say) {
+/** What tells the layers of one old tree and one new one apart, for every `matchChildren` of the two: each is read once,
+ *  however many frames it is in. The trees must not change meanwhile. */
+export type Matcher = ReturnType<typeof matcher>;
+export function matcher(fieldsOf: Fields, say: Say) {
+  // One table for the old and the new layers. A layer's children go into its text by their ids, never by their own text:
+  // that would be escaped again, and so double, at every level.
+  const ids = new Map<string, number>();
+  const idOf = (text: string): number => { let x = ids.get(text); if (x === undefined) { x = ids.size; ids.set(text, x); } return x; };
   const side = (s: TreeNodeSpec, kids: readonly Side[], said: readonly string[]): { side: Side; text: string } => {
     const f = fieldsOf(s);
     const fields = new Map<string, string>();
     for (const k of Object.keys(f)) if (f[k] !== undefined) fields.set(k, say(f[k]));
     const text = wordsOf(s, said);
-    const whole = JSON.stringify([kindOf(s), [...fields].sort((a, b) => (a[0] < b[0] ? -1 : 1)), say(s.propRefs), kids.map((k) => k.whole)]);
+    const whole = idOf(JSON.stringify([kindOf(s), [...fields].sort((a, b) => (a[0] < b[0] ? -1 : 1)), say(s.propRefs), kids.map((k) => k.whole)]));
     return { side: { spec: s, kind: kindOf(s), fields, whole, ...bigrams(text) }, text };
   };
-  const ofNew = (s: TreeNodeSpec): { side: Side; text: string } => { const kids = (s.children || []).map(ofNew); return side(s, kids.map((k) => k.side), kids.map((k) => k.text)); };
-  const ofOld = <T>(o: OldNode<T>): { side: Side; text: string } => { const kids = o.children.map(ofOld); return side(o.spec, kids.map((k) => k.side), kids.map((k) => k.text)); };
+  type Read = ReturnType<typeof side>;
+  const read = new Map<object, Read>();
+  const once = (n: object, make: () => Read): Read => { let x = read.get(n); if (x === undefined) { x = make(); read.set(n, x); } return x; };
+  const over = (s: TreeNodeSpec, kids: readonly Read[]): Read => side(s, kids.map((k) => k.side), kids.map((k) => k.text));
+  const ofNew = (s: TreeNodeSpec): Read => once(s, () => over(s, (s.children || []).map(ofNew)));
+  const ofOld = <T>(o: OldNode<T>): Read => once(o, () => over(o.spec, o.children.map((c) => ofOld(c))));
   return { ofNew, ofOld };
 }
 
@@ -147,7 +159,7 @@ function align(rows: number, cols: number, worth: (i: number, j: number) => numb
 
 /** Pair the new children `news` with the old `olds` (in the file's order). An old child with a handle pairs only by it (a
  *  new spec that gives a node a handle pairs it with an old one that had none). */
-export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly TreeNodeSpec[], fieldsOf: Fields, say: Say): Matches<T> {
+export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly TreeNodeSpec[], m: Matcher): Matches<T> {
   const of: Array<number | null> = news.map(() => null);
   const used = new Set<number>();
   const unsure: Matches<T>["unsure"] = [];
@@ -173,7 +185,6 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
   const freeNew = (): number[] => news.map((_, j) => j).filter((j) => of[j] === null);
   if (!freeOld().length || !freeNew().length) return done();
 
-  const m = matcher(fieldsOf, say);
   const os = new Map<number, Side>(), ns = new Map<number, Side>();
   for (const i of freeOld()) os.set(i, m.ofOld(old(i)).side);
   for (const j of freeNew()) ns.set(j, m.ofNew(news[j] as TreeNodeSpec).side);
@@ -183,8 +194,8 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
 
   // Identical specs, in order. Of several alike when some went, the ones changed by hand are the last to go; when none did,
   // each keeps its own place.
-  const groups = new Map<string, { olds: number[]; news: number[] }>();
-  const group = (k: string): { olds: number[]; news: number[] } => { let g = groups.get(k); if (!g) { g = { olds: [], news: [] }; groups.set(k, g); } return g; };
+  const groups = new Map<number, { olds: number[]; news: number[] }>();
+  const group = (k: number): { olds: number[]; news: number[] } => { let g = groups.get(k); if (!g) { g = { olds: [], news: [] }; groups.set(k, g); } return g; };
   for (const i of freeOld()) group(O(i).whole).olds.push(i);
   for (const j of freeNew()) group(N(j).whole).news.push(j);
   const alone: number[] = freeOld(), wanted = freeNew();
