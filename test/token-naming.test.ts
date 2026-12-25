@@ -6,7 +6,7 @@
 import { toCSS, toTailwind } from "../design-to-code/tokens.ts";
 import { toNative } from "../design-to-code/tokens-native.ts";
 import { TW_PREFIX, cssVarName, disambiguated, keyTag, namesToken, nativeIdentifier, requiredCustomProps, tailwindVarName } from "../design-to-code/token-naming.ts";
-import { colorLiterals, enclosingHeads, isDefinitionAt, literalUses, scanText } from "../design-to-code/code-scanner.ts";
+import { colorHits, enclosingHeads, isDefinitionAt, literalUses, scanText } from "../design-to-code/code-scanner.ts";
 import { colorKey } from "../design-to-code/color.ts";
 import { tokens } from "./fixtures.ts";
 import { check, report } from "./assert.ts";
@@ -140,7 +140,7 @@ const files: Array<{ rel: string; text: string; spell: (r: Row) => string[] }> =
 ];
 for (const f of files) {
   const code = [{ rel: f.rel, text: scanText(f.rel, f.text) }];
-  const lits = colorLiterals(code[0]?.text ?? "");
+  const lits = new Map(colorHits(code[0]?.text ?? "").map((h) => [h.key, h.literal]));
   const ok = ROWS.filter((r) => r.hexes.length).every((r) => r.hexes.every((hex) => {
     const lit = lits.get(colorKey(hex) ?? "");
     return lit !== undefined && f.spell(r).every((s) => { const u = literalUses(code, lit, [s]); return u.found && !u.usedIn.length; });

@@ -63,7 +63,7 @@ import type {
   PlanStoredStatus, PlanTokenRow, ScreenDoc,
 } from "./types.ts";
 import { getOrInit } from "./map-util.ts";
-import { arbitraryPx, codeOf, colorLiterals, declaredCustomProps, kindsCompatible, literalUses, moduleImported, projectGraph } from "./code-scanner.ts";
+import { arbitraryPx, codeOf, colorUses, declaredCustomProps, kindsCompatible, literalUses, moduleImported, projectGraph } from "./code-scanner.ts";
 import type { FileText, ProjectGraph } from "./code-scanner.ts";
 import { requiredCustomProps } from "./token-naming.ts";
 import { parsePlanText, recordedEdits, updatePlan } from "./plan-record.ts";
@@ -410,26 +410,21 @@ function checkPlan({ plan, file }: PlanFile, cwd: string, opts?: CheckPlanOption
       `give each its own code token named after its own Figma name (or, if sharing is deliberate, add "acknowledged": "<why>" to the row that shares it)`);
   }
 
-  // BLOCK 1: an unexplained colour literal. One message per LITERAL, however many plan rows resolve it
-  // (a doc comment naming one literal would otherwise raise two problems).
-  const colors = colorLiterals(source);
+  // BLOCK 1: an unexplained colour literal. One message per LITERAL (each spelling of a colour is one), however many plan
+  // rows resolve it (a doc comment naming one literal would otherwise raise two problems).
+  const colors = colorUses(code, colourTokensOf, allowedFiles); // no allow-listed token file, no token's own definition
   const colourHits = new Map<string, { value: PlanTokenRow["value"]; tokens: string[]; where: string[] }>();
   for (const row of live) {
     if (!hasToken(row) || String(row.kind).toLowerCase() !== "color") continue;
     const h = colorKey(row.value);
-    const lit = h && colors.get(h);
-    if (!h || !lit || isAllowed(row, lit)) continue;
-    // Name only files that USE the literal — not an allow-listed token file, not a file
-    // where every occurrence is a token's own definition line.
-    const e = getOrInit(colourHits, lit, () => ({ value: row.value, tokens: [], where: uses(lit, colourTokensOf(h)).usedIn }));
-    if (e.where.length && !e.tokens.includes(row.codeToken)) e.tokens.push(row.codeToken);
+    for (const [lit, where] of (h && colors.get(h)) || []) {
+      if (isAllowed(row, lit)) continue;
+      const e = getOrInit(colourHits, lit, () => ({ value: row.value, tokens: [], where }));
+      if (!e.tokens.includes(row.codeToken)) e.tokens.push(row.codeToken);
+    }
   }
   for (const [lit, e] of colourHits) {
-    // A block must name where the literal is used. No such file means every occurrence is a
-    // definition or allow-listed — nothing to fix, so nothing to block on.
-    const where = e.where;
-    if (!where.length) continue;
-    blocking.push(`raw colour ${lit} in ${where.join(", ")}, but the plan resolved ${String(e.value)} to token ${e.tokens.map((t) => `'${t}'`).join(" / ")} — use the token, not the literal (comments, prose strings ` +
+    blocking.push(`raw colour ${lit} in ${e.where.join(", ")}, but the plan resolved ${String(e.value)} to token ${e.tokens.map((t) => `'${t}'`).join(" / ")} — use the token, not the literal (comments, prose strings ` +
       `and non-source files such as .svg are not scanned). A value that must stay literal goes in allowedLiterals as {"value": "${lit}", "reason": "…"}, matched on the exact value string, or name the file that ` +
       `defines the tokens: {"file": "…", "reason": "…"}`);
   }

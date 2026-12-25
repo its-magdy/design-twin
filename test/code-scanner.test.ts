@@ -6,9 +6,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { arbitraryPx, codeOf, colorLiterals, declaredCustomProps, importsOf, isSourceFile, kindsCompatible, literalUses, projectGraph, scanText } from "../design-to-code/code-scanner.ts";
+import { arbitraryPx, codeOf, colorHits, colorUses, declaredCustomProps, importsOf, isSourceFile, kindsCompatible, literalUses, projectGraph, scanText } from "../design-to-code/code-scanner.ts";
 import { colorKey, formatHex, parseCssColor } from "../design-to-code/color.ts";
 import { check, report } from "./assert.ts";
+
+// Each colour of a text by its key -> the first spelling of it.
+const colorLiterals = (text: string): Map<string, string> => new Map(colorHits(text).reverse().map((h) => [h.key, h.literal]));
 
 console.log("literals:");
 check("colorLiterals reads #hex, 0xAARRGGBB and rgb(), keyed rrggbb+alpha", (() => {
@@ -65,9 +68,42 @@ check("[hsl] any case, and after Tailwind's `_`; another function whose name end
   const c = colorLiterals("color: HSL(0 100% 50%); shadow-[0_1px_2px_hsl(120,100%,50%)] custom-hsl(240, 100%, 50%) toHsl(240, 100%, 50%)");
   return c.get("#ff0000ff") === "HSL(0 100% 50%)" && c.has("#00ff00ff") && c.size === 2;
 })());
-// Only the first spelling of a colour is kept: an hsl() definition above an rgb() use must not hide the use.
-check("[hsl] where one colour is also written as #hex or rgb(), that spelling is still the one reported",
-  colorLiterals("--red: hsl(0 100% 50%); color: rgb(255 0 0)").get("#ff0000ff") === "rgb(255 0 0)" && colorLiterals("--red: hsl(0 100% 50%); color: #f00").get("#ff0000ff") === "#f00");
+// Colours by position (#405). `used` lists every use as "spelling in file"; brand-600 is the one token of the colour.
+const used = (files: Record<string, string>, exempt: string[] = []): string[] =>
+  [...colorUses(Object.entries(files).map(([rel, text]) => ({ rel, text })), () => ["brand-600"], exempt).values()].flatMap((m) => [...m].map(([lit, where]) => `${lit} in ${where.join("+")}`));
+const RED = ["#ff0000", "#FF0000", "#f00", "#ff0000ff", "0xFFFF0000", "rgb(255 0 0)", "rgb(255, 0, 0)", "RGB(255 0 0)", "rgba(100%, 0%, 0%, 1)", "hsl(0 100% 50%)", "HSL(0 100% 50%)", "oklch(0.628 0.2577 29.23)",
+  "oklch(0.628 0.2577 29.23deg)", "OKLCH(62.8% 0.2577 0.51016rad)", "oklab(0.628 0.2249 0.1258)", "color(srgb 1 0 0)"];
+check("[spelling] every spelling of a colour is read, each occurrence at its own position", (() => {
+  const text = RED.join("; "), hits = colorHits(text);
+  return hits.length === RED.length && hits.every((h, i) => h.key === "#ff0000ff" && h.literal === RED[i] && text.startsWith(h.literal, h.index));
+})());
+check("[spelling] whichever spelling defines the token, a use in any spelling is found, and the definition is not one", RED.every((def) => RED.every((use) => {
+  const u = used({ "theme.css": `:root {\n  --brand-600: ${def};\n}`, "Card.tsx": `style={{ color: '${use}' }}` });
+  return u.join() === `${use} in Card.tsx` || (console.error(`  ${def} defined, ${use} used: ${u.join()}`), false);
+})));
+check("[spelling] a definition and a use of one colour on one line: only the use; two files with one spelling are named together",
+  used({ "a.css": ":root { --brand-600: #f00 } .x { color: #f00; fill: rgb(255 0 0) }", "b.css": ".y { color: #f00 }" }).join() === "#f00 in a.css+b.css,rgb(255 0 0) in a.css");
+check("[spelling] a file in allowedLiterals has no uses, in any spelling", used({ "gen.css": RED.map((s) => `.x { color: ${s} }`).join("\n") }, ["gen.css"]).length === 0);
+check("[spelling] a function written over several lines is a use, named on one line; its definition is not one",
+  used({ "a.css": ".x {\n  color: rgb(\n    255,\n    0,\n    0\n  );\n}" }).join() === "rgb( 255, 0, 0 ) in a.css" && used({ "a.css": ":root {\n  --brand-600: rgb(\n    255 0 0\n  );\n}" }).length === 0);
+check("[names] a call to a longer name is no use, for every colour function",
+  used({ "theme.css": "--brand-600: hsl(0 100% 50%);", "a.scss": "a { color: custom-hsl(0 100% 50%); b: custom-rgb(255, 0, 0); c: toRgb(255, 0, 0); d: x-oklch(0.628 0.2577 29.23); e: background-color(srgb 1 0 0) }" }).length === 0);
+check("[tailwind] `_` is a space inside an arbitrary value: in every colour function, after `#hex`, before the function, in [property:…]", ["bg-[rgb(255_0_0)]", "bg-[rgb(255_0_0_/_100%)]", "hover:bg-[hsl(0_100%_50%)]", "bg-[hsl(0,_100%,_50%)]",
+  "bg-[oklch(0.628_0.2577_29.23deg)]", "bg-[oklab(0.628_0.2249_0.1258)]", "bg-[color(srgb_1_0_0)]", "bg-[color:rgb(255_0_0)]", "shadow-[0_1px_2px_rgb(255_0_0)]", "shadow-[0_1px_2px_rgb(255,0,0)]", "bg-[linear-gradient(#ff0000_0%,white_100%)]",
+  "bg-[linear-gradient(90deg,white_0%,rgb(255_0_0)_100%)]", "[background:0_0_rgb(255_0_0)]", "md:[background:0_0_rgb(255_0_0)]", "grid-cols-[[a]_1fr] bg-[rgb(255_0_0)]"].every((cls) => {
+  const u = used({ "Card.tsx": `<i className="${cls}" />` });
+  return u.length === 1 || (console.error(`  ${cls}: ${u.join()}`), false);
+}));
+check("[tailwind] …and the spelling reported is the one in the code", used({ "Card.tsx": "className='bg-[rgb(255_0_0)]'" }).join() === "rgb(255_0_0) in Card.tsx");
+check("[tailwind] anywhere else `_` is part of a name: my_rgb(…), #fade_in, rgb_255_0_0, an index, a numeric separator",
+  colorHits("my_rgb(255, 0, 0) to_hsl(0 100% 50%) href='#fade_in' '#ff0000_section' rgb_255_0_0 x[my_rgb(255,0,0)] [my_rgb(255,0,0)] rgb(255_0_0) bg-[#x]-my_rgb(255,0,0)").length === 0);
+check("[placeholders] var(), a template placeholder or calc() inside any colour function is no literal", colorHits(["rgb", "hsl", "oklch", "oklab"].flatMap((f) =>
+  [`${f}(var(--x))`, `${f}(var(--a) 0 0)`, `${f}(\${r} 0 0)`, `bg-[${f}(var(--a)_0_0)]`, `bg-[${f}(\${r}_0_0)]`, `${f}(calc(1 + 2) 0 0)`, `${f}(from red a b c)`]).concat("color(srgb var(--r) 0 0)", "color(display-p3 1 0 0)", "Color(red: 1, green: 0, blue: 0)", "color(primary)").join(" ")).length === 0);
+check("[entity] an HTML character (&#8217;) is not a hex colour", colorHits("it&#8217;s &#169;").length === 0);
+check("[oklch] the hue takes any angle unit and none, never a percentage or another unit; oklab() takes no angle", hexes([
+  ["oklch(0.6 0.2 29)", "#de3d30"], ["oklch(0.6 0.2 29deg)", "#de3d30"], ["oklch(0.6 0.2 32.2222grad)", "#de3d30"], ["oklch(0.6 0.2 0.506145rad)", "#de3d30"], ["oklch(60% 50% 0.0805556turn / 50%)", "#de3d3080"], ["oklch(0.6 0.2 -331deg)", "#de3d30"],
+  ["oklch(0.5 0 none)", "#636363"], ["oklch(0.6 0.2 50%)", null], ["oklch(0.6 0.2 29px)", null], ["oklch(0.6 0.2 29 deg)", null], ["oklch(0.6deg 0.2 29)", null], ["oklab(0.6 0.1 0.1deg)", null]]));
+check("[oklch] a negative chroma is 0 and a lightness past 1 is 1, before the conversion", hexes([["oklch(.5 -.1 30)", "#636363"], ["oklch(1.5 0.1 30)", hexOfCss("oklch(1 0.1 30)")]]));
 check("[hsl] a token's own definition line in hsl() is not a use; the same hsl() in a component is", (() => {
   const theme = { rel: "theme.css", text: ":root {\n  --brand-600: hsl(0 100% 50%);\n}" };
   const def = literalUses([theme], "hsl(0 100% 50%)", ["brand-600"]);

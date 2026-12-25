@@ -49,8 +49,9 @@ or, for a plan you will not finish, set `"status"` to `"abandoned"` (or `"awaiti
 be valid JSON, or move it out of `design/plan/`.
 
 It **blocks** on: a raw colour in a source file of `files[]` whose value the plan resolved to a real token (`#hex`,
-`0xFF…`, `rgb()`, `hsl()`; comments, prose strings and `.svg`/`.json` files are not scanned, and a line that *defines* a
-token, e.g. `--color-figma-brand-600: #5B5FC7`, is not a usage), a visible design node with no anchor, — web
+`0xFF…`, `rgb()`, `hsl()`, `oklch()`, `oklab()`, `color(srgb …)`, also with Tailwind's underscores, `bg-[rgb(255_0_0)]`;
+comments, prose strings and `.svg`/`.json` files are not scanned, and a token's own *definition*, e.g.
+`--color-figma-brand-600: #5B5FC7`, is not a usage, though another spelling of that colour elsewhere is), a visible design node with no anchor, — web
 profiles — no `data-dt-node` tag in any plan's files, and a hand edit of `verification.recorded` (above).
 
 The rest warns: merged Figma tokens, missing a11y/coverage evidence, tag coverage below 50%, `[16px]` where a token
@@ -62,7 +63,8 @@ still reuses or anchors it, and an `auditGate` whose `overridden` misses a curre
 empty.
 
 A resolved value that must stay literal goes in `allowedLiterals`: `{"value": "#5B5FC7", "reason": "…"}` (exact
-string, alpha included) or `{"file": "…", "reason": "…"}` for a generated token file.
+string as the block names it, alpha included; another spelling of the colour needs its own entry, unless the value is the
+plan row's) or `{"file": "…", "reason": "…"}` for a generated token file.
 
 ## Run it by hand
 

@@ -63,34 +63,50 @@ export const codeOf = (files: readonly FileText[]): FileText[] => files.filter((
 
 // ================================================================ literals
 
-/** Every raw colour literal in the source, keyed by colorKey ("#rrggbbaa", color.ts) -> the spelling found.
+/** One raw colour literal in a text: its colorKey ("#rrggbbaa", color.ts), its spelling and where it starts.
  *  Alpha is part of the key (live run #25): `#ffffff` and `#ffffff1a` are different colours bound to
  *  different tokens, and folding them together cross-contaminated both directions. */
-export function colorLiterals(source: string): Map<string, string> {
-  const found = new Map<string, string>();
-  const add = (h: string | null, lit: string): void => { if (h && !found.has(h)) found.set(h, lit); };
-  for (const m of source.matchAll(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b/g)) add(colorKey(m[1]), m[0]);
+export interface ColorHit { key: string; literal: string; index: number }
+
+// Is `index` inside a Tailwind arbitrary value, `utility-[…]` or `[property:…]`, where `_` is a space? A class name has no
+// white space, so only the run of text up to `index` is read, back to the bracket that is still open there. Anywhere else
+// `_` is part of a name: `my_rgb(…)`, `#fade_in`.
+function inArbitraryValue(text: string, index: number): boolean {
+  let closed = 0;
+  for (let i = index - 1; i >= 0; i--) {
+    const c = text.charAt(i);
+    if (/\s/.test(c)) return false;
+    if (c === "]") closed++;
+    else if (c === "[" && closed > 0) closed--;
+    else if (c === "[") return text.charAt(i - 1) === "-" || (!/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index)));
+  }
+  return false;
+}
+
+/** Every raw colour literal in one file's text (scanText'd), each occurrence at its own position, in text order. */
+export function colorHits(text: string): ColorHit[] {
+  const hits: ColorHit[] = [];
+  const add = (key: string | null, literal: string, index: number): void => { if (key) hits.push({ key, literal, index }); };
+  // `&#8217;` is an HTML character, not a colour. A `_` after the digits is Tailwind's space (`[linear-gradient(#f00_0%,…)]`) or a name's.
+  for (const m of text.matchAll(/(?<!&)#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?:\b|(?=_))/gi))
+    if (text.charAt(m.index + m[0].length) !== "_" || inArbitraryValue(text, m.index)) add(colorKey(m[1]), m[0], m.index);
   // Compose / Flutter `Color(0xFF5B5FC7)` — AARRGGBB (alpha FIRST), or bare 0xRRGGBB.
-  for (const m of source.matchAll(/\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b/g)) {
+  for (const m of text.matchAll(/\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b/g)) {
     const g = m[1];
     if (g === undefined) continue; // the group is not optional: set whenever the regex matched
     const h = g.toLowerCase();
-    add("#" + (h.length === 8 ? h.slice(2) + h.slice(0, 2) : h + "ff"), m[0]);
+    add("#" + (h.length === 8 ? h.slice(2) + h.slice(0, 2) : h + "ff"), m[0], m.index);
   }
-  // rgb()/rgba() in either CSS syntax, read by color.ts parseCssColor (the probe's own reader); a call it
-  // cannot read (a var(), a template placeholder) is not a literal.
-  for (const m of source.matchAll(/rgba?\([^()]*\)/g)) {
-    const c = parseCssColor(m[0]);
-    if (c) add(colorKey(formatHex(c)), m[0]);
+  // The CSS colour functions, read by color.ts parseCssColor (the probe's own reader); a call it cannot read (a var(), a
+  // template placeholder, another colour space) is not a literal. A longer name (`custom-hsl(`) is another function.
+  for (const m of text.matchAll(/(?<![a-z0-9-])(?:rgba?|hsla?|oklab|oklch|color)\([^()]*\)/gi)) {
+    const spaced = m[0].includes("_"), after = text.charAt(m.index - 1) === "_";
+    if ((spaced || after) && !inArbitraryValue(text, m.index)) continue;
+    const c = parseCssColor(spaced ? m[0].replaceAll("_", " ") : m[0]);
+    // one written over several lines is named on one, as a message and an allowedLiterals value need it
+    if (c) add(colorKey(formatHex(c)), m[0].replace(/\s*\n\s*/g, " "), m.index);
   }
-  // hsl()/hsla(), read the same way. After rgb(), in a loop of its own: only the first spelling of a colour is kept, so an
-  // hsl() token definition must not take the place of an rgb() that is used. A longer name (`custom-hsl(`) is another
-  // function; `_` before it is Tailwind's space (`shadow-[0_1px_hsl(…)]`).
-  for (const m of source.matchAll(/(?<![a-z0-9-])hsla?\([^()]*\)/gi)) {
-    const c = parseCssColor(m[0]);
-    if (c) add(colorKey(formatHex(c)), m[0]);
-  }
-  return found;
+  return hits.sort((a, b) => a.index - b.index);
 }
 
 // Tailwind arbitrary dimensions: the utility PREFIX says which kind the number is (seen in a live run:
@@ -226,39 +242,43 @@ export function isDefinitionAt(file: FileText, index: number, codeToken: string)
   const at = m ? lineStart + m.index + (m[1] ?? "").length : index;
   return !!m && namesToken(m[2] ?? "", codeToken, { stylesheet: isStylesheet(file.rel), enclosing: () => enclosingHeads(file.text, at) });
 }
-// A line is a DEFINITION line for `literal` when EVERY occurrence of it on the line is the value of
-// a declaration of one of `codeTokens` — every plan token that resolves to this literal, not only the
-// row being checked: `--color-surface: #1d1d1f; --color-canvas: #1d1d1f;` defines two tokens that share
-// a value, and neither definition is a "usage" of the other.
-function definesAny(file: FileText, lineStart: number, line: string, literal: string, codeTokens: readonly string[]): boolean {
-  let at = line.indexOf(literal);
-  if (at === -1) return false;
-  while (at !== -1) {
-    const index = lineStart + at;
-    if (!codeTokens.some((t) => isDefinitionAt(file, index, t))) return false;
-    at = line.indexOf(literal, at + literal.length);
-  }
-  return true;
-}
+// An occurrence is a DEFINITION when it is the value of a declaration of one of `codeTokens` — every plan token that resolves
+// to this value, not only the row being checked: `--color-surface: #1d1d1f; --color-canvas: #1d1d1f;` defines two tokens that
+// share a value, and neither definition is a "usage" of the other.
+const isUse = (file: FileText, index: number, codeTokens: readonly string[]): boolean => !codeTokens.some((t) => isDefinitionAt(file, index, t));
 
-/** Where `literal` occurs in `code` (scanText'd source): `found` — in any file; `usedIn` — the files with an occurrence
- *  that is not on a definition line of one of `codeTokens` (every plan token that resolves to this value). A file in
- *  `exempt` (a token file a plan names in allowedLiterals) counts as found, never as a use. */
+/** Where the text `literal` (an arbitrary value, `[16px]`) occurs in `code` (scanText'd source): `found` — in any file; `usedIn` —
+ *  the files with an occurrence that is not the definition of one of `codeTokens`. A file in `exempt` (a token file a plan
+ *  names in allowedLiterals) counts as found, never as a use. Colours go by position instead: colorUses. */
 export function literalUses(code: readonly FileText[], literal: string, codeTokens: readonly string[], exempt: readonly string[] = []): { found: boolean; usedIn: string[] } {
   let found = false;
   const usedIn: string[] = [];
   if (!literal) return { found, usedIn };
   for (const f of code) {
-    if (!f.text.includes(literal)) continue;
+    let at = f.text.indexOf(literal);
+    if (at === -1) continue;
     found = true;
     if (exempt.includes(f.rel)) continue;
-    let lineStart = 0;
-    for (const line of f.text.split("\n")) {
-      if (line.includes(literal) && !definesAny(f, lineStart, line, literal, codeTokens)) { usedIn.push(f.rel); break; }
-      lineStart += line.length + 1;
-    }
+    while (at !== -1 && !isUse(f, at, codeTokens)) at = f.text.indexOf(literal, at + literal.length);
+    if (at !== -1) usedIn.push(f.rel);
   }
   return { found, usedIn };
+}
+
+/** Every raw colour USED in `code` (scanText'd source): colorKey -> each spelling of it -> the files using that spelling. Each
+ *  occurrence is judged where it stands, so a token defined in one spelling never hides a use in another. `codeTokensOf`
+ *  gives the plan tokens that resolve to a colour (a definition of one is no use); `exempt` files are not read. */
+export function colorUses(code: readonly FileText[], codeTokensOf: (key: string) => readonly string[], exempt: readonly string[] = []): Map<string, Map<string, string[]>> {
+  const uses = new Map<string, Map<string, string[]>>();
+  const tokens = new Map<string, readonly string[]>();
+  for (const f of code) {
+    if (exempt.includes(f.rel)) continue;
+    for (const { key, literal, index } of colorHits(f.text)) {
+      if (uses.get(key)?.get(literal)?.includes(f.rel) || !isUse(f, index, getOrInit(tokens, key, () => codeTokensOf(key)))) continue;
+      getOrInit(getOrInit(uses, key, () => new Map<string, string[]>()), literal, () => []).push(f.rel);
+    }
+  }
+  return uses;
 }
 
 /** Every CSS custom property DECLARED in the files (`--color-x:`, lower-cased), comments stripped. */
