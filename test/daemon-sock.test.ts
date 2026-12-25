@@ -110,8 +110,10 @@ const A = (port: number, p: Place = {}): daemon.DaemonAddress => daemon.daemonAd
         c.on("data", daemon.framer((l) => { got.push(l); if (got.length === 3 && !halfClose) c.end(); }));
         // Half-closed once every reply is on its way: the first bytes are here, the rest is still being sent.
         c.on("data", () => { if (first && halfClose) c.end(); first = false; });
+        // A backstop, far above what this takes: a connection the daemon never ends fails the check, not the run.
+        const t = setTimeout(() => { got.length = 0; c.destroy(); }, 30_000);
         c.on("error", reject);
-        c.on("close", () => resolve(got));
+        c.on("close", () => { clearTimeout(t); resolve(got); });
         c.on("connect", () => c.write(requests));
       });
       const whole = (got: string[]): boolean => {
