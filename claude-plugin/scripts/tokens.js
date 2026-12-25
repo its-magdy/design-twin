@@ -3161,9 +3161,8 @@ function toResolver(designSystem, warnings, opts) {
   const groups = /* @__PURE__ */ new Map();
   for (const v of vars) {
     const name = String(v && v.collection || ""), named = plain.get(name) ?? [];
-    const own = named.filter((c) => c.key).length > 1 ? collectionOf(v, named) : void 0;
-    const twin = own?.key ? { collection: own, key: own.key } : void 0;
-    getOrInit(groups, twin ? twin.collection : name, () => ({ name, ...ifDefined("twin", twin), vars: [] })).vars.push(v);
+    const twin = named.filter((c) => c.key).length > 1 ? collectionOf(v, named) : void 0;
+    getOrInit(groups, twin ?? name, () => ({ name, ...ifDefined("twin", twin), vars: [] })).vars.push(v);
   }
   const twinTag = (name, key) => {
     const others = (plain.get(name) ?? []).filter((o) => o.key !== key);
@@ -3202,10 +3201,10 @@ function toResolver(designSystem, warnings, opts) {
   const resolutionOrder = [];
   const modifierRefs = [];
   for (const { name: collName, twin, vars: groupVars } of groups.values()) {
-    const c = twin ? twin.collection : declared.get(collName);
-    const label = twin ? sharedCollectionName(collName, twin.key) : collName || "tokens";
-    const fileBase = fileSlug(twin ? `${collName}-${twinTag(collName, twin.key)}` : label, "tokens");
-    const figma = { collection: collName || null, ...ifDefined("collectionKey", twin?.key) };
+    const c = twin ?? declared.get(collName), twinKey = twin?.key || void 0;
+    const label = twinKey ? sharedCollectionName(collName, twinKey) : collName || "tokens";
+    const fileBase = fileSlug(twinKey ? `${collName}-${twinTag(collName, twinKey)}` : label, "tokens");
+    const figma = { collection: collName || null, ...ifDefined("collectionKey", twinKey) };
     const sub = { ...ifDefined("colorProfile", ds.colorProfile), collections, variables: groupVars };
     const base = buildTree(sub, warn, opts, (v) => baseValue(v, collections), false, plan);
     if (!Object.keys(base).length) continue;

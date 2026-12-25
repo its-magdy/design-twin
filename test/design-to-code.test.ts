@@ -2407,6 +2407,10 @@ await (async () => {
   const loose = toResolver(tokens({ collections: cols, variables: [one, two, num("c", undefined, { D: 5, T: 6 })] }));
   check("[same-name collections] resolver: a variable without a key goes where tokens.css puts it, by its modes", setOf(loose, S2).endsWith(" b,c") && setOf(loose, S1).endsWith(" a"));
 
+  const third = toResolver(tokens({ collections: [...cols, coll(undefined, ["X", "Y"], "Y")], variables: [one, two, num("q", undefined, { X: 1, Y: 2 })] }));
+  check("[same-name collections] resolver: one without a key beside two with keys has the plain name, and its own modes and default",
+    setOf(third, "Spacing") === "tokens/spacing.json q" && shape(third) === JSON.stringify([[S2, "T", ["D", "T"]], ["Spacing", "Y", ["X", "Y"]]]));
+
   // The other side: with nothing to tell apart, no key appears anywhere.
   const NAME = "tokens/spacing.json a,b";
   const plainOnly = (d: Parameters<typeof tokens>[0], want = NAME): boolean => {

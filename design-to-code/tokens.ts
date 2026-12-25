@@ -1162,13 +1162,12 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
     const list = getOrInit(plain, name, () => []);
     if (!c.key || !list.some((o) => o.key === c.key)) list.push(c); // one collection listed twice is one
   }
-  interface Group { name: string; /** the collection and its key, when its name alone does not say which */ twin?: { collection: VariableCollection; key: string }; vars: Variable[] }
+  interface Group { name: string; /** the collection, when its name alone does not say which */ twin?: VariableCollection; vars: Variable[] }
   const groups = new Map<string | VariableCollection, Group>();
   for (const v of vars) {
     const name = String((v && v.collection) || ""), named = plain.get(name) ?? [];
-    const own = named.filter((c) => c.key).length > 1 ? collectionOf(v, named) : undefined;
-    const twin = own?.key ? { collection: own, key: own.key } : undefined;
-    getOrInit(groups, twin ? twin.collection : name, () => ({ name, ...ifDefined("twin", twin), vars: [] })).vars.push(v);
+    const twin = named.filter((c) => c.key).length > 1 ? collectionOf(v, named) : undefined;
+    getOrInit(groups, twin ?? name, () => ({ name, ...ifDefined("twin", twin), vars: [] })).vars.push(v);
   }
   /** A same-named collection's short key for its file names: longer when another's key starts alike (as brandsOf's tag). */
   const twinTag = (name: string, key: string): string => {
@@ -1217,10 +1216,10 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
   const modifierRefs: ResolverRef[] = [];
 
   for (const { name: collName, twin, vars: groupVars } of groups.values()) {
-    const c = twin ? twin.collection : declared.get(collName);
-    const label = twin ? sharedCollectionName(collName, twin.key) : collName || "tokens"; // variables with no collection still need a set name
-    const fileBase = fileSlug(twin ? `${collName}-${twinTag(collName, twin.key)}` : label, "tokens");
-    const figma = { collection: collName || null, ...ifDefined("collectionKey", twin?.key) };
+    const c = twin ?? declared.get(collName), twinKey = twin?.key || undefined; // one without a key keeps the plain name
+    const label = twinKey ? sharedCollectionName(collName, twinKey) : collName || "tokens"; // variables with no collection still need a set name
+    const fileBase = fileSlug(twinKey ? `${collName}-${twinTag(collName, twinKey)}` : label, "tokens");
+    const figma = { collection: collName || null, ...ifDefined("collectionKey", twinKey) };
     const sub: TokensDoc = { ...ifDefined("colorProfile", ds.colorProfile), collections, variables: groupVars };
 
     // Base set: the SAME values toDTCG puts in $value (baseValue), so the two outputs agree by
