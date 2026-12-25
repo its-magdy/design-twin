@@ -855,6 +855,13 @@ function matchSpec(cx: CompareCtx, spec: VerifySpec): { m: MeasuredNode; matched
   }
   if (!m) {
     let why = probeWhy.get(String(spec.nodeId)) ?? "no measurement for this node id";
+    // An image layer whose tagged element is there but hidden is not on screen: not measured, like every other layer (and no
+    // wrapper to fold). Not one the design does not show either, or one that may show only in its hover/focus state.
+    // (An expectation without `wrappers` is an older one: it does not say which layers the design does not show.)
+    if (spec.assetOnly && cx.expectation.wrappers !== undefined && why.startsWith("hidden:") && !spec.unseen && spec.drawnState === undefined) {
+      notMeasured.push({ nodeId: spec.nodeId, name: spec.name, ...ifDefined("path", spec.path), why });
+      return null;
+    }
     const anchor = anchors[spec.nodeId];
     const into = anchor && typeof anchor.foldedInto === "string" && anchor.foldedInto.trim() ? anchor.foldedInto.trim() : null;
     const paint = paintOf(spec);

@@ -21,7 +21,7 @@
 // A component a write makes (figma.createComponent, figma.combineAsVariants) has Figma's property API (fake-figma.ts
 // componentApi): its instances' TEXT and BOOLEAN properties drive the sublayers wired to them, and a VARIANT value
 // switches the instance to that variant.
-import { componentApi, fakeSvgImport, fakeWorld, textRuns, variantValues, type FakeCollection, type FakeNode, type FakeVariable, type Scene, type World } from "../fake-figma.ts";
+import { componentApi, fakeSvgImport, fakeWorld, textRuns, variantPropertiesOf, type FakeCollection, type FakeNode, type FakeVariable, type Scene, type World } from "../fake-figma.ts";
 
 export interface Rgb { r: number; g: number; b: number }
 interface Alias { type: "VARIABLE_ALIAS"; id: string }
@@ -324,7 +324,7 @@ export function canvas(): Canvas {
         if (type === "COMPONENT") {
           n.createInstance = () => makeInstance(n, {});
           n.getInstancesAsync = async () => Object.values(nodes).filter((k) => k.type === "INSTANCE" && k.mainOf === n);
-          Object.defineProperty(n, "variantProperties", { get: () => (n.parent?.type === "COMPONENT_SET" ? variantValues(n.name) : null) });
+          Object.defineProperty(n, "variantProperties", { get: () => variantPropertiesOf(n.name, n.parent) });
         } else Object.defineProperty(n, "defaultVariant", { get: () => n.children?.find((k) => k.type === "COMPONENT") ?? null });
         return n;
       };

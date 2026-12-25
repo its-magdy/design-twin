@@ -11,6 +11,7 @@ import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.t
 import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
 import { feedNow, touchedSince, watchToo } from "./change-feed";
+import { removeVariant } from "./variant-names";
 import { asLeft, guardWith, joined, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE } from "./card-guard";
 import { changedSince, fileValues, type FileValues } from "./review-compare";
 import { readBatch, SHOW_CAP } from "./review-reads";
@@ -976,7 +977,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   for (const [i, t] of trees.targets) {
     const op = list[i];
     if (!op || !t.update) continue;
-    try { orphans.set(i, await orphanWarnings(removalsOf(t.update))); } catch (e) { return fail(i, op, e); }
+    try { orphans.set(i, await orphanWarnings(removalsOf(t.update), t.update.names)); } catch (e) { return fail(i, op, e); }
   }
   // A swap of an instance in a layer about to go is read with an await: before the checks below, which make none.
   try { await stillMains(); } catch (e) {
@@ -1090,9 +1091,11 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
         // not this re-send's to remove, nor to claim (node-lookup.ts); never read.
         if (!inDocument(n)) continue;
         consent();
-        const what = (n.type === "COMPONENT" && n.parent && n.parent.type === "COMPONENT_SET" ? "variant '" : "'") + n.name + "' (" + n.id + ")";
+        const names = t.update.names;
+        const name = (names && names.standIns.get(n)) || n.name;
+        const what = (n.type === "COMPONENT" && n.parent && n.parent.type === "COMPONENT_SET" ? "variant '" : "'") + name + "' (" + n.id + ")";
         const id = n.id;
-        n.remove();
+        removeVariant(n, names);
         fileChanged();
         gone.push(what);
         goneRows.push({ id, deleted: true });

@@ -254,6 +254,11 @@ screens.
     property's default, when every layer that follows it changes alike; else
     it is left, and the stored spec keeps the old value, so the same spec tries again. One they deleted and the spec still declares is
     added again, as a deleted layer is built again. The reply's `warnings`, the dry run and the card say each.
+    A set's variants get their new names in one step, with nothing read between (#435, `variant-names.ts`): while they
+    name different properties, or two have the same values, Figma throws "Component set has existing errors" on every read
+    of the set, its variants and their instances (seen live), which the card's check would take for the designer's edit. A
+    variant that goes has a stand-in name until it is removed, where its own would not go with the new ones. A variant the spec
+    did not make is never renamed: where it would leave the set unreadable, the write is refused.
 12. **Images and icons.** An icon is a component instance. An image is a path on disk (the bridge reads
     the bytes) or a reference to an image already in the file. Never base64 in a spec. As built, an image is a
     paint in any `fills` (or a paint style's `paints`): `{type: "image", file}` or `{type: "image", hash}`. The MCP
