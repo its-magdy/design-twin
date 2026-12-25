@@ -104,7 +104,9 @@ const BUILDS: Record<string, Build> = {
   // an image that fades in late, by a class put on it; images with no tag, one of them hidden; layers the design does not show, not rendered
   images: { untag: ["19"], css: ".n18,.shell{opacity:0;transition:opacity .2s}.n18.on,.shell.on{opacity:1}", s: { 19: "opacity:0", 31: "display:none", 32: "display:none" }, script: "setTimeout(()=>document.querySelectorAll('.n18,.shell').forEach((e)=>e.classList.add('on')),1200)" },
   // the tag on a display: contents element around the image that shows
-  boxless: { untag: ["18"], script: "const i=document.querySelector('.n18'),s=document.createElement('span');s.style.display='contents';s.dataset.dtNode='80:18';i.before(s);s.append(i)" },
+  boxless: { untag: ["18"], script: "const i=document.querySelector('.n18'),s=document.createElement('span');s.style.display='contents';s.dataset.dtNode='80:18';i.before(s);s.attachShadow({mode:'open'}).append(i)" },
+  // …and around one at opacity 0 with a word beside it that shows
+  boxlessGone: { untag: ["18"], s: { 18: "opacity:0" }, script: "const i=document.querySelector('.n18'),s=document.createElement('span');s.style.display='contents';s.dataset.dtNode='80:18';i.before(s);s.append(i);s.insertAdjacentHTML('beforeend','<b style=\"position:absolute\">Go</b>')" },
   // ---- wrong pages
   // an image at opacity 0: itself, by a wrapper, or tagged with the id another screen gives it
   gone: { css: ".shell{opacity:0}", s: { 18: "opacity:0" }, w: { 19: "opacity:0" } },
@@ -182,7 +184,8 @@ check("an image built at opacity 0, itself or by a wrapper, tagged with its own 
   && of("gone").verdict === "incomplete" && of("gone").reasons.some((r) => /^3 of \d+ node spec\(s\) were never measured/.test(r)) && !of("gone").unverifiable.some((id) => id === "80:18" || id === "80:19"));
 check("an image that fades in late is measured; one with no tag, and those the design draws at opacity 0, are held against nobody", clean("images") && !of("images").unverifiable.some((id) => id === "80:18" || id === "I80:34;7:1") && of("images").unverifiable.includes("80:19")
   && ["80:31", "80:33"].every((id) => !of("right").unverifiable.includes(id)));
-check("an image that shows, its tag on a display: contents element around it: unverifiable, not hidden", clean("boxless") && of("boxless").unverifiable.includes("80:18"));
+check("an image that shows, its tag on a display: contents element around it (in its shadow root): unverifiable, not hidden; at opacity 0 in one: not measured", clean("boxless") && of("boxless").unverifiable.includes("80:18")
+  && of("boxlessGone").notMeasured.join(" ") === "80:18");
 check("a faded wrapper with no row: one finding, on it", has("tagged", "2 opacity 1→0.5"));
 check("…untagged: one finding, on the first layer in it; two in one another: their product", has("bare", around("3", "0.5"), around("17", "0.4")));
 check("a layer with nothing else to compare (a gradient) at 50%, or not showing at all", has("tagged", "9 opacity 1→0.5") && has("bare", "9 opacity 1→0"));

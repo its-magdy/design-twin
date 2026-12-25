@@ -167,11 +167,12 @@ const hiddenTag = (id: string, hits: Candidate[]): string => hits.some((c) => c.
   : `hidden: data-dt-node="${id}" is on ${hits.length} element(s), none ${hits.some(tagVisible) ? "showing" : "rendered"} (${hiddenWhy(hits)})`;
 
 /** Why an image layer has no element, when the one that carries its id from another screen (an alias, or the same
- *  component-internal path — asked only where one element and one layer here have it) is hidden. An image is found by its tag alone. */
+ *  component-internal path — asked only where one element and one layer here have it) is rendered but does not show. (One that
+ *  is not rendered, in a closed dialog say, may be another instance's: no proof about this layer.) */
 function hiddenElsewhere(spec: VerifySpec, aliases: string[], pool: MatchPool): string | null {
   const byAlias = aliases.flatMap((a) => pool.byTag.get(a) || []), sfx = idSuffix(spec.nodeId);
   const shared = sfx !== null && [...pool.expectedIds].filter((x) => idSuffix(x) === sfx).length === 1 ? pool.bySuffix.get(sfx) || [] : [];
-  const hits = byAlias.length ? byAlias : shared.length === 1 ? shared : [];
+  const hits = (byAlias.length ? byAlias : shared.length === 1 ? shared : []).filter(tagVisible);
   const dt = hits[0]?.dt;
   return dt == null || hits.some((c) => shows(c, spec)) ? null : hiddenTag(dt, hits.filter((c) => c.dt === dt));
 }

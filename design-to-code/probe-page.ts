@@ -199,6 +199,13 @@ export function collectCandidates(input: CollectInput): CollectOutput {
     return Math.abs(q.width - r.width) <= 8 && Math.abs(q.height - r.height) <= 8
       && (alphaOf(css(parent, "background-color")) > 0 || !/^(none)?$/.test(css(parent, "background-image")) || (parseFloat(css(parent, "border-top-width")) > 0 && alphaOf(css(parent, "border-top-color")) > 0));
   };
+  // does something in this box-less element show: its picture when it holds one, else anything (open shadow roots too)
+  const drawsIn = (el: PageElement): boolean => {
+    const all: PageElement[] = [], add = (e: PageElement): void => { for (const k of [...Array.from(e.shadowRoot?.children ?? []), ...Array.from(e.children)]) { all.push(k); add(k); } };
+    add(el);
+    const pictures = all.filter((e) => /^(img|svg|canvas|object|video)$/i.test(e.tagName));
+    return (pictures.length ? pictures : all).some((e) => e.getClientRects().length > 0 && dt.visible(e) && !faint(e) && !clippedAway(e));
+  };
   const cand = (el: PageElement, withRange: boolean): Candidate => {
     const r = el.getBoundingClientRect();
     let rangeRect: Rect | null = null;
@@ -226,7 +233,7 @@ export function collectCandidates(input: CollectInput): CollectOutput {
         clipped: box && clippedAway(el),
         collapsed: box && emptyClip(el),
         ...(opacity0 && overlays(el) ? { overlay: true as const } : {}),
-        ...(!box && css(el, "display") === "contents" && Array.from(el.querySelectorAll("*")).some((e) => e.getClientRects().length > 0 && dt.visible(e) && !faint(e) && !clippedAway(e)) ? { contents: true as const } : {}),
+        ...(!box && css(el, "display") === "contents" && drawsIn(el) ? { contents: true as const } : {}),
         ariaHidden: el.closest('[aria-hidden="true"]') !== null,
       },
       taggedAncestors: tagged,

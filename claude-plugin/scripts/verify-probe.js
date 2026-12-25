@@ -524,6 +524,17 @@ function collectCandidates(input) {
     const q = parent.getBoundingClientRect();
     return Math.abs(q.width - r.width) <= 8 && Math.abs(q.height - r.height) <= 8 && (alphaOf2(css(parent, "background-color")) > 0 || !/^(none)?$/.test(css(parent, "background-image")) || parseFloat(css(parent, "border-top-width")) > 0 && alphaOf2(css(parent, "border-top-color")) > 0);
   };
+  const drawsIn = (el) => {
+    const all2 = [], add = (e) => {
+      for (const k of [...Array.from(e.shadowRoot?.children ?? []), ...Array.from(e.children)]) {
+        all2.push(k);
+        add(k);
+      }
+    };
+    add(el);
+    const pictures = all2.filter((e) => /^(img|svg|canvas|object|video)$/i.test(e.tagName));
+    return (pictures.length ? pictures : all2).some((e) => e.getClientRects().length > 0 && dt.visible(e) && !faint(e) && !clippedAway(e));
+  };
   const cand = (el, withRange) => {
     const r = el.getBoundingClientRect();
     let rangeRect = null;
@@ -557,7 +568,7 @@ function collectCandidates(input) {
         clipped: box && clippedAway(el),
         collapsed: box && emptyClip(el),
         ...opacity0 && overlays(el) ? { overlay: true } : {},
-        ...!box && css(el, "display") === "contents" && Array.from(el.querySelectorAll("*")).some((e) => e.getClientRects().length > 0 && dt.visible(e) && !faint(e) && !clippedAway(e)) ? { contents: true } : {},
+        ...!box && css(el, "display") === "contents" && drawsIn(el) ? { contents: true } : {},
         ariaHidden: el.closest('[aria-hidden="true"]') !== null
       },
       taggedAncestors: tagged2,
@@ -2364,7 +2375,7 @@ var hiddenTag = (id, hits) => hits.some((c) => c.flags.contents && !c.flags.inCl
 function hiddenElsewhere(spec, aliases, pool) {
   const byAlias = aliases.flatMap((a) => pool.byTag.get(a) || []), sfx = idSuffix(spec.nodeId);
   const shared = sfx !== null && [...pool.expectedIds].filter((x) => idSuffix(x) === sfx).length === 1 ? pool.bySuffix.get(sfx) || [] : [];
-  const hits = byAlias.length ? byAlias : shared.length === 1 ? shared : [];
+  const hits = (byAlias.length ? byAlias : shared.length === 1 ? shared : []).filter(tagVisible);
   const dt = hits[0]?.dt;
   return dt == null || hits.some((c) => shows(c, spec)) ? null : hiddenTag(dt, hits.filter((c) => c.dt === dt));
 }
