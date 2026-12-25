@@ -76,6 +76,21 @@ var VITE_WATCH_IGNORED_NOTE = `With Tailwind v4's automatic source detection, re
 var slashed = (p) => p.split(path.sep).join("/");
 var VERIFY_GITIGNORE_NOTE = `${slashed(VERIFY_DIR)}/ is regenerated on every verify run (measurements, screenshots, reports) \u2014 consider adding \`${slashed(VERIFY_DIR)}/\` to .gitignore; decisions live in ${slashed(PLAN_DIR)}/ and are not affected`;
 
+// bridge/src/screen-shape.ts
+function isIrNode(x) {
+  return isRecord(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
+}
+function isScreenExport(x) {
+  return isRecord(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
+}
+function isLayerFile(x) {
+  return isRecord(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
+}
+var isScreenDoc = /* @__PURE__ */ Object.assign(
+  (x) => isScreenExport(x) || isLayerFile(x) || isIrNode(x),
+  { expected: "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}" }
+);
+
 // bridge/src/read-json.ts
 import fs from "node:fs";
 
@@ -773,19 +788,6 @@ ${usage}`;
 import { parseArgs as parseArgs2 } from "node:util";
 
 // design-to-code/export-shape.ts
-function isIrNode(x) {
-  return isJsonObject(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
-}
-function isScreenExport(x) {
-  return isJsonObject(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
-}
-function isLayerFile(x) {
-  return isJsonObject(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
-}
-function isScreenDoc(x) {
-  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
-}
-isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
 function screenRoots(doc) {
   if (isScreenExport(doc)) return doc.nodes;
   if (isLayerFile(doc)) return [doc.tree];
