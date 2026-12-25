@@ -12,6 +12,9 @@ const frame = (id: string, more: FakeNode = {}): FakeNode => ({ type: "FRAME", n
 const seg = (characters: string, fills: FakeNode[]): FakeNode => ({ characters, fills, fontName: { family: "Inter", style: "Regular" }, fontSize: 12, listOptions: { type: "NONE" }, boundVariables: {} });
 const text = (id: string, segs: FakeNode[]): FakeNode => ({ type: "TEXT", name: "T", id, visible: true, characters: segs.map((s) => String(s.characters)).join(""), width: 50, fontSize: 12,
   fontName: { family: "Inter", style: "Regular" }, fills: segs.length > 1 ? MIXED : must(segs[0], "a segment").fills, getStyledTextSegments: () => segs });
+/** As Figma answers a text recoloured part by part (seen live, #429): the layer keeps `old`, the segments are what shows. */
+const leftover = (id: string, segs: FakeNode[], old: FakeNode[], more: FakeNode = {}): FakeNode => ({ ...text(id, segs), fills: old, ...more });
+const bold = (s: FakeNode): FakeNode => ({ ...s, fontName: { family: "Inter", style: "Bold" } });
 const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
 
 export const cases: Case[] = [{
@@ -24,6 +27,59 @@ export const cases: Case[] = [{
     ok("a run with two colours gives the top one as its colour, and both as its fills", t.runs?.[2]?.font.color === "#00ff00" && t.runs[2].fills?.length === 2);
     const one = await api.serialize(text("ev:2", [seg("x", [solid(1, 0, 0), solid(0, 0, 1), solid(0, 1, 0, { visible: false }), solid(1, 1, 1, { opacity: 0 })])]), 0, false);
     ok(`font.color is the top paint that shows, not a hidden or 0% one (${one.font?.color})`, one.font?.color === "#0000ff");
+  },
+}, {
+  name: "[LEFTOVER] a text recoloured part by part exports the paint that shows, not the layer's old one",
+  async run() {
+    const { api, scene } = world();
+    const read = (n: FakeNode) => api.serialize(n, 0, false);
+    const said = (v: unknown): string => JSON.stringify(v);
+    const grey = solid(0.4, 0.4, 0.4), black = solid(0, 0, 0), red = solid(1, 0, 0);
+    const two = (a: FakeNode[], b: FakeNode[]): FakeNode[] => [seg("one ", a), bold(seg("two", b))];
+    const solidOut = (color: string) => said([{ type: "solid", color }]);
+
+    const t = await read(leftover("lo:1", two([grey], [grey]), [black]));
+    ok(`black, then grey on every part: the layer is grey (${said(t.fills)})`, said(t.fills) === solidOut("#666666") && t.runs?.length === 2 && t.runs.every((r) => r.font.color === "#666666"));
+    const g = await read(leftover("lo:2", two([grey], [grey]), [gradient]));
+    ok(`a gradient, then grey on every part: no gradient left (${said(g.fills)})`, said(g.fills) === solidOut("#666666"));
+    const one = await read(leftover("lo:3", [seg("one two", [grey])], [gradient]));
+    ok("…also when the parts read as one run", one.runs === undefined && said(one.fills) === solidOut("#666666"));
+    const diff = await read(leftover("lo:4", two([grey], [red]), [black]));
+    ok("parts in different colours: the layer states no fill", diff.fills === undefined && diff.runs?.[1]?.font.color === "#ff0000");
+    const painted = await read(leftover("lo:5", two([gradient], [gradient]), [black]));
+    ok("black, then a gradient on every part: the layer has the gradient", painted.fills?.length === 1 && painted.fills[0]?.type === "gradient" && painted.runs?.[0]?.fills?.[0]?.type === "gradient");
+
+    // the old paint's variable and style go with it
+    const varA = Object.keys(scene.variables)[0], varB = Object.keys(scene.variables)[1];
+    const bound = (id: string | undefined): FakeNode => solid(0, 0, 0, { boundVariables: { color: alias(must(id, "a variable")) } });
+    const old = { boundVariables: { fills: [alias(must(varA, "a variable"))] }, fillStyleId: "S:old" };
+    scene.styles["S:old"] = { id: "S:old", name: "Old style" };
+    const raw = await read(leftover("lo:6", two([grey], [grey]).map((s) => ({ ...s, fillStyleId: "" })), [bound(varA)], old));
+    ok(`the old paint's variable and style are not the text's (${said([raw.tokens, raw.styles])})`, raw.tokens?.fills === undefined && raw.styles?.fill === undefined);
+    const nameA = must(scene.variables[must(varA, "a variable")], "it").name;
+    const nameB = must(scene.variables[must(varB, "a second variable")], "it").name;
+    const to = await read(leftover("lo:7", two([bound(varB)], [bound(varB)]).map((s) => ({ ...s, fillStyleId: "" })), [bound(varA)], old));
+    ok(`the variable every part is bound to is (${said(to.tokens)})`, to.tokens?.fills === nameB && to.fills?.[0]?.tokens?.color === nameB);
+    const ranges = { boundVariables: { fills: old.boundVariables.fills, textRangeFills: [alias(must(varA, "a variable")), alias(must(varB, "a second variable"))] } };
+    const some = await read(leftover("lo:12", two([bound(varB)], [grey]), [bound(varA)], ranges)), none = await read(leftover("lo:13", two([grey], [grey]), [bound(varA)], ranges));
+    // two new colours: Figma answers figma.mixed, and still names the old variable, or one part's (seen live, both)
+    const mixedOld = await read({ ...text("lo:14", two([grey], [red])), ...old }), half = await read({ ...text("lo:15", two([bound(varA)], [red])), ...old });
+    ok(`parts in different colours: the layer names no variable, the bound run its own (${said([mixedOld.tokens, half.tokens])})`, mixedOld.fills === undefined && mixedOld.tokens === undefined && half.tokens === undefined && half.runs?.[0]?.tokens?.fills === nameA && half.runs[0].fills === undefined && half.runs[1]?.tokens === undefined);
+    const each = await read(text("lo:16", two([bound(varA)], [bound(varB)])));
+    ok(`parts bound to two variables: each run names its own (${said(each.runs?.map((r) => r.tokens))})`, said(each.runs?.map((r) => r.tokens)) === said([{ fills: nameA }, { fills: nameB }]));
+    ok(`a range variable no part is bound to any more is left out (${said([some.tokens, none.tokens])})`, said(some.tokens) === said({ textRangeFills: nameB }) && none.tokens === undefined);
+
+    // parts that differ only in weight keep the layer's own paint, variable and style
+    const kept = await read(leftover("lo:8", two([bound(varA)], [bound(varA)]).map((s) => ({ ...s, fillStyleId: "S:old" })), [bound(varA)], old));
+    ok(`one colour with a bold word: paint, variable and style stay (${said([kept.fills, kept.tokens, kept.styles])})`,
+      kept.fills?.[0]?.tokens?.color === nameA && kept.tokens?.fills === nameA && kept.styles?.fill === "Old style" && kept.runs?.length === 2);
+    const hid = await read(leftover("lo:9", two([black, solid(1, 0, 0, { visible: false })], [black]), [black]));
+    ok("a hidden paint on one part is no difference", said(hid.fills) === solidOut("#000000"));
+    const unread = await read(leftover("lo:10", [seg("x", [grey])], [black], { getStyledTextSegments: () => { throw new Error("segments"); } }));
+    ok("segments that cannot be read leave the layer's own paint", said(unread.fills) === solidOut("#000000"));
+    const image = { type: "IMAGE", visible: true, imageHash: "h1", scaleMode: "FILL" };
+    const was = await read(leftover("lo:11", two([grey], [grey]), [image], { exportAsync: png }));
+    ok("a text that once had an image is no image asset", was.asset === undefined && was.assetSkipped === undefined && was.runs?.length === 2);
   },
 }, {
   name: "[VALUES] a turned layer keeps its own width and height",

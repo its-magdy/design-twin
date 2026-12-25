@@ -235,12 +235,16 @@ export async function serializeText(node: TextNode | TextPathNode | TextSublayer
         if (fs) r.fillStyle = fs;
         if (bv) r.tokens = bv; // per-run variable bindings (color/size/etc.)
         // `font.color` is one solid. A run painted any other way (a gradient, an image, several paints) says so whole: the
-        // node's own `fills` is figma.mixed here, so this is the only place they are.
+        // node's own `fills` is left out when its parts differ, so this is then the only place they are.
         const paints = isList(s.fills) ? s.fills.filter((p) => p.visible !== false) : [];
         if (paints.length > 1 || paints.some((p) => p.type !== "SOLID")) {
           const fills = await simplifyFills(paints);
           if (fills) r.fills = fills;
         }
+        // The variable of a run's one solid is on the paint, not in the segment's `boundVariables` (seen live, #429).
+        const only = paints.length === 1 ? paints[0] : undefined;
+        const colour = only && only.type === "SOLID" ? await resolveBoundMap(only.boundVariables) : undefined;
+        if (colour && colour.color !== undefined) r.tokens = Object.assign({}, r.tokens, { fills: colour.color });
         // Same mapping as the node-level `font.textWrap`: lowercased, AUTO (the default) omitted.
         if (wrapMixed && typeof s.textWrapStyle === "string" && s.textWrapStyle !== "AUTO") r.textWrap = lower(s.textWrapStyle);
         // Same mapping as the node-level font.paragraphSpacing/paragraphIndent: 0 (the default) omitted.

@@ -2958,13 +2958,13 @@
     const which = at3.map((i) => "`effects[" + i + "].spread`").join(", ");
     if (kind === "TEXT") return which + " is dropped: Figma keeps a shadow's spread only on frames, components, instances and shapes, not on a text";
     const t = isObj4(n.tokens) ? n.tokens : {};
-    const visible = (p) => {
+    const visible2 = (p) => {
       if (!isObj4(p)) return false;
       if (p.opacity === 0) return false;
       const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
       return !(c && c.a === 0);
     };
-    const filled = (Array.isArray(n.fills) ? n.fills.some(visible) : t.fills !== void 0) || isObj4(n.styles) && n.styles.fill !== void 0;
+    const filled = (Array.isArray(n.fills) ? n.fills.some(visible2) : t.fills !== void 0) || isObj4(n.styles) && n.styles.fill !== void 0;
     if (n.clip === true && filled) return null;
     return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
   }
@@ -4879,9 +4879,21 @@
     }
     return nonEmpty(out);
   }
-  async function boundTokens(node) {
+  async function boundTokens(node, left = null) {
     const out = await resolveBoundMap(node.boundVariables) || {};
+    if (left) {
+      const [first2, ...rest] = isList(left.fills) ? [...await paintTokens(left.fills.filter((p) => p.visible !== false))] : [];
+      if (first2 === void 0) delete out.fills;
+      else out.fills = rest.length ? [first2, ...rest] : first2;
+      if (out.textRangeFills !== void 0) {
+        const drawn = await paintTokens(left.drawn), had = out.textRangeFills;
+        const [one, ...more] = (Array.isArray(had) ? had : [had]).filter((n) => drawn.has(n));
+        if (one === void 0) delete out.textRangeFills;
+        else out.textRangeFills = more.length ? [one, ...more] : one;
+      }
+    }
     for (const key of ["fills", "strokes"]) {
+      if (left && key === "fills") continue;
       const paints3 = key === "fills" ? "fills" in node ? node.fills : void 0 : "strokes" in node ? node.strokes : void 0;
       if (out[key] === void 0 || !isList(paints3) || paints3.every((p) => p.visible !== false)) continue;
       const shown4 = await paintTokens(paints3.filter((p) => p.visible !== false));
@@ -4917,10 +4929,11 @@
     ["gridStyleId", "grid"]
     // a frame referencing a shared layout-grid style
   ];
-  async function nodeStyles(node) {
+  async function nodeStyles(node, left = null) {
     const names = await Promise.all(
       STYLE_FIELDS2.map(([field2]) => {
         if (!(field2 in node)) return Promise.resolve(void 0);
+        if (left && field2 === "fillStyleId") return styleName(left.styleId);
         const id = anyProp(node, field2);
         return typeof id === "string" || id === figma.mixed ? styleName(id) : Promise.resolve(void 0);
       })
@@ -5437,11 +5450,11 @@
     }
     return out;
   }
-  async function collectAsset(node, hidden2, policy) {
+  async function collectAsset(node, hidden2, policy, left = null) {
     const r = run();
     const stats = r.stats;
     const isVector = VECTOR_TYPES.has(node.type);
-    const rawFills = "fills" in node ? node.fills : void 0;
+    const rawFills = left ? left.fills : "fills" in node ? node.fills : void 0;
     const fills = Array.isArray(rawFills) ? rawFills : null;
     const kids2 = "children" in node && Array.isArray(node.children) ? node.children : null;
     const hasImage = !!fills && fills.some((f) => f.type === "IMAGE" && f.visible !== false && f.opacity !== 0) && !(kids2 && kids2.length > 0);
@@ -5874,9 +5887,9 @@
   }
 
   // src/node-visuals.ts
-  async function nodePaints(node) {
+  async function nodePaints(node, left = null) {
     const [fills, strokes, effects] = await Promise.all([
-      simplifyFills("fills" in node ? node.fills : void 0),
+      simplifyFills(left ? left.fills : "fills" in node ? node.fills : void 0),
       simplifyStrokes(node),
       simplifyEffects("effects" in node ? node.effects : void 0)
     ]);
@@ -6069,6 +6082,9 @@
             const fills = await simplifyFills(paints3);
             if (fills) r.fills = fills;
           }
+          const only2 = paints3.length === 1 ? paints3[0] : void 0;
+          const colour = only2 && only2.type === "SOLID" ? await resolveBoundMap(only2.boundVariables) : void 0;
+          if (colour && colour.color !== void 0) r.tokens = Object.assign({}, r.tokens, { fills: colour.color });
           if (wrapMixed && typeof s.textWrapStyle === "string" && s.textWrapStyle !== "AUTO") r.textWrap = lower(s.textWrapStyle);
           if (spacingMixed && typeof s.paragraphSpacing === "number" && s.paragraphSpacing) r.paragraphSpacing = s.paragraphSpacing;
           if (indentMixed && typeof s.paragraphIndent === "number" && s.paragraphIndent) r.paragraphIndent = s.paragraphIndent;
@@ -6285,6 +6301,32 @@
     return ORDER.filter((r) => found.has(r));
   }
 
+  // src/text-paint.ts
+  var visible = (paints3) => paints3.filter((p) => p.visible !== false);
+  var idOf = (id) => typeof id === "string" ? id : "";
+  function leftoverPaint(node) {
+    if (node.type !== "TEXT" && node.type !== "TEXT_PATH") return null;
+    const own4 = node.fills;
+    if (own4 !== figma.mixed && !isList(own4)) return null;
+    const parts = [];
+    try {
+      for (const s of node.getStyledTextSegments(["fills", "fillStyleId"])) {
+        if (!isList(s.fills)) return null;
+        parts.push({ fills: s.fills, styleId: idOf(s.fillStyleId) });
+      }
+    } catch (e) {
+      return null;
+    }
+    const first2 = parts[0];
+    if (!first2) return null;
+    const look = (fills) => JSON.stringify(visible(fills));
+    const oneLook = parts.every((p) => look(p.fills) === look(first2.fills)), oneStyle = parts.every((p) => p.styleId === first2.styleId);
+    if (isList(own4) && oneLook && oneStyle && look(first2.fills) === look(own4) && first2.styleId === idOf(node.fillStyleId)) return null;
+    const drawn = [];
+    for (const p of parts) drawn.push(...visible(p.fills));
+    return { fills: oneLook ? first2.fills : figma.mixed, styleId: oneStyle ? first2.styleId : figma.mixed, drawn };
+  }
+
   // src/fallback-scan.ts
   var blendOf = (m) => m && m !== "NORMAL" && m !== "PASS_THROUGH" ? m.toLowerCase() : void 0;
   function paintOf(p) {
@@ -6326,8 +6368,12 @@
     }
     return out;
   }
-  function mixedTextPaints(node) {
-    if (node.type !== "TEXT" && node.type !== "TEXT_PATH" || node.fills !== figma.mixed) return [];
+  function shownFills(node) {
+    const left = leftoverPaint(node);
+    return left ? left.fills : "fills" in node ? node.fills : void 0;
+  }
+  function mixedTextPaints(node, fills) {
+    if (node.type !== "TEXT" && node.type !== "TEXT_PATH" || fills !== figma.mixed) return [];
     const out = [];
     try {
       for (const seg of node.getStyledTextSegments(["fills"])) out.push(...paintsOf(seg.fills));
@@ -6336,6 +6382,7 @@
     return out;
   }
   function rawRisky(node) {
+    const fills = shownFills(node);
     const strokes = paintsOf("strokes" in node ? node.strokes : void 0);
     const solidBlends = [];
     const paints3 = [];
@@ -6347,7 +6394,7 @@
     const blendMode = blendOf("blendMode" in node ? node.blendMode : void 0);
     return fallbackRisks({
       type: node.type,
-      fills: paintsOf("fills" in node ? node.fills : void 0).concat(mixedTextPaints(node)),
+      fills: paintsOf(fills).concat(mixedTextPaints(node, fills)),
       effects: effectsOf("effects" in node ? node.effects : void 0),
       ...paints3.length ? { strokes: { paints: paints3 } } : {},
       ...blendMode ? { blendMode } : {}
@@ -6694,8 +6741,8 @@
       return void 0;
     }
   }
-  function textRangesRisky(node) {
-    const paints3 = mixedTextPaints(node);
+  function textRangesRisky(node, left) {
+    const paints3 = mixedTextPaints(node, left ? left.fills : "fills" in node ? node.fills : void 0);
     return paints3.length > 0 && fallbackRisks({ type: node.type, fills: paints3 }).length > 0;
   }
   function solidStrokeBlends(node) {
@@ -6954,7 +7001,8 @@
       out.fixedChildren = node.numberOfFixedChildren;
     }
     if ("clipsContent" in node && node.clipsContent) out.clip = true;
-    const { fills, strokes, effects } = await nodePaints(node);
+    const left = leftoverPaint(node);
+    const { fills, strokes, effects } = await nodePaints(node, left);
     if (fills) out.fills = fills;
     if (strokes) out.strokes = strokes;
     if ("strokesIncludedInLayout" in node && node.strokesIncludedInLayout) out.strokesInLayout = true;
@@ -7069,9 +7117,9 @@
     }
     const [mainRef, tokens, styles, asset, reactions, varModes, css] = await Promise.all([
       instanceComponentRef(node),
-      boundTokens(node),
-      nodeStyles(node),
-      collectAsset(node, hidden2, assets),
+      boundTokens(node, left),
+      nodeStyles(node, left),
+      collectAsset(node, hidden2, assets, left),
       simplifyReactions(node),
       variableModes(node),
       r.reads.css ? nodeCss(node) : Promise.resolve(void 0)
@@ -7086,7 +7134,7 @@
     if (varModes) out.variableModes = varModes;
     if (css) out.css = css;
     const flattened = !!asset && !("skipped" in asset && asset.skipped === "hidden") && "children" in node && isList(node.children) && node.children.length > 0;
-    if (r.reads.fallbacks && assets === "run" && !hidden2 && (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node) || flattened && descendantRisky(node))) {
+    if (r.reads.fallbacks && assets === "run" && !hidden2 && (fallbackRisks(out, solidStrokeBlends(node)).length > 0 || textRangesRisky(node, left) || flattened && descendantRisky(node))) {
       const fb = await collectFallback(node);
       if (fb) out.fallback = fb;
     }
@@ -9075,7 +9123,7 @@
     }
     return own4.concat(kids2).filter((x) => x !== "").join(" ").slice(0, MAX_WORDS);
   }
-  function bigrams(text, idOf2) {
+  function bigrams(text, idOf3) {
     const t = " " + text.toLowerCase().replace(/\s+/g, " ").trim() + " ";
     const bits = /* @__PURE__ */ new Map();
     if (t.length < 3) return { words: listed(bits), count: 0 };
@@ -9083,7 +9131,7 @@
     for (let i = 0; i + 1 < t.length; i++) {
       const pair = t.charCodeAt(i) * 65536 + t.charCodeAt(i + 1), nth = times.get(pair) || 0;
       times.set(pair, nth + 1);
-      const id = idOf2(pair * MAX_TIMES + nth);
+      const id = idOf3(pair * MAX_TIMES + nth);
       bits.set(id >>> 5, (bits.get(id >>> 5) || 0) | 1 << (id & 31));
     }
     return { words: listed(bits), count: t.length - 1 };
@@ -9106,14 +9154,14 @@
     }, size: () => ids.size };
   }
   function matcher(fieldsOf, say2) {
-    const { idOf: idOf2 } = numbered();
+    const { idOf: idOf3 } = numbered();
     const letters = numbered(), names = numbered(), values2 = numbered();
     const side2 = (s, kids2, said2) => {
       const f = fieldsOf(s);
       const fields2 = /* @__PURE__ */ new Map();
       for (const k of Object.keys(f)) if (f[k] !== void 0) fields2.set(k, say2(f[k]));
       const text = wordsOf(s, said2);
-      const whole3 = idOf2(JSON.stringify([kindOf(s), [...fields2].sort((a, b) => a[0] < b[0] ? -1 : 1), say2(s.propRefs), kids2.map((k) => k.whole)]));
+      const whole3 = idOf3(JSON.stringify([kindOf(s), [...fields2].sort((a, b) => a[0] < b[0] ? -1 : 1), say2(s.propRefs), kids2.map((k) => k.whole)]));
       const byId = /* @__PURE__ */ new Map();
       fields2.forEach((v, k) => byId.set(names.idOf(k), values2.idOf(v)));
       return { side: { spec: s, kind: kindOf(s), fields: listed(byId), whole: whole3, ...bigrams(text, letters.idOf) }, text };
@@ -9193,8 +9241,8 @@
     const inOld = /* @__PURE__ */ new Set(), inNew = /* @__PURE__ */ new Set();
     for (const x of os) if (x) for (const v of x.fields.values) inOld.add(v);
     for (const x of ns) if (x) for (const v of x.fields.values) inNew.add(v);
-    const { idOf: idOf2 } = numbered();
-    const sortOf = (x) => x ? idOf2(x.fields.ids.join() + "|" + x.fields.values.map((v) => inOld.has(v) && inNew.has(v) ? v : -1).join()) : -1;
+    const { idOf: idOf3 } = numbered();
+    const sortOf = (x) => x ? idOf3(x.fields.ids.join() + "|" + x.fields.values.map((v) => inOld.has(v) && inNew.has(v) ? v : -1).join()) : -1;
     const oldSort = os.map(sortOf), newSort = ns.map(sortOf);
     const sorts = [];
     const fields2 = (i, j) => {
@@ -11214,18 +11262,18 @@
     near2 = null;
     on0 = /* @__PURE__ */ new Map();
     for (const e of held || []) if (e.on) {
-      const l = on0.get(idOf(e.on));
+      const l = on0.get(idOf2(e.on));
       if (l) l.push(e);
-      else on0.set(idOf(e.on), [e]);
+      else on0.set(idOf2(e.on), [e]);
     }
   }
   var guarded = () => held !== null;
-  var idOf = (o) => String(Reflect.get(o, "id"));
+  var idOf2 = (o) => String(Reflect.get(o, "id"));
   function chain(o) {
     const out = [];
     let n = o;
     while (typeof n === "object" && n !== null && Reflect.get(n, "removed") !== true) {
-      out.push(idOf(n));
+      out.push(idOf2(n));
       n = Reflect.get(n, "parent");
     }
     return out;
@@ -11261,11 +11309,11 @@
       };
       for (const e of held) {
         if (!e.on || e.gone()) continue;
-        for (const id of !isNode(e.on) ? [idOf(e.on)] : chain(e.on)) put2(id, e);
+        for (const id of !isNode(e.on) ? [idOf2(e.on)] : chain(e.on)) put2(id, e);
         if (e.ids) for (const id of e.ids()) put2(id, e);
       }
     }
-    const out = new Set(near2.get(idOf(on)) || []);
+    const out = new Set(near2.get(idOf2(on)) || []);
     for (const id of chain(on).slice(1)) for (const e of on0.get(id) || []) out.add(e);
     return [...out].filter(open);
   }
@@ -11303,7 +11351,7 @@
     for (const e of around(on)) expectNow(e);
   }
   function backFrom(on, moved = []) {
-    const fields2 = moved.length ? moved.concat(idOf(on)) : moved;
+    const fields2 = moved.length ? moved.concat(idOf2(on)) : moved;
     const all = around(on);
     checkAll(all, fields2, new Set(beside(on)));
     for (const e of all) expectNow(e);
@@ -11329,9 +11377,9 @@
   }
   function joined2(into, made2) {
     if (!held) return;
-    const id = idOf(made2);
+    const id = idOf2(made2);
     const others = (order) => JSON.stringify(JSON.parse(order || "[]").filter((x) => x !== id));
-    for (const e of on0.get(idOf(into)) || []) {
+    for (const e of on0.get(idOf2(into)) || []) {
       if (e.value.order === void 0 || e.gone()) continue;
       const order = e.now().order;
       if (order !== void 0 && others(order) === others(e.value.order)) e.value = { ...e.value, order };
@@ -11345,7 +11393,7 @@
   }
   function flowAdded(id) {
     for (const e of held || []) {
-      if (e.op <= current3 || !e.on || idOf(e.on) !== id || e.value.flow === void 0 || e.gone()) continue;
+      if (e.op <= current3 || !e.on || idOf2(e.on) !== id || e.value.flow === void 0 || e.gone()) continue;
       const flow = e.now().flow;
       if (flow !== void 0) e.value = { ...e.value, flow };
     }

@@ -252,7 +252,7 @@ interface UsedComponent { name: string | undefined; key?: string; variantKey?: s
 interface NavRow { destination: string | undefined; destinationId: string | undefined; navigation: string; count: number; node: IrNode; label: string }
 interface StateHit { nodeId: string; nodeName: string; screen: string; hidden: boolean }
 // A text run as the binding tally reads it: a real `runs[]` entry, or the node's own font/tokens/style.
-interface RunLike { font?: FontSpec; tokens?: TokenMap; textStyle?: string; fillStyle?: string }
+interface RunLike { font?: FontSpec; tokens?: TokenMap; textStyle?: string; fillStyle?: string; fills?: NonNullable<IrNode["fills"]> }
 
 // The spacing step a design system's own tokens use — the gcd of every positive numeric value of a
 // FLOAT variable in a spacing collection or scoped to GAP. The real tokens.json shape is a flat
@@ -620,7 +620,10 @@ function visit(ac: AuditCtx, node: IrNode, w: WalkContext, ctx: WalkCtx): void {
       const typoBound = !!(r.textStyle || (node.styles && node.styles.text) || (r.tokens && (r.tokens.fontSize || r.tokens.fontFamily || r.tokens.lineHeight)) || (node.textTokens && (node.textTokens.fontSize || node.textTokens.fontFamily)));
       tally("typography", typoBound);
       if (r.font && r.font.color) {
-        const cBound = !!((r.tokens && r.tokens.fills) || r.fillStyle || (node.textTokens && node.textTokens.fills) || hasTok(node, "fills") || (node.styles && node.styles.fill));
+        // (a stack's colour is the top solid that shows, whose variable is on the paint: figma-plugin/src/util.ts solidFromFills)
+        const solids = (Array.isArray(r.fills) ? r.fills : []).filter((f) => f && f.type === "solid" && f.visible !== false);
+        const top = solids.findLast((f) => f.type === "solid" && parseHex(f.color)?.a !== 0) ?? solids.at(-1);
+        const cBound = !!((r.tokens && r.tokens.fills) || top?.tokens?.color || r.fillStyle || (node.textTokens && node.textTokens.fills) || hasTok(node, "fills") || (node.styles && node.styles.fill));
         tally("color", cBound);
         if (!cBound) noteRaw(ac, r.font.color, node);
       }
