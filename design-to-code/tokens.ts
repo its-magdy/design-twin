@@ -388,7 +388,8 @@ function aliasNames(v: unknown): string[] {
 // --- CSS string safety. A custom-property value is a token stream, so a STRING token can break out of
 // its declaration four different ways; all four are neutralized with CSS hex escapes (`\3b ` etc.):
 //
-//   1. Terminators — `;` `{` `}` (plus newlines and backslash) end the declaration or block early.
+//   1. Terminators — `;` `{` `}` (plus newlines and backslash) end the declaration or block early. NUL goes with them:
+//      the browser reads it as U+FFFD, a letter, so what follows it is not what it looks like.
 //   2. Comment delimiters — `/*` opens a comment that swallows every following declaration to the end
 //      of the stylesheet (`*/` closes one early). Only the two-character sequences are escaped, so a
 //      lone `/` or `*` in a legitimate value (`url(/img.png)`, `2 * 4`) still passes through.
@@ -403,22 +404,22 @@ function aliasNames(v: unknown): string[] {
 // keep a detector "twin" that has to be edited in lockstep with the escaper — and whose failure mode
 // is invisible, a value quietly rewritten with no warning — the detector below simply ASKS the
 // escaper whether it changed anything. The escaper is then the only place the rules live. ---
-const CSS_UNSAFE = /[\\\n\r\f;{}]/g;
+const CSS_UNSAFE = /[\0\\\n\r\f;{}]/g;
 // `c` is always one character (a regex match), so it has a code point.
 const hexEsc = (c: string): string => "\\" + (c.codePointAt(0) ?? 0).toString(16) + " "; // `?? 0` is inert
 
 // An unquoted url( … ) is ONE token: a bracket or a `!` in it is part of the address, and a space, quote or `(` in
 // it makes the browser drop the whole value. CSS_URL_OPEN is where one starts: not inside a longer name, nor right
-// after a character that is (or will be) one of our escapes, which joins the name.
-const CSS_URL_OPEN = /(?<![-\w!#@\u0080-\uffff]|\\[0-9a-f]+ )url\((?!\s*["'])/iy;
-const CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\s\\])*[ \t]*\)/iy;
+// after one of our escapes, which joins the name (cssBareBangs checks that for a `!` it is about to escape).
+const CSS_URL_OPEN = /(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ )url\((?!\s*["'])/iy;
+const CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
 // Where the bare `!`s are, or null when `(`/`)`, `[`/`]`, quotes or a url() don't close. A delimiter inside a quoted
 // string is text. Reads the value AFTER steps 1 and 2, so a backslash only ever starts one of our own escapes.
 function cssBareBangs(s: string): number[] | null {
   const open: string[] = [], bangs: number[] = [];
   for (let i = 0; i < s.length; i++) {
     CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = i;
-    if (CSS_URL_OPEN.test(s)) { if (!CSS_URL.test(s)) return null; i = CSS_URL.lastIndex - 1; continue; }
+    if (bangs.at(-1) !== i - 1 && CSS_URL_OPEN.test(s)) { if (!CSS_URL.test(s)) return null; i = CSS_URL.lastIndex - 1; continue; }
     const ch = s.charAt(i);
     if (ch === '"' || ch === "'") { i = s.indexOf(ch, i + 1); if (i < 0) return null; }
     else if (ch === "(") open.push(")");
@@ -1325,8 +1326,7 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
       (b.undeclared.length ? ` — but this export does not list ${b.undeclared.map((l) => `'${l}'`).join(", ")} as a collection, so only tokens.dtcg.json has its values: pull again` : ""));
   }
   // Several collections with a block for one mode name: scoped per collection (planModeScopes).
-  const scopes = planModeScopes(designSystem);
-  warnings.push(...scopes.warnings);
+  warnings.push(...planModeScopes(designSystem).warnings);
   // Dangling aliases: an aliasOf whose target isn't a defined token.
   const names = new Set(vars.map((v) => segs(v.name).join(".")).filter(Boolean));
   for (const v of vars) for (const m of Object.keys(v.values || {})) {
@@ -1368,13 +1368,12 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
   // so the author knows the value was rewritten rather than passed through verbatim. cssNeedsEscape
   // runs the escaper itself, so terminators, comment delimiters, unbalanced parens/brackets/quotes and a bare `!` are ALL
   // reported by construction — the detector cannot be narrower than the rewrite.
-  // A brand's override is written by the same escaper, so it is checked too.
-  for (const v of vars) {
+  // One warning per token, and per brand that overrides it, naming every mode whose value was rewritten.
+  for (const [i, v] of vars.entries()) {
     if (v.type !== "STRING") continue;
-    const written: [string, unknown][] = [...Object.entries(v.values || {}), ...scopes.overridesOf(v).map((o): [string, unknown] => [`${o.mode} of '${o.extension.collection}'`, o.value])];
-    for (const [m, value] of written) {
-      if (cssNeedsEscape(value)) { warnings.push(`token '${v.name}' (mode ${m}) contains CSS-structural characters; escaped for safety in ${inCss}`); break; }
-    }
+    const modes = Object.keys(v.values || {}).filter((m) => cssNeedsEscape(v.values[m]));
+    const of = i < base.length ? "" : ` of '${v.collection ?? ""}'`; // the rows after `base` are the brands' own
+    if (modes.length) warnings.push(`token '${v.name}' (mode ${modes.join(", ")}${of}) contains CSS-structural characters; escaped for safety in ${inCss}`);
   }
   // Mode names that had to be escaped to stay inside their `[data-theme="…"]` selector. Same
   // never-silent rule as the value escaper: if we rewrote it, say so. Collected from both the

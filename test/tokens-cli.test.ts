@@ -322,16 +322,19 @@ console.log("tokens CLI — text tokens stay text and stay inside their declarat
     ["[full-start", "\\5b full-start"], ["a] b", "a\\5d  b"], ["([)]", "\\28 \\5b \\29 \\5d "], ["\"a[\" [", "\\22 a\\5b \\22  \\5b "],
     ["Save!", "Save\\21 "], ["10px !important", "10px \\21 important"], ["\"a!\" b!", "\"a!\" b\\21 "], ["\"a! b", "\\22 a\\21  b"],
     [";url(a[b)", "\\3b url\\28 a\\5b b\\29 "], ["url(a b[)", "url\\28 a b\\5b \\29 "],
+    ["\0url(a[b)", "\\0 url\\28 a\\5b b\\29 "], ["!url(a[b)", "\\21 url\\28 a\\5b b\\29 "], ["!url(/a.png)", "\\21 url(/a.png)"],
   ] satisfies [string, string][]) {
     const r = emit(value);
     ok(`text ${JSON.stringify(value)} is escaped, with a warning (got ${r.line})`, r.line === want && warned(r.err));
   }
-  for (const value of ["[full-start] 1fr", "[a] minmax(0, 1fr) [b]", "\"Hi! [\"", "'(' \"]\"", "\"Don't panic!\"", "(a!b)", "url(/a[1!.png)", "url( /a.png )", "url(\"a!.png\")", "<!-- a"]) {
+  for (const value of ["[full-start] 1fr", "[a] minmax(0, 1fr) [b]", "\"Hi! [\"", "'(' \"]\"", "\"Don't panic!\"", "(a!b)", "url(/a[1!.png)", "url( /a.png )", "url(\"a!.png\")", "<!-- a", "url(/a\u00a0b[.png)", "f(!url(/a[b.png))"]) {
     const r = emit(value);
     ok(`text ${JSON.stringify(value)} stays exactly as it is, no warning (got ${r.line})`, r.line === value && !warned(r.err));
   }
   const brand = emit("fine", "Save!");
-  ok("a brand's own text is escaped and reported too, naming the brand", brand.css.includes("--text: Save\\21 ;") && /token 'text' \(mode Light of 'Acme'\) contains CSS-structural/.test(brand.err));
+  const reports = (err: string): string[] => [...err.matchAll(/token 'text' \((.*?)\) contains CSS-structural/g)].map((m) => m[1] ?? "");
+  ok("a brand's own text is escaped and reported once, naming the brand", brand.css.includes("--text: Save\\21 ;") && reports(brand.err).join("|") === "mode Light of 'Acme'");
+  ok("every mode that was escaped is named, the token's own and the brand's", reports(emit("a!", "b!").err).join("|") === "mode Light, Dark|mode Light of 'Acme'");
 
   const hash = emit("#123", "#ABC");
   const tree = JSON.parse(hash.dtcg) as { text: { $type: string; $value: unknown; $extensions: unknown }; after: { $type: string; $value: { hex: string }; $extensions: { "figma.com": { modes: { Dark: { hex: string; alpha: number } } } } } };

@@ -2573,15 +2573,15 @@ function aliasNames(v) {
   if (isAlias(v.composed.opacity)) out.push(v.composed.opacity.aliasOf);
   return out;
 }
-var CSS_UNSAFE = /[\\\n\r\f;{}]/g;
+var CSS_UNSAFE = /[\0\\\n\r\f;{}]/g;
 var hexEsc = (c) => "\\" + (c.codePointAt(0) ?? 0).toString(16) + " ";
-var CSS_URL_OPEN = /(?<![-\w!#@\u0080-\uffff]|\\[0-9a-f]+ )url\((?!\s*["'])/iy;
-var CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\s\\])*[ \t]*\)/iy;
+var CSS_URL_OPEN = /(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ )url\((?!\s*["'])/iy;
+var CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
 function cssBareBangs(s) {
   const open = [], bangs = [];
   for (let i = 0; i < s.length; i++) {
     CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = i;
-    if (CSS_URL_OPEN.test(s)) {
+    if (bangs.at(-1) !== i - 1 && CSS_URL_OPEN.test(s)) {
       if (!CSS_URL.test(s)) return null;
       i = CSS_URL.lastIndex - 1;
       continue;
@@ -3262,8 +3262,7 @@ function lintNames(designSystem, opts, warnings) {
   for (const b of brandsOf(designSystem).clashes) {
     warnings.push(`several extended collections are named '${b.name}': each is told apart by its key (${b.labels.map((l) => `'${l}'`).join(", ") || "none has one"})` + (b.keyless ? " \u2014 but one of them has no key in this export, so its values may be mixed with another's: pull again, or give them different names in Figma" : "") + (b.undeclared.length ? ` \u2014 but this export does not list ${b.undeclared.map((l) => `'${l}'`).join(", ")} as a collection, so only tokens.dtcg.json has its values: pull again` : ""));
   }
-  const scopes = planModeScopes(designSystem);
-  warnings.push(...scopes.warnings);
+  warnings.push(...planModeScopes(designSystem).warnings);
   const names = new Set(vars.map((v) => segs(v.name).join(".")).filter(Boolean));
   for (const v of vars) for (const m of Object.keys(v.values || {})) {
     for (const target of aliasNames(v.values[m])) {
@@ -3296,15 +3295,11 @@ function lintNames(designSystem, opts, warnings) {
       if (txt !== null && pctOutOfRange(Number(txt))) warnings.push(`token '${v.name}' (mode ${m}) is an opacity of ${txt}, outside Figma's 0\u2013100 range; clamped to ${clampOpacityPct(Number(txt))}% in ${inCss} (as Figma does); tokens.dtcg.json keeps ${txt}`);
     }
   }
-  for (const v of vars) {
+  for (const [i, v] of vars.entries()) {
     if (v.type !== "STRING") continue;
-    const written = [...Object.entries(v.values || {}), ...scopes.overridesOf(v).map((o) => [`${o.mode} of '${o.extension.collection}'`, o.value])];
-    for (const [m, value] of written) {
-      if (cssNeedsEscape(value)) {
-        warnings.push(`token '${v.name}' (mode ${m}) contains CSS-structural characters; escaped for safety in ${inCss}`);
-        break;
-      }
-    }
+    const modes = Object.keys(v.values || {}).filter((m) => cssNeedsEscape(v.values[m]));
+    const of = i < base.length ? "" : ` of '${v.collection ?? ""}'`;
+    if (modes.length) warnings.push(`token '${v.name}' (mode ${modes.join(", ")}${of}) contains CSS-structural characters; escaped for safety in ${inCss}`);
   }
   const modeNames = /* @__PURE__ */ new Set();
   for (const c of designSystem && designSystem.collections || []) for (const m of c.modes || []) modeNames.add(m);

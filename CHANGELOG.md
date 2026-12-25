@@ -295,7 +295,7 @@ list of merged PRs.
   - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
 - A text token can no longer break `tokens.css`. An unclosed `[` took the rest of its block with it, and a bare `!`
   ("Save!") lost the token or marked it `!important`. Both are now written as CSS escapes, with the warning other escaped
-  values get, also when only a brand's own value needs it. Balanced values such as `[full-start] 1fr`, and a `!` or an
+  values get. That warning now names every mode it is about, and the brand. Balanced values such as `[full-start] 1fr`, and a `!` or an
   apostrophe inside quotes, stay as they are.
 - A text token `#123` stays text. `tokens.dtcg.json` and the resolver files held a colour object under
   `$type: "string"`, and `tokens.css` spelled it `#112233`. Colour variables are written as before.
