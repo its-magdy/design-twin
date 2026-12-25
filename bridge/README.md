@@ -1075,15 +1075,15 @@ in `applied`), but one that landed is undone only by the designer's Cmd-Z, so pr
 ticked "Allow edits"** in the plugin window, see below), and two that read the export already on disk and
 need no Figma connection — `design_get_component` (one component's variant node trees) and
 `design_drift_lint` (the component map vs the export; see below). The frame-walking export tools accept opt-in read flags
-`css` / `measurements` / `pluginData` / `motion` / `sharedData`; `figma_export_design_system` doesn't
-take them (it never walks a node — see below) but DOES take `variantVisuals`, since the component
+`css` / `measurements` / `pluginData` / `motion` / `sharedData` / `fallbacks` / `skipAssets`;
+`figma_export_design_system` doesn't take them (it never walks a node — see below) but DOES take `variantVisuals`, since the component
 catalog it builds is exactly what that flag enriches.
 
 **Parameters.** An argument a tool does not take is refused by name before anything runs, never dropped: `dry_run` for
 `dryRun` cannot turn a preview into a write. Every `figma_*` tool also takes an optional `client` (a connId, fileKey or part of the file name;
 needed only when several files are connected), except `figma_list_clients`, which takes nothing. Every export tool
 and `figma_screenshot` also take the optional `writeToDisk` and `outDir` (see `writeToDisk` below). "Walk options" are the optional
-booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVisuals` and `skipAssets` (the
+booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVisuals`, `fallbacks` and `skipAssets` (the
 `dtwin pull` flags of the same meaning).
 
 | Tool | Required | Optional | Returns |
