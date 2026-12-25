@@ -9,7 +9,7 @@
 import vm from "node:vm";
 import type { WriteOp } from "../../bridge/src/commands.ts";
 import { ok } from "../assert.ts";
-import { PLUGIN_BUNDLE_NAME, markRemoved, type FakeNode } from "../fake-figma.ts";
+import { PLUGIN_BUNDLE_NAME, markRemoved, type FakeFigma, type FakeNode } from "../fake-figma.ts";
 import { gate, thrown, type Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 import { treeWorld } from "./writes.ts";
@@ -49,6 +49,11 @@ function readsOf(w: World, n: FakeNode): boolean[] {
   return early;
 }
 const write = (w: World, ops: WriteOp[]) => w.api.applyWrites(ops);
+
+const cardOf = (w: World) => w.posted.find((m) => m.type === "review");
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 0));
+}
 
 export const cases: Case[] = [{
   name: "a page that is not loaded refuses the plugin what Figma does, and nothing else",
@@ -114,6 +119,11 @@ export const cases: Case[] = [{
     looked.figma.getNodeByIdAsync = async () => own;
     await looked.figma.getNodeByIdAsync("p:Own");
     ok("[UNLOADED] …and one a case's own lookup answers with", refused(own));
+    looked.figma.getNodeByIdAsync = async function (this: FakeFigma) { return this.root.children[0] ?? null; };
+    ok("[UNLOADED] a case's own lookup still has figma as `this`", (await looked.figma.getNodeByIdAsync("x")) === here);
+    const broke: FakeNode = { type: "FRAME", id: "br:1", name: "Broken", get parent(): never { throw new Error("no parent to read"); } };
+    looked.figma.getNodeByIdAsync = async () => broke;
+    ok("[UNLOADED] a found layer whose parent cannot be read is still handed over", (await looked.figma.getNodeByIdAsync("br:1"))?.name === "Broken");
     markRemoved(there);
     ok("[UNLOADED] a removed page still says it does not exist", second.figma.root.children.length === 1 && /does not exist/.test(pluginRead(there, "children")));
   },
@@ -151,6 +161,17 @@ export const cases: Case[] = [{
     ok(`[UNLOADED] a resize on another page: the page is loaded before the canvas reads what is on it (${r.error ?? ""})`, r.ok === true && loadedFar(w));
   },
 }, {
+  name: "a frame made on a page that is not open, before a new design: that page is loaded before the canvas reads what is on it",
+  async run() {
+    const w = await farWorld({ extra: { reviewer: "real", clientStorage: { reviewWrites: true } } });
+    const reply = write(w, [{ op: "createFrame", name: "Made", parentId: "0:2" }, { op: "createTree", tree: { name: "Added" } }]);
+    await until(() => cardOf(w) !== undefined);
+    // Before Apply: the write itself loads the page too, once it runs.
+    ok("[UNLOADED] a frame made on another page: the page is loaded by the time the card is shown", cardOf(w) !== undefined && loadedFar(w));
+    void w.send({ type: "review-answer", id: String(cardOf(w)?.id), action: "reject" });
+    await reply;
+  },
+}, {
   name: "a copy of a screen on a page that is not open: that page is loaded before the source's layers are read",
   async run() {
     const w = await farWorld();
@@ -168,13 +189,11 @@ export const cases: Case[] = [{
     w.far.exportAsync = async () => { drawn.push(loadedFar(w)); return new Uint8Array([1]); };
     const rows = Array.from({ length: 26 }, (_, i) => w.make("Row " + i, w.far)); // enough layers that the card offers a preview
     const reply = write(w, rows.map((n): WriteOp => ({ op: "patch", nodeId: id(n), set: { opacity: 0.5 } })));
-    const until = async (done: () => boolean): Promise<void> => { for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 0)); };
-    const card = () => w.posted.find((m) => m.type === "review");
-    await until(() => card() !== undefined);
-    void w.send({ type: "review-answer", id: String(card()?.id), action: "preview" });
+    await until(() => cardOf(w) !== undefined);
+    void w.send({ type: "review-answer", id: String(cardOf(w)?.id), action: "preview" });
     await until(() => drawn.length >= 2);
     ok(`[UNLOADED] a layer drawn on another page: its page is loaded first (${JSON.stringify(drawn)})`, drawn.length >= 2 && !drawn.includes(false));
-    void w.send({ type: "review-answer", id: String(card()?.id), action: "reject" });
+    void w.send({ type: "review-answer", id: String(cardOf(w)?.id), action: "reject" });
     await reply;
   },
 }];

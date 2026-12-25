@@ -546,7 +546,9 @@ export function fakeWorld(base: Scene, delta: Scene = {}, overrides: FakeOverrid
   const loadedPages = new WeakSet<FakeNode>([currentPage]);
   const gated = (p: FakeNode): void => gatePage(p, { refused: () => !everyPage && !loadedPages.has(p), loaded: () => { loadedPages.add(p); } });
   const gatePageOf = (n: FakeNode | null): void => {
-    for (let a = n; a && !removedFields.has(a); a = (a.parent as FakeNode | null | undefined) ?? null) if (a.type === "PAGE") { gated(a); return; }
+    try {
+      for (let a = n; a && !removedFields.has(a); a = (a.parent as FakeNode | null | undefined) ?? null) if (a.type === "PAGE") { gated(a); return; }
+    } catch { /* a node made to throw when its parent is read: that is for the plugin to meet, not the lookup */ }
   };
   const adopt = (p: FakeNode): void => { gated(p); if (p.parent === undefined) p.parent = root; };
   const root: FakeFigma["root"] = {
@@ -657,13 +659,13 @@ export function fakeWorld(base: Scene, delta: Scene = {}, overrides: FakeOverrid
   Object.defineProperty(figma, "getNodeByIdAsync", {
     configurable: true, enumerable: true,
     // What it is when read, so a case can wrap the one before it.
-    get: () => { const now = lookup; return async (id: string): Promise<FakeNode | null> => { const n = await now(id); gatePageOf(n); return n; }; },
+    get: () => { const now = lookup; return async (id: string): Promise<FakeNode | null> => { const n = await now.call(figma, id); gatePageOf(n); return n; }; },
     set: (f: FakeFigma["getNodeByIdAsync"]) => { lookup = f; },
   });
   let loadAll: unknown = figma.loadAllPagesAsync;
   Object.defineProperty(figma, "loadAllPagesAsync", {
     configurable: true, enumerable: true,
-    get: () => { const now = loadAll; return typeof now === "function" ? async (): Promise<void> => { await (now as () => Promise<void>)(); everyPage = true; } : now; },
+    get: () => { const now = loadAll; return typeof now === "function" ? async (): Promise<void> => { await (now as () => Promise<void>).call(figma); everyPage = true; } : now; },
     set: (v: unknown) => { loadAll = v; },
   });
   const { variables: varOverrides, ...rest } = overrides;
