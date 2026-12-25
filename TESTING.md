@@ -458,6 +458,8 @@ contradicts it (`.every()`, not `.some()`); `[unit-mixed]`/`[unit-pure]` in `tes
 - [ ] **stale-name (warn)**: change one component's `name` in `components.local.json` (keep its key) → `stale-name` warning, still 0 errors.
 - [ ] **stale-prop (ERROR)**: add a made-up prop to a map entry → `stale-prop` error.
 - [ ] **unknown-variant-value (ERROR)**: in an enum's `values`, add an option that isn't in the component → error.
+- [ ] **variantOverrides (ERROR)**: give an entry `variantOverrides: [{when:{Size:"Gone"}, code:{module:"x",export:"X"}}]` with an
+      option the component doesn't have → `unknown-variant-value`; with a property it doesn't have → `stale-prop`.
 - [ ] **kind-mismatch (ERROR)**: change a map prop's `kind` to the wrong type → error.
 - [ ] **unmapped-component (warn)**: delete an entry for a component that still exists → coverage warning.
 - [ ] Re-running bootstrap over your **edited** map PRESERVES your hand-edits (fill in one `code.module`,

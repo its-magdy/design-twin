@@ -104,6 +104,18 @@ check("[supports] a colour in a feature query is no use; one in its block, or be
   return no.every((s) => colorHits(s).length === 0) && colorHits("@supports (color: x)\n  .a\n    color: #f00\n    width: #{$w}").length === 1 && colorHits("const q = '@supports (display: grid)'\nconst a = '#f00'\nexport const f = () => {}").length === 1 && colorHits("@supports not ((color: #f00) or\n  (color: rgb(255 0 0))) { }").length === 0 && colorHits("@supports (color: oklch(0 0 0)) { a { color: #f00 } }").length === 1
     && colorHits("CSS.supports('color', 'oklch(0 0 0)') ? 'rgb(255 0 0)' : x").length === 1 && colorHits("supports-[color:oklch(0_0_0)]:bg-[rgb(255_0_0)]").length === 1;
 })());
+// A comment is scanned as blanks of its own length (#420).
+const NOTE = (n: number): string => `/* ${"why ".repeat(n)}*/`;
+const scannedHits = (rel: string, text: string): string[] => colorHits(scanText(rel, text)).map((h) => h.literal);
+check("[supports] a comment of any length in the condition does not end it: between its terms, before the first, inside a term", [5, 30, 400].every((n) => [
+  `@supports (color: red) ${NOTE(n)} and (color: #ff0000) { a { b: c } }`, `@supports (color: red) and ${NOTE(n)} (color: #ff0000) { a { b: c } }`, `@supports ${NOTE(n)} not ${NOTE(n)} (color: #ff0000) { a { b: c } }`,
+  `@supports (color: ${NOTE(n)} #ff0000) and (color: rgb(255 0 0)) { a { b: c } }`, `CSS.supports('color', ${NOTE(n)} '#ff0000')`].every((s) => scannedHits("a.scss", s).length === 0 || (console.error(`  ${n}: ${s.replace(/(why )+/g, "why ")}`), false))));
+check("[supports] …and a colour after the condition is still a use, whatever comment stands before it", [5, 30, 400].every((n) => [
+  `@supports (color: red) ${NOTE(n)} { a { color: #ff0000 } }`, `@supports (color: red) { ${NOTE(n)} a { color: #ff0000 } }`, `@supports (color: ${NOTE(n)} red) { a { color: #ff0000 } }`, `@supports (color: red)\n  ${NOTE(n)}\n  .a\n    color: #ff0000`,
+  `CSS.supports('color', ${NOTE(n)} 'red') ? '#ff0000' : x`].every((s) => scannedHits("a.scss", s).join() === "#ff0000" || (console.error(`  ${n}: ${s.replace(/(why )+/g, "why ")}`), false))));
+check("[supports] …nor a call in the block, with no and/or before it", [5, 30, 400].every((n) => scannedHits("a.styl", `@supports (display: grid)\n  // ${"why ".repeat(n)}\n  btn(#ff0000)`).length === 1));
+check("[supports] …nor one past a { when a string's ( leaves the bracket open", colorHits(`@supports (content: "(") {${" ".repeat(520)}a { color: #ff0000 } b { content: ")" } }`).length === 1);
+check("[supports] a bracket that never closes hides no more than the 500 characters after it", colorHits(`@supports (display: grid\n${" ".repeat(520)}a { color: #ff0000 }`).length === 1);
 check("[mask] a bit mask or a factor is no colour; a colour behind || or && is", colorHits("(a & 0xffffff)>>>0; 0xffffff & a; Math.random()*0xffffff; x and 0xffffffff;").length === 0
   && colorHits("c || 0xff0000; on && 0xff0000; Color(0xFFFF0000); color: 0xff0000; c.a | 0xff0000; 0xFF000000 or 0xFF0000; c = 0xff0000\n *g(){}").length === 8);
 check("[fragment] url(#id) is no colour", colorHits("fill='url(#fade)' [mask:url(#fade_mask)] url('#add')").length === 0);
@@ -120,6 +132,17 @@ check("[defs] …and what only looks like one is still a use", ([
   // a ternary, a case, a style object on one line
   ["Card.tsx", "color={on ? brand600 : '#ff0000'}"], ["Card.tsx", "return on ? 'brand-600' : '#ff0000'"], ["Card.tsx", "const c = on\n  ? brand600 :\n  '#ff0000'"], ["Card.tsx", "const c = on ?\n  'brand-600' : '#ff0000'"], ["Card.tsx", "const c = on ?\n  brand600 :\n  '#ff0000'"], ["Card.tsx", "case 'brand-600': return '#ff0000'"],
   ["Card.tsx", "<div style={{ brand600: '#ff0000' }} />"], ["Card.tsx", "const styles = { card: { brand600: '#ff0000' } }"], ["Card.tsx", "<div style={{ 'brand-600': '#ff0000' }} />"]] as Array<[string, string]>).every(([rel, text]) => used({ [rel]: text }).length === 1 || (console.error(`  ${rel}: ${text}`), false)));
+// A Sass or Less variable with no indentation (#420): `used` reads the text as scanText leaves it, as the hook does.
+const usedInStyles = (rel: string, text: string): number => used({ [rel]: scanText(rel, text) }).length;
+check("[defs] an argument or a parameter with no indentation is a use: the variable is inside an open (", ([
+  ["a.scss", ".x {\n@include btn(\n$brand-600: #ff0000\n);\n}"], ["a.scss", "@include btn(\n$size: 1px,\n$brand-600: rgb(255 0 0)\n);"], ["a.scss", "@include btn(\n$brand-600:\n#ff0000\n);"], ["a.scss", "@include btn(\n$a: f(1),\n$brand-600: darken(#ff0000, 1%)\n);"],
+  ["a.scss", "@mixin btn(\n$brand-600: #ff0000\n) { a: b }"], ["a.scss", "@include btn( // note )\n$brand-600: #ff0000\n);"], ["a.less", ".x {\n.btn(\n@brand-600: #ff0000\n);\n}"], ["a.sass", "+btn(\n$brand-600: #ff0000\n)"]] as Array<[string, string]>)
+  .every(([rel, text]) => usedInStyles(rel, text) === 1 || (console.error(`  ${rel}: ${text}`), false)));
+check("[defs] …and a top-level variable stays a definition: its value in a call, after a closed (, after a ( whose ) a // took, in a block, in @use … with (", ([
+  ["a.scss", "$brand-600: darken(#ff0000, 1%);"], ["a.scss", "$brand-600: rgb(\n255 0 0\n);"], ["a.scss", "@include btn(\n$size: 1px\n);\n$brand-600: #ff0000;"], ["a.scss", "@mixin btn($a: ')') { b: c }\n$brand-600: #ff0000;"],
+  ["a.scss", "@import url(//example.com/a.css);\n$brand-600: #ff0000;\n.x { a: f(1) }"], ["a.scss", "@if $x {\na: url(//example.com/a.png);\n$brand-600: #ff0000 !global;\n}"], ["a.scss", "// see (\n/* ( */\n$brand-600: #ff0000;"],
+  ["a.less", ".btn(@a) { b: @a }\n@brand-600: #ff0000;"], ["a.scss", '@use "theme" with (\n$brand-600: #ff0000\n);'], ["a.scss", '@use "theme"\n  with (\n$brand-600: #ff0000\n);'], ["a.scss", '@forward "theme" with (\n$size: 1px,\n$brand-600: #ff0000 !default\n);']] as Array<[string, string]>)
+  .every(([rel, text]) => usedInStyles(rel, text) === 0 || (console.error(`  ${rel}: ${text}`), false)));
 check("[placeholders] var(), a template placeholder or calc() inside any colour function is no literal", colorHits(["rgb", "hsl", "oklch", "oklab"].flatMap((f) =>
   [`${f}(var(--x))`, `${f}(var(--a) 0 0)`, `${f}(\${r} 0 0)`, `bg-[${f}(var(--a)_0_0)]`, `bg-[${f}(\${r}_0_0)]`, `${f}(calc(1 + 2) 0 0)`, `${f}(from red a b c)`]).concat("color(srgb var(--r) 0 0)", "color(display-p3 1 0 0)", "Color(red: 1, green: 0, blue: 0)", "color(primary)").join(" ")).length === 0);
 check("[entity] an HTML character (&#8217;) is not a hex colour", colorHits("it&#8217;s &#169;").length === 0);
