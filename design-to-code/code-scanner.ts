@@ -276,7 +276,7 @@ export const enclosingHeads = (text: string, index: number): string[] =>
 // Is `index` between a `(` and its `)`? A `(` that a `}` or the end of the text closes lost its own to a `//` that was no
 // comment (`url(//host/a.css)`), and holds nothing. `@use "theme" with (…)` sets the module's own variables: not counted.
 const inParens = (text: string, index: number): boolean =>
-  blocksOf(text).some((b) => b.open < index && index <= b.close && text.charAt(b.open) === "(" && text.charAt(b.close) === ")" && !/@(?:use|forward)\b.*\bwith\s*$/.test(b.head));
+  blocksOf(text).some((b) => b.open < index && index <= b.close && text.charAt(b.open) === "(" && text.charAt(b.close) === ")" && !/@(?:use|forward)\b[^;{}()]*\bwith\s*$/.test(text.slice(Math.max(0, b.open - 500), b.open)));
 
 /** Is the value at `index` of `file` (scanText'd) — the start of a literal — the value of a declaration of `codeToken`? */
 export function isDefinitionAt(file: FileText, index: number, codeToken: string): boolean {

@@ -2594,7 +2594,7 @@ function blocksOf(text) {
   return out;
 }
 var enclosingHeads = (text, index) => blocksOf(text).filter((b) => b.open < index && index <= b.close).sort((a, b) => a.open - b.open).map((b) => b.head);
-var inParens = (text, index) => blocksOf(text).some((b) => b.open < index && index <= b.close && text.charAt(b.open) === "(" && text.charAt(b.close) === ")" && !/@(?:use|forward)\b.*\bwith\s*$/.test(b.head));
+var inParens = (text, index) => blocksOf(text).some((b) => b.open < index && index <= b.close && text.charAt(b.open) === "(" && text.charAt(b.close) === ")" && !/@(?:use|forward)\b[^;{}()]*\bwith\s*$/.test(text.slice(Math.max(0, b.open - 500), b.open)));
 function isDefinitionAt(file, index, codeToken) {
   let lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
   const inTernary = (start) => /\?\s*$/.test(file.text.slice(Math.max(0, start - 200), start));
