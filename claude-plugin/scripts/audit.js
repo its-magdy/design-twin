@@ -3959,14 +3959,17 @@ function contrastNeed(f) {
 function contrastParts(n) {
   const several2 = colouredRuns(n);
   if (several2) return { parts: several2, quote: true };
+  const runs = (Array.isArray(n.runs) ? n.runs : []).filter((r) => r && typeof r.text === "string");
   const shown = drawnRuns(n), stated = shown.filter((r) => r.key !== "");
+  if (runs.length && !shown.length) return { parts: [], quote: false };
   const among = stated.length ? stated : shown;
   const strictest = among.toSorted((a, b) => contrastNeed(b.font) - contrastNeed(a.font))[0];
-  if (strictest && stated.length) return { parts: [strictest], quote: among.some((r) => contrastNeed(r.font) !== contrastNeed(strictest.font)) };
-  if (!strictest && Array.isArray(n.runs) && n.runs.length) return { parts: [], quote: false };
-  const paints = (Array.isArray(n.fills) ? n.fills : []).filter((p) => p && p.visible !== false);
-  const whole = { text: typeof n.text === "string" ? n.text : n.name, font: strictest?.font ?? n.font ?? {}, ...paints.length > 1 || paints.some((p) => p.type !== "solid") ? { fills: paints } : {} };
-  return { parts: drawnRuns({ ...n, runs: [whole] }), quote: false };
+  const quote = !!strictest && among.some((r) => contrastNeed(r.font) !== contrastNeed(strictest.font));
+  const paints = (Array.isArray(n.fills) ? n.fills : []).filter((p) => p && typeof p.type === "string" && p.visible !== false);
+  const stack = paints.length > 1 || paints.some((p) => p.type !== "solid");
+  if (strictest && stated.length && !(stack && !runs.some((r) => r.fills))) return { parts: [strictest], quote };
+  const whole = { text: strictest?.text ?? (typeof n.text === "string" ? n.text : n.name), font: strictest?.font ?? n.font ?? {}, ...stack ? { fills: paints } : {} };
+  return { parts: drawnRuns({ ...n, runs: [whole] }), quote };
 }
 function textChecks(ac, node, w, here) {
   const { add } = ac;

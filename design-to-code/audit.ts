@@ -728,15 +728,18 @@ function contrastNeed(f: FontSpec): number {
 function contrastParts(n: IrNode): { parts: DrawnRun[]; quote: boolean } {
   const several = colouredRuns(n);
   if (several) return { parts: several, quote: true };
+  const runs = (Array.isArray(n.runs) ? n.runs : []).filter((r) => r && typeof r.text === "string");
   const shown = drawnRuns(n), stated = shown.filter((r) => r.key !== "");
+  if (runs.length && !shown.length) return { parts: [], quote: false }; // only spaces, or transparent
   const among = stated.length ? stated : shown;
   const strictest = among.toSorted((a, b) => contrastNeed(b.font) - contrastNeed(a.font))[0];
-  if (strictest && stated.length) return { parts: [strictest], quote: among.some((r) => contrastNeed(r.font) !== contrastNeed(strictest.font)) };
-  if (!strictest && Array.isArray(n.runs) && n.runs.length) return { parts: [], quote: false }; // only spaces, or transparent
-  // no runs, or an export from before `runs[].fills` whose runs state no paint: the node's own, read as one run's is
-  const paints = (Array.isArray(n.fills) ? n.fills : []).filter((p) => p && p.visible !== false);
-  const whole = { text: typeof n.text === "string" ? n.text : n.name, font: strictest?.font ?? n.font ?? {}, ...(paints.length > 1 || paints.some((p) => p.type !== "solid") ? { fills: paints } : {}) };
-  return { parts: drawnRuns({ ...n, runs: [whole] }), quote: false };
+  const quote = !!strictest && among.some((r) => contrastNeed(r.font) !== contrastNeed(strictest.font));
+  // The layer's own paints, when one colour cannot say them. An export from before `runs[].fills` has them only here.
+  const paints = (Array.isArray(n.fills) ? n.fills : []).filter((p) => p && typeof p.type === "string" && p.visible !== false);
+  const stack = paints.length > 1 || paints.some((p) => p.type !== "solid");
+  if (strictest && stated.length && !(stack && !runs.some((r) => r.fills))) return { parts: [strictest], quote };
+  const whole = { text: strictest?.text ?? (typeof n.text === "string" ? n.text : n.name), font: strictest?.font ?? n.font ?? {}, ...(stack ? { fills: paints } : {}) };
+  return { parts: drawnRuns({ ...n, runs: [whole] }), quote };
 }
 
 function textChecks(ac: AuditCtx, node: IrNode, w: WalkContext, here: Here): void {

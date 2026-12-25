@@ -1314,6 +1314,13 @@ console.log("input fields: border on an inner frame:");
   check("[whole] …in several sizes: one finding, at the strictest", formats.eye.length === 1 && /is painted with.*needs 4\.5:1/.test(formats.eye[0]?.message ?? "") && formats.low.length === 0);
   const older = both({ ...mixed([part("Big", undefined, {}, 32), part("small")]), fills: [gradient] });
   check("[whole] …from an export before runs[].fills: read off the layer", older.eye.length === 1 && /needs 4\.5:1/.test(older.eye[0]?.message ?? ""));
+  // 0.3.1 wrote a stack's bottom solid as each run's colour, and the stack on the layer alone
+  const v031 = (fills: NonNullable<NodeInput["fills"]>, color: string) => both({ ...mixed([part("Big", color, {}, 32), part("small", color)]), fills });
+  const covered = v031([solid("#888888"), solid("#000000")], "#888888"), pale = v031([solid("#000000"), solid("#888888")], "#000000"), graded = v031([solid("#888888"), gradient], "#888888");
+  check("[whole] …and a stack from it is measured as it shows, not by its bottom colour", covered.low.length + covered.eye.length === 0 && pale.low.length === 1 && /on the part "small".*#888888/.test(pale.low[0]?.message ?? "") && graded.eye.length === 1 && graded.low.length === 0);
+  const broken = (extra: Record<string, unknown>) => both({ ...whole([], "#cccccc"), ...extra });
+  check("[whole] runs that cannot be read leave the layer's own colour to judge", [[null], [{}]].every((runs) => broken({ runs }).low.length === 1));
+  check("[whole] a paint with no type is not taken for a gradient", [["#cccccc"], [{ color: "#cccccc" }]].every((fills) => { const r = broken({ fills }); return r.eye.length === 0 && r.low.length === 1; }));
   check("[whole] a gradient under an opaque solid does not show: the solid is measured", quiet(whole([gradient, solid("#222222")], "#222222")) && both(whole([gradient, solid("#bbbbbb")], "#bbbbbb")).low.length === 1 && both(whole([gradient, solid("#bbbbbb")], "#bbbbbb")).eye.length === 0);
   const over = both(whole([solid("#ffffff"), gradient], "#ffffff"));
   check("[whole] a gradient over a solid: by eye, and the covered solid is not measured", over.eye.length === 1 && over.low.length === 0);
