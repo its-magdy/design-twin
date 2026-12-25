@@ -180,6 +180,11 @@ async function cases(browser: Browser): Promise<void> {
         ["one with a padded element around its <br>, centred by a button", `<button style="${BOX}">WX<br><span style="padding:0 5px"><br></span>YZ</button>`, "WX\n\nYZ", 24, 72],
         ["one with a glyph on it, before a block", `<section style="${M}">WX<br><i class="glyph"></i><br>YZ<div>Bl</div></section>`, "WX\n\nYZ", 0, 72],
         ["one in columns: the box as it is", p("WX<br><br>YZ<br>AB", "columns:2;width:200px"), "WX\n\nYZ\nAB", 0, 48],
+        ["one in columns, the second starting with it", p("WX<br><br><br>YZ", "columns:2;width:200px"), "WX\n\n\nYZ", 0, 48],
+        ["a line of a blank that has a width", p("WX<br>&#x3164;<br>YZ"), "WX\n\u3164\nYZ", 0, 72],
+        ["one below a glyph alone on a wrapped line", `<section style="${M}">WXYZ <i class="glyph"></i> EFGH<br><br>IJ<div>Bl</div></section>`, "WXYZ EFGH\n\nIJ", 0, 120],
+        // a smaller text in a line is counted as a line of its own: the empty one is not added to that
+        ["one after a line with smaller text", `<button style="${BOX}font:24px/36px Arial;width:300px">Price <span style="font-size:12px">/month</span><br><br>text</button>`, "Price /month\n\ntext", 6, 108],
         // no more lines than there are: these were right before, and stay so
         ["none: a <br> alone", p("WXYZ<br>EFGH"), "WXYZ\nEFGH", 0, 48],
         ["none: a <br> at the end", p("WXYZ<br>"), "WXYZ", 0, 24],
@@ -193,7 +198,7 @@ async function cases(browser: Browser): Promise<void> {
       ];
       const r = await capture(rows.map(([, html], i) => `<div style="position:absolute;left:0;top:${i * 200}px">${html}</div>`).join(""), ".glyph::before { content: '*'; }");
       for (const [i, [what, , t, y, h]] of rows.entries()) {
-        const hit = all(r).find((q) => q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 && (q.n.text ?? "").replace(/[ \u00a0]+/g, "") === t.replace(/\u00a0/g, ""));
+        const hit = all(r).find((q) => q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 && (q.n.text ?? "").replace(/[ \u00a0]+/g, "") === t.replace(/[ \u00a0]+/g, ""));
         const got = [hit?.y === null || hit?.y === undefined ? null : hit.y - i * 200, hit?.n.box?.h];
         check(`${what}: y ${y}, ${h} px tall (${JSON.stringify(got)})`, near(got[0] ?? undefined, y, 1) && got[1] === h);
       }

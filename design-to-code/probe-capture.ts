@@ -183,17 +183,12 @@ export function walkCapture(input: WalkInput): WalkOutput {
     for (let n: PageNode | null | undefined = a; n; n = n === b ? null : back ? n.previousSibling : n.nextSibling) { const t = into(n, true); if (t) return t; }
     return null;
   };
-  // The lines of a range over the text of `nodes`: those its characters are on, and the empty ones between them (a line
-  // break — a <br>, a newline that shows — right after another), which have no width. The empty ones are read from the
-  // characters: a big inline font or a tight line height makes the boxes of two lines overlap. A line of spaces that show
-  // (a no-break space, a space in preformatted text) has a width, one of zero-width characters has none. Only the text's
-  // boxes count: an inline element's own (an icon font's ::before, padding) or a <br>'s (the ellipsis of a line-clamp) can
-  // be on an empty line, and would make it two. Text that goes back up, or on beside a line that ended, is in columns:
-  // lines beside each other are one there, and its empty ones are not added.
-  const textLines = (nodes: readonly PageNode[], style: PageStyle, range: PageRange): number => {
-    const part = document.createRange(), rects: PageRect[] = [];
+  // The empty lines between the drawn characters of a range that starts and ends in the text of `nodes`: a line break (a
+  // <br>, a newline that shows) right after another. A line of spaces that show (a no-break space, a space in preformatted
+  // text) is not empty, one of zero-width characters is.
+  const emptyLines = (nodes: readonly PageNode[], style: PageStyle, range: PageRange): number => {
     // `ended`: the last thing read was a line break; `open`: empty lines since the last character
-    let on = range.startContainer.nodeType !== 3, done = false, ended = false, open = 0, empty = 0, columns = false;
+    let on = false, done = false, ended = false, open = 0, empty = 0;
     const ink = (): void => { empty += open; open = 0; ended = false; };
     const lineBreak = (): void => { if (ended) open++; ended = true; };
     const walk = (n: PageNode, s: PageStyle): void => {
@@ -202,18 +197,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
         const starts = n === range.startContainer, ends = n === range.endContainer, v = n.nodeValue || "";
         if (starts) on = true;
         if (on) {
-          const from = starts ? range.startOffset : 0, to = ends ? range.endOffset : v.length;
-          part.setStart(n, from);
-          part.setEnd(n, to);
-          for (const r of Array.from(part.getClientRects())) {
-            const p = rects[rects.length - 1];
-            if (!(r.width > 0 && r.height > 0)) continue;
-            if (p && (r.bottom <= p.top || (ended && r.top <= p.top && (r.left >= p.right || r.right <= p.left)))) columns = true;
-            rects.push(r);
-          }
           const white = s.getPropertyValue("white-space");
           const breaks = /pre|break-spaces/.test(white), spaces = breaks && !/pre-line|preserve-breaks/.test(white);
-          const text = v.slice(from, to).replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+          const text = v.slice(starts ? range.startOffset : 0, ends ? range.endOffset : v.length).replace(/\p{Default_Ignorable_Code_Point}/gu, "");
           (breaks ? text.split("\n") : [text]).forEach((line, i) => {
             if (i > 0) lineBreak();
             if (spaces ? line !== "" : /[^ \t\n\r\f]/.test(line)) ink();
@@ -229,7 +215,17 @@ export function walkCapture(input: WalkInput): WalkOutput {
       for (const c of Array.from(e.childNodes)) walk(c, own);
     };
     for (const n of nodes) walk(n, style);
-    return linesOf(rects) + (columns ? 0 : empty);
+    return empty;
+  };
+  // The lines of a range `h` tall over the text of `nodes`. An empty line has no width, so linesOf does not see it: it is
+  // added, but only while the lines still fit that height. linesOf can have counted it already (an icon font's ::before or a
+  // line-clamp's ellipsis on it), be one too many (smaller text in a line), or count lines side by side in columns once.
+  const linesIn = (nodes: readonly PageNode[], style: PageStyle, range: PageRange, h: number): number => {
+    const rects = range.getClientRects(), lines = linesOf(rects), empty = emptyLines(nodes, style, range);
+    const letters = rects[0]?.height ?? 0;
+    if (!empty || !(letters > 0)) return lines;
+    const pitch = parseFloat(style.getPropertyValue("line-height")) || letters;
+    return lines + Math.min(empty, Math.max(0, Math.round((h - letters) / pitch) + 1 - lines));
   };
   // a Range over `nodes` (siblings, `style` their parent's): its box and its lines, the empty ones between them too
   // (`at`: only the part before, or from, that place)
@@ -247,7 +243,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     else if (at) range.setStart(at.node, at.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
-    return { rect: pageRect(r), lines: textLines(nodes, style, range) };
+    return { rect: pageRect(r), lines: linesIn(nodes, style, range, r.height) };
   };
   // Whether the page wrapped a line of `nodes` itself. Between two line breaks (a <br>, a newline that shows) a text only
   // moves on: a character on another height that starts back over the one before it, or wholly above it (the next column),
