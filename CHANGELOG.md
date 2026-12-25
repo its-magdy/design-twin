@@ -295,6 +295,13 @@ list of merged PRs.
   the whole file. Before, it kept the counts of the single screens. The next pull corrects a file that already has them.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
+- `figma_write` reads token and spec files more carefully:
+  - A JSON token file (`seedTokens`) or spec (`treeFile`) saved with a UTF-8 byte order mark is read. It was refused as
+    invalid JSON.
+  - A CSS token file with very long white space, or very many comments, inside a value no longer takes minutes to read.
+  - An sRGB colour with a component outside 0 to 1 (`[255, 0, 0]`, say) is listed in `unmapped` with the reason, as one
+    with such an alpha already was. It was seeded as another colour without a word. A rounding error past 0 or 1 is
+    still read.
 - `dtwin seed` reads Code Connect batch files (`*.figma.batch.json`), in both forms Figma documents. Before, it skipped them
   without a word. It also warns about what it could not use: a batch file or entry that is broken, another Code Connect
   file it could not understand, and a mapping it left out (no component name, or a name another component has).

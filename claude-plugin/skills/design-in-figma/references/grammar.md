@@ -546,7 +546,7 @@ passes through the call. It goes first in a batch, like the tables; the 50-op li
   value (where a name is set twice, the cascade's pick: `!important`, layer, specificity, then the later). A name is the property's without `--` (`\/` keeps a group); `var(--x)` is an alias of `x`; hex, `rgb()`,
   `hsl()`, `hwb()`, `oklch()`, `oklab()`, named colours → colour; px / rem / em → number; words or a quoted string →
   string. `calc()`, shorthands, other units and other selectors are listed in `unmapped`, with why.
-- Names: the path joined with `/`; `{a.b}` is an alias of `a/b`. color → hex, dimension → px (rem × 16), number,
+- Names: the path joined with `/`; `{a.b}` is an alias of `a/b`. color → hex (sRGB components from 0 to 1, a rounding error aside, else `unmapped`), dimension → px (rem × 16), number,
   string, fontFamily, fontWeight, a boolean kept as a string token → boolean; `typography` → a text style, `shadow` → an
   effect style, their `{ref}`s bound (a style has no modes: the default's value, a differing mode listed).
 - `unmapped` lists each token in no table, with why (gradient, duration, an alias to nothing, a loop, a token inside a
