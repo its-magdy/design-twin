@@ -441,20 +441,39 @@ export function alreadyRunning(sock: string): Error {
   return new Error(`a dtwin daemon is already running on ${sock} — stop it with --stop`);
 }
 
-/** The socket path at `a` — or a throw: the address's refusal, a refused location, a LIVE daemon already answering on
- *  it, or (handshaking) something that cannot prove the token holding the name (foreignHolder). */
-export async function assertNoDaemon(a: DaemonAddress): Promise<string> {
-  return (await unclaimed(a)).sock;
+/** Something accepted the connection at `sock` and then said nothing for the whole wait: a daemon too busy to answer
+ *  (or suspended), or a process that is no daemon at all. Which one cannot be told, so it is neither used nor stopped
+ *  nor replaced. `outcome`: what the caller did, or did not do, about it. */
+export class SilentHolderError extends Error {
+  constructor(sock: string, waitedMs: number, outcome = "") {
+    super(`the process that holds ${sock} did not answer within ${Math.round(waitedMs / 100) / 10}s. It may be a dtwin daemon that is busy or stuck.` +
+      `${outcome && " " + outcome} Try again in a moment, or end that process yourself if it stays like this.`);
+    this.name = "SilentHolderError";
+  }
 }
 
-async function unclaimed(a: DaemonAddress): Promise<ReachableAddress> {
+// Why a socket cannot be served on, by what the probe found there; null when nothing holds it.
+function takenBy(held: ProbeResult, sock: string, waitedMs: number): Error | null {
+  if (held === "live") return alreadyRunning(sock);
+  if (held === "foreign") return foreignHolder(sock);
+  if (held === "silent") return new SilentHolderError(sock, waitedMs, "Not starting another one on that socket.");
+  return null;
+}
+
+/** The socket path at `a` — or a throw: the address's refusal, a refused location, a LIVE daemon already answering on
+ *  it, something that accepted and never answered (SilentHolderError), or (handshaking) something that cannot prove
+ *  the token holding the name (foreignHolder). */
+export async function assertNoDaemon(a: DaemonAddress, waitMs = ANSWER_WAIT_MS): Promise<string> {
+  return (await unclaimed(a, waitMs)).sock;
+}
+
+async function unclaimed(a: DaemonAddress, waitMs = ANSWER_WAIT_MS): Promise<ReachableAddress> {
   if (!a.ok) throw new Error(a.why);
   const sock = sockPath(a);
   // A socket file left by a crashed daemon is NOT a running daemon. Probing it first (rather than
   // unlinking unconditionally) is what keeps `--serve` from silently stealing a live daemon's socket.
-  const held = await probeAs(sock, a.auth);
-  if (held === "live") throw alreadyRunning(sock);
-  if (held === "foreign") throw foreignHolder(sock);
+  const taken = takenBy(await probePatiently(sock, a.auth, waitMs), sock, waitMs);
+  if (taken) throw taken;
   return a;
 }
 
@@ -611,9 +630,9 @@ export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: id
       // decides, and an error with nothing holding the name is passed on as it came.
       const failed = (e: NodeJS.ErrnoException): void => {
         if (!pipe && e.code !== "EADDRINUSE") return reject(e);
-        probeAs(sock, auth).then((held) => {
-          if (held === "live") return reject(alreadyRunning(sock));
-          if (held === "foreign") return reject(foreignHolder(sock));
+        probePatiently(sock, auth, ANSWER_WAIT_MS).then((held) => {
+          const taken = takenBy(held, sock, ANSWER_WAIT_MS);
+          if (taken) return reject(taken);
           if (pipe) return reject(e);
           try { fs.unlinkSync(sock); } catch { /* gone already */ }
           server.once("error", reject);
@@ -629,20 +648,45 @@ export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: id
 
 // ---------------------------------------------------------------- client
 
-// Is there a LIVE daemon? A stale socket file (crashed daemon) answers ECONNREFUSED, and must read as
-// "no daemon" rather than hanging or erroring — otherwise one crash makes every later CLI run fail.
-// `auth` (handshaking, the address's): the __ping goes out only once the daemon has proved the token.
-export function probe(sock: string, timeoutMs = 1500, auth: IpcAuth | null = null): Promise<boolean> {
-  return probeAs(sock, auth, timeoutMs).then((held) => held === "live");
+// Is there a LIVE daemon? A stale socket file (crashed daemon) answers ECONNREFUSED at once, and must read as "no
+// daemon" rather than hanging or erroring — otherwise one crash makes every later CLI run fail. A daemon whose event
+// loop is busy (serializing a large reply, say) looks different: the kernel accepts the connection for it, and the
+// answer comes once it is free. So an accepted connection gets ANSWER_WAIT_MS, and one that stays silent for all of it
+// is "silent", never "none": it holds the socket, whatever it is.
+
+/** What holds `sock`: "live" — a daemon that answered (and, handshaking, proved the token); "none" — nothing, a stale
+ *  file, or (not handshaking) something that hung up or answered as no daemon does; "silent" — something that accepted
+ *  the connection and had not answered when the time ran out: a busy daemon, or no daemon at all; "foreign" —
+ *  handshaking, something that hung up or did not prove the token (a squatter). */
+export type ProbeResult = "live" | "none" | "silent" | "foreign";
+
+// How long a daemon gets to answer a __ping, a __status or a __shutdown. It answers them itself, never the plugin, so
+// only its own busy spells count: a few seconds for a very large export. A process that never answers holds a command
+// up by this much and no more.
+const ANSWER_WAIT_MS = 10_000;
+// When a wait for the answer is worth a line on stderr.
+const ANSWER_NOTICE_MS = 1500;
+
+// ask(), which says on stderr that it is waiting once that takes a while.
+async function askPatiently(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", waitMs: number): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
+  const notice = setTimeout(() => {
+    console.error(`[dtwin] the process that holds ${sock} has not answered yet (a daemon may be busy) — waiting up to ${Math.round(waitMs / 1000)}s for it.`);
+  }, ANSWER_NOTICE_MS);
+  try { return await ask(sock, auth, cmd, waitMs); } finally { clearTimeout(notice); }
 }
 
-/** What holds `sock`: "live" — a daemon that answered (and, handshaking, proved the token); "none" —
- *  nothing, a stale file, or (not handshaking) something that never answered; "foreign" — handshaking,
- *  something accepted the connection but did not prove the token (a squatter, or a mute listener). */
-export type ProbeResult = "live" | "none" | "foreign";
+async function probePatiently(sock: string, auth: IpcAuth | null, waitMs: number): Promise<ProbeResult> {
+  const { held } = await askPatiently(sock, auth, "__ping", waitMs);
+  if (held !== "foreign") return held;
+  // A daemon that ended while it was being waited for hung up just as a squatter does. A second look tells: its name
+  // is free now.
+  const again = (await ask(sock, auth, "__ping", Math.min(waitMs, ANSWER_NOTICE_MS))).held;
+  return again === "silent" ? "foreign" : again;
+}
 
-export function probeAs(sock: string, auth: IpcAuth | null, timeoutMs = 1500): Promise<ProbeResult> {
-  return ask(sock, auth, "__ping", timeoutMs).then((r) => r.held);
+/** Is a live daemon answering on `sock` right now, within `timeoutMs`? */
+export function probe(sock: string, timeoutMs = ANSWER_WAIT_MS, auth: IpcAuth | null = null): Promise<boolean> {
+  return ask(sock, auth, "__ping", timeoutMs).then((r) => r.held === "live");
 }
 
 // One control frame (`__ping`, `__status`) on ONE connection, with the probe's reading of what holds the socket: the
@@ -653,9 +697,11 @@ function ask(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", tim
     let connected = false;
     let stopHs = (): void => {};
     let c: net.Socket | null = null;
-    // Handshaking, a peer that accepted and then stalled or failed holds the name: "foreign", not "none".
-    const silent = (): ProbeResult => (connected && auth ? "foreign" : "none");
-    const t = setTimeout(() => finish(silent()), timeoutMs);
+    // Handshaking, a peer that accepted and then failed holds the name: "foreign", not "none".
+    const failed = (): ProbeResult => (connected && auth ? "foreign" : "none");
+    // One more turn of the loop before giving up, as the handshake's own timeout does (daemon-auth.ts gate): when it is
+    // THIS process that was blocked, the answer may already be waiting to be read.
+    const t = setTimeout(() => setImmediate(() => finish("silent")), timeoutMs);
     function finish(v: ProbeResult, reply: DaemonReply | null = null): void {
       if (done) return;
       done = true;
@@ -666,16 +712,18 @@ function ask(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", tim
     }
     try { c = net.createConnection(sock); } catch { return finish("none"); }
     const conn = c;
-    conn.on("error", () => finish(silent()));
+    conn.on("error", () => finish(failed()));
+    // Hung up without an answer (a daemon killed while it was being waited for): nothing more will come.
+    conn.on("close", () => finish(failed()));
     conn.setEncoding("utf8");
-    const ping = (): void => { try { conn.write(JSON.stringify({ cmd }) + "\n"); } catch { finish(silent()); } };
+    const ping = (): void => { try { conn.write(JSON.stringify({ cmd }) + "\n"); } catch { finish(failed()); } };
     // Only a daemon REPLY is a daemon: a handshaking daemon's hello reaching a client that does not handshake
     // (it wrote its __ping first) is not one, and neither is anything else that happens to write a line.
     const onFrame = framer((line) => {
       let parsed: unknown;
-      try { parsed = JSON.parse(line) as unknown; } catch { return finish(silent()); }
+      try { parsed = JSON.parse(line) as unknown; } catch { return finish(failed()); }
       const reply = parseDaemonReply(parsed);
-      if (reply) finish("live", reply); else finish(silent());
+      if (reply) finish("live", reply); else finish(failed());
     });
     if (!auth) {
       conn.on("data", onFrame);
@@ -687,7 +735,7 @@ function ask(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", tim
       sink: onFrame,
       ready: ping,
       fail: () => finish("foreign"),
-      timeoutMs,
+      timeoutMs: timeoutMs * 2, // `t` above ends a silent exchange first: silence is not a failed proof
     });
     stopHs = hs.stop;
     conn.on("data", hs.data);
@@ -791,10 +839,15 @@ function request<C extends Cmd>(sock: string, msg: DaemonCommandRequest<C> | Dae
 // The routing decision every CLI command makes: use the daemon if one is live, otherwise report that
 // there isn't one and let the caller open its own bridge exactly as it does without a daemon. The probe proves
 // it is live; each request then opens its own connection (the protocol is one request per connection).
-export async function connect(at: DaemonAddress): Promise<DaemonConnection | null> {
+// Something that never answered is no daemon to route through, but it is not passed over in silence: if it is a stuck
+// daemon after all, the caller's own bridge will find the port held, and this line says by what.
+export async function connect(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Promise<DaemonConnection | null> {
   const a = lookup(at);
-  if (!a || !(await probe(a.sock, undefined, a.auth))) return null;
+  if (!a) return null;
   const { sock, auth } = a;
+  const held = await probePatiently(sock, auth, waitMs);
+  if (held === "silent") console.error("[dtwin] " + new SilentHolderError(sock, waitMs, "Going on without a daemon.").message);
+  if (held !== "live") return null;
   // The daemon's reply to a forwarded command is the plugin's own reply. The daemon's bridge already
   // checked it against commands.ts on arrival, but that was another process (and possibly an older
   // build), so it is checked again here — which is what makes the typed reply below honest rather
@@ -808,38 +861,43 @@ export async function connect(at: DaemonAddress): Promise<DaemonConnection | nul
   return { sock, request: send };
 }
 
+// Stops what holds `sock` if it is a live daemon: it must answer a __ping before a __shutdown is sent, so nothing else
+// is ever told to stop. False when no daemon is there; a throw when that cannot be told (SilentHolderError).
+async function shutDown(sock: string, auth: IpcAuth | null, waitMs: number): Promise<boolean> {
+  const held = await probePatiently(sock, auth, waitMs);
+  if (held === "silent") throw new SilentHolderError(sock, waitMs, "Nothing was stopped.");
+  if (held !== "live") return false;
+  await request(sock, { cmd: "__shutdown" }, waitMs, undefined, undefined, auth);
+  return true;
+}
+
 /** Stops the live daemon at `at`: true when one was stopped, false when none was running. A refused socket
- *  location throws; no saved token (a pipe, or a handshake) means no daemon of ours to stop: false. */
-export async function stop(at: DaemonAddress): Promise<boolean> {
+ *  location throws, and so does a holder that never answered (SilentHolderError): it may be a daemon, still running.
+ *  No saved token (a pipe, or a handshake) means no daemon of ours to stop: false. */
+export async function stop(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Promise<boolean> {
   if (!at.ok) {
     if (at.noToken) return false;
     throw new Error(at.why);
   }
   const sock = checkedSock(at, false);
-  if (sock === null || !(await probe(sock, undefined, at.auth))) return false;
-  await request(sock, { cmd: "__shutdown" }, 5000, undefined, undefined, at.auth);
-  return true;
+  return sock !== null && await shutDown(sock, at.auth, waitMs);
 }
 
 /** Stops a live daemon from an earlier build (legacySock); returns its socket, or null when there is
- *  none. For `--stop` after stop() found nothing at the current location. */
-export async function stopLegacy(at: DaemonAddress): Promise<string | null> {
+ *  none. For `--stop` after stop() found nothing at the current location; throws as stop() does. */
+export async function stopLegacy(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Promise<string | null> {
   const sock = legacySock(at);
-  if (!sock || !(await probe(sock))) return null;
-  await request(sock, { cmd: "__shutdown" }, 5000);
-  return sock;
+  return sock && await shutDown(sock, null, waitMs) ? sock : null;
 }
 
-// The status probe's budget: a __status is answered by the daemon itself, never forwarded, but a daemon busy relaying
-// a large export may take a moment to read it — the budget the separate request after a __ping used to get.
-const STATUS_TIMEOUT_MS = 5000;
-
-/** The live daemon's own __status, or null when none is running at `at` (or none answered within `timeoutMs`) — one
- *  connection: the __status is the probe. */
-export async function status(at: DaemonAddress, timeoutMs = STATUS_TIMEOUT_MS): Promise<DaemonStatusView | null> {
+/** The live daemon's own __status, or null when none is running at `at` — one connection: the __status is the probe.
+ *  Throws when something there did not answer in time (SilentHolderError). `timeoutMs`: a wait of the caller's own,
+ *  for one that polls — it says nothing on stderr meanwhile. */
+export async function status(at: DaemonAddress, timeoutMs?: number): Promise<DaemonStatusView | null> {
   const a = lookup(at);
   if (!a) return null;
-  const { held, reply } = await ask(a.sock, a.auth, "__status", timeoutMs);
+  const { held, reply } = await (timeoutMs === undefined ? askPatiently(a.sock, a.auth, "__status", ANSWER_WAIT_MS) : ask(a.sock, a.auth, "__status", timeoutMs));
+  if (held === "silent") throw new SilentHolderError(a.sock, timeoutMs ?? ANSWER_WAIT_MS);
   if (held !== "live" || !reply) return null;
   if (!reply.ok) throw new Error(reply.error);
   // `daemon: true` is checked, the rest is read as optional (a daemon from an OLDER bridge may omit newer

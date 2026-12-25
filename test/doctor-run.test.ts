@@ -190,6 +190,12 @@ console.log("\nawaitDaemonPlugin — the wait itself, on a fake clock:");
 
 console.log("\ndoctor.run — the port is held by something else:");
 {
+  const silent = "the process that holds /s.sock did not answer within 10s.";
+  const { byId } = await runWith({ holding: { heldBy: "unknown", detail: "no HTTP answer", port: { free: false, holder: "unknown", detail: "no HTTP answer" }, refused: null, silent } });
+  check("a daemon too busy to answer is not reported as none running", byId("daemon")?.status === "warn" && byId("daemon")?.detail === silent);
+  check("…nor the port it holds as another program's to stop", byId("port")?.status === "warn" && /by the process on the daemon socket or by another/.test(byId("port")?.detail ?? ""));
+}
+{
   const { plugin, byId, calls } = await runWith({ holding: { heldBy: "websocket", port: { free: false, holder: "websocket" }, refused: null } });
   check("a WebSocket holder: skipped, pointing at figma_status, and never probed", plugin?.skipped === true && /figma_status/.test(plugin.next ?? "") && calls.watch.length === 0);
   check("…and the port check is a note", byId("port")?.status === "warn");

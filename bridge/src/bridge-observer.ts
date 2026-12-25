@@ -26,6 +26,7 @@ import http from "node:http";
 import type { DaemonStatusView } from "./daemon.ts";
 import type { BridgeSettings } from "./settings.ts";
 import { daemonSide, openBridge } from "./bridge-holder.ts";
+import { SilentHolderError } from "./daemon.ts";
 import { errMsg } from "./errmsg.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
@@ -39,11 +40,12 @@ export interface PortProbe {
 }
 
 /** Who holds the bridge. `port` is the probe of the settings' port; `refused` is why the daemon socket's location
- *  cannot be used (daemon.sockProblem) — then no daemon was looked up there. */
+ *  cannot be used (daemon.sockProblem) — then no daemon was looked up there. `silent`: something holds the daemon
+ *  socket but did not answer (daemon.SilentHolderError's message), so whether a daemon runs is not known. */
 export type Holding =
   | { via: "daemon"; status: DaemonStatusView; port: PortProbe; refused: null }
-  | { via: "free"; port: PortProbe; refused: string | null }
-  | { heldBy: "websocket" | "http" | "unknown"; detail?: string; port: PortProbe; refused: string | null };
+  | { via: "free"; port: PortProbe; refused: string | null; silent?: string }
+  | { heldBy: "websocket" | "http" | "unknown"; detail?: string; port: PortProbe; refused: string | null; silent?: string };
 
 /** A token the probe bridge refused (server-core authStats().lastBadToken). */
 export interface BadToken { at: number; fingerprint: string | null; proof?: boolean }
@@ -76,11 +78,15 @@ export function bridgeObserver(settings: BridgeSettings): BridgeObserver {
       // reported, not read as "no daemon" (status() alone would only warn on stderr and return null).
       const side = daemonSide(settings);
       const refused = side.refused();
-      const status = refused ? null : await side.status().catch(() => null);
+      let silent: { silent?: string } = {};
+      const status = refused ? null : await side.status().catch((e: unknown) => {
+        if (e instanceof SilentHolderError) silent = { silent: e.message };
+        return null;
+      });
       const port = await probePort(settings.port);
       if (status) return { via: "daemon", status, port, refused: null };
-      if (port.free) return { via: "free", port, refused };
-      return { heldBy: port.holder ?? "unknown", ...(port.detail !== undefined ? { detail: port.detail } : {}), port, refused };
+      if (port.free) return { via: "free", port, refused, ...silent };
+      return { heldBy: port.holder ?? "unknown", ...(port.detail !== undefined ? { detail: port.detail } : {}), port, refused, ...silent };
     },
     watch: (waitMs) => probePlugin(settings, waitMs),
     awaitDaemon(waitMs) {
