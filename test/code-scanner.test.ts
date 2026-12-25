@@ -113,6 +113,8 @@ check("[supports] a comment of any length in the condition does not end it: betw
 check("[supports] …and a colour after the condition is still a use, whatever comment stands before it", [5, 30, 400].every((n) => [
   `@supports (color: red) ${NOTE(n)} { a { color: #ff0000 } }`, `@supports (color: red) { ${NOTE(n)} a { color: #ff0000 } }`, `@supports (color: ${NOTE(n)} red) { a { color: #ff0000 } }`, `@supports (color: red)\n  ${NOTE(n)}\n  .a\n    color: #ff0000`,
   `CSS.supports('color', ${NOTE(n)} 'red') ? '#ff0000' : x`].every((s) => scannedHits("a.scss", s).join() === "#ff0000" || (console.error(`  ${n}: ${s.replace(/(why )+/g, "why ")}`), false))));
+check("[supports] …nor a call in the block, with no and/or before it", [5, 30, 400].every((n) => scannedHits("a.styl", `@supports (display: grid)\n  // ${"why ".repeat(n)}\n  btn(#ff0000)`).length === 1));
+check("[supports] …nor one past a { when a string's ( leaves the bracket open", colorHits(`@supports (content: "(") {${" ".repeat(520)}a { color: #ff0000 } b { content: ")" } }`).length === 1);
 check("[supports] a bracket that never closes hides no more than the 500 characters after it", colorHits(`@supports (display: grid\n${" ".repeat(520)}a { color: #ff0000 }`).length === 1);
 check("[mask] a bit mask or a factor is no colour; a colour behind || or && is", colorHits("(a & 0xffffff)>>>0; 0xffffff & a; Math.random()*0xffffff; x and 0xffffffff;").length === 0
   && colorHits("c || 0xff0000; on && 0xff0000; Color(0xFFFF0000); color: 0xff0000; c.a | 0xff0000; 0xFF000000 or 0xFF0000; c = 0xff0000\n *g(){}").length === 8);
@@ -136,10 +138,10 @@ check("[defs] an argument or a parameter with no indentation is a use: the varia
   ["a.scss", ".x {\n@include btn(\n$brand-600: #ff0000\n);\n}"], ["a.scss", "@include btn(\n$size: 1px,\n$brand-600: rgb(255 0 0)\n);"], ["a.scss", "@include btn(\n$brand-600:\n#ff0000\n);"], ["a.scss", "@include btn(\n$a: f(1),\n$brand-600: darken(#ff0000, 1%)\n);"],
   ["a.scss", "@mixin btn(\n$brand-600: #ff0000\n) { a: b }"], ["a.scss", "@include btn( // note )\n$brand-600: #ff0000\n);"], ["a.less", ".x {\n.btn(\n@brand-600: #ff0000\n);\n}"], ["a.sass", "+btn(\n$brand-600: #ff0000\n)"]] as Array<[string, string]>)
   .every(([rel, text]) => usedInStyles(rel, text) === 1 || (console.error(`  ${rel}: ${text}`), false)));
-check("[defs] …and a top-level variable stays a definition: its value in a call, after a closed (, after a ( whose ) a // took, in a block", ([
+check("[defs] …and a top-level variable stays a definition: its value in a call, after a closed (, after a ( whose ) a // took, in a block, in @use … with (", ([
   ["a.scss", "$brand-600: darken(#ff0000, 1%);"], ["a.scss", "$brand-600: rgb(\n255 0 0\n);"], ["a.scss", "@include btn(\n$size: 1px\n);\n$brand-600: #ff0000;"], ["a.scss", "@mixin btn($a: ')') { b: c }\n$brand-600: #ff0000;"],
   ["a.scss", "@import url(//example.com/a.css);\n$brand-600: #ff0000;\n.x { a: f(1) }"], ["a.scss", "@if $x {\na: url(//example.com/a.png);\n$brand-600: #ff0000 !global;\n}"], ["a.scss", "// see (\n/* ( */\n$brand-600: #ff0000;"],
-  ["a.less", ".btn(@a) { b: @a }\n@brand-600: #ff0000;"]] as Array<[string, string]>)
+  ["a.less", ".btn(@a) { b: @a }\n@brand-600: #ff0000;"], ["a.scss", '@use "theme" with (\n$brand-600: #ff0000\n);'], ["a.scss", '@forward "theme" with (\n$size: 1px,\n$brand-600: #ff0000 !default\n);']] as Array<[string, string]>)
   .every(([rel, text]) => usedInStyles(rel, text) === 0 || (console.error(`  ${rel}: ${text}`), false)));
 check("[placeholders] var(), a template placeholder or calc() inside any colour function is no literal", colorHits(["rgb", "hsl", "oklch", "oklab"].flatMap((f) =>
   [`${f}(var(--x))`, `${f}(var(--a) 0 0)`, `${f}(\${r} 0 0)`, `bg-[${f}(var(--a)_0_0)]`, `bg-[${f}(\${r}_0_0)]`, `${f}(calc(1 + 2) 0 0)`, `${f}(from red a b c)`]).concat("color(srgb var(--r) 0 0)", "color(display-p3 1 0 0)", "Color(red: 1, green: 0, blue: 0)", "color(primary)").join(" ")).length === 0);

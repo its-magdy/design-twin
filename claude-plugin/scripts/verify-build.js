@@ -2459,15 +2459,15 @@ function featureQueries(text) {
       if (/\s/.test(c)) continue;
       seen++;
       depth += c === "(" ? 1 : c === ")" ? -1 : 0;
-      if (depth === 0) return end + 1;
+      if (depth === 0) return end < open + 500 || !/[^#$]\{/.test(text.slice(open, end)) ? end + 1 : open + 500;
     }
     return Math.min(text.length, open + 500);
   };
-  const TERM = /\s*(?:(?:not|and|or)\b\s*)*[\w-]*\(/y;
+  const first = /\s*(?:not\b\s*)?[\w-]*\(/y, next = /\s*(?:and|or)\b\s*(?:not\b\s*)?[\w-]*\(/y;
   for (const m of text.matchAll(/@supports\b|\bsupports-\[[^\s\]]*|\bCSS\.supports(?=\()/g)) {
     let end = m.index + m[0].length;
     if (m[0].startsWith("CSS")) end = closed(end);
-    else if (m[0].startsWith("@")) for (TERM.lastIndex = end; TERM.test(text); TERM.lastIndex = end) end = closed(TERM.lastIndex - 1);
+    else if (m[0].startsWith("@")) for (let term = first; term.lastIndex = end, term.test(text); term = next) end = closed(term.lastIndex - 1);
     out.push([m.index, end]);
   }
   return out;
@@ -2594,7 +2594,7 @@ function blocksOf(text) {
   return out;
 }
 var enclosingHeads = (text, index) => blocksOf(text).filter((b) => b.open < index && index <= b.close).sort((a, b) => a.open - b.open).map((b) => b.head);
-var inParens = (text, index) => blocksOf(text).some((b) => b.open < index && index <= b.close && text.charAt(b.open) === "(" && text.charAt(b.close) === ")");
+var inParens = (text, index) => blocksOf(text).some((b) => b.open < index && index <= b.close && text.charAt(b.open) === "(" && text.charAt(b.close) === ")" && !/@(?:use|forward)\b.*\bwith\s*$/.test(b.head));
 function isDefinitionAt(file, index, codeToken) {
   let lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
   const inTernary = (start) => /\?\s*$/.test(file.text.slice(Math.max(0, start - 200), start));

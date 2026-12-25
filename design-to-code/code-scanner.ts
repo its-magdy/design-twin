@@ -89,23 +89,23 @@ function inArbitraryValue(text: string, index: number): boolean {
 function featureQueries(text: string): Array<[number, number]> {
   const out: Array<[number, number]> = [];
   // The end of the bracket opened at `open`, looked for in the next 500 characters that are not blank: a comment in it is
-  // blanks here, however long. One that does not close there ends after 500 characters of any kind.
+  // blanks here, however long. One that does not close there, or only past the `{` of a block, ends after 500 characters of any kind.
   const closed = (open: number): number => {
     for (let end = open, depth = 0, seen = 0; end < text.length && seen < 500; end++) {
       const c = text.charAt(end);
       if (/\s/.test(c)) continue;
       seen++;
       depth += c === "(" ? 1 : c === ")" ? -1 : 0;
-      if (depth === 0) return end + 1;
+      if (depth === 0) return end < open + 500 || !/[^#$]\{/.test(text.slice(open, end)) ? end + 1 : open + 500;
     }
     return Math.min(text.length, open + 500);
   };
-  const TERM = /\s*(?:(?:not|and|or)\b\s*)*[\w-]*\(/y;
+  const first = /\s*(?:not\b\s*)?[\w-]*\(/y, next = /\s*(?:and|or)\b\s*(?:not\b\s*)?[\w-]*\(/y;
   for (const m of text.matchAll(/@supports\b|\bsupports-\[[^\s\]]*|\bCSS\.supports(?=\()/g)) {
     let end = m.index + m[0].length;
     if (m[0].startsWith("CSS")) end = closed(end);
-    // a condition is bracketed terms joined by not/and/or: what follows its last bracket is not in it
-    else if (m[0].startsWith("@")) for (TERM.lastIndex = end; TERM.test(text); TERM.lastIndex = end) end = closed(TERM.lastIndex - 1);
+    // a condition is bracketed terms joined by and/or: what follows its last bracket is not in it
+    else if (m[0].startsWith("@")) for (let term = first; (term.lastIndex = end, term.test(text)); term = next) end = closed(term.lastIndex - 1);
     out.push([m.index, end]);
   }
   return out;
@@ -274,9 +274,9 @@ export const enclosingHeads = (text: string, index: number): string[] =>
   blocksOf(text).filter((b) => b.open < index && index <= b.close).sort((a, b) => a.open - b.open).map((b) => b.head);
 
 // Is `index` between a `(` and its `)`? A `(` that a `}` or the end of the text closes lost its own to a `//` that was no
-// comment (`url(//host/a.css)`), and holds nothing.
+// comment (`url(//host/a.css)`), and holds nothing. `@use "theme" with (…)` sets the module's own variables: not counted.
 const inParens = (text: string, index: number): boolean =>
-  blocksOf(text).some((b) => b.open < index && index <= b.close && text.charAt(b.open) === "(" && text.charAt(b.close) === ")");
+  blocksOf(text).some((b) => b.open < index && index <= b.close && text.charAt(b.open) === "(" && text.charAt(b.close) === ")" && !/@(?:use|forward)\b.*\bwith\s*$/.test(b.head));
 
 /** Is the value at `index` of `file` (scanText'd) — the start of a literal — the value of a declaration of `codeToken`? */
 export function isDefinitionAt(file: FileText, index: number, codeToken: string): boolean {
