@@ -412,9 +412,12 @@ export async function dumpVariables(opts?: { asLibrary?: string }): Promise<Vari
   // genuinely BROKEN when its target is in neither set.
   const resolvedIds = new Set(localIds);
   for (const v of remoteVars) resolvedIds.add(v.id);
-  if (remoteVars.length) {
+  // Not remoteVars.length: Figma can return a variable that it does not list as local and that is no library's
+  // either (`remote: false`). Its row stays in `variables`; it is only not counted here.
+  const libraryCount = remoteVars.filter((v) => v.remote).length;
+  if (libraryCount) {
     hygiene.push(
-      remoteVars.length + " variable(s) referenced by this file come from a published LIBRARY, not this file — " +
+      libraryCount + " variable(s) referenced by this file come from a published LIBRARY, not this file — " +
         "included below with remote:true (getLocalVariablesAsync cannot enumerate them)"
     );
   }

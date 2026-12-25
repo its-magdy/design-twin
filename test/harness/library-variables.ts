@@ -219,6 +219,37 @@ export const cases: Case[] = [{
       !dsConsumer.designSystem.hygiene.some((h) => /pull a page for the full set|prior\/no page walk/.test(h)));
   },
 }, {
+  name: "[COUNT] the library count leaves out a variable that is neither local nor a library's",
+  async run() {
+    // Figma can return a referenced variable by id that it does not list as local, with remote:false and a collection
+    // that cannot be read. Its row stays and an alias to it resolves, but the library line must not count it (#385).
+    const STRAY = (): FakeVariable => ({ id: "v_stray", name: "old/accent", resolvedType: "COLOR", variableCollectionId: "c_gone",
+      scopes: [], codeSyntax: {}, remote: false, key: "straykey", valuesByMode: { m_g: { r: 0, g: 0, b: 1, a: 1 } } });
+    const strayNode = (): FakeNode => ({ ...libNodeOf(), name: "StrayCard", id: "9:3", boundVariables: { fills: [{ type: "VARIABLE_ALIAS", id: "v_stray" }] } });
+    const aliasing = (id: string, target: string): FakeVariable => ({ id, name: `semantic/${id}`, resolvedType: "COLOR", variableCollectionId: "c_sem",
+      scopes: ["FRAME_FILL"], codeSyntax: {}, remote: false, valuesByMode: { m_light: { type: "VARIABLE_ALIAS", id: target } } });
+    const dump = async (remote: FakeVariable[], selection: FakeNode[], locals: FakeVariable[] = []) => {
+      const { api } = world({ remote: library(...remote), selection, variables: Object.fromEntries(locals.map((v) => [v.id, v])) });
+      const { variables, hygiene } = (await api.collectSelection({ css: false })).variables;
+      return { variables, hygiene, count: hygiene.filter((h) => /published LIBRARY/.test(h)).map((h) => parseInt(h, 10)).join() };
+    };
+    const marked = (d: { variables: readonly { remote?: boolean }[] }): number => d.variables.filter((v) => v.remote === true).length;
+
+    // One library variable on a node, two reached only through a local variable's alias chain, and the stray one twice.
+    const mixed = await dump([...aliasLibrary(), STRAY()], [libNodeOf(), strayNode()], [aliasing("toLib", "v_libmid"), aliasing("toStray", "v_stray")]);
+    ok("[COUNT] library variables count, on a node or only through an alias; the other one does not", mixed.count === "3" && marked(mixed) === 3);
+    const stray = mixed.variables.find((v) => v.name === "old/accent");
+    ok("[COUNT] the variable left out of the count keeps its row, without remote", !!stray && stray.remote === undefined && stray.key === "straykey");
+    ok("[COUNT] an alias to it is not called broken", !mixed.hygiene.some((h) => /broken alias/.test(h)));
+
+    const none = await dump([STRAY()], [strayNode()]);
+    ok("[COUNT] no library variable: no library line, and the row stays", none.count === "" && none.variables.some((v) => v.name === "old/accent"));
+
+    const { api } = world({ remote: library(LIB_VAR(), STRAY()), variables: { toLib: aliasing("toLib", "v_lib"), toStray: aliasing("toStray", "v_stray") } });
+    const ds = (await api.collectDesignSystemOnly()).designSystem;
+    ok("[COUNT] a design-system pull counts the same way", ds.hygiene.some((h) => /^1 variable\(s\) referenced by this file come from a published LIBRARY/.test(h)) && marked(ds) === 1);
+  },
+}, {
   name: "alias hygiene: a resolved library alias vs a dangling one",
   async run() {
     // Alias hygiene must distinguish "points at a library variable we resolved" from "genuinely

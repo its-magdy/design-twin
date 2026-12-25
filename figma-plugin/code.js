@@ -5118,9 +5118,10 @@
     for (const c of allCollections) for (const m of c.modes) if (!(m.modeId in modeName2)) modeName2[m.modeId] = m.name;
     const resolvedIds = new Set(localIds);
     for (const v of remoteVars) resolvedIds.add(v.id);
-    if (remoteVars.length) {
+    const libraryCount = remoteVars.filter((v) => v.remote).length;
+    if (libraryCount) {
       hygiene.push(
-        remoteVars.length + " variable(s) referenced by this file come from a published LIBRARY, not this file \u2014 included below with remote:true (getLocalVariablesAsync cannot enumerate them)"
+        libraryCount + " variable(s) referenced by this file come from a published LIBRARY, not this file \u2014 included below with remote:true (getLocalVariablesAsync cannot enumerate them)"
       );
     }
     const reportBrokenAliases = (v, ids) => {
