@@ -299,6 +299,10 @@ list of merged PRs.
   instead of an object), which lost every `import` and `props` written by hand. It says why, writes nothing and exits 2.
   The same goes for a file that is not UTF-8. A run about to write also stops when you saved the file while it was
   scanning. A file saved with a UTF-8 byte order mark is read now; it was replaced too.
+- `dtwin seed` no longer ends in a stack trace when a component's entry in `components.json` is text instead of an object,
+  such as `"Button": "src/Button.tsx"`. It names each such entry, says what it expects, writes nothing and exits 2. The same
+  goes for a number, a list, `true`, `false` and empty text; some of those were replaced, or reported as filled when
+  nothing was. `null` is still filled in, and an entry no Code Connect file maps is still left alone.
 - The build check that runs when a screen build stops is no longer skipped when the session's shell is in a subfolder of
   the project, or outside it. `verify-build --status` finds the plans from a subfolder too.
 - The visual-verifier's guard reads more of what a shell command runs:

@@ -342,6 +342,10 @@ an object, or not UTF-8 — is never replaced: the run says why, writes nothing 
 move it aside, then run it again. A run that would write also stops when the file was changed while the code
 was being scanned.
 
+Each entry has to be an object. When a Code Connect file maps a component whose entry is something else, such as
+`"Button": "src/Button.tsx"`, the run names every such entry, writes nothing and exits 2, with `--dry-run` too. `null` counts
+as an entry not filled in yet, so it is filled. What no Code Connect file maps, such as a `$schema` or a note, is left as it is.
+
 A batch entry's component is its `component`, else the `// component=` line of its template, else its
 `componentName` or `name`; `source` is found the same way, in the entry and then the template. Entries
 that share the template's component are filed under their own `componentName` or `name` until an export
