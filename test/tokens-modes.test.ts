@@ -42,6 +42,9 @@ const theme = ds([coll("Theme", LD), coll("Component", ["Mode 1"])], [
   check("a default mode's name two collections have: each goes back by its own attribute, and a warning says so",
     toCSS(names).includes(':root, [data-theme-theme="Light"] {') && toCSS(names).includes(':root, [data-theme-glow="Light"] {') && !toCSS(names).includes('[data-theme="Light"]')
     && lintTokens(names).filter((w) => w.startsWith("default mode 'Light' is also a mode of another collection") && w.includes('data-theme-theme="Light" / data-theme-glow="Light"')).length === 1);
+  const undeclared = toCSS(ds([coll("Theme", ["Light"]), coll("Component", ["Mode 1"])], [colour("bg", "Theme", { Light: "#ffffff", Dark: "#000000" }), colour("card", "Component", { "Mode 1": to("bg") })]));
+  check("a mode the collection does not declare: no empty selector", undeclared.includes('\n:root, [data-theme="Light"] {') && undeclared.includes('\n[data-theme="Light"], [data-theme="Dark"] {\n  --card'));
+  check("a line break in a mode name is escaped in every selector", !/="[^"]*\n[^"]*"\]/.test(toCSS(ds([coll("Theme", ["Light", "Da\nrk"])], [colour("bg", "Theme", { Light: "#ffffff", "Da\nrk": "#000000" })]))));
   check("opts.selector names the default mode's selector too", toCSS(theme, { selector: (m) => ".t-" + m }).includes("\n.t-Light, .t-Dark {\n  --card: var(--bg);"));
 }
 
@@ -58,6 +61,10 @@ async function cases(read: Read): Promise<void> {
   await says("an alias of an alias too", theme, [{}, { "data-theme": "Dark" }, {}], "card-edge", [W, K, K]);
   await says("a Light section inside a Dark one is light", theme, [{}, { "data-theme": "Dark" }, { "data-theme": "Light" }, { "data-theme": "Dark" }], "card-edge", [W, K, W, K]);
   await says("a Dark page with a Light section", theme, [{ "data-theme": "Dark" }, { "data-theme": "Light" }], "card", [K, W]);
+
+  const glass = ds([coll("Theme", LD), coll("Component", ["Mode 1"])], [
+    colour("bg", "Theme", { Light: "#ffffff", Dark: "#000000" }), colour("glass", "Component", { "Mode 1": { composed: { color: { aliasOf: "bg" }, opacity: 50 } } }), colour("pane", "Component", { "Mode 1": to("glass") })]);
+  await says("a colour with an opacity follows the section too", glass, [{}, { "data-theme": "Dark" }], "pane", ["color-mix(in srgb, #ffffff 50%, transparent)", "color-mix(in srgb, #000000 50%, transparent)"]);
 
   // An alias with modes of its own, into another collection's modes.
   const two = ds([coll("Theme", LD), coll("Density", ["Regular", "Compact"])], [

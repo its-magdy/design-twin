@@ -49,6 +49,7 @@ import { cellProblem, MAX_TABLE_ROWS, type VariableTypeName } from "./create-spe
 import { formatHex, parseHexColor } from "./hex-color.ts";
 import { isUnknownArray } from "./json-util.ts";
 import { checkStyleSet, type EffectSpec, type SourceValue, type StyleSet } from "./source-spec.ts";
+import { CSS_MODES_NOTE } from "./project-layout.ts";
 import { cssDeclarations, cssExcerpt, cssTokenValue, cssWins, THEME_AXIS, type CssDecl, type CssValue } from "./css-tokens.ts";
 
 /** A token that is not seeded (or, in `partly`, seeded only in part), and why. */
@@ -1216,14 +1217,16 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
     }
     if (d.target.root) n.root.push({ d, spec: d.target.rootSpec, bareSpec: 0, named });
   }
-  // Three ways a file says the base again, which change nothing (tokens.css writes them, for a section in another mode):
+  // Three ways our own tokens.css / theme.css says the base again, for a section in another mode, which change nothing:
   //   · an alias declared again as :root has it, since var() is resolved where it is declared;
   //   · :root's value under one set of modes, for a token another set does change;
   //   · a second name for the default mode (`:root, [data-theme="regular"]` after `:root, [data-theme="light"]`).
-  // An alias's repeat under @scope is not read, and nothing is lost by it.
+  // An alias's repeat under @scope is not read, and nothing is lost by it. In a file someone wrote, each is taken as
+  // it stands: there a theme that repeats a value may be one still to be filled in.
+  const generated = text.includes(CSS_MODES_NOTE);
   const isVar = (value: string): boolean => /^var\(/i.test(value);
   const realModes = new Map<string, Set<string>>();
-  for (const n of byName.values()) {
+  if (generated) for (const n of byName.values()) {
     const base = pick(n.root);
     const isAgain = (a: At): boolean => base !== undefined && sameValue(a, base);
     const written = new Set([...n.root, ...[...n.axes.values()].flatMap((modes) => [...modes.values()].flat())].map((a) => a.d.value));
@@ -1236,7 +1239,7 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
       realModes.set(axis, real.add(mode));
     }
   }
-  for (const [axis, all] of axisModes) {
+  if (generated) for (const [axis, all] of axisModes) {
     const real = all.filter((m) => realModes.get(axis)?.has(m));
     if (real.length) axisModes.set(axis, real); else axisModes.delete(axis);
     for (const n of byName.values()) {

@@ -12,6 +12,7 @@ import { toCSS, toTailwind } from "../design-to-code/tokens.ts";
 import { checkCreateVariables } from "../bridge/src/create-spec.ts";
 import { cssColor, cssDeclarations, cssTokenValue, MAX_CSS_DEPTH } from "../bridge/src/css-tokens.ts";
 import { MAX_CSS_MODES, MAX_SEED_BYTES, MAX_SEED_TOKENS, seedBytes, seedFromCss, seedFromDtcg, type SeedOutcome, type SeedResult, type SeedRow, type SeedVariablesOp } from "../bridge/src/token-seed.ts";
+import { CSS_MODES_NOTE } from "../bridge/src/project-layout.ts";
 import { loadSeedTokens } from "../bridge/src/seed-file.ts";
 import { MAX_SPEC_FILE_BYTES } from "../bridge/src/spec-file.ts";
 
@@ -394,13 +395,15 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
       { name: "edge", type: "COLOR" as const, collection: "Density", values: { Regular: { aliasOf: "bg" }, Compact: { aliasOf: "ink" } } },
     ],
   })));
-  check(`toCSS back: an alias declared again is in one mode, and nothing is said of it (${JSON.stringify(res(again))})`, clean(again)
+  check(`toCSS back: an alias declared again is in one mode, and nothing is said of it (${JSON.stringify(res(again))})`, clean(again) && res(again).partly.length === 0
     && same(tables(again).map((t) => [t.collection, t.modes ?? null]), [["Tokens (theme)", ["Light", "Dark", "Compact"]], ["Tokens", null]])
     && same(rowOf(again, "card"), ["card", "color", { aliasOf: "bg" }]) && same(rowOf(again, "edge"), ["edge", "color", { aliasOf: "bg" }, { aliasOf: "bg" }, { aliasOf: "ink" }]));
-  const hand = css(':root { --a: #fff; --b: #111 } [data-theme="dark"] { --a: #fff; --b: #222 } [data-density="compact"] { --a: #eee }');
-  check("a token one set of modes repeats and another changes is seeded in the one that changes it", clean(hand) && same(rowOf(hand, "a"), ["a", "color", "#ffffff", "#eeeeee"]));
-  const kept = css(':root { --a: #fff } [data-theme="dark"] { --a: #fff }');
-  check("a colour a theme repeats keeps its modes", same(rowOf(kept, "a"), ["a", "color", "#ffffff", "#ffffff"]));
+  // A file someone wrote is read as it stands.
+  const hand = ':root { --a: #fff; --b: var(--a) } :root, [data-theme="light"], [data-theme="brand"] { --c: #eee } [data-theme="dark"] { --a: #000; --b: var(--a) } @scope (.card) { .x { --b: var(--a) } }';
+  check("a hand-written alias a theme repeats keeps its modes, a second default name is a mode, and @scope is said",
+    same(rowOf(css(hand), "b"), ["b", "color", { aliasOf: "a" }, { aliasOf: "a" }, { aliasOf: "a" }]) && same(tables(css(hand)).map((t) => t.modes), [["light", "brand", "dark"]]) && /@scope/.test(partOf(css(hand), "b")));
+  const mixed = css(`${CSS_MODES_NOTE} :root { --a: #fff; --b: #111 } [data-theme="dark"] { --a: #fff; --b: #222 } [data-density="compact"] { --a: #eee }`);
+  check("in a generated file, a token one set of modes repeats and another changes is seeded in the one that changes it", clean(mixed) && same(rowOf(mixed, "a"), ["a", "color", "#ffffff", "#eeeeee"]));
   const tw = toTailwind(ds);
   const twOut = css(tw.text);
   check(`toTailwind's theme.css back: @theme is the base (${JSON.stringify(tables(twOut).map((t) => [t.collection, t.variables.length]))})`, clean(twOut) && rowOf(twOut, "color-figma-blue-600") !== undefined

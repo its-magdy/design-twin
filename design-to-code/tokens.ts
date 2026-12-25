@@ -67,7 +67,7 @@ import { runCli } from "./proc.ts";
 import { ifDefined, nullProto } from "../bridge/src/json-util.ts";
 import { sharedCollectionName } from "../bridge/src/mode-names.ts";
 import { getOrInit } from "./map-util.ts";
-import { MERGED_VARIABLES_FILE, TAILWIND_SOURCE_NOT_NOTE } from "../bridge/src/project-layout.ts";
+import { CSS_MODES_NOTE, MERGED_VARIABLES_FILE, TAILWIND_SOURCE_NOT_NOTE } from "../bridge/src/project-layout.ts";
 
 /** The options every emitter shares (opts.unitless is honoured by the ONE classifyVariable, in variable-class.ts). */
 export interface EmitOpts extends UnitOpts {
@@ -444,9 +444,9 @@ const cssNeedsEscape = (s: unknown): boolean => typeof s === "string" && cssEsca
 // context, not a value context, so cssEscapeText's rules don't apply: only `"` and `\` are structural
 // there, and either one closes the string early and lets the rest of the name inject arbitrary
 // selectors and declarations. Mode names are free-form designer strings (the Plugin API documents no
-// restriction on them), so escape the two characters that matter. cssAttrNeedsEscape derives from the
+// restriction on them), so escape the characters that end it (a line break does too). cssAttrNeedsEscape derives from the
 // escaper for the same reason as cssNeedsEscape above — one rule, no twin to keep in sync.
-const CSS_ATTR_UNSAFE = /["\\]/g;
+const CSS_ATTR_UNSAFE = /["\\\n\r\f]/g;
 const cssAttrEscape = (s: string): string => String(s).replace(CSS_ATTR_UNSAFE, hexEsc);
 const cssAttrNeedsEscape = (s: string): boolean => cssAttrEscape(s) !== String(s);
 
@@ -888,7 +888,8 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
       if (!list.includes(g)) continue;
       attrs.add(isShared(other) || sharedDefault(g, m) ? attrOf.get(g) ?? "data-theme" : "data-theme");
     }
-    return [...attrs].map((attribute) => ({ collection: nameOf(g), attribute }));
+    // None: the collection declares no other mode, though a variable of it has a value for one.
+    return attrs.size ? [...attrs].map((attribute) => ({ collection: nameOf(g), attribute })) : [scope(g, m)];
   };
   return { groupOf, overridesOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
@@ -966,12 +967,12 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
     const text = (mode: string, sc: ModeScope): string => (selector ? selector(mode, sc) : `[${sc.attribute}="${cssAttrEscape(mode)}"]`);
     const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.brand.values()];
     const selectors = new Map<string, Sel>();
-    let out = "";
+    let out = blocks.length ? "\n" + CSS_MODES_NOTE + "\n" : "";
     blocks.forEach((b, rank) => {
       const list = b.kind === "default" ? scopes.defaultScopes(b.group, b.mode) : [scopes.scope(b.group, b.mode)];
       const css = list.map((sc) => text(b.mode, sc)).join(", ");
       selectors.set(b.group + "\u0000" + b.mode, { css, rank, group: b.group });
-      out += `\n${b.kind === "default" ? ":root, " : ""}${css} {\n${b.lines.join("\n")}\n}\n`;
+      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css} {\n${b.lines.join("\n")}\n}\n`;
     });
     const pickSel = (keys: Iterable<string>) => [...keys].flatMap((k) => { const x = selectors.get(k); return x ? [x] : []; }).sort((x, y) => x.rank - y.rank);
     const listOf = (sels: ReadonlyArray<{ css: string }>): string => sels.map((x) => x.css).join(", ");
@@ -1515,7 +1516,7 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
   for (const c of (designSystem && designSystem.collections) || []) for (const m of c.modes || []) modeNames.add(m);
   for (const v of vars) for (const m of Object.keys(v.values || {})) modeNames.add(m);
   for (const m of modeNames) {
-    if (cssAttrNeedsEscape(m)) warnings.push(`mode '${m}' contains a quote or backslash; escaped in its ${inCss} selector`);
+    if (cssAttrNeedsEscape(m)) warnings.push(`mode '${m}' contains a quote, backslash or line break; escaped in its ${inCss} selector`);
   }
 
   // One pass per variable for the three name-derived checks below; `segs`/`cssVarName` are split +

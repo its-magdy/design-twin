@@ -618,6 +618,7 @@ var TAILWIND_SOURCE_NOT_NOTE = `Tailwind v4 scans every file git does not ignore
 var VITE_WATCH_IGNORED_NOTE = `With Tailwind v4's automatic source detection, rewriting an existing text file under ${DESIGN_DIR}/ (a re-export, a verify report) makes Vite fully reload the open page. Either add \`server: { watch: { ignored: ['**/${DESIGN_DIR}/**'] } }\` in vite.config (merge it with any existing \`server.watch\` options), or the Tailwind \`@source not\` above \u2014 both stop it`;
 var slashed = (p) => p.split(path2.sep).join("/");
 var VERIFY_GITIGNORE_NOTE = `${slashed(VERIFY_DIR)}/ is regenerated on every verify run (measurements, screenshots, reports) \u2014 consider adding \`${slashed(VERIFY_DIR)}/\` to .gitignore; decisions live in ${slashed(PLAN_DIR)}/ and are not affected`;
+var CSS_MODES_NOTE = "/* Modes: set the attribute on any element. The base values and the aliases are said again below, for a section in another mode. */";
 
 // design-to-code/slice-sources.ts
 function sourcesOf(doc, docPath) {
@@ -2636,7 +2637,7 @@ function cssBareBangs(s) {
   return open.length ? null : bangs;
 }
 var cssNeedsEscape = (s) => typeof s === "string" && cssEscapeText(s) !== s;
-var CSS_ATTR_UNSAFE = /["\\]/g;
+var CSS_ATTR_UNSAFE = /["\\\n\r\f]/g;
 var cssAttrEscape = (s) => String(s).replace(CSS_ATTR_UNSAFE, hexEsc);
 var cssAttrNeedsEscape = (s) => cssAttrEscape(s) !== String(s);
 function cssEscapeText(s) {
@@ -2977,7 +2978,7 @@ function planModeScopes(designSystem) {
       if (!list.includes(g)) continue;
       attrs.add(isShared(other) || sharedDefault(g, m) ? attrOf.get(g) ?? "data-theme" : "data-theme");
     }
-    return [...attrs].map((attribute) => ({ collection: nameOf(g), attribute }));
+    return attrs.size ? [...attrs].map((attribute) => ({ collection: nameOf(g), attribute })) : [scope(g, m)];
   };
   return { groupOf, overridesOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
@@ -3028,13 +3029,12 @@ function themeBlocks(scopes) {
     const text = (mode, sc) => selector ? selector(mode, sc) : `[${sc.attribute}="${cssAttrEscape(mode)}"]`;
     const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.brand.values()];
     const selectors = /* @__PURE__ */ new Map();
-    let out = "";
+    let out = blocks.length ? "\n" + CSS_MODES_NOTE + "\n" : "";
     blocks.forEach((b, rank) => {
       const list = b.kind === "default" ? scopes.defaultScopes(b.group, b.mode) : [scopes.scope(b.group, b.mode)];
       const css = list.map((sc) => text(b.mode, sc)).join(", ");
       selectors.set(b.group + "\0" + b.mode, { css, rank, group: b.group });
-      out += `
-${b.kind === "default" ? ":root, " : ""}${css} {
+      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css} {
 ${b.lines.join("\n")}
 }
 `;
@@ -3442,7 +3442,7 @@ function lintNames(designSystem, opts, warnings) {
   for (const c of designSystem && designSystem.collections || []) for (const m of c.modes || []) modeNames.add(m);
   for (const v of vars) for (const m of Object.keys(v.values || {})) modeNames.add(m);
   for (const m of modeNames) {
-    if (cssAttrNeedsEscape(m)) warnings.push(`mode '${m}' contains a quote or backslash; escaped in its ${inCss} selector`);
+    if (cssAttrNeedsEscape(m)) warnings.push(`mode '${m}' contains a quote, backslash or line break; escaped in its ${inCss} selector`);
   }
   for (const v of vars) {
     if (v.type === "FLOAT" && unitDecision(v, opts) === "name") {

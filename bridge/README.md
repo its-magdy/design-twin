@@ -1642,8 +1642,8 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   `@theme` (and `@layer` around them) give the base values. A theme selector gives a mode: `[data-theme="dark"]`
   (alone, or on `:root` or `html`), `.dark` or `.light`, a class on `:root` or `html` (`html.sepia`), and
   `@media (prefers-color-scheme: dark) { :root { … } }`; all of them are one set of modes, the theme's, and the same
-  mode name from two of them is one mode. An alias a theme selector only repeats, as `tokens.css` does for a section in
-  another mode, is no change. Another `data-` attribute (`[data-density="compact"]`) is a set of modes of
+  mode name from two of them is one mode. In a file `tokens` wrote, a base value it says again for a section in
+  another mode is no change. Another `data-` attribute (`[data-density="compact"]`) is a set of modes of
   its own. The tokens no theme selector sets go into `collection` (one mode); the ones a set of modes changes go into
   a collection of their own whose first mode is the base, `Default` (or the mode a selector list names with `:root`:
   `:root, [data-theme="light"]` makes it `light`; a file mode named `Default` otherwise is refused, as it would take the base's place), and a mode that does not set a token takes its base value, as the
