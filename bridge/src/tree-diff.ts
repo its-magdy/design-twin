@@ -27,7 +27,7 @@
 // figma-plugin/tsconfig.json (ES2019 lib, no Node types).
 import type { PatchLayout, PatchSet, PatchStrokes, PatchTokens } from "./patch-spec.ts";
 import { nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type NodeKind, type TreeFont, type TreeNodeSpec } from "./tree-spec.ts";
-import { matchChildren } from "./tree-match.ts";
+import { matchChildren, matcher, type Matcher } from "./tree-match.ts";
 import { svgDigest } from "./svg-spec.ts";
 
 /** A node of the earlier result: its own spec fields as last applied (no `children`), the file's node, its children
@@ -419,7 +419,7 @@ function matchVariants<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly TreeNo
 /** Plan the update of the result `old` (the root of the earlier spec) to the new spec `spec`. */
 export function planUpdate<T>(old: OldNode<T>, spec: TreeNodeSpec): Plan<T> {
   const plan: Plan<T> = { updates: [], builds: [], removals: [], orders: [], stamps: [], handles: [], kept: [], unsure: [], byPlace: [] };
-  visit(old, spec, "tree", plan, null);
+  visit(old, spec, "tree", plan, null, matcher((s) => compared(s, nodeKind(s) || "FRAME"), canonical));
   return plan;
 }
 
@@ -434,7 +434,7 @@ function placedByXY(s: TreeNodeSpec, parent: TreeNodeSpec | null): boolean {
 /** The parent's old and new spec, for a kept child (null at the root). */
 type Parents = { old: TreeNodeSpec; now: TreeNodeSpec } | null;
 
-function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<T>, parents: Parents): void {
+function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<T>, parents: Parents, m: Matcher): void {
   const kind = nodeKind(spec) || "FRAME";
   plan.kept.push({ ref: old.ref, spec, old: old.spec });
   const a = compared(old.spec, kind);
@@ -456,7 +456,7 @@ function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<
   if (kind !== "FRAME") return;
   const news = spec.children || [];
   // A set's variants (the root's children) pair by handle, name, then order whatever their names: see matchVariants.
-  const found = path === "tree" && spec.type === "COMPONENT_SET" ? null : matchChildren(old.children, news, (s) => compared(s, nodeKind(s) || "FRAME"), canonical);
+  const found = path === "tree" && spec.type === "COMPONENT_SET" ? null : matchChildren(old.children, news, m);
   const pairs = found ? found.pairs : matchVariants(old.children, news);
   if (found) {
     for (const u of found.unsure) plan.unsure.push({ path: path + ".children[" + u.child + "]", refs: u.olds.map((o) => o.ref) });
@@ -468,7 +468,7 @@ function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<
     const at = path + ".children[" + i + "]";
     const o = pairs[i];
     const why = o ? replaceReason(o, n) : null;
-    if (o && why === null) { visit(o, n, at, plan, { old: old.spec, now: spec }); order.push({ ref: o.ref }); return; }
+    if (o && why === null) { visit(o, n, at, plan, { old: old.spec, now: spec }, m); order.push({ ref: o.ref }); return; }
     order.push({ build: plan.builds.length });
     plan.builds.push({ parent: old.ref, spec: n, replaces: o ? o.ref : null, ...(o && why !== null ? { was: o.spec, why } : {}), path: at });
     built = true;
