@@ -3,7 +3,8 @@
 // the schema names, and the small helpers both sides — and the shipped probe (verify-probe.ts, probe-visual.ts) — share.
 // A library with no CLI: importing it never loads verify-screen.ts.
 import { colorKey, formatHex, parseCssColor } from "./color.ts";
-import type { VerifyExpectation } from "./types.ts";
+import { isJsonObject } from "./types.ts";
+import type { VerifyExpectation, VerifyWrapper } from "./types.ts";
 
 // ---------------------------------------------------------------- tolerances
 //
@@ -336,6 +337,8 @@ const labelsOf = (s: PropertyShape): string[] => (s.parts ? s.parts.map((x) => `
 export const toleranceOf = (label: string): number | null | undefined => SHAPES.find(({ s }) => labelsOf(s).includes(label))?.s.tol;
 
 /** The spec fields compared one-to-one against a measured style of the same name. */
+/** expectation.wrappers, leaving out what a damaged file holds in it */
+export const wrappersOf = (e: { wrappers?: unknown }): VerifyWrapper[] => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w: unknown): w is VerifyWrapper => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 type FieldKey = "fontFamily" | "fontSize" | "fontWeight" | "lineHeight" | "letterSpacing" | "color" | "backgroundColor" | "fill" | "placeholderColor"
   | "borderColor" | "borderWidth" | "borderRadius" | "gap" | "width" | "height" | "x" | "y" | "opacity";
 export interface Field { key: FieldKey; tol: number | null; norm?: (v: unknown) => string | number | null; label: string; unit?: string; high?: boolean; colour?: boolean; box?: boolean; optional?: boolean }

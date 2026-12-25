@@ -229,6 +229,15 @@ console.log("what is around a layer fades it too:");
   safe("no `fades` (a hand-written file), a damaged one, or an older expectation: not compared, no crash", () => rows([text("5:2", "Ann", undefined), text("5:5", "Cy", undefined)]) === ""
     && rows([{ nodeId: "5:2", styles: loose({ fontFamily: "Inter", fontSize: 14, text: "Ann", opacity: 1, fades: { in: null, by: [{ path: "w", opacity: "half" }] } }) }]) === ""
     && rows([text("5:2", "Ann", [fader("w", 0.5)])], (({ wrappers: _w, ...old }) => old)(e)) === "");
+  safe("a damaged expectation.wrappers: no crash", () => [{}, "x", [null], [{ nodeId: 4 }], null].every((w) => { rows([text("5:2", "Ann", [])], malformed<typeof e>({ ...e, wrappers: w })); return true; }));
+  const sky = buildExpectation([doc([{ type: "FRAME", id: "6:1", name: "Sky", box: { w: 100, h: 20 }, fills: [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: [] }] }, word("6:2", "Di")])]);
+  const seen = (opacity: number): Partial<VerifyMeasured> => ({ wrappers: [{ nodeId: "6:1", path: "s", tag: "div", opacity, fades: { in: null, by: [] } }] });
+  const against = (before: VerifyMeasured, after: VerifyMeasured) => compare(sky, after, { against: { file: "r.json", report: malformed(compare(sky, before)) } }).against?.deltas;
+  safe("--against: a finding on a layer without a row is fixed when it is read again, lost coverage when it is not", () => {
+    const di = text("6:2", "Di", []), half = measured([di], seen(0.5)), fixed = against(half, measured([di], seen(1))), lost = against(half, measured([di]));
+    const faded = against(measured([text("6:2", "Di", [fader("w", 0.5)])]), measured([text("6:2", "Di", undefined)]));
+    return fixed?.fixed === 1 && lost?.fixed === 0 && lost.lostCoverage.length === 1 && faded?.fixed === 0 && faded.lostCoverage.length === 1;
+  });
   safe("wrappers that name each other (a damaged file) end", () => { const w = (id: string, inside: string) => ({ nodeId: id, path: id, tag: "div", opacity: 1, fades: { in: inside, by: [] } });
     return compare(e, measured([text("5:2", "Ann", [])], { wrappers: [w("5:1", "5:4"), w("5:4", "5:1")] })).deltas.length >= 0; });
 }

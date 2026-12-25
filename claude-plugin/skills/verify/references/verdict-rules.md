@@ -220,7 +220,7 @@ wrapper with nothing else to compare (it has no row), one the page adds, and a g
 not are each one finding, however many layers they fade: field `opacity` on the design's layer when it is one, else
 `opacity (inherited)` on the first layer it fades. The note names the page's element, so fix that one, not the layer in the
 row. The same opacity somewhere else (on a wrapper around the layer, or on each layer of a faded group) is as designed. A
-transition still running is read where it ends; what is painted in the top layer (a modal dialog, an open popover) is not
+transition still running is read where it ends; an endless one of the page's own at its most opaque; what is painted in the top layer (a modal dialog, an open popover) is not
 faded by what it sits in. Not seen: a wrapper with no row that is not tagged and holds no measured layer; `filter` and
 `mask`; a hand-written measurement without `fades`, or an expectation written before this check (re-run `--expect`).
 

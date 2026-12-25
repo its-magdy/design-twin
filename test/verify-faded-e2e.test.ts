@@ -42,6 +42,8 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-25T00:00:00Z", sc
     layer("10", "Half", [text("11", "Wigeon")], { opacity: 0.5, fills: [solid("#ddeeff")] }),
     layer("12", "Row", [layer("13", "Tools", [text("14", "Edit")])], { props: { State: "Hover" }, fills: [solid("#eeeeee")] }),
     layer("15", "Outer", [layer("16", "Inner", [text("17", "Plover")])]),
+    layer("22", "Card", [layer("23", "Actions", [layer("24", "Button", [], { props: { State: "Hover" }, fills: [solid("#ddeeff")] })])], { fills: [solid("#ffffff")] }),
+    layer("25", "Field", [layer("26", "Hint", [layer("27", "Ring", [], { props: { State: "Focus" }, fills: [solid("#ddeeff")] })])], { fills: [solid("#ffffff")] }),
     { type: "VECTOR", name: "Up", id: "80:18", box: { w: 24, h: 24 }, asset: "assets/up.svg" },
     { type: "VECTOR", name: "Up Pale", id: "80:19", box: { w: 24, h: 24 }, asset: "assets/up.svg", opacity: 0.4 },
     layer("20", "Tick Box", [{ type: "RECTANGLE", name: "Tick", id: "80:21", box: { w: 16, h: 16 } }]),
@@ -66,8 +68,10 @@ ${put("9", "", "height:20px;background:linear-gradient(#123,#def)")}
 ${put("10", p("11", "Wigeon"), "width:400px;height:20px;background:#def;opacity:.5")}
 ${put("12", put("13", p("14", "Edit")), "width:400px;height:20px")}
 ${put("15", put("16", p("17", "Plover")))}
+${put("22", put("23", put("24", "", "width:400px;height:20px;background:#def")), "width:400px;height:20px;background:#fff")}
+${put("25", put("26", put("27", "", "width:400px;height:20px;background:#def", "div", "tabindex=0")), "width:400px;height:20px;background:#fff")}
 ${img("18")}${img("19", "opacity:.4")}
-<label style="position:absolute;left:300px;top:240px">${put("20", put("21", "", "position:absolute;width:16px;height:16px;margin:0;opacity:0", "input", 'type="checkbox"') + '<i style="display:block;width:16px;height:16px;background:#123"></i>')}</label>
+<label style="position:absolute;left:300px;top:270px">${put("20", put("21", "", "position:absolute;width:16px;height:16px;margin:0;opacity:0", "input", 'type="checkbox"') + '<i style="display:block;width:16px;height:16px;background:#123"></i>')}</label>
 `, "width:400px;height:300px;background:#fff")}</div>${b.script ? `<script>${b.script}</script>` : ""}`;
 };
 const FADE = "@keyframes in{from{opacity:0}to{opacity:1}}";
@@ -84,12 +88,23 @@ const BUILDS: Record<string, Build> = {
   transition: { css: ".w15{opacity:.3;transition:opacity 60s}.w15.on{opacity:1}", w: { 15: "" }, script: "const w=document.querySelector('.w15');getComputedStyle(w).opacity;w.classList.add('on')" },
   // the row's tools show on hover only, through a wrapper
   hover: { css: ".w14{opacity:0;transition:opacity 5s}.n12:hover .w14{opacity:1}", w: { 14: "" } },
+  // the design's own group, tagged, shows on hover or focus only
+  reveals: { css: ".n23{opacity:0}.n22:hover .n23{opacity:1}.n26{opacity:.6}.n26:focus-within{opacity:1}" },
+  // the page's own animations: a pulse that never ends, a fade played backwards
+  pulse: { w: { 2: "", 15: "" }, script: "document.querySelector('.w2').animate([{opacity:1},{opacity:.4}],{duration:900,iterations:Infinity,direction:'alternate'});document.querySelector('.w15').animate([{opacity:1},{opacity:.2}],{duration:60000,direction:'reverse',fill:'both'})" },
   // painted in the top layer: nothing around it fades it
   popover: { css: ".n2{border:0;padding:0;margin:0;background:none;inset:0 auto auto 0;width:400px}", w: { 2: "opacity:.3" }, script: "const e=document.querySelector('.n2');e.popover='manual';e.showPopover()" },
   // (the modal dialog covers the row, so its hover state is not read)
   dialog: { w: { 15: "opacity:.3" }, script: "const o=document.querySelector('.n15'),d=document.createElement('dialog');o.replaceWith(d);d.append(o);d.showModal()" },
   contents: { w: { 2: "display:contents;opacity:.3", 15: "display:contents;opacity:.3" } },
   // ---- wrong pages
+  revealsHalf: { css: ".n23{opacity:0}.n22:hover .n23{opacity:.5}" },
+  // an opaque layer built inside one the design fades beside it: a painted one, a group without a row
+  astray: { script: "document.querySelector('.n10').append(document.querySelector('.n17'))" },
+  astrayGroup: { script: "document.querySelector('.n5').append(document.querySelector('.n17'))" },
+  // the design's 50% on a wrapper that also holds the opaque layer beside the group
+  tooWide: { s: { 5: "opacity:1" }, script: "const w=document.createElement('div'),a=document.querySelector('.n2'),b=document.querySelector('.n5');w.style.opacity=.5;a.before(w);w.append(a,b)" },
+  assetFaint: { s: { 19: "opacity:.05" } },
   group: { s: { 2: "opacity:.5" } },
   groupUntagged: { untag: ["2"], s: { 2: "opacity:.5" } },
   added: { w: { both: "opacity:.5" } },
@@ -172,5 +187,10 @@ check("a wrapper at 50% in the hover state its layer is drawn in", one("hoverHal
 check("a faded element around the whole frame; one in a shadow root", one("aroundFrame", "1 opacity (inherited) 1→0.5") && one("shadow", "15 opacity (inherited) 1→0.5"));
 check("an image layer at 50%, itself or by a wrapper", one("asset", "18 opacity 1→0.5") && one("assetWrapped", "18 opacity (inherited) 1→0.5"));
 check("a wrapper around a native control: the wrapper, never the control at opacity 0", one("control", "20 opacity (inherited) 1→0.5"));
+check("a group that shows on hover or focus only is judged in that state: clean, and one finding when it is half faded there", clean("reveals") && one("revealsHalf", "23 opacity 1→0.5"));
+check("an endless pulse, and an animation played backwards: not a finding", clean("pulse"));
+check("an opaque layer built inside a faded one that is right itself: one finding, on the layer", found("astray") === "17 opacity (inherited) 1→0.5" && found("astrayGroup") === "17 opacity (inherited) 1→0.5");
+check("a page wrapper that holds the design's faded group and the opaque one beside it: one finding, on that one", one("tooWide", "2 opacity (inherited) 1→0.5"));
+check("an asset the design fades, built much fainter", one("assetFaint", "19 opacity 0.4→0.05"));
 finish();
 report();

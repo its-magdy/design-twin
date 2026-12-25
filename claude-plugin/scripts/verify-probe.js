@@ -120,6 +120,15 @@ function parseCssColor(v) {
   return null;
 }
 
+// design-to-code/types.ts
+var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
+var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
+var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
+var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isJsonObject(x.frames) && Object.values(x.frames).every(isNames) && (x.changed === void 0 || isNames(x.changed));
+function isJsonObject(x) {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
 // design-to-code/verify-shared.ts
 var TOLERANCE = {
   fontSize: 0.5,
@@ -324,6 +333,7 @@ var PROPERTIES = [
   }] }
 ];
 var SHAPES = PROPERTIES.flatMap((p) => p.shapes.map((s) => ({ p, s })));
+var wrappersOf = (e) => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w) => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
 var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
   key: s.spec,
@@ -1373,9 +1383,11 @@ function readFades(input) {
     const s = getComputedStyle(e);
     let v = s.getPropertyValue("display").trim() === "contents" ? 1 : parseFloat(s.getPropertyValue("opacity"));
     if (v < 1) for (const a of e.getAnimations?.() ?? []) {
-      if (a.animationName !== void 0 || a.playState !== "running" || !Number.isFinite(Number(a.effect?.getComputedTiming().endTime)) || (a.effect?.pseudoElement ?? null) !== null) continue;
-      const kf = a.effect?.getKeyframes() ?? [], end = parseFloat(kf[kf.length - 1]?.opacity ?? "");
-      if (Number.isFinite(end)) v = end;
+      if (a.animationName !== void 0 || a.playState !== "running" || (a.effect?.pseudoElement ?? null) !== null) continue;
+      const t = a.effect?.getComputedTiming(), kf = (a.effect?.getKeyframes() ?? []).map((k) => parseFloat(k.opacity ?? "")).filter(Number.isFinite), way = t?.direction ?? "normal";
+      const back = way.endsWith("reverse") !== (way.startsWith("alternate") && Math.ceil(t?.iterations ?? 1) % 2 === 0);
+      const end = Number.isFinite(Number(t?.endTime)) ? kf[back ? 0 : kf.length - 1] : Math.max(...kf);
+      if (kf.length && end !== void 0) v = end;
     }
     v = Number.isFinite(v) ? Math.round(v * 1e3) / 1e3 : 1;
     seen.set(e, v);
@@ -2260,15 +2272,6 @@ function getOrInit(m, k, init) {
   const made = init();
   m.set(k, made);
   return made;
-}
-
-// design-to-code/types.ts
-var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
-var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
-var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
-var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isJsonObject(x.frames) && Object.values(x.frames).every(isNames) && (x.changed === void 0 || isNames(x.changed));
-function isJsonObject(x) {
-  return typeof x === "object" && x !== null && !Array.isArray(x);
 }
 
 // design-to-code/probe-match.ts
@@ -9104,7 +9107,7 @@ async function pass(page, log, o) {
   const specs = (exp.nodes || []).filter((s) => !hiddenIds.has(s.nodeId));
   const frameRows = (exp.frames && exp.frames.length ? exp.frames : [exp.frame || {}]).filter((f) => typeof f.nodeId === "string");
   const frameIn = frameRows.map((f) => ({ nodeId: String(f.nodeId), w: typeof f.w === "number" ? f.w : null, h: typeof f.h === "number" ? f.h : null }));
-  const bare = (exp.wrappers || []).filter((w) => !hiddenIds.has(w.nodeId) && w.drawnState === void 0);
+  const bare = wrappersOf(exp).filter((w) => !hiddenIds.has(w.nodeId) && w.drawnState === void 0);
   const reached = await reachPage(page, log, o);
   const settleNote = reached.note;
   try {
@@ -9210,7 +9213,8 @@ async function pass(page, log, o) {
     const fadeItem = (spec, m) => ({ nodeId: spec.nodeId, path: m.path, ...spec.type === "TEXT" && spec.placeholder !== true ? { inner: true } : {}, ...m.sharesWith !== void 0 ? { sharesWith: m.sharesWith } : {} });
     const matched = matches.flatMap(({ spec, m }) => isMatch(m) ? [{ spec, m }] : []);
     const marks = [...matched.filter(({ m }) => m.sharesWith === void 0).map(({ m }) => ({ nodeId: m.nodeId, path: m.path })), ...wrapperItems];
-    const fadesOf = (items) => items.length ? page.evaluate(readFades, { items, marks, ...o.tags ? { mapped: o.tags.list } : {} }) : Promise.resolve([]);
+    const paints2 = new Set(bare.filter((w) => w.paints).map((w) => w.nodeId)), stateMarks = marks.filter((x) => paints2.has(x.nodeId) || !wrapperItems.some((w) => w.nodeId === x.nodeId));
+    const fadesOf = (items, around = marks) => items.length ? page.evaluate(readFades, { items, marks: around, ...o.tags ? { mapped: o.tags.list } : {} }) : Promise.resolve([]);
     const fadesRead = await fadesOf([...matched.map(({ spec, m }) => fadeItem(spec, m)), ...wrapperItems]);
     matched.forEach(({ spec }, i) => {
       const st = nodes.get(spec.nodeId)?.styles, f = fadesRead[i];
@@ -9268,7 +9272,7 @@ async function pass(page, log, o) {
         if (r) {
           const shaped = shapeNode(spec, m, r, STYLE_KEYS);
           if (shaped.styles) nameEdges(shaped.styles, found);
-          const [f] = await fadesOf([fadeItem(spec, m)]);
+          const [f] = await fadesOf([fadeItem(spec, m)], stateMarks);
           if (shaped.styles && f) shaped.styles.fades = f.fades;
           if (shaped.styles && !o.tags && spec.type === "TEXT") {
             await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep7(APPEAR_MS, void 0, { ref: false })]);

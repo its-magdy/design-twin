@@ -1052,9 +1052,12 @@ export function readFades(input: { items: FadeItem[]; marks: Array<{ nodeId: str
     let v = s.getPropertyValue("display").trim() === "contents" ? 1 : parseFloat(s.getPropertyValue("opacity"));
     // on its way (a transition, element.animate): where it ends. CSS animations are at rest already (dt.calm)
     if (v < 1) for (const a of e.getAnimations?.() ?? []) {
-      if (a.animationName !== undefined || a.playState !== "running" || !Number.isFinite(Number(a.effect?.getComputedTiming().endTime)) || (a.effect?.pseudoElement ?? null) !== null) continue;
-      const kf = a.effect?.getKeyframes() ?? [], end = parseFloat(kf[kf.length - 1]?.opacity ?? "");
-      if (Number.isFinite(end)) v = end;
+      if (a.animationName !== undefined || a.playState !== "running" || (a.effect?.pseudoElement ?? null) !== null) continue;
+      const t = a.effect?.getComputedTiming(), kf = (a.effect?.getKeyframes() ?? []).map((k) => parseFloat(k.opacity ?? "")).filter(Number.isFinite), way = t?.direction ?? "normal";
+      const back = way.endsWith("reverse") !== (way.startsWith("alternate") && Math.ceil(t?.iterations ?? 1) % 2 === 0);
+      // (one that never ends — a pulse — is as opaque as it gets: another moment would be chance)
+      const end = Number.isFinite(Number(t?.endTime)) ? kf[back ? 0 : kf.length - 1] : Math.max(...kf);
+      if (kf.length && end !== undefined) v = end;
     }
     v = Number.isFinite(v) ? Math.round(v * 1000) / 1000 : 1;
     seen.set(e, v);

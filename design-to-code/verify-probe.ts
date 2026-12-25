@@ -62,7 +62,7 @@ import { scrollThrough } from "./probe-capture.ts";
 import type { Candidate, CollectOutput, FadeItem, FadesRead, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
 import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
-import { STYLE_KEYS, normFamily, normWeight } from "./verify-shared.ts";
+import { STYLE_KEYS, normFamily, normWeight, wrappersOf } from "./verify-shared.ts";
 import { isVerifyExpectation } from "./doc-guards.ts";
 import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
@@ -701,7 +701,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
   const frameIn = frameRows.map((f) => ({ nodeId: String(f.nodeId), w: typeof f.w === "number" ? f.w : null, h: typeof f.h === "number" ? f.h : null }));
 
   // the visible layers without a row, looked for by their tag at rest
-  const bare = (exp.wrappers || []).filter((w) => !hiddenIds.has(w.nodeId) && w.drawnState === undefined);
+  const bare = wrappersOf(exp).filter((w) => !hiddenIds.has(w.nodeId) && w.drawnState === undefined);
 
   const reached = await reachPage(page, log, o);
   const settleNote = reached.note;
@@ -789,7 +789,9 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const matched = matches.flatMap(({ spec, m }) => (isMatch(m) ? [{ spec, m }] : []));
     // (a text written into another layer's element comes after that layer: the element is the layer's)
     const marks = [...matched.filter(({ m }) => m.sharesWith === undefined).map(({ m }) => ({ nodeId: m.nodeId, path: m.path })), ...wrapperItems];
-    const fadesOf = (items: FadeItem[]): Promise<Array<FadesRead | null>> => (items.length ? page.evaluate(readFades, { items, marks, ...(o.tags ? { mapped: o.tags.list } : {}) }) : Promise.resolve([]));
+    // (in a hover/focus state a layer without a row that paints nothing is read again, with what is around it: its opacity at rest is not the state's)
+    const paints = new Set(bare.filter((w) => w.paints).map((w) => w.nodeId)), stateMarks = marks.filter((x) => paints.has(x.nodeId) || !wrapperItems.some((w) => w.nodeId === x.nodeId));
+    const fadesOf = (items: FadeItem[], around = marks): Promise<Array<FadesRead | null>> => (items.length ? page.evaluate(readFades, { items, marks: around, ...(o.tags ? { mapped: o.tags.list } : {}) }) : Promise.resolve([]));
     const fadesRead = await fadesOf([...matched.map(({ spec, m }) => fadeItem(spec, m)), ...wrapperItems]);
     matched.forEach(({ spec }, i) => { const st = nodes.get(spec.nodeId)?.styles, f = fadesRead[i]; if (st && f) st.fades = f.fades; });
     const wrappers: MeasuredWrapper[] = wrapperItems.flatMap((w, i) => { const f = fadesRead[matched.length + i]; return f ? [{ nodeId: w.nodeId, path: w.path, ...f }] : []; });
@@ -841,7 +843,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
           // nulls stay (with their reasons): a value the probe could not read in the state is not the resting one
           const shaped = shapeNode(spec, m, r, STYLE_KEYS);
           if (shaped.styles) nameEdges(shaped.styles, found);
-          const [f] = await fadesOf([fadeItem(spec, m)]);
+          const [f] = await fadesOf([fadeItem(spec, m)], stateMarks);
           if (shaped.styles && f) shaped.styles.fades = f.fades;
           if (shaped.styles && !o.tags && spec.type === "TEXT") {
             // (a font only this state asks for starts to load now)
