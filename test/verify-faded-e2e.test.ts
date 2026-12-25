@@ -107,6 +107,9 @@ const BUILDS: Record<string, Build> = {
   // an opaque layer built inside one the design fades beside it: a painted one, a group without a row
   astray: { script: "document.querySelector('.n10').append(document.querySelector('.n17'))" },
   astrayGroup: { script: "document.querySelector('.n5').append(document.querySelector('.n17'))" },
+  // …the layer in it drawn on hover; the 50% on a wrapper around the painted one
+  astrayHover: { script: "document.querySelector('.n10').append(document.querySelector('.n24'))" },
+  astrayWrapped: { s: { 10: "opacity:1" }, w: { 10: "opacity:.5" }, script: "document.querySelector('.n10').append(document.querySelector('.n17'))" },
   // the design's 50% on a wrapper that also holds the opaque layer beside the group
   tooWide: { s: { 5: "opacity:1" }, script: "const w=document.createElement('div'),a=document.querySelector('.n2'),b=document.querySelector('.n5');w.style.opacity=.5;a.before(w);w.append(a,b)" },
   assetFaint: { s: { 19: "opacity:.05" } },
@@ -195,7 +198,8 @@ check("a wrapper around a native control: the wrapper, never the control at opac
 check("a group that shows on hover or focus only is judged in that state: clean, and one finding when it is half faded there", clean("reveals") && one("revealsHalf", "23 opacity 1→0.5"));
 check("a text built inside the background drawn beside it: clean when both show on hover, one finding when that is faded", clean("backdrop") && one("backdropHalf", "29 opacity 1→0.5"));
 check("an endless pulse, and an animation played backwards: not a finding", clean("pulse"));
-check("an opaque layer built inside a faded one that is right itself: one finding, on the layer", found("astray") === "17 opacity (inherited) 1→0.5" && found("astrayGroup") === "17 opacity (inherited) 1→0.5");
+check("an opaque layer built inside a faded one that is right itself: one finding, on the layer", found("astray") === "17 opacity (inherited) 1→0.5" && found("astrayGroup") === "17 opacity (inherited) 1→0.5"
+  && found("astrayHover") === "24 opacity (inherited) 1→0.5" && found("astrayWrapped") === "17 opacity (inherited) 1→0.5");
 check("a page wrapper that holds the design's faded group and the opaque one beside it: one finding, on that one", one("tooWide", "2 opacity (inherited) 1→0.5"));
 check("an asset the design fades, built much fainter", one("assetFaint", "19 opacity 0.4→0.05"));
 finish();

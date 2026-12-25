@@ -1159,26 +1159,35 @@ function designChain(cx: CompareCtx, l: Pick<VerifySpec, "nodeId" | "ancestorIds
   const root = l.frameId ?? cx.expectation.frame?.nodeId;
   return [...(l.ancestorIds ?? []), ...(root !== undefined && root !== l.nodeId ? [root] : [])];
 }
+/** the layers judged by themselves around one that sits in the measured layer `inside`: that one, and what is around it */
+function judgedAround(cx: CompareCtx, inside: string | null): string[] {
+  const holder = inside === null ? undefined : cx.specById.get(inside) ?? cx.wrappers.get(inside);
+  return holder ? [holder.nodeId, ...designChain(cx, holder)] : [];
+}
+const fadedIds = (cx: CompareCtx, ids: string[], judged: readonly string[]): string[] => ids.filter((id) => !judged.includes(id) && (cx.designOpacity.get(id) ?? 1) !== 1);
+/** Is a measured layer as faded as designed — by itself, or with the elements around it — in `state` (at rest, when it was read
+ *  at rest only)? One that was not measured counts as designed. */
+function asDrawn(cx: CompareCtx, id: string, state: string): boolean {
+  const m = cx.byId.get(id), l = cx.specById.get(id), want = cx.designOpacity.get(id) ?? 1;
+  if (!m || !l) return true;
+  const st: MeasuredStyles = (state === "rest" ? undefined : m.states?.[state]) ?? m, s = isJsonObject(st.styles) ? st.styles : st, at = cssPx(s.opacity);
+  if (at === null || near(at, want)) return at !== null;
+  if (!isFades(s.fades)) return false;
+  const { in: inside, by } = seenThrough(cx, s.fades);
+  return near(at * pageFade(by), want * designFade(cx, fadedIds(cx, designChain(cx, l), judgedAround(cx, inside))));
+}
 /** Notes a layer's surroundings, the page's against the design's. True: they fade it otherwise than designed, and its own opacity
  *  makes up for it (the design's group is at 50%, the build faded what is in it) — as faded as designed, so neither is a finding. */
 function surroundings(cx: CompareCtx, l: VerifySpec | VerifyWrapper, read: Fades, own: { want: number; got: number } | null, state = "rest"): boolean {
-  const { in: inside, by } = seenThrough(cx, read), chain = designChain(cx, l), isFaded = (id: string): boolean => (cx.designOpacity.get(id) ?? 1) !== 1;
+  const { in: inside, by } = seenThrough(cx, read), chain = designChain(cx, l);
   for (const id of [l.nodeId, ...chain]) cx.fadeRead.add(id);
   // what the measured layer it sits in is, or sits in, itself is judged there
-  const holder = inside === null ? undefined : cx.specById.get(inside) ?? cx.wrappers.get(inside);
-  const judged = holder ? [holder.nodeId, ...designChain(cx, holder)] : [];
-  const ids = chain.filter((id) => !judged.includes(id) && isFaded(id));
+  const judged = judgedAround(cx, inside), ids = fadedIds(cx, chain, judged);
   // …but the design may not have it in there: then what fades that one fades this one too, undesigned. (Only where it is as faded
-  // as designed, in the state this layer was read in: otherwise that is a finding of its own, or not known.)
-  const asDrawn = (id: string, opacity: number): boolean => {
-    const m = cx.byId.get(id);
-    if (!m) return true;
-    const st: MeasuredStyles | undefined = state === "rest" ? m : m.states?.[state], s = st && isJsonObject(st.styles) ? st.styles : st, at = s ? cssPx(s.opacity) : null;
-    return at !== null && near(at, opacity);
-  };
+  // as designed: otherwise that is a finding of its own.)
   for (const id of judged.filter((x) => !chain.includes(x) && x !== l.nodeId)) {
     const opacity = cx.designOpacity.get(id) ?? 1;
-    if (opacity < 1 && asDrawn(id, opacity)) by.push({ path: `layer ${id}`, tag: "", opacity, astray: id });
+    if (opacity < 1 && asDrawn(cx, id, state)) by.push({ path: `layer ${id}`, tag: "", opacity, astray: id });
   }
   const want = designFade(cx, ids), got = pageFade(by);
   if (!near(want, got) && own && near(want * own.want, got * own.got)) return true;

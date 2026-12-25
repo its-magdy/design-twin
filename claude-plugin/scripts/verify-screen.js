@@ -7033,21 +7033,27 @@ function designChain(cx, l) {
   const root = l.frameId ?? cx.expectation.frame?.nodeId;
   return [...l.ancestorIds ?? [], ...root !== void 0 && root !== l.nodeId ? [root] : []];
 }
-function surroundings(cx, l, read2, own, state = "rest") {
-  const { in: inside2, by } = seenThrough(cx, read2), chain = designChain(cx, l), isFaded = (id) => (cx.designOpacity.get(id) ?? 1) !== 1;
-  for (const id of [l.nodeId, ...chain]) cx.fadeRead.add(id);
+function judgedAround(cx, inside2) {
   const holder = inside2 === null ? void 0 : cx.specById.get(inside2) ?? cx.wrappers.get(inside2);
-  const judged = holder ? [holder.nodeId, ...designChain(cx, holder)] : [];
-  const ids = chain.filter((id) => !judged.includes(id) && isFaded(id));
-  const asDrawn = (id, opacity) => {
-    const m = cx.byId.get(id);
-    if (!m) return true;
-    const st = state === "rest" ? m : m.states?.[state], s = st && isJsonObject(st.styles) ? st.styles : st, at = s ? cssPx(s.opacity) : null;
-    return at !== null && near(at, opacity);
-  };
+  return holder ? [holder.nodeId, ...designChain(cx, holder)] : [];
+}
+var fadedIds = (cx, ids, judged) => ids.filter((id) => !judged.includes(id) && (cx.designOpacity.get(id) ?? 1) !== 1);
+function asDrawn(cx, id, state) {
+  const m = cx.byId.get(id), l = cx.specById.get(id), want = cx.designOpacity.get(id) ?? 1;
+  if (!m || !l) return true;
+  const st = (state === "rest" ? void 0 : m.states?.[state]) ?? m, s = isJsonObject(st.styles) ? st.styles : st, at = cssPx(s.opacity);
+  if (at === null || near(at, want)) return at !== null;
+  if (!isFades(s.fades)) return false;
+  const { in: inside2, by } = seenThrough(cx, s.fades);
+  return near(at * pageFade(by), want * designFade(cx, fadedIds(cx, designChain(cx, l), judgedAround(cx, inside2))));
+}
+function surroundings(cx, l, read2, own, state = "rest") {
+  const { in: inside2, by } = seenThrough(cx, read2), chain = designChain(cx, l);
+  for (const id of [l.nodeId, ...chain]) cx.fadeRead.add(id);
+  const judged = judgedAround(cx, inside2), ids = fadedIds(cx, chain, judged);
   for (const id of judged.filter((x) => !chain.includes(x) && x !== l.nodeId)) {
     const opacity = cx.designOpacity.get(id) ?? 1;
-    if (opacity < 1 && asDrawn(id, opacity)) by.push({ path: `layer ${id}`, tag: "", opacity, astray: id });
+    if (opacity < 1 && asDrawn(cx, id, state)) by.push({ path: `layer ${id}`, tag: "", opacity, astray: id });
   }
   const want = designFade(cx, ids), got = pageFade(by);
   if (!near(want, got) && own && near(want * own.want, got * own.got)) return true;
