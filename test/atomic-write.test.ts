@@ -2,6 +2,7 @@
 // after a failure, the old file intact, the 0600 mode for a secret — plus its callers that have no other
 // port-free coverage (the token file). Temp dirs only; binds no port.
 // Run with:  bun test/atomic-write.test.ts
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -51,6 +52,26 @@ console.log("writeFileAtomic — a unique tmp name beside the target:");
   fs.writeFileSync(stale, "stale");
   writeFileAtomic(f, "3");
   t("a stale tmp file with the old pid-only name is left alone", () => fs.readFileSync(stale, "utf8") === "stale" && fs.readFileSync(f, "utf8") === "3");
+}
+
+console.log("writeFileAtomic — the tmp file is created exclusively:");
+for (const sync of [false, true]) {
+  // Something is already at the tmp name: a link to another file, which a plain open would write through. The name's
+  // random part is fixed for the call. A symlink needs a privilege on Windows, so a hard link stands in there.
+  const d = mk();
+  const f = path.join(d, "doc.json"), victim = path.join(d, "victim");
+  fs.writeFileSync(f, "old");
+  fs.writeFileSync(victim, "untouched");
+  const realRandom = crypto.randomBytes;
+  let threw: string | null = null, planted = "";
+  crypto.randomBytes = (n: number) => Buffer.alloc(n, 7);
+  try {
+    planted = f + tmpSuffix();
+    if (posix) fs.symlinkSync(victim, planted); else fs.linkSync(victim, planted);
+    writeFileAtomic(f, "new", { sync });
+  } catch (e) { threw = e instanceof Error && "code" in e ? String(e.code) : String(e); } finally { crypto.randomBytes = realRandom; }
+  t(`${sync ? "with" : "without"} sync: a link planted at the tmp name is refused (${String(threw)}), its target and the old file untouched`,
+    () => planted.endsWith("-07070707") && threw === "EEXIST" && fs.readFileSync(victim, "utf8") === "untouched" && fs.readFileSync(f, "utf8") === "old");
 }
 
 console.log("renameOver — a Windows rename refused while another process has the target open:");

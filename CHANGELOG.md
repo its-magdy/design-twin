@@ -184,6 +184,12 @@ list of merged PRs.
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
   - The summary line says how much was skipped, dropped and approximated at each width.
+- A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
+  when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
+  compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and
+  leave the property out. A text, boolean or swap the map lists under a whole key (`State#4:0`) is now always written
+  under that key, so it no longer lands on another property called `State`.
+  The drift check warns when Figma's key for it has changed.
 - The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
   - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the
     one at the bottom.
@@ -339,12 +345,10 @@ list of merged PRs.
   - A code token written in `hsl()` joins the Figma token of the same value in the plan.
   - `seedTokens` rounds an `hsl()` channel halfway between two steps up, as browsers do. `hsl(0 75% 40%)` is `#b31a1a`;
     it was `#b31919`.
-- A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
-  when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
-  compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and
-  leave the property out. A text, boolean or swap the map lists under a whole key (`State#4:0`) is now always written
-  under that key, so it no longer lands on another property called `State`.
-  The drift check warns when Figma's key for it has changed.
+- Docs that no longer matched the code: `dtwin doctor` asks Claude Code's MCP server about the plugin when it can reach
+  it, a custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows
+  are left out of the generated CSS and Tailwind files while a native file has those its platform can hold, and the
+  README's command table lists `dtwin changes` and `dtwin outline`.
 - The audit and cross-check no longer report these problems that are not there, and find some they missed:
   - A screen that uses the right variable is no longer blocked by a `token-name-collision` because the design system has
     another variable of the same name. A value none of them has is still a blocker.
@@ -354,6 +358,10 @@ list of merged PRs.
   - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
     10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
   - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
+- Re-running a release from the start no longer fails because its GitHub Release already exists, so Homebrew gets the
+  new version. The release's notes are left as they are. Any other failure still stops the run.
+- `bun run release:bump` refuses a version npm would only refuse at the end of a release, like `0.4.0-1`, before it
+  changes any file.
 - A text in several colours is no longer judged by its first colour alone:
   - The audit measures the contrast of each part and quotes the ones that fail. It says "check by eye" for a part painted
     with a gradient or an image.
