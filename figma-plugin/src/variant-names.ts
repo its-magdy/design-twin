@@ -11,9 +11,10 @@
 // with the new ones, it holds a stand-in that does, and gets its own name back right before it is removed. A variant that
 // stays though the spec does not name it (the designer's own, or one renamed by hand) is never renamed: where it would
 // leave the set unreadable, the write is refused.
+import type { WriteOp } from "../../bridge/src/commands.ts";
 import type { Plan } from "../../bridge/src/tree-diff.ts";
 import { stillUnlocked } from "./locks";
-import { addField, fieldTo, joined, keptSentence, watch } from "./kept";
+import { addField, joined, keptSentence, watch } from "./kept";
 import { stillInDocument } from "./node-lookup";
 import { newRestorePass, type Change } from "./write-batch";
 
@@ -70,15 +71,18 @@ function namesOf(root: SceneNode, plan: Plan<SceneNode>): Names {
   return out;
 }
 
-/** Why the names `plan` gives the variants of `root` would leave the set unreadable; null when they do not. */
-export const variantNamesProblem = (root: SceneNode, plan: Plan<SceneNode>): string | null => namesOf(root, plan).problem;
+/** Why the names `plan` gives the variants of `root` would leave the set unreadable; null when they do not, or when an op
+ *  that runs before it (`earlier`) can rename or move a variant: renameVariants then asks it of the set as it is by then. */
+export function variantNamesProblem(root: SceneNode, plan: Plan<SceneNode>, earlier: readonly WriteOp[]): string | null {
+  if (earlier.some((o) => o.op === "move" || ((o.op === "patch" || o.op === "patchWhere") && !!o.set && o.set.name !== undefined))) return null;
+  return namesOf(root, plan).problem;
+}
 
 /** What renameVariants did: the variants whose new name is set, and the own name of each that holds a stand-in. */
 export interface VariantNames { renamed: ReadonlySet<SceneNode>; standIns: ReadonlyMap<SceneNode, string> }
 
-/** Give every variant of `root` its new name, in one turn (never an await in it). Its Change puts them back the same way,
- *  in the set's order (Figma lists a property's options in the order they come up); a name the designer gave one since
- *  stays, under the old properties when they had changed only its values. */
+/** Give every variant of `root` its new name, in one turn (never an await in it). Its Change takes them back the same way
+ *  (namesBack), in the set's order: Figma lists a property's options in the order they come up. */
 export function renameVariants(root: SceneNode, plan: Plan<SceneNode>, consent: () => void, changes: Change[]): VariantNames {
   const { renames, going, problem } = namesOf(root, plan);
   if (problem !== null) throw new Error(problem);
@@ -87,32 +91,75 @@ export function renameVariants(root: SceneNode, plan: Plan<SceneNode>, consent: 
   if (!all.length || root.type !== "COMPONENT_SET") return names;
   consent();
   for (const { n } of all) { stillInDocument(n); stillUnlocked(n); }
-  const order: readonly SceneNode[] = root.children.slice();
-  const steps = all.map((r) => { const w = watch(r.n); addField(w, r.n, "name", "name"); return { ...r, w, was: r.n.name }; }).sort((a, b) => order.indexOf(a.n) - order.indexOf(b.n));
+  const to = new Map(all.map((r) => [r.n, r.name] as const));
+  const steps: Step[] = root.children.map((n) => { const w = watch(n); addField(w, n, "name", "name"); return { n, w, was: n.name, to: to.get(n) || n.name }; });
   changes.push({
     applied: { id: root.id }, kind: "renamed variants", what: "the names of the variants of " + label(root), on: root,
     restore(_allowed, _ours, pass = newRestorePass()) {
-      const said: string[] = [];
       const left = steps.filter((s) => !s.n.removed); // one deleted since took its name with it
       for (const s of left) s.w.decide(pass);
-      for (const s of left) {
-        const name = s.w.kept("name") ? underOld(s.n.name, s.name, s.was) : String(fieldTo(s.w, "name"));
-        if (s.n.name !== name) s.n.name = name;
+      // One the designer moved out of the set since goes back too, but is not one of its variants any more.
+      const inSet: readonly SceneNode[] = root.removed ? [] : root.children;
+      const back = namesBack(left.map((s) => ({ n: s.n, was: s.was, to: s.to })), inSet.filter((n) => !steps.some((s) => s.n === n)));
+      const said: string[] = [];
+      for (const [n, name] of back) {
+        const now = n.name;
+        if (now === name) continue;
+        n.name = name;
+        if (!steps.some((s) => s.n === n)) said.push(label(n) + ", added since as '" + now + "', has the properties the set went back to");
       }
       for (const s of left) { const kept = s.w.finish(pass); if (kept.length) said.push(keptSentence(label(s.n), kept)); }
       return joined(said);
     },
   });
-  for (const s of steps) s.n.name = s.name;
+  for (const s of steps) if (s.n.name !== s.to) s.n.name = s.to;
   for (const s of steps) s.w.settle();
   return names;
 }
-/** The designer's name `theirs` for a variant the write had renamed from `was` to `to`: their values under the properties
- *  the set goes back to, when they are the write's in the same places; else as it is. */
-function underOld(theirs: string, to: string, was: string): string {
-  const now = [...valuesOf(theirs)], set = [...valuesOf(to)], old = [...valuesOf(was)];
-  if (old.length !== set.length || now.length !== set.length || now.some(([c], i) => c !== (set[i] as [string, string])[0])) return theirs;
-  return old.map(([c], i) => c + "=" + (now[i] as [string, string])[1]).join(", ");
+interface Step { n: SceneNode; w: ReturnType<typeof watch>; was: string; to: string }
+
+/** The names a put-back gives the variants the write found (`known`: `was` before it, `to` as it left them) and the ones
+ *  the designer `added` since. What nobody changed gets its old name. A value the designer changed stays, under the
+ *  property the set goes back to; so do a property they renamed and one they added, on every variant. Where two would
+ *  then have the same values, which Figma cannot read, the one they changed gets its old name, or a number. */
+function namesBack(known: ReadonlyArray<{ n: SceneNode; was: string; to: string }>, added: readonly SceneNode[]): Array<[SceneNode, string]> {
+  const whole = readable(known.map((k) => k.n.name).concat(added.map((n) => n.name)));
+  const model = known.filter((k) => k.was !== k.to)[0];
+  const back = (theirs: string, was: string, to: string): string => (theirs === to ? was : whole || columnsOf(theirs) === columnsOf(to) ? underOld(theirs, was, to) : theirs);
+  const out = known.map((k) => ({ n: k.n, was: k.was, name: back(k.n.name, k.was, k.to), own: true }));
+  // One added since has no old name: its values are its own, and a property the write had dropped takes another's value.
+  const fresh = model ? added.map((n) => ({ n, was: "", name: whole || columnsOf(n.name) === columnsOf(model.to) ? underOld(n.name, model.was, model.to, true) : n.name, own: false })) : [];
+  const taken = new Set(out.filter((o) => o.name === o.was).map((o) => rowOf(o.name)));
+  for (const o of [...out.filter((x) => x.name !== x.was), ...fresh]) {
+    if (o.own && taken.has(rowOf(o.name)) && columnsOf(o.name) === columnsOf(o.was)) o.name = o.was;
+    const [first, ...rest] = [...valuesOf(o.name)];
+    for (let i = 2; first && taken.has(rowOf(o.name)); i++) o.name = [[first[0], first[1] + " " + i], ...rest].map(([c, v]) => c + "=" + v).join(", ");
+    taken.add(rowOf(o.name));
+  }
+  return [...out, ...fresh].map((o) => [o.n, o.name]);
+}
+/** The designer's name `theirs` for a variant the write had renamed from `was` to `to`, under the properties of `was`.
+ *  `ownValues`: every value of theirs is their own, also one that is `to`'s. */
+function underOld(theirs: string, was: string, to: string, ownValues = false): string {
+  const now = valuesOf(theirs), old = valuesOf(was), set = valuesOf(to);
+  const nowAt = [...now.keys()], oldAt = [...old.keys()], setAt = [...set.keys()];
+  const out: string[] = [];
+  const used = new Set<string>(setAt);
+  oldAt.forEach((c, i) => {
+    // The property it became: the same one, or a new one in the place of one that went.
+    const at = setAt[i];
+    const became = set.has(c) ? c : at !== undefined && !old.has(at) ? at : null;
+    if (became === null) { out.push(c + "=" + old.get(c)); return; } // the write had dropped it
+    // …and what the designer calls that one now.
+    const place = nowAt[setAt.indexOf(became)];
+    const called = now.has(became) ? became : place !== undefined && !set.has(place) ? place : null;
+    if (called === null) return; // they deleted it
+    used.add(called);
+    const v = now.get(called);
+    out.push((called === became ? c : called) + "=" + (!ownValues && v === set.get(became) ? old.get(c) : v));
+  });
+  for (const [c, v] of now) if (!used.has(c)) out.push(c + "=" + v);
+  return out.length ? out.join(", ") : theirs;
 }
 
 /** Remove a variant that goes, under its own name again when it held a stand-in: that is what Figma keeps of it for the

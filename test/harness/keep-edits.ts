@@ -1819,23 +1819,37 @@ export const cases: Case[] = [{
 
     // The opposite: a real edit while it runs still stops it, and everything goes back.
     const styled = (text: string): Spec => ({ variant: { children: [{ type: "TEXT", name: "Label", text: "Went", styles: { text } }] } });
-    const edits: Array<[string, (s: { set: FakeNode; insts: FakeNode[] }) => void, string, (s: { set: FakeNode }) => boolean]> = [
-      ["words typed in a variant", ({ set }) => { (kids(kids(set)[1])[0] as FakeNode).characters = "Mine"; }, "S=a | S=b | S=c", ({ set }) => kids(kids(set)[1])[0]?.characters === "Mine"],
-      ["a variant's option renamed", ({ set }) => { (kids(set)[1] as FakeNode).name = "M=mine"; }, "S=a | S=mine | S=c", () => true],
-      ["a property added", ({ set }) => { call(set, "addComponentProperty", "Mine", "TEXT", "x"); }, "S=a | S=b | S=c", ({ set }) => Object.keys(defsOf(set)).some((k) => k.startsWith("Mine#"))],
+    const add = (set: FakeNode, w: World, name: string): void => { const c = w.figma.createComponent?.(); if (!c) throw new Error("no createComponent"); c.name = name; call(set, "appendChild", c); };
+    const rename = (set: FakeNode, f: (name: string) => string): void => kids(set).forEach((v) => { v.name = f(String(v.name)); }); // the property itself, as Figma's panel does
+    const type = (set: FakeNode): void => { (kids(kids(set)[1])[0] as FakeNode).characters = "Mine"; };
+    const abc = demo(["S"], [["a"], ["b"], ["c"]]), ab = demo(["M"], [["a"], ["b"]], styled("Body")); // S renamed to M, c dropped
+    type Mid = { set: FakeNode; w: World };
+    const edits: Array<[string, WriteOp, WriteOp, (s: Mid) => void, string, ((s: { set: FakeNode }) => boolean)?]> = [
+      ["words typed in a variant", abc, ab, ({ set }) => type(set), "S=a | S=b | S=c", ({ set }) => kids(kids(set)[1])[0]?.characters === "Mine"],
+      ["a variant's option renamed", abc, ab, ({ set }) => { (kids(set)[1] as FakeNode).name = "M=mine"; }, "S=a | S=mine | S=c"],
+      ["a property added", abc, ab, ({ set }) => { call(set, "addComponentProperty", "Mine", "TEXT", "x"); }, "S=a | S=b | S=c", ({ set }) => Object.keys(defsOf(set)).some((k) => k.startsWith("Mine#"))],
+      ["the new property renamed", abc, ab, ({ set }) => rename(set, (n) => n.replace("M=", "Kind=")), "Kind=a | Kind=b | Kind=c"],
+      ["a variant property added", abc, ab, ({ set }) => rename(set, (n) => n + ", New=x"), "S=a, New=x | S=b, New=x | S=c, New=x"],
+      ["an option given the value of a dropped row", abc, ab, ({ set }) => { (kids(set)[1] as FakeNode).name = "M=c"; }, "S=a | S=b | S=c"],
+      ["a variant added", abc, ab, ({ set, w }) => { add(set, w, "M=new"); type(set); }, "S=a | S=b | S=c | S=new"],
+      ["a variant added with a dropped row's value", abc, ab, ({ set, w }) => { add(set, w, "M=c"); type(set); }, "S=a | S=b | S=c | S=c 2"],
+      ["an option renamed, a column dropped", demo(["S", "T"], [["a", "n"], ["b", "m"]]), demo(["S"], [["a"], ["b"]], styled("Body")), ({ set }) => { (kids(set)[1] as FakeNode).name = "S=mine"; }, "S=a, T=n | S=mine, T=m"],
+      ["an option renamed, a column added", demo(["S"], [["a"], ["b"]]), demo(["S", "T"], [["a", "n"], ["b", "n"]], styled("Body")), ({ set }) => { (kids(set)[1] as FakeNode).name = "S=mine, T=n"; }, "S=a | S=mine"],
+      ["the kept property renamed, a column dropped", demo(["S", "T"], [["a", "n"], ["b", "m"]]), demo(["S"], [["a"], ["b"]], styled("Body")), ({ set }) => rename(set, (n) => n.replace("S=", "Kind=")), "Kind=a, T=n | Kind=b, T=m"],
     ];
-    for (const [what, edit, back, kept] of edits) {
-      const s = await start(demo(["S"], [["a"], ["b"], ["c"]]));
+    for (const [what, first, next, edit, back, kept] of edits) {
+      const s = await start(first);
       let on = false;
       s.w.hooks.onStyle = async () => { if (!on) { on = true; edit(s); } };
-      const { r, cards } = await apply(s.w, demo(["M"], [["a"], ["b"]], styled("Body")));
+      const { r, cards } = await apply(s.w, next);
       s.w.hooks.onStyle = undefined;
-      ok(`[VARIANT-NAMES] ${what} while the column is being renamed: the write stops and is shown again (${cards} cards)`, on && cards === 2 && !r.ok);
-      ok(`[VARIANT-NAMES] …with every name put back, and the edit kept (${names(s.set)}; ${options(s.set)})`, names(s.set) === back && kept(s) && kids(s.set).map((k) => String(k.id)).join() === s.ids && mainsOf(s.insts) === s.mains && options(s.set).startsWith('[["S",'));
+      // Where their value gave way, the file is as the card showed it: the reply says what became of it, with no new card.
+      const shown = what.includes("the value of a dropped row") ? 1 : 2;
+      ok(`[VARIANT-NAMES] ${what} while the variants are being renamed: the write stops${shown === 2 ? " and is shown again" : ""} (${cards} cards; ${String(r.error)})`, on && cards === shown && !r.ok);
+      ok(`[VARIANT-NAMES] …with every name put back, and the edit kept (${names(s.set)}; ${options(s.set)})`, names(s.set) === back && (!kept || kept(s)) && kids(s.set).map((k) => String(k.id)).join().startsWith(s.ids) && mainsOf(s.insts) === s.mains);
     }
 
     // A variant the spec did not make would keep the old property: refused before the file is touched.
-    const add = (set: FakeNode, w: World, name: string): void => { const c = w.figma.createComponent?.(); if (!c) throw new Error("no createComponent"); c.name = name; call(set, "appendChild", c); };
     const refusals: Array<[string, (s: { set: FakeNode; w: World }) => void, WriteOp, RegExp]> = [
       ["one the designer added, under a column renamed", ({ set, w }) => add(set, w, "S=mine"), demo(["M"], [["a"], ["b"]]), /component 'Demo': the spec names its variants like 'M=a', but 'S=mine' \([^)]+\) would keep other properties/],
       ["a property the designer renamed, under one value changed", ({ set }) => { kids(set).forEach((v, i) => { v.name = "Mine=" + "ab"[i]; }); }, demo(["S"], [["a"], ["c"]]), /like 'S=c', but 'Mine=a' \([^)]+\) would keep other properties/],
@@ -1852,6 +1866,16 @@ export const cases: Case[] = [{
       const posted = await s.w.send({ type: "bridge", id: "imp", cmd: "writeImpact", args: { ops: [next] } });
       ok("[VARIANT-NAMES] …and the dry run says the same", said.source.length > 0 && JSON.stringify(posted.find((m) => m.type === "bridge-result" && m.id === "imp")).includes(what.includes("new row") ? "the same values as" : "would keep other properties"));
     }
+    // An earlier op of the batch that takes the clash away is counted: it lands.
+    const early = await start(demo(["S"], [["a"], ["c"]]));
+    add(early.set, early.w, "S=b");
+    const clash = String(kids(early.set)[2]?.id);
+    const { reply, card } = await carded(early.w, [{ op: "patch", nodeId: clash, set: { name: "S=z" } }, demo(["S"], [["a"], ["b"]])]);
+    await press(early.w, card, "apply");
+    let landed: WriteResult | undefined;
+    void reply.then((x) => { landed = x; });
+    await tick(() => landed !== undefined);
+    ok(`[VARIANT-NAMES] the clashing variant renamed earlier in the same batch: it lands (${names(early.set)}; ${String(landed?.error)})`, landed?.ok === true && names(early.set) === "S=a | S=b | S=z");
     // …but one that goes with the new names stays, and the write lands.
     const s = await start(demo(["S"], [["a"], ["b"]]));
     add(s.set, s.w, "S=mine");

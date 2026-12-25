@@ -350,8 +350,8 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       if (f) bad(what + ": " + label(r) + " is no longer in the spec, but it holds " + label(f) + ", which this " + (comp ? "component's spec" : "key") + " did not build; move that layer out, or keep the node in the spec");
     }
     for (const m of lockProblems(plan)) bad(what + ": " + m);
-    const unreadable = variantNamesProblem(root, plan);
-    if (unreadable !== null) bad(what + ": " + unreadable);
+    const unreadable = variantNamesProblem(root, plan, ops.slice(0, index));
+    if (unreadable !== null) bad(what + ": " + unreadable + (legacy.length ? " (" + legacy.slice(0, 3).map(label).join(", ") + (legacy.length > 1 ? " are" : " is") + " no longer in the spec, but left in place: made by an earlier version of the plugin that recorded no ids; delete what may go in Figma)" : ""));
     // A component: its definitions and its layers' wiring planned first, so a patch never writes a field that stays bound
     // to a property (its text or visibility follows the property's default instead; Figma refuses the write).
     const owner = root;
@@ -601,7 +601,7 @@ export async function keyedImpact(ops: readonly WriteOp[], bound: ReadonlyMap<nu
       const defs = comp && root.type !== "FRAME" ? planDefs(root, old.spec, checked.expanded, plan.kept, null, () => {}) : null;
       if (defs) { defs.wiring = planWiring(defs, plan.kept); leaveBound(plan, defs); }
       const locks = [...strays(old, checked.expanded, plan).lost, ...lockProblems(plan)];
-      const unreadable = variantNamesProblem(root, plan);
+      const unreadable = variantNamesProblem(root, plan, ops.slice(0, index));
       if (unreadable !== null) locks.push(unreadable);
       for (const n of updatedNodes(plan, defs)) updates(n);
       for (const id of changedBy(plan, key)) if (!own(id)) ids.add(id);

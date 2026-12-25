@@ -17014,7 +17014,10 @@
     }
     return out;
   }
-  var variantNamesProblem = (root, plan) => namesOf(root, plan).problem;
+  function variantNamesProblem(root, plan, earlier) {
+    if (earlier.some((o) => o.op === "move" || (o.op === "patch" || o.op === "patchWhere") && !!o.set && o.set.name !== void 0)) return null;
+    return namesOf(root, plan).problem;
+  }
   function renameVariants(root, plan, consent2, changes) {
     const { renames, going, problem } = namesOf(root, plan);
     if (problem !== null) throw new Error(problem);
@@ -17026,24 +17029,28 @@
       stillInDocument(n);
       stillUnlocked(n);
     }
-    const order = root.children.slice();
-    const steps2 = all.map((r) => {
-      const w = watch(r.n);
-      addField(w, r.n, "name", "name");
-      return { ...r, w, was: r.n.name };
-    }).sort((a, b) => order.indexOf(a.n) - order.indexOf(b.n));
+    const to = new Map(all.map((r) => [r.n, r.name]));
+    const steps2 = root.children.map((n) => {
+      const w = watch(n);
+      addField(w, n, "name", "name");
+      return { n, w, was: n.name, to: to.get(n) || n.name };
+    });
     changes.push({
       applied: { id: root.id },
       kind: "renamed variants",
       what: "the names of the variants of " + label7(root),
       on: root,
       restore(_allowed, _ours, pass = newRestorePass()) {
-        const said2 = [];
         const left = steps2.filter((s) => !s.n.removed);
         for (const s of left) s.w.decide(pass);
-        for (const s of left) {
-          const name = s.w.kept("name") ? underOld(s.n.name, s.name, s.was) : String(fieldTo(s.w, "name"));
-          if (s.n.name !== name) s.n.name = name;
+        const inSet = root.removed ? [] : root.children;
+        const back = namesBack(left.map((s) => ({ n: s.n, was: s.was, to: s.to })), inSet.filter((n) => !steps2.some((s) => s.n === n)));
+        const said2 = [];
+        for (const [n, name] of back) {
+          const now = n.name;
+          if (now === name) continue;
+          n.name = name;
+          if (!steps2.some((s) => s.n === n)) said2.push(label7(n) + ", added since as '" + now + "', has the properties the set went back to");
         }
         for (const s of left) {
           const kept = s.w.finish(pass);
@@ -17052,14 +17059,46 @@
         return joined(said2);
       }
     });
-    for (const s of steps2) s.n.name = s.name;
+    for (const s of steps2) if (s.n.name !== s.to) s.n.name = s.to;
     for (const s of steps2) s.w.settle();
     return names;
   }
-  function underOld(theirs, to, was) {
-    const now = [...valuesOf(theirs)], set = [...valuesOf(to)], old = [...valuesOf(was)];
-    if (old.length !== set.length || now.length !== set.length || now.some(([c], i) => c !== set[i][0])) return theirs;
-    return old.map(([c], i) => c + "=" + now[i][1]).join(", ");
+  function namesBack(known, added) {
+    const whole3 = readable(known.map((k) => k.n.name).concat(added.map((n) => n.name)));
+    const model = known.filter((k) => k.was !== k.to)[0];
+    const back = (theirs, was, to) => theirs === to ? was : whole3 || columnsOf(theirs) === columnsOf(to) ? underOld(theirs, was, to) : theirs;
+    const out = known.map((k) => ({ n: k.n, was: k.was, name: back(k.n.name, k.was, k.to), own: true }));
+    const fresh = model ? added.map((n) => ({ n, was: "", name: whole3 || columnsOf(n.name) === columnsOf(model.to) ? underOld(n.name, model.was, model.to, true) : n.name, own: false })) : [];
+    const taken = new Set(out.filter((o) => o.name === o.was).map((o) => rowOf(o.name)));
+    for (const o of [...out.filter((x) => x.name !== x.was), ...fresh]) {
+      if (o.own && taken.has(rowOf(o.name)) && columnsOf(o.name) === columnsOf(o.was)) o.name = o.was;
+      const [first2, ...rest] = [...valuesOf(o.name)];
+      for (let i = 2; first2 && taken.has(rowOf(o.name)); i++) o.name = [[first2[0], first2[1] + " " + i], ...rest].map(([c, v]) => c + "=" + v).join(", ");
+      taken.add(rowOf(o.name));
+    }
+    return [...out, ...fresh].map((o) => [o.n, o.name]);
+  }
+  function underOld(theirs, was, to, ownValues = false) {
+    const now = valuesOf(theirs), old = valuesOf(was), set = valuesOf(to);
+    const nowAt = [...now.keys()], oldAt = [...old.keys()], setAt = [...set.keys()];
+    const out = [];
+    const used = new Set(setAt);
+    oldAt.forEach((c, i) => {
+      const at3 = setAt[i];
+      const became = set.has(c) ? c : at3 !== void 0 && !old.has(at3) ? at3 : null;
+      if (became === null) {
+        out.push(c + "=" + old.get(c));
+        return;
+      }
+      const place3 = nowAt[setAt.indexOf(became)];
+      const called = now.has(became) ? became : place3 !== void 0 && !set.has(place3) ? place3 : null;
+      if (called === null) return;
+      used.add(called);
+      const v = now.get(called);
+      out.push((called === became ? c : called) + "=" + (!ownValues && v === set.get(became) ? old.get(c) : v));
+    });
+    for (const [c, v] of now) if (!used.has(c)) out.push(c + "=" + v);
+    return out.length ? out.join(", ") : theirs;
   }
   function removeVariant(n, names) {
     const own4 = names ? names.standIns.get(n) : void 0;
@@ -17303,8 +17342,8 @@
         if (f) bad(what + ": " + label8(r) + " is no longer in the spec, but it holds " + label8(f) + ", which this " + (comp ? "component's spec" : "key") + " did not build; move that layer out, or keep the node in the spec");
       }
       for (const m of lockProblems(plan)) bad(what + ": " + m);
-      const unreadable = variantNamesProblem(root, plan);
-      if (unreadable !== null) bad(what + ": " + unreadable);
+      const unreadable = variantNamesProblem(root, plan, ops.slice(0, index));
+      if (unreadable !== null) bad(what + ": " + unreadable + (legacy.length ? " (" + legacy.slice(0, 3).map(label8).join(", ") + (legacy.length > 1 ? " are" : " is") + " no longer in the spec, but left in place: made by an earlier version of the plugin that recorded no ids; delete what may go in Figma)" : ""));
       const owner = root;
       const defs = comp && owner.type !== "FRAME" ? planDefs(owner, old.spec, t.spec, plan.kept, t.refs, bad) : null;
       if (defs) {
@@ -17546,7 +17585,7 @@
           leaveBound(plan, defs);
         }
         const locks = [...strays(old, checked.expanded, plan).lost, ...lockProblems(plan)];
-        const unreadable = variantNamesProblem(root, plan);
+        const unreadable = variantNamesProblem(root, plan, ops.slice(0, index));
         if (unreadable !== null) locks.push(unreadable);
         for (const n of updatedNodes(plan, defs)) updates(n);
         for (const id of changedBy(plan, key)) if (!own4(id)) ids.add(id);
