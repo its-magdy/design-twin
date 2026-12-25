@@ -72,7 +72,10 @@ const RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\
 const HUE = `${NUM}(?:deg|grad|rad|turn)?`;
 const HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
 const HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-const OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+// §9.3, §9.4: oklab( [<percentage> | <number> | none]{3} [ / [<alpha-value> | none] ]? ); the third component of oklch() is a
+// <hue>: a number (degrees) or an angle, never a percentage.
+const ok = (name: string, third: string): RegExp => new RegExp(`^${name}\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${third})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+const OKLAB = ok("oklab", CH_OR_NONE), OKLCH = ok("oklch", `${HUE}|none`);
 const SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 
 /** One component: a percentage is `pct` at 100%; `none` (a missing component) is 0 — CSS Color 4 §4.4: "a
@@ -94,8 +97,8 @@ const degreesOf = (x: string | undefined): number => {
  * one this reads. Reads, case-insensitively with surrounding whitespace ignored: `transparent`; a hex
  * colour WITH its `#` (CSS hex notation; see the rule at the top); rgb()/rgba() in the legacy comma and the
  * modern space syntax (number or percentage channels, number or percentage alpha); hsl()/hsla() in both
- * syntaxes, the hue in any angle unit, saturation and lightness clamped to 0–100%; oklab()/oklch(),
- * converted to sRGB and clipped to its gamut; color(srgb …). Out-of-range rgb() channels clamp to 0–255
+ * syntaxes, the hue in any angle unit, saturation and lightness clamped to 0–100%; oklab()/oklch() (its hue
+ * in any angle unit too), converted to sRGB and clipped to its gamut; color(srgb …). Out-of-range rgb() channels clamp to 0–255
  * (§5.1: "clamped to the ranges defined here at parsed-value time"). Named colours other than
  * `transparent`, and other colour spaces (lab(), lch(), color(display-p3 …)), are not read.
  */
@@ -119,21 +122,21 @@ export function parseCssColor(v: unknown): Rgba | null {
     const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
-  const ok = OK.exec(t);
-  if (ok) {
+  const lab = OKLAB.exec(t), okv = lab ?? OKLCH.exec(t);
+  if (okv) {
     // Oklab -> linear sRGB (Ottosson's published matrices) -> the sRGB transfer curve; percentages: L 100% = 1,
-    // a/b/C 100% = 0.4 (the CSS Color 4 reference ranges).
-    const L = comp(ok[2], 1);
+    // a/b/C 100% = 0.4 (the CSS Color 4 reference ranges). L clamps to 0–1 and a negative C to 0 first.
+    const L = clamp(comp(okv[1], 1), 1);
     let a: number, b: number;
-    if (ok[1] === "oklab") { a = comp(ok[3], 0.4); b = comp(ok[4], 0.4); }
-    else { const C = comp(ok[3], 0.4), h = (comp(ok[4], 1) * Math.PI) / 180; a = C * Math.cos(h); b = C * Math.sin(h); }
+    if (lab) { a = comp(okv[2], 0.4); b = comp(okv[3], 0.4); }
+    else { const C = Math.max(0, comp(okv[2], 0.4)), h = (degreesOf(okv[3]) * Math.PI) / 180; a = C * Math.cos(h); b = C * Math.sin(h); }
     const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
     const enc = (c: number): number => Math.round(255 * clamp(c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055, 1));
     const c = {
       r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
       g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
       b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
-      a: alphaOf(ok[5]),
+      a: alphaOf(okv[4]),
     };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }

@@ -322,6 +322,11 @@ instead of building a second one:
 - a layer the designer moved into another frame of the result and changed by hand, which your spec still has where it was,
   refuses the batch: send the `move` the error gives in a write of its own, then the spec again (or put the layer in your
   spec where it is now). One with no change the plugin can tell is built again, and `warnings` says so;
+- a layer your spec moves to another frame is built again there, with a new id. Changed by hand, it refuses the batch: send
+  the `move` the error gives in a write of its own, then the spec again. Into a frame that is new too: send the spec with
+  that frame and the layer still where it was, then the `move`, then your spec. Only its `handle` (keep it in your
+  spec) or, for a layer sent without one, the same spec (its `x` and `y` aside) with no other layer like it, tells that
+  it is the same layer: give a `handle` to layers you may move;
 - a plain text's `font` changes in place: the words and colour the designer gave it stay;
 - a node the spec adds is built, one it drops is removed, one whose type or component changed (or whose change cannot
   be made in place) is built anew in its place. A text built anew takes over the words, colour and name the designer gave
