@@ -2339,7 +2339,8 @@ function tokenCandidates(codeToken) {
   return [...new Set(out)];
 }
 function namesToken(declared, codeToken, opts) {
-  if (opts.stylesheet && !declared.startsWith("--")) return false;
+  if (opts.stylesheet && !/^(?:--|[$@])/.test(declared)) return false;
+  if (/^[$@]/.test(declared)) declared = declared.slice(1);
   const exact = alnumKey(declared), core = tokenCore(declared);
   if (!exact) return false;
   const same = (c) => exact === alnumKey(c) || !!core && core === tokenCore(c);
@@ -2442,35 +2443,45 @@ function scanText(rel, text) {
 var codeOf = (files) => files.filter((f) => isSourceFile(f.rel)).map((f) => ({ rel: f.rel, text: scanText(f.rel, f.text) }));
 function inArbitraryValue(text, index) {
   let closed = 0;
-  for (let i = index - 1; i >= 0; i--) {
+  for (let i = index - 1; i >= Math.max(0, index - 2e3); i--) {
     const c = text.charAt(i);
     if (/\s/.test(c)) return false;
     if (c === "]") closed++;
     else if (c === "[" && closed > 0) closed--;
-    else if (c === "[") return text.charAt(i - 1) === "-" || !/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index));
+    else if (c === "[") return /[-"'`]/.test(text.charAt(i - 1)) || !/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index));
   }
   return false;
+}
+function featureQueries(text) {
+  const out = [];
+  for (const m of text.matchAll(/@supports\b[^{;]*|\bsupports-\[[^\s\]]*|\bCSS\.supports\(/g)) {
+    let end = m.index + m[0].length;
+    if (m[0].endsWith("supports(") && m[0].startsWith("CSS")) for (let depth = 1; end < Math.min(text.length, m.index + 500) && depth > 0; end++) depth += text.charAt(end) === "(" ? 1 : text.charAt(end) === ")" ? -1 : 0;
+    out.push([m.index, end]);
+  }
+  return out;
 }
 function colorHits(text) {
   const hits = [];
   const add = (key, literal, index) => {
     if (key) hits.push({ key, literal, index });
   };
-  for (const m of text.matchAll(/(?<!&)#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?:\b|(?=_))/gi))
+  for (const m of text.matchAll(/(?<!&|url\(["']?)#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?:\b|(?=_))/gi))
     if (text.charAt(m.index + m[0].length) !== "_" || inArbitraryValue(text, m.index)) add(colorKey(m[1]), m[0], m.index);
-  for (const m of text.matchAll(/\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b/g)) {
+  for (const m of text.matchAll(/(?<!(?:(?<!&)&|(?<!\|)\||[*^%]|\b(?:and|x?or))\s*)\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b(?!\s*(?:&(?!&)|\|(?!\|)|[*^%]|>>|<<|(?:and|x?or|sh[lr]|ushr)\b))/g)) {
     const g = m[1];
     if (g === void 0) continue;
     const h = g.toLowerCase();
     add("#" + (h.length === 8 ? h.slice(2) + h.slice(0, 2) : h + "ff"), m[0], m.index);
   }
-  for (const m of text.matchAll(/(?<![a-z0-9-])(?:rgba?|hsla?|oklab|oklch|color)\([^()]*\)/gi)) {
+  for (const m of text.matchAll(/(?:(?<![a-z0-9-])|(?<=\\[nrt]))(?:rgba?|hsla?|oklab|oklch|color)\([^()]*\)/gi)) {
     const spaced = m[0].includes("_"), after = text.charAt(m.index - 1) === "_";
     if ((spaced || after) && !inArbitraryValue(text, m.index)) continue;
     const c = parseCssColor(spaced ? m[0].replaceAll("_", " ") : m[0]);
     if (c) add(colorKey(formatHex(c)), m[0].replace(/\s*\n\s*/g, " "), m.index);
   }
-  return hits.sort((a, b) => a.index - b.index);
+  const asked = featureQueries(text);
+  return hits.filter((h) => !asked.some(([start, end]) => start <= h.index && h.index < end)).sort((a, b) => a.index - b.index);
 }
 var UTILITY_KIND = [
   [/^rounded(-[a-z]+)?$/, "radius"],
@@ -2519,7 +2530,7 @@ function arbitraryPx(source) {
   }
   return found;
 }
-var DECLARATION = /(^|[\s;{,(])(--[\w-]+|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$/;
+var DECLARATION = /(^|[\s;{,("'`]|\[(?=--))(--[\w-]+|[\w$@][\w$-]*)["'`]?\s*[:=]\s*(?:[^;,}\n]*|["'`]?light-dark\([^;}\n]*)$/;
 var CLOSER = { "(": ")", "[": "]", "{": "}" };
 var blockCache = /* @__PURE__ */ new Map();
 function blocksOf(text) {
@@ -2570,10 +2581,15 @@ function blocksOf(text) {
 }
 var enclosingHeads = (text, index) => blocksOf(text).filter((b) => b.open < index && index <= b.close).sort((a, b) => a.open - b.open).map((b) => b.head);
 function isDefinitionAt(file, index, codeToken) {
-  const lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
-  const m = DECLARATION.exec(file.text.slice(lineStart, index));
-  const at = m ? lineStart + m.index + (m[1] ?? "").length : index;
-  return !!m && namesToken(m[2] ?? "", codeToken, { stylesheet: isStylesheet(file.rel), enclosing: () => enclosingHeads(file.text, at) });
+  let lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
+  if (lineStart > 0 && /^\s*["'`]?$/.test(file.text.slice(lineStart, index)) && /[:=]\s*$/.test(file.text.slice(Math.max(0, lineStart - 80), lineStart))) lineStart = file.text.lastIndexOf("\n", lineStart - 2) + 1;
+  const prop = file.text.lastIndexOf("--", index - 1);
+  const starts = [lineStart, file.text.lastIndexOf("{", index - 1) + 1, /[\s;{,("'`[]/.test(file.text.charAt(prop - 1)) ? prop : -1];
+  return starts.some((start) => {
+    if (start < lineStart) return false;
+    const m = DECLARATION.exec(file.text.slice(start, index));
+    return !!m && namesToken(m[2] ?? "", codeToken, { stylesheet: isStylesheet(file.rel), enclosing: () => enclosingHeads(file.text, start + m.index + (m[1] ?? "").length) });
+  });
 }
 var isUse = (file, index, codeTokens) => !codeTokens.some((t) => isDefinitionAt(file, index, t));
 function literalUses(code, literal, codeTokens, exempt = []) {

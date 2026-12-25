@@ -96,7 +96,24 @@ check("[tailwind] `_` is a space inside an arbitrary value: in every colour func
 }));
 check("[tailwind] …and the spelling reported is the one in the code", used({ "Card.tsx": "className='bg-[rgb(255_0_0)]'" }).join() === "rgb(255_0_0) in Card.tsx");
 check("[tailwind] anywhere else `_` is part of a name: my_rgb(…), #fade_in, rgb_255_0_0, an index, a numeric separator",
-  colorHits("my_rgb(255, 0, 0) to_hsl(0 100% 50%) href='#fade_in' '#ff0000_section' rgb_255_0_0 x[my_rgb(255,0,0)] [my_rgb(255,0,0)] rgb(255_0_0) bg-[#x]-my_rgb(255,0,0)").length === 0);
+  colorHits("my_rgb(255, 0, 0) to_hsl(0 100% 50%) href='#fade_in' '#ff0000_section' rgb_255_0_0 x[my_rgb(255,0,0)] [my_rgb(255,0,0)] rgb(255_0_0) bg-[#x]-my_rgb(255,0,0) x-[ my_rgb(255,0,0)").length === 0);
+check("[tailwind] a class in an attribute of its own is one too", used({ "Card.vue": '<i shadow="[0_1px_2px_rgb(255,0,0)]" />' }).length === 1);
+check("[names] a colour after a string's \\n is one", colorHits(String.raw`'a:\nrgb(255,0,0)'`).length === 1);
+check("[supports] a colour in a feature query is no use; one in its block, or beside it, is", (() => {
+  const no = ["@supports (color: oklch(0.628 0.2577 29.23)) { a { b: c } }", "@supports (color: color(srgb 1 0 0)) and (color: #f00) {}", "CSS.supports('color','rgb(255 0 0)')", "CSS.supports('(color: rgb(255 0 0)) and (color: #f00)')", "supports-[color:oklch(0.628_0.2577_29.23)]:flex"];
+  return no.every((s) => colorHits(s).length === 0) && colorHits("@supports (color: oklch(0 0 0)) { a { color: #f00 } }").length === 1
+    && colorHits("CSS.supports('color', 'oklch(0 0 0)') ? 'rgb(255 0 0)' : x").length === 1 && colorHits("supports-[color:oklch(0_0_0)]:bg-[rgb(255_0_0)]").length === 1;
+})());
+check("[mask] a bit mask or a factor is no colour; a colour behind || or && is", colorHits("(a & 0xffffff)>>>0; 0xffffff & a; a | 0xff0000; Math.random()*0xffffff; x and 0xffffffff; 0xffffffff.toInt() ".replace("0xffffffff.toInt() ", "")).length === 0
+  && colorHits("c || 0xff0000; on && 0xff0000; Color(0xFFFF0000); color: 0xff0000").length === 4);
+check("[fragment] url(#id) is no colour", colorHits("fill='url(#fade)' [mask:url(#fade_mask)] url('#add')").length === 0);
+check("[defs] a definition is one with a quoted key, as a Sass or Less variable, in a style attribute, in a Tailwind class, on the line below its name, inside light-dark()", ([
+  ["tailwind.config.js", "colors: {\n  'brand-600': '#FF0000',\n  \"brand-600\": \"rgb(255 0 0)\" }"], ["a.scss", "$brand-600: #FF0000;"], ["a.less", "@brand-600: rgb(255, 0, 0);"], ["Card.tsx", "style={{ '--brand-600': 'rgb(255 0 0)' }}"],
+  ["a.html", '<i style="--brand-600: rgb(255 0 0)">'], ["Card.tsx", 'className="[--brand-600:rgb(255_0_0)]"'], ["a.css", ":root {\n  --brand-600:\n    oklch(0.628 0.2577 29.23);\n}"], ["a.ts", "const brand600 =\n  '#ff0000';"],
+  ["a.css", "--brand-600: light-dark(#ff0000, rgb(255 0 0));"]] as Array<[string, string]>).every(([rel, text]) => used({ [rel]: text }).length === 0 || (console.error(`  ${rel}: ${text}`), false)));
+check("[defs] …and what only looks like one is still a use", ([
+  ["Card.tsx", "style={{ '--other': 'rgb(255 0 0)' }}"], ["Card.tsx", "style={{ 'color': '#ff0000' }}"], ["a.scss", "$other: #ff0000;"], ["a.css", ".x {\n  color:\n    #ff0000;\n}"], ["Card.tsx", "f({ 'brand-600': x, color: '#ff0000' })"],
+  ["a.css", ":root { --brand-600: x; } .y { color: light-dark(#ff0000, white) }"], ["Card.tsx", 'className="[--other:#ff0000]"'], ["a.scss", ".brand-600 { color: #ff0000 }"]] as Array<[string, string]>).every(([rel, text]) => used({ [rel]: text }).length === 1 || (console.error(`  ${rel}: ${text}`), false)));
 check("[placeholders] var(), a template placeholder or calc() inside any colour function is no literal", colorHits(["rgb", "hsl", "oklch", "oklab"].flatMap((f) =>
   [`${f}(var(--x))`, `${f}(var(--a) 0 0)`, `${f}(\${r} 0 0)`, `bg-[${f}(var(--a)_0_0)]`, `bg-[${f}(\${r}_0_0)]`, `${f}(calc(1 + 2) 0 0)`, `${f}(from red a b c)`]).concat("color(srgb var(--r) 0 0)", "color(display-p3 1 0 0)", "Color(red: 1, green: 0, blue: 0)", "color(primary)").join(" ")).length === 0);
 check("[entity] an HTML character (&#8217;) is not a hex colour", colorHits("it&#8217;s &#169;").length === 0);

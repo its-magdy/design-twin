@@ -71,42 +71,58 @@ export interface ColorHit { key: string; literal: string; index: number }
 // Is `index` inside a Tailwind arbitrary value, `utility-[…]` or `[property:…]`, where `_` is a space? A class name has no
 // white space, so only the run of text up to `index` is read, back to the bracket that is still open there. Anywhere else
 // `_` is part of a name: `my_rgb(…)`, `#fade_in`.
+// The look-back is capped: a minified file is one long line.
 function inArbitraryValue(text: string, index: number): boolean {
   let closed = 0;
-  for (let i = index - 1; i >= 0; i--) {
+  for (let i = index - 1; i >= Math.max(0, index - 2000); i--) {
     const c = text.charAt(i);
     if (/\s/.test(c)) return false;
     if (c === "]") closed++;
     else if (c === "[" && closed > 0) closed--;
-    else if (c === "[") return text.charAt(i - 1) === "-" || (!/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index)));
+    else if (c === "[") return /[-"'`]/.test(text.charAt(i - 1)) || (!/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index)));
   }
   return false;
+}
+
+// Where a colour only asks what the browser supports, and paints nothing: the condition of `@supports`, `CSS.supports(…)` and
+// Tailwind's `supports-[…]`. Each is [start, end).
+function featureQueries(text: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const m of text.matchAll(/@supports\b[^{;]*|\bsupports-\[[^\s\]]*|\bCSS\.supports\(/g)) {
+    let end = m.index + m[0].length;
+    if (m[0].endsWith("supports(") && m[0].startsWith("CSS")) for (let depth = 1; end < Math.min(text.length, m.index + 500) && depth > 0; end++) depth += text.charAt(end) === "(" ? 1 : text.charAt(end) === ")" ? -1 : 0;
+    out.push([m.index, end]);
+  }
+  return out;
 }
 
 /** Every raw colour literal in one file's text (scanText'd), each occurrence at its own position, in text order. */
 export function colorHits(text: string): ColorHit[] {
   const hits: ColorHit[] = [];
   const add = (key: string | null, literal: string, index: number): void => { if (key) hits.push({ key, literal, index }); };
-  // `&#8217;` is an HTML character, not a colour. A `_` after the digits is Tailwind's space (`[linear-gradient(#f00_0%,…)]`) or a name's.
-  for (const m of text.matchAll(/(?<!&)#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?:\b|(?=_))/gi))
+  // `&#8217;` is an HTML character and `url(#fade)` a fragment, not a colour. A `_` after the digits is Tailwind's space (`[linear-gradient(#f00_0%,…)]`) or a name's.
+  for (const m of text.matchAll(/(?<!&|url\(["']?)#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?:\b|(?=_))/gi))
     if (text.charAt(m.index + m[0].length) !== "_" || inArbitraryValue(text, m.index)) add(colorKey(m[1]), m[0], m.index);
-  // Compose / Flutter `Color(0xFF5B5FC7)` — AARRGGBB (alpha FIRST), or bare 0xRRGGBB.
-  for (const m of text.matchAll(/\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b/g)) {
+  // Compose / Flutter `Color(0xFF5B5FC7)` — AARRGGBB (alpha FIRST), or bare 0xRRGGBB. A number in bit or product
+  // arithmetic (`n & 0xffffff`, `x and 0xffffffff`) is a mask; `c || 0xff0000` and `on && 0xff0000` are colours.
+  for (const m of text.matchAll(/(?<!(?:(?<!&)&|(?<!\|)\||[*^%]|\b(?:and|x?or))\s*)\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b(?!\s*(?:&(?!&)|\|(?!\|)|[*^%]|>>|<<|(?:and|x?or|sh[lr]|ushr)\b))/g)) {
     const g = m[1];
     if (g === undefined) continue; // the group is not optional: set whenever the regex matched
     const h = g.toLowerCase();
     add("#" + (h.length === 8 ? h.slice(2) + h.slice(0, 2) : h + "ff"), m[0], m.index);
   }
   // The CSS colour functions, read by color.ts parseCssColor (the probe's own reader); a call it cannot read (a var(), a
-  // template placeholder, another colour space) is not a literal. A longer name (`custom-hsl(`) is another function.
-  for (const m of text.matchAll(/(?<![a-z0-9-])(?:rgba?|hsla?|oklab|oklch|color)\([^()]*\)/gi)) {
+  // template placeholder, another colour space) is not a literal. A longer name (`custom-hsl(`) is another function;
+  // the `n` of a string's `\n` is not part of a name.
+  for (const m of text.matchAll(/(?:(?<![a-z0-9-])|(?<=\\[nrt]))(?:rgba?|hsla?|oklab|oklch|color)\([^()]*\)/gi)) {
     const spaced = m[0].includes("_"), after = text.charAt(m.index - 1) === "_";
     if ((spaced || after) && !inArbitraryValue(text, m.index)) continue;
     const c = parseCssColor(spaced ? m[0].replaceAll("_", " ") : m[0]);
     // one written over several lines is named on one, as a message and an allowedLiterals value need it
     if (c) add(colorKey(formatHex(c)), m[0].replace(/\s*\n\s*/g, " "), m.index);
   }
-  return hits.sort((a, b) => a.index - b.index);
+  const asked = featureQueries(text);
+  return hits.filter((h) => !asked.some(([start, end]) => start <= h.index && h.index < end)).sort((a, b) => a.index - b.index);
 }
 
 // Tailwind arbitrary dimensions: the utility PREFIX says which kind the number is (seen in a live run:
@@ -170,7 +186,9 @@ export function arbitraryPx(source: string): Map<number, PxHit[]> {
 // `--color-figma-brand-600: #5b5fc7` (web-tailwind's `figma-` namespace, profile web-tailwind.md),
 // `--brand-600: #5b5fc7`, `brand600: "#5b5fc7"`, `val brand600 = Color(0xFF5B5FC7)`. The declared
 // name must be the TOKEN's (token-naming.ts namesToken) — `color: #5b5fc7` inside a component declares a CSS property.
-const DECLARATION = /(^|[\s;{,(])(--[\w-]+|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$/;
+// The name may be quoted (`'brand-600': "#5b5fc7"`), a Sass or Less variable (`$brand-600:`), or a custom property in a style
+// attribute or a Tailwind class (`[--brand-600:#5b5fc7]`). The value ends at a comma, but not inside light-dark(…).
+const DECLARATION = /(^|[\s;{,("'`]|\[(?=--))(--[\w-]+|[\w$@][\w$-]*)["'`]?\s*[:=]\s*(?:[^;,}\n]*|["'`]?light-dark\([^;}\n]*)$/;
 
 // The bracketed blocks of a text — `{…}`, `(…)`, `[…]` — each with its HEAD: the text of its opening line up to the
 // bracket (`data class ColorsTokens(`, `export const colorsTokens = {`, `val ColorsTokensLight = ColorsTokens(`), from
@@ -235,12 +253,20 @@ export const enclosingHeads = (text: string, index: number): string[] =>
 
 /** Is the value at `index` of `file` (scanText'd) — the start of a literal — the value of a declaration of `codeToken`? */
 export function isDefinitionAt(file: FileText, index: number, codeToken: string): boolean {
-  const lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
-  const m = DECLARATION.exec(file.text.slice(lineStart, index));
-  // group 2 is not optional: set whenever the regex matched
-  // the blocks around the declared NAME, not its value: `Color(` in `val brand600 = Color(0xFF…)` is not around it
-  const at = m ? lineStart + m.index + (m[1] ?? "").length : index;
-  return !!m && namesToken(m[2] ?? "", codeToken, { stylesheet: isStylesheet(file.rel), enclosing: () => enclosingHeads(file.text, at) });
+  let lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
+  // a value on the line below its name (`--brand-600:`, then the colour) belongs to the line above
+  if (lineStart > 0 && /^\s*["'`]?$/.test(file.text.slice(lineStart, index)) && /[:=]\s*$/.test(file.text.slice(Math.max(0, lineStart - 80), lineStart))) lineStart = file.text.lastIndexOf("\n", lineStart - 2) + 1;
+  // the outermost declaration on the line (`brand600 = cond ? a : "#…"`), else the one in the innermost `{` (`style={{ "--brand-600": "#…" }}`)
+  // or the last custom property (`style="--brand-600: #…"`)
+  const prop = file.text.lastIndexOf("--", index - 1);
+  const starts = [lineStart, file.text.lastIndexOf("{", index - 1) + 1, /[\s;{,("'`[]/.test(file.text.charAt(prop - 1)) ? prop : -1];
+  return starts.some((start) => {
+    if (start < lineStart) return false;
+    const m = DECLARATION.exec(file.text.slice(start, index));
+    // the blocks around the declared NAME, not its value: `Color(` in `val brand600 = Color(0xFF…)` is not around it
+    // groups 1 and 2 are not optional: set whenever the regex matched
+    return !!m && namesToken(m[2] ?? "", codeToken, { stylesheet: isStylesheet(file.rel), enclosing: () => enclosingHeads(file.text, start + m.index + (m[1] ?? "").length) });
+  });
 }
 // An occurrence is a DEFINITION when it is the value of a declaration of one of `codeTokens` — every plan token that resolves
 // to this value, not only the row being checked: `--color-surface: #1d1d1f; --color-canvas: #1d1d1f;` defines two tokens that

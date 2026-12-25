@@ -361,7 +361,10 @@ list of merged PRs.
     here and wherever a CSS colour is read; a percentage hue, which CSS does not allow, is no longer read.
   - A colour function written over several lines is found.
   - A call to another function, such as `custom-hsl(…)` or `my_rgb(…)`, is no longer taken for a colour, nor is an HTML
-    character such as `&#169;`.
+    character such as `&#169;`, a fragment (`url(#fade)`), a bit mask (`n & 0xffffff`) or a colour in an `@supports`
+    condition.
+  - More ways to define a token are recognised: a quoted key (`'brand-600': '#ff0000'`), a Sass or Less variable, a custom
+    property in a `style` attribute or a Tailwind class, a value on the line below its name, and `light-dark(…)`.
 - Docs that no longer matched the code: `dtwin doctor` asks Claude Code's MCP server about the plugin when it can reach
   it, a custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows
   are left out of the generated CSS and Tailwind files while a native file has those its platform can hold, and the
