@@ -1158,4 +1158,53 @@ console.log("cross-check — every place a token is bound counts as use:");
   ok("[usage] one binding written twice is cited once", once.usedAt?.length === 1);
 }
 
+// ---------------------------------------------------------------- a text in several colours (#315)
+console.log("cross-check — each colour of a text in several colours is read:");
+{
+  type Runs = NonNullable<NodeInput["runs"]>;
+  const vars = tokens({
+    collections: [
+      { name: "Theme", key: "c-a", modes: ["Dark", "Light"], default: "Dark" },
+      { name: "Kit", key: "c-b", modes: ["Light", "Dark"], default: "Light" },
+    ],
+    variables: [
+      { name: "Page", collection: "Theme", key: "a1", type: "COLOR", values: { Dark: "#121319", Light: "#ffffff" } },
+      { name: "Main", collection: "Theme", key: "a2", type: "COLOR", values: { Dark: "#ffffff", Light: "#121319" } },
+      { name: "Dim", collection: "Theme", key: "a3", type: "COLOR", values: { Dark: "#3a3a40", Light: "#121319" } },
+      { name: "Pale", collection: "Theme", key: "a4", type: "COLOR", values: { Dark: "#e0e0e0", Light: "#eeeeee" } },
+      { name: "Mid", collection: "Theme", key: "a5", type: "COLOR", values: { Dark: "#888888", Light: "#888888" } },
+      { name: "Kit/Glow", collection: "Kit", key: "b1", type: "COLOR", values: { Light: "#1d1b20", Dark: "#e6e0e9" } },
+    ],
+  });
+  const part = (t: string, color: string, token?: string, extra: Partial<Runs[number]> = {}): Runs[number] => ({ text: t, font: { family: "Inter", size: 14, color }, ...(token ? { tokens: { fills: token } } : {}), ...extra });
+  const go = (runs: Runs, names: string[], modes: Record<string, string> = { Theme: "Dark", Kit: "Light" }) => crossCheck({ variables: vars, screens: [{ label: "S", doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: modes, tokens: { fills: "Page" }, fills: [{ type: "solid", color: "#121319", tokens: { color: "Page" } }],
+    // a mixed text lists every run's variable on the node, as Figma does
+    children: [text("2:9", "Inter", null, "Main"), { type: "TEXT", id: "2:1", name: "Label", text: runs.map((r) => r.text).join(""), font: runs[0]?.font ?? {}, runs, ...(names.length ? { tokens: { textRangeFills: names.length === 1 ? names[0] ?? "" : names } } : {}) }] }], { screen: "S" }) }] });
+  const rows = (r: ReturnType<typeof go>) => r.findings.find((f) => f.code === "token-pair-contrast")?.tokenPairs ?? [];
+  const derived = (r: ReturnType<typeof go>) => (r.findings.find((f) => f.code === "derived-mode-contrast")?.pairs ?? []).map((p) => p.fg).join();
+  const two = rows(go([part("a", "#ffffff", "Main"), part("b", "#3a3a40", "Dim")], ["Main", "Dim"]));
+  ok("[runs] a later run's token that fails on the background is a row, on its text", two.length === 1 && two[0]?.fg === "Dim" && two[0].nodes.join() === "2:1" && two[0].required === 4.5);
+  ok("[runs] …at the size of that run", rows(go([part("a", "#ffffff", "Main", { font: { family: "Inter", size: 32, color: "#ffffff" } }), part("b", "#3a3a40", "Dim")], ["Main", "Dim"]))[0]?.required === 4.5);
+  ok("[runs] …and in a mode nobody drew", derived(go([part("a", "#ffffff", "Main"), part("b", "#e0e0e0", "Pale")], ["Main", "Pale"], { Theme: "Dark" })) === "Pale");
+  const fine = go([part("a", "#ffffff", "Main"), part("b", "#ffffff", undefined)], ["Main"]);
+  ok("[runs] tokens that pass give no row", rows(fine).length === 0 && derived(fine) === "" && !has(fine, "mixed-mode-bindings"));
+  ok("[runs] one token over several formats is judged as before", rows(go([part("a", "#3a3a40", "Dim"), part("b", "#3a3a40", "Dim")], ["Dim"])).length === 1);
+  ok("[runs] a token under other paint on its run is no pair (what shows is not that token)",
+    rows(go([part("a", "#ffffff", "Main"), part("b", "#3a3a40", "Dim", { fills: [{ type: "solid", color: "#3a3a40", tokens: { color: "Dim" } }, { type: "gradient", kind: "GRADIENT_LINEAR" }] })], ["Main", "Dim"])).length === 0);
+  const hiddenFill = { fills: [{ type: "solid" as const, color: "#121319", tokens: { color: "Page" } }, { type: "solid" as const, color: "#e0e0e0" }] };
+  ok("[runs] a variable hidden under an opaque solid is no pair", rows(go([part("a", "#ffffff", "Main"), part("b", "#e0e0e0", "Page", hiddenFill)], ["Main", "Page"])).length === 0);
+  const topFill = { fills: [{ type: "solid" as const, color: "#ffffff", tokens: { color: "Main" } }, { type: "solid" as const, color: "#3a3a40", tokens: { color: "Dim" } }] };
+  ok("[runs] …the one on top of the stack is", rows(go([part("a", "#ffffff", "Main"), { ...part("b", "#3a3a40", undefined, topFill), tokens: { fills: ["Main", "Dim"] } }], ["Main", "Dim"]))[0]?.fg === "Dim");
+  const at = (t: string, color: string, token: string, size: number) => part(t, color, token, { font: { family: "Inter", size, color } });
+  const greys = (size: number) => derived(go([part("a", "#ffffff", "Main"), at("b", "#888888", "Mid", size)], ["Main", "Mid"], { Theme: "Dark" }));
+  ok("[runs] a large part needs 3:1 in a mode nobody drew, a small one 4.5:1", greys(32) === "" && greys(14) === "Mid");
+  ok("[runs] one failing token on a large and a small part: the row has the small one's 4.5:1", rows(go([at("a", "#3a3a40", "Dim", 32), at("b", "#3a3a40", "Dim", 14), part("c", "#ffffff", "Main")], ["Dim", "Main"]))[0]?.required === 4.5);
+  const oddStops: unknown = [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: {} }];
+  ok("[runs] gradient stops that are no list are read as none, not a crash", rows(go([part("a", "#ffffff", "Main"), { text: "b", font: { family: "Inter", size: 14 }, fills: oddStops as NonNullable<Runs[number]["fills"]> }], [])).length === 0);
+  const stop = go([part("a", "#ffffff", "Main"), { text: "b", font: { family: "Inter", size: 14 }, fills: [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: [{ pos: 0, color: "#1d1b20", tokens: { color: "Kit/Glow" } }] }] }], []);
+  ok("[runs] a variable bound on a run's gradient stop counts for the mixed modes", stop.findings.find((f) => f.code === "mixed-mode-bindings")?.nodeId === "2:1");
+  const paint = go([part("a", "#ffffff", "Main"), part("b", "#1d1b20", undefined, { fills: [{ type: "image" }, { type: "solid", color: "#1d1b2080", tokens: { color: "Kit/Glow" } }] })], []);
+  ok("[runs] …and one on a stacked fill of a run", paint.findings.find((f) => f.code === "mixed-mode-bindings")?.nodeId === "2:1");
+}
+
 report();
