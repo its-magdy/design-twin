@@ -220,6 +220,42 @@ console.log("converter:");
   check("text beside a block child → a TEXT per run, each at its line box", same(kids(at(s2, 0)).map((k) => [k.text, k.y]), [["before", 0], ["block", 24], ["after", 48]]));
 }
 {
+  // #327: Figma can need a fraction more than the browser's width, so lines that come only from breaks hug a box they fill
+  const cell = (text: string, w: number, lines: number, room = 0, f: Partial<CapFont> = {}, o: Partial<CapEl> = {}): CapEl => {
+    const e = textEl(text, { x: 10, y: 0, w: w + room, h: 24 * lines }, o, f, lines);
+    if (e.text) e.text.rect = { x: 10 + (f.textAlign === "center" ? room / 2 : f.textAlign === "right" ? room : 0), y: 0, w, h: 24 * lines };
+    return e;
+  };
+  const one = (e: CapEl | CapText, label: string): TreeNodeSpec | undefined => at(spec(docOf(page([e])), label), 0);
+  const hugs = (n: TreeNodeSpec | undefined): boolean => n?.autoResize === "width_and_height";
+  const full = one(cell("Tall\ncell\nhere", 31.03, 3), "filled");
+  check(`lines from breaks that fill their box hug it, at its place (${JSON.stringify(full)})`, hugs(full) && full?.x === 10 && full.y === 0 && same(full.box, { w: 31.03, h: 72 }));
+  check("…with an empty line between them too", hugs(one(cell("Tall\n\nhere", 31.03, 2), "empty line")));
+  for (const textAlign of ["center", "right"]) {
+    const n = one(cell("Tall\ncell", 31.03, 2, 0, { textAlign }), textAlign), wide = one(cell("Tall\ncell", 31.03, 2, 100, { textAlign }), textAlign);
+    check(`…${textAlign}-aligned: hugs a box it fills, keeps a wider one, and the alignment in both`, hugs(n) && n?.x === 10 && n.font?.align === textAlign && wide?.autoResize === "height" && wide.x === 10 && wide.box?.w === 131.03 && wide.font?.align === textAlign);
+  }
+  check("…a run beside a block", hugs(one(txt("Tall\ncell", { x: 10, y: 0, w: 31.03, h: 48 }, {}, 2), "run")));
+  const padded = one(cell("Tall\ncell", 31.03, 2, 0, {}, { background: "rgb(9, 9, 9)" }), "in a frame");
+  check("…in a painted box: the frame keeps its size, the text in it hugs", padded?.box?.w === 31.03 && padded.autoResize === undefined && hugs(at(padded, 0)));
+  // text the page wrapped keeps its width, whatever breaks it has beside
+  const wraps: Array<[string, CapEl]> = [["no break", cell("A long text that wraps", 120, 2)], ["a break and a wrapped line", cell("Title\nA long text that wraps", 120, 3)], ["an empty line and a wrapped one", cell("A long text that wraps\n\nEnd", 120, 3)]];
+  for (const [what, e] of wraps) { const n = one(e, what); check(`wrapped text that fills its box keeps its width (${what})`, n?.autoResize === "height" && n.box?.w === 120); }
+  const cut = cell("Tall\ncell", 31.03, 2); if (cut.text) cut.text.cut = 2;
+  const area = cell("Tall\ncell", 31.03, 2); if (area.text) area.text.control = "lines";
+  check("text cut off with an ellipsis, and a textarea's, keep their box", one(cut, "cut")?.autoResize === "height" && one(area, "textarea")?.autoResize === undefined && one(area, "textarea")?.box?.w === 31.03);
+  // auto-layout children: one that fills its parent and has no room neither stretches nor grows (that is a fixed width again)
+  const flexOf = (o: Partial<CapEl>, w: number, kid: CapEl): TreeNodeSpec => one(el({ display: "flex", rect: { x: 10, y: 0, w, h: 48 }, background: "rgb(9, 9, 9)", ...o, children: [kid] }), "flex child") ?? {};
+  const col = flexOf({ flexDirection: "column" }, 31.03, cell("Tall\ncell", 31.03, 2)), colWide = flexOf({ flexDirection: "column" }, 200, cell("Tall\ncell", 31.03, 2, 168.97));
+  check(`a stretched item its lines fill hugs, not stretched; one with room stays stretched (${JSON.stringify([col?.children, colWide?.children])})`, col?.layout !== undefined && hugs(at(col, 0)) && at(col, 0)?.alignSelf === undefined && at(colWide, 0)?.alignSelf === "stretch" && at(colWide, 0)?.autoResize === "height");
+  const row = flexOf({}, 31.03, cell("Tall\ncell", 31.03, 2, 0, {}, { flexGrow: 1 })), rowWide = flexOf({}, 200, cell("Tall\ncell", 31.03, 2, 168.97, {}, { flexGrow: 1 }));
+  check("…a growing one the same", row?.layout !== undefined && hugs(at(row, 0)) && at(row, 0)?.grow === undefined && at(rowWide, 0)?.grow === 1 && at(rowWide, 0)?.autoResize === "height");
+  const long = flexOf({ flexDirection: "column" }, 120, cell("A long text that wraps", 120, 2));
+  check("…and wrapped text stays stretched", at(long, 0)?.alignSelf === "stretch" && at(long, 0)?.autoResize === "height");
+  const wrapRow = flexOf({ flexWrap: "wrap" }, 31.03, cell("Tall\ncell", 31.03, 2));
+  check("in a wrapping row the box stays: a wider one would send the row's last item to the next line", wrapRow?.layout?.flexWrap === "wrap" && at(wrapRow, 0)?.autoResize === "height" && at(wrapRow, 0)?.box?.w === 31.03);
+}
+{
   check("weights → Figma style names", same([100, 200, 300, 400, 500, 600, 700, 800, 900].map((w) => fontStyleName(w, false)), ["Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"]));
   check("italic → 'Italic' (400) or '<Weight> Italic'; an odd weight rounds", fontStyleName(400, true) === "Italic" && fontStyleName(600, true) === "SemiBold Italic" && fontStyleName(650, false) === "Bold");
   check("a face's PostScript name says its style (Sample-BoldMT, Sample-SemiBoldItalic, none)", same([faceStyle("Sample-BoldMT"), faceStyle("Sample-SemiBoldItalic"), faceStyle("Sample")], [{ weight: 700, italic: false }, { weight: 600, italic: true }, { weight: null, italic: false }]));
@@ -638,8 +674,8 @@ async function hideRestores(): Promise<void> {
     // the walk's run beside a block keeps the page's characters
     const walked = await pg.evaluate(walkCapture, { root: "#run", maxElements: 100 });
     const runs = walked.root ? walked.root.children.flatMap((c) => (c.kind === "run" ? [c.text] : [])) : [];
-    check(`a run of adjacent inline elements reads as the page has it: no space made up at an element's edge, a <br> a space (${JSON.stringify(runs)})`,
-      same(runs, ["$100, net more"]));
+    check(`a run of adjacent inline elements reads as the page has it: no space made up at an element's edge, a <br> a line break (${JSON.stringify(runs)})`,
+      same(runs, ["$100, net\nmore"]));
     const hid = await pg.evaluate(walkCapture, { root: "#hid", maxElements: 100 });
     const hidRuns = hid.root ? hid.root.children.flatMap((c) => (c.kind === "run" ? [c.text] : [])) : [];
     check(`…only its drawn characters: none of a hidden, faded (opacity 0) or display: none span, a visible child of a hidden one kept (${JSON.stringify(hidRuns)})`,

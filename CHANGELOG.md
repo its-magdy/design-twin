@@ -157,6 +157,8 @@ list of merged PRs.
     grows while it is scrolled, or is too long to finish, is noted in the report.
   - List markers, a textarea's line breaks, every background image of an element and text cut off with an ellipsis are
     kept. Text that starts beside an inline icon and wraps no longer lands on the icon.
+  - Text broken only by line breaks no longer wraps inside a word in Figma when a line fills its box exactly: it sizes to
+    its content there. Text the page wraps keeps its width. Text beside a block keeps its `<br>`s too.
   - The summary line says how much was skipped, dropped and approximated at each width.
 - The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
   - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the

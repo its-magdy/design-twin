@@ -819,7 +819,9 @@ function walkCapture(input) {
     const s = getComputedStyle(c);
     return s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0 || !visible(s);
   });
-  const drawnText = (e) => collapse(drawnChars(e, true, "\uE000")).replace(/ ? ?/g, "\n").trim();
+  const BR = "\uE000";
+  const broken = (s) => collapse(s).replace(/ ? ?/g, "\n").trim();
+  const drawnText = (e) => broken(drawnChars(e, true, BR));
   const transparent = (c) => c === "transparent" || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
   const drawsShadow = (v) => {
     const t = v.trim();
@@ -1247,7 +1249,7 @@ function walkCapture(input) {
       if (!first || !last) return;
       const runShown = visible(own2);
       cut = from ? { ...from, before, passed: false } : null;
-      const text = collapse(nodes.map((n) => drawnChars(n, runShown, " ")).join("")).trim();
+      const text = broken(nodes.map((n) => drawnChars(n, runShown, BR)).join(""));
       cut = null;
       if (!text) return;
       const box = rangeBox(first, last, from, before);
@@ -5321,7 +5323,8 @@ function captureSpec(doc) {
     const a = f.textAlign;
     return a === "center" || a === "-webkit-center" || a === "right" || a === "end" || a === "justify" || a === "start" && f.direction === "rtl";
   };
-  const textNode = (t, box, origin, inFlex, fill, at2, own2 = false) => {
+  const unwrapped = (t) => t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
+  const textNode = (t, box, origin, inFlex, fill, at2, own2 = false, keep = false) => {
     stats.texts++;
     if (t.mixed) approx("mixed-inline", at2);
     const n = { text: t.text, font: fontOf2(t.font, at2) };
@@ -5350,7 +5353,8 @@ function captureSpec(doc) {
       return n;
     }
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
-    const hug = single && !fill && !(!own2 && aligned(t.font) && box.w > t.rect.w + 1);
+    const tight = !keep && box.w <= t.rect.w + 1 && unwrapped(t);
+    const hug = tight || single && !fill && (own2 || !aligned(t.font) || box.w <= t.rect.w + 1);
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
@@ -5512,9 +5516,10 @@ function captureSpec(doc) {
     delete n.x;
     delete n.y;
     if (!isEl(src)) return;
-    if (src.flexGrow > 0 && parent.flex.grow) n.grow = 1;
+    const hugs = isText && n.autoResize === "width_and_height";
+    if (src.flexGrow > 0 && parent.flex.grow && !(hugs && parent.flex.dir === "row")) n.grow = 1;
     const a = selfAlign(src, parent.flex, contentBox(parent.el), isText);
-    if (a) n.alignSelf = a;
+    if (a && !(hugs && a === "stretch")) n.alignSelf = a;
   };
   const collapsed = (outer) => {
     let el = outer;
@@ -5641,7 +5646,7 @@ function captureSpec(doc) {
     }
     if (parent && asText(el) && el.text) {
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
-      const n2 = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2);
+      const n2 = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2, false, inFlex && pf !== null && pf.wrap);
       pagePaths.set(n2, at2);
       if (el.opacity < 1) n2.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at2);
@@ -5657,7 +5662,7 @@ function captureSpec(doc) {
     const notes = [];
     let lay = el.media || !parent && doc.document ? none : layoutOf(el, at2, notes);
     const strokesIn = lay.layout !== null && el.border !== null && el.border.from === "border" && el.border.widths.some((w) => w > 0) && !(el.image && el.image.from === "screenshot" || el.backgroundImage && el.backgroundImage.from === "screenshot");
-    let self = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, "") } : null };
+    let self = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, ""), wrap: lay.layout?.flexWrap === "wrap" } : null };
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at2, notes);
     if (lay.layout && self.flex && !el.text && !el.media) {
       const flow = list.filter((c) => !outOfFlow(c));

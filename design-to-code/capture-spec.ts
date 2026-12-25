@@ -22,7 +22,9 @@
 //   - a text sits where the page draws its lines: a box taller than them that places them itself (a button, a table
 //     cell, a grid with place-items) is a frame of its size, the TEXT inside at its line's place;
 //   - an element whose content is text and inline elements → one TEXT (inline styles flattened to the element's own,
-//     counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width;
+//     counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width; lines
+//     that come only from line breaks hug where they fill their box (Figma may need a fraction more than the browser, and
+//     would wrap inside a word), and keep the box where it has room;
 //   - borders → strokes inside (per-side weights when the sides differ), a ring → the stroke the probe read; radius;
 //     opacity; overflow hidden → clip; images → image paints by file;
 //   - an element with no paint, stroke, clip or padding and exactly one child of the same box is that child; an empty
@@ -231,7 +233,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   const pagePaths = new Map<TreeNodeSpec, string>();
 
   /** The parent a node is placed in: its element, and the auto-layout it got (null: none). */
-  interface Parent { el: CapEl; flex: { dir: "row" | "column"; align: string; grow?: boolean } | null }
+  interface Parent { el: CapEl; flex: { dir: "row" | "column"; align: string; wrap: boolean; grow?: boolean } | null }
   /** A note made while a frame's layout is decided: tallied only when that layout is the one written. */
   type Note = [kind: string, at: string];
 
@@ -274,12 +276,16 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     return a === "center" || a === "-webkit-center" || a === "right" || a === "end" || a === "justify" || (a === "start" && f.direction === "rtl");
   };
 
+  /** Every line of it ends at a line break of its own: as many lines as its text has (an empty one draws nothing to count). */
+  const unwrapped = (t: CapText): boolean => t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
+
   /**
    * A TEXT node for `t`. `box` is the box it fills (the element it replaces, or its frame's content box); `inFlex`: it is
    * an auto-layout child (no x/y); `fill`: its width follows the parent (stretched or grown), so it wraps there; `own`: it
-   * is an item of a flex row by itself, as wide as its text, which text-align does not move.
+   * is an item of a flex row by itself, as wide as its text, which text-align does not move; `keep`: its box stays as wide
+   * as measured even where the text fills it.
    */
-  const textNode = (t: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string, own = false): TreeNodeSpec => {
+  const textNode = (t: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string, own = false, keep = false): TreeNodeSpec => {
     stats.texts++;
     if (t.mixed) approx("mixed-inline", at);
     const n: TreeNodeSpec = { text: t.text, font: fontOf(t.font, at) };
@@ -303,7 +309,9 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       return n;
     }
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
-    const hug = single && !fill && !(!own && aligned(t.font) && box.w > t.rect.w + 1);
+    // in a box with no room to spare, lines the page did not wrap must not wrap in Figma either
+    const tight = !keep && box.w <= t.rect.w + 1 && unwrapped(t);
+    const hug = tight || (single && !fill && (own || !aligned(t.font) || box.w <= t.rect.w + 1));
     const w = hug ? t.rect.w : box.w;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
@@ -470,9 +478,11 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     }
     delete n.x; delete n.y;
     if (!isEl(src)) return;
-    if (src.flexGrow > 0 && parent.flex.grow) n.grow = 1;
+    // a hugging text that grew or stretched across would be given the parent's width again, and wrap in it
+    const hugs = isText && n.autoResize === "width_and_height";
+    if (src.flexGrow > 0 && parent.flex.grow && !(hugs && parent.flex.dir === "row")) n.grow = 1;
     const a = selfAlign(src, parent.flex, contentBox(parent.el), isText);
-    if (a) n.alignSelf = a;
+    if (a && !(hugs && a === "stretch")) n.alignSelf = a;
   };
   /** The element a wrapper that only holds one child of its own box stands for (nodeOf writes that child in its place). */
   const collapsed = (outer: CapEl): CapEl => {
@@ -615,9 +625,10 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     }
     // text only, and nothing a frame must keep: the element is its TEXT
     if (parent && asText(el) && el.text) {
-      // a flex item wider than its text keeps its width: the flow after it depends on it
+      // a flex item wider than its text keeps its width: the flow after it depends on it (in a wrapping row even one its
+      // text fills: a fraction more would send the row's last item to the next line)
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
-      const n = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at);
+      const n = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at, false, inFlex && pf !== null && pf.wrap);
       pagePaths.set(n, at);
       if (el.opacity < 1) n.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at);
@@ -634,7 +645,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     const notes: Note[] = [];
     let lay: ReturnType<typeof layoutOf> = el.media || (!parent && doc.document) ? none : layoutOf(el, at, notes);
     const strokesIn = lay.layout !== null && el.border !== null && el.border.from === "border" && el.border.widths.some((w) => w > 0) && !((el.image && el.image.from === "screenshot") || (el.backgroundImage && el.backgroundImage.from === "screenshot"));
-    let self: Parent = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, "") } : null };
+    let self: Parent = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, ""), wrap: lay.layout?.flexWrap === "wrap" } : null };
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at, notes);
     if (lay.layout && self.flex && !el.text && !el.media) {
       // the auto-layout is written only when it puts the children where the page has them; else they keep their x/y

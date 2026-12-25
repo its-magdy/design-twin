@@ -225,7 +225,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     return s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0 || !visible(s);
   });
   // an inline-only element's drawn text, its <br>s as line breaks (a private-use mark survives the whitespace collapse)
-  const drawnText = (e: PageElement): string => collapse(drawnChars(e, true, "")).replace(/ ? ?/g, "\n").trim();
+  const BR = "";
+  const broken = (s: string): string => collapse(s).replace(/ ? ?/g, "\n").trim();
+  const drawnText = (e: PageElement): string => broken(drawnChars(e, true, BR));
   const transparent = (c: string): boolean => c === "transparent" || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
   // a box-shadow that draws something: an entry whose colour is not transparent (Tailwind computes unused ones as
   // `rgba(0, 0, 0, 0) 0px 0px 0px 0px`); whether it is a ring the measurement says (strokeFrom "box-shadow")
@@ -625,10 +627,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const add = (nodes: readonly PageNode[], from: { node: PageNode; offset: number } | null, before: boolean): void => {
       const first = nodes[0], last = nodes[nodes.length - 1];
       if (!first || !last) return;
-      // the run's characters as the page has them (drawnChars); a <br> breaks the line, which the one-line run shows as a space
+      // the run's characters as the page has them (drawnChars), a <br> as a line break
       const runShown = visible(own);
       cut = from ? { ...from, before, passed: false } : null;
-      const text = collapse(nodes.map((n) => drawnChars(n, runShown, " ")).join("")).trim();
+      const text = broken(nodes.map((n) => drawnChars(n, runShown, BR)).join(""));
       cut = null;
       if (!text) return;
       const box = rangeBox(first, last, from, before);
