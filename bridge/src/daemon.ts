@@ -37,7 +37,7 @@ import type { ClientRow, ProgressTick } from "./server-core.ts";
 import type { Sent } from "./route.ts";
 import { exitFlushed } from "./stdio.ts";
 import { CONTROL, createServedSession } from "./served-session.ts";
-import type { DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonReply, DaemonStatus, SessionFrame } from "./served-session.ts";
+import type { DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonReply, DaemonStatus } from "./served-session.ts";
 import type { Clock } from "./clock.ts";
 
 // ---- the daemon socket protocol (newline-delimited JSON, one request -> one reply per connection). The frames, how a
@@ -372,6 +372,67 @@ export function framer(onFrame: (line: string) => void): (chunk: string) => void
   };
 }
 
+// How much of a frame one socket write carries (frameWriter).
+const WRITE_BYTES = 64 * 1024;
+
+/** The part of a net.Socket a frameWriter uses. */
+export interface WireSocket {
+  write(chunk: Uint8Array): boolean;
+  end(): unknown;
+  once(event: "drain", fn: () => void): unknown;
+}
+
+/** One connection's outgoing frames. */
+export interface FrameWriter {
+  /** Queues one frame (a line, without its newline) behind every frame sent before it. */
+  send(line: string): void;
+  /** The peer sent its last byte: what is queued still goes out, then our side ends. Later frames are dropped. */
+  end(): void;
+  /** The connection is gone: drops what is queued. */
+  close(): void;
+}
+
+// The sending half of framer. A frame goes out in WRITE_BYTES pieces, the next one only once the socket has room again
+// ("drain"): Bun moves everything it has not sent yet to the front of its buffer each time the peer reads a little, so
+// one write of the whole frame takes quadratic time (40 MB: 2 s of CPU, and a daemon that answers nobody else in it).
+// Queueing every piece in the socket at once is no better: they are joined into one write again.
+// Frames never mix: one starts only after the last piece of the one before it. The pieces are cut in the encoded
+// BYTES, so a character may be split between two; the reader's setEncoding decoder puts it together (framer, above).
+export function frameWriter(conn: WireSocket): FrameWriter {
+  let waiting: string[] = [];
+  let frame: Buffer | null = null; // the frame being sent…
+  let at = 0;                      // …and how much of it has been written
+  let full = false;                // the last write filled the socket; its "drain" goes on
+  let state: "open" | "ending" | "closed" = "open";
+  const close = (): void => { state = "closed"; waiting = []; frame = null; };
+  const pump = (): void => {
+    try {
+      while (!full && state !== "closed") {
+        if (!frame) {
+          const line = waiting.shift();
+          if (line === undefined) break;
+          frame = Buffer.from(line + "\n", "utf8");
+          at = 0;
+        }
+        const piece = frame.subarray(at, at + WRITE_BYTES);
+        at += piece.length;
+        if (at >= frame.length) frame = null;
+        if (!conn.write(piece)) {
+          full = true;
+          conn.once("drain", () => { full = false; pump(); });
+        }
+      }
+      // end() lets the socket finish what it still holds, so a full one needs no wait here.
+      if (state === "ending" && !frame && !waiting.length) { state = "closed"; conn.end(); }
+    } catch { close(); /* the client went away mid-reply */ }
+  };
+  return {
+    send(line) { if (state === "open") { waiting.push(line); pump(); } },
+    end() { if (state === "open") { state = "ending"; pump(); } },
+    close,
+  };
+}
+
 // ---------------------------------------------------------------- server
 
 /** The refusal `--serve` gives when a daemon already holds this socket. ONE spelling: figma-pull.ts
@@ -486,16 +547,19 @@ export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: id
     });
     const shutdown = session.shutdown;
 
-    const server = net.createServer((conn) => {
+    // allowHalfOpen: without it the socket ends our side itself as soon as the peer ends its own, cutting off the part
+    // of a reply that frameWriter has not written yet. The 'end' handler below ends it instead, after that part.
+    const server = net.createServer({ allowHalfOpen: true }, (conn) => {
       conn.setEncoding("utf8");
-      const client = session.connect((frame) => { send(conn, frame); });
-      // 'end' counts too: net.Server's default allowHalfOpen:false ends our side as soon as the peer
-      // ends its own, so no reply could be written after it anyway.
-      conn.on("close", client.leave);
-      conn.on("end", client.leave);
-      // A client that dies mid-export must not take the daemon with it: the write in send() would emit
-      // EPIPE on a dead socket, which is an unhandled 'error' event => process exit.
-      conn.on("error", client.leave);
+      const out = frameWriter(conn);
+      const client = session.connect((frame) => { try { out.send(JSON.stringify(frame)); } catch { /* not sendable */ } });
+      // 'end' counts as leaving too: our side ends right after a reply already on its way, so no later one could be
+      // sent. Ended BEFORE leave(), whose aborted requests would each still answer with an error frame.
+      conn.on("end", () => { out.end(); client.leave(); });
+      conn.on("close", () => { out.close(); client.leave(); });
+      // A client that dies mid-export must not take the daemon with it: a write would emit EPIPE on a dead
+      // socket, which is an unhandled 'error' event => process exit.
+      conn.on("error", () => { out.close(); client.leave(); });
       const onFrames = framer(client.line);
       if (!auth) { conn.on("data", onFrames); return; }
       // Handshaking: until the client has proved the token, its bytes go to the handshake (capped, timed),
@@ -561,10 +625,6 @@ export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: id
       try { server.listen(sock, onListening); } catch (e) { server.removeListener("error", failed); failed(e as NodeJS.ErrnoException); }
     });
   });
-}
-
-function send(conn: net.Socket, obj: SessionFrame): void {
-  try { conn.write(JSON.stringify(obj) + "\n"); } catch { /* client went away mid-reply */ }
 }
 
 // ---------------------------------------------------------------- client
@@ -774,11 +834,12 @@ export async function stopLegacy(at: DaemonAddress): Promise<string | null> {
 // a large export may take a moment to read it — the budget the separate request after a __ping used to get.
 const STATUS_TIMEOUT_MS = 5000;
 
-/** The live daemon's own __status, or null when none is running at `at` — one connection: the __status is the probe. */
-export async function status(at: DaemonAddress): Promise<DaemonStatusView | null> {
+/** The live daemon's own __status, or null when none is running at `at` (or none answered within `timeoutMs`) — one
+ *  connection: the __status is the probe. */
+export async function status(at: DaemonAddress, timeoutMs = STATUS_TIMEOUT_MS): Promise<DaemonStatusView | null> {
   const a = lookup(at);
   if (!a) return null;
-  const { held, reply } = await ask(a.sock, a.auth, "__status", STATUS_TIMEOUT_MS);
+  const { held, reply } = await ask(a.sock, a.auth, "__status", timeoutMs);
   if (held !== "live" || !reply) return null;
   if (!reply.ok) throw new Error(reply.error);
   // `daemon: true` is checked, the rest is read as optional (a daemon from an OLDER bridge may omit newer

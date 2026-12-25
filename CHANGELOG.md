@@ -47,6 +47,9 @@ list of merged PRs.
 
 ### Fixed
 
+- Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
+  size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
+  0.1 seconds.
 - A mistyped `dtwin` command no longer starts a full pull into a folder of that name. `dtwin lst`, `dtwin lsit` and
   `dtwin LIST` suggest the command. A pasted Figma link or a bare node id points at `dtwin pull --node`. Extra words are
   refused instead of ignored. `dtwin my-dir` still pulls into `./my-dir`, and `./name` or an existing folder is always
@@ -68,6 +71,9 @@ list of merged PRs.
   say the copy is newer.
 - `dtwin outline` reads the files a `--page` or `--all-pages` pull writes, not only `--node` ones. The outline's first
   line shows the layer's real name instead of the file-name form.
+- `dtwin doctor --wait N` waits for the plugin when `dtwin serve` or Claude Code's MCP server holds the bridge, too. It
+  asked once and failed at once. Now it asks again every second, and ends as soon as a plugin connects, when the time is
+  up, or when the daemon stops. Without `--wait` a running daemon is still asked only once.
 - `dtwin doctor` explains every exit code 1: with no token the plugin check is a ✗, and when it could not run because the
   port is held, the last line says so.
 - `dtwin init --dry-run` with no token says it would create one, not that it could not be saved.
@@ -129,6 +135,9 @@ list of merged PRs.
     page's own `index.json` has its page's. A page that is pulled again has only what that pull read: to keep its
     measurements, pull it with `--measurements` again. Update the Figma plugin and
     the CLI together. (#325)
+  - `pageSettings` no longer lists a page only because its prototype background is the transparent one every new page has.
+    A background bound to a variable is now listed even when its colour is a default. `#1e1e1e` stays listed: a file made
+    in Figma's dark theme starts on it, and Figma reports a page set to it the same way. Update the Figma plugin. (#369)
   - Two pages whose names become the same directory (names in a non-Latin script, or names that differ only by case) each
     get their own, on later pulls too. Before, the second page's index replaced the first's.
   - Two pulls at once take turns writing, so neither loses index rows or variables.
@@ -213,6 +222,9 @@ list of merged PRs.
     instead of removed, and the verify step stays incomplete until the layer is fixed and pulled again.
 
   Update the Figma plugin and the CLI together.
+- The `hygiene` line that counts the variables from a published library no longer counts one that is not a library's: a
+  variable the file uses that Figma lists neither as the file's own nor as a library's. Its row is still exported. Update
+  the Figma plugin. (#385)
 - The verify step raises fewer false alarms:
   - A layer with no tag of its own is no longer measured on an element tagged as another layer just because the words
     match (a redesigned table read against the old one's cells). It is listed as not measured, and the reason names
@@ -286,12 +298,22 @@ list of merged PRs.
   - Moving a whole frame on the canvas is no longer a change, and icons are no longer listed as removed when one of the
     two pulls used `--no-assets`. A warning names them, since a redrawn one would not show. A
     layer pulled on its own from inside another frame gets a warning with its old and new position instead.
+  - The layers inside an icon frame with no width or no height are no longer listed as removed, or as added, when one of
+    the two pulls used `--no-assets`: that pull left them out. The same goes for a boolean group with no visible paint.
+    Update the Figma plugin; the first diff against an older `--no-assets` pull still lists them as added.
 - `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - `variables.json` has one `hygiene` line for how many of its variables come from a published library, with the count of
   the whole file. Before, it kept the counts of the single screens. The next pull corrects a file that already has them.
 - The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
   or that it failed.
+- `figma_write` reads token and spec files more carefully:
+  - A JSON token file (`seedTokens`) or spec (`treeFile`) saved with a UTF-8 byte order mark is read. It was refused as
+    invalid JSON.
+  - A CSS token file with very long white space, or very many comments, inside a value no longer takes minutes to read.
+  - An sRGB colour with a component outside 0 to 1 (`[255, 0, 0]`, say) is listed in `unmapped` with the reason, as one
+    with such an alpha already was. It was seeded as another colour without a word. A rounding error past 0 or 1 is
+    still read.
 - `dtwin seed` reads Code Connect batch files (`*.figma.batch.json`), in both forms Figma documents. Before, it skipped them
   without a word. It also warns about what it could not use: a batch file or entry that is broken, another Code Connect
   file it could not understand, and a mapping it left out (no component name, or a name another component has).
@@ -311,6 +333,18 @@ list of merged PRs.
     processes, or `K=pkill; $K node`. A PID the verifier recorded itself (`kill $DEV_PID`) is allowed as before.
   - `command -v yarn` is no longer refused, since it only looks the program up. Neither are `kill -0`, which only asks
     whether a process runs, `pkill -P $DEV_PID`, and `kill -- -$(ps -o pgid= -p $DEV_PID)`.
+- `hsl()` and `hsla()` are read as colours, in the comma and the space syntax, with any angle unit, `none` and alpha (#291):
+  - A hard-coded `hsl(0 100% 50%)` whose value the plan resolved to a token now blocks the build check, as
+    `rgb(255 0 0)` already did. `hsl(var(--x))` and a token's own definition line do not.
+  - A code token written in `hsl()` joins the Figma token of the same value in the plan.
+  - `seedTokens` rounds an `hsl()` channel halfway between two steps up, as browsers do. `hsl(0 75% 40%)` is `#b31a1a`;
+    it was `#b31919`.
+- A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
+  when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
+  compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and
+  leave the property out. A text, boolean or swap the map lists under a whole key (`State#4:0`) is now always written
+  under that key, so it no longer lands on another property called `State`.
+  The drift check warns when Figma's key for it has changed.
 - The audit and cross-check no longer report these problems that are not there, and find some they missed:
   - A screen that uses the right variable is no longer blocked by a `token-name-collision` because the design system has
     another variable of the same name. A value none of them has is still a blocker.
@@ -327,12 +361,14 @@ list of merged PRs.
     stops included, when it looks for colours bound in different modes.
   - Verify lists the later parts' colours as not compared (`run colours`), so you know to check them by eye. It reads the
     first part's colour where those words are: `<p><b>Total</b> due</p>` with the right colours is no longer reported.
-- A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
-  when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
-  compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and
-  leave the property out. A text, boolean or swap the map lists under a whole key (`State#4:0`) is now always written
-  under that key, so it no longer lands on another property called `State`.
-  The drift check warns when Figma's key for it has changed.
+- A text token can no longer break `tokens.css`. An unclosed `[` took the rest of its block with it, and a bare `!`
+  ("Save!") lost the token or marked it `!important`. Both are now written as CSS escapes, with the warning other escaped
+  values get. That warning now names every mode it is about, and the brand. Balanced values such as `[full-start] 1fr`,
+  and a `!` or an apostrophe inside quotes, stay as they are.
+- A text token `#123` stays text. `tokens.dtcg.json` and the resolver files held a colour object under
+  `$type: "string"`, and `tokens.css` spelled it `#112233`. Colour variables are written as before.
+- A token named `fallthrough` is called `fallthroughToken` in the native files. It is a Swift keyword, so
+  `DesignTokens.swift` did not compile. The Compose, Flutter and React Native files use the same name.
 
 ## [0.3.1] - 2026-12-22
 

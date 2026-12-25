@@ -40,6 +40,7 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
     same(["rgb(255 0 0)", "rgba(0, 0, 0, .5)", "rgb(100% 0% 0% / 50%)", "rgb(0 128 255 / 0.25)", "RGB(255,255,255)"].map(colOf), ["#ff0000", "#00000080", "#ff000080", "#0080ff40", "#ffffff"]));
   check(`hsl(), hsla() and hwb(), with angle units (${["hsl(120 100% 50%)", "hsla(0deg, 100%, 50%, 0.5)", "hsl(0.5turn 100% 50%)", "hwb(0 0% 0%)", "hwb(0 50% 50%)"].map(colOf).join(" ")})`,
     same(["hsl(120 100% 50%)", "hsla(0deg, 100%, 50%, 0.5)", "hsl(0.5turn 100% 50%)", "hwb(0 0% 0%)", "hwb(0 50% 50%)"].map(colOf), ["#00ff00", "#ff000080", "#00ffff", "#ff0000", "#808080"]));
+  check("hsl(): a channel halfway between two steps rounds up, as in a browser", same(["hsl(0 75% 40%)", "hsl(0 80% 50%)"].map(colOf), ["#b31a1a", "#e61a1a"]));
   check(`oklch() and oklab(), as Tailwind writes them (${["oklch(62.8% 0.2577 29.23)", "oklab(1 0 0)", "oklch(0 0 0)", "oklch(100% 0 0 / 50%)"].map(colOf).join(" ")})`,
     same(["oklch(62.8% 0.2577 29.23)", "oklab(1 0 0)", "oklch(0 0 0)", "oklch(100% 0 0 / 50%)"].map(colOf), ["#ff0000", "#ffffff", "#000000", "#ffffff80"]));
   const p3 = cssColor("oklch(0.7 0.4 150)");
@@ -309,6 +310,18 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const t2 = Date.now();
   cssTokenValue("1".repeat(32000) + "?");
   check(`a long bad number is read in linear time (${Date.now() - t2} ms)`, Date.now() - t2 < 200);
+  // #290: long white space in a value. A pattern that tries each space takes about 10 s for the first one; the limit is far from that and from the fix.
+  const gap = " ".repeat(200_000);
+  const t6 = Date.now();
+  const spaced = css(":root { --x: a" + gap + "b; --y: 1px" + gap + "!" + gap + "important; --y: 2px }");
+  check(`long white space in a value is read in linear time (${Date.now() - t6} ms)`, Date.now() - t6 < 5000 && same(rowOf(spaced, "x"), ["x", "string", "a b"]) && same(rowOf(spaced, "y"), ["y", "number", 1]));
+  const t7 = Date.now();
+  const remarks = css(":root { --x: a" + " /**/".repeat(400_000) + "b }");
+  check(`many comments in a value are read in linear time (${Date.now() - t7} ms)`, Date.now() - t7 < 3000 && same(rowOf(remarks, "x"), ["x", "string", "a b"]));
+  const impOf = (v: string): unknown => { const r = cssDeclarations(":root { --x: " + v + "; }"); return "error" in r ? r.error : r.read.decls.map((d) => [d.value, d.important]); };
+  check("!important is read with any spacing, comments and case", ["1px!important", "1px !important", "1px  !  important  ", "1px\t!\n important", "1px/**/!/**/important/**/", "1px !IMPORTANT"].every((v) => same(impOf(v), [["1px", true]])));
+  check("…and not where it is not the value's end, or in a string", same(impOf("1px !important x"), [["1px !important x", false]]) && same(impOf("1px !importantly"), [["1px !importantly", false]]) && same(impOf("important"), [["important", false]]) && same(impOf("\"a !important\""), [["\"a !important\"", false]]));
+  check("…a value that is only !important is empty; an escaped space before it is the value's", same(impOf("!important"), [["", true]]) && same(impOf("a\\ !important"), [["a\\ ", true]]));
   const sels = Array.from({ length: 1000 }, (_v, i) => "[data-theme=\"m" + i + "\"]").join(",");
   const wide = sels + " {" + Array.from({ length: 1500 }, (_v, i) => "--w" + i + ": 2;").join("") + "}";
   const t4 = Date.now();

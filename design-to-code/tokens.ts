@@ -386,34 +386,49 @@ function aliasNames(v: unknown): string[] {
 }
 
 // --- CSS string safety. A custom-property value is a token stream, so a STRING token can break out of
-// its declaration three different ways; all three are neutralized with CSS hex escapes (`\3b ` etc.):
+// its declaration four different ways; all four are neutralized with CSS hex escapes (`\3b ` etc.):
 //
-//   1. Terminators — `;` `{` `}` (plus newlines and backslash) end the declaration or block early.
+//   1. Terminators — `;` `{` `}` (plus newlines and backslash) end the declaration or block early. NUL goes with them:
+//      the browser reads it as U+FFFD, a letter, so what follows it is not what it looks like.
 //   2. Comment delimiters — `/*` opens a comment that swallows every following declaration to the end
 //      of the stylesheet (`*/` closes one early). Only the two-character sequences are escaped, so a
 //      lone `/` or `*` in a legitimate value (`url(/img.png)`, `2 * 4`) still passes through.
-//   3. Unbalanced `(` `)` or quotes — leave the parser inside a function/string to end-of-stylesheet.
-//      Balance is checked first so ordinary values keep their delimiters verbatim: `cubic-bezier(.4,0,.2,1)`
-//      and `"Inter", sans-serif` are balanced and are NOT escaped.
+//   3. Unbalanced `(` `)`, `[` `]` or quotes — leave the parser inside a function/block/string to
+//      end-of-stylesheet. Balance is checked first so ordinary values keep their delimiters verbatim:
+//      `cubic-bezier(.4,0,.2,1)`, `[full-start] 1fr` and `"Inter", sans-serif` are balanced and are NOT escaped.
+//   4. A bare `!` — the browser drops the declaration ("Save!"), or reads `!important` as the cascade's flag
+//      and not as text. Inside quotes, parentheses or brackets it is legal and stays
+//      (https://www.w3.org/TR/css-syntax-3/#typedef-declaration-value).
 //
 // lintTokens must report every value the emitter rewrites (the never-silent guarantee). Rather than
 // keep a detector "twin" that has to be edited in lockstep with the escaper — and whose failure mode
 // is invisible, a value quietly rewritten with no warning — the detector below simply ASKS the
 // escaper whether it changed anything. The escaper is then the only place the rules live. ---
-const CSS_UNSAFE = /[\\\n\r\f;{}]/g;
+const CSS_UNSAFE = /[\0\\\n\r\f;{}]/g;
 // `c` is always one character (a regex match), so it has a code point.
 const hexEsc = (c: string): string => "\\" + (c.codePointAt(0) ?? 0).toString(16) + " "; // `?? 0` is inert
 
-// True when `(`/`)` or quote characters don't pair up across the whole value.
-function cssUnbalanced(s: string): boolean {
-  let depth = 0, dq = 0, sq = 0;
-  for (const ch of String(s)) {
-    if (ch === "(") depth++;
-    else if (ch === ")") { depth--; if (depth < 0) return true; }
-    else if (ch === '"') dq++;
-    else if (ch === "'") sq++;
+// An unquoted url( … ) is ONE token: a bracket or a `!` in it is part of the address, and a space, quote or `(` in
+// it makes the browser drop the whole value. CSS_URL_OPEN is where one starts: not inside a longer name, nor right
+// after one of our escapes, which joins the name (cssBareBangs checks that for a `!` it is about to escape).
+const CSS_URL_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))url\((?!\s*["'])/iy;
+const CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
+// Where the bare `!`s are, or null when `(`/`)`, `[`/`]`, quotes or a url() don't close. A delimiter inside a quoted
+// string is text. Reads the value AFTER steps 1 and 2, so a backslash only ever starts one of our own escapes.
+function cssBareBangs(s: string): number[] | null {
+  const open: string[] = [], bangs: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = i;
+    if (bangs.at(-1) !== i - 1 && CSS_URL_OPEN.test(s)) { if (!CSS_URL.test(s)) return null; i = CSS_URL.lastIndex - 1; continue; }
+    const ch = s.charAt(i);
+    if (ch === '"' || ch === "'") { i = s.indexOf(ch, i + 1); if (i < 0) return null; }
+    else if (ch === "(") open.push(")");
+    else if (ch === "[") open.push("]");
+    else if (ch === ")" || ch === "]") { if (open.pop() !== ch) return null; }
+    else if (s.startsWith("<!--", i)) i += 3; // one token of its own (CDO), legal anywhere
+    else if (ch === "!" && !open.length) bangs.push(i);
   }
-  return depth !== 0 || dq % 2 !== 0 || sq % 2 !== 0;
+  return open.length ? null : bangs;
 }
 // Defined below cssEscapeText's declaration point in execution order (function hoisting) — it is
 // exactly "would the emitter rewrite this?", so it can never be narrower than the escaper.
@@ -434,8 +449,11 @@ function cssEscapeText(s: string): string {
   let out = raw.replace(CSS_UNSAFE, hexEsc);
   // Break comment delimiters by escaping only the `*`, so `/` and `*` alone survive untouched.
   out = out.replace(/\/\*/g, "/" + hexEsc("*")).replace(/\*\//g, hexEsc("*") + "/");
-  // Only when the value is genuinely unbalanced — balanced parens/quotes are legitimate CSS.
-  if (cssUnbalanced(raw)) out = out.replace(/[()"']/g, hexEsc);
+  // Only when the value is genuinely unbalanced — balanced parens/brackets/quotes are legitimate CSS. Once one is
+  // escaped none of them groups anything, so all go, and every `!` with them.
+  const bangs = cssBareBangs(out);
+  if (bangs === null) return out.replace(/[()[\]"'!]/g, hexEsc);
+  for (const i of bangs.reverse()) out = out.slice(0, i) + hexEsc("!") + out.slice(i + 1);
   return out;
 }
 
@@ -468,7 +486,8 @@ const emitted = (v: Variable): boolean => EMITTED_TYPES.has(v.type);
 // Only a scalar or an alias has a DTCG value here: an object (a motion value) is null — never "[object Object]".
 // A composed colour's $value is its COLOUR half — a reference, or the structured colour of its hex (a
 // malformed hex is null: skipped + reported); the opacity half is dtcgOpacity's, under $extensions.
-function dtcgValue(raw: VariableValue, colorProfile: string | undefined, dimension: boolean, ref?: (name: string) => string): DtcgLeafValue | null {
+// Only a COLOR variable's hex is a colour: the text "#123" of a STRING stays that text.
+function dtcgValue(type: VariableType, raw: VariableValue, colorProfile: string | undefined, dimension: boolean, ref?: (name: string) => string): DtcgLeafValue | null {
   if (isAlias(raw)) return ref ? ref(raw.aliasOf) : dtcgRef(raw.aliasOf);
   if (isComposed(raw)) {
     const { color } = raw.composed;
@@ -479,7 +498,7 @@ function dtcgValue(raw: VariableValue, colorProfile: string | undefined, dimensi
     const n = typeof raw === "number" ? raw : Number(raw);
     return Number.isFinite(n) ? { value: n, unit: "px" } : raw;
   }
-  const c = isHexish(raw) ? hexToColorValue(raw, colorProfile) : null;
+  const c = type === "COLOR" && isHexish(raw) ? hexToColorValue(raw, colorProfile) : null;
   return c || raw;
 }
 // The opacity half of a composed colour, for $extensions["figma.com"]: the number verbatim, or a
@@ -571,7 +590,7 @@ function buildTree(designSystem: TokensDoc | null | undefined, warn: (m: string)
     // Figma composes COLOR values only; one on any other type would put a colour under a non-colour $type.
     if (isComposed(bv) && v.type !== "COLOR") { warn(`token '${v.name}' is a ${v.type} variable holding a composed colour value — skipped`); continue; }
     const aliasRef = ref(v);
-    const dv = dtcgValue(webNumber(v, bv), colorProfile, dimension, aliasRef);
+    const dv = dtcgValue(v.type, webNumber(v, bv), colorProfile, dimension, aliasRef);
     if (dv === null) { warn(`token '${v.name}' has a non-scalar value ${JSON.stringify(bv)} — skipped`); continue; }
     let value = dv;
     if (v.type === "BOOLEAN") {
@@ -611,7 +630,7 @@ function buildTree(designSystem: TokensDoc | null | undefined, warn: (m: string)
     // — which, unlike an object literal, creates a REAL own "__proto__" key. On a plain object
     // `modes["__proto__"] = {...}` sets the prototype instead of an own key, so the mode vanished from
     // the emitted JSON with no warning. Same hardening as toDTCG's reserved-key guard on token NAMES.
-    if (modeKeys.length > 1) { const modes: Record<string, DtcgLeafValue> = nullProto(); for (const m of modeKeys) { const mv = values[m] === undefined ? null : dtcgValue(webNumber(v, values[m]), colorProfile, dimension, aliasRef); if (mv !== null) modes[m] = mv; } ext.modes = modes; const def = defaultModeName(v, ds.collections); if (def !== undefined && modes[def] !== undefined) ext.defaultMode = def; }
+    if (modeKeys.length > 1) { const modes: Record<string, DtcgLeafValue> = nullProto(); for (const m of modeKeys) { const mv = values[m] === undefined ? null : dtcgValue(v.type, webNumber(v, values[m]), colorProfile, dimension, aliasRef); if (mv !== null) modes[m] = mv; } ext.modes = modes; const def = defaultModeName(v, ds.collections); if (def !== undefined && modes[def] !== undefined) ext.defaultMode = def; }
     // …and each composed mode's opacity half beside it (null-prototype for the same reason as `modes`).
     if (modeKeys.length > 1 && modeKeys.some((m) => isComposed(values[m]))) {
       const byMode: Record<string, DtcgOpacity> = nullProto();
@@ -622,7 +641,7 @@ function buildTree(designSystem: TokensDoc | null | undefined, warn: (m: string)
     // the token: a consumer can always get back from an emitted name to the one Figma variable.
     if (typeof v.key === "string" && v.key) ext.key = v.key;
     for (const { extension, mode, value } of extensionOverrides(v)) {
-      const dv2 = dtcgValue(webNumber(v, value), colorProfile, dimension, aliasRef);
+      const dv2 = dtcgValue(v.type, webNumber(v, value), colorProfile, dimension, aliasRef);
       if (dv2 === null) continue;
       const overrides = (ext.extensionOverrides ??= nullProto());
       const layer = (overrides[brands.label(extension.collection, extension.collectionKey)] ??= { modes: nullProto() });
@@ -703,15 +722,16 @@ function cssPercentVar(plan: IdPlan, v: Variable | null, opts: UnitOpts | undefi
 // with a colour whose own alpha is < 1; multiplying is what every other alpha stack does.
 // An opacity alias whose target is not a percentage (a px/bare FLOAT) leaves the colour half only —
 // lintNames reports it (never silent).
-function cssValue(raw: VariableValue, unit: string, ref?: (name: string) => string, pctRef?: (name: string) => boolean): string {
+// `type`: only a COLOR's hex is written as a colour (`#123` -> `#112233`); a STRING's is text, kept as it is.
+function cssValue(type: VariableType, raw: VariableValue, unit: string, ref?: (name: string) => string, pctRef?: (name: string) => boolean): string {
   if (isAlias(raw)) return "var(" + (ref ? ref(raw.aliasOf) : cssVarName(raw.aliasOf)) + ")";
   if (isComposed(raw)) {
     const { color, opacity } = raw.composed;
-    const c = cssValue(color, "", ref);
-    const pct = isAlias(opacity) ? (pctRef && pctRef(opacity.aliasOf) ? cssValue(opacity, "", ref) : null) : cssPercent(String(opacity));
+    const c = cssValue("COLOR", color, "", ref);
+    const pct = isAlias(opacity) ? (pctRef && pctRef(opacity.aliasOf) ? cssValue("FLOAT", opacity, "", ref) : null) : cssPercent(String(opacity));
     return pct === null ? c : `color-mix(in srgb, ${c} ${pct}, transparent)`;
   }
-  const e = isHexish(raw) ? normHex(raw) : null;
+  const e = type === "COLOR" && isHexish(raw) ? normHex(raw) : null;
   if (e) return e;
   const fmtNum = (s: string): string => (unit === "%" ? cssPercent(s) : s === "0" ? "0" : unit ? s + unit : s); // 0 stays unitless; String(0) === "0"
   if (typeof raw === "number") return fmtNum(String(raw));
@@ -893,7 +913,7 @@ function toCSS(designSystem: TokensDoc | null | undefined, opts?: EmitOpts, note
     // A font-family STRING (the same test theme.css uses) is written as a font-family value, quoted when
     // it is not one identifier — `font-family: var(--Heading)` must not get `Inter Display 2` bare.
     const font = fontNames.format.has(varName);
-    const val = (raw: VariableValue): string => (font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(webNumber(v, raw), unit, r, p));
+    const val = (raw: VariableValue): string => (font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(v.type, webNumber(v, raw), unit, r, p));
     rootLines.set(varName, `  ${varName}: ${val(base)};`);
     for (const m of Object.keys(values)) {
       if (m === def || values[m] === undefined) continue;
@@ -1043,7 +1063,7 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
     // disambiguated name), not the tokens.css one.
     const ref = (n: string): string => { const t = aliasTargetId(plan, n, v); return t ? t.id : tailwindVarName(n, null); };
     const pctRef = (n: string): boolean => cssPercentVar(plan, aliasTarget(plan, n, v), opts);
-    const val = (raw: VariableValue): string => (font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(webNumber(v, raw), unit, ref, pctRef));
+    const val = (raw: VariableValue): string => (font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(v.type, webNumber(v, raw), unit, ref, pctRef));
     const baseStr = JSON.stringify(base);
     theme.set(name, `  ${name}: ${val(base)};`);
     const values = v.values || {};
@@ -1346,13 +1366,15 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
   }
   // STRING tokens carrying CSS-structural characters are emitted escaped (see cssEscapeText) — report
   // so the author knows the value was rewritten rather than passed through verbatim. cssNeedsEscape
-  // runs the escaper itself, so terminators, comment delimiters and unbalanced parens/quotes are ALL
+  // runs the escaper itself, so terminators, comment delimiters, unbalanced parens/brackets/quotes and a bare `!` are ALL
   // reported by construction — the detector cannot be narrower than the rewrite.
-  for (const v of vars) {
+  // One warning per token, and per brand that overrides it, naming every mode whose value was rewritten.
+  const brands = brandsOf(designSystem);
+  for (const [i, v] of vars.entries()) {
     if (v.type !== "STRING") continue;
-    for (const m of Object.keys(v.values || {})) {
-      if (cssNeedsEscape(v.values[m])) { warnings.push(`token '${v.name}' (mode ${m}) contains CSS-structural characters; escaped for safety in ${inCss}`); break; }
-    }
+    const modes = Object.keys(v.values || {}).filter((m) => cssNeedsEscape(v.values[m]));
+    const of = i < base.length ? "" : ` of '${brands.label(v.collection ?? "", v.collectionKey)}'`; // the rows after `base` are the brands' own
+    if (modes.length) warnings.push(`token '${v.name}' (mode ${modes.join(", ")}${of}) contains CSS-structural characters; escaped for safety in ${inCss}`);
   }
   // Mode names that had to be escaped to stay inside their `[data-theme="…"]` selector. Same
   // never-silent rule as the value escaper: if we rewrote it, say so. Collected from both the

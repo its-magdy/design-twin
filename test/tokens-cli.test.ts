@@ -296,5 +296,61 @@ console.log("tokens CLI — --native and the style files beside the catalog:");
   ok(`a style file that is not JSON fails loud (exit 2, names it) rather than being skipped (got ${bad.status}: ${bad.err.trim()})`, bad.status === 2 && /styles\.text\.json/.test(bad.err));
 }
 
+// ---------- text tokens: what tokens.css / tokens.dtcg.json make of a STRING ----------
+console.log("tokens CLI — text tokens stay text and stay inside their declaration:");
+{
+  const dir = path.join(tmp, "text"); fs.mkdirSync(dir);
+  const vars = path.join(dir, "variables.json");
+  const BRAND = { name: "Acme", modes: ["Light"], default: "Light", extended: true, key: "x1", rootCollectionKey: "c1" };
+  // each value is a token of its own, followed by a colour that must survive it
+  const emit = (value: string, brand?: string): { css: string; dtcg: string; err: string; line: string } => {
+    fs.writeFileSync(vars, JSON.stringify({
+      collections: [{ name: "Copy", modes: ["Light", "Dark"], default: "Light", key: "c1" }, ...(brand === undefined ? [] : [BRAND])],
+      variables: [
+        { name: "text", type: "STRING", collection: "Copy", collectionKey: "c1", key: "t1", values: { Light: value, Dark: value + " " },
+          ...(brand === undefined ? {} : { extensions: [{ collection: "Acme", collectionKey: "x1", values: { Light: brand }, overrides: ["Light"] }] }) },
+        { name: "after", type: "COLOR", collection: "Copy", collectionKey: "c1", key: "a1", values: { Light: "#123", Dark: "#ABCDEF80" } },
+      ],
+    }));
+    const r = run(dir, vars, "out");
+    const css = readOr(path.join(dir, "out", "tokens.css"));
+    return { css, dtcg: readOr(path.join(dir, "out", "tokens.dtcg.json")), err: r.err + r.out, line: /^ {2}--text: (.*);$/m.exec(css)?.[1] ?? "<no line>" };
+  };
+  const warned = (err: string): boolean => /token 'text' .*CSS-structural characters; escaped/.test(err);
+
+  for (const [value, want] of [
+    ["[full-start", "\\5b full-start"], ["a] b", "a\\5d  b"], ["([)]", "\\28 \\5b \\29 \\5d "], ["\"a[\" [", "\\22 a\\5b \\22  \\5b "],
+    ["Save!", "Save\\21 "], ["10px !important", "10px \\21 important"], ["\"a!\" b!", "\"a!\" b\\21 "], ["\"a! b", "\\22 a\\21  b"],
+    [";url(a[b)", "\\3b url\\28 a\\5b b\\29 "], ["url(a b[)", "url\\28 a b\\5b \\29 "],
+    ["\0url(a[b)", "\\0 url\\28 a\\5b b\\29 "], ["!url(a[b)", "\\21 url\\28 a\\5b b\\29 "], ["!url(/a.png)", "\\21 url(/a.png)"],
+  ] satisfies [string, string][]) {
+    const r = emit(value);
+    ok(`text ${JSON.stringify(value)} is escaped, with a warning (got ${r.line})`, r.line === want && warned(r.err));
+  }
+  for (const value of ["[full-start] 1fr", "[a] minmax(0, 1fr) [b]", "\"Hi! [\"", "'(' \"]\"", "\"Don't panic!\"", "(a!b)", "url(/a[1!.png)", "url( /a.png )", "url(\"a!.png\")", "<!-- a", "<!--url(/a[b.png)", "url(/a\u00a0b[.png)", "f(!url(/a[b.png))"]) {
+    const r = emit(value);
+    ok(`text ${JSON.stringify(value)} stays exactly as it is, no warning (got ${r.line})`, r.line === value && !warned(r.err));
+  }
+  const brand = emit("fine", "Save!");
+  const reports = (err: string): string[] => [...err.matchAll(/token 'text' \((.*?)\) contains CSS-structural/g)].map((m) => m[1] ?? "");
+  ok("a brand's own text is escaped and reported once, naming the brand", brand.css.includes("--text: Save\\21 ;") && reports(brand.err).join("|") === "mode Light of 'Acme'");
+  ok("every mode that was escaped is named, the token's own and the brand's", reports(emit("a!", "b!").err).join("|") === "mode Light, Dark|mode Light of 'Acme'");
+
+  fs.writeFileSync(vars, JSON.stringify({
+    collections: [{ name: "Copy", modes: ["Light", "Dark"], default: "Light", key: "c1" }, ...["x1", "x2"].map((key) => ({ ...BRAND, modes: ["Light", "Dark"], key }))],
+    variables: [{ name: "text", type: "STRING", collection: "Copy", collectionKey: "c1", key: "t1", values: { Light: "a", Dark: "b" },
+      extensions: ["x1", "x2"].map((key) => ({ collection: "Acme", collectionKey: key, values: { Light: key + "!", Dark: key + "?!" }, overrides: ["Light", "Dark"] })) }],
+  }));
+  const twins = run(dir, vars, "out");
+  ok("two brands of one name get a warning each, told apart by key", reports(twins.err + twins.out).join("|") === "mode Light, Dark of 'Acme (x1)'|mode Light, Dark of 'Acme (x2)'");
+
+  const hash = emit("#123", "#ABC");
+  const tree = JSON.parse(hash.dtcg) as { text: { $type: string; $value: unknown; $extensions: unknown }; after: { $type: string; $value: { hex: string }; $extensions: { "figma.com": { modes: { Dark: { hex: string; alpha: number } } } } } };
+  ok("text \"#123\" is a string in tokens.dtcg.json, in every mode and brand", tree.text.$type === "string" && tree.text.$value === "#123" && !JSON.stringify(tree.text).includes("colorSpace"));
+  ok("text \"#123\" is written as it is in tokens.css, in every mode and brand", hash.line === "#123" && hash.css.includes("--text: #ABC;") && !warned(hash.err));
+  ok("a colour variable's #123 / #ABCDEF80 are still colours in both files", tree.after.$type === "color" && tree.after.$value.hex === "#112233" && tree.after.$extensions["figma.com"].modes.Dark.alpha === 0.502
+    && hash.css.includes("--after: #112233;") && hash.css.includes("--after: #abcdef80;"));
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 report();

@@ -173,6 +173,11 @@ console.log("\ntypes and values:");
   check("a hex is normalised (#abc → #aabbcc)", rowOf(o, "color/hex")?.[2] === "#aabbcc");
   check("an sRGB colour's components and alpha → #rrggbbaa", rowOf(o, "color/srgb")?.[2] === "#ff800080");
   check("a display-p3 colour takes its hex fallback; one without is unmapped, saying why", rowOf(o, "color/p3")?.[2] === "#ff0000" && /display-p3 colour without a hex fallback/.test(reasonOf(o, "color/p3bare")));
+  // #290: a component outside 0 to 1 is refused, as an alpha is; what a conversion's rounding leaves is not.
+  const srgb = (components: unknown[], more: object = {}): SeedOutcome => seedFromDtcg({ c: { $type: "color", $value: { colorSpace: "srgb", components, ...more } }, ok: { $type: "number", $value: 1 } });
+  check("an sRGB component outside 0 to 1 is unmapped, saying why, and the rest is seeded", [[1.2, 0, 0], [0, -0.2, 0], [0, 0, 255], [1.01, 0, 0]].every((c) => { const r = srgb(c); return rowOf(r, "c") === undefined && /components must be three numbers from 0 to 1/.test(reasonOf(r, "c")) && rowOf(r, "ok") !== undefined; }));
+  check("…with a hex beside it too, as an alpha outside 0 to 1 is", /components must be/.test(reasonOf(srgb([1.2, 0, 0], { hex: "#ff0000" }), "c")) && /alpha must be a number from 0 to 1/.test(reasonOf(srgb([1, 0, 0], { alpha: 1.2, hex: "#ff0000" }), "c")));
+  check("…a rounding error outside it, the ends and `none` are seeded", rowOf(srgb([1.0000001, -1e-7, 0]), "c")?.[2] === "#ff0000" && rowOf(srgb([1.0005, 0, 1]), "c")?.[2] === "#ff00ff" && rowOf(srgb([0, 1, "none"]), "c")?.[2] === "#00ff00");
   check("a numeric opacity goes into the alpha; one that is a reference is unmapped", rowOf(o, "color/faded")?.[2] === "#00000080" && /opacity is a reference/.test(reasonOf(o, "color/fadedRef")));
   check("a value that is not a colour is unmapped", /not a colour/.test(reasonOf(o, "color/bad")));
   check("dimensions: px as is, rem and em × 16, another unit unmapped", rowOf(o, "size/px")?.[2] === 4 && rowOf(o, "size/rem")?.[2] === 24 && rowOf(o, "size/str")?.[2] === 32 && /'pt'/.test(reasonOf(o, "size/pt")));

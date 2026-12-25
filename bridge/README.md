@@ -364,14 +364,19 @@ causes apart, marks each check ✓ / ! / ✗, and gives the one next step:
 
 ```
 dtwin doctor            # exit code 1 if a check is ✗, or if the plugin check could not run; a note (!) is not a failure
-dtwin doctor --wait 30  # wait longer for the plugin to connect (default 10s; it retries every second)
+dtwin doctor --wait 30  # wait up to 30s for the plugin to connect (default 10s; it retries every second)
 dtwin doctor --json     # { ok, checks: [{ id, title, status, detail, next, skipped }] }
 ```
 
 `ok` is false when a check is ✗ **or** `skipped` (a check that could not run — the plugin probe while something
 else holds the port, or before a token exists — is a ! marked `skipped: true`, since nothing it would have verified was).
 
-Once a plugin connects, the probe can run up to ~6.5 s past `--wait`: the bridge's settle (so a second
+When `dtwin serve` or the MCP server holds the bridge, doctor asks it about the plugin and answers at once. With `--wait`
+it asks again every second until a plugin connects or the time is up. A plugin that has just connected gets up to 2 s to
+say its file name, and a daemon that stops answering can add up to about 3 s. It stops early, with a ✗, if the daemon stops
+meanwhile.
+
+On a bridge of doctor's own, once a plugin connects, the probe can run up to ~6.5 s past `--wait`: the bridge's settle (so a second
 open file is seen), then each file's `hello` (so it is named).
 
 1. **Bun** version against this package's `engines.bun` (≥ 1.4.2).
@@ -1588,7 +1593,7 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   Sass, Less, script files and native token files (Swift, Kotlin, Dart) are refused: they are out of scope.
   Every file read (the resolver and each `$ref`) stays inside the directory the server was started in, with its
   symbolic links followed (a link inside the directory to a file outside it is refused; the real path is then opened
-  without following a final link), is a regular file of at most 2 MB, and is JSON (a `.css` file: UTF-8 text). This guards against a link (or
+  without following a final link), is a regular file of at most 2 MB, and is JSON (a `.css` file: UTF-8 text); a byte-order mark at its start is ignored. This guards against a link (or
   `..`) in the project leading out of it, not against a process that rewrites the project directory while it is read. A `$ref` that is a URL, an absolute path, a pointer into the resolver (`#/…`) or
   has a `#fragment` is refused.
 - Collections and modes: from a resolver, each set is a collection (its `$extensions["figma.com"].collection`, else
@@ -1607,7 +1612,7 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   is listed in `partly`). A file is a resolver when it has a `resolutionOrder` list or a set with a
   `sources` list, so a token tree may have a group or a token named `sets`.
 - Names and values: the path joined with `/` (`color.brand.primary` is `color/brand/primary`), and `{a.b}` is an
-  alias of `a/b`. A colour is a hex (an sRGB colour from its components; another colour space only through its `hex`);
+  alias of `a/b`. A colour is a hex (an sRGB colour from its components, each from 0 to 1, or past it by a rounding error; another colour space only through its `hex`);
   a numeric `opacity` in `$extensions["figma.com"]` goes into the alpha. A dimension in px is a number, rem and em
   count 16 px. `number`, `string`, `fontFamily` (the first of a list), `fontWeight` (a named weight is its number), and
   a string token whose `$extensions["figma.com"].originalType` is `boolean`. A group's `$type` holds for the tokens

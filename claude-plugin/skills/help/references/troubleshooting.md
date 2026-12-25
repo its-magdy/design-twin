@@ -19,7 +19,7 @@ Loaded from the `help` skill. Find the symptom, give the fix — don't debug fro
 daemon, the port and who holds it, whether the plugin connects — and if a plugin is running with the
 *wrong* token it says so — then the project (`design/`, export age, maps,
 `.mcp.json`). Each check is ✓ / ! / ✗ with the next step; it changes nothing (mints no token, writes no
-file). `--wait 30` waits longer for the plugin; `--json` for machine output. The entries below are the
+file). `--wait 30` waits up to 30 s for the plugin, also while a daemon or the MCP server holds the bridge; `--json` for machine output. The entries below are the
 detail behind its findings, and everything it can't see. (Commands below are written as flags; the
 verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … — are the same commands.)
 

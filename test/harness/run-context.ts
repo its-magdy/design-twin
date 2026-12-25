@@ -24,7 +24,8 @@ function variantWorld(frame: FakeNode) {
   const set: FakeNode = { type: "COMPONENT_SET", id: "rcset:1", name: "Chip", key: "rcsetkey",
     componentPropertyDefinitions: { State: { type: "VARIANT", variantOptions: ["A"] } } };
   const variant: FakeNode = { type: "COMPONENT", id: "rcv:1", name: "State=A", key: "rckey_a", parent: set, visible: true,
-    width: 20, height: 20, layoutMode: "NONE", children: [dot("rcv:2")] };
+    width: 20, height: 20, layoutMode: "NONE", children: [dot("rcv:2"),
+      { type: "FRAME", name: "icon/flat", id: "rcv:3", visible: true, width: 0, height: 8, findOne: () => null, children: [dot("rcv:4")] }] };
   const catalog: FakeNode = { name: "Components", id: "p:rc", loadAsync: async () => {},
     findAllWithCriteria: ({ types }: { types: string[] }) => (types.indexOf("COMPONENT_SET") !== -1 ? [set, variant] : []) };
   return world({ pages: [catalog], currentPage: { name: "Screens", id: "p:rcs", selection: [], children: [frame] } });
@@ -69,6 +70,10 @@ export const cases: Case[] = [{
     const variantDot = must(full.designSystem.components.find((c) => c.id === "rcset:1"), "the Chip set").variants?.[0]?.node?.children?.[0];
     ok("the variant's vector is a skipped leaf, never rendered", variantDot?.assetSkipped === true && variantDot.asset === undefined);
     ok("…and no asset was registered for it", !full.assets.some((a) => a.id === "rcv:2"));
+    // The catalog's walk never depends on --no-assets, so its shape has no reason to move: still a leaf, counted nowhere.
+    const flat = full.designSystem.components.find((c) => c.id === "rcset:1")?.variants?.[0]?.node?.children?.[1];
+    ok("…and its icon frame with no width stays a skipped leaf, counted nowhere",
+      flat?.assetSkipped === true && !flat.children && full.layersDoc.manifest.assetsSkippedInvisible === 0);
     // pre-change: fails — serializeVariant flipped the run's skipAssets on across its await, so the variant's
     // vector counted as a --no-assets skip on a run that never asked for --no-assets.
     ok(`a run without --no-assets reports assetsSkipped 0 (got ${full.layersDoc.manifest.assetsSkipped})`,

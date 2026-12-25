@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { arbitraryPx, codeOf, colorLiterals, declaredCustomProps, importsOf, isSourceFile, kindsCompatible, literalUses, projectGraph, scanText } from "../design-to-code/code-scanner.ts";
-import { colorKey } from "../design-to-code/color.ts";
+import { colorKey, formatHex, parseCssColor } from "../design-to-code/color.ts";
 import { check, report } from "./assert.ts";
 
 console.log("literals:");
@@ -36,6 +36,43 @@ check("[alpha] rgba() percent and decimal alpha land on the SAME key as the #rrg
 check("[css] colorLiterals reads rgb(100% 0% 0% / 50%), rgb(10.4, 0, 0) and the modern rgb(0 0 0 / 40%); rgb(var(--x)) and rgba(${c}, 0.5) are skipped", (() => {
   const c = colorLiterals("rgb(100% 0% 0% / 50%) rgb(10.4, 0, 0) rgb(0 0 0 / 40%) rgb(var(--x)) rgba(${c}, 0.5)");
   return c.get("#ff000080") === "rgb(100% 0% 0% / 50%)" && c.has("#0a0000ff") && c.has("#00000066") && c.size === 3;
+})());
+// hsl() (#291). The expected values are what Chromium computes for each spelling.
+const hexOfCss = (v: string): string | null => { const c = parseCssColor(v); return c && formatHex(c); };
+const hexes = (pairs: ReadonlyArray<[string, string | null]>): boolean => pairs.every(([css, want]) => hexOfCss(css) === want || (console.error(`  ${css}: ${String(hexOfCss(css))}, not ${String(want)}`), false));
+check("[hsl] parseCssColor reads the space and the comma syntax, hsla(), and alpha as a number or a percentage", hexes([
+  ["hsl(0 100% 50%)", "#ff0000"], ["hsl(0, 100%, 50%)", "#ff0000"], ["hsl(120 100 50)", "#00ff00"], ["hsla(120 100% 50%)", "#00ff00"], [" HSL(120 100% 50%) ", "#00ff00"],
+  ["hsl(222.2 47.4% 11.2%)", "#0f172a"], ["hsl(210 40% 96.1%)", "#f1f5f9"],
+  ["hsl(120 100% 50% / 50%)", "#00ff0080"], ["hsl(120 100% 50%/.5)", "#00ff0080"], ["hsla(120, 100%, 50%, 0.5)", "#00ff0080"], ["hsla(120, 100%, 50%, 50%)", "#00ff0080"], ["hsl(120 100% 50% / 2)", "#00ff00"]]));
+check("[hsl] the hue: deg, grad, rad and turn, negative, past a full turn, an exponent", hexes([
+  ["hsl(120deg 100% 50%)", "#00ff00"], ["hsl(200grad 100% 50%)", "#00ffff"], ["hsl(3.14159rad 100% 50%)", "#00ffff"], ["hsl(0.5turn, 100%, 50%)", "#00ffff"],
+  ["hsl(-120 100% 50%)", "#0000ff"], ["hsl(-0.25turn 100% 50%)", "#8000ff"], ["hsl(480 100% 50%)", "#00ff00"], ["hsl(1.5e2 100% 50%)", "#00ff80"]]));
+check("[hsl] `none` is 0, in the space syntax only; saturation and lightness clamp to 0-100%", hexes([
+  ["hsl(none 100% 50%)", "#ff0000"], ["hsl(120 none 50%)", "#808080"], ["hsl(120 100% none)", "#000000"], ["hsl(120 100% 50% / none)", "#00ff0000"],
+  ["hsl(none, 100%, 50%)", null], ["hsl(120, 100%, 50%, none)", null],
+  ["hsl(20 200% 40%)", "#cc4400"], ["hsl(20 -20% 40%)", "#666666"], ["hsl(20 50% 140%)", "#ffffff"], ["hsl(20 50% -10%)", "#000000"]]));
+check("[hsl] a channel halfway between two steps rounds up, as in a browser (float noise must not take it down)", hexes([
+  ["hsl(0 75% 40%)", "#b31a1a"], ["hsl(0 80% 50%)", "#e61a1a"], ["hsl(0 100% 95%)", "#ffe6e6"], ["hsl(0 0% 70%)", "#b3b3b3"]]));
+check("[hsl] what CSS does not take is no colour", hexes(["hsl()", "hsl(120 100%)", "hsl(120, 100, 50)", "hsl(120, 100% 50%)", "hsl(120, 100%, 50% / 0.5)", "hsl(120 100% 50% 0.5)", "hsl(120% 100% 50%)",
+  "hsl(120px 100% 50%)", "hsl(120 deg 100% 50%)", "hsl(120 100deg 50%)", "hsl(1. 100% 50%)", "hsl(1e999 100% 50%)", "hsl(var(--x))", "hsl(from red h s l)", "222.2 47.4% 11.2%"].map((v): [string, null] => [v, null])));
+check("[hsl] colorLiterals reads hsl() and hsla() literals, keyed like every other spelling", (() => {
+  const c = colorLiterals("a: hsl(0 100% 50%); b: hsla(-120, 100%, 50%, 0.5); className='bg-[hsl(0.5turn,100%,50%)]'");
+  return c.get("#ff0000ff") === "hsl(0 100% 50%)" && c.get("#0000ff80") === "hsla(-120, 100%, 50%, 0.5)" && c.get("#00ffffff") === "hsl(0.5turn,100%,50%)" && c.size === 3;
+})());
+check("[hsl] a var(), a template placeholder, a Sass variable, calc(), a relative colour and Compose's Color.hsl(…) are not literals",
+  colorLiterals("hsl(var(--x)) hsl(var(--x) / 0.5) hsl(var(--h), 50%, 50%) hsl(${h}, 50%, 50%) hsl(${h} 50% 50% / ${a}) hsl(#{$h}, 50%, 50%) hsl($h, 50%, 50%) hsl(calc(1 + 2) 50% 50%) hsl(from red h s l) Color.hsl(210f, 0.5f, 0.5f) hsl(210, 0.5, 0.5)").size === 0);
+check("[hsl] any case, and after Tailwind's `_`; another function whose name ends in hsl is not one", (() => {
+  const c = colorLiterals("color: HSL(0 100% 50%); shadow-[0_1px_2px_hsl(120,100%,50%)] custom-hsl(240, 100%, 50%) toHsl(240, 100%, 50%)");
+  return c.get("#ff0000ff") === "HSL(0 100% 50%)" && c.has("#00ff00ff") && c.size === 2;
+})());
+// Only the first spelling of a colour is kept: an hsl() definition above an rgb() use must not hide the use.
+check("[hsl] where one colour is also written as #hex or rgb(), that spelling is still the one reported",
+  colorLiterals("--red: hsl(0 100% 50%); color: rgb(255 0 0)").get("#ff0000ff") === "rgb(255 0 0)" && colorLiterals("--red: hsl(0 100% 50%); color: #f00").get("#ff0000ff") === "#f00");
+check("[hsl] a token's own definition line in hsl() is not a use; the same hsl() in a component is", (() => {
+  const theme = { rel: "theme.css", text: ":root {\n  --brand-600: hsl(0 100% 50%);\n}" };
+  const def = literalUses([theme], "hsl(0 100% 50%)", ["brand-600"]);
+  const use = literalUses([theme, { rel: "Card.tsx", text: "style={{ color: 'hsl(0 100% 50%)' }}" }], "hsl(0 100% 50%)", ["brand-600"]);
+  return def.found && !def.usedIn.length && use.usedIn.join() === "Card.tsx";
 })());
 check("arbitraryPx reads [Npx] and [Nrem] as px", (() => { const d = arbitraryPx("gap-[14px] p-[1.5rem]"); return d.has(14) && d.has(24); })());
 // Keyed on the number alone, every `rounded-[20px]` was reported as the 20px a
