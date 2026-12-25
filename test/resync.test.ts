@@ -176,12 +176,29 @@ console.log("\nvariables.json: a hygiene line a later pull fixed:");
   check("…and goes once a pull reads the brand without it", is(lines([[V("a", "k1", brand(dead))], [broken("a")]], [[V("a", "k1", brand({ M: "#111111" }))], [], "B"]), []));
   check("a healthy brand that was not read does not keep the line about the variable's own alias", is(lines([[V("a", "k1", { values: dead, ...brand({ M: "#111111" }) })], [broken("a")]], [[V("a", "k1", { values: dead })], [], "B"]), []));
 
+  // The library count is about a whole pull, so the merged file has one, its own.
+  const count = (n: number) => `${n} variable(s) referenced by this file come from a published LIBRARY, not this file — included below with remote:true (getLocalVariablesAsync cannot enumerate them)`;
+  const lib = (...keys: string[]): Vars => keys.map((k) => V(k, k, { ...fixed, remote: true }));
+  const own = V("own", "own", fixed);
+  const A: [Vars, string[]] = [[own, ...lib("a", "b", "c")], [count(3)]], B: [Vars, string[], string] = [[own, ...lib("c", "d")], [count(2)], "B"];
+  check("a single pull's library count is as the plugin wrote it", is(JSON.stringify(pull(null, ...A).hygiene), [count(3)]));
+  check("two screens' library counts become the merged file's one count", is(lines(A, B), [count(4)]));
+  check("…also when both screens have the same count", is(lines([lib("a", "b"), [count(2)]], [lib("c", "d"), [count(2)], "B"]), [count(4)]));
+  check("…and when the second screen adds no new one", is(lines(A, [lib("a"), [count(1)], "B"]), [count(3)]));
+  check("…and pulling a screen again changes nothing", is(lines(A, B, A, B), [count(4)]));
+  check("a pull with no library variable keeps the count of those still in the file", is(lines(A, [[own], [], "B"]), [count(3)]));
+  check("the first library variables of a later pull are counted", is(lines([[own], []], B), [count(2)]));
+  check("no line is left once no variable is a library's: their own file was pulled", is(lines([lib("a"), [count(1)]], [[V("a", "a", fixed)], [], "B"]), []));
+  check("a file that already holds several counts gets one", is(JSON.stringify(pull({ variables: lib("a", "b", "c"), hygiene: [count(2), "file line", count(1)] }, [own], []).hygiene), [count(3), "file line"]));
+  const clash = lines([[...lib("a"), V("x", "k1"), V("n", "n1", fixed)], [count(1), all("x"), broken("x")]], [[...lib("b", "c"), V("n", "n1", { ...fixed, values: { M: "#ffffff" } }), V("n", "n2", fixed)], [count(2), all("n")], "B"]);
+  check("the other lines stay beside it", clash.includes(count(3)) && !clash.includes(count(2)) && clash.includes(all("x")) && clash.includes(all("n")) && /CONFLICT: 'n'/.test(clash) && /CONFLICT \(same name\)/.test(clash));
+
   // The lines are the plugin's own text: its real code writes them here, so a reworded one fails.
-  const read = async (name: string, more: Partial<FakeVariable>) => {
+  const read = async (name: string, more: Partial<FakeVariable>, remote: string[] = []) => {
     const coll = { id: "C:1", name: "Theme", key: "c1", defaultModeId: "m1", modes: [{ modeId: "m1", name: "Light" }, { modeId: "m2", name: "Dark" }] };
     const black = { r: 0, g: 0, b: 0, a: 1 };
     const v = (id: string, o: Partial<FakeVariable>): FakeVariable => ({ id, key: id, name: "x", resolvedType: "COLOR", variableCollectionId: "C:1", scopes: ["FRAME_FILL"], codeSyntax: {}, remote: false, valuesByMode: { m1: black, m2: black }, ...o });
-    const ds = await fakeWorld({ collections: { "C:1": coll }, variables: { "V:1": v("V:1", { name, ...more }), "V:2": v("V:2", { name: "base", resolvedType: "FLOAT", valuesByMode: { m1: 1, m2: 2 } }) } }).api.buildDesignSystem();
+    const ds = await fakeWorld({ collections: { "C:1": coll }, remote: { variables: Object.fromEntries(remote.map((id) => [id, v(id, { name: id, remote: true })])) }, variables: { "V:1": v("V:1", { name, ...more }), "V:2": v("V:2", { name: "base", resolvedType: "FLOAT", valuesByMode: { m1: 1, m2: 2 } }) } }).api.buildDesignSystem();
     return { collections: ds.collections, variables: ds.variables, hygiene: ds.hygiene };
   };
   const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
@@ -190,6 +207,9 @@ console.log("\nvariables.json: a hygiene line a later pull fixed:");
   const said = bad.flatMap((d) => d.hygiene);
   check(`the plugin says all three kinds (${said.length} lines)`, [/^ALL_SCOPES on/, /^semantic color/, /^broken alias in/].every((re) => said.some((h) => re.test(h) && h.includes("'accent/main'"))) && !good.hygiene.length);
   check("…and none is left after the variable is renamed and fixed", bad.every((d) => mergeVariablesDoc(mergeVariablesDoc(null, d, { screen: "A" }).doc, good, { screen: "A" }).doc.hygiene.every((h) => /^CONFLICT/.test(h))));
+  const uses = (...ids: [string, string]) => read("accent/main", { valuesByMode: { m1: alias(ids[0]), m2: alias(ids[1]) } }, ids);
+  const both = mergeVariablesDoc(mergeVariablesDoc(null, await uses("L:1", "L:2"), { screen: "A" }).doc, await uses("L:2", "L:3"), { screen: "B" }).doc.hygiene.filter((h) => h.includes("published LIBRARY"));
+  check("the plugin's own library counts, 2 and 2, become one line that says 3", both.length === 1 && must(both[0], "count") === count(3));
 }
 
 console.log("\nvariables.json: brands (extended collections) read by different pulls:");

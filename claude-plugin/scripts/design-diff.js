@@ -373,7 +373,7 @@ function getOrInit(m, k, init) {
 var KEY_TAG_LEN = 8;
 var SUFFIX_SEP = { css: "-", native: "_" };
 var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
-var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
+var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fallthrough,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
 var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
   ...Object.values(TW_NAMESPACE),
   "colors",
@@ -445,8 +445,12 @@ var CH_OR_NONE = `(?:${CH}|none)`;
 var legacy = (ch) => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
 var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
 var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
+var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
+var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var DEGREES = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]];
 function compositeOver(fg, bg) {
   return {
     r: fg.r * fg.a + bg.r * (1 - fg.a),
@@ -1354,6 +1358,43 @@ var LIBRARY_FILE_NAMES = [TOKENS2, ...STYLE_KINDS.map((row) => row.file), COMPON
 
 // design-to-code/design-diff.ts
 var TOKEN_IGNORED = /* @__PURE__ */ new Set(["values", "extensions", "key", "collection", "collectionKey", "tier", "remote", "publish"]);
+function modeValuesReader(oldDoc, newDoc, nameNow) {
+  const nameOf2 = (name, key) => nameNow.get(key ?? "") ?? name;
+  const keys = /* @__PURE__ */ new Map(), shared = /* @__PURE__ */ new Set();
+  for (const doc of [oldDoc, newDoc]) {
+    const here = /* @__PURE__ */ new Map();
+    const add = (name, key) => {
+      if (key) getOrInit(here, nameOf2(name, key), () => /* @__PURE__ */ new Set()).add(key);
+    };
+    for (const c of doc.collections || []) if (c.extended) add(c.name, c.key);
+    for (const v of doc.variables || []) {
+      const keyless = new Set((v.extensions || []).filter((e) => !e.collectionKey).map((e) => e.collection));
+      for (const e of v.extensions || []) {
+        add(e.collection, e.collectionKey);
+        const name = nameOf2(e.collection, e.collectionKey);
+        if (e.collectionKey && keyless.has(name)) shared.add(name);
+      }
+    }
+    for (const [name, ks] of here) {
+      if (ks.size > 1) shared.add(name);
+      for (const k of ks) getOrInit(keys, name, () => /* @__PURE__ */ new Set()).add(k);
+    }
+  }
+  const shortKey = (name, key) => {
+    let n = KEY_TAG_LEN;
+    while (n < key.length && [...keys.get(name) || []].some((k) => k !== key && k.startsWith(key.slice(0, n)))) n++;
+    return key.slice(0, n);
+  };
+  return (v) => [
+    ...Object.entries(v.values || {}).map(([mode, value]) => ({ id: JSON.stringify([mode]), label: mode, value })),
+    ...extensionOverrides(v).map(({ extension: e, mode, value }) => {
+      const key = e.collectionKey, name = nameOf2(e.collection, key);
+      if (key && shared.has(name)) return { id: JSON.stringify([name, key, mode]), label: `${name} (key ${shortKey(name, key)}\u2026) / ${mode}`, value };
+      const at = key ? 0 : (v.extensions || []).filter((x) => !x.collectionKey && x.collection === e.collection).indexOf(e);
+      return { id: JSON.stringify([name, at, mode]), label: `${name}${at ? ` (${at + 1})` : ""} / ${mode}`, value };
+    })
+  ];
+}
 function diffTokens(oldDoc, newDoc) {
   const idOf = (v) => typeof v.key === "string" && v.key ? "k:" + v.key : "n:" + JSON.stringify([v.collection || "", v.name]);
   const keyed = (doc) => new Map((doc.variables || []).map((v) => [idOf(v), v]));
@@ -1394,21 +1435,24 @@ function diffTokens(oldDoc, newDoc) {
     const n = c.key ? newCollection.get(c.key) : void 0;
     return n !== void 0 && n !== c.name ? [JSON.stringify([c.name, n])] : [];
   }));
+  const modeValues = modeValuesReader(oldDoc, newDoc, newCollection);
+  const byId = (vals) => Object.fromEntries(vals.map((m) => [m.id, m.value]));
   const changed = [];
   for (const [k, b] of B) {
     const pk = pairs.get(k);
     const a = pk !== void 0 ? A.get(pk) : null;
     if (!a) continue;
-    const valuesOf = (v) => ({ ...v.values, ...Object.fromEntries(extensionOverrides(v).map((o) => [`${newCollection.get(o.extension.collectionKey ?? "") ?? o.extension.collection} / ${o.mode}`, o.value])) });
-    const av = renameAliases(valuesOf(a), renamed), bv = valuesOf(b);
-    const modes = [.../* @__PURE__ */ new Set([...Object.keys(av), ...Object.keys(bv)])].filter((m) => !same(av[m], bv[m]));
+    const was = modeValues(a), is = modeValues(b);
+    const av = renameAliases(byId(was), renamed), bv = byId(is);
+    const labels = new Map([...was, ...is].map((m) => [m.id, m.label]));
+    const modes = [...labels].filter(([id]) => !same(av[id], bv[id]));
     const fields = [];
     if (a.collection !== b.collection && !renamedCollections.has(JSON.stringify([a.collection, b.collection]))) fields.push(...fieldDiffs("collection", a.collection, b.collection, "tokens"));
     const scopesOf = (v) => v.scopes && [...v.scopes].sort().join(", ");
     for (const key of /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])) {
       if (!TOKEN_IGNORED.has(key)) fields.push(...key === "scopes" ? fieldDiffs(key, scopesOf(a), scopesOf(b), "tokens") : fieldDiffs(key, bag(a)[key], bag(b)[key], "tokens"));
     }
-    if (modes.length || fields.length) changed.push({ name: label(b), ...ifDefined("collection", b.collection), ...ifDefined("key", b.key), modes: modes.map((m) => ({ mode: m, before: brief(av[m]), after: brief(bv[m]) })), fields });
+    if (modes.length || fields.length) changed.push({ name: label(b), ...ifDefined("collection", b.collection), ...ifDefined("key", b.key), modes: modes.map(([id, mode]) => ({ mode, before: brief(av[id]), after: brief(bv[id]) })), fields });
   }
   const collNames = /* @__PURE__ */ new Map();
   for (const c of [...oldDoc.collections || [], ...newDoc.collections || []]) collNames.set(c.name, (collNames.get(c.name) || /* @__PURE__ */ new Set()).add(c.key || c.name));

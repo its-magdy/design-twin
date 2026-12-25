@@ -405,6 +405,42 @@ console.log("\nseed-components — a components.json it cannot read is never rep
     ok(`[seed-map] ${what}: merged into, the hand-written entry kept`, r.status === 0 && Object.keys(map).join() === "Card,Button"
       && JSON.stringify(map.Card) === '{"import":"@acme/ui","props":{"Size":"size"}}' && r.text?.startsWith("\ufeff") === (bom !== ""));
   }
+
+  // An entry the run would fill that is not an object (#353), beside a good one, in a format a rewrite would change.
+  const notObjects: Array<[string, string]> = [
+    ['"src/Button.tsx"', "text"], ['""', "text"], ["7", "the number 7"], ["0", "the number 0"],
+    ["true", "true"], ["false", "false"], ['["src/Button.tsx"]', "a list"], ["[]", "a list"],
+  ];
+  for (const [i, [value, kind]] of notObjects.entries()) {
+    const text = `{ "Card": {"import":"@acme/ui"},\r\n   "Button": ${value} }`;
+    for (const args of [[], ["--dry-run"]]) {
+      const r = seedOver(`entry-${i}${args.length ? "-dry" : ""}`, text, args);
+      ok(`[seed-entry] "Button": ${value}${args.length ? " (--dry-run)" : ""}: refused by name, exit 2, the file untouched`,
+        r.status === 2 && r.text === text && r.files.length === 1 && r.stderr.trim().split("\n").length === 1
+        && r.stderr.startsWith(`[seed-components] error: ${path.join("design", "components.json")} has 1 entr(ies) that should be an object: "Button" is ${kind}. `)
+        && r.stderr.includes('write each one as { "component": '));
+    }
+  }
+  const seeded = '{"component":"Button","source":"Button.tsx","nodeId":"1:2","import":"","props":{}}';
+  const nul = seedOver("entry-null", '{ "Button": null }');
+  ok("[seed-entry] null is an entry not filled in yet: filled as before", nul.status === 0 && JSON.stringify(entries(nul.text).Button) === seeded);
+  const bare = seedOver("entry-empty-object", '{ "Button": {} }');
+  ok("[seed-entry] {}: filled as before", bare.status === 0 && JSON.stringify(entries(bare.text).Button) === '{"source":"Button.tsx","nodeId":"1:2","component":"Button"}');
+  const others = seedOver("entry-unmapped", '{ "$schema": "./map.schema.json", "Card": "src/Card.tsx", "Sizes": [1], "Old": null }');
+  ok("[seed-entry] entries no Code Connect file maps do not stop the run and are kept as they are", others.status === 0
+    && JSON.stringify(entries(others.text)) === `{"$schema":"./map.schema.json","Card":"src/Card.tsx","Sizes":[1],"Old":null,"Button":${seeded}}`);
+  // two mappings for one name are one entry, and every bad entry is in the one message
+  const several = path.join(tmp, "entry-several"), severalMap = path.join(several, "design", "components.json");
+  const tens = Array.from({ length: 11 }, (_, i) => `Row${i}`); // more than a warning lists
+  const severalText = JSON.stringify({ Button: "src/Button.tsx", Card: ["x"], Chip: {}, ...Object.fromEntries(tens.map((n) => [n, false])) });
+  fs.mkdirSync(path.dirname(severalMap), { recursive: true });
+  fs.writeFileSync(severalMap, severalText);
+  for (const [file, name, id] of [["a", "Button", "1-2"], ["b", "Button", "1-2"], ["c", "Card", "3-4"], ["d", "Chip", "5-6"], ...tens.map((n, i) => [n, n, `7-${i}`] as const)] as const) {
+    fs.writeFileSync(path.join(several, `${file}.figma.tsx`), tpl(name, id, `${name}.tsx`));
+  }
+  const all = bunSync([seed, ".", "design"], { cwd: several, timeoutMs: 10000 });
+  ok("[seed-entry] several bad entries are all named, each once, in the map's order", all.status === 2 && fs.readFileSync(severalMap, "utf8") === severalText
+    && all.stderr.includes('has 13 entr(ies) that should be an object: "Button" is text, "Card" is a list, ' + tens.map((n) => `"${n}" is false`).join(", ") + ". "));
 }
 
 console.log("\nseed-components — Code Connect batch files (.figma.batch.json):");
@@ -3902,6 +3938,15 @@ void (async () => {
   await new Promise<void>((r) => httpSrv.listen(0, "127.0.0.1", r));
   const httpProbe = await doctor.probePort((httpSrv.address() as AddressInfo).port);
   ok("[doctor] probePort: a plain HTTP server is identified as not-a-bridge", httpProbe.free === false && httpProbe.holder === "http");
+  // A server whose body never ends: the probe lets go of it, or doctor's process would never exit.
+  let streamClosed = false;
+  const streamSrv = http.createServer((_q, s) => { s.on("close", () => { streamClosed = true; }); s.write("x"); });
+  await new Promise<void>((r) => streamSrv.listen(0, "127.0.0.1", r));
+  await doctor.probePort((streamSrv.address() as AddressInfo).port);
+  for (const t = Date.now(); !streamClosed && Date.now() - t < 5000;) await sleep(20);
+  ok("[doctor] probePort: a response that never ends is dropped once its status is read", streamClosed);
+  streamSrv.closeAllConnections();
+  streamSrv.close();
   const freed = (httpSrv.address() as AddressInfo).port;
   await new Promise<void>((r) => httpSrv.close(() => r()));
   ok("[doctor] probePort: a free port is free, and the probe leaves nothing listening",

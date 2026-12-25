@@ -349,6 +349,10 @@ export interface ClientRow {
   identified: boolean;
   pluginVersion: string | null;
   pluginStale: string | null;
+  /** On a request's outcome only, and only when the file was renamed before the answer landed: the name it had when the
+   *  request was sent. The answer is that file's, so a pasted link's check of who answered (link-route.ts) goes by it;
+   *  `file` is the name it has now. */
+  routedAs?: string;
 }
 
 /** connectionInfo(): the socket half of `whoami`. */
@@ -886,7 +890,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     // feeds nothing (it already counted as life above).
     // A request's OWN `start` (named by id — an id-less one could be anyone's) re-arms its budget (pending-requests.ts BUDGET).
     if (msg.type === "progress") return pending.progress(connId, msg.requestId, msg.tick, msg.tick.phase === "start");
-    // Unsolicited identity announcement, sent by the plugin UI on connect AND on every reconnect.
+    // Unsolicited identity announcement, sent by the plugin UI on connect, on every reconnect AND when the file is renamed.
     // Re-announcing is the whole point: identity is DERIVED from the environment each time rather
     // than issued by us and replayed, so a plugin that Figma tore down and re-ran comes back
     // correctly labelled without any resumable-session machinery. A `hello` carries no request id,
@@ -1192,6 +1196,8 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
       return Promise.reject(e);
     }
     const conn = client;
+    // The name this request is routed by (ClientRow.routedAs).
+    const routedAs = conn.file;
     const id = "r" + nonce + "-" + ++seq;
     // The budget and the stall check are pending-requests.ts's (BUDGET, STALL); what each says when it runs out is here.
     const settled = pending.open({
@@ -1232,7 +1238,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
       // runtime kept: the one assertion below is that hand-off, not a guess about the plugin.
       const bad = replyShapeError(cmd, result);
       if (bad) throw new Error(`plugin replied with an unexpected shape for ${cmd}: ${bad}`);
-      return { reply: result as Commands[C]["reply"], client: describe(conn) };
+      return { reply: result as Commands[C]["reply"], client: { ...describe(conn), ...(routedAs !== null && routedAs !== conn.file ? { routedAs } : {}) } };
     });
   }
 

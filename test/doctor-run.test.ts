@@ -10,12 +10,14 @@ import { check, report } from "./assert.ts";
 import { clientRow, malformed } from "./fixtures.ts";
 import * as doctor from "../bridge/src/doctor.ts";
 import type { Check, Report } from "../bridge/src/doctor.ts";
-import type { BridgeObserver, Holding, OwnView } from "../bridge/src/bridge-observer.ts";
+import { awaitDaemonPlugin } from "../bridge/src/bridge-observer.ts";
+import type { BridgeObserver, DaemonWait, Holding, OwnView, PortProbe } from "../bridge/src/bridge-observer.ts";
 import type { BridgeSettings, SettingsResult } from "../bridge/src/settings.ts";
 import type { TokenStatus } from "../bridge/src/token-store.ts";
 import type { DaemonStatusView } from "../bridge/src/daemon.ts";
 import type { ClientRow } from "../bridge/src/server-core.ts";
 import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
+import { fakeClock } from "./fake-clock.ts";
 import { PLUGIN_MENU } from "../bridge/src/hints.ts";
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-doctor-run-"));
@@ -31,24 +33,25 @@ const settings = (source: "file" | "ephemeral" = "file"): BridgeSettings => ({
 });
 const tokS: TokenStatus = { path: TOKEN_FILE, stored: true, envSet: false, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
 
-/** A fake observer that says `holding`, and `own` when watched — recording what it was asked. */
-function fake(holding: Holding, own: OwnView = { via: "own", clients: [], badToken: null, expected: "ffff0000" }) {
-  const calls = { factory: [] as BridgeSettings[], holder: 0, watch: [] as number[], onWait: [] as number[] };
+/** A fake observer that says `holding`, `own` when watched and `daemon` when a daemon is waited on — recording what it was asked. */
+function fake(holding: Holding, own: OwnView = { via: "own", clients: [], badToken: null, expected: "ffff0000" }, daemon: DaemonWait = { status: { daemon: true, pluginConnected: false, clients: [] } }) {
+  const calls = { factory: [] as BridgeSettings[], holder: 0, watch: [] as number[], awaitDaemon: [] as number[], onWait: [] as string[] };
   const observer = (s: BridgeSettings): BridgeObserver => {
     calls.factory.push(s);
     return {
       holder: async () => { calls.holder++; return holding; },
       watch: async (ms) => { calls.watch.push(ms); return own; },
+      awaitDaemon: async (ms) => { calls.awaitDaemon.push(ms); return daemon; },
     };
   };
   return { observer, calls };
 }
 
-async function runWith(o: { settings?: SettingsResult; holding?: Holding; own?: OwnView; token?: TokenStatus; env?: NodeJS.ProcessEnv }): Promise<{ r: Report; calls: ReturnType<typeof fake>["calls"]; plugin: Check | undefined; byId: (id: string) => Check | undefined }> {
-  const f = fake(o.holding ?? { via: "free", port: { free: true }, refused: null }, o.own);
+async function runWith(o: { settings?: SettingsResult; holding?: Holding; own?: OwnView; daemon?: DaemonWait; waitSec?: number | null; token?: TokenStatus; env?: NodeJS.ProcessEnv }): Promise<{ r: Report; calls: ReturnType<typeof fake>["calls"]; plugin: Check | undefined; byId: (id: string) => Check | undefined }> {
+  const f = fake(o.holding ?? { via: "free", port: { free: true }, refused: null }, o.own, o.daemon);
   const r = await doctor.run({
-    cwd, waitSec: 7, settings: o.settings ?? { ok: true, settings: settings() }, observer: f.observer,
-    token: o.token ?? tokS, env: o.env ?? {}, onWait: (s) => f.calls.onWait.push(s),
+    cwd, ...(o.waitSec === null ? {} : { waitSec: o.waitSec ?? 7 }), settings: o.settings ?? { ok: true, settings: settings() }, observer: f.observer,
+    token: o.token ?? tokS, env: o.env ?? {}, onWait: (s, on) => f.calls.onWait.push(`${on} ${s}`),
   });
   const byId = (id: string) => r.checks.find((c) => c.id === id);
   return { r, calls: f.calls, plugin: byId("plugin"), byId };
@@ -97,6 +100,94 @@ console.log("\ndoctor.run — a daemon holds the bridge:");
   check("a shadowed token through a daemon proves nothing: could not be checked", byId("token")?.status === "warn" && /could not be checked/.test(byId("token")?.detail ?? ""));
 }
 
+console.log("\ndoctor.run — --wait while a daemon holds the bridge (#404):");
+{
+  const none = daemonAt({ pluginConnected: false, clients: [] });
+  const joined: DaemonWait = { status: { daemon: true, pid: 77, port: 8787, pluginConnected: true, clients: [current("App")] } };
+  const came = await runWith({ holding: none, daemon: joined });
+  check("no plugin yet: waits --wait seconds on the daemon, never on a bridge of its own, saying so first",
+    came.calls.awaitDaemon.join() === "7000" && came.calls.watch.length === 0 && came.calls.onWait.join() === "daemon 7");
+  check("a plugin that joins meanwhile: ok, and the report's daemon check names it too",
+    came.plugin?.status === "ok" && /through the daemon\): App/.test(came.plugin.detail) && came.r.checks.filter((c) => c.id === "daemon").length === 1 && /plugin connected: App/.test(came.byId("daemon")?.detail ?? ""));
+  const nobody = await runWith({ holding: none });
+  check("nobody in time: a failure (exit 1) naming the limit", nobody.r.ok === false && nobody.plugin?.status === "fail" && /within 7s/.test(nobody.plugin.detail) && (nobody.plugin.next ?? "").includes(PLUGIN_MENU));
+  const stopped = await runWith({ holding: none, daemon: { status: null, port: { free: true } } });
+  check("the daemon stopped meanwhile: a failure saying that", stopped.r.ok === false && /daemon stopped while/.test(stopped.plugin?.detail ?? "") && /run doctor again/.test(stopped.plugin?.next ?? ""));
+  check("…and the daemon and port checks say it too, once each", /none running/.test(stopped.byId("daemon")?.detail ?? "") && /is free/.test(stopped.byId("port")?.detail ?? "")
+    && stopped.r.checks.filter((c) => c.id === "daemon" || c.id === "port").length === 2);
+  const taken = await runWith({ holding: none, daemon: { status: null, port: { free: false, holder: "http", detail: "an HTTP server, answered 200" } } });
+  check("…and another program took its port: said", taken.plugin?.status === "fail" && /another program took its port .*answered 200/.test(taken.plugin.detail) && taken.byId("port")?.status === "fail");
+  const mute = await runWith({ holding: none, daemon: { status: null, port: { free: false, holder: "unknown" } } });
+  check("a daemon that no longer answers: a failure saying that", mute.plugin?.status === "fail" && /within 7s, and the daemon no longer answers/.test(mute.plugin.detail)
+    && /no longer answers/.test(mute.byId("daemon")?.detail ?? "") && /still held/.test(mute.byId("port")?.detail ?? "") && !/pulls route through it/.test(JSON.stringify(mute.r)));
+  const already = await runWith({ holding: daemonAt({ pluginConnected: true, clients: [current("App")] }) });
+  check("a plugin already there: no wait", already.plugin?.status === "ok" && already.calls.awaitDaemon.length === 0 && already.calls.onWait.length === 0);
+  for (const waitSec of [null, 0]) {
+    const now = await runWith({ holding: none, waitSec });
+    check(`${waitSec === null ? "without --wait" : "--wait 0"}: the daemon's first answer is the answer`, now.plugin?.status === "fail" && /no plugin is connected to it/.test(now.plugin.detail) && now.calls.awaitDaemon.length === 0 && now.calls.onWait.length === 0);
+  }
+  const own = await runWith({ waitSec: null });
+  check("without --wait and without a daemon: still 10 s on its own bridge", own.calls.watch.join() === "10000" && own.calls.onWait.join() === "own 10");
+}
+
+console.log("\nawaitDaemonPlugin — the wait itself, on a fake clock:");
+{
+  type St = DaemonStatusView | null;
+  const st = (...clients: ClientRow[]): St => ({ daemon: true, pluginConnected: clients.length > 0, clients });
+  const unnamed = clientRow({ connId: "c1", identified: false });
+  const FREE: PortProbe = { free: true }, WS: PortProbe = { free: false, holder: "websocket" }, HTTP: PortProbe = { free: false, holder: "http" };
+  /** Runs the wait with the daemon answering `at(ms)`; `hang`: a null answer takes its whole budget. */
+  const wait = async (waitMs: number, at: (ms: number) => St, port: PortProbe = WS, hang = false) => {
+    const clock = fakeClock();
+    const asked: number[] = [];
+    let live = 0, most = 0;
+    let out: DaemonWait | undefined;
+    void awaitDaemonPlugin({
+      status: async (budget) => {
+        asked.push(clock.now());
+        most = Math.max(most, ++live);
+        const a = at(clock.now());
+        if (!a && hang) await new Promise<void>((r) => { clock.after(budget, r); });
+        live--;
+        return a;
+      },
+      port: async () => port,
+    }, waitMs, clock).then((w) => { out = w; });
+    for (let i = 0; !out && i < 4000; i++) {
+      for (let k = 0; k < 20; k++) await Promise.resolve();
+      if (!out) clock.advance(50);
+    }
+    return { out, took: clock.now(), asked, most };
+  };
+  const on = (w: DaemonWait | undefined): string => (w === undefined ? "never ended" : w.status ? (w.status.pluginConnected ? "connected" : "nobody") : "lost");
+
+  const during = await wait(60_000, (t) => (t >= 5000 ? st(current("App")) : st()));
+  check("a plugin that joins ends the wait at the next question", on(during.out) === "connected" && during.took >= 5000 && during.took <= 6100);
+  const never = await wait(20_000, () => st());
+  check("nobody: ends at its limit", on(never.out) === "nobody" && never.took >= 20_000 && never.took <= 20_100);
+  check("…having asked about once a second, one question at a time", never.asked.length <= 21 && never.asked.length >= 19 && never.most === 1);
+  const short = await wait(300, () => st());
+  check("a wait shorter than the interval keeps its limit, and still asks at the end", on(short.out) === "nobody" && short.took <= 400 && short.asked.length === 1);
+
+  const late = await wait(20_000, (t) => (t < 3000 ? st() : t < 4000 ? st(unnamed) : st(current("App"))));
+  check("a plugin that has not named its file yet is given a moment to", late.out?.status?.clients?.[0]?.file === "App" && late.took < 5000);
+  const old = await wait(20_000, (t) => (t < 3000 ? st() : st(unnamed)));
+  check("…but one that never does is still connected", on(old.out) === "connected" && old.took <= 5500);
+  const left = await wait(10_000, (t) => (t >= 3000 && t < 4000 ? st(unnamed) : st()));
+  check("…and one that leaves again puts the wait back to its own limit", on(left.out) === "nobody" && left.took >= 10_000 && left.took <= 10_100);
+
+  const gone = await wait(60_000, (t) => (t < 3000 ? st() : null), FREE);
+  check("the daemon stopped, port free: ends soon after, not at the limit", on(gone.out) === "lost" && gone.took < 6000);
+  const http = await wait(60_000, (t) => (t < 3000 ? st() : null), HTTP);
+  check("another program on the port: the same", on(http.out) === "lost" && http.took < 6000);
+  const over = await wait(60_000, (t) => (t >= 3000 && t < 4000 ? null : t < 9000 ? st() : st(current("App"))), FREE);
+  check("one missed answer (another session takes the bridge over): keeps waiting", on(over.out) === "connected" && over.took >= 9000);
+  const busy = await wait(60_000, (t) => (t < 9000 ? null : st(current("App"))), WS);
+  check("a daemon too busy to answer, still on the port: keeps waiting", on(busy.out) === "connected");
+  const hung = await wait(20_000, () => null, { free: false, holder: "unknown" }, true);
+  check("a daemon that hangs: ends at most about a second past the limit", on(hung.out) === "lost" && hung.took >= 20_000 && hung.took <= 21_100 && hung.most === 1);
+}
+
 console.log("\ndoctor.run — the port is held by something else:");
 {
   const { plugin, byId, calls } = await runWith({ holding: { heldBy: "websocket", port: { free: false, holder: "websocket" }, refused: null } });
@@ -123,7 +214,7 @@ console.log("\ndoctor.run — the port is free:");
 {
   const { plugin, calls } = await runWith({ own: { via: "own", clients: [current("App")], badToken: null, expected: "ffff0000" } });
   check("a plugin on the probe bridge: ok, after onWait and one watch of waitSec", plugin?.status === "ok" && /connected: App/.test(plugin.detail)
-    && calls.onWait.join() === "7" && calls.watch.join() === "7000");
+    && calls.onWait.join() === "own 7" && calls.watch.join() === "7000");
 }
 {
   const { plugin } = await runWith({ own: { via: "own", clients: [current("App"), current("Library", "c2")], badToken: null, expected: null } });

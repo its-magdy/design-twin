@@ -37,3 +37,16 @@ export function formatHex(c: Rgba): string {
   const a = Math.round(c.a * 255);
   return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
 }
+
+/** hsl (h in degrees, any turn; s and l 0–1) as 0–1 sRGB channels: the CSS Color 4 §7.1 conversion. The one copy:
+ *  css-tokens.ts (seedTokens) and design-to-code/color.ts both read hsl() with it. Float noise is rounded off, so a
+ *  channel halfway between two 8-bit steps rounds up as in a browser: hsl(0 75% 40%) is #b31a1a, not #b31919. */
+export function hslRgb(h: number, s: number, l: number): [number, number, number] {
+  const hue = ((h % 360) + 360) % 360;
+  const f = (n: number): number => {
+    const k = (n + hue / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 1e12) / 1e12;
+  };
+  return [f(0), f(8), f(4)];
+}

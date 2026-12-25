@@ -122,7 +122,8 @@ export function createRelay(ports: RelayPorts): Relay {
     // Announce which FILE this is on every open, reconnects included: the bridge accepts several plugin instances
     // at once (one per open file) and routes by identity. Only the main thread can read it (figma.* lives there).
     // Never cached: if Figma restarts the plugin runtime the instanceId changes, and re-reading it on each open is
-    // what keeps the bridge's listing honest.
+    // what keeps the bridge's listing honest. A file renamed while the socket stays open is announced again by the
+    // main thread itself (announce.ts), through fromMain like any identity.
     socketOpened() { ports.toMain({ type: "get-identity" }); },
     // The socket that asked for any bridge work is gone, and a reply carrying an id nobody on the next bridge
     // knows is dropped — so finishing a bridge run is pure waste that queues every later command behind it.

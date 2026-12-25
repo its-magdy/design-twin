@@ -145,8 +145,9 @@ Design decisions worth not re-litigating:
   address by id — the Chrome DevTools Protocol `Target.getTargets` → `sessionId` shape. Other Figma
   bridges use user-typed channel strings, which have no server-side uniqueness and misroute silently
   on a typo or a duplicate.
-- **Identity is re-derived, never resumed.** The plugin sends `hello` on connect *and* on every
-  reconnect. There is no session token to persist, so a runtime Figma tore down and re-ran comes back
+- **Identity is re-derived, never resumed.** The plugin sends `hello` on connect, on every
+  reconnect, and when the file is renamed while connected (its main thread compares the name once a
+  second, because Figma has no rename event it can use). There is no session token to persist, so a runtime Figma tore down and re-ran comes back
   correctly labelled by construction.
 - **Ambiguity is refused, not guessed.** An unaddressed command with several files connected errors
   and lists them (the `adb` "more than one device" call). A wrong-file export is indistinguishable
@@ -308,7 +309,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   `components.local.json`; `design-to-code/get-component.ts` follows the pointer. Neither `drift-lint.ts` nor
   `map-bootstrap.ts` reads the detail files. Flag off, the catalog is unchanged.
 - **Assets and renders:** vector/image export rules are under **Assets** above. Invisible or zero-area vectors
-  are skipped before `exportAsync` and counted as `assetsSkippedInvisible`, not failures; a genuine export
+  and zero-area icon frames are skipped before `exportAsync` and counted as `assetsSkippedInvisible`, not
+  failures, and `--no-assets` asks this first too, so both pulls walk into the same layers; a genuine export
   failure falls back to `geometry {fills,strokes,w,h}` from `fillGeometry`/`strokeGeometry` (not
   `vectorPaths`, which Figma documents as incomplete); `isAsset` is OR'd into the icon heuristic. Image
   source bytes are exported once per hash (asset `kind:"source"`), and the image-fill PNG export uses
@@ -328,7 +330,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   `values`/`themes` blob (compressed and chunked) is not decoded.
 - **Handoff and file facts:** dev resources (`getDevResourcesAsync`, batched once per root), annotations
   (with `categoryId` and its `category` label, read once per run), export settings, `documentColorProfile`, per-page `layersDoc.pageSettings`
-  (backgrounds), and index entries carry `nodes`/`bytes` so a consumer knows a layer file's size before
+  (canvas and prototype backgrounds bound to a variable, or not a light or unset default; `#1e1e1e`, where a file made in Figma's dark
+  theme starts, is listed because Figma reports a page set to it the same way), and index entries carry `nodes`/`bytes` so a consumer knows a layer file's size before
   opening it.
 - **Diagnostics:** every export doc carries a `manifest` (`nodes`/`skipped`/`truncated`/`unreadable`/
   `assetsFailed`/`warnings[]`), so truncation is never silent; warnings aggregate by kind (one line with up to 10 example
