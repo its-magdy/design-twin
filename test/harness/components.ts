@@ -632,11 +632,10 @@ export const cases: Case[] = [
       ok("[COMPONENTS] '__proto__' as a variant column is refused, with the reason", proto.includes("tree.columns[1]: '__proto__' cannot be a property name (Figma's message passing drops that key)"));
       const protoProp = checkTree(JSON.parse('{"type":"COMPONENT","name":"P","props":{"__proto__":{"type":"TEXT","default":"x"}}}') as unknown).problems.join("\n");
       ok("[COMPONENTS] '__proto__' as a property name is refused, with the reason", protoProp.includes("tree.props[\"__proto__\"]: '__proto__' cannot be a property name (Figma's message passing drops that key); pick another name"));
-      // A column called "toString" that a variant's values do not hold as their own key (the designer renamed the
-      // default variant to drop it): read as missing, never off the prototype, so the instance finds its variant.
+      // A column called "toString" that a variant's values do not hold as their own key: read as missing, never off the prototype, so the instance finds its variant.
       const sparse = await write(w, [{ op: "createTree", tree: { type: "COMPONENT_SET", name: "Sparse", variant: {}, columns: ["Size", "toString"], rows: [["a", "x"], ["b", "x"]] } }]);
       const first = kids(one(w, "COMPONENT_SET", "Sparse"))[0];
-      if (first) first.name = "Size=a";
+      if (first) Object.defineProperty(first, "variantProperties", { configurable: true, get: () => ({ Size: "a" }) });
       const pick = await write(w, [{ op: "createTree", tree: { name: "S2", children: [{ component: "Sparse", handle: "p", props: { Size: "b" } }] } }]);
       const picked = w.scene.nodes[String(isObj(rowOf(pick).handles) ? (rowOf(pick).handles as Record<string, unknown>).p : "")];
       ok("[COMPONENTS] a column `toString` that is not a variant's own key is not read off the prototype", sparse.ok && pick.ok && isObj(picked?.mainComponent) && picked.mainComponent.name === "Size=b, toString=x");
