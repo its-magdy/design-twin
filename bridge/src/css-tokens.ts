@@ -22,6 +22,8 @@
 //
 // Pure: no Node, no file system (seed-file.ts reads the file). Names are free text: Maps only, never object keys.
 
+import { hslRgb } from "./hex-color.ts";
+
 /** One set of modes: the theme (data-theme, a class, prefers-color-scheme), or another attribute's name. */
 export const THEME_AXIS = "theme";
 /** Where one declaration of a custom property sets its value. A mode set by a selector that is not on :root or html
@@ -510,15 +512,6 @@ function component(s: string | undefined, pct: number, angle = false): number {
   return NaN;
 }
 
-/** hsl (h in degrees; s and l 0–1) as 0–1 sRGB channels. */
-function hslRgb(h: number, s: number, l: number): [number, number, number] {
-  const f = (n: number): number => {
-    const k = (n + h / 30) % 12;
-    const a = s * Math.min(l, 1 - l);
-    return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-  };
-  return [f(0), f(8), f(4)];
-}
 /** OKLab as sRGB channels (not clipped). */
 function oklabRgb(L: number, a: number, b: number): [number, number, number] {
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;

@@ -66,6 +66,12 @@ console.log("value-unique: a raw value equal to exactly one code token:");
   check("a unitless number never joins a length (700 is not 700px), nor a length a weight", joinToken(row("Huge", "spacing", 700), c).join === null && joinToken(row("W", "fontWeight", 16), c).join === null);
   const amb = joinToken(row("Red", "color", "#ff0000"), c);
   check("a value two code tokens hold is ambiguous: no join, both named", amb.join === null && amb.warnings[0]?.code === "ambiguous-value" && /--color-accent/.test(amb.warnings[0].message) && /--color-red/.test(amb.warnings[0].message));
+  // hsl() code tokens (#291): the space and the comma syntax, alpha, and through a var()
+  const h = ctx({}, [{ rel: "t.css", text: ":root { --teal: hsl(180 100% 25.1%); --scrim: hsla(0, 0%, 0%, 0.5); --navy: hsl(-120 100% 25.1%); --nav: hsl(var(--teal-parts)); --teal-parts: 180 100% 25.1%; }" }]);
+  check("a colour written in hsl() joins by value, alpha included", joinToken(row("Teal", "color", "#008080"), h).join?.codeToken === "--teal"
+    && joinToken(row("Scrim", "color", "#00000080"), h).join?.codeToken === "--scrim" && joinToken(row("Navy", "color", "#000080"), h).join?.codeToken === "--navy");
+  const twice = joinToken(row("Red", "color", "#ff0000"), ctx({}, [{ rel: "t.css", text: ":root { --a: hsl(0 100% 50%); --b: #f00; }" }]));
+  check("one colour as hsl() and as hex is ambiguous like any other two", twice.join === null && twice.warnings[0]?.code === "ambiguous-value");
   const none = joinToken(row("Teal", "color", "#008080"), c);
   check("a value no code token holds stays raw, with a warning", none.join === null && none.warnings[0]?.code === "no-code-token");
   check("an alpha difference is a different colour", joinToken(row("Faint", "color", "#5b5fc780"), c).join === null);

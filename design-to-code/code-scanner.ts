@@ -83,6 +83,12 @@ export function colorLiterals(source: string): Map<string, string> {
     const c = parseCssColor(m[0]);
     if (c) add(colorKey(formatHex(c)), m[0]);
   }
+  // hsl()/hsla(), read the same way. After rgb(), in a loop of its own: only the first spelling of a colour is kept, so an
+  // hsl() token definition must not take the place of an rgb() that is used.
+  for (const m of source.matchAll(/hsla?\([^()]*\)/g)) {
+    const c = parseCssColor(m[0]);
+    if (c) add(colorKey(formatHex(c)), m[0]);
+  }
   return found;
 }
 
