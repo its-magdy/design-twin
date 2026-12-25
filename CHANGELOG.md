@@ -64,7 +64,10 @@ list of merged PRs.
   running" and exited 0 while it ran on, and other commands tried to open a bridge of their own on its port. They now
   wait up to 10 seconds for its answer. If none comes, `--stop`, `--serve` and `--daemon-status` say so and exit 1, and
   `dtwin doctor` no longer reports "none running".
-- The audit no longer misses two kinds of hard-to-read text:
+- The audit no longer misses three kinds of hard-to-read text:
+  - Semi Bold and Demi Bold text of 18.66 to 24px was judged as large bold text, so a contrast of 3:1 was enough. WCAG
+    counts text of that size as large only when it is bold (700 or more), so it now needs 4.5:1. A variable font goes by
+    its weight number, not by its style name. Bold and heavier text still needs 3:1.
   - A text in one colour with parts of different sizes is judged at its strictest part, not at its first. `#888888` on
     white with a 32px part and a 14px part is now reported, and the message quotes the small part.
   - A whole text painted with a gradient or an image gets "check by eye" (`contrast-manual`), as a part painted that way

@@ -3975,10 +3975,13 @@ function noteRaw(ac, hex, node) {
   rawColors.set(h, e);
 }
 var atOpacity = (o) => o < 1 ? ` at ${Math.max(1, Math.round(o * 100))}% layer opacity` : "";
+function isBold(f) {
+  const weight = f.weightValue ?? f.variationSettings?.wght;
+  return typeof weight === "number" ? weight >= 700 : /(?<!(?:semi|demi)[\s_-]*)bold|black|heavy/i.test(f.weight || "");
+}
 function contrastNeed(f) {
   const size = typeof f.size === "number" ? f.size : null;
-  const bold = (f.weightValue || 0) >= 700 || /bold|black|heavy/i.test(f.weight || "");
-  return size != null && (size >= 24 || size >= 18.66 && bold) ? 3 : 4.5;
+  return size != null && (size >= 24 || size >= 18.66 && isBold(f)) ? 3 : 4.5;
 }
 function contrastParts(n) {
   const several2 = colouredRuns(n);
