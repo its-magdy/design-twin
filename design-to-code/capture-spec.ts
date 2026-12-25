@@ -276,8 +276,9 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     return a === "center" || a === "-webkit-center" || a === "right" || a === "end" || a === "justify" || (a === "start" && f.direction === "rtl");
   };
 
-  /** Every line of it ends at a line break of its own: as many lines as its text has (an empty one draws nothing to count). */
-  const unwrapped = (t: CapText): boolean => t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
+  /** Every line of it ends at a line break of its own: as many lines as its text has (an empty one draws nothing to count).
+   *  Lines set closer than half their glyphs' height are counted as one, so of text that tight it is not known. */
+  const unwrapped = (t: CapText): boolean => (t.font.lineHeight === null || t.font.lineHeight >= t.font.size * 0.8) && t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
 
   /**
    * A TEXT node for `t`. `box` is the box it fills (the element it replaces, or its frame's content box); `inFlex`: it is

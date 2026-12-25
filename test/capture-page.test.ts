@@ -239,7 +239,7 @@ console.log("converter:");
   const padded = one(cell("Tall\ncell", 31.03, 2, 0, {}, { background: "rgb(9, 9, 9)" }), "in a frame");
   check("…in a painted box: the frame keeps its size, the text in it hugs", padded?.box?.w === 31.03 && padded.autoResize === undefined && hugs(at(padded, 0)));
   // text the page wrapped keeps its width, whatever breaks it has beside
-  const wraps: Array<[string, CapEl]> = [["no break", cell("A long text that wraps", 120, 2)], ["a break and a wrapped line", cell("Title\nA long text that wraps", 120, 3)], ["an empty line and a wrapped one", cell("A long text that wraps\n\nEnd", 120, 3)]];
+  const wraps: Array<[string, CapEl]> = [["no break", cell("A long text that wraps", 120, 2)], ["a break and a wrapped line", cell("Title\nA long text that wraps", 120, 3)], ["lines so close that the count merges them", textEl("ABCD EFGH\nIJKL", { x: 10, y: 0, w: 120, h: 16 }, {}, { size: 20 }, 2)], ["an empty line and a wrapped one", cell("A long text that wraps\n\nEnd", 120, 3)]];
   for (const [what, e] of wraps) { const n = one(e, what); check(`wrapped text that fills its box keeps its width (${what})`, n?.autoResize === "height" && n.box?.w === 120); }
   const cut = cell("Tall\ncell", 31.03, 2); if (cut.text) cut.text.cut = 2;
   const area = cell("Tall\ncell", 31.03, 2); if (area.text) area.text.control = "lines";
@@ -492,7 +492,6 @@ const hideHtml = `<!doctype html><body><div id="x" style="color: rgb(1, 2, 3) !i
   `<section id="hid"><span>Shown</span><span style="visibility:hidden">Hidden<i style="visibility:visible">Back</i></span><span style="opacity:0">Faded</span><span style="display:none">Gone</span><div>Details</div></section>` +
   // the same rule for an element of inline content only (one TEXT): its drawn characters, its <br> a line break
   `<section id="inl"><p>Shown<span style="visibility:hidden">Hidden<span style="visibility:visible">Back</span></span><span style="opacity:0">Faded</span><br>Next</p><div>Details</div></section>` +
-  `<section id="compact" style="font:20px/8px monospace"><p style="width:4ch;margin:0">ABCD EFGH<br>IJKL</p><p style="width:4ch;margin:0">ABCD<br>IJKL</p></section>` +
   `<section id="icon">A&#xE000;B<div>Details</div></section></body>`;
 // code components (#187): by data-component (with data-props), and by a React dev build's fibers (made by hand here: a
 // forwardRef "Badge" around a function component "Inner", both first-host-wrapping the element; a lone "Widget")
@@ -688,9 +687,6 @@ async function hideRestores(): Promise<void> {
     const inl = await pg.evaluate(walkCapture, { root: "#inl", maxElements: 100 });
     const para = inl.root ? inl.root.children.find((c) => c.kind === "el") : undefined;
     const inlText = para && para.kind === "el" && para.text ? para.text.drawn : undefined;
-    const tightLines = await pg.evaluate(walkCapture, { root: "#compact", maxElements: 100 });
-    const counted = tightLines.root ? tightLines.root.children.flatMap((c) => (c.kind === "el" && c.text ? [c.text.lines] : [])) : [];
-    check(`lines set closer than half their height are each counted, so a wrapped one is known (${JSON.stringify(counted)})`, same(counted, [3, 2]));
     const icon = await pg.evaluate(walkCapture, { root: "#icon", maxElements: 100 });
     check("a private-use character (an icon font's glyph) in a run is not taken for a <br>", icon.root?.children[0]?.kind === "run" && icon.root.children[0].text === "A\uE000B");
     check(`…and an element of inline content only (one TEXT) carries its drawn characters, a <br> a line break (${JSON.stringify(inlText)})`, inlText === "ShownBack\nNext");

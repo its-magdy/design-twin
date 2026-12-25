@@ -157,12 +157,11 @@ export function walkCapture(input: WalkInput): WalkOutput {
     inlineMemo.set(e, ok);
     return ok;
   };
-  // (`pitch`: the line height, NaN for normal; lines set closer than half their glyphs' height are still lines)
-  const linesOf = (rects: ArrayLike<PageRect>, pitch: number): number => {
+  const linesOf = (rects: ArrayLike<PageRect>): number => {
     const tops: number[] = [];
     for (const r of Array.from(rects)) {
       if (!(r.width > 0 && r.height > 0)) continue;
-      if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, (pitch > 0 ? Math.min(pitch, r.height) : r.height) / 2))) tops.push(r.top);
+      if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, r.height / 2))) tops.push(r.top);
     }
     return Math.max(1, tops.length);
   };
@@ -195,9 +194,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     else if (at) range.setStart(at.node, at.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
-    const block = first.parentElement;
-    const pitch = block ? parseFloat(getComputedStyle(block).getPropertyValue("line-height")) : NaN;
-    return { rect: pageRect(r), lines: linesOf(range.getClientRects(), pitch) };
+    return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
   };
   const collapse = (s: string): string => s.replace(/\s+/g, " ");
   // Text as the page DRAWS it: no space is added at an inline element's edges (<span>$</span><span>100</span> reads "$100");
@@ -227,7 +224,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const s = getComputedStyle(c);
     return s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0 || !visible(s);
   });
-  // an inline-only element's drawn text, its <br>s as line breaks (the mark, a code point no text may use, survives the whitespace collapse; an icon font's glyphs are private-use ones)
+  // an inline-only element's drawn text, its <br>s as line breaks (the mark survives the whitespace collapse; it is a
+  // noncharacter, as an icon font's glyphs are private-use ones)
   const BR = "\uFDD0";
   const broken = (s: string): string => collapse(s).replace(/ ?\uFDD0 ?/g, "\n").trim();
   const drawnText = (e: PageElement): string => broken(drawnChars(e, true, BR));

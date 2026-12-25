@@ -746,11 +746,11 @@ function walkCapture(input) {
     inlineMemo.set(e, ok);
     return ok;
   };
-  const linesOf = (rects, pitch) => {
+  const linesOf = (rects) => {
     const tops = [];
     for (const r of Array.from(rects)) {
       if (!(r.width > 0 && r.height > 0)) continue;
-      if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, (pitch > 0 ? Math.min(pitch, r.height) : r.height) / 2))) tops.push(r.top);
+      if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, r.height / 2))) tops.push(r.top);
     }
     return Math.max(1, tops.length);
   };
@@ -785,9 +785,7 @@ function walkCapture(input) {
     else if (at2) range.setStart(at2.node, at2.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
-    const block = first.parentElement;
-    const pitch = block ? parseFloat(getComputedStyle(block).getPropertyValue("line-height")) : NaN;
-    return { rect: pageRect(r), lines: linesOf(range.getClientRects(), pitch) };
+    return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
   };
   const collapse = (s) => s.replace(/\s+/g, " ");
   const visible = (s) => {
@@ -5325,7 +5323,7 @@ function captureSpec(doc) {
     const a = f.textAlign;
     return a === "center" || a === "-webkit-center" || a === "right" || a === "end" || a === "justify" || a === "start" && f.direction === "rtl";
   };
-  const unwrapped = (t) => t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
+  const unwrapped = (t) => (t.font.lineHeight === null || t.font.lineHeight >= t.font.size * 0.8) && t.lines === t.text.split("\n").filter((l) => l.trim() !== "").length;
   const textNode = (t, box, origin, inFlex, fill, at2, own2 = false, keep = false) => {
     stats.texts++;
     if (t.mixed) approx("mixed-inline", at2);
