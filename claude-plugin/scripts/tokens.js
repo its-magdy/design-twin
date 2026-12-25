@@ -3486,7 +3486,7 @@ function checkGenerated(ds, input, generated, cmd) {
   }
   const m = sourceLineOf(text);
   if (!m) {
-    console.error(`no designtwin-source line in '${generated}' \u2014 it was generated before the line existed, or by hand: regenerate once with ${cmd} <outDir> [the same flags], then --check works (--web never replaces a file without the line: move this one away first).`);
+    console.error(`no designtwin-source line in '${generated}' \u2014 it was generated before the line existed, or by hand: regenerate once with ${cmd} <outDir> [the same flags], then --check works (a file without the line is never replaced: move this one away first).`);
     return 2;
   }
   const now = catalogProvenance(ds);
@@ -3513,7 +3513,7 @@ function main(args) {
        [--native swiftui|compose|flutter|react-native] [--package <kotlin.package>] [--web tailwind] [--also-generic]
        With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to
        additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).
-       --web never replaces a theme.css that has no \`designtwin-source:\` line (a hand-written one): it writes nothing and exits 1.
+       A CSS / native file already there with no \`designtwin-source:\` line (a hand-written one) is never replaced: the run writes nothing and exits 1.
        Without a target flag, only the generic set is written (unchanged).
        --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects.
        Every CSS / native file it writes starts with a \`designtwin-source:\` line (input as <parent dir>/<name>, variable count, hash of its content;
@@ -3580,17 +3580,20 @@ ${USAGE}`);
     }
     return status;
   }
-  if (webFile !== void 0) {
-    const themeFile = path4.join(outDir, webFile), why = notOurs(themeFile);
-    if (why !== null) {
-      console.error(`error  --web ${web} would overwrite '${themeFile}': ${why}. Nothing was written. Pass another directory, or move that file away (or delete it, if it is an old generated one) and run this again.`);
-      return 1;
-    }
-  }
-  fs3.mkdirSync(outDir, { recursive: true });
   const hasTarget = web !== void 0 || native !== void 0;
   const writeGeneric = !hasTarget || alsoGeneric;
   const cssFiles = [...writeGeneric ? ["tokens.css"] : [], ...webFile !== void 0 ? [webFile] : []];
+  const nativeFile = PLATFORMS[platformOf(native) ?? ""]?.file;
+  const refused = [...cssFiles, ...nativeFile !== void 0 ? [nativeFile] : []].flatMap((name) => {
+    const file = path4.join(outDir, name), why = notOurs(file);
+    return why === null ? [] : [`error  this would overwrite '${file}': ${why}.`];
+  });
+  if (refused.length) {
+    refused.forEach((line) => console.error(line));
+    console.error(`Nothing was written. Pass another directory, or move ${refused.length > 1 ? "those files" : "that file"} away (or delete ${refused.length > 1 ? "them, if they are old generated ones" : "it, if it is an old generated one"}) and run this again.`);
+    return 1;
+  }
+  fs3.mkdirSync(outDir, { recursive: true });
   const { dtcg, css, tailwind, resolver, resolverFiles, warnings } = emitTokens(ds, { tailwind: web !== void 0, sources: sourcesOf(ds, input), cssFiles });
   const genericCount = Object.keys(resolverFiles).length;
   if (writeGeneric) {

@@ -167,8 +167,11 @@ list of merged PRs.
   `gapA` in both, not `gapA_1a2b3c4d`). The type names are the same as before. If your file has such collections,
   generate the native file again and fix the code that used a suffixed name or read a token from the other type. In an
   older export, a token that does not say which collection it is from stays in both types.
-- `tokens --web tailwind` no longer overwrites a `theme.css` you wrote yourself. When the file that is there has no
-  `designtwin-source:` line, it writes nothing at all, says why and exits 1. A generated `theme.css` is still replaced.
+- `tokens` no longer overwrites a `tokens.css`, a `theme.css` or a native file (`DesignTokens.swift`, `DesignTokens.kt`,
+  `design_tokens.dart`, `designTokens.ts`) you wrote yourself. When a file it would replace has no `designtwin-source:`
+  line, it writes nothing at all, names the file and exits 1. Generated files are still replaced, except those from
+  before that line existed: move or delete such a file once. The JSON files it writes have no such line and are replaced
+  as before.
 - Two ordinary collections with the same name are no longer one set in `tokens.resolver.json`. Each is a set of its own,
   with its own modes and default, called `Spacing (<key>)` as same-named brands are, in
   `tokens/spacing-<first 8 of the key>.json` (more of the key when two start alike). Before, one could get the other's
