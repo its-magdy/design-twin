@@ -527,7 +527,7 @@ const hideHtml = `<!doctype html><body><div id="x" style="color: rgb(1, 2, 3) !i
   // text the page wraps, then text whose lines come only from breaks (#327)
   `<section id="wraps" style="font:20px/24px Arial">` + WRAPS.join("") + BREAKS.join("") + `</section>` +
   `<section id="wraprun" style="font:20px/24px monospace;width:4ch">ABCD EFGH<br>IJKL<div>Block</div></section><section id="breakrun" style="font:20px/24px monospace;width:4ch">ABCD<br>IJKL<div>Block</div></section>` +
-  `<section id="log"><pre>${"a line of a log\n".repeat(200)}</pre></section>` +
+  `<section id="log"><pre style="white-space:pre-wrap">${"a line of a log\n".repeat(200)}</pre><pre>${"a line of a log\n".repeat(200)}</pre><pre>${"a line of a <b style='white-space:pre-wrap'>log</b>\n".repeat(200)}</pre></section>` +
   `<section id="icon">A&#xE000;B<div>Details</div></section></body>`;
 // code components (#187): by data-component (with data-props), and by a React dev build's fibers (made by hand here: a
 // forwardRef "Badge" around a function component "Inner", both first-host-wrapping the element; a lone "Widget")
@@ -731,8 +731,8 @@ async function hideRestores(): Promise<void> {
     const ofRun = (w: typeof run1): unknown => { const c = w.root?.children[0]; return c?.kind === "run" ? c.unwrapped === true : null; };
     check("…in a run beside a block too", ofRun(run1) === false && ofRun(run2) === true);
     const long = await pg.evaluate(walkCapture, { root: "#log", maxElements: 100 });
-    const log = long.root?.children[0];
-    check("a text too long to read character by character is not judged (it keeps its width)", log?.kind === "el" && log.text !== null && log.text.unwrapped === undefined);
+    const logs = (long.root?.children ?? []).map((c) => (c.kind === "el" && c.text ? c.text.unwrapped === true : null));
+    check(`a text too long to read character by character is not judged (it keeps its width), but for one the page never wraps (${JSON.stringify(logs)})`, same(logs, [false, true, false]));
     const icon = await pg.evaluate(walkCapture, { root: "#icon", maxElements: 100 });
     check("a private-use character (an icon font's glyph) in a run is not taken for a <br>", icon.root?.children[0]?.kind === "run" && icon.root.children[0].text === "A\uE000B");
     check(`…and an element of inline content only (one TEXT) carries its drawn characters, a <br> a line break (${JSON.stringify(inlText)})`, inlText === "ShownBack\nNext");
@@ -750,16 +750,17 @@ async function hideRestores(): Promise<void> {
       const w = await pg.evaluate(walkCapture, { root: "#split", maxElements: 100 });
       return { runs: w.root ? w.root.children.flatMap((c) => (c.kind === "run" ? [c.text] : [])) : [], reads: Number(await pg.evaluate("window.__reads")) };
     };
-    const flat = (s: string): string => s.replace(/\s+/g, " ").trim();
+    // a preformatted text's lines, without the spaces at their ends
+    const lined = (s: string): string => s.replace(/ *\n */g, "\n").trim();
     const afterBlock = await split(`<div>Head</div>${longLog("")}`, "white-space:pre");
-    check(`a long text below a block is not read character by character (${afterBlock.reads} reads)`, same(afterBlock.runs, [flat(longLog(""))]) && afterBlock.reads < 20);
+    check(`a long text below a block is not read character by character (${afterBlock.reads} reads)`, same(afterBlock.runs, [lined(longLog(""))]) && afterBlock.reads < 20);
     const returns = await split(`${svg} ${longLog("")}`, "white-space:pre");
-    check(`…one beside an icon is read up to the line that comes back to the edge (${returns.reads} reads)`, same(returns.runs, ["line 0 of a log", flat(longLog("").slice(16))]) && returns.reads < 40);
+    check(`…one beside an icon is read up to the line that comes back to the edge (${returns.reads} reads)`, same(returns.runs, ["line 0 of a log", lined(longLog("").slice(16))]) && returns.reads < 40);
     const oneLine = await split(`${svg} ${longLog("")}`, "white-space:nowrap");
-    check(`…one that stays on the icon's line is one text (${oneLine.reads} reads)`, same(oneLine.runs, [flat(longLog(""))]) && oneLine.reads < 60);
+    check(`…one that stays on the icon's line is one text (${oneLine.reads} reads)`, same(oneLine.runs, [longLog("").replace(/\s+/g, " ").trim()]) && oneLine.reads < 60);
     for (const [what, html] of [["indented lines beside an icon", `${svg} ${longLog("      ")}`], ["lines beside a tall float", `${tall}${longLog("")}`]] as const) {
       const r = await split(html, "white-space:pre");
-      check(`…${what} never come back: one text, a few reads a line (${r.reads} reads)`, r.runs.length === 1 && r.runs[0] === flat(longLog("")) && r.reads < 400 * 10);
+      check(`…${what} never come back: one text, a few reads a line (${r.reads} reads)`, r.runs.length === 1 && r.runs[0] === lined(longLog("")) && r.reads < 400 * 10);
     }
     // where the text is split stays the same (20px monospace: the icon and a space, then the words that fit)
     const cases: Array<[string, string, string, string, string[]]> = [
@@ -767,7 +768,7 @@ async function hideRestores(): Promise<void> {
       ["right-to-left", `${svg} \u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5<br>\u05d6\u05d7\u05d8 \u05d9\u05db\u05dc`, "white-space:nowrap", "rtl", ["\u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5", "\u05d6\u05d7\u05d8 \u05d9\u05db\u05dc"]],
       ["left-to-right words on a right-to-left line", `${svg} abc def ghi jkl`, "width:130px", "rtl", ["abc def", "ghi jkl"]],
       ["leading spaces", `${svg}      abc def ghi jkl`, "width:130px", "ltr", ["abc def", "ghi jkl"]],
-      ["leading spaces that show, a first line below that is indented", `${svg}  abc\n      def\n  ghi\njkl`, "white-space:pre", "ltr", ["abc def", "ghi jkl"]],
+      ["leading spaces that show, a first line below that is indented", `${svg}  abc\n      def\n  ghi\njkl`, "white-space:pre", "ltr", ["abc\ndef", "ghi\njkl"]],
       ["nested inline elements", `${svg}<b> <i>abc</i> <u>def <s>ghi</s></u></b> jkl`, "width:130px", "ltr", ["abc def", "ghi jkl"]],
       ["a first character that draws nothing", `${svg} \u200b<span>abc def ghi jkl</span>`, "width:130px", "ltr", ["\u200babc def", "ghi jkl"]],
       ["a first word drawn in no width at all (negative letter spacing)", `${svg}<span style="letter-spacing:-1em">Menu</span> abc def ghi jkl`, "width:130px;font-family:Arial", "ltr", ["Menu abc def ghi jkl"]],

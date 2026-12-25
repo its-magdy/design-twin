@@ -774,6 +774,7 @@ function walkCapture(input) {
     }
     return null;
   };
+  const keepsBreaks = (s) => /pre|break-spaces/.test(s.getPropertyValue("white-space"));
   const emptyLines = (nodes, style, range) => {
     let on = false, done = false, ended = false, open = 0, empty = 0, last = null;
     const ink = () => {
@@ -791,8 +792,7 @@ function walkCapture(input) {
         const starts = n === range.startContainer, ends = n === range.endContainer, v = n.nodeValue || "";
         if (starts) on = true;
         if (on) {
-          const white = s.getPropertyValue("white-space");
-          const breaks = /pre|break-spaces/.test(white), spaces = breaks && !/pre-line|preserve-breaks/.test(white);
+          const breaks = keepsBreaks(s), spaces = breaks && !/pre-line|preserve-breaks/.test(s.getPropertyValue("white-space"));
           const from = starts ? range.startOffset : 0, to = ends ? range.endOffset : v.length;
           for (let i = to - 1; i >= from; i--) if (/[^\s\p{Default_Ignorable_Code_Point}]/u.test(v[i] || "")) {
             last = { node: n, offset: i };
@@ -852,13 +852,17 @@ function walkCapture(input) {
   };
   const softWraps = (nodes, style) => {
     const all = nodes.map((n) => n.textContent || "").join("");
-    if (all.length > 2e3) return true;
+    if (all.length > 2e3) {
+      const canWrap = (s) => !/^pre$|nowrap/.test(s.getPropertyValue("white-space").trim());
+      const inside = nodes.flatMap((n) => n.nodeType === 1 ? [n, ...Array.from(n.querySelectorAll("*"))] : []);
+      return canWrap(style) || inside.some((e) => e.tagName.toLowerCase() === "slot" || canWrap(getComputedStyle(e)));
+    }
     const bidi = style.getPropertyValue("direction").trim() === "rtl" || /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(all);
     const range = document.createRange();
     let last = null, seen = false;
     const wraps = (n, s) => {
       if (n.nodeType === 3) {
-        const v = n.nodeValue || "", breaks = /pre|break-spaces/.test(s.getPropertyValue("white-space"));
+        const v = n.nodeValue || "", breaks = keepsBreaks(s);
         for (let i = 0; i < v.length; i++) {
           if (breaks && v[i] === "\n") last = null;
           if (!(v[i] || "").trim()) continue;
@@ -901,10 +905,10 @@ function walkCapture(input) {
     }
     return cut.passed === cut.before ? "" : v;
   };
-  const drawnChars = (n, shown, br) => {
+  const drawnChars = (n, shown, keeps, br) => {
     if (n.nodeType === 3) {
       const v = charsOf(n);
-      return shown ? v : "";
+      return !shown ? "" : keeps ? v.replace(/\n/g, br) : v;
     }
     if (n.nodeType !== 1) return "";
     const el = n;
@@ -912,7 +916,8 @@ function walkCapture(input) {
     if (s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0) return "";
     const own2 = visible(s);
     if (el.tagName.toLowerCase() === "br") return own2 ? br : "";
-    return Array.from(el.childNodes).map((c) => drawnChars(c, own2, br)).join("");
+    const breaks = keepsBreaks(s);
+    return Array.from(el.childNodes).map((c) => drawnChars(c, own2, breaks, br)).join("");
   };
   const hidesSome = (e) => Array.from(e.querySelectorAll("*")).some((c) => {
     const s = getComputedStyle(c);
@@ -920,7 +925,7 @@ function walkCapture(input) {
   });
   const BR = "\uFDD0";
   const broken = (s) => collapse(s).replace(/ ?\uFDD0 ?/g, "\n").trim();
-  const drawnText = (e) => broken(drawnChars(e, true, BR));
+  const drawnText = (e) => broken(drawnChars(e, true, false, BR));
   const transparent = (c) => c === "transparent" || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
   const drawsShadow = (v) => {
     const t = v.trim();
@@ -1397,9 +1402,9 @@ function walkCapture(input) {
     const own2 = getComputedStyle(e);
     const blank = (n) => n !== void 0 && n.nodeType === 3 && !(n.nodeValue || "").trim();
     const add = (nodes, from, before) => {
-      const runShown = visible(own2);
+      const runShown = visible(own2), keeps = keepsBreaks(own2);
       cut = from ? { ...from, before, passed: false } : null;
-      const text = broken(nodes.map((n) => drawnChars(n, runShown, BR)).join(""));
+      const text = broken(nodes.map((n) => drawnChars(n, runShown, keeps, BR)).join(""));
       cut = null;
       if (!text) return;
       const box = rangeBox(nodes, own2, from, before);
