@@ -6082,6 +6082,9 @@
             const fills = await simplifyFills(paints3);
             if (fills) r.fills = fills;
           }
+          const only2 = paints3.length === 1 ? paints3[0] : void 0;
+          const colour = only2 && only2.type === "SOLID" ? await resolveBoundMap(only2.boundVariables) : void 0;
+          if (colour && colour.color !== void 0) r.tokens = Object.assign({}, r.tokens, { fills: colour.color });
           if (wrapMixed && typeof s.textWrapStyle === "string" && s.textWrapStyle !== "AUTO") r.textWrap = lower(s.textWrapStyle);
           if (spacingMixed && typeof s.paragraphSpacing === "number" && s.paragraphSpacing) r.paragraphSpacing = s.paragraphSpacing;
           if (indentMixed && typeof s.paragraphIndent === "number" && s.paragraphIndent) r.paragraphIndent = s.paragraphIndent;

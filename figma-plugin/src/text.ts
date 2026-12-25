@@ -241,6 +241,10 @@ export async function serializeText(node: TextNode | TextPathNode | TextSublayer
           const fills = await simplifyFills(paints);
           if (fills) r.fills = fills;
         }
+        // The variable of a run's one solid is on the paint, not in the segment's `boundVariables` (seen live, #429).
+        const only = paints.length === 1 ? paints[0] : undefined;
+        const colour = only && only.type === "SOLID" ? await resolveBoundMap(only.boundVariables) : undefined;
+        if (colour && colour.color !== undefined) r.tokens = Object.assign({}, r.tokens, { fills: colour.color });
         // Same mapping as the node-level `font.textWrap`: lowercased, AUTO (the default) omitted.
         if (wrapMixed && typeof s.textWrapStyle === "string" && s.textWrapStyle !== "AUTO") r.textWrap = lower(s.textWrapStyle);
         // Same mapping as the node-level font.paragraphSpacing/paragraphIndent: 0 (the default) omitted.

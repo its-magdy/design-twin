@@ -56,6 +56,7 @@ export const cases: Case[] = [{
     scene.styles["S:old"] = { id: "S:old", name: "Old style" };
     const raw = await read(leftover("lo:6", two([grey], [grey]).map((s) => ({ ...s, fillStyleId: "" })), [bound(varA)], old));
     ok(`the old paint's variable and style are not the text's (${said([raw.tokens, raw.styles])})`, raw.tokens?.fills === undefined && raw.styles?.fill === undefined);
+    const nameA = must(scene.variables[must(varA, "a variable")], "it").name;
     const nameB = must(scene.variables[must(varB, "a second variable")], "it").name;
     const to = await read(leftover("lo:7", two([bound(varB)], [bound(varB)]).map((s) => ({ ...s, fillStyleId: "" })), [bound(varA)], old));
     ok(`the variable every part is bound to is (${said(to.tokens)})`, to.tokens?.fills === nameB && to.fills?.[0]?.tokens?.color === nameB);
@@ -63,12 +64,13 @@ export const cases: Case[] = [{
     const some = await read(leftover("lo:12", two([bound(varB)], [grey]), [bound(varA)], ranges)), none = await read(leftover("lo:13", two([grey], [grey]), [bound(varA)], ranges));
     // two new colours: Figma answers figma.mixed, and still names the old variable, or one part's (seen live, both)
     const mixedOld = await read({ ...text("lo:14", two([grey], [red])), ...old }), half = await read({ ...text("lo:15", two([bound(varA)], [red])), ...old });
-    ok(`parts in different colours: the layer names no variable, the bound run its own (${said([mixedOld.tokens, half.tokens])})`, mixedOld.fills === undefined && mixedOld.tokens === undefined && half.tokens === undefined && half.runs?.[0]?.fills === undefined && half.runs?.length === 2);
+    ok(`parts in different colours: the layer names no variable, the bound run its own (${said([mixedOld.tokens, half.tokens])})`, mixedOld.fills === undefined && mixedOld.tokens === undefined && half.tokens === undefined && half.runs?.[0]?.tokens?.fills === nameA && half.runs[0].fills === undefined && half.runs[1]?.tokens === undefined);
+    const each = await read(text("lo:16", two([bound(varA)], [bound(varB)])));
+    ok(`parts bound to two variables: each run names its own (${said(each.runs?.map((r) => r.tokens))})`, said(each.runs?.map((r) => r.tokens)) === said([{ fills: nameA }, { fills: nameB }]));
     ok(`a range variable no part is bound to any more is left out (${said([some.tokens, none.tokens])})`, said(some.tokens) === said({ textRangeFills: nameB }) && none.tokens === undefined);
 
     // parts that differ only in weight keep the layer's own paint, variable and style
     const kept = await read(leftover("lo:8", two([bound(varA)], [bound(varA)]).map((s) => ({ ...s, fillStyleId: "S:old" })), [bound(varA)], old));
-    const nameA = must(scene.variables[must(varA, "a variable")], "it").name;
     ok(`one colour with a bold word: paint, variable and style stay (${said([kept.fills, kept.tokens, kept.styles])})`,
       kept.fills?.[0]?.tokens?.color === nameA && kept.tokens?.fills === nameA && kept.styles?.fill === "Old style" && kept.runs?.length === 2);
     const hid = await read(leftover("lo:9", two([black, solid(1, 0, 0, { visible: false })], [black]), [black]));
