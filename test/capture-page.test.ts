@@ -763,7 +763,8 @@ async function hideRestores(): Promise<void> {
     }
     // where the text is split stays the same (20px monospace: the icon and a space, then the words that fit)
     const cases: Array<[string, string, string, string, string[]]> = [
-      ["right-to-left", `${svg} \u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5 \u05d6\u05d7\u05d8 \u05d9\u05db\u05dc`, "width:130px", "rtl", ["\u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5", "\u05d6\u05d7\u05d8 \u05d9\u05db\u05dc"]],
+      // (Hebrew comes from another font, of another width on each system: a <br> ends its line, not the box)
+      ["right-to-left", `${svg} \u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5<br>\u05d6\u05d7\u05d8 \u05d9\u05db\u05dc`, "white-space:nowrap", "rtl", ["\u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5", "\u05d6\u05d7\u05d8 \u05d9\u05db\u05dc"]],
       ["left-to-right words on a right-to-left line", `${svg} abc def ghi jkl`, "width:130px", "rtl", ["abc def", "ghi jkl"]],
       ["leading spaces", `${svg}      abc def ghi jkl`, "width:130px", "ltr", ["abc def", "ghi jkl"]],
       ["leading spaces that show, a first line below that is indented", `${svg}  abc\n      def\n  ghi\njkl`, "white-space:pre", "ltr", ["abc def", "ghi jkl"]],
