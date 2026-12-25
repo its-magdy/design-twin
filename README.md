@@ -82,9 +82,10 @@ the app you are building.
 
 Something not working? `dtwin doctor` checks every piece and prints the next step for each failure, and
 `/designtwin:help` covers the rest. When doctor can reach a running `dtwin serve` or Claude Code's MCP server, it
-asks that about the plugin. If the port is taken and it can't reach either, it skips the plugin check and says so. To check a
-web build against the design afterwards, `/designtwin:verify` needs your dev server running and Playwright in the
-project (it asks before installing anything).
+asks that about the plugin. If the port is taken and it can't reach either, it skips the plugin check and says so.
+
+To check a web build against the design afterwards, `/designtwin:verify` needs your dev server running and Playwright
+in the project (it asks before installing anything).
 
 Other install routes (npm, a clone), what `dtwin init` writes, the steps an agent can run for you, and
 upgrading are in [`docs/setup.md`](docs/setup.md).
