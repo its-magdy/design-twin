@@ -129,6 +129,9 @@ list of merged PRs.
     page's own `index.json` has its page's. A page that is pulled again has only what that pull read: to keep its
     measurements, pull it with `--measurements` again. Update the Figma plugin and
     the CLI together. (#325)
+  - `pageSettings` no longer lists a page only because its prototype background is the transparent one every new page has.
+    A background bound to a variable is now listed even when its colour is a default. `#1e1e1e` stays listed: a file made
+    in Figma's dark theme starts on it, and Figma reports a page set to it the same way. Update the Figma plugin. (#369)
   - Two pages whose names become the same directory (names in a non-Latin script, or names that differ only by case) each
     get their own, on later pulls too. Before, the second page's index replaced the first's.
   - Two pulls at once take turns writing, so neither loses index rows or variables.

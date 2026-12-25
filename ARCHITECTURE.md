@@ -328,7 +328,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   `values`/`themes` blob (compressed and chunked) is not decoded.
 - **Handoff and file facts:** dev resources (`getDevResourcesAsync`, batched once per root), annotations
   (with `categoryId` and its `category` label, read once per run), export settings, `documentColorProfile`, per-page `layersDoc.pageSettings`
-  (backgrounds), and index entries carry `nodes`/`bytes` so a consumer knows a layer file's size before
+  (canvas and prototype backgrounds bound to a variable, or not a light or unset default; `#1e1e1e`, where a file made in Figma's dark
+  theme starts, is listed because Figma reports a page set to it the same way), and index entries carry `nodes`/`bytes` so a consumer knows a layer file's size before
   opening it.
 - **Diagnostics:** every export doc carries a `manifest` (`nodes`/`skipped`/`truncated`/`unreadable`/
   `assetsFailed`/`warnings[]`), so truncation is never silent; warnings aggregate by kind (one line with up to 10 example

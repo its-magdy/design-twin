@@ -8050,17 +8050,22 @@
     return o;
   }
   var DEFAULT_PAGE_BG = ["#ffffff", "#f5f5f5", "#e5e5e5"];
-  function isDefaultBg(f) {
-    if (!f) return true;
-    const only = f[0];
-    return f.length === 1 && only !== void 0 && only.type === "solid" && DEFAULT_PAGE_BG.indexOf(only.color) !== -1;
+  function isDefaultBg(paints3) {
+    const shown4 = paints3.filter((p) => p.visible !== false);
+    const only = shown4[0];
+    return shown4.length === 1 && only !== void 0 && only.type === "SOLID" && !(only.boundVariables && only.boundVariables.color) && DEFAULT_PAGE_BG.indexOf(solidHex(only)) !== -1;
+  }
+  function isUnsetPrototypeBg(paints3) {
+    const only = paints3[0];
+    return paints3.length === 1 && only !== void 0 && only.type === "SOLID" && only.opacity === 0 && !(only.boundVariables && only.boundVariables.color) && only.color.r === 0 && only.color.g === 0 && only.color.b === 0;
   }
   async function pageBackground(page) {
     const out = {};
-    const bg = await simplifyFills(page.backgrounds);
-    if (bg && !isDefaultBg(bg)) out.background = bg;
-    const proto = await simplifyFills(page.prototypeBackgrounds);
-    if (proto && !isDefaultBg(proto)) out.prototypeBackground = proto;
+    const { backgrounds, prototypeBackgrounds } = page;
+    const bg = await simplifyFills(backgrounds);
+    if (bg && !isDefaultBg(backgrounds)) out.background = bg;
+    const proto = await simplifyFills(prototypeBackgrounds);
+    if (proto && !isDefaultBg(prototypeBackgrounds) && !isUnsetPrototypeBg(prototypeBackgrounds)) out.prototypeBackground = proto;
     return nonEmpty(out);
   }
   function countNodes(tree) {
