@@ -183,31 +183,39 @@ export function walkCapture(input: WalkInput): WalkOutput {
     for (let n: PageNode | null | undefined = a; n; n = n === b ? null : back ? n.previousSibling : n.nextSibling) { const t = into(n, true); if (t) return t; }
     return null;
   };
-  // The empty lines between the drawn characters of a range that starts and ends in the text of `nodes`: a line break (a
-  // <br>, a newline that shows) right after another. An empty line has no width, so linesOf does not see it. Read from the
-  // characters, with no layout query: a big inline font or a tight line height makes the boxes of two lines overlap. A line
-  // of spaces that show (a no-break space, a space in preformatted text) has a width, one of zero-width characters has none;
-  // a <br> has one where line-clamp puts its ellipsis on the empty line.
-  const NO_WIDTH = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
-  const emptyLines = (nodes: readonly PageNode[], style: PageStyle, range: PageRange): number => {
+  // The lines of a range over the text of `nodes`: those its characters are on, and the empty ones between them (a line
+  // break — a <br>, a newline that shows — right after another), which have no width. The empty ones are read from the
+  // characters: a big inline font or a tight line height makes the boxes of two lines overlap. A line of spaces that show
+  // (a no-break space, a space in preformatted text) has a width, one of zero-width characters has none. Only the text's
+  // boxes count: an inline element's own (an icon font's ::before, padding) or a <br>'s (the ellipsis of a line-clamp) can
+  // be on an empty line, and would make it two. Text that goes back up, or on beside a line that ended, is in columns:
+  // lines beside each other are one there, and its empty ones are not added.
+  const textLines = (nodes: readonly PageNode[], style: PageStyle, range: PageRange): number => {
+    const part = document.createRange(), rects: PageRect[] = [];
     // `ended`: the last thing read was a line break; `open`: empty lines since the last character
-    let on = false, done = false, ended = false, open = 0, empty = 0;
+    let on = range.startContainer.nodeType !== 3, done = false, ended = false, open = 0, empty = 0, columns = false;
     const ink = (): void => { empty += open; open = 0; ended = false; };
-    const lineBreak = (br: PageElement | null): void => {
-      if (ended && !(br && Array.from(br.getClientRects()).some((r) => r.width > 0))) open++;
-      ended = true;
-    };
+    const lineBreak = (): void => { if (ended) open++; ended = true; };
     const walk = (n: PageNode, s: PageStyle): void => {
       if (done) return;
       if (n.nodeType === 3) {
-        const starts = n === range.startContainer, ends = n === range.endContainer;
+        const starts = n === range.startContainer, ends = n === range.endContainer, v = n.nodeValue || "";
         if (starts) on = true;
         if (on) {
-          const white = s.getPropertyValue("white-space").trim(), v = n.nodeValue || "";
-          const breaking = /pre|break-spaces/.test(white), spaces = breaking && white !== "pre-line";
-          const part = v.slice(starts ? range.startOffset : 0, ends ? range.endOffset : v.length).replace(NO_WIDTH, "");
-          (breaking ? part.split("\n") : [part]).forEach((line, i) => {
-            if (i > 0) lineBreak(null);
+          const from = starts ? range.startOffset : 0, to = ends ? range.endOffset : v.length;
+          part.setStart(n, from);
+          part.setEnd(n, to);
+          for (const r of Array.from(part.getClientRects())) {
+            const p = rects[rects.length - 1];
+            if (!(r.width > 0 && r.height > 0)) continue;
+            if (p && (r.bottom <= p.top || (ended && r.top <= p.top && (r.left >= p.right || r.right <= p.left)))) columns = true;
+            rects.push(r);
+          }
+          const white = s.getPropertyValue("white-space");
+          const breaks = /pre|break-spaces/.test(white), spaces = breaks && !/pre-line|preserve-breaks/.test(white);
+          const text = v.slice(from, to).replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+          (breaks ? text.split("\n") : [text]).forEach((line, i) => {
+            if (i > 0) lineBreak();
             if (spaces ? line !== "" : /[^ \t\n\r\f]/.test(line)) ink();
           });
         }
@@ -217,11 +225,11 @@ export function walkCapture(input: WalkInput): WalkOutput {
       if (n.nodeType !== 1) return;
       const e = n as PageElement, own = getComputedStyle(e);
       if (own.getPropertyValue("display").trim() === "none") return;
-      if (e.tagName.toLowerCase() === "br") { if (on) lineBreak(e); return; }
+      if (e.tagName.toLowerCase() === "br") { if (on) lineBreak(); return; }
       for (const c of Array.from(e.childNodes)) walk(c, own);
     };
     for (const n of nodes) walk(n, style);
-    return empty;
+    return linesOf(rects) + (columns ? 0 : empty);
   };
   // a Range over `nodes` (siblings, `style` their parent's): its box and its lines, the empty ones between them too
   // (`at`: only the part before, or from, that place)
@@ -239,7 +247,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     else if (at) range.setStart(at.node, at.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
-    return { rect: pageRect(r), lines: linesOf(range.getClientRects()) + emptyLines(nodes, style, range) };
+    return { rect: pageRect(r), lines: textLines(nodes, style, range) };
   };
   // Whether the page wrapped a line of `nodes` itself. Between two line breaks (a <br>, a newline that shows) a text only
   // moves on: a character on another height that starts back over the one before it, or wholly above it (the next column),

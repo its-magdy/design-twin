@@ -774,29 +774,38 @@ function walkCapture(input) {
     }
     return null;
   };
-  const NO_WIDTH = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
-  const emptyLines = (nodes, style, range) => {
-    let on = false, done = false, ended = false, open = 0, empty = 0;
+  const textLines = (nodes, style, range) => {
+    const part = document.createRange(), rects = [];
+    let on = range.startContainer.nodeType !== 3, done = false, ended = false, open = 0, empty = 0, columns = false;
     const ink = () => {
       empty += open;
       open = 0;
       ended = false;
     };
-    const lineBreak = (br) => {
-      if (ended && !(br && Array.from(br.getClientRects()).some((r) => r.width > 0))) open++;
+    const lineBreak = () => {
+      if (ended) open++;
       ended = true;
     };
     const walk = (n, s) => {
       if (done) return;
       if (n.nodeType === 3) {
-        const starts = n === range.startContainer, ends = n === range.endContainer;
+        const starts = n === range.startContainer, ends = n === range.endContainer, v = n.nodeValue || "";
         if (starts) on = true;
         if (on) {
-          const white = s.getPropertyValue("white-space").trim(), v = n.nodeValue || "";
-          const breaking = /pre|break-spaces/.test(white), spaces = breaking && white !== "pre-line";
-          const part = v.slice(starts ? range.startOffset : 0, ends ? range.endOffset : v.length).replace(NO_WIDTH, "");
-          (breaking ? part.split("\n") : [part]).forEach((line, i) => {
-            if (i > 0) lineBreak(null);
+          const from = starts ? range.startOffset : 0, to = ends ? range.endOffset : v.length;
+          part.setStart(n, from);
+          part.setEnd(n, to);
+          for (const r of Array.from(part.getClientRects())) {
+            const p = rects[rects.length - 1];
+            if (!(r.width > 0 && r.height > 0)) continue;
+            if (p && (r.bottom <= p.top || ended && r.top <= p.top && (r.left >= p.right || r.right <= p.left))) columns = true;
+            rects.push(r);
+          }
+          const white = s.getPropertyValue("white-space");
+          const breaks = /pre|break-spaces/.test(white), spaces = breaks && !/pre-line|preserve-breaks/.test(white);
+          const text = v.slice(from, to).replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+          (breaks ? text.split("\n") : [text]).forEach((line, i) => {
+            if (i > 0) lineBreak();
             if (spaces ? line !== "" : /[^ \t\n\r\f]/.test(line)) ink();
           });
         }
@@ -807,13 +816,13 @@ function walkCapture(input) {
       const e = n, own2 = getComputedStyle(e);
       if (own2.getPropertyValue("display").trim() === "none") return;
       if (e.tagName.toLowerCase() === "br") {
-        if (on) lineBreak(e);
+        if (on) lineBreak();
         return;
       }
       for (const c of Array.from(e.childNodes)) walk(c, own2);
     };
     for (const n of nodes) walk(n, style);
-    return empty;
+    return linesOf(rects) + (columns ? 0 : empty);
   };
   const rangeBox = (nodes, style, at2 = null, before = false) => {
     const first = nodes[0], last = nodes[nodes.length - 1];
@@ -828,7 +837,7 @@ function walkCapture(input) {
     else if (at2) range.setStart(at2.node, at2.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
-    return { rect: pageRect(r), lines: linesOf(range.getClientRects()) + emptyLines(nodes, style, range) };
+    return { rect: pageRect(r), lines: textLines(nodes, style, range) };
   };
   const softWraps = (nodes, style) => {
     const all = nodes.map((n) => n.textContent || "").join("");

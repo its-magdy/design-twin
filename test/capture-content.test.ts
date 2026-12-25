@@ -172,6 +172,14 @@ async function cases(browser: Browser): Promise<void> {
         ["centred by a table cell", `<table style="border-collapse:collapse"><tr><td style="${M}width:100px;height:120px;padding:0">WX<br><br>YZ</td></tr></table>`, "WX\n\nYZ", 24, 72],
         ["before a block", `<section style="${M}">WX<br><br>YZ<div>Bl</div></section>`, "WX\n\nYZ", 0, 72],
         ["under an icon's line", `<section style="${M}width:200px"><svg width="20" height="24" style="vertical-align:top"></svg> AB<br>CD<br><br>EF</section>`, "CD\n\nEF", 24, 72],
+        ["a line of a variation selector", p("WX<br>&#xFE0F;<br>YZ"), "WX\n\ufe0f\nYZ", 0, 72],
+        ["spaces dropped, line breaks kept", p("WX\n  \nYZ", "white-space-collapse:preserve-breaks;text-wrap:nowrap"), "WX\n\nYZ", 0, 72],
+        // a line with an inline element's own box on it, but no text, is one line, not two
+        ["one with an icon font's glyph on it", p("WX<br><i class=\"glyph\"></i><br>YZ"), "WX\n\nYZ", 0, 72],
+        ["one with a padded element on it", p("WX<br><span style=\"padding:0 6px\"></span><br>YZ"), "WX\n\nYZ", 0, 72],
+        ["one with a padded element around its <br>, centred by a button", `<button style="${BOX}">WX<br><span style="padding:0 5px"><br></span>YZ</button>`, "WX\n\nYZ", 24, 72],
+        ["one with a glyph on it, before a block", `<section style="${M}">WX<br><i class="glyph"></i><br>YZ<div>Bl</div></section>`, "WX\n\nYZ", 0, 72],
+        ["one in columns: the box as it is", p("WX<br><br>YZ<br>AB", "columns:2;width:200px"), "WX\n\nYZ\nAB", 0, 48],
         // no more lines than there are: these were right before, and stay so
         ["none: a <br> alone", p("WXYZ<br>EFGH"), "WXYZ\nEFGH", 0, 48],
         ["none: a <br> at the end", p("WXYZ<br>"), "WXYZ", 0, 24],
@@ -183,9 +191,9 @@ async function cases(browser: Browser): Promise<void> {
         ["none: …with a <br> at its end", `<button style="${BOX}">WXYZ<br></button>`, "WXYZ", 48, 24],
         ["none: two lines centred by a button", `<button style="${BOX}">WX<br>YZ</button>`, "WX\nYZ", 36, 48],
       ];
-      const r = await capture(rows.map(([, html], i) => `<div style="position:absolute;left:0;top:${i * 200}px">${html}</div>`).join(""));
+      const r = await capture(rows.map(([, html], i) => `<div style="position:absolute;left:0;top:${i * 200}px">${html}</div>`).join(""), ".glyph::before { content: '*'; }");
       for (const [i, [what, , t, y, h]] of rows.entries()) {
-        const hit = all(r).find((q) => q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 && (q.n.text ?? "").replace(/[ \u00a0]+/g, "") === t.replace(/[ \u00a0]+/g, ""));
+        const hit = all(r).find((q) => q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 && (q.n.text ?? "").replace(/[ \u00a0]+/g, "") === t.replace(/\u00a0/g, ""));
         const got = [hit?.y === null || hit?.y === undefined ? null : hit.y - i * 200, hit?.n.box?.h];
         check(`${what}: y ${y}, ${h} px tall (${JSON.stringify(got)})`, near(got[0] ?? undefined, y, 1) && got[1] === h);
       }
