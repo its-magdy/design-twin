@@ -224,7 +224,8 @@ screens.
     Which child is which (#285, `bridge/src/tree-match.ts`): by `handle`, by a name only one child on each side has, by an
     identical spec, then between those by the in-order pairing with the most in common — words first, fields where there
     are none; place alone decides only when nothing else does. Each layer is read once per re-send, and a whole subtree is
-    compared by a short id from one table for the old and the new tree (#416). The plugin marks the layers the designer changed by hand
+    compared by a short id from one table for the old and the new tree (#416). Two rows are compared once per frame, their
+    letter pairs as sets of numbers, 32 at a time (#421). The plugin marks the layers the designer changed by hand
     (`hand-edits.ts`: words, colour, name, opacity, visibility, as far as the stored spec tells): a pairing that is no better than another is
     refused when one of them is involved, since their edit could land on the wrong layer, and the error gives the way
     out (the same spec with handles, then the new one). A lone child whose words all changed is taken as the same layer,

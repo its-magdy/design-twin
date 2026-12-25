@@ -9,7 +9,7 @@ import { check, report } from "./assert.ts";
 import { loadSpecFiles, MAX_SPEC_FILE_BYTES } from "../bridge/src/spec-file.ts";
 import { checkPatch } from "../bridge/src/patch-spec.ts";
 import { canonical, ownSpec, planUpdate, type OldNode } from "../bridge/src/tree-diff.ts";
-import { matcher } from "../bridge/src/tree-match.ts";
+import { matchChildren, matcher } from "../bridge/src/tree-match.ts";
 import { MAX_KEY_LENGTH, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { writeOpError, writeOpPreview } from "../bridge/src/commands.ts";
@@ -372,6 +372,59 @@ console.log("\nmany frames nested in each other (#416):");
   for (let i = 0; i < 600; i++) { const s = make(4); if (i % 2) seeNew(s); else seeOld(old(s), s); }
   check(`${seen} random layers, ${alike} of them like an earlier one: the same id exactly when they are the same`, wrong === 0 && alike > 100 && byId.size > 100);
   check(`…each read once, however many frames it is in (${reads})`, reads === seen);
+}
+
+console.log("\nhundreds of rows with no name, every one reworded (#421):");
+{
+  let seed = 421;
+  const random = (n: number): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor((seed / 4294967296) * n); };
+  const word = (): string => Array.from({ length: 3 + random(6) }, () => String.fromCharCode(97 + random(26))).join("");
+  const words = (length: number): string => { let s = word(); while (s.length < length) s += " " + word(); return s; };
+  const fieldsOf = (s: TreeNodeSpec): Record<string, unknown> => ownSpec(s) as Record<string, unknown>;
+  const ROWS = 200;
+  const was = Array.from({ length: ROWS }, () => words(200));
+  const olds = (edited: readonly number[]): Array<OldNode<string>> => was.map((text, i) => ({ ...old({ text }, String(i)), ...(edited.includes(i) ? { edited: true } : {}) }));
+  const reworded = was.map((text): TreeNodeSpec => ({ text: text + " " + word() }));
+
+  // Counted, not timed: a pair of rows is compared once, however many of the steps ask about it.
+  const inOrder = matcher(fieldsOf, canonical);
+  const every = matchChildren(olds(was.map((_, i) => i)), reworded, inOrder);
+  check("each row reworded, all changed by hand: every one is matched with its own", every.unsure.length + every.byPlace.length === 0 && every.pairs.every((p, i) => p?.ref === String(i)));
+  check(`…each pair of rows compared once at most (${inOrder.work.texts} texts, ${inOrder.work.fields} fields, ${ROWS * ROWS} pairs)`,
+    inOrder.work.texts > 0 && inOrder.work.texts <= ROWS * ROWS && inOrder.work.fields <= ROWS * ROWS);
+  // The first row, kept as it was, is now the last: no other can be matched in order around it, so all go to the last step,
+  // for layers moved and changed at once.
+  const past = matcher(fieldsOf, canonical);
+  const moved = matchChildren(olds([]), [...reworded.slice(1), { text: was[0] as string }], past);
+  check("each row reworded and moved past one that was not: every one is found again", moved.unsure.length === 0 && moved.pairs.every((p, i) => p?.ref === String((i + 1) % ROWS)));
+  check(`…each pair of rows compared once at most there too (${past.work.texts} texts)`, past.work.texts > 0 && past.work.texts <= ROWS * ROWS);
+
+  // What two texts share is the letter pairs of one that the other has too, each as often as both have it. The matcher counts
+  // them another way, which must come to exactly the same number: another number could be another match.
+  const slow = (a: string, b: string): number => {
+    const pairsOf = (text: string): string[] => { const t = " " + text.toLowerCase().replace(/\s+/g, " ").trim() + " "; return t.length < 3 ? [] : Array.from({ length: t.length - 1 }, (_, i) => t.slice(i, i + 2)); };
+    const x = pairsOf(a.slice(0, 2000)), y = pairsOf(b.slice(0, 2000)), all = x.length + y.length;
+    if (!x.length || !y.length) return 0;
+    const left = new Map<string, number>();
+    for (const p of y) left.set(p, (left.get(p) ?? 0) + 1);
+    let n = 0;
+    for (const p of x) { const k = left.get(p) ?? 0; if (k > 0) { n++; left.set(p, k - 1); } }
+    return (2 * n) / all < 0.35 ? 0 : (2 * n) / all;
+  };
+  const some = ["", " ", "a", "A", "aaaaaaaa", "the", "then", "日本語", "\u{1F600}", "\u0130", "Total", "total 12", "a\nb"];
+  const texts = ["a".repeat(3000), "ab".repeat(700), "\u0130".repeat(1999), words(2500)]
+    .concat(Array.from({ length: 80 }, () => Array.from({ length: random(9) }, () => some[random(some.length)]).join(random(4) ? " " : "")), Array.from({ length: 10 }, () => words(150)));
+  const m = matcher(fieldsOf, canonical);
+  let wrong = 0, share = 0, none = 0;
+  // Each text is read as it is first needed, so new letter pairs come up while others are being compared.
+  for (const a of texts) for (const b of texts) {
+    const got = m.shared(m.ofNew({ text: a }).side, m.ofNew({ text: b }).side), want = slow(a, b);
+    if (got !== want) wrong++;
+    if (want) share++; else none++;
+  }
+  check(`what ${share + none} pairs of texts share is counted exactly (${share} share some)`, wrong === 0 && share > 500 && none > 500);
+  const long = m.ofNew({ text: words(2000) }).side;
+  check(`…with far fewer steps than letters (${long.words.ids.length} for ${long.count})`, long.words.ids.length * 4 < long.count);
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

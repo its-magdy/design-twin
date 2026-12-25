@@ -4943,7 +4943,7 @@
     named3.forEach((n, name) => {
       if (n > 1) known.add(name);
     });
-    const shared2 = (c) => known.has(c.name) || (local.get(c.name) || 0) > (readOr(() => c.remote, false) ? 0 : 1);
+    const shared = (c) => known.has(c.name) || (local.get(c.name) || 0) > (readOr(() => c.remote, false) ? 0 : 1);
     for (const { collectionId, modeId, c } of read) {
       if (!c || !Array.isArray(c.modes)) {
         out[collectionId] = modeId;
@@ -4951,7 +4951,7 @@
       }
       if (skipSingleMode && c.modes.length <= 1) continue;
       const m = c.modes.find((x) => x.modeId === modeId);
-      out[shared2(c) ? sharedCollectionName(c.name, c.key || collectionId) : c.name] = m ? m.name : modeId;
+      out[shared(c) ? sharedCollectionName(c.name, c.key || collectionId) : c.name] = m ? m.name : modeId;
     }
     return nonEmpty(out);
   }
@@ -9059,6 +9059,10 @@
 
   // ../bridge/src/tree-match.ts
   var editedIn = (o) => o.edited === true || o.children.some(editedIn);
+  var listed = (of) => {
+    const ids = Int32Array.from(of.keys()).sort();
+    return { ids, values: ids.map((id) => of.get(id)) };
+  };
   var kindOf = (s) => nodeKind(s) || "FRAME";
   var MAX_WORDS = 2e3;
   function wordsOf(s, kids2) {
@@ -9071,33 +9075,48 @@
     }
     return own4.concat(kids2).filter((x) => x !== "").join(" ").slice(0, MAX_WORDS);
   }
-  function bigrams(text) {
+  function bigrams(text, idOf2) {
     const t = " " + text.toLowerCase().replace(/\s+/g, " ").trim() + " ";
-    const words3 = /* @__PURE__ */ new Map();
-    if (t.length < 3) return { words: words3, count: 0 };
+    const bits = /* @__PURE__ */ new Map();
+    if (t.length < 3) return { words: listed(bits), count: 0 };
+    const times = /* @__PURE__ */ new Map();
     for (let i = 0; i + 1 < t.length; i++) {
-      const b = t.slice(i, i + 2);
-      words3.set(b, (words3.get(b) || 0) + 1);
+      const pair = t.charCodeAt(i) * 65536 + t.charCodeAt(i + 1), nth = times.get(pair) || 0;
+      times.set(pair, nth + 1);
+      const id = idOf2(pair * MAX_TIMES + nth);
+      bits.set(id >>> 5, (bits.get(id >>> 5) || 0) | 1 << (id & 31));
     }
-    return { words: words3, count: t.length - 1 };
+    return { words: listed(bits), count: t.length - 1 };
+  }
+  var MAX_TIMES = 8192;
+  function ones(x) {
+    x -= x >>> 1 & 1431655765;
+    x = (x & 858993459) + (x >>> 2 & 858993459);
+    return Math.imul(x + (x >>> 4) & 252645135, 16843009) >>> 24;
+  }
+  function numbered() {
+    const ids = /* @__PURE__ */ new Map();
+    return { idOf(x) {
+      let i = ids.get(x);
+      if (i === void 0) {
+        i = ids.size;
+        ids.set(x, i);
+      }
+      return i;
+    }, size: () => ids.size };
   }
   function matcher(fieldsOf, say2) {
-    const ids = /* @__PURE__ */ new Map();
-    const idOf2 = (text) => {
-      let x = ids.get(text);
-      if (x === void 0) {
-        x = ids.size;
-        ids.set(text, x);
-      }
-      return x;
-    };
+    const { idOf: idOf2 } = numbered();
+    const letters = numbered(), names = numbered(), values2 = numbered();
     const side2 = (s, kids2, said2) => {
       const f = fieldsOf(s);
       const fields2 = /* @__PURE__ */ new Map();
       for (const k of Object.keys(f)) if (f[k] !== void 0) fields2.set(k, say2(f[k]));
       const text = wordsOf(s, said2);
       const whole3 = idOf2(JSON.stringify([kindOf(s), [...fields2].sort((a, b) => a[0] < b[0] ? -1 : 1), say2(s.propRefs), kids2.map((k) => k.whole)]));
-      return { side: { spec: s, kind: kindOf(s), fields: fields2, whole: whole3, ...bigrams(text) }, text };
+      const byId = /* @__PURE__ */ new Map();
+      fields2.forEach((v, k) => byId.set(names.idOf(k), values2.idOf(v)));
+      return { side: { spec: s, kind: kindOf(s), fields: listed(byId), whole: whole3, ...bigrams(text, letters.idOf) }, text };
     };
     const read = /* @__PURE__ */ new Map();
     const once = (n, make) => {
@@ -9111,27 +9130,89 @@
     const over = (s, kids2) => side2(s, kids2.map((k) => k.side), kids2.map((k) => k.text));
     const ofNew = (s) => once(s, () => over(s, (s.children || []).map(ofNew)));
     const ofOld = (o) => once(o, () => over(o.spec, o.children.map((c) => ofOld(c))));
-    return { ofNew, ofOld };
+    let bits = new Int32Array(0), held2 = null;
+    const hold2 = (s) => {
+      if (held2 === s) return;
+      if (bits.length * 32 < letters.size()) bits = new Int32Array((letters.size() >>> 4) + 1);
+      else if (held2) for (const at3 of held2.words.ids) bits[at3] = 0;
+      s.words.ids.forEach((at3, k) => {
+        bits[at3] = s.words.values[k];
+      });
+      held2 = s;
+    };
+    const shared = (a, b) => {
+      const all = a.count + b.count;
+      if (!a.count || !b.count || 2 * Math.min(a.count, b.count) / all < COMMON) return 0;
+      hold2(a);
+      work2.texts++;
+      const { ids, values: values3 } = b.words;
+      let n = 0;
+      for (let k = 0; k < ids.length; k++) {
+        const both = bits[ids[k]] & values3[k];
+        if (both) n += ones(both);
+      }
+      const s = 2 * n / all;
+      return s < COMMON ? 0 : s;
+    };
+    const work2 = { texts: 0, fields: 0 };
+    return { ofNew, ofOld, shared, alike: (a, b) => {
+      work2.fields++;
+      return alike(a, b);
+    }, work: work2 };
   }
-  function shared(a, b) {
-    if (!a.count || !b.count) return 0;
-    let n = 0;
-    for (const [w, k] of a.words) n += Math.min(k, b.words.get(w) || 0);
-    const s = 2 * n / (a.count + b.count);
-    return s < 0.35 ? 0 : s;
-  }
+  var COMMON = 0.35;
   function alike(a, b) {
-    const keys2 = /* @__PURE__ */ new Set([...a.fields.keys(), ...b.fields.keys()]);
-    if (!keys2.size) return 1;
-    let n = 0;
-    for (const k of keys2) if (a.fields.get(k) === b.fields.get(k)) n++;
-    return n / keys2.size;
+    const p = a.fields, q = b.fields;
+    let same3 = 0, both = 0;
+    for (let i = 0, j = 0; i < p.ids.length && j < q.ids.length; ) {
+      const x = p.ids[i], y = q.ids[j];
+      if (x === y) {
+        both++;
+        if (p.values[i] === q.values[j]) same3++;
+        i++;
+        j++;
+      } else if (x < y) i++;
+      else j++;
+    }
+    const all = p.ids.length + q.ids.length - both;
+    return all ? same3 / all : 1;
   }
-  function score(o, n) {
-    if (o.spec.name !== void 0 && n.spec.name !== void 0 && o.spec.name !== n.spec.name) return null;
-    if (o.kind !== n.kind) return 0.1;
-    const f = alike(o, n);
-    return 1 + 4 * (o.count || n.count ? shared(o, n) : f) + 0.5 * f;
+  function comparer(O, N, cols, m) {
+    const table = (of) => {
+      const rows = /* @__PURE__ */ new Map();
+      return (i, j) => {
+        let r = rows.get(i);
+        if (r === void 0) {
+          r = new Float64Array(cols).fill(-1);
+          rows.set(i, r);
+        }
+        if (r[j] === -1) r[j] = of(O(i), N(j));
+        return r[j];
+      };
+    };
+    let last3 = null;
+    const shared = table((o, n) => {
+      const s = last3 === n ? m.shared(n, o) : m.shared(o, n);
+      last3 = n;
+      return s;
+    });
+    const fields2 = table(m.alike);
+    const named3 = (o, n) => o.spec.name !== void 0 && n.spec.name !== void 0 && o.spec.name !== n.spec.name;
+    const common2 = (i, j) => O(i).count || N(j).count ? shared(i, j) : fields2(i, j);
+    return {
+      shared,
+      common: common2,
+      /** Whether `j` may continue `i`: not when each has a name, and they differ. */
+      may: (i, j) => !named3(O(i), N(j)),
+      /** How well `j` continues `i`: null when it cannot. A pair is worth 1 for its place, up to 4 for its words (its fields,
+       *  when neither says a word), and a little for its fields. */
+      score(i, j) {
+        const o = O(i), n = N(j);
+        if (named3(o, n)) return null;
+        if (o.kind !== n.kind) return 0.1;
+        return 1 + 4 * common2(i, j) + 0.5 * fields2(i, j);
+      }
+    };
   }
   var CLOSE = 0.6;
   var MAX_CELLS = 25e4;
@@ -9231,6 +9312,7 @@
     for (const i of freeOld()) os.set(i, m.ofOld(old(i)).side);
     for (const j of freeNew()) ns.set(j, m.ofNew(news[j]).side);
     const O = (i) => os.get(i), N = (j) => ns.get(j);
+    const { shared, common: common2, may, score } = comparer(O, N, news.length, m);
     const edited = /* @__PURE__ */ new Map();
     const isEdited = (i) => {
       let e = edited.get(i);
@@ -9254,7 +9336,7 @@
     const alone = freeOld(), wanted2 = freeNew();
     const fewer = alone.length > wanted2.length;
     const doubtful = /* @__PURE__ */ new Set();
-    if (alone.length * wanted2.length <= MAX_CELLS) {
+    if (alone.length * wanted2.length <= MAX_CELLS && [...groups.values()].some((g) => g.olds.length && g.news.length)) {
       for (const [a, b] of align(alone.length, wanted2.length, (a2, b2) => {
         const i = alone[a2], j = wanted2[b2];
         return O(i).whole === N(j).whole ? (fewer ? isEdited(i) : a2 === b2) ? 1.001 : 1 : null;
@@ -9288,15 +9370,15 @@
         }
         a.forEach((i, k) => {
           const j = b[k];
-          if (j !== void 0 && score(O(i), N(j)) !== null) pair(j, i);
+          if (j !== void 0 && may(i, j)) pair(j, i);
         });
         continue;
       }
-      const best = align(a.length, b.length, (x, y) => score(O(a[x]), N(b[y])), CLOSE);
+      const best = align(a.length, b.length, (x, y) => score(a[x], b[y]), CLOSE);
       const got = new Map(best.pairs.map(([x, y]) => [x, y])), by = new Map(best.pairs.map(([x, y]) => [y, x]));
       const like = (x, y) => {
         const i = a[x], j = b[y];
-        return O(i).kind === N(j).kind && score(O(i), N(j)) !== null ? O(i).count || N(j).count ? shared(O(i), N(j)) : alike(O(i), N(j)) : 0;
+        return O(i).kind === N(j).kind && may(i, j) ? common2(i, j) : 0;
       };
       const crossed = /* @__PURE__ */ new Set();
       a.forEach((i, x) => {
@@ -9316,7 +9398,7 @@
         pair(j, i);
         if (crossed.has(x)) continue;
         const rivals = best.rivals(y).map((r) => a[r]);
-        const words3 = O(i).count || N(j).count ? shared(O(i), N(j)) : alike(O(i), N(j));
+        const words3 = common2(i, j);
         if (doubtful.has(i)) unsure.push({ child: j, olds: groups.get(O(i).whole).olds.map(old) });
         else if (rivals.length > 1 && rivals.some(isEdited)) unsure.push({ child: j, olds: rivals.map(old) });
         else if (words3 === 0 && isEdited(i)) {
@@ -9327,10 +9409,10 @@
     }
     const o = freeOld(), n = freeNew();
     if (o.length * n.length <= MAX_CELLS) for (const j of n) {
-      const likely = o.filter((i2) => !used.has(i2) && O(i2).kind === N(j).kind && O(i2).count > 0 && score(O(i2), N(j)) !== null && shared(O(i2), N(j)) >= 0.5).sort((x, y) => shared(O(y), N(j)) - shared(O(x), N(j)) || x - y);
+      const likely = o.filter((i2) => !used.has(i2) && O(i2).kind === N(j).kind && O(i2).count > 0 && may(i2, j) && shared(i2, j) >= 0.5).sort((x, y) => shared(y, j) - shared(x, j) || x - y);
       const i = likely[0], next = likely[1];
       if (i === void 0) continue;
-      if (next !== void 0 && 4 * (shared(O(i), N(j)) - shared(O(next), N(j))) <= CLOSE && likely.some(isEdited) || doubtful.has(i)) {
+      if (next !== void 0 && 4 * (shared(i, j) - shared(next, j)) <= CLOSE && likely.some(isEdited) || doubtful.has(i)) {
         unsure.push({ child: j, olds: likely.map(old) });
         continue;
       }
@@ -9815,11 +9897,11 @@
       }
     };
   }
-  var listed = (parts) => {
+  var listed2 = (parts) => {
     const own4 = parts.map((p) => "its " + p);
     return own4.length > 1 ? own4.slice(0, -1).join(", ") + " and " + own4[own4.length - 1] : own4.join("");
   };
-  var keptSentence = (who, parts) => who + " keeps " + listed(parts) + ", changed since";
+  var keptSentence = (who, parts) => who + " keeps " + listed2(parts) + ", changed since";
   var joined = (sentences) => sentences.length ? sentences.join("; ") : void 0;
   var quoted2 = (s) => {
     const t = String(s);
@@ -10700,8 +10782,8 @@
         if (isKey(ref2)) {
           const inUse = await remoteVariableByKey(ref2);
           if (inUse) return { ok: inUse };
-          const listed2 = (await libraryVariables()).filter((v) => v.key === ref2)[0];
-          if (listed2) libraryTypes.set(ref2, listed2.resolvedType);
+          const listed3 = (await libraryVariables()).filter((v) => v.key === ref2)[0];
+          if (listed3) libraryTypes.set(ref2, listed3.resolvedType);
           return { later: () => figma.variables.importVariableByKeyAsync(ref2) };
         }
         const m = matchByName(ref2, locals, (v) => v.name);
@@ -19837,7 +19919,7 @@
             const old = {};
             const mixed = [];
             for (const k of Object.keys(set)) {
-              let shared2;
+              let shared;
               let seen = "";
               let ok = true;
               for (const p of r.matches) {
@@ -19849,14 +19931,14 @@
                 const key = JSON.stringify(v);
                 if (seen === "") {
                   seen = key;
-                  shared2 = v;
+                  shared = v;
                 } else if (key !== seen) {
                   mixed.push(k);
                   ok = false;
                   break;
                 }
               }
-              if (ok && seen !== "") old[k] = shared2;
+              if (ok && seen !== "") old[k] = shared;
             }
             read.old = old;
             if (mixed.length) read.mixed = mixed;

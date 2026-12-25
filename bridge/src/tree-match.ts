@@ -33,7 +33,13 @@ export const editedIn = <T>(o: OldNode<T>): boolean => o.edited === true || o.ch
 
 /** One child on either side, with what it is compared by. `whole`: the id of everything it says, itself and below; two sides of
  *  one matcher have the same id exactly when they say the same. */
-interface Side { spec: TreeNodeSpec; kind: string; fields: Map<string, string>; whole: number; words: Map<string, number>; count: number }
+interface Side { spec: TreeNodeSpec; kind: string; fields: Numbers; whole: number; words: Numbers; count: number }
+/** Numbers by id, as two lists side by side: `ids` in rising order, `values[k]` the number of `ids[k]`. */
+interface Numbers { ids: Int32Array; values: Int32Array }
+const listed = (of: ReadonlyMap<number, number>): Numbers => {
+  const ids = Int32Array.from(of.keys()).sort();
+  return { ids, values: ids.map((id) => of.get(id) as number) };
+};
 
 const kindOf = (s: TreeNodeSpec): string => nodeKind(s) || "FRAME";
 /** Everything a spec node says in words, itself and below: enough of it to tell two apart. */
@@ -45,13 +51,34 @@ function wordsOf(s: TreeNodeSpec, kids: readonly string[]): string {
   for (const k of Object.keys(s.props || {})) { const v = (s.props as Record<string, unknown>)[k]; if (typeof v === "string") own.push(v); }
   return own.concat(kids).filter((x) => x !== "").join(" ").slice(0, MAX_WORDS);
 }
-/** Pairs of neighbouring characters, counted: two texts with a word (or most of one) in common share many. */
-function bigrams(text: string): { words: Map<string, number>; count: number } {
+/** Pairs of neighbouring characters: two texts with a word (or most of one) in common share many. `idOf`: a small number
+ *  for each pair and which of its times in the text it is (the second "th" is another than the first), the same in every
+ *  text. A text is the set of its numbers, 32 to a value (`ids[k]`: which 32), so that two are compared 32 at a time. */
+function bigrams(text: string, idOf: (pair: number) => number): { words: Numbers; count: number } {
   const t = " " + text.toLowerCase().replace(/\s+/g, " ").trim() + " ";
-  const words = new Map<string, number>();
-  if (t.length < 3) return { words, count: 0 };
-  for (let i = 0; i + 1 < t.length; i++) { const b = t.slice(i, i + 2); words.set(b, (words.get(b) || 0) + 1); }
-  return { words, count: t.length - 1 };
+  const bits = new Map<number, number>();
+  if (t.length < 3) return { words: listed(bits), count: 0 };
+  const times = new Map<number, number>();
+  for (let i = 0; i + 1 < t.length; i++) {
+    const pair = t.charCodeAt(i) * 65536 + t.charCodeAt(i + 1), nth = times.get(pair) || 0;
+    times.set(pair, nth + 1);
+    const id = idOf(pair * MAX_TIMES + nth);
+    bits.set(id >>> 5, (bits.get(id >>> 5) || 0) | (1 << (id & 31)));
+  }
+  return { words: listed(bits), count: t.length - 1 };
+}
+/** More than the characters of a text (MAX_WORDS, a few of them longer in lower case). */
+const MAX_TIMES = 8192;
+/** How many bits of `x` are set. */
+function ones(x: number): number {
+  x -= (x >>> 1) & 0x55555555;
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+}
+/** A number for each different value, from 0. */
+function numbered<K>(): { idOf(x: K): number; size(): number } {
+  const ids = new Map<K, number>();
+  return { idOf(x) { let i = ids.get(x); if (i === undefined) { i = ids.size; ids.set(x, i); } return i; }, size: () => ids.size };
 }
 
 /** What tells the layers of one old tree and one new one apart, for every `matchChildren` of the two: each is read once,
@@ -60,15 +87,18 @@ export type Matcher = ReturnType<typeof matcher>;
 export function matcher(fieldsOf: Fields, say: Say) {
   // One table for the old and the new layers. A layer's children go into its text by their ids, never by their own text:
   // that would be escaped again, and so double, at every level.
-  const ids = new Map<string, number>();
-  const idOf = (text: string): number => { let x = ids.get(text); if (x === undefined) { x = ids.size; ids.set(text, x); } return x; };
+  const { idOf } = numbered<string>();
+  // The letter pairs, the fields' names and their values are numbers too: hundreds of rows are each compared with hundreds.
+  const letters = numbered<number>(), names = numbered<string>(), values = numbered<string>();
   const side = (s: TreeNodeSpec, kids: readonly Side[], said: readonly string[]): { side: Side; text: string } => {
     const f = fieldsOf(s);
     const fields = new Map<string, string>();
     for (const k of Object.keys(f)) if (f[k] !== undefined) fields.set(k, say(f[k]));
     const text = wordsOf(s, said);
     const whole = idOf(JSON.stringify([kindOf(s), [...fields].sort((a, b) => (a[0] < b[0] ? -1 : 1)), say(s.propRefs), kids.map((k) => k.whole)]));
-    return { side: { spec: s, kind: kindOf(s), fields, whole, ...bigrams(text) }, text };
+    const byId = new Map<number, number>();
+    fields.forEach((v, k) => byId.set(names.idOf(k), values.idOf(v)));
+    return { side: { spec: s, kind: kindOf(s), fields: listed(byId), whole, ...bigrams(text, letters.idOf) }, text };
   };
   type Read = ReturnType<typeof side>;
   const read = new Map<object, Read>();
@@ -76,32 +106,84 @@ export function matcher(fieldsOf: Fields, say: Say) {
   const over = (s: TreeNodeSpec, kids: readonly Read[]): Read => side(s, kids.map((k) => k.side), kids.map((k) => k.text));
   const ofNew = (s: TreeNodeSpec): Read => once(s, () => over(s, (s.children || []).map(ofNew)));
   const ofOld = <T>(o: OldNode<T>): Read => once(o, () => over(o.spec, o.children.map((c) => ofOld(c))));
-  return { ofNew, ofOld };
+  /** The letter pairs of `held`, by which 32: 0 for every other. */
+  let bits = new Int32Array(0), held: Side | null = null;
+  const hold = (s: Side): void => {
+    if (held === s) return;
+    if (bits.length * 32 < letters.size()) bits = new Int32Array((letters.size() >>> 4) + 1);
+    else if (held) for (const at of held.words.ids) bits[at] = 0;
+    s.words.ids.forEach((at, k) => { bits[at] = s.words.values[k] as number; });
+    held = s;
+  };
+  /** How much two texts share, 0 to 1 (0 when it is no more than any two texts do). Quickest when `a` is the one of the call
+   *  before. */
+  const shared = (a: Side, b: Side): number => {
+    const all = a.count + b.count;
+    // No more in common than the shorter one has.
+    if (!a.count || !b.count || (2 * Math.min(a.count, b.count)) / all < COMMON) return 0;
+    hold(a);
+    work.texts++;
+    const { ids, values } = b.words;
+    let n = 0;
+    for (let k = 0; k < ids.length; k++) {
+      const both = (bits[ids[k] as number] as number) & (values[k] as number);
+      if (both) n += ones(both);
+    }
+    const s = (2 * n) / all;
+    return s < COMMON ? 0 : s;
+  };
+  /** What was compared so far (test/write-keyed.test.ts counts it). */
+  const work = { texts: 0, fields: 0 };
+  return { ofNew, ofOld, shared, alike: (a: Side, b: Side): number => { work.fields++; return alike(a, b); }, work };
 }
+/** Two texts that share less than this have nothing in common. */
+const COMMON = 0.35;
 
-/** How much two texts share, 0 to 1 (0 when it is no more than any two texts do). */
-function shared(a: Side, b: Side): number {
-  if (!a.count || !b.count) return 0;
-  let n = 0;
-  for (const [w, k] of a.words) n += Math.min(k, b.words.get(w) || 0);
-  const s = (2 * n) / (a.count + b.count);
-  return s < 0.35 ? 0 : s;
-}
 /** The part of their fields two nodes have the same, 0 to 1. */
 function alike(a: Side, b: Side): number {
-  const keys = new Set<string>([...a.fields.keys(), ...b.fields.keys()]);
-  if (!keys.size) return 1;
-  let n = 0;
-  for (const k of keys) if (a.fields.get(k) === b.fields.get(k)) n++;
-  return n / keys.size;
+  const p = a.fields, q = b.fields;
+  let same = 0, both = 0;
+  for (let i = 0, j = 0; i < p.ids.length && j < q.ids.length;) {
+    const x = p.ids[i] as number, y = q.ids[j] as number;
+    if (x === y) { both++; if (p.values[i] === q.values[j]) same++; i++; j++; } else if (x < y) i++; else j++;
+  }
+  const all = p.ids.length + q.ids.length - both;
+  return all ? same / all : 1;
 }
-/** How well `n` continues `o`: null when it cannot (each has a name, and they differ). A pair is worth 1 for its place, up
- *  to 4 for its words (its fields, when neither says a word), and a little for its fields. */
-function score(o: Side, n: Side): number | null {
-  if (o.spec.name !== undefined && n.spec.name !== undefined && o.spec.name !== n.spec.name) return null;
-  if (o.kind !== n.kind) return 0.1; // built anew in its place
-  const f = alike(o, n);
-  return 1 + 4 * (o.count || n.count ? shared(o, n) : f) + 0.5 * f;
+
+/** The old children `O` against the new ones `N`, by index: each pair is compared once, however often it is asked for. */
+function comparer(O: (i: number) => Side, N: (j: number) => Side, cols: number, m: Matcher) {
+  /** By old child, then new one: -1 until it is asked for. */
+  const table = (of: (o: Side, n: Side) => number) => {
+    const rows = new Map<number, Float64Array>();
+    return (i: number, j: number): number => {
+      let r = rows.get(i);
+      if (r === undefined) { r = new Float64Array(cols).fill(-1); rows.set(i, r); }
+      if (r[j] === -1) r[j] = of(O(i), N(j));
+      return r[j] as number;
+    };
+  };
+  // Asked row by row or column by column: the side that stays goes first.
+  let last: Side | null = null;
+  const shared = table((o, n) => { const s = last === n ? m.shared(n, o) : m.shared(o, n); last = n; return s; });
+  const fields = table(m.alike);
+  const named = (o: Side, n: Side): boolean => o.spec.name !== undefined && n.spec.name !== undefined && o.spec.name !== n.spec.name;
+  /** What two children have in common: their words, or their fields when neither says a word. */
+  const common = (i: number, j: number): number => (O(i).count || N(j).count ? shared(i, j) : fields(i, j));
+  return {
+    shared,
+    common,
+    /** Whether `j` may continue `i`: not when each has a name, and they differ. */
+    may: (i: number, j: number): boolean => !named(O(i), N(j)),
+    /** How well `j` continues `i`: null when it cannot. A pair is worth 1 for its place, up to 4 for its words (its fields,
+     *  when neither says a word), and a little for its fields. */
+    score(i: number, j: number): number | null {
+      const o = O(i), n = N(j);
+      if (named(o, n)) return null;
+      if (o.kind !== n.kind) return 0.1; // built anew in its place
+      return 1 + 4 * common(i, j) + 0.5 * fields(i, j);
+    },
+  };
 }
 /** Two pairings this close are as good as each other. */
 const CLOSE = 0.6;
@@ -189,6 +271,7 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
   for (const i of freeOld()) os.set(i, m.ofOld(old(i)).side);
   for (const j of freeNew()) ns.set(j, m.ofNew(news[j] as TreeNodeSpec).side);
   const O = (i: number): Side => os.get(i) as Side, N = (j: number): Side => ns.get(j) as Side;
+  const { shared, common, may, score } = comparer(O, N, news.length, m);
   const edited = new Map<number, boolean>();
   const isEdited = (i: number): boolean => { let e = edited.get(i); if (e === undefined) { e = editedIn(old(i)); edited.set(i, e); } return e; };
 
@@ -201,7 +284,7 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
   const alone: number[] = freeOld(), wanted = freeNew();
   const fewer = alone.length > wanted.length;
   const doubtful = new Set<number>(); // alike with one changed by hand, and fewer of them now
-  if (alone.length * wanted.length <= MAX_CELLS) {
+  if (alone.length * wanted.length <= MAX_CELLS && [...groups.values()].some((g) => g.olds.length && g.news.length)) {
     for (const [a, b] of align(alone.length, wanted.length, (a, b) => { const i = alone[a] as number, j = wanted[b] as number; return O(i).whole === N(j).whole ? ((fewer ? isEdited(i) : a === b) ? 1.001 : 1) : null; }, 0).pairs) pair(wanted[b] as number, alone[a] as number);
   }
   for (const g of groups.values()) {
@@ -226,14 +309,14 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
     if (!a.length || !b.length) continue;
     if (a.length * b.length > MAX_CELLS) {
       if (a.some(isEdited)) { unsure.push({ child: b[0] as number, olds: a.filter(isEdited).map(old) }); continue; }
-      a.forEach((i, k) => { const j = b[k]; if (j !== undefined && score(O(i), N(j)) !== null) pair(j, i); });
+      a.forEach((i, k) => { const j = b[k]; if (j !== undefined && may(i, j)) pair(j, i); });
       continue;
     }
-    const best = align(a.length, b.length, (x, y) => score(O(a[x] as number), N(b[y] as number)), CLOSE);
+    const best = align(a.length, b.length, (x, y) => score(a[x] as number, b[y] as number), CLOSE);
     // In order is not always right (a list turned round, each row reworded): a layer changed by hand that has more in
     // common with another child than with the one it got (or that child with it than with its own) is not told for sure.
     const got = new Map<number, number>(best.pairs.map(([x, y]) => [x, y] as const)), by = new Map<number, number>(best.pairs.map(([x, y]) => [y, x] as const));
-    const like = (x: number, y: number): number => { const i = a[x] as number, j = b[y] as number; return O(i).kind === N(j).kind && score(O(i), N(j)) !== null ? (O(i).count || N(j).count ? shared(O(i), N(j)) : alike(O(i), N(j))) : 0; };
+    const like = (x: number, y: number): number => { const i = a[x] as number, j = b[y] as number; return O(i).kind === N(j).kind && may(i, j) ? common(i, j) : 0; };
     const crossed = new Set<number>();
     a.forEach((i, x) => {
       if (!isEdited(i)) return;
@@ -249,7 +332,7 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
       pair(j, i);
       if (crossed.has(x)) continue;
       const rivals = best.rivals(y).map((r) => a[r] as number);
-      const words = O(i).count || N(j).count ? shared(O(i), N(j)) : alike(O(i), N(j));
+      const words = common(i, j);
       if (doubtful.has(i)) unsure.push({ child: j, olds: (groups.get(O(i).whole) as { olds: number[] }).olds.map(old) });
       else if (rivals.length > 1 && rivals.some(isEdited)) unsure.push({ child: j, olds: rivals.map(old) });
       else if (words === 0 && isEdited(i)) { if (a.length === 1 && b.length === 1) byPlace.push(j); else unsure.push({ child: j, olds: [old(i)] }); }
@@ -258,10 +341,10 @@ export function matchChildren<T>(olds: ReadonlyArray<OldNode<T>>, news: readonly
   // Moved and changed at once: only a child with most of its words (or fields) still there is taken for the same one.
   const o = freeOld(), n = freeNew();
   if (o.length * n.length <= MAX_CELLS) for (const j of n) {
-    const likely = o.filter((i) => !used.has(i) && O(i).kind === N(j).kind && O(i).count > 0 && score(O(i), N(j)) !== null && shared(O(i), N(j)) >= 0.5).sort((x, y) => shared(O(y), N(j)) - shared(O(x), N(j)) || x - y);
+    const likely = o.filter((i) => !used.has(i) && O(i).kind === N(j).kind && O(i).count > 0 && may(i, j) && shared(i, j) >= 0.5).sort((x, y) => shared(y, j) - shared(x, j) || x - y);
     const i = likely[0], next = likely[1];
     if (i === undefined) continue;
-    if (next !== undefined && 4 * (shared(O(i), N(j)) - shared(O(next), N(j))) <= CLOSE && likely.some(isEdited) || doubtful.has(i)) { unsure.push({ child: j, olds: likely.map(old) }); continue; }
+    if (next !== undefined && 4 * (shared(i, j) - shared(next, j)) <= CLOSE && likely.some(isEdited) || doubtful.has(i)) { unsure.push({ child: j, olds: likely.map(old) }); continue; }
     pair(j, i);
   }
   return done();
