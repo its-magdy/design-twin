@@ -151,6 +151,66 @@ async function cases(browser: Browser): Promise<void> {
         got.length === 4 && got.slice(0, 3).every((g) => g.w < 100) && (got[0]?.x ?? 0) > 50 && got[1]?.j === "center" && got[2]?.j === "flex-end" && got[3]?.w === 200);
     }
 
+    console.log("empty lines in a text:");
+    {
+      // 20px/24px, 4 characters wide: [what, the element, the text, its y in the element, its height]
+      const M = "font:20px/24px monospace;width:4ch;margin:0;", BOX = `${M}width:100px;height:120px;padding:0;border:0;display:block;`;
+      const p = (inner: string, style = ""): string => `<p style="${M}${style}">${inner}</p>`;
+      const clamp = (n: number): string => `display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:${n};overflow:hidden`;
+      const rows: Array<[string, string, string, number, number]> = [
+        ["one", p("WXYZ<br><br>EFGH"), "WXYZ\n\nEFGH", 0, 72],
+        ["one in a painted box", p("WXYZ<br><br>EFGH", "background:#eee"), "WXYZ\n\nEFGH", 0, 72],
+        ["two together", p("WXYZ<br><br><br>EFGH"), "WXYZ\n\n\nEFGH", 0, 96],
+        ["two apart", p("WX<br><br>YZ<br><br>EF"), "WX\n\nYZ\n\nEF", 0, 120],
+        ["between inline elements", p("WX<span><br></span><br><b>YZ</b>"), "WX\n\nYZ", 0, 72],
+        ["preformatted", p("WX\n\nYZ", "white-space:pre"), "WX\n\nYZ", 0, 72],
+        ["a line height smaller than the letters", p("WX<br><br>YZ", "line-height:10px"), "WX\n\nYZ", 0, 30],
+        ["a line of a zero-width space", p("WX<br>&#8203;<br>YZ"), "WX\n\u200b\nYZ", 0, 72],
+        ["a clamp that ends on one", p("WX<br><br>YZ<br><br>AB<br>CD", clamp(4)), "WX\n\nYZ\n\nAB\nCD", 0, 96],
+        ["a clamp after one", p("WX<br><br>YZ<br>AB", clamp(3)), "WX\n\nYZ\nAB", 0, 72],
+        ["centred by a button", `<button style="${BOX}">WX<br><br>YZ</button>`, "WX\n\nYZ", 24, 72],
+        ["centred by a table cell", `<table style="border-collapse:collapse"><tr><td style="${M}width:100px;height:120px;padding:0">WX<br><br>YZ</td></tr></table>`, "WX\n\nYZ", 24, 72],
+        ["before a block", `<section style="${M}">WX<br><br>YZ<div>Bl</div></section>`, "WX\n\nYZ", 0, 72],
+        ["under an icon's line", `<section style="${M}width:200px"><svg width="20" height="24" style="vertical-align:top"></svg> AB<br>CD<br><br>EF</section>`, "CD\n\nEF", 24, 72],
+        ["a line of a variation selector", p("WX<br>&#xFE0F;<br>YZ"), "WX\n\ufe0f\nYZ", 0, 72],
+        ["spaces dropped, line breaks kept", p("WX\n  \nYZ", "white-space-collapse:preserve-breaks;text-wrap:nowrap"), "WX\n\nYZ", 0, 72],
+        // a line with an inline element's own box on it, but no text, is one line, not two
+        ["one with an icon font's glyph on it", p("WX<br><i class=\"glyph\"></i><br>YZ"), "WX\n\nYZ", 0, 72],
+        ["one with a padded element on it", p("WX<br><span style=\"padding:0 6px\"></span><br>YZ"), "WX\n\nYZ", 0, 72],
+        ["one with a padded element around its <br>, centred by a button", `<button style="${BOX}">WX<br><span style="padding:0 5px"><br></span>YZ</button>`, "WX\n\nYZ", 24, 72],
+        ["one with a glyph on it, before a block", `<section style="${M}">WX<br><i class="glyph"></i><br>YZ<div>Bl</div></section>`, "WX\n\nYZ", 0, 72],
+        ["one in columns: the box as it is", p("WX<br><br>YZ<br>AB", "columns:2;width:200px"), "WX\n\nYZ\nAB", 0, 48],
+        ["one in columns, the second starting with it", p("WX<br><br><br>YZ", "columns:2;width:200px"), "WX\n\n\nYZ", 0, 48],
+        ["a line of a blank that has a width", p("WX<br>&#x3164;<br>YZ"), "WX\n\u3164\nYZ", 0, 72],
+        ["one below a glyph alone on a wrapped line", `<section style="${M}">WXYZ <i class="glyph"></i> EFGH<br><br>IJ<div>Bl</div></section>`, "WXYZ EFGH\n\nIJ", 0, 120],
+        // a smaller text in a line is counted as a line of its own: the empty one is not added to that
+        ["one after a line with smaller text", `<button style="${BOX}font:24px/36px Arial;width:300px">Price <span style="font-size:12px">/month</span><br><br>text</button>`, "Price /month\n\ntext", 6, 108],
+        // a padded element's box is taller than its line, a drop cap than the letters after it
+        ["one above two padded links", `<p style="font:16px/24px Arial;margin:0;width:300px">Ready?<br><br><a style="padding:12px 24px">Go</a> <a style="padding:12px 24px">More</a></p>`, "Ready?\n\nGo More", 0, 72],
+        ["one after a drop cap", `<p class="cap" style="font:16px/24px Arial;margin:0;width:300px">Wxyz abc<br><br>YZ</p>`, "Wxyz abc\n\nYZ", 0, 72],
+        ["one in vertical text: the box as it is", p("WX<br><br>YZ", "writing-mode:vertical-rl;width:auto;height:60px"), "WX\n\nYZ", 0, 60],
+        // no more lines than there are: these were right before, and stay so
+        ["none: a <br> alone", p("WXYZ<br>EFGH"), "WXYZ\nEFGH", 0, 48],
+        ["none: a <br> at the end", p("WXYZ<br>"), "WXYZ", 0, 24],
+        ["none: a <br> at the start", p("<br>WXYZ"), "WXYZ", 24, 24],
+        ["none: a second <br> at display none", p("WX<br><br style='display:none'>YZ"), "WX\nYZ", 0, 48],
+        ["none: a line of a no-break space", p("WX<br>&nbsp;<br>YZ"), "WX\n\u00a0\nYZ", 0, 72],
+        ["none: a preformatted line of spaces", p("WX\n  \nYZ", "white-space:pre"), "WX\n\nYZ", 0, 72],
+        ["none: one line centred by a button", `<button style="${BOX}">WXYZ</button>`, "WXYZ", 48, 24],
+        ["none: …with a <br> at its end", `<button style="${BOX}">WXYZ<br></button>`, "WXYZ", 48, 24],
+        ["none: two lines centred by a button", `<button style="${BOX}">WX<br>YZ</button>`, "WX\nYZ", 36, 48],
+      ];
+      const r = await capture(rows.map(([, html], i) => `<div style="position:absolute;left:0;top:${i * 200}px">${html}</div>`).join(""), ".glyph::before { content: '*'; } .cap::first-letter { font-size: 3em; line-height: 1; float: left; }");
+      for (const [i, [what, , t, y, h]] of rows.entries()) {
+        const hit = all(r).find((q) => q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 && (q.n.text ?? "").replace(/[ \u00a0]+/g, "") === t.replace(/[ \u00a0]+/g, ""));
+        const got = [hit?.y === null || hit?.y === undefined ? null : hit.y - i * 200, hit?.n.box?.h];
+        check(`${what}: y ${y}, ${h} px tall (${JSON.stringify(got)})`, near(got[0] ?? undefined, y, 1) && got[1] === h);
+      }
+      const f = await capture(`<div style="${M}display:flex;align-items:center;width:100px;height:120px;background:#eee">WX<br><br>YZ</div>`);
+      const flex = text(f, "WX\n\nYZ");
+      check(`centred by a flex box: its auto-layout, 72 px tall (${JSON.stringify([flex?.up?.n.layout?.alignItems, flex?.n.box?.h])})`, flex?.up?.n.layout?.alignItems === "center" && flex.n.box?.h === 72);
+    }
+
     console.log("alignment:");
     {
       // [the container's style, its two children's align-self, its auto-layout as "justify/align" ("-": the start; null:

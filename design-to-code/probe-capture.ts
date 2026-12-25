@@ -10,7 +10,7 @@
 // runtime, window.__dt (page-runtime.ts, installed by the init script). The DOM is typed by page-dom.ts (types only).
 // test/capture-page.test.ts runs it in a real chromium against a fixture page.
 
-import type { PageDocument, PageElement, PageNode, PageRect, PageSheet, PageStyle, PageWindow } from "./page-dom.ts";
+import type { PageDocument, PageElement, PageNode, PageRange, PageRect, PageSheet, PageStyle, PageWindow } from "./page-dom.ts";
 
 declare const document: PageDocument;
 declare const window: PageWindow;
@@ -183,9 +183,67 @@ export function walkCapture(input: WalkInput): WalkOutput {
     for (let n: PageNode | null | undefined = a; n; n = n === b ? null : back ? n.previousSibling : n.nextSibling) { const t = into(n, true); if (t) return t; }
     return null;
   };
-  // a Range over `first` … `last` (nodes of one parent): its box and its lines
+  // The empty lines between the drawn characters of a range that starts and ends in the text of `nodes`: a line break (a
+  // <br>, a newline that shows) right after another. A line of spaces that show (a no-break space, a space in preformatted
+  // text) is not empty, one of zero-width characters is. `last`: the place of the last letter.
+  const emptyLines = (nodes: readonly PageNode[], style: PageStyle, range: PageRange): { empty: number; last: { node: PageNode; offset: number } | null } => {
+    // `ended`: the last thing read was a line break; `open`: empty lines since the last character
+    let on = false, done = false, ended = false, open = 0, empty = 0, last: { node: PageNode; offset: number } | null = null;
+    const ink = (): void => { empty += open; open = 0; ended = false; };
+    const lineBreak = (): void => { if (ended) open++; ended = true; };
+    const walk = (n: PageNode, s: PageStyle): void => {
+      if (done) return;
+      if (n.nodeType === 3) {
+        const starts = n === range.startContainer, ends = n === range.endContainer, v = n.nodeValue || "";
+        if (starts) on = true;
+        if (on) {
+          const white = s.getPropertyValue("white-space");
+          const breaks = /pre|break-spaces/.test(white), spaces = breaks && !/pre-line|preserve-breaks/.test(white);
+          const from = starts ? range.startOffset : 0, to = ends ? range.endOffset : v.length;
+          for (let i = to - 1; i >= from; i--) if (/[^\s\p{Default_Ignorable_Code_Point}]/u.test(v[i] || "")) { last = { node: n, offset: i }; break; }
+          const text = v.slice(from, to).replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+          (breaks ? text.split("\n") : [text]).forEach((line, i) => {
+            if (i > 0) lineBreak();
+            if (spaces ? line !== "" : /[^ \t\n\r\f]/.test(line)) ink();
+          });
+        }
+        if (ends) done = true;
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const e = n as PageElement, own = getComputedStyle(e);
+      if (own.getPropertyValue("display").trim() === "none") return;
+      if (e.tagName.toLowerCase() === "br") { if (on) lineBreak(); return; }
+      for (const c of Array.from(e.childNodes)) walk(c, own);
+    };
+    for (const n of nodes) walk(n, style);
+    return { empty, last };
+  };
+  // The lines of a range over the text of `nodes`. An empty line has no width, so linesOf does not see it: it is added, but
+  // only while the lines still fit between the first letter's line and the last one's. linesOf can have counted it already
+  // (an icon font's ::before or a line-clamp's ellipsis on it), be one too many (smaller text or a padded element in a line),
+  // or count lines side by side in columns once. Vertical text has its lines side by side too: its count stays linesOf's.
+  const linesIn = (nodes: readonly PageNode[], style: PageStyle, range: PageRange): number => {
+    const lines = linesOf(range.getClientRects());
+    if (/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim())) return lines;
+    const { empty, last } = emptyLines(nodes, style, range);
+    if (!empty || !last) return lines;
+    const letter = document.createRange();
+    const at = (node: PageNode, offset: number): PageRect | undefined => {
+      letter.setStart(node, offset);
+      letter.setEnd(node, offset + 1);
+      return letter.getClientRects()[0];
+    };
+    const a = at(range.startContainer, range.startOffset), z = at(last.node, last.offset);
+    if (!a || !z) return lines;
+    const pitch = parseFloat(style.getPropertyValue("line-height")) || z.height;
+    return lines + Math.min(empty, Math.max(0, Math.round((z.top - a.top) / pitch) + 1 - lines));
+  };
+  // a Range over `nodes` (siblings, `style` their parent's): its box and its lines, the empty ones between them too
   // (`at`: only the part before, or from, that place)
-  const rangeBox = (first: PageNode, last: PageNode, at: { node: PageNode; offset: number } | null = null, before = false): { rect: WalkRect; lines: number } | null => {
+  const rangeBox = (nodes: readonly PageNode[], style: PageStyle, at: { node: PageNode; offset: number } | null = null, before = false): { rect: WalkRect; lines: number } | null => {
+    const first = nodes[0], last = nodes[nodes.length - 1];
+    if (!first || !last) return null;
     const range = document.createRange();
     range.setStartBefore(first);
     range.setEndAfter(last);
@@ -197,7 +255,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     else if (at) range.setStart(at.node, at.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
-    return { rect: pageRect(r), lines: linesOf(range.getClientRects()) };
+    return { rect: pageRect(r), lines: linesIn(nodes, style, range) };
   };
   // Whether the page wrapped a line of `nodes` itself. Between two line breaks (a <br>, a newline that shows) a text only
   // moves on: a character on another height that starts back over the one before it, or wholly above it (the next column),
@@ -617,9 +675,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const inlineOnly = Array.from(e.children).every(isInline);
       const drawn = !el.control && inlineOnly && hidesSome(e) ? drawnText(e) : null;
       const shown = el.control ? "" : drawn ?? dt.shownText(e);
-      const first = nodes[0], last = nodes[nodes.length - 1];
-      if (!el.control && shown && first && last && inlineOnly) {
-        const box = rangeBox(first, last);
+      if (!el.control && shown && inlineOnly) {
+        const box = rangeBox(nodes, cs);
         if (box) {
           const cutAt = cutAfter(e);
           el.text = { rect: box.rect, lines: box.lines, ...(softWraps(nodes, cs) ? {} : { unwrapped: true as const }), mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
@@ -707,15 +764,13 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const own = getComputedStyle(e);
     const blank = (n: PageNode | undefined): boolean => n !== undefined && n.nodeType === 3 && !(n.nodeValue || "").trim();
     const add = (nodes: readonly PageNode[], from: { node: PageNode; offset: number } | null, before: boolean): void => {
-      const first = nodes[0], last = nodes[nodes.length - 1];
-      if (!first || !last) return;
       // the run's characters as the page has them (drawnChars), a <br> as a line break
       const runShown = visible(own);
       cut = from ? { ...from, before, passed: false } : null;
       const text = broken(nodes.map((n) => drawnChars(n, runShown, BR)).join(""));
       cut = null;
       if (!text) return;
-      const box = rangeBox(first, last, from, before);
+      const box = rangeBox(nodes, own, from, before);
       if (!box) return;
       const out: WalkRun = { kind: "run", text, rect: box.rect, lines: box.lines, ...(softWraps(nodes, own) ? {} : { unwrapped: true as const }) };
       // cut off by its parent's ellipsis: the part of the line that shows
