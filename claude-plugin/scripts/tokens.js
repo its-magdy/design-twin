@@ -2575,7 +2575,7 @@ function aliasNames(v) {
 }
 var CSS_UNSAFE = /[\0\\\n\r\f;{}]/g;
 var hexEsc = (c) => "\\" + (c.codePointAt(0) ?? 0).toString(16) + " ";
-var CSS_URL_OPEN = /(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ )url\((?!\s*["'])/iy;
+var CSS_URL_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))url\((?!\s*["'])/iy;
 var CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
 function cssBareBangs(s) {
   const open = [], bangs = [];
@@ -3295,10 +3295,11 @@ function lintNames(designSystem, opts, warnings) {
       if (txt !== null && pctOutOfRange(Number(txt))) warnings.push(`token '${v.name}' (mode ${m}) is an opacity of ${txt}, outside Figma's 0\u2013100 range; clamped to ${clampOpacityPct(Number(txt))}% in ${inCss} (as Figma does); tokens.dtcg.json keeps ${txt}`);
     }
   }
+  const brands = brandsOf(designSystem);
   for (const [i, v] of vars.entries()) {
     if (v.type !== "STRING") continue;
     const modes = Object.keys(v.values || {}).filter((m) => cssNeedsEscape(v.values[m]));
-    const of = i < base.length ? "" : ` of '${v.collection ?? ""}'`;
+    const of = i < base.length ? "" : ` of '${brands.label(v.collection ?? "", v.collectionKey)}'`;
     if (modes.length) warnings.push(`token '${v.name}' (mode ${modes.join(", ")}${of}) contains CSS-structural characters; escaped for safety in ${inCss}`);
   }
   const modeNames = /* @__PURE__ */ new Set();

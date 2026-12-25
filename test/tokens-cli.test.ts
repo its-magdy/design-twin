@@ -327,7 +327,7 @@ console.log("tokens CLI — text tokens stay text and stay inside their declarat
     const r = emit(value);
     ok(`text ${JSON.stringify(value)} is escaped, with a warning (got ${r.line})`, r.line === want && warned(r.err));
   }
-  for (const value of ["[full-start] 1fr", "[a] minmax(0, 1fr) [b]", "\"Hi! [\"", "'(' \"]\"", "\"Don't panic!\"", "(a!b)", "url(/a[1!.png)", "url( /a.png )", "url(\"a!.png\")", "<!-- a", "url(/a\u00a0b[.png)", "f(!url(/a[b.png))"]) {
+  for (const value of ["[full-start] 1fr", "[a] minmax(0, 1fr) [b]", "\"Hi! [\"", "'(' \"]\"", "\"Don't panic!\"", "(a!b)", "url(/a[1!.png)", "url( /a.png )", "url(\"a!.png\")", "<!-- a", "<!--url(/a[b.png)", "url(/a\u00a0b[.png)", "f(!url(/a[b.png))"]) {
     const r = emit(value);
     ok(`text ${JSON.stringify(value)} stays exactly as it is, no warning (got ${r.line})`, r.line === value && !warned(r.err));
   }
@@ -335,6 +335,14 @@ console.log("tokens CLI — text tokens stay text and stay inside their declarat
   const reports = (err: string): string[] => [...err.matchAll(/token 'text' \((.*?)\) contains CSS-structural/g)].map((m) => m[1] ?? "");
   ok("a brand's own text is escaped and reported once, naming the brand", brand.css.includes("--text: Save\\21 ;") && reports(brand.err).join("|") === "mode Light of 'Acme'");
   ok("every mode that was escaped is named, the token's own and the brand's", reports(emit("a!", "b!").err).join("|") === "mode Light, Dark|mode Light of 'Acme'");
+
+  fs.writeFileSync(vars, JSON.stringify({
+    collections: [{ name: "Copy", modes: ["Light", "Dark"], default: "Light", key: "c1" }, ...["x1", "x2"].map((key) => ({ ...BRAND, modes: ["Light", "Dark"], key }))],
+    variables: [{ name: "text", type: "STRING", collection: "Copy", collectionKey: "c1", key: "t1", values: { Light: "a", Dark: "b" },
+      extensions: ["x1", "x2"].map((key) => ({ collection: "Acme", collectionKey: key, values: { Light: key + "!", Dark: key + "?!" }, overrides: ["Light", "Dark"] })) }],
+  }));
+  const twins = run(dir, vars, "out");
+  ok("two brands of one name get a warning each, told apart by key", reports(twins.err + twins.out).join("|") === "mode Light, Dark of 'Acme (x1)'|mode Light, Dark of 'Acme (x2)'");
 
   const hash = emit("#123", "#ABC");
   const tree = JSON.parse(hash.dtcg) as { text: { $type: string; $value: unknown; $extensions: unknown }; after: { $type: string; $value: { hex: string }; $extensions: { "figma.com": { modes: { Dark: { hex: string; alpha: number } } } } } };

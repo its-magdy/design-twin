@@ -411,7 +411,7 @@ const hexEsc = (c: string): string => "\\" + (c.codePointAt(0) ?? 0).toString(16
 // An unquoted url( … ) is ONE token: a bracket or a `!` in it is part of the address, and a space, quote or `(` in
 // it makes the browser drop the whole value. CSS_URL_OPEN is where one starts: not inside a longer name, nor right
 // after one of our escapes, which joins the name (cssBareBangs checks that for a `!` it is about to escape).
-const CSS_URL_OPEN = /(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ )url\((?!\s*["'])/iy;
+const CSS_URL_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))url\((?!\s*["'])/iy;
 const CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
 // Where the bare `!`s are, or null when `(`/`)`, `[`/`]`, quotes or a url() don't close. A delimiter inside a quoted
 // string is text. Reads the value AFTER steps 1 and 2, so a backslash only ever starts one of our own escapes.
@@ -1369,10 +1369,11 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
   // runs the escaper itself, so terminators, comment delimiters, unbalanced parens/brackets/quotes and a bare `!` are ALL
   // reported by construction — the detector cannot be narrower than the rewrite.
   // One warning per token, and per brand that overrides it, naming every mode whose value was rewritten.
+  const brands = brandsOf(designSystem);
   for (const [i, v] of vars.entries()) {
     if (v.type !== "STRING") continue;
     const modes = Object.keys(v.values || {}).filter((m) => cssNeedsEscape(v.values[m]));
-    const of = i < base.length ? "" : ` of '${v.collection ?? ""}'`; // the rows after `base` are the brands' own
+    const of = i < base.length ? "" : ` of '${brands.label(v.collection ?? "", v.collectionKey)}'`; // the rows after `base` are the brands' own
     if (modes.length) warnings.push(`token '${v.name}' (mode ${modes.join(", ")}${of}) contains CSS-structural characters; escaped for safety in ${inCss}`);
   }
   // Mode names that had to be escaped to stay inside their `[data-theme="…"]` selector. Same
