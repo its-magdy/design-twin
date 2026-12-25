@@ -667,12 +667,21 @@ const ANSWER_WAIT_MS = 10_000;
 // When a wait for the answer is worth a line on stderr.
 const ANSWER_NOTICE_MS = 1500;
 
-// The __ping probe, which says on stderr that it is waiting once that takes a while.
-async function probePatiently(sock: string, auth: IpcAuth | null, waitMs: number): Promise<ProbeResult> {
+// ask(), which says on stderr that it is waiting once that takes a while.
+async function askPatiently(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", waitMs: number): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
   const notice = setTimeout(() => {
     console.error(`[dtwin] the process that holds ${sock} has not answered yet (a daemon may be busy) — waiting up to ${Math.round(waitMs / 1000)}s for it.`);
   }, ANSWER_NOTICE_MS);
-  try { return (await ask(sock, auth, "__ping", waitMs)).held; } finally { clearTimeout(notice); }
+  try { return await ask(sock, auth, cmd, waitMs); } finally { clearTimeout(notice); }
+}
+
+async function probePatiently(sock: string, auth: IpcAuth | null, waitMs: number): Promise<ProbeResult> {
+  const { held } = await askPatiently(sock, auth, "__ping", waitMs);
+  if (held !== "foreign") return held;
+  // A daemon that ended while it was being waited for hung up just as a squatter does. A second look tells: its name
+  // is free now.
+  const again = (await ask(sock, auth, "__ping", Math.min(waitMs, ANSWER_NOTICE_MS))).held;
+  return again === "silent" ? "foreign" : again;
 }
 
 /** Is a live daemon answering on `sock` right now, within `timeoutMs`? */
@@ -882,12 +891,13 @@ export async function stopLegacy(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Pr
 }
 
 /** The live daemon's own __status, or null when none is running at `at` — one connection: the __status is the probe.
- *  Throws when something there did not answer within `timeoutMs` (SilentHolderError). */
-export async function status(at: DaemonAddress, timeoutMs = ANSWER_WAIT_MS): Promise<DaemonStatusView | null> {
+ *  Throws when something there did not answer in time (SilentHolderError). `timeoutMs`: a wait of the caller's own,
+ *  for one that polls — it says nothing on stderr meanwhile. */
+export async function status(at: DaemonAddress, timeoutMs?: number): Promise<DaemonStatusView | null> {
   const a = lookup(at);
   if (!a) return null;
-  const { held, reply } = await ask(a.sock, a.auth, "__status", timeoutMs);
-  if (held === "silent") throw new SilentHolderError(a.sock, timeoutMs);
+  const { held, reply } = await (timeoutMs === undefined ? askPatiently(a.sock, a.auth, "__status", ANSWER_WAIT_MS) : ask(a.sock, a.auth, "__status", timeoutMs));
+  if (held === "silent") throw new SilentHolderError(a.sock, timeoutMs ?? ANSWER_WAIT_MS);
   if (held !== "live" || !reply) return null;
   if (!reply.ok) throw new Error(reply.error);
   // `daemon: true` is checked, the rest is read as optional (a daemon from an OLDER bridge may omit newer

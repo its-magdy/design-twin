@@ -9,6 +9,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import * as daemon from "../bridge/src/daemon.ts";
+import { serverHandshake } from "../bridge/src/daemon-auth.ts";
 import { check, report } from "./assert.ts";
 import { bridgeEnv, dtwin, startChild, type Child } from "./children.ts";
 
@@ -65,9 +66,11 @@ for (const auth of win ? [true] : [false, true]) {
   const k = await started(p);
   await block(k, 20_000);
   const waiting = timed(daemon.stop(p.at));
+  const serving = caught(daemon.assertNoDaemon(p.at));
   setTimeout(() => { k.kill(); }, 500);
   const w = await waiting;
   check(`${how}: a daemon killed during the wait ends it at once, as none running`, !w.v && w.ms < 3000);
+  check("…and a new daemon waiting for it may start: it is not taken for a squatter", (await serving) === null);
   await k.done;
   check("…and what the crash left behind", win || fs.existsSync(p.sock));
   const [a, b, d] = await Promise.all([timed(daemon.stop(p.at)), timed(daemon.connect(p.at)), timed(daemon.status(p.at))]);
@@ -123,7 +126,36 @@ for (const auth of win ? [true] : [false, true]) {
   const got: string[] = [];
   const mute = net.createServer((s) => { s.on("error", () => { /* left */ }); s.on("data", (d) => { got.push(String(d)); }); });
   await new Promise<void>((r) => mute.listen(p.sock, () => r()));
-  const t = await timed(dtwin(["--stop"], { env, timeoutMs: 40_000 }));
+  // A daemon that answers until it is told to stop: seen running, so a token command must say it was not stopped.
+  const p2 = place();
+  const cfg2 = path.join(p2.dir, "cfg");
+  fs.mkdirSync(cfg2, { mode: 0o700 });
+  const T2 = win ? p2.token : T;
+  fs.writeFileSync(path.join(cfg2, "bridge-token"), T2 + "\n", { mode: 0o600 });
+  const env2: NodeJS.ProcessEnv = { ...env, DESIGNTWIN_CONFIG_DIR: cfg2, TMPDIR: p2.dir, TEMP: p2.dir, TMP: p2.dir };
+  delete env2.FIGMA_BRIDGE_TOKEN;
+  const stuck = net.createServer((s) => {
+    s.setEncoding("utf8");
+    s.on("error", () => { /* left */ });
+    const onFrames = daemon.framer((line) => {
+      if (!line.includes("__shutdown")) s.write(JSON.stringify({ ok: true, result: { daemon: true, pid: 1, port: PORT } }) + "\n");
+    });
+    if (!p2.at.ok || !p2.at.auth) { s.on("data", onFrames); return; }
+    const hs = serverHandshake(p2.at.auth, { write: (l) => s.write(l + "\n"), sink: onFrames, fail: () => s.destroy() });
+    s.on("data", hs.data);
+    s.on("close", hs.stop);
+  });
+  await new Promise<void>((r) => stuck.listen(p2.sock, () => r()));
+  const [t, st, rot] = await Promise.all([
+    timed(dtwin(["--stop"], { env, timeoutMs: 40_000 })),
+    dtwin(["--daemon-status"], { env, timeoutMs: 40_000 }),
+    dtwin(["--rotate-token"], { env: env2, timeoutMs: 40_000 }),
+  ]);
+  check("dtwin --daemon-status there says it is waiting, then exits 1 without saying none is running",
+    st.status === 1 && /has not answered yet/.test(st.stderr) && /did not answer within 10s/.test(st.stderr) && !/no daemon is running/.test(st.stderr));
+  check("dtwin --rotate-token names a running daemon it could not stop, and still replaces the token",
+    rot.status === 0 && /could not stop the daemon on port 8789 first/.test(rot.stderr) && fs.readFileSync(path.join(cfg2, "bridge-token"), "utf8").trim() !== T2);
+  stuck.close();
   check("dtwin --stop facing a process that never answers exits 1, in bounded time, and says nothing was stopped",
     t.v.status === 1 && t.ms < 25_000 && /Nothing was stopped/.test(t.v.stderr) && !/no daemon is running|daemon stopped/.test(t.v.stderr) && !got.join("").includes("__shutdown"));
   mute.close();
