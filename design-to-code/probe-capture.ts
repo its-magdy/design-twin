@@ -183,6 +183,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     for (let n: PageNode | null | undefined = a; n; n = n === b ? null : back ? n.previousSibling : n.nextSibling) { const t = into(n, true); if (t) return t; }
     return null;
   };
+  // a newline in its text breaks the line (white-space pre, pre-wrap, pre-line, break-spaces); elsewhere it is a space
+  const keepsBreaks = (s: PageStyle): boolean => /pre|break-spaces/.test(s.getPropertyValue("white-space"));
   // The empty lines between the drawn characters of a range that starts and ends in the text of `nodes`: a line break (a
   // <br>, a newline that shows) right after another. A line of spaces that show (a no-break space, a space in preformatted
   // text) is not empty, one of zero-width characters is. `last`: the place of the last letter.
@@ -197,8 +199,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
         const starts = n === range.startContainer, ends = n === range.endContainer, v = n.nodeValue || "";
         if (starts) on = true;
         if (on) {
-          const white = s.getPropertyValue("white-space");
-          const breaks = /pre|break-spaces/.test(white), spaces = breaks && !/pre-line|preserve-breaks/.test(white);
+          const breaks = keepsBreaks(s), spaces = breaks && !/pre-line|preserve-breaks/.test(s.getPropertyValue("white-space"));
           const from = starts ? range.startOffset : 0, to = ends ? range.endOffset : v.length;
           for (let i = to - 1; i >= from; i--) if (/[^\s\p{Default_Ignorable_Code_Point}]/u.test(v[i] || "")) { last = { node: n, offset: i }; break; }
           const text = v.slice(from, to).replace(/\p{Default_Ignorable_Code_Point}/gu, "");
@@ -239,6 +240,25 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const pitch = parseFloat(style.getPropertyValue("line-height")) || z.height;
     return lines + Math.min(empty, Math.max(0, Math.round((z.top - a.top) / pitch) + 1 - lines));
   };
+  // the place after the last character drawn in `nodes` before `at` (null: none is)
+  const inkBefore = (nodes: readonly PageNode[], at: { node: PageNode; offset: number }): { node: PageNode; offset: number } | null => {
+    let end: { node: PageNode; offset: number } | null = null;
+    // true: `at` is reached
+    const read = (n: PageNode, shown: boolean): boolean => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", length = (n === at.node ? v.slice(0, at.offset) : v).trimEnd().length;
+        if (shown && length) end = { node: n, offset: length };
+        return n === at.node;
+      }
+      if (n.nodeType !== 1) return false;
+      const s = getComputedStyle(n as PageElement);
+      if (s.getPropertyValue("display").trim() === "none") return false;
+      const own = shown && parseFloat(s.getPropertyValue("opacity")) !== 0;
+      return Array.from(n.childNodes).some((c) => read(c, own && (c.nodeType !== 3 || visible(s))));
+    };
+    nodes.some((n) => read(n, true));
+    return end;
+  };
   // a Range over `nodes` (siblings, `style` their parent's): its box and its lines, the empty ones between them too
   // (`at`: only the part before, or from, that place)
   const rangeBox = (nodes: readonly PageNode[], style: PageStyle, at: { node: PageNode; offset: number } | null = null, before = false): { rect: WalkRect; lines: number } | null => {
@@ -251,7 +271,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const head = edgeText(first, last, false), tail = edgeText(last, first, true);
     if (head) range.setStart(head, (head.nodeValue || "").search(/\S/));
     if (tail) range.setEnd(tail, (tail.nodeValue || "").trimEnd().length);
-    if (at && before) range.setEnd(at.node, at.offset);
+    // up to its last character: the line break and the spaces that start the next line have a box at that line's start
+    const end = at && before ? inkBefore(nodes, at) || at : null;
+    if (end) range.setEnd(end.node, end.offset);
     else if (at) range.setStart(at.node, at.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
@@ -261,16 +283,21 @@ export function walkCapture(input: WalkInput): WalkOutput {
   // moves on: a character on another height that starts back over the one before it, or wholly above it (the next column),
   // begins a line the page made. Read from the characters, not from a line count: a bigger inline font or a tight line
   // height makes that one or two off. Right-to-left text moves both ways: there any other height begins one. What it does not read
-  // (a slot, a text too long to read character by character) counts as wrapped.
+  // (a slot, a text too long to read character by character) counts as wrapped, but for a long text the page never wraps
+  // (white-space pre, nowrap, all through it): that is said without reading it.
   const softWraps = (nodes: readonly PageNode[], style: PageStyle): boolean => {
     const all = nodes.map((n) => n.textContent || "").join("");
-    if (all.length > 2000) return true;
+    if (all.length > 2000) {
+      const canWrap = (s: PageStyle): boolean => !/^pre$|nowrap/.test(s.getPropertyValue("white-space").trim());
+      const inside = nodes.flatMap((n) => (n.nodeType === 1 ? [n as PageElement, ...Array.from((n as PageElement).querySelectorAll("*"))] : []));
+      return canWrap(style) || inside.some((e) => e.tagName.toLowerCase() === "slot" || canWrap(getComputedStyle(e)));
+    }
     const bidi = style.getPropertyValue("direction").trim() === "rtl" || /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(all);
     const range = document.createRange();
     let last: PageRect | null = null, seen = false;
     const wraps = (n: PageNode, s: PageStyle): boolean => {
       if (n.nodeType === 3) {
-        const v = n.nodeValue || "", breaks = /pre|break-spaces/.test(s.getPropertyValue("white-space"));
+        const v = n.nodeValue || "", breaks = keepsBreaks(s);
         for (let i = 0; i < v.length; i++) {
           if (breaks && v[i] === "\n") last = null;
           if (!(v[i] || "").trim()) continue;
@@ -298,7 +325,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
   const collapse = (s: string): string => s.replace(/\s+/g, " ");
   // Text as the page DRAWS it: no space is added at an inline element's edges (<span>$</span><span>100</span> reads "$100");
   // an inline element at display none or opacity 0 draws nothing inside it; visibility hidden hides its own characters, but
-  // a descendant that says visibility: visible shows (`shown` is the visibility a text node inherits); a <br> is `br`.
+  // a descendant that says visibility: visible shows (`shown` is the visibility a text node inherits, `keeps` whether its
+  // newlines break the line); a <br>, and a newline that breaks the line, is `br`.
   const visible = (s: PageStyle): boolean => { const v = s.getPropertyValue("visibility").trim(); return v !== "hidden" && v !== "collapse"; };
   // `cut`: only the characters before (or from) one place in a text node, for a run split between two lines
   let cut: { node: PageNode; offset: number; before: boolean; passed: boolean } | null = null;
@@ -308,26 +336,27 @@ export function walkCapture(input: WalkInput): WalkOutput {
     if (n === cut.node) { cut.passed = true; return cut.before ? v.slice(0, cut.offset) : v.slice(cut.offset); }
     return cut.passed === cut.before ? "" : v;
   };
-  const drawnChars = (n: PageNode, shown: boolean, br: string): string => {
-    if (n.nodeType === 3) { const v = charsOf(n); return shown ? v : ""; }
+  const drawnChars = (n: PageNode, shown: boolean, keeps: boolean, br: string): string => {
+    if (n.nodeType === 3) { const v = charsOf(n); return !shown ? "" : keeps ? v.replace(/\n/g, br) : v; }
     if (n.nodeType !== 1) return "";
     const el = n as PageElement;
     const s = getComputedStyle(el);
     if (s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0) return "";
     const own = visible(s);
     if (el.tagName.toLowerCase() === "br") return own ? br : "";
-    return Array.from(el.childNodes).map((c) => drawnChars(c, own, br)).join("");
+    const breaks = keepsBreaks(s);
+    return Array.from(el.childNodes).map((c) => drawnChars(c, own, breaks, br)).join("");
   };
   // whether an element's inline content holds something it does not draw (then its text is drawnChars, not shownText)
   const hidesSome = (e: PageElement): boolean => Array.from(e.querySelectorAll("*")).some((c) => {
     const s = getComputedStyle(c);
     return s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0 || !visible(s);
   });
-  // an inline-only element's drawn text, its <br>s as line breaks (the mark survives the whitespace collapse; it is a
+  // an inline-only element's drawn text, its line breaks as "\n", the spaces beside them dropped (the mark survives the whitespace collapse; it is a
   // noncharacter, as an icon font's glyphs are private-use ones)
   const BR = "\uFDD0";
   const broken = (s: string): string => collapse(s).replace(/ ?\uFDD0 ?/g, "\n").trim();
-  const drawnText = (e: PageElement): string => broken(drawnChars(e, true, BR));
+  const drawnText = (e: PageElement): string => broken(drawnChars(e, true, false, BR));
   const transparent = (c: string): boolean => c === "transparent" || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
   // a box-shadow that draws something: an entry whose colour is not transparent (Tailwind computes unused ones as
   // `rgba(0, 0, 0, 0) 0px 0px 0px 0px`); whether it is a ring the measurement says (strokeFrom "box-shadow")
@@ -764,10 +793,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const own = getComputedStyle(e);
     const blank = (n: PageNode | undefined): boolean => n !== undefined && n.nodeType === 3 && !(n.nodeValue || "").trim();
     const add = (nodes: readonly PageNode[], from: { node: PageNode; offset: number } | null, before: boolean): void => {
-      // the run's characters as the page has them (drawnChars), a <br> as a line break
-      const runShown = visible(own);
+      // the run's characters as the page has them (drawnChars), its line breaks as "\n"
+      const runShown = visible(own), keeps = keepsBreaks(own);
       cut = from ? { ...from, before, passed: false } : null;
-      const text = broken(nodes.map((n) => drawnChars(n, runShown, BR)).join(""));
+      const text = broken(nodes.map((n) => drawnChars(n, runShown, keeps, BR)).join(""));
       cut = null;
       if (!text) return;
       const box = rangeBox(nodes, own, from, before);
