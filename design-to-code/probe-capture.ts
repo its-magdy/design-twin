@@ -51,6 +51,7 @@ export interface WalkEl {
   zIndex: number;
   flexDirection: string;
   flexWrap: string;
+  /** the alignments as computed, `flow-start` / `flow-end` written `flex-start` / `flex-end` */
   justifyContent: string;
   alignItems: string;
   alignSelf: string;
@@ -415,6 +416,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
   const element = (e: PageElement, cs: PageStyle): WalkEl => {
     const tag = e.tagName.toLowerCase();
     const get = (p: string): string => cs.getPropertyValue(p).trim();
+    // Chromium 159 computes flex-start / flex-end as flow-start / flow-end: the same alignment, read by its older name
+    const alignment = (p: string): string => get(p).replace(/\bflow-(start|end)$/, "flex-$1");
     const display = get("display");
     const ov = get("overflow-x") + " " + get("overflow-y");
     let media: WalkMedia | null = null;
@@ -441,8 +444,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
       name: alt ? alt.slice(0, 60) : e.id ? tag + "#" + e.id.slice(0, 40) : tag,
       rect: pageRect(e.getBoundingClientRect()),
       display, position: get("position"), zIndex: Number.isFinite(z) ? z : 0,
-      flexDirection: get("flex-direction"), flexWrap: get("flex-wrap"), justifyContent: get("justify-content"), alignItems: get("align-items"),
-      alignSelf: get("align-self"), flexGrow: parseFloat(get("flex-grow")) || 0, order: parseInt(get("order"), 10) || 0,
+      flexDirection: get("flex-direction"), flexWrap: get("flex-wrap"), justifyContent: alignment("justify-content"), alignItems: alignment("align-items"),
+      alignSelf: alignment("align-self"), flexGrow: parseFloat(get("flex-grow")) || 0, order: parseInt(get("order"), 10) || 0,
       gridColumns: /grid/.test(display) ? tracks(get("grid-template-columns")) : [],
       gridRows: /grid/.test(display) ? tracks(get("grid-template-rows")) : [],
       gridPlaced: !/^auto( \/ auto)?$/.test(get("grid-column")) || !/^auto( \/ auto)?$/.test(get("grid-row")),

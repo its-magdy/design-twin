@@ -222,6 +222,9 @@ node, read straight off the export. Read those rows rather than retyping them in
 wrong text styles traced to exactly that — a component carrying the comment "heading 20/Semi Bold, subtitle
 16/Regular" which contradicted the export, and no later step re-read the node.
 
+A text in several colours has one row, whose colour is its first part's. The later parts' colours are in `notComparable[]`
+as `run colours` (a gradient or image on a part as `gradient fill` / `image fill`): check those against the design by eye.
+
 `--compare` has **no browser**: it diffs the measured computed styles against the spec with explicit tolerances and
 grades the interaction results the probe recorded (in `measured.json`'s `interactions[]`, or a separate
 `--interactions <file>`), then writes `design/verify/<Layer>__<id>.report.json`. Driving each designed interaction is the

@@ -999,6 +999,7 @@ function walkCapture(input) {
   const element = (e, cs) => {
     const tag = e.tagName.toLowerCase();
     const get = (p) => cs.getPropertyValue(p).trim();
+    const alignment = (p) => get(p).replace(/\bflow-(start|end)$/, "flex-$1");
     const display = get("display");
     const ov = get("overflow-x") + " " + get("overflow-y");
     let media = null;
@@ -1031,9 +1032,9 @@ function walkCapture(input) {
       zIndex: Number.isFinite(z) ? z : 0,
       flexDirection: get("flex-direction"),
       flexWrap: get("flex-wrap"),
-      justifyContent: get("justify-content"),
-      alignItems: get("align-items"),
-      alignSelf: get("align-self"),
+      justifyContent: alignment("justify-content"),
+      alignItems: alignment("align-items"),
+      alignSelf: alignment("align-self"),
       flexGrow: parseFloat(get("flex-grow")) || 0,
       order: parseInt(get("order"), 10) || 0,
       gridColumns: /grid/.test(display) ? tracks(get("grid-template-columns")) : [],
@@ -1559,6 +1560,18 @@ function measureElements(input) {
     const first = owners[0];
     return first ? { owner: first, mixed } : null;
   };
+  const holderOf = (el, words) => {
+    const flat = (t) => t.replace(/\s+/g, " ").trim().toLowerCase();
+    const want = flat(words), kids = Array.from(el.children);
+    for (const n of controlText(el) === null ? Array.from(el.childNodes) : []) {
+      const child = n.nodeType === 3 ? void 0 : kids.find((c) => c === n);
+      const t = n.nodeType === 3 ? flat(n.nodeValue || "") : "";
+      if (t && (t.startsWith(want) || want.startsWith(t))) return el;
+      const found = child && (dt.visible(child, { opacity: true }) || getComputedStyle(child).getPropertyValue("display").trim() === "contents") ? holderOf(child, words) : null;
+      if (found) return found;
+    }
+    return null;
+  };
   const SHAPES2 = "path, rect, circle, ellipse, polygon, polyline, line, use, text";
   const grids = /* @__PURE__ */ new Map();
   const gridOf = (table) => {
@@ -2001,9 +2014,11 @@ function measureElements(input) {
           put2(k, v === "normal" ? 0 : px(v), "no computed letter-spacing");
           break;
         }
-        case "color":
-          put2(k, rgba(typoCs.getPropertyValue("color")), "no computed color");
+        case "color": {
+          const first = item.colourOf !== void 0 ? holderOf(el, item.colourOf) : null;
+          put2(k, rgba((first ? getComputedStyle(first) : typoCs).getPropertyValue("color")), "no computed color");
           break;
+        }
         case "backgroundColor": {
           const bg = rgba(cs.getPropertyValue("background-color"));
           put2(k, bg, "no computed background-color");
@@ -2460,6 +2475,15 @@ function formatHex(c) {
   const a = Math.round(c.a * 255);
   return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
 }
+function hslRgb(h, s, l) {
+  const hue = (h % 360 + 360) % 360;
+  const f = (n) => {
+    const k = (n + hue / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 1e12) / 1e12;
+  };
+  return [f(0), f(8), f(4)];
+}
 
 // design-to-code/color.ts
 var HEX = /^#?([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
@@ -2487,11 +2511,19 @@ var CH_OR_NONE = `(?:${CH}|none)`;
 var legacy = (ch) => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
 var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
 var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
+var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
+var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
 var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
 var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
+var DEGREES = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]];
+var degreesOf = (x) => {
+  const unit2 = DEGREES.find(([u]) => x?.endsWith(u));
+  return x !== void 0 && unit2 ? Number(x.slice(0, -unit2[0].length)) * unit2[1] : comp(x, 1);
+};
 function parseCssColor(v) {
   if (typeof v !== "string") return null;
   const t = v.trim().toLowerCase();
@@ -2502,6 +2534,13 @@ function parseCssColor(v) {
   if (rgb) {
     const ch = (x) => clamp(comp(x, 255), 255);
     const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const hsl = HSL_LEGACY.exec(t) ?? HSL_MODERN.exec(t);
+  if (hsl) {
+    const sl = (x) => clamp(comp(x, 100), 100) / 100;
+    const [r, g, b] = hslRgb(degreesOf(hsl[1]), sl(hsl[2]), sl(hsl[3]));
+    const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
   const ok = OK.exec(t);
@@ -6602,20 +6641,18 @@ function isPageMapNode(v) {
 import fs8 from "node:fs";
 import path6 from "node:path";
 
-// design-to-code/export-shape.ts
+// bridge/src/screen-shape.ts
 function isIrNode(x) {
-  return isJsonObject(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
+  return isRecord(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
 }
 function isScreenExport(x) {
-  return isJsonObject(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
+  return isRecord(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
 }
 function isLayerFile(x) {
-  return isJsonObject(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
+  return isRecord(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
 }
-function isScreenDoc(x) {
-  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
-}
-isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
+
+// design-to-code/export-shape.ts
 function screenRoots(doc) {
   if (isScreenExport(doc)) return doc.nodes;
   if (isLayerFile(doc)) return [doc.tree];

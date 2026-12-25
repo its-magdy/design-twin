@@ -224,7 +224,7 @@ function fadedOut(node: SceneNode): boolean {
   }, false);
 }
 // The pre-check: VECTOR-ish leaves need area AND a visible paint; an icon CONTAINER only area (it paints
-// nothing itself — its children do). One definition for the hidden and the visible path.
+// nothing itself — its children do, so asking for its paint would skip every real icon frame).
 function paintsNothing(node: SceneNode, isVector: boolean, fills: ReadonlyArray<Paint> | null): boolean {
   return !hasArea(node) || (isVector && !hasVisiblePaint(node, fills));
 }
@@ -304,23 +304,29 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
   // 41 -> 161 nodes on a 40-icon sheet), breaking this flag's documented promise that structure is
   // unaffected — and inflating the very payload it exists to shrink. One decision, both paths.
   // A walk whose doc has no asset path (policy "none" — the catalog's variant walk) makes the same leaf, but it is
-  // no --no-assets skip: the run never asked for one, so it is not counted (nor noted) as one.
-  if ((policy === "none" || r.reads.skipAssets) && (isVector || iconLike || hasImage)) {
-    if (policy !== "none") stats.assetsSkipped++;
+  // no --no-assets skip: the run never asked for one, so it is not counted (nor noted) as one. It asks nothing else:
+  // its tree is the same with and without the flag as it is.
+  const graphic = isVector || iconLike || hasImage;
+  if (policy === "none" && graphic) return { skipped: true };
+  // Does it draw anything? Asked before --no-assets and before hidden, so every page walk answers it alike: a layer with
+  // no area or no visible paint has no render to skip and carries no mark, and one that holds layers (a zero-area icon
+  // frame, an unpainted boolean) is walked into. Asked after --no-assets, that pull alone made it a leaf, and
+  // design-diff listed its layers as removed.
+  if ((isVector || iconLike) && paintsNothing(node, isVector, fills)) {
+    stats.assetsSkippedInvisible++;
+    return undefined; // silent by design — see RunStats.assetsSkippedInvisible
+  }
+  if (r.reads.skipAssets && graphic) {
+    stats.assetsSkipped++;
     return { skipped: true };
   }
   // A hidden graphic: same decision point, same leaf shape, so the tree is identical whether the
   // layer is shown or not. Asking exportAsync anyway came back without an `<svg`, and the geometry
   // fallback then shipped a hidden icon's paths (or a container's background square) as if they
   // were a degraded VISIBLE vector — "N % fell back to raw geometry" on every screen.
-  // The nothing-to-paint pre-check (below) runs FIRST, hidden or not: a layer with no area or no
-  // visible paint draws nothing either way, so it stays `assetsSkippedInvisible` with no marker (a
-  // zero-area container still recurses) — never a "hidden graphic" the bridge could hand a twin's file.
-  if (hidden && (isVector || iconLike || hasImage)) {
-    if ((isVector || iconLike) && paintsNothing(node, isVector, fills)) {
-      stats.assetsSkippedInvisible++;
-      return undefined;
-    }
+  // One that draws nothing even when shown never gets here (above), so it is never a "hidden graphic" the
+  // bridge could hand a twin's file.
+  if (hidden && graphic) {
     stats.assetsHidden++;
     return { skipped: "hidden" };
   }
@@ -329,17 +335,11 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
   // stretch with no page/frame boundary to check at — a Cancel pressed there would appear ignored.
   // Gated on "this node really is going to render something" so the phase label isn't a lie and the
   // throttle isn't consumed by the thousands of plain layout nodes that pass through here.
-  if (isVector || iconLike || hasImage) {
+  if (graphic) {
     checkCancelled();
     progress("assets", { nodes: stats.nodes, assets: r.assets.length });
   }
   if (isVector || iconLike) {
-    // The paint pre-check is for VECTOR-ish LEAVES only: an icon CONTAINER paints nothing itself —
-    // its children do — so asking it the same question would skip every real icon frame.
-    if (paintsNothing(node, isVector, fills)) {
-      stats.assetsSkippedInvisible++;
-      return undefined; // silent by design — see RunStats.assetsSkippedInvisible
-    }
     let svg: string | null = null;
     let reason = "empty/invalid SVG";
     try {
