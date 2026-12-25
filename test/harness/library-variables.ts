@@ -86,6 +86,7 @@ export const cases: Case[] = [{
     ok("[extended] only the overridden mode is marked", JSON.stringify(ext?.overrides) === '["Sunny"]');
     ok("[extended] a variable with no override still lists its inherited values", JSON.stringify(row("ink")?.extensions?.[0]) === '{"collection":"Brand","collectionKey":"K_BRAND","values":{"Sunny":"#000000","Night":"#ffffff"},"overrides":[]}');
     ok("[extended] a library primitive reached only through an override is pulled in", row("brand/red")?.remote === true && row("brand/red")?.values.Value === "#ff0000");
+    ok("[extended] …and is in the library count", ds.hygiene.some((h) => /^1 variable\(s\) referenced by this file come from a published LIBRARY/.test(h)));
     ok("[extended] no false broken-alias line for the override", !ds.hygiene.some((h) => /broken alias/.test(h)));
   },
 }, {

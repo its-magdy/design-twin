@@ -335,7 +335,7 @@ export async function dumpVariables(opts?: { asLibrary?: string }): Promise<Vari
   // would emit screens full of token names with no matching token definitions: the DTCG/CSS emitters
   // downstream would silently drop exactly the tokens the screens use. The run's varName.ids() is the set of
   // variable ids anything in this run actually referenced — fetch the non-local ones by id and
-  // include them, flagged remote:true. Collections/modes for them are resolved on demand below.
+  // include them, a library's flagged remote:true. Collections/modes for them are resolved on demand below.
   // varName.obj() reads the run's memo cache — the walk ALREADY fetched each of these ids (that's how
   // they got into ids()) and kept only .name, so this reuses that object instead of paying a second
   // round trip per id. What remains is a cache read per id rather than the awaited-in-a-loop fetch
@@ -408,7 +408,7 @@ export async function dumpVariables(opts?: { asLibrary?: string }): Promise<Vari
   const allCollections = [...collById.values()];
   const modeName: { [modeId: string]: string } = {};
   for (const c of allCollections) for (const m of c.modes) if (!(m.modeId in modeName)) modeName[m.modeId] = m.name;
-  // Everything we managed to resolve — local OR pulled in from a library above. An alias is only
+  // Everything we managed to resolve — local OR fetched by id above. An alias is only
   // genuinely BROKEN when its target is in neither set.
   const resolvedIds = new Set(localIds);
   for (const v of remoteVars) resolvedIds.add(v.id);
