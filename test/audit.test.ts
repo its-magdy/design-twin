@@ -1318,6 +1318,10 @@ console.log("input fields: border on an inner frame:");
   const v031 = (fills: NonNullable<NodeInput["fills"]>, color: string) => both({ ...mixed([part("Big", color, {}, 32), part("small", color)]), fills });
   const covered = v031([solid("#888888"), solid("#000000")], "#888888"), pale = v031([solid("#000000"), solid("#888888")], "#000000"), graded = v031([solid("#888888"), gradient], "#888888");
   check("[whole] …and a stack from it is measured as it shows, not by its bottom colour", covered.low.length + covered.eye.length === 0 && pale.low.length === 1 && /on the part "small".*#888888/.test(pale.low[0]?.message ?? "") && graded.eye.length === 1 && graded.low.length === 0);
+  // a part's variable: on the run for one solid, on the paint that shows for a stack (#429)
+  const ink = (color: string, name?: string): NonNullable<Runs[number]["fills"]>[number] => ({ ...solid(color), ...(name ? { tokens: { color: name } } : {}) });
+  const boundOf = (first: Runs[number]): number => on(mixed([first, part("raw", "#222222")])).tokenBinding.color.bound - on(mixed([part("a", "#111111"), part("raw", "#222222")])).tokenBinding.color.bound;
+  check("[runs] a part counts as bound by its own variable, a stack by its top solid's", boundOf(part("a", "#111111", { tokens: { fills: "ink" } })) === 1 && boundOf(part("a", "#111111", { fills: [ink("#eeeeee"), ink("#111111", "ink")] })) === 1 && boundOf(part("a", "#111111", { fills: [ink("#eeeeee", "ink"), ink("#111111")] })) === 0);
   // Figma keeps the layer's old paint when every part is recoloured on its own (seen live)
   const left = (fills: NonNullable<NodeInput["fills"]>, second: number) => both({ ...mixed([part("Big", "#888888", {}, 32), part("other", "#888888", {}, second)]), fills });
   check("[whole] a paint left over on the layer is not what the parts show", [[gradient], [solid("#000000"), gradient], [solid("#000000")]].every((fills) => { const large = left(fills, 28), small = left(fills, 14); return large.eye.length + large.low.length === 0 && small.eye.length === 0 && small.low.length === 1; }));
