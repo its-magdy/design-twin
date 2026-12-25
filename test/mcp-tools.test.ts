@@ -103,10 +103,10 @@ console.log("bridge/README.md, each tool's parameters:");
   const clientRule = rule("`client`"), diskRule = rule("`writeToDisk`", "`outDir`");
   check("the paragraph gives the walk options, `client`, and `writeToDisk` with `outDir`", walk.length > 0 && clientRule !== "" && diskRule !== "");
   const shared = (tool: string): string[] => [
-    // every figma_* tool but the ones the sentence names
-    ...(tool.startsWith("figma_") && !quoted(clientRule).has(tool) ? ["client"] : []),
-    // the export tools, and the ones the sentence names
-    ...(tool.startsWith("figma_export_") || quoted(diskRule).has(tool) ? ["writeToDisk", "outDir"] : []),
+    // "every `figma_*` tool", but the ones the sentence names
+    ...(clientRule.includes("`figma_*`") && tool.startsWith("figma_") && !quoted(clientRule).has(tool) ? params(clientRule) : []),
+    // "every export tool", and the ones the sentence names
+    ...((/export tool/i.test(diskRule) && tool.startsWith("figma_export_")) || quoted(diskRule).has(tool) ? params(diskRule) : []),
   ];
   const rows = new Map([...raw.matchAll(/^\| `((?:figma|design)_[a-z_]+)` \|(.*)\|\s*$/gm)].map((m) => [m[1] ?? "", (m[2] ?? "").split(/(?<!\\)\|/)]));
   for (const tool of NAMES) {
@@ -118,10 +118,11 @@ console.log("bridge/README.md, each tool's parameters:");
   }
 
   // The tool list says the read flags again: what the frame walks take, then what figma_export_design_system does.
-  const said = (sentences("Tools (").find((s) => s.includes("`figma_export_design_system`") && s.includes("`variantVisuals`")) ?? "").split("`figma_export_design_system`");
+  const list = sentences("Tools (");
+  const said = list.slice(Math.max(0, list.findIndex((s) => s.includes("`css`")))).join(" ").split("`figma_export_design_system`");
   const catalog = published("figma_export_design_system").filter((p) => !shared("figma_export_design_system").includes(p));
   agree("the tool list: figma_export_design_system's read flags", params(said[1] ?? ""), catalog);
-  agree("the tool list: the frame-walking tools' read flags", said.flatMap(params), walk);
+  agree("the tool list: the frame-walking tools' read flags", params(said[0] ?? ""), walk);
 }
 
 console.log("ARCHITECTURE.md, the write ops:");
@@ -136,6 +137,9 @@ console.log("ARCHITECTURE.md, the write ops:");
   // An op only the server has (it never reaches the plugin) is not in that count, so the text names it.
   const own = ops.filter((o): o is string => typeof o === "string" && !(WRITE_OP_NAMES as readonly string[]).includes(o));
   const unsaid = own.filter((o) => !text.includes("`" + o + "`"));
+  // …and what the diagram names beside figma_write is an op it takes.
+  const gone = params(/figma_write \(([^)]*)\)/.exec(text)?.[1] ?? "").filter((n) => !ops.includes(n));
+  check(`the diagram names no op figma_write does not take${say("unknown", gone)}`, gone.length === 0);
   check(`names the ops only the MCP server has${say("missing", unsaid)}`, unsaid.length === 0);
 }
 

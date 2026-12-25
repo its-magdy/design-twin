@@ -1075,8 +1075,8 @@ in `applied`), but one that landed is undone only by the designer's Cmd-Z, so pr
 ticked "Allow edits"** in the plugin window, see below), and two that read the export already on disk and
 need no Figma connection — `design_get_component` (one component's variant node trees) and
 `design_drift_lint` (the component map vs the export; see below). The frame-walking export tools accept opt-in read flags
-`css` / `measurements` / `pluginData` / `motion` / `sharedData` / `fallbacks` / `skipAssets`;
-`figma_export_design_system` doesn't take them (it never walks a node — see below) but DOES take `variantVisuals`, since the component
+`css` / `measurements` / `pluginData` / `motion` / `sharedData` / `variantVisuals` / `fallbacks` / `skipAssets`;
+`figma_export_design_system` walks no frame and takes only `variantVisuals`, since the component
 catalog it builds is exactly what that flag enriches.
 
 **Parameters.** An argument a tool does not take is refused by name before anything runs, never dropped: `dry_run` for
