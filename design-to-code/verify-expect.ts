@@ -18,7 +18,7 @@ import { PAINT_TYPES, idSuffix } from "./probe-match.ts";
 import type {
   Action, Box, DrawnState, ExportInput, IndexRow, IrNode, JsonValue, LayoutSpec, NotComparable, Paint, Plan, Reaction, ScreenDoc, ScreenExport, SolidPaint, VerifyExpectation,
   VerifyInstance, VerifyInteraction, VerifyFrame, VerifyReferenceImage, VerifyReferenceUnusable, VerifyRootFrame, VerifySpec,
-} from "./types.ts";
+  VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { formatHex, parseCssColor } from "./color.ts";
 import { colouredRuns, firstColour } from "./text-runs.ts";
@@ -837,7 +837,7 @@ interface ExpectBuild {
   /** ExpectOptions.capture */
   capture: boolean;
   assets: { of: (n: IrNode) => VerifySpec["assetIdentity"]; known: () => Record<string, string> } | null;
-  nodes: VerifySpec[]; instances: VerifyInstance[]; interactions: VerifyInteraction[]; notComparable: NotComparable[]; hidden: HiddenTally;
+  nodes: VerifySpec[]; wrappers: VerifyWrapper[]; instances: VerifyInstance[]; interactions: VerifyInteraction[]; notComparable: NotComparable[]; hidden: HiddenTally;
   frames: Array<Partial<VerifyFrame>>; seen: Set<string>;
   screen: string | undefined; exportedAt: string | undefined; reference: string | null;
   // every node id each Figma file's docs carry (ids are per FILE), and the file each interaction came from
@@ -868,7 +868,7 @@ function expectBuildCtx(opts: ExpectOptions | null | undefined): ExpectBuild {
     return siblingCache.get(file) ?? null;
   };
   return {
-    nodes: [], instances: [], interactions: [], notComparable: [], hidden: { roots: [], ids: [], specsSkipped: 0, instancesSkipped: 0, interactionsSkipped: 0 },
+    nodes: [], wrappers: [], instances: [], interactions: [], notComparable: [], hidden: { roots: [], ids: [], specsSkipped: 0, instancesSkipped: 0, interactionsSkipped: 0 },
     frames: [], seen: new Set<string>(), screen: undefined, exportedAt: undefined, reference: null,
     idsByFile: new Map(), rootsByFile: new Map(), interactionFile: new Map(), roots: [], referenceOf: new Map(), rootNodesByFile: new Map(), visibleById: new Map(),
     index: opts && opts.index, readSibling, sibling, assets: assetIdentities(opts), capture: !!(opts && opts.capture),
@@ -980,10 +980,13 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   if (identity) {
     spec.assetIdentity = identity;
     // (it had no row before: its identity is all this row grades)
-    if (!worth) { spec.assetOnly = true; delete spec.width; delete spec.height; delete spec.y; delete spec.opacity; delete spec.sizing; }
+    if (!worth) { spec.assetOnly = true; if (spec.opacity !== undefined && spec.opacity !== 1) spec.assetOpacity = spec.opacity; delete spec.width; delete spec.height; delete spec.y; delete spec.opacity; delete spec.sizing; }
   }
   if (worth || identity) bx.nodes.push(spec);
   else {
+    // no row, but see-through it fades all it holds (a layer the design does not show is no matter)
+    if (n.id && !spec.unseen) bx.wrappers.push({ nodeId: n.id, name: n.name, ...ifDefined("path", spec.path), ...(num(n.opacity) && n.opacity !== 1 ? { opacity: n.opacity } : {}),
+      ancestorIds, ...ifDefined("frameId", w.frameId), ...ifDefined("paints", spec.decorated), ...ifDefined("drawnState", spec.drawnState) });
     // an exclusion (radius on a layer that draws nothing, padding the box cannot show) took the
     // node's only checkable value — it is not a spec; say so rather than let it vanish
     const g11 = gaps.filter((g) => g.field === "border-radius" || g.field.startsWith("padding ("));
@@ -1231,6 +1234,7 @@ function expectationOf(bx: ExpectBuild, docs: ExpectInput[], plan: Pick<VerifyEx
       hidden: { layers: hidden.roots.length, nodes: hidden.ids.length, specsSkipped: hidden.specsSkipped, instancesSkipped: hidden.instancesSkipped, interactionsSkipped: hidden.interactionsSkipped },
     },
     nodes,
+    wrappers: bx.wrappers,
     instances,
     interactions,
     notComparable,

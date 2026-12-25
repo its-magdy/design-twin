@@ -1277,14 +1277,59 @@ console.log("input fields: border on an inner frame:");
   const stack = low([part("a", "#000000"), part("b", "#ffffff80", { fills: [solid("#000000"), solid("#ffffff80")] })]);
   check("[runs] stacked solids are measured together (#808080, 3.95:1), not by the top one", stack.length === 1 && Math.abs((stack[0]?.ratio ?? 0) - 3.95) < 0.05 && /#808080/.test(stack[0]?.message ?? ""));
   check("[runs] an export from before runs[].fills: a part with no colour stated is not guessed", low([part("a", "#000000"), part("b")]).length === 0 && eye([part("a", "#000000"), part("b")]).length === 0);
-  const grey = (fills?: Runs[number]["fills"]): Runs => [part("Big", "#888888", {}, 32), part("small", "#888888", fills ? { fills } : {})];
+  const grey = (fills?: Runs[number]["fills"]): Runs => [part("Big", "#888888", {}, 32), part("less big", "#888888", fills ? { fills } : {}, 28)];
   check("[runs] a paint hidden under a solid makes no second colour", low(grey([solid("#000000"), solid("#888888")])).length === 0 && low(grey()).length === 0);
-  check("[runs] …nor does the same colour made of a see-through solid on an opaque one", low([part("Big", "#7f7f7f", {}, 32), part("small", "#00000080", { fills: [solid("#ffffff"), solid("#00000080")] })]).length === 0);
+  check("[runs] …nor does the same colour made of a see-through solid on an opaque one", low([part("Big", "#7f7f7f", {}, 32), part("less big", "#00000080", { fills: [solid("#ffffff"), solid("#00000080")] }, 28)]).length === 0);
   check("[runs] …nor a part whose colour an older export does not state", low([...grey(), part("?")]).length === 0);
   // one colour in several formats: word for word what the same text without runs gives
   const bare = (n: NodeInput) => { const { runs: _, ...rest } = n; return rest as NodeInput; };
   const same = (n: NodeInput): boolean => ["low-contrast", "contrast-manual"].every((c) => JSON.stringify(codes(on(n), c as "low-contrast")) === JSON.stringify(codes(on(bare(n)), c as "low-contrast")));
   check("[runs] one colour in bold and regular is judged as before", ["#bbbbbb", "#000000", "#ffffff"].every((c) => same(mixed([part("Total ", c, { font: { size: 14, color: c, weight: "Bold" } }), part("due", c)]))));
+  // …and at its strictest part, when the parts differ in size (#373)
+  for (const [name, runs] of [["32px then 14px", [part("Big", "#888888", {}, 32), part("small", "#888888")]], ["14px then 32px", [part("small", "#888888"), part("Big", "#888888", {}, 32)]]] as const) {
+    const sizes = low([...runs]);
+    check(`[sizes] #888888 on white, ${name}: one finding, on the small part at 4.5:1`, sizes.length === 1 && sizes[0]?.required === 4.5 && sizes[0].severity === "warning" && /on the part "small" \(normal text, #888888/.test(sizes[0].message) && !/also/.test(sizes[0].message));
+  }
+  check("[sizes] all large, or 18.66px bold beside large: 3:1 is enough", low([part("Big", "#888888", {}, 32), part("less", "#888888", {}, 24)]).length === 0 && low([part("Big", "#888888", {}, 32), part("bold", "#888888", { font: { size: 19, weightValue: 700, color: "#888888" } })]).length === 0);
+  check("[sizes] …and one that fails at 3:1 too names no part", low([part("Big", "#bbbbbb", {}, 32), part("less", "#bbbbbb", {}, 24)]).every((f) => f.required === 3 && !/on the part/.test(f.message)) && low([part("Big", "#bbbbbb", {}, 32), part("less", "#bbbbbb", {}, 24)]).length === 1);
+  check("[sizes] a small part that passes 4.5:1 is no finding", low([part("Big", "#666666", {}, 32), part("small", "#666666")]).length === 0);
+  check("[sizes] a small part of spaces, or a transparent one, does not count", low([part(" \n", "#888888"), part("Big", "#888888", {}, 32), part(" ", "#888888")]).length === 0 && low([part("small", "#88888800"), part("Big", "#888888", {}, 32)]).length === 0);
+  check("[sizes] a small part whose paint an older export does not state is not guessed", low([part("Big", "#888888", {}, 32), part("small")]).length === 0);
+  check("[sizes] measured as it shows: black under #ffffff80 is #808080 in both parts", (() => { const fills = [solid("#000000"), solid("#ffffff80")]; const r = low([part("Big", "#ffffff80", { fills }, 32), part("small", "#ffffff80", { fills })]); return r.length === 1 && Math.abs((r[0]?.ratio ?? 0) - 3.95) < 0.05; })());
+  const onPhoto = codes(audit(g4([{ id: "63:1", type: "FRAME", name: "Checkout", fills: [{ type: "image" }], children: [mixed([part("Big", "#888888", {}, 32), part("small", "#888888")])] }], "Checkout"), { platform: "web" }), "contrast-manual");
+  check("[sizes] on a photo, the check by eye asks the small part's 4.5:1", onPhoto.length === 1 && /needs 4\.5:1/.test(onPhoto[0]?.message ?? ""));
+  // a disabled variant is exempt, faded or not
+  const inDisabled = (child: NodeInput) => audit(g4([{ id: "63:1", type: "FRAME", name: "Checkout", fills: [solid("#ffffff")], children: [{ id: "63:3", type: "INSTANCE", name: "Button", component: "Button", props: { State: "Disabled" }, children: [child] }] }], "Checkout"), { platform: "web" });
+
+  // a whole text painted with a gradient or an image is checked by eye (#373)
+  const whole = (fills: NonNullable<NodeInput["fills"]>, color?: string, extra: Partial<NodeInput> = {}): NodeInput => ({ id: "63:2", type: "TEXT", name: "Label", text: "Welcome", autoResize: "width_and_height", font: { size: 14, ...(color ? { color } : {}) }, fills, ...extra });
+  const both = (n: NodeInput) => ({ eye: codes(on(n), "contrast-manual"), low: codes(on(n), "low-contrast") });
+  const quiet = (n: NodeInput): boolean => both(n).eye.length + both(n).low.length === 0;
+  for (const [name, paint] of [["gradient", gradient], ["image", { type: "image" as const }]] as const) {
+    const r = both(whole([paint]));
+    check(`[whole] a text painted with one ${name} → check by eye, as a whole`, r.eye.length === 1 && r.eye[0]?.severity === "info" && /is painted with.*needs 4\.5:1/.test(r.eye[0].message) && !/part/.test(r.eye[0].message) && r.low.length === 0);
+  }
+  check("[whole] …needs 3:1 when it is large", /needs 3:1/.test(both(whole([gradient], undefined, { font: { size: 32 } })).eye[0]?.message ?? ""));
+  const formats = both({ ...mixed([part("Big", undefined, { fills: [gradient] }, 32), part("small", undefined, { fills: [gradient] })]), fills: [gradient] });
+  check("[whole] …in several sizes: one finding, at the strictest", formats.eye.length === 1 && /is painted with.*needs 4\.5:1/.test(formats.eye[0]?.message ?? "") && formats.low.length === 0);
+  const older = both({ ...mixed([part("Big", undefined, {}, 32), part("small")]), fills: [gradient] });
+  check("[whole] …from an export before runs[].fills: read off the layer", older.eye.length === 1 && /needs 4\.5:1/.test(older.eye[0]?.message ?? ""));
+  // 0.3.1 wrote a stack's bottom solid as each run's colour, and the stack on the layer alone
+  const v031 = (fills: NonNullable<NodeInput["fills"]>, color: string) => both({ ...mixed([part("Big", color, {}, 32), part("small", color)]), fills });
+  const covered = v031([solid("#888888"), solid("#000000")], "#888888"), pale = v031([solid("#000000"), solid("#888888")], "#000000"), graded = v031([solid("#888888"), gradient], "#888888");
+  check("[whole] …and a stack from it is measured as it shows, not by its bottom colour", covered.low.length + covered.eye.length === 0 && pale.low.length === 1 && /on the part "small".*#888888/.test(pale.low[0]?.message ?? "") && graded.eye.length === 1 && graded.low.length === 0);
+  // Figma keeps the layer's old paint when every part is recoloured on its own (seen live)
+  const left = (fills: NonNullable<NodeInput["fills"]>, second: number) => both({ ...mixed([part("Big", "#888888", {}, 32), part("other", "#888888", {}, second)]), fills });
+  check("[whole] a paint left over on the layer is not what the parts show", [[gradient], [solid("#000000"), gradient], [solid("#000000")]].every((fills) => { const large = left(fills, 28), small = left(fills, 14); return large.eye.length + large.low.length === 0 && small.eye.length === 0 && small.low.length === 1; }));
+  const broken = (extra: Record<string, unknown>) => both({ ...whole([], "#cccccc"), ...extra });
+  check("[whole] runs that cannot be read leave the layer's own colour to judge", [[null], [{}]].every((runs) => broken({ runs }).low.length === 1));
+  check("[whole] a paint with no type is not taken for a gradient", [["#cccccc"], [{ color: "#cccccc" }]].every((fills) => { const r = broken({ fills }); return r.eye.length === 0 && r.low.length === 1; }));
+  check("[whole] a gradient under an opaque solid does not show: the solid is measured", quiet(whole([gradient, solid("#222222")], "#222222")) && both(whole([gradient, solid("#bbbbbb")], "#bbbbbb")).low.length === 1 && both(whole([gradient, solid("#bbbbbb")], "#bbbbbb")).eye.length === 0);
+  const over = both(whole([solid("#ffffff"), gradient], "#ffffff"));
+  check("[whole] a gradient over a solid: by eye, and the covered solid is not measured", over.eye.length === 1 && over.low.length === 0);
+  check("[whole] a hidden or fully transparent gradient is not there", quiet(whole([solid("#000000"), { ...gradient, visible: false }], "#000000")) && quiet(whole([solid("#000000"), { ...gradient, opacity: 0 }], "#000000")));
+  check("[whole] blank or invisible text painted with a gradient is no finding", quiet(whole([gradient], undefined, { text: " \n" })) && quiet(whole([gradient], undefined, { opacity: 0 })) && quiet(whole([gradient], undefined, { hidden: true })));
+  check("[whole] in a disabled variant, neither the gradient nor the small part is a finding", [whole([gradient]), mixed([part("Big", "#888888", {}, 32), part("small", "#888888")])].every((n) => { const r = inDisabled(n); return codes(r, "contrast-manual").length + codes(r, "low-contrast").length === 0; }));
   const odd: unknown = [null, { text: "a" }, { text: "b", font: { color: "#ffffff" }, fills: "x" }];
   check("[runs] runs that are not whole are read as far as they go, not a crash", on(mixed([part("a", "#000000")], { runs: odd as Runs })).findings.length >= 0);
 }
