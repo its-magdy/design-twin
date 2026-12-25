@@ -1702,9 +1702,10 @@ place, through the keyed re-send (same ids, so its instances follow): variants p
 only a dropped row's variant is removed (the reply's `warnings` and the dry run say how many instances it leaves
 without a main component). Figma cannot read a set whose variants name different properties, or two of which have the
 same values. So a new name that would not go with a variant the spec did not make, or with a property renamed in Figma,
-is refused before anything runs, and the variant is named. Give the set's properties in Figma and the spec's `columns` the same names; for two variants
-with the same values, rename or delete the other one, or change the row. Then send again. Property definitions are added, edited or deleted where the new spec differs from the last
-one, and layers whose wiring changed are wired again. What the designer changed of them by hand stays: a default or
+is refused before anything runs, and the variant is named. Give the set's properties in Figma and the spec's `columns`
+the same names; for two variants with the same values, rename or delete the other one, or change the row. Then send
+again. Property definitions are added, edited or deleted where the new spec differs from the last one, and layers whose
+wiring changed are wired again. What the designer changed of them by hand stays: a default or
 suggestions the new spec does not change, a new name, a property they added. `warnings`, the dry run and the review card
 say what was kept. A wired text's `text` (or a wired layer's `hidden`) must match its property's default, and
 `__proto__` names no property or column.
