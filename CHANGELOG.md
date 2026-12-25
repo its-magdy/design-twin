@@ -167,6 +167,14 @@ list of merged PRs.
   `gapA` in both, not `gapA_1a2b3c4d`). The type names are the same as before. If your file has such collections,
   generate the native file again and fix the code that used a suffixed name or read a token from the other type. In an
   older export, a token that does not say which collection it is from stays in both types.
+- `tokens --web tailwind` no longer overwrites a `theme.css` you wrote yourself. When the file that is there has no
+  `designtwin-source:` line, it writes nothing at all, says why and exits 1. A generated `theme.css` is still replaced.
+- Two ordinary collections with the same name are no longer one set in `tokens.resolver.json`. Each is a set of its own,
+  with its own modes and default, called `Spacing (<key>)` as same-named brands are, in
+  `tokens/spacing-<first 8 of the key>.json` (more of the key when two start alike). Before, one could get the other's
+  default, and an empty mode. `seedTokens` makes two collections from such a file. If your file has such collections,
+  generate the tokens again; the old `tokens/spacing*.json` files are not removed. An older export, whose collections
+  have no key, and collections with different names give the same files as before.
 - The change report (`design-diff.ts`, used by `sync-design`) no longer says "Nothing changed" when one of two library
   brands with the same name changes. It compares such brands by key and names the one that changed, as in
   `Brand (key 1a2b3c4d…) / Sun: 5 → 6`. It also no longer lists a change when only the order of the two brands differs.
@@ -340,6 +348,8 @@ list of merged PRs.
   nothing was. `null` is still filled in, and an entry no Code Connect file maps is still left alone.
 - The build check that runs when a screen build stops is no longer skipped when the session's shell is in a subfolder of
   the project, or outside it. `verify-build --status` finds the plans from a subfolder too.
+- Docs that no longer matched the code: ARCHITECTURE.md gives the right number of `figma_write` ops (19, and `seedTokens`),
+  and the MCP options in `bridge/README.md` include `fallbacks`. A test now checks both against the MCP server.
 - The visual-verifier's guard reads more of what a shell command runs:
   - A pattern kill or an install inside `if`, `while`, `until`, `{ … }`, a function, or after `!` is refused.
   - So is a kill through a variable: `PIDS=$(pgrep -f vite); kill $PIDS`, a `for` or `while read` loop over found

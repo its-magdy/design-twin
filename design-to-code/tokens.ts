@@ -59,11 +59,12 @@ import { segs, commentText } from "./tokens-core.ts";
 import { classifyVariable, isLengthClass, isSentinel, unitDecision, type UnitOpts, type VariableClass } from "./variable-class.ts";
 import { variableResolver, defaultModeName, baseValue, extensionOverrides, extensionRow, brandsOf, type VariableResolver } from "./variable-resolve.ts";
 import { toNative, platformOf } from "./tokens-native.ts";
-import { cssVarName, disambiguated, keyTag, tailwindVarName, type TwKind } from "./token-naming.ts";
+import { cssVarName, disambiguated, KEY_TAG_LEN, keyTag, tailwindVarName, type TwKind } from "./token-naming.ts";
 import { errMsg } from "../bridge/src/errmsg.ts";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { runCli } from "./proc.ts";
 import { ifDefined, nullProto } from "../bridge/src/json-util.ts";
+import { sharedCollectionName } from "../bridge/src/mode-names.ts";
 import { getOrInit } from "./map-util.ts";
 import { MERGED_VARIABLES_FILE, TAILWIND_SOURCE_NOT_NOTE } from "../bridge/src/project-layout.ts";
 
@@ -118,7 +119,7 @@ const isLeaf = (n: DtcgGroup | DtcgLeaf | undefined): n is DtcgLeaf => n !== und
 
 // ---- the DTCG Resolver Module document (toResolver)
 export interface ResolverRef { $ref: string }
-export interface ResolverSet { description: string; sources: ResolverRef[]; $extensions: { "figma.com": { collection: string | null } } }
+export interface ResolverSet { description: string; sources: ResolverRef[]; $extensions: { "figma.com": { collection: string | null; collectionKey?: string } } }
 export interface ResolverModifier { description: string; contexts: Record<string, ResolverRef[]>; default: string; $extensions: { "figma.com": { collection: string | null; collectionKey?: string; defaultMode: string } } }
 /** toResolver()'s document: version, sets and resolutionOrder are always written; modifiers only when some collection has 2+ modes. */
 export interface ResolverDoc { $schema: string; name?: string; version: typeof RESOLVER_VERSION; sets: Record<string, ResolverSet>; modifiers?: Record<string, ResolverModifier>; resolutionOrder: ResolverRef[] }
@@ -1108,6 +1109,7 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
 //                           "later in the array overrides" gives us. The default mode therefore
 //                           differs in nothing and gets the empty array, no file.
 //   single-mode collection -> set only, no modifier (a 1-context modifier is a set; tools SHOULD error).
+//   collections of one name -> a set and a modifier each, "<name> (<key>)", told apart by collectionKey as brands are.
 //   extended collection   -> a modifier whose contexts are its modes (each file holds ONLY that mode's overrides)
 //                           (two brands of one name: each modifier is "<name> (<key>)")
 //                           plus a default, empty context: the layer is off unless chosen, as in tokens.css.
@@ -1147,15 +1149,33 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
   const collections = ds.collections || [];
   const vars = ds.variables || [];
 
-  // Group variables by collection NAME — that is what Variable.collection carries. A Map, not an
-  // object: the keys are designer strings (`__proto__` is a legal collection name).
-  const groups = new Map<string, Variable[]>();
-  for (const v of vars) {
-    const key = String((v && v.collection) || "");
-    getOrInit(groups, key, () => []).push(v);
+  // Group variables by collection: by its NAME, or, when plain collections with different keys have that name, by the
+  // one collectionOf gives (its key, else its modes, as in tokens.css). Without two keys nothing says they are two
+  // collections (an older export has none), so the name stays one group. An extended collection owns no variable.
+  // A Map, not an object: the names are designer strings (`__proto__` is a legal collection name).
+  const declared = new Map<string, VariableCollection>(), plain = new Map<string, VariableCollection[]>();
+  for (const c of collections) {
+    if (!c || c.name == null) continue;
+    const name = String(c.name);
+    if (!declared.has(name)) declared.set(name, c);
+    if (c.extended === true) continue;
+    const list = getOrInit(plain, name, () => []);
+    if (!c.key || !list.some((o) => o.key === c.key)) list.push(c); // one collection listed twice is one
   }
-  const declared = new Map<string, VariableCollection>();
-  for (const c of collections) if (c && c.name != null && !declared.has(String(c.name))) declared.set(String(c.name), c);
+  interface Group { name: string; /** the collection, when its name alone does not say which */ twin?: VariableCollection; vars: Variable[] }
+  const groups = new Map<string | VariableCollection, Group>();
+  for (const v of vars) {
+    const name = String((v && v.collection) || ""), named = plain.get(name) ?? [];
+    const twin = named.filter((c) => c.key).length > 1 ? collectionOf(v, named) : undefined;
+    getOrInit(groups, twin ?? name, () => ({ name, ...ifDefined("twin", twin), vars: [] })).vars.push(v);
+  }
+  /** A same-named collection's short key for its file names: longer when another's key starts alike (as brandsOf's tag). */
+  const twinTag = (name: string, key: string): string => {
+    const others = (plain.get(name) ?? []).filter((o) => o.key !== key);
+    let n = KEY_TAG_LEN;
+    while (n < key.length && others.some((o) => o.key?.slice(0, n).toLowerCase() === key.slice(0, n).toLowerCase())) n++;
+    return key.slice(0, n).toLowerCase();
+  };
   // ONE plan over every variable: resolver sets are merged into one token namespace, so a set file
   // must use exactly the (disambiguated) paths tokens.dtcg.json uses. Its notes are toDTCG's to report.
   const plan = dtcgPlan(ds);
@@ -1195,9 +1215,11 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
   const resolutionOrder: ResolverRef[] = [];
   const modifierRefs: ResolverRef[] = [];
 
-  for (const [collName, groupVars] of groups) {
-    const c = declared.get(collName);
-    const label = collName || "tokens"; // variables with no collection still need a set name
+  for (const { name: collName, twin, vars: groupVars } of groups.values()) {
+    const c = twin ?? declared.get(collName), twinKey = twin?.key || undefined; // one without a key keeps the plain name
+    const label = twinKey ? sharedCollectionName(collName, twinKey) : collName || "tokens"; // variables with no collection still need a set name
+    const fileBase = fileSlug(twinKey ? `${collName}-${twinTag(collName, twinKey)}` : label, "tokens");
+    const figma = { collection: collName || null, ...ifDefined("collectionKey", twinKey) };
     const sub: TokensDoc = { ...ifDefined("colorProfile", ds.colorProfile), collections, variables: groupVars };
 
     // Base set: the SAME values toDTCG puts in $value (baseValue), so the two outputs agree by
@@ -1206,9 +1228,9 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
     if (!Object.keys(base).length) continue; // every token in the collection was skipped + reported
 
     const setName = reserveKey(label, "set");
-    const setFile = reserveFile(fileSlug(label, "tokens"), ".json", `set '${label}'`);
+    const setFile = reserveFile(fileBase, ".json", `set '${label}'`);
     files[setFile] = base;
-    sets[setName] = { description: `${label} (default mode values)`, sources: [{ $ref: setFile }], $extensions: { "figma.com": { collection: collName || null } } };
+    sets[setName] = { description: `${label} (default mode values)`, sources: [{ $ref: setFile }], $extensions: { "figma.com": figma } };
     resolutionOrder.push({ $ref: `#/sets/${ptrEsc(setName)}` });
 
     // Modes: the collection's declaration, plus any mode that only shows up in a variable's values
@@ -1232,7 +1254,7 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
         return JSON.stringify(values[m]) === JSON.stringify(bv) ? SKIP : values[m];
       }, false, plan);
       if (!Object.keys(tree).length) { contexts[m] = []; continue; } // spec allows an empty context array
-      const file = reserveFile(`${fileSlug(label, "tokens")}.${fileSlug(m, "mode")}`, ".json", `collection '${label}' mode '${m}'`);
+      const file = reserveFile(`${fileBase}.${fileSlug(m, "mode")}`, ".json", `collection '${label}' mode '${m}'`);
       files[file] = tree;
       contexts[m] = [{ $ref: file }];
       nonEmpty += 1;
@@ -1242,7 +1264,7 @@ function toResolver(designSystem: TokensDoc | null | undefined, warnings?: strin
     const modName = reserveKey(label, "modifier");
     // ?? "": modes has at least two entries here (the `modes.length < 2` continue above), so it never applies
     const def = c && c.default != null && modes.includes(c.default) ? c.default : (modes[0] ?? "");
-    modifiers[modName] = { description: `${label} mode`, contexts, default: def, $extensions: { "figma.com": { collection: collName || null, defaultMode: def } } };
+    modifiers[modName] = { description: `${label} mode`, contexts, default: def, $extensions: { "figma.com": { ...figma, defaultMode: def } } };
     modifierRefs.push({ $ref: `#/modifiers/${ptrEsc(modName)}` });
   }
 
@@ -1550,16 +1572,30 @@ function mixedRootModes(ds: TokensDoc): string | null {
     `Set each collection's mode on the screen's root element (its export's resolvedModes says which), or have the designer give these collections one default`;
 }
 
+// The source line of a generated file's text: one of its first lines.
+const sourceLineOf = (text: string): RegExpExecArray | null => PROVENANCE_RE.exec(text.slice(0, 4096));
+
+// Why `--web` must not write `file`, or null: theme.css is a name people use for their own file, so one that is there
+// without a source line is not ours to replace. One that cannot be read may be theirs too.
+function notOurs(file: string): string | null {
+  let text: string;
+  try { text = fs.readFileSync(file, "utf8"); } catch (e) {
+    const code = e instanceof Error && "code" in e ? e.code : undefined;
+    return code === "ENOENT" || code === "ENOTDIR" ? null : `it is there and could not be read (${errMsg(e)})`;
+  }
+  return sourceLineOf(text) ? null : "it has no designtwin-source line, so it may be hand-written";
+}
+
 // `--check`: 0 current, 1 stale, 2 no source line (or unreadable). Writes nothing.
 function checkGenerated(ds: TokensDoc, input: string, generated: string, cmd: string): number {
-  let head: string;
-  try { head = fs.readFileSync(generated, "utf8").slice(0, 4096); } catch (e) {
+  let text: string;
+  try { text = fs.readFileSync(generated, "utf8"); } catch (e) {
     console.error(`error  --check: '${generated}' could not be read (${errMsg(e)}).`);
     return 2;
   }
-  const m = PROVENANCE_RE.exec(head);
+  const m = sourceLineOf(text);
   if (!m) {
-    console.error(`no designtwin-source line in '${generated}' — it was generated before the line existed, or by hand: regenerate once with ${cmd} <outDir> [the same flags], then --check works.`);
+    console.error(`no designtwin-source line in '${generated}' — it was generated before the line existed, or by hand: regenerate once with ${cmd} <outDir> [the same flags], then --check works (--web never replaces a file without the line: move this one away first).`);
     return 2;
   }
   const now = catalogProvenance(ds);
@@ -1595,6 +1631,7 @@ export function main(args: string[]): number {
     "       [--native swiftui|compose|flutter|react-native] [--package <kotlin.package>] [--web tailwind] [--also-generic]\n" +
     "       With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to\n" +
     "       additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).\n" +
+    "       --web never replaces a theme.css that has no `designtwin-source:` line (a hand-written one): it writes nothing and exits 1.\n" +
     "       Without a target flag, only the generic set is written (unchanged).\n" +
     "       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects.\n" +
     "       Every CSS / native file it writes starts with a `designtwin-source:` line (input as <parent dir>/<name>, variable count, hash of its content;\n" +
@@ -1637,6 +1674,14 @@ export function main(args: string[]): number {
       }
     }
     return status;
+  }
+  // Before anything is written, so a refused run leaves no other file behind either.
+  if (webFile !== undefined) {
+    const themeFile = path.join(outDir, webFile), why = notOurs(themeFile);
+    if (why !== null) {
+      console.error(`error  --web ${web} would overwrite '${themeFile}': ${why}. Nothing was written. Pass another directory, or move that file away (or delete it, if it is an old generated one) and run this again.`);
+      return 1;
+    }
   }
   fs.mkdirSync(outDir, { recursive: true }); // documented usage is `… ./out`; don't die on a raw ENOENT
   // a --web/--native target would otherwise get the generic set (dtcg/css/resolver/tokens/)

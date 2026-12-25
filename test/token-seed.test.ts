@@ -145,6 +145,21 @@ function roundTrips(o: SeedOutcome, collOf: (v: Variable) => { name: string; mod
   check("both files make the same rows (in the order of their trees)", same(sorted(fromDtcg), sorted(fromResolver)));
 }
 
+// Two collections of one name (#291): the emitter tells them apart by key, and the seed keeps them two.
+{
+  const seedOf = (ds: Parameters<typeof tokens>[0]): SeedOutcome => {
+    const { resolver, files } = toResolver(tokens(ds), []);
+    return seedFromResolver(JSON.parse(JSON.stringify(resolver)) as unknown, new Map(Object.entries(JSON.parse(JSON.stringify(files)) as Record<string, unknown>)));
+  };
+  const spacing = (key: string, modes: string[], dflt: string) => ({ name: "Spacing", key, modes, default: dflt });
+  const size = (name: string, collectionKey: string, values: Record<string, number>) => ({ name, type: "FLOAT" as const, collection: "Spacing", collectionKey, values });
+  const o = seedOf({ collections: [spacing("k1", ["S", "L"], "S"), spacing("k2", ["D", "T"], "T")], variables: [size("a", "k1", { S: 1, L: 4 }), size("b", "k2", { D: 2, T: 3 })] });
+  check("tokens.resolver.json: two collections of one name come back as two, each with its own modes and values",
+    same(tables(o).map((t) => [t.collection, t.modes, t.variables.map((v) => [v[0], ...v.slice(2)])]), [["Spacing (k1)", ["S", "L"], [["a", 1, 4]]], ["Spacing (k2)", ["T", "D"], [["b", 3, 2]]]]) && res(o).unmapped.length === 0 && valid(o));
+  const alone = seedOf({ collections: [spacing("k1", ["M"], "M"), spacing("k2", ["D", "T"], "T")], variables: [size("b", "k2", { D: 2, T: 3 })] });
+  check("tokens.resolver.json: with only one of them in the file, its plain name", same(tables(alone).map((t) => [t.collection, t.modes]), [["Spacing", ["T", "D"]]]));
+}
+
 // ---------------------------------------------------------------- the mapping
 console.log("\ntypes and values:");
 {

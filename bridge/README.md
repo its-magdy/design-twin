@@ -918,7 +918,7 @@ bun design-to-code/tokens.ts design/export/libraries/acme-kit-ab12cd34/tokens.js
 ```
 The generated `tokens.css` / `theme.css` start with a provenance line (`designtwin-source: <dir>/<input> · <n>
 variables · sha256 <12>`); `tokens.js <input> --check <file>` exits 0 when the file is current, 1 when the
-input has changed since (stale), 2 when the file has no such line (regenerate once) or names a different source file (pass that one; a design-system `tokens.json` and a library's are told apart by their parent directory) or the command line is wrong (usage errors are 2 there, never 1). `--lookup <hex>`
+input has changed since (stale), 2 when the file has no such line (regenerate once; `--web` never replaces such a file, so move it away first) or names a different source file (pass that one; a design-system `tokens.json` and a library's are told apart by their parent directory) or the command line is wrong (usage errors are 2 there, never 1). `--lookup <hex>`
 (repeatable; `ffbc1c` or a quoted `'#ffbc1c'`) lists the COLOR variables with that exact value, per mode, following aliases.
 With `--native <platform>` it also reads the style files beside the input (`styles.text.json`, `styles.effect.json`:
 each text style becomes the platform's text style, each effect style its shadows and blurs), and the native file's line adds ` · <n> styles · sha256 <12>` for them.
@@ -1087,15 +1087,15 @@ in `applied`), but one that landed is undone only by the designer's Cmd-Z, so pr
 ticked "Allow edits"** in the plugin window, see below), and two that read the export already on disk and
 need no Figma connection — `design_get_component` (one component's variant node trees) and
 `design_drift_lint` (the component map vs the export; see below). The frame-walking export tools accept opt-in read flags
-`css` / `measurements` / `pluginData` / `motion` / `sharedData`; `figma_export_design_system` doesn't
-take them (it never walks a node — see below) but DOES take `variantVisuals`, since the component
+`css` / `measurements` / `pluginData` / `motion` / `sharedData` / `variantVisuals` / `fallbacks` / `skipAssets`;
+`figma_export_design_system` walks no frame and takes only `variantVisuals`, since the component
 catalog it builds is exactly what that flag enriches.
 
 **Parameters.** An argument a tool does not take is refused by name before anything runs, never dropped: `dry_run` for
 `dryRun` cannot turn a preview into a write. Every `figma_*` tool also takes an optional `client` (a connId, fileKey or part of the file name;
 needed only when several files are connected), except `figma_list_clients`, which takes nothing. Every export tool
 and `figma_screenshot` also take the optional `writeToDisk` and `outDir` (see `writeToDisk` below). "Walk options" are the optional
-booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVisuals` and `skipAssets` (the
+booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVisuals`, `fallbacks` and `skipAssets` (the
 `dtwin pull` flags of the same meaning).
 
 | Tool | Required | Optional | Returns |
