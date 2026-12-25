@@ -69,7 +69,7 @@ void (async () => {
   doc.kill();
   plugin.stop();
   b.send({ id: 4, method: "tools/call", params: { name: "figma_status", arguments: {} } });
-  check("…leaving both sessions as they were", await until(() => b.reply(4)) && !/"isError":true/.test(b.reply(4) ?? "") && a.code === undefined && b.code === undefined);
+  check("…leaving both sessions as they were", await until(() => b.reply(4)) && /"result":/.test(b.reply(4) ?? "") && !/"isError":true/.test(b.reply(4) ?? "") && a.code === undefined && b.code === undefined);
   fs.rmSync(docDir, { recursive: true, force: true });
 
   a.proc.kill();

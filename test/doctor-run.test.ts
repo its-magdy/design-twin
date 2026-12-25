@@ -118,7 +118,8 @@ console.log("\ndoctor.run — --wait while a daemon holds the bridge (#404):");
   const taken = await runWith({ holding: none, daemon: { status: null, port: { free: false, holder: "http", detail: "an HTTP server, answered 200" } } });
   check("…and another program took its port: said", taken.plugin?.status === "fail" && /another program took its port .*answered 200/.test(taken.plugin.detail) && taken.byId("port")?.status === "fail");
   const mute = await runWith({ holding: none, daemon: { status: null, port: { free: false, holder: "unknown" } } });
-  check("a daemon that no longer answers: a failure saying that", mute.plugin?.status === "fail" && /within 7s, and the daemon no longer answers/.test(mute.plugin.detail));
+  check("a daemon that no longer answers: a failure saying that", mute.plugin?.status === "fail" && /within 7s, and the daemon no longer answers/.test(mute.plugin.detail)
+    && /no longer answers/.test(mute.byId("daemon")?.detail ?? "") && /still held/.test(mute.byId("port")?.detail ?? "") && !/pulls route through it/.test(JSON.stringify(mute.r)));
   const already = await runWith({ holding: daemonAt({ pluginConnected: true, clients: [current("App")] }) });
   check("a plugin already there: no wait", already.plugin?.status === "ok" && already.calls.awaitDaemon.length === 0 && already.calls.onWait.length === 0);
   for (const waitSec of [null, 0]) {

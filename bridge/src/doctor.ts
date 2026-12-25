@@ -525,8 +525,12 @@ async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, ob
         const waited = await look.awaitDaemon(waitSec * 1000);
         // The report says who is on the daemon now, not before the wait (a streamed line has said that already).
         if (waited.status) checks[daemonAt] = checkDaemon(waited.status, s.port, null, tokenNote);
-        else if (daemonGone(waited.port)) {
-          const now = [checkDaemon(null, s.port, null, tokenNote), checkPort(s.port, waited.port, null, env.FIGMA_BRIDGE_PORT)];
+        else {
+          // Still on the port, a silent daemon and another bridge look the same from here: neither is claimed.
+          const now = daemonGone(waited.port)
+            ? [checkDaemon(null, s.port, null, tokenNote), checkPort(s.port, waited.port, null, env.FIGMA_BRIDGE_PORT)]
+            : [warn("daemon", "Daemon", `the one that was running (pid ${st.pid ?? "?"}) no longer answers`),
+              warn("port", "Port", `${s.port} is still held, by that daemon or by whatever took it over`, `\`lsof -i :${s.port}\` names the process`)];
           checks.splice(daemonAt, 2, ...now);
           if (onCheck) now.forEach(onCheck);
         }

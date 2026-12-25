@@ -369,7 +369,7 @@ else holds the port, or before a token exists — is a ! marked `skipped: true`,
 
 When `dtwin serve` or the MCP server holds the bridge, doctor asks it about the plugin and answers at once. With `--wait`
 it asks again every second until a plugin connects or the time is up. A plugin that has just connected gets up to 2 s to
-say its file name, and a daemon that is slow to answer can add about a second. It stops early, with a ✗, if the daemon stops
+say its file name, and a daemon that stops answering can add up to about 3 s. It stops early, with a ✗, if the daemon stops
 meanwhile.
 
 On a bridge of doctor's own, once a plugin connects, the probe can run up to ~6.5 s past `--wait`: the bridge's settle (so a second

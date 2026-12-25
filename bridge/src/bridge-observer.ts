@@ -97,7 +97,7 @@ const NAME_POLL_MS = 250;
 // sends one). This, too, may run past the wait.
 const NAME_GRACE_MS = 2000;
 // One status question's budget: a busy daemon may be slow to read it, but near the end of the wait it is cut short,
-// so a daemon that hangs cannot hold doctor much past its limit.
+// so a daemon that hangs holds doctor past its limit by this and the port probe at most.
 const ASK_MAX_MS = 5000;
 const ASK_MIN_MS = 1000;
 
