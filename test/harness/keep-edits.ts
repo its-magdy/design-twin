@@ -519,7 +519,7 @@ export const cases: Case[] = [{
       const n = text(w, "Total");
       n.characters = "Total due";
       const next = S(wrap(t));
-      await refused(w, `edited, then wrapped in a new frame by the spec (${what})`, next, /tree\.children\[0\]\.children\[0\]: the spec has '.*' \(n:\d+\) in a new frame now, not in 'S' .*send the spec first with the new frame but this layer still where it is/);
+      await refused(w, `edited, then wrapped in a new frame by the spec (${what})`, next, /tree\.children\[0\]\.children\[0\]: the spec has '.*' \(n:\d+\) in a new frame now, not in 'S' .*send the spec first with the new frame but each layer these errors name still where it is/);
       const first = await send(w, [S(wrap(), t)]);
       const frame = kids(named(w, "S")).find((c) => c.type === "FRAME");
       const move = await send(w, [{ op: "move", nodeId: String(n.id), parentId: String(frame?.id) }]);
@@ -586,6 +586,75 @@ export const cases: Case[] = [{
       await moves(w, await refused(w, "edited, moved by the spec to another position, with a new text like it where it was", next, /the spec has '.*' .* in 'A' .* now, not in 'S'/));
       const r = await send(w, [next]);
       ok(`[KEEP-MOVED] …the move, then the spec: it is not said to be in the wrong frame (${String(r.error)})`, r.ok && n.characters === "Total due" && n.parent === named(w, "A") && n.x === 4 && text(w, "Total sum").parent === named(w, "S"));
+    }
+    // Another layer of its name stays where it was: by its name it would be taken for that one, and its words rewritten.
+    {
+      const w = await world(S(A, T));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      const next = S(inA(T), { ...T, text: "Sum of it" });
+      await moves(w, await refused(w, "edited, moved by the spec, with another of its name where it was", next, /the spec has 'T' .* in 'A' .* now, not in 'S'/));
+      const r = await send(w, [next]);
+      ok(`[KEEP-MOVED] …the move, then the spec: both are there (${String(r.error)})`, r.ok && n.characters === "Total due" && n.parent === named(w, "A") && text(w, "Sum of it").parent === named(w, "S"));
+      // A colour given by hand, and a spec that colours the one that stays.
+      const v = await world(S(A, T));
+      named(v, "T").fills = solid("#ff0000");
+      await refused(v, "coloured by hand, moved by the spec, with another of its name and another colour where it was", S(inA(T), { ...T, fills: [{ type: "solid", color: "#00ff00" }] }), /the spec has 'T'/);
+    }
+    // A frame wrapped in a new one of its own name.
+    {
+      const box: Spec = { name: "Card", radius: 4, children: [T] };
+      const w = await world(S(box));
+      const f = named(w, "Card");
+      f.fills = solid("#ff0000");
+      await refused(w, "a frame coloured by hand, wrapped in one of its name", S({ name: "Card", children: [box] }), /the spec has 'Card' .* in a new frame now, not in 'S'/);
+      const a = await send(w, [S({ name: "Card" }, box)]);
+      const wrap = kids(named(w, "S")).find((c) => c !== f);
+      const b = await send(w, [{ op: "move", nodeId: String(f.id), parentId: String(wrap?.id) }]);
+      const r = await send(w, [S({ name: "Card", children: [box] })]);
+      ok(`[KEEP-MOVED] …the way the error names: the colour is on the same frame (${String(a.error ?? b.error ?? r.error)})`, a.ok && b.ok && r.ok && f.removed !== true && hex(f) === "#ff0000" && f.parent === wrap && wrap !== undefined && kids(wrap).length === 1 && hex(wrap) !== "#ff0000");
+    }
+    // Two frames with handles turned round: the frame to send first cannot have its handle yet, and the error says so.
+    {
+      const w = await world(S({ name: "Outer", handle: "a", children: [{ name: "Inner", handle: "b", children: [T] }] }));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      const next = S({ name: "Inner", handle: "b", children: [{ name: "Outer", handle: "a", children: [T] }] });
+      await refused(w, "edited, in two frames with handles the spec turns round", next, /new frame \(without a `handle` that another layer still has\)/);
+      const a = await send(w, [S({ name: "Outer", handle: "a", children: [{ name: "Inner", handle: "b", children: [T] }] }, { name: "Inner", children: [{ name: "Outer" }] })]);
+      const to = w.alive().filter((x) => x.name === "Outer" && x.parent !== named(w, "S"))[0];
+      const b = await send(w, [{ op: "move", nodeId: String(n.id), parentId: String(to?.id) }]);
+      const r = await send(w, [next]);
+      ok(`[KEEP-MOVED] …the way the error names: the edit is there (${String(a.error ?? b.error ?? r.error)})`, a.ok && b.ok && r.ok && n.removed !== true && n.characters === "Total due" && n.parent === to);
+    }
+    // One layer, one error: the doubt about which child it is in its old frame says nothing more.
+    {
+      const w = await world(S(A, bare, { text: "Alpha" }));
+      text(w, "Total").characters = "Total due";
+      const e = await refused(w, "edited, moved by the spec, its frame's other texts all new", S(inA(bare), { text: "Quick brown" }, { text: "Zebra" }), /the spec has '/);
+      ok("[KEEP-MOVED] …with the one way out", !/could be any of|shares only its place/.test(e));
+    }
+    // Out of an auto-layout frame, whose x and y did nothing: they place it in its new frame, though the spec's are the same.
+    {
+      const at: Spec = { ...T, x: 10, y: 20 };
+      const w = await world(S({ name: "Row", layout: { display: "flex", flexDirection: "row" }, children: [at] }, A));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      const next = S({ name: "Row", layout: { display: "flex", flexDirection: "row" } }, inA(at));
+      await moves(w, await refused(w, "edited, moved by the spec out of an auto-layout frame", next, /the spec has 'T' .* in 'A'/));
+      n.x = 0; n.y = 0;
+      const r = await send(w, [next]);
+      ok(`[KEEP-MOVED] …the move, then the spec: placed as the spec says (${String(n.x)},${String(n.y)}; ${String(r.error)})`, r.ok && n.x === 10 && n.y === 20 && n.characters === "Total due");
+    }
+    // Deep: what tells a layer is worked out once a level.
+    {
+      let deep: Spec = { name: "T", text: "Total" };
+      for (let i = 0; i < 34; i++) deep = { name: `L${i}`, children: [deep] };
+      const w = await world(S(deep));
+      named(w, "T").characters = "Total due";
+      const t0 = performance.now();
+      const r = await send(w, [S(deep)]);
+      ok(`[KEEP-MOVED] an edited layer 34 frames deep: sent again at once (${Math.round(performance.now() - t0)} ms; ${String(r.error)})`, r.ok && performance.now() - t0 < 3000 && named(w, "T").characters === "Total due");
     }
     // An unnamed frame, recoloured by hand, wrapped in one the matcher takes it for.
     {

@@ -30,6 +30,9 @@ import { nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type NodeKind, type Tree
 import { matchChildren } from "./tree-match.ts";
 import { svgDigest } from "./svg-spec.ts";
 
+/** What the designer can have changed on a layer that the plugin can tell (figma-plugin/src/hand-edits.ts). */
+export type HandEdit = "words" | "colour" | "font" | "name" | "hidden" | "opacity";
+
 /** A node of the earlier result: its own spec fields as last applied (no `children`), the file's node, its children
  *  (the ones the same key built, in the file's order). */
 export interface OldNode<T> {
@@ -38,9 +41,11 @@ export interface OldNode<T> {
   children: Array<OldNode<T>>;
   /** the designer changed it by hand since (its words, its colour, …): it no longer is what `spec` made */
   edited?: boolean;
+  /** what of it they changed, as far as it can be told */
+  edits?: readonly HandEdit[];
   /** tree-stray.ts: the frame it was built in, when it is in another one now; "gone" when that one is no longer in the
    *  result; "unknown" when the result does not say (an earlier build of the plugin made it) */
-  home?: { ref: T } | "gone" | "unknown";
+  home?: { ref: T; spec?: TreeNodeSpec } | "gone" | "unknown";
   /** layers of the spec's moved into a copy or a drawing, which has no children of its own in a spec */
   strays?: Array<OldNode<T>>;
 }
@@ -442,7 +447,9 @@ function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<
   const changed = Object.keys(a).concat(Object.keys(b).filter((k) => !(k in a))).filter((k) => !same(a[k], b[k]));
   // x / y that did nothing before (the node in its parent's auto-layout) and place it now (it, or its parent, changed):
   // set, even when the spec's values are the ones sent before, else the node lands where the layout last put it.
-  if (parents && !placedByXY(old.spec, parents.old) && placedByXY(spec, parents.now)) {
+  // A layer moved here since stood in the frame it was built in, not in this one.
+  const stood = typeof old.home === "object" && old.home.spec ? old.home.spec : parents && parents.old;
+  if (parents && !placedByXY(old.spec, stood) && placedByXY(spec, parents.now)) {
     for (const f of ["x", "y"] as const) if (spec[f] !== undefined && changed.indexOf(f) < 0) changed.push(f);
   }
   if (changed.length) {

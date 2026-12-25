@@ -4,6 +4,7 @@
 //
 // Only what can be told is told: a field the spec leaves to a variable or a style reads as edited once it is no longer
 // bound (or styled) at all; bound to another one, it is not looked up.
+import type { HandEdit } from "../../bridge/src/tree-diff.ts";
 import { fontOf, placeRuns, textOf, type TreeFill, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { boundId } from "./kept";
@@ -78,14 +79,16 @@ function fontEdited(n: TextNode, s: TreeNodeSpec): boolean {
   return n.fontName === figma.mixed || n.fontSize === figma.mixed || n.fontName.family !== f.family || n.fontName.style !== f.weight || (s.font !== undefined && s.font.size !== undefined && Math.abs(n.fontSize - s.font.size) > 1e-3);
 }
 
-/** The designer changed `n` by hand since `s` made it, as far as it can be told. */
-export function handEdited(n: SceneNode, s: TreeNodeSpec): boolean {
-  if (n.type === "TEXT" && wordsEdited(n, s)) return true;
-  if (colourEdited(n, s) || (n.type === "TEXT" && fontEdited(n, s))) return true;
-  if (s.name !== undefined && n.name !== s.name) return true;
-  if (!(s.propRefs && s.propRefs.visible !== undefined) && n.visible === (s.hidden === true)) return true;
-  if ("opacity" in n && boundId(n, "opacity") === null && !(s.tokens && s.tokens.opacity !== undefined) && Math.abs(n.opacity - (s.opacity !== undefined ? s.opacity : 1)) > 1e-3) return true;
-  return false;
+/** What the designer changed on `n` by hand since `s` made it, as far as it can be told. */
+export function handEdits(n: SceneNode, s: TreeNodeSpec): HandEdit[] {
+  const out: HandEdit[] = [];
+  if (n.type === "TEXT" && wordsEdited(n, s)) out.push("words");
+  if (colourEdited(n, s)) out.push("colour");
+  if (n.type === "TEXT" && fontEdited(n, s)) out.push("font");
+  if (s.name !== undefined && n.name !== s.name) out.push("name");
+  if (!(s.propRefs && s.propRefs.visible !== undefined) && n.visible === (s.hidden === true)) out.push("hidden");
+  if ("opacity" in n && boundId(n, "opacity") === null && !(s.tokens && s.tokens.opacity !== undefined) && Math.abs(n.opacity - (s.opacity !== undefined ? s.opacity : 1)) > 1e-3) out.push("opacity");
+  return out;
 }
 
 const WORDS = "put the words it has now in the spec";

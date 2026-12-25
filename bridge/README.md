@@ -1404,8 +1404,8 @@ same key comes back and the result is still in the file, it is updated instead o
   removed, unless it, or a layer in it, was changed by hand. Then the batch is refused, and the error names the layer and
   gives the `move` into its new frame (send that in a write of its own, then the spec again: it keeps its id and the
   change). When that frame is new too, send the spec first with the new frame and the layer still where it was, then the
-  `move`, then the spec. A layer is known by its `handle`, or by a spec that only one layer has before and after (its own
-  `x` and `y` may differ). Otherwise it counts as dropped, and goes with what was changed on it, so give a `handle` to
+  `move`, then the spec. A layer that has a `handle` is known by it alone; one without, by a spec that only one layer has
+  before and after (its own `x` and `y` may differ). Otherwise it counts as dropped, and goes with what was changed on it, so give a `handle` to
   layers you may move.
 
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses
