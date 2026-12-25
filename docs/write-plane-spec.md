@@ -236,6 +236,14 @@ screens.
     the spec still has. Changed by hand, it refuses the batch, with the `move` that puts it back; otherwise it is built again
     and `warnings` says so. One the spec has where it is now stays. When that frame was deleted since, or there is no record
     (an older plugin's result), a layer is known by its handle, or by a spec only one layer on each side has.
+    The design may move the layer instead (#378, `movedBySpec` in the same file): the new spec has it in another frame, a new
+    one around it included. Changed by hand (it, or a layer in it that the new spec still has), it refuses the batch when the
+    update would remove it, or take it for another child of its frame. It is known by its handle alone when it has one, else
+    by a spec only one layer on each side has, its own `x`/`y` aside; one that is only like it (another text, the same name) is another layer,
+    and of several alike none is guessed: those go as any dropped layer does. The error gives the `move` into the new frame,
+    after which the same spec keeps the layer, its id and the change; when that frame is new too, the spec goes first with
+    the frame and the layer where it was. One nobody changed is built again in its new frame, with a new id. The plugin does
+    not move a layer by itself.
     A component's property definitions follow the same rule (#322, `component-build.ts` `planDefs`): each default and list
     of suggestions is compared between the last spec and the new one, never with the file. One the designer changed stays
     unless the new spec changes it, one they renamed is found by the id in its key, which the write that made it records on

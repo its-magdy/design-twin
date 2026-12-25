@@ -35,7 +35,7 @@ import type { AppliedWrite, WriteImpactStep, WriteOp } from "../../bridge/src/co
 import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type OldNode, type Plan } from "../../bridge/src/tree-diff.ts";
-import { straysOf, type Stray } from "../../bridge/src/tree-stray.ts";
+import { movedBySpec, straysOf, type Stray } from "../../bridge/src/tree-stray.ts";
 import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { ID_DATA, keyBuilt, ownership, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
@@ -181,9 +181,10 @@ function framesOf(old: OldNode<SceneNode>, out: Map<string, string> = new Map<st
 }
 
 /** The layers of a result moved out of the frame the new spec has them in (tree-stray.ts), of those the update takes away
- *  or takes for another one. `lost`: each changed by hand, which the update may not go on over. `said`: each of the others,
- *  built again in its frame, for the reply. */
-function strays(old: OldNode<SceneNode>, spec: TreeNodeSpec, plan: Plan<SceneNode>): { lost: string[]; said: string[] } {
+ *  or takes for another one. `lost`: each changed by hand, which the update may not go on over, by whoever moved it: the
+ *  designer in the file, or the new spec. `said`: each of the others the designer moved, built again in its frame, for the
+ *  reply. */
+function strays(old: OldNode<SceneNode>, spec: TreeNodeSpec, plan: Plan<SceneNode>): { lost: string[]; said: string[]; bySpec: ReadonlySet<SceneNode> } {
   const goes = new Set<string>(), stays = new Set<string>();
   for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
   for (const k of plan.kept) stays.add(k.ref.id);
@@ -191,7 +192,8 @@ function strays(old: OldNode<SceneNode>, spec: TreeNodeSpec, plan: Plan<SceneNod
   const where = (s: Stray<SceneNode>): string => s.path + ": " + label(s.ref) + " is in " + (s.ref.parent ? label(s.ref.parent) : "no frame") + " now, not " + (s.home ? "in " + label(s.home) + " " : "") + "where the spec has it";
   // Outer ones first: a frame moved into one of its own can take that one back only once it is back itself.
   const depth = (s: Stray<SceneNode>): number => s.path.split(".children[").length;
-  for (const s of straysOf(old, spec, plan).sort((a, b) => depth(a) - depth(b))) {
+  const found = straysOf(old, spec, plan), bySpec = new Set<SceneNode>();
+  for (const s of found.sort((a, b) => depth(a) - depth(b))) {
     // Dropped but left in place (stamped with no node id): nothing of it goes.
     if (!goes.has(s.ref.id) && !stays.has(s.ref.id)) continue;
     if (s.edited) lost.push(where(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (s.home
@@ -199,7 +201,15 @@ function strays(old: OldNode<SceneNode>, spec: TreeNodeSpec, plan: Plan<SceneNod
       : "the frame it was in is gone, so send the spec with this layer where it is now, or in a write of its own delete it if the change may go, then send the spec again"));
     else said.push(where(s) + "; it was built again there and the moved one removed, with anything changed on it by hand that the plugin cannot tell");
   }
-  return { lost, said };
+  for (const m of movedBySpec(old, spec, plan, found)) {
+    if (!goes.has(m.ref.id) && !stays.has(m.ref.id)) continue;
+    bySpec.add(m.ref);
+    lost.push(m.path + ": the spec has " + label(m.ref) + " " + (m.to ? "in " + label(m.to) : "in a new frame") + " now, not in " + (m.ref.parent ? label(m.ref.parent) : "the frame it is in") +
+      ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (m.to
+      ? "in a write of its own, move it there (`{op: \"move\", nodeId: \"" + m.ref.id + "\", parentId: \"" + m.to.id + "\"}`), or delete it if the change may go, then send the spec again"
+      : "send the spec first with the new frame" + (m.handled ? " (without a `handle` that another layer still has)" : "") + " but each layer these errors name still where it is, then `move` " + m.ref.id + " into that frame in a write of its own, then send this spec again; or delete it in a write of its own if the change may go"));
+  }
+  return { lost, said, bySpec };
 }
 
 /** "leave `page` out", "leave `section` and `createSection` out": the placement fields of `fields` that `op` carries, to
@@ -299,12 +309,6 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     if (!old) { bad(what + ": the spec stored on its result " + label(root) + " cannot be read; " + (comp ? "give the component another name to build it again" : "give the spec another key to build it again")); continue; }
     const plan = planUpdate(old, t.spec);
     const before = problems.length;
-    // A child that could be either of two layers, one of them changed by hand: going on could put that edit on the wrong
-    // one, or drop it. Refused, with the way to say which is which.
-    for (const u of plan.unsure) {
-      bad(u.path + (u.refs.length > 1 ? " could be any of " + u.refs.slice(0, 3).map(label).join(", ") + (u.refs.length > 3 ? " and " + (u.refs.length - 3) + " more" : "") : " shares only its place with " + u.refs.map(label).join("")) +
-        ", and the designer changed " + (u.refs.length > 1 ? "one of them" : "it") + " by hand, so the update could put their edit on the wrong layer; send the spec sent last time again with a `handle` on each of these layers (it changes nothing), then send this one with the same handles");
-    }
     const carried = new Map<number, Carried>();
     for (const [i, b] of plan.builds.entries()) {
       const from = b.replaces;
@@ -326,6 +330,13 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
     const moved = strays(old, t.spec, plan);
     for (const m of moved.lost) bad(m);
+    // A child that could be either of two layers, one of them changed by hand: going on could put that edit on the wrong
+    // one, or drop it. Refused, with the way to say which is which.
+    for (const u of plan.unsure) {
+      if (u.refs.some((r) => moved.bySpec.has(r))) continue; // said above, with the way to keep it
+      bad(u.path + (u.refs.length > 1 ? " could be any of " + u.refs.slice(0, 3).map(label).join(", ") + (u.refs.length > 3 ? " and " + (u.refs.length - 3) + " more" : "") : " shares only its place with " + u.refs.map(label).join("")) +
+        ", and the designer changed " + (u.refs.length > 1 ? "one of them" : "it") + " by hand, so the update could put their edit on the wrong layer; send the spec sent last time again with a `handle` on each of these layers (it changes nothing), then send this one with the same handles");
+    }
     for (const b of plan.builds) {
       if (!b.replaces) continue;
       const f = foreignIn(b.replaces, key);

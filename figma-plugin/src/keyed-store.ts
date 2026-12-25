@@ -6,7 +6,7 @@
 // Figma caps one entry at 100 kB; a node's own fields are far below it (the children are not in it).
 import { ownSpec, type OldNode } from "../../bridge/src/tree-diff.ts";
 import type { TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
-import { handEdited } from "./hand-edits";
+import { handEdits } from "./hand-edits";
 
 export const KEY_DATA = "dtwin.key";
 export const SPEC_DATA = "dtwin.spec";
@@ -74,15 +74,15 @@ const holds = (n: SceneNode): n is FrameNode | ComponentNode | ComponentSetNode 
 export function readOld(n: SceneNode, key: string): OldNode<SceneNode> | null {
   const root = readNode(n, key);
   if (!root) return null;
-  const byId = new Map<string, SceneNode>();
+  const byId = new Map<string, OldNode<SceneNode>>();
   const walk = (o: OldNode<SceneNode>, see: (o: OldNode<SceneNode>) => void): void => { see(o); for (const c of o.children.concat(o.strays || [])) walk(c, see); };
-  walk(root, (o) => byId.set(o.ref.id, o.ref));
+  walk(root, (o) => byId.set(o.ref.id, o));
   walk(root, (o) => {
     if (o === root) return;
     const id = o.ref.getPluginData(PARENT_DATA), home = byId.get(id);
     if (id === "") o.home = "unknown";
     else if (!home) o.home = "gone";
-    else if (!o.ref.parent || id !== o.ref.parent.id) o.home = { ref: home };
+    else if (!o.ref.parent || id !== o.ref.parent.id) o.home = { ref: home.ref, spec: home.spec };
   });
   return root;
 }
@@ -111,6 +111,7 @@ function readNode(n: SceneNode, key: string): OldNode<SceneNode> | null {
       if (o) children.push(o);
     }
   }
-  return { ref: n, spec, children, ...(strays.length ? { strays } : {}), ...(handEdited(n, spec) ? { edited: true } : {}) };
+  const edits = handEdits(n, spec);
+  return { ref: n, spec, children, ...(strays.length ? { strays } : {}), ...(edits.length ? { edited: true, edits } : {}) };
 }
 
