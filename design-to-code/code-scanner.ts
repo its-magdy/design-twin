@@ -79,7 +79,7 @@ function inArbitraryValue(text: string, index: number): boolean {
     if (/\s/.test(c)) return false;
     if (c === "]") closed++;
     else if (c === "[" && closed > 0) closed--;
-    else if (c === "[") return /[-"'`]/.test(text.charAt(i - 1)) || (!/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index)));
+    else if (c === "[") return text.charAt(i - 1) === "-" || (/["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=")) || (!/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index)));
   }
   return false;
 }
@@ -88,9 +88,17 @@ function inArbitraryValue(text: string, index: number): boolean {
 // Tailwind's `supports-[…]`. Each is [start, end).
 function featureQueries(text: string): Array<[number, number]> {
   const out: Array<[number, number]> = [];
-  for (const m of text.matchAll(/@supports\b[^{;]{0,500}(?=\{)|\bsupports-\[[^\s\]]*|\bCSS\.supports\(/g)) {
+  // the end of the bracket opened at `open` (looked for in the next 500 characters only)
+  const closed = (open: number): number => {
+    let end = open, depth = 0;
+    do { const c = text.charAt(end++); depth += c === "(" ? 1 : c === ")" ? -1 : 0; } while (depth > 0 && end < Math.min(text.length, open + 500));
+    return end;
+  };
+  for (const m of text.matchAll(/@supports\b|\bsupports-\[[^\s\]]*|\bCSS\.supports(?=\()/g)) {
     let end = m.index + m[0].length;
-    if (m[0].endsWith("supports(") && m[0].startsWith("CSS")) for (let depth = 1; end < Math.min(text.length, m.index + 500) && depth > 0; end++) depth += text.charAt(end) === "(" ? 1 : text.charAt(end) === ")" ? -1 : 0;
+    if (m[0].startsWith("CSS")) end = closed(end);
+    // a condition is bracketed terms joined by not/and/or: what follows its last bracket is not in it
+    else if (m[0].startsWith("@")) for (let t; (t = /^\s*(?:(?:not|and|or)\b\s*)*[\w-]*\(/.exec(text.slice(end, end + 100))); ) end = closed(end + t[0].length - 1);
     out.push([m.index, end]);
   }
   return out;
@@ -105,7 +113,7 @@ export function colorHits(text: string): ColorHit[] {
     if (text.charAt(m.index + m[0].length) !== "_" || inArbitraryValue(text, m.index)) add(colorKey(m[1]), m[0], m.index);
   // Compose / Flutter `Color(0xFF5B5FC7)` — AARRGGBB (alpha FIRST), or bare 0xRRGGBB. A number in bit or product
   // arithmetic (`n & 0xffffff`, `x and 0xffffffff`) is a mask; `on && 0xff0000` is a colour, and so is `alpha | 0xff0000`.
-  for (const m of text.matchAll(/(?<!(?:(?<!&)&|[*^%]|\b(?:and|xor))\s*)\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b(?!\s*(?:&(?!&)|[*^%]|>>|<<|(?:and|xor|sh[lr]|ushr)\b))/g)) {
+  for (const m of text.matchAll(/(?<!(?:(?<!&)&|[*^%]|\b(?:and|xor))[^\S\n]*)\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b(?![^\S\n]*(?:&(?!&)|[*^%]|>>|<<|(?:and|xor|sh[lr]|ushr)\b))/g)) {
     const g = m[1];
     if (g === undefined) continue; // the group is not optional: set whenever the regex matched
     const h = g.toLowerCase();
@@ -260,10 +268,12 @@ export const enclosingHeads = (text: string, index: number): string[] =>
 /** Is the value at `index` of `file` (scanText'd) — the start of a literal — the value of a declaration of `codeToken`? */
 export function isDefinitionAt(file: FileText, index: number, codeToken: string): boolean {
   let lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
-  // a value on the line below its name (`--brand-600:`, then the colour) belongs to the line above; one below a `? a :` does not
+  // a value on the line below its name (`--brand-600:`, then the colour) belongs to the line above. In a ternary (`? a :`, `on ?` ending the
+  // line before) a name and a colon declare nothing.
+  const inTernary = (start: number): boolean => /\?\s*$/.test(file.text.slice(Math.max(0, start - 200), start));
   if (lineStart > 0 && /^\s*["'`]?$/.test(file.text.slice(lineStart, index))) {
     const above = file.text.lastIndexOf("\n", lineStart - 2) + 1;
-    if (/^[^?]*[:=]\s*$/.test(file.text.slice(above, lineStart))) lineStart = above;
+    if (/^[^?]*[:=]\s*$/.test(file.text.slice(above, lineStart)) && !inTernary(above)) lineStart = above;
   }
   const before = file.text.slice(lineStart, index), stylesheet = isStylesheet(file.rel);
   const names = (name: string | undefined, at: number): boolean => name !== undefined && namesToken(name, codeToken, { stylesheet, enclosing: () => enclosingHeads(file.text, lineStart + at) });
@@ -272,7 +282,7 @@ export function isDefinitionAt(file: FileText, index: number, codeToken: string)
   if (m && names(m[2], m.index + (m[1] ?? "").length)) return true;
   if (names(INLINE_PROPERTY.exec(before)?.[1], 0)) return true;
   const sass = stylesheet ? SASS_VARIABLE.exec(before)?.[1] : undefined;
-  return sass !== undefined ? names("--" + sass, 0) : !stylesheet && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
+  return sass !== undefined ? names("--" + sass, 0) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
 // An occurrence is a DEFINITION when it is the value of a declaration of one of `codeTokens` — every plan token that resolves
 // to this value, not only the row being checked: `--color-surface: #1d1d1f; --color-canvas: #1d1d1f;` defines two tokens that

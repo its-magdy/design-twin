@@ -2447,15 +2447,24 @@ function inArbitraryValue(text, index) {
     if (/\s/.test(c)) return false;
     if (c === "]") closed++;
     else if (c === "[" && closed > 0) closed--;
-    else if (c === "[") return /[-"'`]/.test(text.charAt(i - 1)) || !/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index));
+    else if (c === "[") return text.charAt(i - 1) === "-" || /["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=") || !/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index));
   }
   return false;
 }
 function featureQueries(text) {
   const out = [];
-  for (const m of text.matchAll(/@supports\b[^{;]{0,500}(?=\{)|\bsupports-\[[^\s\]]*|\bCSS\.supports\(/g)) {
+  const closed = (open) => {
+    let end = open, depth = 0;
+    do {
+      const c = text.charAt(end++);
+      depth += c === "(" ? 1 : c === ")" ? -1 : 0;
+    } while (depth > 0 && end < Math.min(text.length, open + 500));
+    return end;
+  };
+  for (const m of text.matchAll(/@supports\b|\bsupports-\[[^\s\]]*|\bCSS\.supports(?=\()/g)) {
     let end = m.index + m[0].length;
-    if (m[0].endsWith("supports(") && m[0].startsWith("CSS")) for (let depth = 1; end < Math.min(text.length, m.index + 500) && depth > 0; end++) depth += text.charAt(end) === "(" ? 1 : text.charAt(end) === ")" ? -1 : 0;
+    if (m[0].startsWith("CSS")) end = closed(end);
+    else if (m[0].startsWith("@")) for (let t; t = /^\s*(?:(?:not|and|or)\b\s*)*[\w-]*\(/.exec(text.slice(end, end + 100)); ) end = closed(end + t[0].length - 1);
     out.push([m.index, end]);
   }
   return out;
@@ -2467,7 +2476,7 @@ function colorHits(text) {
   };
   for (const m of text.matchAll(/(?<!&|url\(["']?)#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?:\b|(?=_))/gi))
     if (text.charAt(m.index + m[0].length) !== "_" || inArbitraryValue(text, m.index)) add(colorKey(m[1]), m[0], m.index);
-  for (const m of text.matchAll(/(?<!(?:(?<!&)&|[*^%]|\b(?:and|xor))\s*)\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b(?!\s*(?:&(?!&)|[*^%]|>>|<<|(?:and|xor|sh[lr]|ushr)\b))/g)) {
+  for (const m of text.matchAll(/(?<!(?:(?<!&)&|[*^%]|\b(?:and|xor))[^\S\n]*)\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b(?![^\S\n]*(?:&(?!&)|[*^%]|>>|<<|(?:and|xor|sh[lr]|ushr)\b))/g)) {
     const g = m[1];
     if (g === void 0) continue;
     const h = g.toLowerCase();
@@ -2584,9 +2593,10 @@ function blocksOf(text) {
 var enclosingHeads = (text, index) => blocksOf(text).filter((b) => b.open < index && index <= b.close).sort((a, b) => a.open - b.open).map((b) => b.head);
 function isDefinitionAt(file, index, codeToken) {
   let lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
+  const inTernary = (start) => /\?\s*$/.test(file.text.slice(Math.max(0, start - 200), start));
   if (lineStart > 0 && /^\s*["'`]?$/.test(file.text.slice(lineStart, index))) {
     const above = file.text.lastIndexOf("\n", lineStart - 2) + 1;
-    if (/^[^?]*[:=]\s*$/.test(file.text.slice(above, lineStart))) lineStart = above;
+    if (/^[^?]*[:=]\s*$/.test(file.text.slice(above, lineStart)) && !inTernary(above)) lineStart = above;
   }
   const before = file.text.slice(lineStart, index), stylesheet = isStylesheet(file.rel);
   const names = (name, at) => name !== void 0 && namesToken(name, codeToken, { stylesheet, enclosing: () => enclosingHeads(file.text, lineStart + at) });
@@ -2594,7 +2604,7 @@ function isDefinitionAt(file, index, codeToken) {
   if (m && names(m[2], m.index + (m[1] ?? "").length)) return true;
   if (names(INLINE_PROPERTY.exec(before)?.[1], 0)) return true;
   const sass = stylesheet ? SASS_VARIABLE.exec(before)?.[1] : void 0;
-  return sass !== void 0 ? names("--" + sass, 0) : !stylesheet && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
+  return sass !== void 0 ? names("--" + sass, 0) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
 var isUse = (file, index, codeTokens) => !codeTokens.some((t) => isDefinitionAt(file, index, t));
 function literalUses(code, literal, codeTokens, exempt = []) {
