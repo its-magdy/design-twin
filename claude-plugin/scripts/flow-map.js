@@ -406,7 +406,9 @@ var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+
 var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
 var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
 var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var ok = (name, third) => new RegExp(`^${name}\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${third})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var OKLAB = ok("oklab", CH_OR_NONE);
+var OKLCH = ok("oklch", `${HUE}|none`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var DEGREES = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]];
 function compositeOver(fg, bg) {
@@ -732,11 +734,11 @@ function badShortWords(args, options) {
       continue;
     }
     if (!/^-[^-]/.test(a)) continue;
-    let ok = true;
+    let ok2 = true;
     for (const [i, c] of [...a.slice(1)].entries()) {
       const type = shorts.get(c);
       if (type === void 0) {
-        ok = false;
+        ok2 = false;
         break;
       }
       if (type === "string") {
@@ -744,7 +746,7 @@ function badShortWords(args, options) {
         break;
       }
     }
-    if (!ok) bad.push(a);
+    if (!ok2) bad.push(a);
   }
   return bad;
 }

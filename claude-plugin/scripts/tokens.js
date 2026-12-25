@@ -399,7 +399,7 @@ function isMeasuredCore(x) {
   return isJsonObject(x) && optArrayOf(x.nodes, (n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.components, anyObject) && optArrayOf(x.interactions, anyObject) && (x.artifacts === void 0 || Array.isArray(x.artifacts)) && optStr(x.mode) && optStr(x.expectationSha256);
 }
 function isVerifyMeasured(x) {
-  return isMeasuredCore(x) && MEASURED_EXTRAS.every(([k, ok]) => x[k] === void 0 || ok(x[k])) && (x.nodes === void 0 || Array.isArray(x.nodes) && x.nodes.every((n) => !isJsonObject(n) || n.unmeasured === void 0 || isReasonMap(n.unmeasured)));
+  return isMeasuredCore(x) && MEASURED_EXTRAS.every(([k, ok2]) => x[k] === void 0 || ok2(x[k])) && (x.nodes === void 0 || Array.isArray(x.nodes) && x.nodes.every((n) => !isJsonObject(n) || n.unmeasured === void 0 || isReasonMap(n.unmeasured)));
 }
 isVerifyMeasured.expected = "probe measurements: an object whose `nodes` (each {nodeId, styles}), `components`, `interactions` and `artifacts`, when present, are arrays";
 function isEvidence(x) {
@@ -448,8 +448,8 @@ function isPlan(x) {
 isPlan.expected = "a plan (started by the plan-skeleton script): an object whose files/tokens/components/deviations are arrays of objects and whose anchors/verification are objects";
 var recIsCount = (x) => typeof x === "number" && Number.isFinite(x);
 var recIsStr = (v) => typeof v === "string";
-var recNeed = (ok) => ({ need: true, ok });
-var recOpt = (ok) => ({ need: false, ok });
+var recNeed = (ok2) => ({ need: true, ok: ok2 });
+var recOpt = (ok2) => ({ need: false, ok: ok2 });
 var RECORD_COUNTS = Object.fromEntries(["high", "medium", "low", "accepted", "notMeasured", "inferred"].map((k) => [k, recNeed(recIsCount)]));
 var RECORD_DELTA = { nodeId: recNeed(recIsStr), field: recNeed(recIsStr), severity: recNeed((v) => v === "high" || v === "medium"), expected: recOpt(() => true), actual: recOpt(() => true) };
 var RECORD_A11Y = { tool: recNeed(recIsStr), violations: recNeed(recIsCount), warnings: recNeed(recIsCount), report: recNeed(recIsStr) };
@@ -545,11 +545,11 @@ function badShortWords(args, options) {
       continue;
     }
     if (!/^-[^-]/.test(a)) continue;
-    let ok = true;
+    let ok2 = true;
     for (const [i, c] of [...a.slice(1)].entries()) {
       const type = shorts.get(c);
       if (type === void 0) {
-        ok = false;
+        ok2 = false;
         break;
       }
       if (type === "string") {
@@ -557,7 +557,7 @@ function badShortWords(args, options) {
         break;
       }
     }
-    if (!ok) bad.push(a);
+    if (!ok2) bad.push(a);
   }
   return bad;
 }
@@ -695,7 +695,9 @@ var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+
 var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
 var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
 var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var ok = (name, third) => new RegExp(`^${name}\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${third})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var OKLAB = ok("oklab", CH_OR_NONE);
+var OKLCH = ok("oklch", `${HUE}|none`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
 var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
@@ -724,15 +726,15 @@ function parseCssColor(v) {
     const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
-  const ok = OK.exec(t);
-  if (ok) {
-    const L = comp(ok[2], 1);
+  const lab = OKLAB.exec(t), okv = lab ?? OKLCH.exec(t);
+  if (okv) {
+    const L = clamp(comp(okv[1], 1), 1);
     let a, b;
-    if (ok[1] === "oklab") {
-      a = comp(ok[3], 0.4);
-      b = comp(ok[4], 0.4);
+    if (lab) {
+      a = comp(okv[2], 0.4);
+      b = comp(okv[3], 0.4);
     } else {
-      const C = comp(ok[3], 0.4), h = comp(ok[4], 1) * Math.PI / 180;
+      const C = Math.max(0, comp(okv[2], 0.4)), h = degreesOf(okv[3]) * Math.PI / 180;
       a = C * Math.cos(h);
       b = C * Math.sin(h);
     }
@@ -742,7 +744,7 @@ function parseCssColor(v) {
       r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
       g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
       b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
-      a: alphaOf(ok[5])
+      a: alphaOf(okv[4])
     };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
@@ -1447,18 +1449,18 @@ function model(designSystem, warnings, opts) {
       }
       const pct = cls === "percent";
       const values = nullProto();
-      let ok = true;
+      let ok2 = true;
       for (const m of modeNames) {
         const req = { mode: m, brand: views };
         const r = literal(resolver, v, req);
         if (r === void 0 || kind === "color" && !normHex(r)) {
-          ok = false;
+          ok2 = false;
           break;
         }
         if (pct) {
           const n = resolver.number(v, req);
           if (n === null) {
-            ok = false;
+            ok2 = false;
             break;
           }
           const clamped = clampOpacityPct(n);
@@ -1468,11 +1470,11 @@ function model(designSystem, warnings, opts) {
         }
         values[m] = isSentinel(v, r) ? FULL : r;
       }
-      if (!ok && Object.values(v.values || {}).some(hasComposedKey)) {
+      if (!ok2 && Object.values(v.values || {}).some(hasComposedKey)) {
         warnings.push(`${v.name}: skipped \u2014 a composed colour (colour + separate opacity) whose colour or opacity could not be resolved inside this file has no native literal; tokens.dtcg.json carries it (colour reference in $value, opacity in $extensions["figma.com"].opacity)`);
         continue;
       }
-      if (!ok) {
+      if (!ok2) {
         warnings.push(`${v.name}: skipped \u2014 its value could not be resolved inside this file (an alias to a library variable that was not exported?)`);
         continue;
       }

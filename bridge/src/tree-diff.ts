@@ -30,6 +30,9 @@ import { nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type NodeKind, type Tree
 import { matchChildren } from "./tree-match.ts";
 import { svgDigest } from "./svg-spec.ts";
 
+/** What the designer can have changed on a layer that the plugin can tell (figma-plugin/src/hand-edits.ts). */
+export type HandEdit = "words" | "colour" | "font" | "name" | "hidden" | "opacity";
+
 /** A node of the earlier result: its own spec fields as last applied (no `children`), the file's node, its children
  *  (the ones the same key built, in the file's order). */
 export interface OldNode<T> {
@@ -38,9 +41,11 @@ export interface OldNode<T> {
   children: Array<OldNode<T>>;
   /** the designer changed it by hand since (its words, its colour, …): it no longer is what `spec` made */
   edited?: boolean;
+  /** what of it they changed, as far as it can be told */
+  edits?: readonly HandEdit[];
   /** tree-stray.ts: the frame it was built in, when it is in another one now; "gone" when that one is no longer in the
    *  result; "unknown" when the result does not say (an earlier build of the plugin made it) */
-  home?: { ref: T } | "gone" | "unknown";
+  home?: { ref: T; spec?: TreeNodeSpec } | "gone" | "unknown";
   /** layers of the spec's moved into a copy or a drawing, which has no children of its own in a spec */
   strays?: Array<OldNode<T>>;
 }
@@ -93,8 +98,8 @@ export interface Plan<T> {
   stamps: Array<{ ref: T; spec: TreeNodeSpec }>;
   /** handles the new spec gives to kept nodes that did not have them (their ids come back) */
   handles: Array<{ handle: string; ref: T }>;
-  /** every kept node (the root first), with its new spec and the own spec it was last built or updated from */
-  kept: Array<{ ref: T; spec: TreeNodeSpec; old: TreeNodeSpec }>;
+  /** every kept node (the root first), with its new spec, where that is, and the own spec it was last built or updated from */
+  kept: Array<{ ref: T; spec: TreeNodeSpec; path: string; old: TreeNodeSpec }>;
   /** new children that could each be more than one old one, of which the designer changed one by hand (tree-match.ts):
    *  going on could put their edit on another layer */
   unsure: Array<{ path: string; refs: T[] }>;
@@ -148,7 +153,7 @@ function without(o: unknown, keys: readonly string[]): Record<string, unknown> |
 /** The fields compared as they set something: the ones that set nothing (`handle`, `renderBox`, `reference`, `fallback`, a box's
  *  page coordinates, a font's numeric weight, a text's style overrides, the `text` of a text with runs) are left out, and a frame's size is one field (`box`, or `layout`'s
  *  width/height). */
-function compared(s: TreeNodeSpec, kind: NodeKind): Record<string, unknown> {
+export function compared(s: TreeNodeSpec, kind: NodeKind): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(s)) {
     const v = (s as Record<string, unknown>)[k];
@@ -436,13 +441,15 @@ type Parents = { old: TreeNodeSpec; now: TreeNodeSpec } | null;
 
 function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<T>, parents: Parents): void {
   const kind = nodeKind(spec) || "FRAME";
-  plan.kept.push({ ref: old.ref, spec, old: old.spec });
+  plan.kept.push({ ref: old.ref, spec, path, old: old.spec });
   const a = compared(old.spec, kind);
   const b = compared(spec, kind);
   const changed = Object.keys(a).concat(Object.keys(b).filter((k) => !(k in a))).filter((k) => !same(a[k], b[k]));
   // x / y that did nothing before (the node in its parent's auto-layout) and place it now (it, or its parent, changed):
   // set, even when the spec's values are the ones sent before, else the node lands where the layout last put it.
-  if (parents && !placedByXY(old.spec, parents.old) && placedByXY(spec, parents.now)) {
+  // A layer moved here since stood in the frame it was built in too.
+  const from = typeof old.home === "object" && old.home.spec ? old.home.spec : null;
+  if (parents && !(placedByXY(old.spec, parents.old) && placedByXY(old.spec, from)) && placedByXY(spec, parents.now)) {
     for (const f of ["x", "y"] as const) if (spec[f] !== undefined && changed.indexOf(f) < 0) changed.push(f);
   }
   if (changed.length) {

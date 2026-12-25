@@ -74,7 +74,7 @@ const STATIC: PlanVerification = { mode: "static-only", reason: "no dev server i
 const brand: PlanTokenRow = { value: "#5B5FC7", kind: "color", codeToken: "brand-600", verdict: "exact" };
 const gap16: PlanTokenRow = { value: "16", kind: "spacing", codeToken: "spacing-4", verdict: "exact" };
 
-console.log("literal parsing (colorLiterals, arbitraryPx: test/code-scanner.test.ts):");
+console.log("literal parsing (colorHits, arbitraryPx: test/code-scanner.test.ts):");
 check("normHex (color.ts) normalises 3/4/6/8-digit hex with or without '#', emits '#', rejects junk", normHex("#abc") === "#aabbcc" && normHex("5B5FC7") === "#5b5fc7" && normHex("#5B5FC7CC") === "#5b5fc7cc" && normHex("#abcd") === "#aabbccdd" && normHex("red") === null && normHex("#12345") === null && normHex(0xabcdef) === null);
 check("[one rule] every hex reader agrees: parseHex takes what normHex takes, '#' optional", parseHex("abc")?.r === 0xaa && parseHex("#abc")?.b === 0xcc && parseHex("#aabbcc80")?.a === 0x80 / 255 && parseHex("#12345") === null);
 check("[alpha] a scrim is not exempted by an allowedLiterals entry for the opaque colour", (() => {
@@ -118,6 +118,24 @@ check("[defs] a hex that only appears on the line DEFINING its token is not a vi
     { files: ["theme.css", "Card.tsx"], tokens: [brand], verification: STATIC }
   ).length === 0;
 })());
+// #405: a definition in one spelling hid every use in another. The theme file is in files[], as a build lists it.
+const RED: PlanTokenRow = { value: "#FF0000", kind: "color", codeToken: "brand-600", verdict: "exact" };
+const RED_SPELLINGS = ["#ff0000", "#FF0000", "rgb(255 0 0)", "hsl(0 100% 50%)", "HSL(0 100% 50%)", "oklch(0.628 0.2577 29.23deg)", "oklab(0.628 0.2249 0.1258)", "color(srgb 1 0 0)"];
+const redBuild = (def: string, card: string, more: Partial<Plan> = {}): string[] =>
+  problems({ "theme.css": `:root {\n  --brand-600: ${def};\n}`, "Card.tsx": card }, { files: ["theme.css", "Card.tsx"], tokens: [RED], verification: STATIC, ...more });
+check("[defs] a token's own definition passes in every spelling of its colour", RED_SPELLINGS.every((s) => redBuild(s, '<div className="bg-brand-600" />').length === 0));
+check("[defs] …and a use blocks in every spelling, named as it is written, whichever spelling the definition has", RED_SPELLINGS.every((def) => RED_SPELLINGS.every((use) => {
+  const p = redBuild(def, `<div style={{ color: '${use}' }} />`);
+  return p.length === 1 && must(p[0], "p[0]").startsWith(`raw colour ${use} in Card.tsx, but the plan resolved #FF0000 to token 'brand-600'`);
+})));
+check("[defs] two spellings used are two problems; allowing one by value leaves the other", (() => {
+  const card = "<div style={{ color: 'rgb(255 0 0)', fill: 'hsl(0 100% 50%)' }} />";
+  const one = redBuild("#ff0000", card, { allowedLiterals: [{ value: "rgb(255 0 0)", reason: "canvas" }] });
+  return redBuild("#ff0000", card).length === 2 && one.length === 1 && has(one, /raw colour hsl\(0 100% 50%\)/) && redBuild("#ff0000", card, { allowedLiterals: [{ value: "#ff0000", reason: "canvas" }] }).length === 0;
+})());
+check("[defs] Tailwind's bg-[rgb(255_0_0)] blocks; custom-hsl(…), comments, prose and var() do not",
+  has(redBuild("#ff0000", '<div className="bg-[rgb(255_0_0)]" />'), /raw colour rgb\(255_0_0\) in Card\.tsx/)
+  && redBuild("hsl(0 100% 50%)", "// rgb(255 0 0)\nconst note = \"the brand colour is oklch(0.628 0.2577 29.23deg) in dark\"; const c = `custom-hsl(0 100% 50%)`; const d = 'bg-[rgb(var(--r)_0_0)]';").length === 0);
 check("[defs] the Tailwind v4 @theme spelling counts too (--color-<token>)", (() => {
   const tok = { value: "#03d5ab", kind: "color", codeToken: "success-success", verdict: "exact" };
   return problems(

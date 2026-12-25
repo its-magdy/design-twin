@@ -60,7 +60,9 @@ var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+
 var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
 var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
 var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var ok = (name, third) => new RegExp(`^${name}\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${third})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var OKLAB = ok("oklab", CH_OR_NONE);
+var OKLCH = ok("oklch", `${HUE}|none`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var comp = (x, pct2) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct2 : Number(x);
 var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
@@ -89,15 +91,15 @@ function parseCssColor(v) {
     const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
-  const ok = OK.exec(t);
-  if (ok) {
-    const L = comp(ok[2], 1);
+  const lab = OKLAB.exec(t), okv = lab ?? OKLCH.exec(t);
+  if (okv) {
+    const L = clamp(comp(okv[1], 1), 1);
     let a, b;
-    if (ok[1] === "oklab") {
-      a = comp(ok[3], 0.4);
-      b = comp(ok[4], 0.4);
+    if (lab) {
+      a = comp(okv[2], 0.4);
+      b = comp(okv[3], 0.4);
     } else {
-      const C = comp(ok[3], 0.4), h = comp(ok[4], 1) * Math.PI / 180;
+      const C = Math.max(0, comp(okv[2], 0.4)), h = degreesOf(okv[3]) * Math.PI / 180;
       a = C * Math.cos(h);
       b = C * Math.sin(h);
     }
@@ -107,7 +109,7 @@ function parseCssColor(v) {
       r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
       g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
       b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
-      a: alphaOf(ok[5])
+      a: alphaOf(okv[4])
     };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
@@ -2725,7 +2727,7 @@ function isMeasuredCore(x) {
   return isJsonObject(x) && optArrayOf(x.nodes, (n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.components, anyObject) && optArrayOf(x.interactions, anyObject) && (x.artifacts === void 0 || Array.isArray(x.artifacts)) && optStr(x.mode) && optStr(x.expectationSha256);
 }
 function isVerifyMeasured(x) {
-  return isMeasuredCore(x) && MEASURED_EXTRAS.every(([k, ok]) => x[k] === void 0 || ok(x[k])) && (x.nodes === void 0 || Array.isArray(x.nodes) && x.nodes.every((n) => !isJsonObject(n) || n.unmeasured === void 0 || isReasonMap(n.unmeasured)));
+  return isMeasuredCore(x) && MEASURED_EXTRAS.every(([k, ok2]) => x[k] === void 0 || ok2(x[k])) && (x.nodes === void 0 || Array.isArray(x.nodes) && x.nodes.every((n) => !isJsonObject(n) || n.unmeasured === void 0 || isReasonMap(n.unmeasured)));
 }
 isVerifyMeasured.expected = "probe measurements: an object whose `nodes` (each {nodeId, styles}), `components`, `interactions` and `artifacts`, when present, are arrays";
 function isEvidence(x) {
@@ -2777,8 +2779,8 @@ function parsePlan(x) {
 }
 var recIsCount = (x) => typeof x === "number" && Number.isFinite(x);
 var recIsStr = (v) => typeof v === "string";
-var recNeed = (ok) => ({ need: true, ok });
-var recOpt = (ok) => ({ need: false, ok });
+var recNeed = (ok2) => ({ need: true, ok: ok2 });
+var recOpt = (ok2) => ({ need: false, ok: ok2 });
 var RECORD_COUNTS = Object.fromEntries(["high", "medium", "low", "accepted", "notMeasured", "inferred"].map((k) => [k, recNeed(recIsCount)]));
 var RECORD_DELTA = { nodeId: recNeed(recIsStr), field: recNeed(recIsStr), severity: recNeed((v) => v === "high" || v === "medium"), expected: recOpt(() => true), actual: recOpt(() => true) };
 var RECORD_A11Y = { tool: recNeed(recIsStr), violations: recNeed(recIsCount), warnings: recNeed(recIsCount), report: recNeed(recIsStr) };
@@ -3146,11 +3148,11 @@ function badShortWords(args, options) {
       continue;
     }
     if (!/^-[^-]/.test(a)) continue;
-    let ok = true;
+    let ok2 = true;
     for (const [i, c] of [...a.slice(1)].entries()) {
       const type = shorts.get(c);
       if (type === void 0) {
-        ok = false;
+        ok2 = false;
         break;
       }
       if (type === "string") {
@@ -3158,7 +3160,7 @@ function badShortWords(args, options) {
         break;
       }
     }
-    if (!ok) bad.push(a);
+    if (!ok2) bad.push(a);
   }
   return bad;
 }
@@ -3947,9 +3949,9 @@ function drivable(exp) {
   const rows = (exp.interactions || []).filter((r) => {
     if (hidden.has(r.nodeId)) return false;
     const trigger = String(r.trigger).toLowerCase();
-    const ok = CLICK_TRIGGERS.has(trigger) && (OVERLAY_ACTIONS.has(String(r.action).toLowerCase()) || r.source === "plan" && r.expect === "dialog");
+    const ok2 = CLICK_TRIGGERS.has(trigger) && (OVERLAY_ACTIONS.has(String(r.action).toLowerCase()) || r.source === "plan" && r.expect === "dialog");
     const key = `${r.nodeId}|${trigger}`;
-    if (!ok || keys.has(key)) return false;
+    if (!ok2 || keys.has(key)) return false;
     keys.add(key);
     return true;
   });
@@ -4961,7 +4963,7 @@ function focusedStop(arg) {
   const st = window.__dtBeh;
   const el = st ? st.stops[arg.i] : void 0;
   const act = window.__dt.active();
-  const ok = !!el && act === el;
+  const ok2 = !!el && act === el;
   const prev = st ? arg.i === 0 ? st.sentinel : st.stops[arg.i - 1] : null;
   const onPrev = !!prev && act === prev;
   if (!el) return { ok: false, onPrev, visible: false, rect: { x: 0, y: 0, w: 0, h: 0 }, vw: innerWidth, vh: innerHeight, outlineStyle: "", outlineWidth: "", boxShadow: "", focusVisible: false };
@@ -4973,7 +4975,7 @@ function focusedStop(arg) {
   } catch {
   }
   return {
-    ok,
+    ok: ok2,
     onPrev,
     visible: window.__dt.visible(el, { sized: true, opacity: true }),
     rect: { x: r.x, y: r.y, w: r.width, h: r.height },
@@ -5283,19 +5285,19 @@ function expanderFind(arg) {
   const d = st ? st.dialog : null;
   if (!st || !d) return { path: null, nativePicker: false, desc: "" };
   const dt = window.__dt;
-  const ok = (el) => dt.visible(el, { opacity: true }) && !el.matches(":disabled");
+  const ok2 = (el) => dt.visible(el, { opacity: true }) && !el.matches(":disabled");
   if (arg.first) {
     const POPUP = "[role=menu i], [role=listbox i], [role=tree i], [role=grid i], [role=dialog i], [popover]";
     const says = (e) => e.matches('[role=combobox i], [aria-haspopup]:not([aria-haspopup=false i], [aria-haspopup=""])') || (e.getAttribute("aria-controls") || "").split(/\s+/).some((id) => id !== "" && document.getElementById(id)?.matches(POPUP) === true);
-    const all = Array.from(d.querySelectorAll('[aria-expanded="false" i]')).filter(ok);
+    const all = Array.from(d.querySelectorAll('[aria-expanded="false" i]')).filter(ok2);
     st.expanders = [...all.filter(says), ...all.filter((e) => !says(e))];
   }
-  const left = st.expanders ?? [], at = left.findIndex((e) => e.isConnected && ok(e)), x = at < 0 ? void 0 : left[at];
+  const left = st.expanders ?? [], at = left.findIndex((e) => e.isConnected && ok2(e)), x = at < 0 ? void 0 : left[at];
   st.expanders = at < 0 ? [] : left.slice(at + 1);
   st.expander = x ?? null;
   st.shownBefore = new WeakSet(x ? Array.from(document.body?.querySelectorAll("*") ?? []).filter((e) => dt.visible(e, { sized: true, opacity: true })) : []);
   if (x) return { path: dt.path(x), nativePicker: false, desc: dt.describe(x, ["role"], true) };
-  const native = Array.from(d.querySelectorAll("select, input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i], input[type=week i], input[type=color i]")).some(ok);
+  const native = Array.from(d.querySelectorAll("select, input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i], input[type=week i], input[type=color i]")).some(ok2);
   return { path: null, nativePicker: native, desc: "" };
 }
 function expanderState(_arg) {
@@ -8626,14 +8628,14 @@ async function launch(r, dir, executablePath) {
   }
 }
 function browserPathError(p) {
-  let ok = false;
+  let ok2 = false;
   try {
-    ok = fs14.statSync(p).isFile();
-    if (ok) fs14.accessSync(p, fs14.constants.X_OK);
+    ok2 = fs14.statSync(p).isFile();
+    if (ok2) fs14.accessSync(p, fs14.constants.X_OK);
   } catch {
-    ok = false;
+    ok2 = false;
   }
-  return ok ? null : `--browser-path ${p} is not an executable file (on macOS pass the binary inside the .app: \u2026/Contents/MacOS/\u2026)`;
+  return ok2 ? null : `--browser-path ${p} is not an executable file (on macOS pass the binary inside the .app: \u2026/Contents/MacOS/\u2026)`;
 }
 var INIT_SCRIPT = `try { ${PAGE_RUNTIME} } catch (e) {}
 (() => {
@@ -9744,8 +9746,8 @@ ${USAGE}`);
       return 2;
     }
     const list = isJsonObject(r2.doc) && Array.isArray(r2.doc.tags) ? r2.doc.tags : null;
-    const ok = list !== null && list.every((t) => isJsonObject(t) && typeof t.nodeId === "string" && t.nodeId !== "" && typeof t.path === "string" && t.path !== "");
-    if (!ok || list === null) {
+    const ok2 = list !== null && list.every((t) => isJsonObject(t) && typeof t.nodeId === "string" && t.nodeId !== "" && typeof t.path === "string" && t.path !== "");
+    if (!ok2 || list === null) {
       console.error(`verify-probe: --tags '${f.tags}' is not {"tags": [{"nodeId", "path"}, \u2026]}
 ${USAGE}`);
       return 2;
