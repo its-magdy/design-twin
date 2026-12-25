@@ -459,6 +459,189 @@ export const cases: Case[] = [{
     }
   },
 }, {
+  name: "Keyed re-send: a layer the design itself moves to another frame is never built again without the designer's changes (#378)",
+  async run() {
+    const T: Spec = { text: "Total", name: "T" };
+    const A: Spec = { name: "A", children: [{ text: "Deep", name: "Deep" }] };
+    const inA = (...t: Spec[]): Spec => ({ ...A, children: [...(A.children as Spec[]), ...t] });
+    const S = (...children: Spec[]): { op: "createTree"; tree: Spec } => ({ op: "createTree", tree: { key: "k", name: "S", children } });
+    const world = async (first: { op: "createTree"; tree: Spec }) => {
+      const w = await reviewed();
+      const r = await send(w, [first]);
+      if (!r.ok) throw new Error(String(r.error));
+      return w;
+    };
+    const state = (w: World): string => JSON.stringify((function read(n: FakeNode): unknown { return [n.id, n.name, n.characters, kids(n).map(read)]; })(named(w, "S")));
+    const text = (w: World, words: string): FakeNode => { const n = w.alive().filter((x) => x.characters === words); if (n.length !== 1 || !n[0]) throw new Error(`${n.length} of ${words}`); return n[0]; };
+    const refused = async (w: World, what: string, op: { op: "createTree"; tree: Spec }, error: RegExp): Promise<string> => {
+      const was = state(w);
+      const r = await send(w, [op]);
+      ok(`[KEEP-MOVED] ${what}: refused, nothing changed (${String(r.error)})`, !r.ok && r.applied.length === 0 && state(w) === was && error.test(r.error ?? ""));
+      return r.error ?? "";
+    };
+    /** Run the moves an error names, each in a write of its own. */
+    const moves = async (w: World, error: string): Promise<number> => {
+      const ms = [...error.matchAll(/nodeId: "([^"]+)", parentId: "([^"]+)"/g)];
+      for (const m of ms) { const r = await send(w, [{ op: "move", nodeId: String(m[1]), parentId: String(m[2]) }]); if (!r.ok) throw new Error(String(r.error)); }
+      return ms.length;
+    };
+
+    // Into a frame that stays: with a handle, without one, at another position there, unnamed, and with a handle it had not.
+    const { name: _, ...bare } = T;
+    for (const [what, before, after] of [
+      ["same spec", T, T],
+      ["a handle", { ...T, handle: "t" }, { ...T, handle: "t" }],
+      ["a handle, and changed by the spec too", { ...T, handle: "t" }, { ...T, handle: "t", opacity: 0.5 }],
+      ["at another position", { ...T, x: 10, y: 20 }, { ...T, x: 4, y: 8 }],
+      ["no name", bare, bare],
+      ["a handle it had not", T, { ...T, handle: "t" }],
+    ] as Array<[string, Spec, Spec]>) {
+      const w = await world(S(A, before));
+      const n = text(w, "Total");
+      n.characters = "Total due";
+      const next = S(inA(after));
+      const error = await refused(w, `edited, then moved into another frame by the spec (${what})`, next, /^.*tree\.children\[0\]\.children\[1\]: the spec has '.*' \(n:\d+\) in 'A' \(n:\d+\) now, not in 'S' \(n:\d+\), and it was changed by hand/);
+      const did = await moves(w, error);
+      const r = await send(w, [next]);
+      const then = await send(w, [next]);
+      ok(`[KEEP-MOVED] …the move the error names, then the same spec: it keeps its id and words (${what}; ${String(r.error ?? then.error)})`,
+        did === 1 && r.ok && then.ok && then.applied[0]?.unchanged === true && n.removed !== true && n.characters === "Total due" && n.parent === named(w, "A") && kids(named(w, "S")).length === 1 && kids(named(w, "A")).length === 2 && !(r.warnings ?? []).some((x) => /not in/.test(x)));
+    }
+
+    // Into a new frame around it, whatever the matcher makes of that frame; the way the error gives.
+    for (const [what, t, wrap] of [
+      ["named", T, (...c: Spec[]) => ({ name: "Wrap", children: c })],
+      ["no names", bare, (...c: Spec[]) => ({ children: c })],
+      ["the wrapper takes the layer's name", T, (...c: Spec[]) => ({ name: "T", children: c })],
+      ["a handle", { ...bare, handle: "t" }, (...c: Spec[]) => ({ children: c })],
+    ] as Array<[string, Spec, (...c: Spec[]) => Spec]>) {
+      const w = await world(S(t));
+      const n = text(w, "Total");
+      n.characters = "Total due";
+      const next = S(wrap(t));
+      await refused(w, `edited, then wrapped in a new frame by the spec (${what})`, next, /tree\.children\[0\]\.children\[0\]: the spec has '.*' \(n:\d+\) in a new frame now, not in 'S' .*send the spec first with the new frame but this layer still where it is/);
+      const first = await send(w, [S(wrap(), t)]);
+      const frame = kids(named(w, "S")).find((c) => c.type === "FRAME");
+      const move = await send(w, [{ op: "move", nodeId: String(n.id), parentId: String(frame?.id) }]);
+      const r = await send(w, [next]);
+      ok(`[KEEP-MOVED] …the way the error names: it keeps its id and words (${what}; ${String(first.error ?? move.error ?? r.error)})`, first.ok && move.ok && r.ok && n.removed !== true && n.characters === "Total due" && n.parent === frame && kids(named(w, "S")).length === 1 && kids(frame).length === 1);
+    }
+
+    // A frame moved with the edited layer in it: the frame is named, once, also when nothing tells the layer in it apart.
+    const card: Spec = { name: "Card", children: [{ text: "Item" }, { text: "Item" }] };
+    {
+      const w = await world(S(A, card));
+      const n = kids(named(w, "Card"))[1];
+      if (!n) throw new Error("no item");
+      n.characters = "Mine";
+      const next = S(inA(card));
+      const error = await refused(w, "an edited layer in a frame the spec moves", next, /the spec has 'Card' \(n:\d+\) in 'A' .* \(or a layer in it was\)/);
+      const did = await moves(w, error);
+      const r = await send(w, [next]);
+      ok(`[KEEP-MOVED] …the move the error names: the edit is there (${did}; ${String(r.error)})`, did === 1 && r.ok && n.removed !== true && n.characters === "Mine" && named(w, "Card").parent === named(w, "A"));
+    }
+    // A frame with a handle, whose spec changed: refused when the edited layer is still in it, not when that one is dropped.
+    for (const [what, left, stays] of [["it still has the edited layer", [{ text: "One" }, { text: "New one" }], true], ["it drops the edited layer", [{ text: "Three" }], false]] as Array<[string, Spec[], boolean]>) {
+      const w = await world(S(A, { name: "Card", handle: "c", children: [{ text: "One" }, { text: "Three" }] }));
+      text(w, "One").characters = "Mine";
+      const next = S(inA({ name: "Card", handle: "c", children: left }));
+      if (stays) await refused(w, `a frame with a handle moved and changed; ${what}`, next, /the spec has 'Card'/);
+      else { const r = await send(w, [next]); ok(`[KEEP-MOVED] a frame with a handle moved and changed; ${what}: it lands (${String(r.error)})`, r.ok); }
+    }
+    // Each layer told on its own too: still only the frame, whose move takes the layer with it.
+    {
+      const w = await world(S(A, { name: "Card", children: [T, { text: "Other", name: "Other" }] }));
+      named(w, "T").characters = "Mine";
+      const e = await refused(w, "an edited layer that can be told, in a frame the spec moves", S(inA({ name: "Card", children: [T, { text: "Other", name: "Other" }] })), /the spec has 'Card'/);
+      ok(`[KEEP-MOVED] …only the frame is named (${e.split("the spec has '").length - 1})`, e.split("the spec has '").length === 2);
+    }
+    // Out of a frame the spec drops, into the one around it.
+    {
+      const w = await world(S({ name: "Old", children: [T] }));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      const error = await refused(w, "edited, and its frame taken away around it by the spec", S(T), /the spec has 'T' .* in 'S' .* now, not in 'Old'/);
+      await moves(w, error);
+      const r = await send(w, [S(T)]);
+      ok(`[KEEP-MOVED] …the move, then the spec: the edit is there, the frame gone (${String(r.error)})`, r.ok && named(w, "T") === n && n.characters === "Total due" && kids(named(w, "S")).length === 1);
+    }
+    // Taken for another child of its frame by its place alone, while the spec has it elsewhere.
+    {
+      const w = await world(S(A, bare));
+      const n = text(w, "Total");
+      n.characters = "Total due";
+      const next = S(inA(bare), { text: "Quick brown fox" });
+      const error = await refused(w, "edited, moved by the spec, and another text now in its place", next, /the spec has '.*' .* in 'A' .* now, not in 'S'/);
+      await moves(w, error);
+      const r = await send(w, [next]);
+      ok(`[KEEP-MOVED] …the move, then the spec: both are there (${String(r.error)})`, r.ok && n.characters === "Total due" && n.parent === named(w, "A") && text(w, "Quick brown fox").parent === named(w, "S"));
+    }
+    // Moved as the error says, at the new position the spec gives it: it is where it belongs, though another like it is now
+    // where it was.
+    {
+      const w = await world(S(A, { ...bare, x: 10, y: 20 }));
+      const n = text(w, "Total");
+      n.characters = "Total due";
+      const next = S(inA({ ...bare, x: 4, y: 8 }), { text: "Total sum" });
+      await moves(w, await refused(w, "edited, moved by the spec to another position, with a new text like it where it was", next, /the spec has '.*' .* in 'A' .* now, not in 'S'/));
+      const r = await send(w, [next]);
+      ok(`[KEEP-MOVED] …the move, then the spec: it is not said to be in the wrong frame (${String(r.error)})`, r.ok && n.characters === "Total due" && n.parent === named(w, "A") && n.x === 4 && text(w, "Total sum").parent === named(w, "S"));
+    }
+    // An unnamed frame, recoloured by hand, wrapped in one the matcher takes it for.
+    {
+      const box: Spec = { radius: 4, children: [T] };
+      const w = await world(S(box));
+      const f = kids(named(w, "S"))[0];
+      if (!f) throw new Error("no box");
+      f.fills = solid("#ff0000");
+      await refused(w, "an unnamed frame coloured by hand, wrapped in another", S({ children: [box] }), /the spec has '.*' .* in a new frame now, not in 'S'/);
+    }
+    // The designer moved it one way, the spec another.
+    {
+      const B: Spec = { name: "B", children: [{ text: "Note", name: "Note" }] };
+      const w = await world(S(A, T, B));
+      const n = named(w, "T");
+      n.characters = "Total due";
+      call(named(w, "B"), "appendChild", n);
+      const next = S(inA(T), B);
+      const error = await refused(w, "moved by the designer to one frame and by the spec to another", next, /the spec has 'T' .* in 'A' .* now, not in 'B'/);
+      await moves(w, error);
+      const r = await send(w, [next]);
+      ok(`[KEEP-MOVED] …the move, then the spec: the edit is there (${String(r.error)})`, r.ok && named(w, "T") === n && n.characters === "Total due" && n.parent === named(w, "A"));
+      // Back where the last spec had it, by the designer: #372's error alone.
+      call(named(w, "B"), "appendChild", n);
+      const e = await refused(w, "moved by the designer alone", next, /'T' .* is in 'B' .* now, not in 'A'/);
+      ok("[KEEP-MOVED] …said once", !/the spec has '/.test(e));
+    }
+
+    // What still goes through.
+    const plain: Array<[string, Spec[], string | null, Spec[]]> = [
+      ["an edited layer the spec drops", [A, T], "Total", [A]],
+      ["a layer nobody edited, moved into another frame", [A, T], null, [inA(T)]],
+      ["a layer nobody edited, wrapped", [A, T], null, [A, { name: "Wrap", children: [T] }]],
+      ["another layer edited, one moved", [A, T], "Deep", [inA(T)]],
+      ["an edited layer dropped, with a new one like it elsewhere (its words)", [A, bare], "Total", [inA({ text: "Total sum" })]],
+      ["an edited layer dropped, with a new one of its name elsewhere", [A, T], "Total", [inA({ ...T, text: "Sum" })]],
+      ["an edited layer dropped, with a new one of its words and another colour elsewhere", [A, T], "Total", [inA({ ...T, fills: [{ type: "solid", color: "#ff0000" }] })]],
+      ["an edited layer with a handle dropped, with one of another handle elsewhere", [A, { ...T, handle: "t" }], "Total", [inA({ ...T, handle: "u" })]],
+      ["an edited layer dropped, two alike new elsewhere", [A, T], "Total", [inA(T, T)]],
+      ["an edited layer changed in place, one like its old self new elsewhere", [A, T], "Total", [inA(T), { ...T, opacity: 0.5 }]],
+    ];
+    for (const [what, first, edit, next] of plain) {
+      const w = await world(S(...first));
+      if (edit) text(w, edit).characters = "Mine";
+      const r = await send(w, [S(...next)]);
+      ok(`[KEEP-MOVED] ordinary: ${what}: it lands (${String(r.error)})`, r.ok && kids(named(w, "S")).length === next.length);
+    }
+    {
+      const w = await world(S(A, { name: "B", children: [bare, bare] }));
+      const n = kids(named(w, "B"))[0];
+      if (n) n.characters = "Mine";
+      const r = await send(w, [S(inA(bare, bare))]);
+      ok(`[KEEP-MOVED] ordinary: several alike, one edited, moved: no guess, it lands (${String(r.error)})`, r.ok);
+    }
+  },
+}, {
   name: "Apply: a value the designer changed while the card was up is not overwritten: the card shows it, and waits again (#285)",
   async run() {
     const w = await reviewed();

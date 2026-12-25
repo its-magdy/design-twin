@@ -2504,7 +2504,7 @@
     });
   }
   function runParagraphs(runs) {
-    const placed = placeRuns(runs);
+    const placed2 = placeRuns(runs);
     const text = runs.map((r) => r.text).join("");
     const out = [];
     let start = 0;
@@ -2512,7 +2512,7 @@
       const nl = text.indexOf("\n", start);
       const end2 = nl < 0 ? text.length : nl + 1;
       if (end2 > start) {
-        const p = { start, end: end2, runs: placed.filter((r) => r.start < end2 && r.end > start) };
+        const p = { start, end: end2, runs: placed2.filter((r) => r.start < end2 && r.end > start) };
         const first2 = p.runs[0];
         if (first2 && first2.run.list !== void 0) p.list = first2.run.list;
         if (first2 && first2.run.indent !== void 0) p.indent = first2.run.indent;
@@ -8007,8 +8007,8 @@
         throw new Error(`page name ${JSON.stringify(sel)} is ambiguous (${matches.length} pages ${how}) \u2014 use its id. Available pages:
   ${avail()}`);
       }
-      const only = matches[0];
-      return only === void 0 ? null : only;
+      const only2 = matches[0];
+      return only2 === void 0 ? null : only2;
     };
     const resolveOne = (sel) => {
       const byId = all.find((p) => p.id === sel);
@@ -8051,12 +8051,12 @@
   var DEFAULT_PAGE_BG = ["#ffffff", "#f5f5f5", "#e5e5e5"];
   function isDefaultBg(paints3) {
     const shown4 = paints3.filter((p) => p.visible !== false);
-    const only = shown4[0];
-    return shown4.length === 1 && only !== void 0 && only.type === "SOLID" && !(only.boundVariables && only.boundVariables.color) && DEFAULT_PAGE_BG.indexOf(solidHex(only)) !== -1;
+    const only2 = shown4[0];
+    return shown4.length === 1 && only2 !== void 0 && only2.type === "SOLID" && !(only2.boundVariables && only2.boundVariables.color) && DEFAULT_PAGE_BG.indexOf(solidHex(only2)) !== -1;
   }
   function isUnsetPrototypeBg(paints3) {
-    const only = paints3[0];
-    return paints3.length === 1 && only !== void 0 && only.type === "SOLID" && only.opacity === 0 && !(only.boundVariables && only.boundVariables.color) && only.color.r === 0 && only.color.g === 0 && only.color.b === 0;
+    const only2 = paints3[0];
+    return paints3.length === 1 && only2 !== void 0 && only2.type === "SOLID" && only2.opacity === 0 && !(only2.boundVariables && only2.boundVariables.color) && only2.color.r === 0 && only2.color.g === 0 && only2.color.b === 0;
   }
   async function pageBackground(page) {
     const out = {};
@@ -8780,7 +8780,7 @@
     return ref2 === void 0 ? p : figma.variables.setBoundVariableForPaint(p, "color", d.variable(ref2));
   }
   async function applyRuns(t, runs, nodeFont, nodeStyle, d, reset = false) {
-    const placed = placeRuns(runs);
+    const placed2 = placeRuns(runs);
     const len = t.characters.length;
     const loadedHere = /* @__PURE__ */ new Set();
     if (reset && len) {
@@ -8788,14 +8788,14 @@
       t.setRangeListOptions(0, len, { type: "NONE" });
       t.setRangeIndentation(0, len, 0);
     }
-    for (const { run: run2, start, end: end2 } of placed) {
+    for (const { run: run2, start, end: end2 } of placed2) {
       if (run2.textStyle === void 0) continue;
       const style = d.textStyle(run2.textStyle);
       if (d.leaving) d.leaving();
       await t.setRangeTextStyleIdAsync(start, end2, style.id);
       d.still();
     }
-    for (const { run: run2, start, end: end2, index } of placed) {
+    for (const { run: run2, start, end: end2, index } of placed2) {
       const f = run2.font || {};
       const style = run2.textStyle !== void 0 ? d.textStyle(run2.textStyle) : nodeStyle;
       if (style) {
@@ -9630,7 +9630,7 @@
   }
   function visit(old, spec, path, plan, parents) {
     const kind = nodeKind(spec) || "FRAME";
-    plan.kept.push({ ref: old.ref, spec, old: old.spec });
+    plan.kept.push({ ref: old.ref, spec, path, old: old.spec });
     const a = compared(old.spec, kind);
     const b = compared(spec, kind);
     const changed = Object.keys(a).concat(Object.keys(b).filter((k) => !(k in a))).filter((k) => !same(a[k], b[k]));
@@ -9732,10 +9732,10 @@
       },
       has: (key) => parts.has(key),
       was: (key) => get(key).was,
-      settle(only) {
+      settle(only2) {
         for (const h of parts.values()) {
           const v = seen(h, h.part.read());
-          if (!only || only.indexOf(h.part.key) >= 0) {
+          if (!only2 || only2.indexOf(h.part.key) >= 0) {
             if (!h.theirs) h.after = { v };
           } else if (h.after && v !== h.after.v) h.theirs = true;
         }
@@ -13145,7 +13145,7 @@
     }
     return out;
   }
-  function arrangeVariants(set, spec, only) {
+  function arrangeVariants(set, spec, only2) {
     const sized = spec.box !== void 0 || spec.layout !== void 0 && (spec.layout.width !== void 0 || spec.layout.height !== void 0);
     if (set.layoutMode !== "NONE") {
       if (!sized && spec.widthMode === void 0) set.layoutSizingHorizontal = "HUG";
@@ -13162,8 +13162,8 @@
       const c = kids2[i];
       if (!c) return false;
       const s = byNode.get(c);
-      const placed = s !== void 0 && (s.x !== void 0 || s.y !== void 0);
-      return (only === null || only.indexOf(c) >= 0) && !placed;
+      const placed2 = s !== void 0 && (s.x !== void 0 || s.y !== void 0);
+      return (only2 === null || only2.indexOf(c) >= 0) && !placed2;
     });
     kids2.forEach((c, i) => {
       const to = col.at[i];
@@ -13487,8 +13487,8 @@
           refs2.push(ref2);
         }
         if (refs2.length === st.colors.length) {
-          const only = refs2[0];
-          tokensOf(n).strokes = refs2.length === 1 && only !== void 0 ? only : refs2;
+          const only2 = refs2[0];
+          tokensOf(n).strokes = refs2.length === 1 && only2 !== void 0 ? only2 : refs2;
           outcome.bound += refs2.length;
         }
       }
@@ -13957,24 +13957,24 @@
       const h = this.holderFor(dest);
       if (!h) return null;
       const at3 = h.section ? this.inSection(h, spec, fp) : this.onPage(h, spec, fp);
-      const placed = { holder: h, x: at3.x, y: at3.y, fp, name, grows: [], warnings: [] };
-      if (!h.section) return placed;
+      const placed2 = { holder: h, x: at3.x, y: at3.y, fp, name, grows: [], warnings: [] };
+      if (!h.section) return placed2;
       const out = stickingOut(name, h.name, { x: at3.x + fp.dx, y: at3.y + fp.dy });
-      if (out) placed.warnings.push(out);
+      if (out) placed2.warnings.push(out);
       let right = at3.x + fp.dx + fp.width;
       let bottom = at3.y + fp.dy + fp.height;
       for (let s = h; s && s.section; s = s.parent) {
         const box = grownBox(s.box, right + SECTION_PAD, bottom + SECTION_PAD);
         if (box) {
           const hit = this.neighbourHit(s, box);
-          placed.grows.push({ holder: s, width: box.width, height: box.height });
-          if (hit) placed.warnings.push("section '" + s.name + "' grew to " + box.width + "\xD7" + box.height + " to hold '" + name + "' and now overlaps '" + hit.name + "'");
+          placed2.grows.push({ holder: s, width: box.width, height: box.height });
+          if (hit) placed2.warnings.push("section '" + s.name + "' grew to " + box.width + "\xD7" + box.height + " to hold '" + name + "' and now overlaps '" + hit.name + "'");
         }
         const b = box || s.box;
         right = b.x + b.width;
         bottom = b.y + b.height;
       }
-      return placed;
+      return placed2;
     }
     /** Put a placed node on the canvas, and grow the sections it grows: what the next op is placed beside. */
     commit(p) {
@@ -14055,12 +14055,12 @@
     const section = dest.section ? dest.section.node : null;
     if (dest.section && !section) throw new Error("the section '" + dest.section.name + "' was not made before the batch built in it");
     if (section) refuseIntoLocked(section, "section");
-    const placed = new Canvas(root.id).place(dest, spec, footprint(root.width, root.height, root), root.name);
-    if (!placed) throw new Error("the page '" + dest.page.name + "' was not made before the batch built on it");
+    const placed2 = new Canvas(root.id).place(dest, spec, footprint(root.width, root.height, root), root.name);
+    if (!placed2) throw new Error("the page '" + dest.page.name + "' was not made before the batch built on it");
     (section || page).appendChild(root);
     joined2(section || page, root);
-    root.x = placed.x;
-    root.y = placed.y;
+    root.x = placed2.x;
+    root.y = placed2.y;
     const grown = [];
     const undo = (pass = newRestorePass()) => {
       const kept = [];
@@ -14081,7 +14081,7 @@
       return kept;
     };
     try {
-      for (const g of placed.grows) {
+      for (const g of placed2.grows) {
         const s = g.holder.node;
         if (!s || s.type !== "SECTION") continue;
         stillAsShown(s);
@@ -14108,7 +14108,7 @@
       }
       return out;
     };
-    return { undo, left, warnings: placed.warnings };
+    return { undo, left, warnings: placed2.warnings };
   }
   var near4 = (a, b) => Math.abs(a - b) < 5e-3;
   var NEW_SECTION = SECTION_PAD * 2;
@@ -14199,14 +14199,14 @@
     const s = dest.section;
     const size2 = builtSize(spec, NEW_FRAME);
     const fp = footprint(size2.w !== void 0 ? size2.w : source ? source.width : NEW_FRAME, size2.h !== void 0 ? size2.h : source ? source.height : NEW_FRAME, source);
-    const placed = canvas.place(dest, spec, fp, spec.name || "");
-    if (!page || !placed) return { lands: s ? "in a new section '" + s.name + "'" + pageText : pageText.slice(1), spot: null };
-    canvas.commit(placed);
-    const origin = canvas.originOf(placed.holder);
-    const spot = { pageId: page.id, x: origin.x + placed.x, y: origin.y + placed.y };
+    const placed2 = canvas.place(dest, spec, fp, spec.name || "");
+    if (!page || !placed2) return { lands: s ? "in a new section '" + s.name + "'" + pageText : pageText.slice(1), spot: null };
+    canvas.commit(placed2);
+    const origin = canvas.originOf(placed2.holder);
+    const spot = { pageId: page.id, x: origin.x + placed2.x, y: origin.y + placed2.y };
     if (s) return { lands: "in " + (s.node ? "" : "a new ") + "section '" + s.name + "'" + pageText, spot };
     const beside2 = spec.x === void 0 && spec.y === void 0 && page.children.length > 0;
-    return { lands: (beside2 ? "right of the existing frames" : "at " + placed.x + ", " + placed.y) + pageText, spot };
+    return { lands: (beside2 ? "right of the existing frames" : "at " + placed2.x + ", " + placed2.y) + pageText, spot };
   }
   function pageHolding(n) {
     let p = n.parent;
@@ -15806,9 +15806,9 @@
     const errors = [];
     const modes = [];
     if (op.value !== void 0) {
-      const only = coll.modes[0];
-      if (coll.modes.length !== 1 || !only) return { errors: ["`value` sets the only mode, and '" + coll.name + "' has " + coll.modes.length + " (" + quoteList(coll.modes.slice(0, MODE_LIMIT).map((m) => m.name)) + "); give `values` by mode"] };
-      modes.push({ modeId: only.modeId, name: only.name, value: op.value });
+      const only2 = coll.modes[0];
+      if (coll.modes.length !== 1 || !only2) return { errors: ["`value` sets the only mode, and '" + coll.name + "' has " + coll.modes.length + " (" + quoteList(coll.modes.slice(0, MODE_LIMIT).map((m) => m.name)) + "); give `values` by mode"] };
+      modes.push({ modeId: only2.modeId, name: only2.name, value: op.value });
       return { modes };
     }
     const values2 = op.values || {};
@@ -16576,6 +16576,25 @@
   // ../bridge/src/tree-stray.ts
   var wholeOld = (o) => canonical2([ownSpec(o.spec), o.children.map(wholeOld)]);
   var wholeNew = (s) => canonical2([ownSpec(s), (s.children || []).map(wholeNew)]);
+  function essence(s, kids2, top) {
+    const f = compared(s, nodeKind(s) || "FRAME");
+    if (top) {
+      delete f.x;
+      delete f.y;
+    }
+    return canonical2([nodeKind(s) || "FRAME", f, s.propRefs, kids2]);
+  }
+  var sameOld = (o, top = true) => essence(o.spec, o.children.map((c) => sameOld(c, false)), top);
+  var sameNew = (s, top = true) => essence(s, (s.children || []).map((c) => sameNew(c, false)), top);
+  function placed(s, path = "tree", out = []) {
+    out.push({ s, path });
+    (s.children || []).forEach((c, i) => placed(c, path + ".children[" + i + "]", out));
+    return out;
+  }
+  var only = (xs, is) => {
+    const f = xs.filter(is);
+    return f.length === 1 ? f[0] : null;
+  };
   function walk(o, see) {
     see(o);
     for (const c of o.children) walk(c, see);
@@ -16610,6 +16629,15 @@
     }
     return root;
   }
+  function whereIn(old, spec) {
+    const plan = planUpdate(old, spec);
+    const at3 = /* @__PURE__ */ new Map();
+    for (const k of plan.kept) at3.set(k.ref, k.path);
+    for (const b of plan.builds) if (b.replaces !== null && b.was && nodeKind(b.was) === nodeKind(b.spec)) at3.set(b.replaces, b.path);
+    for (const p of plan.byPlace) at3.delete(p.ref);
+    for (const u of plan.unsure) for (const r of u.refs) if (!at3.has(r)) at3.set(r, u.path);
+    return at3;
+  }
   function straysOf(old, spec, plan) {
     const out = [];
     const olds = [];
@@ -16617,25 +16645,17 @@
     const keptAs = new Map(plan.kept.map((k) => [k.ref, k.spec]));
     const settled = (n) => {
       const s = keptAs.get(n.ref);
-      return s !== void 0 && (s.handle !== void 0 && s.handle === n.spec.handle || wholeOld(n) === wholeNew(s));
+      if (s === void 0) return false;
+      if (s.handle !== void 0 && s.handle === n.spec.handle || wholeOld(n) === wholeNew(s)) return true;
+      const as = sameOld(n);
+      return as === sameNew(s) && only(placed(spec), (x) => sameNew(x.s) === as) !== null;
     };
     const astray = olds.filter((n) => typeof n.home === "object" && !settled(n));
     if (astray.length) {
       const back = putHome(old, new Set(astray.map((n) => n.ref)));
       const nodes = /* @__PURE__ */ new Map();
       walk(back, (n) => nodes.set(n.ref, n));
-      const paths = /* @__PURE__ */ new Map();
-      const see = (s, path) => {
-        paths.set(s, path);
-        (s.children || []).forEach((c, i) => see(c, path + ".children[" + i + "]"));
-      };
-      see(spec, "tree");
-      const home = planUpdate(back, spec);
-      const at3 = /* @__PURE__ */ new Map();
-      for (const k of home.kept) at3.set(k.ref, paths.get(k.spec) || "tree");
-      for (const b of home.builds) if (b.replaces !== null && b.was && nodeKind(b.was) === nodeKind(b.spec)) at3.set(b.replaces, b.path);
-      for (const p of home.byPlace) at3.delete(p.ref);
-      for (const u of home.unsure) for (const r of u.refs) if (!at3.has(r)) at3.set(r, u.path);
+      const at3 = whereIn(back, spec);
       for (const n of astray) {
         const path = at3.get(n.ref);
         if (path === void 0) continue;
@@ -16655,10 +16675,6 @@
     if (!lone.length) return out;
     list(spec, "tree");
     const wholes = olds.map(wholeOld);
-    const only = (xs, is) => {
-      const f = xs.filter(is);
-      return f.length === 1 ? f[0] : null;
-    };
     const within4 = (path, b) => path.indexOf(b.path + ".") === 0;
     const twin = (n) => {
       if (n.spec.handle !== void 0) return only(news, (x) => x.s.handle === n.spec.handle && nodeKind(x.s) === nodeKind(n.spec));
@@ -16677,6 +16693,76 @@
       const edited = editedIn(n);
       if (edited || !keptAs.has(n.ref)) out.push({ ref: n.ref, home: t.path === b.path ? b.parent : null, path: t.path, edited });
     }
+    return out;
+  }
+  function twins(olds, news) {
+    const by = (ofOld, ofNew) => {
+      const count2 = /* @__PURE__ */ new Map(), at3 = /* @__PURE__ */ new Map();
+      for (const o of olds) {
+        const k = ofOld(o);
+        count2.set(k, (count2.get(k) || 0) + 1);
+      }
+      for (const x of news) {
+        const k = ofNew(x.s);
+        at3.set(k, (at3.get(k) || []).concat([x]));
+      }
+      return (n) => {
+        const k = ofOld(n), xs = at3.get(k) || [];
+        return count2.get(k) === 1 && xs.length === 1 ? xs[0] : null;
+      };
+    };
+    const exact = by(wholeOld, wholeNew), elsewhere = by((o) => sameOld(o), (s) => sameNew(s));
+    return (n) => n.spec.handle !== void 0 ? only(news, (x) => x.s.handle === n.spec.handle && nodeKind(x.s) === nodeKind(n.spec)) : exact(n) || elsewhere(n);
+  }
+  function movedBySpec(old, spec, plan, strays2) {
+    const out = [];
+    let edits = false;
+    const news = placed(spec).slice(1);
+    const olds = [];
+    walk(old, (n) => {
+      if (n !== old) {
+        olds.push(n);
+        if (n.edited === true) edits = true;
+      }
+    });
+    if (!edits) return out;
+    const twin = twins(olds, news);
+    const now = new Map(plan.kept.map((k) => [k.ref, k.spec]));
+    for (const b of plan.builds) if (b.replaces !== null) now.set(b.replaces, b.spec);
+    const settled = (n) => {
+      const s = now.get(n.ref);
+      return s !== void 0 && nodeKind(s) === nodeKind(n.spec) && (s.handle !== void 0 && s.handle === n.spec.handle || s.name !== void 0 && s.name === n.spec.name || sameOld(n) === sameNew(s));
+    };
+    const frameAt = new Map(plan.kept.map((k) => [k.path, k.ref]));
+    const bySpec = new Map(news.map((x) => [x.path, x.s]));
+    const stray = new Map(strays2.map((s) => [s.ref, s.path]));
+    const covered = /* @__PURE__ */ new Set();
+    const lostIn = (n, s) => {
+      const at3 = whereIn(n, s), refs2 = [];
+      walk(n, (x) => {
+        if (x.edited === true && at3.has(x.ref) && !covered.has(x.ref) && !settled(x)) refs2.push(x.ref);
+      });
+      return refs2;
+    };
+    const visit2 = (n, parent) => {
+      const said2 = stray.get(n.ref), was = said2 === void 0 ? void 0 : bySpec.get(said2);
+      if (was) for (const r of lostIn(n, was)) covered.add(r);
+      const t = parent === null || said2 !== void 0 || settled(n) ? null : twin(n);
+      const lost = t ? lostIn(n, t.s) : [];
+      if (t && lost.length) {
+        let to = frameAt.get(t.path.slice(0, t.path.lastIndexOf(".children[")));
+        walk(n, (x) => {
+          if (x.ref === to) to = void 0;
+        });
+        if (to !== parent) {
+          out.push({ ref: n.ref, path: t.path, to: to === void 0 ? null : to });
+          for (const r of lost) covered.add(r);
+        }
+      }
+      for (const c of n.children) visit2(c, n.ref);
+      for (const c of n.strays || []) visit2(c, n.ref);
+    };
+    visit2(old, null);
     return out;
   }
 
@@ -16778,10 +16864,15 @@
     const lost = [], said2 = [];
     const where = (s) => s.path + ": " + label7(s.ref) + " is in " + (s.ref.parent ? label7(s.ref.parent) : "no frame") + " now, not " + (s.home ? "in " + label7(s.home) + " " : "") + "where the spec has it";
     const depth = (s) => s.path.split(".children[").length;
-    for (const s of straysOf(old, spec, plan).sort((a, b) => depth(a) - depth(b))) {
+    const found = straysOf(old, spec, plan);
+    for (const s of found.sort((a, b) => depth(a) - depth(b))) {
       if (!goes.has(s.ref.id) && !stays.has(s.ref.id)) continue;
       if (s.edited) lost.push(where(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (s.home ? 'in a write of its own, move it back (`{op: "move", nodeId: "' + s.ref.id + '", parentId: "' + s.home.id + '"}`), or delete it if the change may go, then send the spec again' : "the frame it was in is gone, so send the spec with this layer where it is now, or in a write of its own delete it if the change may go, then send the spec again"));
       else said2.push(where(s) + "; it was built again there and the moved one removed, with anything changed on it by hand that the plugin cannot tell");
+    }
+    for (const m of movedBySpec(old, spec, plan, found)) {
+      if (!goes.has(m.ref.id) && !stays.has(m.ref.id)) continue;
+      lost.push(m.path + ": the spec has " + label7(m.ref) + " " + (m.to ? "in " + label7(m.to) : "in a new frame") + " now, not in " + (m.ref.parent ? label7(m.ref.parent) : "the frame it is in") + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (m.to ? 'in a write of its own, move it there (`{op: "move", nodeId: "' + m.ref.id + '", parentId: "' + m.to.id + '"}`), or delete it if the change may go, then send the spec again' : "send the spec first with the new frame but this layer still where it is, then `move` " + m.ref.id + " into that frame in a write of its own, then send this spec again; or delete it in a write of its own if the change may go"));
     }
     return { lost, said: said2 };
   }
@@ -17175,8 +17266,8 @@
   var BEFORE_FIELDS = [...PLACE_FIELDS, "clip"];
   var AFTER_FIELDS = ["sizeLimits", "strokesInLayout", "x", "y"];
   var EXTRA_LABELS = { clipsContent: "clipping", minWidth: "size limits", maxWidth: "size limits", minHeight: "size limits", maxHeight: "size limits", strokesIncludedInLayout: "strokes in the layout", x: "position", y: "position" };
-  function applyExtras(n, s, fields2, only, variables, changes) {
-    const todo = only.filter((f) => fields2.indexOf(f) >= 0);
+  function applyExtras(n, s, fields2, only2, variables, changes) {
+    const todo = only2.filter((f) => fields2.indexOf(f) >= 0);
     if (!todo.length) return;
     stillUnlocked(n);
     const w = watch(n);
@@ -18628,12 +18719,12 @@
       const unlisted = [];
       if (coll) {
         if (!summary.modes.length) {
-          const only = coll.modes[0];
-          if (coll.modes.length !== 1 || !only) {
+          const only2 = coll.modes[0];
+          if (coll.modes.length !== 1 || !only2) {
             bad("'" + coll.name + "' has " + coll.modes.length + " modes (" + quoteList(coll.modes.slice(0, 3).map((m) => m.name)) + "): list them in `modes`, one value per mode in each row");
             continue;
           }
-          modes.push({ name: only.name, modeId: only.modeId });
+          modes.push({ name: only2.name, modeId: only2.modeId });
         } else {
           for (const m of summary.modes) {
             const hit = matchByName(m, coll.modes, (x) => x.name, (x) => [x.modeId]);

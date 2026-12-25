@@ -35,7 +35,7 @@ import type { AppliedWrite, WriteImpactStep, WriteOp } from "../../bridge/src/co
 import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type OldNode, type Plan } from "../../bridge/src/tree-diff.ts";
-import { straysOf, type Stray } from "../../bridge/src/tree-stray.ts";
+import { movedBySpec, straysOf, type Stray } from "../../bridge/src/tree-stray.ts";
 import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { ID_DATA, keyBuilt, ownership, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
@@ -181,8 +181,9 @@ function framesOf(old: OldNode<SceneNode>, out: Map<string, string> = new Map<st
 }
 
 /** The layers of a result moved out of the frame the new spec has them in (tree-stray.ts), of those the update takes away
- *  or takes for another one. `lost`: each changed by hand, which the update may not go on over. `said`: each of the others,
- *  built again in its frame, for the reply. */
+ *  or takes for another one. `lost`: each changed by hand, which the update may not go on over, by whoever moved it: the
+ *  designer in the file, or the new spec. `said`: each of the others the designer moved, built again in its frame, for the
+ *  reply. */
 function strays(old: OldNode<SceneNode>, spec: TreeNodeSpec, plan: Plan<SceneNode>): { lost: string[]; said: string[] } {
   const goes = new Set<string>(), stays = new Set<string>();
   for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
@@ -191,13 +192,21 @@ function strays(old: OldNode<SceneNode>, spec: TreeNodeSpec, plan: Plan<SceneNod
   const where = (s: Stray<SceneNode>): string => s.path + ": " + label(s.ref) + " is in " + (s.ref.parent ? label(s.ref.parent) : "no frame") + " now, not " + (s.home ? "in " + label(s.home) + " " : "") + "where the spec has it";
   // Outer ones first: a frame moved into one of its own can take that one back only once it is back itself.
   const depth = (s: Stray<SceneNode>): number => s.path.split(".children[").length;
-  for (const s of straysOf(old, spec, plan).sort((a, b) => depth(a) - depth(b))) {
+  const found = straysOf(old, spec, plan);
+  for (const s of found.sort((a, b) => depth(a) - depth(b))) {
     // Dropped but left in place (stamped with no node id): nothing of it goes.
     if (!goes.has(s.ref.id) && !stays.has(s.ref.id)) continue;
     if (s.edited) lost.push(where(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (s.home
       ? "in a write of its own, move it back (`{op: \"move\", nodeId: \"" + s.ref.id + "\", parentId: \"" + s.home.id + "\"}`), or delete it if the change may go, then send the spec again"
       : "the frame it was in is gone, so send the spec with this layer where it is now, or in a write of its own delete it if the change may go, then send the spec again"));
     else said.push(where(s) + "; it was built again there and the moved one removed, with anything changed on it by hand that the plugin cannot tell");
+  }
+  for (const m of movedBySpec(old, spec, plan, found)) {
+    if (!goes.has(m.ref.id) && !stays.has(m.ref.id)) continue;
+    lost.push(m.path + ": the spec has " + label(m.ref) + " " + (m.to ? "in " + label(m.to) : "in a new frame") + " now, not in " + (m.ref.parent ? label(m.ref.parent) : "the frame it is in") +
+      ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (m.to
+      ? "in a write of its own, move it there (`{op: \"move\", nodeId: \"" + m.ref.id + "\", parentId: \"" + m.to.id + "\"}`), or delete it if the change may go, then send the spec again"
+      : "send the spec first with the new frame but this layer still where it is, then `move` " + m.ref.id + " into that frame in a write of its own, then send this spec again; or delete it in a write of its own if the change may go"));
   }
   return { lost, said };
 }

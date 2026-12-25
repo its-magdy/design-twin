@@ -1399,7 +1399,14 @@ same key comes back and the result is still in the file, it is updated instead o
   layer in it, was changed by hand, the batch is refused, and the error gives the `move` that puts it back (send that in
   a write of its own, then the spec again; with the frame it was in deleted, the error says to send the spec with the
   layer where it is now). With no change the plugin can tell, it is built again in its frame, the
-  moved one is removed, and `warnings` says so. A spec that has the layer where it was moved to keeps it there.
+  moved one is removed, and `warnings` says so. A spec that has the layer where it was moved to keeps it there;
+- a layer the new spec itself has in another frame (or in a new frame around it): it is built again there and the old one
+  removed, unless it, or a layer in it, was changed by hand. Then the batch is refused, and the error names the layer and
+  gives the `move` into its new frame (send that in a write of its own, then the spec again: it keeps its id and the
+  change). When that frame is new too, send the spec first with the new frame and the layer still where it was, then the
+  `move`, then the spec. A layer is known by its `handle`, or by a spec that only one layer has before and after (its own
+  `x` and `y` may differ). Otherwise it counts as dropped, and goes with what was changed on it, so give a `handle` to
+  layers you may move.
 
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses
 the batch (move the layer out, or keep the node in the spec). So does one that someone moves another layer of the same
