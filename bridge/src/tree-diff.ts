@@ -448,8 +448,8 @@ function visit<T>(old: OldNode<T>, spec: TreeNodeSpec, path: string, plan: Plan<
   // x / y that did nothing before (the node in its parent's auto-layout) and place it now (it, or its parent, changed):
   // set, even when the spec's values are the ones sent before, else the node lands where the layout last put it.
   // A layer moved here since stood in the frame it was built in too.
-  const built = typeof old.home === "object" && old.home.spec ? old.home.spec : null;
-  if (parents && !(placedByXY(old.spec, parents.old) && placedByXY(old.spec, built)) && placedByXY(spec, parents.now)) {
+  const from = typeof old.home === "object" && old.home.spec ? old.home.spec : null;
+  if (parents && !(placedByXY(old.spec, parents.old) && placedByXY(old.spec, from)) && placedByXY(spec, parents.now)) {
     for (const f of ["x", "y"] as const) if (spec[f] !== undefined && changed.indexOf(f) < 0) changed.push(f);
   }
   if (changed.length) {

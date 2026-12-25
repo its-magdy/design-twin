@@ -9634,8 +9634,8 @@
     const a = compared(old.spec, kind);
     const b = compared(spec, kind);
     const changed = Object.keys(a).concat(Object.keys(b).filter((k) => !(k in a))).filter((k) => !same(a[k], b[k]));
-    const stood = typeof old.home === "object" && old.home.spec ? old.home.spec : parents && parents.old;
-    if (parents && !placedByXY(old.spec, stood) && placedByXY(spec, parents.now)) {
+    const from = typeof old.home === "object" && old.home.spec ? old.home.spec : null;
+    if (parents && !(placedByXY(old.spec, parents.old) && placedByXY(old.spec, from)) && placedByXY(spec, parents.now)) {
       for (const f of ["x", "y"]) if (spec[f] !== void 0 && changed.indexOf(f) < 0) changed.push(f);
     }
     if (changed.length) {
