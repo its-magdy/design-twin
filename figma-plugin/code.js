@@ -9082,22 +9082,35 @@
     return { words: words3, count: t.length - 1 };
   }
   function matcher(fieldsOf, say2) {
+    const ids = /* @__PURE__ */ new Map();
+    const idOf2 = (text) => {
+      let x = ids.get(text);
+      if (x === void 0) {
+        x = ids.size;
+        ids.set(text, x);
+      }
+      return x;
+    };
     const side2 = (s, kids2, said2) => {
       const f = fieldsOf(s);
       const fields2 = /* @__PURE__ */ new Map();
       for (const k of Object.keys(f)) if (f[k] !== void 0) fields2.set(k, say2(f[k]));
       const text = wordsOf(s, said2);
-      const whole3 = JSON.stringify([kindOf(s), [...fields2].sort((a, b) => a[0] < b[0] ? -1 : 1), say2(s.propRefs), kids2.map((k) => k.whole)]);
+      const whole3 = idOf2(JSON.stringify([kindOf(s), [...fields2].sort((a, b) => a[0] < b[0] ? -1 : 1), say2(s.propRefs), kids2.map((k) => k.whole)]));
       return { side: { spec: s, kind: kindOf(s), fields: fields2, whole: whole3, ...bigrams(text) }, text };
     };
-    const ofNew = (s) => {
-      const kids2 = (s.children || []).map(ofNew);
-      return side2(s, kids2.map((k) => k.side), kids2.map((k) => k.text));
+    const read = /* @__PURE__ */ new Map();
+    const once = (n, make) => {
+      let x = read.get(n);
+      if (x === void 0) {
+        x = make();
+        read.set(n, x);
+      }
+      return x;
     };
-    const ofOld = (o) => {
-      const kids2 = o.children.map(ofOld);
-      return side2(o.spec, kids2.map((k) => k.side), kids2.map((k) => k.text));
-    };
+    const over = (s, kids2) => side2(s, kids2.map((k) => k.side), kids2.map((k) => k.text));
+    const ofNew = (s) => once(s, () => over(s, (s.children || []).map(ofNew)));
+    const ofOld = (o) => once(o, () => over(o.spec, o.children.map((c) => ofOld(c))));
     return { ofNew, ofOld };
   }
   function shared(a, b) {
@@ -9180,7 +9193,7 @@
       }
     };
   }
-  function matchChildren(olds, news, fieldsOf, say2) {
+  function matchChildren(olds, news, m) {
     const of = news.map(() => null);
     const used = /* @__PURE__ */ new Set();
     const unsure = [];
@@ -9214,7 +9227,6 @@
     const freeOld = () => olds.map((_, i) => i).filter((i) => !used.has(i) && old(i).spec.handle === void 0);
     const freeNew = () => news.map((_, j) => j).filter((j) => of[j] === null);
     if (!freeOld().length || !freeNew().length) return done();
-    const m = matcher(fieldsOf, say2);
     const os = /* @__PURE__ */ new Map(), ns = /* @__PURE__ */ new Map();
     for (const i of freeOld()) os.set(i, m.ofOld(old(i)).side);
     for (const j of freeNew()) ns.set(j, m.ofNew(news[j]).side);
@@ -9620,7 +9632,7 @@
   }
   function planUpdate(old, spec) {
     const plan = { updates: [], builds: [], removals: [], orders: [], stamps: [], handles: [], kept: [], unsure: [], byPlace: [] };
-    visit(old, spec, "tree", plan, null);
+    visit(old, spec, "tree", plan, null, matcher((s) => compared(s, nodeKind(s) || "FRAME"), canonical2));
     return plan;
   }
   function placedByXY(s, parent) {
@@ -9628,7 +9640,7 @@
     const l = parent.layout;
     return !l || l.display !== "flex" || s.absolute === true;
   }
-  function visit(old, spec, path, plan, parents) {
+  function visit(old, spec, path, plan, parents, m) {
     const kind = nodeKind(spec) || "FRAME";
     plan.kept.push({ ref: old.ref, spec, path, old: old.spec });
     const a = compared(old.spec, kind);
@@ -9648,7 +9660,7 @@
     if (spec.handle !== void 0 && spec.handle !== old.spec.handle) plan.handles.push({ handle: spec.handle, ref: old.ref });
     if (kind !== "FRAME") return;
     const news = spec.children || [];
-    const found = path === "tree" && spec.type === "COMPONENT_SET" ? null : matchChildren(old.children, news, (s) => compared(s, nodeKind(s) || "FRAME"), canonical2);
+    const found = path === "tree" && spec.type === "COMPONENT_SET" ? null : matchChildren(old.children, news, m);
     const pairs = found ? found.pairs : matchVariants(old.children, news);
     if (found) {
       for (const u of found.unsure) plan.unsure.push({ path: path + ".children[" + u.child + "]", refs: u.olds.map((o) => o.ref) });
@@ -9664,7 +9676,7 @@
       const o = pairs[i];
       const why = o ? replaceReason(o, n) : null;
       if (o && why === null) {
-        visit(o, n, at3, plan, { old: old.spec, now: spec });
+        visit(o, n, at3, plan, { old: old.spec, now: spec }, m);
         order.push({ ref: o.ref });
         return;
       }
