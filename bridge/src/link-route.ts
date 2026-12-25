@@ -37,7 +37,9 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
   // A name of which the link kept no letter ("----") says nothing.
   const name = file.name !== null && letters(file.name) !== "" ? file.name : null;
   const otherKey = (c: ClientRow): boolean => !!c.fileKey && c.fileKey !== key;
-  const otherName = (c: ClientRow): boolean => !c.fileKey && !!c.file && name !== null && !sameFileName(name, c.file);
+  // Who answered is told by the name the request was sent to: a rename while it ran is not another file.
+  const nameOf = (c: ClientRow): string | null => c.routedAs ?? c.file;
+  const otherName = (c: ClientRow): boolean => { const f = nameOf(c); return !c.fileKey && !!f && name !== null && !sameFileName(name, f); };
   const other = (c: ClientRow): boolean => otherKey(c) || otherName(c);
   const sameName = (c: ClientRow): boolean => !c.fileKey && !!c.file && name !== null && sameFileName(name, c.file);
 
@@ -88,7 +90,8 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
         // Asked for by key, the route waits for a window that is a redial behind. Without keys there is nothing to wait on.
         if (rows.every((c) => !c.fileKey)) {
           const [only, ...more] = rows;
-          // A connection keeps the name the file had when it opened: ask the plugin what it is called now.
+          // The connection's name can be behind a rename (by a second, or for good with an older plugin): ask the plugin
+          // what it is called now.
           const now = only && !more.length ? (await route.request("whoami", {}, { target: only.connId, signal: o.signal })).reply.file : null;
           if (!only || !now || name === null || !sameFileName(name, now)) throw wrongFile(rows);
           return route.request(cmd, args, { ...o, target: only.connId });

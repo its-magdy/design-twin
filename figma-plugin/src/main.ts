@@ -29,6 +29,7 @@ import { editsAllowed, setEditsAllowed } from "./edits";
 import { answerReview, endReviews, reviewWrites, setReviewWrites, showLines } from "./review";
 import { isUIToMain, type ExportFile, type ExportLayerFile, type MainToUI } from "./messages";
 import { startChangeFeed } from "./change-feed";
+import { createAnnouncer } from "./announce";
 
 // Test surface: the bundle is an IIFE, so internals aren't global. Expose the read AND write APIs
 // under one namespaced global so the VM test harness (test/harness.ts) can drive them. Harmless in
@@ -49,6 +50,7 @@ console.log("[export] main.ts loaded (main thread)"); // visible with Plugins > 
 // ---------- messaging ----------
 // Every main -> UI message goes through here so it is checked against the MainToUI contract (messages.ts).
 const post = (m: MainToUI): void => figma.ui.postMessage(m);
+const announceIdentity = createAnnouncer(post);
 
 // Run a collector under serializeRun, then post its files — or an error message if it throws.
 // `layerFiles` is a SEPARATE bucket from `files`, downloaded in one batch the same way `assets` is
@@ -141,15 +143,9 @@ figma.ui.onmessage = async (raw: unknown) => {
     case "get-identity": {
       // Who is this file? The UI iframe asks on every socket open so it can announce itself to the
       // bridge, which routes commands per file. It has to ask US because `figma.*` exists only on the
-      // main thread — the iframe has no access to the document at all. Reuses the `whoami` handler so
-      // the announcement and the --whoami probe can never report different identities.
-      let identity: unknown = {};
-      try {
-        identity = await handleBridge("whoami", {});
-      } catch (e) {
-        identity = { error: errMsg(e) };
-      }
-      post({ type: "identity", identity });
+      // main thread — the iframe has no access to the document at all. From then on a rename is
+      // announced too (announce.ts).
+      await announceIdentity();
       break;
     }
     case "get-allow-edits": {

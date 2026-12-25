@@ -148,7 +148,48 @@ async function cases(browser: Browser): Promise<void> {
       const r = await capture(two("display:grid;place-items:center") + two("display:flex;align-items:center;justify-content:center") + two("display:flex;justify-content:flex-end;text-align:center") + two(""));
       const got = all(r).filter((p) => p.n.text === "First\nSecond one").map((p) => ({ x: p.n.x, w: p.n.box?.w ?? 0, j: p.up?.n.layout?.justifyContent }));
       check(`several lines placed as one item keep their place across too, those of a plain block their width (${JSON.stringify(got)})`,
-        got.length === 4 && got.slice(0, 3).every((g) => g.w < 100) && (got[0]?.x ?? 0) > 50 && got[1]?.j === "center" && (got[2]?.x ?? 0) > 110 && got[3]?.w === 200);
+        got.length === 4 && got.slice(0, 3).every((g) => g.w < 100) && (got[0]?.x ?? 0) > 50 && got[1]?.j === "center" && got[2]?.j === "flex-end" && got[3]?.w === 200);
+    }
+
+    console.log("alignment:");
+    {
+      // [the container's style, its two children's align-self, its auto-layout as "justify/align" ("-": the start; null:
+      // none, its children at x/y), whether the children are written reversed, the first one's alignSelf]
+      const rows: Array<[string, string, string | null, boolean, string?]> = [
+        ["justify-content:flex-end;align-items:flex-start", "", "flex-end/-", false],
+        ["justify-content:safe flex-end;align-items:unsafe flex-end", "", "flex-end/flex-end", false],
+        ["align-items:flex-end", "", "-/flex-end", false],
+        ["flex-direction:column;justify-content:flex-end;align-items:flex-end", "", "flex-end/flex-end", false],
+        ["flex-wrap:wrap;justify-content:flex-end;align-items:flex-start", "", "flex-end/-", false],
+        ["justify-content:flex-start;align-items:flex-start", "", "-/-", false],
+        // a reversed flex: flex-start packs at the far end, flex-end at the near one
+        ["flex-direction:row-reverse;justify-content:flex-start;align-items:flex-end", "", "flex-end/flex-end", true],
+        ["flex-direction:row-reverse;justify-content:flex-end;align-items:flex-start", "", "-/-", true],
+        ["flex-direction:column-reverse;justify-content:flex-start;align-items:flex-start", "", "flex-end/-", true],
+        ["flex-direction:column-reverse;justify-content:flex-end;align-items:flex-end", "", "-/flex-end", true],
+        // start / end follow the writing direction, reversed or not
+        ["justify-content:end;align-items:end", "", "flex-end/flex-end", false],
+        ["justify-content:start;align-items:start", "", "-/-", false],
+        ["flex-direction:row-reverse;justify-content:end;align-items:self-end", "", "flex-end/flex-end", true],
+        ["flex-direction:row-reverse;justify-content:start;align-items:start", "", "-/-", true],
+        // a child's own alignment
+        ["align-items:flex-end", "flex-start", "-/flex-end", false, "min"],
+        ["align-items:flex-end", "flex-end", "-/flex-end", false],
+        ["align-items:flex-start", "flex-end", "-/-", false, "max"],
+        // right to left, flex-end is the left edge: no auto-layout says that with the children in this order
+        ["direction:rtl;justify-content:flex-end;align-items:flex-start", "", null, false],
+      ];
+      const want = rows.map(([, , layout, rev, self]) => [layout, rev ? "Two,One" : "One,Two", self ?? "-"]);
+      const body = rows.map(([style, self]) => ["One", "Two"].map((t) => `<i style="${self ? `align-self:${self}` : ""}">${t}</i>`).join("").replace(/^/, `<div class="c" style="${style}">`) + "</div>").join("");
+      // both names a browser may compute, whichever this one does: flow-* (Chromium 159) and flex-* (before it)
+      for (const [name, other] of [["flow", "flex"], ["flex", "flow"]] as const) {
+        const r = await capture(`<script>{ const was = CSSStyleDeclaration.prototype.getPropertyValue; CSSStyleDeclaration.prototype.getPropertyValue = function (p) { const v = was.call(this, p); return /^(justify|align)-/.test(p) ? v.replace(/\\b${other}-(start|end)$/, "${name}-$1") : v; }; }</script>${body}`,
+          ".c { display: flex; gap: 4px; width: 200px; height: 100px; background: #eee; } i { font-style: normal; background: #fca5a5; }");
+        const got = (r.spec.children ?? []).map(({ layout: l, children: k = [] }) =>
+          [l ? `${l.justifyContent ?? "-"}/${l.alignItems ?? "-"}` : null, k.map((c) => c.children?.[0]?.text).join(","), k[0]?.alignSelf ?? "-"]);
+        const wrong = rows.flatMap(([style, self], i) => (same(got[i], want[i]) ? [] : [`${style}${self ? ` (children ${self})` : ""}: ${JSON.stringify(got[i])}`]));
+        check(`containers aligned to the start or the end keep their auto-layout where the browser computes ${name}-start / ${name}-end (${wrong.join("; ") || "all"})`, got.length === rows.length && wrong.length === 0);
+      }
     }
 
     console.log("shadow roots:");

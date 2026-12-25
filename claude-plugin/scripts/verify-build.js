@@ -17,6 +17,15 @@ function formatHex(c) {
   const a = Math.round(c.a * 255);
   return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
 }
+function hslRgb(h, s, l) {
+  const hue = (h % 360 + 360) % 360;
+  const f = (n) => {
+    const k = (n + hue / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 1e12) / 1e12;
+  };
+  return [f(0), f(8), f(4)];
+}
 
 // design-to-code/color.ts
 var HEX = /^#?([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
@@ -44,11 +53,19 @@ var CH_OR_NONE = `(?:${CH}|none)`;
 var legacy = (ch) => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
 var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
 var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
+var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
+var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
 var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
 var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
+var DEGREES = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]];
+var degreesOf = (x) => {
+  const unit = DEGREES.find(([u]) => x?.endsWith(u));
+  return x !== void 0 && unit ? Number(x.slice(0, -unit[0].length)) * unit[1] : comp(x, 1);
+};
 function parseCssColor(v) {
   if (typeof v !== "string") return null;
   const t = v.trim().toLowerCase();
@@ -59,6 +76,13 @@ function parseCssColor(v) {
   if (rgb) {
     const ch = (x) => clamp(comp(x, 255), 255);
     const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const hsl = HSL_LEGACY.exec(t) ?? HSL_MODERN.exec(t);
+  if (hsl) {
+    const sl = (x) => clamp(comp(x, 100), 100) / 100;
+    const [r, g, b] = hslRgb(degreesOf(hsl[1]), sl(hsl[2]), sl(hsl[3]));
+    const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
   const ok = OK.exec(t);
@@ -237,51 +261,6 @@ function visibility(roots) {
   return { visible, hidden, hiddenRoots };
 }
 
-// design-to-code/types.ts
-var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
-var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
-var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
-var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isJsonObject(x.frames) && Object.values(x.frames).every(isNames) && (x.changed === void 0 || isNames(x.changed));
-var PASSING_VERDICTS = ["pass", "pass-with-deviations"];
-function isPassingVerdict(v) {
-  return typeof v === "string" && PASSING_VERDICTS.includes(v);
-}
-function isJsonObject(x) {
-  return typeof x === "object" && x !== null && !Array.isArray(x);
-}
-
-// design-to-code/export-shape.ts
-function isIrNode(x) {
-  return isJsonObject(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
-}
-function isScreenExport(x) {
-  return isJsonObject(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
-}
-function isLayerFile(x) {
-  return isJsonObject(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
-}
-function isScreenDoc(x) {
-  return isScreenExport(x) || isLayerFile(x) || isIrNode(x);
-}
-isScreenDoc.expected = "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}";
-function screenRoots(doc) {
-  if (isScreenExport(doc)) return doc.nodes;
-  if (isLayerFile(doc)) return [doc.tree];
-  if (isIrNode(doc)) return [doc];
-  return [];
-}
-function screenExportOf(doc) {
-  return isScreenExport(doc) ? doc : null;
-}
-
-// design-to-code/content-hash.ts
-import fs from "node:fs";
-import path from "node:path";
-
-// bridge/src/hash.ts
-import crypto from "node:crypto";
-var sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
-
 // bridge/src/json-util.ts
 function nullProto() {
   return /* @__PURE__ */ Object.create(null);
@@ -308,6 +287,40 @@ function canonical(v) {
   }
   return JSON.stringify(v ?? null);
 }
+
+// bridge/src/screen-shape.ts
+function isIrNode(x) {
+  return isRecord(x) && typeof x.id === "string" && typeof x.type === "string" && (x.children === void 0 || Array.isArray(x.children));
+}
+function isScreenExport(x) {
+  return isRecord(x) && Array.isArray(x.nodes) && x.nodes.every(isIrNode);
+}
+function isLayerFile(x) {
+  return isRecord(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
+}
+var isScreenDoc = /* @__PURE__ */ Object.assign(
+  (x) => isScreenExport(x) || isLayerFile(x) || isIrNode(x),
+  { expected: "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}" }
+);
+
+// design-to-code/export-shape.ts
+function screenRoots(doc) {
+  if (isScreenExport(doc)) return doc.nodes;
+  if (isLayerFile(doc)) return [doc.tree];
+  if (isIrNode(doc)) return [doc];
+  return [];
+}
+function screenExportOf(doc) {
+  return isScreenExport(doc) ? doc : null;
+}
+
+// design-to-code/content-hash.ts
+import fs from "node:fs";
+import path from "node:path";
+
+// bridge/src/hash.ts
+import crypto from "node:crypto";
+var sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
 
 // design-to-code/content-hash.ts
 function stripPullTimes(v, parentKey) {
@@ -433,6 +446,19 @@ function findingIds(findings) {
 }
 function legacyBlockerIds(findings) {
   return findings.filter((f) => f.severity === "blocker").map((f, i) => `${f.code || "blocker"}#${i}`);
+}
+
+// design-to-code/types.ts
+var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
+var isCodeHashes = (x) => isJsonObject(x) && Object.values(x).every((v) => v === null || typeof v === "string");
+var isNames = (x) => Array.isArray(x) && x.every((f) => typeof f === "string");
+var isMeasuredCode = (x) => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files) && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isJsonObject(x.frames) && Object.values(x.frames).every(isNames) && (x.changed === void 0 || isNames(x.changed));
+var PASSING_VERDICTS = ["pass", "pass-with-deviations"];
+function isPassingVerdict(v) {
+  return typeof v === "string" && PASSING_VERDICTS.includes(v);
+}
+function isJsonObject(x) {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
 }
 
 // design-to-code/doc-guards.ts
@@ -2428,6 +2454,10 @@ function colorLiterals(source) {
     const c = parseCssColor(m[0]);
     if (c) add(colorKey(formatHex(c)), m[0]);
   }
+  for (const m of source.matchAll(/(?<![a-z0-9-])hsla?\([^()]*\)/gi)) {
+    const c = parseCssColor(m[0]);
+    if (c) add(colorKey(formatHex(c)), m[0]);
+  }
   return found;
 }
 var UTILITY_KIND = [
@@ -3445,6 +3475,13 @@ var isPageIndex = /* @__PURE__ */ Object.assign(
   { expected: "a page index (pages/<Page>/index.json): an object with a `layers` array of {id, name, file}" }
 );
 var rootIndexFile = (exportRoot) => path16.join(exportRoot, PAGES, INDEX);
+function pulledLater(a, b) {
+  const when = (x) => {
+    const t = Date.parse(x.at ?? "");
+    return Number.isNaN(t) ? x.written : t;
+  };
+  return a.written >= 0 && b.written >= 0 && when(a) !== when(b) ? when(a) > when(b) : a.written > b.written;
+}
 var pageKey = (pageId, page) => typeof pageId === "string" && pageId ? "id:" + pageId : "name:" + (typeof page === "string" && page ? page : "(no page)");
 function pageIndexFiles(root, pageDirs) {
   const files = [];
@@ -3474,6 +3511,7 @@ function readExportIndex(exportRoot) {
   const files = /* @__PURE__ */ new Set();
   const fromRoot = /* @__PURE__ */ new Set();
   const leftOut = [];
+  const overRoot = /* @__PURE__ */ new Set();
   const written = /* @__PURE__ */ new Map();
   const writtenAt = (row) => {
     let t = written.get(row);
@@ -3502,23 +3540,31 @@ function readExportIndex(exportRoot) {
     if (hasFile(row)) files.add(row.file);
     if (isRoot) fromRoot.add(row);
   };
+  const rootStamp = rootDoc?.exportedAt || void 0;
+  const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
+  const dateOf = (row) => Date.parse(exportedAtOf(row) ?? "");
+  const readable = (row) => {
+    const f = inside(root, row.file);
+    return f !== null && "doc" in readJson(f, isScreenDoc);
+  };
   const take = (row, isRoot) => {
     const candidates = [...byId.get(row.id) ?? [], ...hasFile(row) && files.has(row.file) ? rows.filter((k) => k.file === row.file && k.id !== row.id) : []];
     if (isRoot) {
       if (!candidates.some((k) => sameScreen(row, k))) keep(row, true);
       return;
     }
-    const newer = (k) => writtenAt(row) > writtenAt(k);
-    const conflicts = candidates.filter((k) => fromRoot.has(k) || !newer(k) ? sameScreen(row, k) : sameScreen(k, row));
+    const newer = (k) => fromRoot.has(k) || overRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+    const conflicts = candidates.filter((k) => newer(k) ? sameScreen(k, row) : sameScreen(row, k));
     if (!conflicts.length) {
       keep(row, false);
       return;
     }
-    if (conflicts.some((k) => fromRoot.has(k) || !newer(k))) {
+    if (conflicts.some((k) => !newer(k))) {
       if (hasFile(row)) leftOut.push(row);
       return;
     }
     const at = Math.min(...conflicts.map((k) => rows.indexOf(k)));
+    if (conflicts.some((k) => fromRoot.has(k) || overRoot.has(k))) overRoot.add(row);
     for (const k of conflicts) {
       if (hasFile(k)) leftOut.push(k);
       rows.splice(rows.indexOf(k), 1);
@@ -3541,6 +3587,11 @@ function readExportIndex(exportRoot) {
     else flowsByPage.set(k, [fl]);
   }
   const fromRootFlows = new Set(flowsByPage.keys());
+  const walkOf = (w) => ({
+    at: typeof w.exportedAt === "string" ? Date.parse(w.exportedAt) : NaN,
+    source: { ...typeof w.sourceFile === "string" ? { sourceFile: w.sourceFile } : {}, ...typeof w.sourceFileKey === "string" ? { sourceFileKey: w.sourceFileKey } : {} }
+  });
+  const flowsFrom = new Map([...fromRootFlows].map((k) => [k, walkOf(isRecord(rootDoc) ? rootDoc : {})]));
   let pageIndexFlows = false;
   for (const f of pageIndexFiles(root, rootDoc?.pageDirs ?? [])) {
     const page = readJson(f, isPageIndex);
@@ -3551,7 +3602,12 @@ function readExportIndex(exportRoot) {
     if (!Array.isArray(page.doc.flows)) continue;
     pageIndexFlows = true;
     const k = pageKey(page.doc.pageId, page.doc.page);
-    if (!flowsByPage.has(k)) flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
+    const walk2 = walkOf(isRecord(page.doc.walk) ? page.doc.walk : {}), had = flowsFrom.get(k);
+    const id = { page: typeof page.doc.page === "string" ? page.doc.page : null, pageId: typeof page.doc.pageId === "string" ? page.doc.pageId : null };
+    if (had && !(walk2.at > had.at && sameFigmaFile({ ...id, ...had.source }, { ...id, ...walk2.source }))) continue;
+    flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
+    flowsFrom.set(k, walk2);
+    fromRootFlows.delete(k);
   }
   if (!pageIndexFlows) {
     const walked = /* @__PURE__ */ new Set();
@@ -3577,13 +3633,10 @@ function readExportIndex(exportRoot) {
     if (typeof row.pageId === "string" && row.pageId) p.pageId = row.pageId;
     unknownPages.set(k, p);
   }
-  const flows = [...rootFlows, ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
-  const rootStamp = rootDoc?.exportedAt || void 0;
+  const flows = [...rootFlows.filter((fl) => fromRootFlows.has(pageKey(fl.pageId, fl.page))), ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
   const label = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : void 0;
-  const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
   const newerLeftOutOf = (row) => {
-    const dateOf = (r) => Date.parse(exportedAtOf(r) ?? "");
     return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
   };
   return {
@@ -3600,7 +3653,8 @@ function readExportIndex(exportRoot) {
     isExported: (id) => byId.has(id),
     fileOf: (row) => inside(root, row.file),
     exportedAtOf,
-    newerLeftOutOf
+    newerLeftOutOf,
+    leftOut
   };
 }
 
@@ -3676,6 +3730,7 @@ function locateExport(plan, planFile, cwd, cache) {
   let staleFile = null;
   let noRow = false;
   let headerId = null;
+  let beside = null;
   if (hit?.doc && plan.file) {
     const header = { file: hit.file, doc: hit.doc };
     const id = headerId = docNodeId(header.doc) || plan.nodeId || null;
@@ -3684,13 +3739,16 @@ function locateExport(plan, planFile, cwd, cache) {
     if (own) {
       if (!row || row.id === id) row = own.r;
     } else {
-      const src = keyedSource(sourceOf(header.doc), header.file, exportDir, rows);
+      const src = keyedSource(sourceOf(header.doc), header.file, exportDir, [...rows, ...ix.leftOut]);
       const fromSource = filed.filter((x) => sameSource(x.r, src) === true);
       const unknown = filed.filter((x) => sameSource(x.r, src) === null && (src !== null || !x.r.sourceFile || oneSource(rows)));
       const candidates = fromSource.length ? fromSource : unknown, readable = candidates.filter((x) => x.now.doc);
       const shared = !!src && !src.key && new Set(rows.flatMap((r) => r.sourceFile === src.file && r.sourceFileKey ? [r.sourceFileKey] : [])).size > 1;
       const pick = readable.length === 1 ? readable[0] : !readable.length && (fromSource.length ? !shared : unknown.length === 1) ? candidates[0] : void 0;
-      if (pick) {
+      const at = (doc) => Date.parse(doc && screenExportOf(doc)?.exportedAt || "");
+      const headerIsLater = !!pick && at(header.doc) > (at(pick.now.doc) || Date.parse(ix.exportedAtOf(pick.r) ?? ""));
+      if (pick && headerIsLater) beside = pick.r;
+      if (pick && !headerIsLater) {
         hit = pick.now;
         row = pick.r;
         staleFile = plan.file;
@@ -3708,7 +3766,8 @@ function locateExport(plan, planFile, cwd, cache) {
     }
   }
   if (!hit) return null;
-  const newer = hit.doc && row && sameFile(tryRow(row).file, hit.file) ? ix.newerLeftOutOf(row) : void 0;
+  const known = beside ?? (hit.doc && row && sameFile(tryRow(row).file, hit.file) ? row : null);
+  const newer = known ? ix.newerLeftOutOf(known) : void 0;
   const readAt = Date.parse(hit.doc && screenExportOf(hit.doc)?.exportedAt || "");
   if (newer && !tryRow(newer).doc && !(readAt >= Date.parse(newer.exportedAt ?? ""))) {
     staleFile = path17.relative(cwd, hit.file).split(path17.sep).join("/");

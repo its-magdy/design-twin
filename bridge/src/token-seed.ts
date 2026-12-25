@@ -264,8 +264,11 @@ function aliasName(v: unknown): string | null {
 }
 const shownValue = (v: unknown): string => { const s = JSON.stringify(v); return s === undefined ? String(v) : s.length > 60 ? s.slice(0, 57) + "…" : s; };
 
-/** A DTCG colour as a hex: a hex string, or a structured colour (sRGB from its components; another space only through
- *  its `hex` fallback). `opacity` (0–100) multiplies the alpha. */
+/** How far outside 0 to 1 an sRGB component may be, as a conversion's rounding leaves it: half an 8-bit step, which the
+ *  hex does not show. */
+const SRGB_SLACK = 0.5 / 255;
+/** A DTCG colour as a hex: a hex string, or a structured colour (sRGB from its components, refused when one is outside
+ *  0 to 1; another space only through its `hex` fallback). `opacity` (0–100) multiplies the alpha. */
 function parseColor(v: unknown, opacity = 100): Parsed<string> {
   const withAlpha = (r: number, g: number, b: number, a: number): Parsed<string> => ({ ok: formatHex({ r: r * 255, g: g * 255, b: b * 255, a: a * Math.min(100, Math.max(0, opacity)) / 100 }) });
   if (typeof v === "string") {
@@ -280,7 +283,8 @@ function parseColor(v: unknown, opacity = 100): Parsed<string> {
     // CSS Color 4's `none` is a missing channel, which reads as 0.
     const ch = comps.map((c: unknown): unknown => (c === "none" ? 0 : c));
     const [r, g, b] = ch;
-    if (isNum(r) && isNum(g) && isNum(b)) return withAlpha(r, g, b, alpha);
+    const inRange = (c: unknown): c is number => isNum(c) && c >= -SRGB_SLACK && c <= 1 + SRGB_SLACK;
+    if (inRange(r) && inRange(g) && inRange(b)) return withAlpha(r, g, b, alpha);
     return { bad: "an srgb colour's components must be three numbers from 0 to 1" };
   }
   const fallback = typeof hex === "string" ? parseHexColor(hex.trim()) : null;

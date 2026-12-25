@@ -701,6 +701,8 @@ export interface VerifySpec {
   lineHeight?: number;
   letterSpacing?: number;
   color?: string | null;
+  /** a text in several colours: `color` is its first part's, these words — the probe reads it where they are */
+  colorOf?: string;
   backgroundColor?: string | null;
   /** an SVG's paint */
   fill?: string | null;

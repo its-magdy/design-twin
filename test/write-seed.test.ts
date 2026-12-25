@@ -240,11 +240,27 @@ void (async () => {
     check(`edits turned off partway: no "at op undefined", the seeded table folded (got ${JSON.stringify(offReply.text.slice(0, 200))})`, offReply.isError
       && /^Write failed: 'Allow edits' was turned off/.test(offReply.text) && !offReply.text.includes("undefined") && offReply.text.includes('"seeded": "small.dtcg.json"') && offReply.text.includes('"created": [\n'));
 
+    // ---- files saved with a byte-order mark (#290): a token file, a resolver and its set, a spec
+    const MARK = "\ufeff";
+    put("bom.dtcg.json", MARK + JSON.stringify({ "a": { $type: "number", $value: 1 } }));
+    put("bom.resolver.json", MARK + JSON.stringify({ version: "2025.10", sets: { A: { sources: [{ $ref: "bom.dtcg.json" }] } }, resolutionOrder: [{ $ref: "#/sets/A" }] }));
+    const SPEC = { name: "Marked", layout: { display: "flex", flexDirection: "column" }, children: [{ text: "Hi" }] };
+    put("bom.tree.json", MARK + JSON.stringify(SPEC));
+    for (const file of ["bom.dtcg.json", "bom.resolver.json"]) {
+      const r = await call({ dryRun: true, ops: [{ op: "seedTokens", file }] });
+      check(`a token file with a byte-order mark is read: ${file} (got ${JSON.stringify(r.text.slice(0, 160))})`, !r.isError && list(list(json(r).steps)[0]?.tables).length === 1 && json(r).invalid === 0);
+    }
+    const marked = await call({ dryRun: true, ops: [{ op: "createTree", treeFile: "bom.tree.json" }] });
+    const inlineSpec = await call({ dryRun: true, ops: [{ op: "createTree", tree: SPEC }] });
+    check(`a spec file with a byte-order mark is read as the same spec inline is (got ${JSON.stringify(marked.text.slice(0, 160))})`, !marked.isError && json(marked).invalid === 0 && marked.text === inlineSpec.text);
+
     // ---- refusals: each before the plugin is asked
     const before = writes.length;
     put("tokens.scss", ":root { --color-bg: #fff; }");
     put("broken.css", ":root { --color-bg: #fff;");
     put("broken.json", "{");
+    put("bom-broken.json", MARK + "{ sekrit");
+    put("bom-twice.json", MARK + MARK + "{}");
     put("huge.json", " ".repeat(MAX_SPEC_FILE_BYTES + 1));
     put("url.resolver.json", { version: "2025.10", sets: { A: { sources: [{ $ref: "https://example.com/t.json" }] } }, resolutionOrder: [{ $ref: "#/sets/A" }] });
     put("out.resolver.json", { version: "2025.10", sets: { A: { sources: [{ $ref: "../../elsewhere.json" }] } }, resolutionOrder: [{ $ref: "#/sets/A" }] });
@@ -256,6 +272,9 @@ void (async () => {
       ["a CSS file that cannot be read", { dryRun: true, ops: [{ op: "seedTokens", file: "broken.css" }] }, /broken\.css cannot be read as CSS: the '\{' at line 1 is never closed/],
       ["a file too big", { ops: [{ op: "seedTokens", file: "huge.json" }] }, /huge\.json is \d+ bytes; a token file is at most/],
       ["a file that is not JSON", { dryRun: true, ops: [{ op: "seedTokens", file: "broken.json" }] }, /broken\.json is not valid JSON/],
+      ["a file that is not JSON after its byte-order mark, its text not quoted", { ops: [{ op: "seedTokens", file: "bom-broken.json" }] }, /^(?![\s\S]*sekrit)[\s\S]*bom-broken\.json is not valid JSON/],
+      ["a spec that is not JSON after its byte-order mark, its text not quoted", { ops: [{ op: "createTree", treeFile: "bom-broken.json" }] }, /^(?![\s\S]*sekrit)[\s\S]*bom-broken\.json is not valid JSON/],
+      ["a file with two byte-order marks", { ops: [{ op: "seedTokens", file: "bom-twice.json" }] }, /bom-twice\.json is not valid JSON/],
       ["after another op", { ops: [{ op: "createFrame", name: "F" }, { op: "seedTokens", file: "tokens.resolver.json" }] }, /ops\[1\]: seedTokens goes before every other op of a batch/],
     ];
     for (const [what, args, want] of refusals) {
