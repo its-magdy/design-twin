@@ -4,7 +4,7 @@
 // so a builder never reads a value the map did not give. drift-lint checks the map against the catalog (shape); this
 // reads the map for one instance (use), with the same warning codes where the two say the same thing.
 import type { CodeUsage, CodeUsageValue, CodeUsageWarning, ComponentPropValues, MapEntry, PropMap } from "./types.ts";
-import { propBase, propsByBase, type PropsByBase } from "./map-props.ts";
+import { isWholeKey, keysOfBase, propBase, propsByBase, type PropsByBase } from "./map-props.ts";
 import { ifDefined, nullProto } from "../bridge/src/json-util.ts";
 
 /** Stubs from map-bootstrap carry "TODO: import path": no code target yet. */
@@ -126,7 +126,7 @@ export type CodePropValues = Record<string, CodeUsageValue>;
 export interface FigmaUsage {
   /** the component, as a tree spec names it: its 40-hex key, else its id, else its name (tree-refs.ts takes all three) */
   component: string;
-  /** Figma property (bare name) → value: a variant's option, a text, a boolean, a slot's component (componentRef) */
+  /** Figma property (its name; its whole key "Name#1:2" when the map has that) → value: a variant's option, a text, a boolean, a slot's component (componentRef) */
   props: Record<string, string | boolean>;
   warnings: CodeUsageWarning[];
 }
@@ -144,6 +144,20 @@ export function componentRef(entry: MapEntry): string {
 export interface SlotFills { given: Record<string, string>; index: CodeIndex }
 
 /**
+ * What a write calls the property the map has under `key`, or null when that cannot be told. Figma takes a whole key as
+ * it is and a bare name when one property has it, or when it is a variant axis's (whose key is its name). So a variant
+ * axis goes by its name, and any other property by its whole key when the map has it: under its bare name it could land
+ * on the axis beside it. Beside another property of its name, a bare key that is no axis names neither.
+ */
+function writeName(entry: MapEntry, key: string): string | null {
+  const isAxis = (k: string): boolean => entry.props?.[k]?.kind === "enum";
+  if (isWholeKey(key) && !isAxis(key)) return key;
+  const base = propBase(key), others = keysOfBase(entry.props, base).filter((k) => k !== key);
+  if (!others.length) return base;
+  return key === base && isAxis(key) && others.every((k) => isWholeKey(k) && !isAxis(k)) ? base : null;
+}
+
+/**
  * The Figma instance a code component of `entry` renders as, from its props as rendered (`codeProps`) and its rendered
  * text (`text`, for a `children` string prop the code did not pass). `codeName` is the element's component ("Export" or
  * "module#Export"): a variantOverride whose code target it names gives its `when` variant values. `slots`: the code
@@ -155,13 +169,21 @@ function figmaUsageOf(entry: MapEntry, codeProps: CodePropValues, text?: string,
   const warn = (w: CodeUsageWarning): void => { warnings.push(w); };
   const name = entry.figma.name;
   const props: Record<string, string | boolean> = nullProto();
-  const mapIdx = propsByBase<PropMap>(entry.props);
-  for (const c of mapIdx.collisions) warn({ code: "ambiguous-prop", prop: c.base, message: `'${name}' has two props with base name '${c.base}' ('${c.first}', '${c.second}'): not written` });
+  const rows: Array<{ base: string; p: PropMap }> = []; // `base`: the name the value is written under
+  const untold = new Map<string, string[]>(); // base name → the keys of it that cannot be told apart
+  for (const [key, p] of Object.entries(entry.props || {})) {
+    const as = writeName(entry, key);
+    if (as !== null) rows.push({ base: as, p });
+    else untold.set(propBase(key), [...(untold.get(propBase(key)) ?? []), key]);
+  }
+  for (const [base, keys] of untold) {
+    const all = keysOfBase(entry.props, base), quoted = (l: string[]): string => l.map((k) => `'${k}'`).join(", ");
+    warn({ code: "ambiguous-prop", prop: base, message: `'${name}' has ${all.length === 2 ? "two" : all.length} props with base name '${base}' (${quoted(all)}): ${keys.length === all.length ? "" : `${quoted(keys)} `}not written` });
+  }
   const has = (k: string): boolean => Object.prototype.hasOwnProperty.call(codeProps, k);
   /** the props decoded from a code prop the element passed (not inferred from its absence) */
   const fromCode = new Set<string>();
-  for (const [base, { value: p }] of Object.entries(mapIdx.props)) {
-    if (mapIdx.ambiguous.has(base)) continue; // warned above
+  for (const { base, p } of rows) {
     if (p.kind === "instance") {
       // A slot: the code component the element puts in it (its code prop, else its slot name), as the component the map
       // names for it. Anything else leaves the slot as it is (the component's default shows), warned.
@@ -221,13 +243,20 @@ function figmaUsageOf(entry: MapEntry, codeProps: CodePropValues, text?: string,
     const first = hits[0];
     if (hits.length > 1) warn({ code: "ambiguous-variant-override", message: `${hits.length} variantOverrides of '${name}' name the code target ${codeName}: their variant values are not written` });
     else if (first && !names(entry.code)) {
-      for (const [k, v] of Object.entries(propsByBase(first.when).props)) {
-        const had = Object.prototype.hasOwnProperty.call(props, k) ? props[k] : undefined;
-        if (fromCode.has(k) && had !== undefined && String(had) !== v.value) {
-          warn({ code: "conflicting-code-prop", prop: k, message: `'${name}'.${k}: the element's code props say '${String(had)}', the variantOverride for ${codeName} says '${v.value}': the code props' value is written` });
+      for (const [key, want] of Object.entries(first.when)) {
+        const mapped = entry.props !== undefined && Object.hasOwn(entry.props, key);
+        const k = mapped ? writeName(entry, key) : isWholeKey(key) ? key : propBase(key);
+        if (k === null) continue; // warned above
+        // a key the map spells the other way (bare here, whole there) may be that very property: a value the code passed
+        // for it stands, unless this `when` names both, which says they are two
+        const alone = !mapped && !fromCode.has(k) && keysOfBase(first.when, propBase(key)).length === 1;
+        const said = (alone ? [...fromCode].find((x) => propBase(x) === propBase(key)) : undefined) ?? k;
+        const had = Object.prototype.hasOwnProperty.call(props, said) ? props[said] : undefined;
+        if (fromCode.has(said) && had !== undefined && String(had) !== want) {
+          warn({ code: "conflicting-code-prop", prop: k, message: `'${name}'.${k}: the element's code props say '${String(had)}', the variantOverride for ${codeName} says '${want}': the code props' value is written` });
           continue;
         }
-        props[k] = v.value;
+        if (said === k) props[k] = want;
       }
     }
   }

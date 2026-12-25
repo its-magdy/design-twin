@@ -63,7 +63,7 @@ const RESERVED = new Set(("default,class,object,in,is,as,do,if,else,for,while,re
   "typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete," +
   "export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description," +
   "typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble," +
-  "associatedtype,deinit,fileprivate,precedencegroup,rethrows,subscript,throws").split(","));
+  "associatedtype,deinit,fallthrough,fileprivate,precedencegroup,rethrows,subscript,throws").split(","));
 const words = (s: string): string[] => String(s).replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean);
 /** The native identifier for a name's parts (a token's segments, a mode name): camelCase, legal in all four languages. */
 export function nativeIdentifier(parts: readonly string[]): string {

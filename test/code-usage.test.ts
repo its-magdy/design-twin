@@ -4,7 +4,7 @@ import { codeUsageOf, figmaUsageOf } from "../design-to-code/code-usage.ts";
 import { check, report } from "./assert.ts";
 import { matchByNameAndSignature, nameVerdict } from "../design-to-code/component-match.ts";
 import { catalog, component } from "./fixtures.ts";
-import type { CodeUsageWarningCode, ComponentPropDef, MapEntry } from "../design-to-code/types.ts";
+import type { CodeUsageWarningCode, ComponentPropDef, MapEntry, PropMap } from "../design-to-code/types.ts";
 
 const entry = (over: Partial<MapEntry> = {}): MapEntry => ({ figma: { name: "Button", key: "K" }, code: { module: "@/ui/Button", export: "Button" }, status: "active", ...over });
 const codes = (r: { warnings: Array<{ code: CodeUsageWarningCode }> }): string[] => r.warnings.map((w) => w.code);
@@ -136,6 +136,46 @@ console.log("the round trip (codeUsageOf, then figmaUsageOf):");
   const boolKept = entry({ props: { On: { kind: "boolean", codeProp: "on", default: false } } });
   check("a boolean the map writes out: both values come back; absent is left out, not the default",
     same(back(boolKept, { On: false }), { On: false }) && same(back(boolKept, { On: true }), { On: true }) && figmaUsageOf(boolKept, {}).props.On === undefined);
+}
+
+console.log("two properties of one name, written to Figma (figmaUsageOf):");
+{
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+  const axis: PropMap = { kind: "enum", codeProp: "state", values: { On: "on", Off: "off" } };
+  const caption: PropMap = { kind: "string", codeProp: "caption" };
+  const code = { state: "on", caption: "Ready" };
+  const pair = entry({ props: { State: axis, "State#4:0": caption } });
+  const r = figmaUsageOf(pair, code);
+  check("a variant axis and a text of its name: each is written under its own key, nothing warned", same(r.props, { State: "On", "State#4:0": "Ready" }) && r.warnings.length === 0);
+  check("…in either order in the map", same(figmaUsageOf(entry({ props: { "State#4:0": caption, State: axis } }), code).props, { "State#4:0": "Ready", State: "On" }));
+  const read = codeUsageOf(pair, { props: { State: "Off", "State#4:0": "Idle" } }).usage?.props ?? {};
+  check("…and what the read direction gave comes back", same(figmaUsageOf(pair, read).props, { State: "Off", "State#4:0": "Idle" }));
+  const bad = figmaUsageOf(pair, { state: "broken", caption: true });
+  check("a value that cannot be written is warned under its own key", same(bad.props, {}) && same(bad.warnings.map((w) => [w.code, w.prop]), [["unmapped-variant-value", "State"], ["prop-value-mismatch", "State#4:0"]]));
+
+  // two texts: Figma's own key of the first has an id the export strips, and Figma refuses a bare name two properties have
+  const texts = figmaUsageOf(entry({ props: { Label: { kind: "string", codeProp: "label" }, "Label#2:0": { kind: "string", codeProp: "hint" } } }), { label: "Name", hint: "Required" });
+  check("two texts: the one with its whole key is written, the bare one is left out and named", same(texts.props, { "Label#2:0": "Required" }) && codes(texts).join() === "ambiguous-prop" && texts.warnings[0]?.message.endsWith("'Label' not written") === true);
+  check("two whole keys: both written", same(figmaUsageOf(entry({ props: { "Label#1:0": { kind: "string", codeProp: "label" }, "Label#2:0": { kind: "string", codeProp: "hint" } } }), { label: "Name", hint: "Required" }).props, { "Label#1:0": "Name", "Label#2:0": "Required" }));
+  const odd = figmaUsageOf(entry({ props: { "S#1": axis, "S#2": caption } }), code);
+  check("keys that are no whole Figma keys: neither is written, warned once", same(odd.props, {}) && codes(odd).join() === "ambiguous-prop");
+
+  // one of the pair in the map: never written onto the other
+  check("only the text's whole key in the map: never written under the axis's name", same(figmaUsageOf(entry({ props: { "State#4:0": caption } }), { caption: "On" }).props, { "State#4:0": "On" }));
+  check("only the axis in the map: only the axis is written", same(figmaUsageOf(entry({ props: { State: axis } }), code).props, { State: "On" }));
+  check("no clash: bare names as before, an axis mapped with an id too", same(figmaUsageOf(entry({ props: { "State#1:0": axis, Caption: caption } }), code).props, { State: "On", Caption: "Ready" }));
+
+  const over = (props: MapEntry["props"], when: Record<string, string>) => figmaUsageOf(entry({ ...(props ? { props } : {}), variantOverrides: [{ when, code: { module: "@/ui/Live", export: "Live" } }] }), {}, undefined, "Live");
+  check("a variantOverride with a condition on each writes both", same(over(pair.props, { State: "On", "State#4:0": "Ready" }).props, { State: "On", "State#4:0": "Ready" }) && same(over(undefined, { State: "On", "State#4:0": "Ready" }).props, { State: "On", "State#4:0": "Ready" }));
+  const own = (when: Record<string, string>) => figmaUsageOf(entry({ props: { "State#4:0": caption }, variantOverrides: [{ when, code: { module: "@/ui/Live", export: "Live" } }] }), { caption: "Ready" }, undefined, "Live");
+  check("a variantOverride's bare name never beats what the code passed for the whole key: warned", same(own({ State: "Idle" }).props, { "State#4:0": "Ready" }) && codes(own({ State: "Idle" })).join() === "conflicting-code-prop");
+  check("…the same value is no conflict, and is written once", same(own({ State: "Ready" }).props, { "State#4:0": "Ready" }) && codes(own({ State: "Ready" })).length === 0);
+  const bare = (props: MapEntry["props"], when: Record<string, string>) => figmaUsageOf(entry({ ...(props ? { props } : {}), variantOverrides: [{ when, code: { module: "@/ui/Live", export: "Live" } }] }), code, undefined, "Live");
+  const spelled = [bare({ State: caption }, { "State#4:0": "Idle" }), bare({ State: axis }, { "State#4:0": "Off" })];
+  check("…nor does its whole key beat what the code passed for the bare name: warned", same(spelled.map((x) => x.props), [{ State: "Ready" }, { State: "On" }]) && spelled.every((x) => codes(x).join() === "conflicting-code-prop"));
+  check("…but a variantOverride that names both properties writes the one the map does not have", same(bare({ State: axis }, { State: "On", "State#4:0": "Idle" }).props, { State: "On", "State#4:0": "Idle" }) && same(bare({ "State#4:0": caption }, { State: "On", "State#4:0": "Ready" }).props, { "State#4:0": "Ready", State: "On" }));
+  check("a name that holds a '#' itself is told apart too", same(figmaUsageOf(entry({ props: { State: axis, "State#Note#4:0": caption } }), code).props, { State: "On", "State#Note#4:0": "Ready" }));
+  check("a variantOverride on a property that cannot be told apart writes nothing", same(over({ Label: caption, "Label#2:0": { kind: "string", codeProp: "hint" } }, { Label: "x" }).props, {}));
 }
 
 report();
