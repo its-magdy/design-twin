@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { colorKey, formatHex, parseCssColor } from "./color.ts";
 import { getOrInit } from "./map-util.ts";
+import { DESIGN_DIR, isDesignTwinDir } from "../bridge/src/project-layout.ts";
 import { namesToken } from "./token-naming.ts";
 
 /** One file with its text (rel is project-relative). */
@@ -337,12 +338,15 @@ export function colorUses(code: readonly FileText[], codeTokensOf: (key: string)
   return uses;
 }
 
+// In Sass, Less and Stylus `$--color-x:` and `@--color-x:` are the preprocessor's own variables, and `&--color-x:hover` and
+// `#{$b}--color-x:hover` are selectors: none declares the CSS property.
+const CUSTOM_PROP = /(--[\w-]+)\s*:/g, PREPROCESSED_PROP = /(?<![\w$@&-]|[#@]\{[^{}]*\})(--[\w-]+)\s*:/g;
 /** Every CSS custom property DECLARED in the files (`--color-x:`, lower-cased), comments stripped. */
 export function declaredCustomProps(files: readonly FileText[]): Set<string> {
   const out = new Set<string>();
   for (const f of files) {
     const text = isSourceFile(f.rel) ? scanText(f.rel, f.text) : f.text;
-    for (const m of text.matchAll(/(--[\w-]+)\s*:/g)) { const n = m[1]; if (n !== undefined) out.add(n.toLowerCase()); }
+    for (const m of text.matchAll(isStylesheet(f.rel) && extOf(f.rel) !== "css" ? PREPROCESSED_PROP : CUSTOM_PROP)) { const n = m[1]; if (n !== undefined) out.add(n.toLowerCase()); }
   }
   return out;
 }
@@ -438,7 +442,7 @@ export interface ProjectGraph {
   /** how many file lists (plans) name each file */
   listCount: Map<string, number>;
   byRel: Map<string, FileText>;
-  /** the project's .css files and whether it has a tailwind.config.* (walked on first use) */
+  /** the project's stylesheets and whether it has a tailwind.config.* (walked on first use) */
   scan: () => StyleScan;
   /** the bytes the graph read for `rel` — undefined when it did not read it, or the run has since rewritten it */
   cached: (rel: string) => Buffer | undefined;
@@ -509,7 +513,7 @@ export function projectGraph(cwd: string, lists: Iterable<readonly string[]>, ex
   return { files, listCount, byRel, scan, cached, rewrote, reachable };
 }
 
-const SKIP_DIRS = new Set(["node_modules", "dist", "build", ".git", "design", ".next", "out", "coverage", ".turbo", ".svelte-kit", ".nuxt", ".output",
+const SKIP_DIRS = new Set(["node_modules", "dist", "build", ".git", ".next", "out", "coverage", ".turbo", ".svelte-kit", ".nuxt", ".output",
   "Pods", ".venv", "venv", "vendor", "target", "tmp"]);
 const TW_CONFIG = /^tailwind\.config\.(js|cjs|mjs|ts|mts|cts)$/i;
 const hasTwConfig = (dir: string): boolean => { try { return fs.readdirSync(dir).some((n) => TW_CONFIG.test(n)); } catch { return false; } };
@@ -523,8 +527,11 @@ function packageDirOf(cwd: string, rel: string): string {
   return root;
 }
 // The project's stylesheets, and whether it has a Tailwind v3 config (its colours live there, not in CSS vars).
+// Design Twin's own folder is not the app's code: design/ at the project root, and the design/ of another project below it. Any
+// other folder named design (src/design/) is source. The .css files and the other stylesheets have a limit each, so a project
+// full of partials still has all its .css read.
 function projectScan(cwd: string, limit = 2000): StyleScan {
-  const css: FileText[] = [];
+  const css: FileText[] = [], preprocessed: FileText[] = [];
   let tailwindConfig = false;
   const walk = (dir: string): void => {
     let entries: fs.Dirent[];
@@ -532,13 +539,15 @@ function projectScan(cwd: string, limit = 2000): StyleScan {
     for (const e of entries) {
       if (css.length >= limit) return;
       const abs = path.join(dir, e.name);
-      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) walk(abs); }
+      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name) && !(e.name === DESIGN_DIR && (dir === cwd || isDesignTwinDir(abs)))) walk(abs); }
       else if (e.isFile() && TW_CONFIG.test(e.name)) tailwindConfig = true;
-      else if (e.isFile() && /\.css$/i.test(e.name)) {
-        try { css.push({ rel: path.relative(cwd, abs).split(path.sep).join("/"), text: fs.readFileSync(abs, "utf8") }); } catch { /* unreadable: skip */ }
+      else if (e.isFile() && isStylesheet(e.name)) {
+        const list = extOf(e.name) === "css" ? css : preprocessed;
+        if (list.length >= limit) continue;
+        try { list.push({ rel: path.relative(cwd, abs).split(path.sep).join("/"), text: fs.readFileSync(abs, "utf8") }); } catch { /* unreadable: skip */ }
       }
     }
   };
   walk(cwd);
-  return { css, tailwindConfig };
+  return { css: [...css, ...preprocessed], tailwindConfig };
 }
