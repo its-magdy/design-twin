@@ -35,7 +35,7 @@ for (const d of [pageDir, path.join(exportDir, "assets"), verifyDir]) fs.mkdirSy
 fs.writeFileSync(path.join(exportDir, "assets", "up.svg"), ICON);
 const screen = path.join(pageDir, "Marsh_Card__80_1.json");
 fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-25T00:00:00Z", screen: "Marsh Card", page: "Marsh", pageId: "9:0", nodeId: "80:1", sourceFile: "Marsh", nodes: [
-  { type: "FRAME", name: "Marsh Card", id: "80:1", box: { w: 400, h: 300, x: 0, y: 0 }, fills: [solid("#ffffff")], children: [
+  { type: "FRAME", name: "Marsh Card", id: "80:1", box: { w: 400, h: 360, x: 0, y: 0 }, fills: [solid("#ffffff")], children: [
     layer("2", "Bank", [text("3", "Heron"), text("4", "Curlew")]),
     layer("5", "Dimmed", [layer("6", "Panel", [text("7", "Snipe")], { fills: [solid("#ddeeff")] }), text("8", "Teal")], { opacity: 0.5 }),
     layer("9", "Sky", [], { fills: [{ type: "gradient", kind: "linear", stops: [{ pos: 0, color: "#112233" }, { pos: 1, color: "#ddeeff" }] }] }),
@@ -43,6 +43,7 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-25T00:00:00Z", sc
     layer("12", "Row", [layer("13", "Tools", [text("14", "Edit")])], { props: { State: "Hover" }, fills: [solid("#eeeeee")] }),
     layer("15", "Outer", [layer("16", "Inner", [text("17", "Plover")])]),
     layer("22", "Card", [layer("23", "Actions", [layer("24", "Button", [], { props: { State: "Hover" }, fills: [solid("#ddeeff")] })])], { fills: [solid("#ffffff")] }),
+    layer("28", "Shelf", [layer("29", "Back", [], { fills: [solid("#ddeeff")] }), text("30", "Rail")], { box: { w: 400, h: 40 }, props: { State: "Hover" }, fills: [solid("#eeeeee")] }),
     layer("25", "Field", [layer("26", "Hint", [layer("27", "Ring", [], { props: { State: "Focus" }, fills: [solid("#ddeeff")] })])], { fills: [solid("#ffffff")] }),
     { type: "VECTOR", name: "Up", id: "80:18", box: { w: 24, h: 24 }, asset: "assets/up.svg" },
     { type: "VECTOR", name: "Up Pale", id: "80:19", box: { w: 24, h: 24 }, asset: "assets/up.svg", opacity: 0.4 },
@@ -69,10 +70,11 @@ ${put("10", p("11", "Wigeon"), "width:400px;height:20px;background:#def;opacity:
 ${put("12", put("13", p("14", "Edit")), "width:400px;height:20px")}
 ${put("15", put("16", p("17", "Plover")))}
 ${put("22", put("23", put("24", "", "width:400px;height:20px;background:#def")), "width:400px;height:20px;background:#fff")}
+${put("28", put("29", "", "width:400px;height:20px;background:#def") + p("30", "Rail"), "width:400px;height:40px;background:#eee")}
 ${put("25", put("26", put("27", "", "width:400px;height:20px;background:#def", "div", "tabindex=0")), "width:400px;height:20px;background:#fff")}
 ${img("18")}${img("19", "opacity:.4")}
-<label style="position:absolute;left:300px;top:270px">${put("20", put("21", "", "position:absolute;width:16px;height:16px;margin:0;opacity:0", "input", 'type="checkbox"') + '<i style="display:block;width:16px;height:16px;background:#123"></i>')}</label>
-`, "width:400px;height:300px;background:#fff")}</div>${b.script ? `<script>${b.script}</script>` : ""}`;
+<label style="position:absolute;left:300px;top:320px">${put("20", put("21", "", "position:absolute;width:16px;height:16px;margin:0;opacity:0", "input", 'type="checkbox"') + '<i style="display:block;width:16px;height:16px;background:#123"></i>')}</label>
+`, "width:400px;height:360px;background:#fff")}</div>${b.script ? `<script>${b.script}</script>` : ""}`;
 };
 const FADE = "@keyframes in{from{opacity:0}to{opacity:1}}";
 const BUILDS: Record<string, Build> = {
@@ -90,6 +92,8 @@ const BUILDS: Record<string, Build> = {
   hover: { css: ".w14{opacity:0;transition:opacity 5s}.n12:hover .w14{opacity:1}", w: { 14: "" } },
   // the design's own group, tagged, shows on hover or focus only
   reveals: { css: ".n23{opacity:0}.n22:hover .n23{opacity:1}.n26{opacity:.6}.n26:focus-within{opacity:1}" },
+  // a text built inside the background drawn beside it, both shown on hover
+  backdrop: { css: ".n29{opacity:0}.n28:hover .n29{opacity:1}", script: "document.querySelector('.n29').append(document.querySelector('.n30'))" },
   // the page's own animations: a pulse that never ends, a fade played backwards
   pulse: { w: { 2: "", 15: "" }, script: "document.querySelector('.w2').animate([{opacity:1},{opacity:.4}],{duration:900,iterations:Infinity,direction:'alternate'});document.querySelector('.w15').animate([{opacity:1},{opacity:.2}],{duration:60000,direction:'reverse',fill:'both'})" },
   // painted in the top layer: nothing around it fades it
@@ -99,6 +103,7 @@ const BUILDS: Record<string, Build> = {
   contents: { w: { 2: "display:contents;opacity:.3", 15: "display:contents;opacity:.3" } },
   // ---- wrong pages
   revealsHalf: { css: ".n23{opacity:0}.n22:hover .n23{opacity:.5}" },
+  backdropHalf: { s: { 29: "opacity:.5" }, script: "document.querySelector('.n29').append(document.querySelector('.n30'))" },
   // an opaque layer built inside one the design fades beside it: a painted one, a group without a row
   astray: { script: "document.querySelector('.n10').append(document.querySelector('.n17'))" },
   astrayGroup: { script: "document.querySelector('.n5').append(document.querySelector('.n17'))" },
@@ -188,6 +193,7 @@ check("a faded element around the whole frame; one in a shadow root", one("aroun
 check("an image layer at 50%, itself or by a wrapper", one("asset", "18 opacity 1→0.5") && one("assetWrapped", "18 opacity (inherited) 1→0.5"));
 check("a wrapper around a native control: the wrapper, never the control at opacity 0", one("control", "20 opacity (inherited) 1→0.5"));
 check("a group that shows on hover or focus only is judged in that state: clean, and one finding when it is half faded there", clean("reveals") && one("revealsHalf", "23 opacity 1→0.5"));
+check("a text built inside the background drawn beside it: clean when both show on hover, one finding when that is faded", clean("backdrop") && one("backdropHalf", "29 opacity 1→0.5"));
 check("an endless pulse, and an animation played backwards: not a finding", clean("pulse"));
 check("an opaque layer built inside a faded one that is right itself: one finding, on the layer", found("astray") === "17 opacity (inherited) 1→0.5" && found("astrayGroup") === "17 opacity (inherited) 1→0.5");
 check("a page wrapper that holds the design's faded group and the opaque one beside it: one finding, on that one", one("tooWide", "2 opacity (inherited) 1→0.5"));

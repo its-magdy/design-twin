@@ -1161,18 +1161,24 @@ function designChain(cx: CompareCtx, l: Pick<VerifySpec, "nodeId" | "ancestorIds
 }
 /** Notes a layer's surroundings, the page's against the design's. True: they fade it otherwise than designed, and its own opacity
  *  makes up for it (the design's group is at 50%, the build faded what is in it) — as faded as designed, so neither is a finding. */
-function surroundings(cx: CompareCtx, l: VerifySpec | VerifyWrapper, read: Fades, own: { want: number; got: number } | null): boolean {
+function surroundings(cx: CompareCtx, l: VerifySpec | VerifyWrapper, read: Fades, own: { want: number; got: number } | null, state = "rest"): boolean {
   const { in: inside, by } = seenThrough(cx, read), chain = designChain(cx, l), isFaded = (id: string): boolean => (cx.designOpacity.get(id) ?? 1) !== 1;
   for (const id of [l.nodeId, ...chain]) cx.fadeRead.add(id);
   // what the measured layer it sits in is, or sits in, itself is judged there
   const holder = inside === null ? undefined : cx.specById.get(inside) ?? cx.wrappers.get(inside);
   const judged = holder ? [holder.nodeId, ...designChain(cx, holder)] : [];
   const ids = chain.filter((id) => !judged.includes(id) && isFaded(id));
-  // …but the design may not have it in there: then what fades that one fades this one too, undesigned
-  const m = holder && cx.byId.get(holder.nodeId), at = m ? cssPx((m.styles || m).opacity) : null;
+  // …but the design may not have it in there: then what fades that one fades this one too, undesigned. (Only where it is as faded
+  // as designed, in the state this layer was read in: otherwise that is a finding of its own, or not known.)
+  const asDrawn = (id: string, opacity: number): boolean => {
+    const m = cx.byId.get(id);
+    if (!m) return true;
+    const st: MeasuredStyles | undefined = state === "rest" ? m : m.states?.[state], s = st && isJsonObject(st.styles) ? st.styles : st, at = s ? cssPx(s.opacity) : null;
+    return at !== null && near(at, opacity);
+  };
   for (const id of judged.filter((x) => !chain.includes(x) && x !== l.nodeId)) {
-    const opacity = id === holder?.nodeId && at !== null && at >= 0 && at <= 1 ? at : cx.designOpacity.get(id) ?? 1;
-    if (opacity < 1) by.push({ path: `layer ${id}`, tag: "", opacity, astray: id });
+    const opacity = cx.designOpacity.get(id) ?? 1;
+    if (opacity < 1 && asDrawn(id, opacity)) by.push({ path: `layer ${id}`, tag: "", opacity, astray: id });
   }
   const want = designFade(cx, ids), got = pageFade(by);
   if (!near(want, got) && own && near(want * own.want, got * own.got)) return true;
@@ -1189,10 +1195,10 @@ function fadesAround(cx: CompareCtx, n: NodeCtx): boolean {
   if (!isFades(got.fades) || (n.state && n.measuredIn === "rest")) return false;
   const control = /^(input|select|textarea)$/.test(n.tagLc), at = cssPx(got.opacity), want = spec.opacity ?? spec.assetOpacity ?? 1;
   if (got.fades.shared && !cx.bareWrappers.has(got.fades.in ?? "")) {
-    surroundings(cx, spec, got.fades, null);
+    surroundings(cx, spec, got.fades, null, n.measuredIn);
     return want === 1 && !(control && cx.specById.get(got.fades.in ?? "")?.opacity === undefined);
   }
-  return surroundings(cx, spec, got.fades, at === null || at < 0 || (control && spec.opacity === undefined) ? null : { want, got: at });
+  return surroundings(cx, spec, got.fades, at === null || at < 0 || (control && spec.opacity === undefined) ? null : { want, got: at }, n.measuredIn);
 }
 /** The findings: the layers without a row that are see-through themselves, then what fades the measured layers from around. */
 function fadedRows(cx: CompareCtx): void {

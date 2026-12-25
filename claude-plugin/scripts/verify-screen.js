@@ -7033,16 +7033,21 @@ function designChain(cx, l) {
   const root = l.frameId ?? cx.expectation.frame?.nodeId;
   return [...l.ancestorIds ?? [], ...root !== void 0 && root !== l.nodeId ? [root] : []];
 }
-function surroundings(cx, l, read2, own) {
+function surroundings(cx, l, read2, own, state = "rest") {
   const { in: inside2, by } = seenThrough(cx, read2), chain = designChain(cx, l), isFaded = (id) => (cx.designOpacity.get(id) ?? 1) !== 1;
   for (const id of [l.nodeId, ...chain]) cx.fadeRead.add(id);
   const holder = inside2 === null ? void 0 : cx.specById.get(inside2) ?? cx.wrappers.get(inside2);
   const judged = holder ? [holder.nodeId, ...designChain(cx, holder)] : [];
   const ids = chain.filter((id) => !judged.includes(id) && isFaded(id));
-  const m = holder && cx.byId.get(holder.nodeId), at = m ? cssPx((m.styles || m).opacity) : null;
+  const asDrawn = (id, opacity) => {
+    const m = cx.byId.get(id);
+    if (!m) return true;
+    const st = state === "rest" ? m : m.states?.[state], s = st && isJsonObject(st.styles) ? st.styles : st, at = s ? cssPx(s.opacity) : null;
+    return at !== null && near(at, opacity);
+  };
   for (const id of judged.filter((x) => !chain.includes(x) && x !== l.nodeId)) {
-    const opacity = id === holder?.nodeId && at !== null && at >= 0 && at <= 1 ? at : cx.designOpacity.get(id) ?? 1;
-    if (opacity < 1) by.push({ path: `layer ${id}`, tag: "", opacity, astray: id });
+    const opacity = cx.designOpacity.get(id) ?? 1;
+    if (opacity < 1 && asDrawn(id, opacity)) by.push({ path: `layer ${id}`, tag: "", opacity, astray: id });
   }
   const want = designFade(cx, ids), got = pageFade(by);
   if (!near(want, got) && own && near(want * own.want, got * own.got)) return true;
@@ -7056,10 +7061,10 @@ function fadesAround(cx, n) {
   if (!isFades(got.fades) || n.state && n.measuredIn === "rest") return false;
   const control = /^(input|select|textarea)$/.test(n.tagLc), at = cssPx(got.opacity), want = spec.opacity ?? spec.assetOpacity ?? 1;
   if (got.fades.shared && !cx.bareWrappers.has(got.fades.in ?? "")) {
-    surroundings(cx, spec, got.fades, null);
+    surroundings(cx, spec, got.fades, null, n.measuredIn);
     return want === 1 && !(control && cx.specById.get(got.fades.in ?? "")?.opacity === void 0);
   }
-  return surroundings(cx, spec, got.fades, at === null || at < 0 || control && spec.opacity === void 0 ? null : { want, got: at });
+  return surroundings(cx, spec, got.fades, at === null || at < 0 || control && spec.opacity === void 0 ? null : { want, got: at }, n.measuredIn);
 }
 function fadedRows(cx) {
   const { wrappers } = cx;
