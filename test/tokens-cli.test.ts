@@ -377,12 +377,72 @@ console.log("tokens CLI — --web tailwind and a theme.css that is already there
       r.status === 1 && r.err.includes("theme.css") && /no designtwin-source line/.test(r.err) && /Nothing was written/.test(r.err) && /move that file away/.test(r.err) && !/wrote/.test(r.out));
     ok("…and nothing at all is written: not the file, the generic set or the native file", readOr(theme) === text && fs.readdirSync(path.dirname(theme)).join() === "theme.css");
   }
-  ok("--check on such a file says --web will not replace it", /move this one away first/.test(run(dir, vars, "--check", theme).err));
+  ok("--check on such a file says it will not be replaced", /move this one away first/.test(run(dir, vars, "--check", theme).err));
   fs.rmSync(theme); fs.mkdirSync(theme);
   const unreadable = web("--also-generic");
   ok("a theme.css that cannot be read (a directory) is refused the same way", unreadable.status === 1 && /could not be read/.test(unreadable.err) && fs.readdirSync(path.dirname(theme)).join() === "theme.css");
   fs.rmdirSync(theme); fs.writeFileSync(theme, "/* mine */\n");
   ok("without --web the generic set still goes beside a hand-written theme.css", run(dir, vars, "out").status === 0 && readOr(theme) === "/* mine */\n" && readOr(path.join(dir, "out", "tokens.css")).includes(":root"));
+}
+
+// ---------- nor a hand-written tokens.css or native file (#415) ----------
+console.log("tokens CLI — a tokens.css or native file that is already there:");
+{
+  const dir = path.join(tmp, "own-files"); fs.mkdirSync(dir);
+  const vars = path.join(dir, "variables.json"), out = path.join(dir, "out");
+  const at = (f: string): string => path.join(out, f);
+  const GENERIC = ["tokens", "tokens.css", "tokens.dtcg.json", "tokens.resolver.json"];
+  const ls = (): string => fs.readdirSync(out).sort().join();
+  const NATIVE = [["swiftui", "DesignTokens.swift"], ["compose", "DesignTokens.kt"], ["flutter", "design_tokens.dart"], ["react-native", "designTokens.ts"], ["android-compose", "DesignTokens.kt"]] as const;
+  const mine = "// mine\n";
+
+  for (const [file, args] of [["tokens.css", []], ...NATIVE.map(([p, f]) => [f, ["--native", p]] as const)] as const) {
+    const what = `${file} (${args.join(" ") || "no flag"})`;
+    fs.rmSync(out, { recursive: true, force: true });
+    fs.writeFileSync(vars, catalog(BASE));
+    const first = run(dir, vars, "out", ...args), generated = readOr(at(file));
+    ok(`${what}: an absent file (and directory) is written`, first.status === 0 && generated.includes("designtwin-source: "));
+    ok("…our own file is written again, byte for byte", run(dir, vars, "out", ...args).status === 0 && readOr(at(file)) === generated);
+    fs.writeFileSync(at(file), "\ufeff" + generated.replace(/\n/g, "\r\n"));
+    ok("…with CRLF line endings and a byte order mark too", run(dir, vars, "out", ...args).status === 0 && readOr(at(file)) === generated);
+    fs.writeFileSync(vars, catalog([...BASE, prim("Y/700", "#a07000", "k3")]));
+    ok("…and after the catalog changed", run(dir, vars, "out", ...args).status === 0 && readOr(at(file)) !== generated && /y-?700/i.test(readOr(at(file))));
+
+    for (const [kind, text] of [["hand-written", mine], ["empty", ""], ["generated before the source line existed", generated.slice(generated.indexOf("\n") + 1)]] as const) {
+      fs.rmSync(out, { recursive: true }); fs.mkdirSync(out);
+      fs.writeFileSync(at(file), text);
+      const r = run(dir, vars, "out", ...args);
+      ok(`${what}, ${kind}: refused with exit 1, the file, the reason and the way out`,
+        r.status === 1 && r.err.includes(`'${path.join("out", file)}'`) && /no designtwin-source line/.test(r.err) && /Nothing was written/.test(r.err) && /move that file away \(or delete it, if it is an old generated one\)/.test(r.err) && !/wrote/.test(r.out));
+      ok("…and nothing is written", readOr(at(file)) === text && ls() === file);
+    }
+    fs.rmSync(at(file)); fs.mkdirSync(at(file));
+    const unreadable = run(dir, vars, "out", ...args);
+    ok("…one that cannot be read (a directory) is refused the same way", unreadable.status === 1 && /could not be read/.test(unreadable.err) && /Nothing was written/.test(unreadable.err) && ls() === file);
+  }
+
+  // Combined runs: one hand-written target stops every other one, whichever would have been written first.
+  const ALL = ["--web", "tailwind", "--native", "swiftui", "--also-generic"];
+  for (const [file, args] of [
+    ["tokens.css", ["--web", "tailwind", "--also-generic"]], ["tokens.css", ["--native", "swiftui", "--also-generic"]],
+    ["DesignTokens.swift", ["--native", "swiftui", "--also-generic"]], ["DesignTokens.swift", ["--web", "tailwind", "--native", "swiftui"]],
+    ["tokens.css", ALL], ["theme.css", ALL], ["DesignTokens.swift", ALL],
+  ] as const) {
+    fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out);
+    fs.writeFileSync(at(file), mine);
+    const r = run(dir, vars, "out", ...args);
+    ok(`${args.join(" ")} with only ${file} hand-written writes nothing`, r.status === 1 && r.err.includes(file) && readOr(at(file)) === mine && ls() === file);
+  }
+  for (const f of ["tokens.css", "theme.css"]) fs.writeFileSync(at(f), mine);
+  const three = run(dir, vars, "out", ...ALL);
+  ok("several hand-written files are all named at once", three.status === 1 && ["tokens.css", "theme.css", "DesignTokens.swift"].every((f) => three.err.includes(`'${path.join("out", f)}'`)) && /move those files away/.test(three.err));
+  fs.rmSync(out, { recursive: true });
+  ok("the combined run writes every file when none is there, and again over its own", [0, 1].every(() => run(dir, vars, "out", ...ALL).status === 0) && ls() === [...GENERIC, "theme.css", "DesignTokens.swift"].sort().join());
+
+  // A file the run does not write is not its business.
+  for (const f of ["tokens.css", "DesignTokens.kt"]) fs.writeFileSync(at(f), mine);
+  ok("a target run without --also-generic leaves a hand-written tokens.css, and another platform's file, alone",
+    run(dir, vars, "out", "--web", "tailwind", "--native", "swiftui").status === 0 && readOr(at("tokens.css")) === mine && readOr(at("DesignTokens.kt")) === mine);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
