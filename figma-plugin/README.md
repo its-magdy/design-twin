@@ -123,14 +123,14 @@ listings) wait on the same chain without being bracketed; identity reads (`ping`
 
 | main → UI | when |
 | --- | --- |
-| `{type:"run-begin", source:"ui"\|"bridge", label}` | the run actually starts executing (not when it was queued) |
-| `{type:"progress", phase:"pages"\|"assets"\|"design-system", source, label, page:{index,of,name,pageId}, nodes, assets}` | page boundaries + phase changes (unthrottled) and at most every ~250ms within a page |
+| `{type:"run-begin", runId, source:"ui"\|"bridge", label}` | the run actually starts executing (not when it was queued) |
+| `{type:"progress", runId, phase:"pages"\|"assets"\|"design-system", source, label, page:{index,of,name,pageId}, nodes, assets}` | page boundaries + phase changes (unthrottled) and at most every ~250ms within a page |
 | `{type:"run-end"}` | the run ended; `cancelled:true` when Cancel stopped it, `abandoned:true` when its bridge caller went away, `failed:true` when it threw anything else |
-| `{type:"cancel-ack", accepted, label}` | answer to a Cancel click (`accepted:false` = nothing was running) |
+| `{type:"cancel-ack", accepted, label, runId}` | answer to a Cancel click (`accepted:false` = the run it named had already ended) |
 
 | UI → main | |
 | --- | --- |
-| `{type:"cancel"}` | the Cancel button |
+| `{type:"cancel", runId}` | the Cancel button; `runId` is the one from the `run-begin` of the run on screen |
 
 `source:"bridge"` is what lets a designer see that a CLI/MCP pull — and which command — is walking
 their file, and stop it. Cancelling only **sets a flag**: an in-flight `exportAsync` cannot be
@@ -138,7 +138,9 @@ interrupted, so the walk aborts itself at its next safe point (between pages, be
 frames, at each per-node asset export) by throwing `progress.ts`'s cancellation error. That throw is
 the guarantee no partial export is ever delivered as a complete one; on a bridge-triggered run it
 rides out as `bridge-result.error` so the CLI/MCP **fails fast** instead of waiting out its timeout.
-The flag is cleared at the *start* of every run, so a stale cancel cannot kill the next export.
+A Cancel stops only the run the window was showing when it was clicked: the click names that run, and one that
+arrives after the run has ended is refused, even if the next export has already begun. The flag itself belongs
+to the run, so one set too late to reach a safe point ends with it.
 
 ## Read options (opt-in)
 

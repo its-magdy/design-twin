@@ -2,7 +2,7 @@
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
 import type { FakeNode } from "../fake-figma.ts";
-import { ABANDONED, settle, type Case } from "./helpers.ts";
+import { cancelClick, ABANDONED, settle, type Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
 const SET_ERROR = "in get_componentProperties: Component set for node has existing errors";
@@ -82,21 +82,21 @@ export const cases: Case[] = [{
   name: "[UNREADABLE] a cancel is rethrown from any depth, never kept as a stub",
   async run() {
     const w = world();
-    const { api, scene, figma } = w;
+    const { api, scene, figma, posted } = w;
     const handler = must(figma.ui.onmessage, "figma.ui.onmessage");
     // the read that fails is the one during which the cancel lands: both reasons to throw at once, the cancel wins
-    const trap = (msg: unknown): FakeNode => frame("un:31", "Screen", [frame("un:32", "Outer", [throwing(frame("un:33", "Inner", []), ["fills"], "boom", () => { void handler(msg); }), text("un:34", "Next")])]);
-    scene.nodes["un:31"] = trap({ type: "cancel" });
+    const trap = (msg: () => unknown): FakeNode => frame("un:31", "Screen", [frame("un:32", "Outer", [throwing(frame("un:33", "Inner", []), ["fills"], "boom", () => { void handler(msg()); }), text("un:34", "Next")])]);
+    scene.nodes["un:31"] = trap(() => cancelClick(posted));
     const designer = await settle(api.serializeRun(() => api.collectNode("un:31", { css: false }), { source: "bridge", label: "un-a", requestId: "un-a" }));
     ok(`the designer's Cancel fails the read (${designer.err?.message ?? "it resolved"})`, designer.v === null && designer.err?.message === "export cancelled by the designer in Figma");
-    scene.nodes["un:31"] = trap({ type: "cancel", id: "un-b" });
+    scene.nodes["un:31"] = trap(() => ({ type: "cancel", id: "un-b" }));
     const abandoned = await settle(api.serializeRun(() => api.collectNode("un:31", { css: false }), { source: "bridge", label: "un-b", requestId: "un-b" }));
     ok("…and so does the bridge giving up", abandoned.v === null && abandoned.err?.message === ABANDONED);
     // and with nothing else failing: checkCancelled's own throw, two levels down
     const quiet = frame("un:41", "Screen", [frame("un:42", "Outer", [text("un:43", "a"), text("un:44", "b")])]);
     const first = must(must(quiet.children as FakeNode[] | undefined, "kids")[0], "Outer");
     const kids = first.children as FakeNode[];
-    Object.defineProperty(first, "children", { get() { void handler({ type: "cancel" }); return kids; } });
+    Object.defineProperty(first, "children", { get() { void handler(cancelClick(posted)); return kids; } });
     scene.nodes["un:41"] = quiet;
     const plain = await settle(api.serializeRun(() => api.collectNode("un:41", { css: false }), { source: "ui", label: "un-c" }));
     ok("…and a cancel with no failure beside it", plain.v === null && plain.err?.message === "export cancelled by the designer in Figma");
@@ -154,9 +154,9 @@ export const cases: Case[] = [{
 }, {
   name: "[UNREADABLE] a cancel during the last render still fails the read",
   async run() {
-    const { api, scene, figma } = world();
+    const { api, scene, figma, posted } = world();
     const handler = must(figma.ui.onmessage, "figma.ui.onmessage");
-    scene.nodes["un:91"] = { ...frame("un:91", "Screen", []), exportAsync: async () => { await handler({ type: "cancel" }); return png(); } };
+    scene.nodes["un:91"] = { ...frame("un:91", "Screen", []), exportAsync: async () => { await handler(cancelClick(posted)); return png(); } };
     const r = await settle(api.serializeRun(() => api.collectNode("un:91", { css: false }), { source: "ui", label: "un-d" }));
     ok(`nothing is delivered (${r.err?.message ?? "it resolved"})`, r.v === null && r.err?.message === "export cancelled by the designer in Figma");
   },

@@ -47,6 +47,8 @@ list of merged PRs.
 
 ### Fixed
 
+- Clicking Cancel in the plugin window just as an export ends no longer stops the next one waiting. The click now names
+  the run the window was showing, and is refused if that run has ended.
 - The audit no longer misses two kinds of hard-to-read text:
   - A text in one colour with parts of different sizes is judged at its strictest part, not at its first. `#888888` on
     white with a 32px part and a 14px part is now reported, and the message quotes the small part.

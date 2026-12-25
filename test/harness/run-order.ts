@@ -4,7 +4,7 @@ import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
 import { skipAwareInstance, type FakeNode, type PostedMessage } from "../fake-figma.ts";
 import { isRecord } from "../../bridge/src/json-util.ts";
-import { ABANDONED, gate, settle, type Case } from "./helpers.ts";
+import { ABANDONED, cancelClick, gate, settle, type Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
 /** Lets every queued microtask and a timer turn run: long enough for a run that is NOT held to answer. */
@@ -273,5 +273,53 @@ export const cases: Case[] = [{
           seen.length > 0 && seen.every((on) => !on) && result.ok === true && landed() === targets.length);
       }
     }
+  },
+}, {
+  // The window's click crosses to the main thread, so it can arrive after the run it was for has ended and the next
+  // one has begun (#309). Each run here is held open, so the click lands exactly there.
+  name: "[RUN-ORDER] a Cancel stops the run it was clicked on, never the one that began after it",
+  async run() {
+    const w = world();
+    const { api, figma, posted } = w;
+    const handler = must(figma.ui.onmessage, "figma.ui.onmessage");
+    // A real pull, after `before`: a cancel that landed there stops it at its first safe point.
+    figma.currentPage.selection = [w.fx.scrollFrame];
+    const pull = (before: () => Promise<unknown>) => async () => { await before(); return api.collectSelection({ css: false }); };
+    const pair = async (first: "ui" | "bridge", second: "ui" | "bridge"): Promise<void> => {
+      const what = `${first} run, then a queued ${second} run`;
+      posted.length = 0;
+      const a = gate(), b = gate();
+      const bBegan = gate();
+      const runA = settle(api.serializeRun(async () => { await a.p; return "A"; }, { source: first, label: "A", requestId: "late-a" }));
+      const runB = settle(api.serializeRun(pull(() => { bBegan.open(); return b.p; }), { source: second, label: "B", requestId: "late-b" }));
+      await until(() => posted.some((m) => m.type === "run-begin" && m.label === "A"));
+      const click = cancelClick(posted); // the window shows A
+      a.open();
+      await bBegan.p;
+      await handler(click);
+      const ack = posted.find((m) => m.type === "cancel-ack");
+      b.open();
+      const [ra, rb] = [await runA, await runB];
+      ok(`[RUN-ORDER] ${what}: a click on the first that arrives after the second began stops neither (${rb.err?.message ?? "ok"})`,
+        ra.v === "A" && rb.err === null && (rb.v?.screen.nodes.length ?? 0) > 0);
+      ok("[RUN-ORDER] …it is refused, naming the run that was clicked", ack?.accepted === false && ack.runId === click.runId);
+    };
+    await pair("bridge", "bridge");
+    await pair("bridge", "ui");
+    await pair("ui", "bridge");
+
+    // the control: the same second run, cancelled while the window shows it
+    for (const source of ["ui", "bridge"] as const) {
+      posted.length = 0;
+      const first = settle(api.serializeRun(async () => "A", { source, label: "A" }));
+      const second = await settle(api.serializeRun(pull(async () => { await handler(cancelClick(posted)); }), { source, label: "B" }));
+      ok(`[RUN-ORDER] a click on a ${source} run that is still executing stops it, after another run too`,
+        (await first).v === "A" && second.err?.message === "export cancelled by the designer in Figma" && posted.some((m) => m.type === "cancel-ack" && m.accepted === true));
+    }
+
+    // a click that names no run stops nothing
+    posted.length = 0;
+    const unnamed = await settle(api.serializeRun(pull(async () => { await handler({ type: "cancel" }); }), { source: "ui", label: "C" }));
+    ok("[RUN-ORDER] a cancel that names no run is refused", unnamed.err === null && posted.some((m) => m.type === "cancel-ack" && m.accepted === false));
   },
 }];

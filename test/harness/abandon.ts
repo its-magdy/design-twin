@@ -2,7 +2,7 @@
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
 import type { PostedMessage } from "../fake-figma.ts";
-import { ABANDONED, gate, settle, type Case } from "./helpers.ts";
+import { cancelClick, shownRun, ABANDONED, gate, settle, type Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
 export const cases: Case[] = [{
@@ -105,18 +105,18 @@ export const cases: Case[] = [{
       !!rD.v && rD.v.layersDoc.layers.length > 0 && rD.err === null && acks().length === 0 &&
       JSON.stringify(posted.filter((m) => m.type === "run-end")) === '[{"type":"run-end"}]');
 
-    // (e) the designer's button (no id, no scope) is unchanged — and wins over an earlier abandonment.
+    // (e) the designer's button (it names a run, not a request) stops the run — and wins over an earlier abandonment.
     // The trap sends a bridge id-cancel for the running run first, then the button's cancel.
     posted.length = 0;
     const bothTrap = { id: "p:abtrap2", name: "Trap", loadAsync: async () => {}, findAllWithCriteria: () => [],
-      get children() { void handler({ type: "cancel", id: "req-E2" }); void handler({ type: "cancel" }); return [scrollFrame]; } };
+      get children() { void handler({ type: "cancel", id: "req-E2" }); void handler(cancelClick(posted)); return [scrollFrame]; } };
     figma.root.children = [bothTrap, plainPage("p:ab2", "Two")];
     const runE2 = { source: "bridge" as const, label: "exportFull", requestId: "req-E2" };
     const rE2 = await settle(api.serializeRun(() => api.collectFull({ allPages: true, css: false }), runE2));
     // pre-change: fails on acks().length — the id-cancel also went down the button branch, so TWO acks were posted.
-    ok("[ABANDON] the button path is unchanged: exactly one ack {accepted:true,label}, CANCELLED_MESSAGE, a run-end that says cancelled — even after a bridge id-cancel",
+    ok("[ABANDON] the button path is unchanged: exactly one ack {accepted:true,label,runId}, CANCELLED_MESSAGE, a run-end that says cancelled — even after a bridge id-cancel",
       rE2.err?.message === "export cancelled by the designer in Figma" &&
-      acks().map((m) => JSON.stringify(m)).join("|") === '{"type":"cancel-ack","accepted":true,"label":"exportFull"}' &&
+      acks().map((m) => JSON.stringify(m)).join("|") === `{"type":"cancel-ack","accepted":true,"label":"exportFull","runId":${String(shownRun(posted))}}` &&
       JSON.stringify(posted.filter((m) => m.type === "run-end")) === '[{"type":"run-end","cancelled":true}]');
     // (f) a bridge run that throws anything else says so too: its error goes to the socket, never to the window.
     posted.length = 0;

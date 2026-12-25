@@ -40,7 +40,7 @@ interface FakeSocket {
 }
 interface Timer { fn: (() => void) | null; ms: number }
 interface PictureRow { name: string; before: { png?: Uint8Array; note?: string }; after: { png?: Uint8Array; note?: string } }
-interface PluginMsg { kind?: string; rows?: PictureRow[]; more?: number; drawing?: boolean; putBack?: boolean; type: string; accepted?: boolean; cancelled?: boolean; allowed?: unknown; on?: unknown; action?: unknown; index?: unknown; state?: string; note?: string; reason?: unknown; lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown; count?: number; name?: string | null; nodes?: number; page?: { index: number; of: number; name: string }; files?: unknown[]; assets?: unknown[]; summary?: string; warnings?: number }
+interface PluginMsg { kind?: string; rows?: PictureRow[]; more?: number; drawing?: boolean; putBack?: boolean; type: string; runId?: number; accepted?: boolean; cancelled?: boolean; allowed?: unknown; on?: unknown; action?: unknown; index?: unknown; state?: string; note?: string; reason?: unknown; lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown; count?: number; name?: string | null; nodes?: number; page?: { index: number; of: number; name: string }; files?: unknown[]; assets?: unknown[]; summary?: string; warnings?: number }
 
 // One plugin window: returns handles to drive it. `sockets` collects every WebSocket the script opens.
 function boot(o: { crypto?: unknown } = {}) {
@@ -498,12 +498,43 @@ console.log("a bridge pull's end:");
     w.msg({ type: "cancel-ack", accepted: false });
     return /^Nothing to cancel/.test(w.el("status").textContent);
   })());
-  check("a late Cancel that stopped the pull queued behind → that one says cancelled, not failed", (() => {
-    const { w } = pull({}, click);
-    w.msg({ type: "run-begin", source: "bridge", label: "exportNode", requestId: "p2" });
-    w.msg({ type: "cancel-ack", accepted: true, label: "exportNode" });
+  // #309: a click names the run on screen, so it can only stop that one.
+  const cancels = (w: ReturnType<typeof boot>): unknown[] => w.posted.filter((m) => m.type === "cancel").map((m) => m.runId);
+  check("Cancel names the run the window is showing, whoever started it", (() => {
+    const w = boot();
+    w.msg({ type: "run-begin", runId: 4, source: "bridge", label: "exportNode" });
+    click(w);
     w.msg({ type: "run-end", cancelled: true });
-    return /^Export cancelled — nothing was delivered/.test(w.el("status").textContent);
+    w.msg({ type: "run-begin", runId: 5, source: "ui", label: "current selection" });
+    click(w);
+    return cancels(w).join() === "4,5";
+  })());
+  for (const source of ["bridge", "ui"]) {
+    check(`a refused late Cancel leaves the next run's (${source}) button, progress and line alone, and it can still be cancelled`, (() => {
+      const w = boot();
+      w.msg({ type: "run-begin", runId: 1, source: "bridge", label: "exportNode" });
+      click(w);
+      w.msg({ type: "run-end" });
+      w.msg({ type: "run-begin", runId: 2, source, label: "exportFull" });
+      const line = w.el("status").textContent;
+      w.msg({ type: "cancel-ack", accepted: false, runId: 1 });
+      const kept = w.el("status").textContent === line && w.el("cancel").hidden === false && w.el("progress").hidden === false && w.el("run-full").disabled === true;
+      click(w);
+      const again = cancels(w).join() === "1,2" && /^Cancelling/.test(w.el("status").textContent);
+      w.msg({ type: "run-end", cancelled: true });
+      return kept && again && /^Export cancelled — nothing was delivered/.test(w.el("status").textContent);
+    })());
+  }
+  check("…also when that next run was cancelled before the refusal arrived", (() => {
+    const w = boot();
+    w.msg({ type: "run-begin", runId: 1, source: "bridge", label: "exportNode" });
+    click(w);
+    w.msg({ type: "run-end" });
+    w.msg({ type: "run-begin", runId: 2, source: "bridge", label: "exportNode" });
+    click(w);
+    w.msg({ type: "cancel-ack", accepted: false, runId: 1 });
+    w.msg({ type: "progress", runId: 2, phase: "pages", source: "bridge", label: "exportNode", nodes: 3 });
+    return /^Cancelling/.test(w.el("status").textContent) && w.el("cancel").hidden === false && w.el("cancel").disabled === true;
   })());
   check("a line something else wrote during the pull is kept", (() => {
     const r = pull({}, (w) => { w.msg({ type: "writes", applied: 1, ok: true, text: "Design Twin applied 1 edit to this file." }); });

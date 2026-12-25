@@ -204,10 +204,12 @@ figma.ui.onmessage = async (raw: unknown) => {
       // in-flight exportAsync, so the walk aborts itself at its next safe point (progress.ts
       // checkCancelled) by throwing — which is also what guarantees no partial doc is ever delivered,
       // since every caller's error path posts an error instead of files.
+      // The click names the run the window was showing; if that one has ended, or the click names none, nothing
+      // is stopped — least of all the run that began after it.
       // Acknowledged either way: a click that hit nothing (the run finished a moment earlier) must read
       // as a no-op in the UI rather than leave a Cancel button spinning forever.
-      const hit = requestCancel();
-      post({ type: "cancel-ack", accepted: !!hit, label: hit ? hit.label : null });
+      const hit = raw.runId === undefined ? null : requestCancel(raw.runId);
+      post({ type: "cancel-ack", accepted: !!hit, label: hit ? hit.label : null, ...ifDefined("runId", raw.runId) });
       break;
     }
     case "bridge": {

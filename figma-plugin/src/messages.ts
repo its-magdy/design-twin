@@ -27,11 +27,12 @@ export interface ReviewAnswerMsg { type: "review-answer"; id: string; action: "a
 // A card's Show me (`index` a line, -1 Show all): select and zoom to its layers. The window's buttons only.
 export interface ReviewShowMsg { type: "review-show"; id: string; index: number; }
 // Three meanings, one message type (main.ts `case "cancel"`):
-//   no `id`, no `scope` — the designer's Cancel button (answered with `cancel-ack`, unchanged);
+//   `runId`             — the designer's Cancel button: stop the run the window was SHOWING (its run-begin's `runId`),
+//                         and only that one; answered with `cancel-ack`, refused if that run has ended;
 //   `id`                — the bridge gave up on request <id> (relay.ts forwards the socket's
 //                         `{ type: "cancel", id }` frame); no ack;
 //   `scope: "bridge"`   — the socket closed: every bridge-sourced run is abandoned; no ack.
-export interface CancelMsg { type: "cancel"; id?: string; scope?: "bridge"; }
+export interface CancelMsg { type: "cancel"; runId?: number; id?: string; scope?: "bridge"; }
 // `args` is the bridge command's own payload, parsed JSON whose shape varies per `cmd` — `unknown`
 // until handleBridge (bridge.ts) narrows it per command.
 export interface BridgeMsg { type: "bridge"; id?: string; cmd: string; args?: unknown; }
@@ -73,9 +74,11 @@ export type Phase = "pages" | "assets" | "design-system";
 export interface ProgressPage { index: number; of: number; name: string; pageId?: string }
 /** The running counters a progress frame carries (each phase reports the ones it has). */
 export interface ProgressCounters { nodes?: number; assets?: number; components?: number }
-/** `requestId` (a bridge run whose frame carried one) lets the bridge hand the `start` frame the window's relay (relay.ts) sends
+/** `runId` is the run's own id (run.ts Run.id), which the Cancel button sends back so a click can only stop the run
+ *  the window was showing. Every run has one; the window's own exports have no `requestId`.
+ *  `requestId` (a bridge run whose frame carried one) lets the bridge hand the `start` frame the window's relay (relay.ts) sends
  *  to THAT request only, not to every request pending on the connection. */
-export interface RunBeginMsg { type: "run-begin"; source: RunSource; label: string; requestId?: string }
+export interface RunBeginMsg { type: "run-begin"; runId: number; source: RunSource; label: string; requestId?: string }
 /** `abandoned` is present (and `true`) only when the run THREW because the bridge request that asked
  *  for it was abandoned — the one case where the window has no other way to learn why a run ended (a
  *  bridge run's error goes to the socket, never to the window). `cancelled` is present when the designer's Cancel
@@ -84,6 +87,7 @@ export interface RunBeginMsg { type: "run-begin"; source: RunSource; label: stri
 export interface RunEndMsg { type: "run-end"; abandoned?: true; cancelled?: true; failed?: true }
 export interface ProgressMsg extends ProgressCounters {
   type: "progress";
+  runId: number;
   phase: Phase;
   source: RunSource;
   label: string;
@@ -115,7 +119,9 @@ export interface FilesMsg {
 export interface TokenMsg { type: "token"; token: string; }
 export interface IdentityMsg { type: "identity"; identity: unknown; }
 export interface SelectionMsg { type: "selection"; count: number; name: string | null; }
-export interface CancelAckMsg { type: "cancel-ack"; accepted: boolean; label: string | null; }
+/** The answer to a Cancel click. `runId` is the run the click named, so a refusal that arrives after the next run has
+ *  begun leaves that run's Cancel button and progress line alone. */
+export interface CancelAckMsg { type: "cancel-ack"; accepted: boolean; label: string | null; runId?: number; }
 /** The Allow edits setting as the main thread holds it (the answer to get-/set-allow-edits). */
 export interface AllowEditsMsg { type: "allow-edits"; allowed: boolean; }
 /** A write batch changed the file, or was refused (writes.ts announce): `text` is the sentence Figma's toast showed. */
