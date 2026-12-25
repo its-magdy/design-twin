@@ -142,8 +142,8 @@ if ("error" in launched) {
       const attrs = (o: Record<string, string>): string => Object.entries(o).map(([k, v]) => ` ${k}="${v}"`).join("");
       // Tailwind's compiler writes @theme's variables on :root.
       const sheet = css.replace('@import "tailwindcss";', "").replace("@theme {", ":root {");
-      await page.setContent(`<!doctype html><html${attrs(chain[0] ?? {})}><head><style>${sheet}</style></head><body>${chain.slice(1).map((a) => `<div${attrs(a)}>`).join("")}</body></html>`);
-      return await page.evaluate<string[][]>(`[document.documentElement, ...document.querySelectorAll("div")].map((el) => ${JSON.stringify(names)}.map((p) => getComputedStyle(el).getPropertyValue(p).trim()))`);
+      await page.setContent(`<!doctype html><html${attrs(chain[0] ?? {})}><head><style>${sheet}</style></head><body data-props="${names.join(" ")}">${chain.slice(1).map((a) => `<div${attrs(a)}>`).join("")}</body></html>`);
+      return await page.evaluate<string[][]>('[document.documentElement, ...document.querySelectorAll("div")].map((el) => document.body.dataset.props.split(" ").map((p) => getComputedStyle(el).getPropertyValue(p).trim()))');
     });
   } finally { await browser.close(); }
 }
