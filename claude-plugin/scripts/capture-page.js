@@ -775,7 +775,7 @@ function walkCapture(input) {
     return null;
   };
   const emptyLines = (nodes, style, range) => {
-    let on = false, done = false, ended = false, open = 0, empty = 0;
+    let on = false, done = false, ended = false, open = 0, empty = 0, last = null;
     const ink = () => {
       empty += open;
       open = 0;
@@ -793,7 +793,12 @@ function walkCapture(input) {
         if (on) {
           const white = s.getPropertyValue("white-space");
           const breaks = /pre|break-spaces/.test(white), spaces = breaks && !/pre-line|preserve-breaks/.test(white);
-          const text = v.slice(starts ? range.startOffset : 0, ends ? range.endOffset : v.length).replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+          const from = starts ? range.startOffset : 0, to = ends ? range.endOffset : v.length;
+          for (let i = to - 1; i >= from; i--) if (/[^\s\p{Default_Ignorable_Code_Point}]/u.test(v[i] || "")) {
+            last = { node: n, offset: i };
+            break;
+          }
+          const text = v.slice(from, to).replace(/\p{Default_Ignorable_Code_Point}/gu, "");
           (breaks ? text.split("\n") : [text]).forEach((line, i) => {
             if (i > 0) lineBreak();
             if (spaces ? line !== "" : /[^ \t\n\r\f]/.test(line)) ink();
@@ -812,14 +817,23 @@ function walkCapture(input) {
       for (const c of Array.from(e.childNodes)) walk(c, own2);
     };
     for (const n of nodes) walk(n, style);
-    return empty;
+    return { empty, last };
   };
-  const linesIn = (nodes, style, range, h) => {
-    const rects = range.getClientRects(), lines = linesOf(rects), empty = emptyLines(nodes, style, range);
-    const letters2 = rects[0]?.height ?? 0;
-    if (!empty || !(letters2 > 0)) return lines;
-    const pitch = parseFloat(style.getPropertyValue("line-height")) || letters2;
-    return lines + Math.min(empty, Math.max(0, Math.round((h - letters2) / pitch) + 1 - lines));
+  const linesIn = (nodes, style, range) => {
+    const lines = linesOf(range.getClientRects());
+    if (/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim())) return lines;
+    const { empty, last } = emptyLines(nodes, style, range);
+    if (!empty || !last) return lines;
+    const letter = document.createRange();
+    const at2 = (node, offset) => {
+      letter.setStart(node, offset);
+      letter.setEnd(node, offset + 1);
+      return letter.getClientRects()[0];
+    };
+    const a = at2(range.startContainer, range.startOffset), z = at2(last.node, last.offset);
+    if (!a || !z) return lines;
+    const pitch = parseFloat(style.getPropertyValue("line-height")) || z.height;
+    return lines + Math.min(empty, Math.max(0, Math.round((z.top - a.top) / pitch) + 1 - lines));
   };
   const rangeBox = (nodes, style, at2 = null, before = false) => {
     const first = nodes[0], last = nodes[nodes.length - 1];
@@ -834,7 +848,7 @@ function walkCapture(input) {
     else if (at2) range.setStart(at2.node, at2.offset);
     const r = range.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return null;
-    return { rect: pageRect(r), lines: linesIn(nodes, style, range, r.height) };
+    return { rect: pageRect(r), lines: linesIn(nodes, style, range) };
   };
   const softWraps = (nodes, style) => {
     const all = nodes.map((n) => n.textContent || "").join("");

@@ -185,6 +185,10 @@ async function cases(browser: Browser): Promise<void> {
         ["one below a glyph alone on a wrapped line", `<section style="${M}">WXYZ <i class="glyph"></i> EFGH<br><br>IJ<div>Bl</div></section>`, "WXYZ EFGH\n\nIJ", 0, 120],
         // a smaller text in a line is counted as a line of its own: the empty one is not added to that
         ["one after a line with smaller text", `<button style="${BOX}font:24px/36px Arial;width:300px">Price <span style="font-size:12px">/month</span><br><br>text</button>`, "Price /month\n\ntext", 6, 108],
+        // a padded element's box is taller than its line, a drop cap than the letters after it
+        ["one above two padded links", `<p style="font:16px/24px Arial;margin:0;width:300px">Ready?<br><br><a style="padding:12px 24px">Go</a> <a style="padding:12px 24px">More</a></p>`, "Ready?\n\nGo More", 0, 72],
+        ["one after a drop cap", `<p class="cap" style="font:16px/24px Arial;margin:0;width:300px">Wxyz abc<br><br>YZ</p>`, "Wxyz abc\n\nYZ", 0, 72],
+        ["one in vertical text: the box as it is", p("WX<br><br>YZ", "writing-mode:vertical-rl;width:auto;height:60px"), "WX\n\nYZ", 0, 60],
         // no more lines than there are: these were right before, and stay so
         ["none: a <br> alone", p("WXYZ<br>EFGH"), "WXYZ\nEFGH", 0, 48],
         ["none: a <br> at the end", p("WXYZ<br>"), "WXYZ", 0, 24],
@@ -196,7 +200,7 @@ async function cases(browser: Browser): Promise<void> {
         ["none: …with a <br> at its end", `<button style="${BOX}">WXYZ<br></button>`, "WXYZ", 48, 24],
         ["none: two lines centred by a button", `<button style="${BOX}">WX<br>YZ</button>`, "WX\nYZ", 36, 48],
       ];
-      const r = await capture(rows.map(([, html], i) => `<div style="position:absolute;left:0;top:${i * 200}px">${html}</div>`).join(""), ".glyph::before { content: '*'; }");
+      const r = await capture(rows.map(([, html], i) => `<div style="position:absolute;left:0;top:${i * 200}px">${html}</div>`).join(""), ".glyph::before { content: '*'; } .cap::first-letter { font-size: 3em; line-height: 1; float: left; }");
       for (const [i, [what, , t, y, h]] of rows.entries()) {
         const hit = all(r).find((q) => q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 && (q.n.text ?? "").replace(/[ \u00a0]+/g, "") === t.replace(/[ \u00a0]+/g, ""));
         const got = [hit?.y === null || hit?.y === undefined ? null : hit.y - i * 200, hit?.n.box?.h];
