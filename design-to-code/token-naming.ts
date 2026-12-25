@@ -190,12 +190,11 @@ function tokenCandidates(codeToken: string): string[] {
 /** Is `declared` (a name a line of code declares) the definition of the token `codeToken` names? Exactly — after
  *  normalising both sides (`--color-x`, `var(--x)`, `bg-x`, the `figma-` prefix, a key tag all reduce to the same core) —
  *  never by substring: with tokens `input` and `border`, `border-color:` is a CSS property, not either token's
- *  definition. In a stylesheet only a custom property (`--x:`) or a Sass or Less variable (`$x:`, `@x:`) declares a token. `enclosing` gives the heads of the
+ *  definition. In a stylesheet only a custom property (`--x:`) declares a token. `enclosing` gives the heads of the
  *  blocks around the declaration (code-scanner.ts enclosingHeads): a qualified native reference's member counts only
  *  inside a block that names its container, with only value blocks between them (never a function's body). */
 export function namesToken(declared: string, codeToken: string, opts: { stylesheet: boolean; enclosing?: () => readonly string[] }): boolean {
-  if (opts.stylesheet && !/^(?:--|[$@])/.test(declared)) return false;
-  if (/^[$@]/.test(declared)) declared = declared.slice(1);
+  if (opts.stylesheet && !declared.startsWith("--")) return false;
   const exact = alnumKey(declared), core = tokenCore(declared);
   if (!exact) return false;
   const same = (c: string): boolean => exact === alnumKey(c) || (!!core && core === tokenCore(c));

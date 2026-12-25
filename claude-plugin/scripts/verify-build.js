@@ -2339,8 +2339,7 @@ function tokenCandidates(codeToken) {
   return [...new Set(out)];
 }
 function namesToken(declared, codeToken, opts) {
-  if (opts.stylesheet && !/^(?:--|[$@])/.test(declared)) return false;
-  if (/^[$@]/.test(declared)) declared = declared.slice(1);
+  if (opts.stylesheet && !declared.startsWith("--")) return false;
   const exact = alnumKey(declared), core = tokenCore(declared);
   if (!exact) return false;
   const same = (c) => exact === alnumKey(c) || !!core && core === tokenCore(c);
@@ -2454,7 +2453,7 @@ function inArbitraryValue(text, index) {
 }
 function featureQueries(text) {
   const out = [];
-  for (const m of text.matchAll(/@supports\b[^{;]*|\bsupports-\[[^\s\]]*|\bCSS\.supports\(/g)) {
+  for (const m of text.matchAll(/@supports\b[^{;]{0,500}(?=\{)|\bsupports-\[[^\s\]]*|\bCSS\.supports\(/g)) {
     let end = m.index + m[0].length;
     if (m[0].endsWith("supports(") && m[0].startsWith("CSS")) for (let depth = 1; end < Math.min(text.length, m.index + 500) && depth > 0; end++) depth += text.charAt(end) === "(" ? 1 : text.charAt(end) === ")" ? -1 : 0;
     out.push([m.index, end]);
@@ -2468,7 +2467,7 @@ function colorHits(text) {
   };
   for (const m of text.matchAll(/(?<!&|url\(["']?)#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?:\b|(?=_))/gi))
     if (text.charAt(m.index + m[0].length) !== "_" || inArbitraryValue(text, m.index)) add(colorKey(m[1]), m[0], m.index);
-  for (const m of text.matchAll(/(?<!(?:(?<!&)&|(?<!\|)\||[*^%]|\b(?:and|x?or))\s*)\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b(?!\s*(?:&(?!&)|\|(?!\|)|[*^%]|>>|<<|(?:and|x?or|sh[lr]|ushr)\b))/g)) {
+  for (const m of text.matchAll(/(?<!(?:(?<!&)&|[*^%]|\b(?:and|xor))\s*)\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b(?!\s*(?:&(?!&)|[*^%]|>>|<<|(?:and|xor|sh[lr]|ushr)\b))/g)) {
     const g = m[1];
     if (g === void 0) continue;
     const h = g.toLowerCase();
@@ -2530,7 +2529,10 @@ function arbitraryPx(source) {
   }
   return found;
 }
-var DECLARATION = /(^|[\s;{,("'`]|\[(?=--))(--[\w-]+|[\w$@][\w$-]*)["'`]?\s*[:=]\s*(?:[^;,}\n]*|["'`]?light-dark\([^;}\n]*)$/;
+var DECLARATION = /(^|[\s;{,(])(--[\w-]+|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$/;
+var QUOTED_KEY = /^\s*(["'])([\w$-]+)\1\s*:\s*["'`]?[^;,}\n"'`[\]]*$/;
+var SASS_VARIABLE = /^[$@]([\w-]+)\s*:[^;,}\n]*$/;
+var INLINE_PROPERTY = /(?:^|[\s;{,("'`[])(--[\w-]+)(?:["'`]\s*:\s*["'`]?|\s*:\s*)(?:[^;,}\n"'`\]]*|light-dark\((?:[^();}\n"'`]|\([^()\n]*\))*)$/;
 var CLOSER = { "(": ")", "[": "]", "{": "}" };
 var blockCache = /* @__PURE__ */ new Map();
 function blocksOf(text) {
@@ -2582,14 +2584,17 @@ function blocksOf(text) {
 var enclosingHeads = (text, index) => blocksOf(text).filter((b) => b.open < index && index <= b.close).sort((a, b) => a.open - b.open).map((b) => b.head);
 function isDefinitionAt(file, index, codeToken) {
   let lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
-  if (lineStart > 0 && /^\s*["'`]?$/.test(file.text.slice(lineStart, index)) && /[:=]\s*$/.test(file.text.slice(Math.max(0, lineStart - 80), lineStart))) lineStart = file.text.lastIndexOf("\n", lineStart - 2) + 1;
-  const prop = file.text.lastIndexOf("--", index - 1);
-  const starts = [lineStart, file.text.lastIndexOf("{", index - 1) + 1, /[\s;{,("'`[]/.test(file.text.charAt(prop - 1)) ? prop : -1];
-  return starts.some((start) => {
-    if (start < lineStart) return false;
-    const m = DECLARATION.exec(file.text.slice(start, index));
-    return !!m && namesToken(m[2] ?? "", codeToken, { stylesheet: isStylesheet(file.rel), enclosing: () => enclosingHeads(file.text, start + m.index + (m[1] ?? "").length) });
-  });
+  if (lineStart > 0 && /^\s*["'`]?$/.test(file.text.slice(lineStart, index))) {
+    const above = file.text.lastIndexOf("\n", lineStart - 2) + 1;
+    if (/^[^?]*[:=]\s*$/.test(file.text.slice(above, lineStart))) lineStart = above;
+  }
+  const before = file.text.slice(lineStart, index), stylesheet = isStylesheet(file.rel);
+  const names = (name, at) => name !== void 0 && namesToken(name, codeToken, { stylesheet, enclosing: () => enclosingHeads(file.text, lineStart + at) });
+  const m = DECLARATION.exec(before);
+  if (m && names(m[2], m.index + (m[1] ?? "").length)) return true;
+  if (names(INLINE_PROPERTY.exec(before)?.[1], 0)) return true;
+  const sass = stylesheet ? SASS_VARIABLE.exec(before)?.[1] : void 0;
+  return sass !== void 0 ? names("--" + sass, 0) : !stylesheet && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
 var isUse = (file, index, codeTokens) => !codeTokens.some((t) => isDefinitionAt(file, index, t));
 function literalUses(code, literal, codeTokens, exempt = []) {
