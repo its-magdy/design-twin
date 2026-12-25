@@ -193,6 +193,17 @@ console.log("\ntypes and values:");
   check("an sRGB component outside 0 to 1 is unmapped, saying why, and the rest is seeded", [[1.2, 0, 0], [0, -0.2, 0], [0, 0, 255], [1.01, 0, 0]].every((c) => { const r = srgb(c); return rowOf(r, "c") === undefined && /components must be three numbers from 0 to 1/.test(reasonOf(r, "c")) && rowOf(r, "ok") !== undefined; }));
   check("…with a hex beside it too, as an alpha outside 0 to 1 is", /components must be/.test(reasonOf(srgb([1.2, 0, 0], { hex: "#ff0000" }), "c")) && /alpha must be a number from 0 to 1/.test(reasonOf(srgb([1, 0, 0], { alpha: 1.2, hex: "#ff0000" }), "c")));
   check("…a rounding error outside it, the ends and `none` are seeded", rowOf(srgb([1.0000001, -1e-7, 0]), "c")?.[2] === "#ff0000" && rowOf(srgb([1.0005, 0, 1]), "c")?.[2] === "#ff00ff" && rowOf(srgb([0, 1, "none"]), "c")?.[2] === "#00ff00");
+  // #393: a dimension written as a string. The old pattern split the digits, and the white space, in many ways (2.5 s for 20,000 digits, and it grows with the square).
+  const dim = (v: string): SeedOutcome => seedFromDtcg({ d: { $type: "dimension", $value: v }, ok: { $type: "number", $value: 1 } });
+  const DIMS: Array<[string, number]> = [["5.", 5], ["5.px", 5], [".5", 0.5], ["-.5rem", -8], ["-1.5rem", -24], ["12px", 12], ["  12 px  ", 12], ["\t2\n em\u00a0", 32], ["\ufeff007.50", 7.5], ["-0.25", -0.25]];
+  check(`a dimension written as a string (${DIMS.map(([v]) => JSON.stringify(rowOf(dim(v), "d")?.[2])).join(" ")})`, DIMS.every(([v, px]) => rowOf(dim(v), "d")?.[2] === px));
+  check("…and what is none", ["", " ", ".", "-", "-.", "- 5", "+5", "5..", "1.2.3", "1 2", "5 p x", "5PX", "5pxx", "px", "5%", "1e3"].every((v) => /not a dimension/.test(reasonOf(dim(v), "d"))));
+  const LONG: Array<[string, string]> = [["digits", "1".repeat(50_000) + "x"], ["white space", "5" + " ".repeat(200_000) + "x"], ["decimals", "1." + "1".repeat(50_000) + "x"], ["leading white space", " ".repeat(200_000) + "x"]];
+  for (const [what, v] of LONG) {
+    const t = performance.now();
+    const bad = /not a dimension/.test(reasonOf(dim(v), "d")), took = Math.round(performance.now() - t);
+    check(`a bad dimension of long ${what} is read in linear time (${took} ms)`, bad && took < 1000);
+  }
   check("a numeric opacity goes into the alpha; one that is a reference is unmapped", rowOf(o, "color/faded")?.[2] === "#00000080" && /opacity is a reference/.test(reasonOf(o, "color/fadedRef")));
   check("a value that is not a colour is unmapped", /not a colour/.test(reasonOf(o, "color/bad")));
   check("dimensions: px as is, rem and em × 16, another unit unmapped", rowOf(o, "size/px")?.[2] === 4 && rowOf(o, "size/rem")?.[2] === 24 && rowOf(o, "size/str")?.[2] === 32 && /'pt'/.test(reasonOf(o, "size/pt")));

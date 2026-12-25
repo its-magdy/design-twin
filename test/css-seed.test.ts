@@ -45,6 +45,13 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
     same(["oklch(62.8% 0.2577 29.23)", "oklab(1 0 0)", "oklch(0 0 0)", "oklch(100% 0 0 / 50%)"].map(colOf), ["#ff0000", "#ffffff", "#000000", "#ffffff80"]));
   const p3 = cssColor("oklch(0.7 0.4 150)");
   check("an oklch colour outside sRGB is clipped, and said", p3 !== null && "hex" in p3 && /outside sRGB; it was clipped/.test(p3.note ?? ""));
+  // #393: so is a color(srgb …) one.
+  const wide = css(":root { --hot: color(srgb 1.2 0 0); --neg: color(srgb 0 -20% 1 / 50%); --in: color(srgb 1 0.5 0) } .dark { --in: color(srgb 0 0 101%) }");
+  check(`a color(srgb …) colour outside 0 to 1 is clipped, and said in partly, in a mode too (${partOf(wide, "hot")})`, clean(wide) && rowOf(wide, "hot")?.[2] === "#ff0000" && rowOf(wide, "neg")?.[2] === "#0000ff80"
+    && ["hot", "neg", "in"].every((n) => /its color\(srgb …\) colour is outside sRGB; it was clipped/.test(partOf(wide, n))));
+  const NEAR = ["color(srgb 1 0 0)", "color(srgb 100% 0% none)", "color(srgb 1.0000001 -1e-7 0)", "color(srgb 1.0019 -0.0019 0)", "color(srgb 1 0 0 / 1.5)"];
+  check("…one in range, or a rounding error past it, has no note (an alpha past 1 is clamped, CSS's own rule)", NEAR.every((v) => { const c = cssColor(v); return c !== null && "hex" in c && c.hex === "#ff0000" && c.note === undefined; }));
+  check("…nor has rgb(), whose channels CSS clamps; a channel that is no number is still no colour", same(cssColor("rgb(300 -5 0)"), { hex: "#ff0000" }) && ["color(srgb 2 x 0)", "color(srgb 1e999 0 0)"].every((v) => /not a colour/.test(colOf(v))));
   check("color(srgb …), named colours and transparent", same(["color(srgb 1 0 0)", "color(srgb 0 0 1 / 50%)", "rebeccapurple", "White", "transparent"].map(colOf), ["#ff0000", "#0000ff80", "#663399", "#ffffff", "#00000000"]));
   const badColors: Array<[string, RegExp]> = [
     ["lab(50% 40 59)", /lab\(\) colour \(a Figma variable holds sRGB/], ["color(display-p3 1 0 0)", /color\(display-p3 …\) colour/], ["color-mix(in srgb, red, blue)", /color-mix\(\) is worked out/],
@@ -310,6 +317,14 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const t2 = Date.now();
   cssTokenValue("1".repeat(32000) + "?");
   check(`a long bad number is read in linear time (${Date.now() - t2} ms)`, Date.now() - t2 < 200);
+  // #393: escaped quotes outside a string start none, so the scan does not run to the end from each (1.5 s for 4,000 of them before, and it grew with the square).
+  const quotes = ('\\"' + " ".repeat(16)).repeat(20_000);
+  const t8 = Date.now();
+  const quoted = cssTokenValue(quotes);
+  check(`many escaped quotes outside a string are read in linear time (${Date.now() - t8} ms)`, Date.now() - t8 < 1500 && "bad" in quoted && /several parts/.test(quoted.bad));
+  const why = (v: string): string => { const c = cssTokenValue(v); return "bad" in c ? c.bad : ""; };
+  check("a {} or a var() in a string is text, with an escaped quote or the other quote in it", ['"a {b} \\" var(--x) {"', "'it\\'s {b} \" var(--x)'", '"a\\\\"'].every((v) => { const c = cssTokenValue(v); return "type" in c && c.type === "string"; }));
+  check("…and outside one it is not, after an escaped backslash or between two escaped quotes", /\{\} block/.test(why('"a\\\\" {b} "c"')) && /mixes var\(\)/.test(why("'a' var(--x) 'b'")) && /\{\} block/.test(why('\\" {b} \\"')));
   // #290: long white space in a value. A pattern that tries each space takes about 10 s for the first one; the limit is far from that and from the fix.
   const gap = " ".repeat(200_000);
   const t6 = Date.now();
