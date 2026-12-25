@@ -492,15 +492,15 @@ function isMeasuredCore(x) {
   return isJsonObject(x) && optArrayOf(x.nodes, (n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.components, anyObject) && optArrayOf(x.interactions, anyObject) && (x.artifacts === void 0 || Array.isArray(x.artifacts)) && optStr(x.mode) && optStr(x.expectationSha256);
 }
 function isVerifyMeasured(x) {
-  return isMeasuredCore(x) && MEASURED_EXTRAS.every(([k, ok]) => x[k] === void 0 || ok(x[k])) && (x.nodes === void 0 || Array.isArray(x.nodes) && x.nodes.every((n) => !isJsonObject(n) || n.unmeasured === void 0 || isReasonMap(n.unmeasured)));
+  return isMeasuredCore(x) && MEASURED_EXTRAS.every(([k, ok2]) => x[k] === void 0 || ok2(x[k])) && (x.nodes === void 0 || Array.isArray(x.nodes) && x.nodes.every((n) => !isJsonObject(n) || n.unmeasured === void 0 || isReasonMap(n.unmeasured)));
 }
 function readableMeasured(x) {
   if (!isMeasuredCore(x)) return null;
   const copy = { ...x };
   const notes = [];
   const dropped = [];
-  for (const [k, ok, what] of MEASURED_EXTRAS) {
-    if (copy[k] !== void 0 && !ok(copy[k])) {
+  for (const [k, ok2, what] of MEASURED_EXTRAS) {
+    if (copy[k] !== void 0 && !ok2(copy[k])) {
       notes.push(`measured.${k} is not ${what}; ignored`);
       dropped.push(k);
       delete copy[k];
@@ -568,8 +568,8 @@ function parsePlan(x) {
 }
 var recIsCount = (x) => typeof x === "number" && Number.isFinite(x);
 var recIsStr = (v) => typeof v === "string";
-var recNeed = (ok) => ({ need: true, ok });
-var recOpt = (ok) => ({ need: false, ok });
+var recNeed = (ok2) => ({ need: true, ok: ok2 });
+var recOpt = (ok2) => ({ need: false, ok: ok2 });
 var recClosed = (o, at, fields) => {
   const out = Object.keys(o).filter((k) => !Object.hasOwn(fields, k)).map((k) => `${at}${k}`);
   for (const [k, f] of Object.entries(fields)) if (o[k] === void 0 ? f.need : !f.ok(o[k])) out.push(`${at}${k}`);
@@ -969,11 +969,11 @@ function badShortWords(args, options) {
       continue;
     }
     if (!/^-[^-]/.test(a)) continue;
-    let ok = true;
+    let ok2 = true;
     for (const [i, c] of [...a.slice(1)].entries()) {
       const type = shorts.get(c);
       if (type === void 0) {
-        ok = false;
+        ok2 = false;
         break;
       }
       if (type === "string") {
@@ -981,7 +981,7 @@ function badShortWords(args, options) {
         break;
       }
     }
-    if (!ok) bad.push(a);
+    if (!ok2) bad.push(a);
   }
   return bad;
 }
@@ -2099,7 +2099,9 @@ var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+
 var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
 var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
 var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var ok = (name, third) => new RegExp(`^${name}\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${third})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var OKLAB = ok("oklab", CH_OR_NONE);
+var OKLCH = ok("oklch", `${HUE}|none`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
 var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
@@ -2128,15 +2130,15 @@ function parseCssColor(v) {
     const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
-  const ok = OK.exec(t);
-  if (ok) {
-    const L = comp(ok[2], 1);
+  const lab = OKLAB.exec(t), okv = lab ?? OKLCH.exec(t);
+  if (okv) {
+    const L = clamp(comp(okv[1], 1), 1);
     let a, b;
-    if (ok[1] === "oklab") {
-      a = comp(ok[3], 0.4);
-      b = comp(ok[4], 0.4);
+    if (lab) {
+      a = comp(okv[2], 0.4);
+      b = comp(okv[3], 0.4);
     } else {
-      const C = comp(ok[3], 0.4), h = comp(ok[4], 1) * Math.PI / 180;
+      const C = Math.max(0, comp(okv[2], 0.4)), h = degreesOf(okv[3]) * Math.PI / 180;
       a = C * Math.cos(h);
       b = C * Math.sin(h);
     }
@@ -2146,7 +2148,7 @@ function parseCssColor(v) {
       r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
       g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
       b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
-      a: alphaOf(ok[5])
+      a: alphaOf(okv[4])
     };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
@@ -7254,18 +7256,18 @@ function compareCopy(cx, n) {
   }
 }
 function viewportOf(measured) {
-  const ok = (w, h) => num(w) && num(h) && w > 0 && h > 0 ? { w, h } : null;
+  const ok2 = (w, h) => num(w) && num(h) && w > 0 && h > 0 ? { w, h } : null;
   const page = measured.page;
   if (isPageOverflow(page)) {
-    const v = ok(page.viewport.w, page.viewport.h);
+    const v = ok2(page.viewport.w, page.viewport.h);
     if (v) return v;
   }
   const vp = measured.viewport;
   if (typeof vp === "string") {
     const m = /^(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)$/.exec(vp.trim());
-    return m ? ok(Number(m[1]), Number(m[2])) : null;
+    return m ? ok2(Number(m[1]), Number(m[2])) : null;
   }
-  return isJsonObject(vp) ? ok(vp.w ?? vp.width, vp.h ?? vp.height) : null;
+  return isJsonObject(vp) ? ok2(vp.w ?? vp.width, vp.h ?? vp.height) : null;
 }
 function checkPlacement(cx, n) {
   const { frameOf, deltas, placementGaps, probeFrames, multiFrame, measured } = cx;

@@ -365,6 +365,20 @@ list of merged PRs.
   - A code token written in `hsl()` joins the Figma token of the same value in the plan.
   - `seedTokens` rounds an `hsl()` channel halfway between two steps up, as browsers do. `hsl(0 75% 40%)` is `#b31a1a`;
     it was `#b31919`.
+- The build check finds raw colours it used to pass, where the plan resolved the colour to a token (#405):
+  - A token's definition no longer hides another spelling of its colour. With `--brand: #ff0000` in a token file,
+    `rgb(255 0 0)` or `#FF0000` in a component now blocks. Each spelling is reported on its own, so one that must stay
+    needs its own `allowedLiterals` entry, unless the entry's value is the plan row's.
+  - Tailwind's underscores are read as spaces: `bg-[rgb(255_0_0)]`, `bg-[linear-gradient(#ff0000_0%,…)]`.
+  - `oklch()`, `oklab()` and `color(srgb …)` are looked for. The hue of `oklch()` can have an angle unit (`29deg`),
+    here and wherever a CSS colour is read; a percentage hue, which CSS does not allow, is no longer read.
+  - A colour function written over several lines is found.
+  - A call to another function, such as `custom-hsl(…)` or `my_rgb(…)`, is no longer taken for a colour, nor is an HTML
+    character such as `&#169;`, a fragment (`url(#fade)`), a bit mask (`n & 0xffffff`) or a colour in an `@supports`
+    condition.
+  - More ways to define a token are recognised: a quoted key that starts its line (`'brand-600':
+    '#ff0000'`), a top-level Sass or Less variable, a custom property in a `style` attribute or a Tailwind class, a value
+    on the line below its name, and `light-dark(…)`.
 - Docs that no longer matched the code: `dtwin doctor` asks Claude Code's MCP server about the plugin when it can reach
   it, a custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows
   are left out of the generated CSS and Tailwind files while a native file has those its platform can hold, and the

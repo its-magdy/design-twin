@@ -56,7 +56,9 @@ var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+
 var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
 var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
 var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var OK = new RegExp(`^(oklab|oklch)\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var ok = (name, third) => new RegExp(`^${name}\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${third})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var OKLAB = ok("oklab", CH_OR_NONE);
+var OKLCH = ok("oklch", `${HUE}|none`);
 var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
 var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
 var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
@@ -85,15 +87,15 @@ function parseCssColor(v) {
     const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
-  const ok = OK.exec(t);
-  if (ok) {
-    const L = comp(ok[2], 1);
+  const lab = OKLAB.exec(t), okv = lab ?? OKLCH.exec(t);
+  if (okv) {
+    const L = clamp(comp(okv[1], 1), 1);
     let a, b;
-    if (ok[1] === "oklab") {
-      a = comp(ok[3], 0.4);
-      b = comp(ok[4], 0.4);
+    if (lab) {
+      a = comp(okv[2], 0.4);
+      b = comp(okv[3], 0.4);
     } else {
-      const C = comp(ok[3], 0.4), h = comp(ok[4], 1) * Math.PI / 180;
+      const C = Math.max(0, comp(okv[2], 0.4)), h = degreesOf(okv[3]) * Math.PI / 180;
       a = C * Math.cos(h);
       b = C * Math.sin(h);
     }
@@ -103,7 +105,7 @@ function parseCssColor(v) {
       r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
       g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
       b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
-      a: alphaOf(ok[5])
+      a: alphaOf(okv[4])
     };
     return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
   }
@@ -582,7 +584,7 @@ function isMeasuredCore(x) {
   return isJsonObject(x) && optArrayOf(x.nodes, (n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.components, anyObject) && optArrayOf(x.interactions, anyObject) && (x.artifacts === void 0 || Array.isArray(x.artifacts)) && optStr(x.mode) && optStr(x.expectationSha256);
 }
 function isVerifyMeasured(x) {
-  return isMeasuredCore(x) && MEASURED_EXTRAS.every(([k, ok]) => x[k] === void 0 || ok(x[k])) && (x.nodes === void 0 || Array.isArray(x.nodes) && x.nodes.every((n) => !isJsonObject(n) || n.unmeasured === void 0 || isReasonMap(n.unmeasured)));
+  return isMeasuredCore(x) && MEASURED_EXTRAS.every(([k, ok2]) => x[k] === void 0 || ok2(x[k])) && (x.nodes === void 0 || Array.isArray(x.nodes) && x.nodes.every((n) => !isJsonObject(n) || n.unmeasured === void 0 || isReasonMap(n.unmeasured)));
 }
 isVerifyMeasured.expected = "probe measurements: an object whose `nodes` (each {nodeId, styles}), `components`, `interactions` and `artifacts`, when present, are arrays";
 function isEvidence(x) {
@@ -634,8 +636,8 @@ function parsePlan(x) {
 }
 var recIsCount = (x) => typeof x === "number" && Number.isFinite(x);
 var recIsStr = (v) => typeof v === "string";
-var recNeed = (ok) => ({ need: true, ok });
-var recOpt = (ok) => ({ need: false, ok });
+var recNeed = (ok2) => ({ need: true, ok: ok2 });
+var recOpt = (ok2) => ({ need: false, ok: ok2 });
 var recClosed = (o, at, fields) => {
   const out = Object.keys(o).filter((k) => !Object.hasOwn(fields, k)).map((k) => `${at}${k}`);
   for (const [k, f] of Object.entries(fields)) if (o[k] === void 0 ? f.need : !f.ok(o[k])) out.push(`${at}${k}`);
@@ -1432,11 +1434,11 @@ function badShortWords(args, options) {
       continue;
     }
     if (!/^-[^-]/.test(a)) continue;
-    let ok = true;
+    let ok2 = true;
     for (const [i, c] of [...a.slice(1)].entries()) {
       const type = shorts.get(c);
       if (type === void 0) {
-        ok = false;
+        ok2 = false;
         break;
       }
       if (type === "string") {
@@ -1444,7 +1446,7 @@ function badShortWords(args, options) {
         break;
       }
     }
-    if (!ok) bad.push(a);
+    if (!ok2) bad.push(a);
   }
   return bad;
 }
@@ -2438,27 +2440,56 @@ function scanText(rel, text) {
   return out;
 }
 var codeOf = (files) => files.filter((f) => isSourceFile(f.rel)).map((f) => ({ rel: f.rel, text: scanText(f.rel, f.text) }));
-function colorLiterals(source) {
-  const found = /* @__PURE__ */ new Map();
-  const add = (h, lit) => {
-    if (h && !found.has(h)) found.set(h, lit);
+function inArbitraryValue(text, index) {
+  let closed = 0;
+  for (let i = index - 1; i >= Math.max(0, index - 2e3); i--) {
+    const c = text.charAt(i);
+    if (/\s/.test(c)) return false;
+    if (c === "]") closed++;
+    else if (c === "[" && closed > 0) closed--;
+    else if (c === "[") return text.charAt(i - 1) === "-" || /["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=") || !/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index));
+  }
+  return false;
+}
+function featureQueries(text) {
+  const out = [];
+  const closed = (open) => {
+    let end = open, depth = 0;
+    do {
+      const c = text.charAt(end++);
+      depth += c === "(" ? 1 : c === ")" ? -1 : 0;
+    } while (depth > 0 && end < Math.min(text.length, open + 500));
+    return end;
   };
-  for (const m of source.matchAll(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b/g)) add(colorKey(m[1]), m[0]);
-  for (const m of source.matchAll(/\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b/g)) {
+  for (const m of text.matchAll(/@supports\b|\bsupports-\[[^\s\]]*|\bCSS\.supports(?=\()/g)) {
+    let end = m.index + m[0].length;
+    if (m[0].startsWith("CSS")) end = closed(end);
+    else if (m[0].startsWith("@")) for (let t; t = /^\s*(?:(?:not|and|or)\b\s*)*[\w-]*\(/.exec(text.slice(end, end + 100)); ) end = closed(end + t[0].length - 1);
+    out.push([m.index, end]);
+  }
+  return out;
+}
+function colorHits(text) {
+  const hits = [];
+  const add = (key, literal, index) => {
+    if (key) hits.push({ key, literal, index });
+  };
+  for (const m of text.matchAll(/(?<!&|url\(["']?)#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?:\b|(?=_))/gi))
+    if (text.charAt(m.index + m[0].length) !== "_" || inArbitraryValue(text, m.index)) add(colorKey(m[1]), m[0], m.index);
+  for (const m of text.matchAll(/(?<!(?:(?<!&)&|[*^%]|\b(?:and|xor))[^\S\n]*)\b0x([0-9a-fA-F]{8}|[0-9a-fA-F]{6})\b(?![^\S\n]*(?:&(?!&)|[*^%]|>>|<<|(?:and|xor|sh[lr]|ushr)\b))/g)) {
     const g = m[1];
     if (g === void 0) continue;
     const h = g.toLowerCase();
-    add("#" + (h.length === 8 ? h.slice(2) + h.slice(0, 2) : h + "ff"), m[0]);
+    add("#" + (h.length === 8 ? h.slice(2) + h.slice(0, 2) : h + "ff"), m[0], m.index);
   }
-  for (const m of source.matchAll(/rgba?\([^()]*\)/g)) {
-    const c = parseCssColor(m[0]);
-    if (c) add(colorKey(formatHex(c)), m[0]);
+  for (const m of text.matchAll(/(?:(?<![a-z0-9-])|(?<=\\[nrt]))(?:rgba?|hsla?|oklab|oklch|color)\([^()]*\)/gi)) {
+    const spaced = m[0].includes("_"), after = text.charAt(m.index - 1) === "_";
+    if ((spaced || after) && !inArbitraryValue(text, m.index)) continue;
+    const c = parseCssColor(spaced ? m[0].replaceAll("_", " ") : m[0]);
+    if (c) add(colorKey(formatHex(c)), m[0].replace(/\s*\n\s*/g, " "), m.index);
   }
-  for (const m of source.matchAll(/(?<![a-z0-9-])hsla?\([^()]*\)/gi)) {
-    const c = parseCssColor(m[0]);
-    if (c) add(colorKey(formatHex(c)), m[0]);
-  }
-  return found;
+  const asked = featureQueries(text);
+  return hits.filter((h) => !asked.some(([start, end]) => start <= h.index && h.index < end)).sort((a, b) => a.index - b.index);
 }
 var UTILITY_KIND = [
   [/^rounded(-[a-z]+)?$/, "radius"],
@@ -2508,6 +2539,9 @@ function arbitraryPx(source) {
   return found;
 }
 var DECLARATION = /(^|[\s;{,(])(--[\w-]+|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$/;
+var QUOTED_KEY = /^\s*(["'])([\w$-]+)\1\s*:\s*["'`]?[^;,}\n"'`[\]]*$/;
+var SASS_VARIABLE = /^[$@]([\w-]+)\s*:[^;,}\n]*$/;
+var INLINE_PROPERTY = /(?:^|[\s;{,("'`[])(--[\w-]+)(?:["'`]\s*:\s*["'`]?|\s*:\s*)(?:[^;,}\n"'`\]]*|light-dark\((?:[^();}\n"'`]|\([^()\n]*\))*)$/;
 var CLOSER = { "(": ")", "[": "]", "{": "}" };
 var blockCache = /* @__PURE__ */ new Map();
 function blocksOf(text) {
@@ -2558,39 +2592,46 @@ function blocksOf(text) {
 }
 var enclosingHeads = (text, index) => blocksOf(text).filter((b) => b.open < index && index <= b.close).sort((a, b) => a.open - b.open).map((b) => b.head);
 function isDefinitionAt(file, index, codeToken) {
-  const lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
-  const m = DECLARATION.exec(file.text.slice(lineStart, index));
-  const at = m ? lineStart + m.index + (m[1] ?? "").length : index;
-  return !!m && namesToken(m[2] ?? "", codeToken, { stylesheet: isStylesheet(file.rel), enclosing: () => enclosingHeads(file.text, at) });
-}
-function definesAny(file, lineStart, line, literal, codeTokens) {
-  let at = line.indexOf(literal);
-  if (at === -1) return false;
-  while (at !== -1) {
-    const index = lineStart + at;
-    if (!codeTokens.some((t) => isDefinitionAt(file, index, t))) return false;
-    at = line.indexOf(literal, at + literal.length);
+  let lineStart = file.text.lastIndexOf("\n", index - 1) + 1;
+  const inTernary = (start) => /\?\s*$/.test(file.text.slice(Math.max(0, start - 200), start));
+  if (lineStart > 0 && /^\s*["'`]?$/.test(file.text.slice(lineStart, index))) {
+    const above = file.text.lastIndexOf("\n", lineStart - 2) + 1;
+    if (/^[^?]*[:=]\s*$/.test(file.text.slice(above, lineStart)) && !inTernary(above)) lineStart = above;
   }
-  return true;
+  const before = file.text.slice(lineStart, index), stylesheet = isStylesheet(file.rel);
+  const names = (name, at) => name !== void 0 && namesToken(name, codeToken, { stylesheet, enclosing: () => enclosingHeads(file.text, lineStart + at) });
+  const m = DECLARATION.exec(before);
+  if (m && names(m[2], m.index + (m[1] ?? "").length)) return true;
+  if (names(INLINE_PROPERTY.exec(before)?.[1], 0)) return true;
+  const sass = stylesheet ? SASS_VARIABLE.exec(before)?.[1] : void 0;
+  return sass !== void 0 ? names("--" + sass, 0) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
+var isUse = (file, index, codeTokens) => !codeTokens.some((t) => isDefinitionAt(file, index, t));
 function literalUses(code, literal, codeTokens, exempt = []) {
   let found = false;
   const usedIn = [];
   if (!literal) return { found, usedIn };
   for (const f of code) {
-    if (!f.text.includes(literal)) continue;
+    let at = f.text.indexOf(literal);
+    if (at === -1) continue;
     found = true;
     if (exempt.includes(f.rel)) continue;
-    let lineStart = 0;
-    for (const line of f.text.split("\n")) {
-      if (line.includes(literal) && !definesAny(f, lineStart, line, literal, codeTokens)) {
-        usedIn.push(f.rel);
-        break;
-      }
-      lineStart += line.length + 1;
-    }
+    while (at !== -1 && !isUse(f, at, codeTokens)) at = f.text.indexOf(literal, at + literal.length);
+    if (at !== -1) usedIn.push(f.rel);
   }
   return { found, usedIn };
+}
+function colorUses(code, codeTokensOf, exempt = []) {
+  const uses = /* @__PURE__ */ new Map();
+  const tokens = /* @__PURE__ */ new Map();
+  for (const f of code) {
+    if (exempt.includes(f.rel)) continue;
+    for (const { key, literal, index } of colorHits(f.text)) {
+      if (uses.get(key)?.get(literal)?.includes(f.rel) || !isUse(f, index, getOrInit(tokens, key, () => codeTokensOf(key)))) continue;
+      getOrInit(getOrInit(uses, key, () => /* @__PURE__ */ new Map()), literal, () => []).push(f.rel);
+    }
+  }
+  return uses;
 }
 function declaredCustomProps(files) {
   const out = /* @__PURE__ */ new Set();
@@ -4619,20 +4660,19 @@ function checkPlan({ plan, file }, cwd, opts) {
     const l = [...names].map(([n, v]) => `'${n}' (${String(v)})`).join(" and ");
     warnings.push(`code token '${c}' is mapped from ${names.size} DIFFERENT Figma tokens \u2014 ${l}. They may share a value in the exported mode, but they are separate tokens and will diverge in another mode/theme; give each its own code token named after its own Figma name (or, if sharing is deliberate, add "acknowledged": "<why>" to the row that shares it)`);
   }
-  const colors = colorLiterals(source);
+  const colors = colorUses(code, colourTokensOf, allowedFiles);
   const colourHits = /* @__PURE__ */ new Map();
   for (const row of live) {
     if (!hasToken(row) || String(row.kind).toLowerCase() !== "color") continue;
     const h = colorKey(row.value);
-    const lit = h && colors.get(h);
-    if (!h || !lit || isAllowed(row, lit)) continue;
-    const e = getOrInit(colourHits, lit, () => ({ value: row.value, tokens: [], where: uses(lit, colourTokensOf(h)).usedIn }));
-    if (e.where.length && !e.tokens.includes(row.codeToken)) e.tokens.push(row.codeToken);
+    for (const [lit, where] of h && colors.get(h) || []) {
+      if (isAllowed(row, lit)) continue;
+      const e = getOrInit(colourHits, lit, () => ({ value: row.value, tokens: [], where }));
+      if (!e.tokens.includes(row.codeToken)) e.tokens.push(row.codeToken);
+    }
   }
   for (const [lit, e] of colourHits) {
-    const where = e.where;
-    if (!where.length) continue;
-    blocking.push(`raw colour ${lit} in ${where.join(", ")}, but the plan resolved ${String(e.value)} to token ${e.tokens.map((t) => `'${t}'`).join(" / ")} \u2014 use the token, not the literal (comments, prose strings and non-source files such as .svg are not scanned). A value that must stay literal goes in allowedLiterals as {"value": "${lit}", "reason": "\u2026"}, matched on the exact value string, or name the file that defines the tokens: {"file": "\u2026", "reason": "\u2026"}`);
+    blocking.push(`raw colour ${lit} in ${e.where.join(", ")}, but the plan resolved ${String(e.value)} to token ${e.tokens.map((t) => `'${t}'`).join(" / ")} \u2014 use the token, not the literal (comments, prose strings and non-source files such as .svg are not scanned). A value that must stay literal goes in allowedLiterals as {"value": "${lit}", "reason": "\u2026"}, matched on the exact value string, or name the file that defines the tokens: {"file": "\u2026", "reason": "\u2026"}`);
   }
   const dims = arbitraryPx(source);
   for (const row of live) {
