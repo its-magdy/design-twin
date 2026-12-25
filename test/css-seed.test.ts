@@ -40,6 +40,7 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
     same(["rgb(255 0 0)", "rgba(0, 0, 0, .5)", "rgb(100% 0% 0% / 50%)", "rgb(0 128 255 / 0.25)", "RGB(255,255,255)"].map(colOf), ["#ff0000", "#00000080", "#ff000080", "#0080ff40", "#ffffff"]));
   check(`hsl(), hsla() and hwb(), with angle units (${["hsl(120 100% 50%)", "hsla(0deg, 100%, 50%, 0.5)", "hsl(0.5turn 100% 50%)", "hwb(0 0% 0%)", "hwb(0 50% 50%)"].map(colOf).join(" ")})`,
     same(["hsl(120 100% 50%)", "hsla(0deg, 100%, 50%, 0.5)", "hsl(0.5turn 100% 50%)", "hwb(0 0% 0%)", "hwb(0 50% 50%)"].map(colOf), ["#00ff00", "#ff000080", "#00ffff", "#ff0000", "#808080"]));
+  check("hsl(): a channel halfway between two steps rounds up, as in a browser", same(["hsl(0 75% 40%)", "hsl(0 80% 50%)"].map(colOf), ["#b31a1a", "#e61a1a"]));
   check(`oklch() and oklab(), as Tailwind writes them (${["oklch(62.8% 0.2577 29.23)", "oklab(1 0 0)", "oklch(0 0 0)", "oklch(100% 0 0 / 50%)"].map(colOf).join(" ")})`,
     same(["oklch(62.8% 0.2577 29.23)", "oklab(1 0 0)", "oklch(0 0 0)", "oklch(100% 0 0 / 50%)"].map(colOf), ["#ff0000", "#ffffff", "#000000", "#ffffff80"]));
   const p3 = cssColor("oklch(0.7 0.4 150)");

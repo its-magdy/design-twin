@@ -49,7 +49,7 @@ or, for a plan you will not finish, set `"status"` to `"abandoned"` (or `"awaiti
 be valid JSON, or move it out of `design/plan/`.
 
 It **blocks** on: a raw colour in a source file of `files[]` whose value the plan resolved to a real token (`#hex`,
-`0xFF…`, `rgb()`; comments, prose strings and `.svg`/`.json` files are not scanned, and a line that *defines* a
+`0xFF…`, `rgb()`, `hsl()`; comments, prose strings and `.svg`/`.json` files are not scanned, and a line that *defines* a
 token, e.g. `--color-figma-brand-600: #5B5FC7`, is not a usage), a visible design node with no anchor, — web
 profiles — no `data-dt-node` tag in any plan's files, and a hand edit of `verification.recorded` (above).
 
