@@ -50,8 +50,9 @@ export async function resolveBoundMap(bound: BoundVariableMap | null | undefined
 }
 
 // node.boundVariables -> { property: tokenName }
-// `left`: what a text shows when its own paint is left over (text-paint.ts). The node then names the variables of the
-// paint it no longer shows, so `fills` names the shown paint's instead.
+// `left`: what a text shows when its own paint is left over (text-paint.ts). The node then names a
+// variable the text no longer shows, or only a part of it does, so `fills` names the shown paint's instead (none when the
+// parts differ: each run has its own).
 export async function boundTokens(node: SceneNode, left: TextPaint | null = null): Promise<TokenMap | undefined> {
   const out: TokenMap = (await resolveBoundMap(node.boundVariables)) || {};
   if (left) {

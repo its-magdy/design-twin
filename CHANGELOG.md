@@ -438,11 +438,12 @@ list of merged PRs.
 - `drift-lint` (and MCP `design_drift_lint`) checks the `when` of each `variantOverrides` entry. A property or an option
   there that Figma no longer has is now an error: such an override never holds, so its instances silently got the
   entry's own code component. Where the catalog has no option list it is a warning.
-- A text whose parts were all recoloured on their own exports the paint it shows. Figma keeps the text's earlier colour,
-  gradient or image on the layer, and the export wrote that as the layer's `fills`, `tokens.fills` and `styles.fill`
-  beside the right `runs`. So the outline showed the old colour, cross-check could judge the old variable, and the audit
-  could count a raw colour as bound. When the parts differ, the layer now states no fill: read `runs`. `--fallbacks` goes
-  by the paint that shows too. Update the Figma plugin, then pull again.
+- A text whose parts a plugin (`figma_write` too) recoloured one by one exports the paint it shows. Figma keeps the
+  text's earlier colour, gradient or image on the layer, and the export wrote that as the layer's `fills`,
+  `tokens.fills` and `styles.fill` beside the right `runs`. So the outline showed the old colour, cross-check could judge
+  the old variable, and the audit could count a raw colour as bound. When the parts differ, the layer states no fill and
+  no fill variable, also when one part is still bound to it: read `runs`. `--fallbacks` goes by the paint that shows too.
+  Update the Figma plugin, then pull again.
 
 ## [0.3.1] - 2026-12-22
 

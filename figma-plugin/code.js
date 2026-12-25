@@ -6304,7 +6304,7 @@
   function leftoverPaint(node) {
     if (node.type !== "TEXT" && node.type !== "TEXT_PATH") return null;
     const own4 = node.fills;
-    if (!isList(own4)) return null;
+    if (own4 !== figma.mixed && !isList(own4)) return null;
     const parts = [];
     try {
       for (const s of node.getStyledTextSegments(["fills", "fillStyleId"])) {
@@ -6318,7 +6318,7 @@
     if (!first2) return null;
     const look = (fills) => JSON.stringify(visible(fills));
     const oneLook = parts.every((p) => look(p.fills) === look(first2.fills)), oneStyle = parts.every((p) => p.styleId === first2.styleId);
-    if (oneLook && oneStyle && look(first2.fills) === look(own4) && first2.styleId === idOf(node.fillStyleId)) return null;
+    if (isList(own4) && oneLook && oneStyle && look(first2.fills) === look(own4) && first2.styleId === idOf(node.fillStyleId)) return null;
     const drawn = [];
     for (const p of parts) drawn.push(...visible(p.fills));
     return { fills: oneLook ? first2.fills : figma.mixed, styleId: oneStyle ? first2.styleId : figma.mixed, drawn };

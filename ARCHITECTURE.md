@@ -280,8 +280,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
 - **Text:** mixed runs from `getStyledTextSegments` → `runs[]` (per-run `href`/`list`, style ids, OpenType
   features), unit-aware `lineHeight`/`letterSpacing`, `fontName.style` verbatim, paragraph spacing,
   `leadingTrim`, `textWrap` (`BALANCE`/`PRETTY`; `AUTO` is skipped), and a `missingFont` flag (plus a
-  warning) when a font is substituted. Figma keeps a text's old paint in the node's `fills` once every part has been
-  recoloured on its own, so a text's layer-level paint, its variable and its style come from the segments when the two
+  warning) when a font is substituted. Figma keeps a text's old paint in the node's `fills` once a plugin has
+  recoloured every part on its own, so a text's layer-level paint, its variable and its style come from the segments when the two
   disagree (`text-paint.ts`).
 - **Effects:** the full ordered `effects[]`, type-discriminated (a background blur is not a layer blur),
   including noise/glass/texture fields and progressive-blur offsets (Vectors `{x,y}`).
