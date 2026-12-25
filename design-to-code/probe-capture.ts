@@ -632,34 +632,72 @@ export function walkCapture(input: WalkInput): WalkOutput {
     into.push(el);
   };
   /** Where a run that starts beside a box on its line (an inline icon) comes back to the line's edge below it: the place in
-   *  its text, or null when it does not (one box holds it then). `beside`: that box, viewport. */
+   *  its text, or null when it does not (one box holds it then). `beside`: that box, viewport. Each character read costs a
+   *  layout query, slower the longer the text: only the first is read unless the run starts beside the box, then the first
+   *  of each line, up to the one that comes back. */
   const wrapsUnder = (nodes: readonly PageNode[], beside: PageRect | null, rtl: boolean): { node: PageNode; offset: number } | null => {
     if (!beside) return null;
     const range = document.createRange();
-    const chars: Array<{ node: PageNode; offset: number; r: PageRect }> = [];
-    const read = (n: PageNode): void => {
-      if (n.nodeType === 3) {
-        const v = n.nodeValue || "";
-        for (let i = 0; i < v.length; i++) {
-          if (!(v[i] || "").trim()) continue;
-          range.setStart(n, i);
-          range.setEnd(n, i + 1);
+    let first: PageRect | null = null, line: PageRect | null = null, back: { node: PageNode; offset: number } | null = null;
+    // true: nothing further to read
+    const read = (n: PageNode): boolean => {
+      if (n.nodeType === 1) return Array.from(n.childNodes).some(read);
+      if (n.nodeType !== 3) return false;
+      range.selectNodeContents(n);
+      const boxes = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+      if (!boxes.length) return false;
+      const v = n.nodeValue || "", ink: number[] = [];
+      for (let i = 0; i < v.length; i++) if ((v[i] || "").trim()) ink.push(i);
+      // the first character drawn from ink[k] on
+      const drawn = (k: number): { k: number; offset: number; r: PageRect } | null => {
+        for (let j = k; j < ink.length; j++) {
+          const offset = ink[j] || 0;
+          range.setStart(n, offset);
+          range.setEnd(n, offset + 1);
           const r = range.getClientRects()[0];
-          if (r && r.width > 0) chars.push({ node: n, offset: i, r });
+          if (r && r.width > 0) return { k: j, offset, r };
         }
-      } else if (n.nodeType === 1) for (const c of Array.from(n.childNodes)) read(c);
+        return null;
+      };
+      let c = drawn(0);
+      if (!c) return false;
+      if (!first) {
+        first = line = c.r;
+        if (first.bottom <= beside.top || first.top >= beside.bottom || (rtl ? beside.left < first.right - 1 : beside.right > first.left + 1)) return true;
+      }
+      const edge = first;
+      const below = (r: PageRect): boolean => !line || r.top >= line.top + line.height / 2;
+      // Lines can be searched for only when each is lower than the one before and level: not in a second column, nor in
+      // vertical or turned text (a line's box is taller than its characters there). Those are read character by character.
+      const tall = c.r.height + 0.5;
+      const level = boxes.every((r, i) => r.height <= tall && r.top >= (boxes[i - 1] || r).top);
+      let start = c.k, length = 1;
+      while (c) {
+        if (below(c.r)) {
+          line = c.r;
+          if (rtl ? c.r.right > edge.right + 2 : c.r.left < edge.left - 2) { back = { node: n, offset: c.offset }; return true; }
+          length = Math.max(1, c.k - start);
+          start = c.k;
+        }
+        if (!level) { c = drawn(c.k + 1); continue; }
+        // the next line's first character: between `on` (still on this line) and `past`, tried first where a line as long
+        // as the last one ends, then ever further from there
+        const isPast = (k: number): boolean => { const d = drawn(k); return !d || below(d.r); };
+        let on: number = c.k, past = Math.min(ink.length, Math.max(c.k + 1, start + length));
+        if (isPast(past)) for (let step = 1; past - step > on; step *= 2) { if (!isPast(past - step)) { on = past - step; break; } past -= step; }
+        else {
+          on = past;
+          let step = 1;
+          while (!isPast(on + step)) { on += step; step *= 2; }
+          past = Math.min(ink.length, on + step);
+        }
+        while (past - on > 1) { const mid = (on + past) >> 1; if (isPast(mid)) past = mid; else on = mid; }
+        c = drawn(past);
+      }
+      return false;
     };
-    for (const n of nodes) read(n);
-    const first = chars[0];
-    if (!first || first.r.bottom <= beside.top || first.r.top >= beside.bottom || (rtl ? beside.left < first.r.right - 1 : beside.right > first.r.left + 1)) return null;
-    let line = first.r;
-    for (const c of chars) {
-      if (c.r.top < line.top + line.height / 2) continue;
-      // the first character of a further line
-      line = c.r;
-      if (rtl ? c.r.right > first.r.right + 2 : c.r.left < first.r.left - 2) return c;
-    }
-    return null;
+    nodes.some(read);
+    return back;
   };
   /** An element's children: element boxes, and each run of text and inline elements between them as one text. */
   const kids = (e: PageElement, into: Array<WalkEl | WalkRun>): void => {

@@ -736,6 +736,46 @@ async function hideRestores(): Promise<void> {
     const icon = await pg.evaluate(walkCapture, { root: "#icon", maxElements: 100 });
     check("a private-use character (an icon font's glyph) in a run is not taken for a <br>", icon.root?.children[0]?.kind === "run" && icon.root.children[0].text === "A\uE000B");
     check(`…and an element of inline content only (one TEXT) carries its drawn characters, a <br> a line break (${JSON.stringify(inlText)})`, inlText === "ShownBack\nNext");
+    // a long text after a box (#399): how much of it is read, counted in layout queries (a time would depend on the machine)
+    const svg = `<svg width="20" height="20"></svg>`, tall = `<div style="float:left;width:50px;height:99999px"></div>`;
+    const longLog = (lead: string): string => Array.from({ length: 400 }, (_, i) => `${i ? lead : ""}line ${i} of a log\n`).join("");
+    const split = async (html: string, style = "", dir = "ltr"): Promise<{ runs: string[]; reads: number }> => {
+      const body = `<div id="split" dir="${dir}" style="font:20px/24px monospace;${style}">${html}</div>`;
+      await pg.evaluate(`(() => {
+        document.body.innerHTML = ${JSON.stringify(body)};
+        const real = window.__rects || (window.__rects = Range.prototype.getClientRects);
+        window.__reads = 0;
+        Range.prototype.getClientRects = function () { window.__reads++; return real.call(this); };
+      })()`);
+      const w = await pg.evaluate(walkCapture, { root: "#split", maxElements: 100 });
+      return { runs: w.root ? w.root.children.flatMap((c) => (c.kind === "run" ? [c.text] : [])) : [], reads: Number(await pg.evaluate("window.__reads")) };
+    };
+    const flat = (s: string): string => s.replace(/\s+/g, " ").trim();
+    const afterBlock = await split(`<div>Head</div>${longLog("")}`, "white-space:pre");
+    check(`a long text below a block is not read character by character (${afterBlock.reads} reads)`, same(afterBlock.runs, [flat(longLog(""))]) && afterBlock.reads < 20);
+    const returns = await split(`${svg} ${longLog("")}`, "white-space:pre");
+    check(`…one beside an icon is read up to the line that comes back to the edge (${returns.reads} reads)`, same(returns.runs, ["line 0 of a log", flat(longLog("").slice(16))]) && returns.reads < 40);
+    const oneLine = await split(`${svg} ${longLog("")}`, "white-space:nowrap");
+    check(`…one that stays on the icon's line is one text (${oneLine.reads} reads)`, same(oneLine.runs, [flat(longLog(""))]) && oneLine.reads < 60);
+    for (const [what, html] of [["indented lines beside an icon", `${svg} ${longLog("      ")}`], ["lines beside a tall float", `${tall}${longLog("")}`]] as const) {
+      const r = await split(html, "white-space:pre");
+      check(`…${what} never come back: one text, a few reads a line (${r.reads} reads)`, r.runs.length === 1 && r.runs[0] === flat(longLog("")) && r.reads < 400 * 10);
+    }
+    // where the text is split stays the same (20px monospace: the icon and a space, then the words that fit)
+    const cases: Array<[string, string, string, string, string[]]> = [
+      ["right-to-left", `${svg} \u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5 \u05d6\u05d7\u05d8 \u05d9\u05db\u05dc`, "width:130px", "rtl", ["\u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5", "\u05d6\u05d7\u05d8 \u05d9\u05db\u05dc"]],
+      ["left-to-right words on a right-to-left line", `${svg} abc def ghi jkl`, "width:130px", "rtl", ["abc def", "ghi jkl"]],
+      ["leading spaces", `${svg}      abc def ghi jkl`, "width:130px", "ltr", ["abc def", "ghi jkl"]],
+      ["leading spaces that show, a first line below that is indented", `${svg}  abc\n      def\n  ghi\njkl`, "white-space:pre", "ltr", ["abc def", "ghi jkl"]],
+      ["nested inline elements", `${svg}<b> <i>abc</i> <u>def <s>ghi</s></u></b> jkl`, "width:130px", "ltr", ["abc def", "ghi jkl"]],
+      ["a first character that draws nothing", `${svg} \u200b<span>abc def ghi jkl</span>`, "width:130px", "ltr", ["\u200babc def", "ghi jkl"]],
+      ["beside a float of two lines", `<div style="float:left;width:40px;height:45px"></div>abc def ghi jkl mno pqr`, "width:130px", "ltr", ["abc def ghi jkl", "mno pqr"]],
+      ["a second column", `<div style="float:left;width:40px;height:120px"></div>abc def ghi jkl mno`, "width:180px;columns:2;column-gap:20px;height:48px;column-fill:auto", "ltr", ["abc def ghi jkl mno"]],
+    ];
+    for (const [what, html, style, dir, want] of cases) {
+      const r = await split(html, style, dir);
+      check(`…the split is where it was: ${what} (${JSON.stringify(r.runs)})`, same(r.runs, want));
+    }
   } finally {
     await browser.close();
   }

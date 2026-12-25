@@ -1252,29 +1252,82 @@ function walkCapture(input) {
   const wrapsUnder = (nodes, beside, rtl) => {
     if (!beside) return null;
     const range = document.createRange();
-    const chars = [];
+    let first = null, line = null, back = null;
     const read = (n) => {
-      if (n.nodeType === 3) {
-        const v = n.nodeValue || "";
-        for (let i = 0; i < v.length; i++) {
-          if (!(v[i] || "").trim()) continue;
-          range.setStart(n, i);
-          range.setEnd(n, i + 1);
+      if (n.nodeType === 1) return Array.from(n.childNodes).some(read);
+      if (n.nodeType !== 3) return false;
+      range.selectNodeContents(n);
+      const boxes = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+      if (!boxes.length) return false;
+      const v = n.nodeValue || "", ink = [];
+      for (let i = 0; i < v.length; i++) if ((v[i] || "").trim()) ink.push(i);
+      const drawn = (k) => {
+        for (let j = k; j < ink.length; j++) {
+          const offset = ink[j] || 0;
+          range.setStart(n, offset);
+          range.setEnd(n, offset + 1);
           const r = range.getClientRects()[0];
-          if (r && r.width > 0) chars.push({ node: n, offset: i, r });
+          if (r && r.width > 0) return { k: j, offset, r };
         }
-      } else if (n.nodeType === 1) for (const c of Array.from(n.childNodes)) read(c);
+        return null;
+      };
+      let c = drawn(0);
+      if (!c) return false;
+      if (!first) {
+        first = line = c.r;
+        if (first.bottom <= beside.top || first.top >= beside.bottom || (rtl ? beside.left < first.right - 1 : beside.right > first.left + 1)) return true;
+      }
+      const edge = first;
+      const below = (r) => !line || r.top >= line.top + line.height / 2;
+      const tall = c.r.height + 0.5;
+      const level = boxes.every((r, i) => r.height <= tall && r.top >= (boxes[i - 1] || r).top);
+      let start = c.k, length = 1;
+      while (c) {
+        if (below(c.r)) {
+          line = c.r;
+          if (rtl ? c.r.right > edge.right + 2 : c.r.left < edge.left - 2) {
+            back = { node: n, offset: c.offset };
+            return true;
+          }
+          length = Math.max(1, c.k - start);
+          start = c.k;
+        }
+        if (!level) {
+          c = drawn(c.k + 1);
+          continue;
+        }
+        const isPast = (k) => {
+          const d = drawn(k);
+          return !d || below(d.r);
+        };
+        let on = c.k, past = Math.min(ink.length, Math.max(c.k + 1, start + length));
+        if (isPast(past)) for (let step = 1; past - step > on; step *= 2) {
+          if (!isPast(past - step)) {
+            on = past - step;
+            break;
+          }
+          past -= step;
+        }
+        else {
+          on = past;
+          let step = 1;
+          while (!isPast(on + step)) {
+            on += step;
+            step *= 2;
+          }
+          past = Math.min(ink.length, on + step);
+        }
+        while (past - on > 1) {
+          const mid = on + past >> 1;
+          if (isPast(mid)) past = mid;
+          else on = mid;
+        }
+        c = drawn(past);
+      }
+      return false;
     };
-    for (const n of nodes) read(n);
-    const first = chars[0];
-    if (!first || first.r.bottom <= beside.top || first.r.top >= beside.bottom || (rtl ? beside.left < first.r.right - 1 : beside.right > first.r.left + 1)) return null;
-    let line = first.r;
-    for (const c of chars) {
-      if (c.r.top < line.top + line.height / 2) continue;
-      line = c.r;
-      if (rtl ? c.r.right > first.r.right + 2 : c.r.left < first.r.left - 2) return c;
-    }
-    return null;
+    nodes.some(read);
+    return back;
   };
   const kids = (e, into) => {
     let run = [];
