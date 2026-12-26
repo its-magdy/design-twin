@@ -70,37 +70,47 @@ function argumentsAt(text: string, open: number): string[] {
 }
 const ASSIGNED = /^\s*([$@][\w-]+)\s*:([^]*)$/;
 
+// Maps nested deeper than this are not followed: a mixin that calls itself with a map's values would ask one level more each time.
+const DEEPEST = 8;
+// `($colors)` is `$colors`: brackets around the whole of a text that is neither a map nor a list.
+function unwrapped(text: string): string {
+  const t = text.trim(), inside = t.slice(1, -1);
+  return t.startsWith("(") && t.endsWith(")") && argumentsAt(t, 0).join().length === inside.length && [":", ","].every((c) => splitTop(inside, c).length === 1) ? unwrapped(inside) : t;
+}
 // The words of a value that answer `level` (see Asked), and the variables to follow, each with the level to ask of it.
-function readValue(text: string, level: number): { words: string[]; variables: Array<{ name: string; level: number }> } {
+function readValue(whole: string, level: number): { words: string[]; variables: Array<{ name: string; level: number }> } {
+  const text = level ? unwrapped(whole) : whole;
   const all: string[] = [], keys: string[] = [], variables: Array<{ name: string; level: number }> = [];
-  const stack: Array<{ map: boolean; skip: number }> = []; // the open brackets; `skip`: the levels `map.get($m, a, b)` goes down
-  let depth = 0, calls = false, keyed = false;
-  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}]/g)) {
+  // the open brackets. `call`: a function's or a lookup's (`@map[key]`). `skip`: the levels `map.get($m, a, b)` goes down; `past`: its first argument is read
+  const stack: Array<{ map: boolean; call: boolean; skip: number; past: boolean }> = [];
+  let depth = 0, keyed = false;
+  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}[\],]/g)) {
     const t = m[0], end = m.index + t.length;
-    if (t === ")" || t === "}") { if (stack.pop()?.map) depth--; continue; }
-    if (t === "(" || t.endsWith("{")) {
-      const call = t === "(" && /[\w-]/.test(text.charAt(m.index - 1)), map = !call && t.length === 1;
-      const get = call && /\bmap[.-]get$/.test(text.slice(Math.max(0, m.index - 8), m.index));
-      calls ||= call;
-      stack.push({ map, skip: get ? argumentsAt(text, m.index).length - 1 : 0 });
+    if (t === ",") { const top = stack.at(-1); if (top?.skip) top.past = true; continue; }
+    if (t === ")" || t === "}" || t === "]") { if (stack.pop()?.map) depth--; continue; }
+    if (t === "(" || t === "[" || t.endsWith("{")) {
+      const call = (t === "(" || t === "[") && /[\w}\]-]/.test(text.charAt(m.index - 1)), map = !call && t !== "[" && t.length === 1;
+      const get = t === "(" && call && /\bmap[.-]get$/.test(text.slice(Math.max(0, m.index - 8), m.index));
+      stack.push({ map, call, skip: get ? argumentsAt(text, m.index).filter((a) => a.trim()).length - 1 : t === "[" && call ? 1 : 0, past: t === "[" && call });
       if (map) depth++;
       continue;
     }
+    if (level && stack.some((b) => b.past)) continue; // the key that is looked up, not one of the names
     const isKey = /^\}?["']?\s*:/.test(text.slice(end, end + 20));
     if (/^[$@]/.test(t)) {
-      const down = stack.reduce((n, b) => n + b.skip, 0) + (text.charAt(end) === "[" ? 1 : 0); // Less: `@themes[light]`
+      const down = stack.reduce((n, b) => n + b.skip, 0) + (/^(?:\[[^[\]]*\])*/.exec(text.slice(end, end + 500))?.[0].split("[").length ?? 1) - 1; // Less: `@themes[light][text]`
       if (level === 0) variables.push({ name: varName(t), level: 0 });
       else if (isKey) { if (depth === level && !/^@\w/.test(t)) variables.push({ name: varName(t), level: 0 }); }
       else if (level > depth) variables.push({ name: varName(t), level: level - depth + down });
       continue;
     }
     const word = t.replace(/^(?:""|'')$/, "").toLowerCase();
-    all.push(word);
+    if (!level || !stack.some((b) => b.call)) all.push(word);
     keyed ||= isKey;
     if (isKey && depth === level) keys.push(word);
   }
   // a list of pairs, `(brand, #123), (accent, #456)`, has no keys: every word in it counts
-  return { words: level === 0 || (!keyed && !calls) ? all : keys, variables };
+  return { words: level === 0 || !keyed ? all : keys, variables: variables.filter((v) => v.level <= DEEPEST) };
 }
 
 // One file, read once: every statement (up to its `;`) and block head, each with the heads around it.

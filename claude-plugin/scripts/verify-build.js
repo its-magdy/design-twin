@@ -2913,27 +2913,38 @@ function argumentsAt(text, open) {
   return byLess.length > 1 ? byLess : splitTop(inside2, ",");
 }
 var ASSIGNED = /^\s*([$@][\w-]+)\s*:([^]*)$/;
-function readValue(text, level) {
+var DEEPEST = 8;
+function unwrapped(text) {
+  const t = text.trim(), inside2 = t.slice(1, -1);
+  return t.startsWith("(") && t.endsWith(")") && argumentsAt(t, 0).join().length === inside2.length && [":", ","].every((c) => splitTop(inside2, c).length === 1) ? unwrapped(inside2) : t;
+}
+function readValue(whole, level) {
+  const text = level ? unwrapped(whole) : whole;
   const all = [], keys = [], variables = [];
   const stack = [];
-  let depth = 0, calls = false, keyed = false;
-  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}]/g)) {
+  let depth = 0, keyed = false;
+  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}[\],]/g)) {
     const t = m[0], end = m.index + t.length;
-    if (t === ")" || t === "}") {
+    if (t === ",") {
+      const top = stack.at(-1);
+      if (top?.skip) top.past = true;
+      continue;
+    }
+    if (t === ")" || t === "}" || t === "]") {
       if (stack.pop()?.map) depth--;
       continue;
     }
-    if (t === "(" || t.endsWith("{")) {
-      const call = t === "(" && /[\w-]/.test(text.charAt(m.index - 1)), map = !call && t.length === 1;
-      const get = call && /\bmap[.-]get$/.test(text.slice(Math.max(0, m.index - 8), m.index));
-      calls ||= call;
-      stack.push({ map, skip: get ? argumentsAt(text, m.index).length - 1 : 0 });
+    if (t === "(" || t === "[" || t.endsWith("{")) {
+      const call = (t === "(" || t === "[") && /[\w}\]-]/.test(text.charAt(m.index - 1)), map = !call && t !== "[" && t.length === 1;
+      const get = t === "(" && call && /\bmap[.-]get$/.test(text.slice(Math.max(0, m.index - 8), m.index));
+      stack.push({ map, call, skip: get ? argumentsAt(text, m.index).filter((a) => a.trim()).length - 1 : t === "[" && call ? 1 : 0, past: t === "[" && call });
       if (map) depth++;
       continue;
     }
+    if (level && stack.some((b) => b.past)) continue;
     const isKey = /^\}?["']?\s*:/.test(text.slice(end, end + 20));
     if (/^[$@]/.test(t)) {
-      const down = stack.reduce((n, b) => n + b.skip, 0) + (text.charAt(end) === "[" ? 1 : 0);
+      const down = stack.reduce((n, b) => n + b.skip, 0) + (/^(?:\[[^[\]]*\])*/.exec(text.slice(end, end + 500))?.[0].split("[").length ?? 1) - 1;
       if (level === 0) variables.push({ name: varName(t), level: 0 });
       else if (isKey) {
         if (depth === level && !/^@\w/.test(t)) variables.push({ name: varName(t), level: 0 });
@@ -2941,11 +2952,11 @@ function readValue(text, level) {
       continue;
     }
     const word = t.replace(/^(?:""|'')$/, "").toLowerCase();
-    all.push(word);
+    if (!level || !stack.some((b) => b.call)) all.push(word);
     keyed ||= isKey;
     if (isKey && depth === level) keys.push(word);
   }
-  return { words: level === 0 || !keyed && !calls ? all : keys, variables };
+  return { words: level === 0 || !keyed ? all : keys, variables: variables.filter((v) => v.level <= DEEPEST) };
 }
 function statementsOf(text, visit) {
   const bare = withoutStrings(text);
