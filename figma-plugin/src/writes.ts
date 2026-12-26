@@ -24,6 +24,7 @@ import { destGone, intoLockedProblems, makeDest, pageHolding } from "./places";
 import { guardLocks, refuseIntoLocked, stillUnlocked } from "./locks";
 import { applyUpdate, checkRemoval, removalCount, removalsOf, resolveKeyed, touchedBy } from "./keyed";
 import { countPropertySteps, fileChanged, orphanWarnings, propertyCalls, propertyUndoSteps, removeDefs } from "./component-build";
+import { fontReady, loadFontOrThrow } from "./fonts";
 import { applyPatch, changesBefore, keepText, resolvePatchOps, restoring, type PatchTarget } from "./patch";
 import { addStyled, keptSentence, styledTo, watch } from "./kept";
 import { markCreated } from "./session";
@@ -154,7 +155,9 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       const t = figma.createText();
       const change = createdNode(t);
       changes.push(change);
-      try { await figma.loadFontAsync(t.fontName as FontName); } catch (e) {
+      // A font loaded just now is not waited for again (fonts.ts); the checks below are for when it was.
+      const font = t.fontName as FontName;
+      try { if (!fontReady(font)) await loadFontOrThrow(font); } catch (e) {
         // The font did not load: take back the empty node (unless edits are off by now: then it stays, and is reported).
         if (editsAllowedNow()) { takeBack([t]); changes.pop(); }
         throw e;
