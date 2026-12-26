@@ -570,10 +570,10 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         const letters = item.indentSpec === "ink" || (item.indentSpec === undefined && /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse));
         /** where each line measured from its first letter starts, and that letter */
         const starts: Array<{ x: number; ch: string }> = [];
-        // Each line measured from its first letter is drawn on one line: the page wraps none (a wrapped one goes on at the edge,
-        // so `left` would not be where its letters start). Said only of text a <br> alone divides: a line that goes on in
-        // another text node or element is not looked at whole.
-        let unwrapped = true, lineEnd = true;
+        // Each line measured from its first letter is drawn on one line, with the spaces before it: the page wraps none (what
+        // wraps goes on at the edge, so `left` would not be where the line's letters start). Said only of text a <br> alone
+        // divides: a line that goes on in another text node or element is not looked at whole.
+        let unwrapped = !own.mixed, lineEnd = true;
         for (const n of Array.from(typo.childNodes)) {
           if (n.nodeType === 3 && (n.nodeValue || "").trim()) { if (!lineEnd) unwrapped = false; lineEnd = false; }
           else if (n.nodeType === 1) { if ((n as PageElement).tagName.toLowerCase() === "br") lineEnd = true; else unwrapped = false; }
@@ -589,6 +589,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
             const rr = pageRect(range.getBoundingClientRect());
             if (rr.w <= 0) continue;
             left = Math.min(left, rr.x); right = Math.max(right, rr.x + rr.w);
+            if (line) range.setStart(n, Math.max(v.lastIndexOf("\n", line.index), v.lastIndexOf("\r", line.index)) + 1);
             if (!line || new Set(Array.from(range.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size > 1) unwrapped = false;
             if (line) starts.push({ x: rr.x, ch: Array.from(line[0])[0] ?? "" });
           }

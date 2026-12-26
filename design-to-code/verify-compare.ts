@@ -191,10 +191,10 @@ const unindent = (t: string): string => {
   return lines.map((l) => l.slice(cut)).join("\n").replace(/^\n+|\n+$/g, "");
 };
 /** Does the x row tell where the letters of this text's lines start, so that an indentation they all share is judged there?
- *  Not without an x on both sides; nor when x is the box's of a design that is indented itself (indentedInk: the spaces are
- *  in it); nor unless the probe says that the page wraps no line (a wrapped one goes on at the edge). */
+ *  Only of a design that holds the letters alone (one with an indentation may wrap a line itself, or have the spaces in the box
+ *  its x is of), with an x on both sides, and when the probe says that the page wraps no line (what wraps goes on at the edge). */
 const xSeesIndent = ({ spec, tb }: NodeCtx): boolean =>
-  spec.x !== undefined && num(tb?.x) && tb?.unwrapped === true && !(spec.positionFrom === "box" && /^\s/.test(String(spec.text)));
+  spec.x !== undefined && num(tb?.x) && tb?.unwrapped === true && !/^\s/.test(String(spec.text));
 /** HTML's collapsible whitespace — spaces, tabs and segment breaks (MDN white-space; a form feed is ASCII whitespace
  *  too). The set the built-in probe collapses (probe-page.ts), and the one a whitespace-only copy difference is judged
  *  by. Every other space character (U+3000, U+2009, …) is kept as written and renders its own width. */
@@ -1548,8 +1548,8 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
   // spaces (Figma never collapses one), the build's collapse each run of plain spaces to one and keep every non-breaking
   // space. The same width is the same copy; a narrower build gap is the whitespace case below (low); a wider one a real change.
   const gc = (/\u00a0/.test(rt.want) || /\u00a0/.test(rt.have)) && rt.want !== rt.have ? gapCmp(rt.want, rt.have) : null;
-  // Lines that are all indented by the same amount more than the other side's are the same copy further in (preformatted
-  // text whose design holds the letters only, #469), where the x row judges where they start.
+  // Lines the page indents by the same amount are the same copy further in, when the design holds the letters only (#469) and
+  // the x row judges where they start.
   const same = gc !== null ? gc === "same" : rt.same || xSeesIndent(n) && renderedText(designText, spec.textCase, String(got.text), got.textTransform, unindent).same;
   const wsR = same ? null : renderedText(designText, spec.textCase, String(got.text), got.textTransform, strictCollapse);
   const wsOnly = gc !== null ? gc === "narrower" : wsR !== null && wsR.same;

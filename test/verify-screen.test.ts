@@ -398,8 +398,8 @@ console.log("verify-screen — text:");
   ok("[text] a run only a hand-written probe reports for the build is LOW: it collapses when rendered", lowWith("2:20", /build's text has a run of spaces/));
   ok("[text] a designed line break the build keeps (\\n from the probe) is no text row at all", row("2:21").length === 0);
   {
-    // Lines that all start with the same spaces more than the other side's are the same block of text, further in: its x
-    // row judges that. Lines indented by different amounts are another block. [what, the design, the page, a row or none]
+    // Lines the page starts with the same spaces are the design's block of text, further in: its x row judges that. Lines
+    // indented by different amounts are another block, and a design with an indentation keeps its row. [what, the design, the page, a row or none]
     const placed = (id: string, text: string, more: Partial<NodeInput> = {}): NodeInput => ({ ...textNode(id, "Lines", text, f), autoResize: "width_and_height", box: { x: 10, y: 10, w: 72, h: 40 }, renderBox: { x: 11, y: 12, w: 70, h: 34 }, ...more });
     const root = { box: { x: 0, y: 0, w: 600, h: 600 } };
     const placedDoc = (children: NodeInput[]): ExpectInput => ({ ...doc([]), doc: screenExport([{ type: "FRAME", id: "1:1", name: "Checkout", ...root, children }], { exportedAt: "2026-09-22T00:00:00Z", screen: "Checkout" }) });
@@ -407,9 +407,11 @@ console.log("verify-screen — text:");
     const textRows = (node: NodeInput, styles: MeasuredStyles) => compare(buildExpectation([placedDoc([node])]), measured([{ nodeId: node.id, styles }])).deltas.filter((d) => d.nodeId === node.id);
     const cases: Array<[string, string, string, boolean]> = [
       ["the page indents every line", "one\ntwelve", "  one\n  twelve", false],
-      ["the design indents every line", "  one\n  twelve", "one\ntwelve", false],
-      ["both do, by other amounts", "    one\n      two\n    six", "  one\n    two\n  six", false],
-      ["with a tab, and non-breaking spaces", "\tone\n\ttwo", "\u00a0\u00a0one\n\u00a0\u00a0two", false],
+      ["the design indents every line", "  one\n  twelve", "one\ntwelve", true],
+      ["both do, by other amounts", "    one\n      two\n    six", "  one\n    two\n  six", true],
+      ["with a tab", "one\ntwo", "\tone\n\ttwo", false],
+      ["with non-breaking spaces", "one\ntwo", "\u00a0\u00a0one\n\u00a0\u00a0two", false],
+      ["with a tab and a space", "one\ntwo", "\tone\n two", true],
       ["an empty line has no indentation to count", "one\n\ntwo", "  one\n\n  two", false],
       ["only the page's second line", "one\ntwo", "one\n  two", true],
       ["only the design's second line", "one\n  two", "one\ntwo", true],
@@ -437,7 +439,6 @@ console.log("verify-screen — text:");
       ["an effect on a design that is not indented", placed("5:34", "one\ntwelve", shadow), { ...at, text: "  one\n  twelve" }, false],
       ["no x in the export", textNode("5:35", "Lines", "one\ntwelve", f), { ...at, text: "  one\n  twelve" }, true],
       ["no x from the page", placed("5:36", "one\ntwelve"), { text: "  one\n  twelve" }, true],
-      ["a tab and a space are different indentations", placed("5:37", "\tone\n twelve"), { ...at, text: "one\ntwelve" }, true],
     ];
     for (const [what, node, styles, row] of kept) {
       const rows = textRows(node, styles).filter((d) => d.field === "text");

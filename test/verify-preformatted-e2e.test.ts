@@ -51,14 +51,19 @@ const CASES: Record<string, Case> = {
   linesWrapped: { text: "aaaa-bbbbb-cccc\ndd", at: 0, fixed: 120, more: { box: { x: FRAME.x, y: 0, w: 120, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 118, h: 54 } }, left: 0, css: "white-space:pre-wrap;width:120px", html: "aaaa-bbbbb-cccc\ndd", wrong: { html: "  aaaa-bbbbb-cccc\n  dd", rows: ["text"] } },
   linesHeight: { text: "aaaa bbbbb\naaaaaaaa", at: 0, fixed: 120, left: 0, css: "white-space:pre-wrap;width:120px;height:40px", html: "aaaa bbbbb\naaaaaaaa", wrong: { html: "  aaaa bbbbb\n  aaaaaaaa", rows: ["text"] } },
   linesClamped: { text: "aaaa bbbbb\naaaaaaaa", at: 0, fixed: 120, left: 0, css: "white-space:pre-wrap;width:120px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden", html: "aaaa bbbbb\naaaaaaaa", wrong: { html: "  aaaa bbbbb\n  aaaaaaaa", rows: ["text"] } },
+  linesPushed: { text: "aaaaaaaaaa\nbb", at: 0, fixed: 120, left: 0, css: "white-space:pre-wrap;width:120px", html: "aaaaaaaaaa\nbb", wrong: { html: "  aaaaaaaaaa\n  bb", rows: ["text"] } },
   linesHug: { text: "aaaa bbbb cc\ndddddddddd", at: 0, left: 0, css: "white-space:pre-wrap;width:144px", html: "aaaa bbbb cc\ndddddddddd", wrong: { html: "  aaaa bbbb cc\n  dddddddddd", rows: ["text"] } },
+  // …the second line is in an element of its own, further in
+  linesSplit: { text: "one\ntwo", at: 24, left: 0, css: "white-space:pre", html: "  one\n  two", wrong: { html: "<span>  one\n</span><span style='margin-left:40px'>  two</span>", rows: ["text"] } },
+  // …the design is indented, and wraps a line itself
+  designWraps: { text: "  aaaa bbbbb\n  aaaaaaaa", at: 0, fixed: 120, more: { box: { x: FRAME.x, y: 0, w: 120, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 118, h: 54 } }, left: 0, css: "white-space:pre-wrap;width:120px", html: "  aaaa bbbbb\n  aaaaaaaa", wrong: { html: "aaaa bbbbb\naaaaaaaa", rows: ["text"] } },
   // the design holds the spaces too, in a box that hugs them or not
   hug: { text: "    one", at: 10, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "      one", rows: ["x 59→82"] } },
   fixed: { text: "    one", at: 10, fixed: 300, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "  one", rows: ["x 59→34"] } },
   // …which the page draws with a padding, or loses (white space that collapses)
   padded: { text: "    one", at: 10, left: 10, css: "padding-left:48px", html: "one", wrong: { css: "", html: "    one", rows: ["x 59→10"] } },
   // …the least indented line is not the first
-  block: { text: "    one\n  twelve", at: 0, left: 0, css: "white-space:pre", html: "    one\n  twelve", wrong: { html: "      one\n    twelve", rows: ["x 25→48"] } },
+  block: { text: "    one\n  twelve", at: 0, left: 0, css: "white-space:pre", html: "    one\n  twelve", wrong: { html: "      one\n    twelve", rows: ["x 25→48", "text"] } },
   // …with a shadow: the render bounds are not the letters', so the box is compared, spaces and all
   shadow: { text: "    one", at: 10, more: { effects: [{ type: "drop_shadow", color: "#00000080", offset: { x: 0, y: 4 }, radius: 20 }] }, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "      one", rows: ["width 84→108"] } },
   // …a stroke or an underline is in the render bounds too

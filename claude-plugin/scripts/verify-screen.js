@@ -2506,7 +2506,7 @@ var measuredKeysDoc = () => ({
   "nodes[].styles": `computed values, EVERY key on every node \u2014 lengths as px numbers (a "20px" string is read as 20; %, other units and keywords are not) \u2014 (null when it cannot be read, with the reason under unmeasured): ${STYLE_KEYS.map((k) => k + (STYLE_KEY_SHAPE[k] ? ` (${STYLE_KEY_SHAPE[k]})` : "")).join(" ")}`,
   "nodes[].unmeasured": "{<styles key>: why} for every styles key reported null \u2014 a null is listed as not measured, never as checked",
   "nodes[].styles.fill": "an SVG's paint: getComputedStyle(<path|rect|circle>).fill \u2014 never background-color",
-  "nodes[].styles.textBox": "{x,w} of a Range over a TEXT node's characters, frame-relative \u2014 required for every TEXT node: its x/width are never read off the element's box; optional ink {x,w}: the same for the glyphs' ink; optional unwrapped: true when x is where the letters of its indented lines start and the page wraps none of them",
+  "nodes[].styles.textBox": "{x,w} of a Range over a TEXT node's characters, frame-relative \u2014 required for every TEXT node: its x/width are never read off the element's box; optional ink {x,w}: the same for the glyphs' ink; optional unwrapped: true when x is where the letters of its indented lines start and the page draws each on one line, the spaces before it too",
   "nodes[].styles.display": "getComputedStyle(el).display \u2014 a FRAME/INSTANCE id on an inline element measures its text's box, not a frame's",
   "nodes[].styles.strokeFrom / strokeAlign": "where borderWidth/borderColor were read: border, or a ring (box-shadow spread / outline) and its side (inside | outside)",
   "nodes[].styles.gapVisual": "the rendered distance between consecutive children \u2014 required for a <table> (border-spacing, not gap)",
@@ -6145,7 +6145,7 @@ var unindent = (t) => {
   const cut = shared?.length ?? 0;
   return lines.map((l) => l.slice(cut)).join("\n").replace(/^\n+|\n+$/g, "");
 };
-var xSeesIndent = ({ spec, tb }) => spec.x !== void 0 && num(tb?.x) && tb?.unwrapped === true && !(spec.positionFrom === "box" && /^\s/.test(String(spec.text)));
+var xSeesIndent = ({ spec, tb }) => spec.x !== void 0 && num(tb?.x) && tb?.unwrapped === true && !/^\s/.test(String(spec.text));
 var HTML_WS = /[ \t\n\r\f]+/g;
 var looseCollapse = (t) => nbspTrim(t).replace(HTML_WS, " ");
 var strictCollapse = (t) => t.trim().replace(HTML_WS, " ").replace(/\u00a0/g, " ");
