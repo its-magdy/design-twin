@@ -2741,7 +2741,7 @@ t("behaviourLine: --behaviour off says so; a run lists fail/warn/pass/not-run, a
     body, documentElement: html, activeElement: card as FakeEl | null,
     querySelector: (_p: string): FakeEl | null => null,
     querySelectorAll: (sel: string): FakeEl[] => html.querySelectorAll(sel),
-    createRange: () => ({ selectNodeContents: (_n: unknown): void => {}, getBoundingClientRect: () => ({ x: 0, y: 0, width: 50, height: 20, left: 0, top: 0, right: 50, bottom: 20 }) }),
+    createRange: () => { const box = { x: 0, y: 0, width: 50, height: 20, left: 0, top: 0, right: 50, bottom: 20 }; return { selectNodeContents: (_n: unknown): void => {}, setStart: (): void => {}, setEnd: (): void => {}, getBoundingClientRect: () => box, getClientRects: () => [box] }; },
   };
   const fakeStyle = (e: FakeEl) => ({ getPropertyValue: (k: string): string => e.css[k] ?? "" });
   Object.assign(globalThis, { document: fakeDocument, getComputedStyle: fakeStyle, scrollX: 0, scrollY: 0, innerWidth: 1000, innerHeight: 800 });
