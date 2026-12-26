@@ -2406,6 +2406,7 @@ var extOf = (rel) => String(rel).toLowerCase().split(".").pop() ?? "";
 var isSourceFile = (rel) => SOURCE_EXT.has(extOf(rel));
 var STYLESHEET_EXT = /* @__PURE__ */ new Set(["css", "scss", "sass", "less", "styl"]);
 var isStylesheet = (rel) => STYLESHEET_EXT.has(extOf(rel));
+var isPreprocessed = (rel) => isStylesheet(rel) && extOf(rel) !== "css";
 var PROSE = /\b[A-Za-z]{2,}[,.;:]?\s+[A-Za-z]{2,}[,.;:]?\s+[A-Za-z]{2,}\b/;
 var isProse = (s) => PROSE.test(s) && !/-\[|\[#/.test(s);
 function scanText(rel, text) {
@@ -2413,10 +2414,20 @@ function scanText(rel, text) {
   const lineComments = !["css", "html", "htm", "xml", "xaml"].includes(ext);
   const htmlComments = ["html", "htm", "xml", "xaml", "vue", "svelte", "astro"].includes(ext);
   const strings = !["html", "htm", "xml", "xaml"].includes(ext);
+  const url = isPreprocessed(rel) ? /(?<![\w-])url\(\s*(?:#\{[^{}\n]*\}|#(?!\{)|[^\s"'()#])*\s*\)/iy : null;
   let out = "", i = 0;
   const n = text.length;
   while (i < n) {
     const c = text[i], d = text[i + 1];
+    if (url && (c === "u" || c === "U")) {
+      url.lastIndex = i;
+      const m = url.exec(text)?.[0];
+      if (m !== void 0) {
+        out += m.replace(/(?<!:)\/\/.*(?=\)$)/, (s) => " ".repeat(s.length));
+        i += m.length;
+        continue;
+      }
+    }
     if (c === "/" && d === "*") {
       const j = text.indexOf("*/", i + 2);
       const end = j === -1 ? n : j + 2;
@@ -2452,6 +2463,7 @@ function scanText(rel, text) {
   }
   return out;
 }
+var withoutStrings = (text) => text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (s) => s.charAt(0) + " ".repeat(s.length - 2) + s.charAt(0));
 var codeOf = (files) => files.filter((f) => isSourceFile(f.rel)).map((f) => ({ rel: f.rel, text: scanText(f.rel, f.text) }));
 function inArbitraryValue(text, index) {
   let closed = 0;
@@ -2655,8 +2667,8 @@ var PREPROCESSED_PROP = /(?<![\w$@&-]|[#@]\{[^{}]*\})(--[\w-]+)\s*:/g;
 function declaredCustomProps(files) {
   const out = /* @__PURE__ */ new Set();
   for (const f of files) {
-    const text = isSourceFile(f.rel) ? scanText(f.rel, f.text) : f.text;
-    for (const m of text.matchAll(isStylesheet(f.rel) && extOf(f.rel) !== "css" ? PREPROCESSED_PROP : CUSTOM_PROP)) {
+    const text = isSourceFile(f.rel) ? scanText(f.rel, f.text) : f.text, preprocessed = isPreprocessed(f.rel);
+    for (const m of (preprocessed ? withoutStrings(text) : text).matchAll(preprocessed ? PREPROCESSED_PROP : CUSTOM_PROP)) {
       const n = m[1];
       if (n !== void 0) out.add(n.toLowerCase());
     }
@@ -2844,6 +2856,230 @@ function projectScan(cwd, limit = 2e3) {
   };
   walk2(cwd);
   return { css: [...css, ...preprocessed], tailwindConfig };
+}
+
+// design-to-code/built-names.ts
+var isPreprocessed2 = (rel) => ["scss", "sass", "less"].includes(extOf(rel));
+var HOLE = /(#\{[^{}]*\}|@\{[^{}]*\})/;
+var PROPERTY = /^\s*(--(?:[\w-]|[#@]\{[^{}]*\})+)\s*:/;
+var varName = (v) => (v.startsWith("$") ? v.replace(/_/g, "-") : v.replace(/[{}]/g, "")).toLowerCase();
+var VARIABLE = /(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)/g;
+var variablesIn = (text) => (text.match(VARIABLE) ?? []).map(varName);
+function braced(text) {
+  const lines = text.split("\n").filter((l) => l.trim());
+  const open = [];
+  let out = "", depth = 0;
+  lines.forEach((line, i) => {
+    const indentOf2 = (l) => (l ?? "").search(/\S|$/);
+    const indent = indentOf2(line), next = indentOf2(lines[i + 1]);
+    out += depth ? line : line.replace(/^(\s*)=\s*(?=[\w-])/, "$1@mixin ").replace(/^(\s*)\+\s*(?=[\w-])/, "$1@include ");
+    for (const c of withoutStrings(line)) depth = Math.max(0, depth + (c === "(" ? 1 : c === ")" ? -1 : 0));
+    if (depth) {
+      out += "\n";
+      return;
+    }
+    if (next > indent) {
+      out += " {\n";
+      open.push(indent);
+      return;
+    }
+    out += ";\n";
+    while (open.length && (open.at(-1) ?? 0) >= next) {
+      out += "}\n";
+      open.pop();
+    }
+  });
+  return out;
+}
+function splitTop(text, separator) {
+  const out = [], bare = withoutStrings(text);
+  let depth = 0, from = 0;
+  for (let i = 0; i < bare.length; i++) {
+    const c = bare.charAt(i);
+    if ("({[".includes(c)) depth++;
+    else if (")}]".includes(c)) depth--;
+    else if (c === separator && depth === 0) {
+      out.push(text.slice(from, i));
+      from = i + 1;
+    }
+  }
+  return [...out, text.slice(from)];
+}
+function argumentsAt(text, open) {
+  const bare = withoutStrings(text);
+  let depth = 0, end = open;
+  for (; end < bare.length; end++) if ((depth += bare.charAt(end) === "(" ? 1 : bare.charAt(end) === ")" ? -1 : 0) === 0) break;
+  const inside2 = text.slice(open + 1, end), byLess = splitTop(inside2, ";");
+  return byLess.length > 1 ? byLess : splitTop(inside2, ",");
+}
+var ASSIGNED = /^\s*([$@][\w-]+)\s*:([^]*)$/;
+var DEEPEST = 8;
+function unwrapped(text) {
+  const t = text.trim(), inside2 = t.slice(1, -1);
+  return t.startsWith("(") && t.endsWith(")") && argumentsAt(t, 0).join().length === inside2.length && [":", ","].every((c) => splitTop(inside2, c).length === 1) ? unwrapped(inside2) : t;
+}
+function readValue(whole, level) {
+  const text = level ? unwrapped(whole) : whole;
+  const all = [], keys = [], variables = [];
+  const stack = [];
+  let depth = 0, keyed = false;
+  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}[\],]/g)) {
+    const t = m[0], end = m.index + t.length;
+    if (t === ",") {
+      const top = stack.at(-1);
+      if (top?.skip) top.past = true;
+      continue;
+    }
+    if (t === ")" || t === "}" || t === "]") {
+      if (stack.pop()?.map) depth--;
+      continue;
+    }
+    if (t === "(" || t === "[" || t.endsWith("{")) {
+      const call = (t === "(" || t === "[") && /[\w}\]-]/.test(text.charAt(m.index - 1)), map = !call && t !== "[" && t.length === 1;
+      const get = t === "(" && call && /\bmap[.-]get$/.test(text.slice(Math.max(0, m.index - 8), m.index));
+      stack.push({ map, call, skip: get ? argumentsAt(text, m.index).filter((a) => a.trim()).length - 1 : t === "[" && call ? 1 : 0, past: t === "[" && call });
+      if (map) depth++;
+      continue;
+    }
+    if (level && stack.some((b) => b.past)) continue;
+    const isKey = /^\}?["']?\s*:/.test(text.slice(end, end + 20));
+    if (/^[$@]/.test(t)) {
+      const down = stack.reduce((n, b) => n + b.skip, 0) + (/^(?:\[[^[\]]*\])*/.exec(text.slice(end, end + 500))?.[0].split("[").length ?? 1) - 1;
+      if (level === 0) variables.push({ name: varName(t), level: 0 });
+      else if (isKey) {
+        if (depth === level && !/^@\w/.test(t)) variables.push({ name: varName(t), level: 0 });
+      } else if (level > depth) variables.push({ name: varName(t), level: level - depth + down });
+      continue;
+    }
+    const word = t.replace(/^(?:""|'')$/, "").toLowerCase();
+    if (!level || !stack.some((b) => b.call)) all.push(word);
+    keyed ||= isKey;
+    if (isKey && depth === level) keys.push(word);
+  }
+  return { words: level === 0 || !keyed ? all : keys, variables: variables.filter((v) => v.level <= DEEPEST) };
+}
+function statementsOf(text, visit) {
+  const bare = withoutStrings(text);
+  const stack = [{ from: 0, parens: 0, heads: [], map: false }];
+  for (let i = 0; i <= bare.length; i++) {
+    const c = bare.charAt(i), top = stack.at(-1);
+    if (!top) return;
+    if ((c === "#" || c === "@") && bare.charAt(i + 1) === "{") {
+      const end = bare.indexOf("}", i);
+      i = end < 0 ? bare.length : end;
+      continue;
+    }
+    if (c === "(") top.parens++;
+    else if (c === ")") top.parens = Math.max(0, top.parens - 1);
+    else if (c === "{") {
+      const head = text.slice(top.from, i), map = /^\s*@[\w-]+\s*:\s*$/.test(head);
+      if (!map) visit(head, top.heads, true);
+      stack.push({ from: i + 1, parens: 0, heads: map ? top.heads : [...top.heads, head], map });
+    } else if (c === ";" || c === "}" || c === "") {
+      if (c === ";" && top.parens) continue;
+      visit(text.slice(top.from, i), top.heads, false);
+      top.from = i + 1;
+      if (c !== "}" || stack.length < 2) continue;
+      stack.pop();
+      const outer = stack.at(-1);
+      if (!outer || outer.parens) continue;
+      if (top.map) visit(text.slice(outer.from, i), outer.heads, false);
+      outer.from = i + 1;
+    }
+  }
+}
+function builtCustomProps(files) {
+  const built = [], values = /* @__PURE__ */ new Map(), calls = /* @__PURE__ */ new Map();
+  const sources = [...new Map(files.filter((f) => isPreprocessed2(f.rel) && isSourceFile(f.rel)).map((f) => [f.rel, f])).values()];
+  if (!sources.some((f) => /(?<![\w-])--[\w-]*[#@]\{/.test(f.text))) return { makes: () => false, like: () => void 0 };
+  for (const f of sources) {
+    const code = scanText(f.rel, f.text), less = extOf(f.rel) === "less";
+    statementsOf(extOf(f.rel) === "sass" ? braced(code) : code, (statement, heads, body) => {
+      const name = PROPERTY.exec(statement)?.[1];
+      if (name?.includes("{")) built.push({ name, rel: f.rel, parts: name.split(HOLE), heads });
+      const own = ASSIGNED.exec(statement);
+      if (own?.[1] !== void 0) getOrInit(values, varName(own[1]), () => []).push({ text: own[2] ?? "", heads });
+      const configured = /@(?:use|forward)\b[^(]*\bwith\s*\(/.exec(statement);
+      if (configured) for (const a of argumentsAt(statement, configured[0].length - 1)) {
+        const set = ASSIGNED.exec(a);
+        if (set?.[1] !== void 0) getOrInit(values, varName(set[1]), () => []).push({ text: set[2] ?? "", heads });
+      }
+      const call = less ? body ? null : /^[^:({]*[.#]([\w-]+)\s*\(/.exec(statement) : /^\s*@include\s+(?:[\w-]+\.)?([\w-]+)\s*\(/.exec(statement);
+      if (call?.[1] !== void 0) getOrInit(calls, call[1].toLowerCase(), () => []).push({ text: statement.slice(call[0].length - 1), heads });
+    });
+  }
+  const boundBy = (head, variable, outer) => {
+    const loop = /^\s*@each\s+([^]*?)\s+in\s([^]*)$/.exec(head);
+    if (loop) {
+      const at2 = variablesIn(loop[1] ?? "").indexOf(variable);
+      if (at2 < 0) return null;
+      const list = { text: loop[2] ?? "", heads: outer };
+      return [(loop[1] ?? "").includes(",") ? { ...list, of: at2 === 0 ? "key" : "value" } : list];
+    }
+    const count = /^\s*@for\s+(\$[\w-]+)\s+from\s+(\d+)\s+(through|to)\s+(\d+)\s*$/.exec(head);
+    if (count) {
+      if (varName(count[1] ?? "") !== variable) return null;
+      const a = Number(count[2]), b = Number(count[4]), step = a <= b ? 1 : -1, n = Math.min(1e3, Math.abs(b - a) + (count[3] === "through" ? 1 : 0));
+      return [{ text: Array.from({ length: n }, (_, i) => a + i * step).join(" "), heads: [] }];
+    }
+    const each = /^\s*each\s*\(/.exec(head);
+    if (each) {
+      const [list = "", ...rest] = argumentsAt(head, each[0].length - 1), named = variablesIn(rest.join());
+      const at2 = (named.length ? named : ["@value", "@key", "@index"]).indexOf(variable);
+      return at2 < 0 ? null : at2 === 2 ? [] : [{ text: list, heads: outer, of: at2 === 1 ? "key" : "value" }];
+    }
+    const mixin = /^\s*(?:@mixin\s+|[.#])([\w-]+)\s*\(/.exec(head);
+    if (!mixin) return null;
+    const params = argumentsAt(head, mixin[0].length - 1), at = params.findIndex((p) => variablesIn(p)[0] === variable);
+    if (at < 0) return null;
+    const param = params[at] ?? "", out = [{ text: ASSIGNED.exec(param)?.[2] ?? "", heads: outer }];
+    for (const call of calls.get((mixin[1] ?? "").toLowerCase()) ?? []) {
+      const given = argumentsAt(call.text, 0), named = given.map((a) => ASSIGNED.exec(a)).find((m) => m?.[1] !== void 0 && varName(m[1]) === variable);
+      const positional = (param.includes("...") ? given.slice(at) : given.slice(at, at + 1)).filter((a) => !ASSIGNED.test(a));
+      for (const text of named ? [named[2] ?? ""] : positional) out.push({ text, heads: call.heads });
+    }
+    return out;
+  };
+  const wordsOf = (hole, around) => {
+    const words = /* @__PURE__ */ new Set(), seen = /* @__PURE__ */ new Map();
+    const queue = [{ text: hole.startsWith("@") ? hole : hole.slice(2, -1), heads: around, level: 0 }];
+    for (let q = queue.pop(); q; q = queue.pop()) {
+      const level = q.level || (/\bmap[.-]keys\(/.test(q.text) ? 1 : 0), read2 = readValue(q.text, level);
+      for (const w of read2.words) words.add(w);
+      for (const v of read2.variables) {
+        const asked = getOrInit(seen, q.heads, () => /* @__PURE__ */ new Set()), id = `${v.name}:${v.level}`;
+        if (asked.has(id)) continue;
+        asked.add(id);
+        let from = null;
+        for (let i = q.heads.length - 1; i >= 0 && !from; i--) from = boundBy(q.heads[i] ?? "", v.name, q.heads.slice(0, i));
+        if (!from) {
+          for (const s of values.get(v.name) ?? []) queue.push({ ...s, level: v.level });
+          continue;
+        }
+        for (const s of from) queue.push({ text: s.text, heads: s.heads, level: s.of === "key" ? 1 : s.of === "value" && v.level ? v.level + 1 : v.level });
+      }
+    }
+    const times = /^#\{\s*\$[\w-]+\s*\*\s*(\d+)\s*\}$/.exec(hole)?.[1];
+    return times === void 0 ? words : new Set([...words].filter((w) => /^\d+$/.test(w)).map((w) => String(Number(w) * Number(times))));
+  };
+  const matches = (b, prop, fits) => {
+    let ends = /* @__PURE__ */ new Set([0]);
+    b.parts.forEach((part, i) => {
+      const next = /* @__PURE__ */ new Set();
+      for (const at of ends) {
+        if (i % 2 === 0) {
+          if (prop.startsWith(part.toLowerCase(), at)) next.add(at + part.length);
+        } else for (let end = at; end <= prop.length; end++) if (fits(part, prop.slice(at, end))) next.add(end);
+      }
+      ends = next;
+    });
+    return ends.has(prop.length);
+  };
+  const known = /* @__PURE__ */ new Map();
+  return {
+    makes: (prop) => built.some((b) => matches(b, prop, (hole, text) => getOrInit(getOrInit(known, b, () => /* @__PURE__ */ new Map()), hole, () => wordsOf(hole, b.heads)).has(text))),
+    like: (prop) => built.find((b) => matches(b, prop, (_, text) => text !== ""))
+  };
 }
 
 // bridge/src/json-file.ts
@@ -4571,10 +4807,14 @@ function undeclaredColourTokens(live, g) {
   const scan = g.scan();
   if (scan.tailwindConfig) return [];
   const declared = declaredCustomProps([...g.files, ...scan.css]);
-  const missing = wanted.filter((x) => x.props.some((p) => !declared.has(p)));
+  const plain = wanted.map((x) => ({ t: x.t, props: x.props.filter((p) => !declared.has(p)) })).filter((x) => x.props.length);
+  if (!plain.length) return [];
+  const built = builtCustomProps([...g.files, ...scan.css]);
+  const missing = plain.map((x) => ({ t: x.t, props: x.props.filter((p) => !built.makes(p)) })).filter((x) => x.props.length);
   if (!missing.length) return [];
-  const show = missing.slice(0, 8).map((x) => `'${x.t}' (needs ${x.props.filter((p) => !declared.has(p)).join(", ")})`).join(", ");
-  return [`${missing.length} colour code token(s) are declared nowhere \u2014 not in any plan's files[] nor in a stylesheet of the project (its ${DESIGN_DIR}/ folder is not read): ${show}${missing.length > 8 ? `, +${missing.length - 8} more` : ""} \u2014 a utility or variable with no definition renders nothing; add the alias to the theme (e.g. in the @theme block the tokens script writes)`];
+  const show = missing.slice(0, 8).map((x) => `'${x.t}' (needs ${x.props.join(", ")})`).join(", ");
+  const like = missing.flatMap((x) => x.props).map((p) => built.like(p)).find((b) => b !== void 0);
+  return [`${missing.length} colour code token(s) are declared nowhere \u2014 not in any plan's files[] nor in a stylesheet of the project (its ${DESIGN_DIR}/ folder is not read): ${show}${missing.length > 8 ? `, +${missing.length - 8} more` : ""} \u2014 a utility or variable with no definition renders nothing; add the alias to the theme (e.g. in the @theme block the tokens script writes)` + (like ? `. ${like.rel} puts names together (\`${like.name}\`), and nothing this check can read there gives ${missing.length === 1 ? "this one" : "these"}: if the compiled CSS has the name, there is nothing to add` : "")];
 }
 var STYLE_FIELDS = /* @__PURE__ */ new Set([
   "effects",
