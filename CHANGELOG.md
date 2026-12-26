@@ -99,6 +99,8 @@ list of merged PRs.
 - A file renamed while its plugin is connected goes by its new name within about a second, in `dtwin list clients`,
   `--client`, pasted links and messages. `dtwin serve` and the MCP server kept the old name for as long as the plugin
   stayed connected. Update the Figma plugin to get this.
+- `dtwin list clients` and `figma_list_clients` show the page that is open now, within about a second of switching or
+  renaming it. They kept the page that was open when the plugin connected. Update the Figma plugin to get this.
 - `dtwin init` no longer picks a React profile for Vue, Angular, Svelte or plain Node projects. It writes `profile: null`
   and says what it saw, so build-screen asks. In a project set up earlier, correct `profile` in `design/target.json`.
 - `dtwin init --mcp` and `dtwin doctor` understand `${VAR}` in a `.mcp.json` entry. A working entry was reported as

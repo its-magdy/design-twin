@@ -146,8 +146,8 @@ Design decisions worth not re-litigating:
   bridges use user-typed channel strings, which have no server-side uniqueness and misroute silently
   on a typo or a duplicate.
 - **Identity is re-derived, never resumed.** The plugin sends `hello` on connect, on every
-  reconnect, and when the file is renamed while connected (its main thread compares the name once a
-  second, because Figma has no rename event it can use). There is no session token to persist, so a runtime Figma tore down and re-ran comes back
+  reconnect, and when the file is renamed or another page is opened while connected (its main thread compares
+  both names once a second, because Figma has no rename event it can use). There is no session token to persist, so a runtime Figma tore down and re-ran comes back
   correctly labelled by construction.
 - **Ambiguity is refused, not guessed.** An unaddressed command with several files connected errors
   and lists them (the `adb` "more than one device" call). A wrong-file export is indistinguishable
