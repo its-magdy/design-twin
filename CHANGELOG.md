@@ -62,6 +62,9 @@ list of merged PRs.
   that one brand sets to its base value and another changes goes into the table of the one that changes it. The files
   are longer, so a very large one with many brands can pass the 20,000 declarations a seed reads. CSS you wrote
   yourself is read as before.
+- The plugin window no longer offers Cancel while an agent's edits are being applied. A write cannot be stopped partway,
+  and clicking it made the window say "Export cancelled — nothing was delivered." although the edits were in the file.
+  The window now keeps saying what the write did. Update the Figma plugin.
 - Clicking Cancel in the plugin window just as an export ends no longer stops the next one waiting. The click now names
   the run the window was showing, and is refused if that run has ended.
 - A `dtwin serve` that is busy for more than 1.5 seconds no longer counts as stopped. `dtwin --stop` said "no daemon is

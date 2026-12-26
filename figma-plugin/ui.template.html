@@ -270,21 +270,23 @@
     var runLine = null;
     var CANCELLING_LINE = "Cancelling — the export stops at its next safe point…";
     function setRunLine(text) { runLine = text; setStatus(text); }
+    function isWrite(info) { return info.source === "bridge" && info.label === "write"; }
     function runBegin(info) {
       var s = $("status");
-      beforeWrite = info.source === "bridge" && info.label === "write" && s ? { text: s.textContent, err: s.className === "err" } : null;
+      beforeWrite = isWrite(info) && s ? { text: s.textContent, err: s.className === "err" } : null;
       running = info;
       cancelSent = false;
-      var c = $("cancel"); if (c) { c.hidden = false; c.disabled = false; c.textContent = "Cancel export"; }
+      // A write has no point where it stops for a Cancel (writes.ts), so none is offered.
+      var c = $("cancel"); if (c) { c.hidden = isWrite(info); c.disabled = false; c.textContent = "Cancel export"; }
       var p = $("progress"); if (p) p.hidden = false;
       setProgress(null);
       setBusy(true);
       setRunLine(info.source !== "bridge" ? "Exporting…"
-        : info.label === "write" ? WRITE_LINE
+        : isWrite(info) ? WRITE_LINE
         : "Export in progress — requested over the bridge (" + info.label + ")…");
     }
-    // Tear the run chrome down. Deliberately does NOT clear `cancelSent`: the main thread sends
-    // run-end BEFORE the error that the cancellation produced, and both need to know it was a cancel.
+    // Tear the run chrome down. Deliberately does NOT clear `cancelSent`: run-end comes BEFORE the error that a
+    // cancellation produced, and leaves in it whether the run really was cancelled.
     function runEnd() {
       running = null;
       var c = $("cancel"); if (c) c.hidden = true;
@@ -499,14 +501,15 @@
       if (m.type === "run-end") {
         var wasCancelled = cancelSent;
         // an export the bridge asked for (a write says what it did itself; a UI run's `files` or `error` message follows)
-        var pull = running && running.source === "bridge" && running.label !== "write" ? running : null;
+        var pull = running && running.source === "bridge" && !isWrite(running) ? running : null;
         var st = $("status");
         var ownLine = !!st && st.textContent === runLine;
         runEnd();
         // Bridge-triggered runs never produce a `files`/`error` message here, so this is the ONLY
-        // place a designer learns how one ended. A pull goes by what the run itself says ended it, never by the click: one
+        // place a designer learns how one ended. It goes by what the run itself says ended it, never by the click: one
         // that came too late stopped nothing.
-        if (pull ? m.cancelled : wasCancelled) setStatus("Export cancelled — nothing was delivered.", true);
+        cancelSent = !!m.cancelled;
+        if (m.cancelled) setStatus("Export cancelled — nothing was delivered.", true);
         // `abandoned` is set only when the run died because the BRIDGE gave up on the request that
         // asked for it (its caller timed out, stalled out, or disconnected) — no one here clicked
         // anything, so the button's sentence would be a lie.
@@ -824,7 +827,7 @@
         var rs = $("run-sel"); if (rs) rs.onclick = function () { if (busy) return; setBusy(true); setStatus("Exporting…"); send("run-selection"); };
         var rf = $("run-full"); if (rf) rf.onclick = function () { if (busy) return; setBusy(true); setStatus("Exporting…"); send("run-full"); };
         var cb = $("cancel"); if (cb) cb.onclick = function () {
-          if (!running || cancelSent) return;
+          if (!running || cancelSent || isWrite(running)) return;
           cancelSent = true;
           cb.disabled = true;
           cb.textContent = "Cancelling…";
