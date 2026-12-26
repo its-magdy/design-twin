@@ -458,6 +458,29 @@ console.log("verify-screen — text:");
 }
 
 {
+  // Indentation every line shares only moves the text: its x is judged, not its copy. Without an x that tells it, with a
+  // line indented against the others, or with a design that is indented itself, the text row stays.
+  const f = { family: "Poppins", size: 14 }, spec = (x: number | undefined, text: string, more: Record<string, unknown> = {}) => {
+    const exp = buildExpectation([doc([textNode("2:9", "Code", text, f)])]);
+    const s = exp.nodes.find((n) => n.nodeId === "2:9");
+    if (s) { delete s.x; Object.assign(s, x === undefined ? {} : { x, positionFrom: "box" }, more); }
+    return exp;
+  };
+  const fields = (exp: ReturnType<typeof spec>, text: string, x?: number): string => compare(exp, measured([{ nodeId: "2:9", styles: { text, ...(x === undefined ? {} : { textBox: { x, w: 72, unwrapped: true } }) } }]))
+    .deltas.filter((d) => d.nodeId === "2:9" && /^(text|x\b)/.test(d.field)).map((d) => d.field.split(" ")[0]).sort().join();
+  const two = "one\ntwelve";
+  const got = {
+    shared: fields(spec(24, two), "  one\n  twelve", 24), tabs: fields(spec(24, two), "\tone\n\ttwelve", 24), blank: fields(spec(24, "one\n\ntwelve"), "  one\n\n  twelve", 24),
+    moved: fields(spec(24, two), "   one\n   twelve", 36), oneLine: fields(spec(24, two), "one\n  twelve", 24), uneven: fields(spec(24, two), "  one\n    twelve", 24),
+    noBuiltX: fields(spec(24, two), "  one\n  twelve"), noDesignX: fields(spec(undefined, two), "  one\n  twelve", 24),
+    boxed: fields(spec(24, "  one\n  twelve"), "    one\n    twelve", 24), ink: fields(spec(24, "  one\n  twelve", { positionFrom: "renderBox" }), "    one\n    twelve", 24),
+    copy: fields(spec(24, two), "  one\n  eleven", 24),
+  };
+  ok(`[text] indentation all lines share is judged by x where x tells it, and by the text row elsewhere (got ${JSON.stringify(got)})`,
+    JSON.stringify(got) === JSON.stringify({ shared: "", tabs: "", blank: "", moved: "x", oneLine: "text", uneven: "text", noBuiltX: "text", noDesignX: "text", boxed: "text", ink: "text", copy: "text" }));
+}
+
+{
   // A whitespace-only difference is LOW only when it renders alike: a zero-width no-break space or a non-breaking space the
   // build holds changes what shows (the first merges two words, the second keeps a gap's width); a design's soft line
   // break (U+2028) is a line break; a tab is not any number of spaces. A real copy change is never downgraded to LOW.
