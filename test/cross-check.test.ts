@@ -1268,6 +1268,10 @@ console.log("cross-check — each colour of a text in several colours is read:")
       { name: "Never", collection: "Theme", key: "a5", type: "COLOR", values: { Dark: "#ffffff00", Light: "#ffffff00" } },
       { name: "Fade", collection: "Show", key: "b1", type: "FLOAT", values: { Off: 0, On: 100 } },
       { name: "Gone", collection: "Show", key: "b2", type: "FLOAT", values: { Off: 0, On: 0 } },
+      { name: "Glow", collection: "Show", key: "b4", type: "COLOR", values: { Off: "#eeeeee00", On: "#eeeeee" } },
+      { name: "ViaGlow", collection: "Theme", key: "a6", type: "COLOR", values: { Dark: { aliasOf: "Glow" }, Light: "#eeeeee" } },
+      { name: "ViaFade", collection: "Theme", key: "a7", type: "FLOAT", values: { Dark: 0, Light: { aliasOf: "Fade" } } },
+      { name: "Empty", collection: "Show", key: "b5", type: "STRING", values: { Off: "", On: " " } },
       { name: "Words", collection: "Show", key: "b3", type: "STRING", values: { Off: "", On: "Hello" } },
     ],
   });
@@ -1293,7 +1297,7 @@ console.log("cross-check — each colour of a text in several colours is read:")
   is("…stated on the font only", { type: "TEXT", id: "2:1", name: "Label", text: "Hello", font: { family: "Inter", size: 14, color: "#3a3a4000" }, tokens: { fills: "Dim" } }, none);
   is("every part is fully transparent", mixed(part("a", "#3a3a4000"), part("b", "#3a3a4000", 32)), none);
   is("spaces and transparent parts", mixed(part(" "), part("b", "#3a3a4000")), none);
-  is("every paint of a stack is transparent", label({ fills: [solid("#3a3a4000"), { type: "gradient", kind: "GRADIENT_LINEAR", opacity: 0 }] }), none);
+  is("every paint of a stack is transparent", label({ fills: [solid("#3a3a4000"), { type: "gradient", kind: "GRADIENT_LINEAR", opacity: 0 }], font: { family: "Inter", size: 14, color: "#3a3a4000" } }), none);
   is("the layer is at opacity 0", label({ opacity: 0 }), none);
   is("a layer around it is", inside(0, label()), none);
   is("a text with parts in a layer at opacity 0", { ...mixed(part("a"), part("b", "#3a3a40", 32)), opacity: 0 }, none);
@@ -1319,6 +1323,15 @@ console.log("cross-check — each colour of a text in several colours is read:")
   is("…also on a layer around it", inside(0, label(), { opacity: "Fade" }), " / Dim");
   is("…not when it is 0 there too", label({ opacity: 0, tokens: { fills: "Dim", opacity: "Gone" } }), none);
   is("words bound to a variable that is empty in the drawn mode", label({ text: "", tokens: { fills: "Dim", characters: "Words" } }), " / Dim");
+  is("…not when it is empty in every mode", label({ text: "", tokens: { fills: "Dim", characters: "Empty" } }), none);
+  is("a colour that is transparent through another collection's variable", label({}, "#eeeeee00", "ViaGlow"), " / ViaGlow");
+  is("an opacity whose other value is not known", label({ opacity: 0, tokens: { fills: "Dim", opacity: "ViaFade" } }), " / Dim");
+  is("a transparent paint left over on the layer of a text that shows", label({ fills: [solid("#3a3a4000")] }), both);
+  is("a gradient over two transparent solids", label({ font: { family: "Inter", size: 14, color: "#44444400" }, fills: [solid("#3a3a4000"), { type: "solid", color: "#44444400" }, { type: "gradient", kind: "GRADIENT_LINEAR" }] }), both);
+  // the text's screen has the opacity at 0, another screen drew the mode that shows it
+  const page = (label2: string, show: string, kids: NodeInput[]) => ({ label: label2, doc: screenExport([{ type: "FRAME", id: "1:1", name: label2, resolvedModes: { Theme: "Dark", Show: show }, tokens: { fills: "Page" }, fills: [solid("#121319", "Page")], children: kids }], { screen: label2 }) });
+  const two = crossCheck({ variables: vars, screens: [page("A", "On", []), page("B", "Off", [label({ opacity: 0, tokens: { fills: "Dim", opacity: "Fade" } })])] });
+  ok("[unseen] an opacity variable that another screen drew above 0", two.findings.find((f) => f.code === "derived-mode-contrast")?.pairs?.[0]?.fg === "Dim");
 }
 
 report();

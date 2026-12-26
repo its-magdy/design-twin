@@ -63,12 +63,13 @@ const isClear = (p: Paint): boolean => !p || p.visible === false || p.opacity ==
  *  transparent). null when a part shows, or when the export does not say. */
 export function unseenText(n: IrNode): "blank" | "clear" | null {
   const layer = Array.isArray(n.fills) ? n.fills : [];
-  const runs: Array<Partial<TextRun>> = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ ...ifDefined("text", n.text), ...ifDefined("font", n.font), fills: layer }];
+  const runs: Array<Partial<TextRun>> = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ ...ifDefined("text", n.text), ...ifDefined("font", n.font) }];
   const worded = runs.filter((r) => typeof r?.text !== "string" || !BLANK.test(r.text));
   const clear = (r: Partial<TextRun>): boolean => {
     const color = r?.font?.color;
-    // 0.3.1 wrote the paints of a stack on the layer only, with its bottom solid as each run's colour
-    const stack = Array.isArray(r?.fills) && r.fills.length ? r.fills : layer.find((p) => p?.type === "solid")?.color === color ? layer : [];
+    // Paints on the layer only are the text's when its colour is one of theirs, else they are left over (as in the audit).
+    const solids = layer.filter((p) => p?.type === "solid");
+    const stack = Array.isArray(r?.fills) && r.fills.length ? r.fills : (solids.length ? solids.some((p) => p.color === color) : color === undefined) ? layer : [];
     return stack.length ? stack.every(isClear) : parseHex(color)?.a === 0;
   };
   return !worded.length ? "blank" : worded.every(clear) ? "clear" : null;

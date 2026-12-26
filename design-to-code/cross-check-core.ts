@@ -1136,13 +1136,16 @@ function contrastPerMode(screens: CrossCheckScreen[], variables: TokensDoc | nul
   if (!modes.size) return; // every mode of this system was exported — nothing is being derived
   if (!rendered.size) return; // nothing was resolved at all: no basis for calling any mode "derived"
 
-  // A text that draws nothing is no pair, unless a variable is what hides it: in a mode nobody drew it may show.
-  const clearsText = (name: string): boolean => [...everyMode].some((m) => resolve(name, m)?.a === 0);
-  const staysFaded = (n: IrNode): boolean => {
-    if (layerOpacity(n) > 0) return false;
-    const bound = n.tokens?.opacity, v = typeof bound === "string" ? vars.target(bound) : null;
-    return bound === undefined || (v !== null && ![...modes].some((mode) => (vars.number(v, { mode, fallback: "none" }) ?? 0) > 0));
+  // A text that draws nothing is no pair, unless a variable is what hides it: in a mode nobody drew it may show. So one
+  // that a variable hides is left out only when that variable's every value is known and hides it.
+  const alwaysHides = (bound: unknown, hides: (v: Variable, mode: string) => boolean): boolean => {
+    const v = typeof bound === "string" ? vars.target(bound) : null, own = Object.keys(v?.values ?? {});
+    return bound === undefined || (v !== null && !v.extensions && own.length > 0 && own.every((mode) => hides(v, mode)));
   };
+  const staysFaded = (n: IrNode): boolean => layerOpacity(n) <= 0 && alwaysHides(n.tokens?.opacity, (v, mode) => (vars.number(v, { mode, fallback: "none" }) ?? 1) <= 0);
+  const staysBlank = (n: IrNode): boolean => alwaysHides(n.tokens?.characters, (v, mode) => { const x = v.values?.[mode]; return typeof x === "string" && !x.trim(); });
+  const clearsText = (name: string, drawnIn: Record<string, string>): boolean =>
+    vars.colour(vars.target(name), { byCollection: drawnIn, fallback: "default" })?.a === 0 || [...everyMode].some((m) => resolve(name, m)?.a === 0);
 
   // "fg|bg" -> the pair, the strictest ratio a text of it needs, and whether a text of it shows in the mode drawn
   const pairs = new Map<string, { fg: string; bg: string; nodes: string[]; sample: string; required: number; drawn: boolean }>();
@@ -1152,11 +1155,11 @@ function contrastPerMode(screens: CrossCheckScreen[], variables: TokensDoc | nul
         const bgToken = ctx.backdrop.token;
         if (n.type !== "TEXT" || !bgToken) return;
         const unseen = unseenText(n);
-        if ((unseen === "blank" && n.tokens?.characters === undefined) || staysFaded(n) || ctx.ancestors.some((a) => staysFaded(a.node))) return;
+        if ((unseen === "blank" && staysBlank(n)) || staysFaded(n) || ctx.ancestors.some((a) => staysFaded(a.node))) return;
         const own = (n.tokens && (n.tokens.fills || n.tokens.textRangeFills)) ||
           ((n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean));
         for (const { fg, font } of runTokens(n) ?? [{ fg: own, font: undefined }]) {
-          if (!fg || typeof fg !== "string" || (unseen === "clear" && !clearsText(fg))) continue;
+          if (!fg || typeof fg !== "string" || (unseen === "clear" && !clearsText(fg, root.resolvedModes || {}))) continue;
           const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name, required: 0, drawn: false }));
           pair.drawn ||= unseen === null;
           pair.required = Math.max(pair.required, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST); // (a whole text: 4.5 at any size)
