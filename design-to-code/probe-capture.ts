@@ -729,7 +729,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
         const box = rangeBox(nodes, cs, start);
         if (box) {
           const cutAt = cutAfter(e);
-          const wrapped = softWraps(nodes, cs, start), room = wrapped && box.lines > 1 && cutAt === null ? roomOf(e, box.rect, null) : null;
+          const wrapped = softWraps(nodes, cs, start), found = wrapped && box.lines > 1 && cutAt === null ? roomOf(e, nodes, box.rect, null) : null;
+          const room = found && !fitsMore(nodes, cs, start, null, found.w, false) ? found : null;
           el.text = { rect: box.rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
@@ -808,14 +809,64 @@ export function walkCapture(input: WalkInput): WalkOutput {
     nodes.some((n) => read(n, style));
     return { starts, back };
   };
+  /** Whether a word that begins a line of `nodes` (from `start`, before `to`) would have fitted on the line before it, were
+   *  the lines `width` wide: the page has less than that then. Its first 400 words are read, a layout query each. `partly`:
+   *  something else is on the first line. A line that ends at a break of its own, or inside a word, says nothing. */
+  const fitsMore = (nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, width: number, partly: boolean): boolean => {
+    const range = document.createRange();
+    let on = !start, left = 0, words = 0, spaced = true, judged = false, more = false, line: { l: number; r: number; top: number; bottom: number } | null = null;
+    let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3;
+    // true: nothing further to read
+    const read = (n: PageNode, s: PageStyle): boolean => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", { breaks } = dt.whiteSpace(s);
+        const from = start && n === start.node ? start.offset : 0, end = to && n === to.node ? to.offset : v.length;
+        if (start && n === start.node) on = true;
+        if (!on) return false;
+        for (const m of v.slice(from, end).matchAll(/\s+|\S+/g)) {
+          const at = from + (m.index || 0);
+          if (!m[0].trim()) { spaced = true; if (breaks && m[0].includes("\n")) { line = null; judged = true; } continue; }
+          if (++words > 400) return true;
+          range.setStart(n, at);
+          range.setEnd(n, at + m[0].length);
+          const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0), r = rects[0], last = rects[rects.length - 1];
+          if (!r || !last) continue;
+          const whole = rects.length === 1;
+          if (line && r.top < line.bottom - (line.bottom - line.top) / 2) {
+            const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
+            if (spaced && between > 0) space = between;
+            line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
+          } else {
+            left = line ? line.r - line.l : 0;
+            if (line && spaced && whole && (judged || !partly) && left + space + r.width <= width - 0.5) { more = true; return true; }
+            if (line) judged = true;
+            line = { l: r.left, r: r.right, top: r.top, bottom: r.bottom };
+          }
+          if (!whole) { line = { l: last.left, r: last.right, top: last.top, bottom: last.bottom }; judged = true; }
+          spaced = false;
+        }
+        return to !== null && n === to.node;
+      }
+      if (n.nodeType !== 1) return false;
+      const e = n as PageElement, own = getComputedStyle(e);
+      if (own.getPropertyValue("display").trim() === "none") return false;
+      if (e.tagName.toLowerCase() === "br") { line = null; judged = true; spaced = true; return false; }
+      return Array.from(e.childNodes).some((c) => read(c, own));
+    };
+    nodes.some((n) => read(n, style));
+    return more;
+  };
+  // every element of the page, in its open shadow roots too
+  const everything = (root: { querySelectorAll(selector: string): ArrayLike<PageElement> }): PageElement[] =>
+    Array.from(root.querySelectorAll("*")).flatMap((e) => (e.shadowRoot ? [e, ...everything(e.shadowRoot)] : [e]));
   // the page's floats, read once, when a wrapped text first asks: lines run beside them
   let floats: PageElement[] | null = null;
   /** The space the lines of a text of `e` have across (`rect`: the text's box, page coordinates): the content box of the block
    *  it is in, less the floats beside it, and in a flex row or a grid its own item's part. A text's own box is only as wide as
    *  its widest line. `before`: what lies before it on its first line, when it starts beside a box there; that takes its part
    *  of the line. null where the room is not known, or the page does not fill its lines (columns, balanced or vertical text,
-   *  a transform, a float beside only some of the lines). */
-  const roomOf = (e: PageElement, rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null): LineRoom | null => {
+   *  a transform, a float beside only some of the lines). `text`: the text's own nodes. */
+  const roomOf = (e: PageElement, text: readonly PageNode[], rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null): LineRoom | null => {
     let b = e, s = getComputedStyle(e);
     while (/^(inline|contents)$/.test(s.getPropertyValue("display").trim())) {
       const up = b.assignedSlot || b.parentElement || b.getRootNode?.()?.host;
@@ -838,6 +889,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const beside = (el: PageElement, gap: number, everyLine: boolean): void => {
       const o = el.getBoundingClientRect(), m = getComputedStyle(el);
       if (!el.getClientRects().length) return;
+      // drawn elsewhere than where it takes its room
+      const at = (p: string): string => m.getPropertyValue(p).trim();
+      if (["transform", "translate", "scale", "rotate"].some((p) => !/^(none|)$/.test(at(p))) || (at("position") === "relative" && ["left", "right"].some((p) => px(m, p) !== 0))) { known = false; return; }
       const top = o.top + scrollY - px(m, "margin-top"), bottom = o.bottom + scrollY + px(m, "margin-bottom");
       if (!everyLine && (top >= rect.y + rect.h - 0.5 || bottom <= rect.y + 0.5)) return;
       const from = o.left + scrollX - px(m, "margin-left") - gap, to = o.right + scrollX + px(m, "margin-right") + gap;
@@ -846,9 +900,13 @@ export function walkCapture(input: WalkInput): WalkOutput {
       else if (from >= end - 1) right = from;
       else known = false;
     };
+    // a table's own text is in a cell of its own, which is no element
+    if (/^(inline-)?table$|^table-(row|column|header|footer)/.test(display)) return null;
     const flex = /flex$/.test(display), grid = /grid$/.test(display), across = flex && /^row/.test(get("flex-direction"));
     if (flex && !across && get("flex-wrap") !== "nowrap") return null;
     if (across) {
+      // what a slot or a shadow root shows is not among its children
+      if (flatElsewhere(b) || Array.from(b.children).some((c) => c.tagName.toLowerCase() === "slot")) return null;
       const wraps = get("flex-wrap") !== "nowrap";
       const items = (p: PageElement): void => {
         for (const c of Array.from(p.children)) {
@@ -858,6 +916,14 @@ export function walkCapture(input: WalkInput): WalkOutput {
         }
       };
       items(b);
+      // another text of the row, no element between the two: where its item ends is not known
+      const range = document.createRange();
+      for (const n of Array.from(b.childNodes)) {
+        if (n.nodeType !== 3 || !(n.nodeValue || "").trim() || text.includes(n)) continue;
+        range.selectNodeContents(n);
+        const o = range.getBoundingClientRect();
+        if (o.width > 0 && o.right + scrollX > left + 0.5 && o.left + scrollX < right - 0.5) return null;
+      }
     } else if (grid) {
       // the column it is in
       const tracks = get("grid-template-columns").split(/\s+/).map((t) => (/^[\d.]+px$/.test(t) ? parseFloat(t) : NaN)), gap = px(s, "column-gap");
@@ -882,7 +948,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       else if (across || grid || side !== "none") right = Math.min(right, end);
     }
     if (!flex && !grid) {
-      floats = floats || Array.from(document.querySelectorAll("*")).filter((f) => { const v = getComputedStyle(f).getPropertyValue("float").trim(); return v !== "" && v !== "none"; });
+      floats = floats || everything(document).filter((f) => { const v = getComputedStyle(f).getPropertyValue("float").trim(); return v !== "" && v !== "none"; });
       for (const f of floats) if (!f.contains(e)) beside(f, 0, false);
     }
     if (before) {
@@ -916,7 +982,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
         box = rangeBox(nodes, own, start, to);
       }
       if (!box) return;
-      const wrapped = softWraps(nodes, own, start), room = wrapped && box.lines > 1 ? roomOf(e, box.rect, gap ? into.slice(had) : null) : null;
+      const wrapped = softWraps(nodes, own, start), found = wrapped && box.lines > 1 ? roomOf(e, nodes, box.rect, gap ? into.slice(had) : null) : null;
+      const room = found && !fitsMore(nodes, own, start, to, found.w, gap) ? found : null;
       const out: WalkRun = { kind: "run", text, rect: box.rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}) };
       // cut off by its parent's ellipsis: the part of the line that shows
       if (cutAfter(e) === 1 && box.lines === 1) {

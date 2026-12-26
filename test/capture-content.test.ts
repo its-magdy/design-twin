@@ -361,6 +361,25 @@ async function cases(browser: Browser): Promise<void> {
       const of = (start: string): TreeNodeSpec | undefined => all(rest).find((q) => q.n.text?.startsWith(start))?.n;
       check(`lines the page does not fill (balanced, in columns) do not get the whole width: Figma would fill them (${JSON.stringify(["Balanced", "Columned"].map((t) => of(t)?.box?.w))})`,
         ["Balanced", "Columned"].every((t) => { const w = of(t)?.box?.w; return w !== undefined && w < 299; }));
+      // what takes part of the line, wherever it is: the text's box never covers it (each leaves 240 px, or less)
+      const shadow = (html: string): string => `<div><template shadowrootmode="open">${html}</template></div>`, i60 = `<i style="flex:none;width:60px"></i>`;
+      const taken: Array<[string, string]> = [
+        ["a slotted flex item", `<div><template shadowrootmode="open"><div style="display:flex">${T}<slot></slot></div></template>${i60}</div>`],
+        ["a flex host's shadow item", `<div style="display:flex"><template shadowrootmode="open">${T}${i60}</template></div>`],
+        ["a float in a shadow root", shadow(`${float("right", 55)}${head}${T}`)],
+        ["another text of the flex row", `<div style="display:flex">${T}<i style="position:absolute"></i>${T.replace("last one", "second")}</div>`],
+        ["…an item placed before both by its order", `<div style="display:flex">${T}<i style="order:-1;flex:none;width:60px"></i>${T.replace("last one", "second")}</div>`],
+        ["a table cell", `<div style="display:table;width:300px">${T}<b style="display:table-cell;min-width:60px">B</b></div>`],
+        ["a flex item drawn elsewhere (left)", `<div style="display:flex">${T}<i style="flex:none;width:60px;position:relative;left:30px"></i></div>`],
+        ["…(transform)", `<div style="display:flex">${T}<i style="flex:none;width:60px;transform:translateX(30px)"></i></div>`],
+        ["a float drawn elsewhere", `<div style="float:right;width:60px;height:900px;position:relative;left:40px"></div>${head}${T}`],
+        ["a pseudo-element's float, of an element around it", `<style>.q::before{content:"";float:right;width:60px;height:900px}</style><div class="q"><div>${head}${`a bc `.repeat(60)}last one</div></div>`],
+      ];
+      const t = await capture(taken.map(([, html], i) => `<section style="position:absolute;left:0;top:${i * 1000}px;width:300px">${html}</section>`).join(""));
+      for (const [i, [what]] of taken.entries()) {
+        const g = all(t).find((q) => q.n.text?.endsWith("last one") && within(q, i));
+        check(`the box leaves room for ${what} (${JSON.stringify(g?.n.box?.w)})`, g?.n.autoResize === "height" && (g.n.box?.w ?? 999) <= 240.6);
+      }
       check("one line still hugs", ["One line", "Beside"].every((t) => of(t)?.autoResize === "width_and_height"));
     }
 
