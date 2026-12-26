@@ -2348,7 +2348,9 @@ await (async () => {
   const brandCss = toCSS(brandDs);
   check("[extended] CSS: overrides in a block scoped to the collection, alias as var(), length with its unit",
     /\[data-theme-brand="Sunny"\] \{\n  --surface: var\(--brand-red\);\n  --gap: 12px;\n\}/.test(brandCss));
-  check("[extended] CSS: an inherited value writes no line, and a mode with no override no block", !/data-theme-brand="Night"/.test(brandCss));
+  check("[extended] CSS: a mode with no override has no block of its own, and is said once with the value it inherits, for a section inside the other mode (#455)",
+    !/^\[data-theme-brand="Night"\]/m.test(brandCss) && brandCss.includes(':where([data-theme-brand="Sunny"], [data-theme-brand="Night"]) {\n  --gap: 8px;\n}')
+    && brandCss.includes('@scope ([data-theme="Dark"]) to ([data-theme="Light"]) {\n  :where([data-theme-brand="Sunny"], [data-theme-brand="Night"]) {\n    --surface: #000000;\n  }\n}'));
   check("[extended] CSS: the parent keeps its plain selector", /\[data-theme="Dark"\]/.test(brandCss));
   check("[extended] CSS: the override layer comes after every base block", brandCss.indexOf('data-theme-brand="Sunny"') > brandCss.indexOf('[data-theme="Dark"]'));
   const brandTw = toTailwind(brandDs).text;
