@@ -49,6 +49,7 @@ import { cliParse, scriptCmd } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { planKey } from "./measured-code.ts";
 import { isJsonObject, isPassingVerdict } from "./types.ts";
+import { isDrawnFile, measuredAsDrawn } from "./capture-verify.ts";
 import { isScreenDoc, screenRoots } from "./export-shape.ts";
 import type { IrNode, JsonValue, Plan, ScreenDoc } from "./types.ts";
 import { errMsg } from "../bridge/src/errmsg.ts";
@@ -162,6 +163,8 @@ export function main(argv: string[]): number | Promise<number> {
     "      — what the build does that the design never drew — are listed under 'Inferred, not designed', never graded).\n" +
     "      --out is the verify directory (default: the expectation's own, as verify-probe's); the report takes the expectation's set name. A legacy-named\n" +
     "      expectation, or one named for another node than its frame, is refused (exit 2: verify-screen --migrate / re-run --expect).\n" +
+    "      --drawn (capture-page --verify passes it): the buttons of a captured page the browser draws itself are compared with the\n" +
+    "      border it draws, as the capture read it, not with their computed one; the report's input notes say how many.\n" +
     "      Coverage is compared with the report this run overwrites (or --against <report.json>): a drop in nodes\n" +
     "      measured prints COVERAGE FELL, a different probe prints 'probe changed'. Neither changes the verdict.\n" +
     "      Integrity first: a measured file naming no or another expectation, or a run status not finished / naming another\n" +
@@ -226,7 +229,7 @@ export function main(argv: string[]): number | Promise<number> {
   const OPTIONS = {
     out: { type: "string" }, interactions: { type: "string" }, against: { type: "string" }, force: { type: "boolean" }, expect: { type: "boolean" }, compare: { type: "boolean" }, variant: { type: "string" },
     accept: { type: "boolean" }, node: { type: "string" }, field: { type: "string" }, group: { type: "string" }, reason: { type: "string" }, by: { type: "string" }, plan: { type: "string" },
-      "all-fields": { type: "boolean" }, capture: { type: "boolean" },
+      "all-fields": { type: "boolean" }, capture: { type: "boolean" }, drawn: { type: "string" },
     status: { type: "string" }, wait: { type: "string" }, phase: { type: "string" }, run: { type: "string" }, "new-run": { type: "boolean" }, detail: { type: "string" },
     dir: { type: "string" }, publish: { type: "string" }, timeout: { type: "string" }, stall: { type: "string" }, interval: { type: "string" },
     "record-plan": { type: "boolean" }, migrate: { type: "boolean" }, apply: { type: "boolean" },
@@ -249,7 +252,7 @@ export function main(argv: string[]): number | Promise<number> {
   const runFlags = ["phase", "run", "new-run", "detail", "dir", "publish", "timeout", "stall", "interval"] as const;
   if (flags.status !== undefined || flags.wait !== undefined) {
     if (flags.status !== undefined && flags.wait !== undefined) { console.error("pass --status or --wait, not both\n" + USAGE); return 2; }
-    const other = (["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "all-fields", "record-plan", "capture"] as const).filter((k) => flags[k] !== undefined);
+    const other = (["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "all-fields", "record-plan", "capture", "drawn"] as const).filter((k) => flags[k] !== undefined);
     if (other.length || files.length) { console.error(`--${flags.status !== undefined ? "status" : "wait"} takes none of ${[...other.map((k) => `--${k}`), ...files].join(", ")}\n` + USAGE); return 2; }
     if (flags.wait !== undefined) {
       const bad = (["phase", "new-run", "detail", "publish", "by", "plan"] as const).filter((k) => flags[k] !== undefined);
@@ -271,6 +274,7 @@ export function main(argv: string[]): number | Promise<number> {
   if (doAccept) return acceptMain(files, flags, USAGE);
   if (interactionsFile !== undefined && !doCompare) { console.error("--interactions only applies to --compare\n" + USAGE); return 2; }
   if (againstFile !== undefined && !doCompare) { console.error("--against only applies to --compare\n" + USAGE); return 2; }
+  if (flags.drawn !== undefined && !doCompare) { console.error("--drawn only applies to --compare\n" + USAGE); return 2; }
   const recordPlanFlag = !!flags["record-plan"];
   if (recordPlanFlag && !doCompare) { console.error("--record-plan only applies to --compare\n" + USAGE); return 2; }
   if (doExpect) return expectMain(files, flags, USAGE);
@@ -441,14 +445,24 @@ function expectMain(files: string[], flags: { out?: string | undefined; plan?: s
 /** `--compare <Layer>__<id>.expected.json <measured.json> [--interactions <file>] [--against <report.json>] [--plan <plan.json>] [--record-plan]
  *  [--out <dir>]`: writes <dir>/<set>.report.json + .md (compare), the set the expectation names, and exits 1 unless the verdict passes.
  *  What compare() is given is gathered by compare-run.ts; this is parse → gather → compare → write → print. */
-function compareMain(files: string[], flags: { out?: string | undefined; interactions?: string | undefined; against?: string | undefined; plan?: string | undefined; "record-plan"?: boolean | undefined },
+function compareMain(files: string[], flags: { out?: string | undefined; interactions?: string | undefined; against?: string | undefined; plan?: string | undefined; "record-plan"?: boolean | undefined; drawn?: string | undefined },
   USAGE: string): number {
   const [expFile, measuredFile] = files;
   if (!expFile || !measuredFile) { console.error("--compare needs <expected.json> <measured.json>\n" + USAGE); return 2; }
   const run = gatherCompareRun(expFile, measuredFile, { out: flags.out, interactions: flags.interactions, against: flags.against, plan: flags.plan, recordPlan: !!flags["record-plan"] }, process.cwd());
   for (const n of run.notes) console.error(`note  ${n}`);
   if (!run.ok) { console.error(run.message); return 2; }
-  const rep = compare(run.expectation, run.measured, run.options);
+  let measured = run.measured;
+  if (flags.drawn !== undefined) {
+    const d = readJson(flags.drawn, isDrawnFile);
+    if (!("doc" in d)) { console.error(`--drawn '${flags.drawn}' ${d.error}`); return 2; }
+    const as = measuredAsDrawn(measured.nodes ?? [], d.doc.drawn);
+    if (as.count) {
+      measured = { ...measured, nodes: as.nodes };
+      run.options.inputNotes = [...(run.options.inputNotes ?? []), `${as.count} button(s) the browser draws itself: compared with the border and corners it draws, not with the computed ones in the measured file`];
+    }
+  }
+  const rep = compare(run.expectation, measured, run.options);
   write(false, run.set.outBase, rep, reportToMarkdown(rep));
   console.error(rep.headline);
   console.error(probeLine(rep));

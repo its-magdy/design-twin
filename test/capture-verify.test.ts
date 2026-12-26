@@ -205,7 +205,14 @@ const shiftedHtml = pageHtml.replace("<main>", "<main><div hidden></div>");
 const marginHtml = pageHtml.replace("body { margin: 0;", "html { margin: 30px; }\n  body { margin: 0;");
 // a CSS family the browser lacks: Chromium draws the next one, and the capture writes the one it drew
 const fontHtml = pageHtml.replace("font-family: Arial;", "font-family: \"No Such Face Xyz\", Arial;");
-const pages: Record<string, string> = { "/font": fontHtml, "/tall": tallHtml, "/styled": styledHtml, "/stale": staleHtml, "/sized": sizedHtml, "/shifted": shiftedHtml, "/margin": marginHtml };
+// a button the page gives no look, one with the page's own border, and a disabled one laid out as a row
+const buttonHtml = pageHtml.replace("</main>", '<button><i></i></button><button style="border:2px solid #000"><i></i></button><button disabled style="display:flex;align-items:flex-start;justify-content:flex-start"><i></i></button></main>')
+  .replace("</style>", "main > button { width: 90px; height: 40px; } i { display: block; width: 8px; height: 8px; background: #2563eb; }\n</style>");
+// …the page since changed: the first button has a border of its own
+const restyledHtml = buttonHtml.replace("</style>", "main > button:first-of-type { border: 3px solid #ff0000; }\n</style>");
+// …or one that computes to the very values the default border does
+const sameValuesHtml = buttonHtml.replace("</style>", "main > button:first-of-type { border: 2px outset #000000; }\n</style>");
+const pages: Record<string, string> = { "/buttons": buttonHtml, "/same-values": sameValuesHtml, "/restyled": restyledHtml, "/font": fontHtml, "/tall": tallHtml, "/styled": styledHtml, "/stale": staleHtml, "/sized": sizedHtml, "/shifted": shiftedHtml, "/margin": marginHtml };
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? pageHtml, { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}/`;
 
@@ -220,6 +227,8 @@ function writtenExport(spec: TreeNodeSpec, at = { x: 3000, y: 0 }, idPrefix = "9
     if (s.box) out.box = { w: s.box.w, h: s.box.h, ...(abs ? { x: abs.x, y: abs.y } : {}) };
     if (s.fills) out.fills = s.fills.flatMap((p) => (p.type === "solid" && typeof p.color === "string" ? [{ type: "solid" as const, color: p.color }] : []));
     if (s.radius !== undefined) out.radius = s.radius;
+    if (s.strokes) out.strokes = { colors: (s.strokes.colors ?? []).flatMap((c) => (typeof c === "string" ? [c] : [])), align: s.strokes.align ?? "inside", ...(s.strokes.weights ? { weights: s.strokes.weights } : { weight: s.strokes.weight ?? 1 }) };
+    if (s.strokesInLayout) out.strokesInLayout = true;
     if (s.layout) out.layout = { ...s.layout };
     if (s.clip) out.clip = true;
     if (s.text !== undefined) {
@@ -400,6 +409,29 @@ async function e2e(): Promise<void> {
   const fontM = readJson(path.join(project, "design", "capture", "verify", "font__1280__1_1.measured.json")) as Measured;
   check(`a CSS family the browser lacks: the texts are measured by the font drawn, and pass (exit ${fontRun.status}; ${JSON.stringify(reportOf(path.join(project, "design", "capture", "verify"), "font__1280__1_1")?.deltas?.slice(0, 2))})`,
     fontRun.status === 0 && (fontM.notes ?? []).some((x) => /measured by the font Chromium drew them with/.test(x)));
+
+  // a button the browser draws itself: the file has the border it draws, the page's computed style another one
+  const capButtons = await bun("capture-page", ["--url", base + "buttons", "--name", "buttons", "--no-bind"], project);
+  const buttonSpec = capButtons.status === 0 ? readJson(path.join(project, "design", "capture", "buttons@1280.json")) as TreeNodeSpec : {};
+  const buttonFile = path.join(dir, "buttons @1280__12_1.json");
+  const buttonExp = writtenExport(buttonSpec, { x: 19000, y: 0 }, "12:");
+  fs.writeFileSync(buttonFile, JSON.stringify(buttonExp));
+  const buttonReport = (): Report | null => reportOf(path.join(project, "design", "capture", "verify"), "buttons__1280__12_1");
+  const buttonRun = await bun("capture-page", ["--verify", path.relative(project, buttonFile)], project);
+  check(`buttons the browser draws itself, one with a border of the page's: passes (exit ${buttonRun.status}; ${capButtons.stderr.slice(0, 200)}${buttonRun.stderr.slice(0, 300)}${JSON.stringify(buttonReport()?.deltas)})`,
+    buttonRun.status === 0 && /^PASS — /m.test(buttonRun.stdout));
+  const nodesIn = buttonExp.nodes.flatMap(walk), bare = nodesIn.find((x) => x.name === "button");
+  const restyled = await bun("capture-page", ["--verify", path.relative(project, buttonFile), "--url", base + "restyled"], project);
+  check(`…the page gave it a border since: a difference on that button (exit ${restyled.status}; ${JSON.stringify(buttonReport()?.deltas)})`,
+    restyled.status === 1 && (buttonReport()?.deltas ?? []).some((d) => d.nodeId === bare?.id && /border/.test(d.field)));
+  const sameValues = await bun("capture-page", ["--verify", path.relative(project, buttonFile), "--url", base + "same-values"], project);
+  check(`…one with the values the default border computes to: a difference as well (exit ${sameValues.status}; ${JSON.stringify(buttonReport()?.deltas?.map((d) => [d.nodeId, d.field]))})`,
+    sameValues.status === 1 && (buttonReport()?.deltas ?? []).some((d) => d.nodeId === bare?.id && /border/.test(d.field)));
+  if (bare) bare.strokes = { colors: ["#00ff00"], align: "inside", weight: 5 };
+  fs.writeFileSync(buttonFile, JSON.stringify(buttonExp));
+  const recoloured = await bun("capture-page", ["--verify", path.relative(project, buttonFile)], project);
+  check(`…its border changed in the file: a difference too (exit ${recoloured.status}; ${JSON.stringify(buttonReport()?.deltas)})`,
+    recoloured.status === 1 && (buttonReport()?.deltas ?? []).some((d) => d.nodeId === bare?.id && /border/.test(d.field)));
 
   // --project through a symlink (the MCP server names the export by its real path: /tmp is /private/tmp on macOS) — a
   // POSIX case; a Windows directory link is not what the server resolves, so it is not run there

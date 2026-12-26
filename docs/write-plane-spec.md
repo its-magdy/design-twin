@@ -83,7 +83,10 @@ start, at most 10 s: content shown on scroll is there, and a feed that keeps gro
 quiet DOM, and captures the whole document's height (or one `--root` element). A
 walker (`probe-capture.ts`) reads which elements show and their layout facts (`flow-start` / `flow-end`, Chromium 159's
 names for `flex-start` / `flex-end`, under the older names); the probe's reader (`measureElements`)
-every visual value; CDP says which font family Chromium drew each text with. The pure converter (`capture-spec.ts`)
+every visual value; CDP says which font family Chromium drew each text with. A button the page gives no border,
+background or corner radius is drawn by the browser, not as its computed style says (2 px `outset`, square): which buttons
+are is asked in the page with a rule in the first cascade layer that any rule of the page wins over, and what one looks like is read
+off a picture of a default button in the same browser (`capture-button.ts`). The pure converter (`capture-spec.ts`)
 maps flex to auto-layout (a reversed direction reverses the children, stretch and grow become `alignSelf` and
 `grow`), a grid of one column or one row to a column or a row and one of several columns to a wrapping row of
 fixed-width cells (an irregular grid keeps its children's positions, noted); every such auto-layout is checked
@@ -792,6 +795,9 @@ screens.
       spec's nodes in order) and the file's ids, so `tagsFor` pairs them; with `verify-probe --tags` the probe's collect
       pass (`probe-page.ts` `collectCandidates` `pathTags`) treats each paired element as tagged with its layer's id, and
       the match and the compare run unchanged: every paired layer is matched by its tag, reported by its page path.
+      A button the browser draws itself is in the page map with the border it draws (`drawn`): the check compares
+      with that in place of the computed border (`verify-screen --compare --drawn`; the measured file keeps what the probe read), unless the page has given the button
+      a look of its own since (asked again on the page as it is now).
       Nothing is set on the page, so its CSS and scripts never see the pairing, and an attribute of the page naming one
       of the paired ids (a leftover of another build) is not read. The measured file's notes say the pairs came from the
       page map, not the code; the foreign-tag census and the behaviour units' fingerprint read the page's own attributes,
