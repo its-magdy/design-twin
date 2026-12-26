@@ -650,7 +650,7 @@ const COORDINATES =
   "never the element's box. Its width is the text box for hug text (autoResize width_and_height) and the INK " +
   "width (the export's renderBox, widthFrom renderBox) for fixed- or fill-width text, whose box is wider than its " +
   "words; its x is the box's left edge for hug or left-aligned text, else the ink start. A text that starts with spaces " +
-  "has the ink's x and width, also when it hugs (not with an effect, a stroke or an underline, which the ink includes); the spaces a line of preformatted text starts with are left out of the Range. A fixed-width text in a parent " +
+  "has the ink's x and width, also when it hugs (not with an effect, a stroke or an underline, which the ink includes); the spaces a line of preformatted text starts or ends with are left out of the Range (the ones it ends with stay where the page draws an underline under them; a no-break space or a tab stays where a hug text ends a line with one, as its box has it). A fixed-width text in a parent " +
   "that hugs its width also carries boxWidth: its box sizes the parent, so its own element's width (never a padded " +
   "container's) is compared against it. TEXT nodes carry no y " +
   "and no height (vertical ink and line boxes depend on font metrics). " +
