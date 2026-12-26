@@ -2627,6 +2627,12 @@ var CSS_CALL_HEAD = {
 var CSS_BAD_ARG = new RegExp(String.raw`,[ \t]*[,)]|[(,][ \t]*--${NAME_CHAR}+[ \t]*:`, "iy");
 var IF_TEST = String.raw`(?:${IDENT})?\(\)`;
 var CSS_IF_TEST = new RegExp(String.raw`^[ \t]*(?:else|not[ \t]+${IF_TEST}|${IF_TEST}(?:(?:[ \t]*and[ \t]+${IF_TEST})*|(?:[ \t]*or[ \t]+${IF_TEST})*))[ \t]*$`, "i");
+var CSS_QUERY_OPEN = /(?<=(?:^|[ \t])(?<!\\[0-9a-f]+ ))(?:style|supports|media)$/i;
+var CSS_QUERY_TESTS = new RegExp(String.raw`^[ \t]*(?:not[ \t]+)?${IF_TEST}`, "i");
+var queryRest = (op) => String.raw`(?:[ \t]*${op}[ \t]+${IF_TEST})*(?:[ \t]*${op}(?!${NAME_CHAR}|\(|[ \t]+${IF_TEST}).*)?`;
+var CSS_QUERY_OK = new RegExp(String.raw`^[ \t]*(?:not[ \t]+${IF_TEST}|${IF_TEST}(?:${queryRest("and")}|${queryRest("or")}))[ \t]*$`, "i");
+var CSS_COMPARES = new RegExp(String.raw`(?:[<=]|(?<!(?<!${NAME_CHAR})--)>)=?[ \t]*[^ \t=]`);
+var queryDropped = (query, text, held) => CSS_QUERY_TESTS.test(text) && !CSS_QUERY_OK.test(text) && !(query === "style" && CSS_COMPARES.test(text) && cssBareBangs(held) !== null);
 function cssBareBangs(s) {
   const open = [], bangs = [];
   for (let i = 0; i < s.length; i++) {
@@ -2635,7 +2641,7 @@ function cssBareBangs(s) {
     const joined = bangs.at(-1) === i - 1;
     if (!joined && CSS_URL_OPEN.test(s)) {
       if (!CSS_URL.test(s)) return null;
-      if (top?.test !== void 0) top.test += "url";
+      if (top?.test !== void 0) top.test += "'";
       i = CSS_URL.lastIndex - 1;
       continue;
     }
@@ -2648,32 +2654,35 @@ function cssBareBangs(s) {
       if (head) {
         head.lastIndex = i + 1;
         const [held] = head.exec(s) ?? [];
-        if (held === void 0 || /<[a-z-]*[A-Z]/.test(held)) return null;
+        if (held === void 0 || /<[a-z-]*[A-Z]|[^ \t][ \t]+(?:number|raw-string)[ \t]+$/.test(held)) return null;
         i = head.lastIndex - 1;
       }
-      open.push({ close: ")", value: true, list, test: name === "if" ? "" : void 0 });
+      open.push({ close: ")", value: true, list, isIf: name === "if", test: name === "if" ? "" : void 0 });
       continue;
     }
-    const ch = s.charAt(i);
+    const ch = s.charAt(i), at = i;
     CSS_BAD_ARG.lastIndex = i;
     if (ch === '"' || ch === "'") {
       i = s.indexOf(ch, i + 1);
       if (i < 0) return null;
-    } else if (ch === "(") open.push({ close: ")", inTest });
-    else if (ch === "[") open.push({ close: "]", inTest });
+    } else if (ch === "(") {
+      const query = top?.isIf ? CSS_QUERY_OPEN.exec(top.test ?? "")?.[0].toLowerCase() : void 0;
+      open.push({ close: ")", inTest, query, from: i + 1, test: query && "" });
+    } else if (ch === "[") open.push({ close: "]", inTest });
     else if (ch === ")" || ch === "]") {
-      if (top?.close !== ch || top.test !== void 0) return null;
+      if (top?.close !== ch) return null;
+      if (top.test !== void 0 && (!top.query || queryDropped(top.query, top.test, s.slice(top.from, i)))) return null;
       open.pop();
       const outer = open.at(-1);
       if (outer?.test !== void 0) outer.test += ch === ")" ? "()" : "[]";
       continue;
     } else if (ch === "," && top?.list && CSS_BAD_ARG.test(s)) return null;
-    else if (ch === ":" && top?.test !== void 0) {
+    else if (ch === ":" && top?.isIf && top.test !== void 0) {
       if (!CSS_IF_TEST.test(top.test)) return null;
       top.test = void 0;
     } else if (s.startsWith("<!--", i)) i += 3;
     else if (ch === "!" && top?.test === void 0 && (top ? top.value : true)) bangs.push(i);
-    if (top?.test !== void 0 && ch !== "(" && ch !== "[") top.test += ch;
+    if (top?.test !== void 0 && ch !== "(" && ch !== "[") top.test += i > at ? "'" : ch;
   }
   return open.length ? null : bangs;
 }

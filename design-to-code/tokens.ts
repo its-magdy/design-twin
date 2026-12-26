@@ -440,9 +440,20 @@ const CSS_BAD_ARG = new RegExp(String.raw`,[ \t]*[,)]|[(,][ \t]*--${NAME_CHAR}+[
 // What an if() holds up to its `:`, each bracket pair in it emptied: `else`, or tests joined by `and` alone or `or` alone.
 const IF_TEST = String.raw`(?:${IDENT})?\(\)`;
 const CSS_IF_TEST = new RegExp(String.raw`^[ \t]*(?:else|not[ \t]+${IF_TEST}|${IF_TEST}(?:(?:[ \t]*and[ \t]+${IF_TEST})*|(?:[ \t]*or[ \t]+${IF_TEST})*))[ \t]*$`, "i");
-/** An open bracket. `value`: a bare `!` in it is not legal. `list`: a custom function's arguments. `test`: an if()'s text
- *  so far, until its `:`. `inTest`: somewhere in such a test, where the browser takes any call. */
-type OpenBracket = { close: string; value?: boolean; list?: boolean; test?: string | undefined; inTest?: boolean };
+// A style(), supports() or media() among them that starts with a bracket pair or a call holds such tests itself. The browser also
+// takes one whose last `and` or `or` is followed by something else, and a style() with a comparison (`>`,
+// not the one of `-->`) whose calls are well-formed.
+const CSS_QUERY_OPEN = /(?<=(?:^|[ \t])(?<!\\[0-9a-f]+ ))(?:style|supports|media)$/i;
+const CSS_QUERY_TESTS = new RegExp(String.raw`^[ \t]*(?:not[ \t]+)?${IF_TEST}`, "i");
+const queryRest = (op: string): string => String.raw`(?:[ \t]*${op}[ \t]+${IF_TEST})*(?:[ \t]*${op}(?!${NAME_CHAR}|\(|[ \t]+${IF_TEST}).*)?`;
+const CSS_QUERY_OK = new RegExp(String.raw`^[ \t]*(?:not[ \t]+${IF_TEST}|${IF_TEST}(?:${queryRest("and")}|${queryRest("or")}))[ \t]*$`, "i");
+const CSS_COMPARES = new RegExp(String.raw`(?:[<=]|(?<!(?<!${NAME_CHAR})--)>)=?[ \t]*[^ \t=]`);
+// `text` is what the query holds, each bracket pair in it emptied; `held` is all of it.
+const queryDropped = (query: string, text: string, held: string): boolean => CSS_QUERY_TESTS.test(text) && !CSS_QUERY_OK.test(text)
+  && !(query === "style" && CSS_COMPARES.test(text) && cssBareBangs(held) !== null);
+/** An open bracket. `value`: a bare `!` in it is not legal. `list`: a custom function's arguments. `test`: the text so far
+ *  of an if() (`isIf`), until its `:`, or of a `query` in it, which starts at `from`. `inTest`: somewhere in such a test, where the browser takes any other call. */
+type OpenBracket = { close: string; value?: boolean; list?: boolean; isIf?: boolean; query?: string | undefined; from?: number; test?: string | undefined; inTest?: boolean };
 // Where the bare `!`s are, or null when `(`/`)`, `[`/`]`, quotes or a url() don't close, or a call of rule 5 is malformed. A delimiter inside a quoted
 // string is text. Reads the value AFTER steps 1 and 2, so a backslash only ever starts one of our own escapes.
 function cssBareBangs(s: string): number[] | null {
@@ -453,7 +464,7 @@ function cssBareBangs(s: string): number[] | null {
     const joined = bangs.at(-1) === i - 1;
     if (!joined && CSS_URL_OPEN.test(s)) {
       if (!CSS_URL.test(s)) return null;
-      if (top?.test !== undefined) top.test += "url";
+      if (top?.test !== undefined) top.test += "'"; // not a name, nor a test
       i = CSS_URL.lastIndex - 1; continue;
     }
     const name = joined || inTest ? undefined : CSS_CALL_OPEN.exec(s)?.[1]?.toLowerCase();
@@ -465,29 +476,34 @@ function cssBareBangs(s: string): number[] | null {
       if (head) {
         head.lastIndex = i + 1;
         const [held] = head.exec(s) ?? [];
-        if (held === undefined || /<[a-z-]*[A-Z]/.test(held)) return null; // `<length>` is the one word whose case counts
+        // `<length>` is a word whose case counts; a space after `number` or `raw-string` loses the value in Chromium, as one after `%` does
+        if (held === undefined || /<[a-z-]*[A-Z]|[^ \t][ \t]+(?:number|raw-string)[ \t]+$/.test(held)) return null;
         i = head.lastIndex - 1;
       }
-      open.push({ close: ")", value: true, list, test: name === "if" ? "" : undefined });
+      open.push({ close: ")", value: true, list, isIf: name === "if", test: name === "if" ? "" : undefined });
       continue;
     }
-    const ch = s.charAt(i);
+    const ch = s.charAt(i), at = i;
     CSS_BAD_ARG.lastIndex = i;
     if (ch === '"' || ch === "'") { i = s.indexOf(ch, i + 1); if (i < 0) return null; }
-    else if (ch === "(") open.push({ close: ")", inTest });
+    else if (ch === "(") {
+      const query = top?.isIf ? CSS_QUERY_OPEN.exec(top.test ?? "")?.[0].toLowerCase() : undefined;
+      open.push({ close: ")", inTest, query, from: i + 1, test: query && "" });
+    }
     else if (ch === "[") open.push({ close: "]", inTest });
     else if (ch === ")" || ch === "]") {
-      if (top?.close !== ch || top.test !== undefined) return null;
+      if (top?.close !== ch) return null;
+      if (top.test !== undefined && (!top.query || queryDropped(top.query, top.test, s.slice(top.from, i)))) return null;
       open.pop();
       const outer = open.at(-1);
       if (outer?.test !== undefined) outer.test += ch === ")" ? "()" : "[]";
       continue;
     }
     else if (ch === "," && top?.list && CSS_BAD_ARG.test(s)) return null;
-    else if (ch === ":" && top?.test !== undefined) { if (!CSS_IF_TEST.test(top.test)) return null; top.test = undefined; }
+    else if (ch === ":" && top?.isIf && top.test !== undefined) { if (!CSS_IF_TEST.test(top.test)) return null; top.test = undefined; }
     else if (s.startsWith("<!--", i)) i += 3; // one token of its own (CDO), legal anywhere
     else if (ch === "!" && top?.test === undefined && (top ? top.value : true)) bangs.push(i);
-    if (top?.test !== undefined && ch !== "(" && ch !== "[") top.test += ch;
+    if (top?.test !== undefined && ch !== "(" && ch !== "[") top.test += i > at ? "'" : ch; // a string or `<!--` is one mark
   }
   return open.length ? null : bangs;
 }
