@@ -142,7 +142,9 @@ the guarantee no partial export is ever delivered as a complete one; on a bridge
 rides out as `bridge-result.error` so the CLI/MCP **fails fast** instead of waiting out its timeout.
 A Cancel stops only the run the window was showing when it was clicked: the click names that run, and one that
 arrives after the run has ended is refused, even if the next export has already begun. The flag itself belongs
-to the run, so one set too late to reach a safe point ends with it.
+to the run, so one set too late to reach a safe point ends with it. How a run ended is said from its `run-end`,
+never from the click. A **write** has no safe point to stop at, so the window shows its progress without a Cancel
+button, and the write's own line (applied, refused, failed, put back) stays when it ends.
 
 ## Read options (opt-in)
 
