@@ -6,8 +6,9 @@
 //   token      a wrong token the bridge was sent (plugins up to 0.3.1), by its fingerprint; "no token" is one too.
 //   proof      a failed handshake proof (the current plugin). It says nothing about WHICH token made it, so two windows
 //              cannot be told apart by what they send, only by when they dial: a window comes back to the same port once
-//              per walk of the ports (timeouts.ts PLUGIN_REDIAL_MS), never sooner. A dial within a walk of the ones
-//              already known is therefore another window. The proof's own dial time is compared, not when it was read
+//              per walk of the ports (timeouts.ts PLUGIN_REDIAL_MS), sooner only when a token is saved in it, which is
+//              worth a line too. A dial within a walk of the ones already known is therefore another window. A window
+//              in the background can walk at half that pace, and then two that take turns can pass for one. The proof's own dial time is compared, not when it was read
 //              here: a busy bridge reads late and then in a bunch.
 //   handshake  something that did not follow the handshake, so most likely not the plugin.
 // Unauthenticated peers choose the tokens and the dial times, so the reasons remembered are capped: past MAX_REASONS
@@ -24,7 +25,8 @@ export const MAX_REASONS = 8;
 const WALK_MS = ALLOWED_PORTS.length * PLUGIN_REDIAL_MS;
 /** Rounding in the dial times. A timer is never early, so nothing more is needed. */
 const WALK_SLACK_MS = 100;
-/** A window not heard from for this long is gone (or throttled in the background): the next dial is a new one. */
+/** A window not heard from for this long counts as gone, and the next dial as a new one's. Longer than a walk in the
+ *  background (timers on whole seconds: up to 6 s), and short, so that a window opened after another was fixed is said. */
 const GONE_MS = 3 * WALK_MS;
 
 export interface RefusalLog {

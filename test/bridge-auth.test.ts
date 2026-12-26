@@ -312,30 +312,47 @@ console.log("the log of refused connections (#313):");
       for (let i = 0; i < 12_000; i++, clock.advance(10)) if (say(log, i)) said.push(i * 10);
       return said;
     };
-    const capped = (said: number[]): boolean => said.length > 0 && said.every((t) => said.filter((u) => u >= t && u - t <= REFUSAL_LOG_MS).length <= MAX_REASONS);
+    // Never over the cap in 30 s, and said again in the last 30 s: the cap must not silence the log for good.
+    const capped = (said: number[]): boolean => must(said.at(-1), "a line") > 120_000 - REFUSAL_LOG_MS - 1000 && said.every((t) => said.filter((u) => u >= t && u - t <= REFUSAL_LOG_MS).length <= MAX_REASONS);
     check("a new wrong token every time is said at most MAX_REASONS times per 30 s", capped(flood((log, i) => log.token(`t${i}`))));
     check("…and so is a failed proof with any dial time", [(i: number) => i, (i: number) => i * 10, (i: number) => -i * 50_000, (i: number) => i * 50_000, (i: number) => (i * 7919) % 100_003]
       .every((at) => capped(flood((log, i) => log.proof(at(i))))));
   }
+
+  check("windows that come one after another are each said, past MAX_REASONS of them too", (() => {
+    const starts = Array.from({ length: MAX_REASONS + 4 }, (_, i) => i * 60_000);
+    return lines(starts.map((from) => ({ from, until: from })), MAX_REASONS * 60_000 + 200_000).join() === starts.join();
+  })());
 
   // The same on a real bridge. The log is one per process and the checks above were refused too, so in one of its own.
   const child = Bun.spawnSync([process.execPath, "-e", `
     import * as core from "../bridge/src/server-core.ts";
     import { settingsAt } from "./bridge-settings.ts";
     import { fakePlugin } from "./fake-plugin.ts";
+    import { WsClient } from "./ws-client.ts";
+    import { createBridgeAuth, nonceHex } from "../figma-plugin/src/bridge-auth.ts";
     const bridge = core.createBridge(settingsAt(0), { settleMs: 0 });
     const refused = (o) => new Promise((res) => { const p = fakePlugin(bridge.boundPort(), { hello: false, ...o }); p.opened.catch(() => {}); p.ws.on("close", res); });
     for (const o of [{ token: "stale-token-one" }, { token: "stale-token-two" },
       { token: "old-plugin-one", sendsToken: true }, { token: "old-plugin-one", sendsToken: true }, { token: "old-plugin-two", sendsToken: true }]) await refused(o);
+    // One window's next two dials, read back to back: the dial time in the proof is what counts.
+    for (const later of [60000, 63000]) await new Promise((res) => {
+      const at = Date.now() + later, port = bridge.boundPort();
+      const auth = createBridgeAuth({ token: "stale-token-late", port, nonce: nonceHex(crypto), dialledAt: () => at });
+      const ws = new WsClient("ws://127.0.0.1:" + port + "/", { origin: "null" });
+      ws.on("open", () => ws.send(JSON.stringify(auth.hello)));
+      ws.on("message", (raw) => ws.send(JSON.stringify(auth.receive(String(raw)).frame)));
+      ws.on("close", res);
+    });
     console.log(JSON.stringify(bridge.authStats()));
     bridge.close();
   `], { cwd: import.meta.dir, env: { ...process.env, FIGMA_BRIDGE_TOKEN: TOKEN }, timeout: 20_000 });
   const log = child.stderr.toString(), said = log.split("\n").filter((l) => l.includes("rejected a connection"));
   const print = (t: string) => crypto.createHash("sha256").update(t).digest("hex").slice(0, 8);
-  check("a real bridge says two windows' failed proofs, and each wrong token once", said.length === 4 && said.filter((l) => l.includes("its proof does not match")).length === 2
+  check("a real bridge says each of three windows' failed proofs, and each wrong token, once", said.length === 5 && said.filter((l) => l.includes("its proof does not match")).length === 3
     && ["old-plugin-one", "old-plugin-two"].every((t) => said.filter((l) => l.includes(`presented ${print(t)}`)).length === 1));
   check("…with no token in the log, and every refusal still counted", !/stale-token|old-plugin/.test(log) && !log.includes(TOKEN)
-    && (JSON.parse(child.stdout.toString()) as { failures: number }).failures === 5);
+    && (JSON.parse(child.stdout.toString()) as { failures: number }).failures === 7);
 }
 
 console.log("a flood of silent sockets:");
