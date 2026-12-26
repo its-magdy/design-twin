@@ -206,7 +206,7 @@ Ask for rules (or state defaults) for data-driven content:
 For each: the profile's approximation, and whether the designer accepts it.
 
 ## 14. Accessibility
-- **Contrast:** text 4.5:1 (normal) / 3:1 (≥24px or ≥18.66px bold); UI component boundaries and
+- **Contrast:** text 4.5:1 (normal) / 3:1 (≥24px or ≥18.66px bold, 700+); UI component boundaries and
   meaningful icons 3:1 — in every state and theme. Text on images/gradients needs a manual check.
   `non-text-contrast` measures an input/select/toggle border against the colour AROUND the control
   (WCAG 1.4.11's adjacent colour, not its own inside — also when the fill is on the instance and the

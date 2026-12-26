@@ -77,7 +77,10 @@ list of merged PRs.
 - On macOS, an MCP server started without `TMPDIR` (many MCP clients pass on only a few variables) now finds the
   `dtwin serve` a terminal started. When the port is in use and no daemon is found, the error now says which socket was
   looked for, and that a different `TMPDIR` or `XDG_RUNTIME_DIR` hides one.
-- The audit no longer misses two kinds of hard-to-read text:
+- The audit no longer misses three kinds of hard-to-read text:
+  - Semi Bold and Demi Bold text of 18.66 to 24px was judged as large bold text, so a contrast of 3:1 was enough. WCAG
+    counts text of that size as large only when it is bold (700 or more), so it now needs 4.5:1. A variable font goes by
+    its weight number, not by its style name. Bold and heavier text still needs 3:1.
   - A text in one colour with parts of different sizes is judged at its strictest part, not at its first. `#888888` on
     white with a 32px part and a 14px part is now reported, and the message quotes the small part.
   - A whole text painted with a gradient or an image gets "check by eye" (`contrast-manual`), as a part painted that way
