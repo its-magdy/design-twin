@@ -255,6 +255,10 @@ list of merged PRs.
 - `tokens --native` no longer leaves half its output behind when `styles.text.json` or `styles.effect.json` beside the
   input cannot be read. It still names the file and exits 2, but now before it writes anything. A missing style file is
   fine, as before, and a run without `--native` does not read them.
+- `tokens` with an output path that is a file, or that goes through one, says so and names that file, instead of ending
+  in a stack trace. It still writes nothing and exits 1. A file named `tokens` in the output folder, where the set files
+  go, is refused the same way; before, that run left three files behind. New and existing folders work as before. A `..`
+  in the path is worked out first, so `notes.txt/../out` is `out`.
 - Two ordinary collections with the same name are no longer one set in `tokens.resolver.json`. Each is a set of its own,
   with its own modes and default, called `Spacing (<key>)` as same-named brands are, in
   `tokens/spacing-<first 8 of the key>.json` (more of the key when two start alike). Before, one could get the other's
@@ -296,6 +300,11 @@ list of merged PRs.
     line, so Figma, which can need slightly more for the same line, moved words down. The box now has the width the page
     gives the text, less a float or a neighbour beside it, and a fraction of a pixel more where a line fills it, in any
     alignment.
+  - Bold, slanted, underlined, coloured, bigger or smaller words inside a text keep their style in Figma. They came out in
+    the style of the text around them, and beside a block or an icon the report did not say so. Words around a long bold
+    phrase no longer turn bold. The report counts what is still lost: the height of a raised or lowered word (`<sup>`,
+    `<sub>`), a gradient in a word, and the styles of a text with more than 500 differently styled parts. It also counts
+    texts of several lines with a bigger word in one: Figma spaces such lines a little differently.
   - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
@@ -303,6 +312,10 @@ list of merged PRs.
     past `--timeout`, which exported nothing. An 8,500-line log that took over 30 seconds is read in about one. One that stays
     beside an icon through CSS columns is still slow.
   - The summary line says how much was skipped, dropped and approximated at each width.
+- `figma_write` with `bind: true` no longer binds a text to a text style when some of its words (`runs`) are in another
+  family, size, line height, spacing or case. Over the style those words lost it. Update the Figma plugin.
+- `figma_write` puts a new centred or right-aligned text that sizes to its content exactly where its spec says when it has
+  a text style or styled words (`runs`). They change its width after it is placed, which moved it. Update the Figma plugin.
 - A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
   when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
   compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and

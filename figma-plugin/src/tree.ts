@@ -420,6 +420,8 @@ async function finish(made: Made, from: MadeFrom, consent: () => void): Promise<
     stillInDocument(text);
     await text.setTextStyleIdAsync(style.id);
     consent();
+    stillInDocument(text);
+    placeAgain(text, made);
   }
   // Paint styles, over the paints the build set (a raw paint set after would detach one), before a text's runs colour it.
   for (const [n, k, style] of made.painted.slice(from.painted)) {
@@ -442,6 +444,7 @@ async function finish(made: Made, from: MadeFrom, consent: () => void): Promise<
     const held = holding(text, consent);
     held();
     await applyRuns(text, runs, spec.font, style, runDeps(made.refs, held));
+    placeAgain(text, made);
   }
   for (const p of made.patches.slice(from.patches)) {
     await patchCopy(p.target, p.node, consent);
@@ -690,6 +693,15 @@ function place(n: SceneNode, s: TreeNodeSpec, parent: Parent): void {
     if (s.x !== undefined) n.x = s.x;
     if (s.y !== undefined) n.y = s.y;
   }
+}
+
+/** A centred or right-aligned text as wide as its content grows around its middle or to the left when a style or a run
+ *  changes that width (seen live, #441): back to the place its spec gives. A frame's child only, where `place` put it. */
+function placeAgain(t: TextNode, made: Made): void {
+  const pair = made.pairs.find(([n]) => n === t), p = t.parent;
+  if (!pair || t.textAutoResize !== "WIDTH_AND_HEIGHT" || !p || !("layoutMode" in p) || (p.layoutMode !== "NONE" && t.layoutPositioning !== "ABSOLUTE")) return;
+  if (pair[1].x !== undefined) t.x = pair[1].x;
+  if (pair[1].y !== undefined) t.y = pair[1].y;
 }
 
 function sizing(n: Built, s: TreeNodeSpec): void {
