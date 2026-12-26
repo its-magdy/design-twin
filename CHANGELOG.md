@@ -252,6 +252,9 @@ list of merged PRs.
 - `tokens --native` no longer leaves half its output behind when `styles.text.json` or `styles.effect.json` beside the
   input cannot be read. It still names the file and exits 2, but now before it writes anything. A missing style file is
   fine, as before, and a run without `--native` does not read them.
+- `tokens` with an output path that is a file, or that goes through one, says so and names that file, instead of ending
+  in a stack trace. It still writes nothing and exits 1. A file named `tokens` in the output folder, where the set files
+  go, is refused the same way; before, that run left three files behind. New and existing folders work as before.
 - Two ordinary collections with the same name are no longer one set in `tokens.resolver.json`. Each is a set of its own,
   with its own modes and default, called `Spacing (<key>)` as same-named brands are, in
   `tokens/spacing-<first 8 of the key>.json` (more of the key when two start alike). Before, one could get the other's

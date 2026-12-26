@@ -1799,6 +1799,18 @@ function notOurs(file: string): string | null {
   return sourceLineOf(text) ? null : "it has no designtwin-source line, so it may be hand-written";
 }
 
+// What keeps mkdir from making `dir`, or null: the nearest path on the way to it that is there, when that is not a folder
+// (a file, or a link that leads nowhere). Anything else that can go wrong is left to the write itself, with its own error.
+function inTheWayOf(dir: string): { at: string; what: string } | null {
+  // resolved, so that `file/` and `file` read the same; the writes below join onto `dir`, which resolves `..` the same way
+  for (let p = path.resolve(dir); ; p = path.dirname(p)) {
+    const shown = p === path.resolve(dir) ? dir : path.isAbsolute(dir) ? p : path.relative("", p) || ".";
+    try { return fs.statSync(p).isDirectory() ? null : { at: shown, what: "a file, not a folder" }; } catch { /* not there, or a link that leads nowhere */ }
+    try { if (fs.lstatSync(p).isSymbolicLink()) return { at: shown, what: "a link that leads nowhere" }; } catch { /* not there: its parent decides */ }
+    if (p === path.dirname(p)) return null;
+  }
+}
+
 // `--check`: 0 current, 1 stale, 2 no source line (or unreadable). Writes nothing.
 function checkGenerated(ds: TokensDoc, input: string, generated: string, cmd: string): number {
   let text: string;
@@ -1845,6 +1857,7 @@ export function main(args: string[]): number {
     "       With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to\n" +
     "       additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).\n" +
     "       A CSS / native file already there with no `designtwin-source:` line (a hand-written one) is never replaced: the run writes nothing and exits 1.\n" +
+    "       So does a run whose [outDir] is a file, or whose tokens/ folder in it is.\n" +
     "       Without a target flag, only the generic set is written (unchanged).\n" +
     "       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects;\n" +
     "       one that is there but cannot be read ends the run with exit 2 and nothing written.\n" +
@@ -1920,7 +1933,16 @@ export function main(args: string[]): number {
   const styles = native === undefined ? null : stylesBeside(input);
   const nativeOut = styles && toNative(ds, native, { ...ifDefined("package", kotlinPackage || undefined), textStyles: styles.text, effectStyles: styles.effect });
   const nativeText = styles && nativeOut && provenanceLine(input, ds, "line", styles) + nativeOut.text;
-  fs.mkdirSync(outDir, { recursive: true }); // documented usage is `… ./out`; don't die on a raw ENOENT
+  // Every folder the run writes into, checked before the first write: a file in the place of one leaves nothing half-written.
+  const setDirs = writeGeneric ? Object.keys(resolverFiles).map((rel) => path.join(outDir, path.dirname(rel))) : [];
+  for (const dir of new Set([outDir, ...setDirs])) {
+    const found = inTheWayOf(dir);
+    if (found === null) continue;
+    console.error(`error  cannot write to the folder '${dir}': '${found.at}' is ${found.what}.\nNothing was written. Pass another folder, or move '${found.at}' away and run this again.`);
+    return 1;
+  }
+  // documented usage is `… ./out`; don't die on a raw ENOENT. Normalized, so that `a/../out` is the folder the writes below join onto.
+  fs.mkdirSync(path.normalize(outDir), { recursive: true });
   if (writeGeneric) {
     fs.writeFileSync(path.join(outDir, "tokens.dtcg.json"), JSON.stringify(dtcg, null, 2));
     fs.writeFileSync(path.join(outDir, "tokens.css"), provenanceLine(input, ds, "css") + css);
