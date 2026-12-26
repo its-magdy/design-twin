@@ -7161,11 +7161,12 @@ async function ownFamilies(context, page, groups) {
     };
     const known = /* @__PURE__ */ new Map();
     await Promise.all([...groups].map(async ([key, { paths, words }]) => {
-      const texts = (await Promise.all([...new Set(paths)].map(async (p) => {
+      const all = (await Promise.all([...new Set(paths)].map(async (p) => {
         const had = known.get(p) ?? textsOf(p).catch(() => []);
         known.set(p, had);
         return await had;
-      }))).flat().filter((t) => !words || /[\p{L}\p{N}]/u.test(t.text)).slice(0, 12);
+      }))).flat(), worded = words ? all.filter((t) => /[\p{L}\p{N}]/u.test(t.text)) : [];
+      const texts = (worded.length ? worded : all).slice(0, 12);
       const by = /* @__PURE__ */ new Map();
       for (const fonts of await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])))) for (const f of fonts) {
         const had = by.get(f.postScriptName);
@@ -7173,7 +7174,7 @@ async function ownFamilies(context, page, groups) {
         else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
       }
       const faces = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs);
-      const best = (words ? faces.find((f) => !/emoji/i.test(f.family)) : void 0) ?? faces[0];
+      const best = words ? faces.find((f) => !/emoji/i.test(f.family)) : faces[0];
       if (best) out.set(key, { family: best.family, face: best.face });
     }));
   } finally {
@@ -7806,7 +7807,7 @@ async function captureWidth(browser, width, o) {
       const stack = str2(styleOf(e).fontFamily);
       if (!worded(void 0)) {
         const words = st.fonts.find((f, i) => f.face && f.family === stack && worded(i)), drawn = words && ownDrawn.get(words);
-        if (drawn) Object.assign(own2, { family: drawn.family, weight: num2(styleOf(e).fontWeight, 400) });
+        Object.assign(own2, { weight: num2(styleOf(e).fontWeight, 400), italic: /italic|oblique/.test(e.fontStyle), ...drawn ? { family: drawn.family } : {} });
       }
       let flat = false;
       const signs = (f, i) => {

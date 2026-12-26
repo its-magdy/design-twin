@@ -472,7 +472,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const stack = str(styleOf(e).fontFamily);
       if (!worded(undefined)) {
         const words = st.fonts.find((f, i) => f.face && f.family === stack && worded(i)), drawn = words && ownDrawn.get(words);
-        if (drawn) Object.assign(own, { family: drawn.family, weight: num(styleOf(e).fontWeight, 400) });
+        // (its own weight and slant: with nothing but an emoji to read them from, the font read is the styled words')
+        Object.assign(own, { weight: num(styleOf(e).fontWeight, 400), italic: /italic|oblique/.test(e.fontStyle), ...(drawn ? { family: drawn.family } : {}) });
       }
       let flat = false;
       const signs = (f: WalkFont, i: number): boolean => {

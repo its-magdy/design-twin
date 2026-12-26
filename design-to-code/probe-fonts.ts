@@ -19,8 +19,8 @@ export async function renderedFamilies(context: BrowserContext, page: Page, path
   return out;
 }
 
-/** Characters read to say the font of: `paths`, the elements whose own text they are; `words`: only its text nodes with a
- *  letter or a digit (what is beside them is not said by an emoji's font). */
+/** Characters read to say the font of: `paths`, the elements whose own text they are; `words`: its text nodes with a
+ *  letter or a digit say it, the others only when there are none, and an emoji's font never does. */
 export interface FontGroup { paths: readonly string[]; words: boolean }
 /** The family Chromium drew the characters of a group of elements with (the face with the most glyphs), by group: their own
  *  text only, not their children's, read from the first few text nodes of each. A group none is read for (no such text, an
@@ -45,19 +45,20 @@ export async function ownFamilies<K>(context: BrowserContext, page: Page, groups
     };
     const known = new Map<string, ReturnType<typeof textsOf>>();
     await Promise.all([...groups].map(async ([key, { paths, words }]) => {
-      const texts = (await Promise.all([...new Set(paths)].map(async (p) => {
+      const all = (await Promise.all([...new Set(paths)].map(async (p) => {
         // not a CSS selector CDP resolves (a shadow root path), or gone: the computed stack is used
         const had = known.get(p) ?? textsOf(p).catch(() => []);
         known.set(p, had);
         return await had;
-      }))).flat().filter((t) => !words || /[\p{L}\p{N}]/u.test(t.text)).slice(0, 12);
+      }))).flat(), worded = words ? all.filter((t) => /[\p{L}\p{N}]/u.test(t.text)) : [];
+      const texts = (worded.length ? worded : all).slice(0, 12);
       const by = new Map<string, Rendered & { glyphs: number }>();
       for (const fonts of await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])))) for (const f of fonts) {
         const had = by.get(f.postScriptName);
         if (had) had.glyphs += f.glyphCount; else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
       }
       const faces = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs);
-      const best = (words ? faces.find((f) => !/emoji/i.test(f.family)) : undefined) ?? faces[0];
+      const best = words ? faces.find((f) => !/emoji/i.test(f.family)) : faces[0];
       if (best) out.set(key, { family: best.family, face: best.face });
     }));
   } finally {

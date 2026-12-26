@@ -370,6 +370,9 @@ async function cases(browser: Browser): Promise<void> {
       const alone = all(await capture(`<p>Hello <b>\u{1f389}</b> world</p>`)).find((p) => p.n.text !== undefined)?.n, signs = [alone?.font?.family, alone?.font?.weight, alone?.runs?.length ?? 0];
       const party = face(await capture(`<p>\u{1f389}\u{1f389}\u{1f389} <b>party people</b></p>`));
       check(`an emoji alone in a bold word asks for no bold emoji font, nor one beside bold words for its own (${JSON.stringify([signs, party])})`, same(signs, [plain, "Regular", 0]) && party[0] === plain && party[2] === "" && party[3] === "Bold");
+      await shows("a sign between styled words is in the text's own style", `<p><b>Name</b>: <i>value</i></p><p><i>one</i>, <i>two</i> (<b>3</b>)</p>`, ["*Name*: /value/", "/one/, /two/ (*3*)"]);
+      const label = all(await capture(`<p><b style="font-family:Courier New">Title</b>: <i style="font-family:Courier New">x</i></p>`)).find((p) => p.n.runs !== undefined)?.n, colon = label?.runs?.find((x) => x.text === ": ");
+      check(`…and in its own font (${JSON.stringify(colon)})`, colon !== undefined && (colon.font?.family ?? label?.font?.family) === plain);
       const deep = await capture(`<p>Hello <b>bold</b> world</p><div style="display:none">${"<div>".repeat(200)}${"</div>".repeat(200)}</div>`);
       check("a page with something nested 200 levels deep is captured, its styles too", all(deep).some((p) => p.n.runs?.length === 3));
       const stars = all(await capture(`<ul><li>\u2b50\u2b50\u2b50\u2b50\u2b50 <b>Great product</b></li></ul><div><span>Plain words here</span><div style="height:9px;background:red"></div>\u{1f389}\u{1f389}\u{1f389} <b>Bold</b></div>`)).flatMap((p) => (p.n.text !== undefined ? [p.n.font?.family] : []));
