@@ -210,7 +210,36 @@ console.log("converter:");
     at(s, 0)?.text === "Hello" && at(s, 0)?.autoResize === "width_and_height" && at(s, 0)?.box?.w === 40 && at(s, 0)?.x === 10 && at(s, 0)?.y === 10);
   check("wrapped text → a fixed width and autoResize height", at(s, 1)?.autoResize === "height" && same(at(s, 1)?.box, { w: 120.5, h: 48 }));
   check("a centred line in a wide block keeps the block's width, aligned centre", at(s, 2)?.autoResize === "height" && at(s, 2)?.box?.w === 300 && at(s, 2)?.font?.align === "center");
-  check("mixed inline styles are flattened and counted", r.stats.approximated["mixed-inline"]?.count === 1);
+  check("inline styles that could not be kept are counted", r.stats.approximated["mixed-inline"]?.count === 1);
+  {
+    // several styles in one text: runs over the font of the text's own characters
+    const bold: CapFont = { ...FONT, weight: 700 }, link: CapFont = { ...FONT, color: "rgb(0, 0, 255)", textDecoration: "underline" };
+    const row = { x: 10, y: 10, w: 200, h: 24 };
+    const run = (runs: NonNullable<CapText["runs"]>, f: Partial<CapFont> = {}, o: Partial<CapText> = {}): CapText => ({ ...txt(runs.map((r) => r.text).join(""), row, f), runs, ...o });
+    const only = (t: CapText): { n: TreeNodeSpec | undefined; stats: ReturnType<typeof captureSpec>["stats"] } => {
+      const doc = docOf(page([el({ rect: { x: 0, y: 100, w: 40, h: 20 }, background: "rgb(9, 9, 9)" }), t])), made = spec(doc, "runs"), kids = made.children ?? [];
+      return { n: kids.find((k) => k.text !== undefined), stats: captureSpec(doc).stats };
+    };
+    const a = only(run([{ text: "Some " }, { text: "bold", font: bold }, { text: " and " }, { text: "a link", font: link }]));
+    check("a text in several styles has runs, each with what differs from the text's own font, and nothing counted as lost",
+      same(a.n?.runs, [{ text: "Some " }, { text: "bold", font: { weight: "Bold" } }, { text: " and " }, { text: "a link", font: { color: "#0000ff", decoration: "underline" } }]) && a.n?.text === "Some bold and a link" && a.stats.approximated["mixed-inline"] === undefined);
+    check("…and the fonts of the runs are listed", same(a.stats.fonts, [{ family: "Inter", style: "Regular" }, { family: "Inter", style: "Bold" }]));
+    const b = only(run([{ text: "Bold", font: bold }, { text: " " }, { text: "slanted", font: { ...FONT, italic: true } }], { family: "Not Drawn" }));
+    check("a text whose own font draws no letter takes the first run's, and does not ask for its own", b.n?.font?.weight === "Bold" && same(b.stats.fonts, [{ family: "Inter", style: "Bold" }, { family: "Inter", style: "Italic" }]));
+    const c = only(run([{ text: "All bold", font: bold }]));
+    check("a text all in one other style is plain text in that font", c.n?.runs === undefined && c.n?.font?.weight === "Bold");
+    const d = only(run([{ text: "Under " }, { text: "not", font: { ...FONT, letterSpacing: 0 } }], { textDecoration: "underline", letterSpacing: 1 }));
+    check("a run without the text's underline and spacing says so", same(d.n?.runs?.[1], { text: "not", font: { decoration: "none" } }));
+    const many = only(run(Array.from({ length: 501 }, (_, i) => (i % 2 ? { text: "a ", font: bold } : { text: "b " }))));
+    check("a text of more runs than a spec takes is written in one style, and counted", many.n?.runs === undefined && many.stats.approximated["mixed-inline"]?.count === 1);
+    const big = only(run([{ text: "a " }, { text: "BIG", font: { ...FONT, size: 28, lineHeight: 42 } }], {}, { box: { y: 3, h: 42 } }));
+    check("a line a bigger run makes higher starts where that line does", big.n?.y === 3 && big.n?.box?.h === 42 && same(big.n?.runs?.[1]?.font, { size: 28, lineHeight: { unit: "px", value: 42 } }));
+    const card = (y: number, name: string): CapEl => el({ rect: { x: 0, y, w: 300, h: 60 }, background: "rgb(255, 255, 255)", children: [{ ...run([{ text: name, font: bold }, { text: " joined" }]), rect: { x: 10, y: y + 10, w: 100, h: 24 } }] });
+    const cards = captureSpec(docOf(page([card(0, "One"), card(100, "Two")])));
+    const wired = cards.ok ? cards.candidates[0]?.spec.children?.[0] : undefined;
+    check("a candidate component's text that follows a property has no runs (Figma shows it in one style); the page's own texts keep theirs",
+      wired?.propRefs?.characters !== undefined && wired.runs === undefined && cards.ok && checkCaptured(cards.candidates[0]?.spec ?? {}, () => IMG).length === 0 && cards.spec.children?.[0]?.children?.[0]?.runs?.length === 2);
+  }
   check("the font: family, the weight's style name with italic, size, colour with its alpha, letter spacing, case, decoration; line-height normal is left out",
     same(at(s, 4)?.font, { family: "Sample Sans", weight: "Bold Italic", size: 14, color: "#0000ff80", letterSpacing: { unit: "px", value: 0.5 }, case: "upper", decoration: "underline" }));
   check("every family + style is listed once", same(r.stats.fonts, [{ family: "Inter", style: "Regular" }, { family: "Sample Sans", style: "Bold Italic" }]));
@@ -637,7 +666,8 @@ async function e2e(): Promise<void> {
     texts.includes("Welcome back") && texts.indexOf("Third") < texts.indexOf("First") && texts.includes("Plain text beside a block") && texts.includes("and a tail.") && !texts.includes("Not shown"));
   const h1 = walk(wide).find((n) => n.text === "Welcome back");
   check(`the heading's font: rendered family, Bold, 28 px (${JSON.stringify(h1?.font)})`, !!h1?.font?.family && h1.font.weight === "Bold" && h1.font.size === 28);
-  check("inline styles flattened are counted", (rep.widths[0]?.approximated["mixed-inline"]?.count ?? 0) >= 1);
+  const lead = walk(wide).find((n) => n.text === "Here is what changed this week across your projects.");
+  check("a slanted phrase in a paragraph is a run of it, and nothing is counted as flattened", lead?.runs?.length === 3 && lead.runs[1]?.text === "this week" && /Italic/.test(lead.runs[1].font?.weight ?? "") && rep.widths[0]?.approximated["mixed-inline"] === undefined);
   const badge = walk(wide).find((n) => n.name === "span" && n.box?.w === 24 && n.x !== undefined);
   check("an absolutely placed badge keeps its x/y in its block parent", badge !== undefined);
 

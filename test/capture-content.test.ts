@@ -185,8 +185,9 @@ async function cases(browser: Browser): Promise<void> {
         ["one in columns, the second starting with it", p("WX<br><br><br>YZ", "columns:2;width:200px"), "WX\n\n\nYZ", 0, 48],
         ["a line of a blank that has a width", p("WX<br>&#x3164;<br>YZ"), "WX\n\u3164\nYZ", 0, 72],
         ["one below a glyph alone on a wrapped line", `<section style="${M}">WXYZ <i class="glyph"></i> EFGH<br><br>IJ<div>Bl</div></section>`, "WXYZ EFGH\n\nIJ", 0, 120],
-        // a smaller text in a line is counted as a line of its own: the empty one is not added to that
-        ["one after a line with smaller text", `<button style="${BOX}font:24px/36px Arial;width:300px">Price <span style="font-size:12px">/month</span><br><br>text</button>`, "Price /month\n\ntext", 6, 108],
+        // a smaller text in a line is counted as a line of its own: the empty one is not added to that. Its line height, around
+        // its lower middle, makes that line higher (4 px here), so the button starts its lines higher
+        ["one after a line with smaller text", `<button style="${BOX}font:24px/36px Arial;width:300px">Price <span style="font-size:12px">/month</span><br><br>text</button>`, "Price /month\n\ntext", 3.5, 112],
         // a padded element's box is taller than its line, a drop cap than the letters after it
         ["one above two padded links", `<p style="font:16px/24px Arial;margin:0;width:300px">Ready?<br><br><a style="padding:12px 24px">Go</a> <a style="padding:12px 24px">More</a></p>`, "Ready?\n\nGo More", 0, 72],
         ["one after a drop cap", `<p class="cap" style="font:16px/24px Arial;margin:0;width:300px">Wxyz abc<br><br>YZ</p>`, "Wxyz abc\n\nYZ", 0, 72],
@@ -319,6 +320,45 @@ async function cases(browser: Browser): Promise<void> {
       check(`spaces the page wraps outside the text do not make it a wrapped one (${JSON.stringify(hugs)})`, same(hugs, ["width_and_height", "width_and_height"]));
     }
 
+    console.log("words in another style:");
+    {
+      const icon = `<svg width="20" height="20"><rect width="20" height="20" fill="#4f46e5"/></svg>`;
+      /** A text's words by style: `*bold*`, `/slanted/`, `_underlined_`, over its node's font. */
+      const marked = (n: TreeNodeSpec | undefined): string => (n?.runs ?? [{ text: n?.text ?? "", font: {} }]).map((r) => {
+        const weight = r.font?.weight ?? n?.font?.weight ?? "", deco = r.font ? r.font.decoration ?? (n?.runs ? "none" : n?.font?.decoration) : n?.font?.decoration;
+        const m = (/Bold/.test(weight) ? "*" : "") + (/Italic/.test(weight) ? "/" : "") + (deco === "underline" ? "_" : "");
+        return m + r.text + [...m].reverse().join("");
+      }).join("");
+      const lost = (r: WidthResult): number => r.stats.approximated["mixed-inline"]?.count ?? 0;
+      const shows = async (what: string, body: string, want: string[], style = "", dropped = 0): Promise<WidthResult> => {
+        const r = await capture(body, style), got = all(r).filter((p) => p.n.text !== undefined).map((p) => marked(p.n));
+        check(`${what} (${JSON.stringify(got)}, ${lost(r)} lost)`, same(got, want) && lost(r) === dropped);
+        // the runs divide the text, they never change it
+        check("…its runs joined are its text", all(r).every((p) => !p.n.runs || p.n.runs.map((x) => x.text).join("") === p.n.text));
+        return r;
+      };
+      await shows("bold and slanted words beside an icon keep their style, the spaces between them", `<p>${icon} Here some <b>bold words</b> and <i>slanted words</i></p>`, ["Here some *bold words* and /slanted words/"]);
+      await shows("…and before and after a block", `<div>before <b>it</b><div>block</div>after <i>it</i> x</div>`, ["before *it*", "block", "after /it/ x"]);
+      await shows("…and in a text by itself", `<p>Some <b>bold</b> words</p>`, ["Some *bold* words"]);
+      await shows("a text in one style stays plain, a plain span in it too", `<p>${icon} Some <span>plain</span> words</p><p>${icon} <b>All bold</b></p>`, ["Some plain words", "*All bold*"]);
+      await shows("a long bold phrase, or slanted words in it, do not make the words around them bold", `<p>${icon} Hi <b>a bold phrase that is most of the text, <i>its end slanted and longer than all the rest of the line</i></b> x</p>`, ["Hi *a bold phrase that is most of the text, **/its end slanted and longer than all the rest of the line/* x"]);
+      await shows("white space that collapses is one space, of the element it starts in", `<p>${icon} a\n  <u>b\n </u>\n <b> c</b>d</p>`, ["a _b _*c*d"]);
+      await shows("a line drawn on an element is on the inline elements in it", `<p style="text-decoration: underline">a <b>b</b> c</p><p>${icon} <u>d <b>e</b></u> f</p>`, ["_a _*_b_*_ c_", "_d _*_e_* f"]);
+      await shows("preformatted text keeps its spaces, tabs and lines", `<pre>${icon}  a <b>b</b>\n\t<i>c  d</i>\n\ne</pre>`, ["a *b*", "        /c  d/\n\ne"]);
+      await shows("a <br> beside styled words", `<p>${icon} <b>a</b><br><br><i>b</i><br>c</p>`, ["*a*", "/b/\nc"]);
+      await shows("what is not drawn is in no run", `<p>${icon} a <b style="visibility:hidden">no</b><i>b</i></p>`, ["a /b/"]);
+      const wrapped = await capture(`<p style="width: 220px">${icon} Words that <b>the page wraps over</b> more than <i>two lines beside</i> an icon</p>`);
+      const parts = all(wrapped).flatMap((p) => (p.n.text !== undefined ? [marked(p.n)] : []));
+      check(`a text cut in two where it comes back under its icon keeps every word and its style once (${JSON.stringify(parts)})`,
+        parts.length === 2 && parts.join(" ").replace(/\* \*/g, " ").replace(/\/ \//g, " ") === "Words that *the page wraps over* more than /two lines beside/ an icon" && lost(wrapped) === 0);
+      const sizes = await capture(`<p style="margin: 0">${icon} Small <span style="font-size: 28px; line-height: 42px">BIG</span></p>`);
+      const big = all(sizes).find((p) => p.n.runs !== undefined);
+      check(`a bigger word keeps its size, and the text starts where its higher line does (${big?.y}, ${big?.n.box?.h})`, big?.n.runs?.[1]?.font?.size === 28 && near(big.n.box?.h, 42, 1.5) && near(big.y ?? undefined, 0, 1.5));
+      const raised = await capture(`<p>${icon} H<sub>2</sub>O</p>`);
+      check("a lowered word keeps its size, and its place is counted as not kept", all(raised).some((p) => p.n.text === "H2O" && p.n.runs?.length === 3) && lost(raised) === 1);
+      const long = `<p>${icon} ` + "word <b>bold</b> ".repeat(300) + "</p>";
+      check("a text of more styles than one text holds is counted as flattened", lost(await capture(long)) >= 1);
+    }
     console.log("the width wrapped text has:");
     {
       // the text's box is the width the page wraps it in, never that of its widest line; each expected one comes from the
@@ -532,7 +572,7 @@ async function cases(browser: Browser): Promise<void> {
 
     console.log("the summary line:");
     {
-      const r = await capture(`<div style="display:none">x</div><div style="width:20px;height:20px;box-shadow:0 1px 2px #000;background:#fff"></div><p>Some <b>bold</b> words</p>`);
+      const r = await capture(`<div style="display:none">x</div><div style="width:20px;height:20px;box-shadow:0 1px 2px #000;background:#fff"></div><p>H<sub>2</sub>O</p>`);
       const line = summaryLine("t", [r], 1, "out/t.capture.json");
       check(`it says how much was skipped, dropped and approximated (${line})`, / 1 skipped, 1 dropped, 1 approximated/.test(line));
     }

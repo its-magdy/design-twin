@@ -19,6 +19,18 @@ export async function renderedFamilies(context: BrowserContext, page: Page, path
   return out;
 }
 
+/** The face an element's own characters are drawn with, of all the `fonts` in it: the one with the most glyphs, unless its
+ *  inline children (`theirs`: their faces' PostScript names) are drawn with that one and the element's CSS families
+ *  (`stack`) or a web font say another. Undefined: none was drawn. */
+export function ownFace(fonts: readonly PlatformFont[], theirs: ReadonlySet<string>, stack: string): Rendered | undefined {
+  const by = [...fonts].filter((f) => f.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
+  const css = new Set(stack.split(",").map((f) => normFamily(f)));
+  const named = (f: PlatformFont): boolean => f.isCustomFont || css.has(normFamily(f.familyName));
+  const others = by.filter((f) => !theirs.has(f.postScriptName)), most = by[0];
+  const best = !most || !theirs.has(most.postScriptName) ? most : others.find(named) ?? (named(most) ? most : others[0] ?? most);
+  return best && { family: best.familyName, face: best.postScriptName };
+}
+
 /** One font Chromium drew an element's text with (CDP CSS.PlatformFontUsage); `isCustomFont`: from an @font-face. */
 export interface PlatformFont { familyName: string; postScriptName: string; isCustomFont: boolean; glyphCount: number }
 /** every font each element's text is drawn with, by path (an element CDP cannot find is left out) */

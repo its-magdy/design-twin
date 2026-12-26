@@ -16,7 +16,8 @@
 // the ones whose name has a word for the field's kind, when any has; (3) one that another candidate aliases is dropped
 // (the semantic alias is kept over the primitive it names). Still more than one: the value stays raw and is listed in
 // `ambiguous`. A text binds to a text style whose family, style, size, line height, letter spacing, case and decoration
-// all equal the text's; several such styles: ambiguous.
+// all equal the text's; several such styles: ambiguous. A text with a run in another family, size, line height, letter
+// spacing or case is left with its own font: over a text style those set nothing.
 //
 // Paint styles (#237): a node's one solid paint (its `fills`, or a text's font colour) or its one stroke colour that NO
 // variable matches binds to the local paint style whose colour equals it (8-bit RGBA, as above), through `styles.fill`
@@ -43,7 +44,7 @@
 // Pure and dependency-free (bar pure siblings): the plugin bundle imports it, so it must type-check under
 // figma-plugin/tsconfig.json (ES2019 lib, no Node types), and use no `??` or `?.`.
 import { formatHex, parseHexColor } from "./hex-color.ts";
-import { DEFAULT_FONT, nodeKind, type EffectSpec, type TreeFont, type TreeNodeSpec, type TreeTokens } from "./tree-spec.ts";
+import { DEFAULT_FONT, nodeKind, type EffectSpec, type TreeFont, type TreeNodeSpec, type TreeRun, type TreeTokens } from "./tree-spec.ts";
 
 /** A colour or number variable a value can bind to. `value` is its own value in its collection's default mode (a hex as
  *  formatHex writes it, or a number); `aliasOf` the `ref` of the variable that mode aliases instead (in the same list). */
@@ -211,6 +212,23 @@ const sameFont = (a: Omit<BindTextStyle, "ref" | "name">, b: Omit<BindTextStyle,
   (a.lineHeight === null ? b.lineHeight === null : b.lineHeight !== null && near(a.lineHeight, b.lineHeight)) &&
   near(a.letterSpacing, b.letterSpacing) && a.textCase === b.textCase && a.decoration === b.decoration;
 
+/** The fields of a run's font a text style's text cannot differ in (tree-spec.ts: over a style they set nothing). */
+const RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"] as const;
+/** Whether the runs of a text in `font` keep their look once it has a text style equal to `font`: none is in another family,
+ *  size, line height, spacing or case. (A run's font says its spacing and case whole: left out, they are the default.) */
+function runsFit(runs: readonly TreeRun[], font: TreeFont): boolean {
+  const base = textFont({ ...font });
+  return runs.every((r) => {
+    if (!r.font || r.textStyle !== undefined) return true;
+    const own: Record<string, unknown> = { ...font, ...r.font };
+    if (r.font.letterSpacing === undefined) delete own.letterSpacing;
+    if (r.font.case === undefined) delete own.case;
+    const f = textFont(own);
+    return f !== null && base !== null && f.family === base.family && near(f.size, base.size) && f.textCase === base.textCase && near(f.letterSpacing, base.letterSpacing) &&
+      (f.lineHeight === null ? base.lineHeight === null : base.lineHeight !== null && near(f.lineHeight, base.lineHeight));
+  });
+}
+
 /** A text style's fields as Figma's Plugin API gives them (TextStyle), in the units BindTextStyle compares. */
 export function textStyleEntry(ref: string, name: string, s: {
   family: string; style: string; size: number;
@@ -325,7 +343,11 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
         if (want) {
           const hits = table.textStyles.filter((s) => sameFont(s, want));
           const one = hits[0];
-          if (hits.length === 1 && one) {
+          if (one && n.runs && !runsFit(n.runs, font || {})) {
+            // left with its own font: under the style those runs would lose their look
+          } else if (hits.length === 1 && one) {
+            // what a run repeats of the style is the style's (a font left with no field still says: no decoration)
+            for (const r of n.runs || []) if (r.font && r.textStyle === undefined) for (const k of RUN_FIELDS) delete r.font[k];
             n.styles = { text: one.ref };
             if (font) {
               for (const k of STYLE_SET_FIELDS) delete font[k];

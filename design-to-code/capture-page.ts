@@ -29,7 +29,7 @@ import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page } from "playwright";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlaywright } from "./probe-browser.ts";
-import { eagerImages, hideChildren, scrollThrough, showAlone, walkCapture, type WalkEl, type WalkOutput, type WalkRun } from "./probe-capture.ts";
+import { eagerImages, hideChildren, scrollThrough, showAlone, walkCapture, type WalkEl, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
@@ -49,7 +49,7 @@ import { errMsg, firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
-import { renderedFamilies } from "./probe-fonts.ts";
+import { ownFace, platformFonts, type Rendered } from "./probe-fonts.ts";
 import { PAGE_MAP_SCHEMA, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
 
@@ -424,26 +424,58 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (e.text || e.control || e.children.some((c) => c.kind === "run" && !c.marker)) textPaths.add(e.path);
       for (const c of e.children) if (c.kind === "run" && c.marker) textPaths.add(c.marker.of);
     }
-    const families = await within(renderedFamilies(context, page, [...textPaths]), deadline, `reading the fonts the page drew (${o.timeout} ms)`);
+    // and the inline elements in it set in another font
+    const stylesIn = (e: WalkEl): WalkStyles[] => [e.text, ...e.children].flatMap((t) => (t && "styles" in t && t.styles ? [t.styles] : []));
+    for (const e of els) for (const s of stylesIn(e)) for (const f of s.fonts) if (f.face) textPaths.add(f.path);
+    const drawnFonts = await within(platformFonts(context, page, [...textPaths]), deadline, `reading the fonts the page drew (${o.timeout} ms)`);
+    // an element's fonts hold its inline children's too: the innermost first, then each without the faces inside it
+    const families = new Map<string, Rendered>();
+    const settleFace = (p: string, theirs: Array<Rendered | undefined>, stack: string): void => {
+      const own = ownFace(drawnFonts.get(p) ?? [], new Set(theirs.flatMap((r) => (r ? [r.face] : []))), stack);
+      if (own) families.set(p, own);
+    };
+    for (const e of els) {
+      const inner = stylesIn(e).flatMap((s) => s.fonts).filter((f) => f.face).sort((a, b) => b.path.length - a.path.length);
+      for (const f of inner) settleFace(f.path, inner.filter((g) => g.path.startsWith(f.path + " ")).map((g) => families.get(g.path)), f.family);
+      settleFace(e.path, inner.map((f) => families.get(f.path)), str(byPathM.get(e.path)?.styles.fontFamily));
+    }
 
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e: WalkEl): Record<string, PValue> => byPathM.get(e.path)?.styles ?? {};
-    const fontOf = (e: WalkEl, placeholder = false): CapFont => {
-      const s = styleOf(e);
-      const stack = str(s.fontFamily);
-      const drawn = families.get(e.path);
+    /** the font a text asking for these is drawn in: `drawn`, else what it asks for */
+    const faceOf = (drawn: Rendered | undefined, stack: string, asked: number, slanted: boolean): Pick<CapFont, "family" | "weight" | "italic"> => {
       // the face drawn names the style when it is at least as bold as asked (a heavier face is what shows; a lighter one is
       // a variable font's default instance, or a bold the browser made up — the asked weight then)
-      const asked = num(s.fontWeight, 400);
       const face = drawn ? faceStyle(drawn.face) : { weight: null, italic: false };
       return {
         family: drawn ? drawn.family : firstFamily(stack),
-        size: num(s.fontSize, 16), weight: face.weight !== null && face.weight >= Math.round(asked / 100) * 100 ? face.weight : asked,
-        italic: face.italic || /italic|oblique/.test(str(s.fontStyle) || e.fontStyle),
+        weight: face.weight !== null && face.weight >= Math.round(asked / 100) * 100 ? face.weight : asked,
+        italic: face.italic || slanted,
+      };
+    };
+    const fontOf = (e: WalkEl, placeholder = false): CapFont => {
+      const s = styleOf(e);
+      return {
+        ...faceOf(families.get(e.path), str(s.fontFamily), num(s.fontWeight, 400), /italic|oblique/.test(str(s.fontStyle) || e.fontStyle)),
+        size: num(s.fontSize, 16),
         lineHeight: typeof s.lineHeight === "number" ? s.lineHeight : null, letterSpacing: num(s.letterSpacing),
         color: (placeholder ? str(s.placeholderColor) : "") || str(s.color) || "rgb(0, 0, 0)",
         textAlign: e.textAlign, direction: e.direction, textTransform: str(s.textTransform), textDecoration: str(s.textDecoration) || e.textDecoration,
       };
+    };
+    /** what a text of `e` says of its styles: its characters by font, and that something of them is not kept */
+    const styled = (t: { styles?: WalkStyles; mixed?: true }, e: WalkEl, text: string): Pick<CapText, "runs" | "box" | "mixed"> => {
+      const st = t.styles;
+      // the page changed between the walk and the measurement
+      if (st && st.parts.map((p) => p.text).join("") !== text) return { mixed: true };
+      if (!st) return t.mixed ? { mixed: true } : {};
+      const own = fontOf(e);
+      const fonts = st.fonts.map((f): CapFont => ({
+        ...own, ...(f.face ? faceOf(families.get(f.path), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
+        size: f.size, lineHeight: f.lineHeight, letterSpacing: f.letterSpacing, color: f.color, textTransform: f.transform, textDecoration: f.decoration,
+      }));
+      const runs = st.parts.map((p) => { const font = p.font === undefined ? undefined : fonts[p.font]; return { text: p.text, ...(font ? { font } : {}) }; });
+      return { runs, ...(st.box ? { box: st.box } : {}), ...(t.mixed ? { mixed: true as const } : {}) };
     };
     const borderOf = (s: Record<string, PValue>): CapBorder | null => {
       const from = str(s.strokeFrom);
@@ -454,7 +486,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       return { widths, color, from, align: align === "outside" || align === "center" ? align : "inside" };
     };
     const runText = (r: WalkRun, parent: WalkEl): CapText => {
-      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), font: fontOf(parent), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
+      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
       const m = r.marker;
       const item = m ? parent.children.find((c): c is WalkEl => c.kind === "el" && c.path === m.of) : undefined;
       if (!m || !item) return t;
@@ -507,7 +539,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       }
       if (e.text) {
         // the walk's drawn characters when part of the content is not drawn (the measured text counts it), else the measured text
-        el.text = { kind: "text", text: e.text.drawn ?? (str(s.text) || ""), rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...(e.text.mixed ? { mixed: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}) };
+        const text = e.text.drawn ?? str(s.text);
+        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}) };
         if (!el.text.text) el.text = null;
       }
       if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };

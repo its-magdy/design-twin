@@ -91,7 +91,9 @@ against where the page put the children (gap, padding, justify, alignment, Figma
 does not reproduce them — a margin, `margin: auto`, a grid row taller than its items, a reversed flex wrapping onto
 several lines — is not written, its children keeping their x/y (counted as approximated); block flow to a frame whose children keep
 their x/y, absolute children of an auto-layout frame to `absolute: true`, an element of inline text to one TEXT
-(inline styles flattened, counted) and text beside blocks to a TEXT per run (two when it starts beside an inline icon and
+(words an inline element styles otherwise keep their font, size, colour, spacing, case and underline as `runs`; what no
+run says is counted as `mixed-inline`: a raised or lowered word, or a text of more than 500 runs, written in one style)
+and text beside blocks to a TEXT per run (two when it starts beside an inline icon and
 wraps below it), a single line to a TEXT that hugs it (or keeps its box's width: aligned in a wider box, stretched or
 grown), several lines to their box's width (text beside blocks or an icon: the width the page wraps it in, less a float or a
 flex or grid neighbour beside it, not that of its widest line; a quarter of a pixel more where a line comes

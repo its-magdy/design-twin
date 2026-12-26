@@ -13596,6 +13596,18 @@
   }
   var near3 = (a, b) => Math.abs(a - b) < NUMBER_TOLERANCE;
   var sameFont = (a, b) => a.family === b.family && a.style === b.style && near3(a.size, b.size) && (a.lineHeight === null ? b.lineHeight === null : b.lineHeight !== null && near3(a.lineHeight, b.lineHeight)) && near3(a.letterSpacing, b.letterSpacing) && a.textCase === b.textCase && a.decoration === b.decoration;
+  var RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"];
+  function runsFit(runs, font) {
+    const base2 = textFont({ ...font });
+    return runs.every((r) => {
+      if (!r.font || r.textStyle !== void 0) return true;
+      const own4 = { ...font, ...r.font };
+      if (r.font.letterSpacing === void 0) delete own4.letterSpacing;
+      if (r.font.case === void 0) delete own4.case;
+      const f = textFont(own4);
+      return f !== null && base2 !== null && f.family === base2.family && near3(f.size, base2.size) && f.textCase === base2.textCase && near3(f.letterSpacing, base2.letterSpacing) && (f.lineHeight === null ? base2.lineHeight === null : base2.lineHeight !== null && near3(f.lineHeight, base2.lineHeight));
+    });
+  }
   function textStyleEntry(ref2, name, s) {
     const lineHeight = s.lineHeight.unit === "AUTO" || typeof s.lineHeight.value !== "number" ? null : s.lineHeight.unit === "PERCENT" ? s.lineHeight.value * s.size / 100 : s.lineHeight.value;
     const letterSpacing = s.letterSpacing.unit === "PERCENT" ? s.letterSpacing.value * s.size / 100 : s.letterSpacing.value;
@@ -13693,7 +13705,9 @@
           if (want) {
             const hits = table.textStyles.filter((s) => sameFont(s, want));
             const one = hits[0];
-            if (hits.length === 1 && one) {
+            if (one && n.runs && !runsFit(n.runs, font || {})) {
+            } else if (hits.length === 1 && one) {
+              for (const r of n.runs || []) if (r.font && r.textStyle === void 0) for (const k of RUN_FIELDS) delete r.font[k];
               n.styles = { text: one.ref };
               if (font) {
                 for (const k of STYLE_SET_FIELDS) delete font[k];
