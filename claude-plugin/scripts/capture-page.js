@@ -2176,7 +2176,7 @@ function measureElements(input) {
           if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
         }
         const tails = (kept || item.indentSpec === "ink") && !decorated;
-        const lineOf = letters ? tails ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : /^[^\r\n]*\S/gm;
+        const lineOf = letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
         const starts = [];
         let unwrapped = !own2.mixed, lineEnd = true;
         for (const n of Array.from(typo.childNodes)) {
@@ -2211,7 +2211,7 @@ function measureElements(input) {
             let x0 = rr.x, x1 = rr.x + rr.w;
             if (line && tails && rows() > 1) {
               let l = Infinity, r = -Infinity;
-              for (const word of line[0].matchAll(/\S+/g)) {
+              for (const word of line[0].matchAll(item.tailSpec ? /[^ ]+/g : /\S+/g)) {
                 const w = pageRect(to(line.index + word.index, line.index + word.index + word[0].length).getBoundingClientRect());
                 if (w.w > 0) {
                   l = Math.min(l, w.x);

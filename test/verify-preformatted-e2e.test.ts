@@ -97,6 +97,11 @@ const CASES: Record<string, Case> = {
   tailDesign: { text: "one   ", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
   tailDesignHug: { text: "one   ", at: 0, left: 0, css: "white-space:pre", html: "one   ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 36→48", "letter-spacing"] } },
   tailDesignHugLines: { text: "one   \nabcd", at: 0, left: 0, css: "white-space:pre", html: "one   \nabcd", wrong: { left: 7, rows: ["x 0→7"] } },
+  // …but for a no-break space and a tab, which are in the box that hugs it; the ink has neither
+  tailDesignNbsp: { text: "one\u00a0\u00a0", at: 0, left: 0, css: "white-space:pre", html: "one&nbsp;&nbsp;  ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 60→80", "letter-spacing"] } },
+  tailDesignTab: { text: "one\t", at: 0, left: 0, css: "white-space:pre;tab-size:1", html: "one\t", wrong: { left: 7, rows: ["x 0→7"] } },
+  tailDesignNbspFixed: { text: "one\u00a0\u00a0", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one&nbsp;&nbsp;", wrong: { left: 7, rows: ["x 0→7"] } },
+  tailPageNbsp: { text: "one", at: 0, left: 0, css: "white-space:pre", html: "one&nbsp;&nbsp;", wrong: { left: 7, rows: ["x 0→7"] } },
   // …where the page wraps a line: the white space hangs there, one space too
   tailWrapped: { text: "aaaa bbb cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb cccc", wrong: { css: "white-space:pre-wrap;width:100px;letter-spacing:-2px", rows: ["width 94→80", "letter-spacing"] } },
   tailWrappedMore: { text: "aaaa bbb    cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb    cccc", wrong: { left: 7, rows: ["x 0→7"] } },
@@ -171,7 +176,7 @@ const judge = async (v: string): Promise<Judged | number> => {
   const rows = new Map<string, string[]>();
   for (const d of list(r?.deltas)) {
     const field = String(d.field).replace(/ \(.*/, ""), id = String(d.nodeId);
-    if ((field === "text" && ["centred", "toRight", "nbsp", "underlinedPart"].some((n) => id === idOf(n))) || (id === idOf("stroked") && field.startsWith("border"))) continue;
+    if ((field === "text" && ["centred", "toRight", "nbsp", "underlinedPart", "tailDesignNbsp", "tailDesignNbspFixed"].some((n) => id === idOf(n))) || (id === idOf("stroked") && field.startsWith("border"))) continue;
     rows.set(id, [...(rows.get(id) ?? []), field === "x" || field === "width" ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
   }
   return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => String(n.nodeId) !== idOf("tailNarrow")).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),

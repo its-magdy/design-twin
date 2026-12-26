@@ -873,7 +873,7 @@ function measureElements(input) {
           if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
         }
         const tails = (kept || item.indentSpec === "ink") && !decorated;
-        const lineOf = letters ? tails ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : /^[^\r\n]*\S/gm;
+        const lineOf = letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
         const starts = [];
         let unwrapped = !own.mixed, lineEnd = true;
         for (const n of Array.from(typo.childNodes)) {
@@ -908,7 +908,7 @@ function measureElements(input) {
             let x0 = rr.x, x1 = rr.x + rr.w;
             if (line && tails && rows() > 1) {
               let l = Infinity, r = -Infinity;
-              for (const word of line[0].matchAll(/\S+/g)) {
+              for (const word of line[0].matchAll(item.tailSpec ? /[^ ]+/g : /\S+/g)) {
                 const w = pageRect(to(line.index + word.index, line.index + word.index + word[0].length).getBoundingClientRect());
                 if (w.w > 0) {
                   l = Math.min(l, w.x);
@@ -9282,6 +9282,7 @@ async function pass(page, log, o) {
       if (first && spec.positionFrom === "box" || spec.width !== void 0 && !spec.widthFrom) return { indentSpec: "box" };
       return first ? { indentSpec: "ink" } : {};
     };
+    const tailOf = (spec) => spec.type === "TEXT" && typeof spec.text === "string" && spec.width !== void 0 && !spec.widthFrom && /[^\S \r\n] *$/m.test(spec.text) ? { tailSpec: "box" } : {};
     const item = (spec, m) => ({
       nodeId: spec.nodeId,
       path: m.path,
@@ -9295,7 +9296,8 @@ async function pass(page, log, o) {
       ...spec.borderWidths ? { sidesSpec: spec.borderWidths } : {},
       ...spec.paintUnder !== void 0 ? { layersSpec: true } : {},
       ...spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {},
-      ...indentOf(spec)
+      ...indentOf(spec),
+      ...tailOf(spec)
     });
     const frameOf = (spec) => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec) => {

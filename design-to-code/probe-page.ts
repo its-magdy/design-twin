@@ -367,6 +367,9 @@ export interface MeasureItem {
   /** a line of the design's text starts with white space: "ink", its x and width are its letters' (no white space at either
    *  end of a line); "box", they are its text box's, that white space included */
   indentSpec?: "ink" | "box";
+  /** a line of the design's text ends with a no-break space or a tab and its width is its text box's: Figma's box has those in
+   *  it (it leaves plain spaces out) */
+  tailSpec?: "box";
 }
 export interface MeasureInput {
   /** the frame root's rect, PAGE coordinates — x/y/textBox are reported relative to it */
@@ -571,7 +574,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         const letters = item.indentSpec === "ink" || (item.indentSpec === undefined && kept);
         // So is the white space a line ends with, also where the page wraps it (it hangs there): the letters end before it, and
         // so do Figma's ink and its hugging text box. Kept where the page shows it, under a text decoration (Figma draws none
-        // there; one goes on through the content of its element, not into a box of its own).
+        // there; one goes on through the content of its element, not into a box of its own). For tailSpec only plain spaces go.
         let decorated = false;
         for (let e: PageElement | null = typo; e && !decorated; e = e.parentElement) {
           const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim();
@@ -579,7 +582,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
         }
         const tails = (kept || item.indentSpec === "ink") && !decorated;
-        const lineOf = letters ? (tails ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g) : /^[^\r\n]*\S/gm;
+        const lineOf = letters ? (tails ? (item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g) : /\S[^\r\n]*/g) : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
         /** where each line measured from its first letter starts, and that letter */
         const starts: Array<{ x: number; ch: string }> = [];
         // Each line measured from its first letter is drawn on one line, with the spaces before it: the page wraps none (what
@@ -612,7 +615,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
             if (line && tails && rows() > 1) {
               // a line the page wraps: word by word, as the white space it wraps at is in the line's own Range
               let l = Infinity, r = -Infinity;
-              for (const word of line[0].matchAll(/\S+/g)) {
+              for (const word of line[0].matchAll(item.tailSpec ? /[^ ]+/g : /\S+/g)) {
                 const w = pageRect(to(line.index + word.index, line.index + word.index + word[0].length).getBoundingClientRect());
                 if (w.w > 0) { l = Math.min(l, w.x); r = Math.max(r, w.x + w.w); }
               }
