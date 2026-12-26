@@ -4,6 +4,7 @@ import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
 import { diffScreens } from "../../design-to-code/screen-diff.ts";
 import type { FakeNode } from "../fake-figma.ts";
+import type { IrNode } from "../../bridge/src/doc-types.ts";
 import { shownRun, gate, settle, type Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
@@ -18,6 +19,11 @@ const iconSheetOf = () => {
     children: [iconVec(1), iconVec(2), iconVec(3)], findOne: () => null, exportAsync: async () => "<svg/>" };
   return { type: "FRAME", name: "Sheet", visible: true, id: "ic:0", width: 100, height: 100,
     children: [iconFrame], exportAsync: async () => new Uint8Array([137, 80, 78, 71]) };
+};
+
+const findNode = (nodes: readonly IrNode[] | undefined, id: string): IrNode | undefined => {
+  for (const n of nodes ?? []) { const hit = n.id === id ? n : findNode(n.children, id); if (hit) return hit; }
+  return undefined;
 };
 
 export const cases: Case[] = [{
@@ -160,6 +166,83 @@ export const cases: Case[] = [{
       const d = diffScreens(a.screen, b.screen);
       ok(`${label}: the deleted layer is the one removal (got ${d.removed.map((n) => n.id).join()})`, d.removed.map((n) => n.id).join() === "na:w2" && !d.added.length);
     }
+  },
+}, {
+  name: "[NOASSETS-FADED] a graphic at 0% opacity is the same node with and without --no-assets",
+  async run() {
+    // Figma refuses to render at 0% (the layer's own or one's above it), so a normal pull walks into such an icon frame.
+    // --no-assets renders nothing and made it a leaf: design-diff then listed its layers as removed.
+    let renders = 0;
+    const faded = (n: FakeNode): boolean => n.opacity === 0 || (!!n.parent && faded(n.parent as FakeNode));
+    const drawn = (n: FakeNode): FakeNode => {
+      n.exportAsync = async (st: { format?: string }) => {
+        renders++;
+        if (faded(n)) throw new Error("no visible layers");
+        return st.format === "SVG_STRING" ? `<svg id="${n.id}"/>` : new Uint8Array([137, 80, 78, 71]);
+      };
+      return n;
+    };
+    const glyph = (id: string, more: Partial<FakeNode> = {}): FakeNode => drawn({ ...iconVec(0), id, name: "glyph " + id, fillGeometry: [{ data: "M0 0h9v9z", windingRule: "NONZERO" }], ...more });
+    const photo = (id: string, more: Partial<FakeNode> = {}): FakeNode => drawn({ type: "RECTANGLE", name: "Photo", visible: true, id, width: 24, height: 24,
+      fills: [{ type: "IMAGE", visible: true, scaleMode: "FILL", imageHash: "abc123" }], ...more });
+    const box = (id: string, children: FakeNode[], more: Partial<FakeNode> = {}): FakeNode => drawn({ type: "FRAME", name: "Group", visible: true, id, width: 24, height: 24, children, findOne: () => null, ...more });
+    const icon = (id: string, children: FakeNode[], more: Partial<FakeNode> = {}): FakeNode => box(id, children, { name: "icon/" + id, ...more });
+    const sheet = (ownKids: FakeNode[]): FakeNode => {
+      const root = box("nf:0", [
+        icon("nf:own", ownKids, { opacity: 0 }),
+        box("nf:p", [box("nf:pp", [icon("nf:in", [glyph("nf:in1"), icon("nf:in2", [glyph("nf:in3")])])])], { opacity: 0 }),
+        icon("nf:av", [photo("nf:av1")], { name: "avatar", opacity: 0 }),
+        box("nf:asset", [glyph("nf:asset1")], { name: "Mark", isAsset: true, opacity: 0 }),
+        photo("nf:ph", { opacity: 0 }),
+        glyph("nf:v", { opacity: 0 }),
+        icon("nf:hid", [glyph("nf:hid1")], { visible: false, opacity: 0 }),
+        box("nf:hp", [icon("nf:hin", [glyph("nf:hin1")], { opacity: 0 })], { visible: false }),
+        icon("nf:ok", [glyph("nf:ok1"), glyph("nf:ok2", { opacity: 0 })]),
+        icon("nf:dim", [glyph("nf:dim1")], { opacity: 0.01 }),
+        photo("nf:okph"),
+      ], { name: "Sheet", width: 200, height: 200 });
+      const place = (n: FakeNode): void => { for (const c of (n.children as FakeNode[] | undefined) ?? []) { c.parent = n; place(c); } };
+      place(root);
+      return root;
+    };
+    const w = world({ selection: [sheet([glyph("nf:own1"), glyph("nf:own2")])] });
+    const pull = async (skipAssets: boolean) => {
+      renders = 0;
+      const { screen } = await w.api.collectSelection({ css: false, ...(skipAssets ? { skipAssets } : {}) });
+      return { screen, renders };
+    };
+    type Pull = Awaited<ReturnType<typeof pull>>;
+    const at = (r: Pull, id: string) => must(findNode(r.screen.nodes, id), id);
+    const ids = (r: Pull, id: string): string => (at(r, id).children ?? []).map((n) => n.id).join();
+
+    const full = await pull(false), lean = await pull(true);
+    for (const [id, want] of [["nf:own", "nf:own1,nf:own2"], ["nf:in", "nf:in1,nf:in2"], ["nf:in2", "nf:in3"], ["nf:av", "nf:av1"], ["nf:asset", "nf:asset1"], ["nf:ph", ""], ["nf:av1", ""]] as const) {
+      ok(`${id}: the normal pull has its layers (${want || "none"})`, ids(full, id) === want);
+      ok(`${id}: …and so does --no-assets (got ${ids(lean, id) || "none"})`, ids(lean, id) === want);
+      ok(`${id}: …with no assetSkipped mark: there was no render to skip`, at(lean, id).assetSkipped === undefined && at(full, id).assetSkipped === undefined);
+    }
+    ok("a vector at 0% has its outlines in a normal pull, and is marked with --no-assets", at(full, "nf:v").geometry !== undefined && at(lean, "nf:v").assetSkipped === true);
+    ok("the two pulls have the same number of nodes", full.screen.manifest.nodes === lean.screen.manifest.nodes);
+    ok(`both count the same 7 graphics that draw nothing (got ${full.screen.manifest.assetsSkippedInvisible}, ${lean.screen.manifest.assetsSkippedInvisible})`,
+      full.screen.manifest.assetsSkippedInvisible === 7 && lean.screen.manifest.assetsSkippedInvisible === 7);
+
+    // What shows stays one leaf, whatever is at 0% inside it, and a hidden icon keeps its mark also at 0%.
+    for (const id of ["nf:ok", "nf:dim", "nf:okph"]) {
+      ok(`${id}: one that shows is one file in a normal pull`, typeof at(full, id).asset === "string" && !at(full, id).children);
+      ok(`${id}: …and one marked leaf with --no-assets`, at(lean, id).assetSkipped === true && !at(lean, id).children);
+    }
+    for (const id of ["nf:hid", "nf:hin"]) ok(`${id}: a hidden one stays a marked leaf in both`,
+      at(full, id).assetSkipped === "hidden" && at(lean, id).assetSkipped === true && !at(full, id).children && !at(lean, id).children);
+    ok(`--no-assets renders only the reference picture (got ${lean.renders})`, lean.renders === 1);
+
+    for (const [label, a, b] of [["normal, then --no-assets", full, lean], ["--no-assets, then normal", lean, full]] as const) {
+      const d = diffScreens(a.screen, b.screen);
+      ok(`${label}: nothing is added, removed or changed (got ${JSON.stringify(d.summary)})`, !d.added.length && !d.removed.length && !d.changed.length);
+    }
+    // A layer really deleted from the faded icon is still reported.
+    w.figma.currentPage.selection = [sheet([glyph("nf:own1")])];
+    const d = diffScreens(full.screen, (await pull(true)).screen);
+    ok(`a layer deleted from it is the one removal (got ${d.removed.map((n) => n.id).join()})`, d.removed.map((n) => n.id).join() === "nf:own2" && !d.added.length);
   },
 }, {
   name: "asset NAMING and DEDUPE",

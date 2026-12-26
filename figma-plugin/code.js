@@ -5483,6 +5483,10 @@
       return void 0;
     }
     if (r.reads.skipAssets && graphic) {
+      if (!isVector && !hidden2 && fadedOut(node)) {
+        stats.assetsSkippedInvisible++;
+        return void 0;
+      }
       stats.assetsSkipped++;
       return { skipped: true };
     }

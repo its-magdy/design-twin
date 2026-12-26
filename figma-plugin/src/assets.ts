@@ -217,7 +217,8 @@ function hasArea(node: SceneNode): boolean {
   if (!("width" in node) || typeof node.width !== "number" || typeof node.height !== "number") return true; // unknown -> don't skip
   return node.width > 0 && node.height > 0;
 }
-// Is the node, or a layer it is in, at 0% opacity? Asked only once a render failed: it walks up to the page.
+// Is the node, or a layer it is in, at 0% opacity? It walks up to the page, so it is asked only once a render failed, or
+// under --no-assets, which has no render to go by.
 function fadedOut(node: SceneNode): boolean {
   return readOr(() => {
     for (let n: BaseNode | null = node; n && n.type !== "PAGE"; n = n.parent) if ("opacity" in n && n.opacity === 0) return true;
@@ -319,6 +320,12 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
     return undefined; // silent by design — see RunStats.assetsSkippedInvisible
   }
   if (r.reads.skipAssets && graphic) {
+    // An icon frame or image at 0% opacity has no render to skip either: a normal pull's fails, and walks into the frame.
+    // Not a vector: its outlines stand in for that render, so it is a leaf there too. Nor a hidden one: a leaf in both.
+    if (!isVector && !hidden && fadedOut(node)) {
+      stats.assetsSkippedInvisible++;
+      return undefined;
+    }
     stats.assetsSkipped++;
     return { skipped: true };
   }
