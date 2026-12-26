@@ -389,17 +389,33 @@ export const cases: Case[] = [{
     const anew = K([{ text: "now a text", name: "Gone", handle: "g" }, also, keep, stays, { text: "Old", name: "T", handle: "t" }, added]);
     const swapped = await run({ resend: anew, what: "Kept", into: "Inside" });
     ok(`[RESEND-RACE] into a frame that is built anew: refused too (${swapped.r.error ?? "ok"})`, refused(swapped, "Kept"));
-    // What the new design really drops still goes.
-    for (const [name, o, left] of [
-      ["nothing moved", {}, []],
-      ["the new layer moved into a frame that stays", { what: "New", into: "Stays" }, []],
-      ["one dropped layer moved into the other", { what: "Also gone", into: "Gone" }, []],
-      ["a layer of the dropped frame moved within it", { what: "Inside", into: "Gone" }, []],
-      ["a layer moved out of the dropped frame", { what: "Inside", into: "Stays" }, ["Inside"]],
-    ] as Array<[string, { what?: string; into?: Into }, string[]]>) {
+    // What the new design really drops still goes, and the reply counts each layer that went once (#348).
+    for (const [name, o, left, count] of [
+      ["nothing moved", {}, [], 3],
+      ["the new layer moved into a frame that stays", { what: "New", into: "Stays" }, [], 3],
+      ["one dropped layer moved into the other", { what: "Also gone", into: "Gone" }, [], 3],
+      ["one dropped layer moved deeper into the other", { what: "Also gone", into: "Inside" }, [], 3],
+      ["a layer of the dropped frame moved within it", { what: "Inside", into: "Gone" }, [], 3],
+      ["a layer moved out of the dropped frame", { what: "Inside", into: "Stays" }, ["Inside"], 2],
+    ] as Array<[string, { what?: string; into?: Into }, string[], number]>) {
       const x = await run(o);
+      ok(`[RESEND-COUNT] ${name}: ${count} removed (${String(x.r.applied[0]?.removed)})`, x.r.applied[0]?.removed === count);
       ok(`[RESEND-RACE] ${name}: the re-send lands and drops what the design dropped (${x.r.error ?? "ok"})`,
         x.r.ok === true && !x.has("Gone") && !x.has("Also gone") && x.has("Inside") === left.includes("Inside") && x.has("New") && x.has("New child") && x.has("Kept") && x.has("Stays"));
+    }
+    // Nested before the re-send: the review card and the reply both count it once. The designer's own layer beside them is
+    // in neither.
+    for (const [name, into] of [["side by side", null], ["one inside the other", "Gone"], ["one deeper inside the other", "Inside"]] as Array<[string, Into | null]>) {
+      const w = await designerWorld({ extra: { clientStorage: { reviewWrites: true } } });
+      await write(w, [first]);
+      const of = (n: string): FakeNode | undefined => w.alive().find((x) => x.name === n);
+      const own = make(w, "createFrame", "Mine", of("K"));
+      const f = into ? of(into) : undefined, n = of("Also gone");
+      if (f && n) (f.appendChild as (c: FakeNode) => void)(n);
+      const from = cards(w).length, before = w.alive().length;
+      const r = await write(w, [K([keep, stays, { text: "Old", name: "T", handle: "t" }])]);
+      ok(`[RESEND-COUNT] two dropped layers, ${name}: the card says it removes 3 layers (${cardText(cards(w)[from])})`, /removes 3 layers/.test(cardText(cards(w)[from])));
+      ok(`[RESEND-COUNT] …so does the reply, and 3 layers left the file (${String(r.applied[0]?.removed)}; ${r.error ?? "ok"})`, r.ok && r.applied[0]?.removed === 3 && before - w.alive().length === 3 && !of("Gone") && !of("Also gone") && own.removed !== true);
     }
   },
 }, {
