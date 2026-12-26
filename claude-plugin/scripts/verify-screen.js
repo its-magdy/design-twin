@@ -3764,7 +3764,7 @@ function compactKeys(q) {
 }
 function resolveScreen(exportDir, query, opts) {
   const options = opts || {};
-  const rows = readExportIndex(exportDir).rows;
+  const rows = (options.index ?? readExportIndex(exportDir)).rows;
   const q = String(query || "").trim();
   const qFold = fold(q);
   const noTitles = rows.length > 0 && !rows.some((r) => r.title);

@@ -656,6 +656,28 @@ console.log("\nresolve-screen — a newer export that is indexed and cannot be r
     ok(`[newer] the file printed is dated after the missing one: nothing on stderr (got ${JSON.stringify(r.err)})`, r.status === 0 && rowFile(r) === A && r.err === "");
   }
   {
+    // an older dtwin's page walk dated the root index alone, not its rows
+    const dir = setup("undated", "root");
+    for (const f of [rootOf(dir), path.join(dir, "pages", "Home", "index.json")]) {
+      const doc = JSON.parse(fs.readFileSync(f, "utf8")) as { layers: Array<{ exportedAt?: string }> };
+      for (const l of doc.layers) delete l.exportedAt;
+      fs.writeFileSync(f, JSON.stringify(f === rootOf(dir) ? { ...doc, exportedAt: OLD_AT } : doc));
+    }
+    const healthy = run(dir);
+    fs.rmSync(path.join(dir, B));
+    const r = run(dir);
+    ok(`[newer] the older row has no date of its own, the root index does: the missing newer file is named (got ${JSON.stringify([healthy.err, r.err])})`,
+      healthy.err === "" && rowFile(healthy) === B && r.status === 0 && rowFile(r) === A && r.err.includes(B) && /older design/.test(r.err));
+  }
+  {
+    // a layer inside an instance: its id holds a ";", which a shell would split the command at
+    const dir = path.join(proj, "sublayer"), id = "I5:2;30:7";
+    fs.mkdirSync(path.join(dir, "pages"), { recursive: true });
+    fs.writeFileSync(rootOf(dir), JSON.stringify({ pageDirs: [], layers: [{ id, name: "Slot", file: "pages/Home/Slot__I5_2_30_7.json" }] }));
+    const r = run(dir, id);
+    ok(`[newer] an id with a ";" is quoted in the command (got ${JSON.stringify(r.err)})`, r.status === 0 && r.err.includes(`dtwin pull --node "${id}"`));
+  }
+  {
     // the older file gone too: still the newer one is named
     const dir = setup("both-gone", "root");
     fs.rmSync(path.join(dir, A)); fs.rmSync(path.join(dir, B));

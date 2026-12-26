@@ -2,6 +2,7 @@
 // resolve-screen-core.ts, where everything another module needs lives. An entry module imports no other entry module
 // (claude-plugin/build-scripts.ts refuses a bundle that would inline one).
 import type { ScreenCandidate } from "./types.ts";
+import { readExportIndex } from "../bridge/src/export-reader.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { screenStem } from "../bridge/src/pages-layout.ts";
 import { bareArgs, cliArity, scriptCmd } from "./cli-args.ts";
@@ -28,7 +29,8 @@ export function main(argv: string[]): number {
   const listCandidates = (candidates: ScreenCandidate[]): void => {
     for (const c of candidates) console.error(`  ${c.id}  ${c.name}${c.title ? ` (title: "${c.title}")` : ""}${c.matchedVia ? ` [matched: ${c.matchedVia.join(", ")}]` : ""}  ${c.w || "?"}x${c.h || "?"}  nodes=${c.nodes ?? "?"}  ${c.reference || ""}  -> ${c.screenshot}`);
   };
-  const res = resolveScreen(exportDir, query, { ...ifDefined("planDir", planDir) });
+  const index = readExportIndex(exportDir);
+  const res = resolveScreen(exportDir, query, { index, ...ifDefined("planDir", planDir) });
   if (res.status === "resolved") {
     console.log(`resolved '${query}' -> ${res.row.name} (${res.row.id}) via ${res.stage}`);
     // the key the screen's files are named by, as screen-key.ts screenKey names it (node-artefacts.ts claim): plans,
@@ -39,7 +41,7 @@ export function main(argv: string[]): number {
     if (!k.ok) console.error(`note   ${k.why}`);
     else if (k.legacy.length) console.error(`note   legacy-named verify set(s) of this node: ${k.legacy.join(", ")} — verify-screen --migrate renames them to ${k.name}`);
     // stdout and the exit code stay as they are: the row is still the one the index has for the screen
-    const unread = unreadExport(exportDir, res.row);
+    const unread = unreadExport(index, res.row);
     if (unread !== null) console.error(`warn   ${unread}`);
     process.stdout.write(JSON.stringify(res.row, null, 2) + "\n");
     return 0;

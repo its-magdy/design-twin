@@ -50,7 +50,7 @@
 // name matching fuzzy" means in code: fuzziness may narrow the list, it may never pick from it.
 import path from "node:path";
 import type { IndexRow, ResolveScreenResult, ResolveStageKind, ScreenCandidate, ScreenDoc } from "./types.ts";
-import { findExportRoot, hasExportIndex, readExportIndex } from "../bridge/src/export-reader.ts";
+import { findExportRoot, hasExportIndex, readExportIndex, type ExportIndex } from "../bridge/src/export-reader.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { isNodeId, toNodeId } from "../bridge/src/node-id.ts";
 import { nodeIdFromStem } from "../bridge/src/pages-layout.ts";
@@ -158,10 +158,11 @@ function compactKeys(q: string): string[] {
 //     `noTitles: true` when NOT ONE row in this export carries a `title` at all, meaning the export
 //     predates title indexing and a re-pull (not a smarter query) is the fix.
 // Never throws on a query that matches nothing or matches many — that is the expected, handled case.
-function resolveScreen(exportDir: string, query: unknown, opts?: { planDir?: string | null }): ResolveScreenResult {
+function resolveScreen(exportDir: string, query: unknown, opts?: { planDir?: string | null; index?: ExportIndex }): ResolveScreenResult {
   const options = opts || {};
-  // every screen the export indexes (bridge/src/export-reader.ts): the root index's rows and every page index's
-  const rows = readExportIndex(exportDir).rows;
+  // every screen the export indexes (bridge/src/export-reader.ts): the root index's rows and every page index's.
+  // `index`: exportDir's, already read by a caller that asks it about the row it gets back
+  const rows = (options.index ?? readExportIndex(exportDir)).rows;
   const q = String(query || "").trim();
   const qFold = fold(q);
   const noTitles = rows.length > 0 && !rows.some((r) => r.title);
@@ -269,15 +270,15 @@ function resolveScreen(exportDir: string, query: unknown, opts?: { planDir?: str
 /** Why a resolved row's export is not the screen's current design, as one sentence; null when nothing says so. Either a
  *  newer pull of the screen is indexed and its file is missing or cannot be read (the row is then an older pull:
  *  export-reader.ts newerLeftOutOf), or the row's own file is. A file dated no earlier than the newer row is current
- *  whatever its row says: its pull stopped before it wrote the indexes (as verify-locate.ts reads it). */
-function unreadExport(exportDir: string, row: IndexRow): string | null {
-  const ix = readExportIndex(exportDir);
+ *  whatever its row says: its pull stopped before it wrote the indexes (as verify-locate.ts reads it). `row` is one of
+ *  `ix`'s own: the index dates a row that carries no date by which index it read the row from. */
+function unreadExport(ix: ExportIndex, row: IndexRow): string | null {
   const read = (r: IndexRow): ReturnType<typeof readJson<ScreenDoc>> => {
     const f = ix.fileOf(r);
     return f === null ? { error: "its path leads outside the export" } : readJson(f, isScreenDoc);
   };
   const why = (r: { error: string; missing?: true }): string => (r.missing ? "is missing" : `cannot be read (${r.error})`);
-  const again = `pull the screen again (\`dtwin pull --node ${row.id}\`)`;
+  const again = `pull the screen again (\`dtwin pull --node ${row.id.includes(";") ? `"${row.id}"` : row.id}\`)`;
   const own = row.file ? read(row) : null; // a row with no file (hand-edited) points at nothing to check
   const newer = ix.newerLeftOutOf(row);
   if (newer && newer.file !== row.file) {
