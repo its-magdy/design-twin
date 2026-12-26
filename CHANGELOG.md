@@ -254,7 +254,8 @@ list of merged PRs.
   fine, as before, and a run without `--native` does not read them.
 - `tokens` with an output path that is a file, or that goes through one, says so and names that file, instead of ending
   in a stack trace. It still writes nothing and exits 1. A file named `tokens` in the output folder, where the set files
-  go, is refused the same way; before, that run left three files behind. New and existing folders work as before.
+  go, is refused the same way; before, that run left three files behind. New and existing folders work as before. A `..`
+  in the path is worked out first, so `notes.txt/../out` is `out`.
 - Two ordinary collections with the same name are no longer one set in `tokens.resolver.json`. Each is a set of its own,
   with its own modes and default, called `Spacing (<key>)` as same-named brands are, in
   `tokens/spacing-<first 8 of the key>.json` (more of the key when two start alike). Before, one could get the other's

@@ -368,6 +368,9 @@ console.log("tokens CLI — a file where the output folder should be:");
   if (linked) {
     const r = run(dir, "variables.json", "link");
     ok(`a link that leads nowhere is named as one (got ${r.status}: ${r.err.trim()})`, refusal("link", r, "a link that leads nowhere") && fs.readlinkSync(path.join(dir, "link")) === "gone" && !fs.existsSync(path.join(dir, "gone")));
+    fs.mkdirSync(path.join(dir, "looped")); fs.symlinkSync("tokens", path.join(dir, "looped", "tokens"));
+    const loop = run(dir, "variables.json", "looped");
+    ok(`a link that cannot be followed for another reason gives that reason (got ${loop.status}: ${loop.err.trim()})`, loop.status === 1 && loop.err.includes(`'${path.join("looped", "tokens")}' is a link that cannot be followed (ELOOP`) && fs.readdirSync(path.join(dir, "looped")).join() === "tokens");
     ok("…and a link to a folder is a folder", run(dir, "variables.json", "to-folder", "--web", "tailwind").status === 0 && fs.existsSync(path.join(dir, "half", "theme.css")));
     fs.rmSync(path.join(dir, "link"));
   }

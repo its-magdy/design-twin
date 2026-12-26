@@ -61,7 +61,7 @@ import { classifyVariable, isLengthClass, isSentinel, unitDecision, type UnitOpt
 import { variableResolver, defaultModeName, baseValue, extensionOverrides, extensionRow, brandsOf, type VariableResolver } from "./variable-resolve.ts";
 import { toNative, platformOf, PLATFORMS } from "./tokens-native.ts";
 import { cssVarName, disambiguated, KEY_TAG_LEN, keyTag, tailwindVarName, type TwKind } from "./token-naming.ts";
-import { errMsg } from "../bridge/src/errmsg.ts";
+import { errCode, errMsg } from "../bridge/src/errmsg.ts";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { runCli } from "./proc.ts";
 import { ifDefined, nullProto } from "../bridge/src/json-util.ts";
@@ -1800,13 +1800,14 @@ function notOurs(file: string): string | null {
 }
 
 // What keeps mkdir from making `dir`, or null: the nearest path on the way to it that is there, when that is not a folder
-// (a file, or a link that leads nowhere). Anything else that can go wrong is left to the write itself, with its own error.
+// (a file, or a link that cannot be followed). Anything else that can go wrong is left to the write itself, with its own error.
 function inTheWayOf(dir: string): { at: string; what: string } | null {
   // resolved, so that `file/` and `file` read the same; the writes below join onto `dir`, which resolves `..` the same way
   for (let p = path.resolve(dir); ; p = path.dirname(p)) {
+    let unread: unknown;
     const shown = p === path.resolve(dir) ? dir : path.isAbsolute(dir) ? p : path.relative("", p) || ".";
-    try { return fs.statSync(p).isDirectory() ? null : { at: shown, what: "a file, not a folder" }; } catch { /* not there, or a link that leads nowhere */ }
-    try { if (fs.lstatSync(p).isSymbolicLink()) return { at: shown, what: "a link that leads nowhere" }; } catch { /* not there: its parent decides */ }
+    try { return fs.statSync(p).isDirectory() ? null : { at: shown, what: "a file, not a folder" }; } catch (e) { unread = e; /* not there, or a link that cannot be followed */ }
+    try { if (fs.lstatSync(p).isSymbolicLink()) return { at: shown, what: errCode(unread) === "ENOENT" ? "a link that leads nowhere" : `a link that cannot be followed (${errMsg(unread)})` }; } catch { /* not there: its parent decides */ }
     if (p === path.dirname(p)) return null;
   }
 }
