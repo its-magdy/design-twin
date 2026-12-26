@@ -168,6 +168,24 @@ async function cases(browser: Browser): Promise<void> {
         document.getElementById("h2").attachShadow({ mode: "open" }).innerHTML = '<style>::slotted(#slotted) { border: 2px solid #000 }</style><slot></slot><slot name="b"></slot>';</script>`, rules);
       check(`in a shadow root, and slotted into one (${JSON.stringify(["in", "own", "slotted", "bare"].map((id) => look(shadow, id)))})`,
         ["in", "slotted"].every((id) => same(look(shadow, id), { strokes: black, radius: undefined })) && ["own", "bare"].every((id) => drawnSame(shadow, id)));
+      // positions in a shadow root, with a border the page sets at one: the check adds no element that would shift them
+      const at = (n: string): string => `button:nth-child(${n}){border:2px solid #000}`;
+      const roots: Array<[string, string, string]> = [
+        ["first", `<button id="first"><i></i></button><button id="first-free"><i></i></button><style>${rules}button:first-child{border:2px solid #000}</style>`, ""],
+        ["second", `<style>${rules}${at("2")}</style><button id="second"><i></i></button><button id="second-free"><i></i></button>`, ""],
+        ["adopted", `<button id="adopted-free"><i></i></button><button id="adopted"><i></i></button>`, rules + at("2")],
+        ["layer", `<style>@layer mine{#layer{border:2px solid #000}}${rules}</style><button id="layer"><i></i></button><button id="layer-free"><i></i></button>`, ""],
+        ["imported", `<style>@import url("data:text/css,%23x{}");@layer mine{#imported{border:2px solid #000}}${rules}</style><button id="imported"><i></i></button><button id="imported-free"><i></i></button>`, ""],
+      ];
+      const placed = await capture(roots.map(([id]) => `<div id="host-${id}"></div>`).join("") + `<script>for (const [id, html, css] of ${JSON.stringify(roots).replaceAll("</", "<\\/")}) {
+        const root = document.getElementById("host-" + id).attachShadow({ mode: "open" });
+        root.innerHTML = html;
+        if (css) { const s = new CSSStyleSheet(); s.replaceSync(css); root.adoptedStyleSheets = [s]; }
+      }</script>`);
+      for (const [id] of roots) check(`in a shadow root, ${id}: the page's border kept, the button beside it the browser's (${JSON.stringify([look(placed, id), look(placed, id + "-free")])})`,
+        same(look(placed, id), { strokes: black, radius: undefined }) && drawnSame(placed, id + "-free"));
+      const zoomed = await capture(wrap("zoomed", 'style="zoom:2;background-repeat:repeat"'), rules), zoomedOn = await drawnOn(wrap("zoomed", 'style="zoom:2;background-repeat:repeat"'), rules, ["zoomed"]);
+      check(`zoomed: as thick as the page draws it (${JSON.stringify([look(zoomed, "zoomed"), zoomedOn.get("zoomed")])})`, node(zoomed, "button#zoomed")?.n.strokes?.weight === zoomedOn.get("zoomed")?.weight);
       const csp = await capture(`<meta http-equiv="Content-Security-Policy" content="style-src 'none'">${wrap("csp")}`);
       check(`under a CSP that allows no style (${JSON.stringify(look(csp, "csp"))})`, drawnSame(csp, "csp"));
 

@@ -5820,7 +5820,7 @@ function measuredAsDrawn(nodes, rows) {
     if (!d || !s || n.matchedBy !== "tag" || s.strokeFrom !== "border" || s.borderColor !== d.computed.color) return n;
     if (JSON.stringify(s.borderWidths) !== JSON.stringify(d.computed.widths) || (s.borderRadius ?? 0) !== 0) return n;
     count2++;
-    const padding = s.padding?.map((p, i) => p === null ? null : Math.round((p + (d.computed.widths[i] ?? 0) - d.width) * 100) / 100);
+    const padding = s.padding?.map((p, i) => p === null ? null : Math.round(Math.max(0, p + (d.computed.widths[i] ?? 0) - d.width) * 100) / 100);
     return { ...n, styles: { ...s, ...padding ? { padding } : {}, borderWidths: [d.width, d.width, d.width, d.width], borderWidth: d.width, borderColor: d.width > 0 ? d.color : null, borderRadius: d.radius } };
   });
   return { nodes: out, count: count2 };

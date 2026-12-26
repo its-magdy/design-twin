@@ -796,7 +796,8 @@ screens.
       pass (`probe-page.ts` `collectCandidates` `pathTags`) treats each paired element as tagged with its layer's id, and
       the match and the compare run unchanged: every paired layer is matched by its tag, reported by its page path.
       A button the browser draws itself is in the page map with the border it draws (`drawn`): the check compares
-      with that in place of the computed border (`verify-screen --compare --drawn`; the measured file keeps what the probe read), unless the page has given the button a border since.
+      with that in place of the computed border (`verify-screen --compare --drawn`; the measured file keeps what the probe read), unless the page has given the button
+      a look of its own since (asked again on the page as it is now).
       Nothing is set on the page, so its CSS and scripts never see the pairing, and an attribute of the page naming one
       of the paired ids (a leftover of another build) is not read. The measured file's notes say the pairs came from the
       page map, not the code; the foreign-tag census and the behaviour units' fingerprint read the page's own attributes,

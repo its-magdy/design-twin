@@ -95,8 +95,8 @@ export function drawnRows(tags: readonly Tag[], tree: PageMapNode): DrawnRow[] {
 /**
  * What the probe measured, with the border the browser draws on the buttons it draws itself (`rows`) in place of the
  * computed one nobody sees: its width, colour and corners, and the padding that takes up the difference, as the capture
- * writes it. Only where the page still says what it said at the capture: a button given a border since is compared as
- * measured. `nodes` is not changed; `count` says how many rows are.
+ * writes it. Only where the page still says what it said at the capture (and `rows` are only the buttons still drawn so:
+ * capture-page.ts stillDrawn). `nodes` is not changed; `count` says how many rows are.
  */
 export function measuredAsDrawn(nodes: readonly MeasuredNode[], rows: readonly DrawnRow[]): { nodes: MeasuredNode[]; count: number } {
   const byId = new Map(rows.map((r) => [r.nodeId, r]));
@@ -106,7 +106,7 @@ export function measuredAsDrawn(nodes: readonly MeasuredNode[], rows: readonly D
     if (!d || !s || n.matchedBy !== "tag" || s.strokeFrom !== "border" || s.borderColor !== d.computed.color) return n;
     if (JSON.stringify(s.borderWidths) !== JSON.stringify(d.computed.widths) || (s.borderRadius ?? 0) !== 0) return n;
     count++;
-    const padding = s.padding?.map((p, i) => (p === null ? null : Math.round((p + (d.computed.widths[i] ?? 0) - d.width) * 100) / 100));
+    const padding = s.padding?.map((p, i) => (p === null ? null : Math.round(Math.max(0, p + (d.computed.widths[i] ?? 0) - d.width) * 100) / 100));
     return { ...n, styles: { ...s, ...(padding ? { padding } : {}), borderWidths: [d.width, d.width, d.width, d.width], borderWidth: d.width, borderColor: d.width > 0 ? d.color : null, borderRadius: d.radius } };
   });
   return { nodes: out, count };

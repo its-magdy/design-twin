@@ -2011,7 +2011,7 @@ function untouchedButtons(paths) {
     ...edges,
     ...["source", "slice", "width", "outset", "repeat"].map((p) => "border-image-" + p),
     ...["top-left", "top-right", "bottom-right", "bottom-left"].map((c) => `border-${c}-radius`),
-    ...["color", "image", "position-x", "position-y", "size", "repeat", "attachment", "origin", "clip"].map((p) => "background-" + p)
+    ...["color", "image", "position-x", "position-y", "size", "attachment", "origin", "clip"].map((p) => "background-" + p)
   ];
   const read = (e) => {
     const s = getComputedStyle(e);
@@ -2021,7 +2021,7 @@ function untouchedButtons(paths) {
     let last = e;
     for (let s = e.assignedSlot; s; s = s.assignedSlot) last = s;
     const root = last.getRootNode?.();
-    return root && root.host && root.host.shadowRoot ? root.host.shadowRoot : document.querySelector("head") || document.documentElement;
+    return root && root.host && root.host.shadowRoot ? root.host.shadowRoot : null;
   };
   const asked = [];
   for (const path8 of paths) {
@@ -2034,28 +2034,48 @@ function untouchedButtons(paths) {
   if (!asked.length) return [];
   const mark = "data-dt-button-" + Math.random().toString(36).slice(2);
   const at2 = `[${mark}],::slotted([${mark}])`;
-  const rules = [
-    `@layer{${at2}{transition:none!important}}`,
-    `@layer{${at2}{border:7px dotted rgb(1,2,3);border-image:linear-gradient(red,red) 7/7px/7px round;border-radius:7px;background:linear-gradient(red,red) 7px 7px/7px 7px round fixed content-box content-box rgb(1,2,3)}}`
-  ];
-  const styles = [];
+  const layer = mark.slice(5);
+  const still = `@layer ${layer}{${at2}{transition:none!important}}`;
+  const other = `@layer ${layer}{${at2}{border:7px dotted rgb(1,2,3);border-image:linear-gradient(red,red) 7/7px/7px round;border-radius:7px;background:linear-gradient(red,red) 7px 7px/7px 7px round fixed content-box content-box rgb(1,2,3)}}`;
+  const undo = [], calm = [];
   try {
     for (const a of asked) a.e.setAttribute(mark, "");
-    for (const scope of new Set(asked.map((a) => scopeOf(a.e)))) {
+    for (const root of new Set(asked.map((a) => scopeOf(a.e)))) {
+      if (root) {
+        for (const s of Array.from(root.styleSheets)) {
+          try {
+            s.insertRule(`@layer ${layer};`, 0);
+            undo.push(() => s.deleteRule(0));
+          } catch {
+          }
+        }
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(still + other);
+        root.adoptedStyleSheets = [sheet, ...root.adoptedStyleSheets];
+        calm.push(() => sheet.replaceSync(still));
+        undo.push(() => {
+          root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== sheet);
+        });
+        continue;
+      }
       const style = document.createElement("style");
-      styles.push(style);
-      scope.prepend(style);
-      if (style.sheet) for (const r of [...rules].reverse()) style.sheet.insertRule(r, 0);
+      undo.push(() => style.remove());
+      (document.querySelector("head") || document.documentElement).prepend(style);
+      const rules = style.sheet;
+      if (!rules) continue;
+      rules.insertRule(other, 0);
+      rules.insertRule(still, 0);
+      calm.push(() => rules.deleteRule(1));
     }
     const untouched = asked.filter((a) => {
       const now = read(a.e);
       return now.every((v, i) => v !== a.was[i]);
     });
-    for (const s of styles) if (s.sheet) s.sheet.deleteRule(1);
+    for (const f of calm) f();
     for (const a of asked) read(a.e);
-    return untouched.map(({ path: path8, key }) => ({ path: path8, key }));
+    return untouched.map(({ path: path8, e, key }) => ({ path: path8, key, zoom: e.currentCSSZoom || 1 }));
   } finally {
-    for (const s of styles) s.remove();
+    for (const f of undo) f();
     for (const a of asked) a.e.removeAttribute(mark);
   }
 }
@@ -6538,7 +6558,8 @@ function captureSpec(doc) {
       if (strokesIn && el.drawn && el.border) {
         const p = lay.layout.padding || [], w = el.drawn.width;
         const [t, r, b, l] = el.border.widths;
-        n.layout = { ...lay.layout, padding: [r2((p[0] || 0) + t - w), r2((p[1] || 0) + r - w), r2((p[2] || 0) + b - w), r2((p[3] || 0) + l - w)] };
+        const rest = (i, side) => r2(Math.max(0, (p[i] || 0) + side - w));
+        n.layout = { ...lay.layout, padding: [rest(0, t), rest(1, r), rest(2, b), rest(3, l)] };
         if (w > 0) n.strokesInLayout = true;
       } else if (strokesIn) n.strokesInLayout = true;
     }
@@ -7507,7 +7528,7 @@ function screenRoots(doc) {
 // design-to-code/capture-verify-run.ts
 var PROBE_MS = 3e5;
 var SCRIPT_MS = 12e4;
-function verifyCapture(o) {
+async function verifyCapture(o) {
   const fail = (msg) => {
     console.error(`${o.tool}: ${msg}`);
     return 2;
@@ -7544,9 +7565,13 @@ function verifyCapture(o) {
   if (!("doc" in m)) return fail(`cannot read the page map ${mapRel}: ${m.error}`);
   const map = m.doc;
   const tagging = tagsFor(root, map.tree);
-  const drawn = drawnRows(tagging.tags, map.tree);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags, ...drawn.length ? { drawn } : {} }, null, 1) + "\n");
   const url = o.url ?? map.url;
+  const pathOf = new Map(tagging.tags.map((t) => [t.nodeId, t.path]));
+  const captured = drawnRows(tagging.tags, map.tree);
+  const now = captured.length ? await o.stillDrawn({ url, map }, captured.map((r3) => pathOf.get(r3.nodeId) ?? "")) : null;
+  const drawn = captured.filter((r3) => now?.has(pathOf.get(r3.nodeId) ?? ""));
+  if (captured.length && !now) console.error(`note  could not read which buttons the browser draws itself: ${captured.length} compared with their computed border`);
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags, ...drawn.length ? { drawn } : {} }, null, 1) + "\n");
   const bun = (script, args, timeoutMs) => runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
   const stopped = (step, p) => {
     const out = (p.stdout + (p.stderr ? (p.stdout ? "\n" : "") + p.stderr : "")).trim();
@@ -7992,7 +8017,7 @@ async function captureWidth(browser, width, o) {
       let unread = 0;
       for (const u of untouched) {
         const look = looks?.get(u.key);
-        if (look) drawn.set(u.path, look);
+        if (look) drawn.set(u.path, { ...look, width: look.width * u.zoom, radius: look.radius * u.zoom });
         else unread++;
       }
       if (unread) notes.push(`${unread} button(s) the browser draws itself in a way this could not read: written with their computed border, which is not what shows`);
@@ -8202,6 +8227,25 @@ ${bad.slice(0, 10).join("\n")}`);
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => void 0);
   }
 }
+async function stillDrawn(o, at2, paths) {
+  const res = resolvePlaywright(o.project);
+  if (!res.ok) return null;
+  const launched = await launch(res, o.project, o.browserPath);
+  if ("error" in launched) return null;
+  try {
+    const context = await launched.browser.newContext(contextOptions(at2.map.viewport));
+    await context.addInitScript({ content: INIT_SCRIPT });
+    const page = await context.newPage();
+    page.setDefaultTimeout(o.timeout);
+    await settle(page, at2.url, at2.map.ready, o.timeout);
+    const found = await within(page.evaluate(untouchedButtons, paths), Date.now() + o.timeout, "reading which buttons the browser draws itself");
+    return new Set(found.map((u) => u.path));
+  } catch {
+    return null;
+  } finally {
+    await within(launched.browser.close(), Date.now() + CLOSE_MS, "closing the browser").catch(() => void 0);
+  }
+}
 function summaryLine(name, results, fonts, reportRel) {
   const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0);
   const total = (o) => Object.values(o).reduce((a, t) => a + t.count, 0);
@@ -8256,8 +8300,9 @@ ${USAGE}`);
     const vOut = path7.resolve(project, f.out ?? path7.join("design", "capture"));
     const vOutRel = path7.relative(project, vOut).split(path7.sep).join("/");
     if (vOutRel === "" || vOutRel.startsWith("..") || path7.isAbsolute(vOutRel)) return usage(`--out must be a directory inside --project (${project})`);
-    return verifyCapture({
+    return await verifyCapture({
       project,
+      stillDrawn: (at2, paths) => stillDrawn({ project, browserPath: f["browser-path"], timeout }, at2, paths),
       exportFile: f.verify,
       outRel: vOutRel,
       name: f.name,

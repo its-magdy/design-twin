@@ -210,7 +210,9 @@ const buttonHtml = pageHtml.replace("</main>", '<button><i></i></button><button 
   .replace("</style>", "main > button { width: 90px; height: 40px; } i { display: block; width: 8px; height: 8px; background: #2563eb; }\n</style>");
 // …the page since changed: the first button has a border of its own
 const restyledHtml = buttonHtml.replace("</style>", "main > button:first-of-type { border: 3px solid #ff0000; }\n</style>");
-const pages: Record<string, string> = { "/buttons": buttonHtml, "/restyled": restyledHtml, "/font": fontHtml, "/tall": tallHtml, "/styled": styledHtml, "/stale": staleHtml, "/sized": sizedHtml, "/shifted": shiftedHtml, "/margin": marginHtml };
+// …or one that computes to the very values the default border does
+const sameValuesHtml = buttonHtml.replace("</style>", "main > button:first-of-type { border: 2px outset #000000; }\n</style>");
+const pages: Record<string, string> = { "/buttons": buttonHtml, "/same-values": sameValuesHtml, "/restyled": restyledHtml, "/font": fontHtml, "/tall": tallHtml, "/styled": styledHtml, "/stale": staleHtml, "/sized": sizedHtml, "/shifted": shiftedHtml, "/margin": marginHtml };
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? pageHtml, { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}/`;
 
@@ -422,6 +424,9 @@ async function e2e(): Promise<void> {
   const restyled = await bun("capture-page", ["--verify", path.relative(project, buttonFile), "--url", base + "restyled"], project);
   check(`…the page gave it a border since: a difference on that button (exit ${restyled.status}; ${JSON.stringify(buttonReport()?.deltas)})`,
     restyled.status === 1 && (buttonReport()?.deltas ?? []).some((d) => d.nodeId === bare?.id && /border/.test(d.field)));
+  const sameValues = await bun("capture-page", ["--verify", path.relative(project, buttonFile), "--url", base + "same-values"], project);
+  check(`…one with the values the default border computes to: a difference as well (exit ${sameValues.status}; ${JSON.stringify(buttonReport()?.deltas?.map((d) => [d.nodeId, d.field]))})`,
+    sameValues.status === 1 && (buttonReport()?.deltas ?? []).some((d) => d.nodeId === bare?.id && /border/.test(d.field)));
   if (bare) bare.strokes = { colors: ["#00ff00"], align: "inside", weight: 5 };
   fs.writeFileSync(buttonFile, JSON.stringify(buttonExp));
   const recoloured = await bun("capture-page", ["--verify", path.relative(project, buttonFile)], project);

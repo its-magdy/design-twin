@@ -763,7 +763,8 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
         // drawn thinner than it is laid out: the padding takes up the rest, so its content stays where the page has it
         const p = lay.layout.padding || [], w = el.drawn.width;
         const [t, r, b, l] = el.border.widths;
-        n.layout = { ...lay.layout, padding: [r2((p[0] || 0) + t - w), r2((p[1] || 0) + r - w), r2((p[2] || 0) + b - w), r2((p[3] || 0) + l - w)] };
+        const rest = (i: number, side: number): number => r2(Math.max(0, (p[i] || 0) + side - w));
+        n.layout = { ...lay.layout, padding: [rest(0, t), rest(1, r), rest(2, b), rest(3, l)] };
         if (w > 0) n.strokesInLayout = true;
       } else if (strokesIn) n.strokesInLayout = true;
     }

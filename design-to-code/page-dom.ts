@@ -38,9 +38,12 @@ export interface PageNode {
 }
 /** a constructed style sheet (a page's CSP style-src blocks an injected <style>, never CSSOM) */
 export interface PageSheet { replaceSync(text: string): void }
+/** a sheet's rules, one put in or taken out (probe-capture.ts untouchedButtons) */
+export interface PageRules { insertRule(text: string, at: number): number; deleteRule(at: number): void }
 /** an open shadow root */
 export interface PageShadowRoot {
-  prepend(node: PageElement): void;
+  /** its <style> and <link> sheets */
+  styleSheets: ArrayLike<PageRules>;
   activeElement: PageElement | null;
   children: ArrayLike<PageElement>;
   childNodes: ArrayLike<PageNode>;
@@ -124,7 +127,9 @@ export interface PageElement extends PageNode {
   prepend(node: PageElement): void;
   remove(): void;
   /** a <style>'s sheet (probe-capture.ts untouchedButtons) */
-  sheet?: { insertRule(text: string, at: number): number; deleteRule(at: number): void } | null;
+  sheet?: PageRules | null;
+  /** the zoom it is drawn at (Element.currentCSSZoom) */
+  currentCSSZoom?: number;
 }
 export interface PageRange {
   selectNodeContents(node: PageNode): void;
