@@ -896,7 +896,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     const moved = standing(up.ref, up.spec);
     if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); asLeft(up.ref); }
     // The font before the patch: a text style the patch sets replaces it.
-    if (up.font && up.ref.type === "TEXT") { consent(); await applyFont(up.ref, up.font.from, up.font.to, consent, changes); stillInDocument(up.ref); }
+    if (up.font && up.ref.type === "TEXT") { consent(); await applyFont(up.ref, up.font.from, up.font.to, consent, changes); stillInDocument(up.ref); moved(); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
     stillInDocument(up.ref);
     // A text its new words or font moved (tree.ts standing) goes back to its spec's place with the fields that changed.
@@ -989,8 +989,8 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     // A definition's new default is every wired layer's, those about to go included.
     stillAsShown(root);
     // A property's words are its texts': the ones it widens go back to their place too (syncComponent never awaits). Not a
-    // locked one the plan did not name to the designer (one they bound to the property themselves).
-    const updated = new Set(plan.updates.map((up) => up.ref));
+    // locked one the designer was not told of (updatedNodes, what the card names): it follows its property as Figma does.
+    const updated = new Set(updatedNodes(plan, u.component.defs));
     const texts = plan.kept.map((k) => [k.ref, k.spec] as const).concat(made.pairs).filter(([n]) => n.type === "TEXT" && (updated.has(n) || !lockedAround(n)))
       .map(([n, s]) => ({ n, s, moved: standing(n, s) }));
     const synced = syncComponent(u.component.defs, unwired, made.pairs, consent, changes);

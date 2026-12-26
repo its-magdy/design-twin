@@ -714,14 +714,34 @@ export function placeAgain(t: SceneNode, s: TreeNodeSpec | undefined, hugged = f
   if (!s || !(hugged || hugs(t)) || !placedByXY(t)) return;
   for (const k of AXES) { const v = s[k]; if (v !== undefined) t[k] = v; }
 }
-/** The same for a text a re-send keeps (#514), asked before its words or font change: the answer, called after, is the
- *  axes that change moved off the spec's place. Only an axis on that place before: one the designer moved is theirs. */
+/** The same for a text a re-send keeps (#514), asked before its words or font change. The answer is called after each
+ *  step that changes them, and gives the axes those steps have moved off the spec's place. Only an axis on that place
+ *  before, and only a shift the text's own growth makes, from the step's alignment: any other is the designer's, who can
+ *  drag it at one of the step's awaits. */
 export function standing(n: SceneNode, s: TreeNodeSpec): () => Axis[] {
   if (n.type !== "TEXT" || !placedByXY(n)) return () => [];
-  const hugged = hugs(n);
+  const read = (): { x: number; y: number; w: number; h: number; hugs: boolean; ax: number; ay: number } => ({
+    x: n.x, y: n.y, w: n.width, h: n.height, hugs: hugs(n),
+    ax: n.textAlignHorizontal === "CENTER" ? 0.5 : n.textAlignHorizontal === "RIGHT" ? 1 : 0,
+    ay: n.textAlignVertical === "CENTER" ? 0.5 : n.textAlignVertical === "BOTTOM" ? 1 : 0,
+  });
+  let was = read();
   // Figma keeps a place in single precision, so it may not read back quite as the spec says it.
-  const on = AXES.map((k) => [k, n[k]] as const).filter(([k, v]) => { const to = s[k]; return to !== undefined && Math.abs(v - to) < 0.01; });
-  return () => (hugged || hugs(n) ? on.filter(([k, v]) => n[k] !== v).map(([k]) => k) : []);
+  let on = AXES.filter((k) => { const to = s[k]; return to !== undefined && Math.abs(was[k] - to) < 0.01; });
+  const moved = new Set<Axis>();
+  return () => {
+    const now = read();
+    on = on.filter((k) => {
+      const by = now[k] - was[k];
+      if (by === 0) return true;
+      const grew = k === "x" ? (now.w - was.w) * was.ax : (now.h - was.h) * was.ay;
+      if (!(was.hugs || now.hugs) || Math.abs(by + grew) > 1) { moved.delete(k); return false; }
+      moved.add(k);
+      return true;
+    });
+    was = now;
+    return AXES.filter((k) => moved.has(k));
+  };
 }
 
 function sizing(n: Built, s: TreeNodeSpec): void {

@@ -14980,12 +14980,37 @@
   }
   function standing(n, s) {
     if (n.type !== "TEXT" || !placedByXY2(n)) return () => [];
-    const hugged = hugs(n);
-    const on = AXES.map((k) => [k, n[k]]).filter(([k, v]) => {
-      const to = s[k];
-      return to !== void 0 && Math.abs(v - to) < 0.01;
+    const read = () => ({
+      x: n.x,
+      y: n.y,
+      w: n.width,
+      h: n.height,
+      hugs: hugs(n),
+      ax: n.textAlignHorizontal === "CENTER" ? 0.5 : n.textAlignHorizontal === "RIGHT" ? 1 : 0,
+      ay: n.textAlignVertical === "CENTER" ? 0.5 : n.textAlignVertical === "BOTTOM" ? 1 : 0
     });
-    return () => hugged || hugs(n) ? on.filter(([k, v]) => n[k] !== v).map(([k]) => k) : [];
+    let was = read();
+    let on = AXES.filter((k) => {
+      const to = s[k];
+      return to !== void 0 && Math.abs(was[k] - to) < 0.01;
+    });
+    const moved = /* @__PURE__ */ new Set();
+    return () => {
+      const now = read();
+      on = on.filter((k) => {
+        const by = now[k] - was[k];
+        if (by === 0) return true;
+        const grew = k === "x" ? (now.w - was.w) * was.ax : (now.h - was.h) * was.ay;
+        if (!(was.hugs || now.hugs) || Math.abs(by + grew) > 1) {
+          moved.delete(k);
+          return false;
+        }
+        moved.add(k);
+        return true;
+      });
+      was = now;
+      return AXES.filter((k) => moved.has(k));
+    };
   }
   function sizing(n, s) {
     const p = n.parent;
@@ -17982,6 +18007,7 @@
         consent2();
         await applyFont(up.ref, up.font.from, up.font.to, consent2, changes);
         stillInDocument(up.ref);
+        moved();
       }
       if (p) {
         consent2();
@@ -18084,7 +18110,7 @@
         asLeft(root);
       }
       stillAsShown(root);
-      const updated = new Set(plan.updates.map((up) => up.ref));
+      const updated = new Set(updatedNodes(plan, u.component.defs));
       const texts = plan.kept.map((k) => [k.ref, k.spec]).concat(made2.pairs).filter(([n]) => n.type === "TEXT" && (updated.has(n) || !lockedAround(n))).map(([n, s]) => ({ n, s, moved: standing(n, s) }));
       const synced = syncComponent(u.component.defs, unwired, made2.pairs, consent2, changes);
       for (const { n, s, moved } of texts) {

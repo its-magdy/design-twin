@@ -816,6 +816,25 @@ void (async () => {
       set("Follows", { x: 80 });
       const p3 = await wg.api.applyWrites([pill("abcdefghijkl")]);
       check(`…and one moved by hand keeps its middle (${at("Follows")})`, p3.ok && at("Follows") === "64,5");
+      // locked, by itself or with its component: the words still change, as they did, and nothing refuses the write
+      set("Follows", { x: 50, locked: true });
+      const p4 = await wg.api.applyWrites([pill("abcd")]);
+      check(`…a locked one follows its property as before (${JSON.stringify([p4.error, at("Follows")])})`, p4.ok && wg.alive().find((n) => n.name === "Follows")?.characters === "abcd" && at("Follows") === "82,5");
+      set("Follows", { locked: false }); set("Pill", { locked: true });
+      const p5 = await wg.api.applyWrites([pill("abcdefgh")]);
+      check(`…so does one in a locked component (${JSON.stringify(p5.error)})`, p5.ok && wg.alive().find((n) => n.name === "Follows")?.characters === "abcdefgh");
+
+      // dragged by the designer while the write waits for its text style
+      await send("k:drag", [hug("Drag", "abcd", "center")]);
+      wg.hooks.onStyle = async () => { set("Drag", { x: 200, y: 90 }); };
+      const drag = await send("k:drag", [hug("Drag", "abcd", "center", { styles: { text: "Heading/H1" }, font: {} })]);
+      wg.hooks.onStyle = undefined;
+      const dragged = wg.alive().find((n) => n.name === "Drag");
+      check(`a text dragged while the write waits stays where it was put (${JSON.stringify([drag.error, at("Drag")])})`, drag.ok && Number(dragged?.x) > 180 && dragged?.y === 90);
+      // its alignment, font and words change together: each step grows it from the alignment it has then
+      await send("k:turn", [hug("Turn", "abcd", "right")]);
+      const turn = await send("k:turn", [hug("Turn", "abcdefgh", "center", { font: { size: 30 } })]);
+      check(`a new alignment with a new font and words keeps the place (${JSON.stringify([turn.error, at("Turn")])})`, turn.ok && at("Turn") === "50,5");
     }
     // a patch sets an effect style; a style of another kind is refused by name
     const mul = kids(fxRoot)[2];
