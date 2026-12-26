@@ -1761,11 +1761,12 @@ function drawnRuns(n) {
 var isClear = (p) => !p || p.visible === false || p.opacity === 0 || (p.type === "solid" ? parseHex(p.color)?.a === 0 : p.type === "gradient" && Array.isArray(p.stops) && p.stops.length > 0 && p.stops.every((s) => parseHex(s?.color)?.a === 0));
 function unseenText(n) {
   const layer = Array.isArray(n.fills) ? n.fills : [];
-  const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ ...ifDefined("text", n.text), ...ifDefined("font", n.font), fills: layer }];
+  const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ ...ifDefined("text", n.text), ...ifDefined("font", n.font) }];
   const worded = runs.filter((r) => typeof r?.text !== "string" || !BLANK.test(r.text));
   const clear = (r) => {
     const color = r?.font?.color;
-    const stack = Array.isArray(r?.fills) && r.fills.length ? r.fills : layer.find((p) => p?.type === "solid")?.color === color ? layer : [];
+    const solids = layer.filter((p) => p?.type === "solid");
+    const stack = Array.isArray(r?.fills) && r.fills.length ? r.fills : (solids.length ? solids.some((p) => p.color === color) : color === void 0) ? layer : [];
     return stack.length ? stack.every(isClear) : parseHex(color)?.a === 0;
   };
   return !worded.length ? "blank" : worded.every(clear) ? "clear" : null;
@@ -2759,12 +2760,16 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
   for (const m of rendered) modes.delete(m);
   if (!modes.size) return;
   if (!rendered.size) return;
-  const clearsText = (name) => [...everyMode].some((m) => resolve(name, m)?.a === 0);
-  const staysFaded = (n) => {
-    if (layerOpacity(n) > 0) return false;
-    const bound = n.tokens?.opacity, v = typeof bound === "string" ? vars.target(bound) : null;
-    return bound === void 0 || v !== null && ![...modes].some((mode) => (vars.number(v, { mode, fallback: "none" }) ?? 0) > 0);
+  const alwaysHides = (bound, hides) => {
+    const v = typeof bound === "string" ? vars.target(bound) : null, own = Object.keys(v?.values ?? {});
+    return bound === void 0 || v !== null && !v.extensions && own.length > 0 && own.every((mode) => hides(v, mode));
   };
+  const staysFaded = (n) => layerOpacity(n) <= 0 && alwaysHides(n.tokens?.opacity, (v, mode) => (vars.number(v, { mode, fallback: "none" }) ?? 1) <= 0);
+  const staysBlank = (n) => alwaysHides(n.tokens?.characters, (v, mode) => {
+    const x = v.values?.[mode];
+    return typeof x === "string" && !x.trim();
+  });
+  const clearsText = (name, drawnIn) => vars.colour(vars.target(name), { byCollection: drawnIn, fallback: "default" })?.a === 0 || [...everyMode].some((m) => resolve(name, m)?.a === 0);
   const pairs = /* @__PURE__ */ new Map();
   for (const s of screens) {
     for (const root of screenRoots(s.doc)) {
@@ -2772,10 +2777,10 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
         const bgToken = ctx.backdrop.token;
         if (n.type !== "TEXT" || !bgToken) return;
         const unseen = unseenText(n);
-        if (unseen === "blank" && n.tokens?.characters === void 0 || staysFaded(n) || ctx.ancestors.some((a) => staysFaded(a.node))) return;
+        if (unseen === "blank" && staysBlank(n) || staysFaded(n) || ctx.ancestors.some((a) => staysFaded(a.node))) return;
         const own = n.tokens && (n.tokens.fills || n.tokens.textRangeFills) || (n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean);
         for (const { fg, font } of runTokens(n) ?? [{ fg: own, font: void 0 }]) {
-          if (!fg || typeof fg !== "string" || unseen === "clear" && !clearsText(fg)) continue;
+          if (!fg || typeof fg !== "string" || unseen === "clear" && !clearsText(fg, root.resolvedModes || {})) continue;
           const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name, required: 0, drawn: false }));
           pair.drawn ||= unseen === null;
           pair.required = Math.max(pair.required, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST);
