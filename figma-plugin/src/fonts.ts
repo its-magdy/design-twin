@@ -18,10 +18,10 @@ export function fontReady(f: FontName): boolean {
   const since = Date.now() - last;
   return loaded.has(keyOf(f)) && since >= 0 && since < PAUSE_MS;
 }
-/** Load `f`; false when it does not load. */
-export async function loadFontAgain(f: FontName): Promise<boolean> {
-  const ok = await figma.loadFontAsync(f).then(() => true, () => false);
-  last = Date.now();
-  if (ok) loaded.add(keyOf(f)); else loaded.delete(keyOf(f));
-  return ok;
+/** Load `f`; throws what Figma said when it does not load. */
+export async function loadFontOrThrow(f: FontName): Promise<void> {
+  try { await figma.loadFontAsync(f); } catch (e) { loaded.delete(keyOf(f)); throw e; } finally { last = Date.now(); }
+  loaded.add(keyOf(f));
 }
+/** Load `f`; false when it does not load. */
+export const loadFontAgain = (f: FontName): Promise<boolean> => loadFontOrThrow(f).then(() => true, () => false);
