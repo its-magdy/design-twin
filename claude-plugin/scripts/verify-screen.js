@@ -5032,7 +5032,7 @@ function isPlaceholder(n) {
   const toks = [n.tokens && n.tokens.fills, ...Array.isArray(n.fills) ? n.fills.map((f) => f && f.tokens && f.tokens.color) : []];
   return toks.some((t) => typeof t === "string" && /placeholder/i.test(t)) || /placeholder/i.test(n.name || "");
 }
-var indentedInk = (n) => n.type === "TEXT" && typeof n.text === "string" && /^\s+\S/.test(n.text) && num(n.renderBox?.x) && num(n.renderBox?.w) && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration;
+var indentedInk = (n) => n.type === "TEXT" && typeof n.text === "string" && /^\s+\S/.test(n.text) && num(n.renderBox?.x) && num(n.renderBox?.w) && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration && !(n.runs ?? []).some((r) => r.font?.decoration);
 function framePosition(n, frame) {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;
   const b = n.box || {}, rb = n.renderBox;

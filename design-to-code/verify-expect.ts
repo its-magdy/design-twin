@@ -119,7 +119,7 @@ function isPlaceholder(n: IrNode): boolean {
  *  indentation would pass. An effect, a stroke or an underline is in the render bounds too, so they are not the letters':
  *  its box is all there is. */
 const indentedInk = (n: IrNode): boolean => n.type === "TEXT" && typeof n.text === "string" && /^\s+\S/.test(n.text) && num(n.renderBox?.x) && num(n.renderBox?.w)
-  && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration;
+  && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration && !(n.runs ?? []).some((r) => r.font?.decoration);
 interface FramePos { x: number; y?: number; source: "box" | "renderBox" }
 function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined): FramePos | null {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;

@@ -54,6 +54,8 @@ const CASES: Record<string, Case> = {
   // …a stroke or an underline is in the render bounds too
   stroked: { text: "  one", at: 10, more: { strokes: { colors: ["#112233"], weight: 4, align: "outside" }, renderBox: { x: FRAME.x + 31, y: 0, w: 42, h: 22 } }, left: 10, css: "white-space:pre", html: "  one", wrong: { html: "    one", rows: ["width 60→84"] } },
   underlined: { text: "  one", at: 10, more: { renderBox: { x: FRAME.x + 10, y: 0, w: 60, h: 18 } }, left: 10, css: "white-space:pre;text-decoration:underline", html: "  one", wrong: { html: "    one", rows: ["width 60→84"] } },
+  // …also under a later part of the text only
+  underlinedPart: { text: "  one\n  two", at: 10, more: { renderBox: { x: FRAME.x + 10, y: 0, w: 60, h: 38 }, runs: [{ text: "  one\n", font: {} }, { text: "  two", font: { decoration: "underline" } }] }, left: 10, css: "white-space:pre", html: "  one\n<u>  two</u>" },
   // …and spaces after the letters, which the ink does not have either
   bothEnds: { text: "  one  ", at: 10, left: 10, css: "white-space:pre", html: "  one  ", wrong: { html: "    one  ", rows: ["x 35→58"] } },
   nbsp: { text: "\u00a0one\u00a0", at: 10, left: 10, css: "", html: "&nbsp;one&nbsp;", wrong: { html: "one", rows: ["x 23→10"] } },
@@ -124,7 +126,7 @@ const judge = async (v: string): Promise<Judged | number> => {
   const rows = new Map<string, string[]>();
   for (const d of list(r?.deltas)) {
     const field = String(d.field).replace(/ \(.*/, ""), id = String(d.nodeId);
-    if ((field === "text" && ["block", "centred", "toRight", "nbsp"].some((n) => id === idOf(n))) || (id === idOf("stroked") && field.startsWith("border"))) continue;
+    if ((field === "text" && ["block", "centred", "toRight", "nbsp", "underlinedPart"].some((n) => id === idOf(n))) || (id === idOf("stroked") && field.startsWith("border"))) continue;
     rows.set(id, [...(rows.get(id) ?? []), field === "x" || field === "width" ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
   }
   return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
