@@ -49,7 +49,7 @@ const instance = (id: string, setKey: string, setName: string, props?: Component
   mainComponent: { name: setName, key: setKey + "-v", setKey, setName },
 });
 const text = (id: string, family: string, style?: string | null, token?: string): NodeInput => ({
-  type: "TEXT", id, text: "", font: { family, size: 14 }, ...(style ? { styles: { text: style } } : {}),
+  type: "TEXT", id, text: "Words", font: { family, size: 14 }, ...(style ? { styles: { text: style } } : {}),
   ...(token ? { tokens: { fills: token } } : {}),
 });
 const screen = (label: string, children?: NodeInput[]): CrossCheckScreen => ({
@@ -1254,6 +1254,71 @@ console.log("cross-check — each colour of a text in several colours is read:")
   ok("[runs] …but one that is blended, or under a see-through tint, still shows", rows(whole([{ ...dim, blend: "multiply" }], ["Dim"])).length === 1 && rows(whole([dim, { ...white, color: "#ffffff0a" }], ["Dim"])).length === 1);
   ok("[runs] …the one on top is", derived(whole(under("Page", "Same").fills, ["Page", "Same"])) === "Same");
   ok("[runs] …and one plain variable is judged as before", derived(whole([{ type: "solid", color: "#ffffff", tokens: { color: "Same" } }], ["Same"])) === "Same");
+}
+
+// a text that draws nothing is no token pair (#463); one that draws anything, however faint, small or mixed, keeps its own
+{
+  const vars = tokens({
+    collections: [{ name: "Theme", key: "c-a", modes: ["Dark", "Light"], default: "Dark" }, { name: "Show", key: "c-b", modes: ["Off", "On"], default: "Off" }],
+    variables: [
+      { name: "Page", collection: "Theme", key: "a1", type: "COLOR", values: { Dark: "#121319", Light: "#ffffff" } },
+      { name: "Dim", collection: "Theme", key: "a2", type: "COLOR", values: { Dark: "#3a3a40", Light: "#eeeeee" } },
+      { name: "OnlyLight", collection: "Theme", key: "a3", type: "COLOR", values: { Dark: "#eeeeee00", Light: "#eeeeee" } },
+      { name: "OnlyDark", collection: "Theme", key: "a4", type: "COLOR", values: { Dark: "#ffffff", Light: "#ffffff00" } },
+      { name: "Never", collection: "Theme", key: "a5", type: "COLOR", values: { Dark: "#ffffff00", Light: "#ffffff00" } },
+      { name: "Fade", collection: "Show", key: "b1", type: "FLOAT", values: { Off: 0, On: 100 } },
+      { name: "Gone", collection: "Show", key: "b2", type: "FLOAT", values: { Off: 0, On: 0 } },
+      { name: "Words", collection: "Show", key: "b3", type: "STRING", values: { Off: "", On: "Hello" } },
+    ],
+  });
+  type Fills = NonNullable<NodeInput["fills"]>;
+  type Runs = NonNullable<NodeInput["runs"]>;
+  const solid = (color: string, token = "Dim"): Fills[number] => ({ type: "solid", color, tokens: { color: token } });
+  const label = (extra: Partial<NodeInput> = {}, color = "#3a3a40", token = "Dim"): NodeInput =>
+    ({ type: "TEXT", id: "2:1", name: "Label", text: "Hello", font: { family: "Inter", size: 14, color }, fills: [solid(color, token)], tokens: { fills: token }, ...extra });
+  const part = (t: string, color = "#3a3a40", size = 14): Runs[number] => ({ text: t, font: { family: "Inter", size, color }, tokens: { fills: "Dim" } });
+  const mixed = (...runs: Runs): NodeInput => ({ type: "TEXT", id: "2:1", name: "Label", text: runs.map((r) => r.text).join(""), font: runs[0]?.font ?? {}, runs, tokens: { textRangeFills: "Dim" } });
+  const inside = (opacity: number, n: NodeInput, tokens?: NodeInput["tokens"]): NodeInput => ({ type: "FRAME", id: "3:1", name: "Group", opacity, ...(tokens ? { tokens } : {}), children: [n] });
+  // [the drawn mode's pairs, the ones of modes nobody drew]
+  const go = (n: NodeInput): string => {
+    const r = crossCheck({ variables: vars, screens: [{ label: "S", doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: { Theme: "Dark", Show: "Off" }, tokens: { fills: "Page" }, fills: [solid("#121319", "Page")], children: [n] }], { screen: "S" }) }] });
+    return [(r.findings.find((f) => f.code === "token-pair-contrast")?.tokenPairs ?? []).map((p) => `${p.fg} ${p.required}`), (r.findings.find((f) => f.code === "derived-mode-contrast")?.pairs ?? []).map((p) => p.fg)].map((x) => x.join()).join(" / ");
+  };
+  const is = (what: string, n: NodeInput, want: string): void => { const got = go(n); ok(`[unseen] ${what} (${got})`, got === want); };
+  const none = " / ", both = "Dim 4.5 / Dim";
+  is("only spaces", label({ text: " \n\u00a0\u200b" }), none);
+  is("no words", label({ text: "" }), none);
+  is("every part is spaces", mixed(part("  "), part("\n", "#3a3a40", 32)), none);
+  is("fully transparent", label({}, "#3a3a4000"), none);
+  is("…stated on the font only", { type: "TEXT", id: "2:1", name: "Label", text: "Hello", font: { family: "Inter", size: 14, color: "#3a3a4000" }, tokens: { fills: "Dim" } }, none);
+  is("every part is fully transparent", mixed(part("a", "#3a3a4000"), part("b", "#3a3a4000", 32)), none);
+  is("spaces and transparent parts", mixed(part(" "), part("b", "#3a3a4000")), none);
+  is("every paint of a stack is transparent", label({ fills: [solid("#3a3a4000"), { type: "gradient", kind: "GRADIENT_LINEAR", opacity: 0 }] }), none);
+  is("the layer is at opacity 0", label({ opacity: 0 }), none);
+  is("a layer around it is", inside(0, label()), none);
+  is("a text with parts in a layer at opacity 0", { ...mixed(part("a"), part("b", "#3a3a40", 32)), opacity: 0 }, none);
+
+  is("a plain text keeps its pair", label(), both);
+  is("…at 1% opacity", label({ opacity: 0.01 }), both);
+  is("…in a layer at 1%", inside(0.01, label()), both);
+  is("…in the faintest colour an export can state", label({}, "#3a3a4001"), both);
+  is("…at 1px", label({ font: { family: "Inter", size: 1, color: "#3a3a40" } }), both);
+  is("…of one character between spaces", label({ text: "  . " }), both);
+  is("…with one part that shows", mixed(part(" "), part("a", "#3a3a4000"), part(".", "#3a3a4001")), both);
+  is("…in several sizes, at the strictest", mixed(part("Big", "#3a3a40", 32), part("small")), both);
+  is("…large throughout", mixed(part("Big", "#3a3a40", 32), part("Also", "#3a3a40", 24)), "Dim 3 / Dim");
+  is("…when the export states no words or no paint", { type: "TEXT", id: "2:1", name: "Label", tokens: { fills: "Dim" } }, both);
+  is("…when a paint over a transparent one shows (0.3.1 states it on the layer only)",
+    { ...mixed({ text: "a", font: { family: "Inter", size: 14, color: "#3a3a4000" } }, { text: "b", font: { family: "Inter", size: 32, color: "#3a3a4000" } }), fills: [solid("#3a3a4000"), { type: "gradient", kind: "GRADIENT_LINEAR" }] }, both);
+
+  // what a variable hides in the drawn mode may show in one nobody drew
+  is("a variable that is transparent only in the drawn mode is judged in the other", label({}, "#eeeeee00", "OnlyLight"), " / OnlyLight");
+  is("…one that is transparent in both is not", label({}, "#ffffff00", "Never"), none);
+  is("…a text that shows, and vanishes in the other, is still reported", label({}, "#ffffff", "OnlyDark"), " / OnlyDark");
+  is("a layer opacity bound to a variable that is above 0 in a mode nobody drew", label({ opacity: 0, tokens: { fills: "Dim", opacity: "Fade" } }), " / Dim");
+  is("…also on a layer around it", inside(0, label(), { opacity: "Fade" }), " / Dim");
+  is("…not when it is 0 there too", label({ opacity: 0, tokens: { fills: "Dim", opacity: "Gone" } }), none);
+  is("words bound to a variable that is empty in the drawn mode", label({ text: "", tokens: { fills: "Dim", characters: "Words" } }), " / Dim");
 }
 
 report();

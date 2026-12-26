@@ -551,6 +551,18 @@ function drawnRuns(n) {
   }
   return out;
 }
+var isClear = (p) => !p || p.visible === false || p.opacity === 0 || (p.type === "solid" ? parseHex(p.color)?.a === 0 : p.type === "gradient" && Array.isArray(p.stops) && p.stops.length > 0 && p.stops.every((s) => parseHex(s?.color)?.a === 0));
+function unseenText(n) {
+  const layer = Array.isArray(n.fills) ? n.fills : [];
+  const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ ...ifDefined("text", n.text), ...ifDefined("font", n.font), fills: layer }];
+  const worded = runs.filter((r) => typeof r?.text !== "string" || !BLANK.test(r.text));
+  const clear = (r) => {
+    const color = r?.font?.color;
+    const stack = Array.isArray(r?.fills) && r.fills.length ? r.fills : layer.find((p) => p?.type === "solid")?.color === color ? layer : [];
+    return stack.length ? stack.every(isClear) : parseHex(color)?.a === 0;
+  };
+  return !worded.length ? "blank" : worded.every(clear) ? "clear" : null;
+}
 function colouredRuns(n) {
   const runs = drawnRuns(n);
   const paints = new Set(runs.map((r) => r.key));
@@ -1765,26 +1777,38 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
   if (![variables, tokens].some((d) => (d && d.variables || []).length)) return;
   const vars = variableResolver([variables, tokens]);
   const resolve = (name, mode) => vars.colour(vars.target(name), { mode, fallback: "none" });
-  const modes = /* @__PURE__ */ new Set();
+  const modes = /* @__PURE__ */ new Set(), everyMode = /* @__PURE__ */ new Set();
   const allColls = (tokens && tokens.collections || []).concat(variables && variables.collections || []);
   for (const c of allColls) {
-    for (const m of c && c.modes || []) modes.add(m);
+    for (const m of c && c.modes || []) {
+      modes.add(m);
+      everyMode.add(m);
+    }
   }
   const rendered = /* @__PURE__ */ new Set();
   for (const set of (resolvedModes || /* @__PURE__ */ new Map()).values()) for (const m of set) rendered.add(m);
   for (const m of rendered) modes.delete(m);
   if (!modes.size) return;
   if (!rendered.size) return;
+  const clearsText = (name) => [...everyMode].some((m) => resolve(name, m)?.a === 0);
+  const staysFaded = (n) => {
+    if (layerOpacity(n) > 0) return false;
+    const bound = n.tokens?.opacity, v = typeof bound === "string" ? vars.target(bound) : null;
+    return bound === void 0 || v !== null && ![...modes].some((mode) => (vars.number(v, { mode, fallback: "none" }) ?? 0) > 0);
+  };
   const pairs = /* @__PURE__ */ new Map();
   for (const s of screens) {
     for (const root of screenRoots(s.doc)) {
       walkVisible(root, (n, ctx) => {
         const bgToken = ctx.backdrop.token;
         if (n.type !== "TEXT" || !bgToken) return;
+        const unseen = unseenText(n);
+        if (unseen === "blank" && n.tokens?.characters === void 0 || staysFaded(n) || ctx.ancestors.some((a) => staysFaded(a.node))) return;
         const own = n.tokens && (n.tokens.fills || n.tokens.textRangeFills) || (n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean);
         for (const { fg, font } of runTokens(n) ?? [{ fg: own, font: void 0 }]) {
-          if (!fg || typeof fg !== "string") continue;
-          const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name, required: 0 }));
+          if (!fg || typeof fg !== "string" || unseen === "clear" && !clearsText(fg)) continue;
+          const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name, required: 0, drawn: false }));
+          pair.drawn ||= unseen === null;
           pair.required = Math.max(pair.required, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST);
           if (pair.nodes.length < 4 && !pair.nodes.includes(n.id)) pair.nodes.push(n.id);
         }
@@ -1798,6 +1822,7 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
       const fg = resolve(p.fg, mode);
       const bg = resolve(p.bg, mode);
       if (!fg || !bg) continue;
+      if (fg.a <= 0 && !p.drawn) continue;
       const r = contrastRatio(fg.a < 1 ? compositeOver(fg, bg) : fg, bg);
       if (r >= p.required) continue;
       failures.push({ mode, fg: p.fg, bg: p.bg, ratio: Number(r.toFixed(2)), nodes: p.nodes, sample: p.sample });
@@ -1982,6 +2007,7 @@ function contrastRendered(screens, variables, tokens, push) {
         if (isDisabledVariant(n) || ctx.ancestors.some((a) => isDisabledVariant(a.node))) return;
         const above = ctx.backdrop.token;
         if (n.type === "TEXT") {
+          if (unseenText(n) !== null || layerOpacity(n) <= 0 || ctx.ancestors.some((a) => layerOpacity(a.node) <= 0)) return;
           for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: strictestFont(n) }])
             if (fg && above) check("text", fg, above, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
         } else if (n.type !== "LINE") {

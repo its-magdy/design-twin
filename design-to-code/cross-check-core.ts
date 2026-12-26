@@ -32,8 +32,8 @@ import { visibleInstances, matchByNameAndSignature, nameVerdict, isRekeyed } fro
 import { findingIds } from "./finding-id.ts";
 // Every walk here is visible-tree.ts's walkVisible: a layer with `hidden: true` and its whole subtree are skipped,
 // and the contrast checks read the backdrop it works out (the same one the audit reads).
-import { paintedInside, walkVisible } from "./visible-tree.ts";
-import { colouredRuns, drawnRuns } from "./text-runs.ts";
+import { layerOpacity, paintedInside, walkVisible } from "./visible-tree.ts";
+import { colouredRuns, drawnRuns, unseenText } from "./text-runs.ts";
 import type { DrawnRun } from "./text-runs.ts";
 import { outermostControl, isDisabledLayer } from "./control-kind.ts";
 import { parseHex, contrastRatio, compositeOver } from "./color.ts";
@@ -1122,10 +1122,10 @@ function contrastPerMode(screens: CrossCheckScreen[], variables: TokensDoc | nul
 
   // Which modes to check: every mode of every collection that actually defines one of the tokens in
   // play. Names are per-collection, so this is a union of names, not a cross-product.
-  const modes = new Set<string>();
+  const modes = new Set<string>(), everyMode = new Set<string>();
   const allColls: VariableCollection[] = ((tokens && tokens.collections) || []).concat((variables && variables.collections) || []);
   for (const c of allColls) {
-    for (const m of (c && c.modes) || []) modes.add(m);
+    for (const m of (c && c.modes) || []) { modes.add(m); everyMode.add(m); }
   }
   // Skip the modes the export was actually RENDERED in. Those already have a contrast check that is
   // strictly better — audit.ts measures the real composited colours, where this one can only judge a
@@ -1136,17 +1136,29 @@ function contrastPerMode(screens: CrossCheckScreen[], variables: TokensDoc | nul
   if (!modes.size) return; // every mode of this system was exported — nothing is being derived
   if (!rendered.size) return; // nothing was resolved at all: no basis for calling any mode "derived"
 
-  const pairs = new Map<string, { fg: string; bg: string; nodes: string[]; sample: string; required: number }>(); // "fg|bg" -> the pair, and the strictest ratio a text of it needs
+  // A text that draws nothing is no pair, unless a variable is what hides it: in a mode nobody drew it may show.
+  const clearsText = (name: string): boolean => [...everyMode].some((m) => resolve(name, m)?.a === 0);
+  const staysFaded = (n: IrNode): boolean => {
+    if (layerOpacity(n) > 0) return false;
+    const bound = n.tokens?.opacity, v = typeof bound === "string" ? vars.target(bound) : null;
+    return bound === undefined || (v !== null && ![...modes].some((mode) => (vars.number(v, { mode, fallback: "none" }) ?? 0) > 0));
+  };
+
+  // "fg|bg" -> the pair, the strictest ratio a text of it needs, and whether a text of it shows in the mode drawn
+  const pairs = new Map<string, { fg: string; bg: string; nodes: string[]; sample: string; required: number; drawn: boolean }>();
   for (const s of screens) {
     for (const root of screenRoots(s.doc)) {
       walkVisible(root, (n, ctx) => {
         const bgToken = ctx.backdrop.token;
         if (n.type !== "TEXT" || !bgToken) return;
+        const unseen = unseenText(n);
+        if ((unseen === "blank" && n.tokens?.characters === undefined) || staysFaded(n) || ctx.ancestors.some((a) => staysFaded(a.node))) return;
         const own = (n.tokens && (n.tokens.fills || n.tokens.textRangeFills)) ||
           ((n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean));
         for (const { fg, font } of runTokens(n) ?? [{ fg: own, font: undefined }]) {
-          if (!fg || typeof fg !== "string") continue;
-          const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name, required: 0 }));
+          if (!fg || typeof fg !== "string" || (unseen === "clear" && !clearsText(fg))) continue;
+          const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name, required: 0, drawn: false }));
+          pair.drawn ||= unseen === null;
           pair.required = Math.max(pair.required, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST); // (a whole text: 4.5 at any size)
           if (pair.nodes.length < 4 && !pair.nodes.includes(n.id)) pair.nodes.push(n.id);
         }
@@ -1161,6 +1173,7 @@ function contrastPerMode(screens: CrossCheckScreen[], variables: TokensDoc | nul
       const fg = resolve(p.fg, mode);
       const bg = resolve(p.bg, mode);
       if (!fg || !bg) continue; // this pair is not defined in this mode — say nothing rather than guess
+      if (fg.a <= 0 && !p.drawn) continue; // it shows neither here nor in the mode drawn
       // A translucent text colour (alpha < 1, e.g. a composed colour) renders as a MIX with its
       // background, and WCAG 2.2's contrast ratio is defined on what renders
       // (https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio): composite it over the background first
@@ -1353,7 +1366,8 @@ function mixedModeBindings(screens: CrossCheckScreen[], variables: TokensDoc | n
 // mode the root renders its collection in (resolvedModes; else the collection's exported default; a
 // one-mode variable's only value). Pairs:
 //   * text: the text's colour token on the token-bound background around it — 4.5:1, 3:1 for large text
-//     (≥ 24px, or ≥ 18.66px bold — WCAG 2.2's 18pt / 14pt bold). A text in several sizes goes by its strictest part;
+//     (≥ 24px, or ≥ 18.66px bold — WCAG 2.2's 18pt / 14pt bold). A text in several sizes goes by its strictest part,
+//     and one that draws nothing (only spaces, fully transparent, in a layer at opacity 0) is no pair;
 //   * non-text (WCAG 1.4.11): a CONTROL's stroke token (the audit's non-text-contrast name rule —
 //     the layer or its nearest 3 ancestors named an input / select / toggle; a badge's border is decoration)
 //     against the background ABOVE the control's outermost layer — the colour outside the control, never its
@@ -1411,6 +1425,8 @@ function contrastRendered(screens: CrossCheckScreen[], variables: TokensDoc | nu
         if (isDisabledVariant(n) || ctx.ancestors.some((a) => isDisabledVariant(a.node))) return;
         const above = ctx.backdrop.token;
         if (n.type === "TEXT") {
+          // a text that draws nothing is no pair, as in the audit
+          if (unseenText(n) !== null || layerOpacity(n) <= 0 || ctx.ancestors.some((a) => layerOpacity(a.node) <= 0)) return;
           for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: strictestFont(n) }])
             if (fg && above) check("text", fg, above, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
         } else if (n.type !== "LINE") {
