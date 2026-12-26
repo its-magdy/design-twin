@@ -563,12 +563,13 @@ export function walkCapture(input: WalkInput): WalkOutput {
         const f = fonts[st.font];
         for (const r of Array.from(range.getClientRects())) if (r.width > 0 && r.height > 0) boxes.push({ r, lh: f ? f.lineHeight : strut, moved: st.moved });
       }
-      const still = boxes.filter((b) => !b.moved);
+      const still = boxes.filter((b) => !b.moved), baseline = (r: PageRect): number => r.top + 0.8 * r.height;
       let top = Infinity, bottom = -Infinity;
       for (const { r, lh, moved } of boxes) {
-        const on = moved ? still.find((b) => b.r.top < r.bottom && b.r.bottom > r.top) : undefined;
+        // its line: the nearest one it reaches into (a big word's box can reach into the line above too)
+        const on = moved ? still.filter((b) => b.r.top < r.bottom && b.r.bottom > r.top).sort((a, b) => Math.abs(baseline(a.r) - baseline(r)) - Math.abs(baseline(b.r) - baseline(r)))[0] : undefined;
         if (moved && !on && still.length) continue;
-        const start = on ? on.r.top + 0.8 * (on.r.height - r.height) : r.top, more = lh === null ? 0 : (lh - r.height) / 2;
+        const start = on ? baseline(on.r) - 0.8 * r.height : r.top, more = lh === null ? 0 : (lh - r.height) / 2;
         top = Math.min(top, start - more);
         bottom = Math.max(bottom, start + r.height + more);
       }

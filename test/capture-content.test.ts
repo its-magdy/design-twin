@@ -370,10 +370,17 @@ async function cases(browser: Browser): Promise<void> {
       const alone = all(await capture(`<p>Hello <b>\u{1f389}</b> world</p>`)).find((p) => p.n.text !== undefined)?.n, signs = [alone?.font?.family, alone?.font?.weight, alone?.runs?.length ?? 0];
       const party = face(await capture(`<p>\u{1f389}\u{1f389}\u{1f389} <b>party people</b></p>`));
       check(`an emoji alone in a bold word asks for no bold emoji font, nor one beside bold words for its own (${JSON.stringify([signs, party])})`, same(signs, [plain, "Regular", 0]) && party[0] === plain && party[2] === "" && party[3] === "Bold");
+      const deep = await capture(`<p>Hello <b>bold</b> world</p><div style="display:none">${"<div>".repeat(200)}${"</div>".repeat(200)}</div>`);
+      check("a page with something nested 200 levels deep is captured, its styles too", all(deep).some((p) => p.n.runs?.length === 3));
+      const stars = all(await capture(`<ul><li>\u2b50\u2b50\u2b50\u2b50\u2b50 <b>Great product</b></li></ul><div><span>Plain words here</span><div style="height:9px;background:red"></div>\u{1f389}\u{1f389}\u{1f389} <b>Bold</b></div>`)).flatMap((p) => (p.n.text !== undefined ? [p.n.font?.family] : []));
+      check(`a list marker, or plain words of the same element, is not in the emoji's font (${JSON.stringify(stars)})`, stars.length === 4 && stars.every((f) => f === plain));
+      const sign = await capture(`<p>\u65e5\u672c\u8a9e <b>!</b></p>`);
+      check("a bold sign beside words of another script stays bold, or is counted", lost(sign) === 1 || all(sign).some((p) => p.n.runs?.some((x) => x.text === "!" && /Bold/.test(x.font?.weight ?? ""))));
       // Figma sets a line as high as its highest part: the text starts where the page's words are, less what is over them there
       for (const [what, body, y] of [
         ["a small word with a small line height, alone", `<span style="font-size:12px;line-height:12px">Label words</span>`, 0], ["…beside the text's own", `Text <span style="font-size:14px;line-height:20px">small</span>`, 0],
         ["a bigger word moved down", `Price <span style="font-size:32px;line-height:48px;position:relative;top:2px">$49</span>`, 0],
+        ["…on the second of two tight lines", `<span style="line-height:20px">Our best plan yet<br>only <span style="font-size:36px;line-height:36px;vertical-align:-2px">$49</span> now</span>`, 0],
       ] as const) {
         const t = all(await capture(`<p style="margin:0">${body}</p>`)).find((p) => p.n.text !== undefined);
         check(`${what}: the text starts at its line (${t?.y})`, near(t?.y ?? undefined, y, 2));

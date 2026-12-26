@@ -1146,12 +1146,12 @@ function walkCapture(input) {
         const f = fonts[st.font];
         for (const r of Array.from(range.getClientRects())) if (r.width > 0 && r.height > 0) boxes.push({ r, lh: f ? f.lineHeight : strut, moved: st.moved });
       }
-      const still = boxes.filter((b) => !b.moved);
+      const still = boxes.filter((b) => !b.moved), baseline = (r) => r.top + 0.8 * r.height;
       let top = Infinity, bottom = -Infinity;
       for (const { r, lh, moved } of boxes) {
-        const on2 = moved ? still.find((b) => b.r.top < r.bottom && b.r.bottom > r.top) : void 0;
+        const on2 = moved ? still.filter((b) => b.r.top < r.bottom && b.r.bottom > r.top).sort((a, b) => Math.abs(baseline(a.r) - baseline(r)) - Math.abs(baseline(b.r) - baseline(r)))[0] : void 0;
         if (moved && !on2 && still.length) continue;
-        const start2 = on2 ? on2.r.top + 0.8 * (on2.r.height - r.height) : r.top, more = lh === null ? 0 : (lh - r.height) / 2;
+        const start2 = on2 ? baseline(on2.r) - 0.8 * r.height : r.top, more = lh === null ? 0 : (lh - r.height) / 2;
         top = Math.min(top, start2 - more);
         bottom = Math.max(bottom, start2 + r.height + more);
       }
@@ -7149,21 +7149,31 @@ async function ownFamilies(context, page, groups) {
   try {
     await s.send("DOM.enable");
     await s.send("CSS.enable");
-    const { root } = await s.send("DOM.getDocument", { depth: -1 });
-    const find = (p) => p.split(" > ").reduce((at2, step, i) => {
-      const n = i === 0 ? null : /^[^\s]+:nth-child\((\d+)\)$/.exec(step), kids = (at2?.children ?? []).filter((c) => c.nodeType === 1);
-      return i === 0 ? kids.find((c) => c.localName === step) : n ? kids[Number(n[1]) - 1] : void 0;
-    }, root);
-    await Promise.all([...groups].map(async ([key, paths]) => {
-      const texts = [...new Set(paths)].flatMap((p) => (find(p)?.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 4));
-      const read = await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])));
+    const { root } = await s.send("DOM.getDocument", { depth: 0 });
+    const textsOf = async (p) => {
+      const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+      if (!nodeId) return [];
+      const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+      const texts = (node.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 8);
+      if (!texts.length) return [];
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
+      return nodeIds.map((id, i) => ({ nodeId: id, text: texts[i]?.nodeValue ?? "" }));
+    };
+    const known = /* @__PURE__ */ new Map();
+    await Promise.all([...groups].map(async ([key, { paths, words }]) => {
+      const texts = (await Promise.all([...new Set(paths)].map(async (p) => {
+        const had = known.get(p) ?? textsOf(p).catch(() => []);
+        known.set(p, had);
+        return await had;
+      }))).flat().filter((t) => !words || /[\p{L}\p{N}]/u.test(t.text)).slice(0, 12);
       const by = /* @__PURE__ */ new Map();
-      for (const f of read.flat()) {
+      for (const fonts of await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])))) for (const f of fonts) {
         const had = by.get(f.postScriptName);
         if (had) had.glyphs += f.glyphCount;
         else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
       }
-      const best = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs)[0];
+      const faces = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs);
+      const best = (words ? faces.find((f) => !/emoji/i.test(f.family)) : void 0) ?? faces[0];
       if (best) out.set(key, { family: best.family, face: best.face });
     }));
   } finally {
@@ -7758,8 +7768,8 @@ async function captureWidth(browser, width, o) {
     const groups = /* @__PURE__ */ new Map();
     for (const e of els) {
       const styles = [e.text, ...e.children].flatMap((t) => t && "styles" in t && t.styles ? [t.styles] : []);
-      if (styles.length) groups.set(e.path, [e.path, ...styles.flatMap((s) => s.own)]);
-      for (const f of styles.flatMap((s) => s.fonts)) if (f.face) groups.set(f, f.paths);
+      if (styles.length) groups.set(e.path, { paths: [e.path, ...styles.flatMap((s) => s.own)], words: true });
+      for (const f of styles.flatMap((s) => s.fonts)) if (f.face) groups.set(f, { paths: f.paths, words: false });
     }
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
     const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
@@ -7796,9 +7806,16 @@ async function captureWidth(browser, width, o) {
       const stack = str2(styleOf(e).fontFamily);
       if (!worded(void 0)) {
         const words = st.fonts.find((f, i) => f.face && f.family === stack && worded(i)), drawn = words && ownDrawn.get(words);
-        if (drawn && drawn.family !== own2.family) Object.assign(own2, { family: drawn.family, weight: num2(styleOf(e).fontWeight, 400) });
+        if (drawn) Object.assign(own2, { family: drawn.family, weight: num2(styleOf(e).fontWeight, 400) });
       }
-      const signs = (f, i) => f.family === stack && !worded(i) && ownDrawn.get(f)?.family !== own2.family;
+      let flat = false;
+      const signs = (f, i) => {
+        const drawn = ownDrawn.get(f), face = drawn && faceStyle(drawn.face), slanted = /italic|oblique/.test(f.style);
+        if (!drawn || !face || f.family !== stack || worded(i) || drawn.family === own2.family) return false;
+        if ((face.weight ?? 0) >= Math.min(f.weight, 700) && (face.italic || !slanted)) return false;
+        if (!/emoji/i.test(drawn.family)) flat = true;
+        return true;
+      };
       const fonts = st.fonts.map((f, i) => ({
         ...own2,
         ...f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {},
@@ -7813,7 +7830,7 @@ async function captureWidth(browser, width, o) {
         const font = p.font === void 0 ? void 0 : fonts[p.font];
         return { text: p.text, ...font ? { font } : {} };
       });
-      return { font: own2, runs, ...st.box ? { box: st.box } : {}, ...t.mixed ? { mixed: true } : {} };
+      return { font: own2, runs, ...st.box ? { box: st.box } : {}, ...t.mixed || flat ? { mixed: true } : {} };
     };
     const borderOf = (s) => {
       const from = str2(s.strokeFrom);

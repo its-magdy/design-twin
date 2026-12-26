@@ -19,31 +19,45 @@ export async function renderedFamilies(context: BrowserContext, page: Page, path
   return out;
 }
 
+/** Characters read to say the font of: `paths`, the elements whose own text they are; `words`: only its text nodes with a
+ *  letter or a digit (what is beside them is not said by an emoji's font). */
+export interface FontGroup { paths: readonly string[]; words: boolean }
 /** The family Chromium drew the characters of a group of elements with (the face with the most glyphs), by group: their own
- *  text only, not their children's, read from the first few text nodes of each. A group none is read for (an element inside
- *  a shadow root) is left out. The document is asked for once and the fonts all at the same time: a page can hold thousands. */
-export async function ownFamilies<K>(context: BrowserContext, page: Page, groups: ReadonlyMap<K, readonly string[]>): Promise<Map<K, Rendered>> {
+ *  text only, not their children's, read from the first few text nodes of each. A group none is read for (no such text, an
+ *  element inside a shadow root) is left out. The calls are sent together, not one after another: a page can need thousands.
+ *  (Never the whole document in one reply: Chromium cannot send one nested some 150 levels deep.) */
+export async function ownFamilies<K>(context: BrowserContext, page: Page, groups: ReadonlyMap<K, FontGroup>): Promise<Map<K, Rendered>> {
   const out = new Map<K, Rendered>();
   if (!groups.size) return out;
   const s = await context.newCDPSession(page);
   try {
     await s.send("DOM.enable");
     await s.send("CSS.enable");
-    const { root } = await s.send("DOM.getDocument", { depth: -1 });
-    // an element by its path (page-runtime.ts paths): the n-th element of each parent
-    const find = (p: string): typeof root | undefined => p.split(" > ").reduce<typeof root | undefined>((at, step, i) => {
-      const n = i === 0 ? null : /^[^\s]+:nth-child\((\d+)\)$/.exec(step), kids = (at?.children ?? []).filter((c) => c.nodeType === 1);
-      return i === 0 ? kids.find((c) => c.localName === step) : n ? kids[Number(n[1]) - 1] : undefined;
-    }, root);
-    await Promise.all([...groups].map(async ([key, paths]) => {
-      const texts = [...new Set(paths)].flatMap((p) => (find(p)?.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 4));
-      const read = await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])));
+    const { root } = await s.send("DOM.getDocument", { depth: 0 });
+    const textsOf = async (p: string): Promise<Array<{ nodeId: number; text: string }>> => {
+      const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+      if (!nodeId) return [];
+      const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+      const texts = (node.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 8);
+      if (!texts.length) return [];
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
+      return nodeIds.map((id, i) => ({ nodeId: id, text: texts[i]?.nodeValue ?? "" }));
+    };
+    const known = new Map<string, ReturnType<typeof textsOf>>();
+    await Promise.all([...groups].map(async ([key, { paths, words }]) => {
+      const texts = (await Promise.all([...new Set(paths)].map(async (p) => {
+        // not a CSS selector CDP resolves (a shadow root path), or gone: the computed stack is used
+        const had = known.get(p) ?? textsOf(p).catch(() => []);
+        known.set(p, had);
+        return await had;
+      }))).flat().filter((t) => !words || /[\p{L}\p{N}]/u.test(t.text)).slice(0, 12);
       const by = new Map<string, Rendered & { glyphs: number }>();
-      for (const f of read.flat()) {
+      for (const fonts of await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])))) for (const f of fonts) {
         const had = by.get(f.postScriptName);
         if (had) had.glyphs += f.glyphCount; else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
       }
-      const best = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs)[0];
+      const faces = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs);
+      const best = (words ? faces.find((f) => !/emoji/i.test(f.family)) : undefined) ?? faces[0];
       if (best) out.set(key, { family: best.family, face: best.face });
     }));
   } finally {

@@ -49,7 +49,7 @@ import { errMsg, firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
-import { ownFamilies, renderedFamilies, type Rendered } from "./probe-fonts.ts";
+import { ownFamilies, renderedFamilies, type FontGroup, type Rendered } from "./probe-fonts.ts";
 import { PAGE_MAP_SCHEMA, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
 
@@ -426,11 +426,11 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     }
     const reading = `reading the fonts the page drew (${o.timeout} ms)`;
     // a text in several styles: each font by the characters it draws, the element's own by its own
-    const groups = new Map<string | WalkFont, readonly string[]>();
+    const groups = new Map<string | WalkFont, FontGroup>();
     for (const e of els) {
       const styles = [e.text, ...e.children].flatMap((t) => (t && "styles" in t && t.styles ? [t.styles] : []));
-      if (styles.length) groups.set(e.path, [e.path, ...styles.flatMap((s) => s.own)]);
-      for (const f of styles.flatMap((s) => s.fonts)) if (f.face) groups.set(f, f.paths);
+      if (styles.length) groups.set(e.path, { paths: [e.path, ...styles.flatMap((s) => s.own)], words: true });
+      for (const f of styles.flatMap((s) => s.fonts)) if (f.face) groups.set(f, { paths: f.paths, words: false });
     }
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
     const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
@@ -465,21 +465,29 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (st && st.parts.map((p) => p.text).join("") !== text) return { mixed: true };
       if (!st) return t.mixed ? { mixed: true } : {};
       const own = fontOf(e);
-      // Signs alone (an emoji, an arrow) can be drawn with a font that has no bold or slanted face, which a file would be asked
-      // for: beside words of the same CSS family they are in those words' font, and Figma falls back as the browser does.
+      // Signs alone (an emoji, a star) can be drawn with a font that has no bold or slanted face, which a file would be asked
+      // for: beside words of the same CSS family they are in those words' font, and Figma falls back as the browser does. An
+      // emoji shows no weight; another sign's is lost.
       const worded = (i: number | undefined): boolean => st.parts.some((p) => p.font === i && /[\p{L}\p{N}]/u.test(p.text));
       const stack = str(styleOf(e).fontFamily);
       if (!worded(undefined)) {
         const words = st.fonts.find((f, i) => f.face && f.family === stack && worded(i)), drawn = words && ownDrawn.get(words);
-        if (drawn && drawn.family !== own.family) Object.assign(own, { family: drawn.family, weight: num(styleOf(e).fontWeight, 400) });
+        if (drawn) Object.assign(own, { family: drawn.family, weight: num(styleOf(e).fontWeight, 400) });
       }
-      const signs = (f: WalkFont, i: number): boolean => f.family === stack && !worded(i) && ownDrawn.get(f)?.family !== own.family;
+      let flat = false;
+      const signs = (f: WalkFont, i: number): boolean => {
+        const drawn = ownDrawn.get(f), face = drawn && faceStyle(drawn.face), slanted = /italic|oblique/.test(f.style);
+        if (!drawn || !face || f.family !== stack || worded(i) || drawn.family === own.family) return false;
+        if ((face.weight ?? 0) >= Math.min(f.weight, 700) && (face.italic || !slanted)) return false;
+        if (!/emoji/i.test(drawn.family)) flat = true;
+        return true;
+      };
       const fonts = st.fonts.map((f, i): CapFont => ({
         ...own, ...(f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
         size: f.size, lineHeight: f.lineHeight, letterSpacing: f.letterSpacing, color: f.color, textTransform: f.transform, textDecoration: f.decoration,
       }));
       const runs = st.parts.map((p) => { const font = p.font === undefined ? undefined : fonts[p.font]; return { text: p.text, ...(font ? { font } : {}) }; });
-      return { font: own, runs, ...(st.box ? { box: st.box } : {}), ...(t.mixed ? { mixed: true as const } : {}) };
+      return { font: own, runs, ...(st.box ? { box: st.box } : {}), ...(t.mixed || flat ? { mixed: true as const } : {}) };
     };
     const borderOf = (s: Record<string, PValue>): CapBorder | null => {
       const from = str(s.strokeFrom);
