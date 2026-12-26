@@ -2031,7 +2031,16 @@ function measureElements(input) {
         if (controlText(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
         let left = Infinity, right = -Infinity, words = "";
         const collapse = (typoCs.getPropertyValue("white-space-collapse").trim() || typoCs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
-        const letters = item.indentSpec === "ink" || item.indentSpec === void 0 && /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
+        const kept = /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
+        const letters = item.indentSpec === "ink" || item.indentSpec === void 0 && kept;
+        let decorated = false;
+        for (let e = typo; e && !decorated; e = e.parentElement) {
+          const s = getComputedStyle(e), get = (k) => s.getPropertyValue(k).trim();
+          decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
+          if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
+        }
+        const tails = (kept || item.indentSpec === "ink") && item.tailSpec !== "box" && !decorated;
+        const lineOf = letters ? tails ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : /[^\r\n]*\S/g;
         const starts = [];
         let unwrapped = !own2.mixed, lineEnd = true;
         for (const n of Array.from(typo.childNodes)) {
@@ -2047,19 +2056,42 @@ function measureElements(input) {
           const v = n.nodeValue || "";
           if (n.nodeType !== 3 || !v.trim()) continue;
           const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
-          for (const line of indented ? v.matchAll(item.indentSpec === "ink" ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g) : [null]) {
+          if (!indented) unwrapped = false;
+          for (const line of indented || tails ? v.matchAll(lineOf) : [null]) {
             const range = document.createRange();
-            if (line) {
-              range.setStart(n, line.index);
-              range.setEnd(n, line.index + line[0].length);
-            } else range.selectNodeContents(n);
+            const to = (from, end) => {
+              range.setStart(n, from);
+              range.setEnd(n, end);
+              return range;
+            };
+            const rows = () => new Set(Array.from(range.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size;
+            if (line) to(line.index, line.index + line[0].length);
+            else range.selectNodeContents(n);
             const rr = pageRect(range.getBoundingClientRect());
             if (rr.w <= 0) continue;
-            left = Math.min(left, rr.x);
-            right = Math.max(right, rr.x + rr.w);
-            if (line) range.setStart(n, Math.max(v.lastIndexOf("\n", line.index), v.lastIndexOf("\r", line.index)) + 1);
-            if (!line || new Set(Array.from(range.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size > 1) unwrapped = false;
-            if (line) starts.push({ x: rr.x, ch: Array.from(line[0])[0] ?? "" });
+            let x0 = rr.x, x1 = rr.x + rr.w;
+            if (line && tails && rows() > 1) {
+              let l = Infinity, r = -Infinity;
+              for (const word of line[0].matchAll(/\S+/g)) {
+                const w = pageRect(to(line.index + word.index, line.index + word.index + word[0].length).getBoundingClientRect());
+                if (w.w > 0) {
+                  l = Math.min(l, w.x);
+                  r = Math.max(r, w.x + w.w);
+                }
+              }
+              if (l < r) {
+                x1 = r;
+                if (letters) x0 = l;
+              }
+            }
+            left = Math.min(left, x0);
+            right = Math.max(right, x1);
+            if (line && indented) {
+              const rest = item.indentSpec === "ink" ? 0 : /^[^\S\r\n]*/.exec(v.slice(line.index + line[0].length))?.[0].length ?? 0;
+              to(Math.max(v.lastIndexOf("\n", line.index), v.lastIndexOf("\r", line.index)) + 1, line.index + line[0].length + rest);
+              if (rows() > 1) unwrapped = false;
+              starts.push({ x: x0, ch: Array.from(line[0])[0] ?? "" });
+            }
           }
           words += v;
         }

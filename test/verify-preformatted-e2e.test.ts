@@ -1,6 +1,6 @@
-// End-to-end tests for preformatted text that starts with spaces (#469): the BUILT verify-probe.js in a real chromium
+// End-to-end tests for preformatted text that starts (#469) or ends (#480) with spaces: the BUILT verify-probe.js in a real chromium
 // between the real `verify-screen --expect` and `--compare`, on one invented screen built right and wrong. The spaces a line
-// starts with are no part of its letters, in the design's ink and on the page: the right page has no x or width row, and a
+// starts or ends with are no part of its letters, in the design's ink and on the page: the right page has no x or width row, and a
 // text that is shifted, or indented by another amount, has one. Every letter of the font is 12px wide at 20px, its ink 1px in.
 //
 // needs the repo's devDependency playwright (+ chromium). Locally an unavailable renderer prints SKIPPED; in CI (CI=true) that
@@ -82,6 +82,34 @@ const CASES: Record<string, Case> = {
   rtl: { text: "one", at: 164, left: 0, css: "white-space:pre;direction:rtl;width:248px", html: "    one", wrong: { html: "      one", rows: ["x 164→140"] } },
   // a width that is wrong
   long: { text: "one", at: 48, left: 0, css: "white-space:pre", html: "    one", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["x 48→64", "width 36→48", "letter-spacing"] } },
+  // ---- white space a line ends with (#480): no part of the letters either
+  tail: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one   ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 34→48", "letter-spacing"] } },
+  // (a missing word: the text row, and then no width)
+  tailNarrow: { text: "one two", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one two   ", wrong: { html: "one   ", rows: ["text"] } },
+  tailHug: { text: "one", at: 0, left: 0, css: "white-space:pre", html: "one   ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 36→48", "letter-spacing"] } },
+  tailPreWrap: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre-wrap", html: "one   ", wrong: { css: "white-space:pre-wrap;letter-spacing:-3px", rows: ["width 34→27", "letter-spacing"] } },
+  tailBreakSpaces: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:break-spaces", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
+  tailTab: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one\t", wrong: { left: 7, rows: ["x 0→7"] } },
+  tailIcon: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: `one   ${SVG}`, wrong: { left: 7, rows: ["x 0→7"] } },
+  tailLines: { text: "one\ntwo six", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one          \ntwo six  ", wrong: { left: 7, rows: ["x 0→7"] } },
+  tailBoth: { text: "one", at: 24, fixed: 300, left: 0, css: "white-space:pre", html: "  one   ", wrong: { html: "    one   ", rows: ["x 24→48"] } },
+  // …the design's text has them too: not in its ink, but in the width of a box that hugs it
+  tailDesign: { text: "one   ", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
+  tailDesignHug: { text: "one   ", at: 0, left: 0, css: "white-space:pre", html: "one   ", wrong: { html: "one ", rows: ["width 72→48"] } },
+  tailDesignHugLines: { text: "one   \nabcd", at: 0, left: 0, css: "white-space:pre", html: "one   \nabcd", wrong: { html: "one\nabcd", rows: ["width 72→48"] } },
+  // …where the page wraps a line: the white space hangs there, one space too
+  tailWrapped: { text: "aaaa bbb cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb cccc", wrong: { css: "white-space:pre-wrap;width:100px;letter-spacing:-2px", rows: ["width 94→80", "letter-spacing"] } },
+  tailWrappedMore: { text: "aaaa bbb    cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb    cccc", wrong: { left: 7, rows: ["x 0→7"] } },
+  // …right-aligned and centred: the letters are where the page puts them, and the design's x tells
+  tailRight: { text: "one", at: 228, fixed: 36, align: "right", left: 0, css: "white-space:pre;width:300px;text-align:right", html: "one   ", wrong: { html: "one", rows: ["x 229→264"] } },
+  tailCentre: { text: "one", at: 114, fixed: 36, align: "center", left: 0, css: "white-space:pre;width:300px;text-align:center", html: "one   ", wrong: { html: "one", rows: ["x 115→132"] } },
+  tailRtl: { text: "one", at: 212, left: 0, css: "white-space:pre;direction:rtl;width:248px", html: "one   ", wrong: { html: "   one   ", rows: ["x 212→176"] } },
+  // …an underline goes on under them: the design's is in its ink, and a page with a longer one is wider. Not into a box of its own
+  tailUnderlined: { text: "one", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x, y: 0, w: 36, h: 18 } }, left: 0, css: "white-space:pre;text-decoration:underline", html: "one", wrong: { html: "one   ", rows: ["width 36→72"] } },
+  tailUnderlinedDesign: { text: "one   ", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x, y: 0, w: 72, h: 18 } }, left: 0, css: "white-space:pre", html: "<u>one   </u>", wrong: { html: "<u>one</u>", rows: ["width 72→36"] } },
+  tailNoUnderline: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre;text-decoration:underline", html: '<span style="display:inline-block">one   </span>', wrong: { html: "<span>one   </span>", rows: ["width 34→72"] } },
+  // …a background under them is its own layer's, whose box is compared
+  tailMarked: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: '<span style="background:#fe0">one   </span>', wrong: { left: 7, rows: ["x 0→7"] } },
   // ---- measured as before
   plain: { text: "one two", at: 0, left: 0, css: "", html: "\n  one   two  ", wrong: { left: 7, rows: ["x 0→7"] } },
   // white space that collapses to one space beside an icon is in the text's box
@@ -124,7 +152,7 @@ await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); }
 const port = (server.address() as AddressInfo).port;
 const finish = (): void => { server.closeAllConnections(); server.close(); fs.rmSync(tmp, { recursive: true, force: true }); };
 
-console.log("preformatted text that starts with spaces — the built bundles in a real chromium:");
+console.log("preformatted text that starts or ends with spaces — the built bundles in a real chromium:");
 const ex = runSync(process.execPath, [VS, "--expect", screen, "--out", verifyDir], { cwd: tmp });
 if (ex.status !== 0) console.log(ex.stderr);
 const expected = path.join(verifyDir, "Marsh_Log__80_1.expected.json");
@@ -144,7 +172,7 @@ const judge = async (v: string): Promise<Judged | number> => {
     if ((field === "text" && ["centred", "toRight", "nbsp", "underlinedPart"].some((n) => id === idOf(n))) || (id === idOf("stroked") && field.startsWith("border"))) continue;
     rows.set(id, [...(rows.get(id) ?? []), field === "x" || field === "width" ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
   }
-  return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
+  return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => String(n.nodeId) !== idOf("tailNarrow")).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
     textBox: new Map(list(m?.nodes).map((n) => [String(n.nodeId), isJsonObject(n.styles) ? n.styles.textBox : undefined])) };
 };
 const right = await judge("right"), wrong = right === 3 ? 3 : await judge("wrong");
