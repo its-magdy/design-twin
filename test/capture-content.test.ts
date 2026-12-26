@@ -34,6 +34,8 @@ async function cases(browser: Browser): Promise<void> {
   };
   const all = (r: WidthResult): Placed[] => placed(r.spec);
   const texts = (r: WidthResult): string[] => all(r).flatMap((p) => (p.n.text !== undefined ? [p.n.text] : []));
+  /** It lies in the i-th of sections 1000 px apart. */
+  const within = (p: Placed, i: number): boolean => { let q: Placed | null = p; while (q && q.y === null) q = q.up; return q !== null && q.y !== null && q.y >= i * 1000 - 20 && q.y < i * 1000 + 900; };
   const text = (r: WidthResult, t: string): Placed | undefined => all(r).find((p) => p.n.text === t);
   const node = (r: WidthResult, name: string): Placed | undefined => all(r).find((p) => p.n.name === name);
   const pixels = (r: WidthResult, p: Placed | undefined): { w: number; h: number; at(x: number, y: number): number[] } | null => {
@@ -306,15 +308,94 @@ async function cases(browser: Browser): Promise<void> {
       const r = await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:7.5ch"><svg width="20" height="24" style="vertical-align:top"></svg>  abcdefg\nhi</div>` +
         `<div style="font:20px/24px monospace;white-space:break-spaces;width:5ch"><div>Head</div>ab\nabcde   </div>`);
       const hugs = ["abcdefg\nhi", "ab\nabcde"].map((t) => text(r, t)?.n.autoResize);
-      const w = text(await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:10ch"><div>Head</div>a\n    abcdefgh\nb</div>`), "a\n    abcdefgh\nb");
+      const w = text(await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:8ch"><div>Head</div>a\n    abcdefgh\nb</div>`), "a\n    abcdefgh\nb");
       const word = text(await capture(`<span style="font:20px/24px monospace">abcdefgh</span>`), "abcdefgh")?.n.box?.w ?? 0;
       check(`a text the page wraps has half a pixel to spare beside its longest line: Figma would break that one inside its word (${JSON.stringify([w?.n.box?.w, word])})`, w?.n.autoResize === "height" && near(w.n.box?.w, word + 0.5, 0.1));
       const el = text(await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:8ch">a\n    abcdefgh\nb</div>`), "a\n    abcdefgh\nb");
       check(`…so has an element as wide as its longest line (${JSON.stringify(el?.n.box)})`, el?.n.autoResize === "height" && near(el.n.box?.w, word + 0.5, 0.1) && el.n.box?.h === 96);
-      const right = await capture(["left", "right"].map((a) => `<div align="${a}" style="font:20px/24px monospace;width:10ch"><div>Head</div>aaaa bbbb ${a}s cc</div>`).join(""));
-      const [lw, rw] = ["left", "right"].map((a) => all(right).find((q) => q.n.text?.includes(`${a}s`))?.n.box?.w ?? 0);
-      check(`…but not where it would move the lines (align="right": ${JSON.stringify([lw, rw])})`, rw !== undefined && lw !== undefined && near(lw - 0.5, 9 * word / 8, 0.1) && near(rw, 9 * word / 8, 0.1));
+      const full = await capture(["left", "center", "right"].map((a) => `<div align="${a}" style="font:20px/24px monospace;width:9ch"><div>Head</div>aaaa bbbb ${a}s cc</div>`).join(""));
+      const boxes = ["left", "center", "right"].map((a) => { const q = all(full).find((k) => k.n.text?.includes(`${a}s`)); return [q?.x ?? NaN, q?.n.box?.w ?? NaN] as const; });
+      check(`…and one centred or at the right, on the side its lines leave open: they stay in place (${JSON.stringify(boxes)})`, boxes.every(([x, bw], k) => near(bw - 0.5, 9 * word / 8, 0.1) && near(x, -k / 4, 0.02)));
       check(`spaces the page wraps outside the text do not make it a wrapped one (${JSON.stringify(hugs)})`, same(hugs, ["width_and_height", "width_and_height"]));
+    }
+
+    console.log("the width wrapped text has:");
+    {
+      // the text's box is the width the page wraps it in, never that of its widest line; each expected one comes from the
+      // CSS alone, so no font changes it. [what, the section's style, its content, x, width]
+      const T = "Words that go on over several lines, whatever font this machine draws them with, and end somewhere on the last one";
+      const icon = `<svg width="20" height="20"></svg>`, fixed = icon.replace("<svg", `<svg style="flex:none"`), head = `<div>Head</div>`;
+      const float = (side: string, w = 60, h = 900): string => `<div style="float:${side};width:${w}px;height:${h}px;margin-${side === "left" ? "right" : "left"}:5px"></div>`;
+      const rows: Array<[string, string, string, number, number]> = [
+        ["below a block", "", head + T, 0, 300],
+        ["…centred", "text-align:center", head + T, 0, 300],
+        ["…at the right", "text-align:right", head + T, 0, 300],
+        ["…right to left", "direction:rtl", head + T, 0, 300],
+        ["…in a padded and bordered box", "padding:0 12px 0 20px;border:3px solid #000", head + T, 23, 262],
+        ["…in an inline element", "", `<span>${head}${T}</span>`, 0, 300],
+        ["under an icon it starts beside", "", `${icon} ${T}`, 0, 300],
+        ["…right to left", "direction:rtl", `${icon} ${"\u05de\u05d9\u05dc\u05d9\u05dd \u05d1\u05e9\u05d5\u05e8\u05d4 ".repeat(20)}last one`, 0, 300],
+        ["…centred", "text-align:center", `${icon} ${T}`, 0, 300],
+        ["beside a float at the left", "", float("left") + T, 65, 235],
+        ["beside a float at the right", "", float("right") + head + T, 0, 235],
+        ["…and one at the left", "", float("left") + float("right", 40) + T, 65, 190],
+        ["a float beside other text does not take from it", "", `<div>${float("left", 60, 20)}Head</div><div style="clear:both">Next</div>${T}`, 0, 300],
+        ["in a flex row, between its neighbours", "display:flex;gap:10px", `${fixed}${T}<b style="flex:none;width:40px;margin-left:6px">E</b>`, 30, 214],
+        ["…in a reversed one", "display:flex;gap:10px;flex-direction:row-reverse", `${fixed}${T}`, 0, 270],
+        ["in a flex column", "display:flex;flex-direction:column;align-items:center", fixed + T, 0, 300],
+        ["in a grid's column", "display:grid;grid-template-columns:20px 1fr 50px;column-gap:10px", `${fixed}${T}<b>E</b>`, 30, 210],
+      ];
+      const sections = rows.map(([, style, html], i) => `<section style="position:absolute;left:0;top:${i * 1000}px;width:300px;${style}">${html}</section>`).join("");
+      const r = await capture(sections);
+      for (const [i, [what, , , x, w]] of rows.entries()) {
+        // the text's lines below the icon, or all of it
+        const mine = all(r).filter((q) => q.n.text !== undefined && q.n.text.endsWith("last one") && within(q, i));
+        const g = mine[0];
+        // a child of an auto-layout has no x of its own
+        check(`${what} (${JSON.stringify([g?.x, g?.n.box?.w, g?.n.autoResize])})`, mine.length === 1 && g?.n.autoResize === "height" && near(g.n.box?.w, w, 0.6) && (g.x === null || near(g.x, x, 0.6)));
+      }
+      // nothing in these texts, or far from them, takes the room away
+      const plain: Array<[string, string, string]> = [
+        ["words in inline code with padding, in brackets", "", "word (<code style=\"padding:2px 5px\">code</code>) more ".repeat(20)],
+        ["words that stay together (nowrap, a no-break space)", "", "one <span style=\"white-space:nowrap\">two three</span> four&nbsp;five ".repeat(20)],
+        ["subscripts and superscripts", "", "water H<sub>2</sub>O and x<sup>2</sup> then ".repeat(20)],
+        ["kept spaces, some hanging past the edge", "white-space:pre-wrap", "some  words with   wide    gaps ".repeat(20)],
+        ["bold and italic words", "", "some <b>bold</b>, <i>italic</i> words ".repeat(20)],
+        ["right to left", "direction:rtl", "\u05de\u05d9\u05dc\u05d9\u05dd \u05d1\u05e9\u05d5\u05e8\u05d4 ".repeat(30)],
+      ];
+      const far = await capture(plain.map(([, style, html], i) => `<section style="position:absolute;left:0;top:${i * 1000}px;width:300px;${style}">${head}${html}</section>`).join("") +
+        `<div style="position:absolute;top:9000px;width:300px"><div style="float:right;width:9px;height:9px;position:relative;left:1px"></div></div>`);
+      for (const [i, [what]] of plain.entries()) {
+        const g = all(far).find((q) => q.n.text !== undefined && q.n.text !== "Head" && within(q, i));
+        check(`${what}: the whole width (${JSON.stringify(g?.n.box?.w)})`, near(g?.n.box?.w, 300, 0.6));
+      }
+      const rest = await capture([
+        `<div style="text-wrap:balance">${head}Balanced ${T}</div>`, `<div style="columns:2;column-gap:20px;column-fill:auto;height:900px"><div>Head</div>Columned ${T}</div>`,
+        `<div style="text-align:center">${head}One line</div>`, `<div>${icon} Beside</div>`,
+      ].map((h) => `<div style="width:300px">${h}</div>`).join(""));
+      const of = (start: string): TreeNodeSpec | undefined => all(rest).find((q) => q.n.text?.startsWith(start))?.n;
+      check(`lines the page does not fill (balanced, in columns) do not get the whole width: Figma would fill them (${JSON.stringify(["Balanced", "Columned"].map((t) => of(t)?.box?.w))})`,
+        ["Balanced", "Columned"].every((t) => { const w = of(t)?.box?.w; return w !== undefined && w < 299; }));
+      // what takes part of the line, wherever it is: the text's box never covers it (each leaves 240 px, or less)
+      const shadow = (html: string): string => `<div><template shadowrootmode="open">${html}</template></div>`, i60 = `<i style="flex:none;width:60px"></i>`;
+      const taken: Array<[string, string]> = [
+        ["a slotted flex item", `<div><template shadowrootmode="open"><div style="display:flex">${T}<slot></slot></div></template>${i60}</div>`],
+        ["a flex host's shadow item", `<div style="display:flex"><template shadowrootmode="open">${T}${i60}</template></div>`],
+        ["a float in a shadow root", shadow(`${float("right", 55)}${head}${T}`)],
+        ["another text of the flex row", `<div style="display:flex">${T}<i style="position:absolute"></i>${T.replace("last one", "second")}</div>`],
+        ["…an item placed before both by its order", `<div style="display:flex">${T}<i style="order:-1;flex:none;width:60px"></i>${T.replace("last one", "second")}</div>`],
+        ["a table cell", `<div style="display:table;width:300px">${T}<b style="display:table-cell;min-width:60px">B</b></div>`],
+        ["a flex item drawn elsewhere (left)", `<div style="display:flex">${T}<i style="flex:none;width:60px;position:relative;left:30px"></i></div>`],
+        ["…(transform)", `<div style="display:flex">${T}<i style="flex:none;width:60px;transform:translateX(30px)"></i></div>`],
+        ["a float drawn elsewhere", `<div style="float:right;width:60px;height:900px;position:relative;left:40px"></div>${head}${T}`],
+        ["a pseudo-element's float, of an element around it", `<style>.q::before{content:"";float:right;width:60px;height:900px}</style><div class="q"><div>${head}${`a bc `.repeat(60)}last one</div></div>`],
+      ];
+      const t = await capture(taken.map(([, html], i) => `<section style="position:absolute;left:0;top:${i * 1000}px;width:300px">${html}</section>`).join(""));
+      for (const [i, [what]] of taken.entries()) {
+        const g = all(t).find((q) => q.n.text?.endsWith("last one") && within(q, i));
+        check(`the box leaves room for ${what} (${JSON.stringify(g?.n.box?.w)})`, g?.n.autoResize === "height" && (g.n.box?.w ?? 999) <= 240.6);
+      }
+      check("one line still hugs", ["One line", "Beside"].every((t) => of(t)?.autoResize === "width_and_height"));
     }
 
     console.log("alignment:");
