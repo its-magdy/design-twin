@@ -27,7 +27,8 @@
 //     one the page wrapped it in (not its widest line's), and a fraction of a pixel more where a line fills it; lines
 //     that come only from line breaks hug where they fill their box (Figma may need a fraction more than the browser, and
 //     would wrap inside a word), and keep the box where it has room;
-//   - borders → strokes inside (per-side weights when the sides differ), a ring → the stroke the probe read; radius;
+//   - borders → strokes inside (per-side weights when the sides differ), a ring → the stroke the probe read; radius
+//     (a button the browser draws itself: the border and corners it draws);
 //     opacity; overflow hidden → clip; images → image paints by file;
 //   - an element with no paint, stroke, clip or padding and exactly one child of the same box is that child; an empty
 //     unpainted leaf is left out (in an auto-layout parent it is kept: it takes space).
@@ -35,6 +36,7 @@
 //     nothing inside it is written. A --root element the map names is the instance inside the keyed root frame.
 // Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet):
 // they are counted under `dropped`.
+import type { DrawnLook } from "./capture-button.ts";
 import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeRun, TreeRunFont, TreeStrokes } from "../bridge/src/tree-spec.ts";
 import { MAX_TEXT_RUNS, MAX_TREE_DEPTH, MAX_TREE_NODES } from "../bridge/src/tree-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
@@ -135,6 +137,9 @@ export interface CapEl {
   /** a CSS colour; null when transparent */
   background: string | null;
   border: CapBorder | null;
+  /** a button the browser draws itself (capture-button.ts): the border and corners it draws, where `border` and `radius` are
+   *  what the computed style says — the border the page lays its content out in */
+  drawn?: DrawnLook;
   radius: number | [number, number, number, number] | null;
   opacity: number;
   clip: boolean;
@@ -402,8 +407,9 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.image) fills.push(imagePaint(el.image, at));
     if (fills.length) n.fills = fills;
     if (el.border && !shot) {
-      const [t, r, b, l] = el.border.widths;
-      const color = hexOf(el.border.color);
+      const w = el.drawn?.width;
+      const [t, r, b, l] = w === undefined ? el.border.widths : [w, w, w, w];
+      const color = hexOf(el.drawn ? el.drawn.color : el.border.color);
       if (color && (t > 0 || r > 0 || b > 0 || l > 0)) {
         const s: TreeStrokes = { colors: [color], align: el.border.from === "border" ? "inside" : el.border.align };
         if (t === r && t === b && t === l) s.weight = r2(t);
@@ -411,7 +417,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
         n.strokes = s;
       }
     }
-    const rad = el.radius;
+    const rad = el.drawn ? el.drawn.radius : el.radius;
     if (typeof rad === "number" && rad > 0) n.radius = r2(Math.min(rad, el.rect.w / 2, el.rect.h / 2));
     else if (Array.isArray(rad) && rad.some((v) => v > 0)) {
       const cap = (v: number): number => r2(Math.min(v, el.rect.w / 2, el.rect.h / 2));
@@ -753,7 +759,13 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     for (const [kind, p] of notes) approx(kind, p);
     if (lay.layout) {
       n.layout = lay.layout;
-      if (strokesIn) n.strokesInLayout = true;
+      if (strokesIn && el.drawn && el.border) {
+        // drawn thinner than it is laid out: the padding takes up the rest, so its content stays where the page has it
+        const p = lay.layout.padding || [], w = el.drawn.width;
+        const [t, r, b, l] = el.border.widths;
+        n.layout = { ...lay.layout, padding: [r2((p[0] || 0) + t - w), r2((p[1] || 0) + r - w), r2((p[2] || 0) + b - w), r2((p[3] || 0) + l - w)] };
+        if (w > 0) n.strokesInLayout = true;
+      } else if (strokesIn) n.strokesInLayout = true;
     }
     const kids: TreeNodeSpec[] = [];
     if (el.text) {

@@ -1999,6 +1999,66 @@ function showAlone(arg) {
   }
   return true;
 }
+function lookKey(_) {
+  const b = document.querySelector("button");
+  if (!b) return null;
+  const s = getComputedStyle(b);
+  return s.getPropertyValue("background-color") + "|" + s.getPropertyValue("border-top-color");
+}
+function untouchedButtons(paths) {
+  const edges = ["top", "right", "bottom", "left"].flatMap((s) => ["color", "style", "width"].map((p) => `border-${s}-${p}`));
+  const props = [
+    ...edges,
+    ...["source", "slice", "width", "outset", "repeat"].map((p) => "border-image-" + p),
+    ...["top-left", "top-right", "bottom-right", "bottom-left"].map((c) => `border-${c}-radius`),
+    ...["color", "image", "position-x", "position-y", "size", "repeat", "attachment", "origin", "clip"].map((p) => "background-" + p)
+  ];
+  const read = (e) => {
+    const s = getComputedStyle(e);
+    return props.map((p) => s.getPropertyValue(p));
+  };
+  const scopeOf = (e) => {
+    let last = e;
+    for (let s = e.assignedSlot; s; s = s.assignedSlot) last = s;
+    const root = last.getRootNode?.();
+    return root && root.host && root.host.shadowRoot ? root.host.shadowRoot : document.querySelector("head") || document.documentElement;
+  };
+  const asked = [];
+  for (const path8 of paths) {
+    const e = window.__dt.find(path8);
+    if (!e || !(e.tagName.toLowerCase() === "button" || e.tagName.toLowerCase() === "input" && /^(button|submit|reset)$/.test(e.type || ""))) continue;
+    const s = getComputedStyle(e);
+    if (s.getPropertyValue("appearance").trim() === "none") continue;
+    asked.push({ path: path8, e, key: s.getPropertyValue("background-color") + "|" + s.getPropertyValue("border-top-color"), was: read(e) });
+  }
+  if (!asked.length) return [];
+  const mark = "data-dt-button-" + Math.random().toString(36).slice(2);
+  const at2 = `[${mark}],::slotted([${mark}])`;
+  const rules = [
+    `@layer{${at2}{transition:none!important}}`,
+    `@layer{${at2}{border:7px dotted rgb(1,2,3);border-image:linear-gradient(red,red) 7/7px/7px round;border-radius:7px;background:linear-gradient(red,red) 7px 7px/7px 7px round fixed content-box content-box rgb(1,2,3)}}`
+  ];
+  const styles = [];
+  try {
+    for (const a of asked) a.e.setAttribute(mark, "");
+    for (const scope of new Set(asked.map((a) => scopeOf(a.e)))) {
+      const style = document.createElement("style");
+      styles.push(style);
+      scope.prepend(style);
+      if (style.sheet) for (const r of [...rules].reverse()) style.sheet.insertRule(r, 0);
+    }
+    const untouched = asked.filter((a) => {
+      const now = read(a.e);
+      return now.every((v, i) => v !== a.was[i]);
+    });
+    for (const s of styles) if (s.sheet) s.sheet.deleteRule(1);
+    for (const a of asked) read(a.e);
+    return untouched.map(({ path: path8, key }) => ({ path: path8, key }));
+  } finally {
+    for (const s of styles) s.remove();
+    for (const a of asked) a.e.removeAttribute(mark);
+  }
+}
 
 // design-to-code/probe-page.ts
 function measureElements(input) {
@@ -3328,6 +3388,130 @@ var STYLE_KEY_SHAPE = {
   tag: "tagName, lower-case",
   display: "getComputedStyle(el).display"
 };
+
+// bridge/src/png.ts
+import { crc32, deflateSync, inflateSync } from "node:zlib";
+var PngError = class extends Error {
+};
+var SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+function chunks(b) {
+  const buf = Buffer.from(b.buffer, b.byteOffset, b.byteLength);
+  if (buf.length < 8 || !buf.subarray(0, 8).equals(SIGNATURE)) throw new PngError("not a PNG (bad signature)");
+  const out = [];
+  let o = 8;
+  while (o + 12 <= buf.length) {
+    const len = buf.readUInt32BE(o);
+    if (o + 12 + len > buf.length) throw new PngError("truncated PNG chunk");
+    const type = buf.toString("latin1", o + 4, o + 8), data = buf.subarray(o + 8, o + 8 + len);
+    if (crc32(buf.subarray(o + 4, o + 8 + len)) >>> 0 !== buf.readUInt32BE(o + 8 + len)) throw new PngError(`bad CRC in the ${type} chunk`);
+    out.push({ type, data });
+    o += 12 + len;
+    if (type === "IEND") break;
+  }
+  if (!out.length || out[0]?.type !== "IHDR") throw new PngError("not a PNG (no IHDR)");
+  return out;
+}
+function pngSize(b) {
+  const buf = Buffer.from(b.buffer, b.byteOffset, b.byteLength);
+  if (buf.length < 24 || !buf.subarray(0, 8).equals(SIGNATURE) || buf.readUInt32BE(8) < 13 || buf.toString("latin1", 12, 16) !== "IHDR") return null;
+  return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+}
+var MAX_DECODE_SIDE = 4096;
+var MAX_DECODE_PIXELS = MAX_DECODE_SIDE * MAX_DECODE_SIDE;
+function decodePng(b) {
+  const cs = chunks(b);
+  const d = cs[0]?.data;
+  if (!d || d.length < 13) throw new PngError("bad IHDR");
+  const w = d.readUInt32BE(0), h = d.readUInt32BE(4), depth = d[8] ?? 0, ct = d[9] ?? 0, interlace = d[12] ?? 0;
+  if (depth !== 8 || ct !== 2 && ct !== 6 || interlace !== 0) throw new PngError(`unsupported PNG (colour type ${ct} / depth ${depth}${interlace ? " / interlaced" : ""}) \u2014 only 8-bit RGB / RGBA, not interlaced`);
+  if (!w || !h) throw new PngError("empty PNG");
+  if (w * h > MAX_DECODE_PIXELS) throw new PngError(`the PNG is ${w}\xD7${h} px \u2014 over the ${MAX_DECODE_SIDE}\xD7${MAX_DECODE_SIDE} pixels this decoder reads`);
+  const ch = ct === 6 ? 4 : 3, stride = w * ch;
+  let raw;
+  try {
+    raw = inflateSync(Buffer.concat(cs.filter((c) => c.type === "IDAT").map((c) => c.data)), { maxOutputLength: (stride + 1) * h });
+  } catch (e) {
+    throw new PngError(`bad image data (${errMsg(e)})`);
+  }
+  if (raw.length < (stride + 1) * h) throw new PngError("truncated image data");
+  const px = new Uint8Array(stride * h);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)] ?? 0, s = y * (stride + 1) + 1, dst = y * stride, prev = dst - stride;
+    if (f > 4) throw new PngError(`bad filter type ${f} on row ${y}`);
+    for (let i = 0; i < stride; i++) {
+      const x = raw[s + i] ?? 0, a = i >= ch ? px[dst + i - ch] ?? 0 : 0, up = y ? px[prev + i] ?? 0 : 0, c = y && i >= ch ? px[prev + i - ch] ?? 0 : 0;
+      let v;
+      if (f === 0) v = x;
+      else if (f === 1) v = x + a;
+      else if (f === 2) v = x + up;
+      else if (f === 3) v = x + (a + up >> 1);
+      else {
+        const p = a + up - c, pa = Math.abs(p - a), pb = Math.abs(p - up), pc = Math.abs(p - c);
+        v = x + (pa <= pb && pa <= pc ? a : pb <= pc ? up : c);
+      }
+      px[dst + i] = v & 255;
+    }
+  }
+  if (ch === 4) return { w, h, data: px };
+  const data = new Uint8Array(w * h * 4);
+  for (let i = 0, j = 0; i < px.length; i += 3, j += 4) {
+    data[j] = px[i] ?? 0;
+    data[j + 1] = px[i + 1] ?? 0;
+    data[j + 2] = px[i + 2] ?? 0;
+    data[j + 3] = 255;
+  }
+  return { w, h, data };
+}
+
+// design-to-code/capture-button.ts
+var W = 40;
+var H = 24;
+var SCALE = 8;
+var half = (px) => Math.round(px / SCALE * 2) / 2;
+function lookOf(img, twin = img) {
+  const at2 = (x, y) => [...img.data.slice((y * img.w + x) * 4, (y * img.w + x) * 4 + 4)];
+  const same = (a2, b2) => a2.every((v, i) => Math.abs(v - (b2[i] ?? 0)) <= 2);
+  const midX = Math.floor(img.w / 2), midY = Math.floor(img.h / 2), fill = at2(midX, midY), edge = at2(0, midY);
+  const runs = [
+    { n: midY, px: (i) => at2(midX, i) },
+    { n: midX, px: (i) => at2(img.w - 1 - i, midY) },
+    { n: midY, px: (i) => at2(midX, img.h - 1 - i) },
+    { n: midX, px: (i) => at2(i, midY) }
+  ].map(({ n, px }) => {
+    let i = 0;
+    while (i < n && !same(px(i), fill)) i++;
+    return i < n && same(px(0), edge) ? i : null;
+  });
+  const [run] = runs;
+  if (run === void 0 || run === null || edge[3] === 0 || runs.some((r3) => r3 === null || Math.abs(r3 - run) > 1)) return null;
+  const side = Math.min(Math.floor(twin.w / 2), Math.floor(twin.h / 2));
+  let out = 0;
+  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) out += 1 - (twin.data[(y * twin.w + x) * 4 + 3] ?? 0) / 255;
+  const [r = 0, g = 0, b = 0, a = 0] = edge;
+  return { width: half(run), color: `rgba(${r}, ${g}, ${b}, ${Math.round(a / 255 * 1e3) / 1e3})`, radius: half(Math.sqrt(out / (1 - Math.PI / 4))) };
+}
+async function defaultLooks(browser, timeout) {
+  const context = await browser.newContext(contextOptions({ w: 200, h: 100 }, SCALE));
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(timeout);
+    const looks = /* @__PURE__ */ new Map();
+    for (const scheme of ["light", "dark"]) {
+      let twin;
+      for (const state of ["", "disabled"]) {
+        await page.setContent(`<!doctype html><button ${state} style="color-scheme:${scheme};position:absolute;left:8px;top:8px;width:${W}px;height:${H}px"></button>`);
+        const key = await page.evaluate(lookKey, null);
+        const img = decodePng(await page.screenshot({ clip: { x: 8, y: 8, width: W, height: H }, omitBackground: true, animations: "disabled" }));
+        twin ??= img;
+        const look = lookOf(img, twin);
+        if (look && key !== null && !looks.has(key)) looks.set(key, look);
+      }
+    }
+    return looks;
+  } finally {
+    await context.close();
+  }
+}
 
 // bridge/src/name-match.ts
 function distance(a, b) {
@@ -6027,8 +6211,9 @@ function captureSpec(doc) {
     if (el.image) fills.push(imagePaint(el.image, at2));
     if (fills.length) n.fills = fills;
     if (el.border && !shot) {
-      const [t, r, b, l] = el.border.widths;
-      const color = hexOf(el.border.color);
+      const w = el.drawn?.width;
+      const [t, r, b, l] = w === void 0 ? el.border.widths : [w, w, w, w];
+      const color = hexOf(el.drawn ? el.drawn.color : el.border.color);
       if (color && (t > 0 || r > 0 || b > 0 || l > 0)) {
         const s = { colors: [color], align: el.border.from === "border" ? "inside" : el.border.align };
         if (t === r && t === b && t === l) s.weight = r2(t);
@@ -6036,7 +6221,7 @@ function captureSpec(doc) {
         n.strokes = s;
       }
     }
-    const rad = el.radius;
+    const rad = el.drawn ? el.drawn.radius : el.radius;
     if (typeof rad === "number" && rad > 0) n.radius = r2(Math.min(rad, el.rect.w / 2, el.rect.h / 2));
     else if (Array.isArray(rad) && rad.some((v) => v > 0)) {
       const cap = (v) => r2(Math.min(v, el.rect.w / 2, el.rect.h / 2));
@@ -6350,7 +6535,12 @@ function captureSpec(doc) {
     for (const [kind, p] of notes) approx(kind, p);
     if (lay.layout) {
       n.layout = lay.layout;
-      if (strokesIn) n.strokesInLayout = true;
+      if (strokesIn && el.drawn && el.border) {
+        const p = lay.layout.padding || [], w = el.drawn.width;
+        const [t, r, b, l] = el.border.widths;
+        n.layout = { ...lay.layout, padding: [r2((p[0] || 0) + t - w), r2((p[1] || 0) + r - w), r2((p[2] || 0) + b - w), r2((p[3] || 0) + l - w)] };
+        if (w > 0) n.strokesInLayout = true;
+      } else if (strokesIn) n.strokesInLayout = true;
     }
     const kids = [];
     if (el.text) {
@@ -6872,16 +7062,6 @@ function findMapFile(cwd) {
 import crypto from "node:crypto";
 var sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
 
-// bridge/src/png.ts
-var SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-function pngSize(b) {
-  const buf = Buffer.from(b.buffer, b.byteOffset, b.byteLength);
-  if (buf.length < 24 || !buf.subarray(0, 8).equals(SIGNATURE) || buf.readUInt32BE(8) < 13 || buf.toString("latin1", 12, 16) !== "IHDR") return null;
-  return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
-}
-var MAX_DECODE_SIDE = 4096;
-var MAX_DECODE_PIXELS = MAX_DECODE_SIDE * MAX_DECODE_SIDE;
-
 // bridge/src/project-file.ts
 import fs6 from "node:fs";
 var OPEN_FLAGS = fs6.constants.O_RDONLY | (fs6.constants.O_NOFOLLOW ?? 0) | (fs6.constants.O_NONBLOCK ?? 0);
@@ -7209,16 +7389,39 @@ async function platformFonts(context, page, paths) {
 
 // design-to-code/capture-verify.ts
 var PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
-function pageMapTree(spec, paths) {
+function pageMapTree(spec, paths, drawn) {
   let i = 0;
   const node = (n) => {
     const k = nodeKind(n);
     const out = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i++] ?? null };
     if (n.name !== void 0) out.name = n.name;
+    const look = out.path !== null && out.kind === "frame" ? drawn?.get(out.path) : void 0;
+    if (look) out.drawn = look;
     if (n.children && n.children.length) out.children = n.children.map(node);
     return out;
   };
   return node(spec);
+}
+function drawnButtons(root) {
+  const out = /* @__PURE__ */ new Map();
+  const walk = (e) => {
+    if (e.drawn && e.border) out.set(e.path, { ...e.drawn, computed: { widths: e.border.widths, color: e.border.color } });
+    for (const c of e.children) if (c.kind === "el") walk(c);
+  };
+  walk(root);
+  return out;
+}
+function drawnRows(tags, tree) {
+  const byPath2 = /* @__PURE__ */ new Map();
+  const walk = (n) => {
+    if (n.drawn && n.path !== null) byPath2.set(n.path, n.drawn);
+    for (const c of n.children || []) walk(c);
+  };
+  walk(tree);
+  return tags.flatMap((t) => {
+    const d = byPath2.get(t.path);
+    return d ? [{ nodeId: t.nodeId, ...d }] : [];
+  });
 }
 function captureOfRoot(name) {
   const m = /^([a-z0-9][a-z0-9._-]{0,79}) @(\d{3,4})$/i.exec(name);
@@ -7271,7 +7474,11 @@ function isPageMapNode(v) {
   if (!isJsonObject(v) || v.kind !== "frame" && v.kind !== "text" && v.kind !== "instance") return false;
   if (v.path !== null && typeof v.path !== "string") return false;
   if (v.name !== void 0 && typeof v.name !== "string") return false;
+  if (v.drawn !== void 0 && !isDrawnButton(v.drawn)) return false;
   return v.children === void 0 || Array.isArray(v.children) && v.children.every(isPageMapNode);
+}
+function isDrawnButton(v) {
+  return isJsonObject(v) && typeof v.width === "number" && typeof v.color === "string" && typeof v.radius === "number" && isJsonObject(v.computed) && typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
 }
 
 // design-to-code/capture-verify-run.ts
@@ -7337,7 +7544,8 @@ function verifyCapture(o) {
   if (!("doc" in m)) return fail(`cannot read the page map ${mapRel}: ${m.error}`);
   const map = m.doc;
   const tagging = tagsFor(root, map.tree);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags }, null, 1) + "\n");
+  const drawn = drawnRows(tagging.tags, map.tree);
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags, ...drawn.length ? { drawn } : {} }, null, 1) + "\n");
   const url = o.url ?? map.url;
   const bun = (script, args, timeoutMs) => runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
   const stopped = (step, p) => {
@@ -7369,7 +7577,7 @@ ${out}` : ""}`);
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
-  const compare = bun("verify-screen", ["--compare", expected, measured], SCRIPT_MS);
+  const compare = bun("verify-screen", ["--compare", expected, measured, ...drawn.length ? ["--drawn", tagsRel] : []], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
   const mDoc = readJson(path6.join(o.project, ...measured.split("/")), anyJson);
   const mNotes = "doc" in mDoc && isJsonObject(mDoc.doc) && Array.isArray(mDoc.doc.notes) ? mDoc.doc.notes.filter((n) => typeof n === "string") : [];
@@ -7776,12 +7984,25 @@ async function captureWidth(browser, width, o) {
     }
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
     const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
+    const buttons = els.filter((e) => /^(button|input)$/.test(e.tag) && !e.media).map((e) => e.path);
+    const drawn = /* @__PURE__ */ new Map();
+    if (buttons.length) {
+      const untouched = await within(page.evaluate(untouchedButtons, buttons), deadline, `reading which buttons the browser draws itself (${o.timeout} ms)`);
+      const looks = untouched.length ? await within(defaultLooks(browser, o.timeout).catch(() => null), deadline, `reading how the browser draws a button (${o.timeout} ms)`) : null;
+      let unread = 0;
+      for (const u of untouched) {
+        const look = looks?.get(u.key);
+        if (look) drawn.set(u.path, look);
+        else unread++;
+      }
+      if (unread) notes.push(`${unread} button(s) the browser draws itself in a way this could not read: written with their computed border, which is not what shows`);
+    }
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e) => byPathM.get(e.path)?.styles ?? {};
-    const faceOf = (drawn, stack, asked, slanted) => {
-      const face = drawn ? faceStyle(drawn.face) : { weight: null, italic: false };
+    const faceOf = (drawn2, stack, asked, slanted) => {
+      const face = drawn2 ? faceStyle(drawn2.face) : { weight: null, italic: false };
       return {
-        family: drawn ? drawn.family : firstFamily(stack),
+        family: drawn2 ? drawn2.family : firstFamily(stack),
         weight: face.weight !== null && face.weight >= Math.round(asked / 100) * 100 ? face.weight : asked,
         italic: face.italic || slanted
       };
@@ -7808,15 +8029,15 @@ async function captureWidth(browser, width, o) {
       const worded = (i) => st.parts.some((p) => p.font === i && /[\p{L}\p{N}]/u.test(p.text));
       const stack = str2(styleOf(e).fontFamily);
       if (!worded(void 0)) {
-        const words = st.fonts.find((f, i) => f.face && f.family === stack && worded(i)), drawn = words && ownDrawn.get(words);
-        Object.assign(own2, { weight: num2(styleOf(e).fontWeight, 400), italic: /italic|oblique/.test(e.fontStyle), ...drawn ? { family: drawn.family } : {} });
+        const words = st.fonts.find((f, i) => f.face && f.family === stack && worded(i)), drawn2 = words && ownDrawn.get(words);
+        Object.assign(own2, { weight: num2(styleOf(e).fontWeight, 400), italic: /italic|oblique/.test(e.fontStyle), ...drawn2 ? { family: drawn2.family } : {} });
       }
       let flat = false;
       const signs = (f, i) => {
-        const drawn = ownDrawn.get(f), face = drawn && faceStyle(drawn.face), slanted = /italic|oblique/.test(f.style);
-        if (!drawn || !face || f.family !== stack || worded(i) || drawn.family === own2.family) return false;
+        const drawn2 = ownDrawn.get(f), face = drawn2 && faceStyle(drawn2.face), slanted = /italic|oblique/.test(f.style);
+        if (!drawn2 || !face || f.family !== stack || worded(i) || drawn2.family === own2.family) return false;
         if ((face.weight ?? 0) >= Math.min(f.weight, 700) && (face.italic || !slanted)) return false;
-        if (!/emoji/i.test(drawn.family)) flat = true;
+        if (!/emoji/i.test(drawn2.family)) flat = true;
         return true;
       };
       const fonts = st.fonts.map((f, i) => ({
@@ -7860,6 +8081,7 @@ async function captureWidth(browser, width, o) {
       const s = styleOf(e);
       const radius = s.borderRadius;
       const border = borderOf(s);
+      const look = border ? drawn.get(e.path) : void 0;
       const dropped = e.dropped.filter((d) => !(d === "shadow" && border !== null && border.from === "box-shadow"));
       const el = {
         kind: "el",
@@ -7885,6 +8107,7 @@ async function captureWidth(browser, width, o) {
         padding: sides(s.padding),
         background: isRoot && o.root === null ? null : paint(s.backgroundColor),
         border,
+        ...look ? { drawn: look } : {},
         radius: typeof radius === "number" ? radius > 0 ? radius : null : Array.isArray(radius) ? sides(radius) : null,
         opacity: num2(s.opacity, 1),
         clip: e.clip,
@@ -8144,7 +8367,7 @@ ${USAGE}`);
       root: f.root ?? null,
       ready: readySel,
       viewport: { w: r.doc.width, h: height },
-      tree: pageMapTree(r.spec, r.paths)
+      tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root))
     };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
   });

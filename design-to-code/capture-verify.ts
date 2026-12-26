@@ -18,7 +18,9 @@
 // Pure: no filesystem, no browser.
 import type { IrNode } from "../bridge/src/doc-types.ts";
 import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
-import { isJsonObject } from "./types.ts";
+import type { DrawnLook } from "./capture-button.ts";
+import type { CapEl } from "./capture-spec.ts";
+import { isJsonObject, type MeasuredNode } from "./types.ts";
 
 export const PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
 
@@ -28,8 +30,15 @@ export interface PageMapNode {
   name?: string;
   /** the page path of the element it was made from (page-runtime.ts paths); null: no element of its own */
   path: string | null;
+  /** a button the browser draws itself: the border and corners the spec has, and the ones the page's computed style says */
+  drawn?: DrawnButton;
   children?: PageMapNode[];
 }
+/** What a button is drawn with (capture-button.ts), and `computed`, what its style says instead: the border's four sides, px,
+ *  its colour as the page gives it. */
+export interface DrawnButton extends DrawnLook { computed: { widths: [number, number, number, number]; color: string } }
+/** …of one layer of the written screen. */
+export interface DrawnRow extends DrawnButton { nodeId: string }
 /** `<name>@<width>.paths.json`: one width of a capture — the spec it goes with, how the page was opened, the spec's shape. */
 export interface PageMap {
   schema: typeof PAGE_MAP_SCHEMA;
@@ -48,17 +57,59 @@ export interface PageMap {
   tree: PageMapNode;
 }
 
-/** The page map's tree for a spec and its pre-order paths (capture-spec.ts CaptureResult.paths). */
-export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | null>): PageMapNode {
+/** The page map's tree for a spec and its pre-order paths (capture-spec.ts CaptureResult.paths); `drawn`: the buttons the
+ *  browser draws itself, by path. */
+export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | null>, drawn?: ReadonlyMap<string, DrawnButton>): PageMapNode {
   let i = 0;
   const node = (n: TreeNodeSpec): PageMapNode => {
     const k = nodeKind(n);
     const out: PageMapNode = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i++] ?? null };
     if (n.name !== undefined) out.name = n.name;
+    const look = out.path !== null && out.kind === "frame" ? drawn?.get(out.path) : undefined;
+    if (look) out.drawn = look;
     if (n.children && n.children.length) out.children = n.children.map(node);
     return out;
   };
   return node(spec);
+}
+
+/** The buttons of a capture the browser draws itself, by path. */
+export function drawnButtons(root: CapEl): Map<string, DrawnButton> {
+  const out = new Map<string, DrawnButton>();
+  const walk = (e: CapEl): void => {
+    if (e.drawn && e.border) out.set(e.path, { ...e.drawn, computed: { widths: e.border.widths, color: e.border.color } });
+    for (const c of e.children) if (c.kind === "el") walk(c);
+  };
+  walk(root);
+  return out;
+}
+
+/** The layers of the written screen paired with such a button (`tags`, from tagsFor), each with what it is drawn with. */
+export function drawnRows(tags: readonly Tag[], tree: PageMapNode): DrawnRow[] {
+  const byPath = new Map<string, DrawnButton>();
+  const walk = (n: PageMapNode): void => { if (n.drawn && n.path !== null) byPath.set(n.path, n.drawn); for (const c of n.children || []) walk(c); };
+  walk(tree);
+  return tags.flatMap((t) => { const d = byPath.get(t.path); return d ? [{ nodeId: t.nodeId, ...d }] : []; });
+}
+
+/**
+ * What the probe measured, with the border the browser draws on the buttons it draws itself (`rows`) in place of the
+ * computed one nobody sees: its width, colour and corners, and the padding that takes up the difference, as the capture
+ * writes it. Only where the page still says what it said at the capture: a button given a border since is compared as
+ * measured. `nodes` is not changed; `count` says how many rows are.
+ */
+export function measuredAsDrawn(nodes: readonly MeasuredNode[], rows: readonly DrawnRow[]): { nodes: MeasuredNode[]; count: number } {
+  const byId = new Map(rows.map((r) => [r.nodeId, r]));
+  let count = 0;
+  const out = nodes.map((n): MeasuredNode => {
+    const d = byId.get(n.nodeId), s = n.styles;
+    if (!d || !s || n.matchedBy !== "tag" || s.strokeFrom !== "border" || s.borderColor !== d.computed.color) return n;
+    if (JSON.stringify(s.borderWidths) !== JSON.stringify(d.computed.widths) || (s.borderRadius ?? 0) !== 0) return n;
+    count++;
+    const padding = s.padding?.map((p, i) => (p === null ? null : Math.round((p + (d.computed.widths[i] ?? 0) - d.width) * 100) / 100));
+    return { ...n, styles: { ...s, ...(padding ? { padding } : {}), borderWidths: [d.width, d.width, d.width, d.width], borderWidth: d.width, borderColor: d.width > 0 ? d.color : null, borderRadius: d.radius } };
+  });
+  return { nodes: out, count };
 }
 
 /** The capture a written root came from, by the name the capture gave it (`<name> @<width>`); null for any other name. */
@@ -128,5 +179,14 @@ function isPageMapNode(v: unknown): v is PageMapNode {
   if (!isJsonObject(v) || (v.kind !== "frame" && v.kind !== "text" && v.kind !== "instance")) return false;
   if (v.path !== null && typeof v.path !== "string") return false;
   if (v.name !== undefined && typeof v.name !== "string") return false;
+  if (v.drawn !== undefined && !isDrawnButton(v.drawn)) return false;
   return v.children === undefined || (Array.isArray(v.children) && v.children.every(isPageMapNode));
+}
+function isDrawnButton(v: unknown): v is DrawnButton {
+  return isJsonObject(v) && typeof v.width === "number" && typeof v.color === "string" && typeof v.radius === "number" && isJsonObject(v.computed) &&
+    typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
+}
+/** The tags file of a capture check (capture-verify-run.ts), as `verify-screen --compare --drawn` reads it. */
+export function isDrawnFile(v: unknown): v is { drawn: DrawnRow[] } {
+  return isJsonObject(v) && Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r));
 }

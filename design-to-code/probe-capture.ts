@@ -10,7 +10,7 @@
 // runtime, window.__dt (page-runtime.ts, installed by the init script). The DOM is typed by page-dom.ts (types only).
 // test/capture-page.test.ts runs it in a real chromium against a fixture page.
 
-import type { PageDocument, PageElement, PageNode, PageRange, PageRect, PageSheet, PageStyle, PageWindow } from "./page-dom.ts";
+import type { PageDocument, PageElement, PageNode, PageRange, PageRect, PageShadowRoot, PageSheet, PageStyle, PageWindow } from "./page-dom.ts";
 
 declare const document: PageDocument;
 declare const window: PageWindow;
@@ -1398,4 +1398,67 @@ export function showAlone(arg: { path: string; alone: boolean }): boolean {
     else e.style.setProperty("visibility", "hidden", "important");
   }
   return true;
+}
+
+/** In the page: the computed colours that tell a default button's looks apart (enabled, disabled, light, dark) — of the
+ *  page's first button. SELF-CONTAINED. */
+export function lookKey(_: null): string | null {
+  const b = document.querySelector("button");
+  if (!b) return null;
+  const s = getComputedStyle(b);
+  return s.getPropertyValue("background-color") + "|" + s.getPropertyValue("border-top-color");
+}
+
+/** In the page: which of these elements are buttons the browser draws itself — `appearance` on, and no border, background
+ *  or corner radius from the page — each with its colours as lookKey gives them. Chromium drops its own drawing as soon as
+ *  the page sets any one of those, even to the value the button had, which the computed style does not show. So a rule
+ *  that sets them all to something else goes in where every rule of the page wins over it, the first cascade layer: what
+ *  then stays as it was, the page set. The rule is gone again before this returns. SELF-CONTAINED. */
+export function untouchedButtons(paths: string[]): Array<{ path: string; key: string }> {
+  const edges = ["top", "right", "bottom", "left"].flatMap((s) => ["color", "style", "width"].map((p) => `border-${s}-${p}`));
+  const props = [...edges, ...["source", "slice", "width", "outset", "repeat"].map((p) => "border-image-" + p),
+    ...["top-left", "top-right", "bottom-right", "bottom-left"].map((c) => `border-${c}-radius`),
+    ...["color", "image", "position-x", "position-y", "size", "repeat", "attachment", "origin", "clip"].map((p) => "background-" + p)];
+  const read = (e: PageElement): string[] => { const s = getComputedStyle(e); return props.map((p) => s.getPropertyValue(p)); };
+  // where the page's weakest rules for an element are: the shadow root of the last slot it is shown in, else its own root
+  const scopeOf = (e: PageElement): PageElement | PageShadowRoot => {
+    let last: PageElement = e;
+    for (let s = e.assignedSlot; s; s = s.assignedSlot) last = s;
+    const root = last.getRootNode?.();
+    return root && root.host && root.host.shadowRoot ? root.host.shadowRoot : document.querySelector("head") || document.documentElement;
+  };
+  const asked: Array<{ path: string; e: PageElement; key: string; was: string[] }> = [];
+  for (const path of paths) {
+    const e = window.__dt.find(path);
+    if (!e || !(e.tagName.toLowerCase() === "button" || (e.tagName.toLowerCase() === "input" && /^(button|submit|reset)$/.test(e.type || "")))) continue;
+    const s = getComputedStyle(e);
+    if (s.getPropertyValue("appearance").trim() === "none") continue;
+    asked.push({ path, e, key: s.getPropertyValue("background-color") + "|" + s.getPropertyValue("border-top-color"), was: read(e) });
+  }
+  if (!asked.length) return [];
+  // an attribute no page has
+  const mark = "data-dt-button-" + Math.random().toString(36).slice(2);
+  const at = `[${mark}],::slotted([${mark}])`;
+  // still: a page's own transition would keep the old values for a moment, and run again when the rule goes
+  const rules = [`@layer{${at}{transition:none!important}}`,
+    `@layer{${at}{border:7px dotted rgb(1,2,3);border-image:linear-gradient(red,red) 7/7px/7px round;border-radius:7px;` +
+      "background:linear-gradient(red,red) 7px 7px/7px 7px round fixed content-box content-box rgb(1,2,3)}}"];
+  const styles: PageElement[] = [];
+  try {
+    for (const a of asked) a.e.setAttribute(mark, "");
+    for (const scope of new Set(asked.map((a) => scopeOf(a.e)))) {
+      const style = document.createElement("style");
+      styles.push(style);
+      scope.prepend(style);
+      // by CSSOM: a page's CSP can block a <style>'s text
+      if (style.sheet) for (const r of [...rules].reverse()) style.sheet.insertRule(r, 0);
+    }
+    const untouched = asked.filter((a) => { const now = read(a.e); return now.every((v, i) => v !== a.was[i]); });
+    for (const s of styles) if (s.sheet) s.sheet.deleteRule(1);
+    for (const a of asked) read(a.e);
+    return untouched.map(({ path, key }) => ({ path, key }));
+  } finally {
+    for (const s of styles) s.remove();
+    for (const a of asked) a.e.removeAttribute(mark);
+  }
 }

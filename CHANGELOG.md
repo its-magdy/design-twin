@@ -314,6 +314,9 @@ list of merged PRs.
   - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
+  - A button the page gives no border, background or corners of its own has the thin grey border and the slightly rounded
+    corners the browser draws. It came out with a 2 px black border and square corners. A border the page sets is written
+    as before, and `capture-page --verify` compares such a button with what the browser draws.
   - A very long text right after a block or an icon, such as a log of thousands of lines, no longer takes the page read
     past `--timeout`, which exported nothing. An 8,500-line log that took over 30 seconds is read in about one. One that stays
     beside an icon through CSS columns is still slow.

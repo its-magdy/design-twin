@@ -18,7 +18,7 @@ import { siblingScript } from "./cli-args.ts";
 import { screenRoots } from "./export-shape.ts";
 import { runSync, type ProcResult } from "./proc.ts";
 import { isJsonObject } from "./types.ts";
-import { captureOfRoot, isPageMap, tagsFor } from "./capture-verify.ts";
+import { captureOfRoot, drawnRows, isPageMap, tagsFor } from "./capture-verify.ts";
 
 export interface VerifyCaptureOptions {
   project: string;
@@ -73,7 +73,9 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
   if (!("doc" in m)) return fail(`cannot read the page map ${mapRel}: ${m.error}`);
   const map = m.doc;
   const tagging = tagsFor(root, map.tree);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags }, null, 1) + "\n");
+  // the buttons the browser draws itself: compared with what it draws, as captured, not with their computed border
+  const drawn = drawnRows(tagging.tags, map.tree);
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags, ...(drawn.length ? { drawn } : {}) }, null, 1) + "\n");
   const url = o.url ?? map.url;
 
   const bun = (script: string, args: string[], timeoutMs: number): ProcResult =>
@@ -93,7 +95,7 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
-  const compare = bun("verify-screen", ["--compare", expected, measured], SCRIPT_MS);
+  const compare = bun("verify-screen", ["--compare", expected, measured, ...(drawn.length ? ["--drawn", tagsRel] : [])], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
 
   // paths of the page map that name no element on the page now (the page changed since the capture): those layers

@@ -40,6 +40,7 @@ export interface PageNode {
 export interface PageSheet { replaceSync(text: string): void }
 /** an open shadow root */
 export interface PageShadowRoot {
+  prepend(node: PageElement): void;
   activeElement: PageElement | null;
   children: ArrayLike<PageElement>;
   childNodes: ArrayLike<PageNode>;
@@ -122,6 +123,8 @@ export interface PageElement extends PageNode {
   scrollIntoView(opts?: PageScrollIntoView): void;
   prepend(node: PageElement): void;
   remove(): void;
+  /** a <style>'s sheet (probe-capture.ts untouchedButtons) */
+  sheet?: { insertRule(text: string, at: number): number; deleteRule(at: number): void } | null;
 }
 export interface PageRange {
   selectNodeContents(node: PageNode): void;
