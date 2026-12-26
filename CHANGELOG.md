@@ -70,6 +70,9 @@ list of merged PRs.
   that one brand sets to its base value and another changes goes into the table of the one that changes it. The files
   are longer, so a very large one with many brands can pass the 20,000 declarations a seed reads. CSS you wrote
   yourself is read as before.
+- `drift-lint` and `map-validate` refuse an extra argument by name, and check nothing. They ignored it before, so a
+  screen given without `--screen`, or a second file after one `--catalog`, was left out without a word. `drift-lint`
+  exits 2 and `map-validate` exits 1, as for their other usage mistakes. Repeat `--screen` or `--catalog` for each file.
 - The plugin window no longer offers Cancel while an agent's edits are being applied. A write cannot be stopped partway,
   and clicking it made the window say "Export cancelled — nothing was delivered." although the edits were in the file.
   The window now keeps saying what the write did. Update the Figma plugin.

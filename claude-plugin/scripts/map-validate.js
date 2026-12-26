@@ -171,6 +171,18 @@ var shellQuote = (p) => /["$`\\!]/.test(p) ? `'${p.replaceAll("'", `'\\''`)}'` :
 var SCRIPT_RUNNER = "bun --no-install --no-env-file";
 var siblingScript = (name) => path.join(path.dirname(SELF), name + path.extname(SELF));
 var scriptCmd = (name) => `${SCRIPT_RUNNER} ${shellQuote(siblingScript(name))}`;
+function cliArity(tool, positionals, min, max, usage) {
+  if (positionals.length < min) {
+    console.error(usage);
+    return false;
+  }
+  if (positionals.length > max) {
+    console.error(`${tool}: unexpected argument ${positionals.slice(max).join(", ")}
+${usage}`);
+    return false;
+  }
+  return true;
+}
 
 // bridge/src/read-json.ts
 import fs from "node:fs";
@@ -382,6 +394,11 @@ function main(argv) {
 ` : "") + USAGE);
     return 1;
   }
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(USAGE);
+    return 0;
+  }
+  if (!cliArity("map-validate", argv, 1, 1, USAGE)) return 1;
   const res = validateMap(readJsonFile(file, "component map"));
   if (res.ok) {
     console.log("map valid");
