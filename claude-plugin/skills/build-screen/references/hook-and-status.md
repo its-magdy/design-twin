@@ -57,12 +57,15 @@ profiles — no `data-dt-node` tag in any plan's files, and a hand edit of `veri
 The rest warns: merged Figma tokens, missing a11y/coverage evidence, tag coverage below 50%, `[16px]` where a token
 exists, a `reused` module nothing that renders the screen imports, a colour `codeToken` declared nowhere (looked
 for in every plan's files and in the project's `.css`, Sass, Less and Stylus files, `src/design/` included but not
-Design Twin's own `design/`; a name Sass or Less puts together, `--color-#{$name}`, counts when the name is written in the map, list, variable or mixin
-call that feeds it; the warning says when a built name it cannot follow may make the token: look in the compiled CSS; skipped when the
+Design Twin's own `design/`; skipped when the
 project has a `tailwind.config.*` — Tailwind v3 colours live there), a no-token row (`codeToken: null`/`MISSING`) without a `decision` ("no token exists, kept as a one-off literal" is complete), header gaps, a
 deviation without `{nodeId, field, designed, built, reason}` or one that says a node was left out while the plan
 still reuses or anchors it, and an `auditGate` whose `overridden` misses a current blocker id or whose `reason` is
 empty.
+
+A colour token whose name Sass or Less puts together (`--color-#{$name}`, `--color-@{name}`) counts as declared when the
+name is written in the map, list, variable or mixin call that feeds it. When a put-together name only has the token's
+shape, the warning adds it: look in the compiled CSS before you add an alias.
 
 A resolved value that must stay literal goes in `allowedLiterals`: `{"value": "#5B5FC7", "reason": "…"}` (exact
 string as the block names it, alpha included, in any letter case; another spelling of the colour needs its own entry, unless the value is the

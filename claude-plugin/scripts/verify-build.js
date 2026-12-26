@@ -2872,7 +2872,7 @@ function braced(text) {
   lines.forEach((line, i) => {
     const indentOf2 = (l) => (l ?? "").search(/\S|$/);
     const indent = indentOf2(line), next = indentOf2(lines[i + 1]);
-    out += line;
+    out += depth ? line : line.replace(/^(\s*)=\s*(?=[\w-])/, "$1@mixin ").replace(/^(\s*)\+\s*(?=[\w-])/, "$1@include ");
     for (const c of withoutStrings(line)) depth = Math.max(0, depth + (c === "(" ? 1 : c === ")" ? -1 : 0));
     if (depth) {
       out += "\n";
@@ -2913,6 +2913,40 @@ function argumentsAt(text, open) {
   return byLess.length > 1 ? byLess : splitTop(inside2, ",");
 }
 var ASSIGNED = /^\s*([$@][\w-]+)\s*:([^]*)$/;
+function readValue(text, level) {
+  const all = [], keys = [], variables = [];
+  const stack = [];
+  let depth = 0, calls = false, keyed = false;
+  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}]/g)) {
+    const t = m[0], end = m.index + t.length;
+    if (t === ")" || t === "}") {
+      if (stack.pop()?.map) depth--;
+      continue;
+    }
+    if (t === "(" || t.endsWith("{")) {
+      const call = t === "(" && /[\w-]/.test(text.charAt(m.index - 1)), map = !call && t.length === 1;
+      const get = call && /\bmap[.-]get$/.test(text.slice(Math.max(0, m.index - 8), m.index));
+      calls ||= call;
+      stack.push({ map, skip: get ? argumentsAt(text, m.index).length - 1 : 0 });
+      if (map) depth++;
+      continue;
+    }
+    const isKey = /^\}?["']?\s*:/.test(text.slice(end, end + 20));
+    if (/^[$@]/.test(t)) {
+      const down = stack.reduce((n, b) => n + b.skip, 0) + (text.charAt(end) === "[" ? 1 : 0);
+      if (level === 0) variables.push({ name: varName(t), level: 0 });
+      else if (isKey) {
+        if (depth === level && !/^@\w/.test(t)) variables.push({ name: varName(t), level: 0 });
+      } else if (level > depth) variables.push({ name: varName(t), level: level - depth + down });
+      continue;
+    }
+    const word = t.replace(/^(?:""|'')$/, "").toLowerCase();
+    all.push(word);
+    keyed ||= isKey;
+    if (isKey && depth === level) keys.push(word);
+  }
+  return { words: level === 0 || !keyed && !calls ? all : keys, variables };
+}
 function statementsOf(text, visit) {
   const bare = withoutStrings(text);
   const stack = [{ from: 0, parens: 0, heads: [], map: false }];
@@ -2967,49 +3001,51 @@ function builtCustomProps(files) {
     const loop = /^\s*@each\s+([^]*?)\s+in\s([^]*)$/.exec(head);
     if (loop) {
       const at2 = variablesIn(loop[1] ?? "").indexOf(variable);
-      return at2 < 0 ? null : [{ text: loop[2] ?? "", heads: outer, keys: at2 === 0 && (loop[1] ?? "").includes(",") }];
+      if (at2 < 0) return null;
+      const list = { text: loop[2] ?? "", heads: outer };
+      return [(loop[1] ?? "").includes(",") ? { ...list, of: at2 === 0 ? "key" : "value" } : list];
     }
     const count = /^\s*@for\s+(\$[\w-]+)\s+from\s+(\d+)\s+(through|to)\s+(\d+)\s*$/.exec(head);
     if (count) {
       if (varName(count[1] ?? "") !== variable) return null;
       const a = Number(count[2]), b = Number(count[4]), step = a <= b ? 1 : -1, n = Math.min(1e3, Math.abs(b - a) + (count[3] === "through" ? 1 : 0));
-      return [{ text: Array.from({ length: n }, (_, i) => a + i * step).join(" "), heads: [], keys: false }];
+      return [{ text: Array.from({ length: n }, (_, i) => a + i * step).join(" "), heads: [] }];
     }
     const each = /^\s*each\s*\(/.exec(head);
     if (each) {
       const [list = "", ...rest] = argumentsAt(head, each[0].length - 1), named = variablesIn(rest.join());
       const at2 = (named.length ? named : ["@value", "@key", "@index"]).indexOf(variable);
-      return at2 < 0 ? null : at2 === 2 ? [] : [{ text: list, heads: outer, keys: at2 === 1 }];
+      return at2 < 0 ? null : at2 === 2 ? [] : [{ text: list, heads: outer, of: at2 === 1 ? "key" : "value" }];
     }
     const mixin = /^\s*(?:@mixin\s+|[.#])([\w-]+)\s*\(/.exec(head);
     if (!mixin) return null;
     const params = argumentsAt(head, mixin[0].length - 1), at = params.findIndex((p) => variablesIn(p)[0] === variable);
     if (at < 0) return null;
-    const param = params[at] ?? "", out = [{ text: ASSIGNED.exec(param)?.[2] ?? "", heads: outer, keys: false }];
+    const param = params[at] ?? "", out = [{ text: ASSIGNED.exec(param)?.[2] ?? "", heads: outer }];
     for (const call of calls.get((mixin[1] ?? "").toLowerCase()) ?? []) {
       const given = argumentsAt(call.text, 0), named = given.map((a) => ASSIGNED.exec(a)).find((m) => m?.[1] !== void 0 && varName(m[1]) === variable);
       const positional = (param.includes("...") ? given.slice(at) : given.slice(at, at + 1)).filter((a) => !ASSIGNED.test(a));
-      for (const text of named ? [named[2] ?? ""] : positional) out.push({ text, heads: call.heads, keys: false });
+      for (const text of named ? [named[2] ?? ""] : positional) out.push({ text, heads: call.heads });
     }
     return out;
   };
   const wordsOf = (hole, around) => {
     const words = /* @__PURE__ */ new Set(), seen = /* @__PURE__ */ new Map();
-    const queue = [{ text: hole.startsWith("@") ? hole : hole.slice(2, -1), heads: around, keys: false }];
+    const queue = [{ text: hole.startsWith("@") ? hole : hole.slice(2, -1), heads: around, level: 0 }];
     for (let q = queue.pop(); q; q = queue.pop()) {
-      const keys = q.keys || /\bmap[.-]keys\(/.test(q.text), found = [], keyed = [];
-      for (const m of q.text.matchAll(/""|''|(?<![\w$@.#!{-])[\w-]{1,200}(?![\w(.-])/g)) {
-        const word = m[0].replace(/^(?:""|'')$/, "").toLowerCase();
-        (/^["']?\s*:/.test(q.text.slice(m.index + m[0].length, m.index + m[0].length + 20)) ? keyed : found).push(word);
-      }
-      for (const w of keys && keyed.length ? keyed : [...found, ...keyed]) words.add(w);
-      for (const v of variablesIn(q.text)) {
-        const asked = getOrInit(seen, q.heads, () => /* @__PURE__ */ new Set()), id = `${v}${keys ? ":" : ""}`;
+      const level = q.level || (/\bmap[.-]keys\(/.test(q.text) ? 1 : 0), read2 = readValue(q.text, level);
+      for (const w of read2.words) words.add(w);
+      for (const v of read2.variables) {
+        const asked = getOrInit(seen, q.heads, () => /* @__PURE__ */ new Set()), id = `${v.name}:${v.level}`;
         if (asked.has(id)) continue;
         asked.add(id);
         let from = null;
-        for (let i = q.heads.length - 1; i >= 0 && !from; i--) from = boundBy(q.heads[i] ?? "", v, q.heads.slice(0, i));
-        for (const s of from ?? values.get(v) ?? []) queue.push({ text: s.text, heads: s.heads, keys: keys || "keys" in s && s.keys === true });
+        for (let i = q.heads.length - 1; i >= 0 && !from; i--) from = boundBy(q.heads[i] ?? "", v.name, q.heads.slice(0, i));
+        if (!from) {
+          for (const s of values.get(v.name) ?? []) queue.push({ ...s, level: v.level });
+          continue;
+        }
+        for (const s of from) queue.push({ text: s.text, heads: s.heads, level: s.of === "key" ? 1 : s.of === "value" && v.level ? v.level + 1 : v.level });
       }
     }
     const times = /^#\{\s*\$[\w-]+\s*\*\s*(\d+)\s*\}$/.exec(hole)?.[1];

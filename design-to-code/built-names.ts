@@ -1,7 +1,7 @@
 // built-names.ts — custom properties whose name Sass or Less puts together (`--color-#{$name}`, `--color-@{name}`): which
 // names such a declaration can make. No compiler: a hole stands for a word WRITTEN in what feeds its variable — the
 // map or list of the loop around it, the arguments its mixin is called with, or the variable's own value, followed through
-// other variables. What only running the code would tell (a function's result, joined strings, a Less counter) is not known.
+// other variables. Same-named variables of two files, and all calls of one mixin, are read together. What only running the code would tell (a function's result, joined strings, a Less counter) is not known.
 import { extOf, isSourceFile, scanText, withoutStrings } from "./code-scanner.ts";
 import type { FileText } from "./code-scanner.ts";
 import { getOrInit } from "./map-util.ts";
@@ -17,6 +17,10 @@ export interface BuiltNames {
 
 type Heads = readonly string[]; // the heads of the blocks around a place, outermost first
 interface Source { text: string; heads: Heads }
+// What a loop gives its variable: a map's keys, its values, or the thing itself.
+interface Bound extends Source { of?: "key" | "value" }
+// `level` 0 asks for every word of the text; 1 for the keys of the map it is, 2 for those of the maps in that one, …
+interface Asked extends Source { level: number }
 interface Built extends BuiltName { parts: string[]; heads: Heads }
 
 const isPreprocessed = (rel: string): boolean => ["scss", "sass", "less"].includes(extOf(rel));
@@ -26,7 +30,7 @@ const varName = (v: string): string => (v.startsWith("$") ? v.replace(/_/g, "-")
 const VARIABLE = /(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)/g;
 const variablesIn = (text: string): string[] => (text.match(VARIABLE) ?? []).map(varName);
 
-// Indented Sass with the braces and semicolons it leaves out. An open bracket carries a line on.
+// Indented Sass as SCSS: with the braces and semicolons it leaves out, and `=tok(…)`, `+tok(…)` spelled out. An open bracket carries a line on.
 function braced(text: string): string {
   const lines = text.split("\n").filter((l) => l.trim());
   const open: number[] = [];
@@ -34,7 +38,7 @@ function braced(text: string): string {
   lines.forEach((line, i) => {
     const indentOf = (l: string | undefined): number => (l ?? "").search(/\S|$/);
     const indent = indentOf(line), next = indentOf(lines[i + 1]);
-    out += line;
+    out += depth ? line : line.replace(/^(\s*)=\s*(?=[\w-])/, "$1@mixin ").replace(/^(\s*)\+\s*(?=[\w-])/, "$1@include ");
     for (const c of withoutStrings(line)) depth = Math.max(0, depth + (c === "(" ? 1 : c === ")" ? -1 : 0));
     if (depth) { out += "\n"; return; }
     if (next > indent) { out += " {\n"; open.push(indent); return; }
@@ -65,6 +69,39 @@ function argumentsAt(text: string, open: number): string[] {
   return byLess.length > 1 ? byLess : splitTop(inside, ",");
 }
 const ASSIGNED = /^\s*([$@][\w-]+)\s*:([^]*)$/;
+
+// The words of a value that answer `level` (see Asked), and the variables to follow, each with the level to ask of it.
+function readValue(text: string, level: number): { words: string[]; variables: Array<{ name: string; level: number }> } {
+  const all: string[] = [], keys: string[] = [], variables: Array<{ name: string; level: number }> = [];
+  const stack: Array<{ map: boolean; skip: number }> = []; // the open brackets; `skip`: the levels `map.get($m, a, b)` goes down
+  let depth = 0, calls = false, keyed = false;
+  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}]/g)) {
+    const t = m[0], end = m.index + t.length;
+    if (t === ")" || t === "}") { if (stack.pop()?.map) depth--; continue; }
+    if (t === "(" || t.endsWith("{")) {
+      const call = t === "(" && /[\w-]/.test(text.charAt(m.index - 1)), map = !call && t.length === 1;
+      const get = call && /\bmap[.-]get$/.test(text.slice(Math.max(0, m.index - 8), m.index));
+      calls ||= call;
+      stack.push({ map, skip: get ? argumentsAt(text, m.index).length - 1 : 0 });
+      if (map) depth++;
+      continue;
+    }
+    const isKey = /^\}?["']?\s*:/.test(text.slice(end, end + 20));
+    if (/^[$@]/.test(t)) {
+      const down = stack.reduce((n, b) => n + b.skip, 0) + (text.charAt(end) === "[" ? 1 : 0); // Less: `@themes[light]`
+      if (level === 0) variables.push({ name: varName(t), level: 0 });
+      else if (isKey) { if (depth === level && !/^@\w/.test(t)) variables.push({ name: varName(t), level: 0 }); }
+      else if (level > depth) variables.push({ name: varName(t), level: level - depth + down });
+      continue;
+    }
+    const word = t.replace(/^(?:""|'')$/, "").toLowerCase();
+    all.push(word);
+    keyed ||= isKey;
+    if (isKey && depth === level) keys.push(word);
+  }
+  // a list of pairs, `(brand, #123), (accent, #456)`, has no keys: every word in it counts
+  return { words: level === 0 || (!keyed && !calls) ? all : keys, variables };
+}
 
 // One file, read once: every statement (up to its `;`) and block head, each with the heads around it.
 function statementsOf(text: string, visit: (statement: string, heads: Heads, body: boolean) => void): void {
@@ -116,34 +153,36 @@ export function builtCustomProps(files: readonly FileText[]): BuiltNames {
     });
   }
 
-  // What the block `head` gives the variable: null when it does not bind it. `keys`: a map's keys only.
-  const boundBy = (head: string, variable: string, outer: Heads): Array<Source & { keys: boolean }> | null => {
+  // What the block `head` gives the variable: null when it does not bind it.
+  const boundBy = (head: string, variable: string, outer: Heads): Bound[] | null => {
     const loop = /^\s*@each\s+([^]*?)\s+in\s([^]*)$/.exec(head);
     if (loop) {
       const at = variablesIn(loop[1] ?? "").indexOf(variable);
-      return at < 0 ? null : [{ text: loop[2] ?? "", heads: outer, keys: at === 0 && (loop[1] ?? "").includes(",") }];
+      if (at < 0) return null;
+      const list: Source = { text: loop[2] ?? "", heads: outer };
+      return [(loop[1] ?? "").includes(",") ? { ...list, of: at === 0 ? "key" : "value" } : list];
     }
     const count = /^\s*@for\s+(\$[\w-]+)\s+from\s+(\d+)\s+(through|to)\s+(\d+)\s*$/.exec(head);
     if (count) {
       if (varName(count[1] ?? "") !== variable) return null;
       const a = Number(count[2]), b = Number(count[4]), step = a <= b ? 1 : -1, n = Math.min(1000, Math.abs(b - a) + (count[3] === "through" ? 1 : 0));
-      return [{ text: Array.from({ length: n }, (_, i) => a + i * step).join(" "), heads: [], keys: false }];
+      return [{ text: Array.from({ length: n }, (_, i) => a + i * step).join(" "), heads: [] }];
     }
     const each = /^\s*each\s*\(/.exec(head);
     if (each) {
       const [list = "", ...rest] = argumentsAt(head, each[0].length - 1), named = variablesIn(rest.join());
       const at = (named.length ? named : ["@value", "@key", "@index"]).indexOf(variable);
-      return at < 0 ? null : at === 2 ? [] : [{ text: list, heads: outer, keys: at === 1 }];
+      return at < 0 ? null : at === 2 ? [] : [{ text: list, heads: outer, of: at === 1 ? "key" : "value" }];
     }
     const mixin = /^\s*(?:@mixin\s+|[.#])([\w-]+)\s*\(/.exec(head);
     if (!mixin) return null;
     const params = argumentsAt(head, mixin[0].length - 1), at = params.findIndex((p) => variablesIn(p)[0] === variable);
     if (at < 0) return null;
-    const param = params[at] ?? "", out = [{ text: ASSIGNED.exec(param)?.[2] ?? "", heads: outer, keys: false }];
+    const param = params[at] ?? "", out: Bound[] = [{ text: ASSIGNED.exec(param)?.[2] ?? "", heads: outer }];
     for (const call of calls.get((mixin[1] ?? "").toLowerCase()) ?? []) {
       const given = argumentsAt(call.text, 0), named = given.map((a) => ASSIGNED.exec(a)).find((m) => m?.[1] !== undefined && varName(m[1]) === variable);
       const positional = (param.includes("...") ? given.slice(at) : given.slice(at, at + 1)).filter((a) => !ASSIGNED.test(a));
-      for (const text of named ? [named[2] ?? ""] : positional) out.push({ text, heads: call.heads, keys: false });
+      for (const text of named ? [named[2] ?? ""] : positional) out.push({ text, heads: call.heads });
     }
     return out;
   };
@@ -151,21 +190,18 @@ export function builtCustomProps(files: readonly FileText[]): BuiltNames {
   // Every word that can stand in `hole`, lower-cased ("" for an empty string).
   const wordsOf = (hole: string, around: Heads): Set<string> => {
     const words = new Set<string>(), seen = new Map<Heads, Set<string>>();
-    const queue: Array<Source & { keys: boolean }> = [{ text: hole.startsWith("@") ? hole : hole.slice(2, -1), heads: around, keys: false }];
+    const queue: Asked[] = [{ text: hole.startsWith("@") ? hole : hole.slice(2, -1), heads: around, level: 0 }];
     for (let q = queue.pop(); q; q = queue.pop()) {
-      const keys = q.keys || /\bmap[.-]keys\(/.test(q.text), found: string[] = [], keyed: string[] = [];
-      for (const m of q.text.matchAll(/""|''|(?<![\w$@.#!{-])[\w-]{1,200}(?![\w(.-])/g)) {
-        const word = m[0].replace(/^(?:""|'')$/, "").toLowerCase();
-        (/^["']?\s*:/.test(q.text.slice(m.index + m[0].length, m.index + m[0].length + 20)) ? keyed : found).push(word);
-      }
-      for (const w of keys && keyed.length ? keyed : [...found, ...keyed]) words.add(w);
-      for (const v of variablesIn(q.text)) {
-        const asked = getOrInit(seen, q.heads, () => new Set<string>()), id = `${v}${keys ? ":" : ""}`;
+      const level = q.level || (/\bmap[.-]keys\(/.test(q.text) ? 1 : 0), read = readValue(q.text, level);
+      for (const w of read.words) words.add(w);
+      for (const v of read.variables) {
+        const asked = getOrInit(seen, q.heads, () => new Set<string>()), id = `${v.name}:${v.level}`;
         if (asked.has(id)) continue;
         asked.add(id);
-        let from: Array<Source & { keys: boolean }> | null = null;
-        for (let i = q.heads.length - 1; i >= 0 && !from; i--) from = boundBy(q.heads[i] ?? "", v, q.heads.slice(0, i));
-        for (const s of from ?? values.get(v) ?? []) queue.push({ text: s.text, heads: s.heads, keys: keys || ("keys" in s && s.keys === true) });
+        let from: Bound[] | null = null;
+        for (let i = q.heads.length - 1; i >= 0 && !from; i--) from = boundBy(q.heads[i] ?? "", v.name, q.heads.slice(0, i));
+        if (!from) { for (const s of values.get(v.name) ?? []) queue.push({ ...s, level: v.level }); continue; }
+        for (const s of from) queue.push({ text: s.text, heads: s.heads, level: s.of === "key" ? 1 : s.of === "value" && v.level ? v.level + 1 : v.level });
       }
     }
     const times = /^#\{\s*\$[\w-]+\s*\*\s*(\d+)\s*\}$/.exec(hole)?.[1]; // `#{$i * 100}`
