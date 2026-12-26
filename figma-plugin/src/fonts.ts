@@ -6,6 +6,7 @@
 // caller checks after it what it checks after any load: "Allow edits" turned off, or a layer changed by hand, partway
 // through a long batch is seen.
 // A font that is not available is still refused before a batch starts: resolving it loads each font it uses (patch.ts).
+// createText alone finds out at its own op, and the batch is put back.
 const PAUSE_MS = 100;
 
 const loaded = new Set<string>();
@@ -18,10 +19,10 @@ export function fontReady(f: FontName): boolean {
   const since = Date.now() - last;
   return loaded.has(keyOf(f)) && since >= 0 && since < PAUSE_MS;
 }
-/** Load `f`; false when it does not load. */
-export async function loadFontAgain(f: FontName): Promise<boolean> {
-  const ok = await figma.loadFontAsync(f).then(() => true, () => false);
-  last = Date.now();
-  if (ok) loaded.add(keyOf(f)); else loaded.delete(keyOf(f));
-  return ok;
+/** Load `f`; throws what Figma said when it does not load. */
+export async function loadFontOrThrow(f: FontName): Promise<void> {
+  try { await figma.loadFontAsync(f); } catch (e) { loaded.delete(keyOf(f)); throw e; } finally { last = Date.now(); }
+  loaded.add(keyOf(f));
 }
+/** Load `f`; false when it does not load. */
+export const loadFontAgain = (f: FontName): Promise<boolean> => loadFontOrThrow(f).then(() => true, () => false);

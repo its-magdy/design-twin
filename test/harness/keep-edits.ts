@@ -78,7 +78,7 @@ const timed = async <T>(w: World, go: () => Promise<T>, at: (n: number) => void 
   const real = Date.now, load = w.figma.loadFontAsync;
   let now = real(), loads = 0, own = 0;
   Date.now = () => (now += 10);
-  w.figma.loadFontAsync = async (f) => { loads++; if (/keepText|loadFontAgain/.test(new Error().stack ?? "")) await at(++own); return load?.(f); };
+  w.figma.loadFontAsync = async (f) => { loads++; if (/keepText|loadFontAgain|loadFontOrThrow/.test(new Error().stack ?? "")) await at(++own); return load?.(f); };
   try { const r = await go(); return { loads, own, r }; } finally { Date.now = real; if (load) w.figma.loadFontAsync = load; }
 };
 
@@ -2077,5 +2077,61 @@ export const cases: Case[] = [{
     keepsOldPaint(t);
     const r = await previewed(w, [rule("P", { runs: [{ text: "AB", font: { color: "#ff0000" } }, { text: "CD", font: { color: "#00ff00" } }] })], () => {});
     ok(`[KEEP] bound and half see-through again (${JSON.stringify(t.fills)}; ${String(r.r.error)})`, /"opacity":0.5/.test(was) && JSON.stringify((call(t, "getStyledTextSegments", ["fills"]) as Array<{ fills: unknown }>).map((s) => s.fills)) === "[" + was + "]");
+  },
+}, {
+  name: "createText loads a font once, not once a text; a font not loaded yet, one gone, and what happens partway are handled as before (#466)",
+  async run() {
+    const N = 40, REGULAR = { family: "Inter", style: "Regular" }, BOLD = { family: "Inter", style: "Bold" };
+    const start = async (): Promise<{ w: World; box: string }> => {
+      const w = await reviewed();
+      const made = await send(w, [{ op: "createFrame", name: "Box" }]);
+      if (!made.ok) throw new Error(made.error);
+      return { w, box: String(made.applied[0]?.id) };
+    };
+    const texts = (box: string, word = "New"): WriteOp[] => Array.from({ length: N }, (_, i) => ({ op: "createText", text: `${word} ${i}`, fontSize: 10 + i, fill: "#ff0000", parentId: box }));
+    const inBox = (w: World, box: string): readonly FakeNode[] => kids(w.scene.nodes[box]);
+    const right = (w: World, box: string, n = N): boolean => inBox(w, box).length === n && inBox(w, box).every((t, i) => t.characters === `New ${i}` && t.fontSize === 10 + i && hex(t) === "#ff0000" && JSON.stringify(t.fontName) === JSON.stringify(REGULAR));
+    const anyText = (w: World): number => w.alive().filter((n) => n.type === "TEXT").length;
+
+    // The fake refuses to set a text whose font is not loaded: the first text loads it, in a file where nothing has.
+    const a = await start(), had = anyText(a.w);
+    const all = await timed(a.w, () => send(a.w, texts(a.box)));
+    ok(`[CREATE-TEXT-FONTS] ${N} createText: every text right, the font loaded a few times, not once a text (${all.loads}; ${String(all.r.error)})`, all.r.ok && right(a.w, a.box) && all.loads > 0 && all.loads < N / 4);
+    ok(`[CREATE-TEXT-FONTS] …and still waited for as the time goes by, so Figma gets a turn (${all.own})`, all.own >= 3 && anyText(a.w) === had + N);
+
+    // Another font loaded just now is not this text's: each new font is loaded before its text is set.
+    const b = await start();
+    const make = b.w.figma.createText, load = b.w.figma.loadFontAsync;
+    if (!make || !load) throw new Error("the fake has no createText or loadFontAsync");
+    await load(BOLD); // so the fake lets the text have it; the plugin has not loaded it
+    let made = 0;
+    const asked: string[] = [];
+    b.w.figma.createText = () => { const t = make(); if (made++ % 2) t.fontName = BOLD; return t; };
+    b.w.figma.loadFontAsync = async (f) => { asked.push(f.style); return load(f); };
+    const two = await timed(b.w, () => send(b.w, texts(b.box)));
+    b.w.figma.createText = make; b.w.figma.loadFontAsync = load;
+    ok(`[CREATE-TEXT-FONTS] two fonts by turns: each is loaded, neither at every text (${asked.join(", ")}; ${String(two.r.error)})`, two.r.ok && asked.includes("Regular") && asked.includes("Bold") && two.loads < N / 4
+      && inBox(b.w, b.box).length === N && inBox(b.w, b.box).every((t, i) => (t.fontName as { style: string }).style === (i % 2 ? "Bold" : "Regular")));
+
+    // A font that does not load: Figma's own words, and no text left.
+    for (const at of [1, 3]) {
+      const c = await start(), before = anyText(c.w);
+      const gone = await timed(c.w, () => send(c.w, texts(c.box)), (n) => { if (n === at) throw new Error("The font could not be loaded"); });
+      ok(`[CREATE-TEXT-FONTS] the font does not load at wait ${at}: Figma's own error, every text taken back (${String(gone.r.error)})`,
+        !gone.r.ok && gone.own === at && (at === 1 ? gone.r.failedAt === 0 : Number(gone.r.failedAt) > 0) && /The font could not be loaded/.test(gone.r.error ?? "") && inBox(c.w, c.box).length === 0 && anyText(c.w) === before);
+      const again = await send(c.w, texts(c.box));
+      ok(`[CREATE-TEXT-FONTS] …and it is asked for again by the next write (${String(again.error)})`, again.ok && right(c.w, c.box));
+    }
+
+    // "Allow edits" cleared partway: the texts before it stay, and no empty one.
+    const d = await start(), beforeD = anyText(d.w);
+    let done = -1;
+    const off = await timed(d.w, () => send(d.w, texts(d.box)), async (n) => { if (n === 3) { done = inBox(d.w, d.box).length; await d.w.send({ type: "set-allow-edits", allowed: false }); } });
+    ok(`[CREATE-TEXT-FONTS] "Allow edits" cleared partway: it stops there, no empty text left (${done} of ${N}; ${String(off.r.error)})`, !off.r.ok && done > 0 && done < N && right(d.w, d.box, done) && anyText(d.w) === beforeD + done && /Allow edits/.test(off.r.error ?? ""));
+
+    // The frame deleted partway: seen at the next wait, and nothing is left on the page.
+    const e = await start(), beforeE = anyText(e.w);
+    const lost = await timed(e.w, () => send(e.w, texts(e.box)), (n) => { if (n === 3) call(e.w.scene.nodes[e.box], "remove"); });
+    ok(`[CREATE-TEXT-FONTS] the frame deleted partway: refused as missing, no text left (${String(lost.r.error)})`, !lost.r.ok && Number(lost.r.failedAt) > 0 && /not found/.test(lost.r.error ?? "") && anyText(e.w) === beforeE);
   },
 }];

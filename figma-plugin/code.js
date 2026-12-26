@@ -8806,13 +8806,18 @@
     const since = Date.now() - last2;
     return loaded.has(keyOf(f)) && since >= 0 && since < PAUSE_MS;
   }
-  async function loadFontAgain(f) {
-    const ok = await figma.loadFontAsync(f).then(() => true, () => false);
-    last2 = Date.now();
-    if (ok) loaded.add(keyOf(f));
-    else loaded.delete(keyOf(f));
-    return ok;
+  async function loadFontOrThrow(f) {
+    try {
+      await figma.loadFontAsync(f);
+    } catch (e) {
+      loaded.delete(keyOf(f));
+      throw e;
+    } finally {
+      last2 = Date.now();
+    }
+    loaded.add(keyOf(f));
   }
+  var loadFontAgain = (f) => loadFontOrThrow(f).then(() => true, () => false);
 
   // src/text-runs.ts
   var said = [];
@@ -22160,8 +22165,9 @@
         const t = figma.createText();
         const change = createdNode(t);
         changes.push(change);
+        const font = t.fontName;
         try {
-          await figma.loadFontAsync(t.fontName);
+          if (!fontReady(font)) await loadFontOrThrow(font);
         } catch (e) {
           if (editsAllowedNow()) {
             takeBack([t]);
