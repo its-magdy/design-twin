@@ -321,7 +321,7 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
   }
   if (r.reads.skipAssets && graphic) {
     // An icon frame or image at 0% opacity has no render to skip either: a normal pull's fails, and walks into the frame.
-    // Not a vector: its outlines stand in for that render, so it is a leaf there too. Nor a hidden one: a leaf in both.
+    // Not a vector: its outlines stand in for that render, so it stays a leaf. Nor a hidden one: a leaf in both.
     if (!isVector && !hidden && fadedOut(node)) {
       stats.assetsSkippedInvisible++;
       return undefined;

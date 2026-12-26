@@ -313,8 +313,8 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
 - **Assets and renders:** vector/image export rules are under **Assets** above. Invisible or zero-area vectors
   and zero-area icon frames are skipped before `exportAsync` and counted as `assetsSkippedInvisible`, not
   failures, and `--no-assets` asks this first too, so both pulls walk into the same layers. Figma refuses to
-  render a layer at 0% opacity (its own or a parent's), so `--no-assets` also walks into an icon frame there; a genuine export
-  failure falls back to `geometry {fills,strokes,w,h}` from `fillGeometry`/`strokeGeometry` (not
+  render a layer at 0% opacity (its own or a parent's), so `--no-assets` also walks into an icon frame there.
+  A genuine export failure falls back to `geometry {fills,strokes,w,h}` from `fillGeometry`/`strokeGeometry` (not
   `vectorPaths`, which Figma documents as incomplete); `isAsset` is OR'd into the icon heuristic. Image
   source bytes are exported once per hash (asset `kind:"source"`), and the image-fill PNG export uses
   `useAbsoluteBounds:true` so overhang is not clipped. `collectReference()` renders each top-level frame to a
