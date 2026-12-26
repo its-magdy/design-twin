@@ -23248,9 +23248,9 @@
 
   // src/announce.ts
   var NAME_CHECK_MS = 1e3;
-  var nameNow = () => {
+  var namesNow = () => {
     try {
-      return figma.root.name;
+      return { file: figma.root.name, page: figma.currentPage.name };
     } catch {
       return null;
     }
@@ -23259,17 +23259,17 @@
     let told = null;
     let watching = false;
     async function announce2() {
-      const name = nameNow();
+      const names = namesNow();
       const identity = await handleBridge("whoami", {});
-      told = name;
+      told = names;
       post4({ type: "identity", identity });
     }
     function watch2() {
       setTimeout(() => {
-        const name = nameNow();
-        const renamed = name !== null && name !== told;
-        (renamed ? announce2() : Promise.resolve()).catch((e) => {
-          console.error("[export] could not announce the file's new name:", e);
+        const names = namesNow();
+        const changed = names !== null && (names.file !== (told == null ? void 0 : told.file) || names.page !== told.page);
+        (changed ? announce2() : Promise.resolve()).catch((e) => {
+          console.error("[export] could not announce the file's new name or open page:", e);
         }).then(watch2, watch2);
       }, NAME_CHECK_MS);
     }

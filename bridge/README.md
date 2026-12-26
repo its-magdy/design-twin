@@ -673,7 +673,8 @@ dtwin --list-clients
 ```
 The bridge accepts **one connection per open Figma file**, so a design file and the library it draws
 on can both be connected. Each plugin announces itself on connect (and on every reconnect), and again
-within about a second when its file is renamed, so the listing shows what you can address:
+within about a second when its file is renamed or another page is opened, so the listing shows what you can address
+and the page that is open now:
 
 ```
 2 Figma files connected:
@@ -1106,7 +1107,7 @@ booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVi
 | Tool | Required | Optional | Returns |
 |---|---|---|---|
 | `figma_status` | — | — | connected files (`clients`), the export on disk (`snapshot`), the last export and write; with nothing connected, `setup` (the one-time plugin import steps) |
-| `figma_list_clients` | — | — | one row per connected file: `connId`, name, `fileKey`, open page |
+| `figma_list_clients` | — | — | one row per connected file: `connId`, name, `fileKey`, the page open now |
 | `figma_whoami` | — | — | one plugin's identity: `instanceId`, file and page, `editsAllowed` |
 | `figma_get_selection` | — | — | what is selected in Figma right now |
 | `figma_get_changes` | — | `since` (an earlier call's `cursor`) | what changed since the plugin started: `cursor`, `dropped`, `watching`, a `summary` (created / deleted / changed nodes and styles) and the records (see `--changes`) |
