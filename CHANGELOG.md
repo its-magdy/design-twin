@@ -224,7 +224,7 @@ list of merged PRs.
   `Brand (key 1a2b3c4d…) / Sun: 5 → 6`. It also no longer lists a change when only the order of the two brands differs.
   Reports for brands with different names do not change.
 - The change report prints a token value that only one side has as `Dark: 9 → —`, not `Dark: 9 → undefined`, when a mode
-  or a brand's override was added or removed.
+  or a brand's override was added or removed. A component or style that has no key or id shows `—` too.
 - A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
   first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
   result carries the same lines in `wrote.warnings`.

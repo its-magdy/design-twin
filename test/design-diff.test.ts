@@ -395,6 +395,8 @@ check("tokens: the same NAME in two collections is two tokens", (() => {
   is("0 is a value", doc({ Light: 8, Dark: 0 }), doc({ Light: 0 }), "- `gap` — Light: 8 → 0; Dark: 0 → —");
   is("false is a value", doc({ Light: true }), doc({ Light: false, Dark: false }), "- `gap` — Light: true → false; Dark: — → false");
   is("an empty string is a value", doc({ Light: "a", Dark: "" }), doc({ Light: "" }), "- `gap` — Light: a → ; Dark:  → —");
+  check("[one side] a component or a style with neither key nor id", markdown(diffCatalog({ components: [] }, { components: [{ name: "B", type: "COMPONENT" }] }), "x").includes("- **B** (COMPONENT, key `—`)")
+    && markdown(diffDocs({ styles: [] }, { styles: [{ name: "R" }] }), "x").includes("- **R** (key `—`)"));
   check("[one side] --json still leaves the missing side out", JSON.stringify(diffTokens(doc({ Light: 8, Dark: 9 }), doc({ Light: 8 })).changed[0]?.modes) === '[{"mode":"Dark","before":"9"}]');
 }
 check("tokens: a new MODE on a collection is reported", (() => {

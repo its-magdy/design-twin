@@ -1555,7 +1555,7 @@ function markdown(d, label) {
     return L.join("\n") + "\n";
   }
   if (d.kind === "catalog") {
-    const one = (c) => `- **${c.name}** (${c.type || "component"}, key \`${c.key || c.id}\`)`;
+    const one = (c) => `- **${c.name}** (${c.type || "component"}, key \`${c.key || c.id || "\u2014"}\`)`;
     L.push("_A catalog change affects every built screen that uses the component \u2014 check each `design/plan/*.json` `components[]`, not only the screen in hand._", "");
     if (d.changed.length) L.push("## Components changed", ...d.changed.flatMap((c) => [one(c), ...c.fields.map(line)]), "");
     if (d.added.length) L.push("## Components added", ...d.added.map(one), "");
@@ -1563,7 +1563,7 @@ function markdown(d, label) {
     return L.join("\n") + "\n";
   }
   if (d.kind === "styles") {
-    const one = (s2) => `- **${s2.name}** (key \`${s2.key || s2.id}\`)`;
+    const one = (s2) => `- **${s2.name}** (key \`${s2.key || s2.id || "\u2014"}\`)`;
     if (d.changed.length) L.push("## Styles changed", ...d.changed.flatMap((s2) => [one(s2), ...s2.fields.map(line)]), "");
     if (d.added.length) L.push("## Styles added", ...d.added.map(one), "");
     if (d.removed.length) L.push("## Styles removed", ...d.removed.map(one), "");
