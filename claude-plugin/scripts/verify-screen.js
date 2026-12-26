@@ -709,9 +709,9 @@ function installQueuedConsole(o = {}) {
   trackWrites(process.stderr);
   const out = o.logTo === "stderr" ? process.stderr : process.stdout;
   const err = process.stderr;
-  let indent = "";
+  let indent2 = "";
   const write2 = (s, text) => {
-    s.write((indent ? text.replace(/^/gm, indent) : text) + "\n");
+    s.write((indent2 ? text.replace(/^/gm, indent2) : text) + "\n");
   };
   const line = (s) => (...a) => {
     write2(s, format(...a));
@@ -750,10 +750,10 @@ function installQueuedConsole(o = {}) {
   };
   console.group = console.groupCollapsed = (...a) => {
     if (a.length) write2(out, format(...a));
-    indent += "  ";
+    indent2 += "  ";
   };
   console.groupEnd = () => {
-    indent = indent.slice(0, -2);
+    indent2 = indent2.slice(0, -2);
   };
   const counts = /* @__PURE__ */ new Map();
   console.count = (label = "default") => {
@@ -1440,11 +1440,11 @@ function setFacts(verifyDir, name) {
   return setFactsOf(exp, rep);
 }
 function setFactsOf(exp, rep) {
-  const str2 = (x) => typeof x === "string" && x ? x : null;
+  const str3 = (x) => typeof x === "string" && x ? x : null;
   const e = isJsonObject(exp) ? exp : null;
   const frame = e && isJsonObject(e.frame) ? e.frame : null;
   const r = isJsonObject(rep) ? rep : null;
-  return { expectedId: str2(frame && frame.nodeId), expectedName: str2(frame && frame.name), reportId: str2(r && r.nodeId), reportScreen: str2(r && r.screen) };
+  return { expectedId: str3(frame && frame.nodeId), expectedName: str3(frame && frame.name), reportId: str3(r && r.nodeId), reportScreen: str3(r && r.screen) };
 }
 function stemHolders(verifyDir, stems, open) {
   const onDisk = new Set(verifySets(verifyDir).map((n) => parseSetName(n)?.stem));
@@ -1472,17 +1472,17 @@ function verificationFacts(v) {
   }
   const r = rec;
   const has = (k) => r[k] !== void 0;
-  const str2 = (x) => typeof x === "string" ? x : void 0;
-  const num2 = (x) => typeof x === "number" ? x : void 0;
+  const str3 = (x) => typeof x === "string" ? x : void 0;
+  const num3 = (x) => typeof x === "number" ? x : void 0;
   const a = r.a11y;
-  const a11y = isJsonObject(a) ? { ...ifDefined("tool", str2(a.tool)), ...ifDefined("violations", num2(a.violations)), ...ifDefined("warnings", num2(a.warnings)), ...ifDefined("report", str2(a.report)) } : void 0;
+  const a11y = isJsonObject(a) ? { ...ifDefined("tool", str3(a.tool)), ...ifDefined("violations", num3(a.violations)), ...ifDefined("warnings", num3(a.warnings)), ...ifDefined("report", str3(a.report)) } : void 0;
   return {
     at: "verification.recorded",
     a11yAt: has("a11y") ? "verification.recorded" : "verification",
     record: isVerificationRecord(r) ? r : null,
-    mode: has("mode") ? str2(r.mode) : top.mode,
-    reason: has("reason") ? str2(r.reason) : top.reason,
-    renderer: has("renderer") ? str2(r.renderer) : top.renderer,
+    mode: has("mode") ? str3(r.mode) : top.mode,
+    reason: has("reason") ? str3(r.reason) : top.reason,
+    renderer: has("renderer") ? str3(r.renderer) : top.renderer,
     artifacts: has("artifacts") ? r.artifacts : top.artifacts,
     deltas: has("deltas") ? r.deltas : top.deltas,
     a11y: has("a11y") ? a11y : top.a11y
@@ -1666,9 +1666,9 @@ function behaviourWarnings(f, located, own, recorded, ctx) {
     out.push(`${f.a11yAt}.a11y.report names ${target.missing}, which is not a verify report found for this plan in design/verify/ \u2014 the a11y count was not checked against it`);
   const r = target.ref ?? own;
   const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
-  const failWarning = (ref, fail, failed) => {
+  const failWarning = (ref2, fail, failed) => {
     const ids = [...new Set(failed)];
-    return `${ref.rel}: behaviour/a11y \u2014 ${n(fail, "failure", "failures")} (${ids.slice(0, 6).join(", ")}${ids.length > 6 ? `, +${ids.length - 6} more` : ""}) \u2014 not the fidelity verdict, but a measurable accessibility failure is never waived: fix it or raise a designer question`;
+    return `${ref2.rel}: behaviour/a11y \u2014 ${n(fail, "failure", "failures")} (${ids.slice(0, 6).join(", ")}${ids.length > 6 ? `, +${ids.length - 6} more` : ""}) \u2014 not the fidelity verdict, but a measurable accessibility failure is never waived: fix it or raise a designer question`;
   };
   const otherFails = located.filter((x) => x !== r).flatMap((x) => x.behaviour && x.behaviour.ran && x.behaviour.fail > 0 ? [failWarning(x, x.behaviour.fail, x.behaviour.failed)] : []);
   const b = r ? r.behaviour : null;
@@ -1839,19 +1839,19 @@ function parsePlanText(raw, file) {
 }
 var TOOL_KEYS2 = ["mode", "reason", "renderer", "artifacts", "deltas", "a11y"];
 function recordFacts(report, reportAt) {
-  const count = (x) => typeof x === "number" && Number.isFinite(x) ? x : 0;
+  const count2 = (x) => typeof x === "number" && Number.isFinite(x) ? x : 0;
   const text = (x) => typeof x === "string" && x ? x : void 0;
   const s = report.summary;
   const all = Array.isArray(report.deltas) ? report.deltas : [];
   const b = report.behaviour;
   const notMeasured = report.coverage && typeof report.coverage.nodesNotMeasured === "number" ? report.coverage.nodesNotMeasured : Array.isArray(report.notMeasured) ? report.notMeasured.length : 0;
   const counts = {
-    high: count(s && s.high),
-    medium: count(s && s.medium),
-    low: count(s && s.low),
-    accepted: s && typeof s.accepted === "number" ? count(s.accepted) : all.filter((d) => d.accepted).length,
-    notMeasured: count(notMeasured),
-    inferred: s && typeof s.inferred === "number" ? count(s.inferred) : Array.isArray(report.inferred) ? report.inferred.length : 0
+    high: count2(s && s.high),
+    medium: count2(s && s.medium),
+    low: count2(s && s.low),
+    accepted: s && typeof s.accepted === "number" ? count2(s.accepted) : all.filter((d) => d.accepted).length,
+    notMeasured: count2(notMeasured),
+    inferred: s && typeof s.inferred === "number" ? count2(s.inferred) : Array.isArray(report.inferred) ? report.inferred.length : 0
   };
   const deltas = [];
   for (const d of all) {
@@ -1870,7 +1870,7 @@ function recordFacts(report, reportAt) {
     mode: staticOnly ? "static-only" : "rendered",
     ...staticOnly ? ifDefined("reason", text(report.reason)) : ifDefined("renderer", text(report.renderer)),
     deltas,
-    ...ran && b ? { a11y: { tool, violations: count(b.summary && b.summary.fail), warnings: count(b.summary && b.summary.warn), report: reportAt } } : {}
+    ...ran && b ? { a11y: { tool, violations: count2(b.summary && b.summary.fail), warnings: count2(b.summary && b.summary.warn), report: reportAt } } : {}
   };
 }
 function recordPlan(planFile, report, reportRel, opts = {}) {
@@ -2055,6 +2055,17 @@ function docOrExit(r) {
 }
 
 // bridge/src/hex-color.ts
+var HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+var HEX_COLOR_HINT = "a hex colour like #1A2B3C (#rgb, #rgba, #rrggbb or #rrggbbaa)";
+function parseHexColor(value) {
+  if (typeof value !== "string" || !HEX_COLOR_RE.test(value)) return null;
+  let h = value.slice(1);
+  if (h.length <= 4) h = h.split("").map((c2) => c2 + c2).join("");
+  const chan = (i) => parseInt(h.slice(i, i + 2), 16) / 255;
+  const c = { r: chan(0), g: chan(2), b: chan(4) };
+  if (h.length === 8) c.a = chan(6);
+  return c;
+}
 function formatHex(c) {
   const to = (x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, "0");
   const a = Math.round(c.a * 255);
@@ -2108,8 +2119,8 @@ var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
 var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
 var DEGREES = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]];
 var degreesOf = (x) => {
-  const unit = DEGREES.find(([u]) => x?.endsWith(u));
-  return x !== void 0 && unit ? Number(x.slice(0, -unit[0].length)) * unit[1] : comp(x, 1);
+  const unit2 = DEGREES.find(([u]) => x?.endsWith(u));
+  return x !== void 0 && unit2 ? Number(x.slice(0, -unit2[0].length)) * unit2[1] : comp(x, 1);
 };
 function parseCssColor(v) {
   if (typeof v !== "string") return null;
@@ -2263,8 +2274,8 @@ function normFamily(v) {
 function lineHeightPx(lh, fontSize) {
   if (lh == null) return null;
   if (typeof lh === "number") return lh;
-  const size = typeof fontSize === "number" ? fontSize : typeof fontSize === "string" ? Number(fontSize) : NaN;
-  const of = (factor) => Number.isFinite(size) && size > 0 && Number.isFinite(factor) ? r2(factor * size) : null;
+  const size2 = typeof fontSize === "number" ? fontSize : typeof fontSize === "string" ? Number(fontSize) : NaN;
+  const of = (factor) => Number.isFinite(size2) && size2 > 0 && Number.isFinite(factor) ? r2(factor * size2) : null;
   if (typeof lh === "string") {
     const s = lh.trim().toLowerCase();
     if (s === "normal") return null;
@@ -2275,10 +2286,10 @@ function lineHeightPx(lh, fontSize) {
     return of(n);
   }
   if (typeof lh === "object") {
-    const unit = String(lh.unit ?? "px").toLowerCase();
-    if (unit === "percent" || unit === "%") return typeof lh.value === "number" ? of(lh.value / 100) : null;
-    if (unit === "auto") return null;
-    if (unit === "px" || unit === "pixels") return typeof lh.value === "number" ? lh.value : null;
+    const unit2 = String(lh.unit ?? "px").toLowerCase();
+    if (unit2 === "percent" || unit2 === "%") return typeof lh.value === "number" ? of(lh.value / 100) : null;
+    if (unit2 === "auto") return null;
+    if (unit2 === "px" || unit2 === "pixels") return typeof lh.value === "number" ? lh.value : null;
     return null;
   }
   return null;
@@ -4533,6 +4544,1294 @@ var describe2 = (st) => st === null ? "no status file" : st === "v1" ? "an older
 // design-to-code/verify-screen.ts
 import { parseArgs as parseArgs2 } from "node:util";
 
+// bridge/src/name-match.ts
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  let last = b.length;
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    let diag = i - 1;
+    let left = i;
+    for (const [k, up] of row.slice(1).entries()) {
+      const cur = Math.min(up + 1, left + 1, diag + (a[i - 1] === b[k] ? 0 : 1));
+      next.push(cur);
+      diag = up;
+      left = cur;
+    }
+    row = next;
+    last = left;
+  }
+  return last;
+}
+var MAX_CANDIDATES = 3;
+function nearestNames(ref2, names, max = MAX_CANDIDATES) {
+  const r = ref2.toLowerCase();
+  const scored = [...new Set(names)].map((n, i) => {
+    const l = n.toLowerCase();
+    return { n, i, contains: l.includes(r) || r.includes(l) ? 0 : 1, d: distance(r, l) };
+  });
+  scored.sort((a, b) => a.contains - b.contains || a.d - b.d || a.i - b.i);
+  return scored.slice(0, max).map((s) => s.n);
+}
+function quoteList(names) {
+  return names.map((n) => "'" + n + "'").join(", ");
+}
+
+// bridge/src/component-spec.ts
+var PROP_REF_FIELDS = ["characters", "visible", "mainComponent"];
+var RESERVED_KEY_PREFIX = "dtwin/";
+var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function propRefsShape(v) {
+  if (!isObj(v)) return "must be an object {characters?, visible?, mainComponent?} of the property each field follows";
+  const fields = PROP_REF_FIELDS;
+  for (const k of Object.keys(v)) {
+    const x = v[k];
+    if (x === void 0) continue;
+    if (fields.indexOf(k) < 0) {
+      const near2 = nearestNames(k, fields);
+      return "." + k + ": not a field a property drives" + (near2.length ? "; closest: " + quoteList(near2) : "") + " (characters, visible, mainComponent)";
+    }
+    if (typeof x !== "string" || !x.trim()) return "." + k + " must be a property's name (as the component root's `props` declares it)";
+  }
+  return null;
+}
+
+// bridge/src/tree-expand.ts
+var MAX_EXPANDED_BYTES = 16 * 1024 * 1024;
+
+// bridge/src/image-spec.ts
+var IMAGE_HASH = /^[0-9a-f]{40}$/;
+var IMAGE_ID = /^[0-9a-f]{64}$/;
+var IMAGE_BYTES_REASON = "an image is a path on disk (`file`, read by the server) or the hash of an image already in the file (`hash`); its bytes never go in a spec";
+var IMAGE_BYTES_KEYS = ["data", "bytes", "base64", "src", "url"];
+var isInlineOrUrl = (v) => /^\s*data:/i.test(v) || /^\s*[a-z][a-z0-9+.-]*:\/\//i.test(v);
+var MAX_IMAGE_PATH = 1024;
+var isBareBase64 = (v) => {
+  const s = v.trim();
+  return /^(iVBORw0KGgo|\/9j\/|R0lGOD)/.test(s) || s.length >= 64 && s.indexOf(".") < 0 && /^[A-Za-z0-9+/\s]+={0,2}$/.test(s);
+};
+function inlineImageProblem(p) {
+  for (const k of IMAGE_BYTES_KEYS) if (p[k] !== void 0) return "." + k + ": " + IMAGE_BYTES_REASON;
+  for (const k of ["file", "hash"]) {
+    const v = p[k];
+    if (typeof v === "string" && isInlineOrUrl(v)) return "." + k + ": is " + (/^\s*data:/i.test(v) ? "a data: URI" : "a URL") + "; " + IMAGE_BYTES_REASON;
+  }
+  const f = p.file;
+  if (typeof f === "string" && isBareBase64(f)) return ".file: is base64 text, not a path; " + IMAGE_BYTES_REASON;
+  if (typeof f === "string" && f.length > MAX_IMAGE_PATH) return ".file: is " + f.length + " characters, longer than a path (" + MAX_IMAGE_PATH + "); " + IMAGE_BYTES_REASON;
+  return null;
+}
+
+// bridge/src/svg-expand.ts
+var MAX_SVG_REFERENCED = 5e4;
+var CAP = 1e9;
+var FILL = 1;
+var STROKE = 2;
+var START = 3;
+var END = 4;
+var MID = 5;
+var OTHER = 6;
+var CLIP = 7;
+var MASK = 8;
+var OWN = 9;
+var STRIDE = 10;
+var ALL_SLOTS = 1022;
+var adds = (slot) => slot === OTHER || slot === OWN;
+var HIDDEN = /* @__PURE__ */ new Set(["defs", "symbol", "clipPath", "mask", "pattern", "marker", "linearGradient", "radialGradient", "filter"]);
+var FREE = /* @__PURE__ */ new Set(["lineargradient", "radialgradient", "filter"]);
+var NOT_PAINTED = /* @__PURE__ */ new Set(["svg", "g", "defs", "symbol", "clippath", "mask", "pattern", "marker", "lineargradient", "radialgradient", "filter", "stop", "style", "title", "desc", "metadata", "a", "switch"]);
+var holder = () => ({ refs: [], pass: 0, set: 0 });
+var localOf = (name) => name.slice(name.lastIndexOf(":") + 1).toLowerCase();
+function slotOf(prop) {
+  if (prop === "fill") return FILL;
+  if (prop === "stroke") return STROKE;
+  if (prop === "marker-start") return START;
+  if (prop === "marker-end") return END;
+  if (prop === "marker" || prop === "marker-mid") return MID;
+  if (prop === "clip-path") return CLIP;
+  if (/^(-webkit-)?mask(-image)?$/.test(prop)) return MASK;
+  if (/^(filter|-webkit-clip-path|(-webkit-)?mask-.*)$/.test(prop)) return OWN;
+  return OTHER;
+}
+function idsOf(ref2) {
+  const id = ref2.trim();
+  if (id.indexOf("%") < 0) return [id];
+  try {
+    return [id, decodeURIComponent(id).trim()];
+  } catch {
+    return [id];
+  }
+}
+function urlIds(value) {
+  const out = [];
+  const re = /url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))/gi;
+  let m;
+  while ((m = re.exec(value)) !== null) {
+    const t = (m[1] || m[2] || m[3] || "").replace(/^[\s"']+/, "").trim();
+    if (t.charAt(0) === "#") out.push(...idsOf(t.slice(1)));
+  }
+  return out;
+}
+function vertices(prop, value) {
+  const nums = (s) => (s.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || []).length;
+  if (prop === "points") return Math.ceil(nums(value) / 2);
+  const per = { h: 1, v: 1, m: 2, l: 2, t: 2, q: 4, s: 4, c: 6, a: 5 };
+  let n = 0;
+  const re = /([mlhvcsqtaz])([^mlhvcsqtaz]*)/gi;
+  let m;
+  while ((m = re.exec(value)) !== null) n += Math.max(1, Math.ceil(nums(m[2] || "") / (per[(m[1] || "").toLowerCase()] || 1)));
+  return n;
+}
+var PASSES = /\b(?:inherit|unset|revert|revert-layer)\b|var\s*\(/i;
+var PAINT = /^(?:none|currentcolor|transparent|black|white|#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|url\(\s*(?:"#[^"]+"|'#[^']+'|#[^"'()\s]+)\s*\))$/i;
+function declare(h, prop, value, sure) {
+  const slot = slotOf(prop);
+  if (PASSES.test(value)) h.pass |= prop === "all" ? ALL_SLOTS : 1 << slot;
+  else if (sure && (slot === FILL || slot === STROKE) && ASCII.test(value) && PAINT.test(value.replace(/!\s*important\s*$/i, "").trim())) h.set |= 1 << slot;
+  if (/url/i.test(value)) for (const id of urlIds(value)) h.refs.push({ slot, id });
+}
+var CSS_SPACE = /[ \t\r\n\f]+/;
+var ASCII = /^[\x00-\x7f]*$/;
+var balanced = (s) => {
+  let depth = 0;
+  for (let k = 0; k < s.length; k++) {
+    const c = s.charAt(k);
+    if (c === "(") depth++;
+    else if (c === ")") {
+      if (--depth < 0) return false;
+    } else if (c === "[" || c === "]") return false;
+  }
+  return depth === 0;
+};
+function readCss(css, inline, on) {
+  let formed = true;
+  let sure = true;
+  let depth = 0;
+  const re = /\/\*[^]*?(?:\*\/|$)|"[^"\n]*(?:["\n]|$)|'[^'\n]*(?:['\n]|$)|url\(\s*[^"')\s][^)]*\)?|[{};]/gi;
+  let buf = "";
+  let from = 0;
+  const flush = () => {
+    const colon = buf.indexOf(":");
+    if (!balanced(buf)) formed = false;
+    if (colon > 0) on.decl(buf.slice(0, colon).trim().toLowerCase(), buf.slice(colon + 1), sure && ASCII.test(buf));
+    buf = "";
+    sure = true;
+  };
+  let m;
+  while ((m = re.exec(css)) !== null) {
+    const t = m[0];
+    buf += css.slice(from, m.index);
+    from = m.index + t.length;
+    if (t === "{") {
+      if (inline || !balanced(buf)) formed = false;
+      on.open(buf, sure);
+      buf = "";
+      sure = true;
+      depth++;
+    } else if (t === "}") {
+      if (--depth < 0) formed = false;
+      flush();
+      on.close();
+    } else if (t === ";") {
+      if (!inline && depth <= 0 && !/^\s*@charset/i.test(buf)) formed = false;
+      flush();
+    } else if (t.startsWith("/*")) {
+      if (sure && /^[ \t\r\n\f]*$/.test(buf)) buf = "";
+      else sure = false;
+    } else {
+      const last = t.charAt(t.length - 1);
+      if (/^url/i.test(t) ? last !== ")" : t.length < 2 || last !== t.charAt(0)) formed = false;
+      buf += t;
+    }
+  }
+  buf += css.slice(from);
+  if (!inline && (depth !== 0 || buf.trim() !== "")) formed = false;
+  flush();
+  return formed;
+}
+var MAX_SELECTOR_TESTS = 2e5;
+var MAX_ANCESTOR_TESTS = 5e5;
+var EXACT = /^(?:(?:[a-z]+|[a-z]*(?:[.#]-?[A-Za-z_][\w-]*)+)[ \t\r\n\f]+)?(?:[a-z]+|[a-z]*(?:[.#]-?[A-Za-z_][\w-]*)+)$/;
+function namesIn(compound) {
+  const own = (compound.slice(compound.lastIndexOf("|") + 1).split(":")[0] || "").replace(/^\*/, "");
+  const names = own.match(/[.#][^.#]+/g) || [];
+  const tag = /^[^.#]+/.exec(own);
+  if (tag && !/^(from|to)$/i.test(tag[0])) names.push(tag[0].toLowerCase());
+  return names;
+}
+function selectorsOf(prelude) {
+  const out = [];
+  if (/[()[\]&@%"']/.test(prelude)) return [{ names: ["*"], above: [], exact: false }];
+  const list = prelude.split(",").map((s) => s.replace(/^[ \t\r\n\f]+/, "").split(CSS_SPACE).filter((p) => p !== "").join(" "));
+  const exact = list.every((s) => s.length < 1e3 && EXACT.test(s));
+  for (const sel of list) {
+    const parts = sel.split("<!--").join(" ").split("-->").join(" ").trim().split(/([ >+~]+)/);
+    const names = namesIn(parts[parts.length - 1] || "");
+    const above = [];
+    for (let k = 0; k + 2 < parts.length; k += 2) {
+      if (/[+~]/.test(parts[k + 1] || "")) continue;
+      const of = namesIn(parts[k] || "");
+      if (of.length) above.push(of);
+    }
+    out.push({ names: names.length ? names : ["*"], above, exact });
+  }
+  return out;
+}
+function expansionProblem(els, sheets, maxDrawn) {
+  const n = els.length;
+  const locals = els.map((e) => localOf(e.name));
+  const kids = els.map(() => []);
+  const holders = els.map(holder);
+  const hrefs = els.map(() => /* @__PURE__ */ new Set());
+  const ids = /* @__PURE__ */ new Map();
+  let marked = false;
+  let sheetVertices = 0;
+  const keys = /* @__PURE__ */ new Map();
+  const readSheet = ({ css, plain }) => {
+    const top = holders.length;
+    holders.push(holder());
+    const open = [];
+    const made = [[top, "*"]];
+    const unsure = /* @__PURE__ */ new Set([top]);
+    const formed = readCss(css, false, {
+      open: (prelude, sure) => {
+        if (!sure || open.length) unsure.add(holders.length);
+        if (open.length) unsure.add(open[open.length - 1] || 0);
+        if (/^\s*@(?!media|supports|font-face|(?:-webkit-)?keyframes)/i.test(prelude)) plain = false;
+        open.push(holders.length);
+        made.push([holders.length, prelude]);
+        holders.push(holder());
+      },
+      close: () => {
+        open.pop();
+      },
+      decl: (prop, value, sure) => {
+        const h = holders[open.length ? open[open.length - 1] || 0 : top];
+        if (h) declare(h, prop, value, sure);
+        if (prop === "d") sheetVertices = Math.max(sheetVertices, vertices(prop, value));
+      }
+    });
+    for (const [b, prelude] of made) {
+      const h = holders[b];
+      if (!h) continue;
+      const set = plain && formed && !unsure.has(b) ? h.set : 0;
+      if (!h.refs.length && !h.pass && !set) continue;
+      selectorsOf(prelude).forEach(({ names, above, exact }) => {
+        const k = names.join(" ") + "|" + above.map((a) => a.join(" ")).join("|");
+        const e = keys.get(k) || { names, above, blocks: [], pass: 0, set: 0 };
+        if (e.blocks[e.blocks.length - 1] === b) return;
+        e.blocks.push(b);
+        e.pass |= h.pass;
+        if (exact) e.set |= set;
+        keys.set(k, e);
+      });
+    }
+  };
+  for (const css of sheets) readSheet(css);
+  let odd = false;
+  const shapeText = els.map(() => []);
+  for (let i = 0; i < n; i++) {
+    const e = els[i], h = holders[i], links = hrefs[i], shape = shapeText[i];
+    if (!e || !h || !links || !shape) continue;
+    const up = kids[e.parent];
+    if (up) up.push(i);
+    const decl = (prop, value, sure) => {
+      if (prop === "d" || prop === "points") shape.push([prop, value]);
+      else declare(h, prop, value, sure);
+    };
+    for (const [written, value] of e.attrs) {
+      const name = written.toLowerCase();
+      if (name === "id" || name === "xml:id") {
+        const id = value.trim();
+        if (written !== "id" || id !== value) odd = true;
+        const list = ids.get(id);
+        if (!list) ids.set(id, [i]);
+        else if (list[list.length - 1] !== i) list.push(i);
+      } else if (localOf(name) === "href") {
+        if (locals[i] === "a") continue;
+        const target = value.trim().slice(1);
+        if (locals[i] === "use" && !target.trim()) return "holds a `<" + e.name + ">` of the whole drawing (`#`), which draws itself without end (point it at the id of an element that does not hold it)";
+        for (const id of idsOf(target)) links.add(id);
+      } else if (name === "style") {
+        const before = h.set;
+        if (!readCss(value, true, { open: () => {
+        }, close: () => {
+        }, decl }) || written !== name) h.set = before;
+      } else if (name !== "class") decl(name, value, written === name);
+      else if (written !== name || !ASCII.test(value)) odd = true;
+    }
+  }
+  for (const h of holders) if (h.refs.some((r) => r.slot === MID)) marked = true;
+  let mostVertices = 1;
+  const vertexCount = els.map(() => 1);
+  if (marked) {
+    shapeText.forEach((list, i) => {
+      let v = Math.max(1, sheetVertices);
+      for (const [prop, value] of list) v = Math.max(v, vertices(prop, value));
+      vertexCount[i] = v + 1;
+      mostVertices = Math.max(mostVertices, v + 1);
+    });
+  }
+  const matches = els.map(() => []);
+  const keyBase = holders.length * STRIDE;
+  const keyBlocks = [];
+  if (keys.size) {
+    const rulesBy = /* @__PURE__ */ new Map();
+    keys.forEach((k) => {
+      const first = k.names[0] || "*";
+      const list = rulesBy.get(first) || [];
+      list.push({ node: keyBase + keyBlocks.length * STRIDE, pass: k.pass, set: odd ? 0 : k.set, names: k.names, above: k.above });
+      rulesBy.set(first, list);
+      keyBlocks.push(k.blocks);
+    });
+    const namesOf = els.map((e, i) => {
+      const names = /* @__PURE__ */ new Set(["*", locals[i] || ""]);
+      for (const [written, value] of e.attrs) {
+        const name = written.toLowerCase();
+        if (name === "class") for (const c of value.split(CSS_SPACE)) names.add("." + c);
+        else if (name === "id" || name === "xml:id") names.add("#" + value).add("#" + value.trim());
+      }
+      return names;
+    });
+    const testsBy = /* @__PURE__ */ new Map();
+    rulesBy.forEach((list, name) => {
+      testsBy.set(name, list.reduce((sum, r) => sum + r.names.length, 0));
+    });
+    let tests = 0;
+    for (const names of namesOf) names.forEach((name) => {
+      tests += testsBy.get(name) || 0;
+    });
+    if (tests <= MAX_SELECTOR_TESTS) {
+      const under = /* @__PURE__ */ new Map();
+      let left = MAX_ANCESTOR_TESTS;
+      let guessed = false;
+      const hasAbove = (i, compound) => {
+        const k = compound.join(" ");
+        let has = under.get(k);
+        if (!has) {
+          left -= n * compound.length;
+          if (left < 0) {
+            guessed = true;
+            return true;
+          }
+          has = new Uint8Array(n);
+          for (let j = 1; j < n; j++) {
+            const p = (els[j] || { parent: 0 }).parent;
+            const names = namesOf[p];
+            if (has[p] || names && compound.every((x) => names.has(x))) has[j] = 1;
+          }
+          under.set(k, has);
+        }
+        return has[i] === 1;
+      };
+      namesOf.forEach((names, i) => names.forEach((name) => {
+        for (const r of rulesBy.get(name) || []) if (r.names.every((x) => names.has(x)) && r.above.every((a) => hasAbove(i, a))) (matches[i] || []).push(r);
+      }));
+      if (guessed) for (const list of matches) for (let k = 0; k < list.length; k++) {
+        const r = list[k];
+        if (r) list[k] = { node: r.node, pass: r.pass, set: 0 };
+      }
+    } else {
+      const merged = /* @__PURE__ */ new Map();
+      const blocksOf = keyBlocks.splice(0);
+      rulesBy.forEach((list, name) => {
+        const blocks = /* @__PURE__ */ new Set();
+        let pass = 0;
+        for (const r of list) {
+          pass |= r.pass;
+          for (const b of blocksOf[(r.node - keyBase) / STRIDE] || []) blocks.add(b);
+        }
+        merged.set(name, { node: keyBase + keyBlocks.length * STRIDE, pass, set: 0, names: [name], above: [] });
+        keyBlocks.push(Array.from(blocks));
+      });
+      namesOf.forEach((names, i) => names.forEach((name) => {
+        const r = merged.get(name);
+        if (r) (matches[i] || []).push(r);
+      }));
+    }
+  }
+  const idBase = keyBase + keyBlocks.length * STRIDE;
+  const idAt = /* @__PURE__ */ new Map();
+  const idNames = [];
+  const idHolders = [];
+  ids.forEach((list, name) => {
+    idAt.set(name, idBase + idNames.length * 2);
+    idNames.push(name);
+    idHolders.push(list);
+  });
+  const total = idBase + idNames.length * 2;
+  const cost = new Float64Array(total);
+  const drawn = new Float64Array(total);
+  const state = new Uint8Array(total);
+  const painted = (i) => {
+    const l = locals[i] || "";
+    return !NOT_PAINTED.has(l) && l.slice(0, 2) !== "fe";
+  };
+  const refNodes = (h, slot) => {
+    const out = /* @__PURE__ */ new Set();
+    if (h) {
+      for (const r of h.refs) if (r.slot === slot) {
+        const at = idAt.get(r.id);
+        if (at !== void 0) out.add(at + 1);
+      }
+    }
+    return Array.from(out);
+  };
+  const linkNodes = (i) => {
+    const out = [];
+    (hrefs[i] || /* @__PURE__ */ new Set()).forEach((id) => {
+      const at = idAt.get(id);
+      if (at !== void 0) out.push(at);
+    });
+    return out;
+  };
+  const needs = (node) => {
+    if (node >= idBase) {
+      const k = node - idBase;
+      const list = idHolders[k >> 1] || [];
+      return (k & 1 ? list.filter((i2) => !FREE.has(locals[i2] || "")) : list).map((i2) => i2 * STRIDE);
+    }
+    const slot = node % STRIDE;
+    if (node >= keyBase) return (keyBlocks[(node - keyBase - slot) / STRIDE] || []).map((b) => b * STRIDE + slot);
+    const i = (node - slot) / STRIDE;
+    const h = holders[i];
+    if (slot) {
+      const out2 = refNodes(h, slot);
+      if (i >= n || !h) return out2;
+      let pass = h.pass, set = h.set;
+      for (const k of matches[i] || []) {
+        out2.push(k.node + slot);
+        pass |= k.pass;
+        set |= k.set;
+      }
+      const parent = (els[i] || { parent: -1 }).parent;
+      const bit = 1 << slot;
+      if (parent >= 0 && (pass & bit || slot <= OTHER && !(set & bit))) out2.push(parent * STRIDE + slot);
+      return out2;
+    }
+    const out = (kids[i] || []).map((k) => k * STRIDE).concat(linkNodes(i), node + CLIP, node + MASK, node + OWN);
+    if (painted(i)) for (let s = FILL; s <= OTHER; s++) out.push(node + s);
+    return out;
+  };
+  const finish = (node, deps) => {
+    const at = (x) => cost[x] || 0;
+    let c = 0, d = 0;
+    if (node >= idBase) for (const x of deps) {
+      c = Math.max(c, at(x));
+      d = Math.max(d, drawn[x] || 0);
+    }
+    else if (node >= n * STRIDE || node % STRIDE) {
+      const block = node >= n * STRIDE && node < keyBase;
+      const own = block ? deps.length : node < n * STRIDE ? refNodes(holders[(node - node % STRIDE) / STRIDE], node % STRIDE).length : 0;
+      let most = 0;
+      deps.forEach((x, k) => {
+        if (k < own || adds(node % STRIDE)) c += at(x);
+        else most = Math.max(most, at(x));
+      });
+      c = Math.max(c, most);
+    } else {
+      const i = node / STRIDE;
+      let links = 0;
+      for (const x of linkNodes(i)) {
+        links += at(x);
+        if (locals[i] === "use") d += drawn[x] || 0;
+      }
+      d += 1;
+      for (const k of kids[i] || []) {
+        c += at(k * STRIDE);
+        if (!HIDDEN.has((els[k] || { name: "" }).name.split(":").pop() || "")) d += drawn[k * STRIDE] || 0;
+      }
+      c += at(node + CLIP) + at(node + MASK) + at(node + OWN);
+      if (!painted(i)) c += 1 + links;
+      else {
+        const paint = 1 + at(node + FILL) + at(node + STROKE) + at(node + OTHER);
+        const ends = at(node + START) + at(node + END), mid = at(node + MID);
+        c += locals[i] === "use" ? (1 + links) * (paint + ends + mid * mostVertices) : (1 + links + ends + mid * (vertexCount[i] || 1)) * paint;
+      }
+    }
+    cost[node] = Math.min(c, CAP);
+    drawn[node] = Math.min(d, CAP);
+    state[node] = 2;
+  };
+  const stack = [{ node: 0, deps: needs(0), next: 0 }];
+  state[0] = 1;
+  while (stack.length) {
+    const top = stack[stack.length - 1];
+    if (!top) break;
+    const dep = top.deps[top.next++];
+    if (dep === void 0) {
+      finish(top.node, top.deps);
+      stack.pop();
+      continue;
+    }
+    if (state[dep] === 2) continue;
+    if (state[dep] === 1) {
+      let id = "";
+      for (let k = stack.length - 1; k >= 0; k--) {
+        const node = (stack[k] || top).node;
+        if (node >= idBase) {
+          id = idNames[node - idBase >> 1] || "";
+          break;
+        }
+        if (node === dep) break;
+      }
+      if (!id && dep >= idBase) id = idNames[dep - idBase >> 1] || "";
+      return "holds a reference cycle: `#" + (id.length > 40 ? id.slice(0, 40) + "\u2026" : id) + "` is drawn inside itself (point the `<use>`, link or `url(#\u2026)` at an element that does not hold it" + (keys.size ? "; if only a style rule makes it look so, put its paint on the elements themselves" : "") + ")";
+    }
+    state[dep] = 1;
+    stack.push({ node: dep, deps: needs(dep), next: 0 });
+  }
+  if ((drawn[0] || 0) > maxDrawn) return "draws more than " + maxDrawn + " elements once every `<use>` is expanded (use fewer copies, or split the drawing)";
+  if ((cost[0] || 0) > MAX_SVG_REFERENCED) return "draws more than " + MAX_SVG_REFERENCED + " elements once every reference is followed (its copies, patterns, masks, clips and markers repeat each other: use fewer, or flatten them)";
+  return null;
+}
+
+// bridge/src/svg-spec.ts
+var MAX_SVG_CHARS = 256 * 1024;
+var MAX_SVG_ELEMENTS = 5e3;
+var MAX_BATCH_SVG_CHARS = 2 * 1024 * 1024;
+var REFUSED_ELEMENTS = {
+  script: "a script (a write never runs code)",
+  foreignobject: "foreign content (HTML inside an SVG)",
+  image: 'a picture inside the SVG (a picture is an image paint: `fills: [{type: "image", file}]`)',
+  feimage: "a filter picture (it can load a file or a link)",
+  iframe: "an embedded page",
+  embed: "embedded content",
+  object: "embedded content",
+  audio: "media",
+  video: "media",
+  canvas: "a canvas",
+  handler: "an event handler",
+  listener: "an event listener",
+  set: "an animation (Figma draws one still frame; an animation can also set a link)",
+  animate: "an animation (Figma draws one still frame; an animation can also set a link)",
+  animatemotion: "an animation (Figma draws one still frame)",
+  animatetransform: "an animation (Figma draws one still frame)",
+  animatecolor: "an animation (Figma draws one still frame)",
+  discard: "an animation element",
+  link: "a link to another file",
+  meta: "a page's metadata (it can load another page)",
+  base: "a base address (it moves every link)"
+};
+function decodeEntities(s) {
+  return s.replace(/&(#x[0-9a-f]+|#[0-9]+|lt|gt|amp|quot|apos);?/gi, (m, e) => {
+    const k = e.toLowerCase();
+    if (k === "lt") return "<";
+    if (k === "gt") return ">";
+    if (k === "amp") return "&";
+    if (k === "quot") return '"';
+    if (k === "apos") return "'";
+    const code = k.charAt(1) === "x" ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+    return isFinite(code) && code > 0 && code <= 1114111 ? String.fromCharCode(code > 65535 ? 65533 : code) : m;
+  });
+}
+function entityProblem(raw) {
+  const re = /&([a-z][a-z0-9]*);/gi;
+  let m;
+  while ((m = re.exec(raw)) !== null) if (!/^(lt|gt|amp|quot|apos)$/i.test(m[1] || "")) return "an entity XML does not define (`" + (m[0].length > 40 ? m[0].slice(0, 40) + "\u2026" : m[0]) + "`; write the character itself)";
+  return null;
+}
+function cssProblem(css) {
+  if (css.indexOf("\\") >= 0) return "a CSS escape (`\\`) in a style (it can hide a link)";
+  if (/@import/i.test(css)) return "a CSS `@import` (it loads another file)";
+  if (/image-set\(|cross-fade\(|\b(image|src)\(\s*["']/i.test(css)) return "a CSS image function (it can load another file)";
+  if (/expression\s*\(|-moz-binding|behavior\s*:/i.test(css)) return "a CSS expression or binding (code)";
+  return null;
+}
+function linkProblem(text) {
+  const re = /url\s*\(\s*(['"]?)\s*([^'")\s]*)/gi;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const target = m[2] || "";
+    if (/^#xpointer\(/i.test(target)) return "a `url(#xpointer\u2026)` (name the element by its id: `url(#id)`)";
+    if (target.charAt(0) !== "#") return "a `url(" + (target.length > 40 ? target.slice(0, 40) + "\u2026" : target) + ")` outside the drawing (only `url(#id)` of an element in it)";
+  }
+  return null;
+}
+function attrProblem(name, value) {
+  const colon = name.lastIndexOf(":");
+  const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
+  if (local.indexOf("on") === 0) return "an event handler (`" + name + "`)";
+  if (local === "base" && colon >= 0) return "`" + name + "` (it moves every link of the drawing to another address; remove it)";
+  if (local === "srcset") return "`" + name + "` (it loads another file)";
+  if (local === "href" || local === "src") {
+    const v = value.trim();
+    if (/^#\s*xpointer\s*\(/i.test(v)) return "`" + name + "` by xpointer (name the element by its id: `#id`)";
+    if (v.charAt(0) !== "#") return "`" + name + "` to " + (/^data:/i.test(v) ? "a data: URI" : v.length > 40 ? "'" + v.slice(0, 40) + "\u2026'" : "'" + v + "'") + ", outside the drawing (only `#id` of an element in it)";
+  }
+  return cssProblem(value) || linkProblem(value);
+}
+function plainSheet(e) {
+  return e !== void 0 && e.name === "style" && e.attrs.every(([k, v]) => k === "xmlns" || k === "id" || k === "type" && (v === "text/css" || v === ""));
+}
+var isSpace = (c) => c === " " || c === "	" || c === "\n" || c === "\r";
+var NAME = /^[A-Za-z_][\w:.-]*/;
+function parseSvg(svg) {
+  const bad = (problem) => ({ problem });
+  if (typeof svg !== "string") return bad("must be SVG markup (a string starting `<svg`)");
+  if (!svg.trim()) return bad("is empty");
+  if (svg.length > MAX_SVG_CHARS) return bad("is " + svg.length + " characters; an SVG node takes at most " + MAX_SVG_CHARS + " (simplify the drawing, or split it)");
+  const s = svg.charAt(0) === "\uFEFF" ? svg.slice(1) : svg;
+  let i = 0;
+  while (i < s.length && isSpace(s.charAt(i))) i++;
+  if (s.startsWith("<?xml", i) && isSpace(s.charAt(i + 5))) {
+    const end = s.indexOf("?>", i + 5);
+    if (end < 0) return bad("has an XML declaration that is never closed");
+    i = end + 2;
+  }
+  const open = [];
+  const root = /* @__PURE__ */ Object.create(null);
+  let sawRoot = false;
+  const els = [];
+  const parents = [];
+  const sheets = [];
+  let foreign = false;
+  let style = null;
+  let textFrom = i;
+  for (; ; ) {
+    const lt = s.indexOf("<", i);
+    const text = s.slice(textFrom, lt < 0 ? s.length : lt);
+    if (!open.length) {
+      for (let k = 0; k < text.length; k++) if (!isSpace(text.charAt(k))) return bad(sawRoot ? "holds text after the root `</svg>`" : "does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
+    } else if (style !== null) {
+      const p = entityProblem(text);
+      if (p !== null) return bad("holds " + p + " in a `<style>`");
+      style += decodeEntities(text);
+    }
+    if (lt < 0) break;
+    if (s.startsWith("<!--", lt)) {
+      const end = s.indexOf("-->", lt + 4);
+      if (end < 0) return bad("has a comment that is never closed");
+      if (style !== null) {
+        const hidden = s.slice(lt + 4, end);
+        const c = cssProblem(hidden) || linkProblem(hidden);
+        if (c !== null) return bad("holds " + c + " in a comment inside `<style>` (remove the comment)");
+      }
+      i = textFrom = end + 3;
+      continue;
+    }
+    if (s.startsWith("<![CDATA[", lt)) {
+      if (!open.length) return bad("has a CDATA section outside the `<svg>` element");
+      const end = s.indexOf("]]>", lt + 9);
+      if (end < 0) return bad("has a CDATA section that is never closed");
+      if (style !== null) style += s.slice(lt + 9, end);
+      i = textFrom = end + 3;
+      continue;
+    }
+    if (s.startsWith("<?", lt)) return bad("holds a processing instruction (only a leading `<?xml \u2026?>` is taken)");
+    if (s.startsWith("<!", lt)) return bad("holds a DOCTYPE or ENTITY declaration (refused: an entity can expand without end or name a file)");
+    if (s.charAt(lt + 1) === "/") {
+      const end = s.indexOf(">", lt + 2);
+      if (end < 0) return bad("has a closing tag that is never closed");
+      const name2 = s.slice(lt + 2, end).trim();
+      const top = open.pop();
+      parents.pop();
+      if (top !== name2) return bad("has `</" + name2 + ">` where " + (top === void 0 ? "nothing is open" : "`<" + top + ">` is open") + " (it closes the wrong element)");
+      if (style !== null) {
+        const c = cssProblem(style) || linkProblem(style);
+        if (c !== null) return bad("holds " + c);
+        sheets.push({ css: style, plain: plainSheet(els[els.length - 1]) });
+        style = null;
+      }
+      i = textFrom = end + 1;
+      continue;
+    }
+    const nm = NAME.exec(s.slice(lt + 1, lt + 201));
+    if (!nm) return bad("has a `<` that starts no tag (write it `&lt;`)");
+    const name = nm[0];
+    if (sawRoot && !open.length) return bad("holds content after the root `</svg>`");
+    if (!sawRoot && name !== "svg") return bad("does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
+    if (style !== null) return bad("holds `<" + name + ">` inside a `<style>` (a style holds CSS text only: move the element out, or write a `<` of the CSS as `&lt;`)");
+    const colon = name.lastIndexOf(":");
+    const local = (colon >= 0 ? name.slice(colon + 1) : name).toLowerCase();
+    if (els.length >= MAX_SVG_ELEMENTS) return bad("has more than " + MAX_SVG_ELEMENTS + " elements (simplify the drawing, or split it)");
+    const why = Object.prototype.hasOwnProperty.call(REFUSED_ELEMENTS, local) ? REFUSED_ELEMENTS[local] : void 0;
+    if (why !== void 0) return bad("holds `<" + name + ">`: " + why);
+    const attrs = [];
+    const parent = parents[parents.length - 1];
+    els.push({ name, parent: parent === void 0 ? -1 : parent, attrs });
+    const seen = /* @__PURE__ */ Object.create(null);
+    let j = lt + 1 + name.length;
+    let closed = false;
+    let selfClosed = false;
+    while (j < s.length) {
+      const before = j;
+      while (j < s.length && isSpace(s.charAt(j))) j++;
+      const c = s.charAt(j);
+      if (c === ">") {
+        closed = true;
+        j++;
+        break;
+      }
+      if (c === "/" && s.charAt(j + 1) === ">") {
+        closed = true;
+        selfClosed = true;
+        j += 2;
+        break;
+      }
+      if (j === before) return bad("has a tag `<" + name + ">` that is not well-formed XML near character " + j + " (attributes are separated by white space)");
+      const an = NAME.exec(s.slice(j, j + 201));
+      if (!an) return bad("has a tag `<" + name + ">` that is not well-formed XML near character " + j);
+      const attr = an[0];
+      j += attr.length;
+      while (j < s.length && isSpace(s.charAt(j))) j++;
+      if (s.charAt(j) !== "=") return bad("has an attribute `" + attr + "` on `<" + name + ">` with no value (XML gives every attribute a quoted value)");
+      j++;
+      while (j < s.length && isSpace(s.charAt(j))) j++;
+      const q = s.charAt(j);
+      if (q !== '"' && q !== "'") return bad("has an unquoted value for `" + attr + "` on `<" + name + ">` (XML quotes every value)");
+      const endQ = s.indexOf(q, j + 1);
+      if (endQ < 0) return bad("has a value for `" + attr + "` that is never closed");
+      const raw = s.slice(j + 1, endQ);
+      if (raw.indexOf("<") >= 0) return bad("has a `<` in the value of `" + attr + "` on `<" + name + ">` (write it `&lt;`)");
+      if (seen[attr]) return bad("gives `" + attr + "` twice on `<" + name + ">`");
+      seen[attr] = true;
+      const value = decodeEntities(raw);
+      attrs.push([attr, value]);
+      if (attr === "xmlns" && value !== "http://www.w3.org/2000/svg") foreign = true;
+      const p = entityProblem(raw) || attrProblem(attr, value);
+      if (p !== null) return bad("holds " + p + " on `<" + name + ">`");
+      if (!sawRoot) Object.defineProperty(root, attr, { value, enumerable: true, writable: true, configurable: true });
+      j = endQ + 1;
+    }
+    if (!closed) return bad("has a tag `<" + name + ">` that is never closed");
+    sawRoot = true;
+    if (!selfClosed) {
+      open.push(name);
+      parents.push(els.length - 1);
+      if (local === "style") style = "";
+    }
+    i = textFrom = j;
+  }
+  if (!sawRoot) return bad("does not start with an `<svg>` element (optionally after `<?xml \u2026?>` and comments)");
+  if (open.length) return bad("has `<" + (open[open.length - 1] || "svg") + ">` that is never closed (it does not end with `</svg>`)");
+  const expanded = expansionProblem(els, foreign ? sheets.map(({ css }) => ({ css, plain: false })) : sheets, MAX_SVG_ELEMENTS);
+  if (expanded !== null) return bad(expanded);
+  return { root };
+}
+function svgProblem(svg) {
+  const r = parseSvg(svg);
+  return "problem" in r ? r.problem : null;
+}
+
+// bridge/src/tree-spec.ts
+var NUMBER_TOKEN_FIELDS = [
+  "itemSpacing",
+  "counterAxisSpacing",
+  "paddingTop",
+  "paddingRight",
+  "paddingBottom",
+  "paddingLeft",
+  "topLeftRadius",
+  "topRightRadius",
+  "bottomRightRadius",
+  "bottomLeftRadius",
+  "width",
+  "height",
+  "minWidth",
+  "maxWidth",
+  "minHeight",
+  "maxHeight",
+  "strokeWeight",
+  "strokeTopWeight",
+  "strokeRightWeight",
+  "strokeBottomWeight",
+  "strokeLeftWeight",
+  "opacity"
+];
+var MAX_TEXT_RUNS = 500;
+var MAX_KEY_LENGTH = 200;
+var NOT_YET = { refuse: "" };
+var refuse = (why) => ({ refuse: why });
+var isRefuse = (r) => typeof r !== "function";
+var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isNum2 = (v) => typeof v === "number" && Number.isFinite(v);
+var str2 = (v) => typeof v === "string" ? null : "must be a string";
+var num2 = (v) => isNum2(v) ? null : "must be a number";
+var nonNeg = (v) => isNum2(v) && v >= 0 ? null : "must be a number \u2265 0";
+var MIN_SIZE = 0.01;
+var size = (v) => isNum2(v) && v >= MIN_SIZE ? null : "must be a number \u2265 " + MIN_SIZE;
+var nonEmpty = (v) => typeof v === "string" && v.trim().length > 0 ? null : "must be a non-empty string";
+var count = (v) => isNum2(v) && Number.isInteger(v) && v >= 1 ? null : "must be a whole number \u2265 1";
+var positive = (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (leave it out for no limit)";
+var unit = (v) => isNum2(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
+var trueOnly = (v) => v === true ? null : "must be true (omit it for false)";
+var oneOf = (...vals) => (v) => typeof v === "string" && vals.includes(v) ? null : "must be one of " + vals.join(" | ");
+var hex = (v) => parseHexColor(v) ? null : "is not " + HEX_COLOR_HINT;
+var fourNums = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => isNum2(n) && n >= 0) ? null : "must be four numbers \u2265 0 [top, right, bottom, left]";
+var firstOr = (list) => {
+  for (const e of list) if (e !== null) return e;
+  return null;
+};
+var objOf = (rules) => (v) => isObj2(v) ? firstOr(objectProblems(v, rules, "")) : "must be an object";
+var LAYOUT_RULES = {
+  display: (v) => v === "flex" ? null : v === "grid" ? "'grid' cannot be written yet (flex can)" : 'must be "flex"',
+  mode: oneOf("absolute"),
+  width: size,
+  height: size,
+  flexDirection: oneOf("row", "column"),
+  gap: num2,
+  padding: fourNums,
+  justifyContent: oneOf("flex-start", "center", "flex-end", "space-between", "space-evenly", "space-around"),
+  alignItems: oneOf("flex-start", "center", "flex-end", "baseline"),
+  flexWrap: oneOf("wrap"),
+  rowGap: nonNeg,
+  columnGap: nonNeg,
+  alignContent: oneOf("space-between"),
+  reverseZ: trueOnly,
+  inferred: refuse("it says the read guessed the auto-layout; a write sets a real one"),
+  columns: refuse("grid layout cannot be written yet"),
+  rows: refuse("grid layout cannot be written yet"),
+  columnSizes: refuse("grid layout cannot be written yet"),
+  rowSizes: refuse("grid layout cannot be written yet"),
+  autoFlow: refuse("grid layout cannot be written yet"),
+  autoTracks: refuse("grid layout cannot be written yet")
+};
+var LENGTH = (units, value = num2) => (v) => {
+  if (!isObj2(v)) return "must be an object {unit, value}";
+  const bad = objOf({ unit: oneOf(...units), value })(v);
+  if (bad !== null) return bad;
+  return v.unit === void 0 ? "is missing unit" : v.value === void 0 ? "is missing value" : null;
+};
+var FONT_RULES = {
+  size: (v) => v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum2(v) && v >= 1 ? null : "must be a number \u2265 1",
+  family: nonEmpty,
+  weight: nonEmpty,
+  color: hex,
+  align: oneOf("left", "center", "right", "justified"),
+  valign: oneOf("center", "bottom"),
+  lineHeight: (v) => {
+    if (!isObj2(v) || v.unit !== "auto") return LENGTH(["px", "percent"], nonNeg)(v);
+    const extra = Object.keys(v).filter((k) => k !== "unit" && v[k] !== void 0);
+    return extra.length ? "." + extra[0] + ': not a field of an `auto` line height (it is `{unit:"auto"}` alone)' : null;
+  },
+  letterSpacing: LENGTH(["px", "percent"]),
+  case: oneOf("upper", "lower", "title", "small_caps", "small_caps_forced"),
+  decoration: oneOf("underline", "strikethrough"),
+  // The read writes it on every text; it follows the style named in `weight`, so it is accepted and sets nothing.
+  // No upper bound: Figma takes a `wght` axis past 1000 (seen live: 5000) and the read then writes that weight.
+  weightValue: (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (it follows `weight`, and sets nothing)",
+  variationSettings: (v) => {
+    if (!isObj2(v)) return 'must be an object of axis tag \u2192 number, e.g. {"wght": 560}';
+    for (const [k, x] of Object.entries(v)) if (!isNum2(x)) return "." + k + " must be a number";
+    return null;
+  },
+  // The read writes it on an italic text; italic is part of the style name in `weight`, so it is accepted and sets nothing.
+  fontStyle: (v) => v === "italic" ? null : 'must be "italic" (it follows `weight`, which names the italic style, e.g. "Italic"; it sets nothing)',
+  decorationStyle: NOT_YET,
+  decorationColor: NOT_YET,
+  decorationThickness: NOT_YET,
+  decorationOffset: NOT_YET,
+  decorationSkipInk: NOT_YET,
+  openType: NOT_YET,
+  openTypeOff: NOT_YET,
+  paragraphSpacing: NOT_YET,
+  paragraphIndent: NOT_YET,
+  listSpacing: NOT_YET,
+  leadingTrim: NOT_YET,
+  textWrap: NOT_YET,
+  hangingList: NOT_YET,
+  hangingPunctuation: NOT_YET
+};
+var WHOLE_TEXT = refuse("it is the whole text's: set it on the node's `font`");
+var RUN_FONT_RULES = {
+  ...FONT_RULES,
+  align: WHOLE_TEXT,
+  valign: WHOLE_TEXT,
+  paragraphSpacing: WHOLE_TEXT,
+  paragraphIndent: WHOLE_TEXT,
+  listSpacing: WHOLE_TEXT,
+  leadingTrim: WHOLE_TEXT,
+  textWrap: WHOLE_TEXT,
+  hangingList: WHOLE_TEXT,
+  hangingPunctuation: WHOLE_TEXT,
+  decoration: oneOf("underline", "strikethrough", "none")
+};
+var MAX_HREF = 2048;
+var href = (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null;
+var listType = oneOf("ordered", "unordered");
+var indent = (v) => isNum2(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (the paragraph's nesting level)";
+var LINK_NODE = refuse("a link to a layer cannot be written yet; give `href` (a URL)");
+var runFills = (v) => typeof v === "string" ? ref(v) : Array.isArray(v) && v.length === 1 ? ref(v[0]) : "must be a colour variable's name, key or id (one: a run has one paint)";
+var RUN_RULES = {
+  text: (v) => typeof v === "string" && v.length > 0 ? null : "must be a non-empty string (the run's characters)",
+  font: objOf(RUN_FONT_RULES),
+  href,
+  linkNode: LINK_NODE,
+  list: listType,
+  indent,
+  textStyle: nonEmpty,
+  // a reference (`ref`, defined below)
+  fills: refuse("a run is painted with one solid here: give `font.color`, or bind `tokens.fills`; a gradient or image goes on the whole text's `fills`"),
+  fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
+  tokens: (v) => {
+    if (!isObj2(v)) return "must be an object {fills: colour variable}";
+    for (const k of Object.keys(v)) {
+      if (v[k] === void 0) continue;
+      if (k !== "fills") return "." + k + ": a run's " + k + " cannot be bound to a variable yet; name a text style in `textStyle` (only `fills`, the run's colour, can be bound)";
+      const bad = runFills(v[k]);
+      if (bad !== null) return ".fills " + bad;
+    }
+    return null;
+  },
+  textWrap: NOT_YET,
+  paragraphSpacing: NOT_YET,
+  paragraphIndent: NOT_YET,
+  // The read writes it on a styled run: what differs from the style, which the run's own font says. Accepted, sets nothing.
+  textStyleOverrides: (v) => Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the run's font, and sets nothing)"
+};
+var runsShape = (v) => {
+  if (!Array.isArray(v) || !v.length) return "must be a non-empty list of runs ({text, font?, href?, list?, \u2026})";
+  if (v.length > MAX_TEXT_RUNS) return "has more than " + MAX_TEXT_RUNS + " runs";
+  for (const [i, r] of v.entries()) if (!isObj2(r)) return "[" + i + "] must be a run object {text, \u2026}";
+  return null;
+};
+var SIDES = { top: nonNeg, right: nonNeg, bottom: nonNeg, left: nonNeg };
+var STROKE_RULES = {
+  colors: (v) => Array.isArray(v) && v.length > 0 ? firstOr(v.map(hex)) : "must be a non-empty list of hex colours",
+  weight: nonNeg,
+  weights: objOf(SIDES),
+  align: oneOf("inside", "outside", "center"),
+  paints: refuse("only solid stroke `colors` can be written yet"),
+  // The read writes `{profile:"uniform"}` on an ordinary stroke: that default is accepted (it sets nothing); a taper is not yet.
+  order: refuse("it is read-only (how a mixed stroke stacks)"),
+  variableWidth: (v) => isObj2(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
+  dash: NOT_YET,
+  cap: NOT_YET,
+  join: NOT_YET,
+  miter: NOT_YET,
+  complex: NOT_YET
+};
+var BOX_RULES2 = {
+  w: size,
+  h: size,
+  // The read's page coordinates of the node's own `x`/`y` (written alongside them): accepted, and they set nothing.
+  x: num2,
+  y: num2
+};
+var RADIUS_RULES = { tl: nonNeg, tr: nonNeg, br: nonNeg, bl: nonNeg };
+var LIMIT_RULES = { minWidth: positive, maxWidth: positive, minHeight: positive, maxHeight: positive };
+var RENDER_BOX_RULES = { x: num2, y: num2, w: nonNeg, h: nonNeg };
+var FILL_RULES = {
+  type: (v) => v === "solid" || v === "image" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid and image can)" : 'must be "solid" or "image"',
+  color: hex,
+  opacity: unit,
+  tokens: (v) => {
+    if (!isObj2(v)) return "must be an object {color: variable}";
+    const bad = firstOr(objectProblems(v, PAINT_TOKEN_RULES, ""));
+    return bad !== null ? bad : v.color === void 0 ? "is missing color (the colour variable's name, key or id)" : null;
+  },
+  blend: NOT_YET,
+  visible: refuse("an invisible paint is never written; leave it out")
+};
+var IMAGE_FILL_RULES = {
+  type: oneOf("image"),
+  file: (v) => typeof v === "string" && v.trim().length > 0 ? null : "must be the path of an image file (PNG, JPEG or GIF), relative to the directory the server was started in",
+  hash: (v) => typeof v === "string" && IMAGE_HASH.test(v) ? null : "is not an image hash (40 lowercase hex characters: the `hash` an image fill has in the read)",
+  // Put there by the MCP server once it has read `file` (image-file.ts): the id of the bytes it sends beside the ops.
+  image: (v) => typeof v === "string" && IMAGE_ID.test(v) ? null : "is set by the server (the id of the bytes it read from `file`); leave it out",
+  scaleMode: (v) => v === "crop" ? "'crop' cannot be written yet (fill, fit and tile can)" : oneOf("fill", "fit", "tile")(v),
+  scale: (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (the tile's scale)",
+  opacity: unit,
+  // The read writes it (the image's own size): accepted, and it sets nothing.
+  intrinsicSize: (v) => isObj2(v) ? objOf({ w: nonNeg, h: nonNeg })(v) : "must be an object {w, h} (it sets nothing)",
+  transform: refuse("an image's crop cannot be written yet"),
+  rotation: NOT_YET,
+  filters: NOT_YET,
+  tokens: refuse("an image paint has no colour to bind to a variable"),
+  color: refuse("an image paint has no colour; a solid paint has"),
+  blend: NOT_YET,
+  visible: refuse("an invisible paint is never written; leave it out"),
+  data: refuse(IMAGE_BYTES_REASON),
+  bytes: refuse(IMAGE_BYTES_REASON),
+  base64: refuse(IMAGE_BYTES_REASON),
+  src: refuse(IMAGE_BYTES_REASON),
+  url: refuse(IMAGE_BYTES_REASON)
+};
+function imageFillProblem(p) {
+  const inline = inlineImageProblem(p);
+  if (inline !== null) return inline;
+  const bad = objectProblems(p, IMAGE_FILL_RULES, "")[0];
+  if (bad) return bad;
+  if (p.file !== void 0 && p.hash !== void 0) return "gives both `file` and `hash`; an image is one of them";
+  if (p.file === void 0 && p.hash === void 0) return p.image !== void 0 ? ".image: is set by the server (the id of the bytes it read from `file`); give `file`" : "is missing `file` (a path to a PNG, JPEG or GIF on disk) or `hash` (an image already in the file)";
+  if (p.file !== void 0 && p.image === void 0) return ".file: an image file is read by figma_write on the MCP server, which sends its bytes with the batch; this one came without them";
+  if (p.hash !== void 0 && p.image !== void 0) return ".image: is set by the server for a `file`; a `hash` paint has none";
+  if (p.scale !== void 0 && p.scaleMode !== "tile") return `.scale: is the tile's scale; give scaleMode "tile" with it`;
+  return null;
+}
+var fillsCheck = (v) => {
+  if (!Array.isArray(v)) return 'must be a list of paints ({type:"solid", color} or {type:"image", file | hash})';
+  for (const [i, p] of v.entries()) {
+    if (!isObj2(p)) return "[" + i + "] must be a paint object";
+    if (p.type === void 0 && (p.file !== void 0 || p.hash !== void 0)) return "[" + i + '] is missing type: "image"';
+    if (p.type === "image") {
+      const img = imageFillProblem(p);
+      if (img !== null) return "[" + i + "]" + (img.startsWith(".") ? "" : " ") + img;
+      continue;
+    }
+    const bad = objectProblems(p, FILL_RULES, "")[0];
+    if (bad) return "[" + i + "]" + (bad.startsWith(".") ? "" : " ") + bad;
+    if (p.color === void 0 && p.tokens === void 0) return "[" + i + "] is missing color (a hex colour, or a colour variable in `tokens.color`)";
+  }
+  return null;
+};
+var ref = nonEmpty;
+var refs = (v) => typeof v === "string" ? ref(v) : Array.isArray(v) && v.length > 0 ? firstOr(v.map((x, i) => {
+  const bad = ref(x);
+  return bad === null ? null : "[" + i + "] " + bad;
+})) : "must be a variable's name, key or id, or a non-empty list of them";
+var PAINT_TOKEN_RULES = { color: ref };
+var TOKEN_RULES = {
+  ...Object.fromEntries(NUMBER_TOKEN_FIELDS.map((k) => [k, ref])),
+  fills: refs,
+  strokes: refs,
+  // An SVG node's one colour (`color`), bound: every solid paint of the drawing.
+  color: ref,
+  characters: refuse("a text's content cannot be bound to a variable yet; give `text`"),
+  visible: refuse("visibility cannot be bound to a variable yet; give `hidden`"),
+  cornerRadius: refuse("bind each corner: topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius")
+};
+var FRAME_TOKENS = [...NUMBER_TOKEN_FIELDS, "fills", "strokes"];
+var STYLE_RULES = {
+  text: ref,
+  fill: ref,
+  stroke: ref,
+  effect: ref,
+  grid: refuse("layout grids cannot be written yet")
+};
+var xy = (v) => isObj2(v) && isNum2(v.x) && isNum2(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
+var SHADOW_TOKEN_FIELDS = ["color", "radius", "spread", "offsetX", "offsetY"];
+var effectTokens = (fields) => (v) => {
+  if (!isObj2(v)) return "must be an object of field \u2192 variable (" + fields.join(", ") + ")";
+  const keys = Object.keys(v).filter((k) => v[k] !== void 0);
+  if (!keys.length) return "is empty";
+  for (const k of keys) {
+    if (fields.indexOf(k) < 0) {
+      const near2 = nearestNames(k, fields);
+      return "." + k + ": not a field a variable binds to here" + (near2.length ? "; closest: " + quoteList(near2) : "");
+    }
+    if (typeof v[k] !== "string" || !String(v[k]).trim()) return "." + k + " must be a variable's name, key or id";
+  }
+  return null;
+};
+var SHADOW_RULES = {
+  type: oneOf("drop_shadow", "inner_shadow"),
+  color: hex,
+  offset: xy,
+  radius: nonNeg,
+  spread: num2,
+  behindNode: (v) => v === true ? null : "must be true (omit it for false)",
+  blendMode: refuse("a shadow's blend mode cannot be written yet"),
+  tokens: effectTokens(SHADOW_TOKEN_FIELDS)
+};
+var BLUR_RULES = {
+  type: oneOf("layer_blur", "background_blur"),
+  radius: nonNeg,
+  blurType: refuse("a progressive blur cannot be written yet"),
+  startOffset: refuse("a progressive blur cannot be written yet"),
+  endOffset: refuse("a progressive blur cannot be written yet"),
+  startRadius: refuse("a progressive blur cannot be written yet"),
+  tokens: effectTokens(["radius"])
+};
+var effectsCheck = (v) => {
+  if (!Array.isArray(v)) return "must be a list of effects ([] removes them)";
+  for (const [i, e] of v.entries()) {
+    const at = "[" + i + "]";
+    if (!isObj2(e)) return at + " must be an effect object";
+    const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
+    const blur = e.type === "layer_blur" || e.type === "background_blur";
+    if (!shadow && !blur) return at + ".type: " + (typeof e.type === "string" ? "'" + e.type + "' cannot be written yet (drop_shadow, inner_shadow, layer_blur and background_blur can)" : "must be drop_shadow | inner_shadow | layer_blur | background_blur");
+    const bad = objectProblems(e, shadow ? SHADOW_RULES : BLUR_RULES, "")[0];
+    if (bad) return at + (bad.startsWith(".") ? "" : " ") + bad;
+    const need = shadow ? ["color", "offset", "radius"] : ["radius"];
+    for (const k of need) if (e[k] === void 0) return at + " is missing " + k;
+    if (e.behindNode !== void 0 && e.type !== "drop_shadow") return at + ".behindNode: only a drop_shadow shows behind its node";
+  }
+  return null;
+};
+var propsCheck = (v) => {
+  if (!isObj2(v)) return "must be an object of property name \u2192 value";
+  for (const [k, x] of Object.entries(v)) {
+    if (!k.trim()) return "has an empty property name";
+    if (x !== void 0 && typeof x !== "string" && typeof x !== "boolean") return "." + k + " must be a string (a variant's value, a text, a swap's component) or a boolean";
+  }
+  return null;
+};
+var DS_REF = "binding a text field to a variable cannot be written yet; name a text style in `styles.text`";
+var NODE_RULES = {
+  type: str2,
+  children: (v) => Array.isArray(v) ? null : "must be a list of nodes",
+  name: str2,
+  // "__proto__" is refused: Figma's own main-thread → UI message copy drops a key of that name (seen live), so the
+  // reply could not carry it back however the plugin builds it.
+  handle: (v) => typeof v !== "string" || v.length === 0 ? "must be a non-empty string" : v === "__proto__" ? "'__proto__' cannot be a handle (Figma's message passing drops that key); pick another name" : null,
+  // Stored on the node as plugin data (an entry is capped at 100 kB by Figma; a key is far below it).
+  key: (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty string" : v.length > MAX_KEY_LENGTH ? "must be at most " + MAX_KEY_LENGTH + " characters" : v.indexOf(RESERVED_KEY_PREFIX) === 0 ? "cannot start with '" + RESERVED_KEY_PREFIX + "' (the plugin keeps it for the components it builds)" : null,
+  id: refuse("a new node gets its id from Figma; give it a `handle` to get the id back"),
+  hidden: trueOnly,
+  x: num2,
+  y: num2,
+  box: objOf(BOX_RULES2),
+  layout: objOf(LAYOUT_RULES),
+  absolute: trueOnly,
+  grow: (v) => v === 0 || v === 1 ? null : "must be 0 or 1",
+  alignSelf: oneOf("min", "center", "max", "stretch"),
+  widthMode: oneOf("fill", "hug"),
+  heightMode: oneOf("fill", "hug"),
+  sizeLimits: objOf(LIMIT_RULES),
+  clip: trueOnly,
+  fills: fillsCheck,
+  strokes: objOf(STROKE_RULES),
+  radius: (v) => isNum2(v) ? nonNeg(v) : objOf(RADIUS_RULES)(v),
+  opacity: unit,
+  text: str2,
+  font: objOf(FONT_RULES),
+  autoResize: oneOf("width_and_height", "height", "truncate"),
+  truncate: trueOnly,
+  maxLines: count,
+  component: ref,
+  props: propsCheck,
+  tokens: objOf(TOKEN_RULES),
+  styles: objOf(STYLE_RULES),
+  // Shadows and blurs, as an effect style takes them (`styles.effect` names one instead).
+  effects: effectsCheck,
+  // An SVG drawing (#177): its markup, checked whole (svg-spec.ts); a file the server reads into it; one colour for it.
+  svg: (v) => svgProblem(v),
+  svgFile: (v) => typeof v !== "string" || !v.trim() ? "must be the path of an .svg file in the project" : v.length > 1024 ? "is " + v.length + " characters, longer than a path (1024)" : /^\s*(data:|[a-z][a-z0-9+.-]*:\/\/)/i.test(v) ? "must be a path on disk, not a URL or data: URI" : /^\s*</.test(v) ? "is markup, not a path: give it as `svg`" : null,
+  color: hex,
+  // Read fields a write does not set (yet). Each is refused by name.
+  propTokens: refuse("a property bound to a variable cannot be written yet; give its value in `props`"),
+  mainComponent: refuse("name the component in `component` (its name, key or id)"),
+  propRefs: propRefsShape,
+  overrides: NOT_YET,
+  exposedInstances: NOT_YET,
+  detachedFrom: NOT_YET,
+  scaleFactor: refuse("an instance's scale (Figma's scale tool) cannot be written yet; give the instance its component's size, or build the scaled values on plain nodes"),
+  renderBox: objOf(RENDER_BOX_RULES),
+  // it follows `box`: accepted, sets nothing
+  layoutGrids: NOT_YET,
+  scroll: NOT_YET,
+  gridColumnSpan: NOT_YET,
+  gridRowSpan: NOT_YET,
+  gridColumnStart: NOT_YET,
+  gridRowStart: NOT_YET,
+  gridJustifySelf: NOT_YET,
+  gridAlignSelf: NOT_YET,
+  pin: NOT_YET,
+  fixedChildren: NOT_YET,
+  strokesInLayout: trueOnly,
+  radiusFull: refuse("set `radius` to the size it should render at"),
+  ownSize: refuse("it is a turned layer's own size, and `rotation` cannot be written yet; give `box` for an upright one"),
+  rotation: NOT_YET,
+  flipped: NOT_YET,
+  skew: NOT_YET,
+  transformOrigin: NOT_YET,
+  transform3d: NOT_YET,
+  scene3d: NOT_YET,
+  blendMode: NOT_YET,
+  mask: NOT_YET,
+  maskType: NOT_YET,
+  cornerSmoothing: NOT_YET,
+  aspectRatio: NOT_YET,
+  arc: NOT_YET,
+  shape: NOT_YET,
+  booleanOp: NOT_YET,
+  textPath: NOT_YET,
+  modifiers: NOT_YET,
+  exportSettings: NOT_YET,
+  overlay: refuse("a frame's overlay settings (position, background, close on click outside) are read-only to plugins in Figma's API; set them in Figma's Prototype panel"),
+  textTokens: refuse(DS_REF),
+  reactions: refuse("wire a layer's prototype with a setReactions op once the tree lands (the reply's `handles` give the ids)"),
+  variableModes: refuse("set a frame's mode with a setVariableMode op after the tree lands"),
+  resolvedModes: refuse("it is read-only (what the frame inherits)"),
+  annotations: NOT_YET,
+  devStatus: NOT_YET,
+  devStatusNote: NOT_YET,
+  css: refuse("it is read-only"),
+  pluginData: NOT_YET,
+  sharedData: NOT_YET,
+  motion: NOT_YET,
+  asset: refuse('a vector drawing goes back as an SVG node, `{type: "SVG", svgFile: "<the asset\'s path>"}`; an image is a fill: `fills: [{type: "image", file}]` (a path on disk) or `{type: "image", hash}` (one already in the file)'),
+  assetSkipped: refuse("it is read-only"),
+  assetFrom: refuse("it is read-only"),
+  unreadable: refuse("Figma could not read this layer, so it is a stub, not a design; fix it in Figma and read it again"),
+  propsUnreadable: refuse("Figma could not read this instance's properties, so its `props` are missing; fix its component set in Figma and read it again"),
+  sourceTransform: refuse("it is read-only"),
+  geometry: NOT_YET,
+  tableCells: NOT_YET,
+  reference: str2,
+  // the read's path to its reference PNG: accepted, sets nothing
+  fallback: str2,
+  // the read's path to a --fallbacks render: accepted, sets nothing (the node's own fields are what is written)
+  devResources: NOT_YET,
+  // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
+  runs: runsShape,
+  href,
+  list: listType,
+  indent,
+  linkNode: LINK_NODE,
+  // The read writes it on a styled text (what differs from the style, which the node's own fields say): accepted, and it
+  // sets nothing, so a text read from a file goes back as it is.
+  textStyleOverrides: (v) => Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the text's fields, and sets nothing)",
+  missingFont: refuse("it is read-only")
+};
+function objectProblems(o, rules, path24) {
+  const out = [];
+  for (const [k, v] of Object.entries(o)) {
+    if (v === void 0) continue;
+    const at = path24 + "." + k;
+    const rule = Object.prototype.hasOwnProperty.call(rules, k) ? rules[k] : void 0;
+    if (rule === void 0) {
+      const near2 = nearestNames(k, Object.keys(rules).filter((r) => {
+        const x = rules[r];
+        return x !== void 0 && !isRefuse(x);
+      }));
+      out.push(at + ": not a field the write accepts" + (near2.length ? "; closest: " + quoteList(near2) : ""));
+    } else if (isRefuse(rule)) {
+      out.push(at + ": a read field a write cannot set yet" + (rule.refuse ? " \u2014 " + rule.refuse : ""));
+    } else {
+      const bad = rule(v);
+      if (bad !== null) out.push(at + (bad.startsWith(".") || bad.startsWith("[") ? "" : " ") + bad);
+    }
+  }
+  return out;
+}
+var NODE_ID = /^[^\s:;]+:[^\s:;]+$/;
+var INSTANCE_LAYER = /^I[^\s]*;/;
+var CLONE_RULES = {
+  clone: (v) => typeof v !== "string" ? 'must be the id of the node to copy (e.g. "12:34")' : INSTANCE_LAYER.test(v) ? "'" + v + "' is a layer inside an instance, which is not copied on its own; copy the instance or a frame that holds it" : NODE_ID.test(v) ? null : 'must be a node id (e.g. "12:34", as the read gives it); a copy names its source by id, never by name',
+  edits: (v) => isObj2(v) ? null : "must be an object of a layer of the source (its exact name, or its id) \u2192 the fields it changes",
+  handle: NODE_RULES.handle,
+  key: NODE_RULES.key,
+  x: num2,
+  y: num2,
+  absolute: trueOnly,
+  grow: NODE_RULES.grow,
+  alignSelf: NODE_RULES.alignSelf
+};
+
+// design-to-code/capture-verify.ts
+function measuredAsDrawn(nodes, rows) {
+  const byId = new Map(rows.map((r) => [r.nodeId, r]));
+  let count2 = 0;
+  const out = nodes.map((n) => {
+    const d = byId.get(n.nodeId), s = n.styles;
+    if (!d || !s || n.matchedBy !== "tag" || s.strokeFrom !== "border" || s.borderColor !== d.computed.color) return n;
+    if (JSON.stringify(s.borderWidths) !== JSON.stringify(d.computed.widths) || (s.borderRadius ?? 0) !== 0) return n;
+    count2++;
+    const padding = s.padding?.map((p, i) => p === null ? null : Math.round(Math.max(0, p + (d.computed.widths[i] ?? 0) - d.width) * 100) / 100);
+    return { ...n, styles: { ...s, ...padding ? { padding } : {}, borderWidths: [d.width, d.width, d.width, d.width], borderWidth: d.width, borderColor: d.width > 0 ? d.color : null, borderRadius: d.radius } };
+  });
+  return { nodes: out, count: count2 };
+}
+function isDrawnButton(v) {
+  return isJsonObject(v) && typeof v.width === "number" && typeof v.color === "string" && typeof v.radius === "number" && isJsonObject(v.computed) && typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
+}
+function isDrawnFile(v) {
+  return isJsonObject(v) && Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r));
+}
+
 // design-to-code/compare-run.ts
 import fs18 from "node:fs";
 import path19 from "node:path";
@@ -4564,11 +5863,11 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   const note = (n) => {
     notes.push(n);
   };
-  const refuse = (message) => ({ ok: false, message, notes });
+  const refuse2 = (message) => ({ ok: false, message, notes });
   const at = (p) => underRoot(p, root);
   const sha = (file) => sha256Hex(fs18.readFileSync(file));
   const e = loadDocFile(expFile, "expectation", isVerifyExpectation, void 0, at(expFile));
-  if ("error" in e) return refuse(`error  ${e.error}`);
+  if ("error" in e) return refuse2(`error  ${e.error}`);
   const expectation = e.doc;
   const m = loadDocFile(
     measuredFile,
@@ -4577,16 +5876,16 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
     "Render the built screen and write {measuredAt, renderer, viewport, artifacts, expectationSha256, nodes:[{nodeId,styles}], components:[], interactions:[]}.",
     at(measuredFile)
   );
-  if ("error" in m) return refuse(`error  ${m.error}`);
+  if ("error" in m) return refuse2(`error  ${m.error}`);
   const readable = readableMeasured(m.doc);
-  if (!readable) return refuse(`error  probe measurements: '${measuredFile}' is not ${isVerifyMeasured.expected}`);
+  if (!readable) return refuse2(`error  probe measurements: '${measuredFile}' is not ${isVerifyMeasured.expected}`);
   const measured = readable.doc;
   for (const n of readable.notes) note(`${measuredFile}: ${n}`);
   const evidence = flags.interactions !== void 0 && flags.interactions !== "" ? interactionsOf(flags.interactions, at(flags.interactions)) : null;
-  if (evidence && "error" in evidence) return refuse(evidence.error);
+  if (evidence && "error" in evidence) return refuse2(evidence.error);
   const frameId = expectation.frame && expectation.frame.nodeId;
   const set = openVerifySet(expFile, frameId, flags.out, root);
-  if ("error" in set) return refuse(`error  ${set.error}`);
+  if ("error" in set) return refuse2(`error  ${set.error}`);
   for (const n of set.notes) note(n);
   const { name: setName, outBase, statusBase } = set;
   const found = readStatusAt(statusBase);
@@ -4612,20 +5911,20 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   let flagged;
   if (flags.plan !== void 0) {
     const r = readJson(at(flags.plan), isPlan);
-    if (!("doc" in r)) return refuse(`--plan '${flags.plan}' ${r.error}`);
+    if (!("doc" in r)) return refuse2(`--plan '${flags.plan}' ${r.error}`);
     flagged = { file: flags.plan.split(path19.sep).join("/"), plan: r.doc };
   }
   const chosen = choosePlan(flagged, plansFound(root, frameId), frameId);
   if (chosen.note !== void 0) note(chosen.note);
   const resolved = resolvePlan(expectation, chosen, !!flagged, (file) => readJson(at(file), isPlan));
-  if ("error" in resolved) return refuse(`error  ${resolved.error}`);
+  if ("error" in resolved) return refuse2(`error  ${resolved.error}`);
   const { note: using, ...plan } = resolved;
   if (using !== void 0) {
     compareNotes.push(using);
     note(using);
   }
   const planHit = plan.now;
-  if (flags.recordPlan && !planHit) return refuse(`--record-plan: no plan in design/plan/ describes this frame${idlessNote(chosen.idless)} (run from the project root) \u2014 pass --plan <plan.json>`);
+  if (flags.recordPlan && !planHit) return refuse2(`--record-plan: no plan in design/plan/ describes this frame${idlessNote(chosen.idless)} (run from the project root) \u2014 pass --plan <plan.json>`);
   const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
   const measuredCode2 = measured.code ?? (measuredByHand(measured) ? st?.code : void 0);
   const stamped = reportFreshness(root).stamp(planHit, {
@@ -4649,7 +5948,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   let against;
   if (flags.against !== void 0) {
     const r = readJson(at(flags.against), isVerifyReport);
-    if (!("doc" in r)) return refuse(`--against '${flags.against}' ${r.error}`);
+    if (!("doc" in r)) return refuse2(`--against '${flags.against}' ${r.error}`);
     against = { file: flags.against, report: r.doc };
   } else {
     const own = setFile(outBase, "report");
@@ -4812,9 +6111,9 @@ function canonicalIds(svg) {
   if (!order.size) return svg;
   const alts = [...order.keys()].sort((x, y) => y.length - x.length).map(escapeRe).join("|");
   const re = new RegExp(`(?<![\\w:-])(id\\s*=\\s*["'])(` + alts + `)(?=["'])|#(` + alts + ")(?![\\w.:-])", "g");
-  return svg.replace(re, (m, attr, defined, ref) => {
+  return svg.replace(re, (m, attr, defined, ref2) => {
     if (attr !== void 0 && defined !== void 0) return attr + (order.get(defined) ?? defined);
-    if (ref !== void 0) return "#" + (order.get(ref) ?? ref);
+    if (ref2 !== void 0) return "#" + (order.get(ref2) ?? ref2);
     return m;
   });
 }
@@ -4841,13 +6140,13 @@ function svgFingerprint(svg) {
   const text = canonicalIds(svg);
   const spans = relSpans(text);
   const inRel = (at) => spans.some(([s, e]) => at >= s && at < e);
-  const skeleton = text.replace(TOKEN_RE, (m, _id, _hex, _b64, num2, at) => {
-    if (num2 === void 0) return m;
+  const skeleton = text.replace(TOKEN_RE, (m, _id, _hex, _b64, num3, at) => {
+    if (num3 === void 0) return m;
     if (spans.length && inRel(at)) {
-      rel.push(Number(num2));
+      rel.push(Number(num3));
       return "%";
     }
-    nums.push(Number(num2));
+    nums.push(Number(num3));
     return "#";
   });
   return { skeleton, nums: Float64Array.from(nums), rel: Float64Array.from(rel) };
@@ -5111,29 +6410,29 @@ function paddingNotShown(n, L, pad) {
   const out = [];
   for (const ax of ["x", "y"]) {
     if (ax === "x" ? n.widthMode : n.heightMode) continue;
-    const size = ax === "x" ? b.w : b.h;
+    const size2 = ax === "x" ? b.w : b.h;
     const [i0, i1] = ax === "x" ? [3, 1] : [0, 2];
     const a = pad[i0] ?? 0, z = pad[i1] ?? 0;
-    if (!num(size) || a === 0 && z === 0) continue;
+    if (!num(size2) || a === 0 && z === 0) continue;
     const sides = ax === "x" ? ["left", "right"] : ["top", "bottom"];
     const main2 = dir === "row" === (ax === "x");
     const dim = ax === "x" ? "width" : "height";
     const wraps = L.flexWrap === "wrap";
     const content = contentExtent(n, L, ax);
     if (content !== null) {
-      if (a + z + content > size + 1) {
+      if (a + z + content > size2 + 1) {
         const al0 = main2 ? L.justifyContent : L.alignItems;
         const al = al0 === "space-around" || al0 === "space-evenly" ? "center" : al0;
         const lost = al === "center" ? sides : al === "flex-end" ? [sides[0] ?? "left"] : [sides[1] ?? "right"];
         const shown = lost.filter((sd) => (pad[PAD_SIDES.indexOf(sd)] ?? 0) !== 0);
-        if (shown.length) out.push({ sides: shown, why: `padding ${a}+${z} plus its content (${r2(content)}px) exceeds the fixed ${size}px ${dim}, and the content is ${al === "center" ? "centred" : al === "flex-end" ? "end-aligned" : "start-aligned"} \u2014 the design cannot show the ${shown.join("/")} padding, so the build need not have it` });
+        if (shown.length) out.push({ sides: shown, why: `padding ${a}+${z} plus its content (${r2(content)}px) exceeds the fixed ${size2}px ${dim}, and the content is ${al === "center" ? "centred" : al === "flex-end" ? "end-aligned" : "start-aligned"} \u2014 the design cannot show the ${shown.join("/")} padding, so the build need not have it` });
         continue;
       }
     }
     const centred = main2 ? L.justifyContent === "center" : L.alignItems === "center" && !(wraps && L.alignContent === "space-between");
     const grows = flow.some((c) => main2 ? growsAlong(c, dir) : (ax === "x" ? c.widthMode === "fill" : c.heightMode === "fill") || c.alignSelf === "stretch");
     if (flow.length && centred && a === z && !grows && !(main2 && wraps))
-      out.push({ sides, why: `content centred in a fixed ${size}px ${dim} with equal padding (${a}) \u2014 the padding moves nothing, so the build need not have it` });
+      out.push({ sides, why: `content centred in a fixed ${size2}px ${dim} with equal padding (${a}) \u2014 the padding moves nothing, so the build need not have it` });
   }
   return out;
 }
@@ -5329,11 +6628,11 @@ function expectNominalOverflow({ n, spec }, box) {
   const over = {};
   for (const ax of ["x", "y"]) {
     if (ax === "x" ? n.widthMode : n.heightMode) continue;
-    const size = ax === "x" ? box.w : box.h;
+    const size2 = ax === "x" ? box.w : box.h;
     const extent = contentExtent(n, L, ax);
-    if (!num(size) || extent === null) continue;
+    if (!num(size2) || extent === null) continue;
     const content = r2(extent + (ax === "x" ? (pad[3] ?? 0) + (pad[1] ?? 0) : (pad[0] ?? 0) + (pad[2] ?? 0)));
-    if (content > size + 1) over[ax === "x" ? "w" : "h"] = { nominal: size, content };
+    if (content > size2 + 1) over[ax === "x" ? "w" : "h"] = { nominal: size2, content };
   }
   if (over.w || over.h) spec.nominalOverflow = over;
 }
@@ -6444,10 +7743,10 @@ function outcomesFor(action) {
 }
 function evidenceGaps(hit, action) {
   const gaps = [];
-  const count = Number(hit.selectorCount);
+  const count2 = Number(hit.selectorCount);
   if (!hit.selector) gaps.push("no selector named");
-  else if (!(count >= 1)) gaps.push(`selector '${hit.selector}' matched ${Number.isFinite(count) ? count : "an unreported number of"} element(s)`);
-  else if (count !== 1) gaps.push(`selector '${hit.selector}' matched ${count} elements \u2014 which one was driven? (needs exactly 1)`);
+  else if (!(count2 >= 1)) gaps.push(`selector '${hit.selector}' matched ${Number.isFinite(count2) ? count2 : "an unreported number of"} element(s)`);
+  else if (count2 !== 1) gaps.push(`selector '${hit.selector}' matched ${count2} elements \u2014 which one was driven? (needs exactly 1)`);
   const allowed = outcomesFor(action);
   if (hit.outcome === void 0) gaps.push("no outcome recorded (url-changed | dialog-opened | selector-appeared | state-changed | none)");
   else if (!isOutcome(hit.outcome)) gaps.push(`outcome '${String(hit.outcome)}' is not one of ${INTERACTION_OUTCOMES.join(" | ")}`);
@@ -6794,12 +8093,12 @@ function matchSpec(cx, spec) {
     const paint = paintOf2(spec);
     const frameId = frameOf(spec).nodeId;
     if (into) {
-      const refuse = paint.length ? `it states ${paint.join("/")} \u2014 a node that paints or carries copy is built, never folded` : !((spec.ancestorIds || []).includes(into) || into === frameId) ? `${into} is not an ancestor of this node in the export` : !(byId.has(into) || viaSharedPath(into) || frameMeasured(into)) ? `${into} was not measured, so nothing stands in for this node` : null;
-      if (!refuse) {
+      const refuse2 = paint.length ? `it states ${paint.join("/")} \u2014 a node that paints or carries copy is built, never folded` : !((spec.ancestorIds || []).includes(into) || into === frameId) ? `${into} is not an ancestor of this node in the export` : !(byId.has(into) || viaSharedPath(into) || frameMeasured(into)) ? `${into} was not measured, so nothing stands in for this node` : null;
+      if (!refuse2) {
         folded.push({ nodeId: spec.nodeId, name: spec.name, into, why: `plan anchor foldedInto ${into}: a layout-only wrapper the build merged into that measured ancestor` });
         return null;
       }
-      why += ` \u2014 plan anchor foldedInto ${into} refused: ${refuse}`;
+      why += ` \u2014 plan anchor foldedInto ${into} refused: ${refuse2}`;
     } else if (!paint.length) {
       const parent = (spec.ancestorIds || [])[0] ?? frameId;
       why += ` \u2014 foldable (no paint \u2014 anchor it foldedInto its parent${parent ? ` ${parent}` : ""} if the build merged it there)`;
@@ -7058,8 +8357,8 @@ function designChain(cx, l) {
   return [...l.ancestorIds ?? [], ...root !== void 0 && root !== l.nodeId ? [root] : []];
 }
 function judgedAround(cx, inside2) {
-  const holder = inside2 === null ? void 0 : cx.specById.get(inside2) ?? cx.wrappers.get(inside2);
-  return holder ? [holder.nodeId, ...designChain(cx, holder)] : [];
+  const holder2 = inside2 === null ? void 0 : cx.specById.get(inside2) ?? cx.wrappers.get(inside2);
+  return holder2 ? [holder2.nodeId, ...designChain(cx, holder2)] : [];
 }
 var fadedIds = (cx, ids, judged) => ids.filter((id) => !judged.includes(id) && (cx.designOpacity.get(id) ?? 1) !== 1);
 function asDrawn(cx, id, state) {
@@ -7835,14 +9134,14 @@ function gradeInteractions(cx, g) {
       ...i.destinationExported === false ? { destinationExported: false } : {},
       ...i.source === "plan" ? { source: "plan", ...ifDefined("expect", i.expect) } : {}
     };
-    const str2 = (v) => typeof v === "string" && v ? v : void 0;
+    const str3 = (v) => typeof v === "string" && v ? v : void 0;
     const said = hit ? {
       ...ifDefined("outcome", typeof hit.outcome === "string" ? hit.outcome : void 0),
       ...ifDefined("navEvents", typeof hit.navEvents === "number" ? hit.navEvents : void 0),
       ...probeBound ? { evidenceFrom: fromProbe ? "probe" : "agent" } : {},
-      ...ifDefined("activation", str2(hit.activation)),
-      ...ifDefined("detectedBy", str2(hit.detectedBy)),
-      ...ifDefined("revealedBy", str2(hit.revealedBy)),
+      ...ifDefined("activation", str3(hit.activation)),
+      ...ifDefined("detectedBy", str3(hit.detectedBy)),
+      ...ifDefined("revealedBy", str3(hit.revealedBy)),
       ...ifDefined("overridden", overridden)
     } : {};
     const saidBy = fromProbe ? "probe said" : "agent evidence said";
@@ -7857,7 +9156,7 @@ function gradeInteractions(cx, g) {
       { result: "undesigned", detail: `destination ${i.destinationId} is not in this Figma file's export \u2014 nothing designed to check it against${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` }
     );
     if (!hit) return Object.assign(row, { result: "not-probed", detail: "no probe result for this node and trigger" });
-    const count = Number(hit.selectorCount);
+    const count2 = Number(hit.selectorCount);
     if (hit.result === "not-probed" || hit.ok === null || hit.ok === void 0) return Object.assign(row, { result: "not-probed", ...ifDefined("detail", hit.detail), ...probeBound ? said : {} });
     if (hit.ok === false) return Object.assign(row, { result: "fail", ...ifDefined("detail", hit.detail), ...ifDefined("selector", hit.selector), ...said });
     if (insideMiss) {
@@ -7876,7 +9175,7 @@ function gradeInteractions(cx, g) {
         ...said
       });
     }
-    return Object.assign(row, { result: "pass", ...ifDefined("detail", hit.detail), selector: hit.selector, selectorCount: count, ...said });
+    return Object.assign(row, { result: "pass", ...ifDefined("detail", hit.detail), selector: hit.selector, selectorCount: count2, ...said });
   });
   const interactionsFailed = interactions.filter((i) => i.result === "fail");
   const interactionsNotProbed = interactions.filter((i) => i.result === "not-probed");
@@ -8375,7 +9674,7 @@ function reportOf(cx, g) {
     waivers: { applied, reopened, unused },
     folded,
     probe: {
-      unknownKeys: [...unknownKeys].map(([key, count]) => ({ key, count, ...ifDefined("canonical", KEY_HINTS[key]) })),
+      unknownKeys: [...unknownKeys].map(([key, count2]) => ({ key, count: count2, ...ifDefined("canonical", KEY_HINTS[key]) })),
       unknownTopLevelKeys: Object.keys(measured).filter((k) => !Object.hasOwn(MEASURED_TOP_KEYS, k) && !MEASURED_UNTYPED_TOP_KEYS.has(k)).map((key) => ({ key, ...ifDefined("canonical", TOP_KEY_HINTS[key]) })),
       duplicateNodeIds,
       interactionEvidenceOnHiddenLayers: interactionEvidenceOnHidden,
@@ -8421,10 +9720,10 @@ function visualReport(v, malformed = false, o) {
   const raw = v.regions;
   const regions = raw.filter(isVisualRegion);
   if (regions.length < raw.length) notes.push(`${raw.length - regions.length} malformed region row(s) left out`);
-  const rt = v.regionsTotal, ref = v.reference, grid = v.grid, cap = v.capture, nc = v.notCompared, sp = v.shiftPx, dp = v.diff;
-  const from = isJsonObject(ref) ? ref.from === "index" ? "index" : ref.from === "export" ? "export" : null : null;
-  const reference = isJsonObject(ref) && typeof ref.path === "string" && from ? { path: ref.path, from, ...ifDefined("colorProfile", typeof ref.colorProfile === "string" ? ref.colorProfile : void 0), ...ifDefined("sha256", typeof ref.sha256 === "string" ? ref.sha256 : void 0) } : void 0;
-  const refScale = isJsonObject(ref) && num(ref.scale) ? ref.scale : void 0;
+  const rt = v.regionsTotal, ref2 = v.reference, grid = v.grid, cap = v.capture, nc = v.notCompared, sp = v.shiftPx, dp = v.diff;
+  const from = isJsonObject(ref2) ? ref2.from === "index" ? "index" : ref2.from === "export" ? "export" : null : null;
+  const reference = isJsonObject(ref2) && typeof ref2.path === "string" && from ? { path: ref2.path, from, ...ifDefined("colorProfile", typeof ref2.colorProfile === "string" ? ref2.colorProfile : void 0), ...ifDefined("sha256", typeof ref2.sha256 === "string" ? ref2.sha256 : void 0) } : void 0;
+  const refScale = isJsonObject(ref2) && num(ref2.scale) ? ref2.scale : void 0;
   const scale = refScale ?? (isJsonObject(cap) && num(cap.dsf) ? cap.dsf : void 0);
   const g = grid === "reference" ? "reference" : grid === "1x" ? "1x" : void 0;
   const notCompared = isJsonObject(nc) && num(nc.pct) ? { pct: nc.pct, why: typeof nc.why === "string" ? nc.why : "" } : void 0;
@@ -8847,9 +10146,9 @@ function probeInputMarkdown(r) {
 }
 var isTextRow = (field2) => /^(text|placeholder text)\b/.test(field2);
 var showText = (v) => String(v).replace(/\r\n|[\n\r]/g, "\\n").replace(/\t/g, "\\t").replace(/ {2,}/g, (m) => " " + "\xB7".repeat(m.length - 1)).replace(/[^\S \t\n\r]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
-var withUnit = (v, unit) => {
+var withUnit = (v, unit2) => {
   const t = fmt(v);
-  return unit && !t.endsWith(unit) ? t + unit : t;
+  return unit2 && !t.endsWith(unit2) ? t + unit2 : t;
 };
 
 // design-to-code/verify-migrate.ts
@@ -9207,9 +10506,9 @@ function rewriteRefs(plan, map, write2) {
   const v = plan.verification;
   if (!isJsonObject(v)) return changed;
   const one = (o, key, field2) => {
-    const ref = o[key];
-    if (typeof ref !== "string") return;
-    const to = map(ref, field2);
+    const ref2 = o[key];
+    if (typeof ref2 !== "string") return;
+    const to = map(ref2, field2);
     if (to === null) return;
     if (write2) o[key] = to;
     if (!changed.includes(field2)) changed.push(field2);
@@ -9334,17 +10633,17 @@ function readPlans(planDir, cwd) {
   }
   return out;
 }
-function namedFile(ref, field2, planFile, d) {
+function namedFile(ref2, field2, planFile, d) {
   if (field2 !== "verification.a11y.report") {
-    const abs = path22.resolve(d.cwd, ref);
+    const abs = path22.resolve(d.cwd, ref2);
     return path22.dirname(abs) === d.verifyDir ? path22.basename(abs) : null;
   }
-  for (const abs of [path22.resolve(d.cwd, ref), path22.resolve(path22.dirname(planFile), ref)]) {
+  for (const abs of [path22.resolve(d.cwd, ref2), path22.resolve(path22.dirname(planFile), ref2)]) {
     if (path22.dirname(abs) === d.verifyDir) return path22.basename(abs);
   }
-  return /[\\/]/.test(ref) ? null : ref;
+  return /[\\/]/.test(ref2) ? null : ref2;
 }
-var respell = (ref, from, to) => ref.endsWith(from) ? ref.slice(0, ref.length - from.length) + to : to;
+var respell = (ref2, from, to) => ref2.endsWith(from) ? ref2.slice(0, ref2.length - from.length) + to : to;
 var RECORD_THE_NODE = "run verify-screen --expect (no --variant; it writes the node's <Layer>__<id> base set), measure that set and run --compare --record-plan on it (it replaces the block), then --migrate retires this set (a base set) or renames it (a variant)";
 function planBlocks(p, names, d) {
   const edits = recordedEditFacts(p.plan, d.cwd);
@@ -9368,8 +10667,8 @@ function plansFinding(plans, set, d, refsOf) {
   if (path22.resolve(d.verifyDir) !== path22.join(d.cwd, VERIFY_DIR)) return [];
   const rel = slash4(path22.relative(d.cwd, setFile(path22.join(d.verifyDir, set), "report")));
   return plans.flatMap((p) => {
-    const ref = refsOf(p).find((r) => r.rel === rel);
-    return ref ? [{ p, ref }] : [];
+    const ref2 = refsOf(p).find((r) => r.rel === rel);
+    return ref2 ? [{ p, ref: ref2 }] : [];
   });
 }
 function nameOnlyBlocks(plans, set, id, d, refsOf) {
@@ -9572,8 +10871,8 @@ function planMigration(d) {
       const blocks = [];
       for (const p of plans) {
         const used = /* @__PURE__ */ new Map();
-        rewriteRefs(p.plan, (ref, field2) => {
-          const n = namedFile(ref, field2, p.file, d);
+        rewriteRefs(p.plan, (ref2, field2) => {
+          const n = namedFile(ref2, field2, p.file, d);
           const nn = n === null ? void 0 : nameMap.get(n);
           if (n !== null && nn !== void 0) used.set(n, nn);
           return null;
@@ -9837,8 +11136,8 @@ function applyRename(s, d) {
     if (exists2(journal)) return { why: [`${path22.basename(journal)} already exists \u2014 run --migrate again (it rolls that migration back first)`], notes };
     const plans = readPlans(d.planDir, d.cwd);
     const nameMap = new Map(s.files.map((m) => [path22.basename(m.from), path22.basename(m.to)]));
-    const touched = plans.filter((p) => rewriteRefs(p.plan, (ref, field2) => {
-      const n = namedFile(ref, field2, p.file, d);
+    const touched = plans.filter((p) => rewriteRefs(p.plan, (ref2, field2) => {
+      const n = namedFile(ref2, field2, p.file, d);
       return n !== null && nameMap.has(n) ? "" : null;
     }, false).length > 0);
     const refsOf = freshRefs(d);
@@ -9882,10 +11181,10 @@ function applyRename(s, d) {
         const plan = parsePlanText(raw, p.rel);
         const hook = plan.verification && plan.verification.hook;
         const restamp = hookHashOf(hook, plan) === "legacy";
-        fields = rewriteRefs(plan, (ref, field2) => {
-          const n = namedFile(ref, field2, p.file, d);
+        fields = rewriteRefs(plan, (ref2, field2) => {
+          const n = namedFile(ref2, field2, p.file, d);
           const nn = n === null ? void 0 : nameMap.get(n);
-          return n !== null && nn !== void 0 ? respell(ref, n, nn) : null;
+          return n !== null && nn !== void 0 ? respell(ref2, n, nn) : null;
         }, true);
         if (restamp && hook) hook.planHash = planHash(plan);
         const after = formatPlan(plan, raw);
@@ -10016,6 +11315,8 @@ function main(argv) {
       \u2014 what the build does that the design never drew \u2014 are listed under 'Inferred, not designed', never graded).
       --out is the verify directory (default: the expectation's own, as verify-probe's); the report takes the expectation's set name. A legacy-named
       expectation, or one named for another node than its frame, is refused (exit 2: verify-screen --migrate / re-run --expect).
+      --drawn (capture-page --verify passes it): the buttons of a captured page the browser draws itself are compared with the
+      border it draws, as the capture read it, not with their computed one; the report's input notes say how many.
       Coverage is compared with the report this run overwrites (or --against <report.json>): a drop in nodes
       measured prints COVERAGE FELL, a different probe prints 'probe changed'. Neither changes the verdict.
       Integrity first: a measured file naming no or another expectation, or a run status not finished / naming another
@@ -10096,6 +11397,7 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
     plan: { type: "string" },
     "all-fields": { type: "boolean" },
     capture: { type: "boolean" },
+    drawn: { type: "string" },
     status: { type: "string" },
     wait: { type: "string" },
     phase: { type: "string" },
@@ -10136,7 +11438,7 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
       console.error("pass --status or --wait, not both\n" + USAGE);
       return 2;
     }
-    const other = ["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "all-fields", "record-plan", "capture"].filter((k) => flags[k] !== void 0);
+    const other = ["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "all-fields", "record-plan", "capture", "drawn"].filter((k) => flags[k] !== void 0);
     if (other.length || files.length) {
       console.error(`--${flags.status !== void 0 ? "status" : "wait"} takes none of ${[...other.map((k) => `--${k}`), ...files].join(", ")}
 ` + USAGE);
@@ -10190,6 +11492,10 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
   }
   if (againstFile !== void 0 && !doCompare) {
     console.error("--against only applies to --compare\n" + USAGE);
+    return 2;
+  }
+  if (flags.drawn !== void 0 && !doCompare) {
+    console.error("--drawn only applies to --compare\n" + USAGE);
     return 2;
   }
   const recordPlanFlag = !!flags["record-plan"];
@@ -10384,7 +11690,20 @@ function compareMain(files, flags, USAGE) {
     console.error(run.message);
     return 2;
   }
-  const rep = compare(run.expectation, run.measured, run.options);
+  let measured = run.measured;
+  if (flags.drawn !== void 0) {
+    const d = readJson(flags.drawn, isDrawnFile);
+    if (!("doc" in d)) {
+      console.error(`--drawn '${flags.drawn}' ${d.error}`);
+      return 2;
+    }
+    const as = measuredAsDrawn(measured.nodes ?? [], d.doc.drawn);
+    if (as.count) {
+      measured = { ...measured, nodes: as.nodes };
+      run.options.inputNotes = [...run.options.inputNotes ?? [], `${as.count} button(s) the browser draws itself: compared with the border and corners it draws, not with the computed ones in the measured file`];
+    }
+  }
+  const rep = compare(run.expectation, measured, run.options);
   write(false, run.set.outBase, rep, reportToMarkdown(rep));
   console.error(rep.headline);
   console.error(probeLine(rep));

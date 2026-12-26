@@ -9,7 +9,7 @@ import { check, report } from "./assert.ts";
 import { decodePng, encodePng } from "../bridge/src/png.ts";
 import type { TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { ImageBudget, captureWidth, summaryLine, type WidthResult } from "../design-to-code/capture-page.ts";
-import { showAlone } from "../design-to-code/probe-capture.ts";
+import { showAlone, untouchedButtons } from "../design-to-code/probe-capture.ts";
 import { INIT_SCRIPT, launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
@@ -87,6 +87,120 @@ async function cases(browser: Browser): Promise<void> {
         await pg.evaluate(showAlone, { path: at, alone: false });
         check("…and after it the page is as it was: styles, attributes, sheets", during !== before && (await pg.evaluate(state)) === before);
       } finally { await pg.close(); }
+    }
+
+    console.log("buttons the browser draws itself:");
+    {
+      const wrap = (id: string, attrs = "", tag = "button"): string => `<div class="r">${tag === "button" ? `<button id="${id}" ${attrs}><i></i></button>` : `<input type="${tag}" id="${id}" value="Go" ${attrs}>`}</div>`;
+      const rules = ".r { height: 60px; } button, input { width: 80px; height: 40px; vertical-align: top; } i { display: block; width: 8px; height: 8px; background: #00f; }";
+      /** What the page shows of a button: the colours down from the middle of its top edge, and its corner's. */
+      const drawnOn = async (body: string, style: string, ids: string[], scale = 4): Promise<Map<string, { edge: string; weight: number; round: boolean }>> => {
+        const pg = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: scale });
+        try {
+          await pg.setContent(`<!doctype html><style>${css}${style}</style>${body}`);
+          const out = new Map<string, { edge: string; weight: number; round: boolean }>();
+          for (const id of ids) {
+            const d = decodePng(await pg.locator("#" + id).screenshot());
+            const at = (x: number, y: number): string => "#" + [...d.data.slice((y * d.w + x) * 4, (y * d.w + x) * 4 + 3)].map((v) => v.toString(16).padStart(2, "0")).join("");
+            const x = d.w >> 1, deep = 10 * scale, fill = at(x, deep);
+            let y = 0;
+            while (y < deep && at(x, y) !== fill) y++;
+            out.set(id, { edge: at(x, 0), weight: y / scale, round: at(0, 0) !== at(x, 0) });
+          }
+          return out;
+        } finally { await pg.close(); }
+      };
+      const look = (r: WidthResult, id: string): unknown => { const n = all(r).find((p) => p.n.name?.endsWith("#" + id))?.n; return n ? { strokes: n.strokes, radius: n.radius } : null; };
+      const plain = ["plain", "color", "padded", "submit", "reset", "input"];
+      const body = wrap("plain") + wrap("color", 'style="color:#f00;font-weight:700"') + wrap("padded", 'style="padding:12px;margin:4px;box-shadow:none"') + wrap("submit", "", "submit") + wrap("reset", "", "reset") + wrap("input", "", "button") + wrap("flex", 'style="display:flex;align-items:flex-start;justify-content:flex-start"');
+      const r = await capture(body, rules), shown = await drawnOn(body, rules, plain);
+      for (const id of plain) {
+        const p = shown.get(id), n = all(r).find((q) => q.n.name?.endsWith("#" + id))?.n;
+        check(`#${id}: the border and corners the browser draws, not the computed ones (page ${JSON.stringify(p)}, spec ${JSON.stringify(look(r, id))})`,
+          p !== undefined && n !== undefined && (p.weight === 0 ? n.strokes === undefined : same(n.strokes?.colors, [p.edge]) && n.strokes?.weight === p.weight && n.strokes.align === "inside") && (n.radius !== undefined) === p.round);
+        check("…its place, size and fill as before", near(n?.box?.w, 80, 0) && near(n?.box?.h, 40, 0) && n?.fills?.length === 1);
+      }
+      const flex = node(r, "button#flex")?.n;
+      const inset = typeof flex?.strokes?.weight === "number" && flex.strokesInLayout ? flex.strokes.weight : 0;
+      check(`a flex one keeps its content where the page has it: its border and padding together are the page's 2 + 1 and 2 + 6 px (${JSON.stringify([flex?.strokes?.weight, flex?.layout?.padding])})`,
+        same(flex?.layout?.padding?.map((v) => v + inset), [3, 8, 3, 8]));
+
+      // the opposite: one word from the page about the border, the background or the corners, and the browser draws the CSS
+      const black = { colors: ["#000000"], align: "inside", weight: 2 };
+      const cases: Array<[string, string, unknown, number | undefined]> = [
+        ["solid", "border: 2px solid #000", black, undefined],
+        ["outset", "border: 2px outset #000", black, undefined],
+        ["colour", "border-color: #000", black, undefined],
+        ["ending", "border-bottom-width: 2px", black, undefined],
+        ["red", "border: 3px solid #f00", { colors: ["#ff0000"], align: "inside", weight: 3 }, undefined],
+        ["left", "border: 0; border-left: 4px solid #0f0", { colors: ["#00ff00"], align: "inside", weights: { top: 0, right: 0, bottom: 0, left: 4 } }, undefined],
+        ["none", "border: none", undefined, undefined],
+        ["zero", "border-width: 0", undefined, undefined],
+        ["round", "border-radius: 8px", black, 8],
+        ["square", "border-radius: 0", black, undefined],
+        ["off", "appearance: none", black, undefined],
+        ["still", "border: 2px solid #000; transition: all 1s", black, undefined],
+      ];
+      const own = await capture(cases.map(([id]) => wrap(id)).join("") + wrap("inline", 'style="border:2px solid #000"'), rules + cases.map(([id, c]) => `#${id} { ${c}; }`).join(" "));
+      for (const [id, c, strokes, radius] of cases) check(`${c}: as the page says (${JSON.stringify(look(own, id))})`, same(look(own, id), { strokes, radius }));
+      check("an inline style too", same(look(own, "inline"), { strokes: black, radius: undefined }));
+      const pictured = await capture(wrap("pic"), rules + "#pic { background-color: rgb(239, 239, 239); }");
+      check(`a background of the page's, whatever its colour, takes the browser's drawing away (${JSON.stringify(look(pictured, "pic"))})`, same(look(pictured, "pic"), { strokes: black, radius: undefined }));
+
+      const fields = '<input id="text" value="a"><select id="select"><option>a</option></select><textarea id="area">a</textarea><div id="box" style="border:2px outset #000;height:20px"></div>';
+      const f = await capture(fields);
+      const pg = await browser.newPage();
+      try {
+        await pg.setContent(`<style>${css}</style>${fields}`);
+        const width = (id: string): Promise<number> => pg.evaluate(`parseFloat(getComputedStyle(document.getElementById("${id}")).borderTopWidth)`);
+        for (const id of ["text", "select", "area", "box"]) {
+          const n = all(f).find((p) => p.n.name?.endsWith("#" + id))?.n, w = await width(id);
+          check(`#${id}: another element's border is the computed one, as before (${JSON.stringify(look(f, id))})`, n?.strokes?.weight === w && n.radius === undefined);
+        }
+      } finally { await pg.close(); }
+
+      // where the page's rules are: in cascade layers, in shadow roots, under a CSP that blocks a <style>'s text
+      const drawnSame = (x: WidthResult, id: string): boolean => same(look(x, id), look(r, "plain"));
+      const layered = await capture(wrap("theirs", 'class="b"') + wrap("free"), "@layer base, late; @layer base { .b { border: 2px solid #000; } }" + rules);
+      check(`a rule in the page's own first cascade layer counts as the page's (${JSON.stringify(look(layered, "theirs"))})`, same(look(layered, "theirs"), { strokes: black, radius: undefined }) && drawnSame(layered, "free"));
+      const shadow = await capture(`<div id="h1"></div><div id="h2"><button id="slotted"><i></i></button><button id="bare" slot="b"><i></i></button></div><script>
+        document.getElementById("h1").attachShadow({ mode: "open" }).innerHTML = '<style>${rules} #in { border: 2px solid #000 }</style><button id="in"><i></i></button><button id="own"><i></i></button>';
+        document.getElementById("h2").attachShadow({ mode: "open" }).innerHTML = '<style>::slotted(#slotted) { border: 2px solid #000 }</style><slot></slot><slot name="b"></slot>';</script>`, rules);
+      check(`in a shadow root, and slotted into one (${JSON.stringify(["in", "own", "slotted", "bare"].map((id) => look(shadow, id)))})`,
+        ["in", "slotted"].every((id) => same(look(shadow, id), { strokes: black, radius: undefined })) && ["own", "bare"].every((id) => drawnSame(shadow, id)));
+      // positions in a shadow root, with a border the page sets at one: the check adds no element that would shift them
+      const at = (n: string): string => `button:nth-child(${n}){border:2px solid #000}`;
+      const roots: Array<[string, string, string]> = [
+        ["first", `<button id="first"><i></i></button><button id="first-free"><i></i></button><style>${rules}button:first-child{border:2px solid #000}</style>`, ""],
+        ["second", `<style>${rules}${at("2")}</style><button id="second"><i></i></button><button id="second-free"><i></i></button>`, ""],
+        ["adopted", `<button id="adopted-free"><i></i></button><button id="adopted"><i></i></button>`, rules + at("2")],
+        ["layer", `<style>@layer mine{#layer{border:2px solid #000}}${rules}</style><button id="layer"><i></i></button><button id="layer-free"><i></i></button>`, ""],
+        ["imported", `<style>@import url("data:text/css,%23x{}");@layer mine{#imported{border:2px solid #000}}${rules}</style><button id="imported"><i></i></button><button id="imported-free"><i></i></button>`, ""],
+      ];
+      const placed = await capture(roots.map(([id]) => `<div id="host-${id}"></div>`).join("") + `<script>for (const [id, html, css] of ${JSON.stringify(roots).replaceAll("</", "<\\/")}) {
+        const root = document.getElementById("host-" + id).attachShadow({ mode: "open" });
+        root.innerHTML = html;
+        if (css) { const s = new CSSStyleSheet(); s.replaceSync(css); root.adoptedStyleSheets = [s]; }
+      }</script>`);
+      for (const [id] of roots) check(`in a shadow root, ${id}: the page's border kept, the button beside it the browser's (${JSON.stringify([look(placed, id), look(placed, id + "-free")])})`,
+        same(look(placed, id), { strokes: black, radius: undefined }) && drawnSame(placed, id + "-free"));
+      const zooms = [0.5, 1.5, 2].map((z, i) => wrap(`zoom${i}`, `style="zoom:${z};background-repeat:repeat"`)).join(""), zoomIds = ["zoom0", "zoom1", "zoom2"];
+      const zoomed = await capture(zooms, rules), zoomedOn = await drawnOn(zooms, rules, zoomIds, 1);
+      check(`zoomed: as thick as the page draws it (${JSON.stringify(zoomIds.map((id) => [look(zoomed, id), zoomedOn.get(id)?.weight]))})`, zoomIds.every((id) => (node(zoomed, "button#" + id)?.n.strokes?.weight ?? 0) === zoomedOn.get(id)?.weight));
+      const csp = await capture(`<meta http-equiv="Content-Security-Policy" content="style-src 'none'">${wrap("csp")}`);
+      check(`under a CSP that allows no style (${JSON.stringify(look(csp, "csp"))})`, drawnSame(csp, "csp"));
+
+      const live = await browser.newPage();
+      try {
+        await live.addInitScript({ content: INIT_SCRIPT });
+        await live.setContent(`<style>button { transition: all 1s; } #b { border: 2px solid #000; }</style><button id="a">A</button><button id="b">B</button>`);
+        await live.evaluate(INIT_SCRIPT);
+        const paths = await live.evaluate<string[]>("[...document.querySelectorAll('button')].map(window.__dt.paths())");
+        const state = "document.documentElement.outerHTML + '|' + JSON.stringify([...document.querySelectorAll('button')].map((b) => { const s = getComputedStyle(b); return [...s].map((p) => s.getPropertyValue(p)); })) + '|' + document.getAnimations().length";
+        const before = await live.evaluate(state);
+        const found = await live.evaluate(untouchedButtons, paths);
+        check(`…and after it the page is as it was: no rule, attribute or running transition left (${JSON.stringify(found.map((x) => x.path))})`, same(found.map((x) => x.path), paths.slice(0, 1)) && (await live.evaluate(state)) === before);
+      } finally { await live.close(); }
     }
 
     console.log("collapsed content:");

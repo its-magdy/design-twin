@@ -18,7 +18,7 @@ import { siblingScript } from "./cli-args.ts";
 import { screenRoots } from "./export-shape.ts";
 import { runSync, type ProcResult } from "./proc.ts";
 import { isJsonObject } from "./types.ts";
-import { captureOfRoot, isPageMap, tagsFor } from "./capture-verify.ts";
+import { captureOfRoot, drawnRows, isPageMap, tagsFor, type PageMap } from "./capture-verify.ts";
 
 export interface VerifyCaptureOptions {
   project: string;
@@ -37,13 +37,15 @@ export interface VerifyCaptureOptions {
   url?: string | undefined;
   timeout: number;
   browserPath?: string | undefined;
+  /** which of these elements of the page are, now, buttons the browser draws itself (null: that could not be read) */
+  stillDrawn: (at: { url: string; map: PageMap }, paths: string[]) => Promise<Set<string> | null>;
   tool: string;
 }
 
 const PROBE_MS = 300_000, SCRIPT_MS = 120_000;
 
 /** Runs the check and prints it; the exit is the compare's (0 the verdict passes, 1 not), or the step's that stopped it. */
-export function verifyCapture(o: VerifyCaptureOptions): number {
+export async function verifyCapture(o: VerifyCaptureOptions): Promise<number> {
   const fail = (msg: string): number => { console.error(`${o.tool}: ${msg}`); return 2; };
   // both real paths: the MCP server names the export by its resolved path (/private/tmp/… for /tmp/…)
   const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return p; } };
@@ -73,8 +75,15 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
   if (!("doc" in m)) return fail(`cannot read the page map ${mapRel}: ${m.error}`);
   const map = m.doc;
   const tagging = tagsFor(root, map.tree);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags }, null, 1) + "\n");
+  // the buttons the browser draws itself: compared with what it draws, as captured, not with their computed border
   const url = o.url ?? map.url;
+  const pathOf = new Map(tagging.tags.map((t) => [t.nodeId, t.path]));
+  const captured = drawnRows(tagging.tags, map.tree);
+  // …while it still does: a border the page gives one since can have the very values the default one computes to
+  const now = captured.length ? await o.stillDrawn({ url, map }, captured.map((r) => pathOf.get(r.nodeId) ?? "")) : null;
+  const drawn = captured.filter((r) => now?.has(pathOf.get(r.nodeId) ?? ""));
+  if (captured.length && !now) console.error(`note  could not read which buttons the browser draws itself: ${captured.length} compared with their computed border`);
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags, ...(drawn.length ? { drawn } : {}) }, null, 1) + "\n");
 
   const bun = (script: string, args: string[], timeoutMs: number): ProcResult =>
     runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
@@ -93,7 +102,7 @@ export function verifyCapture(o: VerifyCaptureOptions): number {
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
-  const compare = bun("verify-screen", ["--compare", expected, measured], SCRIPT_MS);
+  const compare = bun("verify-screen", ["--compare", expected, measured, ...(drawn.length ? ["--drawn", tagsRel] : [])], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
 
   // paths of the page map that name no element on the page now (the page changed since the capture): those layers

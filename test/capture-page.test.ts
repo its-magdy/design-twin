@@ -35,6 +35,7 @@ import { captureSpec, checkCaptured, countNodes, firstFamily, fontStyleName, hex
 import { CaptureError, ImageBudget, faceStyle, keptShot, nameFromUrl, outputEscape, within, type Kept } from "../design-to-code/capture-page.ts";
 import { hideChildren, walkCapture, type WalkEl, type WalkRun } from "../design-to-code/probe-capture.ts";
 import { INIT_SCRIPT } from "../design-to-code/probe-browser.ts";
+import { lookOf } from "../design-to-code/capture-button.ts";
 import { runAsync, type ProcResult } from "../design-to-code/proc.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
@@ -316,6 +317,37 @@ console.log("converter:");
   check("a ring → the stroke the probe read (outside); a pill's radius is capped at half its height", same(at(s, 2)?.strokes, { colors: ["#010101"], align: "outside", weight: 3 }) && at(s, 2)?.radius === 25);
   check("an auto-layout frame with a border counts it in its layout (strokesInLayout), as CSS's border box does", at(s, 3)?.strokesInLayout === true);
   check("what cannot be written is counted under dropped, with sample paths", r.stats.dropped.shadow?.count === 1 && r.stats.dropped.gradient?.samples[0] === ring.path);
+}
+
+console.log("\na button the browser draws itself:");
+{
+  /** A 40 × 24 px button at 8×: a border of `w` px in `edge` around `fill`, corners cut to the page at `r` px. */
+  const picture = (w: number, r: number, edge: number[], fill: number[], over: (x: number, y: number) => number[] | null = () => null): { w: number; h: number; data: Uint8Array } => {
+    const W = 320, H = 192, data = new Uint8Array(W * H * 4), R = r * 8;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const dx = Math.max(0, R - x - 0.5, x + 0.5 - (W - R)), dy = Math.max(0, R - y - 0.5, y + 0.5 - (H - R));
+      const d = Math.min(x, y, W - 1 - x, H - 1 - y);
+      data.set(Math.hypot(dx, dy) > R ? [0, 0, 0, 0] : over(x, y) ?? (d < w * 8 ? edge : fill), (y * W + x) * 4);
+    }
+    return { w: W, h: H, data };
+  };
+  const grey = [118, 118, 118, 255], face = [239, 239, 239, 255];
+  check(`its border and corners are read off its picture (${JSON.stringify(lookOf(picture(1.5, 4, grey, face)))})`, same(lookOf(picture(1.5, 4, grey, face)), { width: 1.5, color: "rgba(118, 118, 118, 1)", radius: 4 }));
+  check("…square corners are 0", lookOf(picture(1, 0, grey, face))?.radius === 0);
+  const faint = lookOf(picture(1, 3, [118, 118, 118, 77], [239, 239, 239, 77]), picture(1, 3, grey, face));
+  check(`…a translucent one's too, its corners an opaque one's (${JSON.stringify(faint)})`, faint !== null && faint.width === 1 && faint.radius === 3 && hexOf(faint.color) === "#7676764d");
+  check("…a border of the fill's colour is none", lookOf(picture(1, 3, face, face))?.width === 0);
+  check("…a shaded border, a fill that is no one colour or nothing drawn is not read",
+    lookOf(picture(2, 0, grey, face, (_x, y) => (y < 16 ? [168, 168, 168, 255] : null))) === null && lookOf(picture(2, 0, grey, face, (x) => [x % 256, 0, 0, 255])) === null && lookOf(picture(1, 0, [0, 0, 0, 0], [0, 0, 0, 0])) === null);
+
+  const button = (o: Partial<CapEl>): CapEl => el({ tag: "button", name: "button", rect: { x: 10, y: 10, w: 80, h: 40 }, background: "rgb(239, 239, 239)", border: { widths: [2, 2, 2, 2], color: "rgb(0, 0, 0)", from: "border", align: "inside" }, ...o });
+  const written = (b: CapEl): TreeNodeSpec | undefined => { const r = captureSpec(docOf(el({ rect: { x: 0, y: 0, w: 400, h: 400 }, children: [b] }))); return r.ok ? r.spec.children?.[0] : undefined; };
+  const none = written(button({ drawn: { width: 0, color: "rgb(239, 239, 239)", radius: 3 } }));
+  check(`one drawn with no border has none, its corners kept (${JSON.stringify(none)})`, none !== undefined && none.strokes === undefined && none.radius === 3);
+  const flex = (o: Partial<CapEl>): TreeNodeSpec | undefined => written(button({ display: "flex", alignItems: "flex-start", padding: [1, 6, 1, 6], children: [el({ rect: { x: 18, y: 13, w: 8, h: 8 }, background: "rgb(0, 0, 255)" })], ...o }));
+  const bare = flex({ drawn: { width: 0, color: "rgb(239, 239, 239)", radius: 3 } });
+  check(`…and in auto-layout its padding takes the border's place (${JSON.stringify([bare?.layout?.padding, bare?.strokesInLayout])})`, same(bare?.layout?.padding, [3, 8, 3, 8]) && bare?.strokesInLayout === undefined);
+  check("…one the page gives its border keeps its padding", same(flex({})?.layout?.padding, [1, 6, 1, 6]) && flex({})?.strokesInLayout === true);
 }
 {
   // flattening and empty leaves

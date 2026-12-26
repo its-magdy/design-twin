@@ -29,11 +29,12 @@ import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page } from "playwright";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlaywright } from "./probe-browser.ts";
-import { eagerImages, hideChildren, scrollThrough, showAlone, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
+import { eagerImages, hideChildren, scrollThrough, showAlone, untouchedButtons, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
 import { STYLE_KEYS } from "./verify-shared.ts";
+import { defaultLooks, type DrawnLook } from "./capture-button.ts";
 import { captureSpec, checkCaptured, firstFamily, type CapBorder, type CapEl, type CapFont, type CapImage, type CapText, type Candidate, type CaptureDoc, type CaptureStats } from "./capture-spec.ts";
 import { figmaUsageOf, mapEntriesByCode, type CodeIndex } from "./code-usage.ts";
 import { isCodeConnectMap } from "./map-validate-core.ts";
@@ -50,7 +51,7 @@ import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
 import { ownFamilies, renderedFamilies, type FontGroup, type Rendered } from "./probe-fonts.ts";
-import { PAGE_MAP_SCHEMA, pageMapTree, type PageMap } from "./capture-verify.ts";
+import { PAGE_MAP_SCHEMA, drawnButtons, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
 
 const TOOL = "capture-page";
@@ -435,6 +436,19 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
     const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
 
+    // the buttons the browser draws itself: their computed border is not what shows
+    const buttons = els.filter((e) => /^(button|input)$/.test(e.tag) && !e.media).map((e) => e.path);
+    const drawn = new Map<string, DrawnLook>();
+    if (buttons.length) {
+      const untouched = await within(page.evaluate(untouchedButtons, buttons), deadline, `reading which buttons the browser draws itself (${o.timeout} ms)`);
+      const looks = untouched.length ? await within(defaultLooks(browser, o.timeout).catch(() => null), deadline, `reading how the browser draws a button (${o.timeout} ms)`) : null;
+      let unread = 0;
+      // a zoomed one's border is drawn in whole pixels
+      const thick = (w: number, zoom: number): number => (zoom === 1 || w === 0 ? w : Math.max(1, Math.floor(w * zoom)));
+      for (const u of untouched) { const look = looks?.get(u.key); if (look) drawn.set(u.path, { ...look, width: thick(look.width, u.zoom), radius: look.radius * u.zoom }); else unread++; }
+      if (unread) notes.push(`${unread} button(s) the browser draws itself in a way this could not read: written with their computed border, which is not what shows`);
+    }
+
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e: WalkEl): Record<string, PValue> => byPathM.get(e.path)?.styles ?? {};
     /** the font a text asking for these is drawn in: `drawn`, else what it asks for */
@@ -516,6 +530,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const s = styleOf(e);
       const radius = s.borderRadius;
       const border = borderOf(s);
+      const look = border ? drawn.get(e.path) : undefined;
       const dropped = e.dropped.filter((d) => !(d === "shadow" && border !== null && border.from === "box-shadow"));
       const el: CapEl = {
         kind: "el", path: e.path, tag: e.tag, name: e.name, rect: e.rect,
@@ -524,7 +539,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         gridColumns: e.gridColumns, gridRows: e.gridRows, gridPlaced: e.gridPlaced, rowGap: e.rowGap, columnGap: e.columnGap,
         padding: sides(s.padding),
         background: isRoot && o.root === null ? null : paint(s.backgroundColor),
-        border, radius: typeof radius === "number" ? (radius > 0 ? radius : null) : Array.isArray(radius) ? sides(radius) : null,
+        border, ...(look ? { drawn: look } : {}), radius: typeof radius === "number" ? (radius > 0 ? radius : null) : Array.isArray(radius) ? sides(radius) : null,
         opacity: num(s.opacity, 1), clip: e.clip,
         media: e.media, image: null, backgroundImage: null, text: null, dropped, children: [],
       };
@@ -618,6 +633,25 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
   }
 }
 
+/** Which of `paths` are, on the page as it is now, buttons the browser draws itself; null when the page could not be read. */
+async function stillDrawn(o: { project: string; browserPath: string | undefined; timeout: number }, at: { url: string; map: PageMap }, paths: string[]): Promise<Set<string> | null> {
+  const res = resolvePlaywright(o.project);
+  if (!res.ok) return null;
+  const launched = await launch(res, o.project, o.browserPath);
+  if ("error" in launched) return null;
+  try {
+    const context = await launched.browser.newContext(contextOptions(at.map.viewport));
+    await context.addInitScript({ content: INIT_SCRIPT });
+    const page = await context.newPage();
+    page.setDefaultTimeout(o.timeout);
+    await settle(page, at.url, at.map.ready, o.timeout);
+    const found = await within(page.evaluate(untouchedButtons, paths), Date.now() + o.timeout, "reading which buttons the browser draws itself");
+    return new Set(found.map((u) => u.path));
+  } catch { return null; } finally {
+    await within(launched.browser.close(), Date.now() + CLOSE_MS, "closing the browser").catch(() => undefined);
+  }
+}
+
 /** The first line of stdout: per width what was captured, and how much was not captured as it is on the page. */
 export function summaryLine(name: string, results: readonly WidthResult[], fonts: number, reportRel: string): string {
   const sum = (o: Record<string, number>): number => Object.values(o).reduce((a, n) => a + n, 0);
@@ -653,7 +687,7 @@ export async function main(argv: string[]): Promise<number> {
     const vOut = path.resolve(project, f.out ?? path.join("design", "capture"));
     const vOutRel = path.relative(project, vOut).split(path.sep).join("/");
     if (vOutRel === "" || vOutRel.startsWith("..") || path.isAbsolute(vOutRel)) return usage(`--out must be a directory inside --project (${project})`);
-    return verifyCapture({ project, exportFile: f.verify, outRel: vOutRel, name: f.name, width: vWidth, url: f.url, timeout, browserPath: f["browser-path"], tool: TOOL,
+    return await verifyCapture({ project, stillDrawn: (at, paths) => stillDrawn({ project, browserPath: f["browser-path"], timeout }, at, paths), exportFile: f.verify, outRel: vOutRel, name: f.name, width: vWidth, url: f.url, timeout, browserPath: f["browser-path"], tool: TOOL,
       escapes: (files, dirs) => outputEscape(project, [vOut, ...(dirs ?? [])], files) });
   } else if (!f.url) return usage("--url is required");
   const widths = (f.width ?? "1280").split(",").map((w) => w.trim());
@@ -743,7 +777,7 @@ export async function main(argv: string[]): Promise<number> {
   const readySel = f.ready === undefined || f.ready === "none" ? null : f.ready;
   results.forEach((r, i) => {
     const pm: PageMap = { schema: PAGE_MAP_SCHEMA, name, width: r.doc.width, spec: ops[i]?.treeFile ?? "", url, root: f.root ?? null, ready: readySel,
-      viewport: { w: r.doc.width, h: height }, tree: pageMapTree(r.spec, r.paths) };
+      viewport: { w: r.doc.width, h: height }, tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root)) };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
   });
   // each width's candidate components, in a directory of their own: one an earlier capture wrote is not left beside them
