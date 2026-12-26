@@ -2613,26 +2613,35 @@ function aliasNames(v) {
 var CSS_UNSAFE = /[\0\\\n\r\f;{}]/g;
 var hexEsc = (c) => "\\" + (c.codePointAt(0) ?? 0).toString(16) + " ";
 var CSS_URL_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))url\((?!\s*["'])/iy;
+var CSS_VAR_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))var\(/iy;
+var CSS_VAR = /var\([ \t]*--(?:[-\w\u0080-\uffff]|\\[0-9a-f]+ )+[ \t]*(?=[,)])/iy;
 var CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
 function cssBareBangs(s) {
   const open = [], bangs = [];
   for (let i = 0; i < s.length; i++) {
-    CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = i;
-    if (bangs.at(-1) !== i - 1 && CSS_URL_OPEN.test(s)) {
+    CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = CSS_VAR_OPEN.lastIndex = CSS_VAR.lastIndex = i;
+    const joined = bangs.at(-1) === i - 1;
+    if (!joined && CSS_URL_OPEN.test(s)) {
       if (!CSS_URL.test(s)) return null;
       i = CSS_URL.lastIndex - 1;
+      continue;
+    }
+    if (!joined && CSS_VAR_OPEN.test(s)) {
+      if (!CSS_VAR.test(s)) return null;
+      open.push({ close: ")", isVar: true });
+      i = CSS_VAR.lastIndex - 1;
       continue;
     }
     const ch = s.charAt(i);
     if (ch === '"' || ch === "'") {
       i = s.indexOf(ch, i + 1);
       if (i < 0) return null;
-    } else if (ch === "(") open.push(")");
-    else if (ch === "[") open.push("]");
+    } else if (ch === "(") open.push({ close: ")" });
+    else if (ch === "[") open.push({ close: "]" });
     else if (ch === ")" || ch === "]") {
-      if (open.pop() !== ch) return null;
+      if (open.pop()?.close !== ch) return null;
     } else if (s.startsWith("<!--", i)) i += 3;
-    else if (ch === "!" && !open.length) bangs.push(i);
+    else if (ch === "!" && (open.at(-1)?.isVar ?? !open.length)) bangs.push(i);
   }
   return open.length ? null : bangs;
 }
