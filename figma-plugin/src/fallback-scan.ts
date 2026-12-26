@@ -6,7 +6,7 @@
 import type { Effect as IrEffect, Paint as IrPaint } from "../../bridge/src/doc-types.ts";
 import { fallbackRisks } from "../../bridge/src/fallback-risk.ts";
 import { isList } from "./util";
-import { leftoverPaint } from "./text-paint";
+import { shownFills } from "./text-paint";
 
 const blendOf = (m: string | undefined): string | undefined => (m && m !== "NORMAL" && m !== "PASS_THROUGH" ? m.toLowerCase() : undefined);
 
@@ -45,12 +45,6 @@ function effectsOf(v: ReadonlyArray<Effect> | typeof figma.mixed | undefined): I
     else if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") { const b = blendOf(e.blendMode); out.push(b ? { type: "drop_shadow", blendMode: b } : { type: "drop_shadow" }); }
   }
   return out;
-}
-
-/** The node's fills as they show: a text's own can be left over from before its parts were recoloured (text-paint.ts). */
-function shownFills(node: SceneNode): ReadonlyArray<Paint> | typeof figma.mixed | undefined {
-  const left = leftoverPaint(node);
-  return left ? left.fills : "fills" in node ? node.fills : undefined;
 }
 
 /** A text whose fills differ per range reads `fills` as figma.mixed, and the IR keeps only each run's colour, so a

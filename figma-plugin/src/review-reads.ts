@@ -21,6 +21,7 @@ import type { ProtoTarget } from "./reactions";
 import type { DeleteTarget, MoveTarget } from "./structure";
 import { createdThisSession } from "./session";
 import { componentHolding, layersDeletedWith, movedComponents } from "./structure";
+import { shownFills } from "./text-paint";
 import { errMsg } from "./util";
 import { updatedSources, type CreateResolution } from "./creates";
 import { defsSaid } from "./component-build";
@@ -141,12 +142,12 @@ const isNum = (v: unknown): v is number => typeof v === "number";
  *  when the card cannot say. `to` is what the patch sets: an old value is read for its keys only. */
 async function oldOf(node: SceneNode, field: string, to: unknown, nameOf: VariableNames): Promise<unknown> {
   const r = node as SceneNode & Partial<Record<string, unknown>>;
-  if (field === "fills" || field === "strokes") return field in node ? paintsOf(r[field], nameOf) : undefined;
+  if (field === "fills" || field === "strokes") return field in node ? paintsOf(field === "fills" ? shownFills(node) : r[field], nameOf) : undefined;
   if (field === "tokens" && typeof to === "object" && to !== null) {
     const out: Record<string, unknown> = {};
     for (const k of Object.keys(to)) {
       // A paint's variable is held on the paint; the rest on the node.
-      const paints = k === "fills" || k === "strokes" ? await paintsOf(r[k], nameOf) : null;
+      const paints = k === "fills" || k === "strokes" ? await paintsOf(k === "fills" ? shownFills(node) : r[k], nameOf) : null;
       const names = Array.isArray(paints)
         ? paints.map((p: { tokens?: { color: string } }) => (p.tokens ? p.tokens.color : "")).filter((n) => n)
         : await boundNames(node, [k], nameOf);
@@ -325,7 +326,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           ids.push(n.id);
           await followMainOf(n);
           if (op.op === "setText" && n.type === "TEXT") read.old = { text: await withBound(n, "text", n.characters, nameOf) };
-          if (op.op === "setFill" && "fills" in n) read.old = { fill: await paintsOf((n as SceneNode & MinimalFillsMixin).fills, nameOf) };
+          if (op.op === "setFill" && "fills" in n) read.old = { fill: await paintsOf(shownFills(n), nameOf) };
           break;
         }
         case "setVariableMode":

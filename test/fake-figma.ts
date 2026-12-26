@@ -910,8 +910,19 @@ export function textRuns<T extends FakeNode>(node: T): T {
   return node;
 }
 
+/** `n`, a `rich` text, as Figma leaves one a plugin then recolours part by part (seen live, #429): its own `fills`, fill
+ *  style and `boundVariables.fills` go on answering what they do now, whatever its parts are given, until its `fills` are set. */
+export function keepsOldPaint(n: FakeNode): void {
+  const live = Object.getOwnPropertyDescriptor(n, "fills"), liveStyle = Object.getOwnPropertyDescriptor(n, "fillStyleId"), old = n.fills, oldStyle = n.fillStyleId;
+  if (!live?.get || !live.set || !liveStyle?.set) throw new Error("keepsOldPaint: not a text formatted per character");
+  const ids = (Array.isArray(old) ? old as Array<{ boundVariables?: { color?: unknown } }> : []).flatMap((p) => (p.boundVariables?.color ? [p.boundVariables.color] : []));
+  if (ids.length) n.boundVariables = { ...(n.boundVariables as object | undefined), fills: ids };
+  Object.defineProperty(n, "fills", { enumerable: true, configurable: true, get: () => old, set: (v: unknown) => { Object.defineProperties(n, { fills: live, fillStyleId: liveStyle }); n.fills = v; } });
+  Object.defineProperty(n, "fillStyleId", { enumerable: true, configurable: true, get: () => oldStyle, set: (v: unknown) => { Object.defineProperties(n, { fills: live, fillStyleId: liveStyle }); n.fillStyleId = v; } });
+}
+
 /** The per-character fields charText keeps, with what a new text's characters have. */
-const CHAR_FIELDS = ["fontName", "fontSize", "fills", "lineHeight", "letterSpacing", "textCase", "textDecoration", "hyperlink", "listOptions", "indentation", "textStyleId", "textStyleOverrides"] as const;
+const CHAR_FIELDS = ["fontName", "fontSize", "fills", "lineHeight", "letterSpacing", "textCase", "textDecoration", "hyperlink", "listOptions", "indentation", "textStyleId", "textStyleOverrides", "fillStyleId"] as const;
 /** Over a text style: the override a raw range setter records (Figma keeps the style), else the field detaches the style
  *  from the range (seen live for a weight picked by hand; the same rule as patch.ts STYLE_OWNED). */
 /** Seen live (#186): a plugin's range decoration and link keep the style as overrides; its range font (a weight) detaches
@@ -932,7 +943,7 @@ export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; styl
   const base: Record<string, unknown> = {
     fontName: n.fontName ?? { family: "Inter", style: "Regular" }, fontSize: n.fontSize ?? 12, fills: n.fills ?? [], lineHeight: n.lineHeight ?? { unit: "AUTO" },
     letterSpacing: n.letterSpacing ?? { unit: "PERCENT", value: 0 }, textCase: n.textCase ?? "ORIGINAL", textDecoration: n.textDecoration ?? "NONE",
-    hyperlink: null, listOptions: { type: "NONE" }, indentation: 0, textStyleId: n.textStyleId ?? "", textStyleOverrides: [],
+    hyperlink: null, listOptions: { type: "NONE" }, indentation: 0, textStyleId: n.textStyleId ?? "", textStyleOverrides: [], fillStyleId: n.fillStyleId ?? "",
   };
   let text = String(n.characters ?? "");
   let chars: Array<Record<string, unknown>> = Array.from(text, () => ({ ...base }));
@@ -948,6 +959,7 @@ export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; styl
   const set = (f: string, s: number, e: number, v: unknown): void => {
     for (const c of chars.slice(s, e)) {
       c[f] = v;
+      if (f === "fills") c.fillStyleId = ""; // new paints detach the paint style, as in Figma
       if (c.textStyleId && CHAR_OVERRIDE[f]) c.textStyleOverrides = [...new Set([...(c.textStyleOverrides as string[]), CHAR_OVERRIDE[f]])];
       if (c.textStyleId && CHAR_DETACHES.includes(f)) { c.textStyleId = ""; c.textStyleOverrides = []; }
     }
@@ -962,7 +974,7 @@ export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; styl
     Object.defineProperty(n, f, {
       enumerable: true, configurable: true,
       get: () => uniform(f),
-      set: (v: unknown) => { if (!chars.length) base[f] = v; for (const c of chars) c[f] = v; if (f === "textStyleId" && !chars.length) base.textStyleOverrides = []; },
+      set: (v: unknown) => { if (!chars.length) base[f] = v; for (const c of chars) c[f] = v; if (f === "fills") for (const c of [base, ...chars]) c.fillStyleId = ""; if (f === "textStyleId" && !chars.length) base.textStyleOverrides = []; },
     });
   }
   Object.defineProperty(n, "characters", {
@@ -972,7 +984,7 @@ export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; styl
   });
   const method = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1);
   for (const f of CHAR_FIELDS) {
-    if (f === "textStyleId" || f === "textStyleOverrides") continue;
+    if (f === "textStyleId" || f === "textStyleOverrides" || f === "fillStyleId") continue;
     n["getRange" + method(f)] = (s: number, e: number) => uniform(f, s, e);
     n["setRange" + method(f)] = (s: number, e: number, v: unknown) => {
       if (!(s >= 0 && e <= chars.length && s < e)) throw new Error("in Figma: range " + s + "–" + e + " is outside the text (" + chars.length + ")");
@@ -984,6 +996,12 @@ export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; styl
     };
   }
   n.getRangeTextStyleId = (s: number, e: number) => uniform("textStyleId", s, e);
+  n.getRangeFillStyleId = (s: number, e: number) => uniform("fillStyleId", s, e);
+  n.setRangeFillStyleIdAsync = async (s: number, e: number, id: string) => {
+    const paints = o.style(id)?.paints;
+    if (paints !== undefined) set("fills", s, e, paints);
+    set("fillStyleId", s, e, id);
+  };
   n.getRangeAllFontNames = (s: number, e: number) => Object.freeze([...new Set(chars.slice(s, e).map((c) => JSON.stringify(c.fontName)))].map((f) => JSON.parse(f) as unknown));
   n.setRangeTextStyleIdAsync = async (s: number, e: number, id: string) => {
     const st = o.style(id);
