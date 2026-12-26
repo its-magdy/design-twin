@@ -2989,12 +2989,29 @@ function planModeScopes(designSystem) {
     }
     return attrs.size ? [...attrs].map((attribute) => ({ collection: nameOf(g), attribute })) : [scope(g, m)];
   };
-  return { groupOf, overridesOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
+  const parentOf = (c) => {
+    const byKey = c.parentKey ? collections.find((o) => o.key === c.parentKey) : void 0;
+    const named = collections.filter((o) => o !== c && o.name === c.parent);
+    return byKey ?? (named.length === 1 ? named[0] : void 0);
+  };
+  const lineages = collections.filter((c) => c.extended === true).map((c) => {
+    const chain = /* @__PURE__ */ new Set([c]);
+    let up = parentOf(c);
+    for (; up?.extended === true && !chain.has(up); up = parentOf(up)) chain.add(up);
+    const [group = "", ...via] = [...chain].map((x) => groupIds.get(x) ?? "");
+    return { group, modes: c.modes || [], via, root: up && up.extended !== true ? groupIds.get(up) : void 0 };
+  });
+  const brandsOver = (v) => {
+    const g = groupOf(v), views = new Set((v.extensions || []).filter((e) => brands.listed(e)).map((e) => groupOf(extensionRow(v, e))));
+    return lineages.filter((l) => l.root === void 0 ? views.has(l.group) : l.root === g);
+  };
+  return { groupOf, overridesOf, brandsOver, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
 var ROOT = { css: ":root", rank: -1, group: null };
 function themeBlocks(scopes) {
   const layers = { default: /* @__PURE__ */ new Map(), mode: /* @__PURE__ */ new Map(), brand: /* @__PURE__ */ new Map() };
   const decls = /* @__PURE__ */ new Map();
+  const inheriting = /* @__PURE__ */ new Map();
   const repeats = [];
   const line = (prop, value) => `  ${prop}: ${value.css};`;
   const declare = (v, prop, base, value) => {
@@ -3002,7 +3019,7 @@ function themeBlocks(scopes) {
     const add = (kind, group2, mode, val) => {
       const key = group2 + "\0" + mode;
       getOrInit(layers[kind], key, () => ({ group: group2, mode, kind, lines: [] })).lines.push(line(prop, val));
-      states.push({ key, value: val });
+      states.push({ key, group: group2, brand: kind === "brand", value: val });
     };
     const values = v.values || {}, baseStr = JSON.stringify(base), baseValueOf = value(base), group = scopes.groupOf(v);
     const { def, others } = scopes.modesOf(v);
@@ -3017,7 +3034,16 @@ function themeBlocks(scopes) {
       if (def !== void 0) add("default", group, def, baseValueOf);
     }
     for (const { extension, mode, value: raw } of scopes.overridesOf(v)) add("brand", scopes.groupOf(extensionRow(v, extension)), mode, value(raw));
-    decls.set(prop, { base: baseValueOf, states });
+    const own = new Set(states.filter((s) => s.brand).map((s) => s.key));
+    const brands = !own.size ? [] : scopes.brandsOver(v).map(({ group: g, modes: names, via }) => {
+      const all = names.map((mode) => {
+        const key = g + "\0" + mode;
+        inheriting.set(key, { group: g, mode });
+        return key;
+      });
+      return { group: g, via, all, keys: all.filter((k) => !own.has(k)) };
+    });
+    decls.set(prop, { base: baseValueOf, states, brands: brands.some((b) => b.keys.length) ? brands : [] });
   };
   const switchesOf = (value) => {
     const seen = /* @__PURE__ */ new Set(), todo = [...value.deps], keys = /* @__PURE__ */ new Set();
@@ -3030,6 +3056,7 @@ function themeBlocks(scopes) {
         keys.add(s.key);
         todo.push(...s.value.deps);
       }
+      for (const b of d.brands) for (const k of b.keys) keys.add(k);
     }
     return keys;
   };
@@ -3048,49 +3075,80 @@ ${b.lines.join("\n")}
 }
 `;
     });
+    for (const [key, { group, mode }] of inheriting) {
+      if (!selectors.has(key)) selectors.set(key, { css: text(mode, scopes.scope(group, mode)), rank: selectors.size, group });
+    }
     const pickSel = (keys) => [...keys].flatMap((k) => {
       const x = selectors.get(k);
       return x ? [x] : [];
     }).sort((x, y) => x.rank - y.rank);
     const listOf = (sels) => sels.map((x) => x.css).join(", ");
-    const rules = /* @__PURE__ */ new Map();
-    const again = (scope, on, l) => {
-      getOrInit(rules, scope + "\0" + on, () => ({ scope, on, lines: [] })).lines.push(l);
+    const except = (x, others) => {
+      const later = others.filter((o) => o.rank > x.rank && o.group !== x.group);
+      return later.length ? `${/,/.test(x.css) ? `:is(${x.css})` : x.css}:not(${listOf(later)})` : x.css;
+    };
+    const scopeOf = (from, to) => {
+      const ends = to.map((t) => except(t, from));
+      return `@scope (${from.map((f) => except(f, to)).join(", ")})` + (ends.length ? ` to (${ends.join(", ")})` : "");
+    };
+    const seenBy = (d, via) => d.states.filter((s) => !s.brand || via.includes(s.group));
+    const heirsOf = (d, brands) => {
+      const byVia = /* @__PURE__ */ new Map();
+      for (const b of brands) getOrInit(byVia, b.via.join(), () => []).push(b);
+      return [...byVia.values()].flatMap((list) => {
+        const keys = list.flatMap((b) => b.keys), via = list[0]?.via ?? [];
+        if (!keys.length) return [];
+        return [{ via, sel: { css: listOf(pickSel(keys)), rank: ROOT.rank, group: null }, all: listOf(pickSel(list.flatMap((b) => b.all))), fixed: !seenBy(d, via).length }];
+      });
+    };
+    const placesOf = (d, value, via) => {
+      const states = via ? seenBy(d, via) : d.states, isBase = value.css === d.base.css;
+      const heirs = heirsOf(d, via ? d.brands.filter((b) => via.includes(b.group)) : d.brands);
+      const fixed = heirs.filter((h) => h.fixed).map((h) => h.sel), following = heirs.filter((h) => !h.fixed);
+      const from = [...isBase ? [ROOT, ...fixed] : [], ...pickSel(states.filter((s) => s.value.css === value.css).map((s) => s.key))];
+      const to = [...isBase ? [] : fixed, ...following.map((h) => h.sel), ...pickSel(states.filter((s) => s.value.css !== value.css).map((s) => s.key))];
+      const picks = pickSel(states.map((s) => s.key));
+      return [
+        ...from.length ? [[scopeOf(from, to)]] : [],
+        ...following.flatMap((h) => {
+          const inside = scopeOf([h.sel], [...heirs.filter((o) => o !== h).map((o) => o.sel), ...picks]);
+          return placesOf(d, value, h.via).map((outer) => [...outer, inside]);
+        })
+      ];
+    };
+    const rules = /* @__PURE__ */ new Map(), inherited = /* @__PURE__ */ new Map();
+    const again = (to, within, on, l) => {
+      getOrInit(to, [...within, on].join("\0"), () => ({ scopes: within, on, lines: [] })).lines.push(l);
     };
     for (const [prop, d] of decls) {
       if (!d.states.length) {
         const on = pickSel(switchesOf(d.base));
-        if (on.length) again(null, listOf(on), line(prop, d.base));
+        if (on.length) again(rules, [], listOf(on), line(prop, d.base));
         continue;
       }
-      const own = new Set(d.states.map((s) => s.key));
-      const byValue = /* @__PURE__ */ new Map([[d.base.css, { value: d.base, keys: [] }]]);
-      for (const s of d.states) getOrInit(byValue, s.value.css, () => ({ value: s.value, keys: [] })).keys.push(s.key);
-      for (const { value, keys } of byValue.values()) {
+      const own = /* @__PURE__ */ new Set([...d.states.map((s) => s.key), ...d.brands.flatMap((b) => b.keys)]);
+      const values = new Map([d.base, ...d.states.map((s) => s.value)].map((v) => [v.css, v]));
+      for (const h of heirsOf(d, d.brands)) {
+        const on = `:where(${h.all})`;
+        if (h.fixed) again(inherited, [], on, line(prop, d.base));
+        else for (const value of values.values()) for (const place of placesOf(d, value, h.via)) again(inherited, place, on, line(prop, value));
+      }
+      for (const value of values.values()) {
         const on = pickSel([...switchesOf(value)].filter((k) => !own.has(k)));
-        if (!on.length) continue;
-        const from = pickSel(keys), to = pickSel(d.states.filter((s) => s.value.css !== value.css).map((s) => s.key));
-        const except = (x, others) => {
-          const later = others.filter((o) => o.rank > x.rank && o.group !== x.group);
-          return later.length ? `${/,/.test(x.css) ? `:is(${x.css})` : x.css}:not(${listOf(later)})` : x.css;
-        };
-        const roots = (value.css === d.base.css ? [ROOT, ...from] : from).map((f) => except(f, to)).join(", ");
-        const ends = to.map((t) => except(t, from));
-        again(`@scope (${roots})` + (ends.length ? ` to (${ends.join(", ")})` : ""), listOf(on), line(prop, value));
+        if (on.length) for (const place of placesOf(d, value)) again(rules, place, listOf(on), line(prop, value));
       }
     }
-    if (rules.size) out += "\n/* Aliases, declared again where a mode changes what they point at: var() is resolved where it is declared. */\n";
-    for (const r of rules.values()) {
-      out += r.scope === null ? `${r.on} {
-${r.lines.join("\n")}
-}
-` : `${r.scope} {
-  ${r.on} {
-${r.lines.map((l) => "  " + l).join("\n")}
-  }
-}
-`;
-    }
+    const write = (r) => {
+      const pad = "  ".repeat(r.scopes.length);
+      return r.scopes.map((sc, i) => `${"  ".repeat(i)}${sc} {
+`).join("") + `${pad}${r.on} {
+${r.lines.map((l) => pad + l).join("\n")}
+${pad}}
+` + r.scopes.map((_sc, i) => `${"  ".repeat(r.scopes.length - 1 - i)}}
+`).join("");
+    };
+    if (inherited.size) out += "\n/* A brand mode without an override has the value it inherits, also inside another brand mode's section. */\n" + [...inherited.values()].map(write).join("");
+    if (rules.size) out += "\n/* Aliases, declared again where a mode changes what they point at: var() is resolved where it is declared. */\n" + [...rules.values()].map(write).join("");
     return out;
   };
   return { declare, root: () => [...decls].map(([prop, d]) => line(prop, d.base)), render };

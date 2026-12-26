@@ -1,6 +1,7 @@
 // The colours a page gets from tokens.css / theme.css when a SECTION is in another mode (#291): the generated CSS on
 // nested elements in chromium, against what Figma does — the nearest element that picks a collection's mode decides it,
-// and an alias has the value its target has there.
+// and an alias has the value its target has there. A brand mode without an override (#455) picks what the collections it
+// extends have there.
 // Locally this prints SKIPPED when chromium is not installed; in CI (CI=true) that is a failure.
 //   bun test/tokens-modes.test.ts
 import path from "node:path";
@@ -48,6 +49,27 @@ const theme = ds([coll("Theme", LD), coll("Component", ["Mode 1"])], [
   check("opts.selector names the default mode's selector too", toCSS(theme, { selector: (m) => ".t-" + m }).includes("\n.t-Light, .t-Dark {\n  --card: var(--bg);"));
 }
 
+// A brand that overrides one of its two modes.
+const over = (collection: string, values: Record<string, VariableValue>): NonNullable<Variable["extensions"]>[number] =>
+  ({ collection, collectionKey: collection.toLowerCase().padEnd(12, "0"), values, overrides: Object.keys(values) });
+const SN = ["Sunny", "Night"];
+const brandOf = (name: string, parent: string, modes = SN): VariableCollection => coll(name, modes, { extended: true, parent, parentKey: parent.toLowerCase().padEnd(12, "0") });
+const sunny = ds([coll("Base", ["Mode 1"]), brandOf("Brand", "Base")], [
+  colour("surface", "Base", { "Mode 1": "#000000" }, { extensions: [over("Brand", { Sunny: "#ff0000" })] }),
+  colour("other", "Base", { "Mode 1": "#00ff00" }),
+]);
+{
+  const css = toCSS(sunny);
+  check("a brand mode without an override: one plain rule, for the variable another mode overrides", css.includes('\n:where([data-theme-brand="Sunny"], [data-theme-brand="Night"]) {\n  --surface: #000000;\n}\n') && css.split("--other:").length === 2 && !css.includes("@scope"));
+  const both = toCSS(ds(sunny.collections ?? [], [colour("surface", "Base", { "Mode 1": "#000000" }, { extensions: [over("Brand", { Sunny: "#ff0000", Night: "#0000ff" })] })]));
+  check("every brand mode overrides it: no line is added", !both.includes(":where(") && both.split("--surface:").length === 4);
+  // Many variables and brands: the rules are shared, so the file grows by a line per variable and value, not by a selector list each.
+  const names = Array.from({ length: 12 }, (_x, i) => "Brand " + i), many = 300;
+  const big = toCSS(ds([coll("Theme", LD), ...names.map((n) => brandOf(n, "Theme"))], Array.from({ length: many }, (_x, i) =>
+    colour("v" + i, "Theme", { Light: "#ffffff", Dark: "#000000" }, { extensions: [over(names[i % 12] ?? "", { [SN[i % 2] ?? ""]: "#ff0000" })] }))));
+  check("many brands: the inherited values share one rule for each mode of the parent", big.split(":where(").length === 3 && big.split("\n").filter((l) => /^ +--v/.test(l)).length === many * 6);
+}
+
 // ---- in the browser
 async function cases(read: Read): Promise<void> {
   const says = async (name: string, doc: TokensDoc, chain: Chain, prop: string, want: string[]): Promise<void> => {
@@ -83,6 +105,26 @@ async function cases(read: Read): Promise<void> {
   await says("a brand and a mode on one element", brand, [{ "data-theme-brand": "Mode 1", "data-theme": "Dark" }, { "data-theme": "Light" }], "card", ["#eeeeee", "#111111"]);
   await says("outside the brand the base value follows the section", brand, [{}, { "data-theme": "Dark" }], "card", [W, K]);
 
+  // A brand mode without an override, inside one with (#455).
+  const R = "#ff0000", S = { "data-theme-brand": "Sunny" }, N = { "data-theme-brand": "Night" }, D = { "data-theme": "Dark" }, L = { "data-theme": "Light" };
+  await says("a brand mode without an override has the inherited value, inside one with", sunny, [{}, S, N, {}, S, N], "surface", [K, R, K, K, R, K]);
+  await says("the other way round, the override wins", sunny, [N, S, {}], "surface", [K, R, R]);
+  const themed = ds([coll("Theme", LD), brandOf("Brand", "Theme"), brandOf("Beta", "Theme"), brandOf("Child", "Brand"), coll("Glow", ["Dim", "Lit"]), coll("Component", ["Mode 1"])], [
+    colour("bg", "Theme", { Light: W, Dark: K }, { extensions: [over("Brand", { Sunny: R })] }),
+    colour("card", "Component", { "Mode 1": to("bg") }),
+    colour("glow", "Glow", { Dim: "#111111", Lit: "#eeeeee" }),
+    colour("halo", "Theme", { Light: to("glow"), Dark: K }, { extensions: [over("Brand", { Sunny: R })] }),
+  ]);
+  for (const v of ["bg", "card"]) {
+    await says(`${v}: the inherited value is the parent's in its own mode there`, themed, [{}, D, S, N, L, S, N], v, [W, K, R, K, W, R, W]);
+    await says(`${v}: the parent's mode picked inside the brand's section`, themed, [S, D, N, S, { ...L, ...N }], v, [R, K, K, R, W]);
+    await says(`${v}: a parent's mode and the override on one element`, themed, [{}, { ...D, ...S }, N, L], v, [W, R, K, W]);
+    await says(`${v}: another brand of the same collection inherits too`, themed, [D, S, { "data-theme-beta": "Night" }], v, [K, R, K]);
+    await says(`${v}: an override wins over another brand's inherited value on one element`, themed, [D, { ...S, "data-theme-beta": "Night" }, {}], v, [K, R, R]);
+    await says(`${v}: a brand of the brand inherits the brand's override`, themed, [D, S, { "data-theme-child": "Night" }, N, { "data-theme-child": "Night" }], v, [K, R, R, K, K]);
+  }
+  await says("an inherited alias follows its target's mode inside the section", themed, [S, N, { "data-theme": "Lit" }, D, S, { "data-theme": "Dim" }, N], "halo", [R, "#111111", "#eeeeee", K, R, R, K]);
+
   await text(read);
   await random(read);
 }
@@ -112,7 +154,7 @@ async function random(read: Read): Promise<void> {
   const int = (n: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return Math.floor((seed / 0x80000000) * n); };
   const wrong: string[] = [];
   let checked = 0;
-  for (let round = 0; round < 60; round++) {
+  for (let round = 0; round < 120; round++) {
     let used = 0;
     const hex = (): string => "#" + (++used).toString(16).padStart(6, "0");
     // Names no two collections share, so every selector is a plain data-theme (the brand's aside).
@@ -123,18 +165,29 @@ async function random(read: Read): Promise<void> {
       return Object.fromEntries(modes.map((m) => [m, int(3) === 0 ? base : one()]));
     };
     const vars = Array.from({ length: 7 }, (_x, i) => { const c = cols[int(3)] ?? coll("One", LD); return colour("v" + i, c.name, values(i, c.modes ?? [])); });
-    const extended = cols[int(3)]?.name;
-    vars.forEach((v, i) => { if (v.collection === extended && int(2)) v.extensions = [{ collection: "Brand", collectionKey: "brand0000000", values: values(i, ["S", "T"]), overrides: int(2) ? ["S", "T"] : ["S"] }]; });
-    const doc = ds([...cols, coll("Brand", ["S", "T"], { extended: true, parent: extended ?? "" })], vars);
+    const extended = cols[int(3)]?.name ?? "";
+    // Two brands of one collection, and a brand of the first; `via` is what a brand inherits through.
+    const brands = [{ name: "Brand", via: [] }, { name: "Beta", via: [] }, { name: "Child", via: ["Brand"] }].slice(0, 1 + int(3));
+    vars.forEach((v, i) => {
+      if (v.collection === extended && int(2)) v.extensions = brands.filter(() => int(3) > 0).map((b) => over(b.name, values(i, [["S", "T"], ["S"], ["T"], []][int(4)] ?? [])));
+    });
+    const doc = ds([...cols, ...brands.map((b) => brandOf(b.name, b.via[0] ?? extended, ["S", "T"]))], vars);
     const chain: Chain = Array.from({ length: 6 }, () => ({
-      ...(int(4) ? { "data-theme": ["Light", "Dark", "Dim", "Regular", "Compact"][int(5)] ?? "" } : {}), ...(int(3) ? {} : { "data-theme-brand": int(2) ? "S" : "T" }) }));
-    const pick = (v: Variable, depth: number): VariableValue | undefined => {
-      const modes = cols.find((c) => c.name === v.collection)?.modes ?? [], base = v.values[modes[0] ?? ""], e = v.extensions?.[0];
+      ...(int(3) ? { "data-theme": ["Light", "Dark", "Dim", "Regular", "Compact"][int(5)] ?? "" } : {}),
+      ...Object.fromEntries(brands.filter(() => int(3) === 0).map((b) => ["data-theme-" + b.name.toLowerCase(), int(2) ? "S" : "T"])) }));
+    // On one element the override whose block comes last wins: the order the variables first use the brand modes in.
+    const blocks = vars.flatMap((v) => (v.extensions ?? []).flatMap((e) => (e.overrides ?? []).map((m) => e.collection + m)));
+    const pick = (v: Variable, depth: number, seen: string[] = brands.map((b) => b.name)): VariableValue | undefined => {
+      const modes = cols.find((c) => c.name === v.collection)?.modes ?? [], base = v.values[modes[0] ?? ""];
       const varies = modes.some((m) => JSON.stringify(v.values[m]) !== JSON.stringify(base));
-      for (const at of chain.slice(0, depth + 1).reverse()) {
-        const b = at["data-theme-brand"], m = at["data-theme"];
-        if (b !== undefined && e?.overrides?.includes(b)) return e.values?.[b];
+      for (let d = depth; d >= 0; d--) {
+        const at = chain[d] ?? {}, m = at["data-theme"];
+        const here = brands.flatMap((b) => { const mode = at["data-theme-" + b.name.toLowerCase()]; return mode !== undefined && seen.includes(b.name) ? [{ ...b, mode }] : []; });
+        const [set] = here.flatMap((b) => (v.extensions ?? []).flatMap((e) => (e.collection === b.name && e.overrides?.includes(b.mode) ? [{ rank: blocks.indexOf(b.name + b.mode), raw: e.values?.[b.mode] }] : []))).sort((x, y) => y.rank - x.rank);
+        if (set) return set.raw;
         if (m !== undefined && varies && modes.includes(m)) return v.values[m];
+        const heir = here.at(-1); // the brand of a brand comes last
+        if (heir && v.collection === extended) return pick(v, d, heir.via);
       }
       return base;
     };
@@ -146,7 +199,7 @@ async function random(read: Read): Promise<void> {
     const got = await read(css, chain, vars.map((v) => p + v.name));
     got.forEach((row, depth) => row.forEach((g, i) => { checked++; const want = value(vars[i], depth); if (g !== want) wrong.push(`round ${round}, depth ${depth}, v${i}: ${g}, not ${want}`); }));
   }
-  check(`random collections, brands and nesting: every value is the nearest mode's (${checked} read, ${wrong.length} wrong: ${wrong.slice(0, 3).join("; ")})`, wrong.length === 0 && checked === 60 * 6 * 7);
+  check(`random collections, brands and nesting: every value is the nearest mode's (${checked} read, ${wrong.length} wrong: ${wrong.slice(0, 3).join("; ")})`, wrong.length === 0 && checked === 120 * 6 * 7);
 }
 
 const res = resolvePlaywright(ROOT);
