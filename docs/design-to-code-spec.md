@@ -61,7 +61,7 @@ Figma ──▶ extractor ─────┤                        ──▶ pe
 - **Modes → theme axis.** Primitives once under `:root`; semantic layer per mode
   (`[data-theme="dark"]`, …); `defaultModeId` → base. What shipped (`tokens.ts`, `tokens-native.ts`):
   web `[data-theme]` blocks (`[data-theme-<collection>]` when collections share a mode name) that work on any element: aliases are declared
-  again where a mode changes what they point at, under `@scope` when they have modes of their own; SwiftUI a
+  again where a mode changes what they point at, under `@scope` when they have modes of their own, and a brand mode without an override says the value it inherits; SwiftUI a
   struct with one instance per mode and an `EnvironmentValues` entry; Compose an `@Immutable` data class
   with one instance per mode and a `staticCompositionLocalOf`; Flutter a `ThemeExtension`; React Native
   typed objects keyed by mode. Text and effect styles (`styles.text.json`, `styles.effect.json` beside the catalog) ride in the same file as
