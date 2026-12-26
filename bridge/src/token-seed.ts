@@ -1221,16 +1221,18 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   //   · an alias declared again as :root has it, since var() is resolved where it is declared;
   //   · :root's value under one set of modes, for a token another set does change;
   //   · a second name for the default mode (`:root, [data-theme="regular"]` after `:root, [data-theme="light"]`).
-  // An alias's repeat under @scope is not read, and nothing is lost by it. In a file someone wrote, each is taken as
+  // A repeat under @scope, or in the `:where(…)` of a brand mode without an override, is not read, and nothing is lost by
+  // it: its value is one the token has in a block that is. In a file someone wrote, each is taken as
   // it stands: there a theme that repeats a value may be one still to be filled in.
   const generated = text.includes(CSS_MODES_NOTE);
-  const isVar = (value: string): boolean => /^var\(/i.test(value);
+  const isVar = (value: string): boolean => /^(?:var\(|color-mix\(in srgb, .*\bvar\()/i.test(value); // an alias, or one with an opacity
+  const isRepeat = (skipped: string | null): boolean => /^(?:@scope\b|':where\()/i.test(skipped ?? "");
   const realModes = new Map<string, Set<string>>();
   if (generated) for (const n of byName.values()) {
     const base = pick(n.root);
     const isAgain = (a: At): boolean => base !== undefined && sameValue(a, base);
     const written = new Set([...n.root, ...[...n.axes.values()].flatMap((modes) => [...modes.values()].flat())].map((a) => a.d.value));
-    n.skipped = n.skipped.filter((d) => !(/^@scope\b/i.test(d.skipped ?? "") && isVar(d.value) && written.has(d.value)));
+    n.skipped = n.skipped.filter((d) => !(isRepeat(d.skipped) && written.has(d.value)));
     const repeats = [...n.axes].filter(([, modes]) => [...modes.values()].every((list) => list.every(isAgain))).map(([axis]) => axis);
     if (repeats.length < n.axes.size || (base !== undefined && isVar(base.d.value))) for (const axis of repeats) n.axes.delete(axis);
     for (const [axis, modes] of n.axes) for (const [mode, list] of modes) {
