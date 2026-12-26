@@ -23,7 +23,8 @@
 //     cell, a grid with place-items) is a frame of its size, the TEXT inside at its line's place; an empty line
 //     between two others counts as one of them;
 //   - an element whose content is text and inline elements → one TEXT (inline styles flattened to the element's own,
-//     counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width; lines
+//     counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width, the
+//     one the page wrapped it in (not its widest line's), and half a pixel more where a line fills that; lines
 //     that come only from line breaks hug where they fill their box (Figma may need a fraction more than the browser, and
 //     would wrap inside a word), and keep the box where it has room;
 //   - borders → strokes inside (per-side weights when the sides differ), a ring → the stroke the probe read; radius;
@@ -69,6 +70,8 @@ export interface CapText {
   lines: number;
   /** every line of it ends at a line break of its own: the page wrapped none (absent: it did, or it is not known) */
   unwrapped?: true;
+  /** where across the page its lines could run, when the page wrapped them (absent: not known) */
+  room?: { x: number; w: number };
   font: CapFont;
   /** inline children styled otherwise were flattened to this font */
   mixed?: boolean;
@@ -190,6 +193,9 @@ const SAMPLES = 3;
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 /** Floored to 0.01: a wrapping row's cells and gaps must add up to no more than the row's width. */
 const f2 = (n: number): number => Math.floor(n * 100 + 1e-6) / 100;
+/** What Figma can need for a line beyond the browser, px (measured live over fonts, sizes and widths). Much more would let a
+ *  line take the next word. */
+const SPARE = 0.5;
 const near = (a: number, b: number, tol = 1): boolean => Math.abs(a - b) <= tol;
 const sameBox = (a: CapRect, b: CapRect): boolean => near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
 const isEl = (n: CapEl | CapText): n is CapEl => n.kind === "el";
@@ -315,15 +321,16 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     // one line with spaces before it (preformatted) is not where text-align puts what is left of it: the page's place is
     const placed = !inFlex && /^\s/.test(t.text);
     const hug = tight || (single && !fill && (own || placed || !aligned(t.font) || box.w <= t.rect.w + 1));
-    // lines the page wrapped, the longest one filling the box: Figma breaks that one inside a word (seen live) without room to
-    // spare (half a pixel: a whole one can fit the next word on a line). In a flow, and where text-align would move the
-    // lines, the box keeps its width.
-    const full = t.lines > 1 && !t.unwrapped && !inFlex && alignOf(t.font) === "left" && near(box.w, t.rect.w);
-    const w = hug ? t.rect.w : full ? Math.max(box.w, t.rect.w + 0.5) : box.w;
+    // lines the page wrapped, the longest one filling the box: Figma can need a little more for that one than the browser and
+    // would break it (seen live), so the box gets SPARE more. The lines stay where text-align puts them: the box grows on the
+    // side they leave open, on both when they are centred. In a flow the box keeps its width.
+    const full = t.lines > 1 && !t.unwrapped && !inFlex && near(box.w, t.rect.w);
+    const spare = full ? Math.max(0, t.rect.w - box.w) + SPARE : 0, align = alignOf(t.font);
+    const w = hug ? t.rect.w : box.w + spare;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
     if (!inFlex && origin) {
-      n.x = r2((hug ? t.rect.x : box.x) - origin.x);
+      n.x = r2((hug ? t.rect.x : box.x - (align === "right" ? spare : align === "center" ? spare / 2 : 0)) - origin.x);
       n.y = r2(box.y - origin.y);
     }
     return n;
@@ -501,24 +508,36 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     }
   };
   /** A run's Range box is its glyphs; a Figma text's box is its line boxes, the glyphs centred in each line. */
-  const runBox = (c: CapText): CapRect => {
+  const lineBox = (c: CapText): CapRect => {
     const lh = c.font.lineHeight;
     const lines = Math.max(1, c.lines);
     return lh !== null && lh > 0 ? { x: c.rect.x, y: c.rect.y - (lh * lines - c.rect.h) / 2, w: c.rect.w, h: lh * lines } : c.rect;
   };
+  /** `r`, the box of a text the page wrapped, as wide as the page let its lines run: a box as wide as its widest line has no
+   *  room to spare, and Figma, which can need a fraction more, breaks other lines. Every line stays where it is: the box grows
+   *  on the side text-align leaves open, centred lines on both sides by the same. */
+  const roomy = (t: CapText, r: CapRect): CapRect => {
+    if (!t.room || t.lines < 2 || t.unwrapped || t.cut !== undefined) return r;
+    const left = Math.max(0, r.x - t.room.x), right = Math.max(0, t.room.x + t.room.w - r.x - r.w), align = alignOf(t.font);
+    if (align === "center") { const side = Math.min(left, right); return { ...r, x: r.x - side, w: r.w + 2 * side }; }
+    return align === "right" ? { ...r, x: r.x - left, w: r.w + left } : { ...r, w: r.w + right };
+  };
+  /** A run's box: its lines', as wide as they could run. */
+  const runBox = (c: CapText): CapRect => roomy(c, lineBox(c));
   /** The box of an element's own text: `box` (its element's, or its frame's content box), or the text's lines within it when
    *  the box is taller (or shorter) than they are and the page did not draw them from its top — a button and a table cell
    *  centre them, a grid places them. Several lines that do not start (or centre, or end) where text-align puts them in the
-   *  box are an item placed in it, as wide as they are. */
+   *  box are an item placed in it, as wide as they are, or could be. */
   const linesBox = (t: CapText, box: CapRect): CapRect => {
     // a bigger inline child makes the text's box taller than its lines: that box is the lines then
-    const lines = t.mixed && t.font.lineHeight !== null && t.rect.h > t.font.lineHeight * Math.max(1, t.lines) ? t.rect : runBox(t);
+    const lines = t.mixed && t.font.lineHeight !== null && t.rect.h > t.font.lineHeight * Math.max(1, t.lines) ? t.rect : lineBox(t);
     const down = Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5;
     const align = t.lines > 1 && t.cut === undefined ? alignOf(t.font) : null;
     const off = align === null ? 0 : align === "center" ? lines.x + lines.w / 2 - box.x - box.w / 2 : align === "right" ? lines.x + lines.w - box.x - box.w : lines.x - box.x;
     const across = Math.abs(off) > 1.5 && lines.w < box.w - 1.5;
     if (!down && !across) return box;
-    return { x: across ? lines.x : box.x, y: down ? lines.y : box.y, w: across ? Math.ceil(lines.w) : box.w, h: down ? lines.h : box.h };
+    const wide = across ? roomy(t, lines) : box;
+    return { x: wide.x, y: down ? lines.y : box.y, w: across ? Math.max(Math.ceil(lines.w), wide.w) : box.w, h: down ? lines.h : box.h };
   };
   /** It is written as a TEXT, not a frame (nodeOf's test): it shows its text only, from its own top. */
   const asText = (el: CapEl): boolean => el.text !== null && !hasLook(el) && !padded(el) && !el.media && (el.display === "inline" || linesBox(el.text, el.rect) === el.rect);
@@ -702,7 +721,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
           if (k) kids.push(k);
         } else {
           const box = runBox(c);
-          const k = textNode({ ...c, rect: box }, box, self.flex ? null : el.rect, self.flex !== null, false, at);
+          const k = textNode({ ...c, rect: lineBox(c) }, box, self.flex ? null : el.rect, self.flex !== null, false, at);
           place(k, { ...c, rect: box }, self, true);
           kids.push(k);
         }
