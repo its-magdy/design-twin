@@ -47,6 +47,10 @@ list of merged PRs.
 
 ### Fixed
 
+- The Stop hook's "declared nowhere" warning no longer names a colour token that is declared in a source folder called
+  `design` (`src/design/theme.css`) or in a Sass, Less or Stylus file. It read only `.css` files, and skipped every folder
+  with that name. Design Twin's own `design/` is still left out, and so is the one of another project in the same
+  repository. A name that Sass or Less puts together (`--color-#{$name}`) is still not read.
 - In the `tokens.css` and `theme.css` that `tokens` writes, an alias now follows the mode of the section it is used in.
   It stayed at its default value inside a `data-theme="Dark"` section. A section can also go back to the default mode
   inside another one (`data-theme="Light"` in a Dark section), which changed nothing before. An alias with modes or brand
