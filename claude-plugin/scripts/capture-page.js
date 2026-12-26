@@ -8015,9 +8015,10 @@ async function captureWidth(browser, width, o) {
       const untouched = await within(page.evaluate(untouchedButtons, buttons), deadline, `reading which buttons the browser draws itself (${o.timeout} ms)`);
       const looks = untouched.length ? await within(defaultLooks(browser, o.timeout).catch(() => null), deadline, `reading how the browser draws a button (${o.timeout} ms)`) : null;
       let unread = 0;
+      const thick = (w, zoom) => zoom === 1 || w === 0 ? w : Math.max(1, Math.floor(w * zoom));
       for (const u of untouched) {
         const look = looks?.get(u.key);
-        if (look) drawn.set(u.path, { ...look, width: look.width * u.zoom, radius: look.radius * u.zoom });
+        if (look) drawn.set(u.path, { ...look, width: thick(look.width, u.zoom), radius: look.radius * u.zoom });
         else unread++;
       }
       if (unread) notes.push(`${unread} button(s) the browser draws itself in a way this could not read: written with their computed border, which is not what shows`);

@@ -94,18 +94,18 @@ async function cases(browser: Browser): Promise<void> {
       const wrap = (id: string, attrs = "", tag = "button"): string => `<div class="r">${tag === "button" ? `<button id="${id}" ${attrs}><i></i></button>` : `<input type="${tag}" id="${id}" value="Go" ${attrs}>`}</div>`;
       const rules = ".r { height: 60px; } button, input { width: 80px; height: 40px; vertical-align: top; } i { display: block; width: 8px; height: 8px; background: #00f; }";
       /** What the page shows of a button: the colours down from the middle of its top edge, and its corner's. */
-      const drawnOn = async (body: string, style: string, ids: string[]): Promise<Map<string, { edge: string; weight: number; round: boolean }>> => {
-        const pg = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 4 });
+      const drawnOn = async (body: string, style: string, ids: string[], scale = 4): Promise<Map<string, { edge: string; weight: number; round: boolean }>> => {
+        const pg = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: scale });
         try {
           await pg.setContent(`<!doctype html><style>${css}${style}</style>${body}`);
           const out = new Map<string, { edge: string; weight: number; round: boolean }>();
           for (const id of ids) {
             const d = decodePng(await pg.locator("#" + id).screenshot());
             const at = (x: number, y: number): string => "#" + [...d.data.slice((y * d.w + x) * 4, (y * d.w + x) * 4 + 3)].map((v) => v.toString(16).padStart(2, "0")).join("");
-            const x = d.w >> 1, fill = at(x, 40);
+            const x = d.w >> 1, deep = 10 * scale, fill = at(x, deep);
             let y = 0;
-            while (y < 40 && at(x, y) !== fill) y++;
-            out.set(id, { edge: at(x, 0), weight: y / 4, round: at(0, 0) !== at(x, 0) });
+            while (y < deep && at(x, y) !== fill) y++;
+            out.set(id, { edge: at(x, 0), weight: y / scale, round: at(0, 0) !== at(x, 0) });
           }
           return out;
         } finally { await pg.close(); }
@@ -184,8 +184,9 @@ async function cases(browser: Browser): Promise<void> {
       }</script>`);
       for (const [id] of roots) check(`in a shadow root, ${id}: the page's border kept, the button beside it the browser's (${JSON.stringify([look(placed, id), look(placed, id + "-free")])})`,
         same(look(placed, id), { strokes: black, radius: undefined }) && drawnSame(placed, id + "-free"));
-      const zoomed = await capture(wrap("zoomed", 'style="zoom:2;background-repeat:repeat"'), rules), zoomedOn = await drawnOn(wrap("zoomed", 'style="zoom:2;background-repeat:repeat"'), rules, ["zoomed"]);
-      check(`zoomed: as thick as the page draws it (${JSON.stringify([look(zoomed, "zoomed"), zoomedOn.get("zoomed")])})`, node(zoomed, "button#zoomed")?.n.strokes?.weight === zoomedOn.get("zoomed")?.weight);
+      const zooms = [0.5, 1.5, 2].map((z, i) => wrap(`zoom${i}`, `style="zoom:${z};background-repeat:repeat"`)).join(""), zoomIds = ["zoom0", "zoom1", "zoom2"];
+      const zoomed = await capture(zooms, rules), zoomedOn = await drawnOn(zooms, rules, zoomIds, 1);
+      check(`zoomed: as thick as the page draws it (${JSON.stringify(zoomIds.map((id) => [look(zoomed, id), zoomedOn.get(id)?.weight]))})`, zoomIds.every((id) => (node(zoomed, "button#" + id)?.n.strokes?.weight ?? 0) === zoomedOn.get(id)?.weight));
       const csp = await capture(`<meta http-equiv="Content-Security-Policy" content="style-src 'none'">${wrap("csp")}`);
       check(`under a CSP that allows no style (${JSON.stringify(look(csp, "csp"))})`, drawnSame(csp, "csp"));
 
