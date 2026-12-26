@@ -70,6 +70,9 @@ list of merged PRs.
   that one brand sets to its base value and another changes goes into the table of the one that changes it. The files
   are longer, so a very large one with many brands can pass the 20,000 declarations a seed reads. CSS you wrote
   yourself is read as before.
+- `drift-lint` and `map-validate` refuse an extra argument by name, and check nothing. They ignored it before, so a
+  screen given without `--screen`, or a second file after one `--catalog`, was left out without a word. `drift-lint`
+  exits 2 and `map-validate` exits 1, as for their other usage mistakes. Repeat `--screen` or `--catalog` for each file.
 - The plugin window no longer offers Cancel while an agent's edits are being applied. A write cannot be stopped partway,
   and clicking it made the window say "Export cancelled — nothing was delivered." although the edits were in the file.
   The window now keeps saying what the write did. Update the Figma plugin.
@@ -411,6 +414,10 @@ list of merged PRs.
   pull that was stopped, or an earlier copy of the file put back). When the page's own index is dated later, every
   command that looks a screen up uses it, and `verify-build` says that the plan names the old file. Prototype flow starts
   follow the same rule, and when a page was renamed, the pull dates decide, not the files' times.
+- `resolve-screen` warns when the newest export of a screen is indexed but its file is missing or cannot be read. It
+  printed an older export, or the path of the missing file, without a word, so a screen could be built from an old
+  design. The warning is on stderr and names the file and the `dtwin pull` that brings it back. The printed row and the
+  exit code are as before.
 - `verify-screen --compare` run from the wrong folder no longer adds a note about `mapModule` paths that are fine in the
   right one.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types

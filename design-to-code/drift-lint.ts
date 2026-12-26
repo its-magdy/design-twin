@@ -20,7 +20,7 @@ import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
 import { loadDocFile, loadSplitFile, NO_DESIGN_SYSTEM_HINT } from "./catalog-input.ts";
 import { anyJson } from "../bridge/src/read-json.ts";
 import { isComponentsCatalog } from "./doc-guards.ts";
-import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
+import { cliArity, cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { visibleInstances, matchByNameAndSignature, isRekeyed } from "./component-match.ts";
 import { isJsonObject } from "./types.ts";
@@ -507,8 +507,9 @@ async function main(argv: string[]): Promise<number> {
     maxAgeHours = Number(process.env.DRIFT_MAX_AGE_HOURS);
     if (!(maxAgeHours > 0)) { console.error("DRIFT_MAX_AGE_HOURS expects a positive number of hours"); return 2; }
   }
+  if (!cliArity("drift-lint", positionals, 2, 2, USAGE)) return 2;
   const [mapFile, catalogFile] = positionals;
-  if (!mapFile || !catalogFile) { console.error(USAGE); return 2; }
+  if (!mapFile || !catalogFile) { console.error(USAGE); return 2; } // (an empty word; cliArity has refused too few)
   const run = runDriftLint({ mapFile, catalogFile, extraCatalogFiles: flags.catalog || [], screenFiles: flags.screen || [], ...ifDefined("maxAgeMs", maxAgeHours ? maxAgeHours * 3600000 : undefined) });
   if (run.status === "unusable") { console.error(`error  ${run.message}`); return 2; }
   // printed like the lint's own errors, and exit 1 — the code a lint error gets (2 is kept for usage mistakes)

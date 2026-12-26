@@ -789,6 +789,18 @@ ${usage}`;
   console.error(failure);
   exitCli(exitCode);
 }
+function cliArity(tool, positionals, min, max, usage) {
+  if (positionals.length < min) {
+    console.error(usage);
+    return false;
+  }
+  if (positionals.length > max) {
+    console.error(`${tool}: unexpected argument ${positionals.slice(max).join(", ")}
+${usage}`);
+    return false;
+  }
+  return true;
+}
 
 // design-to-code/drift-lint.ts
 import { parseArgs as parseArgs2 } from "node:util";
@@ -1573,6 +1585,7 @@ async function main(argv) {
       return 2;
     }
   }
+  if (!cliArity("drift-lint", positionals, 2, 2, USAGE)) return 2;
   const [mapFile, catalogFile] = positionals;
   if (!mapFile || !catalogFile) {
     console.error(USAGE);
