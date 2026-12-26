@@ -964,7 +964,7 @@ export const cases: Case[] = [{
       raced.ok === false && raced.failedAt === 1 && theme() === "7:1" && JSON.stringify(screen.explicitVariableModes) === writesBefore
       && raced.restored === undefined && raced.applied.length === 1 && raced.applied[0]?.to === "Dark");
     ok("[MODES] …and the error says the earlier mode change stays applied because Allow edits was turned off",
-      /font failed to load/.test(raced.error ?? "") && /'Allow edits' was turned off before the batch could put back its 1 earlier variable mode change, so they stay applied/.test(raced.error ?? ""));
+      /which is not available/.test(raced.error ?? "") && /'Allow edits' was turned off before the batch could put back its 1 earlier variable mode change, so they stay applied/.test(raced.error ?? ""));
     w.figma.loadFontAsync = async () => {};
 
     // The dry run (built offline by figma_write) says plainly what changes.
@@ -1069,6 +1069,7 @@ export const cases: Case[] = [{
     const textBefore = textTarget.characters;
     let release: () => void = () => {};
     w.figma.loadFontAsync = () => new Promise<void>((res) => { release = res; });
+    await new Promise((r) => setTimeout(r, 110)); // a font loaded just now is not waited for again (fonts.ts, 100 ms)
     const racing = w.api.applyWrites([{ op: "createFrame", name: "First" }, { op: "setText", nodeId: "t:1", text: "late" }]);
     await new Promise((r) => setTimeout(r, 0)); // setText is now waiting on its font
     await w.allowEdits(false);
