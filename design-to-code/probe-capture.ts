@@ -26,6 +26,27 @@ declare function getComputedStyle(el: PageElement, pseudo?: string | null): Page
 export interface WalkRect { x: number; y: number; w: number; h: number }
 /** The space across that lines of text have, page coordinates. */
 export interface LineRoom { x: number; w: number }
+/** What an inline element styled otherwise than its text's own element draws its characters with (computed values). */
+export interface WalkFont {
+  /** the elements whose own characters it draws (the first few) */
+  paths: string[];
+  /** another font than the element's own: its family, weight or slant differs */
+  face: boolean;
+  family: string;
+  size: number;
+  weight: number;
+  style: string;
+  /** px, the element's own at least (a line is as high as its highest part); null: the element's is `normal` */
+  lineHeight: number | null;
+  letterSpacing: number;
+  color: string;
+  transform: string;
+  /** the lines drawn on it: its own and those of the inline elements around it, which do not inherit */
+  decoration: string;
+}
+/** A text in more than one style: its characters in order, `font` an index into `fonts` (absent: the element's own font;
+ *  `own`: the first few elements whose characters that draws). `box`: where its lines start and how high they are, when a part's size makes a line higher than the element's own. */
+export interface WalkStyles { parts: Array<{ text: string; font?: number }>; fonts: WalkFont[]; own: string[]; box?: { y: number; h: number } }
 /** A run of text beside an element's box children (an anonymous box's text): its shown text, its Range box, its lines. */
 export interface WalkRun {
   kind: "run"; text: string; rect: WalkRect; lines: number;
@@ -35,6 +56,10 @@ export interface WalkRun {
   room?: LineRoom;
   /** the parent cuts it off with an ellipsis: how many lines show (its rect is the part of the line that does) */
   cut?: number;
+  /** its characters by style, when an inline element in it is styled otherwise */
+  styles?: WalkStyles;
+  /** an inline element in it is styled in a way `styles` does not say */
+  mixed?: true;
   /** a list item's marker, drawn in the item's font (`of`: the item's path) and this colour; placed out of the flow */
   marker?: { of: string; color: string };
 }
@@ -78,12 +103,12 @@ export interface WalkEl {
   textAlign: string;
   textDecoration: string;
   direction: string;
-  /** an element whose content is text and inline elements only: its text's Range box and lines; `mixed` when an inline
-   *  child is styled differently (bold, a colour, a size) — the capture flattens it to the element's own font. `drawn`:
+  /** an element whose content is text and inline elements only: its text's Range box and lines; `styles`,
+   *  `mixed`: as a run's. `drawn`:
    *  its characters when part of its content is not drawn (an inline child at visibility hidden, opacity 0 or display
    *  none) — the measured `text` (the verify runtime's shownText) counts that content; absent, the measured text is it. `cut`: it is cut off with an ellipsis (text-overflow, line-clamp),
    *  after this many lines. `unwrapped`, `room`: as a run's */
-  text: { rect: WalkRect; lines: number; unwrapped?: true; room?: LineRoom; mixed: boolean; drawn?: string; cut?: number } | null;
+  text: { rect: WalkRect; lines: number; unwrapped?: true; room?: LineRoom; styles?: WalkStyles; mixed?: true; drawn?: string; cut?: number } | null;
   /** a text field, a textarea or a select: the string it shows (its value, or its placeholder); `multiline`: a
    *  textarea, whose line breaks and spaces show */
   control: { text: string; placeholder: boolean; multiline: boolean } | null;
@@ -91,7 +116,7 @@ export interface WalkEl {
   /** an image's source (currentSrc), a video's poster */
   src: string | null;
   /** what the capture cannot write on this element (a shadow, a gradient, ::before/::after content, a transform, a filter,
-   *  the paint of an inline child flattened into the text, a list marker that is a picture or a counter style unknown here) */
+   *  the paint of an inline child in the text, a list marker that is a picture or a counter style unknown here) */
   dropped: string[];
   /** the code component this element renders, when the component map names it (WalkInput.components): its name as it
    *  matched ("Export" or "module#Export"), its props as rendered (strings, numbers, booleans; a string `children`), and
@@ -416,12 +441,141 @@ export function walkCapture(input: WalkInput): WalkOutput {
     if (!t || t === "none") return [];
     return t.split(/\s+/).map((x) => (/^-?[\d.]+px$/.test(x) ? r2(parseFloat(x)) : NaN)).filter((n) => Number.isFinite(n));
   };
-  const FONT_PROPS = ["font-weight", "font-style", "font-size", "font-family", "color", "text-decoration-line"];
-  const mixedIn = (e: PageElement): boolean => {
-    const own = getComputedStyle(e);
-    const base = FONT_PROPS.map((p) => own.getPropertyValue(p)).join("|");
-    const all = Array.from(e.querySelectorAll("*"));
-    return all.some((c) => FONT_PROPS.map((p) => getComputedStyle(c).getPropertyValue(p)).join("|") !== base);
+  // The characters of `text` (what drawnText or shownText made of `nodes`, `style` their parent's, from `start` up to `to`)
+  // (`owner`) by the style they are drawn in, or {} when all are in the parent's. The text is only divided, never changed: its
+  // characters are found again in the text nodes in order, the white space between them (which can be collapsed, or a tab's
+  // several spaces) from the first of the page's. `mixed`: something of a style is not in `styles` — a text moved off its
+  // line's baseline or place, a line over it, a gradient in its letters, a line under blanks alone, or (no `styles` then)
+  // characters that are not found.
+  const stylesOf = (owner: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, text: string): { styles?: WalkStyles; mixed?: true } => {
+    if (!nodes.some((n) => n.nodeType === 1 && !/^w?br$/i.test((n as PageElement).tagName))) return {};
+    const get = (s: PageStyle, p: string): string => s.getPropertyValue(p).trim();
+    const height = (s: PageStyle): number | null => pxOrNull(get(s, "line-height") === "normal" ? "" : get(s, "line-height")) || null;
+    const strut = height(style), size = parseFloat(get(style, "font-size"));
+    const lines = (s: PageStyle, around: string[]): string[] => ["underline", "line-through"].filter((l) => around.includes(l) || get(s, "text-decoration-line").split(" ").includes(l));
+    const none = lines(style, []);
+    const fontOf = (s: PageStyle, deco: string[]): WalkFont => {
+      const own = height(s);
+      return {
+        paths: [], face: ["font-family", "font-weight", "font-style"].some((p) => get(s, p) !== get(style, p)),
+        family: get(s, "font-family"), size: parseFloat(get(s, "font-size")), weight: parseFloat(get(s, "font-weight")), style: get(s, "font-style"),
+        lineHeight: strut === null ? null : Math.max(strut, own || 0), letterSpacing: parseFloat(get(s, "letter-spacing")) || 0,
+        color: get(s, "color"), transform: get(s, "text-transform"), decoration: deco.join(" "),
+      };
+    };
+    const fonts: WalkFont[] = [], ownPaths: string[] = [], known = new Map<string, number>([[JSON.stringify(fontOf(style, none)), -1]]);
+    // the page's characters, and which text node, element and font each stretch of them is of
+    let all = "", on = !start, done = false, lost = false;
+    // `moved`: off the line's baseline or its place; `odd`: drawn in a way no font says
+    interface Drawn { font: number; e: PageElement; deco: string[]; moved: boolean; odd: boolean }
+    const stretches: Array<Drawn & { end: number; node: PageNode | null; from: number }> = [];
+    const offset = (s: PageStyle, sameSize: boolean): boolean => {
+      const v = get(s, "vertical-align"), shift = (p: string): boolean => Math.abs(parseFloat(get(s, p)) || 0) > 0;
+      return /^(sub|super|middle)$/.test(v) || (/^(text-)?(top|bottom)$/.test(v) && !sameSize) || (/^-?[\d.]/.test(v) && parseFloat(v) !== 0) ||
+        (get(s, "position") === "relative" && ["top", "right", "bottom", "left"].some(shift));
+    };
+    const read = (n: PageNode, d: Drawn, shown: boolean): void => {
+      if (done) return;
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", from = start && n === start.node ? start.offset : 0;
+        if (start && n === start.node) on = true;
+        if (!on) return;
+        if (to && n === to.node) done = true;
+        if (!shown) return;
+        all += v.slice(from, to && n === to.node ? to.offset : v.length);
+        stretches.push({ ...d, end: all.length, node: n, from });
+        if (v.trim() && (d.moved || d.odd)) lost = true;
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const c = n as PageElement, own = getComputedStyle(c);
+      if (c.tagName.toLowerCase() === "br") {
+        if (on) { all += "\n"; stretches.push({ ...d, end: all.length, node: null, from: 0 }); }
+        return;
+      }
+      const under = lines(own, d.deco), f = fontOf(own, under), key = JSON.stringify(f);
+      let at = known.get(key);
+      if (at === undefined) { at = fonts.length; fonts.push(f); known.set(key, at); }
+      const shows = shown && !fades(own);
+      const now: Drawn = {
+        font: at, e: c, deco: under, moved: d.moved || offset(own, f.size === parseFloat(get(getComputedStyle(d.e), "font-size")) && own.getPropertyValue("line-height") === getComputedStyle(d.e).getPropertyValue("line-height")),
+        odd: d.odd || /overline/.test(get(own, "text-decoration-line")) || /text/.test(get(own, "background-clip") + get(own, "-webkit-background-clip")),
+      };
+      for (const k of Array.from(c.childNodes)) read(k, now, shows && (k.nodeType !== 3 || visible(own)));
+    };
+    for (const n of nodes) read(n, { font: -1, e: owner, deco: none, moved: false, odd: false }, n.nodeType !== 3 || visible(style));
+    if (!fonts.length) return lost ? { mixed: true } : {};
+
+    const parts: Array<{ text: string; font: number }> = [];
+    const blank = (c: string | undefined): boolean => c !== undefined && c.trim() === "";
+    let j = 0, k = 0, font = -1, seen: (typeof stretches)[number] | null = null;
+    // the font of the page's next character
+    const next = (): number => {
+      while ((stretches[k] || { end: Infinity }).end <= j) k++;
+      const st = stretches[k], f = st && fonts[st.font], paths = f ? f.paths : ownPaths;
+      if (st && st.node && st !== seen && !blank(all[j])) {
+        seen = st;
+        if (paths.length < 8) { const p = pathOf(st.e); if (!paths.includes(p)) paths.push(p); }
+      }
+      j++;
+      return st ? st.font : -1;
+    };
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i] || "";
+      if (!blank(c)) {
+        while (blank(all[j])) j++;
+        if (all[j] !== c) return { mixed: true };
+        font = next();
+      } else if (c === "\n") {
+        let b = j;
+        while (blank(all[b]) && all[b] !== "\n") b++;
+        if (all[b] === "\n") { j = b; font = next(); }
+      } else if (blank(all[j])) font = next();
+      const last = parts[parts.length - 1];
+      if (last && last.font === font) last.text += c; else parts.push({ text: c, font });
+    }
+    if (all.slice(j).trim()) return { mixed: true };
+
+    // a font that draws only white space is the element's own: nothing of it shows but a line under it
+    const drawn = (f: number): boolean => f >= 0 && (fonts[f] || { paths: [] }).paths.length > 0;
+    lost = lost || parts.some((p) => p.font >= 0 && !drawn(p.font) && (fonts[p.font] || { decoration: "" }).decoration !== none.join(" "));
+    const used = fonts.filter((f) => f.paths.length > 0);
+    const mixed = lost ? { mixed: true as const } : {};
+    if (!used.length) return mixed;
+    const out: WalkStyles = { parts: [], fonts: used, own: ownPaths };
+    for (const p of parts) {
+      const f = fonts[p.font], own = f && drawn(p.font) ? { font: used.indexOf(f) } : {}, last = out.parts[out.parts.length - 1];
+      if (last && last.font === own.font) last.text += p.text; else out.parts.push({ text: p.text, ...own });
+    }
+    if (used.some((f) => f.size !== size || f.lineHeight !== strut)) {
+      // Figma sets every part on its line's baseline, each as high as its line height, its characters in the middle: the
+      // lines' box holds them all. A part moved off its line counts where it would stand on it (a font's baseline is about
+      // four fifths down its characters' box).
+      const range = document.createRange();
+      const boxes: Array<{ r: PageRect; lh: number | null; moved: boolean }> = [];
+      let begin = 0;
+      for (const st of stretches) {
+        const v = all.slice(begin, st.end), ink = v.trimEnd();
+        begin = st.end;
+        if (!st.node || !ink) continue;
+        range.setStart(st.node, st.from + v.length - v.trimStart().length);
+        range.setEnd(st.node, st.from + ink.length);
+        const f = fonts[st.font];
+        for (const r of Array.from(range.getClientRects())) if (r.width > 0 && r.height > 0) boxes.push({ r, lh: f ? f.lineHeight : strut, moved: st.moved });
+      }
+      const still = boxes.filter((b) => !b.moved), baseline = (r: PageRect): number => r.top + 0.8 * r.height;
+      let top = Infinity, bottom = -Infinity;
+      for (const { r, lh, moved } of boxes) {
+        // its line: the nearest one it reaches into (a big word's box can reach into the line above too)
+        const on = moved ? still.filter((b) => b.r.top < r.bottom && b.r.bottom > r.top).sort((a, b) => Math.abs(baseline(a.r) - baseline(r)) - Math.abs(baseline(b.r) - baseline(r)))[0] : undefined;
+        if (moved && !on && still.length) continue;
+        const start = on ? baseline(on.r) - 0.8 * r.height : r.top, more = lh === null ? 0 : (lh - r.height) / 2;
+        top = Math.min(top, start - more);
+        bottom = Math.max(bottom, start + r.height + more);
+      }
+      if (bottom > top) out.box = { y: r2(top + scrollY), h: r2(bottom - top) };
+    }
+    return { styles: out, ...mixed };
   };
   const paintsInline = (e: PageElement): boolean => Array.from(e.querySelectorAll("*")).some((c) => {
     const s = getComputedStyle(c);
@@ -730,7 +884,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
         if (box) {
           const cutAt = cutAfter(e);
           const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null) : { rect: box.rect, room: undefined };
-          el.text = { rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
+          el.text = { rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...stylesOf(e, nodes, cs, drawn === null ? null : start, null, shown), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
@@ -1027,7 +1181,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       }
       if (!box) return;
       const wrapped = softWraps(nodes, own, start), { rect, room } = wrapped && box.lines > 1 ? roomed(e, nodes, own, start, to, box.rect, gap ? into.slice(had) : null) : { rect: box.rect, room: undefined };
-      const out: WalkRun = { kind: "run", text, rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}) };
+      const out: WalkRun = { kind: "run", text, rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...stylesOf(e, nodes, own, start, to, text) };
       // cut off by its parent's ellipsis: the part of the line that shows
       if (cutAfter(e) === 1 && box.lines === 1) {
         const r = e.getBoundingClientRect();

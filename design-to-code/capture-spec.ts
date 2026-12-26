@@ -22,8 +22,8 @@
 //   - a text sits where the page draws its lines: a box taller than them that places them itself (a button, a table
 //     cell, a grid with place-items) is a frame of its size, the TEXT inside at its line's place; an empty line
 //     between two others counts as one of them;
-//   - an element whose content is text and inline elements → one TEXT (inline styles flattened to the element's own,
-//     counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width, the
+//   - an element whose content is text and inline elements → one TEXT (what inline elements style otherwise as its
+//     `runs`; what no run says is counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width, the
 //     one the page wrapped it in (not its widest line's), and a fraction of a pixel more where a line fills it; lines
 //     that come only from line breaks hug where they fill their box (Figma may need a fraction more than the browser, and
 //     would wrap inside a word), and keep the box where it has room;
@@ -35,8 +35,8 @@
 //     nothing inside it is written. A --root element the map names is the instance inside the keyed root frame.
 // Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet):
 // they are counted under `dropped`.
-import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeStrokes } from "../bridge/src/tree-spec.ts";
-import { MAX_TREE_DEPTH, MAX_TREE_NODES } from "../bridge/src/tree-spec.ts";
+import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeRun, TreeRunFont, TreeStrokes } from "../bridge/src/tree-spec.ts";
+import { MAX_TEXT_RUNS, MAX_TREE_DEPTH, MAX_TREE_NODES } from "../bridge/src/tree-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { mapImagePaints } from "../bridge/src/image-spec.ts";
 import { formatHex } from "../bridge/src/hex-color.ts";
@@ -73,7 +73,11 @@ export interface CapText {
   /** where across the page its lines could run, when the page wrapped them (absent: not known) */
   room?: { x: number; w: number };
   font: CapFont;
-  /** inline children styled otherwise were flattened to this font */
+  /** its characters by font, in order, when inline children are styled otherwise (`font` absent: the text's own) */
+  runs?: Array<{ text: string; font?: CapFont }>;
+  /** where its lines start and how high they are, when a run's size makes one higher than the text's own */
+  box?: { y: number; h: number };
+  /** something of its inline children's styles is not in `runs` */
   mixed?: boolean;
   /** a form control's value or placeholder: drawn centred in its content box, cut off at its end; "lines" (a textarea): from
    *  the top, its line breaks kept */
@@ -283,6 +287,40 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     else if (/line-through/.test(f.textDecoration)) out.decoration = "strikethrough";
     return out;
   };
+  /** What `f` has that differs from `base` (a run's font over its node's), null when nothing does. A run's font says its
+   *  spacing, case and decoration whole: one it leaves out is the default. */
+  const overFont = (base: TreeFont, f: TreeFont): TreeRunFont | null => {
+    const eq = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+    const { family, weight, size, color, lineHeight, letterSpacing, case: textCase, decoration } = f;
+    const out: TreeRunFont = {
+      ...(family !== undefined && family !== base.family ? { family } : {}), ...(weight !== undefined && weight !== base.weight ? { weight } : {}),
+      ...(size !== undefined && size !== base.size ? { size } : {}), ...(color !== undefined && color !== base.color ? { color } : {}),
+      ...(lineHeight !== undefined && !eq(lineHeight, base.lineHeight) ? { lineHeight } : {}),
+    };
+    if (!Object.keys(out).length && eq(letterSpacing, base.letterSpacing) && textCase === base.case && decoration === base.decoration) return null;
+    if (letterSpacing) out.letterSpacing = letterSpacing;
+    if (textCase) out.case = textCase;
+    if (decoration || base.decoration || !Object.keys(out).length) out.decoration = decoration || "none";
+    return out;
+  };
+  /** A text's font and, when its characters are in several, its runs over it. The font is the text's own, or the first run's
+   *  when the text's own draws no character: a font nothing shows must not be one the file needs. */
+  const fontsOf = (t: CapText, at: string): { font: TreeFont; runs?: TreeRun[] } => {
+    if (!t.runs || t.runs.length > MAX_TEXT_RUNS) return { font: fontOf(t.font, at) };
+    const inked = t.runs.filter((r) => r.text.trim() !== "");
+    const base = inked.every((r) => r.font) ? inked[0]?.font ?? t.font : t.font;
+    // white space in the text's own font: that font's look, in the face of the one that is used
+    const own = base === t.font ? t.font : { ...t.font, family: base.family, weight: base.weight, italic: base.italic };
+    const font = fontOf(base, at);
+    const runs: TreeRun[] = [];
+    let before = "";
+    for (const r of t.runs) {
+      const over = overFont(font, fontOf(r.font ?? own, at)), key = JSON.stringify(over), last = runs[runs.length - 1];
+      if (last && key === before) last.text += r.text; else runs.push({ text: r.text, ...(over ? { font: over } : {}) });
+      before = key;
+    }
+    return runs.some((r) => r.font) ? { font, runs } : { font };
+  };
   const aligned = (f: CapFont): boolean => {
     const a = f.textAlign;
     return a === "center" || a === "-webkit-center" || a === "right" || a === "end" || a === "justify" || (a === "start" && f.direction === "rtl");
@@ -296,8 +334,13 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
    */
   const textNode = (t: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string, own = false, keep = false): TreeNodeSpec => {
     stats.texts++;
-    if (t.mixed) approx("mixed-inline", at);
-    const n: TreeNodeSpec = { text: t.text, font: fontOf(t.font, at) };
+    // (a colour the spec cannot say, or none, leaves the word in the text's own)
+    if (t.mixed || (t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null)))) approx("mixed-inline", at);
+    // Figma sets each line's baseline one line height below the last one's; the page adds up what is under one line and over
+    // the next (seen live, #441): with a bigger word in one of several lines, some lie a few px off
+    const highest = Math.max(t.font.lineHeight ?? 0, ...(t.runs ?? []).map((r) => r.font?.lineHeight ?? 0));
+    if (t.box && t.box.h > 1.3 * highest && (t.runs ?? []).some((r) => r.font && r.font.size > t.font.size)) approx("mixed-size-lines", at);
+    const n: TreeNodeSpec = { text: t.text, ...fontsOf(t, at) };
     if (t.control) {
       // a control's string: its content box, centred, cut off at the end
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, box.h)) };
@@ -512,6 +555,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   };
   /** A run's Range box is its glyphs; a Figma text's box is its line boxes, the glyphs centred in each line. */
   const lineBox = (c: CapText): CapRect => {
+    if (c.box) return { x: c.rect.x, y: c.box.y, w: c.rect.w, h: c.box.h };
     const lh = c.font.lineHeight;
     const lines = Math.max(1, c.lines);
     return lh !== null && lh > 0 ? { x: c.rect.x, y: c.rect.y - (lh * lines - c.rect.h) / 2, w: c.rect.w, h: lh * lines } : c.rect;
@@ -533,7 +577,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
    *  box are an item placed in it, as wide as they are, or could be. */
   const linesBox = (t: CapText, box: CapRect): CapRect => {
     // a bigger inline child makes the text's box taller than its lines: that box is the lines then
-    const lines = t.mixed && t.font.lineHeight !== null && t.rect.h > t.font.lineHeight * Math.max(1, t.lines) ? t.rect : lineBox(t);
+    const lines = t.mixed && !t.box && t.font.lineHeight !== null && t.rect.h > t.font.lineHeight * Math.max(1, t.lines) ? t.rect : lineBox(t);
     const down = Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5;
     const align = t.lines > 1 && t.cut === undefined ? alignOf(t.font) : null;
     const off = align === null ? 0 : align === "center" ? lines.x + lines.w / 2 - box.x - box.w / 2 : align === "right" ? lines.x + lines.w - box.x - box.w : lines.x - box.x;
@@ -861,6 +905,8 @@ function componentSpecOf(occ: readonly TreeNodeSpec[], name: string): TreeNodeSp
         props[prop] = { type: "TEXT", default: copy.text };
         copy.name = prop;
         copy.propRefs = { characters: prop };
+        // a text that shows a property's value is in one style (Figma has no other)
+        delete copy.runs;
       }
       return;
     }
