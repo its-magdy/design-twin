@@ -5967,6 +5967,8 @@ function captureSpec(doc) {
   const textNode = (t, box, origin, inFlex, fill, at2, own2 = false, keep = false) => {
     stats.texts++;
     if (t.mixed || t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null))) approx("mixed-inline", at2);
+    const highest = Math.max(t.font.lineHeight ?? 0, ...(t.runs ?? []).map((r) => r.font?.lineHeight ?? 0));
+    if (t.box && t.box.h > 1.3 * highest && (t.runs ?? []).some((r) => r.font && r.font.size > t.font.size)) approx("mixed-size-lines", at2);
     const n = { text: t.text, ...fontsOf(t, at2) };
     if (t.control) {
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, box.h)) };

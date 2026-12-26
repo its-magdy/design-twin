@@ -336,6 +336,10 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     stats.texts++;
     // (a colour the spec cannot say, or none, leaves the word in the text's own)
     if (t.mixed || (t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null)))) approx("mixed-inline", at);
+    // Figma sets each line's baseline one line height below the last one's; the page adds up what is under one line and over
+    // the next (seen live, #441): with a bigger word in one of several lines, some lie a few px off
+    const highest = Math.max(t.font.lineHeight ?? 0, ...(t.runs ?? []).map((r) => r.font?.lineHeight ?? 0));
+    if (t.box && t.box.h > 1.3 * highest && (t.runs ?? []).some((r) => r.font && r.font.size > t.font.size)) approx("mixed-size-lines", at);
     const n: TreeNodeSpec = { text: t.text, ...fontsOf(t, at) };
     if (t.control) {
       // a control's string: its content box, centred, cut off at the end

@@ -234,6 +234,8 @@ console.log("converter:");
     check("a text of more runs than a spec takes is written in one style, and counted", many.n?.runs === undefined && many.stats.approximated["mixed-inline"]?.count === 1);
     const big = only(run([{ text: "a " }, { text: "BIG", font: { ...FONT, size: 28, lineHeight: 42 } }], {}, { box: { y: 3, h: 42 } }));
     check("a line a bigger run makes higher starts where that line does", big.n?.y === 3 && big.n?.box?.h === 42 && same(big.n?.runs?.[1]?.font, { size: 28, lineHeight: { unit: "px", value: 42 } }));
+    const two = only(run([{ text: "a\nb " }, { text: "BIG", font: { ...FONT, size: 28, lineHeight: 42 } }], {}, { lines: 2, box: { y: 10, h: 66 } }));
+    check("several lines with a bigger word in one are counted (Figma spaces them otherwise), one line is not", two.stats.approximated["mixed-size-lines"]?.count === 1 && two.n?.runs?.length === 2 && big.stats.approximated["mixed-size-lines"] === undefined);
     const card = (y: number, name: string): CapEl => el({ rect: { x: 0, y, w: 300, h: 60 }, background: "rgb(255, 255, 255)", children: [{ ...run([{ text: name, font: bold }, { text: " joined" }]), rect: { x: 10, y: y + 10, w: 100, h: 24 } }] });
     const cards = captureSpec(docOf(page([card(0, "One"), card(100, "Two")])));
     const wired = cards.ok ? cards.candidates[0]?.spec.children?.[0] : undefined;

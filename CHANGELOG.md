@@ -299,7 +299,8 @@ list of merged PRs.
   - Bold, slanted, underlined, coloured, bigger or smaller words inside a text keep their style in Figma. They came out in
     the style of the text around them, and beside a block or an icon the report did not say so. Words around a long bold
     phrase no longer turn bold. The report counts what is still lost: the height of a raised or lowered word (`<sup>`,
-    `<sub>`), a gradient in a word, and the styles of a text with more than 500 differently styled parts.
+    `<sub>`), a gradient in a word, and the styles of a text with more than 500 differently styled parts. It also counts
+    texts of several lines with a bigger word in one: Figma spaces such lines a little differently.
   - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
@@ -309,8 +310,8 @@ list of merged PRs.
   - The summary line says how much was skipped, dropped and approximated at each width.
 - `figma_write` with `bind: true` no longer binds a text to a text style when some of its words (`runs`) are in another
   family, size, line height, spacing or case. Over the style those words lost it. Update the Figma plugin.
-- `figma_write` puts a centred or right-aligned text that sizes to its content exactly where its spec says when it has a
-  text style or styled words (`runs`). They change its width after it is placed, which moved it. Update the Figma plugin.
+- `figma_write` puts a new centred or right-aligned text that sizes to its content exactly where its spec says when it has
+  a text style or styled words (`runs`). They change its width after it is placed, which moved it. Update the Figma plugin.
 - A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
   when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
   compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and
