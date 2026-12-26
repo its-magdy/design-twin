@@ -5,7 +5,8 @@
 //
 // `where` holds one or more rule kinds, all of which must hold for a layer: `text` (a text's characters equal), `fill` (a
 // visible solid fill equal to the hex colour, by its 8-bit channels and opacity), `variable` (a layer bound to the
-// variable: its name, id or key), `instanceOf` (an instance of the component or component set: its name, id or key) and
+// variable: its name, id or key), both for a text by the paint it shows, `instanceOf` (an instance of the component or
+// component set: its name, id or key) and
 // `name` (the layer's name; `*` stands for any run of characters, nothing else is special). `scope`: "selection",
 // "page" (the current page, the default), "file" (every page), or a list of page names or ids. Layers inside an instance,
 // a main component or a component set are never matched: they follow their main component, which a `patch` of it

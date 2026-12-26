@@ -8,6 +8,7 @@ import type { HandEdit } from "../../bridge/src/tree-diff.ts";
 import { fontOf, placeRuns, textOf, type TreeFill, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { boundId } from "./kept";
+import { leftoverPaint } from "./text-paint";
 import { setFills } from "./util";
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.6 / 255;
@@ -63,13 +64,20 @@ function runColourEdited(n: TextNode, s: TreeNodeSpec): boolean {
   });
 }
 
+/** The paints and paint style `n` shows. A text's own can be left over from before its parts were recoloured
+ *  (text-paint.ts): its parts' then. figma.mixed on the text itself stays: its parts differ, if only in a hidden paint. */
+function paintOf(n: MinimalFillsMixin & SceneNode): { fills: ReadonlyArray<Paint> | PluginAPI["mixed"]; style: string | PluginAPI["mixed"] } {
+  const fills = n.fills, style = "fillStyleId" in n ? n.fillStyleId : "";
+  const left = fills === figma.mixed ? null : leftoverPaint(n, { fills, styleId: style });
+  return left ? { fills: left.fills, style: left.styleId } : { fills, style: typeof style === "string" || style === figma.mixed ? style : "" };
+}
+
 /** A layer's fill is other than the spec's. */
 export function colourEdited(n: SceneNode, s: TreeNodeSpec): boolean {
   if (n.type === "TEXT" && Array.isArray(s.runs)) return runColourEdited(n, s);
   if (!("fills" in n) || (n.type !== "TEXT" && n.type !== "FRAME") || s.svg !== undefined || s.svgFile !== undefined || s.clone !== undefined) return false;
-  const style = "fillStyleId" in n ? n.fillStyleId : "";
-  if (n.fills === figma.mixed || style === figma.mixed) return true;
-  return paintsEdited(n.fills, typeof style === "string" ? style : "", s, n.type === "TEXT");
+  const { fills, style } = paintOf(n);
+  return fills === figma.mixed || style === figma.mixed || paintsEdited(fills, style, s, n.type === "TEXT");
 }
 
 /** A plain text's font (or the font of a part of it) is other than the spec's: said when it is lost, never carried. */
@@ -108,7 +116,7 @@ export function carriedFrom(n: TextNode, was: TreeNodeSpec, next: TreeNodeSpec):
   }
   if (fillOf(was) === fillOf(next) && colourEdited(n, was)) {
     // Part of it coloured, and other words now: the colour has no place in them.
-    if (n.fills === figma.mixed && (out.words !== undefined ? out.words : textOf(next)) !== n.characters) return { problem: "part of it was coloured by hand, and the spec's new words leave that colour no place", way: "give the text `fills` (or `runs` with colours) that say what it should be" };
+    if (paintOf(n).fills === figma.mixed && (out.words !== undefined ? out.words : textOf(next)) !== n.characters) return { problem: "part of it was coloured by hand, and the spec's new words leave that colour no place", way: "give the text `fills` (or `runs` with colours) that say what it should be" };
     out.colour = true;
   }
   if (!Array.isArray(next.runs) && JSON.stringify(was.font || null) === JSON.stringify(next.font || null) && fontEdited(n, was)) out.font = true;
@@ -121,16 +129,18 @@ export async function carryOver(from: TextNode, to: TextNode, c: Carried, still:
   if (c.name !== undefined) to.name = c.name;
   if (c.words !== undefined) to.characters = c.words; // its font is the new spec's, loaded as it was built
   if (!c.colour) return;
-  if (from.fills !== figma.mixed) {
-    setFills(to, (from.fills).slice());
-    const style = from.fillStyleId;
-    if (typeof style === "string" && style) { await to.setFillStyleIdAsync(style); still(); }
-    return;
+  const { fills, style } = paintOf(from);
+  if (fills !== figma.mixed) {
+    setFills(to, fills.slice()); // whole: a range setter drops a bound paint's opacity
+    if (typeof style === "string") {
+      if (style) { await to.setFillStyleIdAsync(style); still(); }
+      return;
+    }
   }
-  // Coloured word by word: only on the same characters.
+  // Coloured (or, in one look, styled) word by word: only on the same characters.
   if (from.characters !== to.characters) return;
   for (const r of from.getStyledTextSegments(["fills", "fillStyleId"])) {
-    to.setRangeFills(r.start, r.end, r.fills.slice());
+    if (fills === figma.mixed) to.setRangeFills(r.start, r.end, r.fills.slice());
     if (r.fillStyleId) { await to.setRangeFillStyleIdAsync(r.start, r.end, r.fillStyleId); still(); }
   }
 }

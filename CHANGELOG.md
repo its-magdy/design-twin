@@ -547,6 +547,13 @@ list of merged PRs.
   and no `tokens.fills`, also when one part is still bound: read `runs`. A run in one colour now names its variable in
   `runs[].tokens.fills`, where the export had left it out, so cross-check can judge each part's variable. `--fallbacks`
   goes by the paint that shows too. Update the Figma plugin, then pull again.
+- Writes go by the paint such a text shows as well. A `patchWhere` by `fill` or `variable` matched it by the colour or
+  variable it had before, and missed it by the one it shows. A keyed re-send did not see the new colour as a hand edit,
+  so a text it had to build anew got the spec's colour or the old one back, with no warning. The review card gave the
+  old colour as the one being replaced, and `tokens: {fills: null}` painted the old colour back on. A text in several
+  colours matches a `variable` rule only when a part of it shows that variable. A text built anew with the
+  same words also keeps the paint style of each part when the parts look the same, and a write that is put back brings
+  back the opacity of a colour bound to a variable. Update the Figma plugin.
 - Cross-check judges the variable of each part of a text that looks one colour. Two variables that are equal in the mode
   drawn were read as one text, so `derived-mode-contrast` said nothing when one of them fails in a mode nobody drew. And a
   variable hidden under an opaque solid is no longer reported as a failing pair, also in a text with a single format: the

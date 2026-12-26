@@ -30,6 +30,7 @@ import { solid } from "./tree";
 import { imagePaint } from "./images";
 import { boundEffect, effectOf, effectUses } from "./effect-of";
 import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
+import { leftoverPaint, type TextPaint } from "./text-paint";
 import { boundOpacityAgain, errMsg } from "./util";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
@@ -646,25 +647,37 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
 
 // ---------------------------------------------------------------- what follows (the dry run)
 
-/** Every variable id `node` (or one of its paints) is bound to. */
-function boundIds(node: SceneNode, out: Set<string>): void {
+/** Every variable id `node` (or one of its paints) is bound to. `text`: what a text shows when its own paint is left over
+ *  (text-paint.ts); its parts' paints then say the variables of its fill, not the node, which can still name an old one. `own`: its `fills`, already read. */
+function boundIds(node: SceneNode, out: Set<string>, text: TextPaint | null = null, own?: unknown): void {
   const walk = (v: unknown, depth: number): void => {
     if (!v || typeof v !== "object" || depth > 4) return;
     if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
     if (getF(v, "type") === "VARIABLE_ALIAS") { const id = getF(v, "id"); if (typeof id === "string") out.add(id); return; }
     for (const k of Object.keys(v)) walk(getF(v, k), depth + 1);
   };
-  try { walk(getF(node, "boundVariables"), 0); } catch { /* a node without bindings */ }
+  try {
+    const bound = getF(node, "boundVariables");
+    if (!text) walk(bound, 0);
+    else if (bound && typeof bound === "object") for (const k of Object.keys(bound)) if (k !== "fills" && k !== "textRangeFills") walk(getF(bound, k), 1);
+  } catch { /* a node without bindings */ }
+  if (text) for (const p of text.all) if ("gradientStops" in p) walk(p.gradientStops, 0);
   for (const k of ["fills", "strokes", "effects"]) {
     let list: unknown = null;
-    try { list = getF(node, k); } catch { list = null; }
+    try { list = k !== "fills" ? getF(node, k) : text ? text.all : own !== undefined ? own : getF(node, k); } catch { list = null; }
     if (Array.isArray(list)) for (const p of list as unknown[]) if (p && typeof p === "object") walk(getF(p, "boundVariables"), 0);
   }
 }
-/** Every variable id `node` (or one of its paints or effects) is bound to: a rule's `variable` kind (rules.ts). */
+/** Every variable id `node` (or one of its paints or effects) is bound to, a text by the paint it shows: a
+ *  rule's `variable` kind (rules.ts). */
 export function boundVariableIds(node: SceneNode): Set<string> {
   const out = new Set<string>();
-  boundIds(node, out);
+  let fills: unknown, left: TextPaint | null = null;
+  try {
+    fills = "fills" in node ? node.fills : undefined;
+    left = leftoverPaint(node, { fills });
+  } catch { /* deleted since it was found: no fields to read, and the rule says it is gone */ }
+  boundIds(node, out, left, fills);
   return out;
 }
 /** Every variable id a style's fields or paints/effects are bound to. */

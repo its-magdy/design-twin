@@ -23,6 +23,7 @@ import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import { changesBefore, resolvePatchNode, type PatchTarget } from "./patch";
 import { patchUses, resolveRefs, type RefResolution, type Use } from "./tree-refs";
 import { boundVariableIds } from "./sources";
+import { shownFills } from "./text-paint";
 import { errMsg } from "./util";
 import { lockedAs, lockFinder } from "./locks";
 import { lockedLayers, skippedLocked, type LockedLayer } from "../../bridge/src/lock-spec.ts";
@@ -151,12 +152,13 @@ function ownersNow(main: ComponentNode | null): { live: Array<ComponentNode | Co
 async function matchesOf(rule: CheckedRule, layers: readonly Hit[], bad: (m: string) => void): Promise<Hit[]> {
   const w = rule.where;
   let variableId: string | null = null;
+  const boundThen = new Map<SceneNode, Set<string>>(); // read once per layer: only a match is read again, after the awaits
   if (w.variable !== undefined) {
     // The file's own variables, and every variable a layer in scope is bound to (a library's, by its name too).
     const pool = new Map<string, Variable>();
     for (const v of await figma.variables.getLocalVariablesAsync()) pool.set(v.id, v);
     const ids = new Set<string>();
-    for (const h of layers) for (const id of boundVariableIds(h.node)) ids.add(id);
+    for (const h of layers) { const own = boundVariableIds(h.node); if (own.size) boundThen.set(h.node, own); for (const id of own) ids.add(id); }
     for (const id of ids) {
       if (pool.has(id)) continue;
       let v: Variable | null = null;
@@ -208,11 +210,11 @@ async function matchesOf(rule: CheckedRule, layers: readonly Hit[], bad: (m: str
     if (w.name !== undefined && !globMatch(w.name, n.name)) continue;
     if (w.text !== undefined && (n.type !== "TEXT" || n.characters !== w.text)) continue;
     if (w.fill !== undefined) {
-      const fills: unknown = "fills" in n ? n.fills : null;
+      const fills: unknown = shownFills(n);
       const hex = w.fill;
       if (!Array.isArray(fills) || !fills.some((p: Paint) => p.type === "SOLID" && p.visible !== false && solidMatches(p.color, p.opacity, hex))) continue;
     }
-    if (variableId !== null && !boundVariableIds(n).has(variableId)) continue;
+    if (variableId !== null) { const then = boundThen.get(n); if (!then || !then.has(variableId) || !boundVariableIds(n).has(variableId)) continue; }
     if (ownerId !== null) { const os = owners.get(n.id); if (!os || !os.some((o) => o.id === ownerId)) continue; }
     out.push(h);
   }

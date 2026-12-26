@@ -448,8 +448,8 @@ matches, in one op whose size does not grow with the matches. Every kind given i
 | Kind | Matches |
 |---|---|
 | `text` | a TEXT whose characters equal it |
-| `fill` | a layer with a visible solid fill of that hex colour (`#rrggbbaa`: the alpha pair is the paint's opacity) |
-| `variable` | a layer bound to that variable (its name, id or key: a local one, or one a layer in scope uses) |
+| `fill` | a layer with a visible solid fill of that hex colour (`#rrggbbaa`: the alpha pair is the paint's opacity); a text by the colour it shows, not one Figma kept from before its parts were recoloured, and never one in several colours |
+| `variable` | a layer bound to that variable (its name, id or key: a local one, or one a layer in scope uses); a text when any part of it shows the variable |
 | `instanceOf` | an instance of that component or component set (its name, id or key) |
 | `name` | a layer whose name is it; `*` is any run of characters (`"Footer*"`), nothing else is special |
 

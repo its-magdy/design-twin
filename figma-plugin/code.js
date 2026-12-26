@@ -6311,9 +6311,9 @@
   // src/text-paint.ts
   var visible = (paints3) => paints3.filter((p) => p.visible !== false);
   var idOf = (id) => typeof id === "string" ? id : "";
-  function leftoverPaint(node) {
+  function leftoverPaint(node, has3 = {}) {
     if (node.type !== "TEXT" && node.type !== "TEXT_PATH") return null;
-    const own4 = node.fills;
+    const own4 = has3.fills !== void 0 ? has3.fills : node.fills;
     if (own4 !== figma.mixed && !isList(own4)) return null;
     const parts = [];
     try {
@@ -6328,10 +6328,15 @@
     if (!first2) return null;
     const look = (fills) => JSON.stringify(visible(fills));
     const oneLook = parts.every((p) => look(p.fills) === look(first2.fills)), oneStyle = parts.every((p) => p.styleId === first2.styleId);
-    if (isList(own4) && oneLook && oneStyle && look(first2.fills) === look(own4) && first2.styleId === idOf(node.fillStyleId)) return null;
-    const drawn = [];
-    for (const p of parts) drawn.push(...visible(p.fills));
-    return { fills: oneLook ? first2.fills : figma.mixed, styleId: oneStyle ? first2.styleId : figma.mixed, drawn };
+    if (isList(own4) && oneLook && oneStyle && look(first2.fills) === look(own4) && first2.styleId === idOf(has3.styleId !== void 0 ? has3.styleId : node.fillStyleId)) return null;
+    const all = [];
+    for (const p of parts) all.push(...p.fills);
+    return { fills: oneLook ? first2.fills : figma.mixed, styleId: oneStyle ? first2.styleId : figma.mixed, drawn: visible(all), all };
+  }
+  function shownFills(node) {
+    const fills = "fills" in node ? node.fills : void 0;
+    const left = leftoverPaint(node, { fills });
+    return left ? left.fills : fills;
   }
 
   // src/fallback-scan.ts
@@ -6374,10 +6379,6 @@
       }
     }
     return out;
-  }
-  function shownFills(node) {
-    const left = leftoverPaint(node);
-    return left ? left.fills : "fills" in node ? node.fills : void 0;
   }
   function mixedTextPaints(node, fills) {
     if (node.type !== "TEXT" && node.type !== "TEXT_PATH" || fills !== figma.mixed) return [];
@@ -10145,12 +10146,16 @@
       });
     });
   }
+  function paintOf2(n) {
+    const fills = n.fills, style = "fillStyleId" in n ? n.fillStyleId : "";
+    const left = fills === figma.mixed ? null : leftoverPaint(n, { fills, styleId: style });
+    return left ? { fills: left.fills, style: left.styleId } : { fills, style: typeof style === "string" || style === figma.mixed ? style : "" };
+  }
   function colourEdited(n, s) {
     if (n.type === "TEXT" && Array.isArray(s.runs)) return runColourEdited(n, s);
     if (!("fills" in n) || n.type !== "TEXT" && n.type !== "FRAME" || s.svg !== void 0 || s.svgFile !== void 0 || s.clone !== void 0) return false;
-    const style = "fillStyleId" in n ? n.fillStyleId : "";
-    if (n.fills === figma.mixed || style === figma.mixed) return true;
-    return paintsEdited(n.fills, typeof style === "string" ? style : "", s, n.type === "TEXT");
+    const { fills, style } = paintOf2(n);
+    return fills === figma.mixed || style === figma.mixed || paintsEdited(fills, style, s, n.type === "TEXT");
   }
   function fontEdited(n, s) {
     if (Array.isArray(s.runs) || s.styles && s.styles.text !== void 0) return false;
@@ -10177,7 +10182,7 @@
       out.words = n.characters;
     }
     if (fillOf(was) === fillOf(next) && colourEdited(n, was)) {
-      if (n.fills === figma.mixed && (out.words !== void 0 ? out.words : textOf(next)) !== n.characters) return { problem: "part of it was coloured by hand, and the spec's new words leave that colour no place", way: "give the text `fills` (or `runs` with colours) that say what it should be" };
+      if (paintOf2(n).fills === figma.mixed && (out.words !== void 0 ? out.words : textOf(next)) !== n.characters) return { problem: "part of it was coloured by hand, and the spec's new words leave that colour no place", way: "give the text `fills` (or `runs` with colours) that say what it should be" };
       out.colour = true;
     }
     if (!Array.isArray(next.runs) && JSON.stringify(was.font || null) === JSON.stringify(next.font || null) && fontEdited(n, was)) out.font = true;
@@ -10188,18 +10193,20 @@
     if (c.name !== void 0) to.name = c.name;
     if (c.words !== void 0) to.characters = c.words;
     if (!c.colour) return;
-    if (from.fills !== figma.mixed) {
-      setFills(to, from.fills.slice());
-      const style = from.fillStyleId;
-      if (typeof style === "string" && style) {
-        await to.setFillStyleIdAsync(style);
-        still();
+    const { fills, style } = paintOf2(from);
+    if (fills !== figma.mixed) {
+      setFills(to, fills.slice());
+      if (typeof style === "string") {
+        if (style) {
+          await to.setFillStyleIdAsync(style);
+          still();
+        }
+        return;
       }
-      return;
     }
     if (from.characters !== to.characters) return;
     for (const r of from.getStyledTextSegments(["fills", "fillStyleId"])) {
-      to.setRangeFills(r.start, r.end, r.fills.slice());
+      if (fills === figma.mixed) to.setRangeFills(r.start, r.end, r.fills.slice());
       if (r.fillStyleId) {
         await to.setRangeFillStyleIdAsync(r.start, r.end, r.fillStyleId);
         still();
@@ -11714,7 +11721,7 @@
       }
       if (t[k] !== null && SPACING_FIELDS.indexOf(k) >= 0 && !flexAfter) now("tokens." + k, "needs auto-layout on the node; '" + node.name + "' has none");
     }
-    if (t.fills === null && set.fills === void 0 && node.type === "TEXT" && node.fills === figma.mixed) now("tokens.fills", "the text's paints differ from run to run; give `fills` to replace them instead");
+    if (t.fills === null && set.fills === void 0 && node.type === "TEXT" && shownFills(node) === figma.mixed) now("tokens.fills", "the text's paints differ from run to run; give `fills` to replace them instead");
     return { kind, state };
   }
   async function variantProblem(node, props) {
@@ -12160,7 +12167,7 @@
       const first2 = runs[0];
       const fills0 = first2 ? getF2(first2, "fills") : void 0;
       if (isList(fills0) && runs.every((r) => same2(getF2(r, "fills"), fills0))) {
-        const now = t.fills;
+        const now = shownFills(t);
         if (!same2(now, fills0)) setFills(t, fills0.slice());
       }
       for (const r of runs) {
@@ -12564,8 +12571,10 @@
     }
     if ("fills" in n) {
       if (set.fills) setFills(n, fillPaints(t, set.fills));
-      else if (tok.fills === null && n.fills !== figma.mixed) n.fills = unbindPaints(n.fills);
-      else if (tok.fills !== void 0 && tok.fills !== null) setFills(n, nameList2(tok.fills).map((ref2) => bindPaint(t, solid("#000000"), ref2)));
+      else if (tok.fills === null) {
+        const shown4 = shownFills(n);
+        if (shown4 !== void 0 && shown4 !== figma.mixed) n.fills = unbindPaints(shown4);
+      } else if (tok.fills !== void 0 && tok.fills !== null) setFills(n, nameList2(tok.fills).map((ref2) => bindPaint(t, solid("#000000"), ref2)));
     }
     const st = set.strokes;
     if ("strokes" in n) {
@@ -16494,7 +16503,7 @@
     asLeft(st);
     return { applied: { id: st.id }, kind: "style change", what: "the " + st.type.toLowerCase() + " style '" + st.name + "'", restore };
   }
-  function boundIds(node, out) {
+  function boundIds(node, out, text = null, own4) {
     const walk2 = (v, depth) => {
       if (!v || typeof v !== "object" || depth > 4) return;
       if (Array.isArray(v)) {
@@ -16509,13 +16518,20 @@
       for (const k of Object.keys(v)) walk2(getF3(v, k), depth + 1);
     };
     try {
-      walk2(getF3(node, "boundVariables"), 0);
+      const bound = getF3(node, "boundVariables");
+      if (!text) walk2(bound, 0);
+      else if (bound && typeof bound === "object") {
+        for (const k of Object.keys(bound)) if (k !== "fills" && k !== "textRangeFills") walk2(getF3(bound, k), 1);
+      }
     } catch {
+    }
+    if (text) {
+      for (const p of text.all) if ("gradientStops" in p) walk2(p.gradientStops, 0);
     }
     for (const k of ["fills", "strokes", "effects"]) {
       let list = null;
       try {
-        list = getF3(node, k);
+        list = k !== "fills" ? getF3(node, k) : text ? text.all : own4 !== void 0 ? own4 : getF3(node, k);
       } catch {
         list = null;
       }
@@ -16526,7 +16542,13 @@
   }
   function boundVariableIds(node) {
     const out = /* @__PURE__ */ new Set();
-    boundIds(node, out);
+    let fills, left = null;
+    try {
+      fills = "fills" in node ? node.fills : void 0;
+      left = leftoverPaint(node, { fills });
+    } catch {
+    }
+    boundIds(node, out, left, fills);
     return out;
   }
   function styleBoundIds(st) {
@@ -18130,11 +18152,16 @@
   async function matchesOf(rule, layers, bad) {
     const w = rule.where;
     let variableId = null;
+    const boundThen = /* @__PURE__ */ new Map();
     if (w.variable !== void 0) {
       const pool = /* @__PURE__ */ new Map();
       for (const v of await figma.variables.getLocalVariablesAsync()) pool.set(v.id, v);
       const ids = /* @__PURE__ */ new Set();
-      for (const h of layers) for (const id of boundVariableIds(h.node)) ids.add(id);
+      for (const h of layers) {
+        const own4 = boundVariableIds(h.node);
+        if (own4.size) boundThen.set(h.node, own4);
+        for (const id of own4) ids.add(id);
+      }
       for (const id of ids) {
         if (pool.has(id)) continue;
         let v = null;
@@ -18193,11 +18220,14 @@
       if (w.name !== void 0 && !globMatch(w.name, n.name)) continue;
       if (w.text !== void 0 && (n.type !== "TEXT" || n.characters !== w.text)) continue;
       if (w.fill !== void 0) {
-        const fills = "fills" in n ? n.fills : null;
+        const fills = shownFills(n);
         const hex2 = w.fill;
         if (!Array.isArray(fills) || !fills.some((p) => p.type === "SOLID" && p.visible !== false && solidMatches(p.color, p.opacity, hex2))) continue;
       }
-      if (variableId !== null && !boundVariableIds(n).has(variableId)) continue;
+      if (variableId !== null) {
+        const then = boundThen.get(n);
+        if (!then || !then.has(variableId) || !boundVariableIds(n).has(variableId)) continue;
+      }
       if (ownerId !== null) {
         const os = owners.get(n.id);
         if (!os || !os.some((o) => o.id === ownerId)) continue;
@@ -20020,11 +20050,11 @@
   var isNum7 = (v) => typeof v === "number";
   async function oldOf(node, field2, to, nameOf2) {
     const r = node;
-    if (field2 === "fills" || field2 === "strokes") return field2 in node ? paintsOf2(r[field2], nameOf2) : void 0;
+    if (field2 === "fills" || field2 === "strokes") return field2 in node ? paintsOf2(field2 === "fills" ? shownFills(node) : r[field2], nameOf2) : void 0;
     if (field2 === "tokens" && typeof to === "object" && to !== null) {
       const out = {};
       for (const k of Object.keys(to)) {
-        const paints3 = k === "fills" || k === "strokes" ? await paintsOf2(r[k], nameOf2) : null;
+        const paints3 = k === "fills" || k === "strokes" ? await paintsOf2(k === "fills" ? shownFills(node) : r[k], nameOf2) : null;
         const names = Array.isArray(paints3) ? paints3.map((p) => p.tokens ? p.tokens.color : "").filter((n) => n) : await boundNames(node, [k], nameOf2);
         out[k] = names.length > 1 ? names : names.length ? names[0] : null;
       }
@@ -20230,7 +20260,7 @@
             ids.push(n.id);
             await followMainOf(n);
             if (op.op === "setText" && n.type === "TEXT") read.old = { text: await withBound(n, "text", n.characters, nameOf2) };
-            if (op.op === "setFill" && "fills" in n) read.old = { fill: await paintsOf2(n.fills, nameOf2) };
+            if (op.op === "setFill" && "fills" in n) read.old = { fill: await paintsOf2(shownFills(n), nameOf2) };
             break;
           }
           case "setVariableMode":

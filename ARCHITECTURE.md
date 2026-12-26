@@ -282,7 +282,7 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   `leadingTrim`, `textWrap` (`BALANCE`/`PRETTY`; `AUTO` is skipped), and a `missingFont` flag (plus a
   warning) when a font is substituted. Figma keeps a text's old paint in the node's `fills` once a plugin has
   recoloured every part on its own, so a text's layer-level paint, its variable and its style come from the segments when the two
-  disagree (`text-paint.ts`).
+  disagree (`text-paint.ts`); a `patchWhere` rule, a re-send's check for hand edits and a review card's old value read them the same way.
 - **Effects:** the full ordered `effects[]`, type-discriminated (a background blur is not a layer blur),
   including noise/glass/texture fields and progressive-blur offsets (Vectors `{x,y}`).
 - **Variables and tokens:** `tier` (primitive/semantic), `scopes`, `codeSyntax {WEB,ANDROID,iOS}`, `remote`,
