@@ -1,5 +1,6 @@
 // A file renamed while its plugin is connected (#366): the plugin says its new name on the socket it already has
 // (figma-plugin/src/announce.ts), so listings, `--client` and pasted links go by the name the file has now.
+// Another page opened in it (#383) is said the same way, so the listing shows the page that is open now.
 //   bun test/renamed-file.test.ts
 // The plugin side is the real main-thread bundle on a fake clock; the bridge side is a real one on an ephemeral port,
 // which hears each announcement through the plugin's real relay (test/fake-plugin.ts).
@@ -27,6 +28,8 @@ function mainThread(name: string) {
   const read = (): void => { for (const m of w.posted.splice(0)) if (m.type === "identity" && "identity" in m) said.push(m.identity); };
   return {
     figma: w.figma, clock, said,
+    /** the designer opens the page called `page` */
+    turnTo(page: string) { w.events.setCurrentPage({ id: `page:${page}`, type: "PAGE", name: page, children: [] }); },
     /** the window's get-identity, as on every socket open */
     async ask() { await w.send({ type: "get-identity" }); read(); },
     /** `ms` pass; whatever that starts is finished */
@@ -72,6 +75,38 @@ console.log("the plugin's main thread:");
   check("a name that cannot be read for a moment announces nothing, and the watch goes on", quiet === "App" && names(m.said) === "App,Brochure");
 }
 
+{
+  const pages = (said: readonly unknown[]): string => said.map((i) => `${helloFrame(i).file}/${helloFrame(i).page}`).join();
+  const m = mainThread("App");
+  m.turnTo("Home");
+  await m.ask();
+  for (let i = 0; i < 5; i++) await m.pass(1000);
+  check("a page that stays open is announced once", pages(m.said) === "App/Home");
+  m.turnTo("Tokens");
+  await m.pass(1000);
+  for (let i = 0; i < 5; i++) await m.pass(1000);
+  check("another page opened: announced within a second, once", pages(m.said) === "App/Home,App/Tokens");
+  for (const p of ["Home", "Drafts", "Icons"]) m.turnTo(p);
+  await m.pass(1000);
+  check("pages passed through quickly: only the one that is open is announced", pages(m.said) === "App/Home,App/Tokens,App/Icons");
+  m.turnTo("Home");
+  m.turnTo("Icons");
+  await m.pass(1000);
+  check("away and back between two checks: nothing to announce", m.said.length === 3);
+  m.figma.currentPage.name = "Glyphs";
+  await m.pass(1000);
+  check("the open page renamed: announced", pages(m.said.slice(3)) === "App/Glyphs");
+  m.figma.root.name = "Brochure";
+  m.turnTo("Home");
+  await m.pass(1000);
+  await m.pass(1000);
+  check("file renamed and page changed together: one announcement with both", pages(m.said.slice(4)) === "Brochure/Home");
+  m.turnTo("Tokens");
+  await m.ask();
+  await m.pass(1000);
+  check("a page a reconnect has already told is not told twice", pages(m.said.slice(5)) === "Brochure/Tokens" && m.clock.armed() === 1);
+}
+
 console.log("\nthe bridge, with two files open:");
 {
   const bridge = createBridge(settingsAt(0), { settleMs: 0, heartbeatMs: 0 });
@@ -84,17 +119,19 @@ console.log("\nthe bridge, with two files open:");
     await p.opened;
     return {
       p,
-      /** renamed in Figma, a second goes by, and the bridge has read whatever the plugin said about it */
-      async rename(to: string) {
-        m.figma.root.name = to;
-        const from = m.said.length;
-        await m.pass(1000);
-        for (const i of m.said.slice(from)) p.hello(helloFrame(i));
-        const read = new Promise<void>((r) => p.ws.once("pong", () => r()));
-        p.ws.ping();
-        await read;
-      },
+      rename: (to: string) => after(() => { m.figma.root.name = to; }),
+      turnTo: (page: string) => after(() => { m.turnTo(page); }),
     };
+    /** `change` happens in Figma, a second goes by, and the bridge has read whatever the plugin said about it */
+    async function after(change: () => void): Promise<void> {
+      change();
+      const from = m.said.length;
+      await m.pass(1000);
+      for (const i of m.said.slice(from)) p.hello(helloFrame(i));
+      const read = new Promise<void>((r) => p.ws.once("pong", () => r()));
+      p.ws.ping();
+      await read;
+    }
   };
   const first = await open("App");
   const second = await open("Kit");
@@ -130,6 +167,20 @@ console.log("\nthe bridge, with two files open:");
   answer();
   check("renamed while a linked read runs: the answer is still the linked file's, under its new name", await slow === "c1 Leaflet");
   check("…and the listing has the new name", listed() === "c1 Leaflet,c2 App");
+
+  await first.turnTo("Home");
+  await second.turnTo("Tokens");
+  const paged = (): string => bridge.listClients().map((c) => `${c.connId} ${c.file} ${c.page}`).join();
+  check("each file is listed with the page open in it", paged() === "c1 Leaflet Home,c2 App Tokens");
+  const before = first.p.commands("ping").length;
+  held = new Promise<void>((r) => { answer = r; });
+  const during = read({ target: "Leaflet" });
+  for (let i = 0; i < 400 && first.p.commands("ping").length < before + 1; i++) await sleep(5);
+  await first.turnTo("Drafts");
+  await first.turnTo("Icons");
+  check("pages switched while a read runs: the listing follows, on the same connection", paged() === "c1 Leaflet Icons,c2 App Tokens");
+  answer();
+  check("…and the read is answered as if nothing happened, sent once", await during === "c1 Leaflet" && first.p.commands("ping").length === before + 1);
 
   first.p.close();
   second.p.close();

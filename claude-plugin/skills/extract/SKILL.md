@@ -215,7 +215,7 @@ obviously about failure:
 | `assetsHidden` | hidden graphics not exported (`assetSkipped:"hidden"`). Normal, not a failure; the pull prints an info line, and the bridge reuses a visible twin's file where one matches. |
 | `hiddenNodes` | nodes hidden themselves or under a hidden ancestor, kept in the tree (only the first carry `hidden:true`). Informational. |
 | `assetsGeometry` | that many VISIBLE nodes took the **fallback** path: the render failed and their vector paths were inlined instead (any fallback warns and names them). `assetsFailed` stays 0, so the three obvious fields say "clean" while some of the nodes took a degraded route. Expect to hand-check those nodes. |
-| `assetsSkippedInvisible` | vectors and icon frames with nothing to render (no visible paint, or no width or height). Normal, and not a failure. |
+| `assetsSkippedInvisible` | vectors and icon frames with nothing to render (no visible paint, no width or height, or at 0% opacity). Normal, and not a failure. |
 
 A warning that component properties could not be read (`propsUnreadable` on the instance) means its component set has
 errors in Figma, usually two variants with the same property values. The instance is exported without `props`; the

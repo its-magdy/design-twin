@@ -40,7 +40,7 @@ interface FakeSocket {
 }
 interface Timer { fn: (() => void) | null; ms: number }
 interface PictureRow { name: string; before: { png?: Uint8Array; note?: string }; after: { png?: Uint8Array; note?: string } }
-interface PluginMsg { kind?: string; rows?: PictureRow[]; more?: number; drawing?: boolean; putBack?: boolean; type: string; runId?: number; accepted?: boolean; cancelled?: boolean; allowed?: unknown; on?: unknown; action?: unknown; index?: unknown; state?: string; note?: string; reason?: unknown; lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown; count?: number; name?: string | null; nodes?: number; page?: { index: number; of: number; name: string }; files?: unknown[]; assets?: unknown[]; summary?: string; warnings?: number }
+interface PluginMsg { message?: string; kind?: string; rows?: PictureRow[]; more?: number; drawing?: boolean; putBack?: boolean; type: string; runId?: number; accepted?: boolean; cancelled?: boolean; allowed?: unknown; on?: unknown; action?: unknown; index?: unknown; state?: string; note?: string; reason?: unknown; lines?: ReviewCardLine[]; details?: string[]; why?: string; previewable?: boolean; waitMs?: number; end?: string; applied?: number; text?: string; token?: string; source?: string; label?: string; phase?: string; requestId?: string; id?: string; scope?: string; ok?: boolean; result?: unknown; identity?: unknown; count?: number; name?: string | null; nodes?: number; page?: { index: number; of: number; name: string }; files?: unknown[]; assets?: unknown[]; summary?: string; warnings?: number }
 
 // One plugin window: returns handles to drive it. `sockets` collects every WebSocket the script opens.
 function boot(o: { crypto?: unknown } = {}) {
@@ -535,6 +535,55 @@ console.log("a bridge pull's end:");
     w.msg({ type: "cancel-ack", accepted: false, runId: 1 });
     w.msg({ type: "progress", runId: 2, phase: "pages", source: "bridge", label: "exportNode", nodes: 3 });
     return /^Cancelling/.test(w.el("status").textContent) && w.el("cancel").hidden === false && w.el("cancel").disabled === true;
+  })());
+  // #445: a write that is applying cannot be stopped, so what it says it did stands, whatever is clicked.
+  check("a write offers no Cancel; a click during it sends nothing and its own line stays", (() => {
+    const during = (notice: Record<string, unknown> | null, end: Record<string, unknown> = {}): { ok: boolean; text: string; red: boolean } => {
+      const w = boot();
+      w.msg({ type: "selection", count: 0 });
+      w.msg({ type: "run-begin", runId: 1, source: "bridge", label: "exportNode" });
+      const offered = w.el("cancel").hidden === false;
+      w.msg({ type: "run-end" });
+      w.msg({ type: "run-begin", runId: 2, source: "bridge", label: "write" });
+      const hidden = w.el("cancel").hidden === true && w.el("progress").hidden === false;
+      click(w);
+      const applying = w.el("status").textContent === "Applying edits requested over the bridge…";
+      if (notice) w.msg({ type: "writes", ...notice });
+      w.msg({ type: "run-end", ...end });
+      return { ok: offered && hidden && applying && cancels(w).length === 0, text: w.el("status").textContent, red: w.el("status").className === "err" };
+    };
+    const applied = during({ applied: 3, ok: true, text: "Design Twin applied 3 edits to this file." });
+    const refused = during({ applied: 0, ok: false, text: "Design Twin refused an edit request — 'Allow edits' is off." });
+    const threw = during({ applied: 0, ok: false, text: "A Design Twin edit failed." }, { failed: true });
+    const silent = during(null);
+    return applied.ok && applied.text === "Design Twin applied 3 edits to this file." && !applied.red
+      && refused.ok && /refused/.test(refused.text) && refused.red
+      && threw.ok && threw.text === "A Design Twin edit failed." && threw.red
+      && silent.ok && silent.text === "Export finished. [bridge: exportNode]" && !silent.red;
+  })());
+  check("Cancel shows again for the run after a write", (() => {
+    const w = boot();
+    w.msg({ type: "run-begin", runId: 1, source: "bridge", label: "write" });
+    w.msg({ type: "run-end" });
+    w.msg({ type: "run-begin", runId: 2, source: "ui", label: "current selection" });
+    return w.el("cancel").hidden === false;
+  })());
+  check("the window's own export: cancelled → says so; a Cancel too late → what really ended it", (() => {
+    const own = (end: Record<string, unknown>, last: PluginMsg): string[] => {
+      const w = boot();
+      w.msg({ type: "run-begin", runId: 1, source: "ui", label: "current selection" });
+      click(w);
+      w.msg({ type: "run-end", ...end });
+      const between = w.el("status").textContent;
+      w.msg(last);
+      return [between, w.el("status").textContent];
+    };
+    const stopped = own({ cancelled: true }, { type: "error", message: "export cancelled by the designer in Figma" });
+    const failed = own({ failed: true }, { type: "error", message: "The page could not be read." });
+    const done = own({}, { type: "files", files: [], assets: [], summary: "Home — 0 asset(s)", warnings: 0 });
+    return stopped.every((t) => t === "Export cancelled — nothing was delivered.")
+      && !/^Export cancelled/.test(String(failed[0])) && failed[1] === "The page could not be read."
+      && !/^Export cancelled/.test(String(done[0])) && /^Ready: Home/.test(String(done[1]));
   })());
   check("a line something else wrote during the pull is kept", (() => {
     const r = pull({}, (w) => { w.msg({ type: "writes", applied: 1, ok: true, text: "Design Twin applied 1 edit to this file." }); });

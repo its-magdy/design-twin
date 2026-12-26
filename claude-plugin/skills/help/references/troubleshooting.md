@@ -53,7 +53,9 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
 - **"refusing to use … for the dtwin daemon socket"**, or `dtwin status` says no daemon while one is
   running → the daemon socket lives in `$XDG_RUNTIME_DIR`, else `$TMPDIR/designtwin-<uid>/`, so two
   processes with different `XDG_RUNTIME_DIR` / `TMPDIR` see different daemons — start them from the same
-  environment. The refusal means that directory is a symlink, someone else's, or not `0700`: commands
+  environment. On macOS a process without `TMPDIR` looks in your account's own temp directory, as a terminal does; on
+  Linux, give an MCP server the terminal's `XDG_RUNTIME_DIR`. A port-in-use error names the socket it looked for and
+  which variable is not set. The refusal means that directory is a symlink, someone else's, or not `0700`: commands
   still work, one-shot, but no daemon can run there. Remove the directory (its owner, or an admin, if it
   is not yours), or point `XDG_RUNTIME_DIR` or `TMPDIR` at a directory only you can access.
 - **The plugin isn't connecting** → open its **Connect to Claude Code (optional)** section (collapsed by

@@ -56,6 +56,14 @@ console.log("A — TEXT width is the ink width, x/width only from textBox:");
   safe("left-aligned text with a stated box: x = box.x − frame.x = 336 (positionFrom box), not the ink 336.9", () => s6?.x === 336 && s6.positionFrom === "box");
   safe("centred text in a wider box: x = renderBox.x − frame.x = 369.2 (ink start)", () => s7?.x === 369.2 && s7.positionFrom === "renderBox");
 
+  // a text that starts with spaces (#469): its letters start further in than its box, so both are read off its ink
+  const indented = (id: string, extra: Partial<NodeInput>): NodeInput => ({ type: "TEXT", id, name: "Code", text: "    one", font: TXT, autoResize: "width_and_height", box: { x: 110, y: 70, w: 84, h: 20 }, renderBox: { x: 159, y: 74, w: 34, h: 11 }, ...extra });
+  const { renderBox: _ink, ...noInk } = indented("2:24", {});
+  const ei = expect1([indented("2:21", {}), indented("2:22", { autoResize: "height", box: { x: 110, y: 70, w: 300, h: 20 } }), indented("2:23", { effects: [{ type: "drop_shadow", color: "#00000080", offset: { x: 0, y: 4 }, radius: 20 }] }), noInk, indented("2:25", { text: "one", box: { x: 158, y: 70, w: 36, h: 20 } })]);
+  const at = (id: string): string => { const s = spec(ei, id); return `${String(s?.x)} ${s?.positionFrom} ${String(s?.width)} ${s?.widthFrom}`; };
+  safe("text that starts with spaces: x and width are the ink's, hugging or in a fixed box; a hugging box is said as not compared", () => at("2:21") === "59 renderBox 34 renderBox" && at("2:22") === "59 renderBox 34 renderBox" && /spaces its text starts with/.test(ncOn(ei, "2:21", /^width \(text box\)$/)?.why ?? ""));
+  safe("…with an effect (the render bounds are not the letters') or no ink stated: its box; without spaces: its box, as before", () => at("2:23") === "10 box 84 undefined" && at("2:24") === "10 box 84 undefined" && at("2:25") === "58 box 36 undefined");
+
   const textNode = (id: string, text: string, tb: MeasuredStyles["textBox"] | undefined, extra: MeasuredStyles = {}): MeasuredNode =>
     node(id, { fontFamily: "Inter", fontSize: 14, color: "rgb(51, 51, 51)", text, tag: "span", width: 146, ...(tb === undefined ? {} : { textBox: tb }), ...extra });
   const r = compare(e, measured([

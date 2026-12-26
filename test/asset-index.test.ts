@@ -34,6 +34,7 @@ const t = (name: string, cond: () => boolean): void => {
   ok(name, v);
 };
 
+// `log` names the output folder `<out>`: its real name ends in random characters, which a check on the log must never read.
 interface Pull { dir: string; screen: ScreenExport; assets: AssetsDoc | null; log: string[]; wrote: number }
 function pull(dir: string, o: { name: string; id: string; nodes: NodeInput[]; assets: Asset[]; manifest?: Partial<Manifest> }): Pull {
   const log: string[] = [];
@@ -43,7 +44,7 @@ function pull(dir: string, o: { name: string; id: string; nodes: NodeInput[]; as
       screenName: o.name, nodeId: o.id, page: "Page", pageId: "0:1",
       screen: { screen: o.name, exportedAt: "2026-10-06T00:00:00.000Z", nodes: o.nodes, manifest: { nodes: 10, ...o.manifest } },
       assets: o.assets,
-    }), (m) => log.push(m));
+    }), (m) => log.push(m.replaceAll(dir, "<out>")));
     wrote = r.wrote.assets;
   } catch (e) { log.push("THREW " + String(e instanceof Error ? e.message : e)); }
   const base = path.join(dir, "pages", "Page", o.name + "__" + o.id.replace(/:/g, "_"));
@@ -678,7 +679,8 @@ console.log("\nthe content index is built only when a consumer needs it, and dup
 // ------------------------------------------------------------------ --fallbacks renders
 console.log("\na --fallbacks render (a node's `fallback`):");
 {
-  const d = tmp("fallbacks");
+  // "MB" is also what a random folder suffix can hold: the log checks below must not read it as a size.
+  const d = tmp("fallbacksMB");
   // Over BIG_ASSET_BYTES (250 KB), PNG-signed: a fallback is a picture of a whole node, so it can be big.
   const big = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(300 * 1024, 7)]);
   const fbAsset = (id: string, bytes: Buffer): Asset => ({ id: id + ":fallback", name: "Promo card", format: "png", kind: "fallback", file: id.replace(/:/g, "_") + "_fallback.png", base64: bytes.toString("base64") });
@@ -694,7 +696,14 @@ console.log("\na --fallbacks render (a node's `fallback`):");
     return fbDoc?.fallbacks?.length === 1 && r?.file === "assets/7_2_fallback.png" && r.node === "7:2:fallback" && r.bytes === big.length;
   });
   t("…not under `files`, and not counted as shipped", () => !!fbDoc && !fbDoc.files.some((f) => f.file.includes("fallback")) && fbDoc.count === 1 && fbDoc.totalBytes === fbDoc.files[0]?.bytes);
-  t("…nor in `heavy`, and the pull does not warn it is too heavy to inline", () => !!fbDoc && fbDoc.heavy.length === 0 && !a.log.some((l) => /fallback/.test(l) && /heavy|MB/.test(l)));
+  const saysHeavy = (p: Pull): boolean => p.log.some((l) => /fallback/.test(l) && /heavy|MB/.test(l));
+  t("…nor in `heavy`, and the pull does not warn it is too heavy to inline", () => !!fbDoc && fbDoc.heavy.length === 0 && !saysHeavy(a));
+  t("the log names the output folder `<out>`, whatever the folder is called", () => a.log.some((l) => /^wrote 2 asset\(s\) to <out>[\\/]assets$/.test(l)) && !a.log.some((l) => l.includes(path.basename(d))));
+  // The same bytes under the same name as an ordinary asset are warned: the check above can see the warning it rules out.
+  const plain = pull(tmp("not-a-fallback"), { name: "Promo", id: "7:1", nodes: [{ id: "7:1", type: "FRAME", children: [
+    { id: "7:2", type: "FRAME", name: "Promo card", asset: "assets/7_2_fallback.png" }] }],
+    assets: [{ id: "7:2", name: "Promo card", format: "png", file: "7_2_fallback.png", base64: big.toString("base64") }] });
+  t("…while the same picture as an ordinary asset is in `heavy` and warned", () => plain.assets?.heavy[0]?.file === "assets/7_2_fallback.png" && saysHeavy(plain));
   // A second screen whose render has the same bytes under another name reuses the file on disk, and the pointer follows.
   const b = pull(d, { name: "Promo2", id: "8:1", nodes: [{ id: "8:1", type: "FRAME", children: [
     { id: "8:2", type: "FRAME", name: "Promo card", fallback: "assets/8_2_fallback.png", children: [] }] }],

@@ -2787,6 +2787,11 @@ t("behaviourLine: --behaviour off says so; a run lists fail/warn/pass/not-run, a
     check("[page runtime] shownText: controls inside read as what they show (never every option, never the stale default); without lines every break is a space",
       dt.shownText(formRow) === "Pick Second or Now typed" && dt.shownText(must(cases[0], "case 0").node, false) === "Line one Line two" && dt.ownText(formRow) === "Pickor");
 
+    const spaced = (ws: string): string => dt.shownText(el("pre", ["\n  one  a\n", el("b", ["\ttwo"], { "white-space": ws }), " "], { "white-space": ws }));
+    const kept = "  one  a\n        two";
+    check(`[page runtime] shownText: preformatted text keeps its spaces and line breaks, a tab as spaces; pre-line its breaks only; ordinary text neither (${JSON.stringify(["pre", "pre-line", "normal"].map(spaced))})`,
+      ["pre", "pre-wrap", "break-spaces"].every((ws) => spaced(ws) === kept) && spaced("pre-line") === "one a\ntwo" && spaced("normal") === "one a two" && spaced("nowrap") === "one a two");
+
     // ---- visibility, the active element, describing
     check("[page runtime] visible: visibility:hidden / display:none → not; opacity 0 → visible unless asked about opacity; a box with no size → visible unless sized",
       !dt.visible(hidden) && !dt.visible(none) && dt.visible(faded) && !dt.visible(faded, { opacity: true }) && dt.visible(flat) && !dt.visible(flat, { sized: true }));

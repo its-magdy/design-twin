@@ -451,7 +451,7 @@ screens.
     by its mode. A text is decided part by part (words, font, decoration, link, colour, lists: `text-merge.ts`), its old
     runs carried over the words the designer edited. Newest first, a part one change kept is kept by the older ones too.
     A text's fonts are loaded before it is changed. One already loaded is waited for again only once 100 ms have gone by
-    (#433, `figma-plugin/src/fonts.ts`): each wait costs about 20 ms, but Figma takes a designer's edit, or "Allow edits"
+    (#433, #457, `figma-plugin/src/fonts.ts`): each wait costs about 20 ms, but Figma takes a designer's edit, or "Allow edits"
     cleared, only while the plugin waits.
 15. **Never guess a name.** A name that matches nothing, or more than one thing, refuses the whole write
     before anything runs, listing every bad name with up to three candidates.

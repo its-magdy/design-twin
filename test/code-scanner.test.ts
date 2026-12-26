@@ -246,4 +246,33 @@ check("importsOf reads ES/CJS/dynamic/CSS imports",
   fs.rmSync(root, { recursive: true, force: true });
 }
 
+// #291: only Design Twin's own design/ is left out of the walk, and every stylesheet language is read
+{
+  const scanOf = (files: Record<string, string>) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-scan-"));
+    try {
+      for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); }
+      const s = projectGraph(root, []).scan();
+      return { rels: s.css.map((f) => f.rel).sort().join(), tailwindConfig: s.tailwindConfig };
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  };
+  check("[scan] a source folder named design is read, at any depth, also with pages/, assets/ or export/ of its own", scanOf({
+    "src/design/a.css": "", "packages/ui/design/theme/b.css": "", "src/design/pages/c.css": "", "src/design/assets/d.svg": "", "src/design/export/e.css": "", "src/design/plan": "a file" }).rels
+    === "packages/ui/design/theme/b.css,src/design/a.css,src/design/export/e.css,src/design/pages/c.css");
+  check("[scan] the project's own design/ is left out whole, with or without an export in it",
+    scanOf({ "design/tokens.css": "", "design/export/tokens.css": "", "design/tailwind.config.js": "", "app.css": "" }).rels === "app.css" && !scanOf({ "design/tailwind.config.js": "" }).tailwindConfig);
+  for (const mark of ["target.json", "codeconnect.local.json", "plan/home.json", "export/pages/index.json", "export/design-system/tokens.json", "export/design-system.json", "export/variables.json", "export/libraries/kit-1a2b3c4d/pages/index.json", "pages/index.json", "design-system/tokens.json"])
+    check(`[scan] the design/ of another project below the root is left out (${mark})`, scanOf({ [`apps/web/design/${mark}`]: "{}", "apps/web/design/export/tokens.css": "", "apps/web/design/tokens.css": "", "apps/web/src/design/a.css": "" }).rels === "apps/web/src/design/a.css");
+  check("[scan] Sass, Less and Stylus files are read; node_modules and build output are not, also inside a folder named design", scanOf({
+    "a.scss": "", "b.sass": "", "c.less": "", "d.styl": "", "e.ts": "", "bin/less": "", "src/design/node_modules/x/f.scss": "", "src/design/dist/g.css": "", "node_modules/design/h.css": "", "build/i.scss": "" }).rels === "a.scss,b.sass,c.less,d.styl");
+  check("[scan] a tailwind.config in a source folder named design is found", scanOf({ "src/design/tailwind.config.js": "" }).tailwindConfig);
+  const declares = (rel: string, text: string): string => [...declaredCustomProps([{ rel, text }])].join();
+  check("[scan] a preprocessor's own variable or a selector is no declaration of a custom property", [
+    ["a.scss", "$--color-x: red;"], ["a.less", "@--color-x: red;"], ["a.scss", ".btn { &--color-x:hover { a: b } }"], ["a.scss", ".btn--color-x:hover { a: b }"],
+    ["a.scss", "#{$b}--color-x:hover { a: b }"], ["a.less", ".@{b}--color-x:hover { a: b }"], ["a.scss", "// --color-x: red"]].every(([rel, text]) => declares(rel ?? "", text ?? "") === ""));
+  check("[scan] …and a real one is, wherever it stands", [
+    ["a.scss", ":root { --color-x: #{$x}; }"], ["a.scss", ":root{a{b:c}--color-x:red}"], ["a.scss", "@layer a{:root{--color-x:red}}"], ["a.less", ":root { --color-x: @x }"], ["a.sass", ":root\n  --color-x: red"], ["a.styl", ":root\n  --color-x: red"]]
+    .every(([rel, text]) => declares(rel ?? "", text ?? "") === "--color-x"));
+}
+
 report();

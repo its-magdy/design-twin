@@ -1226,6 +1226,23 @@ console.log("cross-check — each colour of a text in several colours is read:")
   const one = same([part("a", "#3a3a40", "Dim"), at("b", "#3a3a40", "Dim", 32)], ["Dim"]);
   ok("[runs] one variable over several parts is one row on one layer", rows(one).length === 1 && rows(one)[0]?.nodes.join() === "2:1" && derived(one) === "");
   ok("[runs] runs that do not name their variable (an older export) are judged by the layer's", rows(same([part("a", "#3a3a40"), part("b", "#3a3a40")], ["Dim"]))[0]?.fg === "Dim");
+  // one variable in several sizes (#454): Soft is 4.2:1 on Page, enough for large text only
+  const soft = tokens({ collections: vars.collections ?? [], variables: [...(vars.variables ?? []), { name: "Soft", collection: "Theme", key: "a9", type: "COLOR", values: { Dark: "#777777", Light: "#121319" } }] });
+  const softAt = (t: string, size: number, extra: Partial<Runs[number]> = {}) => ({ ...at(t, "#777777", "Soft", size), ...extra });
+  const sized = (...runs: Runs) => rows(go(runs, ["Soft"], { Theme: "Dark" }, soft));
+  const strict = (r: ReturnType<typeof rows>) => r.length === 1 && r[0]?.fg === "Soft" && r[0].required === 4.5 && r[0].nodes.join() === "2:1";
+  ok("[sizes] a small part after a large one needs 4.5:1", strict(sized(softAt("Big", 32), softAt("small", 14))));
+  ok("[sizes] …and before it", strict(sized(softAt("small", 14), softAt("Big", 32))));
+  ok("[sizes] …and between two", strict(sized(softAt("Big", 32), softAt("small", 14), softAt("Big", 40))));
+  const heavy = (weightValue: number): Partial<Runs[number]> => ({ font: { family: "Inter", size: 20, color: "#777777", weightValue } });
+  ok("[sizes] …a 20px part is large in bold only", strict(sized(softAt("a", 20, heavy(700)), softAt("b", 20, heavy(400)))) && sized(softAt("a", 32), softAt("b", 20, heavy(700))).length === 0);
+  ok("[sizes] a text that is large throughout needs 3:1", sized(softAt("Big", 32), softAt("Also", 24)).length === 0);
+  ok("[sizes] a small part of spaces, or with no opacity, does not count",
+    sized(softAt("Big", 32), softAt(" \n", 14)).length === 0 && sized(softAt(" ", 14), softAt("Big", 32)).length === 0 && sized(softAt("Big", 32), softAt("b", 14, { font: { family: "Inter", size: 14, color: "#77777700" } })).length === 0);
+  const old = (r: Runs[number]): Runs[number] => ({ text: r.text, font: r.font }); // an export whose runs do not name their variable
+  ok("[sizes] runs that do not name their variable go by the smallest too", strict(sized(old(softAt("Big", 32)), old(softAt("small", 14)))));
+  ok("[sizes] …but not by a part whose paint is not stated", sized(old(softAt("Big", 32)), { text: "b", font: { family: "Inter", size: 14 } }).length === 0);
+
   // a text in one format: its paints are on the layer
   const whole = (fills: NonNullable<NodeInput["fills"]>, names: string[]) => crossCheck({ variables: alike, screens: [{ label: "S", doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: { Theme: "Dark" }, tokens: { fills: "Page" }, fills: [{ type: "solid", color: "#121319", tokens: { color: "Page" } }],
     children: [{ type: "TEXT", id: "2:1", name: "Label", text: "a", font: { family: "Inter", size: 14, color: "#ffffff" }, fills, tokens: { fills: names.length === 1 ? names[0] ?? "" : names } }] }], { screen: "S" }) }] });

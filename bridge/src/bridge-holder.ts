@@ -15,7 +15,8 @@
 //             daemon socket with the settings' idle window, and owns the process's signals (daemon.ts serve).
 //   session   the MCP server: lives as long as its MCP client. Re-resolves the owner whenever it does not hold the
 //             bridge itself (a daemon it routed through may have gone — that session closed, `dtwin stop`), so it
-//             takes the bridge over when the owner goes. Holding it, it publishes it with no idle window; when the
+//             takes the bridge over when the owner goes. A port held by a bridge that is not on the socket
+//             yet (another session starting at the same moment) is looked at again for SHARE_WAIT_MS. Holding it, it publishes it with no idle window; when the
 //             client leaves (clientLeft) it releases at once unless OTHER processes have used the socket, and then
 //             keeps serving them with the settings' idle window. A held port is the caller's error, never an exit:
 //             the process is the user's stdio session.
@@ -35,8 +36,10 @@ import * as daemon from "./daemon.ts";
 import { commitToken, daemonAddressOf, humanMs, refreshToken, SavedTokenError, tokenRevoked } from "./settings.ts";
 import type { BridgeSettings } from "./settings.ts";
 import type { Bridge, BridgeOptions } from "./server-core.ts";
-import { errMsg } from "./errmsg.ts";
-import { TOKEN_RECHECK_MS } from "./timeouts.ts";
+import { errCode, errMsg } from "./errmsg.ts";
+import { portHolder } from "./port-probe.ts";
+import type { PortHolder } from "./port-probe.ts";
+import { SHARE_POLL_MS, SHARE_WAIT_MS, TOKEN_RECHECK_MS } from "./timeouts.ts";
 import { refreshInstalledPlugin } from "./plugin-install.ts";
 
 export type Lifetime = "one-shot" | "serve" | "session";
@@ -83,6 +86,10 @@ export interface HolderDeps {
   log: (m: string) => void;
   /** how often a held bridge's token is checked against the saved one (TOKEN_RECHECK_MS); a suite shortens it */
   tokenRecheckMs?: number;
+  /** what answers on a held port (port-probe.ts portHolder); a suite passes a fake */
+  portHolder?: (port: number, timeoutMs: number) => Promise<PortHolder>;
+  /** how long a session looks for the socket of a bridge that holds the port (SHARE_WAIT_MS); a suite shortens it */
+  shareWaitMs?: number;
 }
 
 /** Where this process is in relation to the bridge, for a status line. */
@@ -243,6 +250,8 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   async function resolveSession(): Promise<Upstream> {
     if (own) return own.up;
     let b: OwnBridge;
+    const shareBy = performance.now() + (deps.shareWaitMs ?? SHARE_WAIT_MS);
+    let waiting = false;
     // Around again whenever the saved token changed under a step: neither a daemon found nor a bridge bound with the
     // earlier one is used.
     for (;;) {
@@ -256,6 +265,18 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
       try {
         b = await bind(true);
       } catch (e) {
+        // Held by a session that started with this one and has not published its bridge yet? Then around again: route
+        // through it, or bind if it has gone. A plain HTTP server is somebody else's and fails now; whatever else holds
+        // the port fails when the time is up.
+        if (errCode(e) === "EADDRINUSE" && !done) {
+          const left = shareBy - performance.now();
+          if (left > 0 && (await (deps.portHolder ?? portHolder)(settings.port, left)).holder !== "http") {
+            if (!waiting) log(`port ${settings.port} is held and no shared bridge is up yet — looking again, in case another session is just starting.`);
+            waiting = true;
+            await new Promise<void>((r) => { setTimeout(r, SHARE_POLL_MS); });
+            continue;
+          }
+        }
         throw gone && errMsg(e) === RELEASED ? new Error("the MCP client went away before the bridge was up") : e;
       }
       if (!tokenRevoked(settings)) break;
