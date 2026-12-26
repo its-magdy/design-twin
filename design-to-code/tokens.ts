@@ -39,8 +39,8 @@
 // $extensions["figma.com"].unit: "percent" (same two places).
 //
 // An EXTENDED collection's overrides (Variable.extensions) are a layer over the base tokens. tokens.css/theme.css write
-// them after every base block under `[data-theme-<collection>="<mode>"]`; a value it merely inherits is not written, so
-// it keeps following the parent's own blocks. DTCG carries them in $extensions["figma.com"].extensionOverrides, the
+// them after every base block under `[data-theme-<collection>="<mode>"]`; a value it merely inherits is written only for
+// a variable some brand mode overrides, and as the parent's own blocks have it there (see themeBlocks). DTCG carries them in $extensions["figma.com"].extensionOverrides, the
 // resolver in a modifier whose default context is off. tokens-native.ts writes the collection as a full type of its own.
 // Two of them with one name are told apart by key in every file (variable-resolve.ts brandsOf).
 //
@@ -774,6 +774,10 @@ interface ModeScopePlan {
   /** the extended collections' values `v` gets a line for: not those of a brand the export does not list, which would
    *  land under the selector of the one it does list by that name */
   overridesOf: (v: Variable) => ReturnType<typeof extensionOverrides>;
+  /** the extended collections `v` has values in, overridden or inherited; `via`: those between one and `v`'s collection,
+   *  from the nearest that overrides `v` on (one that does not passes on what its own parent has). Without those that
+   *  inherit through more than MAX_VIA, which a warning names. */
+  brandsOver: (v: Variable) => Array<{ group: string; modes: readonly string[]; via: readonly string[] }>;
   groupOf: (v: Variable) => string;
   scope: (group: string, mode: string) => ModeScope;
   /** the modes `v`'s collection can be switched to and back: its default, and the others (none: it has one mode) */
@@ -783,6 +787,9 @@ interface ModeScopePlan {
   defaultScopes: (group: string, mode: string) => ModeScope[];
   warnings: string[];
 }
+// A brand's rules double with each brand it inherits a variable through (themeBlocks' placesOf). Past this many it gets
+// none, and a section in it keeps the value of the section around it.
+const MAX_VIA = 3;
 // Which collection a variable belongs to. Variables carry only the collection NAME, and real exports have
 // two collections of one name (a single-mode "Spacing" and a Desktop/Tablet/Mobile "Spacing"): among
 // same-named collections, the one declaring every mode the variable has values for.
@@ -898,7 +905,38 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
     // None: the collection declares no other mode, though a variable of it has a value for one.
     return attrs.size ? [...attrs].map((attribute) => ({ collection: nameOf(g), attribute })) : [scope(g, m)];
   };
-  return { groupOf, overridesOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
+  // Each extended collection's chain of parents, up to the first plain one (`root`; undefined: the export does not say).
+  const parentOf = (c: VariableCollection): VariableCollection | undefined => {
+    const byKey = c.parentKey ? collections.find((o) => o.key === c.parentKey) : undefined;
+    const named = collections.filter((o) => o !== c && o.name === c.parent);
+    return byKey ?? (named.length === 1 ? named[0] : undefined);
+  };
+  const lineages = collections.filter((c) => c.extended === true).map((c) => {
+    const chain = new Set([c]);
+    let up = parentOf(c);
+    for (; up?.extended === true && !chain.has(up); up = parentOf(up)) chain.add(up);
+    const [group = "", ...via] = [...chain].map((x) => groupIds.get(x) ?? "");
+    return { group, modes: c.modes || [], via, root: up && up.extended !== true ? groupIds.get(up) : undefined };
+  });
+  const heirsOf = (v: Variable): typeof lineages => {
+    const g = groupOf(v), views = new Set((v.extensions || []).filter((e) => brands.listed(e)).map((e) => groupOf(extensionRow(v, e))));
+    const overriding = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension))));
+    return lineages.filter((l) => (l.root === undefined ? views.has(l.group) : l.root === g)).map((l) => {
+      const nearest = l.via.findIndex((b) => overriding.has(b));
+      return { ...l, via: nearest < 0 ? [] : l.via.slice(nearest) };
+    });
+  };
+  const brandsOver: ModeScopePlan["brandsOver"] = (v) => heirsOf(v).filter((l) => l.via.length <= MAX_VIA);
+  const tooDeep = new Map<string, number>(); // such a brand -> how many variables it has no rule for
+  for (const v of vars) {
+    if (!segs(v.name).length || !emitted(v) || !overridesOf(v).length) continue;
+    const own = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension)) + "\u0000" + o.mode));
+    for (const l of heirsOf(v)) if (l.via.length > MAX_VIA && l.modes.some((m) => !own.has(l.group + "\u0000" + m))) tooDeep.set(l.group, (tooDeep.get(l.group) ?? 0) + 1);
+  }
+  for (const [g, n] of tooDeep) {
+    warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' ([${attrOf.get(g) ?? "data-theme"}]) inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
+  }
+  return { groupOf, overridesOf, brandsOver, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
 
 // --- the mode blocks of tokens.css and theme.css -------------------------------------------------
@@ -909,12 +947,18 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
 //   · one with modes or brand overrides of its own: which of its values holds there depends on the nearest element that
 //     picks one, and a plain rule would put back its default. `@scope (<that mode>) to (<its other modes>)` asks exactly
 //     that. A browser without @scope skips the rule, and such an alias keeps what it inherits.
+// A brand mode that does not override a variable some brand mode does override picks a value too: the one the collections
+// it extends have there, whatever brand section is around it. `:where([…="<brand mode>"]) { --x: … }` says it, under the
+// same @scope when those collections have several values (which one holds is theirs to say). It lists every mode of the
+// brands, so that all variables share it: `:where` weighs nothing, and a mode's own line wins on the same element.
 // And a section can go back to a mode inside another one, so a variable that differs in SOME mode has a line in each,
 // the default's under `:root, […="<default>"]` (what :root says already; first, so every other mode still wins).
 /** One value of a declaration: its CSS, and the properties it reads. */
 interface DeclValue { css: string; deps: readonly string[] }
 /** An element that picks one of a declaration's values: `key` names the (collection, mode). */
-interface DeclState { key: string; value: DeclValue }
+interface DeclState { key: string; group: string; brand: boolean; value: DeclValue }
+/** An extended collection beside a declaration some brand overrides: `keys` are its modes without an override. */
+interface DeclBrand { group: string; via: readonly string[]; all: readonly string[]; keys: readonly string[] }
 interface ThemeBlocks {
   /** the declaration of `v` as `prop`, with `base` at the root; `value` writes one of its raw values */
   declare: (v: Variable, prop: string, base: VariableValue, value: (raw: VariableValue) => DeclValue) => void;
@@ -929,7 +973,10 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
   type Block = { group: string; mode: string; kind: "default" | "mode" | "brand"; lines: string[] };
   // Three layers, in cascade order (the selectors are equally specific): defaults, modes, then brand overrides.
   const layers = { default: new Map<string, Block>(), mode: new Map<string, Block>(), brand: new Map<string, Block>() };
-  const decls = new Map<string, { base: DeclValue; states: DeclState[] }>();
+  type Decl = { base: DeclValue; states: DeclState[]; brands: DeclBrand[] };
+  const decls = new Map<string, Decl>();
+  /** every brand mode a declaration has no override in -> its collection and name */
+  const inheriting = new Map<string, { group: string; mode: string }>();
   /** The lines that say the base again in a mode: added last, so they move no block and no line before them. */
   const repeats: Array<() => void> = [];
   const line = (prop: string, value: DeclValue): string => `  ${prop}: ${value.css};`;
@@ -941,7 +988,7 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
       // named "__proto__" resolved to Object.prototype on a plain object and crashed the CLI half-way through writing.
       const key = group + "\u0000" + mode;
       getOrInit(layers[kind], key, () => ({ group, mode, kind, lines: [] })).lines.push(line(prop, val));
-      states.push({ key, value: val });
+      states.push({ key, group, brand: kind === "brand", value: val });
     };
     const values = v.values || {}, baseStr = JSON.stringify(base), baseValueOf = value(base), group = scopes.groupOf(v);
     const { def, others } = scopes.modesOf(v);
@@ -953,7 +1000,12 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
       if (def !== undefined) add("default", group, def, baseValueOf);
     }
     for (const { extension, mode, value: raw } of scopes.overridesOf(v)) add("brand", scopes.groupOf(extensionRow(v, extension)), mode, value(raw));
-    decls.set(prop, { base: baseValueOf, states });
+    const own = new Set(states.filter((s) => s.brand).map((s) => s.key));
+    const brands = !own.size ? [] : scopes.brandsOver(v).map(({ group: g, modes: names, via }): DeclBrand => {
+      const all = names.map((mode) => { const key = g + "\u0000" + mode; inheriting.set(key, { group: g, mode }); return key; });
+      return { group: g, via, all, keys: all.filter((k) => !own.has(k)) };
+    });
+    decls.set(prop, { base: baseValueOf, states, brands: brands.some((b) => b.keys.length) ? brands : [] });
   };
 
   /** The (collection, mode) keys whose elements can change what `value` resolves to: those of every property it reaches. */
@@ -965,6 +1017,7 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
       if (!d) continue;
       todo.push(...d.base.deps);
       for (const s of d.states) { keys.add(s.key); todo.push(...s.value.deps); }
+      for (const b of d.brands) for (const k of b.keys) keys.add(k);
     }
     return keys;
   };
@@ -981,40 +1034,82 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
       selectors.set(b.group + "\u0000" + b.mode, { css, rank, group: b.group });
       out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css} {\n${b.lines.join("\n")}\n}\n`;
     });
+    for (const [key, { group, mode }] of inheriting) {
+      if (!selectors.has(key)) selectors.set(key, { css: text(mode, scopes.scope(group, mode)), rank: selectors.size, group });
+    }
     const pickSel = (keys: Iterable<string>) => [...keys].flatMap((k) => { const x = selectors.get(k); return x ? [x] : []; }).sort((x, y) => x.rank - y.rank);
     const listOf = (sels: ReadonlyArray<{ css: string }>): string => sels.map((x) => x.css).join(", ");
 
-    const rules = new Map<string, { scope: string | null; on: string; lines: string[] }>();
-    const again = (scope: string | null, on: string, l: string): void => { getOrInit(rules, scope + "\u0000" + on, () => ({ scope, on, lines: [] })).lines.push(l); };
+    // One element can pick a mode of two collections (its own and a brand's), and <html> is :root too: the later
+    // block wins there. So a root that also matches a later `to` is none (a limit does not end a scope on its own
+    // root), and an element that also matches a later `from` is no limit.
+    const except = (x: Sel, others: readonly Sel[]): string => {
+      const later = others.filter((o) => o.rank > x.rank && o.group !== x.group);
+      return later.length ? `${/,/.test(x.css) ? `:is(${x.css})` : x.css}:not(${listOf(later)})` : x.css;
+    };
+    const scopeOf = (from: readonly Sel[], to: readonly Sel[]): string => {
+      const ends = to.map((t) => except(t, from));
+      return `@scope (${from.map((f) => except(f, to)).join(", ")})` + (ends.length ? ` to (${ends.join(", ")})` : "");
+    };
+    /** Brands that inherit through the same collections, as one: `sel` is their modes without an override, which any
+     *  block outranks, and `fixed` says there is only the base to inherit. */
+    interface Heirs { via: readonly string[]; sel: Sel; all: string; fixed: boolean }
+    const seenBy = (d: Decl, via: readonly string[]): DeclState[] => d.states.filter((s) => !s.brand || via.includes(s.group));
+    const heirsOf = (d: Decl, brands: readonly DeclBrand[]): Heirs[] => {
+      const byVia = new Map<string, DeclBrand[]>();
+      for (const b of brands) getOrInit(byVia, b.via.join(), () => []).push(b);
+      return [...byVia.values()].flatMap((list) => {
+        const keys = list.flatMap((b) => b.keys), via = list[0]?.via ?? [];
+        if (!keys.length) return [];
+        return [{ via, sel: { css: listOf(pickSel(keys)), rank: ROOT.rank, group: null }, all: listOf(pickSel(list.flatMap((b) => b.all))), fixed: !seenBy(d, via).length }];
+      });
+    };
+    /** Where `d` has `value`, as nested @scope preludes, one list per place. `via`: as the collection above a brand has
+     *  it, so with the picks of those brands only. */
+    const placesOf = (d: Decl, value: DeclValue, via?: readonly string[]): string[][] => {
+      const states = via ? seenBy(d, via) : d.states, isBase = value.css === d.base.css;
+      const heirs = heirsOf(d, via ? d.brands.filter((b) => via.includes(b.group)) : d.brands);
+      const fixed = heirs.filter((h) => h.fixed).map((h) => h.sel), following = heirs.filter((h) => !h.fixed);
+      const from = [...(isBase ? [ROOT, ...fixed] : []), ...pickSel(states.filter((s) => s.value.css === value.css).map((s) => s.key))];
+      const to = [...(isBase ? [] : fixed), ...following.map((h) => h.sel), ...pickSel(states.filter((s) => s.value.css !== value.css).map((s) => s.key))];
+      const picks = pickSel(states.map((s) => s.key));
+      return [
+        ...(from.length ? [[scopeOf(from, to)]] : []),
+        ...following.flatMap((h) => {
+          const inside = scopeOf([h.sel], [...heirs.filter((o) => o !== h).map((o) => o.sel), ...picks]);
+          return placesOf(d, value, h.via).map((outer) => [...outer, inside]);
+        }),
+      ];
+    };
+
+    type Rules = Map<string, { scopes: readonly string[]; on: string; lines: string[] }>;
+    const rules: Rules = new Map(), inherited: Rules = new Map();
+    const again = (to: Rules, within: readonly string[], on: string, l: string): void => { getOrInit(to, [...within, on].join("\u0000"), () => ({ scopes: within, on, lines: [] })).lines.push(l); };
     for (const [prop, d] of decls) {
       if (!d.states.length) {
         const on = pickSel(switchesOf(d.base));
-        if (on.length) again(null, listOf(on), line(prop, d.base));
+        if (on.length) again(rules, [], listOf(on), line(prop, d.base));
         continue;
       }
-      const own = new Set(d.states.map((s) => s.key));
-      const byValue = new Map<string, { value: DeclValue; keys: string[] }>([[d.base.css, { value: d.base, keys: [] }]]);
-      for (const s of d.states) getOrInit(byValue, s.value.css, () => ({ value: s.value, keys: [] })).keys.push(s.key);
-      for (const { value, keys } of byValue.values()) {
+      const own = new Set([...d.states.map((s) => s.key), ...d.brands.flatMap((b) => b.keys)]);
+      const values = new Map([d.base, ...d.states.map((s) => s.value)].map((v) => [v.css, v]));
+      for (const h of heirsOf(d, d.brands)) {
+        const on = `:where(${h.all})`;
+        if (h.fixed) again(inherited, [], on, line(prop, d.base));
+        else for (const value of values.values()) for (const place of placesOf(d, value, h.via)) again(inherited, place, on, line(prop, value));
+      }
+      for (const value of values.values()) {
         const on = pickSel([...switchesOf(value)].filter((k) => !own.has(k)));
-        if (!on.length) continue;
-        const from = pickSel(keys), to = pickSel(d.states.filter((s) => s.value.css !== value.css).map((s) => s.key));
-        // One element can pick a mode of two collections (its own and a brand's), and <html> is :root too: the later
-        // block wins there. So a root that also matches a later `to` is none (a limit does not end a scope on its own
-        // root), and an element that also matches a later `from` is no limit.
-        const except = (x: Sel, others: readonly Sel[]): string => {
-          const later = others.filter((o) => o.rank > x.rank && o.group !== x.group);
-          return later.length ? `${/,/.test(x.css) ? `:is(${x.css})` : x.css}:not(${listOf(later)})` : x.css;
-        };
-        const roots = (value.css === d.base.css ? [ROOT, ...from] : from).map((f) => except(f, to)).join(", ");
-        const ends = to.map((t) => except(t, from));
-        again(`@scope (${roots})` + (ends.length ? ` to (${ends.join(", ")})` : ""), listOf(on), line(prop, value));
+        if (on.length) for (const place of placesOf(d, value)) again(rules, place, listOf(on), line(prop, value));
       }
     }
-    if (rules.size) out += "\n/* Aliases, declared again where a mode changes what they point at: var() is resolved where it is declared. */\n";
-    for (const r of rules.values()) {
-      out += r.scope === null ? `${r.on} {\n${r.lines.join("\n")}\n}\n` : `${r.scope} {\n  ${r.on} {\n${r.lines.map((l) => "  " + l).join("\n")}\n  }\n}\n`;
-    }
+    const write = (r: { scopes: readonly string[]; on: string; lines: string[] }): string => {
+      const pad = "  ".repeat(r.scopes.length);
+      return r.scopes.map((sc, i) => `${"  ".repeat(i)}${sc} {\n`).join("") + `${pad}${r.on} {\n${r.lines.map((l) => pad + l).join("\n")}\n${pad}}\n`
+        + r.scopes.map((_sc, i) => `${"  ".repeat(r.scopes.length - 1 - i)}}\n`).join("");
+    };
+    if (inherited.size) out += "\n/* A brand mode without an override has the value it inherits, also inside another brand mode's section. */\n" + [...inherited.values()].map(write).join("");
+    if (rules.size) out += "\n/* Aliases, declared again where a mode changes what they point at: var() is resolved where it is declared. */\n" + [...rules.values()].map(write).join("");
     return out;
   };
   return { declare, root: () => [...decls].map(([prop, d]) => line(prop, d.base)), render };
