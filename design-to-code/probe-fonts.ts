@@ -19,6 +19,54 @@ export async function renderedFamilies(context: BrowserContext, page: Page, path
   return out;
 }
 
+/** Characters read to say the font of: `paths`, the elements whose own text they are; `words`: its text nodes with a
+ *  letter or a digit say it, the others only when there are none, and an emoji's font never does. */
+export interface FontGroup { paths: readonly string[]; words: boolean }
+/** The family Chromium drew the characters of a group of elements with (the face with the most glyphs), by group: their own
+ *  text only, not their children's, read from the first few text nodes of each. A group none is read for (no such text, an
+ *  element inside a shadow root) is left out. The calls are sent together, not one after another: a page can need thousands.
+ *  (Never the whole document in one reply: Chromium cannot send one nested some 150 levels deep.) */
+export async function ownFamilies<K>(context: BrowserContext, page: Page, groups: ReadonlyMap<K, FontGroup>): Promise<Map<K, Rendered>> {
+  const out = new Map<K, Rendered>();
+  if (!groups.size) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    const { root } = await s.send("DOM.getDocument", { depth: 0 });
+    const textsOf = async (p: string): Promise<Array<{ nodeId: number; text: string }>> => {
+      const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+      if (!nodeId) return [];
+      const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+      const texts = (node.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 8);
+      if (!texts.length) return [];
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
+      return nodeIds.map((id, i) => ({ nodeId: id, text: texts[i]?.nodeValue ?? "" }));
+    };
+    const known = new Map<string, ReturnType<typeof textsOf>>();
+    await Promise.all([...groups].map(async ([key, { paths, words }]) => {
+      const all = (await Promise.all([...new Set(paths)].map(async (p) => {
+        // not a CSS selector CDP resolves (a shadow root path), or gone: the computed stack is used
+        const had = known.get(p) ?? textsOf(p).catch(() => []);
+        known.set(p, had);
+        return await had;
+      }))).flat(), worded = words ? all.filter((t) => /[\p{L}\p{N}]/u.test(t.text)) : [];
+      const texts = (worded.length ? worded : all).slice(0, 12);
+      const by = new Map<string, Rendered & { glyphs: number }>();
+      for (const fonts of await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])))) for (const f of fonts) {
+        const had = by.get(f.postScriptName);
+        if (had) had.glyphs += f.glyphCount; else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
+      }
+      const faces = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs);
+      const best = words ? faces.find((f) => !/emoji/i.test(f.family)) : faces[0];
+      if (best) out.set(key, { family: best.family, face: best.face });
+    }));
+  } finally {
+    await s.detach().catch(() => undefined);
+  }
+  return out;
+}
+
 /** One font Chromium drew an element's text with (CDP CSS.PlatformFontUsage); `isCustomFont`: from an @font-face. */
 export interface PlatformFont { familyName: string; postScriptName: string; isCustomFont: boolean; glyphCount: number }
 /** every font each element's text is drawn with, by path (an element CDP cannot find is left out) */

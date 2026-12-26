@@ -3645,6 +3645,22 @@ function notOurs(file) {
   }
   return sourceLineOf(text) ? null : "it has no designtwin-source line, so it may be hand-written";
 }
+function inTheWayOf(dir) {
+  for (let p = path4.resolve(dir); ; p = path4.dirname(p)) {
+    let unread;
+    const shown = p === path4.resolve(dir) ? dir : path4.isAbsolute(dir) ? p : path4.relative("", p) || ".";
+    try {
+      return fs3.statSync(p).isDirectory() ? null : { at: shown, what: "a file, not a folder" };
+    } catch (e) {
+      unread = e;
+    }
+    try {
+      if (fs3.lstatSync(p).isSymbolicLink()) return { at: shown, what: errCode(unread) === "ENOENT" ? "a link that leads nowhere" : `a link that cannot be followed (${errMsg(unread)})` };
+    } catch {
+    }
+    if (p === path4.dirname(p)) return null;
+  }
+}
 function checkGenerated(ds, input, generated, cmd) {
   let text;
   try {
@@ -3683,6 +3699,7 @@ function main(args) {
        With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to
        additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).
        A CSS / native file already there with no \`designtwin-source:\` line (a hand-written one) is never replaced: the run writes nothing and exits 1.
+       So does a run whose [outDir] is a file, or whose tokens/ folder in it is.
        Without a target flag, only the generic set is written (unchanged).
        --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects;
        one that is there but cannot be read ends the run with exit 2 and nothing written.
@@ -3768,7 +3785,15 @@ ${USAGE}`);
   const styles = native === void 0 ? null : stylesBeside(input);
   const nativeOut = styles && toNative(ds, native, { ...ifDefined("package", kotlinPackage || void 0), textStyles: styles.text, effectStyles: styles.effect });
   const nativeText = styles && nativeOut && provenanceLine(input, ds, "line", styles) + nativeOut.text;
-  fs3.mkdirSync(outDir, { recursive: true });
+  const setDirs = writeGeneric ? Object.keys(resolverFiles).map((rel) => path4.join(outDir, path4.dirname(rel))) : [];
+  for (const dir of /* @__PURE__ */ new Set([outDir, ...setDirs])) {
+    const found = inTheWayOf(dir);
+    if (found === null) continue;
+    console.error(`error  cannot write to the folder '${dir}': '${found.at}' is ${found.what}.
+Nothing was written. Pass another folder, or move '${found.at}' away and run this again.`);
+    return 1;
+  }
+  fs3.mkdirSync(path4.normalize(outDir), { recursive: true });
   if (writeGeneric) {
     fs3.writeFileSync(path4.join(outDir, "tokens.dtcg.json"), JSON.stringify(dtcg, null, 2));
     fs3.writeFileSync(path4.join(outDir, "tokens.css"), provenanceLine(input, ds, "css") + css);

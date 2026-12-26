@@ -87,6 +87,15 @@ console.log("the binder (bind-values.ts):");
   check("a text style matches when every font field is equal (a percent letter spacing compared in px)", bindSpec(styleSpec, table({ textStyles: [st("S1", 1.6)] })).spec.children?.[0]?.styles?.text === "S1"
     && bindSpec(styleSpec, table({ textStyles: [st("S1", 1)] })).spec.children?.[0]?.styles === undefined);
   const twoStyles = bindSpec(styleSpec, table({ textStyles: [st("S1", 1.6), st("S2", 1.6)] }));
+  {
+    const base = { family: "Inter", weight: "Regular", size: 16, lineHeight: { unit: "px" as const, value: 24 } };
+    const body = table({ textStyles: [{ ref: "S9", name: "Body", family: "Inter", style: "Regular", size: 16, lineHeight: 24, letterSpacing: 0, textCase: "original", decoration: "none" }] });
+    const bound = (font: NonNullable<TreeNodeSpec["runs"]>[number]["font"]): TreeNodeSpec | undefined => bindSpec({ children: [{ text: "a b", font: { ...base }, runs: [{ text: "a " }, { text: "b", ...(font ? { font } : {}) }] }] }, body).spec.children?.[0];
+    const bold = bound({ weight: "Bold", size: 16 });
+    check("a text with a bold run binds to its text style, the run keeping its weight and dropping what the style says", bold?.styles?.text === "S9" && same(bold.runs?.[1], { text: "b", font: { weight: "Bold" } }));
+    check("…one with a run in another size, family, line height, spacing or case keeps its own font: over the style that run would lose it",
+      [{ size: 28 }, { family: "Roboto Mono" }, { lineHeight: { unit: "px" as const, value: 42 } }, { letterSpacing: { unit: "px" as const, value: 1 } }, { case: "upper" as const }].every((f) => { const n = bound(f); return n?.styles === undefined && n?.font?.size === 16 && same(n.runs?.[1]?.font, f); }));
+  }
   check("two equal text styles: ambiguous, the text left with its own font", twoStyles.spec.children?.[0]?.styles === undefined && twoStyles.outcome.ambiguous.count === 1 && twoStyles.outcome.ambiguous.samples[0]?.field === "styles.text");
   const many: TreeNodeSpec = { name: "R", children: Array.from({ length: 9 }, () => ({ name: "F", fills: [{ type: "solid", color: "#ffffff" }] } satisfies TreeNodeSpec)) };
   const lots = bindSpec(many, table({ colors: [v("A", "white", "#ffffff"), v("B", "snow", "#ffffff")] }));
@@ -715,6 +724,27 @@ void (async () => {
     const linkedAfter = kids(w8.alive().find((n) => n.name === "RunsFx"))[0];
     check(`a text with runs whose effect style alone changes is updated in place, not built anew (${JSON.stringify([rf1.error, rf2.applied[0] ?? rf2.error])})`,
       rf1.ok && rf2.ok && linked !== undefined && linkedAfter === linked && linked.effectStyleId === "S:pop," && same(rf2.applied[0]?.changed?.[0]?.fields, ["effects", "styles"]) && rf2.applied[0]?.created === undefined);
+    // a centred text as wide as its content: bold runs widen it around its middle, so it is put back where the spec has it
+    {
+      const wr = await treeWorld({ kit: true, rich: true });
+      const make = wr.figma.createText;
+      if (typeof make !== "function") throw new Error("fake: no figma.createText");
+      // Figma's growth, which the fake does not have: a range's font makes the text 4 wider, 2 of it to the left
+      wr.figma.createText = () => {
+        const t = make(), set = t.setRangeFontName as (...a: unknown[]) => void;
+        t.setRangeFontName = (...a: unknown[]) => { set.apply(t, a); if (t.textAlignHorizontal === "CENTER") t.x = Number(t.x) - 2; };
+        const style = t.setTextStyleIdAsync as (id: string) => Promise<void>;
+        t.setTextStyleIdAsync = async (id: string) => { await style.call(t, id); if (t.textAlignHorizontal === "CENTER") t.x = Number(t.x) - 2; };
+        return t;
+      };
+      const kid = (name: string, x?: number): TreeNodeSpec => ({ name, ...(x === undefined ? {} : { x, y: 5 }), font: { family: "Inter", weight: "Regular", size: 16, align: "center" }, runs: [{ text: "Mid " }, { text: "bold", font: { weight: "Bold" } }], autoResize: "width_and_height" });
+      const r: WriteResult = await wr.api.applyWrites([{ op: "createTree", tree: { name: "Centred", box: { w: 200, h: 40 }, children: [kid("Placed", 50)] } }]);
+      const t = kids(wr.alive().find((n) => n.name === "Centred"))[0];
+      check(`a centred text whose runs widen it stays where its spec puts it (${JSON.stringify([r.error, t?.x, t?.y])})`, r.ok && t?.x === 50 && t.y === 5);
+      const s: WriteResult = await wr.api.applyWrites([{ op: "createTree", tree: { name: "Styled", box: { w: 200, h: 40 }, children: [{ name: "Placed", x: 50, y: 5, text: "Mid", font: { align: "center" }, styles: { text: "Body" }, autoResize: "width_and_height" }] } }]);
+      const st = kids(wr.alive().find((n) => n.name === "Styled"))[0];
+      check(`…and one whose text style changes its width (${JSON.stringify([s.error, st?.x, st?.y])})`, s.ok && st?.x === 50 && st.y === 5);
+    }
     // a patch sets an effect style; a style of another kind is refused by name
     const mul = kids(fxRoot)[2];
     const pfx: WriteResult = await w8.api.applyWrites([{ op: "patch", nodeId: String(mul?.id), set: { styles: { effect: "Shadow/Pop" } } }]);

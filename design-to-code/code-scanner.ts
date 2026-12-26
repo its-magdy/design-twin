@@ -20,10 +20,12 @@ export interface FileText { rel: string; text: string }
 const SOURCE_EXT = new Set(["js", "jsx", "ts", "tsx", "mjs", "cjs", "vue", "svelte", "astro", "css", "scss", "sass", "less", "styl", "html", "htm",
   "swift", "kt", "kts", "java", "dart", "xml", "m", "mm", "h", "cs", "xaml"]);
 // split() always returns at least one element, so pop() is never undefined: `?? ""` is inert.
-const extOf = (rel: string): string => String(rel).toLowerCase().split(".").pop() ?? "";
+export const extOf = (rel: string): string => String(rel).toLowerCase().split(".").pop() ?? "";
 export const isSourceFile = (rel: string): boolean => SOURCE_EXT.has(extOf(rel));
 const STYLESHEET_EXT = new Set(["css", "scss", "sass", "less", "styl"]);
 const isStylesheet = (rel: string): boolean => STYLESHEET_EXT.has(extOf(rel));
+/** A Sass, Less or Stylus file. */
+const isPreprocessed = (rel: string): boolean => isStylesheet(rel) && extOf(rel) !== "css";
 
 // A string literal that is prose — a provenance note like "bound to Neutrals/Neutral 0, #121319 in
 // Dark" — rather than a style value. Three plain words in a row is prose; `1px solid #fff`,
@@ -38,10 +40,17 @@ export function scanText(rel: string, text: string): string {
   const lineComments = !["css", "html", "htm", "xml", "xaml"].includes(ext);
   const htmlComments = ["html", "htm", "xml", "xaml", "vue", "svelte", "astro"].includes(ext);
   const strings = !["html", "htm", "xml", "xaml"].includes(ext);
+  const url = isPreprocessed(rel) ? /(?<![\w-])url\(\s*(?:#\{[^{}\n]*\}|#(?!\{)|[^\s"'()#])*\s*\)/iy : null;
   let out = "", i = 0;
   const n = text.length;
   while (i < n) {
     const c = text[i], d = text[i + 1];
+    // in an unquoted `url(//host/x)` the `//` is no comment: what it blanks ends with the URL, not with the line
+    if (url && (c === "u" || c === "U")) {
+      url.lastIndex = i;
+      const m = url.exec(text)?.[0];
+      if (m !== undefined) { out += m.replace(/(?<!:)\/\/.*(?=\)$)/, (s) => " ".repeat(s.length)); i += m.length; continue; }
+    }
     if (c === "/" && d === "*") { const j = text.indexOf("*/", i + 2); const end = j === -1 ? n : j + 2; out += text.slice(i, end).replace(/[^\n]/g, " "); i = end; continue; }
     if (lineComments && c === "/" && d === "/" && text[i - 1] !== ":") { const j = text.indexOf("\n", i); const end = j === -1 ? n : j; out += " ".repeat(end - i); i = end; continue; }
     if (htmlComments && text.startsWith("<!--", i)) { const j = text.indexOf("-->", i + 4); const end = j === -1 ? n : j + 3; out += text.slice(i, end).replace(/[^\n]/g, " "); i = end; continue; }
@@ -58,6 +67,10 @@ export function scanText(rel: string, text: string): string {
   }
   return out;
 }
+
+/** The text with the contents of its one-line strings blanked, every other character where it was. */
+export const withoutStrings = (text: string): string =>
+  text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (s) => s.charAt(0) + " ".repeat(s.length - 2) + s.charAt(0));
 
 /** The source files among `files`, each as its scanText (the text the literal checks read). */
 export const codeOf = (files: readonly FileText[]): FileText[] => files.filter((f) => isSourceFile(f.rel)).map((f) => ({ rel: f.rel, text: scanText(f.rel, f.text) }));
@@ -341,12 +354,13 @@ export function colorUses(code: readonly FileText[], codeTokensOf: (key: string)
 // In Sass, Less and Stylus `$--color-x:` and `@--color-x:` are the preprocessor's own variables, and `&--color-x:hover` and
 // `#{$b}--color-x:hover` are selectors: none declares the CSS property.
 const CUSTOM_PROP = /(--[\w-]+)\s*:/g, PREPROCESSED_PROP = /(?<![\w$@&-]|[#@]\{[^{}]*\})(--[\w-]+)\s*:/g;
-/** Every CSS custom property DECLARED in the files (`--color-x:`, lower-cased), comments stripped. */
+/** Every CSS custom property DECLARED in the files (`--color-x:`, lower-cased), comments stripped. A name Sass or Less puts
+ *  together is built-names.ts's. */
 export function declaredCustomProps(files: readonly FileText[]): Set<string> {
   const out = new Set<string>();
   for (const f of files) {
-    const text = isSourceFile(f.rel) ? scanText(f.rel, f.text) : f.text;
-    for (const m of text.matchAll(isStylesheet(f.rel) && extOf(f.rel) !== "css" ? PREPROCESSED_PROP : CUSTOM_PROP)) { const n = m[1]; if (n !== undefined) out.add(n.toLowerCase()); }
+    const text = isSourceFile(f.rel) ? scanText(f.rel, f.text) : f.text, preprocessed = isPreprocessed(f.rel);
+    for (const m of (preprocessed ? withoutStrings(text) : text).matchAll(preprocessed ? PREPROCESSED_PROP : CUSTOM_PROP)) { const n = m[1]; if (n !== undefined) out.add(n.toLowerCase()); }
   }
   return out;
 }

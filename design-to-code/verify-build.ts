@@ -65,6 +65,7 @@ import type {
 import { getOrInit } from "./map-util.ts";
 import { arbitraryPx, codeOf, colorUses, declaredCustomProps, kindsCompatible, literalUses, moduleImported, projectGraph } from "./code-scanner.ts";
 import type { FileText, ProjectGraph } from "./code-scanner.ts";
+import { builtCustomProps } from "./built-names.ts";
 import { requiredCustomProps } from "./token-naming.ts";
 import { parsePlanText, recordedEdits, updatePlan } from "./plan-record.ts";
 import { lifecycleOf, planStatus, rootOfPlan, storedComputed } from "./plan-status.ts";
@@ -309,11 +310,17 @@ function undeclaredColourTokens(live: PlanTokenRow[], g: ProjectGraph): string[]
   const scan = g.scan();
   if (scan.tailwindConfig) return [];
   const declared = declaredCustomProps([...g.files, ...scan.css]);
-  const missing = wanted.filter((x) => x.props.some((p) => !declared.has(p)));
+  const plain = wanted.map((x) => ({ t: x.t, props: x.props.filter((p) => !declared.has(p)) })).filter((x) => x.props.length);
+  if (!plain.length) return [];
+  const built = builtCustomProps([...g.files, ...scan.css]); // read only when a plain name is missing
+  const missing = plain.map((x) => ({ t: x.t, props: x.props.filter((p) => !built.makes(p)) })).filter((x) => x.props.length);
   if (!missing.length) return [];
-  const show = missing.slice(0, 8).map((x) => `'${x.t}' (needs ${x.props.filter((p) => !declared.has(p)).join(", ")})`).join(", ");
+  const show = missing.slice(0, 8).map((x) => `'${x.t}' (needs ${x.props.join(", ")})`).join(", ");
+  // a name put together in a way this check cannot follow: the token is still named, with what may make it
+  const like = missing.flatMap((x) => x.props).map((p) => built.like(p)).find((b) => b !== undefined);
   return [`${missing.length} colour code token(s) are declared nowhere — not in any plan's files[] nor in a stylesheet of the project (its ${DESIGN_DIR}/ folder is not read): ${show}${missing.length > 8 ? `, +${missing.length - 8} more` : ""} — a ` +
-    `utility or variable with no definition renders nothing; add the alias to the theme (e.g. in the @theme block the tokens script writes)`];
+    `utility or variable with no definition renders nothing; add the alias to the theme (e.g. in the @theme block the tokens script writes)` +
+    (like ? `. ${like.rel} puts names together (\`${like.name}\`), and nothing this check can read there gives ${missing.length === 1 ? "this one" : "these"}: if the compiled CSS has the name, there is nothing to add` : "")];
 }
 
 // ---------------------------------------------------------------- a deviation that contradicts the plan
