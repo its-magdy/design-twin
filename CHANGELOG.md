@@ -64,6 +64,12 @@ list of merged PRs.
   running" and exited 0 while it ran on, and other commands tried to open a bridge of their own on its port. They now
   wait up to 10 seconds for its answer. If none comes, `--stop`, `--serve` and `--daemon-status` say so and exit 1, and
   `dtwin doctor` no longer reports "none running".
+- Two Claude Code sessions that start at the same moment no longer collide with "port in use". The one that finds the
+  port taken looks for the other's bridge for up to 3 seconds and shares it. A port held by another program is still an
+  error.
+- On macOS, an MCP server started without `TMPDIR` (many MCP clients pass on only a few variables) now finds the
+  `dtwin serve` a terminal started. When the port is in use and no daemon is found, the error now says which socket was
+  looked for, and that a different `TMPDIR` or `XDG_RUNTIME_DIR` hides one.
 - The audit no longer misses two kinds of hard-to-read text:
   - A text in one colour with parts of different sizes is judged at its strictest part, not at its first. `#888888` on
     white with a 32px part and a 14px part is now reported, and the message quotes the small part.

@@ -1007,6 +1007,9 @@ directory only you can access. Until then ordinary commands and the MCP server r
 (the refusal is printed once on stderr), `--serve` / `--stop` refuse, and `dtwin doctor` fails its
 daemon check with the same message. The location follows `XDG_RUNTIME_DIR` / `TMPDIR`, so two processes
 started with different values (a terminal, and an MCP server launched by an app) see different daemons.
+On macOS, a process started without `TMPDIR` (many MCP clients pass on only a few variables) looks in your
+account's own temp directory, where a terminal's daemon is. On Linux, set `XDG_RUNTIME_DIR` for the MCP server
+as the terminal has it. A port-in-use error names the socket it looked for and which of the two is not set.
 A daemon started by an earlier dtwin version listens at `$TMPDIR/designtwin-<port>.sock`: `--stop`
 stops it too, and a port-in-use error names that socket.
 
@@ -1884,6 +1887,8 @@ lexically or by real path), so a refused path never costs a read; a server start
 > publish the bridge they own on a local socket, and everything that starts later — a `dtwin` command,
 > a second Claude Code session's MCP server — routes through it instead of binding the port again.
 > When the owner exits, the next MCP call opens the bridge itself (the plugin reconnects on its own).
+> Two sessions that start together share it too: the one that finds the port taken looks for the other's
+> socket for up to 3 seconds before it reports the port as in use.
 > The one holder that does NOT share is a plain one-shot `dtwin pull` with no daemon: while it runs,
 > another `dtwin` command that needs the port exits with `EADDRINUSE`, while an MCP server stays up and
 > only that tool call errors — retry it once the pull is done. `writeToDisk` is still the simplest way
