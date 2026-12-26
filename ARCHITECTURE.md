@@ -146,8 +146,8 @@ Design decisions worth not re-litigating:
   bridges use user-typed channel strings, which have no server-side uniqueness and misroute silently
   on a typo or a duplicate.
 - **Identity is re-derived, never resumed.** The plugin sends `hello` on connect, on every
-  reconnect, and when the file is renamed while connected (its main thread compares the name once a
-  second, because Figma has no rename event it can use). There is no session token to persist, so a runtime Figma tore down and re-ran comes back
+  reconnect, and when the file is renamed or another page is opened while connected (its main thread compares
+  both names once a second, because Figma has no rename event it can use). There is no session token to persist, so a runtime Figma tore down and re-ran comes back
   correctly labelled by construction.
 - **Ambiguity is refused, not guessed.** An unaddressed command with several files connected errors
   and lists them (the `adb` "more than one device" call). A wrong-file export is indistinguishable
@@ -312,8 +312,9 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   `map-bootstrap.ts` reads the detail files. Flag off, the catalog is unchanged.
 - **Assets and renders:** vector/image export rules are under **Assets** above. Invisible or zero-area vectors
   and zero-area icon frames are skipped before `exportAsync` and counted as `assetsSkippedInvisible`, not
-  failures, and `--no-assets` asks this first too, so both pulls walk into the same layers; a genuine export
-  failure falls back to `geometry {fills,strokes,w,h}` from `fillGeometry`/`strokeGeometry` (not
+  failures, and `--no-assets` asks this first too, so both pulls walk into the same layers. Figma gives no
+  SVG for a layer at 0% opacity (its own or a parent's), so `--no-assets` also walks into an icon frame there.
+  A genuine export failure falls back to `geometry {fills,strokes,w,h}` from `fillGeometry`/`strokeGeometry` (not
   `vectorPaths`, which Figma documents as incomplete); `isAsset` is OR'd into the icon heuristic. Image
   source bytes are exported once per hash (asset `kind:"source"`), and the image-fill PNG export uses
   `useAbsoluteBounds:true` so overhang is not clipped. `collectReference()` renders each top-level frame to a

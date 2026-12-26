@@ -21,6 +21,7 @@
 import { placeRuns, runParagraphs, fontOf, type TreeFont, type TreeRun, type TreeRunFont } from "../../bridge/src/tree-spec.ts";
 import { setFills } from "./util";
 import { quoteList } from "../../bridge/src/name-match.ts";
+import { fontReady, loadFontAgain } from "./fonts";
 
 /** What applying runs said that the reply's warnings carry (a weight that took a run out of its text style), until the
  *  batch takes them (writes.ts, after each op). */
@@ -119,9 +120,9 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
       if (f.weight !== undefined && f.weight !== style.fontName.style) {
         const font: FontName = { family: style.fontName.family, style: f.weight };
         const key = font.family + "|" + font.style;
-        if (!loadedHere.has(key)) {
+        if (!loadedHere.has(key) && !fontReady(font)) {
           if (d.leaving) d.leaving();
-          const failed = await figma.loadFontAsync(font).then(() => false, () => true);
+          const failed = !(await loadFontAgain(font));
           d.still();
           if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font.weight over the text style '" + style.name + "') is not available in this file");
           loadedHere.add(key);
@@ -145,9 +146,9 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
         const axis = axisProblem(font.variationSettings, font.family, (d.runsAt || "runs") + "[" + index + "]");
         if (axis !== null) throw new Error(axis);
         const key = font.family + "|" + font.style;
-        if (!d.loaded && !loadedHere.has(key)) {
+        if (!d.loaded && !loadedHere.has(key) && !fontReady(font)) {
           if (d.leaving) d.leaving();
-          const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
+          const failed = !(await loadFontAgain({ family: font.family, style: font.style }));
           d.still();
           if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font) is not available in this file");
           loadedHere.add(key);

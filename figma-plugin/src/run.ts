@@ -24,7 +24,7 @@ export interface RunStats {
   assetsFailed: number;
   /** Nodes that WOULD have exported an asset but were skipped via the run's skipAssets read (--no-assets). */
   assetsSkipped: number;
-  /** Vector/icon nodes with NO visible paint (or zero area) — nothing to render, so the export was
+  /** Vector/icon nodes with NO visible paint (or zero area, or at 0% opacity) — nothing to render, so the export was
    *  never attempted. Deliberately NOT `assetsFailed` and deliberately NOT warned: a live run reported
    *  807 "failures" that were overwhelmingly this case, which buried the real ones. Counted so the
    *  number is still visible, silent so it isn't noise. */

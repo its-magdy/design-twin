@@ -5483,6 +5483,10 @@
       return void 0;
     }
     if (r.reads.skipAssets && graphic) {
+      if (iconLike && !hidden2 && fadedOut(node)) {
+        stats.assetsSkippedInvisible++;
+        return void 0;
+      }
       stats.assetsSkipped++;
       return { skipped: true };
     }
@@ -8792,6 +8796,23 @@
     return lines.map((l) => ({ head: l.head, rows: l.rows, ...l.tail !== void 0 ? { tail: l.tail } : {}, ops: l.ops }));
   }
 
+  // src/fonts.ts
+  var PAUSE_MS = 100;
+  var loaded = /* @__PURE__ */ new Set();
+  var last2 = 0;
+  var keyOf = (f) => f.family + "|" + f.style;
+  function fontReady(f) {
+    const since = Date.now() - last2;
+    return loaded.has(keyOf(f)) && since >= 0 && since < PAUSE_MS;
+  }
+  async function loadFontAgain(f) {
+    const ok = await figma.loadFontAsync(f).then(() => true, () => false);
+    last2 = Date.now();
+    if (ok) loaded.add(keyOf(f));
+    else loaded.delete(keyOf(f));
+    return ok;
+  }
+
   // src/text-runs.ts
   var said = [];
   function takeRunWarnings() {
@@ -8853,9 +8874,9 @@
         if (f.weight !== void 0 && f.weight !== style.fontName.style) {
           const font = { family: style.fontName.family, style: f.weight };
           const key = font.family + "|" + font.style;
-          if (!loadedHere.has(key)) {
+          if (!loadedHere.has(key) && !fontReady(font)) {
             if (d.leaving) d.leaving();
-            const failed = await figma.loadFontAsync(font).then(() => false, () => true);
+            const failed = !await loadFontAgain(font);
             d.still();
             if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font.weight over the text style '" + style.name + "') is not available in this file");
             loadedHere.add(key);
@@ -8872,9 +8893,9 @@
           const axis = axisProblem(font.variationSettings, font.family, (d.runsAt || "runs") + "[" + index + "]");
           if (axis !== null) throw new Error(axis);
           const key = font.family + "|" + font.style;
-          if (!d.loaded && !loadedHere.has(key)) {
+          if (!d.loaded && !loadedHere.has(key) && !fontReady(font)) {
             if (d.leaving) d.leaving();
-            const failed = await figma.loadFontAsync({ family: font.family, style: font.style }).then(() => false, () => true);
+            const failed = !await loadFontAgain({ family: font.family, style: font.style });
             d.still();
             if (failed) throw new Error("font '" + font.family + " " + font.style + "' (runs[" + index + "].font) is not available in this file");
             loadedHere.add(key);
@@ -8933,7 +8954,7 @@
   // src/edits.ts
   var KEY = "allowEdits";
   var allowed = false;
-  var loaded = (async () => {
+  var loaded2 = (async () => {
     try {
       allowed = await figma.clientStorage.getAsync(KEY) === true;
     } catch (e) {
@@ -8942,14 +8963,14 @@
     }
   })();
   async function editsAllowed() {
-    await loaded;
+    await loaded2;
     return allowed;
   }
   function editsAllowedNow() {
     return allowed;
   }
   async function setEditsAllowed(on) {
-    await loaded;
+    await loaded2;
     allowed = on;
     try {
       await figma.clientStorage.setAsync(KEY, on);
@@ -11603,23 +11624,6 @@
     return { chars: to, runs, whole: false, kept, back, said: said2 };
   }
 
-  // src/fonts.ts
-  var PAUSE_MS = 100;
-  var loaded2 = /* @__PURE__ */ new Set();
-  var last2 = 0;
-  var keyOf = (f) => f.family + "|" + f.style;
-  function fontReady(f) {
-    const since = Date.now() - last2;
-    return loaded2.has(keyOf(f)) && since >= 0 && since < PAUSE_MS;
-  }
-  async function loadFontAgain(f) {
-    const ok = await figma.loadFontAsync(f).then(() => true, () => false);
-    last2 = Date.now();
-    if (ok) loaded2.add(keyOf(f));
-    else loaded2.delete(keyOf(f));
-    return ok;
-  }
-
   // src/patch.ts
   var getF2 = (n, k) => Reflect.get(n, k);
   function setF(n, k, v) {
@@ -12638,11 +12642,8 @@
     if (problems.length) throw new Error("'" + name + "' (" + node.id + ", a layer of a copy): " + problems.join("; "));
     if (on.fontsLater && node.type === "TEXT") {
       for (const f of await fontsToKeep(node)) {
-        try {
-          await figma.loadFontAsync(f);
-        } catch {
-          throw new Error("'" + name + "' uses the font '" + f.family + " " + f.style + "', which is not available in this file, so it cannot be changed");
-        }
+        if (fontReady(f)) continue;
+        if (!await loadFontAgain(f)) throw new Error("'" + name + "' uses the font '" + f.family + " " + f.style + "', which is not available in this file, so it cannot be changed");
       }
     }
     const held2 = holding(node, consent2);
@@ -22042,11 +22043,6 @@
     if (c.a !== void 0) p.opacity = c.a;
     return p;
   }
-  async function loadNodeFonts(node) {
-    const len = node.characters.length;
-    const fonts = len > 0 ? node.getRangeAllFontNames(0, len) : node.fontName !== figma.mixed ? [node.fontName] : [];
-    await Promise.all(fonts.map((f) => figma.loadFontAsync(f)));
-  }
   var parentGone = (parentId) => "parent '" + parentId + "' not found (invalid or removed id)";
   async function resolveParent(parentId) {
     if (!parentId) return figma.currentPage;
@@ -22204,9 +22200,7 @@
         const nd = op.nodeId ? await nodeById(op.nodeId) : null;
         if (!nd) throw new Error("setText: no node with id '" + op.nodeId + "' (invalid or removed)");
         if (nd.type !== "TEXT") throw new Error("setText: node '" + nd.name + "' is a " + nd.type + ", not TEXT");
-        await loadNodeFonts(nd);
         const still = () => stillInDocument(nd, "node", "setText: ");
-        still();
         consent();
         const kept = await keepText(nd, still);
         still();
@@ -23248,9 +23242,9 @@
 
   // src/announce.ts
   var NAME_CHECK_MS = 1e3;
-  var nameNow = () => {
+  var namesNow = () => {
     try {
-      return figma.root.name;
+      return { file: figma.root.name, page: figma.currentPage.name };
     } catch {
       return null;
     }
@@ -23259,17 +23253,17 @@
     let told = null;
     let watching = false;
     async function announce2() {
-      const name = nameNow();
+      const names = namesNow();
       const identity = await handleBridge("whoami", {});
-      told = name;
+      told = names;
       post4({ type: "identity", identity });
     }
     function watch2() {
       setTimeout(() => {
-        const name = nameNow();
-        const renamed = name !== null && name !== told;
-        (renamed ? announce2() : Promise.resolve()).catch((e) => {
-          console.error("[export] could not announce the file's new name:", e);
+        const names = namesNow();
+        const changed = names !== null && (told === null || names.file !== told.file || names.page !== told.page);
+        (changed ? announce2() : Promise.resolve()).catch((e) => {
+          console.error("[export] could not announce the file's new name or open page:", e);
         }).then(watch2, watch2);
       }, NAME_CHECK_MS);
     }
