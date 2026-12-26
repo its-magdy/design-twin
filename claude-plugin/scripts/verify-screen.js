@@ -5032,12 +5032,13 @@ function isPlaceholder(n) {
   const toks = [n.tokens && n.tokens.fills, ...Array.isArray(n.fills) ? n.fills.map((f) => f && f.tokens && f.tokens.color) : []];
   return toks.some((t) => typeof t === "string" && /placeholder/i.test(t)) || /placeholder/i.test(n.name || "");
 }
+var indentedInk = (n) => n.type === "TEXT" && typeof n.text === "string" && /^\s+\S/.test(n.text) && !(Array.isArray(n.effects) && n.effects.length > 0) && num(n.renderBox?.x) && num(n.renderBox?.w);
 function framePosition(n, frame) {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;
   const b = n.box || {}, rb = n.renderBox;
   if (n.type === "TEXT") {
     const align = n.font && n.font.align;
-    if (num(b.x) && (n.autoResize === "width_and_height" || align === void 0 || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
+    if (num(b.x) && !indentedInk(n) && (n.autoResize === "width_and_height" || align === void 0 || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
     if (rb && num(rb.x)) return { x: r2(rb.x - frame.x), source: "renderBox" };
     if (num(b.x)) return { x: r2(b.x - frame.x), source: "box" };
     return null;
@@ -5350,6 +5351,10 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
     skip("width (text box)", box.w, "a hugging text box Figma sized with its own font metrics \u2014 the ink width (renderBox) is compared instead");
+  } else if (n.autoResize === "width_and_height" && rb && indentedInk(n)) {
+    spec.width = rb.w;
+    spec.widthFrom = "renderBox";
+    skip("width (text box)", box.w, "a hugging text box with the spaces its text starts with \u2014 the width of its letters (the ink, renderBox) is compared instead, and their x");
   } else if (n.autoResize === "width_and_height") spec.width = box.w;
   else if (shadowed) skip("width", box.w, "text with an effect (shadow/blur): its render bounds include the effect, so neither box nor ink width is the text's");
   else if (rb && num(rb.w)) {
@@ -5433,7 +5438,7 @@ function expectDrawnState({ n, spec }, inheritedState) {
 function checkable(spec) {
   return ["text", "placeholderText", "fontSize", "color", "backgroundColor", "fill", "borderRadius", "radiusCorners", "gap", "padding", "borderColor", "x"].some((k) => spec[k] !== void 0);
 }
-var COORDINATES = "x/y are FRAME-RELATIVE: the node's page-space position minus the frame's own box.x/box.y. Measure el.getBoundingClientRect() minus the rendered frame element's rect (the viewport origin when the frame IS the page). A TEXT node's x and width are read ONLY from textBox {x,w} \u2014 a Range over its characters, never the element's box. Its width is the text box for hug text (autoResize width_and_height) and the INK width (the export's renderBox, widthFrom renderBox) for fixed- or fill-width text, whose box is wider than its words; its x is the box's left edge for hug or left-aligned text, else the ink start. A fixed-width text in a parent that hugs its width also carries boxWidth: its box sizes the parent, so its own element's width (never a padded container's) is compared against it. TEXT nodes carry no y and no height (vertical ink and line boxes depend on font metrics). Auto-layout children carry no position (the export does not state one); their parent's is compared.";
+var COORDINATES = "x/y are FRAME-RELATIVE: the node's page-space position minus the frame's own box.x/box.y. Measure el.getBoundingClientRect() minus the rendered frame element's rect (the viewport origin when the frame IS the page). A TEXT node's x and width are read ONLY from textBox {x,w} \u2014 a Range over its characters, never the element's box. Its width is the text box for hug text (autoResize width_and_height) and the INK width (the export's renderBox, widthFrom renderBox) for fixed- or fill-width text, whose box is wider than its words; its x is the box's left edge for hug or left-aligned text, else the ink start. A text that starts with spaces has the ink's x and width, whatever its box; the spaces a line of preformatted text starts with are left out of the Range. A fixed-width text in a parent that hugs its width also carries boxWidth: its box sizes the parent, so its own element's width (never a padded container's) is compared against it. TEXT nodes carry no y and no height (vertical ink and line boxes depend on font metrics). Auto-layout children carry no position (the export does not state one); their parent's is compared.";
 var actionsOf = (r) => (Array.isArray(r.actions) ? r.actions : []).filter((a) => a && (a.type || a.navigation));
 var triggerOf = (r) => String(r.trigger || "on_click").toLowerCase();
 function shellIndex(roots) {

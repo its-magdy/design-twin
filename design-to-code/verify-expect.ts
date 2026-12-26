@@ -114,6 +114,10 @@ function isPlaceholder(n: IrNode): boolean {
 // render bounds (for TEXT: the glyph ink). Subtracting the frame's own `box.x/y` gives the same
 // coordinates a probe gets from `el.getBoundingClientRect()` minus the frame element's rect. Without a position
 // check, a pagination bar 130px below the frame and an 18.94px column drift score zero deltas.
+/** the design's text starts with white space (an indented line of code) and its ink is known: its letters start further in
+ *  than its box, by an amount only the ink (renderBox) tells — its x and width are read there, or a build with another
+ *  indentation would pass. With an effect the render bounds are not the text's: its box is all there is. */
+const indentedInk = (n: IrNode): boolean => n.type === "TEXT" && typeof n.text === "string" && /^\s+\S/.test(n.text) && !(Array.isArray(n.effects) && n.effects.length > 0) && num(n.renderBox?.x) && num(n.renderBox?.w);
 interface FramePos { x: number; y?: number; source: "box" | "renderBox" }
 function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined): FramePos | null {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;
@@ -125,7 +129,7 @@ function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined
     // grows with the font size — the probe reports where the build's own ink starts (textBox.ink) for it.
     // Vertical ink depends on font metrics, so a TEXT node carries no `y`.
     const align = n.font && n.font.align;
-    if (num(b.x) && (n.autoResize === "width_and_height" || align === undefined || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
+    if (num(b.x) && !indentedInk(n) && (n.autoResize === "width_and_height" || align === undefined || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
     if (rb && num(rb.x)) return { x: r2(rb.x - frame.x), source: "renderBox" };
     if (num(b.x)) return { x: r2(b.x - frame.x), source: "box" };
     return null;
@@ -544,6 +548,10 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
     skip("width (text box)", box.w, "a hugging text box Figma sized with its own font metrics — the ink width (renderBox) is compared instead");
+  } else if (n.autoResize === "width_and_height" && rb && indentedInk(n)) {
+    spec.width = rb.w;
+    spec.widthFrom = "renderBox";
+    skip("width (text box)", box.w, "a hugging text box with the spaces its text starts with — the width of its letters (the ink, renderBox) is compared instead, and their x");
   } else if (n.autoResize === "width_and_height") spec.width = box.w;
   else if (shadowed) skip("width", box.w, "text with an effect (shadow/blur): its render bounds include the effect, so neither box nor ink width is the text's");
   else if (rb && num(rb.w)) {
@@ -639,7 +647,8 @@ const COORDINATES =
   "IS the page). A TEXT node's x and width are read ONLY from textBox {x,w} — a Range over its characters, " +
   "never the element's box. Its width is the text box for hug text (autoResize width_and_height) and the INK " +
   "width (the export's renderBox, widthFrom renderBox) for fixed- or fill-width text, whose box is wider than its " +
-  "words; its x is the box's left edge for hug or left-aligned text, else the ink start. A fixed-width text in a parent " +
+  "words; its x is the box's left edge for hug or left-aligned text, else the ink start. A text that starts with spaces " +
+  "has the ink's x and width, whatever its box; the spaces a line of preformatted text starts with are left out of the Range. A fixed-width text in a parent " +
   "that hugs its width also carries boxWidth: its box sizes the parent, so its own element's width (never a padded " +
   "container's) is compared against it. TEXT nodes carry no y " +
   "and no height (vertical ink and line boxes depend on font metrics). " +
