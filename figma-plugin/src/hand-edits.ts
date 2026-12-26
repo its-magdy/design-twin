@@ -130,16 +130,17 @@ export async function carryOver(from: TextNode, to: TextNode, c: Carried, still:
   if (c.words !== undefined) to.characters = c.words; // its font is the new spec's, loaded as it was built
   if (!c.colour) return;
   const { fills, style } = paintOf(from);
-  // Parts of one look, but of different paint styles: each part keeps its own style, when the words allow it.
-  if (fills !== figma.mixed && !(style === figma.mixed && from.characters === to.characters)) {
-    setFills(to, fills.slice());
-    if (typeof style === "string" && style) { await to.setFillStyleIdAsync(style); still(); }
-    return;
+  if (fills !== figma.mixed) {
+    setFills(to, fills.slice()); // whole: a range setter drops a bound paint's opacity
+    if (typeof style === "string") {
+      if (style) { await to.setFillStyleIdAsync(style); still(); }
+      return;
+    }
   }
-  // Coloured (or styled) word by word: only on the same characters.
+  // Coloured (or, in one look, styled) word by word: only on the same characters.
   if (from.characters !== to.characters) return;
   for (const r of from.getStyledTextSegments(["fills", "fillStyleId"])) {
-    to.setRangeFills(r.start, r.end, r.fills.slice());
+    if (fills === figma.mixed) to.setRangeFills(r.start, r.end, r.fills.slice());
     if (r.fillStyleId) { await to.setRangeFillStyleIdAsync(r.start, r.end, r.fillStyleId); still(); }
   }
 }

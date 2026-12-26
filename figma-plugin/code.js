@@ -10193,17 +10193,19 @@
     if (c.words !== void 0) to.characters = c.words;
     if (!c.colour) return;
     const { fills, style } = paintOf2(from);
-    if (fills !== figma.mixed && !(style === figma.mixed && from.characters === to.characters)) {
+    if (fills !== figma.mixed) {
       setFills(to, fills.slice());
-      if (typeof style === "string" && style) {
-        await to.setFillStyleIdAsync(style);
-        still();
+      if (typeof style === "string") {
+        if (style) {
+          await to.setFillStyleIdAsync(style);
+          still();
+        }
+        return;
       }
-      return;
     }
     if (from.characters !== to.characters) return;
     for (const r of from.getStyledTextSegments(["fills", "fillStyleId"])) {
-      to.setRangeFills(r.start, r.end, r.fills.slice());
+      if (fills === figma.mixed) to.setRangeFills(r.start, r.end, r.fills.slice());
       if (r.fillStyleId) {
         await to.setRangeFillStyleIdAsync(r.start, r.end, r.fillStyleId);
         still();
