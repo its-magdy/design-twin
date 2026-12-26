@@ -14745,6 +14745,8 @@
       stillInDocument(text);
       await text.setTextStyleIdAsync(style.id);
       consent2();
+      stillInDocument(text);
+      placeAgain(text, made2);
     }
     for (const [n, k, style] of made2.painted.slice(from.painted)) {
       stillInDocument(n);
@@ -14766,6 +14768,7 @@
       const held2 = holding(text, consent2);
       held2();
       await applyRuns(text, runs, spec.font, style, runDeps(made2.refs, held2));
+      placeAgain(text, made2);
     }
     for (const p of made2.patches.slice(from.patches)) {
       await patchCopy(p.target, p.node, consent2);
@@ -14949,6 +14952,12 @@
       if (s.x !== void 0) n.x = s.x;
       if (s.y !== void 0) n.y = s.y;
     }
+  }
+  function placeAgain(t, made2) {
+    const pair = made2.pairs.find(([n]) => n === t), p = t.parent;
+    if (!pair || t.textAutoResize !== "WIDTH_AND_HEIGHT" || !p || !("layoutMode" in p) || p.layoutMode !== "NONE" && t.layoutPositioning !== "ABSOLUTE") return;
+    if (pair[1].x !== void 0) t.x = pair[1].x;
+    if (pair[1].y !== void 0) t.y = pair[1].y;
   }
   function sizing(n, s) {
     const p = n.parent;
