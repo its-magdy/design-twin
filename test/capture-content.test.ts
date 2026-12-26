@@ -354,7 +354,7 @@ async function cases(browser: Browser): Promise<void> {
         // a child of an auto-layout has no x of its own
         check(`${what} (${JSON.stringify([g?.x, g?.n.box?.w, g?.n.autoResize])})`, mine.length === 1 && g?.n.autoResize === "height" && near(g.n.box?.w, w, 0.6) && (g.x === null || near(g.x, x, 0.6)));
       }
-      // a line of these is as full as any other: nothing in the text, or far from it, takes the room away
+      // nothing in these texts, or far from them, takes the room away
       const plain: Array<[string, string, string]> = [
         ["words in inline code with padding, in brackets", "", "word (<code style=\"padding:2px 5px\">code</code>) more ".repeat(20)],
         ["words that stay together (nowrap, a no-break space)", "", "one <span style=\"white-space:nowrap\">two three</span> four&nbsp;five ".repeat(20)],
