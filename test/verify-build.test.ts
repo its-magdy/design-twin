@@ -1216,6 +1216,15 @@ console.log("field-test fixes:");
   check("a declaration under node_modules/ or design/ does not count", has(tok({ "src/theme.css": "@theme { --color-surface-base: #111111; }", "node_modules/x/a.css": ":root { --color-on-surface-base: #222222; }", "design/notes.css": ":root { --color-on-surface-base: #222222; }" }), /declared nowhere.*'text-on-surface-base'/));
   for (const file of ["src/design/theme.css", "src/design/theme.scss", "src/styles/theme.scss", "src/styles/theme.less"])
     check(`…one in ${file} does`, !has(tok({ [file]: ":root {\n  --color-surface-base: #111111;\n  --color-on-surface-base: #222222;\n}" }), /declared nowhere/));
+  for (const [file, css] of [
+    ["src/theme.scss", (names: string) => `$colors: (${names});\n:root { @each $name, $value in $colors { --color-#{$name}: $value; } }`],
+    ["src/theme.less", (names: string) => `@colors: { ${names.replace(/,/g, ";")} }\n:root { each(@colors, { --color-@{key}: @value; }); }`]] as const) {
+    check(`a name ${file} puts together counts as declared (#471)`, !has(tok({ [file]: css("surface-base: #111111, on-surface-base: #222222") }), /declared nowhere/));
+    check("…one it cannot make is still named, alone, with the name that has its shape",
+      has(tok({ [file]: css("surface-base: #111111, accent: #222222") }), /1 colour code token\(s\) are declared nowhere.*: 'text-on-surface-base' \(needs --color-on-surface-base\) — .*src\/theme\.\w+ puts names together \(`--color-[#@]\{\$?\w+\}`\)/));
+  }
+  check("a built name in node_modules/, dist/ or design/ makes nothing", ["node_modules/x/a.scss", "dist/a.scss", "design/a.scss"].every((file) =>
+    has(tok({ [file]: "$c: (surface-base: #111111);\n:root { @each $n, $v in $c { --color-#{$n}: $v; } }" }), /2 colour code token\(s\) are declared nowhere(?!.*puts names together)/)));
   check("…and one missing from src/design/theme.css still warns", has(tok({ "src/design/theme.css": ":root { --color-surface-base: #111111; }" }), /1 colour code token\(s\) are declared nowhere.*'text-on-surface-base'/));
 
   check("a builder transcript with a Write to the plan: checked", (() => {

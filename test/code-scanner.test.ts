@@ -270,6 +270,12 @@ check("importsOf reads ES/CJS/dynamic/CSS imports",
   check("[scan] a preprocessor's own variable or a selector is no declaration of a custom property", [
     ["a.scss", "$--color-x: red;"], ["a.less", "@--color-x: red;"], ["a.scss", ".btn { &--color-x:hover { a: b } }"], ["a.scss", ".btn--color-x:hover { a: b }"],
     ["a.scss", "#{$b}--color-x:hover { a: b }"], ["a.less", ".@{b}--color-x:hover { a: b }"], ["a.scss", "// --color-x: red"]].every(([rel, text]) => declares(rel ?? "", text ?? "") === ""));
+  check("[scan] in Sass, Less and Stylus a // in an unquoted url() ends no line: what follows it is read, a real comment is not", ["scss", "sass", "less", "styl"].every((ext) =>
+    declares("a." + ext, ":root { background: url(//host/x.png); --color-x: red; } // --color-y: red") === "--color-x"
+      && declares("a." + ext, ":root { background: url( http://host//x.png ) url(//h/#{$a + 1}.png); --color-x: red; }") === "--color-x"
+      && declares("a." + ext, ".a { b: url(a // --color-y: red;\n) }") === "" && declares("a." + ext, "// url(//host/x); --color-y: red") === "")
+    && !scanText("a.scss", "a: url(//host/x#abc); // #fff").includes("#"));
+  check("[scan] a name in a string of a Sass, Less or Stylus file is no declaration", ["scss", "less", "styl"].every((ext) => declares("a." + ext, ".a { content: \"--color-x: red\"; }") === ""));
   check("[scan] …and a real one is, wherever it stands", [
     ["a.scss", ":root { --color-x: #{$x}; }"], ["a.scss", ":root{a{b:c}--color-x:red}"], ["a.scss", "@layer a{:root{--color-x:red}}"], ["a.less", ":root { --color-x: @x }"], ["a.sass", ":root\n  --color-x: red"], ["a.styl", ":root\n  --color-x: red"]]
     .every(([rel, text]) => declares(rel ?? "", text ?? "") === "--color-x"));
