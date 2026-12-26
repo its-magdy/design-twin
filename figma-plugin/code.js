@@ -23267,7 +23267,7 @@
     function watch2() {
       setTimeout(() => {
         const names = namesNow();
-        const changed = names !== null && (names.file !== (told == null ? void 0 : told.file) || names.page !== told.page);
+        const changed = names !== null && (told === null || names.file !== told.file || names.page !== told.page);
         (changed ? announce2() : Promise.resolve()).catch((e) => {
           console.error("[export] could not announce the file's new name or open page:", e);
         }).then(watch2, watch2);

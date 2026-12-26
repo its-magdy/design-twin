@@ -32,7 +32,7 @@ export function createAnnouncer(post: (m: IdentityMsg) => void): () => Promise<v
   function watch(): void {
     setTimeout(() => {
       const names = namesNow();
-      const changed = names !== null && (names.file !== told?.file || names.page !== told.page);
+      const changed = names !== null && (told === null || names.file !== told.file || names.page !== told.page);
       // A read that fails posts nothing (the bridge keeps what it has) and is tried again at the next check.
       (changed ? announce() : Promise.resolve())
         .catch((e: unknown) => { console.error("[export] could not announce the file's new name or open page:", e); })
