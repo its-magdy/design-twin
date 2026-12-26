@@ -12,6 +12,7 @@ export function main(argv: string[]): number {
   const USAGE = `usage: ${scriptCmd("map-validate")} <map.json>`;
   if (file === "--help" || file === "-h") { console.log(USAGE); return 0; }
   if (!file || file.startsWith("-")) { console.error((file ? `map-validate: unknown flag ${file}\n` : "") + USAGE); return 1; }
+  if (argv.includes("--help") || argv.includes("-h")) { console.log(USAGE); return 0; } // after the map too, as drift-lint takes it
   if (!cliArity("map-validate", argv, 1, 1, USAGE)) return 1;
   const res = validateMap(readJsonFile(file, "component map"));
   if (res.ok) { console.log("map valid"); return 0; }

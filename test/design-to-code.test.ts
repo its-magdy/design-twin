@@ -1207,6 +1207,10 @@ check("[manifest-guard] junk/undefined input does not throw or false-positive",
     const r = run("map-validate.ts", ["map.json", "stray.json", "--json"]);
     return r.status === 1 && /^map-validate: unexpected argument stray\.json, --json\nusage: /.test(r.stderr) && r.stdout === "";
   })());
+  check("[args] map-validate: --help after the map is help, not an extra argument", ["--help", "-h"].every((h) => {
+    const r = run("map-validate.ts", ["map.json", h]);
+    return r.status === 0 && /^usage: /.test(r.stdout) && r.stderr === "";
+  }));
   check("[args] map-validate: one map, --help and a missing map answer as before", (() => {
     const help = run("map-validate.ts", ["--help"]), none = run("map-validate.ts", []), flag = run("map-validate.ts", ["--nope"]);
     return plainValid.status === 0 && plainValid.stdout.trim() === "map valid" && help.status === 0 && /^usage: /.test(help.stdout)

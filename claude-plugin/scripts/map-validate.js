@@ -394,6 +394,10 @@ function main(argv) {
 ` : "") + USAGE);
     return 1;
   }
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(USAGE);
+    return 0;
+  }
   if (!cliArity("map-validate", argv, 1, 1, USAGE)) return 1;
   const res = validateMap(readJsonFile(file, "component map"));
   if (res.ok) {
