@@ -1237,6 +1237,13 @@ function runTokens(n: IrNode): Array<{ fg: string; font: FontSpec }> | null {
   // (smallest text first: a pair is reported once, with the ratio its first text needs)
   return runs && runs.toSorted((a, b) => Number(isLargeText(a.font)) - Number(isLargeText(b.font))).flatMap((r) => (r.token !== null ? [{ fg: r.token, font: r.font }] : []));
 }
+// The font to judge a text by when its layer's token speaks for all of it: that of its part that needs the most contrast, as
+// in the audit. Spaces and transparent parts do not count, nor does a part whose paint the export does not state, beside one it does.
+function strictestFont(n: IrNode): FontSpec | undefined {
+  const shown = drawnRuns(n), stated = shown.filter((r) => r.key !== "");
+  const among = stated.length ? stated : shown;
+  return (among.find((r) => !isLargeText(r.font)) ?? among[0])?.font ?? n.font;
+}
 // Every COLOUR binding on a node, for the mixed-mode check: fill / stroke keys of `tokens`, bound fill paints, text fills
 // (whole or per run, a run's gradient stops too).
 function colourBindings(n: IrNode): string[] {
@@ -1346,7 +1353,7 @@ function mixedModeBindings(screens: CrossCheckScreen[], variables: TokensDoc | n
 // mode the root renders its collection in (resolvedModes; else the collection's exported default; a
 // one-mode variable's only value). Pairs:
 //   * text: the text's colour token on the token-bound background around it — 4.5:1, 3:1 for large text
-//     (≥ 24px, or ≥ 18.66px bold — WCAG 2.2's 18pt / 14pt bold);
+//     (≥ 24px, or ≥ 18.66px bold — WCAG 2.2's 18pt / 14pt bold). A text in several sizes goes by its strictest part;
 //   * non-text (WCAG 1.4.11): a CONTROL's stroke token (the audit's non-text-contrast name rule —
 //     the layer or its nearest 3 ancestors named an input / select / toggle; a badge's border is decoration)
 //     against the background ABOVE the control's outermost layer — the colour outside the control, never its
@@ -1404,7 +1411,7 @@ function contrastRendered(screens: CrossCheckScreen[], variables: TokensDoc | nu
         if (isDisabledVariant(n) || ctx.ancestors.some((a) => isDisabledVariant(a.node))) return;
         const above = ctx.backdrop.token;
         if (n.type === "TEXT") {
-          for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: n.font }])
+          for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: strictestFont(n) }])
             if (fg && above) check("text", fg, above, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
         } else if (n.type !== "LINE") {
           const st = n.tokens && n.tokens.strokes;

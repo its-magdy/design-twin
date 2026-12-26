@@ -242,7 +242,15 @@ export interface PageRuntime {
   controlText(e: PageElement): { text: string } | { why: string } | null;
   /** its own direct text nodes, joined as written */
   ownText(el: PageElement): string;
-  /** the text the page shows: `lines` keeps a shown line break as "\n"; without, every run of white space is one space */
+  /** what a style shows of the white space in its text: line breaks, spaces (and tabs) */
+  whiteSpace(s: PageStyle): { breaks: boolean; spaces: boolean };
+  /** a text node's characters, the white space that shows marked (U+FDD0 a line break, U+FDD1 a space, U+FDD2 a tab, U+FDD3 a
+   *  non-breaking space) */
+  markSpaces(v: string, s: PageStyle): string;
+  /** marked text as its lines show it: the marks as characters, a tab as spaces, the rest collapsed */
+  showSpaces(marked: string, s: PageStyle): string;
+  /** the text the page shows: `lines` keeps a shown line break as "\n", and the spaces of preformatted text; without, every
+   *  run of white space is one space */
   shownText(el: PageElement, lines?: boolean): string;
   visible(el: PageElement, o?: PageVisibleOpts): boolean;
   /** the layout viewport (Playwright's click-point clip) */

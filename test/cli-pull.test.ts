@@ -241,6 +241,32 @@ try {
     }
   }
 
+  // `dtwin serve` says how long it holds the port, and which one: FIGMA_BRIDGE_PORT's, never a fixed number (#432). On
+  // the ephemeral seam (server-core.ts), where the port still names every message but is not taken: so the default port's
+  // text is checked too, without 8787 being free. Each has a temp dir and a token of its own, so a socket or pipe of its own;
+  // the dir is short, because a socket path under macOS's own temp dir would pass the 103 bytes it allows.
+  console.log("\ncli pull — serve names the port it holds:");
+  await Promise.all([8787, PORT].flatMap((port) => ([
+    [undefined, `[dtwin] It also shuts down after 120 min idle, so an abandoned daemon can't hold port ${port} forever (FIGMA_DAEMON_IDLE_MIN=0 disables).`],
+    ["0", `[dtwin] Idle shutdown is DISABLED — remember to --stop it, or it holds port ${port} until you do.`],
+  ] as const).map(async ([idle, line]) => {
+    const own = fs.mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "dts-"));
+    const serve = startChild([DTWIN, "serve"], { cwd: own, env: bridgeEnv({
+      port, token: `${TOKEN}-${port}-${idle ?? "d"}`, unset: ["FIGMA_BRIDGE_TOKEN_FILE", "DTWIN_PORT", "FIGMA_DAEMON_IDLE_MIN"],
+      set: { DT_TEST_EPHEMERAL_PORT: "1", TMPDIR: own, TEMP: own, TMP: own, XDG_RUNTIME_DIR: "", ...(idle === undefined ? {} : { FIGMA_DAEMON_IDLE_MIN: idle }) },
+    }) });
+    try {
+      if (!await serve.waitFor(/(It also shuts down|Idle shutdown is DISABLED).*\n/, 20_000)) console.log("   (serve did not come up; stderr:)\n" + serve.stderr());
+      const lines = serve.stderr().split(/\r?\n/);
+      check(`FIGMA_BRIDGE_PORT=${port}, FIGMA_DAEMON_IDLE_MIN ${idle ?? "unset"}: the line names ${port}, the port it listens on`,
+        lines.includes(line) && lines.some((l) => l.startsWith(`[dtwin] bridge listening on ws://localhost:${port} `)));
+    } finally {
+      serve.kill("SIGKILL");
+      await serve.done;
+      fs.rmSync(own, { recursive: true, force: true });
+    }
+  })));
+
   console.log("\ncli pull — through a daemon:");
   {
     const dir = path.join(tmp, "daemon");

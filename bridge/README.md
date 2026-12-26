@@ -222,7 +222,8 @@ names the bun on your PATH when that is the bun running init (`~/.bun/bin/bun`, 
 cache on its own, so install the package for good first. The server is registered as `designtwin`,
 never `figma` — that is the name Figma's own MCP server usually has, and Claude Code loads one server
 per name, so the two sit side by side. `--mcp` is
-opt-in because a registered MCP server holds port 8787 for as long as Claude Code runs (`dtwin`
+opt-in because a registered MCP server holds port 8787 (or the `FIGMA_BRIDGE_PORT` that Claude Code was
+started with) for as long as Claude Code runs (`dtwin`
 commands still work — they route through it, see "One bridge, shared" below). The two
 steps it cannot do — importing the plugin into Figma and pasting the token — it prints.
 
@@ -673,7 +674,8 @@ dtwin --list-clients
 ```
 The bridge accepts **one connection per open Figma file**, so a design file and the library it draws
 on can both be connected. Each plugin announces itself on connect (and on every reconnect), and again
-within about a second when its file is renamed, so the listing shows what you can address:
+within about a second when its file is renamed or another page is opened, so the listing shows what you can address
+and the page that is open now:
 
 ```
 2 Figma files connected:
@@ -1007,6 +1009,9 @@ directory only you can access. Until then ordinary commands and the MCP server r
 (the refusal is printed once on stderr), `--serve` / `--stop` refuse, and `dtwin doctor` fails its
 daemon check with the same message. The location follows `XDG_RUNTIME_DIR` / `TMPDIR`, so two processes
 started with different values (a terminal, and an MCP server launched by an app) see different daemons.
+On macOS, a process started without `TMPDIR` (many MCP clients pass on only a few variables) looks in your
+account's own temp directory, where a terminal's daemon is. On Linux, set `XDG_RUNTIME_DIR` for the MCP server
+as the terminal has it. A port-in-use error names the socket it looked for and which of the two is not set.
 A daemon started by an earlier dtwin version listens at `$TMPDIR/designtwin-<port>.sock`: `--stop`
 stops it too, and a port-in-use error names that socket.
 
@@ -1056,7 +1061,7 @@ Behaviour worth knowing:
   name the socket, and other commands go on without a daemon.
 - A second `--serve` is **refused**, not allowed to steal the live socket.
 - **Idle shutdown after 120 min** (`FIGMA_DAEMON_IDLE_MIN`, `0` disables). A daemon outlives the
-  terminal that started it, so this reaps abandoned ones instead of leaving port 8787 held by a
+  terminal that started it, so this reaps abandoned ones instead of leaving the port held by a
   process you've forgotten. It is deliberately generous, the clock resets on every request, and a
   request in flight holds it off entirely — a 15-minute `--all-pages` export is never cut short by
   its own daemon. `--daemon-status` shows how much of the window is used.
@@ -1106,7 +1111,7 @@ booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVi
 | Tool | Required | Optional | Returns |
 |---|---|---|---|
 | `figma_status` | — | — | connected files (`clients`), the export on disk (`snapshot`), the last export and write; with nothing connected, `setup` (the one-time plugin import steps) |
-| `figma_list_clients` | — | — | one row per connected file: `connId`, name, `fileKey`, open page |
+| `figma_list_clients` | — | — | one row per connected file: `connId`, name, `fileKey`, the page open now |
 | `figma_whoami` | — | — | one plugin's identity: `instanceId`, file and page, `editsAllowed` |
 | `figma_get_selection` | — | — | what is selected in Figma right now |
 | `figma_get_changes` | — | `since` (an earlier call's `cursor`) | what changed since the plugin started: `cursor`, `dropped`, `watching`, a `summary` (created / deleted / changed nodes and styles) and the records (see `--changes`) |
@@ -1884,6 +1889,8 @@ lexically or by real path), so a refused path never costs a read; a server start
 > publish the bridge they own on a local socket, and everything that starts later — a `dtwin` command,
 > a second Claude Code session's MCP server — routes through it instead of binding the port again.
 > When the owner exits, the next MCP call opens the bridge itself (the plugin reconnects on its own).
+> Two sessions that start together share it too: the one that finds the port taken looks for the other's
+> socket for up to 3 seconds before it reports the port as in use.
 > The one holder that does NOT share is a plain one-shot `dtwin pull` with no daemon: while it runs,
 > another `dtwin` command that needs the port exits with `EADDRINUSE`, while an MCP server stays up and
 > only that tool call errors — retry it once the pull is done. `writeToDisk` is still the simplest way

@@ -863,24 +863,37 @@ function measureElements(input) {
         if (own.mixed) res.textFromMixed = true;
         if (controlText(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
         let left = Infinity, right = -Infinity, words = "";
+        const collapse = (typoCs.getPropertyValue("white-space-collapse").trim() || typoCs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
+        const letters = item.indentSpec === "ink" || item.indentSpec === void 0 && /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
+        const starts = [];
         for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
-          if (n.nodeType !== 3 || !(n.nodeValue || "").trim()) continue;
-          const range = document.createRange();
-          range.selectNodeContents(n);
-          const rr = pageRect(range.getBoundingClientRect());
-          if (rr.w <= 0) continue;
-          left = Math.min(left, rr.x);
-          right = Math.max(right, rr.x + rr.w);
-          words += n.nodeValue || "";
+          const v = n.nodeValue || "";
+          if (n.nodeType !== 3 || !v.trim()) continue;
+          const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
+          for (const line of indented ? v.matchAll(item.indentSpec === "ink" ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g) : [null]) {
+            const range = document.createRange();
+            if (line) {
+              range.setStart(n, line.index);
+              range.setEnd(n, line.index + line[0].length);
+            } else range.selectNodeContents(n);
+            const rr = pageRect(range.getBoundingClientRect());
+            if (rr.w <= 0) continue;
+            left = Math.min(left, rr.x);
+            right = Math.max(right, rr.x + rr.w);
+            if (line) starts.push({ x: rr.x, ch: Array.from(line[0])[0] ?? "" });
+          }
+          words += v;
         }
         if (Number.isFinite(left)) {
-          const tt = typoCs.getPropertyValue("text-transform").trim(), up = words.trim(), chars = Array.from(tt === "uppercase" ? up.toUpperCase() : tt === "lowercase" ? up.toLowerCase() : up);
+          const tt = typoCs.getPropertyValue("text-transform").trim(), cased = (t) => tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t, chars = Array.from(cased(words.trim()));
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
           let ink;
           if (pen) {
             pen.font = typoCs.getPropertyValue("font");
-            const a = pen.measureText(chars[0] ?? ""), z = pen.measureText(chars[chars.length - 1] ?? "");
-            const start = -(a.actualBoundingBoxLeft ?? 0), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            const bearing = (ch) => -(pen.measureText(ch).actualBoundingBoxLeft ?? 0);
+            const z = pen.measureText(chars[chars.length - 1] ?? ""), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            const edge = starts.filter((l) => l.x - left < 0.5).map((l) => l.ch);
+            const start = edge.length ? Math.min(...[...new Set(edge)].map((ch) => bearing(Array.from(cased(ch))[0] ?? ""))) : bearing(chars[0] ?? "");
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop) };
           }
           textBox = { x: r2(left - fr.x), w: r2(right - left), ...ink ? { ink } : {} };
@@ -1662,41 +1675,62 @@ function installPageRuntime() {
     return { why: `an <input type="${type}"> draws its own text \u2014 its value is not the string shown` };
   };
   const ownText = (el) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join("");
-  const keepsBreaks = (e) => {
-    const s = getComputedStyle(e);
-    const c = s.getPropertyValue("white-space-collapse").trim();
-    if (c) return c === "preserve" || c === "preserve-breaks" || c === "break-spaces";
-    return /^(pre|pre-wrap|pre-line|break-spaces)$/.test(s.getPropertyValue("white-space").trim());
+  const whiteSpace = (s) => {
+    const v = (s.getPropertyValue("white-space-collapse").trim() || s.getPropertyValue("white-space").trim()).split(" ")[0] || "";
+    const spaces = /^(preserve|break-spaces|pre|pre-wrap)$/.test(v);
+    return { breaks: spaces || /^(preserve-breaks|pre-line)$/.test(v), spaces };
+  };
+  const markSpaces = (v, s) => {
+    if (!/\s/.test(v)) return v;
+    const { breaks, spaces } = whiteSpace(s);
+    const t = breaks ? v.replace(/\r\n?|\n/g, "\uFDD0") : v;
+    return spaces ? t.replace(/ /g, "\uFDD1").replace(/\t/g, "\uFDD2").replace(/\u00a0/g, "\uFDD3") : t;
+  };
+  const showSpaces = (marked, s) => {
+    let end = marked.length;
+    while (end > 0 && /[\s\uFDD0-\uFDD3]/.test(marked[end - 1] || "")) end--;
+    const t = marked.slice(0, end).replace(/[ \t\n\r\f]+/g, " ").replace(/ ?\uFDD0 ?/g, "\uFDD0").replace(/^[\s\uFDD0-\uFDD3]*\uFDD0/, "").trimStart();
+    if (!/[\uFDD0-\uFDD3]/.test(t)) return t;
+    let stop = 8;
+    if (t.includes("\uFDD2")) {
+      const size = s.getPropertyValue("tab-size").trim(), n = parseFloat(size);
+      if (n >= 0) stop = Math.round(/[a-z]$/.test(size) ? n / (0.6 * (parseFloat(s.getPropertyValue("font-size")) || 16)) : n);
+    }
+    return t.split("\uFDD0").map((line) => {
+      if (!line.includes("\uFDD2")) return line;
+      let out = "", column = 0;
+      for (const ch of line) {
+        const c = ch !== "\uFDD2" ? ch : stop > 0 ? " ".repeat(stop - column % stop) : "";
+        out += c;
+        column += ch === "\uFDD2" ? c.length : 1;
+      }
+      return out;
+    }).join("\n").replace(/\uFDD1/g, " ").replace(/\uFDD3/g, "\xA0");
   };
   const shownText = (root, lines = true) => {
     let out = "";
     const walk = (e) => {
-      let keep = null;
+      let style = null;
       let k = 0;
       for (const n of Array.from(e.childNodes)) {
         if (n.nodeType === 3) {
           const v = n.nodeValue || "";
-          if (!/[\n\r]/.test(v)) {
-            out += v;
-            continue;
-          }
-          if (lines) keep ??= keepsBreaks(e);
-          out += keep ? v.replace(/\r\n?/g, "\n") : v.replace(/[\n\r]/g, " ");
+          out += lines && /\s/.test(v) ? markSpaces(v, style ??= getComputedStyle(e)) : v;
         } else if (n.nodeType === 1) {
           const c = e.children[k++];
           if (!c) continue;
-          if (c.tagName.toLowerCase() === "br") out += lines ? "\n" : " ";
+          if (c.tagName.toLowerCase() === "br") out += lines ? "\uFDD0" : " ";
           else if (c.tagName === "SELECT" || c.tagName === "TEXTAREA") {
             const t = controlText(c);
             if (t === null || !("text" in t)) walk(c);
-            else out += ` ${t.text} `;
+            else out += ` ${lines ? t.text.replace(/\n/g, "\uFDD0") : t.text} `;
           } else if (!lines && c.querySelectorAll("br, select, textarea").length === 0) out += c.textContent || "";
           else walk(c);
         }
       }
     };
     walk(root);
-    return lines ? out.replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() : out.replace(/\s+/g, " ").trim();
+    return lines ? showSpaces(out, getComputedStyle(root)) : out.replace(/\s+/g, " ").trim();
   };
   const visible = (el, o = {}) => {
     if (el.getClientRects().length === 0) return false;
@@ -2096,6 +2130,9 @@ function installPageRuntime() {
     find,
     controlText,
     ownText,
+    whiteSpace,
+    markSpaces,
+    showSpaces,
     shownText,
     visible,
     viewport,
@@ -9192,6 +9229,12 @@ async function pass(page, log, o) {
       const c = claimed[i];
       if (c) x.m = c;
     });
+    const indentOf = (spec) => {
+      if (spec.type !== "TEXT" || typeof spec.text !== "string" || !/^[^\S\r\n]+\S/m.test(spec.text)) return {};
+      const first = /^\s/.test(spec.text);
+      if (first && spec.positionFrom === "box" || spec.width !== void 0 && !spec.widthFrom) return { indentSpec: "box" };
+      return first ? { indentSpec: "ink" } : {};
+    };
     const item = (spec, m) => ({
       nodeId: spec.nodeId,
       path: m.path,
@@ -9204,7 +9247,8 @@ async function pass(page, log, o) {
       ...spec.assetIdentity ? { assetSpec: true } : {},
       ...spec.borderWidths ? { sidesSpec: spec.borderWidths } : {},
       ...spec.paintUnder !== void 0 ? { layersSpec: true } : {},
-      ...spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}
+      ...spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {},
+      ...indentOf(spec)
     });
     const frameOf = (spec) => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec) => {

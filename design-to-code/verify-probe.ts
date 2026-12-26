@@ -760,9 +760,18 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     // one element, one spec (five rows' identical dates all landed on one cell)
     const claimed = claimOnce(matches.map(({ m }) => m));
     matches.forEach((x, i) => { const c = claimed[i]; if (c) x.m = c; });
+    // a text with an indented line whose x or width is its box's is measured with those spaces, as the box holds them; one
+    // that starts with spaces and is compared by its ink, at its letters
+    const indentOf = (spec: VerifySpec): Pick<MeasureItem, "indentSpec"> => {
+      if (spec.type !== "TEXT" || typeof spec.text !== "string" || !/^[^\S\r\n]+\S/m.test(spec.text)) return {};
+      const first = /^\s/.test(spec.text);
+      if ((first && spec.positionFrom === "box") || (spec.width !== undefined && !spec.widthFrom)) return { indentSpec: "box" };
+      return first ? { indentSpec: "ink" } : {};
+    };
     const item = (spec: VerifySpec, m: Match): MeasureItem =>
       ({ nodeId: spec.nodeId, path: m.path, isText: spec.type === "TEXT", isPaint: isPaintSpec(spec), isPlaceholder: spec.placeholder === true, sharesWith: m.sharesWith ?? null,
-      ...(typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {}), ...(spec.colorOf !== undefined ? { colourOf: spec.colorOf } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: spec.borderWidths } : {}), ...(spec.paintUnder !== undefined ? { layersSpec: true } : {}), ...(spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}) });
+      ...(typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {}), ...(spec.colorOf !== undefined ? { colourOf: spec.colorOf } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: spec.borderWidths } : {}), ...(spec.paintUnder !== undefined ? { layersSpec: true } : {}), ...(spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}),
+      ...indentOf(spec) });
     const frameOf = (spec: VerifySpec): ResolvedFrame | null | undefined => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec: VerifySpec): Rect => { const f = frameOf(spec); return f ? f.rect : { x: 0, y: 0, w: o.viewport.w, h: o.viewport.h }; };
     const measureIn = (spec: VerifySpec, items: MeasureItem[]): MeasureInput => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...(o.tags && o.tags.document ? { canvas: true } : {}) });

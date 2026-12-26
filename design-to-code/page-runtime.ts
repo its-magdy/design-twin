@@ -111,47 +111,77 @@ export function installPageRuntime(): void {
   };
   /** its OWN direct text nodes, joined as written (not its descendants') */
   const ownText = (el: PageElement): string => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join("");
-  // Does the element keep a newline in its text as a line break (white-space-collapse preserve / preserve-breaks /
-  // break-spaces, i.e. white-space pre, pre-wrap, pre-line, break-spaces)?
-  const keepsBreaks = (e: PageElement): boolean => {
-    const s = getComputedStyle(e);
-    const c = s.getPropertyValue("white-space-collapse").trim();
-    if (c) return c === "preserve" || c === "preserve-breaks" || c === "break-spaces";
-    return /^(pre|pre-wrap|pre-line|break-spaces)$/.test(s.getPropertyValue("white-space").trim());
+  // What of the white space in its text an element shows (CSS white-space): `breaks`, a newline breaks the line; `spaces`,
+  // every space and tab is drawn. Elsewhere it collapses.
+  const whiteSpace = (s: PageStyle): { breaks: boolean; spaces: boolean } => {
+    const v = (s.getPropertyValue("white-space-collapse").trim() || s.getPropertyValue("white-space").trim()).split(" ")[0] || "";
+    const spaces = /^(preserve|break-spaces|pre|pre-wrap)$/.test(v);
+    return { breaks: spaces || /^(preserve-breaks|pre-line)$/.test(v), spaces };
+  };
+  // A text node's characters with the white space that shows marked, so that the rest can collapse: a line break U+FDD0, a
+  // space U+FDD1, a tab U+FDD2, a non-breaking space U+FDD3 (noncharacters: an icon font's glyphs are private-use ones).
+  const markSpaces = (v: string, s: PageStyle): string => {
+    if (!/\s/.test(v)) return v;
+    const { breaks, spaces } = whiteSpace(s);
+    const t = breaks ? v.replace(/\r\n?|\n/g, "\uFDD0") : v;
+    return spaces ? t.replace(/ /g, "\uFDD1").replace(/\t/g, "\uFDD2").replace(/\u00a0/g, "\uFDD3") : t;
+  };
+  // Marked text (markSpaces, a <br> as U+FDD0) as its lines show it. White space without a mark collapses to one space, none
+  // beside a line break. The white space at the end goes, and the empty lines at the start; the first line keeps the
+  // spaces it starts with. A tab is the spaces up to its next tab stop (`s`: the style whose tab-size counts), as wide as the tab in a monospace font.
+  const showSpaces = (marked: string, s: PageStyle): string => {
+    let end = marked.length;
+    while (end > 0 && /[\s\uFDD0-\uFDD3]/.test(marked[end - 1] || "")) end--;
+    const t = marked.slice(0, end).replace(/[ \t\n\r\f]+/g, " ").replace(/ ?\uFDD0 ?/g, "\uFDD0").replace(/^[\s\uFDD0-\uFDD3]*\uFDD0/, "").trimStart();
+    if (!/[\uFDD0-\uFDD3]/.test(t)) return t;
+    let stop = 8;
+    if (t.includes("\uFDD2")) {
+      const size = s.getPropertyValue("tab-size").trim(), n = parseFloat(size);
+      // a length: in characters of a monospace font, 0.6 em wide
+      if (n >= 0) stop = Math.round(/[a-z]$/.test(size) ? n / (0.6 * (parseFloat(s.getPropertyValue("font-size")) || 16)) : n);
+    }
+    return t.split("\uFDD0").map((line) => {
+      if (!line.includes("\uFDD2")) return line;
+      let out = "", column = 0;
+      for (const ch of line) {
+        const c = ch !== "\uFDD2" ? ch : stop > 0 ? " ".repeat(stop - (column % stop)) : "";
+        out += c;
+        column += ch === "\uFDD2" ? c.length : 1;
+      }
+      return out;
+    }).join("\n").replace(/\uFDD1/g, " ").replace(/\uFDD3/g, "\u00a0");
   };
   // The text the page shows for an element: textContent with each run of spaces, tabs and line breaks read as one space (HTML
   // collapses them — MDN white-space), a form control inside read as what it shows (its value, its selected option — never
-  // its children: every option, a stale default; a list box, its options). With `lines` a line break the page shows stays
-  // "\n": a <br>, or a newline under a white-space that keeps it (spaces beside a kept break are dropped, as pre-line renders
-  // them; a non-breaking space is kept as written). Without, every break is a space and every run of white space one space —
+  // its children: every option, a stale default; a list box, its options). With `lines`, the white space the page shows stays: a
+  // <br> or a newline under a white-space that keeps it is "\n", and preformatted text keeps its spaces (showSpaces; a
+  // non-breaking space is kept as written). Without, every break is a space and every run of white space one space —
   // the form a text is FOUND by, and no computed style is read (a child holding no <br> or control is read by its
   // textContent).
   const shownText = (root: PageElement, lines = true): string => {
     let out = "";
     const walk = (e: PageElement): void => {
-      let keep: boolean | null = null;
+      let style: PageStyle | null = null;
       let k = 0; // e.children lists the element nodes of e.childNodes, in the same order
       for (const n of Array.from(e.childNodes)) {
         if (n.nodeType === 3) {
           const v = n.nodeValue || "";
-          if (!/[\n\r]/.test(v)) { out += v; continue; }
-          if (lines) keep ??= keepsBreaks(e);
-          out += keep ? v.replace(/\r\n?/g, "\n") : v.replace(/[\n\r]/g, " ");
+          out += lines && /\s/.test(v) ? markSpaces(v, style ??= getComputedStyle(e)) : v;
         } else if (n.nodeType === 1) {
           const c = e.children[k++];
           if (!c) continue;
-          if (c.tagName.toLowerCase() === "br") out += lines ? "\n" : " ";
+          if (c.tagName.toLowerCase() === "br") out += lines ? "\uFDD0" : " ";
           else if (c.tagName === "SELECT" || c.tagName === "TEXTAREA") {
             const t = controlText(c);
             if (t === null || !("text" in t)) walk(c);
-            else out += ` ${t.text} `;
+            else out += ` ${lines ? t.text.replace(/\n/g, "\uFDD0") : t.text} `;
           } else if (!lines && c.querySelectorAll("br, select, textarea").length === 0) out += c.textContent || "";
           else walk(c);
         }
       }
     };
     walk(root);
-    return lines ? out.replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() : out.replace(/\s+/g, " ").trim();
+    return lines ? showSpaces(out, getComputedStyle(root)) : out.replace(/\s+/g, " ").trim();
   };
 
   // ---- what shows
@@ -609,7 +639,7 @@ export function installPageRuntime(): void {
   };
 
   const dt: PageRuntime = {
-    calm, entrance: (el, name) => entering.get(el)?.has(name) === true, parent, paths, path: (el) => paths()(el), find, controlText, ownText, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
+    calm, entrance: (el, name) => entering.get(el)?.has(name) === true, parent, paths, path: (el) => paths()(el), find, controlText, ownText, whiteSpace, markSpaces, showSpaces, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
   };
   Object.defineProperty(window, "__dt", { value: dt, configurable: true });
 }

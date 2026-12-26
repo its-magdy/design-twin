@@ -2821,6 +2821,11 @@ function runTokens(n) {
   const runs = n.type === "TEXT" ? colouredRuns(n) ?? alikeParts(n) : null;
   return runs && runs.toSorted((a, b) => Number(isLargeText(a.font)) - Number(isLargeText(b.font))).flatMap((r) => r.token !== null ? [{ fg: r.token, font: r.font }] : []);
 }
+function strictestFont(n) {
+  const shown = drawnRuns(n), stated = shown.filter((r) => r.key !== "");
+  const among = stated.length ? stated : shown;
+  return (among.find((r) => !isLargeText(r.font)) ?? among[0])?.font ?? n.font;
+}
 function colourBindings(n) {
   const out = [];
   const add = (x) => {
@@ -2946,7 +2951,7 @@ function contrastRendered(screens, variables, tokens, push) {
         if (isDisabledVariant(n) || ctx.ancestors.some((a) => isDisabledVariant(a.node))) return;
         const above = ctx.backdrop.token;
         if (n.type === "TEXT") {
-          for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: n.font }])
+          for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: strictestFont(n) }])
             if (fg && above) check("text", fg, above, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
         } else if (n.type !== "LINE") {
           const st = n.tokens && n.tokens.strokes;

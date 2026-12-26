@@ -208,7 +208,7 @@ console.log("converter:");
   const r = captureSpec(d);
   check("an element of inline text is one TEXT: a single line hugs its text (width_and_height), at its text's x and its line box's y",
     at(s, 0)?.text === "Hello" && at(s, 0)?.autoResize === "width_and_height" && at(s, 0)?.box?.w === 40 && at(s, 0)?.x === 10 && at(s, 0)?.y === 10);
-  check("wrapped text → a fixed width and autoResize height", at(s, 1)?.autoResize === "height" && same(at(s, 1)?.box, { w: 120, h: 48 }));
+  check("wrapped text → a fixed width and autoResize height", at(s, 1)?.autoResize === "height" && same(at(s, 1)?.box, { w: 120.5, h: 48 }));
   check("a centred line in a wide block keeps the block's width, aligned centre", at(s, 2)?.autoResize === "height" && at(s, 2)?.box?.w === 300 && at(s, 2)?.font?.align === "center");
   check("mixed inline styles are flattened and counted", r.stats.approximated["mixed-inline"]?.count === 1);
   check("the font: family, the weight's style name with italic, size, colour with its alpha, letter spacing, case, decoration; line-height normal is left out",
@@ -239,9 +239,11 @@ console.log("converter:");
   check("…a run beside a block", hugs(one({ ...txt("Tall\ncell", { x: 10, y: 0, w: 31.03, h: 48 }, {}, 2), unwrapped: true }, "run")));
   const padded = one(cell("Tall\ncell", 31.03, 2, 0, {}, { background: "rgb(9, 9, 9)" }), "in a frame");
   check("…in a painted box: the frame keeps its size, the text in it hugs", padded?.box?.w === 31.03 && padded.autoResize === undefined && hugs(at(padded, 0)));
-  // text the page wrapped keeps its width, whatever breaks it has beside
+  // text the page wrapped keeps its width, whatever breaks it has beside, with half a pixel to spare for its longest line
   const wraps: Array<[string, CapEl]> = [["no break", cell("Wrapped, a long text", 120, 2)], ["a break and a wrapped line", cell("Wrapped title\na long text", 120, 3)], ["as many lines counted as its breaks make", cell("Wrapped once\nEnd", 120, 2)], ["an empty line and a wrapped one", cell("Wrapped, a long text\n\nEnd", 120, 3)]];
-  for (const [what, e] of wraps) { const n = one(e, what); check(`wrapped text that fills its box keeps its width (${what})`, n?.autoResize === "height" && n.box?.w === 120); }
+  for (const [what, e] of wraps) { const n = one(e, what); check(`wrapped text that fills its box keeps its width (${what})`, n?.autoResize === "height" && n.box?.w === 120.5); }
+  const loose = cell("Wrapped, a long text", 120, 2); if (loose.text) loose.text.rect.w = 110;
+  check("…exactly its width when no line fills it", one(loose, "with room")?.box?.w === 120);
   const cut = cell("Tall\ncell", 31.03, 2); if (cut.text) cut.text.cut = 2;
   const area = cell("Tall\ncell", 31.03, 2); if (area.text) area.text.control = "lines";
   check("text cut off with an ellipsis, and a textarea's, keep their box", one(cut, "cut")?.autoResize === "height" && one(area, "textarea")?.autoResize === undefined && one(area, "textarea")?.box?.w === 31.03);
@@ -750,25 +752,25 @@ async function hideRestores(): Promise<void> {
       const w = await pg.evaluate(walkCapture, { root: "#split", maxElements: 100 });
       return { runs: w.root ? w.root.children.flatMap((c) => (c.kind === "run" ? [c.text] : [])) : [], reads: Number(await pg.evaluate("window.__reads")) };
     };
-    // a preformatted text's lines, without the spaces at their ends
-    const lined = (s: string): string => s.replace(/ *\n */g, "\n").trim();
+    // a preformatted text, without the white space at its end
+    const lined = (s: string): string => s.trimEnd();
     const afterBlock = await split(`<div>Head</div>${longLog("")}`, "white-space:pre");
     check(`a long text below a block is not read character by character (${afterBlock.reads} reads)`, same(afterBlock.runs, [lined(longLog(""))]) && afterBlock.reads < 20);
     const returns = await split(`${svg} ${longLog("")}`, "white-space:pre");
     check(`…one beside an icon is read up to the line that comes back to the edge (${returns.reads} reads)`, same(returns.runs, ["line 0 of a log", lined(longLog("").slice(16))]) && returns.reads < 40);
     const oneLine = await split(`${svg} ${longLog("")}`, "white-space:nowrap");
     check(`…one that stays on the icon's line is one text (${oneLine.reads} reads)`, same(oneLine.runs, [longLog("").replace(/\s+/g, " ").trim()]) && oneLine.reads < 60);
-    for (const [what, html] of [["indented lines beside an icon", `${svg} ${longLog("      ")}`], ["lines beside a tall float", `${tall}${longLog("")}`]] as const) {
-      const r = await split(html, "white-space:pre");
-      check(`…${what} never come back: one text, a few reads a line (${r.reads} reads)`, r.runs.length === 1 && r.runs[0] === lined(longLog("")) && r.reads < 400 * 10);
-    }
+    const indented = await split(`${svg} ${longLog("      ")}`, "white-space:pre");
+    check(`…indented lines beside an icon start at the edge again, with their spaces (${indented.reads} reads)`, same(indented.runs, ["line 0 of a log", lined(longLog("      ").slice(longLog("      ").indexOf("\n") + 1))]) && indented.reads < 40);
+    const floated = await split(`${tall}${longLog("")}`, "white-space:pre");
+    check(`…lines beside a tall float never come back: one text, a few reads a line (${floated.reads} reads)`, same(floated.runs, [lined(longLog(""))]) && floated.reads < 400 * 10);
     // where the text is split stays the same (20px monospace: the icon and a space, then the words that fit)
     const cases: Array<[string, string, string, string, string[]]> = [
       // (Hebrew comes from another font, of another width on each system: a <br> ends its line, not the box)
       ["right-to-left", `${svg} \u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5<br>\u05d6\u05d7\u05d8 \u05d9\u05db\u05dc`, "white-space:nowrap", "rtl", ["\u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5", "\u05d6\u05d7\u05d8 \u05d9\u05db\u05dc"]],
       ["left-to-right words on a right-to-left line", `${svg} abc def ghi jkl`, "width:130px", "rtl", ["abc def", "ghi jkl"]],
       ["leading spaces", `${svg}      abc def ghi jkl`, "width:130px", "ltr", ["abc def", "ghi jkl"]],
-      ["leading spaces that show, a first line below that is indented", `${svg}  abc\n      def\n  ghi\njkl`, "white-space:pre", "ltr", ["abc\ndef", "ghi\njkl"]],
+      ["leading spaces that show, a first line below that is indented", `${svg}  abc\n      def\n  ghi\njkl`, "white-space:pre", "ltr", ["abc", "      def\n  ghi\njkl"]],
       ["nested inline elements", `${svg}<b> <i>abc</i> <u>def <s>ghi</s></u></b> jkl`, "width:130px", "ltr", ["abc def", "ghi jkl"]],
       ["a first character that draws nothing", `${svg} \u200b<span>abc def ghi jkl</span>`, "width:130px", "ltr", ["\u200babc def", "ghi jkl"]],
       ["a first word drawn in no width at all (negative letter spacing)", `${svg}<span style="letter-spacing:-1em">Menu</span> abc def ghi jkl`, "width:130px;font-family:Arial", "ltr", ["Menu abc def ghi jkl"]],
