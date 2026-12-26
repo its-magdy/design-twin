@@ -334,7 +334,7 @@ async function cases(browser: Browser): Promise<void> {
         ["…in a padded and bordered box", "padding:0 12px 0 20px;border:3px solid #000", head + T, 23, 262],
         ["…in an inline element", "", `<span>${head}${T}</span>`, 0, 300],
         ["under an icon it starts beside", "", `${icon} ${T}`, 0, 300],
-        ["…right to left", "direction:rtl", `${icon} ${T}`, 0, 300],
+        ["…right to left", "direction:rtl", `${icon} ${"\u05de\u05d9\u05dc\u05d9\u05dd \u05d1\u05e9\u05d5\u05e8\u05d4 ".repeat(20)}last one`, 0, 300],
         ["…centred", "text-align:center", `${icon} ${T}`, 0, 300],
         ["beside a float at the left", "", float("left") + T, 65, 235],
         ["beside a float at the right", "", float("right") + head + T, 0, 235],
