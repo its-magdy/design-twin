@@ -10148,7 +10148,7 @@
   }
   function paintOf2(n) {
     const fills = n.fills, style = "fillStyleId" in n ? n.fillStyleId : "";
-    const left = fills === figma.mixed || style === figma.mixed ? null : leftoverPaint(n, { fills, styleId: style });
+    const left = fills === figma.mixed ? null : leftoverPaint(n, { fills, styleId: style });
     return left ? { fills: left.fills, style: left.styleId } : { fills, style: typeof style === "string" || style === figma.mixed ? style : "" };
   }
   function colourEdited(n, s) {
