@@ -570,6 +570,14 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         const letters = item.indentSpec === "ink" || (item.indentSpec === undefined && /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse));
         /** where each line measured from its first letter starts, and that letter */
         const starts: Array<{ x: number; ch: string }> = [];
+        // Each line measured from its first letter is drawn on one line, with the spaces before it: the page wraps none (what
+        // wraps goes on at the edge, so `left` would not be where the line's letters start). Said only of text a <br> alone
+        // divides: a line that goes on in another text node or element is not looked at whole.
+        let unwrapped = !own.mixed, lineEnd = true;
+        for (const n of Array.from(typo.childNodes)) {
+          if (n.nodeType === 3 && (n.nodeValue || "").trim()) { if (!lineEnd) unwrapped = false; lineEnd = false; }
+          else if (n.nodeType === 1) { if ((n as PageElement).tagName.toLowerCase() === "br") lineEnd = true; else unwrapped = false; }
+        }
         for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
           const v = n.nodeValue || "";
           if (n.nodeType !== 3 || !v.trim()) continue;
@@ -581,6 +589,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
             const rr = pageRect(range.getBoundingClientRect());
             if (rr.w <= 0) continue;
             left = Math.min(left, rr.x); right = Math.max(right, rr.x + rr.w);
+            if (line) range.setStart(n, Math.max(v.lastIndexOf("\n", line.index), v.lastIndexOf("\r", line.index)) + 1);
+            if (!line || new Set(Array.from(range.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size > 1) unwrapped = false;
             if (line) starts.push({ x: rr.x, ch: Array.from(line[0])[0] ?? "" });
           }
           words += v;
@@ -599,7 +609,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
             const start = edge.length ? Math.min(...[...new Set(edge)].map((ch) => bearing(Array.from(cased(ch))[0] ?? ""))) : bearing(chars[0] ?? "");
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop) };
           }
-          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}) };
+          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}) };
         }
         else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
