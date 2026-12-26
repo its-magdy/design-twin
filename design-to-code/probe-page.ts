@@ -600,8 +600,9 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           const whole = document.createRange();
           whole.selectNodeContents(n);
           const rowsOf = (r: PageRange): number => new Set(Array.from(r.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size;
-          // (no white space at a line's end and no line wrapped: the node's one Range is its letters', however many lines it has)
-          const trim = indented || (tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole) > v.split(/\r\n?|\n/).filter((l) => l).length));
+          // (no white space at a line's end and no line wrapped: the node's one Range is its letters', however many lines it has; a
+          // line of characters without a width is none)
+          const trim = indented || (tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole) > v.split(/\r\n?|\n/).filter((l) => /[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(l)).length));
           for (const line of trim ? v.matchAll(lineOf) : [null]) {
             const range = line ? document.createRange() : whole;
             const to = (from: number, end: number): PageRange => { range.setStart(n, from); range.setEnd(n, end); return range; };

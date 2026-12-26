@@ -100,6 +100,8 @@ const CASES: Record<string, Case> = {
   // …where the page wraps a line: the white space hangs there, one space too
   tailWrapped: { text: "aaaa bbb cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb cccc", wrong: { css: "white-space:pre-wrap;width:100px;letter-spacing:-2px", rows: ["width 94→80", "letter-spacing"] } },
   tailWrappedMore: { text: "aaaa bbb    cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb    cccc", wrong: { left: 7, rows: ["x 0→7"] } },
+  // …beside a line of a character without a width, which is no line to count
+  tailWrappedBlank: { text: "\u200b\naaaa bbb cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 54 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "&#x200b;\naaaa bbb cccc", wrong: { left: 7, rows: ["x 0→7"] } },
   // …right-aligned and centred: the letters are where the page puts them, and the design's x tells
   tailRight: { text: "one", at: 228, fixed: 36, align: "right", left: 0, css: "white-space:pre;width:300px;text-align:right", html: "one   ", wrong: { html: "one", rows: ["x 229→264"] } },
   tailCentre: { text: "one", at: 114, fixed: 36, align: "center", left: 0, css: "white-space:pre;width:300px;text-align:center", html: "one   ", wrong: { html: "one", rows: ["x 115→132"] } },
