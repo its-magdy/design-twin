@@ -5723,7 +5723,8 @@ function checkTree(spec) {
 var SAMPLES = 3;
 var r2 = (n) => Math.round(n * 100) / 100;
 var f2 = (n) => Math.floor(n * 100 + 1e-6) / 100;
-var SPARE = 0.5;
+var SPARE = 0.25;
+var SPARE_TIGHT = 0.5;
 var near = (a, b, tol = 1) => Math.abs(a - b) <= tol;
 var sameBox = (a, b) => near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
 var isEl = (n) => n.kind === "el";
@@ -5828,7 +5829,7 @@ function captureSpec(doc) {
     const placed = !inFlex && /^\s/.test(t.text);
     const hug = tight || single && !fill && (own2 || placed || !aligned(t.font) || box.w <= t.rect.w + 1);
     const full = t.lines > 1 && !t.unwrapped && !inFlex && near(box.w, t.rect.w);
-    const spare = full ? Math.max(0, t.rect.w - box.w) + SPARE : 0, align = alignOf(t.font);
+    const spare = full ? Math.max(0, t.rect.w - box.w) + (box.w - t.rect.w > 0.02 ? SPARE : SPARE_TIGHT) : 0, align = alignOf(t.font);
     const w = hug ? t.rect.w : box.w + spare;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";

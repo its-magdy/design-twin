@@ -272,7 +272,8 @@ list of merged PRs.
     is no longer one line too high, and Figma no longer breaks its longest line inside a word. `verify-probe` reads these spaces from the page too, so a design with them matches.
   - Text the page wraps beside a block or an icon breaks at the same words in Figma. Its box was only as wide as its widest
     line, so Figma, which can need slightly more for the same line, moved words down. The box now has the width the page
-    gives the text, less a float or a neighbour beside it, and half a pixel more where a line fills it, in any alignment.
+    gives the text, less a float or a neighbour beside it, and a fraction of a pixel more where a line fills it, in any
+    alignment.
   - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.

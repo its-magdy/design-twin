@@ -94,8 +94,9 @@ their x/y, absolute children of an auto-layout frame to `absolute: true`, an ele
 (inline styles flattened, counted) and text beside blocks to a TEXT per run (two when it starts beside an inline icon and
 wraps below it), a single line to a TEXT that hugs it (or keeps its box's width: aligned in a wider box, stretched or
 grown), several lines to their box's width (text beside blocks or an icon: the width the page wraps it in, less a float or a
-flex or grid neighbour beside it, not that of its widest line; half a pixel more where a line fills it, as Figma can need a
-little more than the browser for the same line; its widest line's where the page does not fill its lines, `text-wrap:
+flex or grid neighbour beside it, not that of its widest line; a quarter of a pixel more where a line comes
+within a pixel of filling it, half where one fills it exactly, as Figma can need a little more than the browser for the
+same line; its widest line's where the page does not fill its lines, `text-wrap:
 balance` or columns), except that lines which come only from line breaks hug a box they fill (Figma
 can need a fraction more than the browser, and would wrap inside a word; in a wrapping row the box is kept), a list marker
 to a TEXT beside its item, a textarea to its lines, text cut off with an ellipsis to a truncated TEXT; text its box does

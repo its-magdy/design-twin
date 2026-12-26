@@ -24,7 +24,7 @@
 //     between two others counts as one of them;
 //   - an element whose content is text and inline elements → one TEXT (inline styles flattened to the element's own,
 //     counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width, the
-//     one the page wrapped it in (not its widest line's), and half a pixel more where a line fills that; lines
+//     one the page wrapped it in (not its widest line's), and a fraction of a pixel more where a line fills it; lines
 //     that come only from line breaks hug where they fill their box (Figma may need a fraction more than the browser, and
 //     would wrap inside a word), and keep the box where it has room;
 //   - borders → strokes inside (per-side weights when the sides differ), a ring → the stroke the probe read; radius;
@@ -193,9 +193,12 @@ const SAMPLES = 3;
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 /** Floored to 0.01: a wrapping row's cells and gaps must add up to no more than the row's width. */
 const f2 = (n: number): number => Math.floor(n * 100 + 1e-6) / 100;
-/** What Figma can need for a line beyond the browser, px (measured live over fonts, sizes and widths). Much more would let a
- *  line take the next word. */
-const SPARE = 0.5;
+/** What a box gets beyond the width the page wrapped its text in, px, when a line fills it. Figma measures a line a little
+ *  wider or narrower than the browser: with none a full line is broken too early, with more another takes the next word.
+ *  Measured live on 20 long texts (5 fonts, 4 widths): 5 broke elsewhere with none, 1 with this, 3 with 0.5. */
+const SPARE = 0.25;
+/** …and when the box is exactly its widest line, so that the page's own room is not known: that line must fit at least. */
+const SPARE_TIGHT = 0.5;
 const near = (a: number, b: number, tol = 1): boolean => Math.abs(a - b) <= tol;
 const sameBox = (a: CapRect, b: CapRect): boolean => near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
 const isEl = (n: CapEl | CapText): n is CapEl => n.kind === "el";
@@ -322,10 +325,10 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     const placed = !inFlex && /^\s/.test(t.text);
     const hug = tight || (single && !fill && (own || placed || !aligned(t.font) || box.w <= t.rect.w + 1));
     // lines the page wrapped, the longest one filling the box: Figma can need a little more for that one than the browser and
-    // would break it (seen live), so the box gets SPARE more. The lines stay where text-align puts them: the box grows on the
+    // would break it (seen live), so the box gets a little more. The lines stay where text-align puts them: the box grows on the
     // side they leave open, on both when they are centred. In a flow the box keeps its width.
     const full = t.lines > 1 && !t.unwrapped && !inFlex && near(box.w, t.rect.w);
-    const spare = full ? Math.max(0, t.rect.w - box.w) + SPARE : 0, align = alignOf(t.font);
+    const spare = full ? Math.max(0, t.rect.w - box.w) + (box.w - t.rect.w > 0.02 ? SPARE : SPARE_TIGHT) : 0, align = alignOf(t.font);
     const w = hug ? t.rect.w : box.w + spare;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
