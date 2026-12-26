@@ -164,7 +164,8 @@ elements), when the design is indented by another amount, and when a later line 
 The spaces a line of preformatted text ends with are left out as well, also those that hang where the page wraps a line. They
 count in two cases. An underline or strikethrough shows under them, so a page whose underline is longer than the
 design's has a `width` row. And a design text that hugs its width and ends a line with spaces has them in its box, so the
-page's are measured with it. A background under them belongs to its own layer, whose box is compared.
+page's are measured with it. A background or a border under them belongs to its own layer, whose box is compared: a
+`border-bottom` that stands in for a text's underline and runs on under the spaces has no `width` row, so look at it by eye.
 
 ## Text: extra characters, and the font it is drawn with
 
