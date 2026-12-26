@@ -42,6 +42,8 @@ import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDo
 
 /** A patch op whose node, fonts and names all resolved. */
 export interface PatchTarget {
+  /** a re-send's text: called once its box is resized, which changes its width and not its place (tree.ts standing) */
+  resized?: () => void;
   node: SceneNode;
   /** the node's name as the batch resolved it: what an error says of it once it is removed (Figma then reads no field
    *  of it but `id`, `removed` and `type`) */
@@ -931,6 +933,7 @@ async function setFields(t: PatchTarget, consent: () => void, kept?: Restore): P
     if (fixable && box.w !== undefined) setF(n, "layoutSizingHorizontal", "FIXED");
     if (fixable && box.h !== undefined) setF(n, "layoutSizingVertical", "FIXED");
     n.resize(box.w !== undefined ? box.w : n.width, box.h !== undefined ? box.h : n.height);
+    if (t.resized) t.resized();
   }
   for (const [axis, field] of [["widthMode", "layoutSizingHorizontal"], ["heightMode", "layoutSizingVertical"]] as const) {
     const m = set[axis];

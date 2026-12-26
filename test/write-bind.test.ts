@@ -766,6 +766,14 @@ void (async () => {
       const styled = await send("k:words", [hug("Mid", "Both change", "center", { styles: { text: "Heading/H1" }, font: {} }), ...all("Both change", { size: 12 }).slice(1)]);
       check(`…and one that gives it a text style (${JSON.stringify([styled.error, styled.warnings, at("Mid")])})`, styled.ok && at("Mid") === "50,5");
 
+      // the read writes a hugging text's size too: a box that changes with the words
+      const boxed = (text: string, w: number): TreeNodeSpec[] => (["center", "right"] as const).map((al) => hug("Boxed " + al, text, al, { box: { w, h: 20 } }));
+      await send("k:boxed", boxed("abcd", 32));
+      for (const [text, w] of [["abcdefgh", 66], ["abcdefgh", 200], ["ab", 15]] as const) {
+        const r = await send("k:boxed", boxed(text, w));
+        check(`a hugging text sent again with other words and box ${w} keeps its place (${JSON.stringify([r.error, at("Boxed center"), at("Boxed right")])})`, r.ok && at("Boxed center") === "50,5" && at("Boxed right") === "50,5");
+      }
+
       // moved by hand: it keeps the place it has always kept, its middle, and only on the axis that was moved
       const before = await send("k:hand", [hug("Hand", "abcd", "center"), hug("Down", "abcd", "center")]);
       set("Hand", { x: 120 }); set("Down", { y: 90 });

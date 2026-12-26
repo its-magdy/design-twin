@@ -420,6 +420,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     fields.resize = (w: number, h: number) => {
       if (trap.has("resize")) throw new Error("in Figma: cannot resize to " + w + "×" + h);
       fields.width = w; fields.height = h;
+      if (opts.grows && type === "TEXT") fields.textAutoResize = "NONE"; // a resize fixes the box, as in Figma
       if (isNode(fields.boundVariables)) { const b = { ...fields.boundVariables }; delete b.width; delete b.height; fields.boundVariables = b; }
     };
     // A section is sized only without constraints (it has no resize of its own in older typings), at least 0.01 a side.

@@ -12559,6 +12559,7 @@
       if (fixable && box.w !== void 0) setF(n, "layoutSizingHorizontal", "FIXED");
       if (fixable && box.h !== void 0) setF(n, "layoutSizingVertical", "FIXED");
       n.resize(box.w !== void 0 ? box.w : n.width, box.h !== void 0 ? box.h : n.height);
+      if (t.resized) t.resized();
     }
     for (const [axis, field2] of [["widthMode", "layoutSizingHorizontal"], ["heightMode", "layoutSizingVertical"]]) {
       const m = set[axis];
@@ -18011,6 +18012,7 @@
       }
       if (p) {
         consent2();
+        p.resized = moved;
         await applyPatch(p, consent2, allowed2, changes);
       }
       stillInDocument(up.ref);

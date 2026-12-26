@@ -897,7 +897,7 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); asLeft(up.ref); }
     // The font before the patch: a text style the patch sets replaces it.
     if (up.font && up.ref.type === "TEXT") { consent(); await applyFont(up.ref, up.font.from, up.font.to, consent, changes); stillInDocument(up.ref); moved(); }
-    if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
+    if (p) { consent(); p.resized = moved; await applyPatch(p, consent, allowed, changes); }
     stillInDocument(up.ref);
     // A text its new words or font moved (tree.ts standing) goes back to its spec's place with the fields that changed.
     const after = up.extras.concat(moved().filter((k) => up.extras.indexOf(k) < 0));
