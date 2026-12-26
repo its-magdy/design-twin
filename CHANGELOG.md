@@ -506,6 +506,9 @@ list of merged PRs.
   drawn were read as one text, so `derived-mode-contrast` said nothing when one of them fails in a mode nobody drew. And a
   variable hidden under an opaque solid is no longer reported as a failing pair, also in a text with a single format: the
   variable on top is judged instead. Pull again with the updated Figma plugin, so that each part names its variable.
+- `dtwin serve` names the port it holds when it says how long it stays up. It said 8787 with `FIGMA_BRIDGE_PORT` set to
+  another port too. `dtwin init --mcp` goes by `FIGMA_BRIDGE_PORT` as well, and says that Claude Code has to be started
+  with it for the MCP server to use that port.
 
 ## [0.3.1] - 2026-12-22
 
