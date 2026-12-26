@@ -2,6 +2,7 @@
 // node's own `font` is its FIRST run's (figma-plugin/src/text.ts), so its colour says nothing about the rest.
 import { compositeOver, formatHex, parseHex } from "./color.ts";
 import type { Rgba } from "./color.ts";
+import { ifDefined } from "../bridge/src/json-util.ts";
 import type { FontSpec, IrNode, Paint, TextRun, TokenMap } from "./types.ts";
 
 /** One part of a text that shows: its words, its font, and how it is painted. */
@@ -52,6 +53,26 @@ export function drawnRuns(n: IrNode): DrawnRun[] {
     out.push({ text: r.text, font, ...paint, key: paint.byEye ? JSON.stringify(r.fills) : paint.solids.map(formatHex).join() });
   }
   return out;
+}
+
+/** Whether a paint, as the export states it, leaves nothing to see. */
+const isClear = (p: Paint): boolean => !p || p.visible === false || p.opacity === 0 ||
+  (p.type === "solid" ? parseHex(p.color)?.a === 0 : p.type === "gradient" && Array.isArray(p.stops) && p.stops.length > 0 && p.stops.every((s) => parseHex(s?.color)?.a === 0));
+
+/** Why no part of a text shows, whatever its layers' opacity: "blank" (only spaces, or no words), "clear" (the rest is fully
+ *  transparent). null when a part shows, or when the export does not say. */
+export function unseenText(n: IrNode): "blank" | "clear" | null {
+  const layer = Array.isArray(n.fills) ? n.fills : [];
+  const runs: Array<Partial<TextRun>> = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ ...ifDefined("text", n.text), ...ifDefined("font", n.font) }];
+  const worded = runs.filter((r) => typeof r?.text !== "string" || !BLANK.test(r.text));
+  const clear = (r: Partial<TextRun>): boolean => {
+    const color = r?.font?.color;
+    // Paints on the layer only are the text's when its colour is one of theirs, else they are left over (as in the audit).
+    const solids = layer.filter((p) => p?.type === "solid");
+    const stack = Array.isArray(r?.fills) && r.fills.length ? r.fills : (solids.length ? solids.some((p) => p.color === color) : color === undefined) ? layer : [];
+    return stack.length ? stack.every(isClear) : parseHex(color)?.a === 0;
+  };
+  return !worded.length ? "blank" : worded.every(clear) ? "clear" : null;
 }
 
 /** The runs of a text painted in several ways; null when what shows is all painted alike (judge it as one text). A part whose
