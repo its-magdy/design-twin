@@ -406,10 +406,11 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
     variables: [
       { name: "bg", type: "COLOR" as const, collection: "Theme", values: { Light: "#ffffff", Dark: "#000000" }, extensions: night("Brand") },
       { name: "edge", type: "COLOR" as const, collection: "Base", values: { M: "#111111" }, extensions: night("Trim") },
+      { name: "haze", type: "COLOR" as const, collection: "Base", values: { M: { composed: { color: { aliasOf: "edge" }, opacity: 50 } } } },
     ],
   })));
   check(`toCSS back: the values brand modes inherit add no mode, and nothing is said of them (${JSON.stringify(res(branded).partly)})`,
-    same(rowOf(branded, "edge"), ["edge", "color", "#111111", "#ff0000"]) && !partOf(branded, "edge") && !/not read/.test(partOf(branded, "bg")));
+    same(rowOf(branded, "edge"), ["edge", "color", "#111111", "#ff0000"]) && same(tables(branded).find((t) => t.collection === "Tokens (theme-trim)")?.modes, ["Default", "Sunny"]) && !partOf(branded, "edge") && !/not read/.test(partOf(branded, "bg")));
   // A file someone wrote is read as it stands.
   const hand = ':root { --a: #fff; --b: var(--a) } :root, [data-theme="light"], [data-theme="brand"] { --c: #eee } [data-theme="dark"] { --a: #000; --b: var(--a) } @scope (.card) { .x { --b: var(--a) } }';
   check("a hand-written alias a theme repeats keeps its modes, a second default name is a mode, and @scope is said",

@@ -60,7 +60,9 @@ list of merged PRs.
 - In `tokens.css` and `theme.css`, a section in a brand mode that does not override a variable no longer keeps the
   override of a brand section around it. It has the value it inherits from the parent collection, in the mode that
   collection is in there. When the parent has modes too, this needs a browser with `@scope`, and an older one shows the
-  value as before. Files without brand modes do not change. Run `tokens` again to get the fix.
+  value as before. A brand that inherits a variable through more than three other brands stays as it was, with a
+  warning. Files without brand modes do not change. Run `tokens` again to get the fix. `seedTokens` reads the new files
+  back as before.
 - `seedTokens` still reads those files back, but the base mode has its own name (`Light`), not `Default`. If you seeded
   an earlier `tokens.css` into a file, rename that collection's `Default` mode before you seed the new one. A token
   that one brand sets to its base value and another changes goes into the table of the one that changes it. The files

@@ -1225,7 +1225,7 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   // it: its value is one the token has in a block that is. In a file someone wrote, each is taken as
   // it stands: there a theme that repeats a value may be one still to be filled in.
   const generated = text.includes(CSS_MODES_NOTE);
-  const isVar = (value: string): boolean => /^var\(/i.test(value);
+  const isVar = (value: string): boolean => /^(?:var\(|color-mix\(in srgb, .*\bvar\()/i.test(value); // an alias, or one with an opacity
   const isRepeat = (skipped: string | null): boolean => /^(?:@scope\b|':where\()/i.test(skipped ?? "");
   const realModes = new Map<string, Set<string>>();
   if (generated) for (const n of byName.values()) {

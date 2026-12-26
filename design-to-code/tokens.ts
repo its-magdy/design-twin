@@ -774,7 +774,9 @@ interface ModeScopePlan {
   /** the extended collections' values `v` gets a line for: not those of a brand the export does not list, which would
    *  land under the selector of the one it does list by that name */
   overridesOf: (v: Variable) => ReturnType<typeof extensionOverrides>;
-  /** the extended collections `v` has values in, overridden or inherited; `via`: those between one and `v`'s collection */
+  /** the extended collections `v` has values in, overridden or inherited; `via`: those between one and `v`'s collection,
+   *  from the nearest that overrides `v` on (one that does not passes on what its own parent has). Without those that
+   *  inherit through more than MAX_VIA, which a warning names. */
   brandsOver: (v: Variable) => Array<{ group: string; modes: readonly string[]; via: readonly string[] }>;
   groupOf: (v: Variable) => string;
   scope: (group: string, mode: string) => ModeScope;
@@ -785,6 +787,9 @@ interface ModeScopePlan {
   defaultScopes: (group: string, mode: string) => ModeScope[];
   warnings: string[];
 }
+// A brand's rules double with each brand it inherits a variable through (themeBlocks' placesOf). Past this many it gets
+// none, and a section in it keeps the value of the section around it.
+const MAX_VIA = 3;
 // Which collection a variable belongs to. Variables carry only the collection NAME, and real exports have
 // two collections of one name (a single-mode "Spacing" and a Desktop/Tablet/Mobile "Spacing"): among
 // same-named collections, the one declaring every mode the variable has values for.
@@ -913,10 +918,24 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
     const [group = "", ...via] = [...chain].map((x) => groupIds.get(x) ?? "");
     return { group, modes: c.modes || [], via, root: up && up.extended !== true ? groupIds.get(up) : undefined };
   });
-  const brandsOver: ModeScopePlan["brandsOver"] = (v) => {
+  const heirsOf = (v: Variable): typeof lineages => {
     const g = groupOf(v), views = new Set((v.extensions || []).filter((e) => brands.listed(e)).map((e) => groupOf(extensionRow(v, e))));
-    return lineages.filter((l) => (l.root === undefined ? views.has(l.group) : l.root === g));
+    const overriding = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension))));
+    return lineages.filter((l) => (l.root === undefined ? views.has(l.group) : l.root === g)).map((l) => {
+      const nearest = l.via.findIndex((b) => overriding.has(b));
+      return { ...l, via: nearest < 0 ? [] : l.via.slice(nearest) };
+    });
   };
+  const brandsOver: ModeScopePlan["brandsOver"] = (v) => heirsOf(v).filter((l) => l.via.length <= MAX_VIA);
+  const tooDeep = new Map<string, number>(); // such a brand -> how many variables it has no rule for
+  for (const v of vars) {
+    if (!segs(v.name).length || !emitted(v) || !overridesOf(v).length) continue;
+    const own = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension)) + "\u0000" + o.mode));
+    for (const l of heirsOf(v)) if (l.via.length > MAX_VIA && l.modes.some((m) => !own.has(l.group + "\u0000" + m))) tooDeep.set(l.group, (tooDeep.get(l.group) ?? 0) + 1);
+  }
+  for (const [g, n] of tooDeep) {
+    warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
+  }
   return { groupOf, overridesOf, brandsOver, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
 

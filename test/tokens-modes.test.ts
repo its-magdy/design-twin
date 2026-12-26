@@ -68,6 +68,14 @@ const sunny = ds([coll("Base", ["Mode 1"]), brandOf("Brand", "Base")], [
   const big = toCSS(ds([coll("Theme", LD), ...names.map((n) => brandOf(n, "Theme"))], Array.from({ length: many }, (_x, i) =>
     colour("v" + i, "Theme", { Light: "#ffffff", Dark: "#000000" }, { extensions: [over(names[i % 12] ?? "", { [SN[i % 2] ?? ""]: "#ff0000" })] }))));
   check("many brands: the inherited values share one rule for each mode of the parent", big.split(":where(").length === 3 && big.split("\n").filter((l) => /^ +--v/.test(l)).length === many * 6);
+  // Brands of brands: one that overrides nothing costs nothing, and a chain too long for the rules is said, not written.
+  const chainOf = (n: number, used: (i: number) => boolean): TokensDoc => ds([coll("Theme", LD), ...Array.from({ length: n }, (_x, i) => brandOf("B" + i, i ? "B" + (i - 1) : "Theme"))], [
+    colour("bg", "Theme", { Light: "#ffffff", Dark: "#000000" }, { extensions: Array.from({ length: n }, (_x, i) => i).filter(used).map((i) => over("B" + i, { Sunny: "#ff000" + i })) })]);
+  const deep = (d: TokensDoc): string[] => lintTokens(d).filter((w) => w.includes("inherits 1 variable(s) through more than 3 other extended collections"));
+  const idle = toCSS(chainOf(8, (i) => i === 7)), dense = toCSS(chainOf(8, () => true));
+  check(`a chain of brands that override nothing shares the parent's rules (${idle.length})`, idle.split(":where(").length === 3 && !deep(chainOf(8, (i) => i === 7)).length);
+  check(`a chain where each brand overrides stops at 3, and a warning names each brand past it (${dense.length}; ${deep(chainOf(8, () => true)).length})`,
+    dense.length < 40_000 && deep(chainOf(8, () => true)).map((w) => w.slice(20, 24)).join() === "'B4','B5','B6','B7'" && !deep(chainOf(4, () => true)).length);
 }
 
 // ---- in the browser
@@ -167,7 +175,7 @@ async function random(read: Read): Promise<void> {
     const vars = Array.from({ length: 7 }, (_x, i) => { const c = cols[int(3)] ?? coll("One", LD); return colour("v" + i, c.name, values(i, c.modes ?? [])); });
     const extended = cols[int(3)]?.name ?? "";
     // Two brands of one collection, and a brand of the first; `via` is what a brand inherits through.
-    const brands = [{ name: "Brand", via: [] }, { name: "Beta", via: [] }, { name: "Child", via: ["Brand"] }].slice(0, 1 + int(3));
+    const brands = [{ name: "Brand", via: [] }, { name: "Beta", via: [] }, { name: "Child", via: ["Brand"] }, { name: "Small", via: ["Child", "Brand"] }].slice(0, 1 + int(4));
     vars.forEach((v, i) => {
       if (v.collection === extended && int(2)) v.extensions = brands.filter(() => int(3) > 0).map((b) => over(b.name, values(i, [["S", "T"], ["S"], ["T"], []][int(4)] ?? [])));
     });

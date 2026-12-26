@@ -2892,6 +2892,7 @@ function cssPlan(designSystem) {
     (v) => cssVarName(v.name) === "--" + segs(v.name).join("-")
   );
 }
+var MAX_VIA = 3;
 function collectionOf(v, collections) {
   const named = collections.filter((c) => c.name === v.collection);
   if (named.length <= 1) return named[0];
@@ -3001,10 +3002,24 @@ function planModeScopes(designSystem) {
     const [group = "", ...via] = [...chain].map((x) => groupIds.get(x) ?? "");
     return { group, modes: c.modes || [], via, root: up && up.extended !== true ? groupIds.get(up) : void 0 };
   });
-  const brandsOver = (v) => {
+  const heirsOf = (v) => {
     const g = groupOf(v), views = new Set((v.extensions || []).filter((e) => brands.listed(e)).map((e) => groupOf(extensionRow(v, e))));
-    return lineages.filter((l) => l.root === void 0 ? views.has(l.group) : l.root === g);
+    const overriding = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension))));
+    return lineages.filter((l) => l.root === void 0 ? views.has(l.group) : l.root === g).map((l) => {
+      const nearest = l.via.findIndex((b) => overriding.has(b));
+      return { ...l, via: nearest < 0 ? [] : l.via.slice(nearest) };
+    });
   };
+  const brandsOver = (v) => heirsOf(v).filter((l) => l.via.length <= MAX_VIA);
+  const tooDeep = /* @__PURE__ */ new Map();
+  for (const v of vars) {
+    if (!segs(v.name).length || !emitted(v) || !overridesOf(v).length) continue;
+    const own = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension)) + "\0" + o.mode));
+    for (const l of heirsOf(v)) if (l.via.length > MAX_VIA && l.modes.some((m) => !own.has(l.group + "\0" + m))) tooDeep.set(l.group, (tooDeep.get(l.group) ?? 0) + 1);
+  }
+  for (const [g, n] of tooDeep) {
+    warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
+  }
   return { groupOf, overridesOf, brandsOver, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
 var ROOT = { css: ":root", rank: -1, group: null };
