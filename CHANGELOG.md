@@ -390,7 +390,8 @@ list of merged PRs.
     again to get it. Lines that the page starts with the same spaces are the same text as the design's lines
     without them: their x is compared.
   - Preformatted text that ends with spaces, or that the page wraps after a space, is measured up to its last letter. The
-    spaces gave it a wrong width. They still count where the page draws an underline under them, which Figma does not. (#480)
+    spaces gave it a wrong width. They still count where the page draws an underline under them, which Figma does not. A no-break space or a tab counts
+    where a text that hugs its width ends with one, as in Figma. (#480)
   - Of several solid fills, the colour they show together is expected, not the bottom one. Run `--expect` again to get it.
   - An icon's colour is no longer read from a shape inside its `<mask>` or `<clipPath>`.
   - A stroke or fill the design has fully transparent (`#00000000`) matches a transparent one on the page.
