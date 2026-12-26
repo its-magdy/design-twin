@@ -47,6 +47,8 @@ list of merged PRs.
 
 ### Fixed
 
+- Re-sending a design by key counts each layer it removes once. When one removed layer was moved into another while the
+  write ran, `removed` in the reply was too high. The right layers were removed. Update the Figma plugin.
 - The Stop hook's "declared nowhere" warning no longer names a colour token that is declared in a source folder called
   `design` (`src/design/theme.css`) or in a Sass, Less or Stylus file. It read only `.css` files, and skipped every folder
   with that name. Design Twin's own `design/` is still left out, and so is the one of another project in the same
@@ -77,7 +79,10 @@ list of merged PRs.
 - On macOS, an MCP server started without `TMPDIR` (many MCP clients pass on only a few variables) now finds the
   `dtwin serve` a terminal started. When the port is in use and no daemon is found, the error now says which socket was
   looked for, and that a different `TMPDIR` or `XDG_RUNTIME_DIR` hides one.
-- The audit no longer misses two kinds of hard-to-read text:
+- The audit no longer misses three kinds of hard-to-read text:
+  - Semi Bold and Demi Bold text of 18.66 to 24px was judged as large bold text, so a contrast of 3:1 was enough. WCAG
+    counts text of that size as large only when it is bold (700 or more), so it now needs 4.5:1. A variable font goes by
+    its weight number, not by its style name. Bold and heavier text still needs 3:1.
   - A text in one colour with parts of different sizes is judged at its strictest part, not at its first. `#888888` on
     white with a 32px part and a 14px part is now reported, and the message quotes the small part.
   - A whole text painted with a gradient or an image gets "check by eye" (`contrast-manual`), as a part painted that way
@@ -245,6 +250,8 @@ list of merged PRs.
   brands with the same name changes. It compares such brands by key and names the one that changed, as in
   `Brand (key 1a2b3c4d…) / Sun: 5 → 6`. It also no longer lists a change when only the order of the two brands differs.
   Reports for brands with different names do not change.
+- The change report prints a token value that only one side has as `Dark: 9 → —`, not `Dark: 9 → undefined`, when a mode
+  or a brand's override was added or removed. A component or style that has no key or id shows `—` too.
 - A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
   first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
   result carries the same lines in `wrote.warnings`.
