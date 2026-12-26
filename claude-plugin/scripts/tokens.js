@@ -3018,7 +3018,7 @@ function planModeScopes(designSystem) {
     for (const l of heirsOf(v)) if (l.via.length > MAX_VIA && l.modes.some((m) => !own.has(l.group + "\0" + m))) tooDeep.set(l.group, (tooDeep.get(l.group) ?? 0) + 1);
   }
   for (const [g, n] of tooDeep) {
-    warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
+    warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' ([${attrOf.get(g) ?? "data-theme"}]) inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
   }
   return { groupOf, overridesOf, brandsOver, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }

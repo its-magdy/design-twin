@@ -62,7 +62,7 @@ list of merged PRs.
   collection is in there. When the parent has modes too, this needs a browser with `@scope`, and an older one shows the
   value as before. A brand that inherits a variable through more than three other brands stays as it was, with a
   warning. Files without brand modes do not change. Run `tokens` again to get the fix. `seedTokens` reads the new files
-  back as before.
+  back as before, but a large set with brands of brands can now pass its limit of 20,000 declarations.
 - `seedTokens` still reads those files back, but the base mode has its own name (`Light`), not `Default`. If you seeded
   an earlier `tokens.css` into a file, rename that collection's `Default` mode before you seed the new one. A token
   that one brand sets to its base value and another changes goes into the table of the one that changes it. The files
