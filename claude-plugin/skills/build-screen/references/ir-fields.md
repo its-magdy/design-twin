@@ -417,7 +417,8 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   `fills[i]`: `evenodd` keeps a hole open, `none` is not filled; absent = all `nonzero`) — the SVG export **failed and there
   is NO asset file**. Render the paths in a `0 0 w h` space. This is the one case where you write paths.
 - **`assetSkipped`** — the graphic exists in Figma but wasn't exported. `true`: a `--no-assets` run.
-  A graphic that draws nothing (no width or height, no visible paint) has no mark in a screen's tree.
+  A graphic that draws nothing (no width or height, no visible paint) has no mark in a screen's tree, and neither has a
+  shown icon frame at 0% opacity, its own or a parent's.
   `"hidden"`: the graphic is hidden itself or under a hidden ancestor (check the ancestors' `hidden` —
   most such graphics carry no flag of their own), so the plugin did not render it (a conditional state's
   icon). When the bridge found a visible twin (same component and parent variants, same variable

@@ -143,8 +143,8 @@ figma.ui.onmessage = async (raw: unknown) => {
     case "get-identity": {
       // Who is this file? The UI iframe asks on every socket open so it can announce itself to the
       // bridge, which routes commands per file. It has to ask US because `figma.*` exists only on the
-      // main thread — the iframe has no access to the document at all. From then on a rename is
-      // announced too (announce.ts).
+      // main thread — the iframe has no access to the document at all. From then on a rename, and
+      // another page opened, is announced too (announce.ts).
       await announceIdentity();
       break;
     }

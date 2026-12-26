@@ -336,9 +336,11 @@ console.log("OPTS=" + (process.env.BUN_OPTIONS ?? "<unset>") + " DOTENV=" + r.st
   const wf = read(path.join(testDir, "..", ".github", "workflows", "test.yml"));
   const inc = /^( *)include:\n((?:(?:\1 +.*|[ \t]*)\n)*)/m.exec(wf)?.[2] ?? "";
   const legs = inc.split(/^\s*- (?=leg:)/m).slice(1).map((l) => ({
+    leg: /^leg: (.+)$/m.exec(l)?.[1]?.trim(),
     bun: /^\s*bun: (.+)$/m.exec(l)?.[1]?.trim(),
     node: /^\s*node: (.+)$/m.exec(l)?.[1]?.trim(),
     os: /^\s*os: (.+)$/m.exec(l)?.[1]?.trim(),
+    timeout: /^\s*timeout: (.+)$/m.exec(l)?.[1]?.trim(),
     allowFailure: /^\s*allow-failure: true\s*$/m.test(l),
     suites: (/^\s*suites: (.+)$/m.exec(l)?.[1] ?? "").trim().split(/\s+/).filter(Boolean),
   }));
@@ -358,6 +360,8 @@ console.log("OPTS=" + (process.env.BUN_OPTIONS ?? "<unset>") + " DOTENV=" + r.st
     && /^ {4}runs-on: \$\{\{ matrix\.os \|\| 'ubuntu-24\.04' \}\}$/m.test(wf));
   check("[ci] every leg blocks: none is `allow-failure` and the workflow has no continue-on-error (a failed continue-on-error job is a success to `needs`)",
     legs.every((l) => !l.allowFailure) && !/continue-on-error/.test(wf));
+  check("[ci] a leg ends after 20 min, only fast-windows after 25 (a hung suite must not hold the job for the 6 h default)",
+    /^ {4}timeout-minutes: \$\{\{ matrix\.timeout \|\| 20 \}\}$/m.test(wf) && legs.filter((l) => l.timeout !== undefined).map((l) => `${l.leg}:${l.timeout}`).join(",") === "fast-windows:25");
 
   const mirror = path.join(tmp, "mirror");
   fs.mkdirSync(mirror);

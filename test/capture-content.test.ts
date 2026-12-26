@@ -216,20 +216,20 @@ async function cases(browser: Browser): Promise<void> {
       // 20px/24px monospace, in a section with the style: [what, its content, its style, each text as [text, y, height]]
       const block = "<div>Head</div>", icon = `<svg width="20" height="24" style="vertical-align:top"></svg>`;
       const rows: Array<[string, string, string, Array<[string, number, number]>]> = [
-        ["preformatted, below a block", `${block}one\n  two\nthree`, "white-space:pre", [["Head", 0, 24], ["one\ntwo\nthree", 24, 72]]],
-        ["…above one", `one\n  two\nthree${block}`, "white-space:pre", [["one\ntwo\nthree", 0, 72], ["Head", 72, 24]]],
-        ["…wrapping (pre-wrap)", `${block}one\n  two\nthree`, "white-space:pre-wrap", [["Head", 0, 24], ["one\ntwo\nthree", 24, 72]]],
+        ["preformatted, below a block", `${block}one\n  two\nthree`, "white-space:pre", [["Head", 0, 24], ["one\n  two\nthree", 24, 72]]],
+        ["…above one", `one\n  two\nthree${block}`, "white-space:pre", [["one\n  two\nthree", 0, 72], ["Head", 72, 24]]],
+        ["…wrapping (pre-wrap)", `${block}one\n  two\nthree`, "white-space:pre-wrap", [["Head", 0, 24], ["one\n  two\nthree", 24, 72]]],
         ["…its spaces dropped (pre-line)", `${block}one\n  two\nthree`, "white-space:pre-line", [["Head", 0, 24], ["one\ntwo\nthree", 24, 72]]],
-        ["…break-spaces", `${block}one\n  two\nthree`, "white-space:break-spaces", [["Head", 0, 24], ["one\ntwo\nthree", 24, 72]]],
+        ["…break-spaces", `${block}one\n  two\nthree`, "white-space:break-spaces", [["Head", 0, 24], ["one\n  two\nthree", 24, 72]]],
         ["…preserve-breaks", `${block}one\n  two\nthree`, "white-space-collapse:preserve-breaks;text-wrap:nowrap", [["Head", 0, 24], ["one\ntwo\nthree", 24, 72]]],
         ["…with an empty line", `${block}one\n\ntwo`, "white-space:pre", [["Head", 0, 24], ["one\n\ntwo", 24, 72]]],
-        ["…with a line of spaces", `${block}one\n   \ntwo`, "white-space:pre", [["Head", 0, 24], ["one\n\ntwo", 24, 72]]],
+        ["…with a line of spaces", `${block}one\n   \ntwo`, "white-space:pre", [["Head", 0, 24], ["one\n   \ntwo", 24, 72]]],
         ["…with a <br> and a newline", `${block}one<br>two\nthree`, "white-space:pre", [["Head", 0, 24], ["one\ntwo\nthree", 24, 72]]],
         ["…between and inside inline elements", `${block}<b>one</b>\n<i>two\nthree</i>`, "white-space:pre", [["Head", 0, 24], ["one\ntwo\nthree", 24, 72]]],
         ["…in an inline element of its own", `${block}one\nmore <span style="white-space:pre">two\nthree</span>`, "", [["Head", 0, 24], ["one more two\nthree", 24, 48]]],
-        ["…beside an icon", `${icon}one\n    two`, "white-space:pre", [["one\ntwo", 0, 48]]],
+        ["…beside an icon", `${icon}one\n    two`, "white-space:pre", [["one", 0, 24], ["    two", 24, 24]]],
         ["…beside an icon, back under it", `${icon}one\ntwo\nthree`, "white-space:pre", [["one", 0, 24], ["two\nthree", 24, 48]]],
-        ["…the line back under it indented by less than the icon", `${icon}one\n two\n three`, "white-space:pre", [["one", 0, 24], ["two\nthree", 24, 48]]],
+        ["…the line back under it indented by less than the icon", `${icon}one\n two\n three`, "white-space:pre", [["one", 0, 24], [" two\n three", 24, 48]]],
         ["…a line of spaces before that line", `${icon}<b>one</b>\n   \n<i>two</i>`, "white-space:pre", [["one", 0, 24], ["two", 48, 24]]],
         ["…a part of it hidden, no block", `one\ntwo<span style="opacity:0">gone</span>`, "white-space:pre", [["one\ntwo", 0, 48]]],
         // no line more than the page draws
@@ -247,11 +247,74 @@ async function cases(browser: Browser): Promise<void> {
       }
       // (its letters: 33 to 36 px by the system's monospace font; the icon with them: 20 more)
       const one = all(r).filter((q) => q.n.text === "one" && q.x !== null);
-      check(`a first line beside the icon starts after it, as wide as its letters (${JSON.stringify(one.map((q) => [q.x, q.n.box?.w]))})`, one.length === 3 && one.every((q) => near(q.x ?? undefined, 20, 1) && (q.n.box?.w ?? 99) < 45));
+      check(`a first line beside the icon starts after it, as wide as its letters (${JSON.stringify(one.map((q) => [q.x, q.n.box?.w]))})`, one.length === 4 && one.every((q) => near(q.x ?? undefined, 20, 1) && (q.n.box?.w ?? 99) < 45));
       // its box is its longest line's width: Figma must not wrap that line, however long the text
       const log = Array.from({ length: 200 }, (_, i) => `line ${i} of a log`).join("\n");
       const l = await capture(`<pre style="margin:0">${block}${log}</pre>`);
       check("a long preformatted text below a block hugs its lines", text(l, log)?.n.autoResize === "width_and_height");
+    }
+
+    console.log("spaces of preformatted text:");
+    {
+      // 20px/24px monospace, in a 300px section with the style: [what, its content, its style, each text as [text, x, y, the
+      // characters its longest line is wide, height]]; x in characters too, after `+` px (the font's width is the machine's)
+      const block = "<div>Head</div>", icon = `<svg width="20" height="24" style="vertical-align:top"></svg>`, tall = `<svg width="20" height="72" style="float:left"></svg>`;
+      type Want = [string, number, number, number, number, number?];
+      const head: Want = ["Head", 0, 0, 4, 24];
+      const rows: Array<[string, string, string, Want[]]> = [
+        ["indented lines and a gap in one", "one\n  two\na   b", "white-space:pre", [["one\n  two\na   b", 0, 0, 5, 72]]],
+        ["the first line's own spaces are counted once", "    one\ntwo", "white-space:pre", [["    one\ntwo", 0, 0, 7, 48]]],
+        ["…of one line", "    one", "white-space:pre", [["    one", 0, 0, 7, 24]]],
+        ["…below a block", `${block}\n    one\ntwo`, "white-space:pre", [head, ["    one\ntwo", 0, 48, 7, 48]]],
+        ["…before an inline element", `${block}  <b style="font-weight:400">one</b>\ntwo`, "white-space:pre", [head, ["  one\ntwo", 0, 24, 5, 48]]],
+        ["empty lines before the first are left out, not its spaces", "\n   \n  one\ntwo", "white-space:pre-wrap", [["  one\ntwo", 0, 48, 5, 48]]],
+        ["white space at the end is left out (its line is in the element's box)", "one\n  two  \n  ", "white-space:pre", [["one\n  two", 0, 0, 5, 72]]],
+        ["a part of it hidden", `  one\n  two<span style="opacity:0">gone</span>`, "white-space:pre", [["  one\n  two", 0, 0, 5, 48]]],
+        ["non-breaking spaces, below a block", `${block}one\n&nbsp;&nbsp;two`, "white-space:pre", [head, ["one\n\u00a0\u00a0two", 0, 24, 5, 48]]],
+        ["a tab is the spaces to its next stop", "\tone\nab\ttwo", "white-space:pre", [["        one\nab      two", 0, 0, 11, 48]]],
+        ["…its tab-size", `${block}\tone\nab\ttwo`, "white-space:pre;tab-size:4", [head, ["    one\nab  two", 0, 24, 7, 48]]],
+        ["beside an icon: the gap is not the text's", `${icon}  one`, "white-space:pre", [["one", 2, 0, 3, 24, 20]]],
+        ["…a tab too: it ends at the line's own stop", `${icon}\tone`, "white-space:pre", [["one", 8, 0, 3, 24]]],
+        ["…the lines under it start at the edge, with their spaces", `${icon}one\n    two\n  three`, "white-space:pre", [["one", 0, 0, 3, 24, 20], ["    two\n  three", 0, 24, 7, 48]]],
+        ["beside a tall float the lines stay one text", `${tall}one\n  two\nthree`, "white-space:pre", [["one\n  two\nthree", 0, 0, 5, 72, 20]]],
+        ["one centred line with its own spaces stays where the page draws it", "  one", "white-space:pre;text-align:center;width:15ch", [["  one", 5, 0, 5, 24]]],
+        ["a line the page wraps after its spaces is one more (pre-wrap)", `${block}a\n    abcdefgh\nb`, "white-space:pre-wrap;width:10ch", [head, ["a\n    abcdefgh\nb", 0, 24, 8, 96]]],
+        // the page draws none of these spaces
+        ["none: pre-line", "  one\n    two  \n  a   b", "white-space:pre-line", [["one\ntwo\na b", 0, 0, 3, 72]]],
+        ["none: pre-line, below a block", `${block}  one\n    two`, "white-space:pre-line", [head, ["one\ntwo", 0, 24, 3, 48]]],
+        ["none: ordinary text", "  one\n    two   a", "", [["one two a", 0, 0, 9, 24]]],
+        ["none: ordinary text below a block", `${block}  one<br>    two   a`, "", [head, ["one\ntwo a", 0, 24, 5, 48]]],
+        ["none: nowrap", `${block}  one\n    two\ta`, "white-space:nowrap", [head, ["one two a", 0, 24, 9, 24]]],
+        ["none: ordinary text in a preformatted one", `one\n  <span style="white-space:normal">two\n   a</span>`, "white-space:pre", [["one\n  two a", 0, 0, 7, 48]]],
+      ];
+      const r = await capture(rows.map(([, html, style], i) => `<section style="position:absolute;left:0;top:${i * 200}px;width:300px;font:20px/24px monospace;${style}">${html}</section>`).join("") +
+        `<section style="position:absolute;left:400px;top:0;font:20px/24px monospace">${"m".repeat(30)}</section>`);
+      const ch = (text(r, "m".repeat(30))?.n.box?.w ?? 0) / 30;
+      check(`(one character is ${ch} px wide)`, ch > 5);
+      for (const [i, [what, , , want]] of rows.entries()) {
+        const got = all(r).flatMap((q) => (q.n.text !== undefined && q.x !== null && q.x < 390 && q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 ? [{ t: q.n.text, x: q.x, y: q.y - i * 200, w: q.n.box?.w, h: q.n.box?.h, hug: q.n.autoResize === "width_and_height" }] : []));
+        // a text that does not hug is as wide as its section, or as its widest line: either way it starts at x
+        check(`${what} (${JSON.stringify(got)})`, got.length === want.length && want.every(([t, x, y, w, h, px = 0], k) => {
+          const g = got[k];
+          return g !== undefined && g.t === t && near(g.x, px + x * ch, 1) && near(g.y, y, 1) && g.h === h && (!g.hug || near(g.w, w * ch, 1));
+        }));
+      }
+    }
+
+    {
+      // the page wraps only spaces that are not in the text (the gap beside the icon, those at its end): its lines hug
+      const r = await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:7.5ch"><svg width="20" height="24" style="vertical-align:top"></svg>  abcdefg\nhi</div>` +
+        `<div style="font:20px/24px monospace;white-space:break-spaces;width:5ch"><div>Head</div>ab\nabcde   </div>`);
+      const hugs = ["abcdefg\nhi", "ab\nabcde"].map((t) => text(r, t)?.n.autoResize);
+      const w = text(await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:10ch"><div>Head</div>a\n    abcdefgh\nb</div>`), "a\n    abcdefgh\nb");
+      const word = text(await capture(`<span style="font:20px/24px monospace">abcdefgh</span>`), "abcdefgh")?.n.box?.w ?? 0;
+      check(`a text the page wraps has half a pixel to spare beside its longest line: Figma would break that one inside its word (${JSON.stringify([w?.n.box?.w, word])})`, w?.n.autoResize === "height" && near(w.n.box?.w, word + 0.5, 0.1));
+      const el = text(await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:8ch">a\n    abcdefgh\nb</div>`), "a\n    abcdefgh\nb");
+      check(`…so has an element as wide as its longest line (${JSON.stringify(el?.n.box)})`, el?.n.autoResize === "height" && near(el.n.box?.w, word + 0.5, 0.1) && el.n.box?.h === 96);
+      const right = await capture(["left", "right"].map((a) => `<div align="${a}" style="font:20px/24px monospace;width:10ch"><div>Head</div>aaaa bbbb ${a}s cc</div>`).join(""));
+      const [lw, rw] = ["left", "right"].map((a) => all(right).find((q) => q.n.text?.includes(`${a}s`))?.n.box?.w ?? 0);
+      check(`…but not where it would move the lines (align="right": ${JSON.stringify([lw, rw])})`, rw !== undefined && lw !== undefined && near(lw - 0.5, 9 * word / 8, 0.1) && near(rw, 9 * word / 8, 0.1));
+      check(`spaces the page wraps outside the text do not make it a wrapped one (${JSON.stringify(hugs)})`, same(hugs, ["width_and_height", "width_and_height"]));
     }
 
     console.log("alignment:");

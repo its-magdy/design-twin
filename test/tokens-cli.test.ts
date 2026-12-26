@@ -361,11 +361,15 @@ console.log("tokens CLI — text tokens stay text and stay inside their declarat
     ["Save!", "Save\\21 "], ["10px !important", "10px \\21 important"], ["\"a!\" b!", "\"a!\" b\\21 "], ["\"a! b", "\\22 a\\21  b"],
     [";url(a[b)", "\\3b url\\28 a\\5b b\\29 "], ["url(a b[)", "url\\28 a b\\5b \\29 "],
     ["\0url(a[b)", "\\0 url\\28 a\\5b b\\29 "], ["!url(a[b)", "\\21 url\\28 a\\5b b\\29 "], ["!url(/a.png)", "\\21 url(/a.png)"],
+    ["var()", "var\\28 \\29 "], ["var(x)", "var\\28 x\\29 "], ["var(-->)", "var\\28 -->\\29 "], ["VAR(--)", "VAR\\28 --\\29 "], ["var(--x y)", "var\\28 --x y\\29 "],
+    ["calc(var(x) * 2)", "calc\\28 var\\28 x\\29  * 2\\29 "], ["var(--x, var(x))", "var\\28 --x, var\\28 x\\29 \\29 "], ["<!--var(x)", "<\\21 --var\\28 x\\29 "],
+    ["var(--x, a!b)", "var(--x, a\\21 b)"], ["var(--a;b)", "var(--a\\3b b)"], ["!var(x)", "\\21 var(x)"], [";var(x)", "\\3b var(x)"],
   ] satisfies [string, string][]) {
     const r = emit(value);
     ok(`text ${JSON.stringify(value)} is escaped, with a warning (got ${r.line})`, r.line === want && warned(r.err));
   }
-  for (const value of ["[full-start] 1fr", "[a] minmax(0, 1fr) [b]", "\"Hi! [\"", "'(' \"]\"", "\"Don't panic!\"", "(a!b)", "url(/a[1!.png)", "url( /a.png )", "url(\"a!.png\")", "<!-- a", "<!--url(/a[b.png)", "url(/a\u00a0b[.png)", "f(!url(/a[b.png))"]) {
+  for (const value of ["[full-start] 1fr", "[a] minmax(0, 1fr) [b]", "\"Hi! [\"", "'(' \"]\"", "\"Don't panic!\"", "(a!b)", "url(/a[1!.png)", "url( /a.png )", "url(\"a!.png\")", "<!-- a", "<!--url(/a[b.png)", "url(/a\u00a0b[.png)", "f(!url(/a[b.png))",
+    "var(--x)", "VAR( --x )", "var(--x,)", "var(--x, fallback)", "var(--x, var(--y, (a!b)))", "calc(var(--x) * 2)", "var(--\u00e9)", "\"var(x)\"", "-var(x)", "#var(x)", "var (x)", "url(var)"]) {
     const r = emit(value);
     ok(`text ${JSON.stringify(value)} stays exactly as it is, no warning (got ${r.line})`, r.line === value && !warned(r.err));
   }

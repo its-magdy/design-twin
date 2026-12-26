@@ -1,0 +1,150 @@
+// End-to-end tests for preformatted text that starts with spaces (#469): the BUILT verify-probe.js in a real chromium
+// between the real `verify-screen --expect` and `--compare`, on one invented screen built right and wrong. The spaces a line
+// starts with are no part of its letters, in the design's ink and on the page: the right page has no x or width row, and a
+// text that is shifted, or indented by another amount, has one. Every letter of the font is 12px wide at 20px, its ink 1px in.
+//
+// needs the repo's devDependency playwright (+ chromium). Locally an unavailable renderer prints SKIPPED; in CI (CI=true) that
+// is a failure.  Run with:  bun test/verify-preformatted-e2e.test.ts
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { runSync } from "../design-to-code/proc.ts";
+import { BEHAVIOUR_OFF_ENV } from "../design-to-code/verify-probe.ts";
+import { isJsonObject } from "../design-to-code/types.ts";
+import { readJsonOrNull } from "../bridge/src/read-json.ts";
+import { check, report } from "./assert.ts";
+import { runNode } from "./pool.ts";
+import { boxFont } from "./box-font.ts";
+
+const ROOT = path.join(import.meta.dirname, "..");
+const PROBE = path.join(ROOT, "claude-plugin", "scripts", "verify-probe.js");
+const VS = path.join(ROOT, "claude-plugin", "scripts", "verify-screen.js");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dt-preformatted-e2e-"));
+const FAMILY = "Reed Mono", CH = 12, FRAME = { x: 300, y: 100 };
+
+// ---- the cases: the design's text (where its box starts, its width when fixed) and the page's markup, right and wrong
+interface Case {
+  /** the design: the text, the left of its box, its box's width when it does not hug, more fields */
+  text: string; at: number; fixed?: number; align?: string; more?: Record<string, unknown>;
+  /** the page: the element's left, style and content */
+  left: number; css: string; html: string;
+  /** the wrong page: what changes, and the rows it must have */
+  wrong?: { left?: number; css?: string; html?: string; rows: string[] };
+}
+const SVG = '<svg width="20" height="20" style="vertical-align:top"></svg>';
+const CASES: Record<string, Case> = {
+  // the design holds the letters only, where the page draws them
+  pre: { text: "one", at: 48, left: 0, css: "white-space:pre", html: "    one", wrong: { left: 20, rows: ["x 48→68"] } },
+  preWrap: { text: "one", at: 48, left: 0, css: "white-space:pre-wrap", html: "    one", wrong: { html: "      one", rows: ["x 48→72"] } },
+  breakSpaces: { text: "one", at: 48, left: 0, css: "white-space:break-spaces", html: "    one", wrong: { html: "  one", rows: ["x 48→24"] } },
+  tab: { text: "one", at: 48, left: 0, css: "white-space:pre;tab-size:4", html: "\tone", wrong: { css: "white-space:pre;tab-size:2", rows: ["x 48→24"] } },
+  icon: { text: "one", at: 44, left: 0, css: "white-space:pre", html: `${SVG}  one`, wrong: { html: `${SVG}    one`, rows: ["x 44→68"] } },
+  lines: { text: "one\ntwelve", at: 24, left: 0, css: "white-space:pre", html: "  one\n  twelve", wrong: { html: "   one\n   twelve", rows: ["x 24→36"] } },
+  // the design holds the spaces too, in a box that hugs them or not
+  hug: { text: "    one", at: 10, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "      one", rows: ["x 59→82"] } },
+  fixed: { text: "    one", at: 10, fixed: 300, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "  one", rows: ["x 59→34"] } },
+  // …which the page draws with a padding, or loses (white space that collapses)
+  padded: { text: "    one", at: 10, left: 10, css: "padding-left:48px", html: "one", wrong: { css: "", html: "    one", rows: ["x 59→10"] } },
+  // …the least indented line is not the first (the `text` row of spaces inside a text is not looked at here)
+  block: { text: "    one\n  twelve", at: 0, left: 0, css: "white-space:pre", html: "    one\n  twelve", wrong: { html: "      one\n    twelve", rows: ["x 25→48"] } },
+  // …with a shadow: the render bounds are not the letters', so the box is compared, spaces and all
+  shadow: { text: "    one", at: 10, more: { effects: [{ type: "drop_shadow", color: "#00000080", offset: { x: 0, y: 4 }, radius: 20 }] }, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "      one", rows: ["width 84→108"] } },
+  // …a stroke or an underline is in the render bounds too
+  stroked: { text: "  one", at: 10, more: { strokes: { colors: ["#112233"], weight: 4, align: "outside" }, renderBox: { x: FRAME.x + 31, y: 0, w: 42, h: 22 } }, left: 10, css: "white-space:pre", html: "  one", wrong: { html: "    one", rows: ["width 60→84"] } },
+  underlined: { text: "  one", at: 10, more: { renderBox: { x: FRAME.x + 10, y: 0, w: 60, h: 18 } }, left: 10, css: "white-space:pre;text-decoration:underline", html: "  one", wrong: { html: "    one", rows: ["width 60→84"] } },
+  // …also under a later part of the text only
+  underlinedPart: { text: "  one\n  two", at: 10, more: { renderBox: { x: FRAME.x + 10, y: 0, w: 60, h: 38 }, runs: [{ text: "  one\n", font: {} }, { text: "  two", font: { decoration: "underline" } }] }, left: 10, css: "white-space:pre", html: "  one\n<u>  two</u>" },
+  // …and spaces after the letters, which the ink does not have either
+  bothEnds: { text: "  one  ", at: 10, left: 10, css: "white-space:pre", html: "  one  ", wrong: { html: "    one  ", rows: ["x 35→58"] } },
+  nbsp: { text: "\u00a0one\u00a0", at: 10, left: 10, css: "", html: "&nbsp;one&nbsp;", wrong: { html: "one", rows: ["x 23→10"] } },
+  // only a later line is indented: its box, spaces and all, wherever the lines are aligned
+  centred: { text: "one\n    ab", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96"] } },
+  toRight: { text: "one\n    ab", at: 0, align: "right", left: 0, css: "white-space:pre;text-align:right", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96"] } },
+  trailing: { text: "one", at: 0, fixed: 300, left: 0, css: "", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
+  // right to left: the spaces are on the right of the letters
+  rtl: { text: "one", at: 164, left: 0, css: "white-space:pre;direction:rtl;width:248px", html: "    one", wrong: { html: "      one", rows: ["x 164→140"] } },
+  // a width that is wrong
+  long: { text: "one", at: 48, left: 0, css: "white-space:pre", html: "    one", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["x 48→64", "width 36→48", "letter-spacing"] } },
+  // ---- measured as before
+  plain: { text: "one two", at: 0, left: 0, css: "", html: "\n  one   two  ", wrong: { left: 7, rows: ["x 0→7"] } },
+  // white space that collapses to one space beside an icon is in the text's box
+  iconSpace: { text: " one", at: 20, left: 0, css: "", html: `${SVG} one`, wrong: { left: 7, rows: ["x 33→39"] } },
+  wrapped: { text: "one two six", at: 0, fixed: 90, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 82, h: 40 } }, left: 0, css: "width:90px", html: "one two six", wrong: { left: 7, rows: ["x 0→7"] } },
+};
+const names = Object.keys(CASES), idOf = (name: string): string => `80:${names.indexOf(name) + 2}`;
+const H = 60;
+
+// ---- the design
+const solid = (color: string): Record<string, unknown> => ({ type: "solid", color });
+const node = (name: string, c: Case): Record<string, unknown> => {
+  const lines = c.text.split("\n"), widest = Math.max(...lines.map((l) => l.length)) * CH;
+  const inkLeft = Math.min(...lines.map((l) => l.length - l.trimStart().length)) * CH + 1, inkRight = Math.max(...lines.map((l) => l.trimEnd().length)) * CH - 1;
+  return { type: "TEXT", id: idOf(name), name, text: c.text, font: { family: FAMILY, size: 20, weight: "Regular", weightValue: 400, letterSpacing: { value: 0, unit: "px" }, lineHeight: { value: 20, unit: "px" }, color: "#112233", align: c.align ?? "left", ...(name === "underlined" ? { decoration: "underline" } : {}) }, fills: [solid("#112233")],
+    autoResize: c.fixed === undefined ? "width_and_height" : "height", box: { x: FRAME.x + c.at, y: FRAME.y + names.indexOf(name) * H, w: c.fixed ?? widest, h: lines.length * 20 },
+    renderBox: { x: FRAME.x + c.at + inkLeft, y: FRAME.y, w: inkRight - inkLeft, h: 14 }, ...c.more };
+};
+const pageDir = path.join(tmp, "design", "export", "pages", "Marsh"), verifyDir = path.join(tmp, "design", "verify");
+for (const d of [pageDir, verifyDir]) fs.mkdirSync(d, { recursive: true });
+const screen = path.join(pageDir, "Marsh_Log__80_1.json");
+fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-26T00:00:00Z", screen: "Marsh Log", page: "Marsh", pageId: "9:0", nodeId: "80:1", sourceFile: "Marsh", nodes: [
+  { type: "FRAME", name: "Marsh Log", id: "80:1", box: { ...FRAME, w: 600, h: names.length * H }, fills: [solid("#ffffff")], children: names.map((n) => node(n, CASES[n] as Case)) }] }));
+
+// ---- the page
+const page = (wrong: boolean): string => `<!doctype html><meta charset="utf-8"><style>@font-face{font-family:"${FAMILY}";src:url(/reed.ttf)}
+body{margin:0}.t{position:absolute;margin:0;font:400 20px/20px "${FAMILY}";color:#123}</style>
+<div data-dt-node="80:1" style="position:relative;width:600px;height:${names.length * H}px;background:#fff">${Object.entries(CASES).map(([name, c]) => {
+  const b = wrong ? { ...c, ...c.wrong } : c;
+  return `<div class="t" data-dt-node="${idOf(name)}" style="left:${b.left}px;top:${names.indexOf(name) * H}px;${b.css}">${b.html}</div>`;
+}).join("")}</div>`;
+const font = boxFont(FAMILY);
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url ?? "/", "http://x");
+  if (u.pathname === "/reed.ttf") { res.writeHead(200, { "content-type": "font/ttf" }); res.end(font); return; }
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+  res.end(page(u.searchParams.get("v") === "wrong"));
+});
+await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+const port = (server.address() as AddressInfo).port;
+const finish = (): void => { server.closeAllConnections(); server.close(); fs.rmSync(tmp, { recursive: true, force: true }); };
+
+console.log("preformatted text that starts with spaces — the built bundles in a real chromium:");
+const ex = runSync(process.execPath, [VS, "--expect", screen, "--out", verifyDir], { cwd: tmp });
+if (ex.status !== 0) console.log(ex.stderr);
+const expected = path.join(verifyDir, "Marsh_Log__80_1.expected.json");
+const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter(isJsonObject) : []);
+interface Judged { rows: Map<string, string[]>; unread: string[]; textBox: Map<string, unknown> }
+const judge = async (v: string): Promise<Judged | number> => {
+  const dir = path.join(verifyDir, v), exp = path.join(dir, path.basename(expected));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(expected, exp);
+  const run = await runNode(tmp, PROBE, ["--expected", exp, "--url", `http://127.0.0.1:${port}/?v=${v}`, "--out", dir + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
+  if (run.status !== 0) { console.log(run.stderr); return run.status ?? 1; }
+  runSync(process.execPath, [VS, "--compare", exp, exp.replace(".expected.", ".measured."), "--out", dir], { cwd: tmp });
+  const r = readJsonOrNull(exp.replace(".expected.", ".report."), isJsonObject), m = readJsonOrNull(exp.replace(".expected.", ".measured."), isJsonObject);
+  const rows = new Map<string, string[]>();
+  for (const d of list(r?.deltas)) {
+    const field = String(d.field).replace(/ \(.*/, ""), id = String(d.nodeId);
+    if ((field === "text" && ["block", "centred", "toRight", "nbsp", "underlinedPart"].some((n) => id === idOf(n))) || (id === idOf("stroked") && field.startsWith("border"))) continue;
+    rows.set(id, [...(rows.get(id) ?? []), field === "x" || field === "width" ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
+  }
+  return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
+    textBox: new Map(list(m?.nodes).map((n) => [String(n.nodeId), isJsonObject(n.styles) ? n.styles.textBox : undefined])) };
+};
+const right = await judge("right"), wrong = right === 3 ? 3 : await judge("wrong");
+if (right === 3) {
+  if (process.env.CI !== "true") { console.log("SKIPPED (the renderer is unavailable: verify-probe exited 3)"); finish(); process.exit(0); }
+  check("the renderer is available in CI", false);
+}
+check("both pages were measured and compared, every field read", typeof right !== "number" && typeof wrong !== "number" && right.unread.length + wrong.unread.length === 0);
+if (typeof right !== "number" && typeof wrong !== "number") {
+  if (right.unread.length + wrong.unread.length) console.log([...right.unread, ...wrong.unread].join(", "));
+  for (const [name, c] of Object.entries(CASES)) {
+    const ok = right.rows.get(idOf(name)) ?? [], bad = wrong.rows.get(idOf(name)) ?? [];
+    check(`${name}: built right, no row (got ${ok.join(", ") || "none"}; ${JSON.stringify(right.textBox.get(idOf(name)))})`, ok.length === 0);
+    if (c.wrong) check(`${name}: built wrong, ${c.wrong.rows.join(" and ")} (got ${bad.join(", ") || "none"})`, JSON.stringify([...bad].sort()) === JSON.stringify([...c.wrong.rows].sort()));
+  }
+}
+finish();
+report();

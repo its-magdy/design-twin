@@ -272,6 +272,7 @@ export const cases: Case[] = [{
       let once = false;
       w.figma.loadFontAsync = async (f: unknown) => { await load(f); if (!once) { once = true; slip(); } };
       const from = cards(w).length;
+      await new Promise((done) => setTimeout(done, 110)); // a font loaded just now is not waited for again (fonts.ts, 100 ms)
       const r = await write(w, [{ op: "setText", nodeId: id(label), text: "Bye" }, { op: "delete", nodeId: id(frame) }]);
       w.figma.loadFontAsync = load;
       ok(`[FORCED-DELETE] ${what} while the batch runs: refused, the text put back, nothing deleted (${String(r.error)})`,

@@ -392,7 +392,7 @@ function aliasNames(v: unknown): string[] {
 }
 
 // --- CSS string safety. A custom-property value is a token stream, so a STRING token can break out of
-// its declaration four different ways; all four are neutralized with CSS hex escapes (`\3b ` etc.):
+// its declaration, or lose it, five different ways; all five are neutralized with CSS hex escapes (`\3b ` etc.):
 //
 //   1. Terminators — `;` `{` `}` (plus newlines and backslash) end the declaration or block early. NUL goes with them:
 //      the browser reads it as U+FFFD, a letter, so what follows it is not what it looks like.
@@ -404,7 +404,9 @@ function aliasNames(v: unknown): string[] {
 //      `cubic-bezier(.4,0,.2,1)`, `[full-start] 1fr` and `"Inter", sans-serif` are balanced and are NOT escaped.
 //   4. A bare `!` — the browser drops the declaration ("Save!"), or reads `!important` as the cascade's flag
 //      and not as text. Inside quotes, parentheses or brackets it is legal and stays
-//      (https://www.w3.org/TR/css-syntax-3/#typedef-declaration-value).
+//      (https://www.w3.org/TR/css-syntax-3/#typedef-declaration-value). The fallback of a var() is such a value too.
+//   5. A malformed var() — `var()`, `var(x)`, `var(--x y)` — the browser drops the declaration, however deep in the
+//      value it is (https://www.w3.org/TR/css-variables-1/#using-variables). Written as an unbalanced value is (3).
 //
 // lintTokens must report every value the emitter rewrites (the never-silent guarantee). Rather than
 // keep a detector "twin" that has to be edited in lockstep with the escaper — and whose failure mode
@@ -416,23 +418,28 @@ const hexEsc = (c: string): string => "\\" + (c.codePointAt(0) ?? 0).toString(16
 
 // An unquoted url( … ) is ONE token: a bracket or a `!` in it is part of the address, and a space, quote or `(` in
 // it makes the browser drop the whole value. CSS_URL_OPEN is where one starts: not inside a longer name, nor right
-// after one of our escapes, which joins the name (cssBareBangs checks that for a `!` it is about to escape).
+// after one of our escapes, which joins the name (cssBareBangs checks that for a `!` it is about to escape). A var( starts
+// in the same places, and CSS_VAR is a well-formed one up to its `,` or `)`: a name of `--` and at least one more character.
 const CSS_URL_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))url\((?!\s*["'])/iy;
+const CSS_VAR_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))var\(/iy;
+const CSS_VAR = /var\([ \t]*--(?:[-\w\u0080-\uffff]|\\[0-9a-f]+ )+[ \t]*(?=[,)])/iy;
 const CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
-// Where the bare `!`s are, or null when `(`/`)`, `[`/`]`, quotes or a url() don't close. A delimiter inside a quoted
+// Where the bare `!`s are, or null when `(`/`)`, `[`/`]`, quotes or a url() don't close, or a var() is malformed. A delimiter inside a quoted
 // string is text. Reads the value AFTER steps 1 and 2, so a backslash only ever starts one of our own escapes.
 function cssBareBangs(s: string): number[] | null {
-  const open: string[] = [], bangs: number[] = [];
+  const open: Array<{ close: string; isVar?: true }> = [], bangs: number[] = [];
   for (let i = 0; i < s.length; i++) {
-    CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = i;
-    if (bangs.at(-1) !== i - 1 && CSS_URL_OPEN.test(s)) { if (!CSS_URL.test(s)) return null; i = CSS_URL.lastIndex - 1; continue; }
+    CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = CSS_VAR_OPEN.lastIndex = CSS_VAR.lastIndex = i;
+    const joined = bangs.at(-1) === i - 1;
+    if (!joined && CSS_URL_OPEN.test(s)) { if (!CSS_URL.test(s)) return null; i = CSS_URL.lastIndex - 1; continue; }
+    if (!joined && CSS_VAR_OPEN.test(s)) { if (!CSS_VAR.test(s)) return null; open.push({ close: ")", isVar: true }); i = CSS_VAR.lastIndex - 1; continue; }
     const ch = s.charAt(i);
     if (ch === '"' || ch === "'") { i = s.indexOf(ch, i + 1); if (i < 0) return null; }
-    else if (ch === "(") open.push(")");
-    else if (ch === "[") open.push("]");
-    else if (ch === ")" || ch === "]") { if (open.pop() !== ch) return null; }
+    else if (ch === "(") open.push({ close: ")" });
+    else if (ch === "[") open.push({ close: "]" });
+    else if (ch === ")" || ch === "]") { if (open.pop()?.close !== ch) return null; }
     else if (s.startsWith("<!--", i)) i += 3; // one token of its own (CDO), legal anywhere
-    else if (ch === "!" && !open.length) bangs.push(i);
+    else if (ch === "!" && (open.at(-1)?.isVar ?? !open.length)) bangs.push(i);
   }
   return open.length ? null : bangs;
 }
@@ -455,7 +462,7 @@ function cssEscapeText(s: string): string {
   let out = raw.replace(CSS_UNSAFE, hexEsc);
   // Break comment delimiters by escaping only the `*`, so `/` and `*` alone survive untouched.
   out = out.replace(/\/\*/g, "/" + hexEsc("*")).replace(/\*\//g, hexEsc("*") + "/");
-  // Only when the value is genuinely unbalanced — balanced parens/brackets/quotes are legitimate CSS. Once one is
+  // Only when the value is genuinely unbalanced, or a var() in it malformed — balanced parens/brackets/quotes are legitimate CSS. Once one is
   // escaped none of them groups anything, so all go, and every `!` with them.
   const bangs = cssBareBangs(out);
   if (bangs === null) return out.replace(/[()[\]"'!]/g, hexEsc);
@@ -1499,7 +1506,7 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
   }
   // STRING tokens carrying CSS-structural characters are emitted escaped (see cssEscapeText) — report
   // so the author knows the value was rewritten rather than passed through verbatim. cssNeedsEscape
-  // runs the escaper itself, so terminators, comment delimiters, unbalanced parens/brackets/quotes and a bare `!` are ALL
+  // runs the escaper itself, so terminators, comment delimiters, unbalanced parens/brackets/quotes, a bare `!` and a malformed var() are ALL
   // reported by construction — the detector cannot be narrower than the rewrite.
   // One warning per token, and per brand that overrides it, naming every mode whose value was rewritten.
   const brands = brandsOf(designSystem);

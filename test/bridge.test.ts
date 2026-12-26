@@ -1397,6 +1397,20 @@ void (async () => {
       const m = (JSON.parse(fs.readFileSync(path.join(d, ".mcp.json"), "utf8")) as McpJsonView).mcpServers;
       return m.other?.command === "x" && m.designtwin?.args?.[0] === "/abs/figma-mcp.mjs";
     })());
+    // The port the server will hold is FIGMA_BRIDGE_PORT's in the environment Claude Code starts with, else the default (#432).
+    ok("[init] --mcp says which port the server holds: the default as before, another one with its condition, none for a value it refuses", (() => {
+      const said = (portEnv?: string) => init.plan(mk({}), { mcp: true, mcpEntry: entry, token: tok, ...ifDefined("portEnv", portEnv) }).find((a) => "path" in a && a.path === ".mcp.json")?.note ?? "";
+      const head = 'registered the "designtwin" MCP server (restart Claude Code here and approve it when asked; /mcp shows its status). ';
+      const tail = " — use its writeToDisk:true instead of one-shot dtwin pulls";
+      const dflt = head + "While it runs it holds port 8787" + tail;
+      return [undefined, "", "8787"].every((v) => said(v) === dflt)
+        && ["8788", "8789", " 8789 "].every((v) => said(v) === `${head}While it runs it holds port ${v.trim()} if Claude Code is started with FIGMA_BRIDGE_PORT=${v.trim()} too, else port 8787${tail}`)
+        && said("9999") === head + "It will not start where FIGMA_BRIDGE_PORT=9999 is set: the port must be one of 8787, 8788, 8789";
+    })());
+    ok("[init] …and `dtwin init` hands it the FIGMA_BRIDGE_PORT it was started with", (() => {
+      const r = dtwinSync(["init", "--mcp", "--dry-run"], { cwd: mk({}), timeoutMs: 15_000, env: { ...process.env, FIGMA_BRIDGE_PORT: "8789" } });
+      return r.status === 0 && /holds port 8789 if Claude Code is started with FIGMA_BRIDGE_PORT=8789 too/.test(r.stderr);
+    })());
     ok("[init] --mcp registers as \"designtwin\" BESIDE Figma's own \"figma\" server, never in its place", (() => {
       const d = mk({ ".mcp.json": '{"mcpServers":{"figma":{"type":"http","url":"https://mcp.figma.com/mcp"}}}' });
       init.apply(d, init.plan(d, { mcp: true, mcpEntry: entry, token: tok }), () => {});
@@ -2898,6 +2912,8 @@ void (async () => {
     ok("[port-in-use] Windows: the same, plus that a daemon under another token is out of `dtwin --stop`'s reach",
       win.startsWith("[bridge] port 8787 is already in use — another dtwin bridge or MCP server is running. Stop it first, or set FIGMA_BRIDGE_PORT to one of the other allowed ports (8788, 8789) — the plugin walks all three. ")
       && /started under a different bridge token cannot be found by this one/.test(win) && /`dtwin --stop` does not reach it/.test(win));
+    ok("[port-in-use] POSIX: where this process looked for a daemon comes last, when it is known",
+      core.portInUseMessage(8787, "darwin", null, "Looked there.") === posix + " Looked there.");
   }
 
   // Everything below drives the POSIX daemon socket directly: socket FILES (a stale one, the one removed on
