@@ -2779,8 +2779,9 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
         const unseen = unseenText(n);
         if (unseen === "blank" && staysBlank(n) || staysFaded(n) || ctx.ancestors.some((a) => staysFaded(a.node))) return;
         const own = n.tokens && (n.tokens.fills || n.tokens.textRangeFills) || (n.fills || []).map((f) => f && f.tokens && f.tokens.color).find(Boolean);
+        const drawnIn = [...ctx.ancestors.map((a) => a.node), n].reduce((m, l) => ({ ...m, ...l.variableModes }), root.resolvedModes || {});
         for (const { fg, font } of runTokens(n) ?? [{ fg: own, font: void 0 }]) {
-          if (!fg || typeof fg !== "string" || unseen === "clear" && !clearsText(fg, root.resolvedModes || {})) continue;
+          if (!fg || typeof fg !== "string" || unseen === "clear" && !clearsText(fg, drawnIn)) continue;
           const pair = getOrInit(pairs, fg + "|" + bgToken, () => ({ fg, bg: bgToken, nodes: [], sample: n.name, required: 0, drawn: false }));
           pair.drawn ||= unseen === null;
           pair.required = Math.max(pair.required, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST);
