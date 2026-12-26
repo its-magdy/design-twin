@@ -14,15 +14,21 @@ export interface PortProbe {
   detail?: string;
 }
 
-/** Ask what holds `port`. Binds nothing, so it is safe while another process is trying to take the port. */
+/** Ask what holds `port`, for at most `timeoutMs` in all: http's own `timeout` starts over with every byte, so a program
+ *  that keeps sending without finishing its headers would hold it for good. Binds nothing, so it is safe while another
+ *  process is trying to take the port. */
 export function portHolder(port: number, timeoutMs = 1500): Promise<PortHolder> {
   return new Promise<PortHolder>((resolve) => {
-    const req = http.get({ host: "127.0.0.1", port, path: "/", timeout: timeoutMs }, (res) => {
+    const req = http.get({ host: "127.0.0.1", port, path: "/" }, (res) => {
       res.destroy(); // the status is all that is read: a body that never ends must not keep the caller waiting
-      resolve(res.statusCode === 426 ? { holder: "websocket" } : { holder: "http", detail: `an HTTP server, answered ${res.statusCode}` });
+      settle(res.statusCode === 426 ? { holder: "websocket" } : { holder: "http", detail: `an HTTP server, answered ${res.statusCode}` });
     });
-    req.on("timeout", () => req.destroy(new Error("no HTTP answer")));
-    req.on("error", (err) => resolve({ holder: "unknown", detail: "not an HTTP server: " + errMsg(err) }));
+    const limit = setTimeout(() => {
+      settle({ holder: "unknown", detail: "not an HTTP server: no HTTP answer" });
+      req.destroy();
+    }, timeoutMs);
+    const settle = (h: PortHolder): void => { clearTimeout(limit); resolve(h); };
+    req.on("error", (err) => settle({ holder: "unknown", detail: "not an HTTP server: " + errMsg(err) }));
   });
 }
 

@@ -10,7 +10,10 @@ import type { BridgeFactory, DaemonSide, Lifetime, OwnBridge } from "../bridge/s
 import type { BridgeSettings } from "../bridge/src/settings.ts";
 import type { DaemonActivity, DaemonBridge, DaemonConnection, ServeHandle } from "../bridge/src/daemon.ts";
 import type { BridgeOptions, ConnectionInfo } from "../bridge/src/server-core.ts";
+import { portHolder } from "../bridge/src/port-probe.ts";
 import type { PortHolder } from "../bridge/src/port-probe.ts";
+import net from "node:net";
+import type { AddressInfo } from "node:net";
 import { NO_DAEMON_TOKEN } from "../bridge/src/daemon.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
@@ -205,6 +208,19 @@ console.log("\nsession:");
   check("a bridge that never shares: the call fails with the held port once the wait is over",
     err !== null && err.includes("already in use") && took >= 400 && took < 5000);
   check("…every bridge it tried is closed, and it asked no more after that", c.all.every((b) => b.closes === 1) && c.looks() <= 5);
+}
+{
+  // Never silent and never done: every byte starts a socket's own timeout over.
+  const drip = net.createServer((c) => {
+    c.on("error", () => { /* the probe hung up */ });
+    c.write("HTTP/1.1 200 OK\r\nX: ");
+    const t = setInterval(() => c.write("a"), 50);
+    c.on("close", () => clearInterval(t));
+  });
+  await new Promise<void>((r) => drip.listen(0, "127.0.0.1", () => r()));
+  const got = await Promise.race([portHolder((drip.address() as AddressInfo).port, 300), sleep(5000).then(() => null)]);
+  check("a program that keeps sending and never finishes an answer: the look at the port still ends in time", got?.holder === "unknown");
+  drip.close();
 }
 {
   const c = collided("http", undefined, 60_000);
