@@ -334,6 +334,62 @@ console.log("tokens CLI — a style file that cannot be read, and what the run l
   }
 }
 
+// ---------- an output path that is a file (#427) ----------
+console.log("tokens CLI — a file where the output folder should be:");
+{
+  const dir = path.join(tmp, "out-is-file"); fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "variables.json"), catalog(BASE));
+  fs.writeFileSync(path.join(dir, "taken"), "mine\n");
+  fs.mkdirSync(path.join(dir, "half"));
+  fs.writeFileSync(path.join(dir, "half", "tokens"), "mine too\n");
+  // every path under the project, with each file's text: what a run changed
+  const all = (): string => JSON.stringify(fs.readdirSync(dir, { recursive: true }).map(String).sort().map((f) => [f, fs.statSync(path.join(dir, f)).isDirectory() ? null : readOr(path.join(dir, f))]));
+  const before = all();
+  const refusal = (at: string, r: { status: number | null; out: string; err: string }, what = "a file, not a folder"): boolean =>
+    r.status === 1 && r.out === "" && r.err.includes(`'${at}' is ${what}.`) && /Nothing was written/.test(r.err) && !/EEXIST|ENOTDIR|ENOENT|\n\s+at /.test(r.err) && r.err.trim().split("\n").length === 2;
+  const HALF = path.join("half", "tokens");
+  const CASES: readonly (readonly [string, string, readonly string[]])[] = [
+    ["taken", "taken", []],
+    ["taken/", "taken/", []],
+    [path.join(dir, "taken"), path.join(dir, "taken"), []],
+    ["taken/sub/deeper", "taken", []],
+    ["taken", "taken", ["--web", "tailwind"]],
+    ["taken", "taken", ["--native", "swiftui"]],
+    ["half", HALF, []],
+    ["half", HALF, ["--web", "tailwind", "--also-generic"]],
+  ];
+  for (const [outDir, at, flags] of CASES) {
+    const r = run(dir, "variables.json", outDir, ...flags);
+    ok(`${[outDir.replace(dir, "<dir>"), ...flags].join(" ")}: exit 1, two plain lines naming '${at.replace(dir, "<dir>")}', every file as it was (got ${r.status}: ${r.err.trim()})`, refusal(at, r) && all() === before);
+  }
+  // a link that leads nowhere is there for mkdir, though nothing can be read through it (making links needs rights on Windows)
+  let linked = true;
+  try { fs.symlinkSync("gone", path.join(dir, "link")); fs.symlinkSync("half", path.join(dir, "to-folder")); } catch { linked = false; }
+  if (linked) {
+    const r = run(dir, "variables.json", "link");
+    ok(`a link that leads nowhere is named as one (got ${r.status}: ${r.err.trim()})`, refusal("link", r, "a link that leads nowhere") && fs.readlinkSync(path.join(dir, "link")) === "gone" && !fs.existsSync(path.join(dir, "gone")));
+    fs.mkdirSync(path.join(dir, "looped")); fs.symlinkSync("tokens", path.join(dir, "looped", "tokens"));
+    const loop = run(dir, "variables.json", "looped");
+    ok(`a link that cannot be followed for another reason gives that reason (got ${loop.status}: ${loop.err.trim()})`, loop.status === 1 && loop.err.includes(`'${path.join("looped", "tokens")}' is a link that cannot be followed (ELOOP`) && fs.readdirSync(path.join(dir, "looped")).join() === "tokens");
+    ok("…and a link to a folder is a folder", run(dir, "variables.json", "to-folder", "--web", "tailwind").status === 0 && fs.existsSync(path.join(dir, "half", "theme.css")));
+    fs.rmSync(path.join(dir, "link"));
+  }
+  // what works as before: no tokens/ folder is needed without the generic set; new, nested and existing folders
+  ok("a target's own file does not need the tokens/ folder", run(dir, "variables.json", "half", "--web", "tailwind").status === 0 && readOr(path.join(dir, HALF)) === "mine too\n");
+  const SET = ["tokens", "tokens.css", "tokens.dtcg.json", "tokens.resolver.json"].join();
+  for (const [name, outDir] of [["a new folder", "new"], ["…the same folder again", "new"], ["a new folder in a new folder", "deep/er/"], ["a path back out of a file", "taken/../beside"]] as const) {
+    const r = run(dir, "variables.json", outDir);
+    ok(`${name} (${outDir}): written, exit 0 (got ${r.status}: ${r.err.trim()})`, r.status === 0 && r.err === "" && /^wrote tokens\.dtcg\.json/.test(r.out) && fs.readdirSync(path.join(dir, outDir)).sort().join() === SET);
+  }
+  // another write failure keeps its own error: a folder nobody may write into (root may, and Windows has no such mode)
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    const ro = path.join(dir, "ro"); fs.mkdirSync(ro, { mode: 0o555 });
+    let said = "";
+    try { const r = run(dir, "variables.json", "ro/new"); said = `${r.status} ${r.err}`; } catch (e) { said = String(e); }
+    ok(`a folder that may not be written says so, not that it is a file (got ${said.split("\n")[0]})`, /EACCES/.test(said) && !/not a folder/.test(said));
+  }
+}
+
 // ---------- text tokens: what tokens.css / tokens.dtcg.json make of a STRING ----------
 console.log("tokens CLI — text tokens stay text and stay inside their declaration:");
 {
