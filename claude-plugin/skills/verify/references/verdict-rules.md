@@ -156,7 +156,10 @@ width come from `textBox` only, so the probe reports it for every TEXT node.
 The spaces a line of preformatted text starts with (`white-space: pre`, `pre-wrap`, `break-spaces`) are left out of
 `textBox`. When the design's own text starts with spaces, its x and width are its ink's too, also for hug text: a build that
 indents by another amount, or loses the indentation, is an `x` delta. With an effect, a stroke or an
-underline on that text (the ink includes them) its box is compared, spaces included.
+underline on that text (the ink includes them) its box is compared, spaces included. When the design holds
+the letters only and the page starts every line with the same spaces, that is no `text` row: `x` shows where they start. It
+is a low one when `x` cannot (`textBox.unwrapped` is not reported: the page wraps a line, or splits the text over
+elements), when the design is indented by another amount, and when a later line is indented further than the first.
 
 ## Text: extra characters, and the font it is drawn with
 

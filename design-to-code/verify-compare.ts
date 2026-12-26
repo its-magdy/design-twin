@@ -175,6 +175,26 @@ function applyCssTransform(t: string, tt: string): string | null {
  *  same copy as a plain space, and the ends are trimmed, those of its lines too (spaces before a line break cannot be seen).
  *  Interior whitespace runs are kept as they are. */
 const nbspTrim = (t: string): string => t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "").trim();
+/** The copy as a block of lines, wherever it starts: nbspTrim's, but the spaces and tabs that every line starts with go from
+ *  every line, not from the first alone. What a line is indented by beyond the others stays. */
+const unindent = (t: string): string => {
+  const lines = t.replace(/\u00a0/g, " ").split("\n").map((l) => l.replace(/(?<![ \t])[ \t]+$/, ""));
+  // the same characters: a tab is not one space
+  let shared: string | null = null;
+  for (const l of lines) {
+    if (!l) continue;
+    const own = l.slice(0, l.search(/[^ \t]/));
+    if (shared === null) shared = own;
+    while (!own.startsWith(shared)) shared = shared.slice(0, -1);
+  }
+  const cut = shared?.length ?? 0;
+  return lines.map((l) => l.slice(cut)).join("\n").replace(/^\n+|\n+$/g, "");
+};
+/** Does the x row tell where the letters of this text's lines start, so that an indentation they all share is judged there?
+ *  Only of a design that holds the letters alone (one with an indentation may wrap a line itself, or have the spaces in the box
+ *  its x is of), with an x on both sides, and when the probe says that the page wraps no line (what wraps goes on at the edge). */
+const xSeesIndent = ({ spec, tb }: NodeCtx): boolean =>
+  spec.x !== undefined && num(tb?.x) && tb?.unwrapped === true && !/^\s/.test(String(spec.text));
 /** HTML's collapsible whitespace — spaces, tabs and segment breaks (MDN white-space; a form feed is ASCII whitespace
  *  too). The set the built-in probe collapses (probe-page.ts), and the one a whitespace-only copy difference is judged
  *  by. Every other space character (U+3000, U+2009, …) is kept as written and renders its own width. */
@@ -1528,7 +1548,9 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
   // spaces (Figma never collapses one), the build's collapse each run of plain spaces to one and keep every non-breaking
   // space. The same width is the same copy; a narrower build gap is the whitespace case below (low); a wider one a real change.
   const gc = (/\u00a0/.test(rt.want) || /\u00a0/.test(rt.have)) && rt.want !== rt.have ? gapCmp(rt.want, rt.have) : null;
-  const same = gc !== null ? gc === "same" : rt.same;
+  // Lines the page indents by the same amount are the same copy further in, when the design holds the letters only (#469) and
+  // the x row judges where they start.
+  const same = gc !== null ? gc === "same" : rt.same || xSeesIndent(n) && renderedText(designText, spec.textCase, String(got.text), got.textTransform, unindent).same;
   const wsR = same ? null : renderedText(designText, spec.textCase, String(got.text), got.textTransform, strictCollapse);
   const wsOnly = gc !== null ? gc === "narrower" : wsR !== null && wsR.same;
   const spaceKind = gc === null && !same && !wsOnly && renderedText(designText, spec.textCase, String(got.text), got.textTransform, spaceNorm).same;
