@@ -3647,13 +3647,15 @@ function notOurs(file) {
 }
 function inTheWayOf(dir) {
   for (let p = path4.resolve(dir); ; p = path4.dirname(p)) {
+    let unread;
     const shown = p === path4.resolve(dir) ? dir : path4.isAbsolute(dir) ? p : path4.relative("", p) || ".";
     try {
       return fs3.statSync(p).isDirectory() ? null : { at: shown, what: "a file, not a folder" };
-    } catch {
+    } catch (e) {
+      unread = e;
     }
     try {
-      if (fs3.lstatSync(p).isSymbolicLink()) return { at: shown, what: "a link that leads nowhere" };
+      if (fs3.lstatSync(p).isSymbolicLink()) return { at: shown, what: errCode(unread) === "ENOENT" ? "a link that leads nowhere" : `a link that cannot be followed (${errMsg(unread)})` };
     } catch {
     }
     if (p === path4.dirname(p)) return null;
