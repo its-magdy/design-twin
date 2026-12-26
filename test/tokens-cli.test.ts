@@ -420,12 +420,17 @@ console.log("tokens CLI — text tokens stay text and stay inside their declarat
     ["var()", "var\\28 \\29 "], ["var(x)", "var\\28 x\\29 "], ["var(-->)", "var\\28 -->\\29 "], ["VAR(--)", "VAR\\28 --\\29 "], ["var(--x y)", "var\\28 --x y\\29 "],
     ["calc(var(x) * 2)", "calc\\28 var\\28 x\\29  * 2\\29 "], ["var(--x, var(x))", "var\\28 --x, var\\28 x\\29 \\29 "], ["<!--var(x)", "<\\21 --var\\28 x\\29 "],
     ["var(--x, a!b)", "var(--x, a\\21 b)"], ["var(--a;b)", "var(--a\\3b b)"], ["!var(x)", "\\21 var(x)"], [";var(x)", "\\3b var(x)"],
+    ["env()", "env\\28 \\29 "], ["attr(1)", "attr\\28 1\\29 "], ["if(x)", "if\\28 x\\29 "], ["--foo(a,)", "--foo\\28 a,\\29 "], ["calc(ENV(x y) * 2)", "calc\\28 ENV\\28 x y\\29  * 2\\29 "],
+    ["--;calc(,)", "--\\3b calc\\28 ,\\29 "], ["--!f(a,)", "--\\21 f\\28 a,\\29 "], ["--foo(!)", "--foo(\\21 )"], ["--!f(a!b)", "--\\21 f(a\\21 b)"],
+    ["env(x, a!b)", "env(x, a\\21 b)"], ["attr(x, a!b)", "attr(x, a\\21 b)"], ["if(else: a!)", "if(else: a\\21 )"], ["if(style(--x): a; else: b)", "if(style(--x): a\\3b  else: b)"], [";env()", "\\3b env()"], ["!attr()", "\\21 attr()"],
   ] satisfies [string, string][]) {
     const r = emit(value);
     ok(`text ${JSON.stringify(value)} is escaped, with a warning (got ${r.line})`, r.line === want && warned(r.err));
   }
   for (const value of ["[full-start] 1fr", "[a] minmax(0, 1fr) [b]", "\"Hi! [\"", "'(' \"]\"", "\"Don't panic!\"", "(a!b)", "url(/a[1!.png)", "url( /a.png )", "url(\"a!.png\")", "<!-- a", "<!--url(/a[b.png)", "url(/a\u00a0b[.png)", "f(!url(/a[b.png))",
-    "var(--x)", "VAR( --x )", "var(--x,)", "var(--x, fallback)", "var(--x, var(--y, (a!b)))", "calc(var(--x) * 2)", "var(--\u00e9)", "\"var(x)\"", "-var(x)", "#var(x)", "var (x)", "url(var)"]) {
+    "var(--x)", "VAR( --x )", "var(--x,)", "var(--x, fallback)", "var(--x, var(--y, (a!b)))", "calc(var(--x) * 2)", "var(--\u00e9)", "\"var(x)\"", "-var(x)", "#var(x)", "var (x)", "url(var)",
+    "env(x)", "env(x 1)", "env(x,)", "env(safe-area-inset-top, 20px)", "attr(x)", "attr(x px)", "attr(x, y)", "attr(data-size type(<length> | auto), 0px)", "if(else: x)", "if(style(--x: 1) and (not media(print)): a)", "if(style(--x: env()): a)",
+    "--foo()", "--foo(x)", "--foo(a, (b!), [,])", "\"env()\"", "my-env()", "env ()", "if (x)", "if only", "attr", "-- (,)", "--(,)", "f(,)", "notif(x)"]) {
     const r = emit(value);
     ok(`text ${JSON.stringify(value)} stays exactly as it is, no warning (got ${r.line})`, r.line === value && !warned(r.err));
   }

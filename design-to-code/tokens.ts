@@ -404,9 +404,11 @@ function aliasNames(v: unknown): string[] {
 //      `cubic-bezier(.4,0,.2,1)`, `[full-start] 1fr` and `"Inter", sans-serif` are balanced and are NOT escaped.
 //   4. A bare `!` — the browser drops the declaration ("Save!"), or reads `!important` as the cascade's flag
 //      and not as text. Inside quotes, parentheses or brackets it is legal and stays
-//      (https://www.w3.org/TR/css-syntax-3/#typedef-declaration-value). The fallback of a var() is such a value too.
-//   5. A malformed var() — `var()`, `var(x)`, `var(--x y)` — the browser drops the declaration, however deep in the
-//      value it is (https://www.w3.org/TR/css-variables-1/#using-variables). Written as an unbalanced value is (3).
+//      (https://www.w3.org/TR/css-syntax-3/#typedef-declaration-value). The fallback of a var(), env() or attr() is such a
+//      value too, and so are a branch of an if() and an argument of a custom function (`--name(…)`).
+//   5. A malformed call of one of those five — `var(x)`, `env()`, `attr(1)`, `if(x)`, `--f(a,)` — the browser drops the
+//      declaration, however deep in the value it is. Written as an unbalanced value is (3). The rules are what Chromium
+//      160 drops, a little more than the grammar says (https://www.w3.org/TR/css-values-5/): `attr(ns|x)` is lost there too.
 //
 // lintTokens must report every value the emitter rewrites (the never-silent guarantee). Rather than
 // keep a detector "twin" that has to be edited in lockstep with the escaper — and whose failure mode
@@ -418,28 +420,74 @@ const hexEsc = (c: string): string => "\\" + (c.codePointAt(0) ?? 0).toString(16
 
 // An unquoted url( … ) is ONE token: a bracket or a `!` in it is part of the address, and a space, quote or `(` in
 // it makes the browser drop the whole value. CSS_URL_OPEN is where one starts: not inside a longer name, nor right
-// after one of our escapes, which joins the name (cssBareBangs checks that for a `!` it is about to escape). A var( starts
-// in the same places, and CSS_VAR is a well-formed one up to its `,` or `)`: a name of `--` and at least one more character.
-const CSS_URL_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))url\((?!\s*["'])/iy;
-const CSS_VAR_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))var\(/iy;
-const CSS_VAR = /var\([ \t]*--(?:[-\w\u0080-\uffff]|\\[0-9a-f]+ )+[ \t]*(?=[,)])/iy;
+// after one of our escapes, which joins the name (cssBareBangs checks that for a `!` it is about to escape). The calls of
+// rule 5 start in the same places (CSS_CALL_OPEN); an escape inside a custom function's name is part of it.
+const NAME_START = String.raw`(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))`;
+const NAME_CHAR = String.raw`(?:[-\w\u0080-\uffff]|\\[0-9a-f]+ )`;
+const IDENT = String.raw`(?:--|-?(?:[a-z_\u0080-\uffff]|\\[0-9a-f]+ ))${NAME_CHAR}*(?!${NAME_CHAR})`;
+const CSS_URL_OPEN = new RegExp(String.raw`${NAME_START}url\((?!\s*["'])`, "iy");
 const CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
-// Where the bare `!`s are, or null when `(`/`)`, `[`/`]`, quotes or a url() don't close, or a var() is malformed. A delimiter inside a quoted
+const CSS_CALL_OPEN = new RegExp(String.raw`${NAME_START}(var|env|attr|if|--${NAME_CHAR}+)\(`, "iy");
+// What a var(), env() or attr() holds up to its `,` or `)`: `--name`; a name and whole numbers from 0; a name and a unit, `%` or type(…).
+const ATTR_TYPE = String.raw`(?:<(?:length|number|percentage|length-percentage|color|image|integer|angle|time|resolution|transform-function|custom-ident|string)>[+#]?|<transform-list>|(?!(?:initial|inherit|unset|revert|revert-layer|revert-rule|default)[ \t|)+#])${IDENT}[+#]?)`;
+const CSS_CALL_HEAD: Record<string, RegExp> = {
+  var: new RegExp(String.raw`[ \t]*--${NAME_CHAR}+[ \t]*(?=[,)])`, "iy"),
+  env: new RegExp(String.raw`[ \t]*${IDENT}(?:[ \t]*(?:\+?\d+|-0+)(?!\d))*[ \t]*(?=[,)])`, "iy"),
+  attr: new RegExp(String.raw`[ \t]*${IDENT}(?:[ \t]*%(?=[,)])|[ \t]+${IDENT}|[ \t]+type\([ \t]*(?:\*|${ATTR_TYPE}(?:[ \t]*\|[ \t]*${ATTR_TYPE})*)[ \t]*\))?[ \t]*(?=[,)])`, "iy"),
+};
+// A custom function's argument the browser drops: empty (the first one may be), or one that starts like a declaration, `--a:`.
+const CSS_BAD_ARG = new RegExp(String.raw`,[ \t]*[,)]|[(,][ \t]*--${NAME_CHAR}+[ \t]*:`, "iy");
+// What an if() holds up to its `:`, each bracket pair in it emptied: `else`, or tests joined by `and` alone or `or` alone.
+const IF_TEST = String.raw`(?:${IDENT})?\(\)`;
+const CSS_IF_TEST = new RegExp(String.raw`^[ \t]*(?:else|not[ \t]+${IF_TEST}|${IF_TEST}(?:(?:[ \t]*and[ \t]+${IF_TEST})*|(?:[ \t]*or[ \t]+${IF_TEST})*))[ \t]*$`, "i");
+/** An open bracket. `value`: a bare `!` in it is not legal. `list`: a custom function's arguments. `test`: an if()'s text
+ *  so far, until its `:`. `inTest`: somewhere in such a test, where the browser takes any call. */
+type OpenBracket = { close: string; value?: boolean; list?: boolean; test?: string | undefined; inTest?: boolean };
+// Where the bare `!`s are, or null when `(`/`)`, `[`/`]`, quotes or a url() don't close, or a call of rule 5 is malformed. A delimiter inside a quoted
 // string is text. Reads the value AFTER steps 1 and 2, so a backslash only ever starts one of our own escapes.
 function cssBareBangs(s: string): number[] | null {
-  const open: Array<{ close: string; isVar?: true }> = [], bangs: number[] = [];
+  const open: OpenBracket[] = [], bangs: number[] = [];
   for (let i = 0; i < s.length; i++) {
-    CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = CSS_VAR_OPEN.lastIndex = CSS_VAR.lastIndex = i;
+    const top = open.at(-1), inTest = top?.inTest || top?.test !== undefined;
+    CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = CSS_CALL_OPEN.lastIndex = i;
     const joined = bangs.at(-1) === i - 1;
-    if (!joined && CSS_URL_OPEN.test(s)) { if (!CSS_URL.test(s)) return null; i = CSS_URL.lastIndex - 1; continue; }
-    if (!joined && CSS_VAR_OPEN.test(s)) { if (!CSS_VAR.test(s)) return null; open.push({ close: ")", isVar: true }); i = CSS_VAR.lastIndex - 1; continue; }
+    if (!joined && CSS_URL_OPEN.test(s)) {
+      if (!CSS_URL.test(s)) return null;
+      if (top?.test !== undefined) top.test += "url";
+      i = CSS_URL.lastIndex - 1; continue;
+    }
+    const name = joined || inTest ? undefined : CSS_CALL_OPEN.exec(s)?.[1]?.toLowerCase();
+    if (name) {
+      i = CSS_CALL_OPEN.lastIndex - 1;
+      const head = CSS_CALL_HEAD[name], list = name.startsWith("--");
+      CSS_BAD_ARG.lastIndex = i;
+      if (list && CSS_BAD_ARG.test(s)) return null;
+      if (head) {
+        head.lastIndex = i + 1;
+        const [held] = head.exec(s) ?? [];
+        if (held === undefined || /<[a-z-]*[A-Z]/.test(held)) return null; // `<length>` is the one word whose case counts
+        i = head.lastIndex - 1;
+      }
+      open.push({ close: ")", value: true, list, test: name === "if" ? "" : undefined });
+      continue;
+    }
     const ch = s.charAt(i);
+    CSS_BAD_ARG.lastIndex = i;
     if (ch === '"' || ch === "'") { i = s.indexOf(ch, i + 1); if (i < 0) return null; }
-    else if (ch === "(") open.push({ close: ")" });
-    else if (ch === "[") open.push({ close: "]" });
-    else if (ch === ")" || ch === "]") { if (open.pop()?.close !== ch) return null; }
+    else if (ch === "(") open.push({ close: ")", inTest });
+    else if (ch === "[") open.push({ close: "]", inTest });
+    else if (ch === ")" || ch === "]") {
+      if (top?.close !== ch || top.test !== undefined) return null;
+      open.pop();
+      const outer = open.at(-1);
+      if (outer?.test !== undefined) outer.test += ch === ")" ? "()" : "[]";
+      continue;
+    }
+    else if (ch === "," && top?.list && CSS_BAD_ARG.test(s)) return null;
+    else if (ch === ":" && top?.test !== undefined) { if (!CSS_IF_TEST.test(top.test)) return null; top.test = undefined; }
     else if (s.startsWith("<!--", i)) i += 3; // one token of its own (CDO), legal anywhere
-    else if (ch === "!" && (open.at(-1)?.isVar ?? !open.length)) bangs.push(i);
+    else if (ch === "!" && top?.test === undefined && (top ? top.value : true)) bangs.push(i);
+    if (top?.test !== undefined && ch !== "(" && ch !== "[") top.test += ch;
   }
   return open.length ? null : bangs;
 }
@@ -462,12 +510,15 @@ function cssEscapeText(s: string): string {
   let out = raw.replace(CSS_UNSAFE, hexEsc);
   // Break comment delimiters by escaping only the `*`, so `/` and `*` alone survive untouched.
   out = out.replace(/\/\*/g, "/" + hexEsc("*")).replace(/\*\//g, hexEsc("*") + "/");
-  // Only when the value is genuinely unbalanced, or a var() in it malformed — balanced parens/brackets/quotes are legitimate CSS. Once one is
+  // Only when the value is genuinely unbalanced, or a call in it malformed (5) — balanced parens/brackets/quotes are legitimate CSS. Once one is
   // escaped none of them groups anything, so all go, and every `!` with them.
-  const bangs = cssBareBangs(out);
-  if (bangs === null) return out.replace(/[()[\]"'!]/g, hexEsc);
-  for (const i of bangs.reverse()) out = out.slice(0, i) + hexEsc("!") + out.slice(i + 1);
-  return out;
+  // Read again after a `!` is escaped: it joins the name it is in, and `--!f(a,)` is a custom function from then on.
+  for (;;) {
+    const bangs = cssBareBangs(out);
+    if (bangs === null) return out.replace(/[()[\]"'!]/g, hexEsc);
+    if (!bangs.length) return out;
+    for (const i of bangs.reverse()) out = out.slice(0, i) + hexEsc("!") + out.slice(i + 1);
+  }
 }
 
 // The plugin writes Figma's documentColorProfile lowercased: "display_p3" (underscore — the Plugin API's
@@ -1601,7 +1652,7 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
   }
   // STRING tokens carrying CSS-structural characters are emitted escaped (see cssEscapeText) — report
   // so the author knows the value was rewritten rather than passed through verbatim. cssNeedsEscape
-  // runs the escaper itself, so terminators, comment delimiters, unbalanced parens/brackets/quotes, a bare `!` and a malformed var() are ALL
+  // runs the escaper itself, so terminators, comment delimiters, unbalanced parens/brackets/quotes, a bare `!` and a malformed call (var(), env() …) are ALL
   // reported by construction — the detector cannot be narrower than the rewrite.
   // One warning per token, and per brand that overrides it, naming every mode whose value was rewritten.
   const brands = brandsOf(designSystem);

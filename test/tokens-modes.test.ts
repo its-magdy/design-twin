@@ -156,6 +156,31 @@ async function text(read: Read): Promise<void> {
   check(`a well-formed var() still reads its variable, in the section's mode (${changed.join("; ")})`, changed.length === 0);
 }
 
+// The other calls the browser checks (#464): a value is written as it is exactly when the browser keeps it, and what is written is kept.
+// When a newer chromium fails this, its grammar has changed: change the rules in tokens.ts with it.
+async function calls(kept: (values: string[]) => Promise<boolean[]>): Promise<void> {
+  const HELD: Record<string, string[]> = {
+    env: ["", "1", "x y", "x -1", "x 1.5", "x 1px", "x 1e0", "x/1", "'x'", "(x)", "-", "x!", "x, a!b", "x, env()", "x, var(y)", "x var(--y)", "x", " x ", "x 1", "x 1 2, a", "x +1", "x -0", "x+1", "x,", "x,,", "--x", "--", "\u00e9", "x, (a!b)", "x, -->", "x, env(y)"],
+    attr: ["", "1", "x y z", "x 1", "x (y)", "x %%", "x % ", "ns|x", "'x'", "x, a!b", "x, attr()", "x var(--y)", "x type()", "x type(<foo>)", "x type(<url>)", "x type(<Length>)", "x type(< length>)", "x type(a b)", "x type(a||b)", "x type(initial)", "x type(*|a)", "x type(a) b", "x type (a)", "x type(<transform-list>#)",
+      "x", "x px", "x %", "x%, a", "x raw-string", "x, y", "x px,", "x initial", "x type(*)", "x TYPE( <length>+ | auto ) , red", "x type(<transform-list>)", "x type(a#|<color>)", "x type(defaults)"],
+    if: ["", "x", "x: a", ": a", "else", "else x", "else: x!", "else: var(x)", "else: if()", "style(--x)", "style(--x) a: b", "not else: a", "not not (a): b", "(a) (b): c", "(a) and(b): c", "(a) and not (b): c", "(a) and (b) or (c): d", "[a]: b", "'a': b", "url(a): b", "5a(): b", "(a)!: b",
+      "else: x", "ELSE :", "else: a:b", "else: (a!)", "style(--x: 1): a", "media(print) or supports(a:b): c", "not (a): b", "not(a): b", "(a)and (b) and (c): d", "((a) or (b) and (c)): d", "(a!b): c", "(,): c", "foo(): a", "style(--x: env()): a", "var(x): a", "url('a'): b"],
+    "--f": [",", "a,", "a,,b", " , ", "!", "a!b", "a, !", "env()", "--g(,)", "--a:1", "b, --a : 1", "", " ", "x", "a,b", ",a", "(a!b)", "[,]", "f(,)", "'!'", "a:b", "--:1", "(--a:1)", "--a", "-->", "a, (,)", "var(--x)", "--g()"],
+  };
+  const values = Object.entries(HELD).flatMap(([f, held]) => held.map((h) => `${f}(${h})`)).concat(
+    ["--f(var(x))", "<!--env()", "<!--f(,)", "<!----f(,)", "5%env()", "5env()", "-env()", "#--f(,)", "@--f(,)", "a--f(,)", "+--f(,)", "a-->env()", "--(,)", "---(,)", "--1(,)", "--\u00e9(,)", "--f-->(,)", "calc(IF())", "'env()'", "env ()", "[attr()]", "f(attr())", "inherit()", "toggle()"]);
+  const docs = values.concat("--;calc(,)", "--{(a,)", "--!(,)", "--!f(a,)", "--a!f(!)", "a!--f(,)", "!env()", ";if()", "--f(a;)", "--f({,})", "env(x;y)", "if(style(--x): 1; else: 2)", "if(style(--x); a)")
+    .map((value) => ({ value, doc: ds([coll("Theme", ["Mode 1"])], [colour("text", "Theme", { "Mode 1": value }, { type: "STRING" })]) }));
+  const written = docs.map(({ doc }) => /--text: (.*);\n/.exec(toCSS(doc))?.[1] ?? "");
+  const [raw, out] = [await kept(values), await kept(written)];
+  const wrong = values.filter((v, i) => raw[i] !== (written[i] === v));
+  check(`env(), attr(), if() and --f(): rewritten exactly when the browser would drop it (${wrong.join("; ")})`, wrong.length === 0 && raw.includes(true) && raw.includes(false));
+  const lost = docs.filter((_, i) => !out[i]).map((d) => d.value);
+  check(`…and what is written is never dropped (${lost.join("; ")})`, lost.length === 0);
+  const quiet = docs.filter(({ value, doc }, i) => lintTokens(doc).some((w) => w.includes("CSS-structural")) !== (written[i] !== value)).map((d) => d.value);
+  check(`…with a warning for each rewritten one, and no other (${quiet.join("; ")})`, quiet.length === 0);
+}
+
 // Random collections, aliases, brands and nesting, against a model of the rule in the header.
 async function random(read: Read): Promise<void> {
   let seed = 291;
@@ -226,6 +251,13 @@ if ("error" in launched) {
       await page.setContent(`<!doctype html><html${attrs(chain[0] ?? {})}><head><style>${sheet}</style></head><body data-props="${names.join(" ")}">${chain.slice(1).map((a) => `<div${attrs(a)}>`).join("")}</body></html>`);
       return await page.evaluate<string[][]>('[document.documentElement, ...document.querySelectorAll("div")].map((el) => document.body.dataset.props.split(" ").map((p) => getComputedStyle(el).getPropertyValue(p).trim()))');
     });
+    // a string, as above: the tests' types have no DOM
+    await calls((values) => page.evaluate<boolean[]>(`${JSON.stringify(values)}.map((v) => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(":root { --text: " + v + "; --after: 1; }");
+      const { length, 0: rule } = sheet.cssRules;
+      return length === 1 && rule.style.getPropertyValue("--text") !== "" && rule.style.getPropertyValue("--after") === "1";
+    })`));
   } finally { await browser.close(); }
 }
 report();

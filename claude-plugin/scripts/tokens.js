@@ -2612,36 +2612,68 @@ function aliasNames(v) {
 }
 var CSS_UNSAFE = /[\0\\\n\r\f;{}]/g;
 var hexEsc = (c) => "\\" + (c.codePointAt(0) ?? 0).toString(16) + " ";
-var CSS_URL_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))url\((?!\s*["'])/iy;
-var CSS_VAR_OPEN = /(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))var\(/iy;
-var CSS_VAR = /var\([ \t]*--(?:[-\w\u0080-\uffff]|\\[0-9a-f]+ )+[ \t]*(?=[,)])/iy;
+var NAME_START = String.raw`(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))`;
+var NAME_CHAR = String.raw`(?:[-\w\u0080-\uffff]|\\[0-9a-f]+ )`;
+var IDENT = String.raw`(?:--|-?(?:[a-z_\u0080-\uffff]|\\[0-9a-f]+ ))${NAME_CHAR}*(?!${NAME_CHAR})`;
+var CSS_URL_OPEN = new RegExp(String.raw`${NAME_START}url\((?!\s*["'])`, "iy");
 var CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
+var CSS_CALL_OPEN = new RegExp(String.raw`${NAME_START}(var|env|attr|if|--${NAME_CHAR}+)\(`, "iy");
+var ATTR_TYPE = String.raw`(?:<(?:length|number|percentage|length-percentage|color|image|integer|angle|time|resolution|transform-function|custom-ident|string)>[+#]?|<transform-list>|(?!(?:initial|inherit|unset|revert|revert-layer|revert-rule|default)[ \t|)+#])${IDENT}[+#]?)`;
+var CSS_CALL_HEAD = {
+  var: new RegExp(String.raw`[ \t]*--${NAME_CHAR}+[ \t]*(?=[,)])`, "iy"),
+  env: new RegExp(String.raw`[ \t]*${IDENT}(?:[ \t]*(?:\+?\d+|-0+)(?!\d))*[ \t]*(?=[,)])`, "iy"),
+  attr: new RegExp(String.raw`[ \t]*${IDENT}(?:[ \t]*%(?=[,)])|[ \t]+${IDENT}|[ \t]+type\([ \t]*(?:\*|${ATTR_TYPE}(?:[ \t]*\|[ \t]*${ATTR_TYPE})*)[ \t]*\))?[ \t]*(?=[,)])`, "iy")
+};
+var CSS_BAD_ARG = new RegExp(String.raw`,[ \t]*[,)]|[(,][ \t]*--${NAME_CHAR}+[ \t]*:`, "iy");
+var IF_TEST = String.raw`(?:${IDENT})?\(\)`;
+var CSS_IF_TEST = new RegExp(String.raw`^[ \t]*(?:else|not[ \t]+${IF_TEST}|${IF_TEST}(?:(?:[ \t]*and[ \t]+${IF_TEST})*|(?:[ \t]*or[ \t]+${IF_TEST})*))[ \t]*$`, "i");
 function cssBareBangs(s) {
   const open = [], bangs = [];
   for (let i = 0; i < s.length; i++) {
-    CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = CSS_VAR_OPEN.lastIndex = CSS_VAR.lastIndex = i;
+    const top = open.at(-1), inTest = top?.inTest || top?.test !== void 0;
+    CSS_URL_OPEN.lastIndex = CSS_URL.lastIndex = CSS_CALL_OPEN.lastIndex = i;
     const joined = bangs.at(-1) === i - 1;
     if (!joined && CSS_URL_OPEN.test(s)) {
       if (!CSS_URL.test(s)) return null;
+      if (top?.test !== void 0) top.test += "url";
       i = CSS_URL.lastIndex - 1;
       continue;
     }
-    if (!joined && CSS_VAR_OPEN.test(s)) {
-      if (!CSS_VAR.test(s)) return null;
-      open.push({ close: ")", isVar: true });
-      i = CSS_VAR.lastIndex - 1;
+    const name = joined || inTest ? void 0 : CSS_CALL_OPEN.exec(s)?.[1]?.toLowerCase();
+    if (name) {
+      i = CSS_CALL_OPEN.lastIndex - 1;
+      const head = CSS_CALL_HEAD[name], list = name.startsWith("--");
+      CSS_BAD_ARG.lastIndex = i;
+      if (list && CSS_BAD_ARG.test(s)) return null;
+      if (head) {
+        head.lastIndex = i + 1;
+        const [held] = head.exec(s) ?? [];
+        if (held === void 0 || /<[a-z-]*[A-Z]/.test(held)) return null;
+        i = head.lastIndex - 1;
+      }
+      open.push({ close: ")", value: true, list, test: name === "if" ? "" : void 0 });
       continue;
     }
     const ch = s.charAt(i);
+    CSS_BAD_ARG.lastIndex = i;
     if (ch === '"' || ch === "'") {
       i = s.indexOf(ch, i + 1);
       if (i < 0) return null;
-    } else if (ch === "(") open.push({ close: ")" });
-    else if (ch === "[") open.push({ close: "]" });
+    } else if (ch === "(") open.push({ close: ")", inTest });
+    else if (ch === "[") open.push({ close: "]", inTest });
     else if (ch === ")" || ch === "]") {
-      if (open.pop()?.close !== ch) return null;
+      if (top?.close !== ch || top.test !== void 0) return null;
+      open.pop();
+      const outer = open.at(-1);
+      if (outer?.test !== void 0) outer.test += ch === ")" ? "()" : "[]";
+      continue;
+    } else if (ch === "," && top?.list && CSS_BAD_ARG.test(s)) return null;
+    else if (ch === ":" && top?.test !== void 0) {
+      if (!CSS_IF_TEST.test(top.test)) return null;
+      top.test = void 0;
     } else if (s.startsWith("<!--", i)) i += 3;
-    else if (ch === "!" && (open.at(-1)?.isVar ?? !open.length)) bangs.push(i);
+    else if (ch === "!" && top?.test === void 0 && (top ? top.value : true)) bangs.push(i);
+    if (top?.test !== void 0 && ch !== "(" && ch !== "[") top.test += ch;
   }
   return open.length ? null : bangs;
 }
@@ -2653,10 +2685,12 @@ function cssEscapeText(s) {
   const raw = String(s);
   let out = raw.replace(CSS_UNSAFE, hexEsc);
   out = out.replace(/\/\*/g, "/" + hexEsc("*")).replace(/\*\//g, hexEsc("*") + "/");
-  const bangs = cssBareBangs(out);
-  if (bangs === null) return out.replace(/[()[\]"'!]/g, hexEsc);
-  for (const i of bangs.reverse()) out = out.slice(0, i) + hexEsc("!") + out.slice(i + 1);
-  return out;
+  for (; ; ) {
+    const bangs = cssBareBangs(out);
+    if (bangs === null) return out.replace(/[()[\]"'!]/g, hexEsc);
+    if (!bangs.length) return out;
+    for (const i of bangs.reverse()) out = out.slice(0, i) + hexEsc("!") + out.slice(i + 1);
+  }
 }
 var isP3 = (colorProfile) => colorProfile === "display_p3" || colorProfile === "display-p3";
 function hexToColorValue(hex, colorProfile) {

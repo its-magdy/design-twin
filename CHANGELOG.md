@@ -555,6 +555,9 @@ list of merged PRs.
 - A text token with a malformed `var()`, such as `var()`, `var(x)` or `var(-->)`, is no longer missing in the browser. It
   is written as CSS escapes, with the same warning. So is a bare `!` in a fallback (`var(--x, a!b)`), which lost the token
   too. A well-formed `var(--x)` or `var(--x, fallback)` stays as it is.
+- The same now goes for a malformed `env()`, `attr()`, `if()` or custom function call (`env()`, `attr(1)`, `if(x)`,
+  `--foo(a,)`): the text token is written as CSS escapes with a warning, where the browser dropped it without one. Only
+  the `!` is escaped where that is all that is wrong (`--foo(a!)`). Well-formed calls stay as they are.
 - A text token `#123` stays text. `tokens.dtcg.json` and the resolver files held a colour object under
   `$type: "string"`, and `tokens.css` spelled it `#112233`. Colour variables are written as before.
 - A token named `fallthrough` is called `fallthroughToken` in the native files. It is a Swift keyword, so
