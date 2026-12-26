@@ -408,6 +408,10 @@ list of merged PRs.
   pull that was stopped, or an earlier copy of the file put back). When the page's own index is dated later, every
   command that looks a screen up uses it, and `verify-build` says that the plan names the old file. Prototype flow starts
   follow the same rule, and when a page was renamed, the pull dates decide, not the files' times.
+- `resolve-screen` warns when the newest export of a screen is indexed but its file is missing or cannot be read. It
+  printed an older export, or the path of the missing file, without a word, so a screen could be built from an old
+  design. The warning is on stderr and names the file and the `dtwin pull` that brings it back. The printed row and the
+  exit code are as before.
 - `verify-screen --compare` run from the wrong folder no longer adds a note about `mapModule` paths that are fine in the
   right one.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types

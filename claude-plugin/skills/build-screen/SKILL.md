@@ -103,7 +103,7 @@ Work the steps in order and track them; each ends on what it names.
    - The export `manifest` (`truncated`/`unreadable`/`assetsFailed`/`warnings`): tell the user about anything incomplete. A missing
      screen → `/designtwin:extract`, never the `.png` alone. Resolve a name with
      `bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/resolve-screen.js" <exportDir> "<name>" design/plan` and
-     confirm a candidate by node id with the user.
+     confirm a candidate by node id with the user; a `warn` line → pull that screen again before building.
    - **Is this screen even from that design system?** `cross-check.js`: a `catalog-covers-nothing`,
      `foreign-token-library` or `catalog-rekeyed` warning → ask its `confirm` question first.
    - **Component map**: `drift-lint.js` (or `map-bootstrap.js`, the user confirming its short list) with the screen.

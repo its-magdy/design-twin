@@ -3708,6 +3708,17 @@ function readDesignSystemStamp(root) {
   return "doc" in tokens ? { stamp: stampOf2(tokens.doc), from: tokensFile, problems } : { stamp: null, from: null, problems };
 }
 
+// design-to-code/export-shape.ts
+function screenRoots(doc) {
+  if (isScreenExport(doc)) return doc.nodes;
+  if (isLayerFile(doc)) return [doc.tree];
+  if (isIrNode(doc)) return [doc];
+  return [];
+}
+function screenExportOf(doc) {
+  return isScreenExport(doc) ? doc : null;
+}
+
 // design-to-code/resolve-screen-core.ts
 var STEM_TAIL_RE = /(?:\.[A-Za-z0-9-]+)*$/;
 function queryIds(q) {
@@ -3753,7 +3764,7 @@ function compactKeys(q) {
 }
 function resolveScreen(exportDir, query, opts) {
   const options = opts || {};
-  const rows = readExportIndex(exportDir).rows;
+  const rows = (options.index ?? readExportIndex(exportDir)).rows;
   const q = String(query || "").trim();
   const qFold = fold(q);
   const noTitles = rows.length > 0 && !rows.some((r) => r.title);
@@ -4521,17 +4532,6 @@ var describe2 = (st) => st === null ? "no status file" : st === "v1" ? "an older
 
 // design-to-code/verify-screen.ts
 import { parseArgs as parseArgs2 } from "node:util";
-
-// design-to-code/export-shape.ts
-function screenRoots(doc) {
-  if (isScreenExport(doc)) return doc.nodes;
-  if (isLayerFile(doc)) return [doc.tree];
-  if (isIrNode(doc)) return [doc];
-  return [];
-}
-function screenExportOf(doc) {
-  return isScreenExport(doc) ? doc : null;
-}
 
 // design-to-code/compare-run.ts
 import fs18 from "node:fs";
