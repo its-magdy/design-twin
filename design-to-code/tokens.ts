@@ -441,8 +441,8 @@ const CSS_BAD_ARG = new RegExp(String.raw`,[ \t]*[,)]|[(,][ \t]*--${NAME_CHAR}+[
 const IF_TEST = String.raw`(?:${IDENT})?\(\)`;
 const CSS_IF_TEST = new RegExp(String.raw`^[ \t]*(?:else|not[ \t]+${IF_TEST}|${IF_TEST}(?:(?:[ \t]*and[ \t]+${IF_TEST})*|(?:[ \t]*or[ \t]+${IF_TEST})*))[ \t]*$`, "i");
 // A style(), supports() or media() among them that starts with a bracket pair or a call holds such tests itself. The browser also
-// takes one whose last `and` or `or` is followed by something else, and a style() with a comparison (`>`,
-// not the one of `-->`) whose calls are well-formed.
+// takes one whose last `and` or `or` is followed by something else, and a style() with a comparison (`<`,
+// `=` or `>`, but not the `>` of `-->`) whose calls are well-formed. Whether two comparisons agree is not checked.
 const CSS_QUERY_OPEN = /(?<=(?:^|[ \t])(?<!\\[0-9a-f]+ ))(?:style|supports|media)$/i;
 const CSS_QUERY_TESTS = new RegExp(String.raw`^[ \t]*(?:not[ \t]+)?${IF_TEST}`, "i");
 const queryRest = (op: string): string => String.raw`(?:[ \t]*${op}[ \t]+${IF_TEST})*(?:[ \t]*${op}(?!${NAME_CHAR}|\(|[ \t]+${IF_TEST}).*)?`;
