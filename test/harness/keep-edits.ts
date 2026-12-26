@@ -2046,5 +2046,36 @@ export const cases: Case[] = [{
     call(t, "setRangeFills", 0, 2, solid("#ff0000")); call(t, "setRangeFills", 2, 4, solid("#ff0000"));
     const r = await send(w, [{ op: "createTree", tree: spec(anew) }]);
     ok(`[KEEP-RESEND] showing the spec's colour: no edit is said (${colours(named(w, "P"))}; ${JSON.stringify(r.warnings ?? r.error)})`, r.ok && colours(named(w, "P")) === "ABCD:#ff0000" && !carried(r));
+
+    // Paint styles: a text of a style whose parts lost it by hand; parts of one look and two styles keep both.
+    const ws = await reviewed({ rich: true, extra: {} });
+    const styles = await send(ws, [{ op: "createStyles", styles: ["A", "B"].map((name) => ({ name, kind: "paint", set: { paints: [{ type: "solid", color: "#0000ff" }] } })) }]);
+    if (!styles.ok) throw new Error(styles.error);
+    const styled = (more: Spec = {}): Spec => spec({ fills: undefined, styles: { fill: "A" }, ...more });
+    const made = await send(ws, [{ op: "createTree", tree: styled() }]);
+    if (!made.ok) throw new Error(made.error);
+    const s1 = named(ws, "P"), idA = String(s1.fillStyleId);
+    const idB = String(((await ws.figma.getLocalPaintStylesAsync?.()) as FakeNode[] | undefined)?.find((x) => x.name === "B")?.id);
+    const same = await send(ws, [{ op: "createTree", tree: styled({ handle: "p" }) }]);
+    ok(`[KEEP-RESEND] a styled text nobody edited: the same layer, nothing said (${JSON.stringify(same.warnings ?? same.error)})`, same.ok && named(ws, "P") === s1 && !carried(same));
+    keepsOldPaint(s1);
+    call(s1, "setRangeFills", 0, 2, solid("#00ff00")); call(s1, "setRangeFills", 2, 4, solid("#00ff00"));
+    const off = await send(ws, [{ op: "createTree", tree: styled({ handle: "p", ...anew }) }]);
+    const s2 = named(ws, "P");
+    ok(`[KEEP-RESEND] its parts recoloured off the style: kept without the style (${colours(s2)}, ${String(s2.fillStyleId)}; ${String(off.error)})`, off.ok && s2 !== s1 && colours(s2) === "ABCD:#00ff00" && s2.fillStyleId === "" && carried(off));
+    await call(s2, "setRangeFillStyleIdAsync", 0, 2, idA); await call(s2, "setRangeFillStyleIdAsync", 2, 4, idB);
+    const both = await send(ws, [{ op: "createTree", tree: styled({ handle: "p" }) }]);
+    const s3 = named(ws, "P");
+    ok(`[KEEP-RESEND] two styles of one look: each part keeps its own (${String(both.error)})`, both.ok && s3 !== s2 && call(s3, "getRangeFillStyleId", 0, 2) === idA && call(s3, "getRangeFillStyleId", 2, 4) === idB);
+  },
+}, {
+  name: "Put back: a bound paint's opacity comes back over parts the write coloured one by one (#448)",
+  async run() {
+    const w = await reviewed({ rich: true });
+    await send(w, [{ op: "createTree", tree: { name: "S", children: [{ name: "P", text: "ABCD", fills: [{ type: "solid", opacity: 0.5, tokens: { color: "color/brand" } }] }] } }]);
+    const t = named(w, "P"), was = JSON.stringify(t.fills);
+    keepsOldPaint(t);
+    const r = await previewed(w, [rule("P", { runs: [{ text: "AB", font: { color: "#ff0000" } }, { text: "CD", font: { color: "#00ff00" } }] })], () => {});
+    ok(`[KEEP] bound and half see-through again (${JSON.stringify(t.fills)}; ${String(r.r.error)})`, /"opacity":0.5/.test(was) && JSON.stringify((call(t, "getStyledTextSegments", ["fills"]) as Array<{ fills: unknown }>).map((s) => s.fills)) === "[" + was + "]");
   },
 }];

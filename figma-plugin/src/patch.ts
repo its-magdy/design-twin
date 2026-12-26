@@ -570,7 +570,7 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
     const first = runs[0];
     const fills0: unknown = first ? getF(first, "fills") : undefined;
     if (isList<Paint>(fills0 as ReadonlyArray<Paint> | undefined) && runs.every((r) => same(getF(r, "fills"), fills0))) {
-      const now: unknown = t.fills;
+      const now: unknown = shownFills(t); // its own can still be these while its parts were given others (text-paint.ts)
       if (!same(now, fills0)) setFills(t, (fills0 as ReadonlyArray<Paint>).slice());
     }
     for (const r of runs) {

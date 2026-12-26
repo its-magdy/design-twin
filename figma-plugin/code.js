@@ -10193,7 +10193,7 @@
     if (c.words !== void 0) to.characters = c.words;
     if (!c.colour) return;
     const { fills, style } = paintOf2(from);
-    if (fills !== figma.mixed) {
+    if (fills !== figma.mixed && !(style === figma.mixed && from.characters === to.characters)) {
       setFills(to, fills.slice());
       if (typeof style === "string" && style) {
         await to.setFillStyleIdAsync(style);
@@ -12164,7 +12164,7 @@
       const first2 = runs[0];
       const fills0 = first2 ? getF2(first2, "fills") : void 0;
       if (isList(fills0) && runs.every((r) => same2(getF2(r, "fills"), fills0))) {
-        const now = t.fills;
+        const now = shownFills(t);
         if (!same2(now, fills0)) setFills(t, fills0.slice());
       }
       for (const r of runs) {

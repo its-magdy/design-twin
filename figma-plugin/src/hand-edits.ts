@@ -130,12 +130,13 @@ export async function carryOver(from: TextNode, to: TextNode, c: Carried, still:
   if (c.words !== undefined) to.characters = c.words; // its font is the new spec's, loaded as it was built
   if (!c.colour) return;
   const { fills, style } = paintOf(from);
-  if (fills !== figma.mixed) {
+  // Parts of one look, but of different paint styles: each part keeps its own style, when the words allow it.
+  if (fills !== figma.mixed && !(style === figma.mixed && from.characters === to.characters)) {
     setFills(to, fills.slice());
     if (typeof style === "string" && style) { await to.setFillStyleIdAsync(style); still(); }
     return;
   }
-  // Coloured word by word: only on the same characters.
+  // Coloured (or styled) word by word: only on the same characters.
   if (from.characters !== to.characters) return;
   for (const r of from.getStyledTextSegments(["fills", "fillStyleId"])) {
     to.setRangeFills(r.start, r.end, r.fills.slice());
