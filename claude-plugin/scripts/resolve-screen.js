@@ -1226,6 +1226,11 @@ function toNodeId(raw) {
   return parseNodeId(raw) || (raw == null ? "" : String(raw));
 }
 
+// design-to-code/export-shape.ts
+function screenExportOf(doc) {
+  return isScreenExport(doc) ? doc : null;
+}
+
 // design-to-code/resolve-screen-core.ts
 var STEM_TAIL_RE = /(?:\.[A-Za-z0-9-]+)*$/;
 function queryIds(q) {
@@ -1347,6 +1352,25 @@ function resolveScreen(exportDir, query, opts) {
   }
   return Object.assign({ status: "not-found", candidates: rows.map((r) => describe(r)) }, noTitles ? { noTitles: true } : null);
 }
+function unreadExport(exportDir, row) {
+  const ix = readExportIndex(exportDir);
+  const read = (r) => {
+    const f = ix.fileOf(r);
+    return f === null ? { error: "its path leads outside the export" } : readJson(f, isScreenDoc);
+  };
+  const why = (r) => r.missing ? "is missing" : `cannot be read (${r.error})`;
+  const again = `pull the screen again (\`dtwin pull --node ${row.id}\`)`;
+  const own = row.file ? read(row) : null;
+  const newer = ix.newerLeftOutOf(row);
+  if (newer && newer.file !== row.file) {
+    const r = read(newer), at = ix.exportedAtOf(newer);
+    const ownAt = Date.parse(own && "doc" in own && screenExportOf(own.doc)?.exportedAt || "");
+    if ("error" in r && !(ownAt >= Date.parse(at ?? ""))) {
+      return `a newer export of this screen is indexed, ${newer.file} (pulled ${at}), but that file ${why(r)}; the export named here, ${row.file}, is an older design: ${again} before using it`;
+    }
+  }
+  return own && "error" in own ? `this screen's export, ${row.file}, ${why(own)}: ${again}` : null;
+}
 
 // design-to-code/resolve-screen.ts
 function main(argv) {
@@ -1373,6 +1397,8 @@ function main(argv) {
     console.log(`stem ${k.ok ? k.name : screenStem(res.row.name, res.row.id)}`);
     if (!k.ok) console.error(`note   ${k.why}`);
     else if (k.legacy.length) console.error(`note   legacy-named verify set(s) of this node: ${k.legacy.join(", ")} \u2014 verify-screen --migrate renames them to ${k.name}`);
+    const unread = unreadExport(exportDir, res.row);
+    if (unread !== null) console.error(`warn   ${unread}`);
     process.stdout.write(JSON.stringify(res.row, null, 2) + "\n");
     return 0;
   }

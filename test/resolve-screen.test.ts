@@ -36,7 +36,8 @@ import { listPlans } from "../bridge/src/project-layout.ts";
 import { resolveScreen } from "../design-to-code/resolve-screen-core.ts";
 import type { ResolveScreenResult, PagesRootIndex } from "../design-to-code/types.ts";
 import type { TextWalkNode } from "../bridge/src/pages-layout.ts";
-import { must, readFixture } from "./fixtures.ts";
+import { writeScreen } from "../bridge/src/write-out.ts";
+import { must, readFixture, screenReply } from "./fixtures.ts";
 import { isRecord } from "../bridge/src/json-util.ts";
 import { isScreenExport } from "../design-to-code/export-shape.ts";
 
@@ -600,6 +601,81 @@ console.log("\nresolve-screen — nodeIdFromStem/nodeIdFromSafe invert the names
     JSON.stringify(listPlans(dir)) === JSON.stringify([".hidden.json", "a.json", "b.json"]));
   ok("[listPlans] a directory that does not exist holds no plans", listPlans(path.join(dir, "missing")).length === 0);
   fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// ---------- the newest export of a screen is indexed, and its file is missing or cut short (#376) ----------
+console.log("\nresolve-screen — a newer export that is indexed and cannot be read is named on stderr:");
+{
+  const OLD_AT = "2026-11-01T00:00:00.000Z", NEW_AT = "2026-12-01T00:00:00.000Z";
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), "rs-newer-"));
+  // one screen pulled into `dir` the way `dtwin pull --node` writes it
+  const pull = (dir: string, name: string, page: string, at: string): void => {
+    writeScreen(dir, screenReply({ screenName: name, nodeId: "10:1", page, pageId: "1:1", sourceFile: "Product",
+      screen: { screen: name, exportedAt: at, nodes: [{ id: "10:1", type: "FRAME", name }] } }), () => {});
+  };
+  const rootOf = (dir: string): string => path.join(dir, "pages", "index.json");
+  const run = (dir: string, q = "10:1") => { const r = resolveCli([dir, q], { cwd: proj }); return { status: r.status, out: r.stdout, err: r.stderr }; };
+  type Run = ReturnType<typeof run>;
+  const rowFile = (r: Run): unknown => (JSON.parse(r.out.split("\n").slice(2).join("\n")) as { file?: unknown }).file;
+  const A = "pages/Home/Tray__10_1.json", B = "pages/Start/Tray__10_1.json";
+  // the page renamed and the screen pulled again; `behind` puts an index of the first pull back, as a stopped pull leaves it
+  const setup = (tag: string, behind: "none" | "root" | "old page"): string => {
+    const dir = path.join(proj, tag), oldPage = path.join(dir, "pages", "Home", "index.json");
+    pull(dir, "Tray", "Home", OLD_AT);
+    const root = fs.readFileSync(rootOf(dir)), page = fs.readFileSync(oldPage);
+    pull(dir, "Tray", "Start", NEW_AT);
+    if (behind === "root") fs.writeFileSync(rootOf(dir), root);
+    if (behind !== "none") fs.writeFileSync(oldPage, page);
+    return dir;
+  };
+  const breaks: ReadonlyArray<readonly [string, (f: string) => void, RegExp]> = [
+    ["missing", (f) => fs.rmSync(f), /is missing/],
+    ["cut short", (f) => fs.writeFileSync(f, fs.readFileSync(f, "utf8").slice(0, 40)), /cannot be read/],
+    ["not a screen", (f) => fs.writeFileSync(f, "{}"), /cannot be read/],
+  ];
+  for (const behind of ["none", "root", "old page"] as const) {
+    const whole = setup(`whole-${behind}`, behind), healthy = run(whole);
+    ok(`[newer] page renamed and pulled again (index put back: ${behind}): the newer export, nothing on stderr (got ${JSON.stringify(healthy.err)})`,
+      healthy.status === 0 && healthy.err === "" && rowFile(healthy) === B);
+    for (const [what, damage, why] of breaks) {
+      const dir = setup(`${what}-${behind}`, behind);
+      damage(path.join(dir, B));
+      const r = run(dir), older = behind === "root";
+      ok(`[newer] …its file ${what}: exit 0, the ${older ? "older" : "newer"} row on stdout, stderr names the newer file, why and the pull (got ${r.status}, ${String(rowFile(r))}, ${JSON.stringify(r.err)})`,
+        r.status === 0 && rowFile(r) === (older ? A : B) && r.err.split("\n").length === 2 && r.err.startsWith("warn   ") && r.err.includes(B) && why.test(r.err)
+        && r.err.includes("dtwin pull --node 10:1") && r.err.includes(A) === older);
+      if (older) ok(`[newer] …and by name too`, run(dir, "Tray").err === r.err);
+    }
+  }
+  {
+    // the older file itself was written by a later pull that stopped before the indexes: it is the current design
+    const dir = setup("rewritten", "root"), f = path.join(dir, A);
+    fs.writeFileSync(f, JSON.stringify({ ...(JSON.parse(fs.readFileSync(f, "utf8")) as object), exportedAt: "2026-12-05T00:00:00.000Z" }));
+    fs.rmSync(path.join(dir, B));
+    const r = run(dir);
+    ok(`[newer] the file printed is dated after the missing one: nothing on stderr (got ${JSON.stringify(r.err)})`, r.status === 0 && rowFile(r) === A && r.err === "");
+  }
+  {
+    // the older file gone too: still the newer one is named
+    const dir = setup("both-gone", "root");
+    fs.rmSync(path.join(dir, A)); fs.rmSync(path.join(dir, B));
+    const r = run(dir);
+    ok(`[newer] both files missing: the newer one is named (got ${JSON.stringify(r.err)})`, r.status === 0 && r.err.includes(B));
+  }
+  {
+    // pulled again into the same file, the root behind, the file cut short: one file, so no older one is spoken of
+    const dir = path.join(proj, "same-file");
+    pull(dir, "Tray", "Home", OLD_AT);
+    const root = fs.readFileSync(rootOf(dir));
+    pull(dir, "Tray", "Home", NEW_AT);
+    fs.writeFileSync(rootOf(dir), root);
+    const before = run(dir);
+    fs.writeFileSync(path.join(dir, A), "{");
+    const r = run(dir);
+    ok(`[newer] one file pulled twice, cut short: its export is named as unreadable, no older one (got ${JSON.stringify([before.err, r.err])})`,
+      before.err === "" && r.status === 0 && r.err.includes(A) && /cannot be read/.test(r.err) && !/older/.test(r.err));
+  }
+  fs.rmSync(proj, { recursive: true, force: true });
 }
 
 report();

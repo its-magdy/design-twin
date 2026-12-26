@@ -268,6 +268,8 @@ root (no `pages/index.json`) prints `not an export root` and the root to pass in
   stops and prints every candidate (name, id, size, node count, `dtwin screenshot <id>`, and which field each
   matched on). The pool is what keeps a layer-name hit from hiding a second row titled the same — the empty-state
   sibling of "Members", layered `members`, is exactly this case.
+- A `warn` line on stderr means the newest export of the screen it printed is missing or cannot be read, so the row may
+  be an older design. The exit code is still 0: run the `dtwin pull --node <id>` it names, then resolve again.
 - With an empty pool (and no node id the query carries, as a `<Layer>__<id>` name or a `?node-id=` URL does), the
   same three fields are compared ignoring spaces, `-`, `_` and case ("OrderList" for "Order List"), then a looser
   case-insensitive substring search over `name`/`title`/`texts[]` runs. Their hits are only a candidate list (exit

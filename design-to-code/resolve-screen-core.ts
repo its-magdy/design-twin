@@ -49,11 +49,13 @@
 // resolve by node id — never as `resolved`. This is what "never take a near-match" / "do not make
 // name matching fuzzy" means in code: fuzziness may narrow the list, it may never pick from it.
 import path from "node:path";
-import type { IndexRow, ResolveScreenResult, ResolveStageKind, ScreenCandidate } from "./types.ts";
+import type { IndexRow, ResolveScreenResult, ResolveStageKind, ScreenCandidate, ScreenDoc } from "./types.ts";
 import { findExportRoot, hasExportIndex, readExportIndex } from "../bridge/src/export-reader.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { isNodeId, toNodeId } from "../bridge/src/node-id.ts";
 import { nodeIdFromStem } from "../bridge/src/pages-layout.ts";
+import { readJson } from "../bridge/src/read-json.ts";
+import { isScreenDoc, screenExportOf } from "./export-shape.ts";
 import { getOrInit } from "./map-util.ts";
 import { nodeArtefacts } from "./node-artefacts.ts";
 
@@ -264,5 +266,29 @@ function resolveScreen(exportDir: string, query: unknown, opts?: { planDir?: str
   return Object.assign<Extract<ResolveScreenResult, { status: "not-found" }>, { noTitles: true } | null>({ status: "not-found", candidates: rows.map((r) => describe(r)) }, noTitles ? { noTitles: true } : null);
 }
 
-export { resolveScreen, planRows, describe };
+/** Why a resolved row's export is not the screen's current design, as one sentence; null when nothing says so. Either a
+ *  newer pull of the screen is indexed and its file is missing or cannot be read (the row is then an older pull:
+ *  export-reader.ts newerLeftOutOf), or the row's own file is. A file dated no earlier than the newer row is current
+ *  whatever its row says: its pull stopped before it wrote the indexes (as verify-locate.ts reads it). */
+function unreadExport(exportDir: string, row: IndexRow): string | null {
+  const ix = readExportIndex(exportDir);
+  const read = (r: IndexRow): ReturnType<typeof readJson<ScreenDoc>> => {
+    const f = ix.fileOf(r);
+    return f === null ? { error: "its path leads outside the export" } : readJson(f, isScreenDoc);
+  };
+  const why = (r: { error: string; missing?: true }): string => (r.missing ? "is missing" : `cannot be read (${r.error})`);
+  const again = `pull the screen again (\`dtwin pull --node ${row.id}\`)`;
+  const own = row.file ? read(row) : null; // a row with no file (hand-edited) points at nothing to check
+  const newer = ix.newerLeftOutOf(row);
+  if (newer && newer.file !== row.file) {
+    const r = read(newer), at = ix.exportedAtOf(newer);
+    const ownAt = Date.parse((own && "doc" in own && screenExportOf(own.doc)?.exportedAt) || "");
+    if ("error" in r && !(ownAt >= Date.parse(at ?? ""))) {
+      return `a newer export of this screen is indexed, ${newer.file} (pulled ${at}), but that file ${why(r)}; the export named here, ${row.file}, is an older design: ${again} before using it`;
+    }
+  }
+  return own && "error" in own ? `this screen's export, ${row.file}, ${why(own)}: ${again}` : null;
+}
+
+export { resolveScreen, unreadExport, planRows, describe };
 export type { ResolveStageKind };

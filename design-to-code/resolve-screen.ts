@@ -7,7 +7,7 @@ import { screenStem } from "../bridge/src/pages-layout.ts";
 import { bareArgs, cliArity, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
 import { nodeArtefacts } from "./node-artefacts.ts";
-import { resolveScreen } from "./resolve-screen-core.ts";
+import { resolveScreen, unreadExport } from "./resolve-screen-core.ts";
 
 // CLI: node <plugin>/scripts/resolve-screen.js <design/export dir> <name-or-id> [design/plan dir]
 // (the installed path in a consumer project; in THIS repo it is design-to-code/resolve-screen.ts).
@@ -38,6 +38,9 @@ export function main(argv: string[]): number {
     console.log(`stem ${k.ok ? k.name : screenStem(res.row.name, res.row.id)}`);
     if (!k.ok) console.error(`note   ${k.why}`);
     else if (k.legacy.length) console.error(`note   legacy-named verify set(s) of this node: ${k.legacy.join(", ")} — verify-screen --migrate renames them to ${k.name}`);
+    // stdout and the exit code stay as they are: the row is still the one the index has for the screen
+    const unread = unreadExport(exportDir, res.row);
+    if (unread !== null) console.error(`warn   ${unread}`);
     process.stdout.write(JSON.stringify(res.row, null, 2) + "\n");
     return 0;
   }
