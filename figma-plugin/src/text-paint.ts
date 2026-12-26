@@ -13,10 +13,11 @@ const visible = (paints: ReadonlyArray<Paint>): Paint[] => paints.filter((p) => 
 const idOf = (id: unknown): string => (typeof id === "string" ? id : "");
 
 /** What `node` is painted with when its own `fills` or fill style is left over, or its `fills` is figma.mixed; null when
- *  they are right, when the segments cannot be read, and on any node that is no text. */
-export function leftoverPaint(node: SceneNode): TextPaint | null {
+ *  they are right, when the segments cannot be read, and on any node that is no text. `has`: its own `fills` and
+ *  `fillStyleId`, from a caller that has read them (each read of a node crosses to Figma, and a re-send asks for every text). */
+export function leftoverPaint(node: SceneNode, has: { fills?: unknown; styleId?: unknown } = {}): TextPaint | null {
   if (node.type !== "TEXT" && node.type !== "TEXT_PATH") return null;
-  const own = node.fills;
+  const own = has.fills !== undefined ? (has.fills as TextNode["fills"]) : node.fills;
   if (own !== figma.mixed && !isList(own)) return null;
   const parts: Array<{ fills: ReadonlyArray<Paint>; styleId: string }> = [];
   try {
@@ -32,7 +33,7 @@ export function leftoverPaint(node: SceneNode): TextPaint | null {
   // Compared as they show: a hidden paint is never exported.
   const look = (fills: ReadonlyArray<Paint>): string => JSON.stringify(visible(fills));
   const oneLook = parts.every((p) => look(p.fills) === look(first.fills)), oneStyle = parts.every((p) => p.styleId === first.styleId);
-  if (isList(own) && oneLook && oneStyle && look(first.fills) === look(own) && first.styleId === idOf(node.fillStyleId)) return null;
+  if (isList(own) && oneLook && oneStyle && look(first.fills) === look(own) && first.styleId === idOf(has.styleId !== undefined ? has.styleId : node.fillStyleId)) return null;
   const all: Paint[] = [];
   for (const p of parts) all.push(...p.fills);
   return { fills: oneLook ? first.fills : figma.mixed, styleId: oneStyle ? first.styleId : figma.mixed, drawn: visible(all), all };
@@ -40,6 +41,7 @@ export function leftoverPaint(node: SceneNode): TextPaint | null {
 
 /** The node's fills as they show: its own, or for a text whose own are left over, its parts'. Undefined: it has none. */
 export function shownFills(node: SceneNode): ReadonlyArray<Paint> | PluginAPI["mixed"] | undefined {
-  const left = leftoverPaint(node);
-  return left ? left.fills : "fills" in node ? node.fills : undefined;
+  const fills = "fills" in node ? node.fills : undefined;
+  const left = leftoverPaint(node, { fills });
+  return left ? left.fills : fills;
 }

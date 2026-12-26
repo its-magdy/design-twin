@@ -648,8 +648,8 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
 // ---------------------------------------------------------------- what follows (the dry run)
 
 /** Every variable id `node` (or one of its paints) is bound to. `text`: what a text shows when its own paint is left over
- *  (text-paint.ts); its parts' paints then say the variables of its fill, not the node, which can still name an old one. */
-function boundIds(node: SceneNode, out: Set<string>, text: TextPaint | null = null): void {
+ *  (text-paint.ts); its parts' paints then say the variables of its fill, not the node, which can still name an old one. `own`: its `fills`, already read. */
+function boundIds(node: SceneNode, out: Set<string>, text: TextPaint | null = null, own?: unknown): void {
   const walk = (v: unknown, depth: number): void => {
     if (!v || typeof v !== "object" || depth > 4) return;
     if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
@@ -664,7 +664,7 @@ function boundIds(node: SceneNode, out: Set<string>, text: TextPaint | null = nu
   if (text) for (const p of text.all) if ("gradientStops" in p) walk(p.gradientStops, 0);
   for (const k of ["fills", "strokes", "effects"]) {
     let list: unknown = null;
-    try { list = text && k === "fills" ? text.all : getF(node, k); } catch { list = null; }
+    try { list = k !== "fills" ? getF(node, k) : text ? text.all : own !== undefined ? own : getF(node, k); } catch { list = null; }
     if (Array.isArray(list)) for (const p of list as unknown[]) if (p && typeof p === "object") walk(getF(p, "boundVariables"), 0);
   }
 }
@@ -672,7 +672,12 @@ function boundIds(node: SceneNode, out: Set<string>, text: TextPaint | null = nu
  *  rule's `variable` kind (rules.ts). */
 export function boundVariableIds(node: SceneNode): Set<string> {
   const out = new Set<string>();
-  boundIds(node, out, leftoverPaint(node));
+  let fills: unknown, left: TextPaint | null = null;
+  try {
+    fills = "fills" in node ? node.fills : undefined;
+    left = leftoverPaint(node, { fills });
+  } catch { /* deleted since it was found: no fields to read, and the rule says it is gone */ }
+  boundIds(node, out, left, fills);
   return out;
 }
 /** Every variable id a style's fields or paints/effects are bound to. */

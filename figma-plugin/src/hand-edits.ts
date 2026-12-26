@@ -68,7 +68,7 @@ function runColourEdited(n: TextNode, s: TreeNodeSpec): boolean {
  *  (text-paint.ts): its parts' then. figma.mixed on the text itself stays: its parts differ, if only in a hidden paint. */
 function paintOf(n: MinimalFillsMixin & SceneNode): { fills: ReadonlyArray<Paint> | PluginAPI["mixed"]; style: string | PluginAPI["mixed"] } {
   const fills = n.fills, style = "fillStyleId" in n ? n.fillStyleId : "";
-  const left = fills === figma.mixed || style === figma.mixed ? null : leftoverPaint(n);
+  const left = fills === figma.mixed || style === figma.mixed ? null : leftoverPaint(n, { fills, styleId: style });
   return left ? { fills: left.fills, style: left.styleId } : { fills, style: typeof style === "string" || style === figma.mixed ? style : "" };
 }
 

@@ -6311,9 +6311,9 @@
   // src/text-paint.ts
   var visible = (paints3) => paints3.filter((p) => p.visible !== false);
   var idOf = (id) => typeof id === "string" ? id : "";
-  function leftoverPaint(node) {
+  function leftoverPaint(node, has3 = {}) {
     if (node.type !== "TEXT" && node.type !== "TEXT_PATH") return null;
-    const own4 = node.fills;
+    const own4 = has3.fills !== void 0 ? has3.fills : node.fills;
     if (own4 !== figma.mixed && !isList(own4)) return null;
     const parts = [];
     try {
@@ -6328,14 +6328,15 @@
     if (!first2) return null;
     const look = (fills) => JSON.stringify(visible(fills));
     const oneLook = parts.every((p) => look(p.fills) === look(first2.fills)), oneStyle = parts.every((p) => p.styleId === first2.styleId);
-    if (isList(own4) && oneLook && oneStyle && look(first2.fills) === look(own4) && first2.styleId === idOf(node.fillStyleId)) return null;
+    if (isList(own4) && oneLook && oneStyle && look(first2.fills) === look(own4) && first2.styleId === idOf(has3.styleId !== void 0 ? has3.styleId : node.fillStyleId)) return null;
     const all = [];
     for (const p of parts) all.push(...p.fills);
     return { fills: oneLook ? first2.fills : figma.mixed, styleId: oneStyle ? first2.styleId : figma.mixed, drawn: visible(all), all };
   }
   function shownFills(node) {
-    const left = leftoverPaint(node);
-    return left ? left.fills : "fills" in node ? node.fills : void 0;
+    const fills = "fills" in node ? node.fills : void 0;
+    const left = leftoverPaint(node, { fills });
+    return left ? left.fills : fills;
   }
 
   // src/fallback-scan.ts
@@ -10147,7 +10148,7 @@
   }
   function paintOf2(n) {
     const fills = n.fills, style = "fillStyleId" in n ? n.fillStyleId : "";
-    const left = fills === figma.mixed || style === figma.mixed ? null : leftoverPaint(n);
+    const left = fills === figma.mixed || style === figma.mixed ? null : leftoverPaint(n, { fills, styleId: style });
     return left ? { fills: left.fills, style: left.styleId } : { fills, style: typeof style === "string" || style === figma.mixed ? style : "" };
   }
   function colourEdited(n, s) {
@@ -16502,7 +16503,7 @@
     asLeft(st);
     return { applied: { id: st.id }, kind: "style change", what: "the " + st.type.toLowerCase() + " style '" + st.name + "'", restore };
   }
-  function boundIds(node, out, text = null) {
+  function boundIds(node, out, text = null, own4) {
     const walk2 = (v, depth) => {
       if (!v || typeof v !== "object" || depth > 4) return;
       if (Array.isArray(v)) {
@@ -16530,7 +16531,7 @@
     for (const k of ["fills", "strokes", "effects"]) {
       let list = null;
       try {
-        list = text && k === "fills" ? text.all : getF3(node, k);
+        list = k !== "fills" ? getF3(node, k) : text ? text.all : own4 !== void 0 ? own4 : getF3(node, k);
       } catch {
         list = null;
       }
@@ -16541,7 +16542,13 @@
   }
   function boundVariableIds(node) {
     const out = /* @__PURE__ */ new Set();
-    boundIds(node, out, leftoverPaint(node));
+    let fills, left = null;
+    try {
+      fills = "fills" in node ? node.fills : void 0;
+      left = leftoverPaint(node, { fills });
+    } catch {
+    }
+    boundIds(node, out, left, fills);
     return out;
   }
   function styleBoundIds(st) {
@@ -18145,11 +18152,16 @@
   async function matchesOf(rule, layers, bad) {
     const w = rule.where;
     let variableId = null;
+    const boundThen = /* @__PURE__ */ new Map();
     if (w.variable !== void 0) {
       const pool = /* @__PURE__ */ new Map();
       for (const v of await figma.variables.getLocalVariablesAsync()) pool.set(v.id, v);
       const ids = /* @__PURE__ */ new Set();
-      for (const h of layers) for (const id of boundVariableIds(h.node)) ids.add(id);
+      for (const h of layers) {
+        const own4 = boundVariableIds(h.node);
+        if (own4.size) boundThen.set(h.node, own4);
+        for (const id of own4) ids.add(id);
+      }
       for (const id of ids) {
         if (pool.has(id)) continue;
         let v = null;
@@ -18212,7 +18224,10 @@
         const hex2 = w.fill;
         if (!Array.isArray(fills) || !fills.some((p) => p.type === "SOLID" && p.visible !== false && solidMatches(p.color, p.opacity, hex2))) continue;
       }
-      if (variableId !== null && !boundVariableIds(n).has(variableId)) continue;
+      if (variableId !== null) {
+        const then = boundThen.get(n);
+        if (!then || !then.has(variableId) || !boundVariableIds(n).has(variableId)) continue;
+      }
       if (ownerId !== null) {
         const os = owners.get(n.id);
         if (!os || !os.some((o) => o.id === ownerId)) continue;
