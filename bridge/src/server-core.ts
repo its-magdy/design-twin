@@ -24,6 +24,7 @@ import { abortReason } from "./abort-reason.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
 import { createPendingRequests } from "./pending-requests.ts";
+import { createRefusalLog } from "./refusal-log.ts";
 import { TIMEOUTS, HEARTBEAT_MS, NAMED_CLIENT_WAIT_MS, SETTLE_MS, MAX_TIMER_MS } from "./timeouts.ts";
 // The ONLY ports the plugin can reach (its manifest's allowedDomains) — shared with doctor.ts.
 import { ALLOWED_PORTS } from "./ports.ts";
@@ -79,26 +80,25 @@ function safeEqual(a: string, b: string): boolean {
 //  1. DIAGNOSIS. The plugin caches its token in figma.clientStorage and retries on its own, so a token
 //     that does not match any more (usually: someone ran --rotate-token and didn't re-paste) becomes a
 //     silent reconnect loop. The bridge is the only side that can see WHY, so it says so —
-//     once, not sixty times a minute.
+//     at most once per 30 s for each reason, not sixty times a minute (refusal-log.ts).
 //  2. THROTTLE. Nothing here is a serious brute-force defence (the token is 192 bits; a local
 //     attacker guessing it is not the threat model — see the Origin note above). It exists so a
 //     runaway client can't spin the handshake path, and so the log stays readable.
 let authFailures = 0;
-let lastAuthLog = 0;
+const refusalLog = createRefusalLog(systemClock);
 // The most recent refused token, by fingerprint only — what `dtwin doctor` reads to tell "no plugin is
 // running" apart from "a plugin is running with the WRONG token", which look identical from outside. `proof`: it was a
 // handshake proof made with another token, which says that and nothing about which one (no fingerprint).
 let lastBadToken: { at: number; fingerprint: string | null; proof?: boolean } | null = null;
-const AUTH_LOG_INTERVAL_MS = 30000;
 
-function rejectBadToken(presented: string, expected: string, proof = false): string {
+/** Record a refused token, or (`proof`: the dial time it carries) a refused handshake proof, and say so. */
+function rejectBadToken(presented: string, expected: string, proof?: number): string {
   authFailures++;
-  lastBadToken = { at: Date.now(), fingerprint: presented ? tokenStore.fingerprint(presented) : null, ...(proof ? { proof } : {}) };
-  const now = Date.now();
-  if (now - lastAuthLog > AUTH_LOG_INTERVAL_MS) {
-    lastAuthLog = now;
-    const detail = proof ? `its proof does not match — most likely it has a different token, expected ${tokenStore.fingerprint(expected)}` : presented
-      ? `presented ${tokenStore.fingerprint(presented)}, expected ${tokenStore.fingerprint(expected)}`
+  const fingerprint = presented ? tokenStore.fingerprint(presented) : null;
+  lastBadToken = { at: Date.now(), fingerprint, ...(proof !== undefined ? { proof: true } : {}) };
+  if (proof !== undefined ? refusalLog.proof(proof) : refusalLog.token(fingerprint)) {
+    const detail = proof !== undefined ? `its proof does not match — most likely it has a different token, expected ${tokenStore.fingerprint(expected)}` : fingerprint
+      ? `presented ${fingerprint}, expected ${tokenStore.fingerprint(expected)}`
       : "no token presented";
     console.error(
       `[bridge] rejected a connection: ${detail}` +
@@ -112,9 +112,7 @@ function rejectBadToken(presented: string, expected: string, proof = false): str
 // A connection whose frames are not the handshake: not the plugin (or one from a later version). Said, at the same pace,
 // but not recorded as a bad token — `dtwin doctor` reads that record as "a plugin is running with another token".
 function noteNotHandshake(): void {
-  const now = Date.now();
-  if (now - lastAuthLog <= AUTH_LOG_INTERVAL_MS) return;
-  lastAuthLog = now;
+  if (!refusalLog.handshake()) return;
   console.error("[bridge] closed a connection that did not follow the handshake — not the Design Twin plugin, or a newer one than this dtwin.");
 }
 
@@ -841,7 +839,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
         crypto.createHmac("sha256", proofKey).update(proofText(role, server?.port ?? 0, sent.nc, sent.ns, when)).digest("hex");
       if (at === null || !macEqual(m?.mac, proof("plugin", at))) {
         if (at === null) noteNotHandshake();
-        else rejectBadToken("", token, true);
+        else rejectBadToken("", token, at);
         return refuse(ws, CLOSE_BAD_TOKEN, "bad token");
       }
       authFailures = 0; // the right token, as tokenMatches
