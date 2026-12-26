@@ -251,6 +251,10 @@ list of merged PRs.
   - Preformatted text (`white-space: pre`, `pre-wrap`, `pre-line`) keeps its line breaks when it stands beside a block or
     an icon, or when a part of it is hidden. It became one flowing paragraph.
     Beside an icon, its first line no longer moves onto the icon when the next line is slightly indented.
+  - Preformatted text (`pre`, `pre-wrap`, `break-spaces`) keeps its indentation and its repeated spaces, so code samples and
+    logs keep their shape. A tab becomes the spaces up to its next tab stop. Beside an icon, the lines below the first are
+    a text of their own, at the line's edge. A line that wraps right after its indentation is counted, so what follows it
+    is no longer one line too high, and Figma no longer breaks its longest line inside a word. `verify-probe` reads these spaces from the page too, so a design with them matches.
   - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
