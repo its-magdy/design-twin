@@ -6132,7 +6132,24 @@ function applyCssTransform(t, tt) {
   if (v === "capitalize") return t.replace(/(^|[\s\-\u2010-\u2015])([^\p{L}\p{N}\s\-]*)([\p{L}\p{N}])/gu, (_m, b, punct, ch) => b + punct + ch.toUpperCase());
   return null;
 }
-var nbspTrim = (t) => t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "").trim();
+var nbspTrim = (t) => dedent(t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "")).trim();
+function dedent(t) {
+  const lines = t.split("\n");
+  let shared = null;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
+    if (shared === null) {
+      shared = indent;
+      continue;
+    }
+    let k = 0;
+    while (k < shared.length && shared[k] === indent[k]) k++;
+    shared = shared.slice(0, k);
+  }
+  const drop = shared ?? "";
+  return drop ? lines.map((line) => line.startsWith(drop) ? line.slice(drop.length) : line).join("\n") : t;
+}
 var HTML_WS = /[ \t\n\r\f]+/g;
 var looseCollapse = (t) => nbspTrim(t).replace(HTML_WS, " ");
 var strictCollapse = (t) => t.trim().replace(HTML_WS, " ").replace(/\u00a0/g, " ");

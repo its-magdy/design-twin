@@ -173,8 +173,24 @@ function applyCssTransform(t: string, tt: string): string | null {
 }
 /** A copy string as the text and placeholder compares read it: a non-breaking space (Figma's auto-substitution) is the
  *  same copy as a plain space, and the ends are trimmed, those of its lines too (spaces before a line break cannot be seen).
- *  Interior whitespace runs are kept as they are. */
-const nbspTrim = (t: string): string => t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "").trim();
+ *  The indentation all its lines share is left out: it only moves the text, which the x compare judges. A line indented
+ *  further than the others keeps the difference, and interior whitespace runs are kept as they are. */
+const nbspTrim = (t: string): string => dedent(t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "")).trim();
+/** a text without the white space that every line of it (an empty one aside) starts with */
+function dedent(t: string): string {
+  const lines = t.split("\n");
+  let shared: string | null = null;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
+    if (shared === null) { shared = indent; continue; }
+    let k = 0;
+    while (k < shared.length && shared[k] === indent[k]) k++;
+    shared = shared.slice(0, k);
+  }
+  const drop = shared ?? "";
+  return drop ? lines.map((line) => (line.startsWith(drop) ? line.slice(drop.length) : line)).join("\n") : t;
+}
 /** HTML's collapsible whitespace — spaces, tabs and segment breaks (MDN white-space; a form feed is ASCII whitespace
  *  too). The set the built-in probe collapses (probe-page.ts), and the one a whitespace-only copy difference is judged
  *  by. Every other space character (U+3000, U+2009, …) is kept as written and renders its own width. */

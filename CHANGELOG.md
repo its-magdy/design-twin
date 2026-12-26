@@ -341,8 +341,9 @@ list of merged PRs.
   - The start and width of a large title are compared with its letters' ink, not only its text box.
   - Preformatted text (`pre`, `pre-wrap`, `break-spaces`) that starts with spaces, alone or beside an icon, is measured from
     its letters, as the design's ink is. The spaces gave it a wrong width and x. A design text that itself starts with
-    spaces is compared at its letters too, so a build with another indentation is now reported by its x. Run `--expect`
-    again to get it.
+    spaces is compared at its letters too, so a build with another indentation is now reported by its x. Indentation that every
+    line shares gives no `text` row of its own; a line indented further than the others still does. Run `--expect` again
+    to get it.
   - Of several solid fills, the colour they show together is expected, not the bottom one. Run `--expect` again to get it.
   - An icon's colour is no longer read from a shape inside its `<mask>` or `<clipPath>`.
   - A stroke or fill the design has fully transparent (`#00000000`) matches a transparent one on the page.

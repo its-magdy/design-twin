@@ -354,6 +354,9 @@ console.log("verify-screen — text:");
     textNode("2:20", "Built run", "Pay later", f),
     textNode("2:21", "Kept break", "Part one\nPart two", f),
     textNode("2:22", "Line's end", "Part one\nPart two", f),
+    textNode("2:23", "Shared indent", "Part one\n\n  Part two", f),
+    textNode("2:24", "Later indent", "Part one\nPart two", f),
+    textNode("2:25", "Lost indent", "  Part one\n    Part two", f),
   ])]);
   const rep = compare(exp, measured([
     { nodeId: "2:9", styles: { text: "Save changes" } },
@@ -370,11 +373,17 @@ console.log("verify-screen — text:");
     { nodeId: "2:20", styles: { text: "Pay  later" } },
     { nodeId: "2:21", styles: { text: "Part one\nPart two" } },
     { nodeId: "2:22", styles: { text: "Part one  \nPart two" } },
+    { nodeId: "2:23", styles: { text: "    Part one\n\n      Part two" } },
+    { nodeId: "2:24", styles: { text: "Part one\n  Part two" } },
+    { nodeId: "2:25", styles: { text: "  Part one\n  Part two" } },
   ]));
   const row = (id: string) => rep.deltas.filter((d) => d.nodeId === id && d.field === "text");
   const noteOf = (id: string): string => row(id)[0]?.note || "";
   const lowWith = (id: string, re: RegExp): boolean => { const r = row(id); return r.length === 1 && r[0]?.severity === "low" && re.test(noteOf(id)); };
   ok("[text] spaces at the end of a line, before its break, cannot be seen: no row", row("2:22").length === 0);
+  ok("[text] the indentation every line shares only moves the text (the x compare judges it): no row", row("2:23").length === 0);
+  ok("[text] a later line indented further than the first, on one side only, is a LOW whitespace row",
+    lowWith("2:24", /^differs only in whitespace/) && lowWith("2:25", /^differs only in whitespace/));
   ok("[text] a designed double space against a single built space is a LOW row naming the repeated spaces, white-space and &nbsp;",
     lowWith("2:9", /^differs only in whitespace: the design has repeated spaces/) && /pre-wrap/.test(noteOf("2:9")) && /&nbsp;/.test(noteOf("2:9")));
   ok("[text] a designed line break against a built space is a LOW row saying the design has the line break (kept by pre, pre-wrap, pre-line, break-spaces)",
