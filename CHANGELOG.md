@@ -69,6 +69,9 @@ list of merged PRs.
     white with a 32px part and a 14px part is now reported, and the message quotes the small part.
   - A whole text painted with a gradient or an image gets "check by eye" (`contrast-manual`), as a part painted that way
     already did. Several solid colours on top of each other are measured as the one colour they make.
+- Cross-check judges the token pair of a text with one variable in several sizes at its strictest part, as the audit does,
+  not at its first (`token-pair-contrast`). A 14px part after a 32px one in a colour that is 3.6:1 on its background is
+  now reported. A small space or see-through part before large text no longer makes it ask for 4.5:1.
 - Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
   size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
   0.1 seconds.
