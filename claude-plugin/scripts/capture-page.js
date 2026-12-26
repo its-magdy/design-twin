@@ -2040,7 +2040,7 @@ function measureElements(input) {
           if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
         }
         const tails = (kept || item.indentSpec === "ink") && item.tailSpec !== "box" && !decorated;
-        const lineOf = letters ? tails ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : /[^\r\n]*\S/g;
+        const lineOf = letters ? tails ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : /^[^\r\n]*\S/gm;
         const starts = [];
         let unwrapped = !own2.mixed, lineEnd = true;
         for (const n of Array.from(typo.childNodes)) {
@@ -2057,16 +2057,19 @@ function measureElements(input) {
           if (n.nodeType !== 3 || !v.trim()) continue;
           const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
           if (!indented) unwrapped = false;
-          for (const line of indented || tails ? v.matchAll(lineOf) : [null]) {
-            const range = document.createRange();
+          const whole = document.createRange();
+          whole.selectNodeContents(n);
+          const rowsOf = (r) => new Set(Array.from(r.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size;
+          const trim = indented || tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole) > v.split(/\r\n?|\n/).filter((l) => l).length);
+          for (const line of trim ? v.matchAll(lineOf) : [null]) {
+            const range = line ? document.createRange() : whole;
             const to = (from, end) => {
               range.setStart(n, from);
               range.setEnd(n, end);
               return range;
             };
-            const rows = () => new Set(Array.from(range.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size;
+            const rows = () => rowsOf(range);
             if (line) to(line.index, line.index + line[0].length);
-            else range.selectNodeContents(n);
             const rr = pageRect(range.getBoundingClientRect());
             if (rr.w <= 0) continue;
             let x0 = rr.x, x1 = rr.x + rr.w;
