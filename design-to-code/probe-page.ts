@@ -364,8 +364,8 @@ export interface MeasureItem {
   colourOf?: string;
   /** the spec's x or width is the design's ink: the text's own ink is measured too (textBox.ink) */
   inkSpec?: boolean;
-  /** the design's text starts with white space: "ink", its x and width are its letters'; "box", they are its text box's,
-   *  that white space included */
+  /** a line of the design's text starts with white space: "ink", its x and width are its letters' (no white space at either
+   *  end of a line); "box", they are its text box's, that white space included */
   indentSpec?: "ink" | "box";
 }
 export interface MeasureInput {
@@ -573,8 +573,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
           const v = n.nodeValue || "";
           if (n.nodeType !== 3 || !v.trim()) continue;
-          const indented = letters && /(?:^|[\r\n])[^\S\r\n]/.test(v);
-          for (const line of indented ? v.matchAll(/[^\s][^\r\n]*/g) : [null]) {
+          const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
+          for (const line of indented ? v.matchAll(item.indentSpec === "ink" ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g) : [null]) {
             const range = document.createRange();
             if (line) { range.setStart(n, line.index); range.setEnd(n, line.index + line[0].length); }
             else range.selectNodeContents(n);

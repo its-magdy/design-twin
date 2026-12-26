@@ -27,7 +27,7 @@ const FAMILY = "Reed Mono", CH = 12, FRAME = { x: 300, y: 100 };
 // ---- the cases: the design's text (where its box starts, its width when fixed) and the page's markup, right and wrong
 interface Case {
   /** the design: the text, the left of its box, its box's width when it does not hug, more fields */
-  text: string; at: number; fixed?: number; more?: Record<string, unknown>;
+  text: string; at: number; fixed?: number; align?: string; more?: Record<string, unknown>;
   /** the page: the element's left, style and content */
   left: number; css: string; html: string;
   /** the wrong page: what changes, and the rows it must have */
@@ -47,10 +47,20 @@ const CASES: Record<string, Case> = {
   fixed: { text: "    one", at: 10, fixed: 300, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "  one", rows: ["x 59→34"] } },
   // …which the page draws with a padding, or loses (white space that collapses)
   padded: { text: "    one", at: 10, left: 10, css: "padding-left:48px", html: "one", wrong: { css: "", html: "    one", rows: ["x 59→10"] } },
-  // …the least indented line is not the first (its `text` row, for the spaces inside, is not looked at here)
+  // …the least indented line is not the first (the `text` row of spaces inside a text is not looked at here)
   block: { text: "    one\n  twelve", at: 0, left: 0, css: "white-space:pre", html: "    one\n  twelve", wrong: { html: "      one\n    twelve", rows: ["x 25→48"] } },
   // …with a shadow: the render bounds are not the letters', so the box is compared, spaces and all
   shadow: { text: "    one", at: 10, more: { effects: [{ type: "drop_shadow", color: "#00000080", offset: { x: 0, y: 4 }, radius: 20 }] }, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "      one", rows: ["width 84→108"] } },
+  // …a stroke or an underline is in the render bounds too
+  stroked: { text: "  one", at: 10, more: { strokes: { colors: ["#112233"], weight: 4, align: "outside" }, renderBox: { x: FRAME.x + 31, y: 0, w: 42, h: 22 } }, left: 10, css: "white-space:pre", html: "  one", wrong: { html: "    one", rows: ["width 60→84"] } },
+  underlined: { text: "  one", at: 10, more: { renderBox: { x: FRAME.x + 10, y: 0, w: 60, h: 18 } }, left: 10, css: "white-space:pre;text-decoration:underline", html: "  one", wrong: { html: "    one", rows: ["width 60→84"] } },
+  // …and spaces after the letters, which the ink does not have either
+  bothEnds: { text: "  one  ", at: 10, left: 10, css: "white-space:pre", html: "  one  ", wrong: { html: "    one  ", rows: ["x 35→58"] } },
+  nbsp: { text: "\u00a0one\u00a0", at: 10, left: 10, css: "", html: "&nbsp;one&nbsp;", wrong: { html: "one", rows: ["x 23→10"] } },
+  // only a later line is indented: its box, spaces and all, wherever the lines are aligned
+  centred: { text: "one\n    ab", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96"] } },
+  toRight: { text: "one\n    ab", at: 0, align: "right", left: 0, css: "white-space:pre;text-align:right", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96"] } },
+  trailing: { text: "one", at: 0, fixed: 300, left: 0, css: "", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
   // right to left: the spaces are on the right of the letters
   rtl: { text: "one", at: 164, left: 0, css: "white-space:pre;direction:rtl;width:248px", html: "    one", wrong: { html: "      one", rows: ["x 164→140"] } },
   // a width that is wrong
@@ -68,8 +78,8 @@ const H = 60;
 const solid = (color: string): Record<string, unknown> => ({ type: "solid", color });
 const node = (name: string, c: Case): Record<string, unknown> => {
   const lines = c.text.split("\n"), widest = Math.max(...lines.map((l) => l.length)) * CH;
-  const inkLeft = Math.min(...lines.map((l) => l.length - l.trimStart().length)) * CH + 1, inkRight = widest - 1;
-  return { type: "TEXT", id: idOf(name), name, text: c.text, font: { family: FAMILY, size: 20, weight: "Regular", weightValue: 400, letterSpacing: { value: 0, unit: "px" }, lineHeight: { value: 20, unit: "px" }, color: "#112233", align: "left" }, fills: [solid("#112233")],
+  const inkLeft = Math.min(...lines.map((l) => l.length - l.trimStart().length)) * CH + 1, inkRight = Math.max(...lines.map((l) => l.trimEnd().length)) * CH - 1;
+  return { type: "TEXT", id: idOf(name), name, text: c.text, font: { family: FAMILY, size: 20, weight: "Regular", weightValue: 400, letterSpacing: { value: 0, unit: "px" }, lineHeight: { value: 20, unit: "px" }, color: "#112233", align: c.align ?? "left", ...(name === "underlined" ? { decoration: "underline" } : {}) }, fills: [solid("#112233")],
     autoResize: c.fixed === undefined ? "width_and_height" : "height", box: { x: FRAME.x + c.at, y: FRAME.y + names.indexOf(name) * H, w: c.fixed ?? widest, h: lines.length * 20 },
     renderBox: { x: FRAME.x + c.at + inkLeft, y: FRAME.y, w: inkRight - inkLeft, h: 14 }, ...c.more };
 };
@@ -114,10 +124,10 @@ const judge = async (v: string): Promise<Judged | number> => {
   const rows = new Map<string, string[]>();
   for (const d of list(r?.deltas)) {
     const field = String(d.field).replace(/ \(.*/, ""), id = String(d.nodeId);
-    if (field === "text" && id === idOf("block")) continue;
+    if ((field === "text" && ["block", "centred", "toRight", "nbsp"].some((n) => id === idOf(n))) || (id === idOf("stroked") && field.startsWith("border"))) continue;
     rows.set(id, [...(rows.get(id) ?? []), field === "x" || field === "width" ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
   }
-  return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured)].map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
+  return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
     textBox: new Map(list(m?.nodes).map((n) => [String(n.nodeId), isJsonObject(n.styles) ? n.styles.textBox : undefined])) };
 };
 const right = await judge("right"), wrong = right === 3 ? 3 : await judge("wrong");

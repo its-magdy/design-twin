@@ -116,8 +116,10 @@ function isPlaceholder(n: IrNode): boolean {
 // check, a pagination bar 130px below the frame and an 18.94px column drift score zero deltas.
 /** the design's text starts with white space (an indented line of code) and its ink is known: its letters start further in
  *  than its box, by an amount only the ink (renderBox) tells — its x and width are read there, or a build with another
- *  indentation would pass. With an effect the render bounds are not the text's: its box is all there is. */
-const indentedInk = (n: IrNode): boolean => n.type === "TEXT" && typeof n.text === "string" && /^\s+\S/.test(n.text) && !(Array.isArray(n.effects) && n.effects.length > 0) && num(n.renderBox?.x) && num(n.renderBox?.w);
+ *  indentation would pass. An effect, a stroke or an underline is in the render bounds too, so they are not the letters':
+ *  its box is all there is. */
+const indentedInk = (n: IrNode): boolean => n.type === "TEXT" && typeof n.text === "string" && /^\s+\S/.test(n.text) && num(n.renderBox?.x) && num(n.renderBox?.w)
+  && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration;
 interface FramePos { x: number; y?: number; source: "box" | "renderBox" }
 function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined): FramePos | null {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;
@@ -648,7 +650,7 @@ const COORDINATES =
   "never the element's box. Its width is the text box for hug text (autoResize width_and_height) and the INK " +
   "width (the export's renderBox, widthFrom renderBox) for fixed- or fill-width text, whose box is wider than its " +
   "words; its x is the box's left edge for hug or left-aligned text, else the ink start. A text that starts with spaces " +
-  "has the ink's x and width, whatever its box; the spaces a line of preformatted text starts with are left out of the Range. A fixed-width text in a parent " +
+  "has the ink's x and width, also when it hugs (not with an effect, a stroke or an underline, which the ink includes); the spaces a line of preformatted text starts with are left out of the Range. A fixed-width text in a parent " +
   "that hugs its width also carries boxWidth: its box sizes the parent, so its own element's width (never a padded " +
   "container's) is compared against it. TEXT nodes carry no y " +
   "and no height (vertical ink and line boxes depend on font metrics). " +

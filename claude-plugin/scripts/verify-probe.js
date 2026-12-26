@@ -869,8 +869,8 @@ function measureElements(input) {
         for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
           const v = n.nodeValue || "";
           if (n.nodeType !== 3 || !v.trim()) continue;
-          const indented = letters && /(?:^|[\r\n])[^\S\r\n]/.test(v);
-          for (const line of indented ? v.matchAll(/[^\s][^\r\n]*/g) : [null]) {
+          const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
+          for (const line of indented ? v.matchAll(item.indentSpec === "ink" ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g) : [null]) {
             const range = document.createRange();
             if (line) {
               range.setStart(n, line.index);
@@ -9205,6 +9205,12 @@ async function pass(page, log, o) {
       const c = claimed[i];
       if (c) x.m = c;
     });
+    const indentOf = (spec) => {
+      if (spec.type !== "TEXT" || typeof spec.text !== "string" || !/^[^\S\r\n]+\S/m.test(spec.text)) return {};
+      const first = /^\s/.test(spec.text);
+      if (first && spec.positionFrom === "box" || spec.width !== void 0 && !spec.widthFrom) return { indentSpec: "box" };
+      return first ? { indentSpec: "ink" } : {};
+    };
     const item = (spec, m) => ({
       nodeId: spec.nodeId,
       path: m.path,
@@ -9218,7 +9224,7 @@ async function pass(page, log, o) {
       ...spec.borderWidths ? { sidesSpec: spec.borderWidths } : {},
       ...spec.paintUnder !== void 0 ? { layersSpec: true } : {},
       ...spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {},
-      ...spec.type === "TEXT" && typeof spec.text === "string" && /^\s/.test(spec.text) ? { indentSpec: spec.positionFrom === "box" || spec.width !== void 0 && !spec.widthFrom ? "box" : "ink" } : {}
+      ...indentOf(spec)
     });
     const frameOf = (spec) => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec) => {

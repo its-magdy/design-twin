@@ -1803,8 +1803,8 @@ function measureElements(input) {
         for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
           const v = n.nodeValue || "";
           if (n.nodeType !== 3 || !v.trim()) continue;
-          const indented = letters && /(?:^|[\r\n])[^\S\r\n]/.test(v);
-          for (const line of indented ? v.matchAll(/[^\s][^\r\n]*/g) : [null]) {
+          const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
+          for (const line of indented ? v.matchAll(item.indentSpec === "ink" ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g) : [null]) {
             const range = document.createRange();
             if (line) {
               range.setStart(n, line.index);
