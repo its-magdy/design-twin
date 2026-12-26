@@ -397,6 +397,56 @@ console.log("verify-screen — text:");
     lowWith("2:19", /repeated spaces/) && rep.deltas.some((d) => d.nodeId === "2:19" && /invisible/.test(d.field)));
   ok("[text] a run only a hand-written probe reports for the build is LOW: it collapses when rendered", lowWith("2:20", /build's text has a run of spaces/));
   ok("[text] a designed line break the build keeps (\\n from the probe) is no text row at all", row("2:21").length === 0);
+  {
+    // Lines the page starts with the same spaces are the design's block of text, further in: its x row judges that. Lines
+    // indented by different amounts are another block, and a design with an indentation keeps its row. [what, the design, the page, a row or none]
+    const placed = (id: string, text: string, more: Partial<NodeInput> = {}): NodeInput => ({ ...textNode(id, "Lines", text, f), autoResize: "width_and_height", box: { x: 10, y: 10, w: 72, h: 40 }, renderBox: { x: 11, y: 12, w: 70, h: 34 }, ...more });
+    const root = { box: { x: 0, y: 0, w: 600, h: 600 } };
+    const placedDoc = (children: NodeInput[]): ExpectInput => ({ ...doc([]), doc: screenExport([{ type: "FRAME", id: "1:1", name: "Checkout", ...root, children }], { exportedAt: "2026-09-22T00:00:00Z", screen: "Checkout" }) });
+    const at = { textBox: { x: 34, w: 72, ink: { x: 35, w: 70 }, unwrapped: true } };
+    const textRows = (node: NodeInput, styles: MeasuredStyles) => compare(buildExpectation([placedDoc([node])]), measured([{ nodeId: node.id, styles }])).deltas.filter((d) => d.nodeId === node.id);
+    const cases: Array<[string, string, string, boolean]> = [
+      ["the page indents every line", "one\ntwelve", "  one\n  twelve", false],
+      ["the design indents every line", "  one\n  twelve", "one\ntwelve", true],
+      ["both do, by other amounts", "    one\n      two\n    six", "  one\n    two\n  six", true],
+      ["with a tab", "one\ntwo", "\tone\n\ttwo", false],
+      ["with non-breaking spaces", "one\ntwo", "\u00a0\u00a0one\n\u00a0\u00a0two", false],
+      ["with a tab and a space", "one\ntwo", "\tone\n two", true],
+      ["an empty line has no indentation to count", "one\n\ntwo", "  one\n\n  two", false],
+      ["only the page's second line", "one\ntwo", "one\n  two", true],
+      ["only the design's second line", "one\n  two", "one\ntwo", true],
+      ["the lines by different amounts", "one\ntwo", "  one\n    two", true],
+      ["the first line further than the second", "    one\n  two", "one\ntwo", true],
+      ["another gap inside a line", "one two\nsix", "  one  two\n  six", true],
+      ["another line break", "one\ntwo", "  one\n\n  two", true],
+      ["a line of spaces is an empty line", "one\n\ntwo", "  one\n \n  two", false],
+    ];
+    for (const [i, [what, want, text, differs]] of cases.entries()) {
+      const all = textRows(placed(`5:${i + 1}`, want), { ...at, text }), rows = all.filter((d) => d.field === "text");
+      ok(`[text] indented lines — ${what}: the x row judges the shift`, all.some((d) => d.field.startsWith("x")));
+      ok(`[text] indented lines — ${what}: ${differs ? "a LOW whitespace row" : "no row"} (got ${JSON.stringify(rows.map((d) => [d.severity, d.note]))})`,
+        differs ? rows.length === 1 && rows[0]?.severity === "low" && /^differs only in whitespace/.test(rows[0].note || "") : rows.length === 0);
+    }
+    const word = compare(buildExpectation([doc([textNode("5:20", "Word", "one\ntwo", f)])]), measured([{ nodeId: "5:20", styles: { text: "  one\n  ten" } }])).deltas.filter((d) => d.field === "text");
+    const wide = textRows(placed("5:21", "one\ntwo"), { ...at, text: "\u3000one\n\u3000two" }).filter((d) => d.field === "text");
+    // where x cannot tell the shift, the text row stays
+    const fixed: Partial<NodeInput> = { autoResize: "height", box: { x: 10, y: 10, w: 300, h: 40 } };
+    const shadow: Partial<NodeInput> = { ...fixed, effects: [{ type: "drop_shadow", color: "#00000080", offset: { x: 0, y: 4 }, radius: 20 }] };
+    const kept: Array<[string, NodeInput, MeasuredStyles, boolean]> = [
+      ["a fixed width, no line wrapped", placed("5:30", "one\ntwelve", fixed), { ...at, text: "  one\n  twelve" }, false],
+      ["a line wrapped (its next one starts at the edge)", placed("5:31", "one\ntwelve"), { textBox: { x: 34, w: 72 }, text: "  one\n  twelve" }, true],
+      ["an effect on an indented design: x is its box's", placed("5:33", "  one\n  twelve", shadow), { ...at, text: "one\ntwelve" }, true],
+      ["an effect on a design that is not indented", placed("5:34", "one\ntwelve", shadow), { ...at, text: "  one\n  twelve" }, false],
+      ["no x in the export", textNode("5:35", "Lines", "one\ntwelve", f), { ...at, text: "  one\n  twelve" }, true],
+      ["no x from the page", placed("5:36", "one\ntwelve"), { text: "  one\n  twelve" }, true],
+    ];
+    for (const [what, node, styles, row] of kept) {
+      const rows = textRows(node, styles).filter((d) => d.field === "text");
+      ok(`[text] indented lines — ${what}: ${row ? "a LOW row" : "no row"} (got ${JSON.stringify(rows.map((d) => d.severity))})`, row ? rows.length === 1 && rows[0]?.severity === "low" : rows.length === 0);
+    }
+    ok(`[text] indented lines — a wide space (U+3000) is no indentation: a row (got ${JSON.stringify(wide.map((d) => [d.severity, d.note]))})`, wide.length === 1);
+    ok("[text] indented lines — another word in them stays HIGH", word.length === 1 && word[0]?.severity === "high");
+  }
   // the report's markdown: a text row's cells show the whitespace (\n, · per extra space, escapes for other spaces)
   // and carry the row's advice, and a designed newline cannot split the table row
   const md = reportToMarkdown(rep);
