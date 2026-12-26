@@ -1325,6 +1325,9 @@ console.log("cross-check — each colour of a text in several colours is read:")
   is("words bound to a variable that is empty in the drawn mode", label({ text: "", tokens: { fills: "Dim", characters: "Words" } }), " / Dim");
   is("…not when it is empty in every mode", label({ text: "", tokens: { fills: "Dim", characters: "Empty" } }), none);
   is("a colour that is transparent through another collection's variable", label({}, "#eeeeee00", "ViaGlow"), " / ViaGlow");
+  const pinned = crossCheck({ variables: vars, screens: [{ label: "S", doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: { Theme: "Dark", Show: "On" }, tokens: { fills: "Page" }, fills: [solid("#121319", "Page")],
+    children: [{ type: "FRAME", id: "3:1", name: "Card", variableModes: { Show: "Off" }, children: [label({}, "#eeeeee00", "ViaGlow")] }] }], { screen: "S" }) }] });
+  ok("[unseen] …in a mode a layer around it is pinned to", pinned.findings.find((f) => f.code === "derived-mode-contrast")?.pairs?.[0]?.fg === "ViaGlow");
   is("an opacity whose other value is not known", label({ opacity: 0, tokens: { fills: "Dim", opacity: "ViaFade" } }), " / Dim");
   is("a transparent paint left over on the layer of a text that shows", label({ fills: [solid("#3a3a4000")] }), both);
   is("a gradient over two transparent solids", label({ font: { family: "Inter", size: 14, color: "#44444400" }, fills: [solid("#3a3a4000"), { type: "solid", color: "#44444400" }, { type: "gradient", kind: "GRADIENT_LINEAR" }] }), both);
