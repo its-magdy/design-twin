@@ -14746,12 +14746,16 @@
     for (const p of made2.patches.slice(from.patches)) stillInDocument(p.node);
   }
   async function finish(made2, from, consent2) {
+    const specOf = (n) => {
+      const pair = made2.pairs.find(([m]) => m === n);
+      return pair && pair[1];
+    };
     for (const [text, style] of made2.styled.slice(from.styled)) {
       stillInDocument(text);
       await text.setTextStyleIdAsync(style.id);
       consent2();
       stillInDocument(text);
-      placeAgain(text, made2);
+      placeAgain(text, specOf(text));
     }
     for (const [n, k, style] of made2.painted.slice(from.painted)) {
       stillInDocument(n);
@@ -14773,11 +14777,17 @@
       const held2 = holding(text, consent2);
       held2();
       await applyRuns(text, runs, spec.font, style, runDeps(made2.refs, held2));
-      placeAgain(text, made2);
+      placeAgain(text, spec);
     }
     for (const p of made2.patches.slice(from.patches)) {
+      stillInDocument(p.node);
+      const hugged = hugs(p.node);
       await patchCopy(p.target, p.node, consent2);
       consent2();
+      if (p.node.type === "TEXT") {
+        stillInDocument(p.node);
+        placeAgain(p.node, specOf(p.node), hugged);
+      }
     }
     checkMade(made2, from);
   }
@@ -14958,11 +14968,24 @@
       if (s.y !== void 0) n.y = s.y;
     }
   }
-  function placeAgain(t, made2) {
-    const pair = made2.pairs.find(([n]) => n === t), p = t.parent;
-    if (!pair || t.textAutoResize !== "WIDTH_AND_HEIGHT" || !p || !("layoutMode" in p) || p.layoutMode !== "NONE" && t.layoutPositioning !== "ABSOLUTE") return;
-    if (pair[1].x !== void 0) t.x = pair[1].x;
-    if (pair[1].y !== void 0) t.y = pair[1].y;
+  var AXES = ["x", "y"];
+  var hugs = (n) => n.type === "TEXT" && n.textAutoResize === "WIDTH_AND_HEIGHT";
+  var placedByXY2 = (n) => !!n.parent && "layoutMode" in n.parent && !inFlow(n);
+  function placeAgain(t, s, hugged = false) {
+    if (!s || !(hugged || hugs(t)) || !placedByXY2(t)) return;
+    for (const k of AXES) {
+      const v = s[k];
+      if (v !== void 0) t[k] = v;
+    }
+  }
+  function standing(n, s) {
+    if (n.type !== "TEXT" || !placedByXY2(n)) return () => [];
+    const hugged = hugs(n);
+    const on = AXES.map((k) => [k, n[k]]).filter(([k, v]) => {
+      const to = s[k];
+      return to !== void 0 && Math.abs(v - to) < 0.01;
+    });
+    return () => hugged || hugs(n) ? on.filter(([k, v]) => n[k] !== v).map(([k]) => k) : [];
   }
   function sizing(n, s) {
     const p = n.parent;
@@ -17949,6 +17972,7 @@
       stillInDocument(up.ref);
       if (p && up.extras.indexOf("clip") >= 0 && "clipsContent" in up.ref) p.clipWas = up.ref.clipsContent;
       stillAsShown(up.ref);
+      const moved = standing(up.ref, up.spec);
       if (up.extras.length) {
         consent2();
         applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes);
@@ -17963,10 +17987,11 @@
         consent2();
         await applyPatch(p, consent2, allowed2, changes);
       }
-      if (up.extras.length) {
-        stillInDocument(up.ref);
+      stillInDocument(up.ref);
+      const after = up.extras.concat(moved().filter((k) => up.extras.indexOf(k) < 0));
+      if (after.length) {
         consent2();
-        applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes);
+        applyExtras(up.ref, up.spec, after, AFTER_FIELDS, t.refs.variables, changes);
         asLeft(up.ref);
       }
       changed.push({ id: up.ref.id, ...up.spec.handle !== void 0 ? { handle: up.spec.handle } : {}, fields: up.fields });
@@ -18008,6 +18033,8 @@
         };
         still();
         await carryOver(old, n, c, still);
+        stillInDocument(n);
+        placeAgain(n, b.spec);
         still();
         const kept2 = [...c.words !== void 0 ? ["the words " + quoted2(c.words)] : [], ...c.colour ? ["the colour"] : [], ...c.name !== void 0 ? ["the name"] : []];
         t.landed.push(b.path + ": " + label8(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept2.length ? " with " + (kept2.length > 1 ? kept2.slice(0, -1).join(", ") + " and " + kept2[kept2.length - 1] : kept2.join("")) + " the designer had given it by hand" : "") + (c.font ? (kept2.length ? "; " : ", and ") + "a font they had set by hand is not on it" : ""));
@@ -18057,7 +18084,16 @@
         asLeft(root);
       }
       stillAsShown(root);
+      const updated = new Set(plan.updates.map((up) => up.ref));
+      const texts = plan.kept.map((k) => [k.ref, k.spec]).concat(made2.pairs).filter(([n]) => n.type === "TEXT" && (updated.has(n) || !lockedAround(n))).map(([n, s]) => ({ n, s, moved: standing(n, s) }));
       const synced = syncComponent(u.component.defs, unwired, made2.pairs, consent2, changes);
+      for (const { n, s, moved } of texts) {
+        const f = moved();
+        if (f.length) {
+          consent2();
+          applyExtras(n, s, f, AFTER_FIELDS, t.refs.variables, changes);
+        }
+      }
       asLeft(root);
       for (const m of u.component.defs.keeps) t.landed.push(m);
       props = synced.props;

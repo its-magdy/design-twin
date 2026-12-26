@@ -1398,7 +1398,9 @@ same key comes back and the result is still in the file, it is updated instead o
 - a matched node keeps its id, and only the fields that differ from the spec sent last time are set (through the same
   code as `patch`, plus `x`/`y`, `absolute`, `grow`, `alignSelf`, `clip`, `sizeLimits` and `strokesInLayout`, and a plain text's `font`), so
   whatever the designer changed by hand in the meantime stays unless the new spec changes that field; a field the new
-  spec drops goes back to what a fresh build leaves it at (no fills on a frame, opacity 1, no auto-layout, …);
+  spec drops goes back to what a fresh build leaves it at (no fills on a frame, opacity 1, no auto-layout, …). A centred
+  or right-aligned text that sizes to its content stays at its spec's `x`/`y` when its words, font or text style change;
+  one the designer moved grows from where they put it;
 - a node the new spec adds is built in its frame; one it drops is removed; one that changed type or component, or whose
   change cannot be made in place (a text's `runs` or the `font` under them, `truncate`, `maxLines` or sizing mode, a dropped text style, an
   instance's dropped property, name or size), is built anew in the old one's place, which is removed. A text built anew

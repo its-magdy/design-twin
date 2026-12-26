@@ -42,7 +42,7 @@ import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type Pa
 import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
 import { carriedFrom, carryOver, type Carried } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
-import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, stampAll, type TreeTarget } from "./tree";
+import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, placeAgain, stampAll, standing, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
 import { arrangeVariants, componentReply, defsChange, existingComponent, leaveBound, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
@@ -893,11 +893,15 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     if (p && up.extras.indexOf("clip") >= 0 && "clipsContent" in up.ref) p.clipWas = up.ref.clipsContent;
     // What the card showed of it is still there; after that, only what this update left between its own steps.
     stillAsShown(up.ref);
+    const moved = standing(up.ref, up.spec);
     if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); asLeft(up.ref); }
     // The font before the patch: a text style the patch sets replaces it.
     if (up.font && up.ref.type === "TEXT") { consent(); await applyFont(up.ref, up.font.from, up.font.to, consent, changes); stillInDocument(up.ref); }
     if (p) { consent(); await applyPatch(p, consent, allowed, changes); }
-    if (up.extras.length) { stillInDocument(up.ref); consent(); applyExtras(up.ref, up.spec, up.extras, AFTER_FIELDS, t.refs.variables, changes); asLeft(up.ref); }
+    stillInDocument(up.ref);
+    // A text its new words or font moved (tree.ts standing) goes back to its spec's place with the fields that changed.
+    const after = up.extras.concat(moved().filter((k) => up.extras.indexOf(k) < 0));
+    if (after.length) { consent(); applyExtras(up.ref, up.spec, after, AFTER_FIELDS, t.refs.variables, changes); asLeft(up.ref); }
     changed.push({ id: up.ref.id, ...(up.spec.handle !== undefined ? { handle: up.spec.handle } : {}), fields: up.fields });
   }
   const made = newMade(t.refs, t.clones);
@@ -936,6 +940,8 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
       const still = (): void => { stillInDocument(old); stillInDocument(n); consent(); if (inDocument(b.parent)) backFrom(b.parent, [n.id]); };
       still();
       await carryOver(old, n, c, still);
+      stillInDocument(n);
+      placeAgain(n, b.spec); // the words it carries over are not the ones it was placed with
       still();
       const kept = [...(c.words !== undefined ? ["the words " + quoted(c.words)] : []), ...(c.colour ? ["the colour"] : []), ...(c.name !== undefined ? ["the name"] : [])];
       t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept.length ? " with " + (kept.length > 1 ? kept.slice(0, -1).join(", ") + " and " + kept[kept.length - 1] : kept.join("")) + " the designer had given it by hand" : "") +
@@ -982,7 +988,13 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     }
     // A definition's new default is every wired layer's, those about to go included.
     stillAsShown(root);
+    // A property's words are its texts': the ones it widens go back to their place too (syncComponent never awaits). Not a
+    // locked one the plan did not name to the designer (one they bound to the property themselves).
+    const updated = new Set(plan.updates.map((up) => up.ref));
+    const texts = plan.kept.map((k) => [k.ref, k.spec] as const).concat(made.pairs).filter(([n]) => n.type === "TEXT" && (updated.has(n) || !lockedAround(n)))
+      .map(([n, s]) => ({ n, s, moved: standing(n, s) }));
     const synced = syncComponent(u.component.defs, unwired, made.pairs, consent, changes);
+    for (const { n, s, moved } of texts) { const f = moved(); if (f.length) { consent(); applyExtras(n, s, f, AFTER_FIELDS, t.refs.variables, changes); } }
     asLeft(root);
     for (const m of u.component.defs.keeps) t.landed.push(m);
     props = synced.props;

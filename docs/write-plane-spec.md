@@ -241,6 +241,10 @@ screens.
     with a warning. A plain text's `font` is set in place (only the fields that differ); what still needs a new text (its
     runs, truncation, sizing mode, a dropped style) carries over hand-edited words, colour and name the new spec does not
     change, with a warning, and is refused when new `runs` leave the edited words no place.
+    A text that sizes to its content grows around its middle when centred, and to the left when right-aligned, so new
+    words, a font or a style move it. One that stood at its spec's `x`/`y` before the update is put back there (#514,
+    `standing` in `tree.ts`; a component's text whose property has a new default too). Each axis is judged alone: one the
+    designer moved is not put back, and there the text grows as Figma grows it.
     A layer moved into another frame of the result (#372, `bridge/src/tree-stray.ts`): children are matched frame by frame,
     so it would count as new in the one and dropped in the other. Each node records the frame it was in when last built
     or updated (`dtwin.parent`); the update is planned again with the moved layers back there, and one matched then is one
