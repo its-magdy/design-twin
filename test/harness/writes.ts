@@ -120,8 +120,11 @@ const kids = (n: FakeNode | undefined): readonly FakeNode[] => n?.children ?? []
  * it; its children's x/y are its own), a page's remove() takes it out of the document (the current page cannot be
  * removed), and setCurrentPageAsync switches page (`onSwitch` runs inside it, once it has: what the designer does
  * while it is awaited). With `flows`, the file has a "Flows" page (0:6) of sections (FLOWS below).
+ *
+ * With `grows`, a text that sizes to its content takes the width of its words (half its font size a character, bold ones
+ * more) whenever they change, and grows as Figma's does: around its middle when centred, to the left when right-aligned.
  */
-export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: ReadonlyArray<readonly [string, string]>; flows?: boolean; pageLimit?: number; rich?: boolean } = {}) {
+export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: ReadonlyArray<readonly [string, string]>; flows?: boolean; pageLimit?: number; rich?: boolean; grows?: boolean } = {}) {
   const fonts: ReadonlyArray<readonly [string, string]> = [...AVAILABLE_FONTS, ...(opts.fonts ?? [])];
   let seq = 0;
   // getNodeByIdAsync's live table (the world's own): every node made here is found by id until it is removed.
@@ -358,6 +361,21 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         if (hooks.onStyle) await hooks.onStyle();
       };
     }
+    /** `grows`: the text's box follows its words as they are now, keeping the edge or middle it is aligned on. */
+    const grow = (): void => {
+      if (!opts.grows || type !== "TEXT" || fields.textAutoResize !== "WIDTH_AND_HEIGHT") return;
+      const segs = opts.rich ? (n.getStyledTextSegments as (f: readonly string[]) => FakeNode[])(["fontName", "fontSize"]) : [fields];
+      const width = segs.reduce((sum, r) => sum + String(r.characters).length * num(r, "fontSize") * (isNode(r.fontName) && r.fontName.style === "Bold" ? 0.6 : 0.5), 0);
+      const by = width - num(fields, "width");
+      if (fields.textAlignHorizontal === "CENTER") fields.x = num(fields, "x") - by / 2;
+      if (fields.textAlignHorizontal === "RIGHT") fields.x = num(fields, "x") - by;
+      fields.width = width;
+    };
+    if (type === "TEXT" && opts.grows) for (const k of Object.keys(fields).filter((f) => /^set(Range|TextStyleId)/.test(f))) {
+      const was = fields[k];
+      if (typeof was !== "function") continue;
+      fields[k] = (...a: unknown[]): unknown => { const r: unknown = (was as (...x: unknown[]) => unknown)(...a); if (r instanceof Promise) return r.then(() => { grow(); }); grow(); return r; };
+    }
     const quiet = new Set(["parent", "removed", "x", "y", "visible", "name", "children", "boundVariables"]);
     const numberFields: readonly string[] = NUMBER_TOKEN_FIELDS;
     const n = new Proxy<FakeNode>(fields, {
@@ -395,12 +413,14 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         // New paints detach the paint style (as in Figma).
         const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : key === "effects" ? "effectStyleId" : null;
         if (link && Object.getOwnPropertyDescriptor(t, link)?.writable) t[link] = "";
+        if (["characters", "fontName", "fontSize", "textAutoResize"].includes(key)) grow();
         return true;
       },
     });
     fields.resize = (w: number, h: number) => {
       if (trap.has("resize")) throw new Error("in Figma: cannot resize to " + w + "×" + h);
       fields.width = w; fields.height = h;
+      if (opts.grows && type === "TEXT") fields.textAutoResize = "NONE"; // a resize fixes the box, as in Figma
       if (isNode(fields.boundVariables)) { const b = { ...fields.boundVariables }; delete b.width; delete b.height; fields.boundVariables = b; }
     };
     // A section is sized only without constraints (it has no resize of its own in older typings), at least 0.01 a side.

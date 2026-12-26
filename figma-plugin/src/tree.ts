@@ -40,6 +40,7 @@ import { cloneUses, copiedLayers, copiesOf, makeCopy, resolveClones, restamp, ty
 import { patchCopy } from "./patch";
 import { noRefs, resolveRefs, treeUses, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { componentKey, componentRootOf, type ComponentRootType } from "../../bridge/src/component-spec.ts";
+import { inFlow } from "./kept";
 import { addDefs, arrangeVariants, fileDefs, propRecord, wireAll } from "./component-build";
 import { setPlannedComponents } from "./batch-plan";
 import { markCreated } from "./session";
@@ -416,12 +417,13 @@ export function checkMade(made: Made, from: MadeFrom = START): void {
  *  the build made, so a build missing a node fails as missing (its caller removes what is left) and never lands without
  *  it. The page or frame it goes into is checked first (`consent`): gone, that is what the op fails on. */
 async function finish(made: Made, from: MadeFrom, consent: () => void): Promise<void> {
+  const specOf = (n: SceneNode): TreeNodeSpec | undefined => { const pair = made.pairs.find(([m]) => m === n); return pair && pair[1]; };
   for (const [text, style] of made.styled.slice(from.styled)) {
     stillInDocument(text);
     await text.setTextStyleIdAsync(style.id);
     consent();
     stillInDocument(text);
-    placeAgain(text, made);
+    placeAgain(text, specOf(text));
   }
   // Paint styles, over the paints the build set (a raw paint set after would detach one), before a text's runs colour it.
   for (const [n, k, style] of made.painted.slice(from.painted)) {
@@ -444,11 +446,15 @@ async function finish(made: Made, from: MadeFrom, consent: () => void): Promise<
     const held = holding(text, consent);
     held();
     await applyRuns(text, runs, spec.font, style, runDeps(made.refs, held));
-    placeAgain(text, made);
+    placeAgain(text, spec);
   }
   for (const p of made.patches.slice(from.patches)) {
+    stillInDocument(p.node);
+    const hugged = hugs(p.node);
     await patchCopy(p.target, p.node, consent);
     consent();
+    // The copy itself, when it is a text: a layer inside a copy has no place in the spec.
+    if (p.node.type === "TEXT") { stillInDocument(p.node); placeAgain(p.node, specOf(p.node), hugged); }
   }
   checkMade(made, from);
 }
@@ -695,13 +701,47 @@ function place(n: SceneNode, s: TreeNodeSpec, parent: Parent): void {
   }
 }
 
-/** A centred or right-aligned text as wide as its content grows around its middle or to the left when a style or a run
- *  changes that width (seen live, #441): back to the place its spec gives. A frame's child only, where `place` put it. */
-function placeAgain(t: TextNode, made: Made): void {
-  const pair = made.pairs.find(([n]) => n === t), p = t.parent;
-  if (!pair || t.textAutoResize !== "WIDTH_AND_HEIGHT" || !p || !("layoutMode" in p) || (p.layoutMode !== "NONE" && t.layoutPositioning !== "ABSOLUTE")) return;
-  if (pair[1].x !== undefined) t.x = pair[1].x;
-  if (pair[1].y !== undefined) t.y = pair[1].y;
+const AXES = ["x", "y"] as const;
+type Axis = (typeof AXES)[number];
+const hugs = (n: SceneNode): boolean => n.type === "TEXT" && n.textAutoResize === "WIDTH_AND_HEIGHT";
+/** Whether `n`'s own x / y place it: a frame's child, out of its auto-layout flow. */
+const placedByXY = (n: SceneNode): boolean => !!n.parent && "layoutMode" in n.parent && !inFlow(n);
+
+/** A centred or right-aligned text as wide as its content grows around its middle or to the left when its words, a style
+ *  or a run change that width (seen live, #441): back to the place its spec gives. A frame's child only, where `place`
+ *  put it. `hugged`: it sized to its content before the change, whatever it does now. */
+export function placeAgain(t: SceneNode, s: TreeNodeSpec | undefined, hugged = false): void {
+  if (!s || !(hugged || hugs(t)) || !placedByXY(t)) return;
+  for (const k of AXES) { const v = s[k]; if (v !== undefined) t[k] = v; }
+}
+/** The same for a text a re-send keeps (#514), asked before its words or font change. The answer is called after each
+ *  step that changes them, and gives the axes those steps have moved off the spec's place. Only an axis on that place
+ *  before, and only a shift the text's own growth makes, from the step's alignment: another shift is the designer's, who can
+ *  drag it at one of the step's awaits. */
+export function standing(n: SceneNode, s: TreeNodeSpec): () => Axis[] {
+  if (n.type !== "TEXT" || !placedByXY(n)) return () => [];
+  const read = (): { x: number; y: number; w: number; h: number; hugs: boolean; ax: number; ay: number } => ({
+    x: n.x, y: n.y, w: n.width, h: n.height, hugs: hugs(n),
+    ax: n.textAlignHorizontal === "CENTER" ? 0.5 : n.textAlignHorizontal === "RIGHT" ? 1 : 0,
+    ay: n.textAlignVertical === "CENTER" ? 0.5 : n.textAlignVertical === "BOTTOM" ? 1 : 0,
+  });
+  let was = read();
+  // Figma keeps a place in single precision, so it may not read back quite as the spec says it.
+  let on = AXES.filter((k) => { const to = s[k]; return to !== undefined && Math.abs(was[k] - to) < 0.01; });
+  const moved = new Set<Axis>();
+  return () => {
+    const now = read();
+    on = on.filter((k) => {
+      const by = now[k] - was[k];
+      if (by === 0) return true;
+      const grew = k === "x" ? (now.w - was.w) * was.ax : (now.h - was.h) * was.ay;
+      if (!(was.hugs || now.hugs) || Math.abs(by + grew) > 1) { moved.delete(k); return false; }
+      moved.add(k);
+      return true;
+    });
+    was = now;
+    return AXES.filter((k) => moved.has(k));
+  };
 }
 
 function sizing(n: Built, s: TreeNodeSpec): void {

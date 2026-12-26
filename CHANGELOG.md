@@ -328,6 +328,10 @@ list of merged PRs.
   family, size, line height, spacing or case. Over the style those words lost it. Update the Figma plugin.
 - `figma_write` puts a new centred or right-aligned text that sizes to its content exactly where its spec says when it has
   a text style or styled words (`runs`). They change its width after it is placed, which moved it. Update the Figma plugin.
+- `figma_write` keeps a centred or right-aligned text that sizes to its content where its spec says when the design is sent
+  again with other words, another font or another text style. It moved as the text grew or shrank. The same goes for a
+  copied text (`clone`) given new words, and for a component's text whose property has a new default. A text the designer
+  moved by hand stays where they put it. Update the Figma plugin.
 - A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
   when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
   compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and

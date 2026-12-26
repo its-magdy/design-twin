@@ -9,7 +9,7 @@ import { bindCounts, bindSpec, canonicalHex, textStyleEntry, type BindEffectStyl
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { checkPatch } from "../bridge/src/patch-spec.ts";
 import type { TreeNodeSpec } from "../bridge/src/tree-spec.ts";
-import { writeOpError, writeOpPreview, type WriteImpactReply, type WriteResult } from "../bridge/src/commands.ts";
+import { writeOpError, writeOpPreview, type WriteImpactReply, type WriteOp, type WriteResult } from "../bridge/src/commands.ts";
 import { componentRef, figmaUsageOf, mapEntriesByCode } from "../design-to-code/code-usage.ts";
 import type { MapEntry } from "../design-to-code/types.ts";
 
@@ -744,6 +744,105 @@ void (async () => {
       const s: WriteResult = await wr.api.applyWrites([{ op: "createTree", tree: { name: "Styled", box: { w: 200, h: 40 }, children: [{ name: "Placed", x: 50, y: 5, text: "Mid", font: { align: "center" }, styles: { text: "Body" }, autoResize: "width_and_height" }] } }]);
       const st = kids(wr.alive().find((n) => n.name === "Styled"))[0];
       check(`…and one whose text style changes its width (${JSON.stringify([s.error, st?.x, st?.y])})`, s.ok && st?.x === 50 && st.y === 5);
+    }
+    // A re-send that changes a kept text's words, font or style leaves it where its spec puts it (#514): Figma grows a
+    // centred text around its middle and a right-aligned one to the left.
+    {
+      const wg = await treeWorld({ kit: true, rich: true, grows: true });
+      const at = (name: string): string => { const t = wg.alive().find((n) => n.name === name); return [t?.x, t?.y].join(); };
+      const set = (name: string, v: Record<string, unknown>): void => { Object.assign(wg.alive().find((n) => n.name === name) ?? {}, v); };
+      const hug = (name: string, text: string, align: "left" | "center" | "right", more: Record<string, unknown> = {}): TreeNodeSpec => ({ name, x: 50, y: 5, text, autoResize: "width_and_height", ...more, font: { family: "Inter", weight: "Regular", size: 16, ...(align === "left" ? {} : { align }), ...(more.font as object | undefined) } });
+      const send = async (key: string, children: TreeNodeSpec[], more: Record<string, unknown> = {}): Promise<WriteResult> => wg.api.applyWrites([{ op: "createTree", tree: { name: key, key, box: { w: 400, h: 200 }, ...more, children } as TreeNodeSpec }]);
+      const ids = (names: string[]): string => names.map((x) => String(wg.alive().find((n) => n.name === x)?.id)).join();
+
+      const all = (text: string, font: Record<string, unknown> = {}): TreeNodeSpec[] => [hug("Mid", text, "center", { font }), hug("End", text, "right", { font }), hug("Start", text, "left", { font })];
+      const names = ["Mid", "End", "Start"];
+      const first = await send("k:words", all("Mid"));
+      const kept = ids(names);
+      for (const [what, kids2] of [["longer words", all("Much longer words")], ["shorter words", all("M")], ["a bigger font", all("M", { size: 30 })], ["another weight", all("M", { size: 30, weight: "Bold" })], ["words and a font", all("Both change", { size: 12 })]] as const) {
+        const r = await send("k:words", kids2);
+        check(`a re-send with ${what} keeps each text at its spec's place (${JSON.stringify([first.error, r.error, ...names.map(at)])})`, first.ok && r.ok && ids(names) === kept && names.every((n) => at(n) === "50,5"));
+      }
+      const styled = await send("k:words", [hug("Mid", "Both change", "center", { styles: { text: "Heading/H1" }, font: {} }), ...all("Both change", { size: 12 }).slice(1)]);
+      check(`…and one that gives it a text style (${JSON.stringify([styled.error, styled.warnings, at("Mid")])})`, styled.ok && at("Mid") === "50,5");
+
+      // the read writes a hugging text's size too: a box that changes with the words
+      const boxed = (text: string, w: number): TreeNodeSpec[] => (["center", "right"] as const).map((al) => hug("Boxed " + al, text, al, { box: { w, h: 20 } }));
+      await send("k:boxed", boxed("abcd", 32));
+      for (const [text, w] of [["abcdefgh", 66], ["abcdefgh", 200], ["ab", 15]] as const) {
+        const r = await send("k:boxed", boxed(text, w));
+        check(`a hugging text sent again with other words and box ${w} keeps its place (${JSON.stringify([r.error, at("Boxed center"), at("Boxed right")])})`, r.ok && at("Boxed center") === "50,5" && at("Boxed right") === "50,5");
+      }
+
+      // moved by hand: it keeps the place it has always kept, its middle, and only on the axis that was moved
+      const before = await send("k:hand", [hug("Hand", "abcd", "center"), hug("Down", "abcd", "center")]);
+      set("Hand", { x: 120 }); set("Down", { y: 90 });
+      const hand = await send("k:hand", [hug("Hand", "abcdefgh", "center"), hug("Down", "abcdefgh", "center")]);
+      check(`a text the designer moved keeps its middle where they put it (${JSON.stringify([before.error, hand.error, at("Hand")])})`, before.ok && hand.ok && at("Hand") === "104,5");
+      check(`…one moved down only keeps that, at its spec's x (${at("Down")})`, at("Down") === "50,90");
+      const same = await send("k:hand", [hug("Hand", "abcdefgh", "center"), hug("Down", "abcdefgh", "center")]);
+      check("…and the same spec again changes nothing", same.ok && (same.applied[0] as { unchanged?: boolean }).unchanged === true && at("Hand") === "104,5" && at("Down") === "50,90");
+      const moved = await send("k:hand", [{ ...hug("Hand", "abc", "center"), x: 70 }, hug("Down", "abcdefgh", "center")]);
+      check(`…a new x in the spec still wins (${at("Hand")})`, moved.ok && at("Hand") === "70,5");
+
+      // inside auto-layout the layout places it; a fixed width does not grow
+      const flex = { layout: { display: "flex", flexDirection: "row" } };
+      await send("k:flex", [hug("Flows", "abcd", "center"), hug("Free", "abcd", "center", { absolute: true })], flex);
+      set("Flows", { x: 11 });
+      const fl = await send("k:flex", [hug("Flows", "abcdefgh", "center"), hug("Free", "abcdefgh", "center", { absolute: true })], flex);
+      check(`a text in an auto-layout is left to it, an absolute one keeps its place (${JSON.stringify([fl.error, at("Flows"), at("Free")])})`, fl.ok && at("Flows") === "-5,0" && at("Free") === "50,5");
+      const wide = (text: string): TreeNodeSpec => ({ name: "Wide", x: 50, y: 5, text, box: { w: 200, h: 20 }, autoResize: "height", font: { align: "center" } });
+      await send("k:wide", [wide("abcd")]);
+      set("Wide", { x: 60 });
+      const fw = await send("k:wide", [wide("abcdefgh")]);
+      check("a fixed-width text the designer moved stays there", fw.ok && at("Wide") === "60,5");
+
+      // a batch that fails puts the place back with the words
+      await send("k:back", [hug("Back", "abcd", "center")]);
+      wg.trap.add("cornerRadius");
+      const failed = await wg.api.applyWrites([{ op: "createTree", tree: { name: "k:back", key: "k:back", box: { w: 400, h: 200 }, children: [hug("Back", "abcdefgh", "center")] } }, { op: "patch", nodeId: ids(["k:back"]), set: { radius: 4 } }]);
+      wg.trap.clear();
+      check(`a failed batch puts the text back where it was (${JSON.stringify([failed.error, at("Back")])})`, !failed.ok && at("Back") === "50,5" && wg.alive().find((n) => n.name === "Back")?.characters === "abcd");
+
+      // built anew (its words now have runs), with new words for its place; and the words typed by hand carried onto it
+      await send("k:anew", [hug("Carry", "abcd", "center")]);
+      set("Carry", { characters: "typed by hand" });
+      const anew = await send("k:anew", [hug("Carry", "abcd", "center", { box: { w: 90, h: 20 }, maxLines: 1, truncate: true })]);
+      const carry = wg.alive().find((n) => n.name === "Carry");
+      check(`a text built anew with the designer's words is at its spec's place (${JSON.stringify([anew.error, anew.warnings, carry?.characters, at("Carry")])})`, anew.ok && carry?.characters === "typed by hand" && at("Carry") === "50,5");
+
+      // a copy of a text, with other words
+      await send("k:source", [hug("Source", "abcd", "center")]);
+      const cl = await send("k:copy", [{ clone: ids(["Source"]), name: "Copy", x: 30, y: 40, text: "abcdefgh" }]);
+      check(`a copied text with new words is where its spec puts it (${JSON.stringify([cl.error, at("Copy")])})`, cl.ok && at("Copy") === "30,40");
+
+      // a component's text that follows a property: Figma writes the property's new default into it
+      const pill = (label: string): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Pill", box: { w: 200, h: 40 }, props: { Label: { type: "TEXT", default: label } }, children: [hug("Follows", label, "center", { propRefs: { characters: "Label" } })] } });
+      const p1 = await wg.api.applyWrites([pill("abcd")]);
+      const p2 = await wg.api.applyWrites([pill("abcdefgh")]);
+      check(`a component's text whose property has a new default stays at its spec's place (${JSON.stringify([p1.error, p2.error, at("Follows")])})`, p1.ok && p2.ok && wg.alive().find((n) => n.name === "Follows")?.characters === "abcdefgh" && at("Follows") === "50,5");
+      set("Follows", { x: 80 });
+      const p3 = await wg.api.applyWrites([pill("abcdefghijkl")]);
+      check(`…and one moved by hand keeps its middle (${at("Follows")})`, p3.ok && at("Follows") === "64,5");
+      // locked, by itself or with its component: the words still change, as they did, and nothing refuses the write
+      set("Follows", { x: 50, locked: true });
+      const p4 = await wg.api.applyWrites([pill("abcd")]);
+      check(`…a locked one follows its property as before (${JSON.stringify([p4.error, at("Follows")])})`, p4.ok && wg.alive().find((n) => n.name === "Follows")?.characters === "abcd" && at("Follows") === "82,5");
+      set("Follows", { locked: false }); set("Pill", { locked: true });
+      const p5 = await wg.api.applyWrites([pill("abcdefgh")]);
+      check(`…so does one in a locked component (${JSON.stringify(p5.error)})`, p5.ok && wg.alive().find((n) => n.name === "Follows")?.characters === "abcdefgh");
+
+      // dragged by the designer while the write waits for its text style
+      await send("k:drag", [hug("Drag", "abcd", "center")]);
+      wg.hooks.onStyle = async () => { set("Drag", { x: 200, y: 90 }); };
+      const drag = await send("k:drag", [hug("Drag", "abcd", "center", { styles: { text: "Heading/H1" }, font: {} })]);
+      wg.hooks.onStyle = undefined;
+      const dragged = wg.alive().find((n) => n.name === "Drag");
+      check(`a text dragged while the write waits stays where it was put (${JSON.stringify([drag.error, at("Drag")])})`, drag.ok && Number(dragged?.x) > 180 && dragged?.y === 90);
+      // its alignment, font and words change together: each step grows it from the alignment it has then
+      await send("k:turn", [hug("Turn", "abcd", "right")]);
+      const turn = await send("k:turn", [hug("Turn", "abcdefgh", "center", { font: { size: 30 } })]);
+      check(`a new alignment with a new font and words keeps the place (${JSON.stringify([turn.error, at("Turn")])})`, turn.ok && at("Turn") === "50,5");
     }
     // a patch sets an effect style; a style of another kind is refused by name
     const mul = kids(fxRoot)[2];
