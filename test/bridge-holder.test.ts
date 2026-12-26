@@ -10,6 +10,10 @@ import type { BridgeFactory, DaemonSide, Lifetime, OwnBridge } from "../bridge/s
 import type { BridgeSettings } from "../bridge/src/settings.ts";
 import type { DaemonActivity, DaemonBridge, DaemonConnection, ServeHandle } from "../bridge/src/daemon.ts";
 import type { BridgeOptions, ConnectionInfo } from "../bridge/src/server-core.ts";
+import { portHolder } from "../bridge/src/port-probe.ts";
+import type { PortHolder } from "../bridge/src/port-probe.ts";
+import net from "node:net";
+import type { AddressInfo } from "node:net";
 import { NO_DAEMON_TOKEN } from "../bridge/src/daemon.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
@@ -108,6 +112,27 @@ function daemonSide({ live = false, assert = null, serveMs = 0, serveFails = nul
   return { side, served, keyedOn, connects: () => connects, setLive(v: boolean) { live = v; } };
 }
 
+/** A session that finds the port held (EADDRINUSE, as server-core reports it) by something answering as `by`: `act`
+ *  runs on the first look at the port and may bring a daemon up or free the port. */
+function collided(by: PortHolder["holder"], act: (d: ReturnType<typeof daemonSide>, b: { held: boolean }) => void = () => {}, shareWaitMs = 400) {
+  const d = daemonSide();
+  const port = { held: true };
+  const all: FakeBridge[] = [];
+  const logs: string[] = [];
+  let looks = 0;
+  const factory: BridgeFactory = (s, opts) => {
+    const one = bridges({ held: port.held });
+    const b = one.factory(s, { ...opts, onListenError: (e) => opts.onListenError?.(Object.assign(e, { code: "EADDRINUSE" })) });
+    all.push(...one.made);
+    return b;
+  };
+  const h = bridgeHolder("session", {
+    settings: SETTINGS, createBridge: factory, daemon: () => d.side, log: (m) => logs.push(m), shareWaitMs,
+    portHolder: async () => { if (looks++ === 0) act(d, port); return { holder: by }; },
+  });
+  return { h, d, all, logs, looks: () => looks };
+}
+
 function holder(lifetime: Lifetime, b: ReturnType<typeof bridges>, d: ReturnType<typeof daemonSide>, settings: BridgeSettings = SETTINGS, tokenRecheckMs = 60000) {
   const logs: string[] = [];
   const h = bridgeHolder(lifetime, { settings, createBridge: b.factory, daemon: (s) => { d.keyedOn.push(s); return d.side; }, log: (m) => logs.push(m), tokenRecheckMs });
@@ -159,6 +184,56 @@ console.log("\nsession:");
   check("…and it releases nothing: the session lives on", released() === null);
   const err2 = await errOf(h.upstream());
   check("…and the next call tries again (a failure is not remembered)", err2 !== null && b.made.length === 2);
+}
+// Two sessions starting together (#290): the other one has the port, its socket comes up a moment later.
+{
+  const c = collided("websocket", (d) => { d.setLive(true); });
+  const up = await c.h.upstream();
+  check("the port held by a session that publishes a moment later: this one shares it instead of failing",
+    up.kind === "daemon" && c.all.length === 1 && c.all[0]?.closes === 1);
+  check("…and says once that it is looking again", c.logs.filter((l) => l.includes("looking again")).length === 1);
+  c.h.release();
+}
+{
+  const c = collided("unknown", (_d, port) => { port.held = false; });
+  const up = await c.h.upstream();
+  check("the port held by a process that lets go meanwhile: this session binds", up.kind === "own" && c.all.length === 2);
+  c.h.release();
+}
+{
+  const c = collided("websocket");
+  const t0 = performance.now();
+  const err = await errOf(c.h.upstream());
+  const took = performance.now() - t0;
+  check("a bridge that never shares: the call fails with the held port once the wait is over",
+    err !== null && err.includes("already in use") && took >= 400 && took < 5000);
+  check("…every bridge it tried is closed, and it asked no more after that", c.all.every((b) => b.closes === 1) && c.looks() <= 5);
+}
+{
+  // Never silent and never done: every byte starts a socket's own timeout over.
+  const drip = net.createServer((c) => {
+    c.on("error", () => { /* the probe hung up */ });
+    c.write("HTTP/1.1 200 OK\r\nX: ");
+    const t = setInterval(() => c.write("a"), 50);
+    c.on("close", () => clearInterval(t));
+  });
+  await new Promise<void>((r) => drip.listen(0, "127.0.0.1", () => r()));
+  const got = await Promise.race([portHolder((drip.address() as AddressInfo).port, 300), sleep(5000).then(() => null)]);
+  check("a program that keeps sending and never finishes an answer: the look at the port still ends in time", got?.holder === "unknown");
+  drip.close();
+}
+{
+  const c = collided("http", undefined, 60_000);
+  const err = await errOf(c.h.upstream());
+  check("a plain HTTP server on the port: the call fails at once, with no second try", err !== null && err.includes("already in use") && c.all.length === 1);
+}
+{
+  const c = collided("websocket", undefined, 60_000);
+  const call = errOf(c.h.upstream());
+  await sleep(50);
+  c.h.clientLeft("stdin closed");
+  const tried = c.all.length;
+  check("the client leaves during the wait: the call ends and nothing more is tried", (await call) !== null && c.all.length === tried);
 }
 {
   const b = bridges();

@@ -43,8 +43,8 @@ export interface AuthOkFrame { type: "auth-ok"; mac: string }
 /** plugin -> bridge: the bridge token as the first frame, from plugins up to 0.3.1 (#189). Accepted until 0.5.0; this
  *  plugin never sends it, whatever answers. */
 export interface AuthFrame { type: "auth"; token: string }
-/** plugin -> bridge: who this plugin is, sent on every socket open and when the file is renamed. The relay sends null for what it does not
- *  know; a plugin older than version reporting omits pluginVersion. */
+/** plugin -> bridge: who this plugin is, sent on every socket open and when the file's name or the open page's changes. The
+ *  relay sends null for what it does not know; a plugin older than version reporting omits pluginVersion. */
 export interface HelloFrame {
   type: "hello";
   instanceId?: string | null; file?: string | null; fileKey?: string | null; page?: string | null; pluginVersion?: string | null;

@@ -75,7 +75,7 @@ import type { BadPlan, PlanFile } from "./node-artefacts.ts";
 import type { ExportHit, ReportRef } from "./verify-locate.ts";
 import { staleText } from "./report-freshness.ts";
 import { exitFlushed, runCli } from "./proc.ts";
-import { LEGACY_MAP_FILE, MAP_FILE, PLAN_DIR, TARGET_FILE, listPlans } from "../bridge/src/project-layout.ts";
+import { DESIGN_DIR, LEGACY_MAP_FILE, MAP_FILE, PLAN_DIR, TARGET_FILE, listPlans } from "../bridge/src/project-layout.ts";
 import { parseSetName, setBaseOf } from "./verify-sets.ts";
 import { readHookInput as readHookPayload } from "./hook-input.ts";
 import { closedStatusOf, NO_CLAIM_MARK, sessionClaim } from "./session-claim.ts";
@@ -312,7 +312,7 @@ function undeclaredColourTokens(live: PlanTokenRow[], g: ProjectGraph): string[]
   const missing = wanted.filter((x) => x.props.some((p) => !declared.has(p)));
   if (!missing.length) return [];
   const show = missing.slice(0, 8).map((x) => `'${x.t}' (needs ${x.props.filter((p) => !declared.has(p)).join(", ")})`).join(", ");
-  return [`${missing.length} colour code token(s) are declared nowhere — not in any plan's files[] nor in a .css file of the project: ${show}${missing.length > 8 ? `, +${missing.length - 8} more` : ""} — a ` +
+  return [`${missing.length} colour code token(s) are declared nowhere — not in any plan's files[] nor in a stylesheet of the project (its ${DESIGN_DIR}/ folder is not read): ${show}${missing.length > 8 ? `, +${missing.length - 8} more` : ""} — a ` +
     `utility or variable with no definition renders nothing; add the alias to the theme (e.g. in the @theme block the tokens script writes)`];
 }
 

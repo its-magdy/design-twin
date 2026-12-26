@@ -72,6 +72,16 @@ const hex = (n: FakeNode | undefined): string => {
 const named = (w: World, name: string): FakeNode => { const n = w.alive().find((x) => x.name === name); if (!n) throw new Error("no layer '" + name + "'"); return n; };
 const rule = (name: string, set: Spec): WriteOp => ({ op: "patchWhere", where: { name }, scope: "file", set });
 
+/** Run `go` on a clock that moves 10 ms each time the plugin asks it; `at(n)` runs inside the n-th font load the update
+ *  itself makes (not the ones made before the batch starts). Returns how many loads Figma was asked for, and those. */
+const timed = async <T>(w: World, go: () => Promise<T>, at: (n: number) => void | Promise<void> = () => {}): Promise<{ loads: number; own: number; r: T }> => {
+  const real = Date.now, load = w.figma.loadFontAsync;
+  let now = real(), loads = 0, own = 0;
+  Date.now = () => (now += 10);
+  w.figma.loadFontAsync = async (f) => { loads++; if (/keepText|loadFontAgain/.test(new Error().stack ?? "")) await at(++own); return load?.(f); };
+  try { const r = await go(); return { loads, own, r }; } finally { Date.now = real; if (load) w.figma.loadFontAsync = load; }
+};
+
 export const cases: Case[] = [{
   name: "Put back: a rule changes a text's fill; the word the designer fixed meanwhile stays, the fill goes back (#285)",
   async run() {
@@ -1891,15 +1901,6 @@ export const cases: Case[] = [{
     const tree = (word: string): WriteOp => ({ op: "createTree", tree: { key: "many", name: "Many", layout: { display: "flex", flexDirection: "column" }, children: Array.from({ length: N }, (_, i) => ({ text: `${word} ${i}`, name: `T${i}` })) } });
     const words = (w: World): string[] => Array.from({ length: N }, (_, i) => String(named(w, `T${i}`).characters));
     const all = (w: World, word: string, but: Record<number, string> = {}): boolean => words(w).every((t, i) => t === (but[i] ?? `${word} ${i}`));
-    /** Run `go` on a clock that moves 10 ms each time the plugin asks it; `at(n)` runs inside the n-th font load the update
-     *  itself makes (not the ones made before the batch starts). Returns how many loads Figma was asked for, and those. */
-    const timed = async <T>(w: World, go: () => Promise<T>, at: (n: number) => void | Promise<void> = () => {}): Promise<{ loads: number; own: number; r: T }> => {
-      const real = Date.now, load = w.figma.loadFontAsync;
-      let now = real(), loads = 0, own = 0;
-      Date.now = () => (now += 10);
-      w.figma.loadFontAsync = async (f) => { loads++; if (/keepText|loadFontAgain/.test(new Error().stack ?? "")) await at(++own); return load?.(f); };
-      try { const r = await go(); return { loads, own, r }; } finally { Date.now = real; if (load) w.figma.loadFontAsync = load; }
-    };
     const start = async (): Promise<World> => {
       const w = await reviewed();
       const seed = await send(w, [tree("Old")]);
@@ -1935,5 +1936,78 @@ export const cases: Case[] = [{
       typed && all(w3, "Old", { 35: "Mine" }) && stateOf(w3)?.state === "waiting" && w3.posted.slice(from).filter((m) => m.type === "review").length === 2);
     await press(w3, card, "reject");
     await reply;
+  },
+}, {
+  name: "setText, and a copy with edited texts, load a font once, and an edit or \"Allow edits\" cleared partway is still seen (#457)",
+  async run() {
+    const N = 40, NO_FONT = (): void => { throw new Error("no such font"); };
+    /** A frame of N texts, T0 to T39; `styled`: each on the text style Body. */
+    const start = async (styled = false): Promise<{ w: World; root: string; ids: string[] }> => {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "Many", children: Array.from({ length: N }, (_, i) => ({ text: `Old ${i}`, name: `T${i}`, handle: `h${i}`, ...(styled ? { styles: { text: "Body" } } : {}) })) } }]);
+      if (!seed.ok) throw new Error(seed.error);
+      return { w, root: String(seed.applied[0]?.id), ids: Array.from({ length: N }, (_, i) => String(seed.applied[0]?.handles?.[`h${i}`])) };
+    };
+    const texts = (w: World, ids: readonly string[]): string[] => ids.map((id) => String(w.scene.nodes[id]?.characters));
+    const all = (w: World, ids: readonly string[], word: string, but: Record<number, string> = {}): boolean => texts(w, ids).every((t, i) => t === (but[i] ?? `${word} ${i}`));
+    const setAll = (ids: readonly string[], word: string): WriteOp[] => ids.map((nodeId, i) => ({ op: "setText", nodeId, text: `${word} ${i}` }));
+
+    // setText, one op a text.
+    const s = await start();
+    const a = await timed(s.w, () => send(s.w, setAll(s.ids, "New")));
+    ok(`[TEXT-FONTS] ${N} setText, one font: loaded a few times, not once a text (${a.loads}; ${String(a.r.error)})`, a.r.ok && all(s.w, s.ids, "New") && a.loads < N / 4);
+    ok(`[TEXT-FONTS] …and still waited for as the time goes by, so Figma gets a turn (${a.own})`, a.own >= 3);
+    const b = await timed(s.w, () => send(s.w, setAll(s.ids, "Newer")), (n) => { if (n === 3) NO_FONT(); });
+    ok(`[TEXT-FONTS] setText, a font gone partway: every text is put back (${String(b.r.error)})`, !b.r.ok && Number(b.r.failedAt) > 0 && /not available/.test(b.r.error ?? "") && all(s.w, s.ids, "New"));
+    const s2 = await start();
+    let done = -1;
+    const c = await timed(s2.w, () => send(s2.w, setAll(s2.ids, "New")), async (n) => { if (n === 3) { done = texts(s2.w, s2.ids).filter((t) => t.startsWith("New")).length; await s2.w.send({ type: "set-allow-edits", allowed: false }); } });
+    const changed = texts(s2.w, s2.ids).filter((t) => t.startsWith("New")).length;
+    ok(`[TEXT-FONTS] setText, "Allow edits" cleared partway: it stops there (${changed} of ${N} changed, ${done} by then; ${String(c.r.error)})`, !c.r.ok && done > 0 && done < N && changed === done);
+    const s3 = await start();
+    await s3.w.send({ type: "set-review-writes", on: true });
+    const { reply, card, from } = await carded(s3.w, setAll(s3.ids, "New"));
+    let typed = false;
+    await timed(s3.w, () => press(s3.w, card, "apply"), (n) => { if (n === 3 && !typed) { typed = true; named(s3.w, "T35").characters = "Mine"; } });
+    ok(`[TEXT-FONTS] setText, a later text typed over partway: it stays, the rest goes back, the card is shown anew (${String(stateOf(s3.w)?.note)})`,
+      typed && all(s3.w, s3.ids, "Old", { 35: "Mine" }) && stateOf(s3.w)?.state === "waiting" && s3.w.posted.slice(from).filter((m) => m.type === "review").length === 2);
+    await press(s3.w, card, "reject");
+    await reply;
+
+    // A font not loaded yet is loaded before its text is set, however short a time ago another was; a text's own fonts stay.
+    const s4 = await start();
+    const mixed = s4.w.scene.nodes[s4.ids[1] ?? ""];
+    await s4.w.figma.loadFontAsync?.({ family: "Inter", style: "Bold" });
+    call(mixed, "setRangeFontName", 0, 3, { family: "Inter", style: "Bold" });
+    const asked: string[] = [];
+    const load = s4.w.figma.loadFontAsync;
+    s4.w.figma.loadFontAsync = async (f) => { asked.push(f.style + (String(mixed?.characters) === "Old 1" ? "" : " late")); return load?.(f); };
+    const d = await send(s4.w, setAll(s4.ids.slice(0, 2), "New"));
+    if (load) s4.w.figma.loadFontAsync = load;
+    ok(`[TEXT-FONTS] setText on a text with a second font: that one is loaded first (${asked.join(", ")}; ${String(d.error)})`, d.ok && asked.includes("Bold") && mixed?.characters === "New 1");
+
+    // A copy with every text edited, after a variable edit (its fonts are loaded as each edit is set).
+    const copy = (root: string, word: string, k: number): WriteOp[] => [
+      { op: "createVariables", collection: "Made", variables: [[`gap${k}`, "number", k]] },
+      { op: "createTree", tree: { clone: root, name: "Copy", edits: Object.fromEntries(Array.from({ length: N }, (_, i) => [`T${i}`, { text: `${word} ${i}` }])) } },
+    ];
+    const copied = (w: World): string[] | null => { const n = w.alive().filter((x) => x.name === "Copy").pop(); return n ? kids(n).map((k) => String(k.characters)) : null; };
+    const e1 = await start();
+    const e = await timed(e1.w, () => send(e1.w, copy(e1.root, "New", 1)));
+    ok(`[TEXT-FONTS] a copy with ${N} edited texts: the font is loaded a few times (${e.loads}; ${String(e.r.error)})`, e.r.ok && copied(e1.w)?.every((t, i) => t === `New ${i}`) === true && e.loads < N / 4);
+    ok(`[TEXT-FONTS] …and still waited for as the time goes by (${e.own}); its source is unchanged`, e.own >= 3 && all(e1.w, e1.ids, "Old"));
+    for (const [what, at, why] of [
+      ["a font gone partway", (): Promise<void> => Promise.reject(new Error("no such font")), /not available/],
+      ["\"Allow edits\" cleared partway", (w: World): Promise<unknown> => w.send({ type: "set-allow-edits", allowed: false }), /Allow edits/],
+    ] as const) {
+      const x = await start();
+      const f = await timed(x.w, () => send(x.w, copy(x.root, "New", 1)), async (n) => { if (n === 3) await at(x.w); });
+      ok(`[TEXT-FONTS] a copy, ${what}: it fails, no text of the source changed (${String(f.r.error)})`, !f.r.ok && f.own >= 3 && why.test(f.r.error ?? "") && all(x.w, x.ids, "Old") && copied(x.w) === null);
+    }
+
+    // Edits whose runs set a weight over the text's style load that weight too: once, not once a text.
+    const g1 = await start(true);
+    const g = await timed(g1.w, () => send(g1.w, [{ op: "createTree", tree: { clone: g1.root, name: "Copy", edits: Object.fromEntries(Array.from({ length: N }, (_, i) => [`T${i}`, { runs: [{ text: "New " }, { text: String(i), font: { weight: "Bold" } }] }])) } }]));
+    ok(`[TEXT-FONTS] a copy with a bold run in every text: its font is loaded a few times (${g.loads}; ${String(g.r.error)})`, g.r.ok && copied(g1.w)?.every((t, i) => t === `New ${i}`) === true && g.loads < N / 4);
   },
 }];

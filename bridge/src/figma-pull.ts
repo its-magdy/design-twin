@@ -878,8 +878,8 @@ async function serveDaemon(settings: BridgeSettings): Promise<void> {
   console.error("[dtwin] The connection stays open until you run --stop (or Ctrl-C here).");
   const idleMs = settings.idleMs; // the ONE rule the served socket uses (an unparsable value disables it)
   console.error("[dtwin] " + (idleMs > 0
-    ? `It also shuts down after ${humanMs(idleMs)} idle, so an abandoned daemon can't hold port 8787 forever (FIGMA_DAEMON_IDLE_MIN=0 disables).`
-    : "Idle shutdown is DISABLED — remember to --stop it, or it holds port 8787 until you do."));
+    ? `It also shuts down after ${humanMs(idleMs)} idle, so an abandoned daemon can't hold port ${settings.port} forever (FIGMA_DAEMON_IDLE_MIN=0 disables).`
+    : `Idle shutdown is DISABLED — remember to --stop it, or it holds port ${settings.port} until you do.`));
   // the socket + WS server keep the event loop alive; no close() here, by design
 }
 

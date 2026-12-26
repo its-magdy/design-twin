@@ -24,7 +24,9 @@ import * as tokenStore from "./token-store.ts";
 import type { ResolvedToken } from "./token-store.ts";
 import { parsePortEnv, portProblem } from "./ports.ts";
 import os from "node:os";
-import { daemonAddress } from "./daemon.ts";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { daemonAddress, sockProblem } from "./daemon.ts";
 import { errMsg } from "./errmsg.ts";
 import type { DaemonAddress } from "./daemon.ts";
 
@@ -155,7 +157,39 @@ export interface Host {
   readonly uid: number | undefined;
   readonly tmpdir: string;
 }
-export const thisHost = (): Host => ({ platform: process.platform, uid: process.getuid?.(), tmpdir: os.tmpdir() });
+export const thisHost = (): Host => ({ platform: process.platform, uid: process.getuid?.(), tmpdir: hostTmpdir() });
+
+/** os.tmpdir(), except on macOS with no TMPDIR: many MCP clients start a server with only a few variables, and it would
+ *  look for the daemon under /tmp while a terminal's daemon is under the user's own temp directory. macOS names that
+ *  directory whatever the environment says, so it is asked — once per process. No answer: os.tmpdir() as before. The
+ *  socket directory in it is checked like any other (daemon.ts checkedSock). */
+export function hostTmpdir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, ask: () => string = darwinTmpdir): string {
+  if (platform !== "darwin" || env.TMPDIR || env.TMP || env.TEMP) return os.tmpdir();
+  const dir = ask();
+  return path.isAbsolute(dir) ? dir : os.tmpdir();
+}
+
+let darwinTmp: string | null = null;
+function darwinTmpdir(): string {
+  if (darwinTmp === null) {
+    try {
+      darwinTmp = execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch { darwinTmp = ""; }
+  }
+  return darwinTmp;
+}
+
+/** For the port-in-use message: where this process looked for a running daemon, and why one may be somewhere else.
+ *  Null for a pipe (named from the token, not a folder) and with no token to look one up by. */
+export function daemonPlaceNote(s: BridgeSettings, port: number = s.port, env: NodeJS.ProcessEnv = process.env, host: Host = thisHost()): string | null {
+  const at = daemonAddressOf(s, port, host);
+  if (at.ok ? at.pipe : at.noToken) return null;
+  const problem = sockProblem(at);
+  if (problem || !at.ok) return `No running daemon could be looked up: ${problem}`;
+  const unset = [...(env.TMPDIR ? [] : ["TMPDIR"]), ...(s.runtimeDir || host.platform === "darwin" ? [] : ["XDG_RUNTIME_DIR"])];
+  return `This process looks for a running daemon only at ${at.sock} and could use none there. One started with a different TMPDIR or XDG_RUNTIME_DIR listens somewhere else: ` +
+    `give both the same values${unset.length ? ` (${unset.join(" and ")} ${unset.length > 1 ? "are" : "is"} not set here)` : ""}.`;
+}
 
 /** Where this process's daemon is looked up or served (daemon.ts daemonAddress): at `port` (the settings' own unless
  *  given — `dtwin --rotate-token` looks at all three), keyed on the token as these settings have it. Resolved once

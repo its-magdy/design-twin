@@ -83,7 +83,27 @@ async function cases(read: Read): Promise<void> {
   await says("a brand and a mode on one element", brand, [{ "data-theme-brand": "Mode 1", "data-theme": "Dark" }, { "data-theme": "Light" }], "card", ["#eeeeee", "#111111"]);
   await says("outside the brand the base value follows the section", brand, [{}, { "data-theme": "Dark" }], "card", [W, K]);
 
+  await text(read);
   await random(read);
+}
+
+// A text token the browser would drop (#394): the browser reads a value for each, and the tokens after it, in every mode.
+async function text(read: Read): Promise<void> {
+  const str = (name: string, collection: string, values: Record<string, VariableValue>): Variable => colour(name, collection, values, { type: "STRING" });
+  const lost: string[] = [], changed: string[] = [];
+  const probe = async (value: string): Promise<string[]> => {
+    const doc = ds([coll("Theme", LD), coll("Component", ["Mode 1"])], [str("x", "Theme", { Light: "X", Dark: "Y" }), str("text", "Theme", { Light: "fine", Dark: value }), str("label", "Component", { "Mode 1": to("text") }), str("after", "Theme", { Light: "ok", Dark: "still ok" })]);
+    const [root = [], dark = []] = await read(toCSS(doc), [{}, { "data-theme": "Dark" }], ["--text", "--label", "--after"]);
+    if (root.join() !== "fine,fine,ok" || dark[2] !== "still ok" || dark[1] !== dark[0]) lost.push(`${value} → ${root.join()} / ${dark.join()}`);
+    return dark;
+  };
+  for (const v of ["var()", "var(x)", "var(-->)", "var(--)", "var(--x y)", "VAR(x)", "calc(var(x) * 2)", "var(--x, var(x))", "var(--x-->)", "<!--var(x)", "5%var(x)", "var(--x, a!b)", "!var(x)", "\u0001var(x)"]) if (["", "fine"].includes((await probe(v))[0] ?? "")) lost.push(v); // dropped in Dark: Light's value shows instead
+  check(`a malformed var() no longer loses its token, nor an alias's or the ones after it (${lost.join("; ")})`, lost.length === 0);
+  for (const [v, want] of [["var(--x)", "Y"], ["var( --x )", "Y"], ["var(--none, a)", "a"], ["var(--none, var(--x))", "Y"], ["calc(var(--x) * 2)", "calc(Y * 2)"], ["\"var(x)\"", "\"var(x)\""]] as const) {
+    const got = (await probe(v))[0];
+    if (got !== want) changed.push(`${v}: ${got}, not ${want}`);
+  }
+  check(`a well-formed var() still reads its variable, in the section's mode (${changed.join("; ")})`, changed.length === 0);
 }
 
 // Random collections, aliases, brands and nesting, against a model of the rule in the header.

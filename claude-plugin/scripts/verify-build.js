@@ -818,10 +818,23 @@ var PLAN_DIR = path2.join(DESIGN_DIR, "plan");
 var AUDIT_DIR = path2.join(DESIGN_DIR, "audit");
 var VERIFY_DIR = path2.join(DESIGN_DIR, "verify");
 var SNAPSHOT_DIR = path2.join(DESIGN_DIR, ".sync");
+var MERGED_VARIABLES_FILE = "variables.json";
 var TAILWIND_SOURCE_NOT_NOTE = `Tailwind v4 scans every file git does not ignore, ${DESIGN_DIR}/ included, so class names quoted in ${DESIGN_DIR}/ notes, audits and plans end up in your CSS. Next to \`@import "tailwindcss";\` in your CSS entry, add \`@source not "<path from that CSS file to ${DESIGN_DIR}/>";\` (e.g. \`@source not "../${DESIGN_DIR}";\` for src/app.css) \u2014 Tailwind v4.1+`;
 var VITE_WATCH_IGNORED_NOTE = `With Tailwind v4's automatic source detection, rewriting an existing text file under ${DESIGN_DIR}/ (a re-export, a verify report) makes Vite fully reload the open page. Either add \`server: { watch: { ignored: ['**/${DESIGN_DIR}/**'] } }\` in vite.config (merge it with any existing \`server.watch\` options), or the Tailwind \`@source not\` above \u2014 both stop it`;
 var slashed = (p) => p.split(path2.sep).join("/");
 var VERIFY_GITIGNORE_NOTE = `${slashed(VERIFY_DIR)}/ is regenerated on every verify run (measurements, screenshots, reports) \u2014 consider adding \`${slashed(VERIFY_DIR)}/\` to .gitignore; decisions live in ${slashed(PLAN_DIR)}/ and are not affected`;
+function isDesignTwinDir(dir) {
+  const has = (...p) => fs3.existsSync(path2.join(dir, ...p));
+  const holdsExport = (...at) => has(...at, "design-system.json") || has(...at, "design-system", "tokens.json") || has(...at, "pages", "index.json");
+  const holdsPlan = () => {
+    try {
+      return listPlans(path2.join(dir, path2.basename(PLAN_DIR))).length > 0;
+    } catch {
+      return false;
+    }
+  };
+  return has(path2.basename(TARGET_FILE)) || has(path2.basename(MAP_FILE)) || holdsExport(EXPORT_SUBDIR) || has(EXPORT_SUBDIR, MERGED_VARIABLES_FILE) || has(EXPORT_SUBDIR, "libraries") || holdsExport() || holdsPlan();
+}
 function listPlans(dir) {
   if (!fs3.existsSync(dir)) return [];
   return fs3.readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
@@ -2637,11 +2650,13 @@ function colorUses(code, codeTokensOf, exempt = []) {
   }
   return uses;
 }
+var CUSTOM_PROP = /(--[\w-]+)\s*:/g;
+var PREPROCESSED_PROP = /(?<![\w$@&-]|[#@]\{[^{}]*\})(--[\w-]+)\s*:/g;
 function declaredCustomProps(files) {
   const out = /* @__PURE__ */ new Set();
   for (const f of files) {
     const text = isSourceFile(f.rel) ? scanText(f.rel, f.text) : f.text;
-    for (const m of text.matchAll(/(--[\w-]+)\s*:/g)) {
+    for (const m of text.matchAll(isStylesheet(f.rel) && extOf(f.rel) !== "css" ? PREPROCESSED_PROP : CUSTOM_PROP)) {
       const n = m[1];
       if (n !== void 0) out.add(n.toLowerCase());
     }
@@ -2771,7 +2786,6 @@ var SKIP_DIRS = /* @__PURE__ */ new Set([
   "dist",
   "build",
   ".git",
-  "design",
   ".next",
   "out",
   "coverage",
@@ -2803,7 +2817,7 @@ function packageDirOf(cwd, rel) {
   return root;
 }
 function projectScan(cwd, limit = 2e3) {
-  const css = [];
+  const css = [], preprocessed = [];
   let tailwindConfig = false;
   const walk2 = (dir) => {
     let entries;
@@ -2816,18 +2830,20 @@ function projectScan(cwd, limit = 2e3) {
       if (css.length >= limit) return;
       const abs = path12.join(dir, e.name);
       if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name)) walk2(abs);
+        if (!SKIP_DIRS.has(e.name) && !(e.name === DESIGN_DIR && (dir === cwd || isDesignTwinDir(abs)))) walk2(abs);
       } else if (e.isFile() && TW_CONFIG.test(e.name)) tailwindConfig = true;
-      else if (e.isFile() && /\.css$/i.test(e.name)) {
+      else if (e.isFile() && e.name.includes(".") && isStylesheet(e.name)) {
+        const list = extOf(e.name) === "css" ? css : preprocessed;
+        if (list.length >= limit) continue;
         try {
-          css.push({ rel: path12.relative(cwd, abs).split(path12.sep).join("/"), text: fs12.readFileSync(abs, "utf8") });
+          list.push({ rel: path12.relative(cwd, abs).split(path12.sep).join("/"), text: fs12.readFileSync(abs, "utf8") });
         } catch {
         }
       }
     }
   };
   walk2(cwd);
-  return { css, tailwindConfig };
+  return { css: [...css, ...preprocessed], tailwindConfig };
 }
 
 // bridge/src/json-file.ts
@@ -4558,7 +4574,7 @@ function undeclaredColourTokens(live, g) {
   const missing = wanted.filter((x) => x.props.some((p) => !declared.has(p)));
   if (!missing.length) return [];
   const show = missing.slice(0, 8).map((x) => `'${x.t}' (needs ${x.props.filter((p) => !declared.has(p)).join(", ")})`).join(", ");
-  return [`${missing.length} colour code token(s) are declared nowhere \u2014 not in any plan's files[] nor in a .css file of the project: ${show}${missing.length > 8 ? `, +${missing.length - 8} more` : ""} \u2014 a utility or variable with no definition renders nothing; add the alias to the theme (e.g. in the @theme block the tokens script writes)`];
+  return [`${missing.length} colour code token(s) are declared nowhere \u2014 not in any plan's files[] nor in a stylesheet of the project (its ${DESIGN_DIR}/ folder is not read): ${show}${missing.length > 8 ? `, +${missing.length - 8} more` : ""} \u2014 a utility or variable with no definition renders nothing; add the alias to the theme (e.g. in the @theme block the tokens script writes)`];
 }
 var STYLE_FIELDS = /* @__PURE__ */ new Set([
   "effects",

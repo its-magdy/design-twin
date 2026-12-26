@@ -1214,6 +1214,9 @@ console.log("field-test fixes:");
     has(tok({ "src/theme.css": "@theme {\n  --color-surface-base: #111111;\n  --Surface-On-Base: #222222;\n}" }), /1 colour code token\(s\) are declared nowhere.*'text-on-surface-base'/));
   check("…not when a project .css (not in files[]) declares both", !has(tok({ "src/theme.css": "@theme {\n  --color-surface-base: #111111;\n  --color-on-surface-base: #222222;\n}" }), /declared nowhere/));
   check("a declaration under node_modules/ or design/ does not count", has(tok({ "src/theme.css": "@theme { --color-surface-base: #111111; }", "node_modules/x/a.css": ":root { --color-on-surface-base: #222222; }", "design/notes.css": ":root { --color-on-surface-base: #222222; }" }), /declared nowhere.*'text-on-surface-base'/));
+  for (const file of ["src/design/theme.css", "src/design/theme.scss", "src/styles/theme.scss", "src/styles/theme.less"])
+    check(`…one in ${file} does`, !has(tok({ [file]: ":root {\n  --color-surface-base: #111111;\n  --color-on-surface-base: #222222;\n}" }), /declared nowhere/));
+  check("…and one missing from src/design/theme.css still warns", has(tok({ "src/design/theme.css": ":root { --color-surface-base: #111111; }" }), /1 colour code token\(s\) are declared nowhere.*'text-on-surface-base'/));
 
   check("a builder transcript with a Write to the plan: checked", (() => {
     const root = project({ "a.tsx": "#5B5FC7" }, BLOCKING);
