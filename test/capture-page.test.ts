@@ -242,6 +242,8 @@ console.log("converter:");
   // text the page wrapped keeps its width, whatever breaks it has beside, with half a pixel to spare for its longest line
   const wraps: Array<[string, CapEl]> = [["no break", cell("Wrapped, a long text", 120, 2)], ["a break and a wrapped line", cell("Wrapped title\na long text", 120, 3)], ["as many lines counted as its breaks make", cell("Wrapped once\nEnd", 120, 2)], ["an empty line and a wrapped one", cell("Wrapped, a long text\n\nEnd", 120, 3)]];
   for (const [what, e] of wraps) { const n = one(e, what); check(`wrapped text that fills its box keeps its width (${what})`, n?.autoResize === "height" && n.box?.w === 120.5); }
+  const close = cell("Wrapped, a long text", 120, 2); if (close.text) close.text.rect.w = 119.5;
+  check("…with a quarter of a pixel to spare when its longest line nearly fills it (more would let a line take the next word)", one(close, "nearly")?.box?.w === 120.25);
   const loose = cell("Wrapped, a long text", 120, 2); if (loose.text) loose.text.rect.w = 110;
   check("…exactly its width when no line fills it", one(loose, "with room")?.box?.w === 120);
   const cut = cell("Tall\ncell", 31.03, 2); if (cut.text) cut.text.cut = 2;

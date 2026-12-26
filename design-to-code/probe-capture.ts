@@ -24,11 +24,15 @@ declare function getComputedStyle(el: PageElement, pseudo?: string | null): Page
 
 /** Page coordinates (viewport rect + scroll). */
 export interface WalkRect { x: number; y: number; w: number; h: number }
+/** The space across that lines of text have, page coordinates. */
+export interface LineRoom { x: number; w: number }
 /** A run of text beside an element's box children (an anonymous box's text): its shown text, its Range box, its lines. */
 export interface WalkRun {
   kind: "run"; text: string; rect: WalkRect; lines: number;
   /** every line of it ends at a line break of its own: the page wrapped none (absent: it did, or it is not known) */
   unwrapped?: true;
+  /** where across the page its lines could run, when the page wrapped them (absent: not known) */
+  room?: LineRoom;
   /** the parent cuts it off with an ellipsis: how many lines show (its rect is the part of the line that does) */
   cut?: number;
   /** a list item's marker, drawn in the item's font (`of`: the item's path) and this colour; placed out of the flow */
@@ -78,8 +82,8 @@ export interface WalkEl {
    *  child is styled differently (bold, a colour, a size) — the capture flattens it to the element's own font. `drawn`:
    *  its characters when part of its content is not drawn (an inline child at visibility hidden, opacity 0 or display
    *  none) — the measured `text` (the verify runtime's shownText) counts that content; absent, the measured text is it. `cut`: it is cut off with an ellipsis (text-overflow, line-clamp),
-   *  after this many lines. `unwrapped`: as a run's */
-  text: { rect: WalkRect; lines: number; unwrapped?: true; mixed: boolean; drawn?: string; cut?: number } | null;
+   *  after this many lines. `unwrapped`, `room`: as a run's */
+  text: { rect: WalkRect; lines: number; unwrapped?: true; room?: LineRoom; mixed: boolean; drawn?: string; cut?: number } | null;
   /** a text field, a textarea or a select: the string it shows (its value, or its placeholder); `multiline`: a
    *  textarea, whose line breaks and spaces show */
   control: { text: string; placeholder: boolean; multiline: boolean } | null;
@@ -725,7 +729,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
         const box = rangeBox(nodes, cs, start);
         if (box) {
           const cutAt = cutAfter(e);
-          el.text = { rect: box.rect, lines: box.lines, ...(softWraps(nodes, cs, start) ? {} : { unwrapped: true as const }), mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
+          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null) : { rect: box.rect, room: undefined };
+          el.text = { rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), mixed: e.children.length > 0 && mixedIn(e), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
@@ -803,9 +808,205 @@ export function walkCapture(input: WalkInput): WalkOutput {
     nodes.some((n) => read(n, style));
     return { starts, back };
   };
+  /** How the page filled the lines of `nodes` (from `start`, before `to`). `less`: each line was too narrow for this much, the
+   *  words on it and the one the next line begins with; were the lines wider, that word would be on the one before. `right`:
+   *  where the last letter to the right ends (viewport): a space that hangs past the edge is not counted. Its first 400 words
+   *  are read, a layout query each (`all`: there are no more). `partly`: something else is on the first line. A line that ends
+   *  at a break of its own, or inside a word, says nothing. */
+  const filled = (nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, partly: boolean): { less: number; right: number; all: boolean } => {
+    const range = document.createRange(), rtl = style.getPropertyValue("direction").trim() === "rtl";
+    let on = !start, words = 0, spaced = true, ended = false, less = Infinity, right = -Infinity;
+    let line: { l: number; r: number; top: number; bottom: number } | null = null;
+    // the line before this one, while this one's first word is read: words that cannot be parted are one, with the padding
+    // of the inline elements in it (`pad`)
+    let before: number | null = null, pad = 0;
+    // one space's width, and how many there are before the next word
+    let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3, gap = 1;
+    const wordEnds = (): void => {
+      if (before !== null && line) less = Math.min(less, before + line.r - line.l + pad);
+      before = null;
+    };
+    const lineEnds = (): void => { wordEnds(); line = null; ended = true; spaced = true; pad = 0; };
+    // true: nothing further to read
+    const read = (n: PageNode, s: PageStyle): boolean => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", { breaks, spaces } = dt.whiteSpace(s), parts = !/^pre$|nowrap/.test(s.getPropertyValue("white-space").trim());
+        const from = start && n === start.node ? start.offset : 0, end = to && n === to.node ? to.offset : v.length;
+        if (start && n === start.node) on = true;
+        if (!on) return false;
+        for (const m of v.slice(from, end).matchAll(/[ \t\n\r\f]+|[^ \t\n\r\f]+/g)) {
+          const at = from + (m.index || 0);
+          if (/^[ \t\n\r\f]/.test(m[0])) {
+            if (breaks && m[0].includes("\n")) lineEnds();
+            else if (parts) { wordEnds(); spaced = true; gap = spaces ? m[0].length : 1; }
+            continue;
+          }
+          if (++words > 400) return true;
+          range.setStart(n, at);
+          range.setEnd(n, at + m[0].length);
+          const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0), r = rects[0], last = rects[rects.length - 1];
+          if (!r || !last) continue;
+          for (const k of rects) right = Math.max(right, k.right);
+          // lower, and back over the line: a subscript is only lower
+          const next: boolean = line !== null && r.top >= (line.top + line.bottom) / 2 && (rtl ? r.right > line.l + 0.5 : r.left < line.r - 0.5);
+          if (line && !next) {
+            const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
+            if (spaced && between > 0) space = between / gap;
+            if (spaced) pad = 0;
+            line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
+          } else {
+            before = line && spaced && (ended || !partly) ? line.r - line.l + pad + space * gap : null;
+            if (line) ended = true;
+            if (spaced) pad = 0;
+            line = { l: r.left, r: r.right, top: r.top, bottom: r.bottom };
+          }
+          if (rects.length > 1) { before = null; ended = true; line = { l: last.left, r: last.right, top: last.top, bottom: last.bottom }; }
+          spaced = false;
+        }
+        return to !== null && n === to.node;
+      }
+      if (n.nodeType !== 1) return false;
+      const e = n as PageElement, own = getComputedStyle(e);
+      if (own.getPropertyValue("display").trim() === "none") return false;
+      if (e.tagName.toLowerCase() === "br") { if (on) lineEnds(); return false; }
+      const done = Array.from(e.childNodes).some((c) => read(c, own));
+      for (const side of ["left", "right"]) pad += px(own, "padding-" + side) + px(own, "margin-" + side) + px(own, "border-" + side + "-width");
+      return done;
+    };
+    const done = nodes.some((n) => read(n, style));
+    if (!done || words <= 400) wordEnds();
+    return { less, right, all: words <= 400 };
+  };
+  /** A wrapped text's box and its room, when it is known and the page filled its lines to it (else its box as it is). */
+  const roomed = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null): { rect: WalkRect; room?: LineRoom } => {
+    const lines = filled(nodes, style, start, to, before !== null);
+    // spaces that are kept hang past the edge at a line's end: they are not what the lines need
+    const w = r2(lines.right + scrollX - rect.x);
+    const drawn = dt.whiteSpace(style).spaces && lines.all && w > 0 && w < rect.w ? { ...rect, w } : rect;
+    const room = roomOf(e, nodes, drawn, before);
+    return room && lines.less > room.w - 0.5 ? { rect: drawn, room } : { rect };
+  };
+  // every element of the page, in its open shadow roots too
+  const everything = (root: { querySelectorAll(selector: string): ArrayLike<PageElement> }): PageElement[] =>
+    Array.from(root.querySelectorAll("*")).flatMap((e) => (e.shadowRoot ? [e, ...everything(e.shadowRoot)] : [e]));
+  /** An element's margin box, page coordinates; `moved`: it is drawn elsewhere than where it takes its room. null: none. */
+  interface Taken { left: number; right: number; top: number; bottom: number; moved: boolean }
+  const taken = new Map<PageElement, Taken | null>();
+  const marginBox = (el: PageElement): Taken | null => {
+    const seen = taken.get(el);
+    if (seen !== undefined) return seen;
+    const o = el.getBoundingClientRect(), m = getComputedStyle(el), at = (p: string): string => m.getPropertyValue(p).trim();
+    const moved = ["transform", "translate", "scale", "rotate"].some((p) => !/^(none|)$/.test(at(p))) || (at("position") === "relative" && ["left", "right"].some((p) => px(m, p) !== 0));
+    const box = el.getClientRects().length ? {
+      left: o.left + scrollX - px(m, "margin-left"), right: o.right + scrollX + px(m, "margin-right"),
+      top: o.top + scrollY - px(m, "margin-top"), bottom: o.bottom + scrollY + px(m, "margin-bottom"), moved,
+    } : null;
+    taken.set(el, box);
+    return box;
+  };
+  // the page's floats, read once, when a wrapped text first asks: lines run beside them
+  let floats: PageElement[] | null = null;
+  /** The space the lines of a text of `e` have across (`rect`: the text's box, page coordinates): the content box of the block
+   *  it is in, less the floats beside it, and in a flex row or a grid its own item's part. A text's own box is only as wide as
+   *  its widest line. `before`: what lies before it on its first line, when it starts beside a box there; that takes its part
+   *  of the line. null where the room is not known, or the page does not fill its lines (columns, balanced or vertical text,
+   *  a transform, a float beside only some of the lines). `text`: the text's own nodes. */
+  const roomOf = (e: PageElement, text: readonly PageNode[], rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null): LineRoom | null => {
+    let b = e, s = getComputedStyle(e);
+    while (/^(inline|contents)$/.test(s.getPropertyValue("display").trim())) {
+      const up = b.assignedSlot || b.parentElement || b.getRootNode?.()?.host;
+      if (!up) return null;
+      b = up;
+      s = getComputedStyle(b);
+    }
+    const get = (p: string): string => s.getPropertyValue(p).trim();
+    const display = get("display"), rtl = get("direction") === "rtl";
+    if (/^(vertical|sideways)/.test(get("writing-mode")) || !/^(auto|)$/.test(get("column-count")) || !/^(auto|)$/.test(get("column-width"))) return null;
+    if (/balance|pretty/.test(get("text-wrap-style") + " " + get("text-wrap")) || b.getClientRects().length !== 1) return null;
+    const r = b.getBoundingClientRect(), bl = px(s, "border-left-width"), br = px(s, "border-right-width");
+    // what is left is a scroll bar's, or the box is drawn at another size than it is laid out
+    const rest = r.width - bl - br - b.clientWidth, bar = rest > 1 ? rest : 0;
+    if (rest < -1 || (bar && !/auto|scroll/.test(get("overflow-y")))) return null;
+    let left = r.left + scrollX + bl + px(s, "padding-left") + (rtl ? bar : 0), right = r.right + scrollX - br - px(s, "padding-right") - (rtl ? 0 : bar);
+    const end = rect.x + rect.w;
+    let known = true;
+    // something beside the lines: the room ends there. Beside only some of them, or in their way: not one room
+    const beside = (el: PageElement, gap: number, everyLine: boolean): void => {
+      const o = marginBox(el);
+      if (!o || (!everyLine && (o.top >= rect.y + rect.h - 0.5 || o.bottom <= rect.y + 0.5))) return;
+      if (o.moved) { known = false; return; }
+      const from = o.left - gap, to = o.right + gap;
+      if (to <= left || from >= right) return;
+      if (to <= rect.x + 1) left = to;
+      else if (from >= end - 1) right = from;
+      else known = false;
+    };
+    // a table's own text is in a cell of its own, which is no element
+    if (/^(inline-)?table$|^table-(row|column|header|footer)/.test(display)) return null;
+    const flex = /flex$/.test(display), grid = /grid$/.test(display), across = flex && /^row/.test(get("flex-direction"));
+    if (flex && !across && get("flex-wrap") !== "nowrap") return null;
+    if (across) {
+      // what a slot or a shadow root shows is not among its children
+      if (flatElsewhere(b) || Array.from(b.children).some((c) => c.tagName.toLowerCase() === "slot")) return null;
+      const wraps = get("flex-wrap") !== "nowrap";
+      const items = (p: PageElement): void => {
+        for (const c of Array.from(p.children)) {
+          const cs = getComputedStyle(c);
+          if (cs.getPropertyValue("display").trim() === "contents") items(c);
+          else if (c !== e && !c.contains(e) && !/absolute|fixed/.test(cs.getPropertyValue("position"))) beside(c, px(s, "column-gap"), !wraps);
+        }
+      };
+      items(b);
+      // another text of the row, no element between the two: where its item ends is not known
+      const range = document.createRange();
+      for (const n of Array.from(b.childNodes)) {
+        if (n.nodeType !== 3 || !(n.nodeValue || "").trim() || text.includes(n)) continue;
+        range.selectNodeContents(n);
+        const o = range.getBoundingClientRect();
+        if (o.width > 0 && o.right + scrollX > left + 0.5 && o.left + scrollX < right - 0.5) return null;
+      }
+    } else if (grid) {
+      // the column it is in
+      const tracks = get("grid-template-columns").split(/\s+/).map((t) => (/^[\d.]+px$/.test(t) ? parseFloat(t) : NaN)), gap = px(s, "column-gap");
+      const total = tracks.reduce((a, t) => a + t, 0) + gap * (tracks.length - 1);
+      if (!(Math.abs(total - (right - left)) <= 1 || /^(normal|start|flex-start|stretch)$/.test(get("justify-content")))) return null;
+      let at = rtl ? right : left, column: LineRoom | null = null;
+      for (const t of tracks) {
+        const x = rtl ? at - t : at;
+        if (rect.x >= x - 1 && end <= x + t + 1) column = { x, w: t };
+        at += rtl ? -t - gap : t + gap;
+      }
+      if (!column) return null;
+      left = column.x;
+      right = column.x + column.w;
+    }
+    // a pseudo-element cannot be measured: on its side the room ends at the text
+    for (const pseudo of ["::before", "::after"]) {
+      const p = getComputedStyle(b, pseudo), side = p.getPropertyValue("float").trim();
+      if (/^(none|normal|)$/.test(p.getPropertyValue("content").trim()) || p.getPropertyValue("display").trim() === "none" || /absolute|fixed/.test(p.getPropertyValue("position"))) continue;
+      const first = (pseudo === "::before") !== rtl !== (across && /reverse/.test(get("flex-direction")));
+      if (across || grid ? first : /left|inline-start/.test(side)) left = Math.max(left, rect.x);
+      else if (across || grid || side !== "none") right = Math.min(right, end);
+    }
+    if (!flex && !grid) {
+      floats = floats || everything(document).filter((f) => { const v = getComputedStyle(f).getPropertyValue("float").trim(); return v !== "" && v !== "none"; });
+      for (const f of floats) {
+        const o = marginBox(f);
+        if (o && o.top < rect.y + rect.h && o.bottom > rect.y && !f.contains(e)) beside(f, 0, false);
+      }
+    }
+    if (before) {
+      const line = before.map((o) => o.rect).filter((o) => o.y + o.h > rect.y + 1);
+      if (rtl) right = Math.min(right, end + Math.max(0, right - Math.max(end, ...line.map((o) => o.x + o.w))));
+      else left = Math.max(left, rect.x - Math.max(0, Math.min(rect.x, ...line.map((o) => o.x)) - left));
+    }
+    return known && rect.x >= left - 1 && end <= right + 1 ? { x: r2(left), w: r2(right - left) } : null;
+  };
   /** An element's children: element boxes, and each run of text and inline elements between them as one text. */
   const kids = (e: PageElement, into: Array<WalkEl | WalkRun>): void => {
     let run: PageNode[] = [];
+    // what was captured before its own children
+    const had = into.length;
     // the element box the run follows, when it was captured
     let beside: PageRect | null = null;
     // its spaces show: those before the first inline element are that text's indentation
@@ -825,7 +1026,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
         box = rangeBox(nodes, own, start, to);
       }
       if (!box) return;
-      const out: WalkRun = { kind: "run", text, rect: box.rect, lines: box.lines, ...(softWraps(nodes, own, start) ? {} : { unwrapped: true as const }) };
+      const wrapped = softWraps(nodes, own, start), { rect, room } = wrapped && box.lines > 1 ? roomed(e, nodes, own, start, to, box.rect, gap ? into.slice(had) : null) : { rect: box.rect, room: undefined };
+      const out: WalkRun = { kind: "run", text, rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}) };
       // cut off by its parent's ellipsis: the part of the line that shows
       if (cutAfter(e) === 1 && box.lines === 1) {
         const r = e.getBoundingClientRect();
@@ -849,9 +1051,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     };
     const boxed = (c: PageElement): void => {
       flush();
-      const had = into.length;
+      const size = into.length;
       visit(c, into);
-      beside = into.length > had ? c.getBoundingClientRect() : null;
+      beside = into.length > size ? c.getBoundingClientRect() : null;
     };
     if (skipsContent(e)) { if (dt.shownText(e) || e.children.length) skip("closed or hidden content"); return; }
     if (closed(e)) {
