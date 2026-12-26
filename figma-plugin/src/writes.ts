@@ -53,14 +53,6 @@ function solidPaint(hex: string | undefined, what: string): SolidPaint {
   return p;
 }
 
-// Load every font a text node uses before mutating .characters — node.fontName is figma.mixed for
-// multi-font text, and loadFontAsync(figma.mixed) throws.
-async function loadNodeFonts(node: TextNode): Promise<void> {
-  const len = node.characters.length;
-  const fonts = len > 0 ? node.getRangeAllFontNames(0, len) : node.fontName !== figma.mixed ? [node.fontName] : [];
-  await Promise.all(fonts.map((f) => figma.loadFontAsync(f)));
-}
-
 // Resolve an explicit parentId to a container, or throw. Same contract as setFill/setText below: a
 // write that didn't land where it was asked to must NOT report success.
 //
@@ -246,10 +238,9 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       const nd = op.nodeId ? await nodeById(op.nodeId) : null;
       if (!nd) throw new Error("setText: no node with id '" + op.nodeId + "' (invalid or removed)");
       if (nd.type !== "TEXT") throw new Error("setText: node '" + nd.name + "' is a " + nd.type + ", not TEXT");
-      await loadNodeFonts(nd);
-      // Deleted while its fonts loaded (node-lookup.ts): checked after each load, before the text is read again.
+      // keepText loads every font the text uses, which setting its characters needs too. Deleted while they loaded
+      // (node-lookup.ts): checked after each load, before the text is read again.
       const still = (): void => stillInDocument(nd, "node", "setText: ");
-      still();
       consent();
       const kept = await keepText(nd, still);
       still();

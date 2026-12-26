@@ -47,6 +47,10 @@ list of merged PRs.
 
 ### Fixed
 
+- The Stop hook's "declared nowhere" warning no longer names a colour token that is declared in a source folder called
+  `design` (`src/design/theme.css`) or in a Sass, Less or Stylus file. It read only `.css` files, and skipped every folder
+  with that name. Design Twin's own `design/` is still left out, and so is the one of another project in the same
+  repository. A name that Sass or Less puts together (`--color-#{$name}`) is still not read.
 - In the `tokens.css` and `theme.css` that `tokens` writes, an alias now follows the mode of the section it is used in.
   It stayed at its default value inside a `data-theme="Dark"` section. A section can also go back to the default mode
   inside another one (`data-theme="Light"` in a Dark section), which changed nothing before. An alias with modes or brand
@@ -69,6 +73,9 @@ list of merged PRs.
     white with a 32px part and a 14px part is now reported, and the message quotes the small part.
   - A whole text painted with a gradient or an image gets "check by eye" (`contrast-manual`), as a part painted that way
     already did. Several solid colours on top of each other are measured as the one colour they make.
+- Cross-check judges the token pair of a text with one variable in several sizes at its strictest part, as the audit does,
+  not at its first (`token-pair-contrast`). A 14px part after a 32px one in a colour that is 3.6:1 on its background is
+  now reported. A small space or see-through part before large text no longer makes it ask for 4.5:1.
 - Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
   size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
   0.1 seconds.
@@ -157,6 +164,10 @@ list of merged PRs.
 - Sending a design again with hundreds of changed texts is applied about as fast as building them. In Figma, 498 texts of
   200 characters with a word added to each now take about 4 seconds in all instead of 14. The plugin loaded a font it
   already had again for every text. Clearing "Allow edits" partway still stops the write. Update the Figma plugin.
+- `setText` on many texts is faster, and so is a copy whose texts are edited in the same call as a variable, or get a run
+  with its own weight over their text style. In Figma, 498 texts now take about 2.7 seconds with `setText` instead of 6.7,
+  and those copies about 4.8 instead of 8.7 and 6.3 instead of 10.8. The plugin loaded a font it already had again for
+  every text. Update the Figma plugin.
 - Sending a component set again with a variant column renamed, added or dropped now works. So does swapping two variants'
   values, or giving a variant the values of one that goes. The write was refused with "changed while the write was being
   applied" though nobody had edited the file. Variants keep their ids and instances follow. If the set has a variant the
@@ -244,6 +255,10 @@ list of merged PRs.
   - Preformatted text (`white-space: pre`, `pre-wrap`, `pre-line`) keeps its line breaks when it stands beside a block or
     an icon, or when a part of it is hidden. It became one flowing paragraph.
     Beside an icon, its first line no longer moves onto the icon when the next line is slightly indented.
+  - Preformatted text (`pre`, `pre-wrap`, `break-spaces`) keeps its indentation and its repeated spaces, so code samples and
+    logs keep their shape. A tab becomes the spaces up to its next tab stop. Beside an icon, the lines below the first are
+    a text of their own, at the line's edge. A line that wraps right after its indentation is counted, so what follows it
+    is no longer one line too high, and Figma no longer breaks its longest line inside a word. `verify-probe` reads these spaces from the page too, so a design with them matches.
   - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
@@ -470,6 +485,9 @@ list of merged PRs.
   ("Save!") lost the token or marked it `!important`. Both are now written as CSS escapes, with the warning other escaped
   values get. That warning now names every mode it is about, and the brand. Balanced values such as `[full-start] 1fr`,
   and a `!` or an apostrophe inside quotes, stay as they are.
+- A text token with a malformed `var()`, such as `var()`, `var(x)` or `var(-->)`, is no longer missing in the browser. It
+  is written as CSS escapes, with the same warning. So is a bare `!` in a fallback (`var(--x, a!b)`), which lost the token
+  too. A well-formed `var(--x)` or `var(--x, fallback)` stays as it is.
 - A text token `#123` stays text. `tokens.dtcg.json` and the resolver files held a colour object under
   `$type: "string"`, and `tokens.css` spelled it `#112233`. Colour variables are written as before.
 - A token named `fallthrough` is called `fallthroughToken` in the native files. It is a Swift keyword, so
@@ -488,6 +506,9 @@ list of merged PRs.
   drawn were read as one text, so `derived-mode-contrast` said nothing when one of them fails in a mode nobody drew. And a
   variable hidden under an opaque solid is no longer reported as a failing pair, also in a text with a single format: the
   variable on top is judged instead. Pull again with the updated Figma plugin, so that each part names its variable.
+- `dtwin serve` names the port it holds when it says how long it stays up. It said 8787 with `FIGMA_BRIDGE_PORT` set to
+  another port too. `dtwin init --mcp` goes by `FIGMA_BRIDGE_PORT` as well, and says that Claude Code has to be started
+  with it for the MCP server to use that port.
 
 ## [0.3.1] - 2026-12-22
 
