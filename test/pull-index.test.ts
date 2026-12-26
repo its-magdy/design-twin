@@ -492,8 +492,8 @@ await group("a busy export:", async () => {
   const dir = tmp("busy"), lock = path.join(dir, ".write.lock");
   const other = acquireFileLock(lock);
   // No clock: the other writer lets go from this process's own event loop, once the write has been refused three times. A
-  // wait that blocks never gets there, and one that blocks only between turns is seen by its sleep: a blocking sleep
-  // before then is the fault itself (the lock is let go at once, so that the check fails without the 60 s limit).
+  // wait that blocks never gets there, and one that blocks only between turns is seen by its sleep: Atomics.wait or
+  // Bun.sleepSync before then is the fault itself (the lock is let go at once, so that the check fails without the 60 s limit).
   let tries = 0, slept = 0;
   const atomicsWait = Atomics.wait, sleepSync = Bun.sleepSync;
   const letGo = (): void => { clearInterval(timer); Atomics.wait = atomicsWait; Bun.sleepSync = sleepSync; other.release(); };
