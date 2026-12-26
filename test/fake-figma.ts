@@ -910,6 +910,16 @@ export function textRuns<T extends FakeNode>(node: T): T {
   return node;
 }
 
+/** `n`, a `rich` text, as Figma leaves one a plugin then recolours part by part (seen live, #429): its own `fills`, fill
+ *  style and `boundVariables.fills` go on answering what they do now, whatever its parts are given, until its `fills` are set. */
+export function keepsOldPaint(n: FakeNode): void {
+  const live = Object.getOwnPropertyDescriptor(n, "fills"), old = n.fills;
+  if (!live?.get || !live.set) throw new Error("keepsOldPaint: not a text formatted per character");
+  const ids = (Array.isArray(old) ? old as Array<{ boundVariables?: { color?: unknown } }> : []).flatMap((p) => (p.boundVariables?.color ? [p.boundVariables.color] : []));
+  if (ids.length) n.boundVariables = { ...(n.boundVariables as object | undefined), fills: ids };
+  Object.defineProperty(n, "fills", { enumerable: true, configurable: true, get: () => old, set: (v: unknown) => { Object.defineProperty(n, "fills", live); n.fills = v; } });
+}
+
 /** The per-character fields charText keeps, with what a new text's characters have. */
 const CHAR_FIELDS = ["fontName", "fontSize", "fills", "lineHeight", "letterSpacing", "textCase", "textDecoration", "hyperlink", "listOptions", "indentation", "textStyleId", "textStyleOverrides"] as const;
 /** Over a text style: the override a raw range setter records (Figma keeps the style), else the field detaches the style

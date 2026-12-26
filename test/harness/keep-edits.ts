@@ -8,7 +8,7 @@ import path from "node:path";
 import type { WriteOp, WriteResult } from "../../bridge/src/commands.ts";
 import { lineText } from "../../bridge/src/review-card.ts";
 import { ok } from "../assert.ts";
-import { nodeChanged, type FakeNode, type FakeVariable, type PostedMessage } from "../fake-figma.ts";
+import { keepsOldPaint, nodeChanged, type FakeNode, type FakeVariable, type PostedMessage } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 import { treeWorld } from "./writes.ts";
 
@@ -2009,5 +2009,42 @@ export const cases: Case[] = [{
     const g1 = await start(true);
     const g = await timed(g1.w, () => send(g1.w, [{ op: "createTree", tree: { clone: g1.root, name: "Copy", edits: Object.fromEntries(Array.from({ length: N }, (_, i) => [`T${i}`, { runs: [{ text: "New " }, { text: String(i), font: { weight: "Bold" } }] }])) } }]));
     ok(`[TEXT-FONTS] a copy with a bold run in every text: its font is loaded a few times (${g.loads}; ${String(g.r.error)})`, g.r.ok && copied(g1.w)?.every((t, i) => t === `New ${i}`) === true && g.loads < N / 4);
+  },
+}, {
+  name: "Keyed re-send: a text recoloured part by part is seen as recoloured, and carries the colours it shows (#448)",
+  async run() {
+    const spec = (more: Spec = {}): Spec => ({ key: "k", name: "S", children: [{ name: "P", text: "ABCD", box: { w: 90, h: 20 }, fills: [{ type: "solid", color: "#ff0000" }], ...more }] });
+    const anew = { truncate: true, autoResize: "truncate" };
+    const colours = (n: FakeNode): string => (call(n, "getStyledTextSegments", ["fills"]) as Array<{ characters: string; fills: unknown }>).map((s) => s.characters + ":" + hex({ fills: s.fills })).join("|");
+    const recoloured = async (a: string, b: string): Promise<{ w: World; t: FakeNode }> => {
+      const w = await reviewed({ rich: true });
+      await send(w, [{ op: "createTree", tree: spec() }]);
+      const t = named(w, "P");
+      keepsOldPaint(t);
+      call(t, "setRangeFills", 0, 2, solid(a)); call(t, "setRangeFills", 2, 4, solid(b));
+      return { w, t };
+    };
+    const carried = (r: WriteResult): boolean => (r.warnings ?? []).some((x) => /with the colour the designer had given it by hand/.test(x));
+    for (const [a, b, want] of [["#0000ff", "#0000ff", "ABCD:#0000ff"], ["#0000ff", "#00ff00", "AB:#0000ff|CD:#00ff00"]] as const) {
+      const { w, t } = await recoloured(a, b);
+      const r = await send(w, [{ op: "createTree", tree: spec(anew) }]);
+      const n = named(w, "P");
+      ok(`[KEEP-RESEND] built anew: the colours it showed, and said (${colours(n)}; ${JSON.stringify(r.warnings ?? r.error)})`, r.ok && n !== t && colours(n) === want && carried(r));
+      const again = await send(w, [{ op: "createTree", tree: spec(anew) }]);
+      ok("[KEEP-RESEND] …and still at the next re-send", again.ok && again.applied[0]?.unchanged === true && colours(named(w, "P")) === want);
+    }
+    const two = await recoloured("#0000ff", "#00ff00");
+    const no = await send(two.w, [{ op: "createTree", tree: spec({ ...anew, text: "WXYZ" }) }]);
+    ok(`[KEEP-RESEND] in two colours, new words: refused, nothing changed (${String(no.error)})`, !no.ok && /part of it was coloured by hand/.test(no.error ?? "") && named(two.w, "P") === two.t && colours(two.t) === "AB:#0000ff|CD:#00ff00");
+
+    // The other way round: the layer's old paint is another, and its parts show the spec's own colour. No edit.
+    const w = await reviewed({ rich: true });
+    await send(w, [{ op: "createTree", tree: spec() }]);
+    const t = named(w, "P");
+    t.fills = solid("#0000ff");
+    keepsOldPaint(t);
+    call(t, "setRangeFills", 0, 2, solid("#ff0000")); call(t, "setRangeFills", 2, 4, solid("#ff0000"));
+    const r = await send(w, [{ op: "createTree", tree: spec(anew) }]);
+    ok(`[KEEP-RESEND] showing the spec's colour: no edit is said (${colours(named(w, "P"))}; ${JSON.stringify(r.warnings ?? r.error)})`, r.ok && colours(named(w, "P")) === "ABCD:#ff0000" && !carried(r));
   },
 }];

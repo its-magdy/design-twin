@@ -6,7 +6,7 @@ import type { RuleMatch } from "../../bridge/src/rule-spec.ts";
 import type { WriteImpactReply, WriteOp, WriteReply, WriteResult } from "../../bridge/src/commands.ts";
 import { lineText } from "../../bridge/src/review-card.ts";
 import { ok } from "../assert.ts";
-import { markRemoved, type FakeNode, type PostedMessage } from "../fake-figma.ts";
+import { keepsOldPaint, markRemoved, type FakeNode, type PostedMessage } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 import { treeWorld } from "./writes.ts";
 
@@ -286,5 +286,42 @@ export const cases: Case[] = [{
     const r = got && !("pending" in got) ? got : undefined;
     ok(`[RULE] a selected layer deleted while the next one is looked up on approval: refused as missing (got ${JSON.stringify(r).slice(0, 400)})`,
       !!card && !!r && r.ok === false && r.applied.length === 0 && String(r.error).includes("no layer with id '" + String(home.id) + "' (invalid or removed)") && !String(r.error).includes("in get_"));
+  },
+}, {
+  name: "patchWhere: a text recoloured part by part is matched, shown and unbound by the paint it shows, not its layer's old one (#448)",
+  async run() {
+    const w = await treeWorld({ kit: true, rich: true });
+    const brand = { type: "solid", tokens: { color: "color/brand" } }, red = { type: "solid", color: "#ff0000" };
+    const made = await write(w, [{ op: "createTree", tree: { name: "S", children: [
+      { name: "To blue", text: "ABCD", fills: [red] }, { name: "To two", text: "ABCD", fills: [red] }, { name: "Mixed", text: "ABCD", fills: [red] }, { name: "Red", text: "ABCD", fills: [red] },
+      { name: "Unbound", text: "ABCD", fills: [brand] }, { name: "Bound", text: "ABCD", fills: [red] }, { name: "Half bound", text: "ABCD", fills: [brand] }, { name: "Brand", text: "ABCD", fills: [brand] },
+    ] } }]);
+    if (!made.ok) throw new Error(made.error);
+    const at = (name: string): FakeNode => { const n = w.alive().find((x) => x.name === name); if (!n) throw new Error(name); return n; };
+    const paint = (r: number, g: number, b: number): unknown[] => [{ type: "SOLID", color: { r, g, b } }];
+    const blue = paint(0, 0, 1), green = paint(0, 1, 0), bound = at("Brand").fills;
+    const parts = (name: string, a: unknown, b: unknown): void => { const n = at(name); for (const [from, to, p] of [[0, 2, a], [2, 4, b]] as const) (n.setRangeFills as (s: number, e: number, p: unknown) => void)(from, to, p); };
+    for (const name of ["To blue", "To two", "Unbound", "Bound", "Half bound"]) keepsOldPaint(at(name));
+    parts("To blue", blue, blue); parts("To two", blue, green); parts("Mixed", at("Red").fills, blue);
+    parts("Unbound", blue, blue); parts("Bound", bound, bound); parts("Half bound", bound, blue);
+    const matched = async (where: Record<string, string>): Promise<string> => {
+      const { match, problem } = await matchOf(w, { op: "patchWhere", where, set: { opacity: 0.5 } });
+      return match ? match.total + ":" + match.samples.map((s) => s.name).join() : String(problem);
+    };
+    ok(`[RULE] the old colour: only the text that shows it all over (${await matched({ fill: "#ff0000" })})`, (await matched({ fill: "#ff0000" })) === "1:Red");
+    ok(`[RULE] the colour they show (${await matched({ fill: "#0000ff" })})`, (await matched({ fill: "#0000ff" })) === "2:To blue,Unbound");
+    ok(`[RULE] a variable: the texts that show it, in a part or all over (${await matched({ variable: "color/brand" })})`, (await matched({ variable: "color/brand" })) === "3:Bound,Half bound,Brand");
+
+    // The card's old value, and an unbinding: what the text shows.
+    const colours = (name: string): string => JSON.stringify((at(name).getStyledTextSegments as (f: string[]) => Array<{ fills: unknown }>)(["fills"]).map((s) => s.fills));
+    const r = await write(w, [{ op: "patchWhere", where: { name: "To blue" }, set: { fills: [red] } }]);
+    const line = lastCard(w)?.lines?.[0];
+    ok(`[RULE] the card gives the colour it shows as the old one (${line ? lineText({ ...line, ops: [] }) : "no card"})`, r.ok && !!line && /#0000ff.* → .*#ff0000/i.test(lineText({ ...line, ops: [] })));
+    const shown = JSON.parse(colours("Bound")) as Array<Array<{ color: unknown }>>;
+    const off = await write(w, [{ op: "patchWhere", where: { name: "Bound", variable: "color/brand" }, set: { tokens: { fills: null } } }]);
+    const now = JSON.parse(colours("Bound")) as Array<Array<{ color: unknown; boundVariables?: { color?: unknown } }>>;
+    ok(`[RULE] unbound: the colour it showed stays, not the old red (${colours("Bound")}; ${String(off.error)})`, off.ok && now.length === 1 && JSON.stringify(now[0]?.[0]?.color) === JSON.stringify(shown[0]?.[0]?.color) && !now[0]?.[0]?.boundVariables?.color);
+    const no = await write(w, [{ op: "patchWhere", where: { name: "Half bound" }, set: { tokens: { fills: null } } }]);
+    ok(`[RULE] in two colours: refused, as a text whose paints differ always is (${String(no.error)})`, !no.ok && /paints differ from run to run/.test(no.error ?? ""));
   },
 }];

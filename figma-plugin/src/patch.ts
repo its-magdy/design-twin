@@ -37,6 +37,7 @@ import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { stillUnlocked } from "./locks";
 import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
 import { fontReady, loadFontAgain } from "./fonts";
+import { shownFills } from "./text-paint";
 import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
 
 /** A patch op whose node, fonts and names all resolved. */
@@ -154,7 +155,7 @@ function unfit(node: SceneNode, set: PatchSet): { kind: string[]; state: string[
     if (!has(node, k)) { fixed("tokens." + k, what + ", which has no `" + k + "` to bind"); continue; }
     if (t[k] !== null && SPACING_FIELDS.indexOf(k) >= 0 && !flexAfter) now("tokens." + k, "needs auto-layout on the node; '" + node.name + "' has none");
   }
-  if (t.fills === null && set.fills === undefined && node.type === "TEXT" && node.fills === figma.mixed) now("tokens.fills", "the text's paints differ from run to run; give `fills` to replace them instead");
+  if (t.fills === null && set.fills === undefined && node.type === "TEXT" && shownFills(node) === figma.mixed) now("tokens.fills", "the text's paints differ from run to run; give `fills` to replace them instead");
   return { kind, state };
 }
 
@@ -948,8 +949,10 @@ async function setFields(t: PatchTarget, consent: () => void, kept?: Restore): P
   }
   if ("fills" in n) {
     if (set.fills) setFills(n, fillPaints(t, set.fills));
-    else if (tok.fills === null && n.fills !== figma.mixed) n.fills = unbindPaints(n.fills);
-    else if (tok.fills !== undefined && tok.fills !== null) setFills(n, nameList(tok.fills).map((ref) => bindPaint(t, solid("#000000"), ref)));
+    else if (tok.fills === null) {
+      const shown = shownFills(n); // a text's own can be left over: set back, they would show again
+      if (shown !== undefined && shown !== figma.mixed) n.fills = unbindPaints(shown);
+    } else if (tok.fills !== undefined && tok.fills !== null) setFills(n, nameList(tok.fills).map((ref) => bindPaint(t, solid("#000000"), ref)));
   }
   const st = set.strokes;
   if ("strokes" in n) {

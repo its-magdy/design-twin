@@ -23,6 +23,7 @@ import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import { changesBefore, resolvePatchNode, type PatchTarget } from "./patch";
 import { patchUses, resolveRefs, type RefResolution, type Use } from "./tree-refs";
 import { boundVariableIds } from "./sources";
+import { shownFills } from "./text-paint";
 import { errMsg } from "./util";
 import { lockedAs, lockFinder } from "./locks";
 import { lockedLayers, skippedLocked, type LockedLayer } from "../../bridge/src/lock-spec.ts";
@@ -208,7 +209,7 @@ async function matchesOf(rule: CheckedRule, layers: readonly Hit[], bad: (m: str
     if (w.name !== undefined && !globMatch(w.name, n.name)) continue;
     if (w.text !== undefined && (n.type !== "TEXT" || n.characters !== w.text)) continue;
     if (w.fill !== undefined) {
-      const fills: unknown = "fills" in n ? n.fills : null;
+      const fills: unknown = shownFills(n);
       const hex = w.fill;
       if (!Array.isArray(fills) || !fills.some((p: Paint) => p.type === "SOLID" && p.visible !== false && solidMatches(p.color, p.opacity, hex))) continue;
     }
