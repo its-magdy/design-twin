@@ -93,10 +93,10 @@ const CASES: Record<string, Case> = {
   tailIcon: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: `one   ${SVG}`, wrong: { left: 7, rows: ["x 0→7"] } },
   tailLines: { text: "one\ntwo six", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one          \ntwo six  ", wrong: { left: 7, rows: ["x 0→7"] } },
   tailBoth: { text: "one", at: 24, fixed: 300, left: 0, css: "white-space:pre", html: "  one   ", wrong: { html: "    one   ", rows: ["x 24→48"] } },
-  // …the design's text has them too: not in its ink, but in the width of a box that hugs it
+  // …the design's text has them too: Figma has them neither in its ink nor in a box that hugs it
   tailDesign: { text: "one   ", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
-  tailDesignHug: { text: "one   ", at: 0, left: 0, css: "white-space:pre", html: "one   ", wrong: { html: "one ", rows: ["width 72→48"] } },
-  tailDesignHugLines: { text: "one   \nabcd", at: 0, left: 0, css: "white-space:pre", html: "one   \nabcd", wrong: { html: "one\nabcd", rows: ["width 72→48"] } },
+  tailDesignHug: { text: "one   ", at: 0, left: 0, css: "white-space:pre", html: "one   ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 36→48", "letter-spacing"] } },
+  tailDesignHugLines: { text: "one   \nabcd", at: 0, left: 0, css: "white-space:pre", html: "one   \nabcd", wrong: { left: 7, rows: ["x 0→7"] } },
   // …where the page wraps a line: the white space hangs there, one space too
   tailWrapped: { text: "aaaa bbb cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb cccc", wrong: { css: "white-space:pre-wrap;width:100px;letter-spacing:-2px", rows: ["width 94→80", "letter-spacing"] } },
   tailWrappedMore: { text: "aaaa bbb    cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb    cccc", wrong: { left: 7, rows: ["x 0→7"] } },
@@ -106,9 +106,9 @@ const CASES: Record<string, Case> = {
   tailRight: { text: "one", at: 228, fixed: 36, align: "right", left: 0, css: "white-space:pre;width:300px;text-align:right", html: "one   ", wrong: { html: "one", rows: ["x 229→264"] } },
   tailCentre: { text: "one", at: 114, fixed: 36, align: "center", left: 0, css: "white-space:pre;width:300px;text-align:center", html: "one   ", wrong: { html: "one", rows: ["x 115→132"] } },
   tailRtl: { text: "one", at: 212, left: 0, css: "white-space:pre;direction:rtl;width:248px", html: "one   ", wrong: { html: "   one   ", rows: ["x 212→176"] } },
-  // …an underline goes on under them: the design's is in its ink, and a page with a longer one is wider. Not into a box of its own
+  // …an underline goes on under them on the page and not in Figma, so the page's is longer. Not into a box of its own
   tailUnderlined: { text: "one", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x, y: 0, w: 36, h: 18 } }, left: 0, css: "white-space:pre;text-decoration:underline", html: "one", wrong: { html: "one   ", rows: ["width 36→72"] } },
-  tailUnderlinedDesign: { text: "one   ", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x, y: 0, w: 72, h: 18 } }, left: 0, css: "white-space:pre", html: "<u>one   </u>", wrong: { html: "<u>one</u>", rows: ["width 72→36"] } },
+  tailUnderlinedDesign: { text: "one   ", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x, y: 0, w: 36, h: 18 } }, left: 0, css: "white-space:pre", html: "<u>one</u>   ", wrong: { html: "<u>one   </u>", rows: ["width 36→72"] } },
   tailNoUnderline: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre;text-decoration:underline", html: '<span style="display:inline-block">one   </span>', wrong: { html: "<span>one   </span>", rows: ["width 34→72"] } },
   // …a background under them is its own layer's, whose box is compared
   tailMarked: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: '<span style="background:#fe0">one   </span>', wrong: { left: 7, rows: ["x 0→7"] } },
@@ -124,7 +124,7 @@ const H = 60;
 // ---- the design
 const solid = (color: string): Record<string, unknown> => ({ type: "solid", color });
 const node = (name: string, c: Case): Record<string, unknown> => {
-  const lines = c.text.split("\n"), widest = Math.max(...lines.map((l) => l.length)) * CH;
+  const lines = c.text.split("\n"), widest = Math.max(...lines.map((l) => l.replace(/ +$/, "").length)) * CH;
   const inkLeft = Math.min(...lines.map((l) => l.length - l.trimStart().length)) * CH + 1, inkRight = Math.max(...lines.map((l) => l.trimEnd().length)) * CH - 1;
   return { type: "TEXT", id: idOf(name), name, text: c.text, font: { family: FAMILY, size: 20, weight: "Regular", weightValue: 400, letterSpacing: { value: 0, unit: "px" }, lineHeight: { value: 20, unit: "px" }, color: "#112233", align: c.align ?? "left", ...(name === "underlined" ? { decoration: "underline" } : {}) }, fills: [solid("#112233")],
     autoResize: c.fixed === undefined ? "width_and_height" : "height", box: { x: FRAME.x + c.at, y: FRAME.y + names.indexOf(name) * H, w: c.fixed ?? widest, h: lines.length * 20 },

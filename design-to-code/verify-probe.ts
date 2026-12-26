@@ -768,13 +768,10 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       if ((first && spec.positionFrom === "box") || (spec.width !== undefined && !spec.widthFrom)) return { indentSpec: "box" };
       return first ? { indentSpec: "ink" } : {};
     };
-    // …and one whose width is its box's, with white space at the end of a line, with that
-    const tailOf = (spec: VerifySpec): Pick<MeasureItem, "tailSpec"> =>
-      spec.type === "TEXT" && typeof spec.text === "string" && spec.width !== undefined && !spec.widthFrom && /[^\S\r\n]$/m.test(spec.text) ? { tailSpec: "box" } : {};
     const item = (spec: VerifySpec, m: Match): MeasureItem =>
       ({ nodeId: spec.nodeId, path: m.path, isText: spec.type === "TEXT", isPaint: isPaintSpec(spec), isPlaceholder: spec.placeholder === true, sharesWith: m.sharesWith ?? null,
       ...(typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {}), ...(spec.colorOf !== undefined ? { colourOf: spec.colorOf } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: spec.borderWidths } : {}), ...(spec.paintUnder !== undefined ? { layersSpec: true } : {}), ...(spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}),
-      ...indentOf(spec), ...tailOf(spec) });
+      ...indentOf(spec) });
     const frameOf = (spec: VerifySpec): ResolvedFrame | null | undefined => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec: VerifySpec): Rect => { const f = frameOf(spec); return f ? f.rect : { x: 0, y: 0, w: o.viewport.w, h: o.viewport.h }; };
     const measureIn = (spec: VerifySpec, items: MeasureItem[]): MeasureInput => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...(o.tags && o.tags.document ? { canvas: true } : {}) });

@@ -161,10 +161,10 @@ the letters only and the page starts every line with the same spaces, that is no
 is a low one when `x` cannot (`textBox.unwrapped` is not reported: the page wraps a line, or splits the text over
 elements), when the design is indented by another amount, and when a later line is indented further than the first.
 
-The spaces a line of preformatted text ends with are left out as well, also those that hang where the page wraps a line. They
-count in two cases. An underline or strikethrough shows under them, so a page whose underline is longer than the
-design's has a `width` row. And a design text that hugs its width and ends a line with spaces has them in its box, so the
-page's are measured with it. A background or a border under them belongs to its own layer, whose box is compared: a
+The spaces a line of preformatted text ends with are left out as well, also those that hang where the page wraps a line. Figma
+leaves them out of a text's ink and of a box that hugs it. They count where the page draws an underline or strikethrough
+under them: Figma draws none there, so the page's line is longer than the design's and has a `width` row (end the
+underlined element at the last letter). A background or a border under them belongs to its own layer, whose box is compared: a
 `border-bottom` that stands in for a text's underline and runs on under the spaces has no `width` row, so look at it by eye.
 
 ## Text: extra characters, and the font it is drawn with

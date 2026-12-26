@@ -872,7 +872,7 @@ function measureElements(input) {
           decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
           if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
         }
-        const tails = (kept || item.indentSpec === "ink") && item.tailSpec !== "box" && !decorated;
+        const tails = (kept || item.indentSpec === "ink") && !decorated;
         const lineOf = letters ? tails ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : /^[^\r\n]*\S/gm;
         const starts = [];
         let unwrapped = !own.mixed, lineEnd = true;
@@ -9282,7 +9282,6 @@ async function pass(page, log, o) {
       if (first && spec.positionFrom === "box" || spec.width !== void 0 && !spec.widthFrom) return { indentSpec: "box" };
       return first ? { indentSpec: "ink" } : {};
     };
-    const tailOf = (spec) => spec.type === "TEXT" && typeof spec.text === "string" && spec.width !== void 0 && !spec.widthFrom && /[^\S\r\n]$/m.test(spec.text) ? { tailSpec: "box" } : {};
     const item = (spec, m) => ({
       nodeId: spec.nodeId,
       path: m.path,
@@ -9296,8 +9295,7 @@ async function pass(page, log, o) {
       ...spec.borderWidths ? { sidesSpec: spec.borderWidths } : {},
       ...spec.paintUnder !== void 0 ? { layersSpec: true } : {},
       ...spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {},
-      ...indentOf(spec),
-      ...tailOf(spec)
+      ...indentOf(spec)
     });
     const frameOf = (spec) => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec) => {

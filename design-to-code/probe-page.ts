@@ -367,8 +367,6 @@ export interface MeasureItem {
   /** a line of the design's text starts with white space: "ink", its x and width are its letters' (no white space at either
    *  end of a line); "box", they are its text box's, that white space included */
   indentSpec?: "ink" | "box";
-  /** a line of the design's text ends with white space and its width is its text box's, that white space included */
-  tailSpec?: "box";
 }
 export interface MeasureInput {
   /** the frame root's rect, PAGE coordinates — x/y/textBox are reported relative to it */
@@ -571,16 +569,16 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         const collapse = (typoCs.getPropertyValue("white-space-collapse").trim() || typoCs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
         const kept = /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
         const letters = item.indentSpec === "ink" || (item.indentSpec === undefined && kept);
-        // So is the white space a line ends with, also where the page wraps it (it hangs there): the letters end before it.
-        // Kept where it shows, under a text decoration (one goes on through the content of its element, not into a box of its
-        // own), and where the design's width is that of a text box with such white space in it.
+        // So is the white space a line ends with, also where the page wraps it (it hangs there): the letters end before it, and
+        // so do Figma's ink and its hugging text box. Kept where the page shows it, under a text decoration (Figma draws none
+        // there; one goes on through the content of its element, not into a box of its own).
         let decorated = false;
         for (let e: PageElement | null = typo; e && !decorated; e = e.parentElement) {
           const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim();
           decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
           if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
         }
-        const tails = (kept || item.indentSpec === "ink") && item.tailSpec !== "box" && !decorated;
+        const tails = (kept || item.indentSpec === "ink") && !decorated;
         const lineOf = letters ? (tails ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g) : /^[^\r\n]*\S/gm;
         /** where each line measured from its first letter starts, and that letter */
         const starts: Array<{ x: number; ch: string }> = [];

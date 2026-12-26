@@ -2175,7 +2175,7 @@ function measureElements(input) {
           decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
           if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
         }
-        const tails = (kept || item.indentSpec === "ink") && item.tailSpec !== "box" && !decorated;
+        const tails = (kept || item.indentSpec === "ink") && !decorated;
         const lineOf = letters ? tails ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : /^[^\r\n]*\S/gm;
         const starts = [];
         let unwrapped = !own2.mixed, lineEnd = true;
