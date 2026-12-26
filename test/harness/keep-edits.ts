@@ -2108,9 +2108,10 @@ export const cases: Case[] = [{
     const asked: string[] = [];
     b.w.figma.createText = () => { const t = make(); if (made++ % 2) t.fontName = BOLD; return t; };
     b.w.figma.loadFontAsync = async (f) => { asked.push(f.style); return load(f); };
-    const two = await send(b.w, texts(b.box).slice(0, 4));
+    const two = await timed(b.w, () => send(b.w, texts(b.box)));
     b.w.figma.createText = make; b.w.figma.loadFontAsync = load;
-    ok(`[CREATE-TEXT-FONTS] two fonts by turns: each is loaded, neither at every text (${asked.join(", ")}; ${String(two.error)})`, two.ok && asked.includes("Regular") && asked.includes("Bold") && inBox(b.w, b.box).map((t) => (t.fontName as { style: string }).style).join() === "Regular,Bold,Regular,Bold");
+    ok(`[CREATE-TEXT-FONTS] two fonts by turns: each is loaded, neither at every text (${asked.join(", ")}; ${String(two.r.error)})`, two.r.ok && asked.includes("Regular") && asked.includes("Bold") && two.loads < N / 4
+      && inBox(b.w, b.box).length === N && inBox(b.w, b.box).every((t, i) => (t.fontName as { style: string }).style === (i % 2 ? "Bold" : "Regular")));
 
     // A font that does not load: Figma's own words, and no text left.
     for (const at of [1, 3]) {

@@ -6,6 +6,7 @@
 // caller checks after it what it checks after any load: "Allow edits" turned off, or a layer changed by hand, partway
 // through a long batch is seen.
 // A font that is not available is still refused before a batch starts: resolving it loads each font it uses (patch.ts).
+// createText alone finds out at its own op, and the batch is put back.
 const PAUSE_MS = 100;
 
 const loaded = new Set<string>();
