@@ -1042,9 +1042,9 @@ function walkCapture(input) {
     const fonts = [], ownPaths = [], known2 = /* @__PURE__ */ new Map([[JSON.stringify(fontOf2(style, none)), -1]]);
     let all = "", on = !start, done = false, lost = false;
     const stretches = [];
-    const offset = (s, sameFont) => {
+    const offset = (s, sameSize) => {
       const v = get(s, "vertical-align"), shift = (p) => Math.abs(parseFloat(get(s, p)) || 0) > 0;
-      return /^(sub|super|middle)$/.test(v) || /^(text-)?(top|bottom)$/.test(v) && !sameFont || /^-?[\d.]/.test(v) && parseFloat(v) !== 0 || get(s, "position") === "relative" && ["top", "right", "bottom", "left"].some(shift);
+      return /^(sub|super|middle)$/.test(v) || /^(text-)?(top|bottom)$/.test(v) && !sameSize || /^-?[\d.]/.test(v) && parseFloat(v) !== 0 || get(s, "position") === "relative" && ["top", "right", "bottom", "left"].some(shift);
     };
     const read = (n, d, shown) => {
       if (done) return;
@@ -1080,13 +1080,12 @@ function walkCapture(input) {
         font: at2,
         e: c,
         deco: under,
-        lh: height(own2),
-        moved: d.moved || offset(own2, at2 === d.font),
+        moved: d.moved || offset(own2, f.size === parseFloat(get(getComputedStyle(d.e), "font-size")) && own2.getPropertyValue("line-height") === getComputedStyle(d.e).getPropertyValue("line-height")),
         odd: d.odd || /overline/.test(get(own2, "text-decoration-line")) || /text/.test(get(own2, "background-clip") + get(own2, "-webkit-background-clip"))
       };
       for (const k2 of Array.from(c.childNodes)) read(k2, now, shows && (k2.nodeType !== 3 || visible(own2)));
     };
-    for (const n of nodes) read(n, { font: -1, e: owner, deco: none, lh: strut, moved: false, odd: false }, n.nodeType !== 3 || visible(style));
+    for (const n of nodes) read(n, { font: -1, e: owner, deco: none, moved: false, odd: false }, n.nodeType !== 3 || visible(style));
     if (!fonts.length) return lost ? { mixed: true } : {};
     const parts = [];
     const blank = (c) => c !== void 0 && c.trim() === "";
@@ -1136,19 +1135,25 @@ function walkCapture(input) {
     }
     if (used.some((f) => f.size !== size2 || f.lineHeight !== strut)) {
       const range = document.createRange();
-      let top = Infinity, bottom = -Infinity, begin = 0;
+      const boxes = [];
+      let begin = 0;
       for (const st of stretches) {
         const v = all.slice(begin, st.end), ink = v.trimEnd();
         begin = st.end;
-        if (!st.node || !ink || st.moved) continue;
+        if (!st.node || !ink) continue;
         range.setStart(st.node, st.from + v.length - v.trimStart().length);
         range.setEnd(st.node, st.from + ink.length);
-        for (const r of Array.from(range.getClientRects())) {
-          if (!(r.width > 0 && r.height > 0)) continue;
-          const more = st.lh === null ? 0 : (st.lh - r.height) / 2;
-          top = Math.min(top, r.top - more);
-          bottom = Math.max(bottom, r.bottom + more);
-        }
+        const f = fonts[st.font];
+        for (const r of Array.from(range.getClientRects())) if (r.width > 0 && r.height > 0) boxes.push({ r, lh: f ? f.lineHeight : strut, moved: st.moved });
+      }
+      const still = boxes.filter((b) => !b.moved);
+      let top = Infinity, bottom = -Infinity;
+      for (const { r, lh, moved } of boxes) {
+        const on2 = moved ? still.find((b) => b.r.top < r.bottom && b.r.bottom > r.top) : void 0;
+        if (moved && !on2 && still.length) continue;
+        const start2 = on2 ? on2.r.top + 0.8 * (on2.r.height - r.height) : r.top, more = lh === null ? 0 : (lh - r.height) / 2;
+        top = Math.min(top, start2 - more);
+        bottom = Math.max(bottom, start2 + r.height + more);
       }
       if (bottom > top) out.box = { y: r22(top + scrollY), h: r22(bottom - top) };
     }
@@ -7144,28 +7149,23 @@ async function ownFamilies(context, page, groups) {
   try {
     await s.send("DOM.enable");
     await s.send("CSS.enable");
-    const doc = await s.send("DOM.getDocument", { depth: 0 });
-    for (const [key, paths] of groups) {
+    const { root } = await s.send("DOM.getDocument", { depth: -1 });
+    const find = (p) => p.split(" > ").reduce((at2, step, i) => {
+      const n = i === 0 ? null : /^[^\s]+:nth-child\((\d+)\)$/.exec(step), kids = (at2?.children ?? []).filter((c) => c.nodeType === 1);
+      return i === 0 ? kids.find((c) => c.localName === step) : n ? kids[Number(n[1]) - 1] : void 0;
+    }, root);
+    await Promise.all([...groups].map(async ([key, paths]) => {
+      const texts = [...new Set(paths)].flatMap((p) => (find(p)?.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 4));
+      const read = await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])));
       const by = /* @__PURE__ */ new Map();
-      for (const p of new Set(paths)) {
-        try {
-          const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
-          if (!q.nodeId) continue;
-          const { node } = await s.send("DOM.describeNode", { nodeId: q.nodeId, depth: 1 });
-          const texts = (node.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 8);
-          if (!texts.length) continue;
-          const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
-          for (const nodeId of nodeIds) for (const f of (await s.send("CSS.getPlatformFontsForNode", { nodeId })).fonts) {
-            const had = by.get(f.postScriptName);
-            if (had) had.glyphs += f.glyphCount;
-            else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
-          }
-        } catch {
-        }
+      for (const f of read.flat()) {
+        const had = by.get(f.postScriptName);
+        if (had) had.glyphs += f.glyphCount;
+        else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
       }
       const best = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs)[0];
       if (best) out.set(key, { family: best.family, face: best.face });
-    }
+    }));
   } finally {
     await s.detach().catch(() => void 0);
   }
@@ -7755,7 +7755,6 @@ async function captureWidth(browser, width, o) {
       for (const c of e.children) if (c.kind === "run" && c.marker) textPaths.add(c.marker.of);
     }
     const reading = `reading the fonts the page drew (${o.timeout} ms)`;
-    const families = await within(renderedFamilies(context, page, [...textPaths]), deadline, reading);
     const groups = /* @__PURE__ */ new Map();
     for (const e of els) {
       const styles = [e.text, ...e.children].flatMap((t) => t && "styles" in t && t.styles ? [t.styles] : []);
@@ -7763,6 +7762,7 @@ async function captureWidth(browser, width, o) {
       for (const f of styles.flatMap((s) => s.fonts)) if (f.face) groups.set(f, f.paths);
     }
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
+    const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e) => byPathM.get(e.path)?.styles ?? {};
     const faceOf = (drawn, stack, asked, slanted) => {
@@ -7792,9 +7792,16 @@ async function captureWidth(browser, width, o) {
       if (st && st.parts.map((p) => p.text).join("") !== text) return { mixed: true };
       if (!st) return t.mixed ? { mixed: true } : {};
       const own2 = fontOf2(e);
-      const fonts = st.fonts.map((f) => ({
+      const worded = (i) => st.parts.some((p) => p.font === i && /[\p{L}\p{N}]/u.test(p.text));
+      const stack = str2(styleOf(e).fontFamily);
+      if (!worded(void 0)) {
+        const words = st.fonts.find((f, i) => f.face && f.family === stack && worded(i)), drawn = words && ownDrawn.get(words);
+        if (drawn && drawn.family !== own2.family) Object.assign(own2, { family: drawn.family, weight: num2(styleOf(e).fontWeight, 400) });
+      }
+      const signs = (f, i) => f.family === stack && !worded(i) && ownDrawn.get(f)?.family !== own2.family;
+      const fonts = st.fonts.map((f, i) => ({
         ...own2,
-        ...f.face ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {},
+        ...f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {},
         size: f.size,
         lineHeight: f.lineHeight,
         letterSpacing: f.letterSpacing,
@@ -7806,7 +7813,7 @@ async function captureWidth(browser, width, o) {
         const font = p.font === void 0 ? void 0 : fonts[p.font];
         return { text: p.text, ...font ? { font } : {} };
       });
-      return { runs, ...st.box ? { box: st.box } : {}, ...t.mixed ? { mixed: true } : {} };
+      return { font: own2, runs, ...st.box ? { box: st.box } : {}, ...t.mixed ? { mixed: true } : {} };
     };
     const borderOf = (s) => {
       const from = str2(s.strokeFrom);

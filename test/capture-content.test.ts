@@ -367,6 +367,17 @@ async function cases(browser: Browser): Promise<void> {
       const emoji = face(await capture(`<p>Great work \u{1f389}\u{1f389} <b>team</b> ok</p>`)), medium = face(await capture(`<p>Great work \u{1f389} <span style="font-weight:500">team</span> ok</p>`));
       const script = face(await capture(`<p>x <b>a</b> <b>\u65e5\u672c\u8a9e\u65e5\u672c\u8a9e\u65e5\u672c\u8a9e</b> y</p>`));
       check(`the text's own font is the one its own words are drawn with, not an emoji's or a bold word's (${JSON.stringify([plain, emoji, medium, script])})`, [emoji, medium, script].every((f) => f[0] === plain && f[1] === "Regular") && emoji[3] === "Bold");
+      const alone = all(await capture(`<p>Hello <b>\u{1f389}</b> world</p>`)).find((p) => p.n.text !== undefined)?.n, signs = [alone?.font?.family, alone?.font?.weight, alone?.runs?.length ?? 0];
+      const party = face(await capture(`<p>\u{1f389}\u{1f389}\u{1f389} <b>party people</b></p>`));
+      check(`an emoji alone in a bold word asks for no bold emoji font, nor one beside bold words for its own (${JSON.stringify([signs, party])})`, same(signs, [plain, "Regular", 0]) && party[0] === plain && party[2] === "" && party[3] === "Bold");
+      // Figma sets a line as high as its highest part: the text starts where the page's words are, less what is over them there
+      for (const [what, body, y] of [
+        ["a small word with a small line height, alone", `<span style="font-size:12px;line-height:12px">Label words</span>`, 0], ["…beside the text's own", `Text <span style="font-size:14px;line-height:20px">small</span>`, 0],
+        ["a bigger word moved down", `Price <span style="font-size:32px;line-height:48px;position:relative;top:2px">$49</span>`, 0],
+      ] as const) {
+        const t = all(await capture(`<p style="margin:0">${body}</p>`)).find((p) => p.n.text !== undefined);
+        check(`${what}: the text starts at its line (${t?.y})`, near(t?.y ?? undefined, y, 2));
+      }
       const raised = await capture(`<p>${icon} H<sub>2</sub>O</p>`);
       check("a lowered word keeps its size, and its place is counted as not kept", all(raised).some((p) => p.n.text === "H2O" && p.n.runs?.length === 3) && lost(raised) === 1);
       const long = `<p>${icon} ` + "word <b>bold</b> ".repeat(300) + "</p>";

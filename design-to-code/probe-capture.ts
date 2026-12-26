@@ -466,12 +466,12 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const fonts: WalkFont[] = [], ownPaths: string[] = [], known = new Map<string, number>([[JSON.stringify(fontOf(style, none)), -1]]);
     // the page's characters, and which text node, element and font each stretch of them is of
     let all = "", on = !start, done = false, lost = false;
-    // `lh`: the line height its characters have on the page (null: `normal`); `moved`: off the line's baseline
-    interface Drawn { font: number; e: PageElement; deco: string[]; lh: number | null; moved: boolean; odd: boolean }
+    // `moved`: off the line's baseline or its place; `odd`: drawn in a way no font says
+    interface Drawn { font: number; e: PageElement; deco: string[]; moved: boolean; odd: boolean }
     const stretches: Array<Drawn & { end: number; node: PageNode | null; from: number }> = [];
-    const offset = (s: PageStyle, sameFont: boolean): boolean => {
+    const offset = (s: PageStyle, sameSize: boolean): boolean => {
       const v = get(s, "vertical-align"), shift = (p: string): boolean => Math.abs(parseFloat(get(s, p)) || 0) > 0;
-      return /^(sub|super|middle)$/.test(v) || (/^(text-)?(top|bottom)$/.test(v) && !sameFont) || (/^-?[\d.]/.test(v) && parseFloat(v) !== 0) ||
+      return /^(sub|super|middle)$/.test(v) || (/^(text-)?(top|bottom)$/.test(v) && !sameSize) || (/^-?[\d.]/.test(v) && parseFloat(v) !== 0) ||
         (get(s, "position") === "relative" && ["top", "right", "bottom", "left"].some(shift));
     };
     const read = (n: PageNode, d: Drawn, shown: boolean): void => {
@@ -498,12 +498,12 @@ export function walkCapture(input: WalkInput): WalkOutput {
       if (at === undefined) { at = fonts.length; fonts.push(f); known.set(key, at); }
       const shows = shown && !fades(own);
       const now: Drawn = {
-        font: at, e: c, deco: under, lh: height(own), moved: d.moved || offset(own, at === d.font),
+        font: at, e: c, deco: under, moved: d.moved || offset(own, f.size === parseFloat(get(getComputedStyle(d.e), "font-size")) && own.getPropertyValue("line-height") === getComputedStyle(d.e).getPropertyValue("line-height")),
         odd: d.odd || /overline/.test(get(own, "text-decoration-line")) || /text/.test(get(own, "background-clip") + get(own, "-webkit-background-clip")),
       };
       for (const k of Array.from(c.childNodes)) read(k, now, shows && (k.nodeType !== 3 || visible(own)));
     };
-    for (const n of nodes) read(n, { font: -1, e: owner, deco: none, lh: strut, moved: false, odd: false }, n.nodeType !== 3 || visible(style));
+    for (const n of nodes) read(n, { font: -1, e: owner, deco: none, moved: false, odd: false }, n.nodeType !== 3 || visible(style));
     if (!fonts.length) return lost ? { mixed: true } : {};
 
     const parts: Array<{ text: string; font: number }> = [];
@@ -548,22 +548,29 @@ export function walkCapture(input: WalkInput): WalkOutput {
       if (last && last.font === own.font) last.text += p.text; else out.parts.push({ text: p.text, ...own });
     }
     if (used.some((f) => f.size !== size || f.lineHeight !== strut)) {
-      // each part of a line is as high as its own line height, its characters in the middle: the lines' box holds them all,
-      // but for those moved off the line, which the text in Figma has on it
+      // Figma sets every part on its line's baseline, each as high as its line height, its characters in the middle: the
+      // lines' box holds them all. A part moved off its line counts where it would stand on it (a font's baseline is about
+      // four fifths down its characters' box).
       const range = document.createRange();
-      let top = Infinity, bottom = -Infinity, begin = 0;
+      const boxes: Array<{ r: PageRect; lh: number | null; moved: boolean }> = [];
+      let begin = 0;
       for (const st of stretches) {
         const v = all.slice(begin, st.end), ink = v.trimEnd();
         begin = st.end;
-        if (!st.node || !ink || st.moved) continue;
+        if (!st.node || !ink) continue;
         range.setStart(st.node, st.from + v.length - v.trimStart().length);
         range.setEnd(st.node, st.from + ink.length);
-        for (const r of Array.from(range.getClientRects())) {
-          if (!(r.width > 0 && r.height > 0)) continue;
-          const more = st.lh === null ? 0 : (st.lh - r.height) / 2;
-          top = Math.min(top, r.top - more);
-          bottom = Math.max(bottom, r.bottom + more);
-        }
+        const f = fonts[st.font];
+        for (const r of Array.from(range.getClientRects())) if (r.width > 0 && r.height > 0) boxes.push({ r, lh: f ? f.lineHeight : strut, moved: st.moved });
+      }
+      const still = boxes.filter((b) => !b.moved);
+      let top = Infinity, bottom = -Infinity;
+      for (const { r, lh, moved } of boxes) {
+        const on = moved ? still.find((b) => b.r.top < r.bottom && b.r.bottom > r.top) : undefined;
+        if (moved && !on && still.length) continue;
+        const start = on ? on.r.top + 0.8 * (on.r.height - r.height) : r.top, more = lh === null ? 0 : (lh - r.height) / 2;
+        top = Math.min(top, start - more);
+        bottom = Math.max(bottom, start + r.height + more);
       }
       if (bottom > top) out.box = { y: r2(top + scrollY), h: r2(bottom - top) };
     }

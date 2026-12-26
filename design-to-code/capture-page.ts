@@ -425,7 +425,6 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       for (const c of e.children) if (c.kind === "run" && c.marker) textPaths.add(c.marker.of);
     }
     const reading = `reading the fonts the page drew (${o.timeout} ms)`;
-    const families = await within(renderedFamilies(context, page, [...textPaths]), deadline, reading);
     // a text in several styles: each font by the characters it draws, the element's own by its own
     const groups = new Map<string | WalkFont, readonly string[]>();
     for (const e of els) {
@@ -434,6 +433,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       for (const f of styles.flatMap((s) => s.fonts)) if (f.face) groups.set(f, f.paths);
     }
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
+    const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
 
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e: WalkEl): Record<string, PValue> => byPathM.get(e.path)?.styles ?? {};
@@ -459,18 +459,27 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       };
     };
     /** what a text of `e` says of its styles: its characters by font, and that something of them is not kept */
-    const styled = (t: { styles?: WalkStyles; mixed?: true }, e: WalkEl, text: string): Pick<CapText, "runs" | "box" | "mixed"> => {
+    const styled = (t: { styles?: WalkStyles; mixed?: true }, e: WalkEl, text: string): Partial<Pick<CapText, "font" | "runs" | "box" | "mixed">> => {
       const st = t.styles;
       // the page changed between the walk and the measurement
       if (st && st.parts.map((p) => p.text).join("") !== text) return { mixed: true };
       if (!st) return t.mixed ? { mixed: true } : {};
       const own = fontOf(e);
-      const fonts = st.fonts.map((f): CapFont => ({
-        ...own, ...(f.face ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
+      // Signs alone (an emoji, an arrow) can be drawn with a font that has no bold or slanted face, which a file would be asked
+      // for: beside words of the same CSS family they are in those words' font, and Figma falls back as the browser does.
+      const worded = (i: number | undefined): boolean => st.parts.some((p) => p.font === i && /[\p{L}\p{N}]/u.test(p.text));
+      const stack = str(styleOf(e).fontFamily);
+      if (!worded(undefined)) {
+        const words = st.fonts.find((f, i) => f.face && f.family === stack && worded(i)), drawn = words && ownDrawn.get(words);
+        if (drawn && drawn.family !== own.family) Object.assign(own, { family: drawn.family, weight: num(styleOf(e).fontWeight, 400) });
+      }
+      const signs = (f: WalkFont, i: number): boolean => f.family === stack && !worded(i) && ownDrawn.get(f)?.family !== own.family;
+      const fonts = st.fonts.map((f, i): CapFont => ({
+        ...own, ...(f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
         size: f.size, lineHeight: f.lineHeight, letterSpacing: f.letterSpacing, color: f.color, textTransform: f.transform, textDecoration: f.decoration,
       }));
       const runs = st.parts.map((p) => { const font = p.font === undefined ? undefined : fonts[p.font]; return { text: p.text, ...(font ? { font } : {}) }; });
-      return { runs, ...(st.box ? { box: st.box } : {}), ...(t.mixed ? { mixed: true as const } : {}) };
+      return { font: own, runs, ...(st.box ? { box: st.box } : {}), ...(t.mixed ? { mixed: true as const } : {}) };
     };
     const borderOf = (s: Record<string, PValue>): CapBorder | null => {
       const from = str(s.strokeFrom);
