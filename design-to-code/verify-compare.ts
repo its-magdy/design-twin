@@ -175,6 +175,14 @@ function applyCssTransform(t: string, tt: string): string | null {
  *  same copy as a plain space, and the ends are trimmed, those of its lines too (spaces before a line break cannot be seen).
  *  Interior whitespace runs are kept as they are. */
 const nbspTrim = (t: string): string => t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "").trim();
+/** The copy as a block of lines, wherever it starts: nbspTrim's, but the spaces and tabs that every line starts with go from
+ *  every line, not from the first alone. What a line is indented by beyond the others stays. */
+const unindent = (t: string): string => {
+  const lines = t.replace(/\u00a0/g, " ").split("\n").map((l) => l.replace(/(?<![ \t])[ \t]+$/, ""));
+  const indents = lines.filter(Boolean).map((l) => l.search(/[^ \t]/));
+  const shared = Math.min(...indents);
+  return lines.map((l) => l.slice(shared)).join("\n").replace(/^\n+|\n+$/g, "");
+};
 /** HTML's collapsible whitespace — spaces, tabs and segment breaks (MDN white-space; a form feed is ASCII whitespace
  *  too). The set the built-in probe collapses (probe-page.ts), and the one a whitespace-only copy difference is judged
  *  by. Every other space character (U+3000, U+2009, …) is kept as written and renders its own width. */
@@ -1528,7 +1536,9 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
   // spaces (Figma never collapses one), the build's collapse each run of plain spaces to one and keep every non-breaking
   // space. The same width is the same copy; a narrower build gap is the whitespace case below (low); a wider one a real change.
   const gc = (/\u00a0/.test(rt.want) || /\u00a0/.test(rt.have)) && rt.want !== rt.have ? gapCmp(rt.want, rt.have) : null;
-  const same = gc !== null ? gc === "same" : rt.same;
+  // Lines that are all indented by the same amount more than the other side's are the same copy further in (preformatted
+  // text whose design holds the letters only, #469): the x row judges where they start.
+  const same = gc !== null ? gc === "same" : rt.same || renderedText(designText, spec.textCase, String(got.text), got.textTransform, unindent).same;
   const wsR = same ? null : renderedText(designText, spec.textCase, String(got.text), got.textTransform, strictCollapse);
   const wsOnly = gc !== null ? gc === "narrower" : wsR !== null && wsR.same;
   const spaceKind = gc === null && !same && !wsOnly && renderedText(designText, spec.textCase, String(got.text), got.textTransform, spaceNorm).same;

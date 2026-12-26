@@ -6133,6 +6133,12 @@ function applyCssTransform(t, tt) {
   return null;
 }
 var nbspTrim = (t) => t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "").trim();
+var unindent = (t) => {
+  const lines = t.replace(/\u00a0/g, " ").split("\n").map((l) => l.replace(/(?<![ \t])[ \t]+$/, ""));
+  const indents = lines.filter(Boolean).map((l) => l.search(/[^ \t]/));
+  const shared = Math.min(...indents);
+  return lines.map((l) => l.slice(shared)).join("\n").replace(/^\n+|\n+$/g, "");
+};
 var HTML_WS = /[ \t\n\r\f]+/g;
 var looseCollapse = (t) => nbspTrim(t).replace(HTML_WS, " ");
 var strictCollapse = (t) => t.trim().replace(HTML_WS, " ").replace(/\u00a0/g, " ");
@@ -7384,7 +7390,7 @@ function compareCopy(cx, n) {
   const caseShown = spec.textCase !== void 0 || rt.transform !== null && rt.transform.trim().toLowerCase() !== "none";
   const renderNote = !caseShown ? void 0 : `the design renders '${w}' (stored '${designText.trim()}'${spec.textCase ? `, text case ${spec.textCase}` : ""}); the build renders '${g}' (text '${String(got.text).trim()}'${rt.transform !== null ? `, text-transform ${rt.transform}` : ", text-transform not reported"})`;
   const gc = (/\u00a0/.test(rt.want) || /\u00a0/.test(rt.have)) && rt.want !== rt.have ? gapCmp(rt.want, rt.have) : null;
-  const same = gc !== null ? gc === "same" : rt.same;
+  const same = gc !== null ? gc === "same" : rt.same || renderedText(designText, spec.textCase, String(got.text), got.textTransform, unindent).same;
   const wsR = same ? null : renderedText(designText, spec.textCase, String(got.text), got.textTransform, strictCollapse);
   const wsOnly = gc !== null ? gc === "narrower" : wsR !== null && wsR.same;
   const spaceKind = gc === null && !same && !wsOnly && renderedText(designText, spec.textCase, String(got.text), got.textTransform, spaceNorm).same;

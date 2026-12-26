@@ -397,6 +397,35 @@ console.log("verify-screen — text:");
     lowWith("2:19", /repeated spaces/) && rep.deltas.some((d) => d.nodeId === "2:19" && /invisible/.test(d.field)));
   ok("[text] a run only a hand-written probe reports for the build is LOW: it collapses when rendered", lowWith("2:20", /build's text has a run of spaces/));
   ok("[text] a designed line break the build keeps (\\n from the probe) is no text row at all", row("2:21").length === 0);
+  {
+    // Lines that all start with the same spaces more than the other side's are the same block of text, further in: its x
+    // row judges that. Lines indented by different amounts are another block. [what, the design, the page, a row or none]
+    const cases: Array<[string, string, string, boolean]> = [
+      ["the page indents every line", "one\ntwelve", "  one\n  twelve", false],
+      ["the design indents every line", "  one\n  twelve", "one\ntwelve", false],
+      ["both do, by other amounts", "    one\n      two\n    six", "  one\n    two\n  six", false],
+      ["with a tab, and non-breaking spaces", "\tone\n\ttwo", "\u00a0\u00a0one\n\u00a0\u00a0two", false],
+      ["an empty line has no indentation to count", "one\n\ntwo", "  one\n\n  two", false],
+      ["only the page's second line", "one\ntwo", "one\n  two", true],
+      ["only the design's second line", "one\n  two", "one\ntwo", true],
+      ["the lines by different amounts", "one\ntwo", "  one\n    two", true],
+      ["the first line further than the second", "    one\n  two", "one\ntwo", true],
+      ["another gap inside a line", "one two\nsix", "  one  two\n  six", true],
+      ["another line break", "one\ntwo", "  one\n\n  two", true],
+      ["a line of spaces is an empty line", "one\n\ntwo", "  one\n \n  two", false],
+    ];
+    const r = compare(buildExpectation([doc(cases.map(([what, want], i) => textNode(`5:${i + 1}`, what, want, f)))]),
+      measured(cases.map(([, , text], i) => ({ nodeId: `5:${i + 1}`, styles: { text } }))));
+    for (const [i, [what, , , differs]] of cases.entries()) {
+      const rows = r.deltas.filter((d) => d.nodeId === `5:${i + 1}` && d.field === "text");
+      ok(`[text] indented lines — ${what}: ${differs ? "a LOW whitespace row" : "no row"} (got ${JSON.stringify(rows.map((d) => [d.severity, d.note]))})`,
+        differs ? rows.length === 1 && rows[0]?.severity === "low" && /^differs only in whitespace/.test(rows[0].note || "") : rows.length === 0);
+    }
+    const word = compare(buildExpectation([doc([textNode("5:20", "Word", "one\ntwo", f)])]), measured([{ nodeId: "5:20", styles: { text: "  one\n  ten" } }])).deltas.filter((d) => d.field === "text");
+    const wide = compare(buildExpectation([doc([textNode("5:21", "Wide", "one\ntwo", f)])]), measured([{ nodeId: "5:21", styles: { text: "\u3000one\n\u3000two" } }])).deltas.filter((d) => d.field === "text");
+    ok(`[text] indented lines — a wide space (U+3000) is no indentation: a row (got ${JSON.stringify(wide.map((d) => [d.severity, d.note]))})`, wide.length === 1);
+    ok("[text] indented lines — another word in them stays HIGH", word.length === 1 && word[0]?.severity === "high");
+  }
   // the report's markdown: a text row's cells show the whitespace (\n, · per extra space, escapes for other spaces)
   // and carry the row's advice, and a designed newline cannot split the table row
   const md = reportToMarkdown(rep);
