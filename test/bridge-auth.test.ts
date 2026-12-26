@@ -273,6 +273,71 @@ if (Object.values(os.networkInterfaces()).flat().some((i) => i?.address === "::1
   void other.stop(true);
 } else console.log("  (no IPv6 loopback on this machine: the [::1] checks do not apply)");
 
+console.log("the log of refused connections (#313):");
+{
+  const { createRefusalLog, MAX_REASONS, REFUSAL_LOG_MS } = await import("../bridge/src/refusal-log.ts");
+  const { fakeClock } = await import("./fake-clock.ts");
+  // `windows` plugin windows, each first dialling at its own `from` and then once per `every` ms, for `forMs`: when each line is said.
+  const lines = (windows: Array<{ from: number; every?: number; until?: number }>, forMs: number): number[] => {
+    const clock = fakeClock(), log = createRefusalLog(clock), said: number[] = [];
+    for (let t = 0; t <= forMs; t++, clock.advance(1)) {
+      for (const w of windows) if (t >= w.from && t <= (w.until ?? forMs) && (t - w.from) % (w.every ?? 3000) === 0 && log.proof(1.7e12 + t)) said.push(t);
+    }
+    return said;
+  };
+  check("one window that keeps failing its proof is said once per 30 s", lines([{ from: 0 }], 95_000).join() === "0,33000,66000");
+  check("…also when the background slows its redial to 4 or 6 s", [4000, 6000].every((every) => lines([{ from: 0, every }], 29_999).length === 1));
+  const gaps = [0, 1, 500, 1500, 2899, 2950, 3000, 10_000, 10_001, 13_500, 20_999];
+  check("a second window is said within one more walk, wherever in the first one's walk it starts, and each stays at once per 30 s",
+    gaps.every((from) => { const s = lines([{ from: 0 }, { from }], 30_000); return s.length === 2 && must(s[1], "second line") <= from + 3000; }));
+  check("a window that comes after the first has gone is said at once", lines([{ from: 0, until: 0 }, { from: 9500 }], 20_000).join() === "0,9500");
+  {
+    // The bridge was busy for 2.9 s and reads two dials of one window back to back.
+    const clock = fakeClock(), log = createRefusalLog(clock);
+    check("one window's dials read late, back to back, are still one window's", log.proof(1000) && !log.proof(4000) && !log.proof(7001));
+  }
+  {
+    const clock = fakeClock(), log = createRefusalLog(clock);
+    check("a wrong token is said once per 30 s, another one and none at all on their own", log.token("aaaaaaaa") && !log.token("aaaaaaaa") && log.token("bbbbbbbb") && log.token(null) && !log.token(null));
+    check("…and neither hides a failed proof or a connection that is no plugin", log.proof(0) && log.handshake() && !log.handshake());
+    clock.advance(REFUSAL_LOG_MS);
+    check("…nothing again at 30 s exactly", !log.token("aaaaaaaa") && !log.handshake());
+    clock.advance(1);
+    check("…and each again after it", log.token("aaaaaaaa") && log.token("bbbbbbbb") && log.handshake());
+  }
+  {
+    // 100 refusals a second for 2 minutes, a new token or an arbitrary dial time each.
+    const flood = (say: (log: ReturnType<typeof createRefusalLog>, i: number) => boolean): number[] => {
+      const clock = fakeClock(), log = createRefusalLog(clock), said: number[] = [];
+      for (let i = 0; i < 12_000; i++, clock.advance(10)) if (say(log, i)) said.push(i * 10);
+      return said;
+    };
+    const capped = (said: number[]): boolean => said.length > 0 && said.every((t) => said.filter((u) => u >= t && u - t <= REFUSAL_LOG_MS).length <= MAX_REASONS);
+    check("a new wrong token every time is said at most MAX_REASONS times per 30 s", capped(flood((log, i) => log.token(`t${i}`))));
+    check("…and so is a failed proof with any dial time", [(i: number) => i, (i: number) => i * 10, (i: number) => -i * 50_000, (i: number) => i * 50_000, (i: number) => (i * 7919) % 100_003]
+      .every((at) => capped(flood((log, i) => log.proof(at(i))))));
+  }
+
+  // The same on a real bridge. The log is one per process and the checks above were refused too, so in one of its own.
+  const child = Bun.spawnSync([process.execPath, "-e", `
+    import * as core from "../bridge/src/server-core.ts";
+    import { settingsAt } from "./bridge-settings.ts";
+    import { fakePlugin } from "./fake-plugin.ts";
+    const bridge = core.createBridge(settingsAt(0), { settleMs: 0 });
+    const refused = (o) => new Promise((res) => { const p = fakePlugin(bridge.boundPort(), { hello: false, ...o }); p.opened.catch(() => {}); p.ws.on("close", res); });
+    for (const o of [{ token: "stale-token-one" }, { token: "stale-token-two" },
+      { token: "old-plugin-one", sendsToken: true }, { token: "old-plugin-one", sendsToken: true }, { token: "old-plugin-two", sendsToken: true }]) await refused(o);
+    console.log(JSON.stringify(bridge.authStats()));
+    bridge.close();
+  `], { cwd: import.meta.dir, env: { ...process.env, FIGMA_BRIDGE_TOKEN: TOKEN }, timeout: 20_000 });
+  const log = child.stderr.toString(), said = log.split("\n").filter((l) => l.includes("rejected a connection"));
+  const print = (t: string) => crypto.createHash("sha256").update(t).digest("hex").slice(0, 8);
+  check("a real bridge says two windows' failed proofs, and each wrong token once", said.length === 4 && said.filter((l) => l.includes("its proof does not match")).length === 2
+    && ["old-plugin-one", "old-plugin-two"].every((t) => said.filter((l) => l.includes(`presented ${print(t)}`)).length === 1));
+  check("…with no token in the log, and every refusal still counted", !/stale-token|old-plugin/.test(log) && !log.includes(TOKEN)
+    && (JSON.parse(child.stdout.toString()) as { failures: number }).failures === 5);
+}
+
 console.log("a flood of silent sockets:");
 {
   // Where eviction bites, step by step: a client that has been challenged and then sees seven newer sockets arrive

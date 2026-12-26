@@ -101,6 +101,9 @@ list of merged PRs.
   stayed connected. Update the Figma plugin to get this.
 - `dtwin list clients` and `figma_list_clients` show the page that is open now, within about a second of switching or
   renaming it. They kept the page that was open when the plugin connected. Update the Figma plugin to get this.
+- When two plugin windows are refused, the bridge's log now has a line for each. It wrote one line per 30 seconds for all of them,
+  so a window that kept retrying with an old token could hide another one's refusal. The limit now counts for each wrong
+  token and each window, at most eight of either in 30 seconds.
 - `dtwin init` no longer picks a React profile for Vue, Angular, Svelte or plain Node projects. It writes `profile: null`
   and says what it saw, so build-screen asks. In a project set up earlier, correct `profile` in `design/target.json`.
 - `dtwin init --mcp` and `dtwin doctor` understand `${VAR}` in a `.mcp.json` entry. A working entry was reported as
