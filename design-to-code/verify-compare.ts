@@ -175,6 +175,19 @@ function applyCssTransform(t: string, tt: string): string | null {
  *  same copy as a plain space, and the ends are trimmed, those of its lines too (spaces before a line break cannot be seen).
  *  Interior whitespace runs are kept as they are. */
 const nbspTrim = (t: string): string => t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "").trim();
+/** The spaces and tabs every line of a copy starts with (its blank lines aside). */
+function sharedIndent(t: string): string {
+  const heads = t.split("\n").filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)?.[0] ?? "");
+  let head = heads[0] ?? "";
+  for (const h of heads) while (!h.startsWith(head)) head = head.slice(0, -1);
+  return head;
+}
+/** nbspTrim, without the indentation all lines share: that only moves the text, which its x tells. The indentation of a
+ *  line against the others stays. */
+const dedent = (t: string): string => {
+  const k = sharedIndent(t).length;
+  return nbspTrim(k ? t.split("\n").map((l) => (l.trim() ? l.slice(k) : "")).join("\n") : t);
+};
 /** HTML's collapsible whitespace — spaces, tabs and segment breaks (MDN white-space; a form feed is ASCII whitespace
  *  too). The set the built-in probe collapses (probe-page.ts), and the one a whitespace-only copy difference is judged
  *  by. Every other space character (U+3000, U+2009, …) is kept as written and renders its own width. */
@@ -1528,7 +1541,10 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
   // spaces (Figma never collapses one), the build's collapse each run of plain spaces to one and keep every non-breaking
   // space. The same width is the same copy; a narrower build gap is the whitespace case below (low); a wider one a real change.
   const gc = (/\u00a0/.test(rt.want) || /\u00a0/.test(rt.have)) && rt.want !== rt.have ? gapCmp(rt.want, rt.have) : null;
-  const same = gc !== null ? gc === "same" : rt.same;
+  // Indentation all lines share draws the letters somewhere else and changes nothing in them, so it is x's to judge — where
+  // x tells it: compared at all, and from the design's letters (its text has no such indentation, or x is its ink's).
+  const byX = typeof spec.x === "number" && typeof n.tb?.x === "number" && (spec.positionFrom === "renderBox" || sharedIndent(designText) === "");
+  const same = gc !== null ? gc === "same" : rt.same || (byX && renderedText(designText, spec.textCase, String(got.text), got.textTransform, dedent).same);
   const wsR = same ? null : renderedText(designText, spec.textCase, String(got.text), got.textTransform, strictCollapse);
   const wsOnly = gc !== null ? gc === "narrower" : wsR !== null && wsR.same;
   const spaceKind = gc === null && !same && !wsOnly && renderedText(designText, spec.textCase, String(got.text), got.textTransform, spaceNorm).same;

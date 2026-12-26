@@ -157,6 +157,8 @@ The spaces a line of preformatted text starts with (`white-space: pre`, `pre-wra
 `textBox`. When the design's own text starts with spaces, its x and width are its ink's too, also for hug text: a build that
 indents by another amount, or loses the indentation, is an `x` delta. With an effect, a stroke or an
 underline on that text (the ink includes them) its box is compared, spaces included.
+Indentation that every line of the build shares is judged by that `x` alone, not as a `text` delta. A line indented
+differently from the others is still a low `text` delta.
 
 ## Text: extra characters, and the font it is drawn with
 

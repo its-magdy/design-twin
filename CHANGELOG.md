@@ -343,6 +343,8 @@ list of merged PRs.
     its letters, as the design's ink is. The spaces gave it a wrong width and x. A design text that itself starts with
     spaces is compared at its letters too, so a build with another indentation is now reported by its x. Run `--expect`
     again to get it.
+  - Preformatted text whose lines all start with the same spaces no longer gets a `text` row when its letters are where the
+    design has them.
   - Of several solid fills, the colour they show together is expected, not the bottom one. Run `--expect` again to get it.
   - An icon's colour is no longer read from a shape inside its `<mask>` or `<clipPath>`.
   - A stroke or fill the design has fully transparent (`#00000000`) matches a transparent one on the page.
