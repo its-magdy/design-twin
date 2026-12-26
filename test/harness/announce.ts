@@ -997,6 +997,7 @@ cases.push({
         // change is what counts. (One while the batch resolves: the next case.)
         w.figma.loadFontAsync = async (f) => { const n = w.scene.nodes[id]; if (detach && n && w.alive().some((x) => x.name === "First")) detach(n); return load(f); };
         const before = snapshotOf(w, h);
+        await new Promise((done) => setTimeout(done, 110)); // a font loaded just now is not waited for again (fonts.ts, 100 ms)
         const r = await w.api.applyWrites([{ op: "createFrame", name: "First" }, t.op(h)]);
         w.figma.loadFontAsync = load;
         if (!detach) {
