@@ -1836,24 +1836,37 @@ function measureElements(input) {
         if (own2.mixed) res.textFromMixed = true;
         if (controlText(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
         let left = Infinity, right = -Infinity, words = "";
+        const collapse = (typoCs.getPropertyValue("white-space-collapse").trim() || typoCs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
+        const letters = item.indentSpec === "ink" || item.indentSpec === void 0 && /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
+        const starts = [];
         for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
-          if (n.nodeType !== 3 || !(n.nodeValue || "").trim()) continue;
-          const range = document.createRange();
-          range.selectNodeContents(n);
-          const rr = pageRect(range.getBoundingClientRect());
-          if (rr.w <= 0) continue;
-          left = Math.min(left, rr.x);
-          right = Math.max(right, rr.x + rr.w);
-          words += n.nodeValue || "";
+          const v = n.nodeValue || "";
+          if (n.nodeType !== 3 || !v.trim()) continue;
+          const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
+          for (const line of indented ? v.matchAll(item.indentSpec === "ink" ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g) : [null]) {
+            const range = document.createRange();
+            if (line) {
+              range.setStart(n, line.index);
+              range.setEnd(n, line.index + line[0].length);
+            } else range.selectNodeContents(n);
+            const rr = pageRect(range.getBoundingClientRect());
+            if (rr.w <= 0) continue;
+            left = Math.min(left, rr.x);
+            right = Math.max(right, rr.x + rr.w);
+            if (line) starts.push({ x: rr.x, ch: Array.from(line[0])[0] ?? "" });
+          }
+          words += v;
         }
         if (Number.isFinite(left)) {
-          const tt = typoCs.getPropertyValue("text-transform").trim(), up = words.trim(), chars = Array.from(tt === "uppercase" ? up.toUpperCase() : tt === "lowercase" ? up.toLowerCase() : up);
+          const tt = typoCs.getPropertyValue("text-transform").trim(), cased = (t) => tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t, chars = Array.from(cased(words.trim()));
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
           let ink;
           if (pen) {
             pen.font = typoCs.getPropertyValue("font");
-            const a = pen.measureText(chars[0] ?? ""), z = pen.measureText(chars[chars.length - 1] ?? "");
-            const start = -(a.actualBoundingBoxLeft ?? 0), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            const bearing = (ch) => -(pen.measureText(ch).actualBoundingBoxLeft ?? 0);
+            const z = pen.measureText(chars[chars.length - 1] ?? ""), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            const edge = starts.filter((l) => l.x - left < 0.5).map((l) => l.ch);
+            const start = edge.length ? Math.min(...[...new Set(edge)].map((ch) => bearing(Array.from(cased(ch))[0] ?? ""))) : bearing(chars[0] ?? "");
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r22(left + start - fr.x), w: r22(right - left - start - stop) };
           }
           textBox = { x: r22(left - fr.x), w: r22(right - left), ...ink ? { ink } : {} };
