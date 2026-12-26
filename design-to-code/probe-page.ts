@@ -18,7 +18,7 @@
 // probe-match.ts, which is pure and unit-tested without a browser.
 
 import type { Fader, Fades } from "./types.ts";
-import type { PageCanvasContext, PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
+import type { PageCanvasContext, PageDocument, PageElement, PageNode, PageRange, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
 
 // ---------------------------------------------------------------- the page, as far as these functions use it (page-dom.ts)
 declare const document: PageDocument;
@@ -367,6 +367,9 @@ export interface MeasureItem {
   /** a line of the design's text starts with white space: "ink", its x and width are its letters' (no white space at either
    *  end of a line); "box", they are its text box's, that white space included */
   indentSpec?: "ink" | "box";
+  /** a line of the design's text ends with a no-break space or a tab and its width is its text box's: Figma's box has those in
+   *  it (it leaves plain spaces out) */
+  tailSpec?: "box";
 }
 export interface MeasureInput {
   /** the frame root's rect, PAGE coordinates — x/y/textBox are reported relative to it */
@@ -567,7 +570,19 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         // The white space a line starts with is drawn in preformatted text, and is no part of its letters: a Range from the
         // first letter of each line leaves it out, as the design's ink does. White space that collapses is measured as it is.
         const collapse = (typoCs.getPropertyValue("white-space-collapse").trim() || typoCs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
-        const letters = item.indentSpec === "ink" || (item.indentSpec === undefined && /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse));
+        const kept = /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
+        const letters = item.indentSpec === "ink" || (item.indentSpec === undefined && kept);
+        // So is the white space a line ends with, also where the page wraps it (it hangs there): the letters end before it, and
+        // so do Figma's ink and its hugging text box. Kept where the page shows it, under a text decoration (Figma draws none
+        // there; one goes on through the content of its element, not into a box of its own). For tailSpec only plain spaces go.
+        let decorated = false;
+        for (let e: PageElement | null = typo; e && !decorated; e = e.parentElement) {
+          const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim();
+          decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
+          if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
+        }
+        const tails = (kept || item.indentSpec === "ink") && !decorated;
+        const lineOf = letters ? (tails ? (item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g) : /\S[^\r\n]*/g) : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
         /** where each line measured from its first letter starts, and that letter */
         const starts: Array<{ x: number; ch: string }> = [];
         // Each line measured from its first letter is drawn on one line, with the spaces before it: the page wraps none (what
@@ -582,16 +597,38 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           const v = n.nodeValue || "";
           if (n.nodeType !== 3 || !v.trim()) continue;
           const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
-          for (const line of indented ? v.matchAll(item.indentSpec === "ink" ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g) : [null]) {
-            const range = document.createRange();
-            if (line) { range.setStart(n, line.index); range.setEnd(n, line.index + line[0].length); }
-            else range.selectNodeContents(n);
+          if (!indented) unwrapped = false;
+          const whole = document.createRange();
+          whole.selectNodeContents(n);
+          const rowsOf = (r: PageRange): number => new Set(Array.from(r.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size;
+          // (no white space at a line's end and no line wrapped: the node's one Range is its letters', however many lines it has; a
+          // line of characters without a width is none)
+          const trim = indented || (tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole) > v.split(/\r\n?|\n/).filter((l) => /[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(l)).length));
+          for (const line of trim ? v.matchAll(lineOf) : [null]) {
+            const range = line ? document.createRange() : whole;
+            const to = (from: number, end: number): PageRange => { range.setStart(n, from); range.setEnd(n, end); return range; };
+            const rows = (): number => rowsOf(range);
+            if (line) to(line.index, line.index + line[0].length);
             const rr = pageRect(range.getBoundingClientRect());
             if (rr.w <= 0) continue;
-            left = Math.min(left, rr.x); right = Math.max(right, rr.x + rr.w);
-            if (line) range.setStart(n, Math.max(v.lastIndexOf("\n", line.index), v.lastIndexOf("\r", line.index)) + 1);
-            if (!line || new Set(Array.from(range.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size > 1) unwrapped = false;
-            if (line) starts.push({ x: rr.x, ch: Array.from(line[0])[0] ?? "" });
+            let x0 = rr.x, x1 = rr.x + rr.w;
+            if (line && tails && rows() > 1) {
+              // a line the page wraps: word by word, as the white space it wraps at is in the line's own Range
+              let l = Infinity, r = -Infinity;
+              for (const word of line[0].matchAll(item.tailSpec ? /[^ ]+/g : /\S+/g)) {
+                const w = pageRect(to(line.index + word.index, line.index + word.index + word[0].length).getBoundingClientRect());
+                if (w.w > 0) { l = Math.min(l, w.x); r = Math.max(r, w.x + w.w); }
+              }
+              if (l < r) { x1 = r; if (letters) x0 = l; }
+            }
+            left = Math.min(left, x0); right = Math.max(right, x1);
+            if (line && indented) {
+              // (with the white space before it, and after it but for the ink of an indented design)
+              const rest = item.indentSpec === "ink" ? 0 : (/^[^\S\r\n]*/.exec(v.slice(line.index + line[0].length))?.[0].length ?? 0);
+              to(Math.max(v.lastIndexOf("\n", line.index), v.lastIndexOf("\r", line.index)) + 1, line.index + line[0].length + rest);
+              if (rows() > 1) unwrapped = false;
+              starts.push({ x: x0, ch: Array.from(line[0])[0] ?? "" });
+            }
           }
           words += v;
         }
