@@ -19,7 +19,7 @@ import { buildLibraryLayout, LIBRARY_FILE_NAMES } from "../bridge/src/library-la
 import { bag, isJsonObject } from "../design-to-code/types.ts";
 import type {
   Box, CatalogComponent, DesignSystemManifest, DiffResult, DirDiffResult, EffectStylesDoc, HygieneDoc, IrNode, LayerFile, Manifest, Paint,
-  StylesDoc, TokensDoc, Variable,
+  StylesDoc, TokensDoc, Variable, VariableValue,
 } from "../design-to-code/types.ts";
 
 const CLI = path.join(import.meta.dirname, "..", "design-to-code", "design-diff.ts");
@@ -378,6 +378,26 @@ check("tokens: the same NAME in two collections is two tokens", (() => {
   is("one brand renamed is compared under today's name", [["Brand", K1, 5]], [["Fresh", K1, 6]], "Fresh / Sun: 5 > 6");
   is("brands of different names keep their plain names", [["Brand", K1, 5], ["Other", K2, 9]], [["Brand", K1, 6], ["Other", K2, 8]], "Brand / Sun: 5 > 6; Other / Sun: 9 > 8");
   is("no brands: nothing", [], [], "");
+}
+// ---- #381: a value on one side only prints "—" for the other in the report; a value that only looks empty prints as itself
+{
+  const doc = (values: Record<string, VariableValue>, sun?: number) => tokens({ variables: [variable({ name: "gap", key: "V1", type: "FLOAT", values,
+    extensions: [{ collection: "Brand", collectionKey: "KB", values: { Sun: sun ?? 8 }, overrides: sun === undefined ? [] : ["Sun"] }] })] });
+  const is = (name: string, a: TokensDoc, b: TokensDoc, want: string): void => {
+    const md = markdown(diffTokens(a, b), "x"), got = md.split("\n").find((l) => l.startsWith("- `gap`"));
+    check(`[one side] ${name}${got === want ? "" : ` (got "${got}")`}`, got === want && !md.includes("undefined"));
+  };
+  is("a mode removed", doc({ Light: 8, Dark: 9 }), doc({ Light: 8 }), "- `gap` — Dark: 9 → —");
+  is("a mode added", doc({ Light: 8 }), doc({ Light: 8, Dark: 9 }), "- `gap` — Dark: — → 9");
+  is("a brand's override removed", doc({ Light: 8 }, 5), doc({ Light: 8 }), "- `gap` — Brand / Sun: 5 → —");
+  is("a brand's override added", doc({ Light: 8 }), doc({ Light: 8 }, 5), "- `gap` — Brand / Sun: — → 5");
+  is("a mode renamed: one line, each side once", doc({ Light: 8, Dark: 9 }), doc({ Light: 8, Night: 9 }), "- `gap` — Dark: 9 → —; Night: — → 9");
+  is("0 is a value", doc({ Light: 8, Dark: 0 }), doc({ Light: 0 }), "- `gap` — Light: 8 → 0; Dark: 0 → —");
+  is("false is a value", doc({ Light: true }), doc({ Light: false, Dark: false }), "- `gap` — Light: true → false; Dark: — → false");
+  is("an empty string is a value", doc({ Light: "a", Dark: "" }), doc({ Light: "" }), "- `gap` — Light: a → ; Dark:  → —");
+  check("[one side] a component or a style with neither key nor id", markdown(diffCatalog({ components: [] }, { components: [{ name: "B", type: "COMPONENT" }] }), "x").includes("- **B** (COMPONENT, key `—`)")
+    && markdown(diffDocs({ styles: [] }, { styles: [{ name: "R" }] }), "x").includes("- **R** (key `—`)"));
+  check("[one side] --json still leaves the missing side out", JSON.stringify(diffTokens(doc({ Light: 8, Dark: 9 }), doc({ Light: 8 })).changed[0]?.modes) === '[{"mode":"Dark","before":"9"}]');
 }
 check("tokens: a new MODE on a collection is reported", (() => {
   const t = (modes: string[]) => tokens({ collections: [{ name: "Theme", modes, default: "Light" }], variables: [] });
