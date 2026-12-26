@@ -2506,7 +2506,7 @@ var measuredKeysDoc = () => ({
   "nodes[].styles": `computed values, EVERY key on every node \u2014 lengths as px numbers (a "20px" string is read as 20; %, other units and keywords are not) \u2014 (null when it cannot be read, with the reason under unmeasured): ${STYLE_KEYS.map((k) => k + (STYLE_KEY_SHAPE[k] ? ` (${STYLE_KEY_SHAPE[k]})` : "")).join(" ")}`,
   "nodes[].unmeasured": "{<styles key>: why} for every styles key reported null \u2014 a null is listed as not measured, never as checked",
   "nodes[].styles.fill": "an SVG's paint: getComputedStyle(<path|rect|circle>).fill \u2014 never background-color",
-  "nodes[].styles.textBox": "{x,w} of a Range over a TEXT node's characters, frame-relative \u2014 required for every TEXT node: its x/width are never read off the element's box; optional ink {x,w}: the same for the glyphs' ink",
+  "nodes[].styles.textBox": "{x,w} of a Range over a TEXT node's characters, frame-relative \u2014 required for every TEXT node: its x/width are never read off the element's box; optional ink {x,w}: the same for the glyphs' ink; optional unwrapped: true when x is where the letters of its indented lines start and the page draws each on one line, the spaces before it too",
   "nodes[].styles.display": "getComputedStyle(el).display \u2014 a FRAME/INSTANCE id on an inline element measures its text's box, not a frame's",
   "nodes[].styles.strokeFrom / strokeAlign": "where borderWidth/borderColor were read: border, or a ring (box-shadow spread / outline) and its side (inside | outside)",
   "nodes[].styles.gapVisual": "the rendered distance between consecutive children \u2014 required for a <table> (border-spacing, not gap)",
@@ -3708,6 +3708,17 @@ function readDesignSystemStamp(root) {
   return "doc" in tokens ? { stamp: stampOf2(tokens.doc), from: tokensFile, problems } : { stamp: null, from: null, problems };
 }
 
+// design-to-code/export-shape.ts
+function screenRoots(doc) {
+  if (isScreenExport(doc)) return doc.nodes;
+  if (isLayerFile(doc)) return [doc.tree];
+  if (isIrNode(doc)) return [doc];
+  return [];
+}
+function screenExportOf(doc) {
+  return isScreenExport(doc) ? doc : null;
+}
+
 // design-to-code/resolve-screen-core.ts
 var STEM_TAIL_RE = /(?:\.[A-Za-z0-9-]+)*$/;
 function queryIds(q) {
@@ -3753,7 +3764,7 @@ function compactKeys(q) {
 }
 function resolveScreen(exportDir, query, opts) {
   const options = opts || {};
-  const rows = readExportIndex(exportDir).rows;
+  const rows = (options.index ?? readExportIndex(exportDir)).rows;
   const q = String(query || "").trim();
   const qFold = fold(q);
   const noTitles = rows.length > 0 && !rows.some((r) => r.title);
@@ -4521,17 +4532,6 @@ var describe2 = (st) => st === null ? "no status file" : st === "v1" ? "an older
 
 // design-to-code/verify-screen.ts
 import { parseArgs as parseArgs2 } from "node:util";
-
-// design-to-code/export-shape.ts
-function screenRoots(doc) {
-  if (isScreenExport(doc)) return doc.nodes;
-  if (isLayerFile(doc)) return [doc.tree];
-  if (isIrNode(doc)) return [doc];
-  return [];
-}
-function screenExportOf(doc) {
-  return isScreenExport(doc) ? doc : null;
-}
 
 // design-to-code/compare-run.ts
 import fs18 from "node:fs";
@@ -6133,16 +6133,19 @@ function applyCssTransform(t, tt) {
   return null;
 }
 var nbspTrim = (t) => t.replace(/\u00a0/g, " ").replace(/(?<![ \t])[ \t]+(?=\n)/g, "").trim();
-function sharedIndent(t) {
-  const heads = t.split("\n").filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)?.[0] ?? "");
-  let head = heads[0] ?? "";
-  for (const h of heads) while (!h.startsWith(head)) head = head.slice(0, -1);
-  return head;
-}
-var dedent = (t) => {
-  const k = sharedIndent(t).length;
-  return nbspTrim(k ? t.split("\n").map((l) => l.trim() ? l.slice(k) : "").join("\n") : t);
+var unindent = (t) => {
+  const lines = t.replace(/\u00a0/g, " ").split("\n").map((l) => l.replace(/(?<![ \t])[ \t]+$/, ""));
+  let shared = null;
+  for (const l of lines) {
+    if (!l) continue;
+    const own = l.slice(0, l.search(/[^ \t]/));
+    if (shared === null) shared = own;
+    while (!own.startsWith(shared)) shared = shared.slice(0, -1);
+  }
+  const cut = shared?.length ?? 0;
+  return lines.map((l) => l.slice(cut)).join("\n").replace(/^\n+|\n+$/g, "");
 };
+var xSeesIndent = ({ spec, tb }) => spec.x !== void 0 && num(tb?.x) && tb?.unwrapped === true && !/^\s/.test(String(spec.text));
 var HTML_WS = /[ \t\n\r\f]+/g;
 var looseCollapse = (t) => nbspTrim(t).replace(HTML_WS, " ");
 var strictCollapse = (t) => t.trim().replace(HTML_WS, " ").replace(/\u00a0/g, " ");
@@ -7394,8 +7397,7 @@ function compareCopy(cx, n) {
   const caseShown = spec.textCase !== void 0 || rt.transform !== null && rt.transform.trim().toLowerCase() !== "none";
   const renderNote = !caseShown ? void 0 : `the design renders '${w}' (stored '${designText.trim()}'${spec.textCase ? `, text case ${spec.textCase}` : ""}); the build renders '${g}' (text '${String(got.text).trim()}'${rt.transform !== null ? `, text-transform ${rt.transform}` : ", text-transform not reported"})`;
   const gc = (/\u00a0/.test(rt.want) || /\u00a0/.test(rt.have)) && rt.want !== rt.have ? gapCmp(rt.want, rt.have) : null;
-  const byX = typeof spec.x === "number" && typeof n.tb?.x === "number" && (spec.positionFrom === "renderBox" || sharedIndent(designText) === "");
-  const same = gc !== null ? gc === "same" : rt.same || byX && renderedText(designText, spec.textCase, String(got.text), got.textTransform, dedent).same;
+  const same = gc !== null ? gc === "same" : rt.same || xSeesIndent(n) && renderedText(designText, spec.textCase, String(got.text), got.textTransform, unindent).same;
   const wsR = same ? null : renderedText(designText, spec.textCase, String(got.text), got.textTransform, strictCollapse);
   const wsOnly = gc !== null ? gc === "narrower" : wsR !== null && wsR.same;
   const spaceKind = gc === null && !same && !wsOnly && renderedText(designText, spec.textCase, String(got.text), got.textTransform, spaceNorm).same;

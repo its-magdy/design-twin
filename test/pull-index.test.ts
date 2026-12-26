@@ -491,12 +491,23 @@ await group("what the review found in the merges:", () => {
 await group("a busy export:", async () => {
   const dir = tmp("busy"), lock = path.join(dir, ".write.lock");
   const other = acquireFileLock(lock);
-  let ticks = 0;
-  const timer = setInterval(() => { ticks++; }, 10);
-  setTimeout(() => other.release(), 300);
-  await OUT.whenFree(() => OUT.writeAny(dir, screenReply({ screenName: "One", nodeId: "10:1", page: "Home", pageId: "1:1", screen: { nodes: [{ id: "10:1", type: "FRAME" }] } }), undefined, { lockWaitMs: 0 }));
-  clearInterval(timer);
-  check(`the MCP server's wait does not block it (${ticks} ticks), and the write lands`, ticks > 5 && rows(dir).length === 1);
+  // No clock: the other writer lets go from this process's own event loop, once the write has been refused three times. A
+  // wait that blocks never gets there, and one that blocks only between turns is seen by its sleep: Atomics.wait or
+  // Bun.sleepSync before then is the fault itself (the lock is let go at once, so that the check fails without the 60 s limit).
+  let tries = 0, slept = 0;
+  const atomicsWait = Atomics.wait, sleepSync = Bun.sleepSync;
+  const letGo = (): void => { clearInterval(timer); Atomics.wait = atomicsWait; Bun.sleepSync = sleepSync; other.release(); };
+  const timer = setInterval(() => { if (tries >= 3) letGo(); }, 10);
+  const blocked = (): "timed-out" => { slept++; letGo(); return "timed-out"; };
+  Atomics.wait = blocked;
+  Bun.sleepSync = blocked;
+  try {
+    await OUT.whenFree(() => {
+      tries++;
+      return OUT.writeAny(dir, screenReply({ screenName: "One", nodeId: "10:1", page: "Home", pageId: "1:1", screen: { nodes: [{ id: "10:1", type: "FRAME" }] } }), undefined, { lockWaitMs: 0 });
+    });
+  } finally { letGo(); }
+  check(`the MCP server's wait does not block it (${tries} tries, ${slept} blocking sleeps), and the write lands`, tries > 3 && slept === 0 && rows(dir).length === 1);
 
   // the lock taken over while this write is under way: nothing more is written, assets included
   const svg = { id: "10:2", name: "Icon", format: "svg" as const, file: "icon.svg", text: "<svg/>" };

@@ -17670,14 +17670,14 @@
     return steps2;
   }
   function removalCount(u) {
-    let n = 0;
+    const ids = /* @__PURE__ */ new Set();
     const count2 = (x) => {
       if (x.removed) return;
-      if (keyBuilt(x, u.key)) n++;
+      if (keyBuilt(x, u.key)) ids.add(x.id);
       if (x.type !== "INSTANCE" && "children" in x) for (const c of x.children) count2(c);
     };
     for (const x of removalsOf(u)) if (inDocument(x)) count2(x);
-    return n;
+    return ids.size;
   }
   function removalsOf(u) {
     return goingOf(u.plan);

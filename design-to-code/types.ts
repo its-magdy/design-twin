@@ -930,8 +930,9 @@ export interface MeasuredStyles {
   /** when the element's own background is transparent, the ancestor (or same-box child) that paints it */
   paintedBy?: PaintedBy | null;
   tag?: string | null;
-  /** `ink`: the same for the glyphs' ink, by the first and last character's side bearings in the font drawn */
-  textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number } } | null;
+  /** `ink`: the same for the glyphs' ink, by the first and last character's side bearings in the font drawn; `unwrapped`: the page
+   *  draws each line on one line, with the spaces it starts with (absent: it does not, or that is not known) */
+  textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number }; unwrapped?: boolean } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
   fontDrawn?: FontDrawn | null;
   /** getComputedStyle(el).display */

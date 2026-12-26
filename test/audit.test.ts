@@ -1298,6 +1298,27 @@ console.log("input fields: border on an inner frame:");
   check("[sizes] measured as it shows: black under #ffffff80 is #808080 in both parts", (() => { const fills = [solid("#000000"), solid("#ffffff80")]; const r = low([part("Big", "#ffffff80", { fills }, 32), part("small", "#ffffff80", { fills })]); return r.length === 1 && Math.abs((r[0]?.ratio ?? 0) - 3.95) < 0.05; })());
   const onPhoto = codes(audit(g4([{ id: "63:1", type: "FRAME", name: "Checkout", fills: [{ type: "image" }], children: [mixed([part("Big", "#888888", {}, 32), part("small", "#888888")])] }], "Checkout"), { platform: "web" }), "contrast-manual");
   check("[sizes] on a photo, the check by eye asks the small part's 4.5:1", onPhoto.length === 1 && /needs 4\.5:1/.test(onPhoto[0]?.message ?? ""));
+  // only 700 and more is bold: Semi Bold of 18.66 to 24px is normal text (#462). #888888 on white is 3.54:1.
+  const styled = (text: string, size: number, font: Partial<Runs[number]["font"]>): Runs[number] => part(text, "#888888", { font: { size, color: "#888888", ...font } });
+  const needs = (size: number, font: Partial<Runs[number]["font"]>): number[] => codes(on({ id: "63:2", type: "TEXT", name: "Label", text: "Label", autoResize: "width_and_height", font: { size, color: "#888888", ...font } }), "low-contrast").map((f) => f.required ?? 0);
+  const normal = (font: Partial<Runs[number]["font"]>, size = 20): boolean => JSON.stringify(needs(size, font)) === "[4.5]";
+  const large = (font: Partial<Runs[number]["font"]>, size = 20): boolean => needs(size, font).length === 0;
+  for (const weight of ["Semi Bold", "SemiBold", "Semibold Italic", "Semi-Bold", "Demi Bold", "DemiBold", "Demi Bold Oblique", "Condensed Semi Bold", "Semi Bold Condensed"]) {
+    check(`[bold] 20px "${weight}" needs 4.5:1, with its number or without`, normal({ weight, weightValue: 600 }) && normal({ weight }));
+  }
+  for (const [weight, weightValue] of [["Bold", 700], ["Bold Italic", 700], ["Extra Bold", 800], ["ExtraBold Italic", 800], ["Ultra Bold", 800], ["Black", 900], ["Heavy", 900], ["Extra Black", 950], ["Condensed Bold", 700], ["Bold Condensed", 700], ["Semi Condensed Bold", 700]] as const) {
+    check(`[bold] 20px "${weight}" needs 3:1, with its number or without`, large({ weight, weightValue }) && large({ weight }));
+  }
+  check("[bold] Regular and Medium need 4.5:1, and so does a font that states no weight", normal({ weight: "Regular", weightValue: 400 }) && normal({ weight: "Medium" }) && normal({}));
+  check("[bold] a variable font goes by its number, not by the name it started from", normal({ weight: "Bold", weightValue: 650 }) && large({ weight: "Semi Bold", weightValue: 720 }) && normal({ weight: "Bold", variationSettings: { wght: 650 } }) && large({ weight: "Regular", variationSettings: { wght: 700 } }) && normal({ weight: "Bold", weightValue: 699 }));
+  check("[bold] 24px and more is large at any weight; bold counts from 18.66px", large({ weight: "Semi Bold", weightValue: 600 }, 24) && large({ weight: "Regular", weightValue: 400 }, 24) && normal({ weight: "Semi Bold", weightValue: 600 }, 23.9) && large({ weight: "Bold", weightValue: 700 }, 18.66) && normal({ weight: "Bold", weightValue: 700 }, 18.6));
+  const semi = styled("semi", 20, { weight: "Semi Bold", weightValue: 600 }), bold = styled("bold", 20, { weight: "Bold", weightValue: 700 });
+  for (const [name, runs] of [["Semi Bold then Bold", [semi, bold]], ["Bold then Semi Bold", [bold, semi]]] as const) {
+    const r = low([...runs]);
+    check(`[bold] 20px ${name}: one finding, on the Semi Bold part at 4.5:1`, r.length === 1 && r[0]?.required === 4.5 && /on the part "semi" \(normal text, #888888/.test(r[0].message) && !/also/.test(r[0].message));
+  }
+  check("[bold] …none when the Semi Bold part is only spaces", low([bold, styled(" ", 20, { weight: "Semi Bold", weightValue: 600 })]).length === 0);
+  check("[bold] …and in two colours each part goes by its own weight", low([{ ...bold, font: { ...bold.font, color: "#000000" } }, semi]).length === 1 && low([{ ...semi, font: { ...semi.font, color: "#000000" } }, bold]).length === 0);
   // a disabled variant is exempt, faded or not
   const inDisabled = (child: NodeInput) => audit(g4([{ id: "63:1", type: "FRAME", name: "Checkout", fills: [solid("#ffffff")], children: [{ id: "63:3", type: "INSTANCE", name: "Button", component: "Button", props: { State: "Disabled" }, children: [child] }] }], "Checkout"), { platform: "web" });
 

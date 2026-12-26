@@ -47,6 +47,8 @@ list of merged PRs.
 
 ### Fixed
 
+- Re-sending a design by key counts each layer it removes once. When one removed layer was moved into another while the
+  write ran, `removed` in the reply was too high. The right layers were removed. Update the Figma plugin.
 - The Stop hook's "declared nowhere" warning no longer names a colour token that is declared in a source folder called
   `design` (`src/design/theme.css`) or in a Sass, Less or Stylus file. It read only `.css` files, and skipped every folder
   with that name. Design Twin's own `design/` is still left out, and so is the one of another project in the same
@@ -57,6 +59,12 @@ list of merged PRs.
   overrides of its own keeps them there; that part needs a browser with `@scope` (Chrome 118, Safari 17.4, Firefox 146),
   and an older one shows such an alias as before. When two collections share a default mode's name, a warning says which
   attribute goes back to it. Run `tokens` again to get the fix.
+- In `tokens.css` and `theme.css`, a section in a brand mode that does not override a variable no longer keeps the
+  override of a brand section around it. It has the value it inherits from the parent collection, in the mode that
+  collection is in there. When the parent has modes too, this needs a browser with `@scope`, and an older one shows the
+  value as before. A brand that inherits a variable through more than three other brands stays as it was, with a
+  warning. Files without brand modes do not change. Run `tokens` again to get the fix. `seedTokens` reads the new files
+  back as before, but a large set with brands of brands can now pass its limit of 20,000 declarations.
 - `seedTokens` still reads those files back, but the base mode has its own name (`Light`), not `Default`. If you seeded
   an earlier `tokens.css` into a file, rename that collection's `Default` mode before you seed the new one. A token
   that one brand sets to its base value and another changes goes into the table of the one that changes it. The files
@@ -77,7 +85,10 @@ list of merged PRs.
 - On macOS, an MCP server started without `TMPDIR` (many MCP clients pass on only a few variables) now finds the
   `dtwin serve` a terminal started. When the port is in use and no daemon is found, the error now says which socket was
   looked for, and that a different `TMPDIR` or `XDG_RUNTIME_DIR` hides one.
-- The audit no longer misses two kinds of hard-to-read text:
+- The audit no longer misses three kinds of hard-to-read text:
+  - Semi Bold and Demi Bold text of 18.66 to 24px was judged as large bold text, so a contrast of 3:1 was enough. WCAG
+    counts text of that size as large only when it is bold (700 or more), so it now needs 4.5:1. A variable font goes by
+    its weight number, not by its style name. Bold and heavier text still needs 3:1.
   - A text in one colour with parts of different sizes is judged at its strictest part, not at its first. `#888888` on
     white with a 32px part and a 14px part is now reported, and the message quotes the small part.
   - A whole text painted with a gradient or an image gets "check by eye" (`contrast-manual`), as a part painted that way
@@ -101,6 +112,9 @@ list of merged PRs.
   stayed connected. Update the Figma plugin to get this.
 - `dtwin list clients` and `figma_list_clients` show the page that is open now, within about a second of switching or
   renaming it. They kept the page that was open when the plugin connected. Update the Figma plugin to get this.
+- When two plugin windows are refused, one no longer hides the other in the bridge's log. It wrote one line per 30
+  seconds for all of them, so a window that kept retrying with an old token could hide another one's refusal. The
+  limit now counts for each wrong token and each window, at most eight of either in 30 seconds.
 - `dtwin init` no longer picks a React profile for Vue, Angular, Svelte or plain Node projects. It writes `profile: null`
   and says what it saw, so build-screen asks. In a project set up earlier, correct `profile` in `design/target.json`.
 - `dtwin init --mcp` and `dtwin doctor` understand `${VAR}` in a `.mcp.json` entry. A working entry was reported as
@@ -245,6 +259,8 @@ list of merged PRs.
   brands with the same name changes. It compares such brands by key and names the one that changed, as in
   `Brand (key 1a2b3c4d…) / Sun: 5 → 6`. It also no longer lists a change when only the order of the two brands differs.
   Reports for brands with different names do not change.
+- The change report prints a token value that only one side has as `Dark: 9 → —`, not `Dark: 9 → undefined`, when a mode
+  or a brand's override was added or removed. A component or style that has no key or id shows `—` too.
 - A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
   first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
   result carries the same lines in `wrote.warnings`.
@@ -342,9 +358,8 @@ list of merged PRs.
   - Preformatted text (`pre`, `pre-wrap`, `break-spaces`) that starts with spaces, alone or beside an icon, is measured from
     its letters, as the design's ink is. The spaces gave it a wrong width and x. A design text that itself starts with
     spaces is compared at its letters too, so a build with another indentation is now reported by its x. Run `--expect`
-    again to get it.
-  - Preformatted text whose lines all start with the same spaces no longer gets a `text` row when its letters are where the
-    design has them.
+    again to get it. Lines that the page starts with the same spaces are the same text as the design's lines
+    without them: their x is compared.
   - Of several solid fills, the colour they show together is expected, not the bottom one. Run `--expect` again to get it.
   - An icon's colour is no longer read from a shape inside its `<mask>` or `<clipPath>`.
   - A stroke or fill the design has fully transparent (`#00000000`) matches a transparent one on the page.
@@ -393,6 +408,10 @@ list of merged PRs.
   pull that was stopped, or an earlier copy of the file put back). When the page's own index is dated later, every
   command that looks a screen up uses it, and `verify-build` says that the plan names the old file. Prototype flow starts
   follow the same rule, and when a page was renamed, the pull dates decide, not the files' times.
+- `resolve-screen` warns when the newest export of a screen is indexed but its file is missing or cannot be read. It
+  printed an older export, or the path of the missing file, without a word, so a screen could be built from an old
+  design. The warning is on stderr and names the file and the `dtwin pull` that brings it back. The printed row and the
+  exit code are as before.
 - `verify-screen --compare` run from the wrong folder no longer adds a note about `mapModule` paths that are fine in the
   right one.
 - The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types

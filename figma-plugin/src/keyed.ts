@@ -618,17 +618,18 @@ export async function keyedImpact(ops: readonly WriteOp[], bound: ReadonlyMap<nu
 }
 
 /** How many nodes of the result the removals take: the removed ones and what this key built below them, as the file
- *  is now (an instance is one node). */
+ *  is now (an instance is one node). Each counts once, by id: one of them can be inside another by now, moved
+ *  there since the update was planned (#348). */
 export function removalCount(u: KeyedUpdate): number {
-  let n = 0;
+  const ids = new Set<string>();
   const count = (x: SceneNode): void => {
     if (x.removed) return;
-    if (keyBuilt(x, u.key)) n++;
+    if (keyBuilt(x, u.key)) ids.add(x.id);
     if (x.type !== "INSTANCE" && "children" in x) for (const c of x.children) count(c);
   };
   // One out of the document already is not removed by the update (writes.ts), so it is not counted.
   for (const x of removalsOf(u)) if (inDocument(x)) count(x);
-  return n;
+  return ids.size;
 }
 
 /** The nodes an update removes once its batch has landed: the ones the new spec dropped, and the ones built anew. */

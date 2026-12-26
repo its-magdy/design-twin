@@ -719,11 +719,17 @@ function noteRaw(ac: AuditCtx, hex: unknown, node: IrNode): void {
 // How a contrast finding says that layer opacity is part of its number.
 const atOpacity = (o: number): string => (o < 1 ? ` at ${Math.max(1, Math.round(o * 100))}% layer opacity` : "");
 
+/** Whether text in this font is bold (700 or more): by its number when it states one (Figma's, or a variable font's `wght`
+ *  axis), else by its style name, where a "Semi Bold" or "Demi Bold" is not. */
+function isBold(f: FontSpec): boolean {
+  const weight = f.weightValue ?? f.variationSettings?.wght;
+  return typeof weight === "number" ? weight >= 700 : /(?<!(?:semi|demi)[\s_-]*)bold|black|heavy/i.test(f.weight || "");
+}
+
 /** The contrast WCAG AA asks of text in this font: 3:1 when large (24px, or 18.66px bold), else 4.5:1. */
 function contrastNeed(f: FontSpec): number {
   const size = typeof f.size === "number" ? f.size : null;
-  const bold = (f.weightValue || 0) >= 700 || /bold|black|heavy/i.test(f.weight || "");
-  return size != null && (size >= 24 || (size >= 18.66 && bold)) ? 3 : 4.5;
+  return size != null && (size >= 24 || (size >= 18.66 && isBold(f))) ? 3 : 4.5;
 }
 
 /** The parts of a text to judge the contrast of. In several colours: each that shows. In one paint: the one that needs the

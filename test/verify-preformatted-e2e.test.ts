@@ -42,13 +42,28 @@ const CASES: Record<string, Case> = {
   tab: { text: "one", at: 48, left: 0, css: "white-space:pre;tab-size:4", html: "\tone", wrong: { css: "white-space:pre;tab-size:2", rows: ["x 48→24"] } },
   icon: { text: "one", at: 44, left: 0, css: "white-space:pre", html: `${SVG}  one`, wrong: { html: `${SVG}    one`, rows: ["x 44→68"] } },
   lines: { text: "one\ntwelve", at: 24, left: 0, css: "white-space:pre", html: "  one\n  twelve", wrong: { html: "   one\n   twelve", rows: ["x 24→36"] } },
+  // …in a box of a fixed width, which the page draws with a padding, a <br>
+  linesFixed: { text: "one\ntwelve", at: 24, fixed: 120, left: 0, css: "white-space:pre-wrap;width:144px", html: "  one\n  twelve", wrong: { html: "   one\n   twelve", rows: ["x 24→36"] } },
+  linesPadded: { text: "one\ntwelve", at: 40, fixed: 120, left: 0, css: "white-space:pre;width:144px;padding:0 16px", html: "  one\n  twelve", wrong: { html: "   one\n   twelve", rows: ["x 40→52"] } },
+  linesBr: { text: "one\ntwelve", at: 24, left: 0, css: "white-space:pre", html: "  one<br>  twelve", wrong: { html: "   one<br>   twelve", rows: ["x 24→36"] } },
+  // …the wrong page wraps a line, so the next one starts at the edge and only the `text` row tells: also with a fixed height, a
+  // clamp, and in a width that hugs the design's
+  linesWrapped: { text: "aaaa-bbbbb-cccc\ndd", at: 0, fixed: 120, more: { box: { x: FRAME.x, y: 0, w: 120, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 118, h: 54 } }, left: 0, css: "white-space:pre-wrap;width:120px", html: "aaaa-bbbbb-cccc\ndd", wrong: { html: "  aaaa-bbbbb-cccc\n  dd", rows: ["text"] } },
+  linesHeight: { text: "aaaa bbbbb\naaaaaaaa", at: 0, fixed: 120, left: 0, css: "white-space:pre-wrap;width:120px;height:40px", html: "aaaa bbbbb\naaaaaaaa", wrong: { html: "  aaaa bbbbb\n  aaaaaaaa", rows: ["text"] } },
+  linesClamped: { text: "aaaa bbbbb\naaaaaaaa", at: 0, fixed: 120, left: 0, css: "white-space:pre-wrap;width:120px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden", html: "aaaa bbbbb\naaaaaaaa", wrong: { html: "  aaaa bbbbb\n  aaaaaaaa", rows: ["text"] } },
+  linesPushed: { text: "aaaaaaaaaa\nbb", at: 0, fixed: 120, left: 0, css: "white-space:pre-wrap;width:120px", html: "aaaaaaaaaa\nbb", wrong: { html: "  aaaaaaaaaa\n  bb", rows: ["text"] } },
+  linesHug: { text: "aaaa bbbb cc\ndddddddddd", at: 0, left: 0, css: "white-space:pre-wrap;width:144px", html: "aaaa bbbb cc\ndddddddddd", wrong: { html: "  aaaa bbbb cc\n  dddddddddd", rows: ["text"] } },
+  // …the second line is in an element of its own, further in
+  linesSplit: { text: "one\ntwo", at: 24, left: 0, css: "white-space:pre", html: "  one\n  two", wrong: { html: "<span>  one\n</span><span style='margin-left:40px'>  two</span>", rows: ["text"] } },
+  // …the design is indented, and wraps a line itself
+  designWraps: { text: "  aaaa bbbbb\n  aaaaaaaa", at: 0, fixed: 120, more: { box: { x: FRAME.x, y: 0, w: 120, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 118, h: 54 } }, left: 0, css: "white-space:pre-wrap;width:120px", html: "  aaaa bbbbb\n  aaaaaaaa", wrong: { html: "aaaa bbbbb\naaaaaaaa", rows: ["text"] } },
   // the design holds the spaces too, in a box that hugs them or not
   hug: { text: "    one", at: 10, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "      one", rows: ["x 59→82"] } },
   fixed: { text: "    one", at: 10, fixed: 300, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "  one", rows: ["x 59→34"] } },
   // …which the page draws with a padding, or loses (white space that collapses)
   padded: { text: "    one", at: 10, left: 10, css: "padding-left:48px", html: "one", wrong: { css: "", html: "    one", rows: ["x 59→10"] } },
   // …the least indented line is not the first
-  block: { text: "    one\n  twelve", at: 0, left: 0, css: "white-space:pre", html: "    one\n  twelve", wrong: { html: "      one\n    twelve", rows: ["x 25→48"] } },
+  block: { text: "    one\n  twelve", at: 0, left: 0, css: "white-space:pre", html: "    one\n  twelve", wrong: { html: "      one\n    twelve", rows: ["x 25→48", "text"] } },
   // …with a shadow: the render bounds are not the letters', so the box is compared, spaces and all
   shadow: { text: "    one", at: 10, more: { effects: [{ type: "drop_shadow", color: "#00000080", offset: { x: 0, y: 4 }, radius: 20 }] }, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "      one", rows: ["width 84→108"] } },
   // …a stroke or an underline is in the render bounds too
@@ -59,7 +74,7 @@ const CASES: Record<string, Case> = {
   // …and spaces after the letters, which the ink does not have either
   bothEnds: { text: "  one  ", at: 10, left: 10, css: "white-space:pre", html: "  one  ", wrong: { html: "    one  ", rows: ["x 35→58"] } },
   nbsp: { text: "\u00a0one\u00a0", at: 10, left: 10, css: "", html: "&nbsp;one&nbsp;", wrong: { html: "one", rows: ["x 23→10"] } },
-  // only a later line is indented: its box, spaces and all, wherever the lines are aligned
+  // only a later line is indented: its box, spaces and all, wherever the lines are aligned (the wrong page's `text` row is not looked at here)
   centred: { text: "one\n    ab", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96"] } },
   toRight: { text: "one\n    ab", at: 0, align: "right", left: 0, css: "white-space:pre;text-align:right", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96"] } },
   trailing: { text: "one", at: 0, fixed: 300, left: 0, css: "", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
@@ -126,7 +141,7 @@ const judge = async (v: string): Promise<Judged | number> => {
   const rows = new Map<string, string[]>();
   for (const d of list(r?.deltas)) {
     const field = String(d.field).replace(/ \(.*/, ""), id = String(d.nodeId);
-    if ((field === "text" && ["centred", "toRight", "nbsp"].some((n) => id === idOf(n))) || (id === idOf("stroked") && field.startsWith("border"))) continue;
+    if ((field === "text" && ["centred", "toRight", "nbsp", "underlinedPart"].some((n) => id === idOf(n))) || (id === idOf("stroked") && field.startsWith("border"))) continue;
     rows.set(id, [...(rows.get(id) ?? []), field === "x" || field === "width" ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
   }
   return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
