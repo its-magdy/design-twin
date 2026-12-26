@@ -364,6 +364,9 @@ export interface MeasureItem {
   colourOf?: string;
   /** the spec's x or width is the design's ink: the text's own ink is measured too (textBox.ink) */
   inkSpec?: boolean;
+  /** a line of the design's text starts with white space: "ink", its x and width are its letters' (no white space at either
+   *  end of a line); "box", they are its text box's, that white space included */
+  indentSpec?: "ink" | "box";
 }
 export interface MeasureInput {
   /** the frame root's rect, PAGE coordinates — x/y/textBox are reported relative to it */
@@ -561,25 +564,52 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         // over the owner's OWN text nodes only — a Range over the whole element spans its icon children too
         // (<button><svg/>Filter</button> read 50.9 wide for a 28.9 label)
         let left = Infinity, right = -Infinity, words = "";
+        // The white space a line starts with is drawn in preformatted text, and is no part of its letters: a Range from the
+        // first letter of each line leaves it out, as the design's ink does. White space that collapses is measured as it is.
+        const collapse = (typoCs.getPropertyValue("white-space-collapse").trim() || typoCs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
+        const letters = item.indentSpec === "ink" || (item.indentSpec === undefined && /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse));
+        /** where each line measured from its first letter starts, and that letter */
+        const starts: Array<{ x: number; ch: string }> = [];
+        // Each line measured from its first letter is drawn on one line, with the spaces before it: the page wraps none (what
+        // wraps goes on at the edge, so `left` would not be where the line's letters start). Said only of text a <br> alone
+        // divides: a line that goes on in another text node or element is not looked at whole.
+        let unwrapped = !own.mixed, lineEnd = true;
+        for (const n of Array.from(typo.childNodes)) {
+          if (n.nodeType === 3 && (n.nodeValue || "").trim()) { if (!lineEnd) unwrapped = false; lineEnd = false; }
+          else if (n.nodeType === 1) { if ((n as PageElement).tagName.toLowerCase() === "br") lineEnd = true; else unwrapped = false; }
+        }
         for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
-          if (n.nodeType !== 3 || !(n.nodeValue || "").trim()) continue;
-          const range = document.createRange(); range.selectNodeContents(n);
-          const rr = pageRect(range.getBoundingClientRect());
-          if (rr.w <= 0) continue;
-          left = Math.min(left, rr.x); right = Math.max(right, rr.x + rr.w); words += n.nodeValue || "";
+          const v = n.nodeValue || "";
+          if (n.nodeType !== 3 || !v.trim()) continue;
+          const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
+          for (const line of indented ? v.matchAll(item.indentSpec === "ink" ? /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g) : [null]) {
+            const range = document.createRange();
+            if (line) { range.setStart(n, line.index); range.setEnd(n, line.index + line[0].length); }
+            else range.selectNodeContents(n);
+            const rr = pageRect(range.getBoundingClientRect());
+            if (rr.w <= 0) continue;
+            left = Math.min(left, rr.x); right = Math.max(right, rr.x + rr.w);
+            if (line) range.setStart(n, Math.max(v.lastIndexOf("\n", line.index), v.lastIndexOf("\r", line.index)) + 1);
+            if (!line || new Set(Array.from(range.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size > 1) unwrapped = false;
+            if (line) starts.push({ x: rr.x, ch: Array.from(line[0])[0] ?? "" });
+          }
+          words += v;
         }
         if (Number.isFinite(left)) {
           // where the ink starts and ends: the first and the last character's side bearings, in the font the text is drawn in
-          const tt = typoCs.getPropertyValue("text-transform").trim(), up = words.trim(), chars = Array.from(tt === "uppercase" ? up.toUpperCase() : tt === "lowercase" ? up.toLowerCase() : up);
+          const tt = typoCs.getPropertyValue("text-transform").trim(), cased = (t: string): string => (tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t), chars = Array.from(cased(words.trim()));
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
           let ink: { x: number; w: number } | undefined;
           if (pen) {
             pen.font = typoCs.getPropertyValue("font");
-            const a = pen.measureText(chars[0] ?? ""), z = pen.measureText(chars[chars.length - 1] ?? "");
-            const start = -(a.actualBoundingBoxLeft ?? 0), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            const bearing = (ch: string): number => -(pen.measureText(ch).actualBoundingBoxLeft ?? 0);
+            const z = pen.measureText(chars[chars.length - 1] ?? ""), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            // (lines measured from their first letter: the leftmost one's letter, which need not be the text's first)
+            const edge = starts.filter((l) => l.x - left < 0.5).map((l) => l.ch);
+            const start = edge.length ? Math.min(...[...new Set(edge)].map((ch) => bearing(Array.from(cased(ch))[0] ?? ""))) : bearing(chars[0] ?? "");
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop) };
           }
-          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}) };
+          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}) };
         }
         else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";

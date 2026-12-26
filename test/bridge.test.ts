@@ -2912,6 +2912,8 @@ void (async () => {
     ok("[port-in-use] Windows: the same, plus that a daemon under another token is out of `dtwin --stop`'s reach",
       win.startsWith("[bridge] port 8787 is already in use — another dtwin bridge or MCP server is running. Stop it first, or set FIGMA_BRIDGE_PORT to one of the other allowed ports (8788, 8789) — the plugin walks all three. ")
       && /started under a different bridge token cannot be found by this one/.test(win) && /`dtwin --stop` does not reach it/.test(win));
+    ok("[port-in-use] POSIX: where this process looked for a daemon comes last, when it is known",
+      core.portInUseMessage(8787, "darwin", null, "Looked there.") === posix + " Looked there.");
   }
 
   // Everything below drives the POSIX daemon socket directly: socket FILES (a stale one, the one removed on

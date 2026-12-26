@@ -11,6 +11,11 @@ import { DTWIN, startChild, startMcp } from "./children.ts";
 import { fakePlugin } from "./fake-plugin.ts";
 import * as daemon from "../bridge/src/daemon.ts";
 import { addressAt } from "./bridge-settings.ts";
+import { execFileSync } from "node:child_process";
+import { createBridge } from "../bridge/src/server-core.ts";
+import { daemonSide } from "../bridge/src/bridge-holder.ts";
+import { settingsAt, tokenOf } from "./bridge-settings.ts";
+import { servedBridge } from "../bridge/src/route.ts";
 import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
 import { check, report } from "./assert.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -81,6 +86,59 @@ void (async () => {
   await until(() => b.code !== undefined);
   await sleep(300);
 
+  // Two sessions started at the same moment (#290): one holds the port, the other shares it. Both answer.
+  const pair = [start(), start()];
+  for (const s of pair) {
+    s.send(init);
+    s.send({ method: "notifications/initialized" });
+    s.send({ id: 2, method: "tools/call", params: { name: "figma_list_clients", arguments: {} } });
+  }
+  const pairUp = await until(() => pair.every((s) => s.reply(2)), 20_000);
+  check("two sessions started together both answer their first call",
+    pairUp && pair.every((s) => /Nothing connected/.test(s.reply(2) ?? "") && !/"isError":true/.test(s.reply(2) ?? "")));
+  check("…one with the bridge, the other sharing it, and neither says the port is in use",
+    pair.filter((s) => /Bridge listening on/.test(s.err)).length === 1 && pair.filter((s) => /Sharing the bridge already running/.test(s.err)).length === 1 &&
+    pair.every((s) => !/already in use/.test(s.err)));
+  for (const s of pair) s.proc.kill();
+  await until(() => pair.every((s) => s.code !== undefined));
+  await sleep(300);
+
+  // The same moment, held open: the port is taken, and its socket comes up only once the session has found it held.
+  const early = settingsAt(8789, { token: tokenOf(env.FIGMA_BRIDGE_TOKEN) });
+  const first = createBridge(early);
+  await first.listening;
+  const late = start();
+  late.send(init);
+  late.send({ method: "notifications/initialized" });
+  late.send({ id: 2, method: "tools/call", params: { name: "figma_list_clients", arguments: {} } });
+  check("a session that finds the port held and no socket yet says it is looking again", await until(() => /looking again/.test(late.err) || late.reply(2)) && !late.reply(2));
+  const h = await daemonSide(early).serve(servedBridge(first, () => first.close()), { idleMs: 0, signals: false, log: () => {} });
+  check("…and shares the bridge once its socket is up", await until(() => late.reply(2)) && !/"isError":true/.test(late.reply(2) ?? "") && /Sharing the bridge already running/.test(late.err));
+  late.proc.kill();
+  await until(() => late.code !== undefined);
+  h.shutdown();
+  await sleep(300);
+
+  // macOS: a daemon under the user's own temp directory, a session started without TMPDIR (many MCP clients pass only a
+  // few variables on). It looked under /tmp, found nothing, and could not take the port either.
+  if (process.platform === "darwin") {
+    const own = execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim();
+    const plain: NodeJS.ProcessEnv = { ...env };
+    for (const k of ["TMPDIR", "TMP", "TEMP", "XDG_RUNTIME_DIR"]) delete plain[k];
+    const dm = startChild([DTWIN, "serve"], { env: { ...plain, TMPDIR: own } });
+    await dm.waitFor(/daemon listening/, 20_000, { stream: "stderr" });
+    const n = start(plain);
+    n.send(init);
+    n.send({ method: "notifications/initialized" });
+    n.send({ id: 2, method: "tools/call", params: { name: "figma_list_clients", arguments: {} } });
+    check("macOS: a session started without TMPDIR finds the daemon a terminal started",
+      await until(() => n.reply(2)) && !/"isError":true/.test(n.reply(2) ?? "") && /Sharing the bridge already running/.test(n.err));
+    n.proc.kill();
+    dm.kill();
+    await until(() => n.code !== undefined && dm.exit());
+    await sleep(300);
+  }
+
   // Concurrent first calls. holder() resolves once, not per call: otherwise main()'s startup resolution and two
   // tool calls sent in the same stdin write would each see no daemon and each call createBridge(), and the
   // second bind would hit EADDRINUSE. To hold that window open deterministically, a MUTE listener sits on
@@ -144,9 +202,16 @@ void (async () => {
   d.send(init);
   await until(() => d.reply(1));
   d.send({ method: "notifications/initialized" });
+  const asked = performance.now();
   d.send({ id: 2, method: "tools/call", params: { name: "figma_list_clients", arguments: {} } });
   check("a held port is a TOOL error naming the port, not a dead MCP server",
     await until(() => d.reply(2)) && /"isError":true/.test(d.reply(2) ?? "") && /already in use/.test(d.reply(2) ?? "") && d.code === undefined);
+  // 3 s of looking for a session that is just starting (SHARE_WAIT_MS), and no more.
+  check(`…within the short wait (${Math.round(performance.now() - asked)} ms)`, performance.now() - asked < 7000);
+  if (uid !== undefined) {
+    check("…saying where it looked for a daemon and that TMPDIR decides it",
+      /looks for a running daemon only at [^ ]*designtwin-8789\.sock/.test(d.reply(2) ?? "") && /different TMPDIR or XDG_RUNTIME_DIR listens somewhere else/.test(d.reply(2) ?? ""));
+  }
   d.proc.kill();
   await until(() => d.code !== undefined);
   // The same held port with a socket of ours at the location an earlier build's daemon used

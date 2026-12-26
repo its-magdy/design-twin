@@ -62,12 +62,21 @@ list of merged PRs.
   that one brand sets to its base value and another changes goes into the table of the one that changes it. The files
   are longer, so a very large one with many brands can pass the 20,000 declarations a seed reads. CSS you wrote
   yourself is read as before.
+- The plugin window no longer offers Cancel while an agent's edits are being applied. A write cannot be stopped partway,
+  and clicking it made the window say "Export cancelled — nothing was delivered." although the edits were in the file.
+  The window now keeps saying what the write did. Update the Figma plugin.
 - Clicking Cancel in the plugin window just as an export ends no longer stops the next one waiting. The click now names
   the run the window was showing, and is refused if that run has ended.
 - A `dtwin serve` that is busy for more than 1.5 seconds no longer counts as stopped. `dtwin --stop` said "no daemon is
   running" and exited 0 while it ran on, and other commands tried to open a bridge of their own on its port. They now
   wait up to 10 seconds for its answer. If none comes, `--stop`, `--serve` and `--daemon-status` say so and exit 1, and
   `dtwin doctor` no longer reports "none running".
+- Two Claude Code sessions that start at the same moment no longer collide with "port in use". The one that finds the
+  port taken looks for the other's bridge for up to 3 seconds and shares it. A port held by another program is still an
+  error.
+- On macOS, an MCP server started without `TMPDIR` (many MCP clients pass on only a few variables) now finds the
+  `dtwin serve` a terminal started. When the port is in use and no daemon is found, the error now says which socket was
+  looked for, and that a different `TMPDIR` or `XDG_RUNTIME_DIR` hides one.
 - The audit no longer misses two kinds of hard-to-read text:
   - A text in one colour with parts of different sizes is judged at its strictest part, not at its first. `#888888` on
     white with a 32px part and a 14px part is now reported, and the message quotes the small part.
@@ -90,6 +99,8 @@ list of merged PRs.
 - A file renamed while its plugin is connected goes by its new name within about a second, in `dtwin list clients`,
   `--client`, pasted links and messages. `dtwin serve` and the MCP server kept the old name for as long as the plugin
   stayed connected. Update the Figma plugin to get this.
+- `dtwin list clients` and `figma_list_clients` show the page that is open now, within about a second of switching or
+  renaming it. They kept the page that was open when the plugin connected. Update the Figma plugin to get this.
 - `dtwin init` no longer picks a React profile for Vue, Angular, Svelte or plain Node projects. It writes `profile: null`
   and says what it saw, so build-screen asks. In a project set up earlier, correct `profile` in `design/target.json`.
 - `dtwin init --mcp` and `dtwin doctor` understand `${VAR}` in a `.mcp.json` entry. A working entry was reported as
@@ -328,6 +339,11 @@ list of merged PRs.
   - A table line is compared as one line also when the page or the design puts it on the row. A row border the design does
     not have is a finding, and so is one in a table with separate borders, where a row border is never drawn.
   - The start and width of a large title are compared with its letters' ink, not only its text box.
+  - Preformatted text (`pre`, `pre-wrap`, `break-spaces`) that starts with spaces, alone or beside an icon, is measured from
+    its letters, as the design's ink is. The spaces gave it a wrong width and x. A design text that itself starts with
+    spaces is compared at its letters too, so a build with another indentation is now reported by its x. Run `--expect`
+    again to get it. Lines that the page starts with the same spaces are the same text as the design's lines
+    without them: their x is compared.
   - Of several solid fills, the colour they show together is expected, not the bottom one. Run `--expect` again to get it.
   - An icon's colour is no longer read from a shape inside its `<mask>` or `<clipPath>`.
   - A stroke or fill the design has fully transparent (`#00000000`) matches a transparent one on the page.
@@ -396,6 +412,8 @@ list of merged PRs.
   - The layers inside an icon frame with no width or no height are no longer listed as removed, or as added, when one of
     the two pulls used `--no-assets`: that pull left them out. The same goes for a boolean group with no visible paint.
     Update the Figma plugin; the first diff against an older `--no-assets` pull still lists them as added.
+  - The same goes for the layers inside an icon frame at 0% opacity (one that fades in on hover, say), or inside a layer
+    at 0%: a `--no-assets` pull now has them, as a normal pull does. Icons that show, and hidden ones, are as they were.
 - `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - `variables.json` has one `hygiene` line for how many of its variables come from a published library, with the count of

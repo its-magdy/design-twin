@@ -55,6 +55,12 @@ export const NAMED_CLIENT_WAIT_MS = 15000;
 // fire at once — or, re-armed, spin. Every wait or guard built from a caller's number stays within it.
 export const MAX_TIMER_MS = 2147483647;
 
+// Two MCP servers that start together (bridge-holder.ts): one takes the port and publishes its bridge on the daemon
+// socket a moment later. The other, finding the port held and no socket yet, looks again every SHARE_POLL_MS until this
+// long after its first look, then reports the port as in use. Short: the holder may be a program that never shares.
+export const SHARE_WAIT_MS = 3000;
+export const SHARE_POLL_MS = 100;
+
 // How often a process that holds the bridge checks that its token is still the saved one (bridge-holder.ts): after a
 // `dtwin token rotate` / `forget` that could not reach it over the daemon socket, plugins let in with the old token
 // stay connected for at most this long. One small file read per tick.

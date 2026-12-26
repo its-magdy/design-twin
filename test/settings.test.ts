@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { check, report } from "./assert.ts";
 import { bunSync } from "./children.ts";
 import {
-  commitToken, daemonAddressOf, daemonTokenOf, humanMs, idleMsFromEnv, readSettings, refreshToken, SavedTokenError, tokenOverridden, tokenRevoked, tokenSetting,
+  commitToken, daemonAddressOf, daemonPlaceNote, daemonTokenOf, hostTmpdir, humanMs, idleMsFromEnv, readSettings, refreshToken, SavedTokenError, tokenOverridden, tokenRevoked, tokenSetting,
 } from "../bridge/src/settings.ts";
 import { commit, fingerprint, writeFirst } from "../bridge/src/token-store.ts";
 import { pipeName } from "../bridge/src/daemon-auth.ts";
@@ -181,6 +181,35 @@ console.log("\nlimits:");
   const x = readSettings({ env: { XDG_RUNTIME_DIR: "/run/user/1000" } });
   check("readSettings carries XDG_RUNTIME_DIR, the one place the daemon's socket directory is read from the environment",
     x.ok && x.settings.runtimeDir === "/run/user/1000");
+}
+
+console.log("\nwhere the daemon is looked for:");
+{
+  const own = () => "/var/folders/ab/cd/T/";
+  const none = () => "";
+  check("macOS without TMPDIR: the user's own temp directory, as the system names it", hostTmpdir({}, "darwin", own) === own() && hostTmpdir({ TMPDIR: "" }, "darwin", own) === own());
+  check("…with TMPDIR (or TMP / TEMP) set, or no answer from the system: os.tmpdir()",
+    [{ TMPDIR: "/x" }, { TMP: "/x" }, { TEMP: "/x" }].every((e) => hostTmpdir(e, "darwin", own) === os.tmpdir()) && hostTmpdir({}, "darwin", none) === os.tmpdir());
+  check("elsewhere: os.tmpdir(), and the system is not asked", hostTmpdir({}, "linux", () => { throw new Error("asked"); }) === os.tmpdir());
+
+  const r = readSettings({ env: {} });
+  if (!r.ok) throw new Error(r.problem);
+  const uid = process.getuid?.() ?? 1000;
+  const linux = { platform: "linux" as const, uid, tmpdir: dir };
+  const note = daemonPlaceNote(r.settings, 8788, {}, linux) ?? "";
+  check("daemonPlaceNote names the socket it looked at, the two variables that move it, and which are not set here",
+    note.includes(path.join(dir, `designtwin-${uid}`, "designtwin-8788.sock")) && /different TMPDIR or XDG_RUNTIME_DIR listens somewhere else/.test(note) && /\(TMPDIR and XDG_RUNTIME_DIR are not set here\)/.test(note));
+  check("…only TMPDIR on macOS, and neither when both are set",
+    /\(TMPDIR is not set here\)/.test(daemonPlaceNote(r.settings, 8788, {}, { ...linux, platform: "darwin", tmpdir: "/tmp/x" }) ?? "") &&
+    !/not set here/.test(daemonPlaceNote({ ...r.settings, runtimeDir: "/run/user/1" }, 8788, { TMPDIR: dir }, linux) ?? "not set here"));
+  if (process.getuid) {
+    const open = path.join(dir, `designtwin-${uid}`);
+    fs.mkdirSync(open);
+    fs.chmodSync(open, 0o777);
+    check("…a socket folder open to others is named as the reason instead, and left alone",
+      /No running daemon could be looked up: refusing to use .*its mode is 0777/.test(daemonPlaceNote(r.settings, 8788, {}, linux) ?? "") && (fs.statSync(open).mode & 0o777) === 0o777);
+  }
+  check("…nothing for a Windows pipe", daemonPlaceNote({ ...r.settings, token: { ok: true, resolved: { token: "t", source: "env", path: null, created: false } } }, 8788, {}, { platform: "win32", uid: undefined, tmpdir: dir }) === null);
 }
 
 console.log("\nno load-time effects:");

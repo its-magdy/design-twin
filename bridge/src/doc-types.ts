@@ -691,7 +691,7 @@ export interface Manifest {
   assetsFailed: number;
   /** nodes that would have exported an asset but were skipped via --no-assets */
   assetsSkipped: number;
-  /** vector/icon nodes with no visible paint — nothing to render, never attempted, never a failure */
+  /** vector/icon nodes with no visible paint or at 0% opacity — nothing to render, never a failure */
   assetsSkippedInvisible: number;
   /** real export failures RECOVERED as inline path geometry (assets.ts geometryOf) */
   assetsGeometry: number;

@@ -21,23 +21,19 @@
 //             connection of its own, which the daemon answers itself: its plugins and other clients see nothing.
 //
 // doctor.run takes an observer as a dependency (a suite passes a fake) and only words what it says.
-import net from "node:net";
-import http from "node:http";
 import type { DaemonStatusView } from "./daemon.ts";
 import type { BridgeSettings } from "./settings.ts";
 import { daemonSide, openBridge } from "./bridge-holder.ts";
 import { SilentHolderError } from "./daemon.ts";
 import { errMsg } from "./errmsg.ts";
+import { probePort } from "./port-probe.ts";
+import type { PortProbe } from "./port-probe.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
 import type { Bridge, ClientRow } from "./server-core.ts";
 
-/** probePort()'s answer: the port free, or what kind of thing holds it. */
-export interface PortProbe {
-  free: boolean;
-  holder?: "websocket" | "http" | "unknown";
-  detail?: string;
-}
+export { probePort } from "./port-probe.ts";
+export type { PortProbe } from "./port-probe.ts";
 
 /** Who holds the bridge. `port` is the probe of the settings' port; `refused` is why the daemon socket's location
  *  cannot be used (daemon.sockProblem) — then no daemon was looked up there. `silent`: something holds the daemon
@@ -138,24 +134,6 @@ export async function awaitDaemonPlugin(
     else nameBy ??= clock.now() + NAME_GRACE_MS;
     if (clock.now() >= (nameBy ?? end)) return { status };
   }
-}
-
-// Is the port free, and if not, what kind of thing holds it? Binds 127.0.0.1 as the bridge does, then lets go at once.
-// (The bridge takes [::1] too; a program holding only that is the watch's bind error, which says so.) Never opens a WebSocket — see the header.
-export function probePort(port: number): Promise<PortProbe> {
-  return new Promise<PortProbe>((resolve) => {
-    const srv = net.createServer();
-    srv.once("error", (e: NodeJS.ErrnoException) => {
-      if (e.code !== "EADDRINUSE") return resolve({ free: false, holder: "unknown", detail: errMsg(e) });
-      const req = http.get({ host: "127.0.0.1", port, path: "/", timeout: 1500 }, (res) => {
-        res.destroy(); // the status is all that is read: a body that never ends must not keep doctor from exiting
-        resolve(res.statusCode === 426 ? { free: false, holder: "websocket" } : { free: false, holder: "http", detail: `an HTTP server, answered ${res.statusCode}` });
-      });
-      req.on("timeout", () => req.destroy(new Error("no HTTP answer")));
-      req.on("error", (err) => resolve({ free: false, holder: "unknown", detail: "not an HTTP server: " + errMsg(err) }));
-    });
-    srv.listen(port, "127.0.0.1", () => srv.close(() => resolve({ free: true })));
-  });
 }
 
 // Open a real bridge on the (free) port and see whether a plugin shows up. The plugin retries every second, one of
