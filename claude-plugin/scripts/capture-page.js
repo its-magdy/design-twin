@@ -1354,9 +1354,8 @@ function walkCapture(input) {
         const box = rangeBox(nodes, cs, start);
         if (box) {
           const cutAt = cutAfter(e);
-          const wrapped = softWraps(nodes, cs, start), found = wrapped && box.lines > 1 && cutAt === null ? roomOf(e, nodes, box.rect, null) : null;
-          const room = found && !fitsMore(nodes, cs, start, null, found.w, false) ? found : null;
-          el.text = { rect: box.rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, mixed: e.children.length > 0 && mixedIn(e), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
+          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null) : { rect: box.rect, room: void 0 };
+          el.text = { rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, mixed: e.children.length > 0 && mixedIn(e), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
@@ -1453,23 +1452,37 @@ function walkCapture(input) {
     nodes.some((n) => read(n, style));
     return { starts, back };
   };
-  const fitsMore = (nodes, style, start, to, width, partly) => {
-    const range = document.createRange();
-    let on = !start, left = 0, words = 0, spaced = true, judged = false, more = false, line = null;
-    let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3;
+  const filled = (nodes, style, start, to, partly) => {
+    const range = document.createRange(), rtl = style.getPropertyValue("direction").trim() === "rtl";
+    let on = !start, words = 0, spaced = true, ended = false, less = Infinity, right = -Infinity;
+    let line = null;
+    let before = null, pad = 0;
+    let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3, gap = 1;
+    const wordEnds = () => {
+      if (before !== null && line) less = Math.min(less, before + line.r - line.l + pad);
+      before = null;
+    };
+    const lineEnds = () => {
+      wordEnds();
+      line = null;
+      ended = true;
+      spaced = true;
+      pad = 0;
+    };
     const read = (n, s) => {
       if (n.nodeType === 3) {
-        const v = n.nodeValue || "", { breaks } = dt.whiteSpace(s);
+        const v = n.nodeValue || "", { breaks, spaces } = dt.whiteSpace(s), parts = !/^pre$|nowrap/.test(s.getPropertyValue("white-space").trim());
         const from = start && n === start.node ? start.offset : 0, end = to && n === to.node ? to.offset : v.length;
         if (start && n === start.node) on = true;
         if (!on) return false;
-        for (const m of v.slice(from, end).matchAll(/\s+|\S+/g)) {
+        for (const m of v.slice(from, end).matchAll(/[ \t\n\r\f]+|[^ \t\n\r\f]+/g)) {
           const at2 = from + (m.index || 0);
-          if (!m[0].trim()) {
-            spaced = true;
-            if (breaks && m[0].includes("\n")) {
-              line = null;
-              judged = true;
+          if (/^[ \t\n\r\f]/.test(m[0])) {
+            if (breaks && m[0].includes("\n")) lineEnds();
+            else if (parts) {
+              wordEnds();
+              spaced = true;
+              gap = spaces ? m[0].length : 1;
             }
             continue;
           }
@@ -1478,23 +1491,23 @@ function walkCapture(input) {
           range.setEnd(n, at2 + m[0].length);
           const rects = Array.from(range.getClientRects()).filter((r3) => r3.width > 0), r = rects[0], last = rects[rects.length - 1];
           if (!r || !last) continue;
-          const whole = rects.length === 1;
-          if (line && r.top < line.bottom - (line.bottom - line.top) / 2) {
+          for (const k of rects) right = Math.max(right, k.right);
+          const next = line !== null && r.top >= (line.top + line.bottom) / 2 && (rtl ? r.right > line.l + 0.5 : r.left < line.r - 0.5);
+          if (line && !next) {
             const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
-            if (spaced && between > 0) space = between;
+            if (spaced && between > 0) space = between / gap;
+            if (spaced) pad = 0;
             line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
           } else {
-            left = line ? line.r - line.l : 0;
-            if (line && spaced && whole && (judged || !partly) && left + space + r.width <= width - 0.5) {
-              more = true;
-              return true;
-            }
-            if (line) judged = true;
+            before = line && spaced && (ended || !partly) ? line.r - line.l + pad + space * gap : null;
+            if (line) ended = true;
+            if (spaced) pad = 0;
             line = { l: r.left, r: r.right, top: r.top, bottom: r.bottom };
           }
-          if (!whole) {
+          if (rects.length > 1) {
+            before = null;
+            ended = true;
             line = { l: last.left, r: last.right, top: last.top, bottom: last.bottom };
-            judged = true;
           }
           spaced = false;
         }
@@ -1504,17 +1517,41 @@ function walkCapture(input) {
       const e = n, own2 = getComputedStyle(e);
       if (own2.getPropertyValue("display").trim() === "none") return false;
       if (e.tagName.toLowerCase() === "br") {
-        line = null;
-        judged = true;
-        spaced = true;
+        if (on) lineEnds();
         return false;
       }
-      return Array.from(e.childNodes).some((c) => read(c, own2));
+      const done2 = Array.from(e.childNodes).some((c) => read(c, own2));
+      for (const side of ["left", "right"]) pad += px(own2, "padding-" + side) + px(own2, "margin-" + side) + px(own2, "border-" + side + "-width");
+      return done2;
     };
-    nodes.some((n) => read(n, style));
-    return more;
+    const done = nodes.some((n) => read(n, style));
+    if (!done || words <= 400) wordEnds();
+    return { less, right, all: words <= 400 };
+  };
+  const roomed = (e, nodes, style, start, to, rect, before) => {
+    const lines = filled(nodes, style, start, to, before !== null);
+    const w = r22(lines.right + scrollX - rect.x);
+    const drawn = dt.whiteSpace(style).spaces && lines.all && w > 0 && w < rect.w ? { ...rect, w } : rect;
+    const room = roomOf(e, nodes, drawn, before);
+    return room && lines.less > room.w - 0.5 ? { rect: drawn, room } : { rect };
   };
   const everything = (root2) => Array.from(root2.querySelectorAll("*")).flatMap((e) => e.shadowRoot ? [e, ...everything(e.shadowRoot)] : [e]);
+  const taken = /* @__PURE__ */ new Map();
+  const marginBox = (el) => {
+    const seen = taken.get(el);
+    if (seen !== void 0) return seen;
+    const o = el.getBoundingClientRect(), m = getComputedStyle(el), at2 = (p) => m.getPropertyValue(p).trim();
+    const moved = ["transform", "translate", "scale", "rotate"].some((p) => !/^(none|)$/.test(at2(p))) || at2("position") === "relative" && ["left", "right"].some((p) => px(m, p) !== 0);
+    const box = el.getClientRects().length ? {
+      left: o.left + scrollX - px(m, "margin-left"),
+      right: o.right + scrollX + px(m, "margin-right"),
+      top: o.top + scrollY - px(m, "margin-top"),
+      bottom: o.bottom + scrollY + px(m, "margin-bottom"),
+      moved
+    } : null;
+    taken.set(el, box);
+    return box;
+  };
   let floats = null;
   const roomOf = (e, text, rect, before) => {
     let b = e, s = getComputedStyle(e);
@@ -1535,16 +1572,13 @@ function walkCapture(input) {
     const end = rect.x + rect.w;
     let known2 = true;
     const beside = (el, gap, everyLine) => {
-      const o = el.getBoundingClientRect(), m = getComputedStyle(el);
-      if (!el.getClientRects().length) return;
-      const at2 = (p) => m.getPropertyValue(p).trim();
-      if (["transform", "translate", "scale", "rotate"].some((p) => !/^(none|)$/.test(at2(p))) || at2("position") === "relative" && ["left", "right"].some((p) => px(m, p) !== 0)) {
+      const o = marginBox(el);
+      if (!o || !everyLine && (o.top >= rect.y + rect.h - 0.5 || o.bottom <= rect.y + 0.5)) return;
+      if (o.moved) {
         known2 = false;
         return;
       }
-      const top = o.top + scrollY - px(m, "margin-top"), bottom = o.bottom + scrollY + px(m, "margin-bottom");
-      if (!everyLine && (top >= rect.y + rect.h - 0.5 || bottom <= rect.y + 0.5)) return;
-      const from = o.left + scrollX - px(m, "margin-left") - gap, to = o.right + scrollX + px(m, "margin-right") + gap;
+      const from = o.left - gap, to = o.right + gap;
       if (to <= left || from >= right) return;
       if (to <= rect.x + 1) left = to;
       else if (from >= end - 1) right = from;
@@ -1597,7 +1631,10 @@ function walkCapture(input) {
         const v = getComputedStyle(f).getPropertyValue("float").trim();
         return v !== "" && v !== "none";
       });
-      for (const f of floats) if (!f.contains(e)) beside(f, 0, false);
+      for (const f of floats) {
+        const o = marginBox(f);
+        if (o && o.top < rect.y + rect.h && o.bottom > rect.y && !f.contains(e)) beside(f, 0, false);
+      }
     }
     if (before) {
       const line = before.map((o) => o.rect).filter((o) => o.y + o.h > rect.y + 1);
@@ -1624,9 +1661,8 @@ function walkCapture(input) {
         box = rangeBox(nodes, own2, start, to);
       }
       if (!box) return;
-      const wrapped = softWraps(nodes, own2, start), found = wrapped && box.lines > 1 ? roomOf(e, nodes, box.rect, gap ? into.slice(had) : null) : null;
-      const room = found && !fitsMore(nodes, own2, start, to, found.w, gap) ? found : null;
-      const out = { kind: "run", text, rect: box.rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {} };
+      const wrapped = softWraps(nodes, own2, start), { rect, room } = wrapped && box.lines > 1 ? roomed(e, nodes, own2, start, to, box.rect, gap ? into.slice(had) : null) : { rect: box.rect, room: void 0 };
+      const out = { kind: "run", text, rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {} };
       if (cutAfter(e) === 1 && box.lines === 1) {
         const r = e.getBoundingClientRect();
         const edge = r22(r.left + e.clientLeft + e.clientWidth - px(own2, "padding-right") + scrollX);

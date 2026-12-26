@@ -354,6 +354,21 @@ async function cases(browser: Browser): Promise<void> {
         // a child of an auto-layout has no x of its own
         check(`${what} (${JSON.stringify([g?.x, g?.n.box?.w, g?.n.autoResize])})`, mine.length === 1 && g?.n.autoResize === "height" && near(g.n.box?.w, w, 0.6) && (g.x === null || near(g.x, x, 0.6)));
       }
+      // a line of these is as full as any other: nothing in the text, or far from it, takes the room away
+      const plain: Array<[string, string, string]> = [
+        ["words in inline code with padding, in brackets", "", "word (<code style=\"padding:2px 5px\">code</code>) more ".repeat(20)],
+        ["words that stay together (nowrap, a no-break space)", "", "one <span style=\"white-space:nowrap\">two three</span> four&nbsp;five ".repeat(20)],
+        ["subscripts and superscripts", "", "water H<sub>2</sub>O and x<sup>2</sup> then ".repeat(20)],
+        ["kept spaces, some hanging past the edge", "white-space:pre-wrap", "some  words with   wide    gaps ".repeat(20)],
+        ["bold and italic words", "", "some <b>bold</b>, <i>italic</i> words ".repeat(20)],
+        ["right to left", "direction:rtl", "\u05de\u05d9\u05dc\u05d9\u05dd \u05d1\u05e9\u05d5\u05e8\u05d4 ".repeat(30)],
+      ];
+      const far = await capture(plain.map(([, style, html], i) => `<section style="position:absolute;left:0;top:${i * 1000}px;width:300px;${style}">${head}${html}</section>`).join("") +
+        `<div style="position:absolute;top:9000px;width:300px"><div style="float:right;width:9px;height:9px;position:relative;left:1px"></div></div>`);
+      for (const [i, [what]] of plain.entries()) {
+        const g = all(far).find((q) => q.n.text !== undefined && q.n.text !== "Head" && within(q, i));
+        check(`${what}: the whole width (${JSON.stringify(g?.n.box?.w)})`, near(g?.n.box?.w, 300, 0.6));
+      }
       const rest = await capture([
         `<div style="text-wrap:balance">${head}Balanced ${T}</div>`, `<div style="columns:2;column-gap:20px;column-fill:auto;height:900px"><div>Head</div>Columned ${T}</div>`,
         `<div style="text-align:center">${head}One line</div>`, `<div>${icon} Beside</div>`,
