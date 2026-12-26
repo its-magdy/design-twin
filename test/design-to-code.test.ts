@@ -1187,6 +1187,31 @@ check("[manifest-guard] junk/undefined input does not throw or false-positive",
     const r = run("drift-lint.ts", ["map.json", goodCat, "--max-age", "-5"]);
     return r.status === 2 && /--max-age expects a positive number of hours/.test(r.stderr);
   })());
+  // A stray word is a typo or a forgotten flag (a screen without --screen), not something to lint without.
+  const lintArgs = ["map.json", goodCat];
+  const plainLint = run("drift-lint.ts", lintArgs), plainValid = run("map-validate.ts", ["map.json"]);
+  check("[args] drift-lint: an extra argument is refused by name, exit 2, and nothing is linted", (() => {
+    const r = run("drift-lint.ts", [...lintArgs, "stray.json", "other.json"]);
+    return r.status === 2 && /^drift-lint: unexpected argument stray\.json, other\.json\nusage: /.test(r.stderr) && !/catalogs read/.test(r.stderr);
+  })());
+  check("[args] drift-lint: a second file after one --catalog is refused, not dropped", (() => {
+    const r = run("drift-lint.ts", [...lintArgs, "--catalog", goodCat, "stray.json"]);
+    return r.status === 2 && /^drift-lint: unexpected argument stray\.json\n/.test(r.stderr);
+  })());
+  check("[args] drift-lint: flag values are not extra arguments, wherever the flags stand, and --help still wins", (() => {
+    const r = run("drift-lint.ts", ["--max-age", "24", "map.json", "--catalog", goodCat, goodCat, "--catalog", goodCat]);
+    const help = run("drift-lint.ts", [...lintArgs, "stray.json", "--help"]);
+    return plainLint.status === 0 && r.status === 0 && /catalogs read/.test(r.stderr) && help.status === 0 && /^usage: /.test(help.stdout);
+  })());
+  check("[args] map-validate: an extra argument is refused by name, exit 1, and the map is not called valid", (() => {
+    const r = run("map-validate.ts", ["map.json", "stray.json", "--json"]);
+    return r.status === 1 && /^map-validate: unexpected argument stray\.json, --json\nusage: /.test(r.stderr) && r.stdout === "";
+  })());
+  check("[args] map-validate: one map, --help and a missing map answer as before", (() => {
+    const help = run("map-validate.ts", ["--help"]), none = run("map-validate.ts", []), flag = run("map-validate.ts", ["--nope"]);
+    return plainValid.status === 0 && plainValid.stdout.trim() === "map valid" && help.status === 0 && /^usage: /.test(help.stdout)
+      && none.status === 1 && /^usage: /.test(none.stderr) && flag.status === 1 && /^map-validate: unknown flag --nope\nusage: /.test(flag.stderr);
+  })());
   // the usage line is text the model copies into Bash, where ${CLAUDE_PLUGIN_ROOT} is empty — so it
   // names the script by the real path it is running from (here, the source; installed, the bundle).
   // `bun --no-install --no-env-file`: copied into Bash it runs in the user's project, where a bare `bun` would

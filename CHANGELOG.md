@@ -47,6 +47,9 @@ list of merged PRs.
 
 ### Fixed
 
+- `drift-lint` and `map-validate` refuse an extra argument by name, and check nothing. They ignored it before, so a
+  screen given without `--screen`, or a second file after one `--catalog`, was left out without a word. `drift-lint`
+  exits 2 and `map-validate` exits 1, as for their other usage mistakes. Repeat `--screen` or `--catalog` for each file.
 - In the `tokens.css` and `theme.css` that `tokens` writes, an alias now follows the mode of the section it is used in.
   It stayed at its default value inside a `data-theme="Dark"` section. A section can also go back to the default mode
   inside another one (`data-theme="Light"` in a Dark section), which changed nothing before. An alias with modes or brand
