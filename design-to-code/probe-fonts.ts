@@ -19,16 +19,39 @@ export async function renderedFamilies(context: BrowserContext, page: Page, path
   return out;
 }
 
-/** The face an element's own characters are drawn with, of all the `fonts` in it: the one with the most glyphs, unless its
- *  inline children (`theirs`: their faces' PostScript names) are drawn with that one and the element's CSS families
- *  (`stack`) or a web font say another. Undefined: none was drawn. */
-export function ownFace(fonts: readonly PlatformFont[], theirs: ReadonlySet<string>, stack: string): Rendered | undefined {
-  const by = [...fonts].filter((f) => f.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
-  const css = new Set(stack.split(",").map((f) => normFamily(f)));
-  const named = (f: PlatformFont): boolean => f.isCustomFont || css.has(normFamily(f.familyName));
-  const others = by.filter((f) => !theirs.has(f.postScriptName)), most = by[0];
-  const best = !most || !theirs.has(most.postScriptName) ? most : others.find(named) ?? (named(most) ? most : others[0] ?? most);
-  return best && { family: best.familyName, face: best.postScriptName };
+/** The family Chromium drew the characters of a group of elements with (the face with the most glyphs), by group: their own
+ *  text only, not their children's, read from the first few text nodes of each. A group none is read for is left out. */
+export async function ownFamilies<K>(context: BrowserContext, page: Page, groups: ReadonlyMap<K, readonly string[]>): Promise<Map<K, Rendered>> {
+  const out = new Map<K, Rendered>();
+  if (!groups.size) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    const doc = await s.send("DOM.getDocument", { depth: 0 });
+    for (const [key, paths] of groups) {
+      const by = new Map<string, Rendered & { glyphs: number }>();
+      for (const p of new Set(paths)) {
+        try {
+          const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
+          if (!q.nodeId) continue;
+          const { node } = await s.send("DOM.describeNode", { nodeId: q.nodeId, depth: 1 });
+          const texts = (node.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 8);
+          if (!texts.length) continue;
+          const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
+          for (const nodeId of nodeIds) for (const f of (await s.send("CSS.getPlatformFontsForNode", { nodeId })).fonts) {
+            const had = by.get(f.postScriptName);
+            if (had) had.glyphs += f.glyphCount; else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
+          }
+        } catch { /* not a CSS selector CDP resolves (a shadow root path): the computed stack is used */ }
+      }
+      const best = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs)[0];
+      if (best) out.set(key, { family: best.family, face: best.face });
+    }
+  } finally {
+    await s.detach().catch(() => undefined);
+  }
+  return out;
 }
 
 /** One font Chromium drew an element's text with (CDP CSS.PlatformFontUsage); `isCustomFont`: from an @font-face. */

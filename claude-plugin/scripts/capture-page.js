@@ -1016,7 +1016,7 @@ function walkCapture(input) {
     if (!t || t === "none") return [];
     return t.split(/\s+/).map((x) => /^-?[\d.]+px$/.test(x) ? r22(parseFloat(x)) : NaN).filter((n) => Number.isFinite(n));
   };
-  const stylesOf = (nodes, style, start, to, text) => {
+  const stylesOf = (owner, nodes, style, start, to, text) => {
     if (!nodes.some((n) => n.nodeType === 1 && !/^w?br$/i.test(n.tagName))) return {};
     const get = (s, p) => s.getPropertyValue(p).trim();
     const height = (s) => pxOrNull(get(s, "line-height") === "normal" ? "" : get(s, "line-height")) || null;
@@ -1026,7 +1026,7 @@ function walkCapture(input) {
     const fontOf2 = (s, deco) => {
       const own2 = height(s);
       return {
-        path: "",
+        paths: [],
         face: ["font-family", "font-weight", "font-style"].some((p) => get(s, p) !== get(style, p)),
         family: get(s, "font-family"),
         size: parseFloat(get(s, "font-size")),
@@ -1039,10 +1039,14 @@ function walkCapture(input) {
         decoration: deco.join(" ")
       };
     };
-    const fonts = [], known2 = /* @__PURE__ */ new Map([[JSON.stringify(fontOf2(style, none)), -1]]);
-    let all = "", on = !start, done = false, raised = false;
+    const fonts = [], ownPaths = [], known2 = /* @__PURE__ */ new Map([[JSON.stringify(fontOf2(style, none)), -1]]);
+    let all = "", on = !start, done = false, lost = false;
     const stretches = [];
-    const read = (n, s, e, font2, deco, shown) => {
+    const offset = (s, sameFont) => {
+      const v = get(s, "vertical-align"), shift = (p) => Math.abs(parseFloat(get(s, p)) || 0) > 0;
+      return /^(sub|super|middle)$/.test(v) || /^(text-)?(top|bottom)$/.test(v) && !sameFont || /^-?[\d.]/.test(v) && parseFloat(v) !== 0 || get(s, "position") === "relative" && ["top", "right", "bottom", "left"].some(shift);
+    };
+    const read = (n, d, shown) => {
       if (done) return;
       if (n.nodeType === 3) {
         const v = n.nodeValue || "", from = start && n === start.node ? start.offset : 0;
@@ -1051,8 +1055,8 @@ function walkCapture(input) {
         if (to && n === to.node) done = true;
         if (!shown) return;
         all += v.slice(from, to && n === to.node ? to.offset : v.length);
-        stretches.push({ end: all.length, font: font2, e, node: n, from });
-        if (e && v.trim() && /^(sub|super|-?[\d.]+(px|%))$/.test(get(s, "vertical-align")) && parseFloat(get(s, "vertical-align")) !== 0) raised = true;
+        stretches.push({ ...d, end: all.length, node: n, from });
+        if (v.trim() && (d.moved || d.odd)) lost = true;
         return;
       }
       if (n.nodeType !== 1) return;
@@ -1060,11 +1064,11 @@ function walkCapture(input) {
       if (c.tagName.toLowerCase() === "br") {
         if (on) {
           all += "\n";
-          stretches.push({ end: all.length, font: font2, e, node: null, from: 0 });
+          stretches.push({ ...d, end: all.length, node: null, from: 0 });
         }
         return;
       }
-      const under = lines(own2, deco), f = fontOf2(own2, under), key = JSON.stringify(f);
+      const under = lines(own2, d.deco), f = fontOf2(own2, under), key = JSON.stringify(f);
       let at2 = known2.get(key);
       if (at2 === void 0) {
         at2 = fonts.length;
@@ -1072,17 +1076,31 @@ function walkCapture(input) {
         known2.set(key, at2);
       }
       const shows = shown && !fades(own2);
-      for (const k2 of Array.from(c.childNodes)) read(k2, own2, c, at2, under, shows && (k2.nodeType !== 3 || visible(own2)));
+      const now = {
+        font: at2,
+        e: c,
+        deco: under,
+        lh: height(own2),
+        moved: d.moved || offset(own2, at2 === d.font),
+        odd: d.odd || /overline/.test(get(own2, "text-decoration-line")) || /text/.test(get(own2, "background-clip") + get(own2, "-webkit-background-clip"))
+      };
+      for (const k2 of Array.from(c.childNodes)) read(k2, now, shows && (k2.nodeType !== 3 || visible(own2)));
     };
-    for (const n of nodes) read(n, style, null, -1, none, n.nodeType !== 3 || visible(style));
-    if (!fonts.length) return raised ? { mixed: true } : {};
+    for (const n of nodes) read(n, { font: -1, e: owner, deco: none, lh: strut, moved: false, odd: false }, n.nodeType !== 3 || visible(style));
+    if (!fonts.length) return lost ? { mixed: true } : {};
     const parts = [];
     const blank = (c) => c !== void 0 && c.trim() === "";
-    let j = 0, k = 0, font = -1;
+    let j = 0, k = 0, font = -1, seen = null;
     const next = () => {
       while ((stretches[k] || { end: Infinity }).end <= j) k++;
-      const st = stretches[k], f = st && fonts[st.font];
-      if (st && st.e && f && !f.path && !blank(all[j])) f.path = pathOf(st.e);
+      const st = stretches[k], f = st && fonts[st.font], paths = f ? f.paths : ownPaths;
+      if (st && st.node && st !== seen && !blank(all[j])) {
+        seen = st;
+        if (paths.length < 8) {
+          const p = pathOf(st.e);
+          if (!paths.includes(p)) paths.push(p);
+        }
+      }
       j++;
       return st ? st.font : -1;
     };
@@ -1105,12 +1123,12 @@ function walkCapture(input) {
       else parts.push({ text: c, font });
     }
     if (all.slice(j).trim()) return { mixed: true };
-    const drawn = (f) => f >= 0 && (fonts[f] || { path: "" }).path !== "";
-    const lost = parts.some((p) => p.font >= 0 && !drawn(p.font) && (fonts[p.font] || { decoration: "" }).decoration !== none.join(" "));
-    const used = fonts.filter((f) => f.path !== "");
-    const mixed = raised || lost ? { mixed: true } : {};
+    const drawn = (f) => f >= 0 && (fonts[f] || { paths: [] }).paths.length > 0;
+    lost = lost || parts.some((p) => p.font >= 0 && !drawn(p.font) && (fonts[p.font] || { decoration: "" }).decoration !== none.join(" "));
+    const used = fonts.filter((f) => f.paths.length > 0);
+    const mixed = lost ? { mixed: true } : {};
     if (!used.length) return mixed;
-    const out = { parts: [], fonts: used };
+    const out = { parts: [], fonts: used, own: ownPaths };
     for (const p of parts) {
       const f = fonts[p.font], own2 = f && drawn(p.font) ? { font: used.indexOf(f) } : {}, last = out.parts[out.parts.length - 1];
       if (last && last.font === own2.font) last.text += p.text;
@@ -1122,13 +1140,12 @@ function walkCapture(input) {
       for (const st of stretches) {
         const v = all.slice(begin, st.end), ink = v.trimEnd();
         begin = st.end;
-        if (!st.node || !ink) continue;
+        if (!st.node || !ink || st.moved) continue;
         range.setStart(st.node, st.from + v.length - v.trimStart().length);
         range.setEnd(st.node, st.from + ink.length);
-        const f = fonts[st.font], lh = f ? f.lineHeight : strut;
         for (const r of Array.from(range.getClientRects())) {
           if (!(r.width > 0 && r.height > 0)) continue;
-          const more = lh === null ? 0 : (lh - r.height) / 2;
+          const more = st.lh === null ? 0 : (st.lh - r.height) / 2;
           top = Math.min(top, r.top - more);
           bottom = Math.max(bottom, r.bottom + more);
         }
@@ -1469,7 +1486,7 @@ function walkCapture(input) {
         if (box) {
           const cutAt = cutAfter(e);
           const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null) : { rect: box.rect, room: void 0 };
-          el.text = { rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...stylesOf(nodes, cs, drawn === null ? null : start, null, shown), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
+          el.text = { rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...stylesOf(e, nodes, cs, drawn === null ? null : start, null, shown), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
@@ -1776,7 +1793,7 @@ function walkCapture(input) {
       }
       if (!box) return;
       const wrapped = softWraps(nodes, own2, start), { rect, room } = wrapped && box.lines > 1 ? roomed(e, nodes, own2, start, to, box.rect, gap ? into.slice(had) : null) : { rect: box.rect, room: void 0 };
-      const out = { kind: "run", text, rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...stylesOf(nodes, own2, start, to, text) };
+      const out = { kind: "run", text, rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...stylesOf(e, nodes, own2, start, to, text) };
       if (cutAfter(e) === 1 && box.lines === 1) {
         const r = e.getBoundingClientRect();
         const edge = r22(r.left + e.clientLeft + e.clientWidth - px(own2, "padding-right") + scrollX);
@@ -5944,7 +5961,7 @@ function captureSpec(doc) {
   };
   const textNode = (t, box, origin, inFlex, fill, at2, own2 = false, keep = false) => {
     stats.texts++;
-    if (t.mixed || t.runs && t.runs.length > MAX_TEXT_RUNS) approx("mixed-inline", at2);
+    if (t.mixed || t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null))) approx("mixed-inline", at2);
     const n = { text: t.text, ...fontsOf(t, at2) };
     if (t.control) {
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, box.h)) };
@@ -7112,13 +7129,47 @@ ${usage}`;
 }
 
 // design-to-code/probe-fonts.ts
-function ownFace(fonts, theirs, stack) {
-  const by = [...fonts].filter((f) => f.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
-  const css = new Set(stack.split(",").map((f) => normFamily(f)));
-  const named = (f) => f.isCustomFont || css.has(normFamily(f.familyName));
-  const others = by.filter((f) => !theirs.has(f.postScriptName)), most = by[0];
-  const best = !most || !theirs.has(most.postScriptName) ? most : others.find(named) ?? (named(most) ? most : others[0] ?? most);
-  return best && { family: best.familyName, face: best.postScriptName };
+async function renderedFamilies(context, page, paths) {
+  const out = /* @__PURE__ */ new Map();
+  for (const [p, fonts] of await platformFonts(context, page, paths)) {
+    const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+  }
+  return out;
+}
+async function ownFamilies(context, page, groups) {
+  const out = /* @__PURE__ */ new Map();
+  if (!groups.size) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    const doc = await s.send("DOM.getDocument", { depth: 0 });
+    for (const [key, paths] of groups) {
+      const by = /* @__PURE__ */ new Map();
+      for (const p of new Set(paths)) {
+        try {
+          const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
+          if (!q.nodeId) continue;
+          const { node } = await s.send("DOM.describeNode", { nodeId: q.nodeId, depth: 1 });
+          const texts = (node.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 8);
+          if (!texts.length) continue;
+          const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
+          for (const nodeId of nodeIds) for (const f of (await s.send("CSS.getPlatformFontsForNode", { nodeId })).fonts) {
+            const had = by.get(f.postScriptName);
+            if (had) had.glyphs += f.glyphCount;
+            else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
+          }
+        } catch {
+        }
+      }
+      const best = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs)[0];
+      if (best) out.set(key, { family: best.family, face: best.face });
+    }
+  } finally {
+    await s.detach().catch(() => void 0);
+  }
+  return out;
 }
 async function platformFonts(context, page, paths) {
   const out = /* @__PURE__ */ new Map();
@@ -7703,19 +7754,15 @@ async function captureWidth(browser, width, o) {
       if (e.text || e.control || e.children.some((c) => c.kind === "run" && !c.marker)) textPaths.add(e.path);
       for (const c of e.children) if (c.kind === "run" && c.marker) textPaths.add(c.marker.of);
     }
-    const stylesIn = (e) => [e.text, ...e.children].flatMap((t) => t && "styles" in t && t.styles ? [t.styles] : []);
-    for (const e of els) for (const s of stylesIn(e)) for (const f of s.fonts) if (f.face) textPaths.add(f.path);
-    const drawnFonts = await within(platformFonts(context, page, [...textPaths]), deadline, `reading the fonts the page drew (${o.timeout} ms)`);
-    const families = /* @__PURE__ */ new Map();
-    const settleFace = (p, theirs, stack) => {
-      const own2 = ownFace(drawnFonts.get(p) ?? [], new Set(theirs.flatMap((r3) => r3 ? [r3.face] : [])), stack);
-      if (own2) families.set(p, own2);
-    };
+    const reading = `reading the fonts the page drew (${o.timeout} ms)`;
+    const families = await within(renderedFamilies(context, page, [...textPaths]), deadline, reading);
+    const groups = /* @__PURE__ */ new Map();
     for (const e of els) {
-      const inner = stylesIn(e).flatMap((s) => s.fonts).filter((f) => f.face).sort((a, b) => b.path.length - a.path.length);
-      for (const f of inner) settleFace(f.path, inner.filter((g) => g.path.startsWith(f.path + " ")).map((g) => families.get(g.path)), f.family);
-      settleFace(e.path, inner.map((f) => families.get(f.path)), str2(byPathM.get(e.path)?.styles.fontFamily));
+      const styles = [e.text, ...e.children].flatMap((t) => t && "styles" in t && t.styles ? [t.styles] : []);
+      if (styles.length) groups.set(e.path, [e.path, ...styles.flatMap((s) => s.own)]);
+      for (const f of styles.flatMap((s) => s.fonts)) if (f.face) groups.set(f, f.paths);
     }
+    const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e) => byPathM.get(e.path)?.styles ?? {};
     const faceOf = (drawn, stack, asked, slanted) => {
@@ -7729,7 +7776,7 @@ async function captureWidth(browser, width, o) {
     const fontOf2 = (e, placeholder = false) => {
       const s = styleOf(e);
       return {
-        ...faceOf(families.get(e.path), str2(s.fontFamily), num2(s.fontWeight, 400), /italic|oblique/.test(str2(s.fontStyle) || e.fontStyle)),
+        ...faceOf(ownDrawn.get(e.path) ?? families.get(e.path), str2(s.fontFamily), num2(s.fontWeight, 400), /italic|oblique/.test(str2(s.fontStyle) || e.fontStyle)),
         size: num2(s.fontSize, 16),
         lineHeight: typeof s.lineHeight === "number" ? s.lineHeight : null,
         letterSpacing: num2(s.letterSpacing),
@@ -7747,7 +7794,7 @@ async function captureWidth(browser, width, o) {
       const own2 = fontOf2(e);
       const fonts = st.fonts.map((f) => ({
         ...own2,
-        ...f.face ? faceOf(families.get(f.path), f.family, f.weight, /italic|oblique/.test(f.style)) : {},
+        ...f.face ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {},
         size: f.size,
         lineHeight: f.lineHeight,
         letterSpacing: f.letterSpacing,

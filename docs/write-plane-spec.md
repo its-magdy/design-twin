@@ -92,7 +92,8 @@ does not reproduce them — a margin, `margin: auto`, a grid row taller than its
 several lines — is not written, its children keeping their x/y (counted as approximated); block flow to a frame whose children keep
 their x/y, absolute children of an auto-layout frame to `absolute: true`, an element of inline text to one TEXT
 (words an inline element styles otherwise keep their font, size, colour, spacing, case and underline as `runs`; what no
-run says is counted as `mixed-inline`: a raised or lowered word, or a text of more than 500 runs, written in one style)
+run says is counted as `mixed-inline`: a word off its line's place (`sup`, `sub`), with a line over it, a gradient or a colour a spec cannot say, or a text of
+more than 500 runs, written in one style; in a candidate component, a text that follows a property is in one style too)
 and text beside blocks to a TEXT per run (two when it starts beside an inline icon and
 wraps below it), a single line to a TEXT that hugs it (or keeps its box's width: aligned in a wider box, stretched or
 grown), several lines to their box's width (text beside blocks or an icon: the width the page wraps it in, less a float or a

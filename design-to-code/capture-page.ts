@@ -29,7 +29,7 @@ import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page } from "playwright";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlaywright } from "./probe-browser.ts";
-import { eagerImages, hideChildren, scrollThrough, showAlone, walkCapture, type WalkEl, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
+import { eagerImages, hideChildren, scrollThrough, showAlone, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
@@ -49,7 +49,7 @@ import { errMsg, firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
-import { ownFace, platformFonts, type Rendered } from "./probe-fonts.ts";
+import { ownFamilies, renderedFamilies, type Rendered } from "./probe-fonts.ts";
 import { PAGE_MAP_SCHEMA, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
 
@@ -424,21 +424,16 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (e.text || e.control || e.children.some((c) => c.kind === "run" && !c.marker)) textPaths.add(e.path);
       for (const c of e.children) if (c.kind === "run" && c.marker) textPaths.add(c.marker.of);
     }
-    // and the inline elements in it set in another font
-    const stylesIn = (e: WalkEl): WalkStyles[] => [e.text, ...e.children].flatMap((t) => (t && "styles" in t && t.styles ? [t.styles] : []));
-    for (const e of els) for (const s of stylesIn(e)) for (const f of s.fonts) if (f.face) textPaths.add(f.path);
-    const drawnFonts = await within(platformFonts(context, page, [...textPaths]), deadline, `reading the fonts the page drew (${o.timeout} ms)`);
-    // an element's fonts hold its inline children's too: the innermost first, then each without the faces inside it
-    const families = new Map<string, Rendered>();
-    const settleFace = (p: string, theirs: Array<Rendered | undefined>, stack: string): void => {
-      const own = ownFace(drawnFonts.get(p) ?? [], new Set(theirs.flatMap((r) => (r ? [r.face] : []))), stack);
-      if (own) families.set(p, own);
-    };
+    const reading = `reading the fonts the page drew (${o.timeout} ms)`;
+    const families = await within(renderedFamilies(context, page, [...textPaths]), deadline, reading);
+    // a text in several styles: each font by the characters it draws, the element's own by its own
+    const groups = new Map<string | WalkFont, readonly string[]>();
     for (const e of els) {
-      const inner = stylesIn(e).flatMap((s) => s.fonts).filter((f) => f.face).sort((a, b) => b.path.length - a.path.length);
-      for (const f of inner) settleFace(f.path, inner.filter((g) => g.path.startsWith(f.path + " ")).map((g) => families.get(g.path)), f.family);
-      settleFace(e.path, inner.map((f) => families.get(f.path)), str(byPathM.get(e.path)?.styles.fontFamily));
+      const styles = [e.text, ...e.children].flatMap((t) => (t && "styles" in t && t.styles ? [t.styles] : []));
+      if (styles.length) groups.set(e.path, [e.path, ...styles.flatMap((s) => s.own)]);
+      for (const f of styles.flatMap((s) => s.fonts)) if (f.face) groups.set(f, f.paths);
     }
+    const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
 
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e: WalkEl): Record<string, PValue> => byPathM.get(e.path)?.styles ?? {};
@@ -456,7 +451,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     const fontOf = (e: WalkEl, placeholder = false): CapFont => {
       const s = styleOf(e);
       return {
-        ...faceOf(families.get(e.path), str(s.fontFamily), num(s.fontWeight, 400), /italic|oblique/.test(str(s.fontStyle) || e.fontStyle)),
+        ...faceOf(ownDrawn.get(e.path) ?? families.get(e.path), str(s.fontFamily), num(s.fontWeight, 400), /italic|oblique/.test(str(s.fontStyle) || e.fontStyle)),
         size: num(s.fontSize, 16),
         lineHeight: typeof s.lineHeight === "number" ? s.lineHeight : null, letterSpacing: num(s.letterSpacing),
         color: (placeholder ? str(s.placeholderColor) : "") || str(s.color) || "rgb(0, 0, 0)",
@@ -471,7 +466,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (!st) return t.mixed ? { mixed: true } : {};
       const own = fontOf(e);
       const fonts = st.fonts.map((f): CapFont => ({
-        ...own, ...(f.face ? faceOf(families.get(f.path), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
+        ...own, ...(f.face ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
         size: f.size, lineHeight: f.lineHeight, letterSpacing: f.letterSpacing, color: f.color, textTransform: f.transform, textDecoration: f.decoration,
       }));
       const runs = st.parts.map((p) => { const font = p.font === undefined ? undefined : fonts[p.font]; return { text: p.text, ...(font ? { font } : {}) }; });

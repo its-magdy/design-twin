@@ -354,6 +354,19 @@ async function cases(browser: Browser): Promise<void> {
       const sizes = await capture(`<p style="margin: 0">${icon} Small <span style="font-size: 28px; line-height: 42px">BIG</span></p>`);
       const big = all(sizes).find((p) => p.n.runs !== undefined);
       check(`a bigger word keeps its size, and the text starts where its higher line does (${big?.y}, ${big?.n.box?.h})`, big?.n.runs?.[1]?.font?.size === 28 && near(big.n.box?.h, 42, 1.5) && near(big.y ?? undefined, 0, 1.5));
+      for (const [what, body] of [
+        ["a link in a raised word", `Text<sup><a href="#">1</a></sup> more`], ["a word raised by its position", `Text<sup style="position:relative;top:-.5em;vertical-align:baseline;line-height:0;font-size:75%">1</sup> more`],
+        ["a small word at the top of a big line", `<span style="font-size:12px;vertical-align:top">$</span>49`], ["a line over a word", `an <span style="text-decoration:overline">over</span> line`],
+        ["a gradient in a word", `Build <span style="background:linear-gradient(90deg,red,blue);-webkit-background-clip:text;color:transparent">faster</span> now`], ["a colour outside sRGB", `a <span style="color:lab(50 50 50)">lab</span> word`],
+      ] as const) {
+        const r = await capture(`<p style="margin:0">${body}</p>`), t = all(r).find((p) => p.n.runs !== undefined || p.n.text !== undefined);
+        check(`${what} is counted as not kept, once, and the text stays on its line (${t?.y}, ${lost(r)})`, lost(r) === 1 && near(t?.y ?? undefined, 0, 6));
+      }
+      const face = (r: WidthResult): string[] => { const n = all(r).find((p) => p.n.runs !== undefined)?.n; return [n?.font?.family ?? "", n?.font?.weight ?? "", ...(n?.runs ?? []).map((x) => x.font?.weight ?? "")]; };
+      const plain = all(await capture(`<p>Great work</p>`)).find((p) => p.n.text !== undefined)?.n.font?.family ?? "?";
+      const emoji = face(await capture(`<p>Great work \u{1f389}\u{1f389} <b>team</b> ok</p>`)), medium = face(await capture(`<p>Great work \u{1f389} <span style="font-weight:500">team</span> ok</p>`));
+      const script = face(await capture(`<p>x <b>a</b> <b>\u65e5\u672c\u8a9e\u65e5\u672c\u8a9e\u65e5\u672c\u8a9e</b> y</p>`));
+      check(`the text's own font is the one its own words are drawn with, not an emoji's or a bold word's (${JSON.stringify([plain, emoji, medium, script])})`, [emoji, medium, script].every((f) => f[0] === plain && f[1] === "Regular") && emoji[3] === "Bold");
       const raised = await capture(`<p>${icon} H<sub>2</sub>O</p>`);
       check("a lowered word keeps its size, and its place is counted as not kept", all(raised).some((p) => p.n.text === "H2O" && p.n.runs?.length === 3) && lost(raised) === 1);
       const long = `<p>${icon} ` + "word <b>bold</b> ".repeat(300) + "</p>";

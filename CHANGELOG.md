@@ -295,8 +295,8 @@ list of merged PRs.
     alignment.
   - Bold, slanted, underlined, coloured, bigger or smaller words inside a text keep their style in Figma. They came out in
     the style of the text around them, and beside a block or an icon the report did not say so. Words around a long bold
-    phrase no longer turn bold. A raised or lowered word (`<sup>`, `<sub>`) keeps its size but not its height, which the
-    report counts, as it does a text of more than 500 differently styled parts, which stays in one style.
+    phrase no longer turn bold. The report counts what is still lost: the height of a raised or lowered word (`<sup>`,
+    `<sub>`), a gradient in a word, and the styles of a text with more than 500 differently styled parts.
   - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
     `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
     `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.

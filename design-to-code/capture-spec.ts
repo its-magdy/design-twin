@@ -334,7 +334,8 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
    */
   const textNode = (t: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string, own = false, keep = false): TreeNodeSpec => {
     stats.texts++;
-    if (t.mixed || (t.runs && t.runs.length > MAX_TEXT_RUNS)) approx("mixed-inline", at);
+    // (a colour the spec cannot say, or none, leaves the word in the text's own)
+    if (t.mixed || (t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null)))) approx("mixed-inline", at);
     const n: TreeNodeSpec = { text: t.text, ...fontsOf(t, at) };
     if (t.control) {
       // a control's string: its content box, centred, cut off at the end
