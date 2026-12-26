@@ -192,14 +192,9 @@ const unindent = (t: string): string => {
 };
 /** Does the x row tell where the letters of this text's lines start, so that an indentation they all share is judged there?
  *  Not without an x on both sides; nor when x is the box's of a design that is indented itself (indentedInk: the spaces are
- *  in it); nor when the page may wrap a line, whose next one starts at the edge: only a compared hug width, or a height of
- *  just its lines, says that it does not. */
-function xSeesIndent({ spec, got, tb }: NodeCtx): boolean {
-  if (spec.x === undefined || !num(tb?.x) || (spec.positionFrom === "box" && /^\s/.test(String(spec.text)))) return false;
-  if (spec.width !== undefined && spec.widthFrom === undefined) return true;
-  const lh = got.lineHeight, lines = String(got.text).split("\n").length;
-  return num(got.height) && num(lh) && Math.abs(got.height - lines * lh) < lh / 2;
-}
+ *  in it); nor unless the probe says that the page wraps no line (a wrapped one goes on at the edge). */
+const xSeesIndent = ({ spec, tb }: NodeCtx): boolean =>
+  spec.x !== undefined && num(tb?.x) && tb?.unwrapped === true && !(spec.positionFrom === "box" && /^\s/.test(String(spec.text)));
 /** HTML's collapsible whitespace — spaces, tabs and segment breaks (MDN white-space; a form feed is ASCII whitespace
  *  too). The set the built-in probe collapses (probe-page.ts), and the one a whitespace-only copy difference is judged
  *  by. Every other space character (U+3000, U+2009, …) is kept as written and renders its own width. */

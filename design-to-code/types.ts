@@ -931,7 +931,7 @@ export interface MeasuredStyles {
   paintedBy?: PaintedBy | null;
   tag?: string | null;
   /** `ink`: the same for the glyphs' ink, by the first and last character's side bearings in the font drawn */
-  textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number } } | null;
+  textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number }; unwrapped?: boolean } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
   fontDrawn?: FontDrawn | null;
   /** getComputedStyle(el).display */

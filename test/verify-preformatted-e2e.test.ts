@@ -42,9 +42,16 @@ const CASES: Record<string, Case> = {
   tab: { text: "one", at: 48, left: 0, css: "white-space:pre;tab-size:4", html: "\tone", wrong: { css: "white-space:pre;tab-size:2", rows: ["x 48→24"] } },
   icon: { text: "one", at: 44, left: 0, css: "white-space:pre", html: `${SVG}  one`, wrong: { html: `${SVG}    one`, rows: ["x 44→68"] } },
   lines: { text: "one\ntwelve", at: 24, left: 0, css: "white-space:pre", html: "  one\n  twelve", wrong: { html: "   one\n   twelve", rows: ["x 24→36"] } },
-  // …in a box of a fixed width; the wrong page wraps, so the next line starts at the edge and only the `text` row tells
+  // …in a box of a fixed width, which the page draws with a padding, a <br>
   linesFixed: { text: "one\ntwelve", at: 24, fixed: 120, left: 0, css: "white-space:pre-wrap;width:144px", html: "  one\n  twelve", wrong: { html: "   one\n   twelve", rows: ["x 24→36"] } },
+  linesPadded: { text: "one\ntwelve", at: 40, fixed: 120, left: 0, css: "white-space:pre;width:144px;padding:0 16px", html: "  one\n  twelve", wrong: { html: "   one\n   twelve", rows: ["x 40→52"] } },
+  linesBr: { text: "one\ntwelve", at: 24, left: 0, css: "white-space:pre", html: "  one<br>  twelve", wrong: { html: "   one<br>   twelve", rows: ["x 24→36"] } },
+  // …the wrong page wraps a line, so the next one starts at the edge and only the `text` row tells: also with a fixed height, a
+  // clamp, and in a width that hugs the design's
   linesWrapped: { text: "aaaa-bbbbb-cccc\ndd", at: 0, fixed: 120, more: { box: { x: FRAME.x, y: 0, w: 120, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 118, h: 54 } }, left: 0, css: "white-space:pre-wrap;width:120px", html: "aaaa-bbbbb-cccc\ndd", wrong: { html: "  aaaa-bbbbb-cccc\n  dd", rows: ["text"] } },
+  linesHeight: { text: "aaaa bbbbb\naaaaaaaa", at: 0, fixed: 120, left: 0, css: "white-space:pre-wrap;width:120px;height:40px", html: "aaaa bbbbb\naaaaaaaa", wrong: { html: "  aaaa bbbbb\n  aaaaaaaa", rows: ["text"] } },
+  linesClamped: { text: "aaaa bbbbb\naaaaaaaa", at: 0, fixed: 120, left: 0, css: "white-space:pre-wrap;width:120px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden", html: "aaaa bbbbb\naaaaaaaa", wrong: { html: "  aaaa bbbbb\n  aaaaaaaa", rows: ["text"] } },
+  linesHug: { text: "aaaa bbbb cc\ndddddddddd", at: 0, left: 0, css: "white-space:pre-wrap;width:144px", html: "aaaa bbbb cc\ndddddddddd", wrong: { html: "  aaaa bbbb cc\n  dddddddddd", rows: ["text"] } },
   // the design holds the spaces too, in a box that hugs them or not
   hug: { text: "    one", at: 10, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "      one", rows: ["x 59→82"] } },
   fixed: { text: "    one", at: 10, fixed: 300, left: 10, css: "white-space:pre", html: "    one", wrong: { html: "  one", rows: ["x 59→34"] } },

@@ -403,7 +403,7 @@ console.log("verify-screen — text:");
     const placed = (id: string, text: string, more: Partial<NodeInput> = {}): NodeInput => ({ ...textNode(id, "Lines", text, f), autoResize: "width_and_height", box: { x: 10, y: 10, w: 72, h: 40 }, renderBox: { x: 11, y: 12, w: 70, h: 34 }, ...more });
     const root = { box: { x: 0, y: 0, w: 600, h: 600 } };
     const placedDoc = (children: NodeInput[]): ExpectInput => ({ ...doc([]), doc: screenExport([{ type: "FRAME", id: "1:1", name: "Checkout", ...root, children }], { exportedAt: "2026-09-22T00:00:00Z", screen: "Checkout" }) });
-    const at = { textBox: { x: 34, w: 72, ink: { x: 35, w: 70 } }, height: 40, lineHeight: 20 };
+    const at = { textBox: { x: 34, w: 72, ink: { x: 35, w: 70 }, unwrapped: true } };
     const textRows = (node: NodeInput, styles: MeasuredStyles) => compare(buildExpectation([placedDoc([node])]), measured([{ nodeId: node.id, styles }])).deltas.filter((d) => d.nodeId === node.id);
     const cases: Array<[string, string, string, boolean]> = [
       ["the page indents every line", "one\ntwelve", "  one\n  twelve", false],
@@ -420,7 +420,7 @@ console.log("verify-screen — text:");
       ["a line of spaces is an empty line", "one\n\ntwo", "  one\n \n  two", false],
     ];
     for (const [i, [what, want, text, differs]] of cases.entries()) {
-      const all = textRows(placed(`5:${i + 1}`, want), { ...at, height: text.split("\n").length * 20, text }), rows = all.filter((d) => d.field === "text");
+      const all = textRows(placed(`5:${i + 1}`, want), { ...at, text }), rows = all.filter((d) => d.field === "text");
       ok(`[text] indented lines — ${what}: the x row judges the shift`, all.some((d) => d.field.startsWith("x")));
       ok(`[text] indented lines — ${what}: ${differs ? "a LOW whitespace row" : "no row"} (got ${JSON.stringify(rows.map((d) => [d.severity, d.note]))})`,
         differs ? rows.length === 1 && rows[0]?.severity === "low" && /^differs only in whitespace/.test(rows[0].note || "") : rows.length === 0);
@@ -432,8 +432,7 @@ console.log("verify-screen — text:");
     const shadow: Partial<NodeInput> = { ...fixed, effects: [{ type: "drop_shadow", color: "#00000080", offset: { x: 0, y: 4 }, radius: 20 }] };
     const kept: Array<[string, NodeInput, MeasuredStyles, boolean]> = [
       ["a fixed width, no line wrapped", placed("5:30", "one\ntwelve", fixed), { ...at, text: "  one\n  twelve" }, false],
-      ["a fixed width, a line wrapped (its next one starts at the edge)", placed("5:31", "one\ntwelve", fixed), { ...at, height: 60, text: "  one\n  twelve" }, true],
-      ["a fixed width, the page's height unknown", placed("5:32", "one\ntwelve", fixed), { textBox: at.textBox, text: "  one\n  twelve" }, true],
+      ["a line wrapped (its next one starts at the edge)", placed("5:31", "one\ntwelve"), { textBox: { x: 34, w: 72 }, text: "  one\n  twelve" }, true],
       ["an effect on an indented design: x is its box's", placed("5:33", "  one\n  twelve", shadow), { ...at, text: "one\ntwelve" }, true],
       ["an effect on a design that is not indented", placed("5:34", "one\ntwelve", shadow), { ...at, text: "  one\n  twelve" }, false],
       ["no x in the export", textNode("5:35", "Lines", "one\ntwelve", f), { ...at, text: "  one\n  twelve" }, true],
