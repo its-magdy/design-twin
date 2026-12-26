@@ -170,14 +170,15 @@ export const cases: Case[] = [{
 }, {
   name: "[NOASSETS-FADED] a graphic at 0% opacity is the same node with and without --no-assets",
   async run() {
-    // Figma refuses to render at 0% (the layer's own or one's above it), so a normal pull walks into such an icon frame.
+    // Seen live: Figma gives no SVG at 0% (the layer's own or one's above it), so a normal pull walks into such an icon
+    // frame. It does give a PNG there, a blank one, so an image is a leaf with a file.
     // --no-assets renders nothing and made it a leaf: design-diff then listed its layers as removed.
     let renders = 0;
     const faded = (n: FakeNode): boolean => n.opacity === 0 || (!!n.parent && faded(n.parent as FakeNode));
     const drawn = (n: FakeNode): FakeNode => {
       n.exportAsync = async (st: { format?: string }) => {
         renders++;
-        if (faded(n)) throw new Error("no visible layers");
+        if (st.format === "SVG_STRING" && faded(n)) throw new Error("no visible layers");
         return st.format === "SVG_STRING" ? `<svg id="${n.id}"/>` : new Uint8Array([137, 80, 78, 71]);
       };
       return n;
@@ -216,19 +217,19 @@ export const cases: Case[] = [{
     const ids = (r: Pull, id: string): string => (at(r, id).children ?? []).map((n) => n.id).join();
 
     const full = await pull(false), lean = await pull(true);
-    for (const [id, want] of [["nf:own", "nf:own1,nf:own2"], ["nf:in", "nf:in1,nf:in2"], ["nf:in2", "nf:in3"], ["nf:av", "nf:av1"], ["nf:asset", "nf:asset1"], ["nf:ph", ""], ["nf:av1", ""]] as const) {
+    for (const [id, want] of [["nf:own", "nf:own1,nf:own2"], ["nf:in", "nf:in1,nf:in2"], ["nf:in2", "nf:in3"], ["nf:av", "nf:av1"], ["nf:asset", "nf:asset1"]] as const) {
       ok(`${id}: the normal pull has its layers (${want || "none"})`, ids(full, id) === want);
       ok(`${id}: …and so does --no-assets (got ${ids(lean, id) || "none"})`, ids(lean, id) === want);
       ok(`${id}: …with no assetSkipped mark: there was no render to skip`, at(lean, id).assetSkipped === undefined && at(full, id).assetSkipped === undefined);
     }
     ok("a vector at 0% has its outlines in a normal pull, and is marked with --no-assets", at(full, "nf:v").geometry !== undefined && at(lean, "nf:v").assetSkipped === true);
     ok("the two pulls have the same number of nodes", full.screen.manifest.nodes === lean.screen.manifest.nodes);
-    ok(`both count the same 7 graphics that draw nothing (got ${full.screen.manifest.assetsSkippedInvisible}, ${lean.screen.manifest.assetsSkippedInvisible})`,
-      full.screen.manifest.assetsSkippedInvisible === 7 && lean.screen.manifest.assetsSkippedInvisible === 7);
+    ok(`both count the same 5 icon frames that draw nothing (got ${full.screen.manifest.assetsSkippedInvisible}, ${lean.screen.manifest.assetsSkippedInvisible})`,
+      full.screen.manifest.assetsSkippedInvisible === 5 && lean.screen.manifest.assetsSkippedInvisible === 5);
 
     // What shows stays one leaf, whatever is at 0% inside it, and a hidden icon keeps its mark also at 0%.
-    for (const id of ["nf:ok", "nf:dim", "nf:okph"]) {
-      ok(`${id}: one that shows is one file in a normal pull`, typeof at(full, id).asset === "string" && !at(full, id).children);
+    for (const id of ["nf:ok", "nf:dim", "nf:okph", "nf:ph", "nf:av1"]) {
+      ok(`${id}: one that shows, or an image at 0%, is one file in a normal pull`, typeof at(full, id).asset === "string" && !at(full, id).children);
       ok(`${id}: …and one marked leaf with --no-assets`, at(lean, id).assetSkipped === true && !at(lean, id).children);
     }
     for (const id of ["nf:hid", "nf:hin"]) ok(`${id}: a hidden one stays a marked leaf in both`,

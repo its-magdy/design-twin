@@ -320,9 +320,10 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
     return undefined; // silent by design — see RunStats.assetsSkippedInvisible
   }
   if (r.reads.skipAssets && graphic) {
-    // An icon frame or image at 0% opacity has no render to skip either: a normal pull's fails, and walks into the frame.
-    // Not a vector: its outlines stand in for that render, so it stays a leaf. Nor a hidden one: a leaf in both.
-    if (!isVector && !hidden && fadedOut(node)) {
+    // An icon frame at 0% opacity has no render to skip either: a normal pull's SVG fails, and it walks into the frame.
+    // Not a vector (its outlines stand in for the SVG) nor an image (its PNG does come, blank: seen live), so those stay
+    // leaves. Nor a hidden one: a leaf in both.
+    if (iconLike && !hidden && fadedOut(node)) {
       stats.assetsSkippedInvisible++;
       return undefined;
     }

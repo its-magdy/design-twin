@@ -5483,7 +5483,7 @@
       return void 0;
     }
     if (r.reads.skipAssets && graphic) {
-      if (!isVector && !hidden2 && fadedOut(node)) {
+      if (iconLike && !hidden2 && fadedOut(node)) {
         stats.assetsSkippedInvisible++;
         return void 0;
       }
