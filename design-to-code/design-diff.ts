@@ -312,11 +312,13 @@ function markdown(d: DiffReport, label: string): string {
     const why = d.kind === "screen" ? [s.positionOnly ? `${s.positionOnly} node(s) only moved with their surroundings` : "", s.formatOnly ? `${s.formatOnly} node(s) differ only by the exporter's format` : ""].filter(Boolean) : [];
     return L.concat(why.length ? `Nothing changed (${why.join("; ")}).` : "Nothing changed.").join("\n") + "\n";
   }
-  const line = (f: FieldDiff): string => `  - \`${f.field}\`: ${f.before === undefined ? "—" : f.before} → ${f.after === undefined ? "—" : f.after}`;
+  // A side with no value is "—"; an empty string is a value and prints as itself.
+  const arrow = (c: Pick<FieldDiff, "before" | "after">): string => `${c.before ?? "—"} → ${c.after ?? "—"}`;
+  const line = (f: FieldDiff): string => `  - \`${f.field}\`: ${arrow(f)}`;
   if (d.kind === "tokens") {
     const values = d.changed.filter((c) => c.modes.length), facts = d.changed.filter((c) => c.fields.length);
-    if (values.length) L.push("## Token values changed", ...values.map((c) => `- \`${c.name}\` — ${c.modes.map((m) => `${m.mode}: ${m.before} → ${m.after}`).join("; ")}`), "");
-    if (facts.length) L.push("## Tokens renamed, or their scopes or other details changed", ...facts.map((c) => `- \`${c.name}\` — ${c.fields.map((f) => `${f.field}: ${f.before ?? "—"} → ${f.after ?? "—"}`).join("; ")}`), "");
+    if (values.length) L.push("## Token values changed", ...values.map((c) => `- \`${c.name}\` — ${c.modes.map((m) => `${m.mode}: ${arrow(m)}`).join("; ")}`), "");
+    if (facts.length) L.push("## Tokens renamed, or their scopes or other details changed", ...facts.map((c) => `- \`${c.name}\` — ${c.fields.map((f) => `${f.field}: ${arrow(f)}`).join("; ")}`), "");
     if (d.collections.length) L.push("## Collections / modes changed", ...d.collections.map(line), "");
     if (d.added.length) L.push("## Tokens added", ...d.added.map((n) => `- \`${n}\``), "");
     if (d.removed.length) L.push("## Tokens removed", ...d.removed.map((n) => `- \`${n}\``), "");

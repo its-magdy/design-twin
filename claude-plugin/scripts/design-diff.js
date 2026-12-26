@@ -1543,11 +1543,12 @@ function markdown(d, label) {
     const why = d.kind === "screen" ? [s.positionOnly ? `${s.positionOnly} node(s) only moved with their surroundings` : "", s.formatOnly ? `${s.formatOnly} node(s) differ only by the exporter's format` : ""].filter(Boolean) : [];
     return L.concat(why.length ? `Nothing changed (${why.join("; ")}).` : "Nothing changed.").join("\n") + "\n";
   }
-  const line = (f) => `  - \`${f.field}\`: ${f.before === void 0 ? "\u2014" : f.before} \u2192 ${f.after === void 0 ? "\u2014" : f.after}`;
+  const arrow = (c) => `${c.before ?? "\u2014"} \u2192 ${c.after ?? "\u2014"}`;
+  const line = (f) => `  - \`${f.field}\`: ${arrow(f)}`;
   if (d.kind === "tokens") {
     const values = d.changed.filter((c) => c.modes.length), facts = d.changed.filter((c) => c.fields.length);
-    if (values.length) L.push("## Token values changed", ...values.map((c) => `- \`${c.name}\` \u2014 ${c.modes.map((m) => `${m.mode}: ${m.before} \u2192 ${m.after}`).join("; ")}`), "");
-    if (facts.length) L.push("## Tokens renamed, or their scopes or other details changed", ...facts.map((c) => `- \`${c.name}\` \u2014 ${c.fields.map((f) => `${f.field}: ${f.before ?? "\u2014"} \u2192 ${f.after ?? "\u2014"}`).join("; ")}`), "");
+    if (values.length) L.push("## Token values changed", ...values.map((c) => `- \`${c.name}\` \u2014 ${c.modes.map((m) => `${m.mode}: ${arrow(m)}`).join("; ")}`), "");
+    if (facts.length) L.push("## Tokens renamed, or their scopes or other details changed", ...facts.map((c) => `- \`${c.name}\` \u2014 ${c.fields.map((f) => `${f.field}: ${arrow(f)}`).join("; ")}`), "");
     if (d.collections.length) L.push("## Collections / modes changed", ...d.collections.map(line), "");
     if (d.added.length) L.push("## Tokens added", ...d.added.map((n) => `- \`${n}\``), "");
     if (d.removed.length) L.push("## Tokens removed", ...d.removed.map((n) => `- \`${n}\``), "");
