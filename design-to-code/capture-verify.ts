@@ -34,7 +34,8 @@ export interface PageMapNode {
   path: string | null;
   /** a button the browser draws itself: the border and corners the spec has, and the ones the page's computed style says */
   drawn?: DrawnButton;
-  /** a text that is no element of its own: whose words it is part of, and which part (probe-runs.ts) */
+  /** a text that is no element of its own: whose words it is part of, and which part (probe-runs.ts). A frame: the box a
+   *  floating first letter is drawn on */
   text?: TextOf;
   children?: PageMapNode[];
 }
@@ -76,10 +77,11 @@ export const isWalkCount = (v: unknown): v is WalkCount => isJsonObject(v) && ty
 export type Lost = Record<string, { count: number; samples: string[] }>;
 /** What of a capture's stats the check of the written screen cannot see is missing. (An approximated layout, `flex` or `grid`,
  *  is no loss: the places of what is in it are compared.) */
-export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => k === "image-fit" || k === "mixed-inline")) });
+export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
+const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "hyphen", "justified-line"]);
 const LOST_WORDS: Record<string, string> = {
   shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
-  "inline-paint": "background, border or padding of words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
+  "inline-paint": "background, border or padding of words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", hyphen: "hyphen the page draws", "justified-line": "line spread to both edges", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
 };
 /** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
  *  compare lists to look at by eye (`rows`: its notComparable and unverifiable). */
@@ -98,7 +100,7 @@ export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | nu
     const out: PageMapNode = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i] ?? null };
     const of = textOf?.[i] ?? null;
     i++;
-    if (of && out.path === null && out.kind === "text") out.text = of;
+    if (of && out.path === null && out.kind !== "instance") out.text = of;
     if (n.name !== undefined) out.name = n.name;
     const look = out.path !== null && out.kind === "frame" ? drawn?.get(out.path) : undefined;
     if (look) out.drawn = look;
@@ -188,7 +190,7 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
       seen.add(s.path);
       out.tags.push({ nodeId: e.id, path: s.path });
       out.tagged++;
-    } else if (s.kind === "text" && s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
+    } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
     else if (s.kind !== "frame" || s.name !== ARROW) out.noElement++; // (a select's arrow is asked of its select)
     // an instance's layers are its component's: the page has none of them
     if (s.kind === "instance") return;

@@ -1428,6 +1428,13 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
       cx.fieldsChecked--;
       return;
     }
+    // an emoji or a sign is drawn with whichever font has it, and Figma's is not the browser's: another width for each
+    const signs = bad && n.isText && s.read === "textBox" && cx.expectation.capture === true ? (String(spec.text ?? "").match(/\p{Extended_Pictographic}|\p{So}|\p{Sm}/gu) ?? []).length : 0;
+    if (signs && num(want) && num(have) && Math.abs(want - have) <= signs * 0.7 * (spec.fontSize ?? 16) + (s.tol ?? 0)) {
+      cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${r2(have)}px: the ${signs} sign(s) in it are drawn with another font in Figma than in the browser \u2014 check it by eye` });
+      cx.fieldsChecked--;
+      return;
+    }
     if (!bad) { if (s.spec === "fontFamily") fontAsDrawn(cx, n, s, want); return; }
     const axis = s.spec === "width" ? "w" : s.spec === "height" ? "h" : null;
     // a hug box whose design stroke takes layout space, built with a ring (no layout space): short by the stroke on both sides
@@ -1441,12 +1448,13 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     // a size whose design content overflows its fixed, unclipped box: still a delta (either size may be the intent), named
     const over = axis ? spec.nominalOverflow?.[axis] : undefined;
     const overNote = over ? `the design's content overflows its fixed box; ${s.spec}:${over.nominal} with visible overflow reproduces it (the design shows ${over.content}px)` : undefined;
+    const inside = s.spec === "width" && n.isText ? n.tb?.room : undefined, roomNote = num(inside) ? `the page gives words inside this text ${inside}px of padding, border or margin of their own, which a text in Figma cannot have` : undefined;
     const oneStep = p.colour === true && oneStepColour(bad.want, bad.got);
     cx.push(spec, s.label, oneStep ? "low" : p.high ? "high" : "medium", bad, {
       ...ifDefined("unit", p.unit), ...ifDefined("token", tokenFor(spec, s.spec)), ...(measuredIn !== "rest" ? { measuredIn } : {}), ...matchedByOf(n),
       ...(s.spec === "borderRadius" && spec.borderRadius !== want ? { note: `design radius ${spec.borderRadius} on a ${spec.width}×${spec.height} box draws ${String(want)}` } : {}),
       ...(over ? { cause: "nominal-overflow" as const } : {}),
-      ...ifDefined("note", [oneStep ? ONE_STEP_NOTE : undefined, strokeNote, paintNote, layoutNote, s.spec === "lineHeight" ? cx.lineBoxWhyOf.get(spec.nodeId) : undefined, overNote].filter((x): x is string => x !== undefined).join("; ") || undefined),
+      ...ifDefined("note", [oneStep ? ONE_STEP_NOTE : undefined, strokeNote, paintNote, layoutNote, s.spec === "lineHeight" ? cx.lineBoxWhyOf.get(spec.nodeId) : undefined, overNote, roomNote].filter((x): x is string => x !== undefined).join("; ") || undefined),
     });
   },
   /** a fixed-width TEXT's box in a parent that hugs its width (spec.boxWidth): the box sizes the parent, so the width of the
@@ -1634,7 +1642,7 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
  *  the page was given since. */
 function comparePaintless(cx: CompareCtx, n: NodeCtx): void {
   const { spec, got } = n, bare = spec.bare;
-  if (!bare || cx.expectation.capture !== true || n.rawMatch !== "tag" || n.m.partOf === true) return;
+  if (!bare || cx.expectation.capture !== true || n.rawMatch !== "tag" || (n.isText && n.m.partOf === true)) return;
   const root = spec.nodeId === cx.frameOf(spec).nodeId, seen = normColor(root && isPaintedBy(got.paintedBy) ? got.paintedBy.backgroundColor : got.backgroundColor);
   const add = (field: string, severity: DeltaSeverity, have: JsonValue, note: string): number => cx.push(spec, field, severity, { want: null, got: have, delta: null }, { note, ...matchedByOf(n) });
   cx.fieldsChecked++;

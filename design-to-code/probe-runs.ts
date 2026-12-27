@@ -101,7 +101,8 @@ export function asRun(node: MeasuredNode, run: WalkRun, parts: Array<TextPart & 
   set("text", /\n/.test(run.text) ? run.text : normText(run.text));
   // (cut off by an ellipsis: the box of what shows, which the design's own box is)
   const x = run.rect.x - frameX, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end) } : undefined;
-  set("textBox", { x: r2(x), w: r2(run.rect.w), ...(ink ? { ink } : {}), ...(run.unwrapped ? { unwrapped: true } : {}) });
+  set("textBox", { x: r2(x), w: r2(run.rect.w), ...(ink ? { ink } : {}), ...(run.unwrapped ? { unwrapped: true } : {}),
+    ...(run.cut !== undefined ? { slack: { w: 2 * (first?.size ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) });
   if (first) { set("color", first.color); set("fontSize", first.size); set("fontWeight", first.weight); set("fontFamily", first.family); }
   const f = run.styles?.parts.find((p) => p.text.trim() !== "")?.font, font = f === undefined ? undefined : run.styles?.fonts[f];
   if (font) { set("lineHeight", font.lineHeight); set("letterSpacing", font.letterSpacing); if (font.transform) s.textTransform = font.transform; }
@@ -109,6 +110,19 @@ export function asRun(node: MeasuredNode, run: WalkRun, parts: Array<TextPart & 
   s.parts = parts;
   if (Object.keys(um).length) node.unmeasured = um;
   else delete node.unmeasured;
+}
+
+/** A row measured on the element a floating first letter is of, as the box that letter is drawn on (its rule's background,
+ *  border and corners). */
+export function asLetterBox(node: MeasuredNode, letter: NonNullable<WalkRun["letter"]>, frame: { x: number; y: number }): void {
+  const s = node.styles, r2 = (v: number): number => Math.round(v * 100) / 100, b = letter.border;
+  if (!s) return;
+  const widths = b?.widths ?? [0, 0, 0, 0], one = widths.every((w) => w === widths[0]) ? widths[0] ?? 0 : null;
+  const read = { width: letter.rect.w, height: letter.rect.h, x: r2(letter.rect.x - frame.x), y: r2(letter.rect.y - frame.y), backgroundColor: letter.background ?? "rgba(0, 0, 0, 0)",
+    borderWidths: widths, borderWidth: one, borderColor: b?.color ?? null, borderRadius: letter.radius, tag: "::first-letter", display: "block", opacity: 1 };
+  Object.assign(s, read, { strokeFrom: "border" });
+  delete s.paintedBy;
+  for (const k of Object.keys(read)) if (s[k] !== null) delete node.unmeasured?.[k];
 }
 
 /** In the page: which of these paths name an element now. SELF-CONTAINED but for window.__dt. */

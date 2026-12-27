@@ -110,11 +110,22 @@ and text beside blocks to a TEXT per run (two when it starts beside an inline ic
 wraps below it), a single line to a TEXT that hugs it (or keeps its box's width: aligned in a wider box, stretched or
 grown), several lines to their box's width (text beside blocks or an icon: the width the page wraps it in, less a float or a
 flex or grid neighbour beside it, not that of its widest line; a paragraph beside a float the same, on one line too when
-text-align places it, while one that goes on below the float, or beside a moved one, keeps its box's width; a quarter of a pixel more where a line comes
+text-align places it; a quarter of a pixel more where a line comes
 within a pixel of filling it, half where one fills it exactly, as Figma can need a little more than the browser for the
 same line; its widest line's where the page does not fill its lines, `text-wrap:
 balance` or columns), except that lines which come only from line breaks hug a box they fill (Figma
-can need a fraction more than the browser, and would wrap inside a word; in a wrapping row the box is kept), a list marker
+can need a fraction more than the browser, and would wrap inside a word; in a wrapping row the box is kept).
+A text that a float leaves lines of several widths (one that goes on below it, beside floats of other heights, or that a float
+stands in the middle of) becomes a TEXT for each width, in a frame for its element, as a Figma text has one width; it stays one where one box breaks
+every line as the page does (lines of their own breaks beside a float they do not reach). The room a float takes is its margin box where it is
+laid out, whatever moves it (`position: relative`, a transform); beside a `shape-outside` each line is a TEXT; a `::before` float
+takes room too, and a letter floated by `::first-letter` is a TEXT in its own style (in a frame `first-letter` when it has a background or border). The page paints a float over the backgrounds
+and borders of the blocks around it, so the layer that holds one comes after every sibling that paints under it, and a list marker drawn over a float after that.
+What Figma cannot show is counted: `justified-line` (the page spreads the last line beside a float to both edges, Figma no line that ends a text),
+`hyphen` (the page parts a word with a hyphen of its own where such a text ends; Figma puts none in), `float-order` (layers no one order can show: words
+over a float in a paragraph whose background is under it, a painted block whose float sticks out over a sibling the block itself covers), `float-text` (the room a float takes
+is not known: in columns, in vertical text, turned or scaled by `rotate` or `scale`, under a 3D transform). A tab in a text beside a float or an icon is as many spaces as fit in it on the page, to the nearest one.
+A list marker maps
 to a TEXT beside its item, a textarea to its lines, text cut off with an ellipsis to a truncated TEXT; text its box does
 not draw from the top (a button, a table cell, a grid's `place-items`) to a frame of the box with the TEXT at its line's
 place; borders and rings to strokes, radius,
@@ -849,10 +860,14 @@ screens.
       inline children's, those that show; its x and width run over all of them. (In a design→code verify the inline
       children count when the element's whole text is the design's: a button's badge is another layer's.) `--expect --capture`
       writes the text's `parts` from the export's `runs`, the probe the same from the page (`styles.parts`: each element's
-      characters with the colour, size, weight, slant, underline or strike-through, and the font Chromium drew them in, read
-      as the capture reads it), and the compare lays the two on each other letter by letter: `color of 'per month'`.
+      characters with the colour, size, weight, slant, letter spacing, line height, case, underline or strike-through, and the
+      font Chromium drew them in, read as the capture reads it), and the compare lays the two on each other letter by letter:
+      `color of 'per month'`. Room the page gives words inside a text (the padding of a `<code>`) has no place in a Figma
+      text: its width is a difference, and the note names the reason. Two widths are only known roughly and are listed to
+      check by eye while they are near: a text the page cuts off with an ellipsis, and one with emoji or signs, which Figma
+      draws with another font (seen live: 16 px against the browser's 20).
     - **A text that is part of what an element says is found by that part** (#539), never by its words: text beside a block, an
-      icon or a float, the words in a painted box, a list's markers. The page map gives such a text its element and which of
+      icon or a float, the words in a painted box, a list's markers, a first letter that floats and the box it is on. The page map gives such a text its element and which of
       the element's runs of text it is (`text: {path, run}`; no `run`: all its words), and the probe runs the capture's own
       walk (`walkCapture`) to read that run as the page draws it now (`probe-runs.ts`): characters, box, parts. A run the
       element no longer has is not measured, no pass. A page map from before has none: those texts are looked for by their
@@ -862,6 +877,12 @@ screens.
       container); no text is a placeholder and no layer a hover state by its name or its variable's (#529: a captured text is
       named by its words, a bound colour by its value); words in another case, or with more after them, are a difference that
       counts, also where the page repeats them.
+    - **What the file does not have is compared too.** The expectation says what a captured layer paints nothing of (`bare`: no
+      fill, no border, square corners, no picture), so a fill, a border or a picture the file lost, or the page was given
+      since, is a difference. And the page map keeps what the capture's walk counted (`walk`: the elements, and by kind what
+      no spec can say); the check walks the page again, and more of either (a badge, a shadow, a highlight added since) is no
+      pass: `the page draws what it did not at the capture`. An instance's own layers are its component's, and listed as not
+      compared; its words are looked for in its element.
     - **What was not compared is said beside the verdict**: a line `NOT COMPARED — look at these by eye: …` and `notCompared`
       in the verdict file. It counts, by kind, what the capture could not write (the page map's `lost`: shadows,
       gradients, `::before` / `::after` content, transforms, filters, the background of words inside a text) and what the

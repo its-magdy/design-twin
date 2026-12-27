@@ -34,6 +34,12 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncA
 const ICON = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8l4 4 8-8" fill="none" stroke="#059669" stroke-width="2"/></svg>';
 const REVEAL = `const o=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)e.target.classList.add('on')}));document.querySelectorAll('.r').forEach(e=>o.observe(e))`;
 const SWAP = `const s=document.getElementById('slot');new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)s.innerHTML='<p>Loaded now</p>'})).observe(s)`;
+const LONG = "A paragraph that goes on for long enough to be cut off by the page on its one line, with an ellipsis at the end of what shows.";
+const FLOATED = "Words that go on over several lines, beside a float at first and then <b>below it</b>, where they have the whole width again.";
+/** the width of the ink Figma gave these (read live; Arial, 16 px), by how they start */
+const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75, "Run bun install": 155.19,
+  // (wrapped by a float: the widest line, less its side bearings)
+  "Words that go on over": 215, "then below it": 293 };
 interface Case { body: string; css?: string; root?: string; script?: string; head?: string }
 const cases: Record<string, Case> = {
   styled: { body: `<p>49 <span style="color:#6b7280;font-size:14px">per month</span></p><p><b>Bold</b> starts this one</p><p>This one ends <b>bold</b></p><p><i>All</i> <b>styled</b></p><p>Outer <span>inner <b>deep <i>deeper</i></b></span></p><p><u>Partly</u> underlined <s>struck</s></p><p style="text-transform:uppercase">Upper <b>and bold</b></p><p style="font-weight:600">Semi bold</p><p>Run <code style="font:14px/20px 'Courier New'">bun install</code> first</p><p style="line-height:1.5"><small>Small first</small> then normal</p>` },
@@ -51,6 +57,12 @@ const cases: Record<string, Case> = {
   nobg: { css: "body{background:none}", body: "<p>No background</p>" },
   dark: { css: ":root{color-scheme:dark}body{background:none;color:#ffffff}", body: "<p>Dark page</p>" },
   boxes: { body: `<div style="background:#dbeafe;border:2px solid #1d4ed8;border-radius:8px;padding:8px">A box</div><div>Plain words</div><img src="${PNG}" width="40" height="40" alt="">${ICON}<p>All <span>in one</span> style</p><button style="padding:8px;background:#e5e7eb;border:0;font:14px/20px Arial">Save <span>all</span> now</button><p>Wide <span style="letter-spacing:3px;text-transform:uppercase">label</span> here</p>` },
+  // #540: a paragraph a float divides, a first letter that floats, one on a box of its own
+  floats: { css: ".cap::first-letter{float:left;font-size:58px;line-height:48px;margin-right:6px;color:#b91c1c}.box::first-letter{float:left;font-size:40px;line-height:44px;padding:0 8px;margin-right:8px;background:#111827;color:#ffffff}li{list-style:none}",
+    body: `<div style="width:300px"><div style="float:right;width:61px;height:30px;background:#c7d2fe"></div><p>${FLOATED}</p></div><p class="box">Boxed letters are drawn on a background of their own.</p><ul><li class="cap">W</li></ul>` },
+  // what Figma draws in another width than the browser: a text it cuts off, an emoji
+  cut: { body: `<p style="width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${LONG}</p><p>Emoji \u{1f600} in words \u{1f389}</p>` },
+  padded: { body: `<p>Run <code style="background:#f3f4f6;padding:2px 4px;font:14px/20px 'Courier New'">bun install</code> first</p>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
@@ -101,6 +113,8 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
       out.font = first ? { ...font, ...fontOf(first.font) } : font;
       if (s.runs) out.runs = s.runs.map((r) => ({ text: r.text, font: { ...font, ...fontOf(r.font) } }));
       out.autoResize = s.autoResize ?? "truncate";
+      const ink = Object.entries(INK).find(([k]) => text.startsWith(k))?.[1];
+      if (ink !== undefined && out.box) out.renderBox = { x: (at?.x ?? 0) + 1, y: at?.y ?? 0, w: ink, h: 12 };
       if (out.font?.color) out.fills = [{ type: "solid", color: out.font.color }];
     }
     const kids = (s.children ?? []).map((c) => node(c, at && typeof c.x === "number" && typeof c.y === "number" ? { x: at.x + c.x, y: at.y + c.y } : null));
@@ -170,6 +184,14 @@ async function e2e(): Promise<void> {
     ["a part of another size", "styled", "styled", (a) => { runOf(text(a, "49 per month"), "per month").size = 18; }, /^font-size of 'per/, "49 per month"],
     ["an underline lost", "styled", "styled", (a) => { delete runOf(text(a, "Partly underlined struck"), "Partly").decoration; }, /^text decoration of 'Partly'/, "Partly underlined struck"],
     ["a text with styled words that is too narrow", "styled", "styled", (a) => { const n = text(a, "49 per month"); if (n.box) n.box.w -= 40; }, /^width/, "49 per month"],
+    ["a paragraph beside a float, its part below with other words", "floats", "floats", (a) => { const n = a.filter((x) => x.type === "TEXT").find((x) => x.text?.includes("whole width")); if (n) { const t = n.text ?? ""; n.text = t.replace("whole width", "full width"); for (const r of n.runs ?? []) r.text = r.text.replace("whole width", "full width"); } }, /^text$/],
+    ["a floating first letter of another colour", "floats", "floats", (a) => { const n = text(a, "W"); n.fills = [{ type: "solid", color: "#0000ff" }]; if (n.font) n.font.color = "#0000ff"; }, /^color$/, "W"],
+    ["…of another size", "floats", "floats", (a) => { const n = text(a, "W"); if (n.font) n.font.size = 16; }, /^font-size$/, "W"],
+    ["…its box in another colour", "floats", "floats", (a) => { const n = a.find((x) => x.name === "first-letter"); if (n) n.fills = [{ type: "solid", color: "#ff0000" }]; }, /^background$/],
+    ["…without a fill", "floats", "floats", (a) => { const n = a.find((x) => x.name === "first-letter"); if (n) delete n.fills; }, /^background$/],
+    ["a text the page cuts off, whole in the file", "cut", "cut", (a) => { const n = a.find((x) => x.text === LONG); if (n?.renderBox && n.box) { n.renderBox.w = 860; n.box.w = 900; } }, /^width/],
+    ["a text with an emoji, much too narrow", "cut", "cut", (a) => { const n = a.find((x) => x.text?.startsWith("Emoji")); if (n?.renderBox) n.renderBox.w = 60; }, /^width/],
+    ["words that lost the padding the page gives them", "padded", "padded", undefined, /^width/, "Run bun install first"],
     ["a text whose styles are lost, all in its first part's", "styled", "styled", (a) => { delete text(a, "49 per month").runs; }, /^color of 'per month'/, "49 per month"],
     ["…a bold part's too", "styled", "styled", (a) => { delete text(a, "This one ends bold").runs; }, /^font-weight of 'bold'/, "This one ends bold"],
     ["a part of one text given a colour on the page", "boxes", "boxes-part", undefined, /^color of 'in one'/, "All in one style"],
@@ -207,7 +229,7 @@ async function e2e(): Promise<void> {
     ["what a scroll loads, changed on the page", "swap", "swap-other", undefined, /^text$/, "Loaded now"],
   ];
   const since = ["shadow", "fill", "badge", "mark"];
-  const right = names.filter((n) => n !== "gradient");
+  const right = names.filter((n) => n !== "gradient" && n !== "padded");
   const results = await pool(6, [...right.map((n) => async () => await verify(n)), ...wrong.map(([, cap, at, edit]) => async () => await verify(cap, at, edit)), async () => await verify("gradient"), async () => await verify("reveal", "reveal-never"), async () => await verify("divided", "divided-less"), ...since.map((w) => async () => await verify("boxes", "boxes-" + w))]);
   right.forEach((n, i) => { const c = results[i]; if (c) check(`${n}: written as captured, it passes (${told(c)})`, c.run.status === 0 && c.report?.verdict === "pass" && /^PASS /m.test(c.run.stdout)); });
   wrong.forEach(([what, , , , field, words], i) => {
@@ -221,6 +243,8 @@ async function e2e(): Promise<void> {
   check(`a page on a gradient is no pass, and it says why (${gradient ? told(gradient) : ""})`, gradient?.run.status === 1 && gradient.report?.deltas.length === 0 && gradient.report.fieldsNotMeasured.some((g) => g.field === "background" && /no one colour/.test(g.why ?? "")));
   check(`what never shows, though it is scrolled to, is no pass (${never ? told(never) : ""})`, never?.run.status === 1);
   check(`text the page no longer has beside its boxes is not measured, and is no pass (${less ? told(less) : ""})`, less?.run.status === 1 && less.report?.notMeasured.length === 1 && /capture the page again/.test(less.report.notMeasured[0]?.why ?? ""));
+  const padded = results[right.length + wrong.findIndex(([, cap]) => cap === "padded")]?.report?.deltas[0] as { note?: string } | undefined;
+  check(`…and the padding is named as the reason (${padded?.note})`, /8px of padding, border or margin of their own/.test(padded?.note ?? ""));
   const images = results[right.indexOf("images")], said = images?.verdict.notCompared ?? [];
   check(`what the check did not compare is said, on screen and in the verdict file (${JSON.stringify(said)})`, /^NOT COMPARED /m.test(images?.run.stdout ?? "") && ["shadow \u00d71", "transform", "image fill \u00d7"].every((w) => said.some((s) => s.includes(w))));
   const plain = results[right.indexOf("words")];

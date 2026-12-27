@@ -943,6 +943,8 @@ export interface MeasuredStyles {
   /** `ink`: the same for the glyphs' ink, by the first and last character's side bearings in the font drawn; `unwrapped`: the page
    *  draws each line on one line, with the spaces it starts with (absent: it does not, or that is not known) */
   textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number }; unwrapped?: boolean;
+    /** a capture check: px of padding, border and margin its inline elements have, which a text in Figma cannot */
+    room?: number;
     /** a form control's own words (probe-control.ts): how far x and w can be off, and why */
     slack?: { x?: number; w?: number; why: string } } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */

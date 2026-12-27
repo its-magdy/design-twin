@@ -454,6 +454,9 @@ console.log("\ninstances and candidate components:");
     same(at(cs, 0)?.propRefs, { characters: "Text 1" }) && same(at(cs, 1, 0)?.propRefs, { characters: "Text 2" }) && at(cs, 1, 1)?.propRefs === undefined && cs.x === undefined);
   const checked = checkTree(cs);
   check(`…and it passes the tree spec's check (${checked.problems.slice(0, 2).join("; ")})`, checked.problems.length === 0 && checked.summary.component?.props.length === 2);
+  // an instance's float that sticks out of it is drawn over the painted block below (#530)
+  const sticks = spec(docOf(page([el({ instance: { component: "Card", props: {}, name: "Card" }, rect: { x: 0, y: 0, w: 400, h: 24 }, sticking: [{ x: 340, y: 0, w: 60, h: 60 }] }), el({ rect: { x: 0, y: 24, w: 400, h: 100 }, background: "rgb(254, 243, 199)" })])), "a float sticks out of an instance");
+  check("an instance a float sticks out of comes after the painted block under that float", at(sticks, 0)?.component === undefined && at(sticks, 1)?.component !== undefined);
   const instRow = el({ rect: { x: 0, y: 0, w: 400, h: 200 }, children: [0, 1].map((i) => el({ rect: { x: 0, y: i * 50, w: 100, h: 40 }, instance: { component: "Chip", props: {}, name: "Chip" } })) });
   const ri = captureSpec(docOf(page([instRow])));
   check("instances are never candidates themselves", ri.ok && ri.candidates.length === 0);

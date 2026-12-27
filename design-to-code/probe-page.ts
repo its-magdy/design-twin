@@ -715,6 +715,19 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           }
           words += v;
         }
+        // cut off by the element's own ellipsis: what shows ends where its content box does, or up to a letter before
+        let cut = false;
+        if (item.whole && cs.getPropertyValue("text-overflow").trim().endsWith("ellipsis") && cs.getPropertyValue("overflow-x").trim() !== "visible" && el.scrollWidth > el.clientWidth && cs.getPropertyValue("direction").trim() !== "rtl") {
+          const edge = rect.x + el.clientLeft + el.clientWidth - (px(cs.getPropertyValue("padding-right")) ?? 0);
+          if (right > edge + 1 && left < edge) { right = edge; cut = true; }
+        }
+        // room the inline elements in the text take beside their words: a text in Figma has none
+        let room = 0;
+        if (item.whole) {
+          const inner = new Set<PageElement>();
+          for (const p of pieces) for (let e: PageElement | null = p.by; e && e !== el; e = e.parentElement) inner.add(e);
+          for (const e of inner) for (const k of ["margin-left", "border-left-width", "padding-left", "padding-right", "border-right-width", "margin-right"]) room += px(getComputedStyle(e).getPropertyValue(k)) ?? 0;
+        }
         if (Number.isFinite(left)) {
           // where the ink starts and ends: the first and the last character's side bearings, in the font the text is drawn in
           // (of a text in several styles: the letters at its two edges, each in its own)
@@ -733,7 +746,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
             const start = edge.length ? Math.min(...[...new Set(edge)].map(from.start)) : from.start(from.chars[0] ?? "");
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop) };
           }
-          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}) };
+          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}), ...(room > 0 ? { room: r2(room) } : {}),
+            ...(cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) };
         }
         else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";

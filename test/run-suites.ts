@@ -112,6 +112,8 @@ const SUITE_FILES: readonly string[] = [
   "capture-page.test.ts",
   // what the capture keeps and where it puts it (#287): small pages in chromium
   "capture-content.test.ts",
+  // text and blocks beside floats (#530, #531): each layout drawn back from its spec and compared with the page, in chromium
+  "capture-floats.test.ts",
   // verify after write, against code (#179): the page map, pairing an export with it (pure), capture-page --verify in chromium
   "capture-verify.test.ts",
   // …a page with form controls (#522)

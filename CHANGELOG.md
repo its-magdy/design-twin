@@ -278,10 +278,12 @@ list of merged PRs.
   wrong: a text that starts or ends with styled words, was drawn bolder than asked, or starts in another size (#515); a
   paragraph whose words say "placeholder" (#529); a page, or a `--root` screen, without a background (#520); content the page
   shows, loads or changes only when it is scrolled to (#324); text beside a block or an icon, the words in a painted
-  box, and every list, for its markers (#539); pictures, drawings, and an inline element with a background or a padding.
+  box, a paragraph a float divides, a drop cap, and every list, for its markers (#539); a text cut off by an ellipsis or with emoji; pictures, drawings, and an inline element with a background or a padding.
   Capture the page again first: the page map now says which part of an element's words such a text is.
-- `capture-page --verify` compares more. In a text with several styles, each part's colour, size, weight, slant, font and
-  underline are compared; before, only the first part's colour was. A change of case is a difference. What it cannot compare
+- `capture-page --verify` compares more. In a text with several styles, each part's colour, size, weight, slant, font,
+  spacing, case and underline are compared; before, only the first part's colour was. A fill, a border, rounded corners or a
+  picture the file has lost is a difference, and so is one the page was given since; a page that shows more elements,
+  shadows or gradients than when it was captured is no pass. A change of case is a difference. What it cannot compare
   is said beside the verdict, also on a pass (`NOT COMPARED — look at these by eye`): shadows, gradients, transforms and
   other things the capture could not write, and pictures.
 - A captured `--root` element with no background gets the colour the page shows behind it, also when a section around it or
@@ -343,7 +345,15 @@ list of merged PRs.
     alignment.
   - A paragraph beside a float gets the width the float leaves it. It had its full width, so in Figma its text covered the
     float and broke at other words. A one-line paragraph that is centred or at the right no longer lies on the float
-    either. A paragraph that goes on below the float is written as before.
+    either.
+  - Floats look in Figma as they do on the page. A float is no longer hidden by the background or border of a block that
+    follows it. A text that goes on below a float, or runs beside floats of other heights, is written as one text for each
+    width, so its lines break at the same words and none runs over the float. That holds for a float in the middle of the
+    words, inside a link, moved by `position` or a transform, with a `shape-outside`, or made by `::before`; and for a drop
+    cap made with `::first-letter`, which was lost. List markers stand beside the float too. The report counts what Figma
+    cannot show: a justified line that ends the part beside a float (`justified-line`), a hyphen the page puts in there
+    (`hyphen`), a float in columns or turned (`float-text`), and an order of layers Figma does not have (`float-order`).
+  - A tab in preformatted text beside an icon or a float is as many spaces as fit in it on the page. It got too many.
   - Bold, slanted, underlined, coloured, bigger or smaller words inside a text keep their style in Figma. They came out in
     the style of the text around them, and beside a block or an icon the report did not say so. Words around a long bold
     phrase no longer turn bold. The report counts what is still lost: the height of a raised or lowered word (`<sup>`,
