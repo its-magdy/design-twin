@@ -8559,7 +8559,7 @@ var COMPARE = {
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
     const loose = n.isText && s.read === "textBox" ? n.tb?.slack : void 0, by = s.spec === "x" ? loose?.x : loose?.w;
     if (loose && num(by) && num(want) && num(have) && Math.abs(want - have) <= by + (s.tol ?? 0)) {
-      cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `${loose.why} (about ${r2(have)}px on the page) \u2014 check it by eye` });
+      cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `${loose.why} (worked out as about ${r2(have)}px, up to ${r2(by)}px off) \u2014 check it by eye` });
       cx.fieldsChecked--;
       return;
     }

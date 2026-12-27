@@ -99,16 +99,16 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
     const rtl = get("direction") === "rtl", align = get("text-align");
     const side = /center/.test(align) ? "center" : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? "right" : "left";
     const wraps = tag === "textarea" && !/^(pre|nowrap)$/.test(get("white-space")) && get("text-wrap-mode") !== "nowrap" && (el.getAttribute("wrap") ?? "").toLowerCase() !== "off";
-    // how far the pen gets over a string: a tab goes on to the next tab stop (CSS Text 3 §4.2: the one after, when it is nearer than half a character)
+    // how far the pen gets over a string that starts `by` px in: a tab goes on to the next tab stop (the one after, when it is nearer than half a space: as Chromium does)
     const tabSize = own("tab-size"), tabs = parseFloat(tabSize), stop = /px$/.test(tabSize) ? tabs : (Number.isFinite(tabs) ? tabs : 8) * pen.measureText(" ").width;
-    const advance = (t: string): number => t.split("\t").reduce((at, part, i) => {
+    const advance = (t: string, by = 0): number => t.split("\t").reduce((at, part, i) => {
       const near = i === 0 || !(stop > 0) ? at : (Math.floor(at / stop) + 1) * stop;
-      return (near - at < pen.measureText("0").width / 2 && near > at ? near + stop : near) + pen.measureText(part).width;
-    }, 0);
+      return (near - at < pen.measureText(" ").width / 2 && near > at ? near + stop : near) + pen.measureText(part).width;
+    }, by) - by;
     // each line from its first letter to its last, as the design's ink runs; the spaces before it move it
     const lines = text.split("\n").map((l, i) => ({ l, by: i === 0 ? indent : 0 })).filter(({ l }) => l.trim()).map(({ l, by }) => {
-      const t = cased(tag === "select" ? l.replace(/\s+/g, " ").trim() : l), letters = t.trim(), chars = Array.from(letters), whole = advance(t);
-      const before = advance(t.slice(0, t.length - t.trimStart().length)), w = advance(t.trimEnd()) - before;
+      const t = cased(tag === "select" ? l.replace(/\s+/g, " ").trim() : l), letters = t.trim(), chars = Array.from(letters), whole = advance(t, by);
+      const before = advance(t.slice(0, t.length - t.trimStart().length), by), w = advance(t.trimEnd(), by) - before;
       const from = whole + by > room ? (rtl ? right - by - whole : left + by) : side === "center" ? left + (room - whole + (rtl ? -by : by)) / 2 : side === "right" ? right - whole - (rtl ? by : 0) : left + (rtl ? 0 : by);
       const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), end = z.width - (z.actualBoundingBoxRight ?? z.width);
       return { over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w, start, end };

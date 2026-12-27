@@ -1709,13 +1709,13 @@ function readControls(input) {
     const side = /center/.test(align) ? "center" : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? "right" : "left";
     const wraps = tag === "textarea" && !/^(pre|nowrap)$/.test(get("white-space")) && get("text-wrap-mode") !== "nowrap" && (el.getAttribute("wrap") ?? "").toLowerCase() !== "off";
     const tabSize = own("tab-size"), tabs = parseFloat(tabSize), stop = /px$/.test(tabSize) ? tabs : (Number.isFinite(tabs) ? tabs : 8) * pen.measureText(" ").width;
-    const advance = (t) => t.split("	").reduce((at2, part, i) => {
+    const advance = (t, by = 0) => t.split("	").reduce((at2, part, i) => {
       const near = i === 0 || !(stop > 0) ? at2 : (Math.floor(at2 / stop) + 1) * stop;
-      return (near - at2 < pen.measureText("0").width / 2 && near > at2 ? near + stop : near) + pen.measureText(part).width;
-    }, 0);
+      return (near - at2 < pen.measureText(" ").width / 2 && near > at2 ? near + stop : near) + pen.measureText(part).width;
+    }, by) - by;
     const lines = text.split("\n").map((l, i) => ({ l, by: i === 0 ? indent : 0 })).filter(({ l }) => l.trim()).map(({ l, by }) => {
-      const t = cased(tag === "select" ? l.replace(/\s+/g, " ").trim() : l), letters = t.trim(), chars = Array.from(letters), whole = advance(t);
-      const before = advance(t.slice(0, t.length - t.trimStart().length)), w2 = advance(t.trimEnd()) - before;
+      const t = cased(tag === "select" ? l.replace(/\s+/g, " ").trim() : l), letters = t.trim(), chars = Array.from(letters), whole = advance(t, by);
+      const before = advance(t.slice(0, t.length - t.trimStart().length), by), w2 = advance(t.trimEnd(), by) - before;
       const from = whole + by > room ? rtl ? right - by - whole : left + by : side === "center" ? left + (room - whole + (rtl ? -by : by)) / 2 : side === "right" ? right - whole - (rtl ? by : 0) : left + (rtl ? 0 : by);
       const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), end = z.width - (z.actualBoundingBoxRight ?? z.width);
       return { over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w: w2, start, end };
