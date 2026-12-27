@@ -62,7 +62,7 @@ import type { ControlRead } from "./probe-control.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough, walkCapture } from "./probe-capture.ts";
 import type { WalkRun } from "./probe-capture.ts";
-import { asLetterBox, asRun, edgeLetters, partsOf, pathsFound, runOwner, runsByPath, sideBearings, walkCount } from "./probe-runs.ts";
+import { asLetterBox, asRun, edgeLetters, mixedTops, partsOf, pathsFound, runOwner, runsByPath, sideBearings, walkCount } from "./probe-runs.ts";
 import type { TextTag } from "./probe-runs.ts";
 import { revealPage } from "./reveal-page.ts";
 import type { Candidate, CollectOutput, FadeItem, FadesRead, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
@@ -901,6 +901,12 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0]; if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec)); else if (run && own) { const parts = partsOf(run, own); runParts.push({ node, run, parts, frame: frameRectOf(spec) }); } if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
     }
 
+    // (a text whose words are of several heights starts where the walk says)
+    const tops = mixedTops(walked?.root ?? null);
+    for (const { spec, m } of matches) {
+      const tb = nodes.get(spec.nodeId)?.styles?.textBox, y = isMatch(m) && !runOf.has(spec.nodeId) ? tops.get(m.path) : undefined;
+      if (tb && y !== undefined && spec.type === "TEXT") tb.y = Math.round((y - frameRectOf(spec).y) * 100) / 100;
+    }
     // the runs of text, as the page draws each (the letters at its edges in the fonts the page asks for)
     const edges = runParts.map((r) => edgeLetters(r.run, r.parts)), bearings = edges.length ? await page.evaluate(sideBearings, edges.flatMap((e) => e ?? [])) : [];
     let letter = 0;

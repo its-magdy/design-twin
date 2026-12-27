@@ -32,6 +32,14 @@ export function runsByPath(root: WalkEl | null): Map<string, WalkRun[]> {
   return out;
 }
 
+/** Where the first line of each element that is one text starts, page coordinates, when its words are not all as high (the walk
+ *  works that out for the capture). */
+export function mixedTops(root: WalkEl | null): Map<string, number> {
+  const out = new Map<string, number>();
+  const walk = (e: WalkEl): void => { if (e.text?.styles?.box) out.set(e.path, e.text.styles.box.y); for (const c of e.children) if (c.kind === "el") walk(c); };
+  if (root) walk(root);
+  return out;
+}
 /** What a walk counted (the capture's page map keeps it, and its check counts again). */
 export function walkCount(w: WalkOutput): WalkCount {
   const draws: Record<string, number> = {}, add = (k: string): void => { draws[k] = (draws[k] ?? 0) + 1; };
@@ -106,7 +114,7 @@ export function asRun(node: MeasuredNode, run: WalkRun, parts: Array<TextPart & 
   const x = run.rect.x - frame.x, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end) } : undefined;
   // (its first line's box: the characters' own height is centred in it)
   const line = first?.lineHeight, high = line === undefined ? 0 : (line - (run.rect.h - (run.lines - 1) * line)) / 2;
-  const top = run.marker || run.letter ? undefined : (run.styles?.box?.y ?? run.rect.y - high) - frame.y;
+  const top = (run.styles?.box?.y ?? run.rect.y - high) - frame.y;
   set("textBox", { x: r2(x), w: r2(run.rect.w), ...(top !== undefined ? { y: r2(top) } : {}), ...(ink ? { ink } : {}), ...(run.unwrapped ? { unwrapped: true } : {}),
     ...(run.cut !== undefined ? { slack: { w: 2 * (first?.size ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) });
   if (first) { set("color", first.color); set("fontSize", first.size); set("fontWeight", first.weight); set("fontFamily", first.family); }

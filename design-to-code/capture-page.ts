@@ -400,7 +400,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const labels = await within(nativeLabels(context, page, unnamed.map((e) => e.path)), deadline, `reading the browser's own button labels (${o.timeout} ms)`);
       for (const e of unnamed) { const text = labels.get(e.path); if (text === undefined) e.dropped.push("button-label"); else if (text.trim()) e.control = { text, placeholder: false, multiline: false }; }
     }
-    const items: MeasureItem[] = els.map((e, i) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img", ...(i === 0 ? { backgroundSpec: true } : {}) }));
+    const items: MeasureItem[] = els.map((e, i) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img", ...(i === 0 ? { backgroundSpec: true } : {}), ...(e.text?.styles ? { ownStyle: true as const } : {}) }));
     for (const p of [walked.htmlPath, walked.bodyPath]) if (p) items.push({ nodeId: "page:" + p, path: p, isText: false, isPaint: false, isPlaceholder: false, sharesWith: null, ...(p === walked.htmlPath ? { backgroundSpec: true } : {}) });
     const rootRect = walked.root.rect;
     const measured: MeasureResult[] = await within(page.evaluate(measureElements, { frameRect: rootRect, framePath: walked.root.path, keys: STYLE_KEYS, items, capture: true, ...(o.root === null ? { canvas: true } : { behind: true }) }), deadline, `measuring the page's elements (${o.timeout} ms)`);

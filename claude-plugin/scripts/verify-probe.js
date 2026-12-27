@@ -978,6 +978,7 @@ function measureElements(input) {
         typo = own.owner;
         const shownFirst = item.whole ? piecesOf(el).find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
         if (shownFirst) typo = shownFirst.by;
+        if (item.ownStyle) typo = el;
         typoCs = getComputedStyle(typo);
         res.textFrom = typo.tagName.toLowerCase();
         if (own.mixed) res.textFromMixed = true;
@@ -1077,7 +1078,11 @@ function measureElements(input) {
           words += v;
         }
         let top = null;
-        const lead = item.whole ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
+        const heights = new Set(item.whole ? pieces.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : []).map((e) => {
+          const s = getComputedStyle(e), get = (k) => s.getPropertyValue(k).trim();
+          return [get("font-size"), get("font-family"), get("line-height"), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle(e, "::first-letter").getPropertyValue("font-size")].join();
+        }) : []);
+        const lead = heights.size === 1 && (!item.whole || getComputedStyle(el, "::first-letter").getPropertyValue("font-size") === cs.getPropertyValue("font-size")) ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
         if (lead?.n) {
           const range = document.createRange(), v = lead.n.nodeValue || "", at = v.search(/\S/);
           range.setStart(lead.n, at);
@@ -4916,6 +4921,15 @@ function runsByPath(root) {
   if (root) walk(root);
   return out;
 }
+function mixedTops(root) {
+  const out = /* @__PURE__ */ new Map();
+  const walk = (e) => {
+    if (e.text?.styles?.box) out.set(e.path, e.text.styles.box.y);
+    for (const c of e.children) if (c.kind === "el") walk(c);
+  };
+  if (root) walk(root);
+  return out;
+}
 function walkCount(w) {
   const draws = {}, add = (k) => {
     draws[k] = (draws[k] ?? 0) + 1;
@@ -4977,7 +4991,7 @@ function asRun(node, run, parts, bearings, frame) {
   set("text", /\n/.test(run.text) ? run.text : normText(run.text));
   const x = run.rect.x - frame.x, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end) } : void 0;
   const line = first?.lineHeight, high = line === void 0 ? 0 : (line - (run.rect.h - (run.lines - 1) * line)) / 2;
-  const top = run.marker || run.letter ? void 0 : (run.styles?.box?.y ?? run.rect.y - high) - frame.y;
+  const top = (run.styles?.box?.y ?? run.rect.y - high) - frame.y;
   set("textBox", {
     x: r2(x),
     w: r2(run.rect.w),
@@ -11771,6 +11785,11 @@ async function pass(page, log, o) {
         if (node.styles) nameEdges(node.styles, found);
         nodes.set(spec.nodeId, node);
       });
+    }
+    const tops = mixedTops(walked?.root ?? null);
+    for (const { spec, m } of matches) {
+      const tb = nodes.get(spec.nodeId)?.styles?.textBox, y = isMatch(m) && !runOf.has(spec.nodeId) ? tops.get(m.path) : void 0;
+      if (tb && y !== void 0 && spec.type === "TEXT") tb.y = Math.round((y - frameRectOf(spec).y) * 100) / 100;
     }
     const edges = runParts.map((r) => edgeLetters(r.run, r.parts)), bearings = edges.length ? await page.evaluate(sideBearings, edges.flatMap((e) => e ?? [])) : [];
     let letter = 0;

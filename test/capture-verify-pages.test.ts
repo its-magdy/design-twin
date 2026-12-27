@@ -39,7 +39,7 @@ const FLOATED = "Words that go on over several lines, beside a float at first an
 /** the width of the ink Figma gave these (read live; Arial, 16 px), by how they start */
 const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75, "Run bun install": 155.19,
   // (wrapped by a float: the widest line, less its side bearings)
-  "Words that go on over": 215, "then below it": 293 };
+  "Words that go on over": 215, "then below it": 293, "$12 /month": 111 };
 interface Case { body: string; css?: string; root?: string; script?: string; head?: string }
 const cases: Record<string, Case> = {
   styled: { body: `<p>49 <span style="color:#6b7280;font-size:14px">per month</span></p><p><b>Bold</b> starts this one</p><p>This one ends <b>bold</b></p><p><i>All</i> <b>styled</b></p><p>Outer <span>inner <b>deep <i>deeper</i></b></span></p><p><u>Partly</u> underlined <s>struck</s></p><p style="text-transform:uppercase">Upper <b>and bold</b></p><p style="font-weight:600">Semi bold</p><p>Run <code style="font:14px/20px 'Courier New'">bun install</code> first</p><p style="line-height:1.5"><small>Small first</small> then normal</p>` },
@@ -63,9 +63,10 @@ const cases: Record<string, Case> = {
   // what Figma draws in another width than the browser: a text it cuts off, an emoji
   cut: { body: `<p style="width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${LONG}</p><p>Emoji \u{1f600} in words \u{1f389}</p>` },
   padded: { body: `<p>Run <code style="background:#f3f4f6;padding:2px 4px;font:14px/20px 'Courier New'">bun install</code> first</p>` },
-  table: { css: "table{border-collapse:collapse}tr{border-bottom:1px solid #d1d5db}thead tr{border-bottom:2px solid #111827}td,th{padding:8px;text-align:left}", body: `<table><thead><tr><th>Name</th><th>Total</th></tr></thead><tbody><tr><td>Ada</td><td>12</td></tr><tr><td>Bob <b>Jr</b></td><td>1,204</td></tr></tbody></table>` },
+  table: { css: "table{border-collapse:collapse}tr{border-bottom:1px solid #d1d5db}thead tr{border-bottom:2px solid #111827}td,th{padding:8px;text-align:left}", body: `<table><thead><tr><th>Name</th><th>Total</th></tr></thead><tbody><tr><td rowspan="2">Ada</td><td>12</td></tr><tr><td>13</td></tr><tr><td>Bob <b>Jr</b></td><td>1,204</td></tr></tbody></table>` },
   bodyborder: { css: "body{border-top:4px solid #2563eb}", body: "<p>Under a line</p>" },
   effects: { body: `<p style="text-shadow:1px 1px 2px #888888">Shadowed <b>words</b></p><div style="clip-path:inset(0 10px 0 0);background:#dbeafe">Clipped</div><div style="mix-blend-mode:multiply;background:#fee2e2">Blended</div><img src="${PNG}" width="40" height="40" style="border-radius:8px" alt=""><div style="height:20px"></div><div style="height:20px;background:#eeeeee"></div>` },
+  heights: { body: `<p>From <b style="font-size:32px">$49</b> per month</p><p style="line-height:normal">Now <b style="font-size:32px">$59</b></p><h1><span style="font-size:14px">NEW</span> Title</h1><p><sup>1</sup> A note</p><p>Then <span style="line-height:40px">higher</span></p><div><span style="font-size:36px;font-weight:700">$12</span> <span>/month</span></div><div><b>Bold</b> <span>not bold</span></div>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
@@ -205,6 +206,9 @@ async function e2e(): Promise<void> {
     ["a table row that lost its line", "table", "table", (a) => { const n = a.filter((x) => x.name === "tr")[1]; if (n) delete n.strokes; }, /^border-width/],
     ["…with a thicker one", "table", "table", (a) => { const n = a.filter((x) => x.name === "tr")[1]; if (n) n.strokes = { colors: ["#d1d5db"], align: "inside", weights: { top: 0, right: 0, bottom: 4, left: 0 } }; }, /^border-width/],
     ["a page's line of another colour", "bodyborder", "bodyborder", (a) => { const n = a.find((x) => x.strokes); if (n?.strokes) n.strokes.colors = ["#ff0000"]; }, /^border-color$/],
+    ["a text with a higher word moved up", "heights", "heights", (a) => { const n = text(a, "From $49 per month"); if (n.box) n.box.y = (n.box.y ?? 0) - 6; }, /^y /, "From $49 per month"],
+    ["a price card whose second part is as big as its first", "heights", "heights", (a) => { runOf(text(a, "$12 /month"), "/month").size = 36; }, /^font-size of/, "$12 /month"],
+    ["a list marker moved down", "lists", "lists", (a) => { const n = text(a, "1."); if (n.box) n.box.y = (n.box.y ?? 0) + 6; }, /^y /, "1."],
     ["a text whose styles are lost, all in its first part's", "styled", "styled", (a) => { delete text(a, "49 per month").runs; }, /^color of 'per month'/, "49 per month"],
     ["…a bold part's too", "styled", "styled", (a) => { delete text(a, "This one ends bold").runs; }, /^font-weight of 'bold'/, "This one ends bold"],
     ["a part of one text given a colour on the page", "boxes", "boxes-part", undefined, /^color of 'in one'/, "All in one style"],

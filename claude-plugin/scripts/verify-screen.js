@@ -8566,6 +8566,7 @@ function sharedLine(cx, n, i, want, have, tol) {
   }
   return unknown ? "unknown" : "ok";
 }
+var spannedLine = (cx, n, i, want, tol) => cx.expectation.capture === true && n.tagLc === "tr" && isSharedEdges(n.got.sharedEdges) && (n.got.sharedEdges[i] ?? []).some((e) => e.line !== null && Math.abs(e.line - want) <= tol) && (n.got.sharedEdges[i] ?? []).some((e) => e.line === 0);
 function fontAsDrawn(cx, n, s, want) {
   const fd = n.got.fontDrawn;
   if (!isJsonObject(fd) || typeof fd.family !== "string") return;
@@ -8691,7 +8692,7 @@ var COMPARE = {
       const { want, note } = drawnStroke(ws[i] ?? 0, ring), h = four[i] ?? 0;
       const d = Math.abs(want - h);
       const shared = ring ? null : sharedLine(cx, n, i, ws[i] ?? 0, h, s.tol ?? 0);
-      if (shared === "ok" || shared === null && d <= (s.tol ?? 0)) return;
+      if (shared === "ok" || shared !== null && spannedLine(cx, n, i, want, s.tol ?? 0) || shared === null && d <= (s.tol ?? 0)) return;
       if (shared === "unknown") {
         cx.unverifiable.push({
           nodeId: spec.nodeId,
@@ -8839,7 +8840,11 @@ function comparePaintless(cx, n) {
 }
 function compareTop(cx, n) {
   const want = n.spec.textTop, have = n.tb?.y;
-  if (!num(want) || !num(have) || n.rawMatch !== "tag") return;
+  if (!num(want) || n.rawMatch !== "tag" || !n.tb || n.tb.slack) return;
+  if (!num(have)) {
+    cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "y (frame-relative)", expected: want, why: "its words are not all as high, or not on one line: where its first line starts is not read \u2014 check it by eye" });
+    return;
+  }
   cx.fieldsChecked++;
   const off = Math.abs(want - have);
   if (off > TOLERANCE.position) cx.push(n.spec, "y (frame-relative)", "medium", { want, got: have, delta: r2(off) }, { unit: "px", ...matchedByOf(n) });

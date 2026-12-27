@@ -375,6 +375,8 @@ export interface MeasureItem {
   words?: string;
   /** a capture check: the element is what this text was captured from, whatever it says now — all its words that show are its */
   whole?: true;
+  /** the capture: a text whose parts are styled by the walk has its element's own style, not its first part's */
+  ownStyle?: true;
   /** a capture check: the text is one run of the element's (probe-runs.ts reads its words): only the element's own style is
    *  read, as the one part of styles.parts */
   element?: true;
@@ -624,6 +626,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         // (a captured text's font is its first characters', as Figma gives a text in several)
         const shownFirst = item.whole ? piecesOf(el).find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : undefined;
         if (shownFirst) typo = shownFirst.by;
+        if (item.ownStyle) typo = el;
         typoCs = getComputedStyle(typo);
         res.textFrom = typo.tagName.toLowerCase();
         if (own.mixed) res.textFromMixed = true;
@@ -720,7 +723,9 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         }
         // where the first line's box starts: its characters' own height is centred in it
         let top: number | null = null;
-        const lead = item.whole ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : undefined;
+        // (known so only when every word is as high and on the same line: verify-probe takes the others' from the capture's walk)
+        const heights = new Set(item.whole ? pieces.flatMap((p) => (p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : [])).map((e) => { const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim(); return [get("font-size"), get("font-family"), get("line-height"), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle(e, "::first-letter").getPropertyValue("font-size")].join(); }) : []);
+        const lead = heights.size === 1 && (!item.whole || getComputedStyle(el, "::first-letter").getPropertyValue("font-size") === cs.getPropertyValue("font-size")) ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : undefined;
         if (lead?.n) {
           const range = document.createRange(), v = lead.n.nodeValue || "", at = v.search(/\S/);
           range.setStart(lead.n, at); range.setEnd(lead.n, at + 1);

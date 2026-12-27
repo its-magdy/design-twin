@@ -1356,6 +1356,10 @@ function sharedLine(cx: CompareCtx, n: NodeCtx, i: number, want: number, have: n
   }
   return unknown ? "unknown" : "ok";
 }
+/** A captured row's line, where a cell that spans two rows covers a part of it: right when it is drawn as designed elsewhere
+ *  along the row. */
+const spannedLine = (cx: CompareCtx, n: NodeCtx, i: number, want: number, tol: number): boolean =>
+  cx.expectation.capture === true && n.tagLc === "tr" && isSharedEdges(n.got.sharedEdges) && (n.got.sharedEdges[i] ?? []).some((e) => e.line !== null && Math.abs(e.line - want) <= tol) && (n.got.sharedEdges[i] ?? []).some((e) => e.line === 0);
 /** The stack names the design's family first: is the text drawn with it? A web font that did not load is a delta (every
  *  visitor sees the fallback); one the page does not declare and this machine lacks may be a system font of another
  *  platform, so it is unverifiable — one row per family, however many texts use it. */
@@ -1489,7 +1493,7 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
       const { want, note } = drawnStroke(ws[i] ?? 0, ring), h = four[i] ?? 0;
       const d = Math.abs(want - h);
       const shared = ring ? null : sharedLine(cx, n, i, ws[i] ?? 0, h, s.tol ?? 0);
-      if (shared === "ok" || (shared === null && d <= (s.tol ?? 0))) return;
+      if (shared === "ok" || (shared !== null && spannedLine(cx, n, i, want, s.tol ?? 0)) || (shared === null && d <= (s.tol ?? 0))) return;
       if (shared === "unknown") {
         cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: `${s.label} (${side})`, expected: want,
           why: "a collapsed table draws one line between this cell and its neighbour, and whose it is cannot be told (the neighbour is no node of this design, the table is not a plain one, or a column has a border): check it by eye" });
@@ -1662,7 +1666,11 @@ function comparePaintless(cx: CompareCtx, n: NodeCtx): void {
  *  at most 1 px apart.) */
 function compareTop(cx: CompareCtx, n: NodeCtx): void {
   const want = n.spec.textTop, have = n.tb?.y;
-  if (!num(want) || !num(have) || n.rawMatch !== "tag") return;
+  if (!num(want) || n.rawMatch !== "tag" || !n.tb || n.tb.slack) return;
+  if (!num(have)) {
+    cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "y (frame-relative)", expected: want, why: "its words are not all as high, or not on one line: where its first line starts is not read \u2014 check it by eye" });
+    return;
+  }
   cx.fieldsChecked++;
   const off = Math.abs(want - have);
   if (off > TOLERANCE.position) cx.push(n.spec, "y (frame-relative)", "medium", { want, got: have, delta: r2(off) }, { unit: "px", ...matchedByOf(n) });

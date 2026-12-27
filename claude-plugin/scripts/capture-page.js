@@ -3143,6 +3143,7 @@ function measureElements(input) {
         typo = own2.owner;
         const shownFirst = item.whole ? piecesOf(el).find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
         if (shownFirst) typo = shownFirst.by;
+        if (item.ownStyle) typo = el;
         typoCs = getComputedStyle(typo);
         res.textFrom = typo.tagName.toLowerCase();
         if (own2.mixed) res.textFromMixed = true;
@@ -3242,7 +3243,11 @@ function measureElements(input) {
           words += v;
         }
         let top = null;
-        const lead = item.whole ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
+        const heights = new Set(item.whole ? pieces.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : []).map((e) => {
+          const s = getComputedStyle(e), get = (k) => s.getPropertyValue(k).trim();
+          return [get("font-size"), get("font-family"), get("line-height"), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle(e, "::first-letter").getPropertyValue("font-size")].join();
+        }) : []);
+        const lead = heights.size === 1 && (!item.whole || getComputedStyle(el, "::first-letter").getPropertyValue("font-size") === cs.getPropertyValue("font-size")) ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
         if (lead?.n) {
           const range = document.createRange(), v = lead.n.nodeValue || "", at2 = v.search(/\S/);
           range.setStart(lead.n, at2);
@@ -9196,7 +9201,7 @@ async function captureWidth(browser, width, o) {
         else if (text.trim()) e.control = { text, placeholder: false, multiline: false };
       }
     }
-    const items = els.map((e, i) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img", ...i === 0 ? { backgroundSpec: true } : {} }));
+    const items = els.map((e, i) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img", ...i === 0 ? { backgroundSpec: true } : {}, ...e.text?.styles ? { ownStyle: true } : {} }));
     for (const p of [walked.htmlPath, walked.bodyPath]) if (p) items.push({ nodeId: "page:" + p, path: p, isText: false, isPaint: false, isPlaceholder: false, sharesWith: null, ...p === walked.htmlPath ? { backgroundSpec: true } : {} });
     const rootRect = walked.root.rect;
     const measured = await within(page.evaluate(measureElements, { frameRect: rootRect, framePath: walked.root.path, keys: STYLE_KEYS, items, capture: true, ...o.root === null ? { canvas: true } : { behind: true } }), deadline, `measuring the page's elements (${o.timeout} ms)`);

@@ -289,6 +289,8 @@ list of merged PRs.
 - A captured `--root` element with no background gets the colour the page shows behind it, also when a section around it or
   a see-through colour gives it; before, it was the page's. A page with a background on both `<html>` and `<body>` gets
   `<html>`'s, as in the browser, and a page that is dark by its `color-scheme` alone is no longer white.
+- A captured text whose words are all in inline elements, as a price in `<span>$12</span> <span>/month</span>`, keeps each
+  part's own size and weight. Before, all of it was written in the first part's.
 - A design→code verify measures a text with styled words whole when they are all the element says, instead of only the
   words outside its `<b>`, `<span>` or link (#515).
 - `capture-page` writes what the browser draws in a form control and no text of the page holds: the dots of a password
