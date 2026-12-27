@@ -92,7 +92,8 @@ of another style than solid, or in several colours, is counted as approximated o
 `border-colors`). A control's words lie in the browser's own shadow tree: CDP gives their box, the box they are laid out in and
 their font (`probe-control.ts controlWords`), never their characters, and the spec puts them there. A text CSS masks outside a
 field is masked for the time of each page read: its text nodes hold the dots it shows (`page-runtime.ts maskedText`) until the
-microtask after it, before any script of the page runs (#536). What the browser draws in a form control is in
+microtask after it, before any script of the page runs (#536). A `MutationObserver` of such a page is told of the change and
+finds the text as it was; a page that masks no text is not touched. What the browser draws in a form control is in
 no text of the page either (#528). A value the field hides (a password's, or `-webkit-text-security`) is written as the dots
 it draws, one per letter: they are made in the page, so the characters never leave it, nor do they in the
 properties of a mapped component. A list box is a frame with a frame per option in view (its label in it) and its groups'

@@ -394,6 +394,19 @@ export interface CaptureOptions {
 /** How many instance warnings a report keeps per width (the rest are counted). */
 const MAX_INSTANCE_WARNINGS = 10;
 
+/** A control's words as they are written: a textarea's lines, an <input>'s with the spaces between them (those around them only
+ *  move them), any other's as a text's. */
+function controlText(c: NonNullable<WalkEl["control"]>, tag: string, words: ControlWords | undefined): string {
+  const text = c.text.replace(/\r\n?/g, "\n");
+  if (c.multiline) return text;
+  return tag === "input" ? (words && words.lines > 1 ? text : text.replace(/\n/g, " ")).trim() : text.replace(/\s+/g, " ").trim();
+}
+/** A CSS colour as an opacity over it leaves it. */
+function fadedBy(color: string, opacity: number): string {
+  const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/.exec(color);
+  return m && opacity < 1 ? `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${Math.round(Number(m[4] ?? 1) * opacity * 1000) / 1000})` : color;
+}
+
 export async function captureWidth(browser: Browser, width: number, o: CaptureOptions): Promise<WidthResult> {
   const context = await browser.newContext(contextOptions({ w: width, h: o.height }));
   try {
@@ -481,13 +494,14 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       };
     };
     const fontOf = (e: WalkEl, placeholder = false): CapFont => {
-      const s = styleOf(e);
+      const s = styleOf(e), hint = placeholder ? e.control?.hint : undefined;
       return {
         ...faceOf(wordsOf.get(e.path)?.font ?? ownDrawn.get(e.path) ?? families.get(e.path), str(s.fontFamily), num(s.fontWeight, 400), /italic|oblique/.test(str(s.fontStyle) || e.fontStyle)),
         size: num(s.fontSize, 16),
         lineHeight: typeof s.lineHeight === "number" ? s.lineHeight : null, letterSpacing: num(s.letterSpacing),
         color: (placeholder ? str(s.placeholderColor) : "") || str(s.color) || "rgb(0, 0, 0)",
         textAlign: e.textAlign, direction: e.direction, textTransform: str(s.textTransform), textDecoration: str(s.textDecoration) || e.textDecoration,
+        ...(hint ? { size: hint.size || num(s.fontSize, 16), letterSpacing: hint.letterSpacing, textTransform: hint.transform, color: fadedBy(str(s.placeholderColor) || str(s.color) || "rgb(0, 0, 0)", hint.opacity) } : {}),
       };
     };
     /** what a text of `e` says of its styles: its characters by font, and that something of them is not kept */
@@ -538,8 +552,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       }
       const png = shape && arrowPng(shape, color), k = png && images.made(png);
       if (!shape || !k) return null;
-      const size = arrowSize(shape);
-      return { image: { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", scaleMode: "fill" }, rect: { x: e.rect.x + shape.x, y: e.rect.y + shape.y, ...size } };
+      const size = arrowSize(shape), corner = e.tag === "textarea" ? shape.of : undefined;
+      return { image: { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", scaleMode: "fill" }, rect: { x: e.rect.x + shape.x + (corner && e.direction !== "rtl" ? e.rect.w - corner.w : 0), y: e.rect.y + shape.y + (corner ? e.rect.h - corner.h : 0), ...size } };
     };
     const borderOf = (s: Record<string, PValue>): CapBorder | null => {
       const from = str(s.strokeFrom);
@@ -611,7 +625,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         if (!el.text.text) el.text = null;
       }
       const words = wordsOf.get(e.path);
-      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(words ? { words } : {}) };
+      if (e.control && e.control.text) el.text = { kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(e.control.unwrapped ? { unwrapped: true as const } : {}), ...(words ? { words } : {}) };
       if (e.arrow !== undefined) { const arrow = await arrowOf(e, str(s.color)); if (arrow) el.arrow = arrow; else el.dropped.push(e.tag === "textarea" ? "resize-handle" : "select-arrow"); }
       // what the element draws itself: an <img> as the page loaded it (else a screenshot), anything else a screenshot
       if (e.media) {

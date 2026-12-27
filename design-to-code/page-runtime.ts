@@ -120,6 +120,7 @@ export function installPageRuntime(): void {
   // function that asks runs, the text nodes hold what is drawn for them, one sign per letter; the browser draws a sign as
   // itself, so nothing moves. A white space is a letter here, as it is to the browser: it masks a text before it collapses
   // its spaces. The characters are back before any script of the page runs: the microtask is queued before the first change.
+  // (An observer of the page is told that they changed, and finds them as they were. A page that masks nothing is not touched.)
   let masked: PageMasked[] | null = null, maskedAll = false;
   // (emptied first: Chromium gives no box for a range over a text whose capitals are more letters than it has, once it changes)
   const put = (n: PageNode, v: string): void => { n.nodeValue = ""; n.nodeValue = v; };

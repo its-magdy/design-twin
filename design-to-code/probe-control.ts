@@ -87,8 +87,10 @@ export async function controlWords(context: BrowserContext, page: Page, paths: r
     const at = (r) => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
     const rects = [], shown = [];
     for (const t of texts) {
-      const range = document.createRange();
+      const range = document.createRange(), v = t.nodeValue, ink = v.trim();
       range.selectNodeContents(t);
+      // (the spaces around the words are in their place, not in their box)
+      if (ink) { const from = v.indexOf(ink); range.setStart(t, from); range.setEnd(t, from + ink.length); }
       const own = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
       if (own.length) { shown.push(t); rects.push(...own); }
     }
@@ -143,7 +145,10 @@ export function hiddenValues(): Hidden {
     // (one text in several styles is read as one)
     for (let e: PageElement | null = m.of; e && getComputedStyle(e).getPropertyValue("-webkit-text-security").trim() !== "none"; e = e.parentElement) whole.set(e, (whole.get(e) ?? "") + m.secret);
   }
-  for (const t of whole.values()) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
+  // (a code with a sign in an element of its own each: read as one too)
+  const row = new Map<PageElement, string>();
+  for (const m of window.__dt.maskedText()) { const up = m.of.parentElement; if (up) row.set(up, (row.get(up) ?? "") + m.secret.trim()); }
+  for (const t of [...whole.values(), ...row.values()]) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
   texts.delete("");
   const look = (root: { querySelectorAll(selector: string): ArrayLike<PageElement> }): void => {
     for (const e of Array.from(root.querySelectorAll("*"))) {
@@ -177,10 +182,12 @@ export function withoutHidden<T>(doc: T, { values: fields, texts }: Hidden): T {
   // (a short one, a security code, where it stands in quotes: an accessible name)
   const short = texts.filter((t) => t.length <= 3), name = short.length ? new RegExp(`(["'])(?:${short.map(plain).join("|")})\\1`, "g") : null;
   const masked = (s: string): string => { const t = part ? s.replace(part, HIDDEN) : s; return name ? t.replace(name, `$1${HIDDEN}$1`) : t; };
-  const clean = (raw: unknown, log: boolean): unknown => { const v = typeof raw === "string" ? masked(raw) : raw; return (
+  // …and as a word of its own in what is a page's text: a message, a name, a snapshot
+  const word = short.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${short.map(plain).join("|")})(?![\\p{L}\\p{N}])`, "gu") : null;
+  const clean = (raw: unknown, log: boolean, said_ = false): unknown => { const v = typeof raw === "string" ? (word && (log || said_) ? masked(raw).replace(word, HIDDEN) : masked(raw)) : raw; return (
     typeof v === "string" ? (log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read, `$1${HIDDEN}`))
-      : Array.isArray(v) ? v.map((x) => clean(x, log))
-        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors")])) : v); };
+      : Array.isArray(v) ? v.map((x) => clean(x, log, said_))
+        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|name|domName)$/.test(k))])) : v); };
   return clean(doc, false) as T;
 }
 
@@ -248,8 +255,10 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
     const opacity = parseFloat(ps.getPropertyValue("opacity"));
     const own = (k: string): string => ps.getPropertyValue(k).trim();
     const styled = tag === "optgroup" ? { label: { color: own("color"), fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : {};
-    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
-    if (!text.trim()) return row({ shows: "" });
+    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : button ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
+    // (words drawn in nothing, a floating label's hidden hint, are not shown)
+    const clear = (v: string): boolean => v === "transparent" || /^rgba\([^)]*,\s*0(\.0+)?\)$/.test(v) || /\/\s*0%?\)$/.test(v);
+    if (!text.trim() || clear(own("color")) || (placeholder && opacity === 0)) return row({ shows: "" });
     const out = row({ shows: text, ...styled }), first = out[0];
     const pen = document.createElement("canvas").getContext("2d");
     if (!pen || !first) return out;
@@ -289,14 +298,14 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
       const before = advance(t.slice(0, t.length - t.trimStart().length), by), w = advance(t.trimEnd(), by) - before;
       const from = whole + by > room ? (rtl ? right - by - whole : left + by) : side === "center" ? left + (room - whole + (rtl ? -by : by)) / 2 : side === "right" ? right - whole - (rtl ? by : 0) : left + (rtl ? 0 : by);
       const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), end = z.width - (z.actualBoundingBoxRight ?? z.width);
-      return { from, whole, over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w, start, end };
+      return { over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w, start, end };
     });
     // one line: where it is, and how wide, is read off the browser's own box for it (controlWords), its room there too
     const drawn = wordsAt.get(item.path), only = lines.length === 1 ? lines[0] : undefined, exact = drawn !== undefined && drawn.lines === 1 && only !== undefined && !wraps && !/\n/.test(text.trim());
     const space = exact && drawn.inner ? drawn.inner.w / scale : room;
     if (exact) {
-      only.x += (drawn.x - box.x) / scale - only.from;
-      only.w += drawn.w / scale - only.whole;
+      only.x = (drawn.x - box.x) / scale;
+      only.w = drawn.w / scale;
       only.over = drawn.w / scale > space + 0.5;
     }
     const at = lines.reduce((a, b) => (b.x < a.x ? b : a)), wide = lines.reduce((a, b) => (b.w > a.w ? b : a)), over = lines.some((l) => l.over);

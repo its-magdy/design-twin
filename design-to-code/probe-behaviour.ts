@@ -432,8 +432,8 @@ function stopsCount(_arg: null): { n: number; visible: boolean[] } {
   return st ? { n: st.stops.length, visible: st.stopVisible.slice() } : { n: 0, visible: [] };
 }
 /** The recorded stops, described (after the sentinel is gone: paths are the page's own). SELF-CONTAINED. */
-function stopsInfo(_arg: null): Array<{ path: string; dt: string | null; tag: string; connected: boolean; domName: string | null }> {
-  window.__dt.maskedText();
+function stopsInfo(_arg: null): Array<{ masked: boolean; path: string; dt: string | null; tag: string; connected: boolean; domName: string | null }> {
+  const masks = window.__dt.maskedText();
   const st = window.__dtBeh;
   if (!st) return [];
   // (a path Playwright's css engine resolves through open shadow roots — dt.path)
@@ -447,7 +447,12 @@ function stopsInfo(_arg: null): Array<{ path: string; dt: string | null; tag: st
     const title = (el.getAttribute("title") || "").trim();
     return title || null;
   };
-  return st.stops.map((el) => ({ path: pathOf(el), dt: el.getAttribute("data-dt-node"), tag: el.tagName.toLowerCase(), connected: el.isConnected,
+  // it, or what names it, holds a text CSS masks
+  const hides = (el: PageElement): boolean => {
+    const from = [el, ...(el.getAttribute("aria-labelledby") || "").split(/\s+/).flatMap((id) => { const x = id ? document.getElementById(id) : null; return x ? [x] : []; })];
+    return masks.some((m) => from.some((x) => window.__dt.within(m.of, x)));
+  };
+  return st.stops.map((el) => ({ masked: hides(el), path: pathOf(el), dt: el.getAttribute("data-dt-node"), tag: el.tagName.toLowerCase(), connected: el.isConnected,
     domName: el.tagName.toLowerCase() === "iframe" || el.tagName.toLowerCase() === "frame" ? domName(el) : el.tagName.toLowerCase() === "summary" ? ((el.textContent || "").trim() || null) : null }));
 }
 interface SubjectRead {
@@ -1671,7 +1676,8 @@ function a11yUnit(ctx: UnitCtx): Unit {
             continue;
           }
           const n = nameStatus(snap, s);
-          const ev: JsonObject = { snapshot: (snap.split("\n")[0] ?? "").slice(0, 120), tag: s.tag, stop: i, ...(s.domName !== null ? { domName: s.domName } : {}) };
+          // (an accessibility snapshot has the characters of a text CSS masks)
+          const ev: JsonObject = { snapshot: s.masked ? "(it holds text the page masks: not written)" : (snap.split("\n")[0] ?? "").slice(0, 120), tag: s.tag, stop: i, ...(s.domName !== null ? { domName: s.domName } : {}) };
           if (n.status === "warn") nameRows.push({ id: "a11y.name", status: "warn", ...(s.dt !== null ? { nodeId: s.dt } : {}), target: s.path, detail: `a focusable <${s.tag}> with no role — give it a role (or use a native control) and a name; names computed by ${NAMES_COMPUTED_BY}`, evidence: ev });
           else if (n.status === "fail") nameRows.push({ id: "a11y.name", status: "fail", ...(s.dt !== null ? { nodeId: s.dt } : {}), target: s.path, detail: `${n.role} with no accessible name — an icon-only control needs aria-label (or visible text); names computed by ${NAMES_COMPUTED_BY}`, evidence: ev });
           else nameOk++;

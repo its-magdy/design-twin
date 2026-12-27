@@ -111,8 +111,9 @@ export interface WalkEl {
    *  after this many lines. `unwrapped`, `room`: as a run's */
   text: { rect: WalkRect; lines: number; unwrapped?: true; room?: LineRoom; styles?: WalkStyles; mixed?: true; drawn?: string; cut?: number } | null;
   /** a text field, a textarea, a select or an option of a list box: the string it shows (its value, its label, or its
-   *  placeholder; dots for one it hides); `multiline`: a textarea, whose line breaks and spaces show */
-  control: { text: string; placeholder: boolean; multiline: boolean } | null;
+   *  placeholder; dots for one it hides); `multiline`: a textarea, whose line breaks and spaces show
+   *  (`unwrapped`: it wraps none); `hint`: what the ::placeholder's own style says */
+  control: { text: string; placeholder: boolean; multiline: boolean; unwrapped?: true; hint?: { size: number; letterSpacing: number; transform: string; opacity: number } } | null;
   /** a submit or reset button without a value: its words are the browser's own, which the page cannot read (probe-control.ts
    *  nativeLabels) */
   ownLabel?: true;
@@ -780,15 +781,23 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const own = type === "password" ? e.value ?? "" : c !== null && "text" in c ? c.text : "";
       const shows = dt.asDrawn(e, own, cs);
       ownLabel = /^(submit|reset)$/.test(type) && !e.hasAttribute("value") && own === "";
-      if (shows.trim()) control = { text: shows, placeholder: false, multiline: tag === "textarea" };
-      else if (own === "" && !ownLabel && e.getAttribute("placeholder")) control = { text: dt.asDrawn(e, e.getAttribute("placeholder") || "", getComputedStyle(e, "::placeholder")), placeholder: true, multiline: tag === "textarea" };
+      const lines = tag === "textarea", hint = getComputedStyle(e, "::placeholder"), of = (p: string): string => hint.getPropertyValue(p).trim();
+      const unwrapped = lines && (/^(pre|nowrap)$/.test(get("white-space")) || get("text-wrap-mode") === "nowrap" || (e.getAttribute("wrap") ?? "").toLowerCase() === "off") ? { unwrapped: true as const } : {};
+      // (words drawn in nothing, a floating label's hidden hint, do not show)
+      if (shows.trim()) { if (!transparent(get("color"))) control = { text: shows, placeholder: false, multiline: lines, ...unwrapped }; }
+      else if (own === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0) {
+        const faded = parseFloat(of("opacity"));
+        control = { text: dt.asDrawn(e, e.getAttribute("placeholder") || "", hint), placeholder: true, multiline: lines, ...unwrapped,
+          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1 } };
+      }
       if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
         const r = e.getBoundingClientRect(), sides = ["top", "right", "bottom", "left"];
         arrow = [r2(r.width), r2(r.height), e.currentCSSZoom || 1, ...["appearance", "direction", "writing-mode", "font-size", "background-color", "background-image", "transform"].map(get), ...sides.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`, `padding-${s}`].map(get))].join("|");
       }
       if (tag === "textarea" && get("resize") !== "none") {
+        // (it is in the box's corner, whatever the box's size)
         const r = e.getBoundingClientRect();
-        arrow = ["resize", r2(r.width), r2(r.height), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
+        arrow = ["resize", r2(r.width % 1), r2(r.height % 1), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
       }
     } else if (tag === "option" && listBoxOf(e)) {
       const label = dt.asDrawn(e, e.label ?? e.text ?? "", cs);
@@ -803,6 +812,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     if ((get("filter") !== "none" && get("filter") !== "") || (get("backdrop-filter") !== "none" && get("backdrop-filter") !== "")) dropped.push("filter");
     const edges = ["top", "right", "bottom", "left"].filter((s) => parseFloat(get(`border-${s}-width`)) > 0 && !/^(none|hidden)$/.test(get(`border-${s}-style`)) && !transparent(get(`border-${s}-color`)));
     const approximated = [
+      ...(/^(input|textarea|select)$/.test(tag) && !media && /^(vertical|sideways)/.test(get("writing-mode")) ? ["writing-mode"] : []),
       ...(edges.some((s) => get(`border-${s}-style`) !== "solid") ? ["border-style"] : []), ...(new Set(edges.map((s) => get(`border-${s}-color`))).size > 1 ? ["border-colors"] : []),
       ...(tag === "textarea" && parseFloat(get("text-indent")) !== 0 ? ["text-indent"] : []),
       ...(tag === "fieldset" && edges.length && Array.from(e.children).some((c) => c.tagName.toLowerCase() === "legend" && c.getClientRects().length > 0) ? ["fieldset-legend"] : []),
@@ -1588,8 +1598,8 @@ export function paintArrow(arg: { path: string; color: string | null; handle?: b
 
 /** In the page: which of these elements are controls whose border the browser draws as their computed style does not say, each
  *  with what the drawing depends on (`key`). One it draws itself — `appearance` on, and no border, background or corner
- *  radius from the page: what it is (capture-button.ts CONTROLS) and its colours as lookKey gives them. Any other with an
- *  even border of a shaded style (what a button or a field whose page sets only a background keeps): "shade", the style and
+ *  radius from the page: what it is (capture-button.ts CONTROLS) and its colours as lookKey gives them. Any other with a
+ *  border of a shaded style, in one colour (what a button or a field whose page sets only a background keeps): "shade", the style and
  *  the colour. Chromium drops its own drawing as soon as
  *  the page sets any one of those, even to the value the button had, which the computed style does not show. So a rule
  *  that sets them all to something else goes in where every rule of the page wins over it, the first cascade layer: what
@@ -1622,8 +1632,9 @@ export function drawnControls(paths: string[]): Array<{ path: string; key: strin
     const kind = e ? kindOf(e) : null;
     if (!e || !kind) continue;
     const s = getComputedStyle(e), side = ["top", "right", "bottom", "left"].map((d) => ["style", "color", "width"].map((p) => s.getPropertyValue(`border-${d}-${p}`).trim()));
-    const [style = "", color = "", width = ""] = side[0] ?? [];
-    if (/^(inset|outset|groove|ridge)$/.test(style) && parseFloat(width) > 0 && side.every((v) => v[0] === style && v[1] === color && v[2] === width)) shaded.push({ path, key: `shade|${style}|${color}`, zoom: e.currentCSSZoom || 1 });
+    // (one side alone, a line under a field, is drawn in that side's own shade)
+    const lined = side.filter((v) => parseFloat(v[2] ?? "") > 0), [style = "", color = ""] = lined[0] ?? [];
+    if (/^(inset|outset|groove|ridge)$/.test(style) && lined.every((v) => v[0] === style && v[1] === color)) shaded.push({ path, key: `shade|${style}|${color}|${side.map((v) => (lined.includes(v) ? 1 : 0)).join("")}`, zoom: e.currentCSSZoom || 1 });
     if (s.getPropertyValue("appearance").trim() === "none") continue;
     asked.push({ path, e, key: kind + "|" + s.getPropertyValue("background-color") + "|" + s.getPropertyValue("border-top-color"), was: read(e) });
   }

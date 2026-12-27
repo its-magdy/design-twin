@@ -162,7 +162,7 @@ export interface CapEl {
   /** what cannot be written on it (`shadow`, `gradient`, `pseudo-element`, `transform`, `filter`, `inline-paint`, `image`,
    *  `list-marker`, `button-label`, `select-arrow`, `resize-handle`) */
   dropped: string[];
-  /** what is written otherwise than it is drawn (`border-style`, `border-colors`, `fieldset-legend`, `text-indent`) */
+  /** what is written otherwise than it is drawn (`border-style`, `border-colors`, `fieldset-legend`, `text-indent`, `writing-mode`) */
   approximated?: string[];
   /** the Figma component it renders as (the component map read in the write direction: code-usage.ts figmaUsageOf): an
    *  instance at its place, with these property values; its children are not captured */
@@ -301,6 +301,8 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (t.control === "lines") {
       // (scrolled, its first lines are above it: its frame cuts them off)
       if (!close(inner.y, cb.y)) { box.y = inner.y; box.h = Math.max(1, cb.y + cb.h - inner.y); }
+      // lines it does not wrap run on past it: its frame cuts them off, where a narrower box would wrap them
+      if (t.unwrapped && w.w > box.w - CONTROL_SPARE) { const wide = w.w + CONTROL_SPARE; if (alignOf(t.font) === "right") box.x += box.w - wide; box.w = wide; }
       return { box, over: false };
     }
     const right = box.x + box.w, end = w.x + w.w, over = w.w > box.w + 0.5, side = alignOf(t.font);
@@ -398,7 +400,8 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       // a control's string: its content box, centred, cut off at the end
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, box.h)) };
       // a textarea's lines run from its top, cut off by its frame
-      if (t.control !== "lines") { n.font = { ...n.font, valign: "center" }; n.truncate = true; }
+      // (a button's words can be on several lines)
+      if (t.control !== "lines") { n.font = { ...n.font, valign: "center" }; if ((t.words?.lines ?? 1) <= 1) n.truncate = true; }
       // words that just fill their box (a button as wide as its label): Figma can need up to a px more for them and would wrap
       // the last letters away (seen live: "Sub" for "Submit"). The room goes to the side text-align leaves open, on both when centred
       const room = spareOf(t, box), side = alignOf(t.font);

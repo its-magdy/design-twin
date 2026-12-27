@@ -78,19 +78,20 @@ export async function drawnLooks(browser: Browser, keys: readonly string[], time
     }
     // (a page can hold many colours: what one capture asks of the browser stays bounded)
     for (const key of [...new Set(keys)].filter((k) => k.startsWith("shade|")).slice(0, 40)) {
-      const [, style = "", color = ""] = key.split("|");
+      const [, style = "", color = "", on = "1111"] = key.split("|");
       if (!/^[a-z]+$/.test(style) || !/^[a-z0-9(),.%/ -]+$/i.test(color)) continue;
       await page.setContent(`<!doctype html><div style="${place};border:8px ${style} ${color}"></div>`);
-      const mean = shadeOf(await shoot());
+      const mean = shadeOf(await shoot(), on);
       if (mean) looks.set(key, { color: mean });
     }
     return looks;
   } finally { await context.close(); }
 }
-/** The mean colour of an 8 px border's shades in the picture of a box that fills it: each side, its outer and its inner half. */
-export function shadeOf(img: Rgba): string | null {
+/** The mean colour of an 8 px border's shades in the picture of a box that fills it: each side (`on`: which of top,
+ *  right, bottom and left), its outer and its inner half. */
+export function shadeOf(img: Rgba, on = "1111"): string | null {
   const midX = Math.floor(img.w / 2), midY = Math.floor(img.h / 2), sum = [0, 0, 0, 0];
-  for (const d of [2 * SCALE, 6 * SCALE]) for (const [x, y] of [[midX, d], [img.w - 1 - d, midY], [midX, img.h - 1 - d], [d, midY]] as const) for (let c = 0; c < 4; c++) sum[c] = (sum[c] ?? 0) + (img.data[(y * img.w + x) * 4 + c] ?? 0) / 8;
+  for (const d of [2 * SCALE, 6 * SCALE]) for (const [x, y] of [[midX, d], [img.w - 1 - d, midY], [midX, img.h - 1 - d], [d, midY]].filter((_, i) => on[i] === "1") as Array<[number, number]>) for (let c = 0; c < 4; c++) sum[c] = (sum[c] ?? 0) + (img.data[(y * img.w + x) * 4 + c] ?? 0) / (2 * on.replace(/0/g, "").length);
   const [r = 0, g = 0, b = 0, a = 0] = sum;
   return a < 1 ? null : `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${Math.round((a / 255) * 1000) / 1000})`;
 }

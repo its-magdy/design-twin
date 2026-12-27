@@ -291,6 +291,9 @@ list of merged PRs.
     field 11 px, in a list box about 1 px down, and a `text-indent` was lost. `capture-page --verify` now checks their place
     too, where it said it could not. Words longer than their field start at its edge; Figma ends them with "…" where the
     browser cuts them, and the report says so.
+  - A placeholder is written in its own size, spacing, case and opacity, and one the page hides (a floating label's) is not
+    written; it came out solid. The spaces inside a one-line field stay, a button's words on several lines stay on several,
+    and a text area with `wrap="off"` is not wrapped.
   - A text area with no font of its own is written in the font it is drawn with. It asked Figma for a font called
     `monospace`, which refuses the write. Its resize handle is there, as a small picture.
   - A `<meter>` or `<progress>` bar is captured, as a picture; it was missing, and nothing said so. A `<fieldset>` whose

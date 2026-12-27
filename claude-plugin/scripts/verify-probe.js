@@ -1681,8 +1681,10 @@ async function controlWords(context, page, paths) {
     const at = (r) => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
     const rects = [], shown = [];
     for (const t of texts) {
-      const range = document.createRange();
+      const range = document.createRange(), v = t.nodeValue, ink = v.trim();
       range.selectNodeContents(t);
+      // (the spaces around the words are in their place, not in their box)
+      if (ink) { const from = v.indexOf(ink); range.setStart(t, from); range.setEnd(t, from + ink.length); }
       const own = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
       if (own.length) { shown.push(t); rects.push(...own); }
     }
@@ -1737,7 +1739,12 @@ function hiddenValues() {
     texts.add(m.secret.trim().replace(/\s+/g, " "));
     for (let e = m.of; e && getComputedStyle(e).getPropertyValue("-webkit-text-security").trim() !== "none"; e = e.parentElement) whole.set(e, (whole.get(e) ?? "") + m.secret);
   }
-  for (const t of whole.values()) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
+  const row = /* @__PURE__ */ new Map();
+  for (const m of window.__dt.maskedText()) {
+    const up = m.of.parentElement;
+    if (up) row.set(up, (row.get(up) ?? "") + m.secret.trim());
+  }
+  for (const t of [...whole.values(), ...row.values()]) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
   texts.delete("");
   const look = (root) => {
     for (const e of Array.from(root.querySelectorAll("*"))) {
@@ -1770,9 +1777,10 @@ function withoutHidden(doc, { values: fields, texts }) {
     const t = part ? s.replace(part, HIDDEN) : s;
     return name ? t.replace(name, `$1${HIDDEN}$1`) : t;
   };
-  const clean = (raw, log) => {
-    const v = typeof raw === "string" ? masked(raw) : raw;
-    return typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors")])) : v;
+  const word = short.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${short.map(plain2).join("|")})(?![\\p{L}\\p{N}])`, "gu") : null;
+  const clean = (raw, log, said_ = false) => {
+    const v = typeof raw === "string" ? word && (log || said_) ? masked(raw).replace(word, HIDDEN) : masked(raw) : raw;
+    return typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log, said_)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|name|domName)$/.test(k))])) : v;
   };
   return clean(doc, false);
 }
@@ -1839,8 +1847,9 @@ function readControls(input) {
     const opacity = parseFloat(ps.getPropertyValue("opacity"));
     const own = (k) => ps.getPropertyValue(k).trim();
     const styled = tag === "optgroup" ? { label: { color: own("color"), fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : {};
-    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
-    if (!text.trim()) return row({ shows: "" });
+    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : button ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
+    const clear = (v) => v === "transparent" || /^rgba\([^)]*,\s*0(\.0+)?\)$/.test(v) || /\/\s*0%?\)$/.test(v);
+    if (!text.trim() || clear(own("color")) || placeholder && opacity === 0) return row({ shows: "" });
     const out = row({ shows: text, ...styled }), first = out[0];
     const pen = document.createElement("canvas").getContext("2d");
     if (!pen || !first) return out;
@@ -1874,13 +1883,13 @@ function readControls(input) {
       const before = advance(t.slice(0, t.length - t.trimStart().length), by), w2 = advance(t.trimEnd(), by) - before;
       const from = whole + by > room ? rtl ? right - by - whole : left + by : side === "center" ? left + (room - whole + (rtl ? -by : by)) / 2 : side === "right" ? right - whole - (rtl ? by : 0) : left + (rtl ? 0 : by);
       const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), end = z.width - (z.actualBoundingBoxRight ?? z.width);
-      return { from, whole, over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w: w2, start, end };
+      return { over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w: w2, start, end };
     });
     const drawn = wordsAt.get(item.path), only = lines.length === 1 ? lines[0] : void 0, exact = drawn !== void 0 && drawn.lines === 1 && only !== void 0 && !wraps && !/\n/.test(text.trim());
     const space = exact && drawn.inner ? drawn.inner.w / scale : room;
     if (exact) {
-      only.x += (drawn.x - box.x) / scale - only.from;
-      only.w += drawn.w / scale - only.whole;
+      only.x = (drawn.x - box.x) / scale;
+      only.w = drawn.w / scale;
       only.over = drawn.w / scale > space + 0.5;
     }
     const at = lines.reduce((a, b) => b.x < a.x ? b : a), wide = lines.reduce((a, b) => b.w > a.w ? b : a), over = lines.some((l) => l.over);
@@ -5314,7 +5323,7 @@ function stopsCount(_arg) {
   return st ? { n: st.stops.length, visible: st.stopVisible.slice() } : { n: 0, visible: [] };
 }
 function stopsInfo(_arg) {
-  window.__dt.maskedText();
+  const masks = window.__dt.maskedText();
   const st = window.__dtBeh;
   if (!st) return [];
   const pathOf = window.__dt.paths();
@@ -5326,7 +5335,15 @@ function stopsInfo(_arg) {
     const title = (el.getAttribute("title") || "").trim();
     return title || null;
   };
+  const hides = (el) => {
+    const from = [el, ...(el.getAttribute("aria-labelledby") || "").split(/\s+/).flatMap((id) => {
+      const x = id ? document.getElementById(id) : null;
+      return x ? [x] : [];
+    })];
+    return masks.some((m) => from.some((x) => window.__dt.within(m.of, x)));
+  };
   return st.stops.map((el) => ({
+    masked: hides(el),
     path: pathOf(el),
     dt: el.getAttribute("data-dt-node"),
     tag: el.tagName.toLowerCase(),
@@ -6484,7 +6501,7 @@ function a11yUnit(ctx) {
             continue;
           }
           const n = nameStatus(snap, s);
-          const ev = { snapshot: (snap.split("\n")[0] ?? "").slice(0, 120), tag: s.tag, stop: i, ...s.domName !== null ? { domName: s.domName } : {} };
+          const ev = { snapshot: s.masked ? "(it holds text the page masks: not written)" : (snap.split("\n")[0] ?? "").slice(0, 120), tag: s.tag, stop: i, ...s.domName !== null ? { domName: s.domName } : {} };
           if (n.status === "warn") nameRows.push({ id: "a11y.name", status: "warn", ...s.dt !== null ? { nodeId: s.dt } : {}, target: s.path, detail: `a focusable <${s.tag}> with no role \u2014 give it a role (or use a native control) and a name; names computed by ${NAMES_COMPUTED_BY}`, evidence: ev });
           else if (n.status === "fail") nameRows.push({ id: "a11y.name", status: "fail", ...s.dt !== null ? { nodeId: s.dt } : {}, target: s.path, detail: `${n.role} with no accessible name \u2014 an icon-only control needs aria-label (or visible text); names computed by ${NAMES_COMPUTED_BY}`, evidence: ev });
           else nameOk++;

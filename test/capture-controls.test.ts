@@ -31,6 +31,8 @@ const textsOf = (r: WidthResult): string[] => all(r.spec).flatMap((n) => (n.text
   check("nothing on it, or a picture that differs all over: no handle", handleIn(pic(0), pic(0), { x0: 0, y0: 0, x1: 20, y1: 20 }, 10) === null);
   const clear: Rgba = { w: 320, h: 192, data: new Uint8Array(320 * 192 * 4) };
   check("a border that draws nothing has no shade", shadeOf(clear) === null);
+  const short = withoutHidden({ behaviour: { rows: [{ detail: "987 rows", evidence: { snapshot: "- text: Card 987", tag: "p" } }], consoleErrors: ["cvv 987", "id 19870"] }, consoleErrors: ["cvv 987", "id 19870"] }, { values: [], texts: ["987"] });
+  check(`a short masked text goes from a snapshot and a console message as a word of its own (${JSON.stringify(short)})`, short.behaviour.rows[0]?.evidence.snapshot === "- text: Card \u2022\u2022\u2022" && same(short.consoleErrors, ["cvv \u2022\u2022\u2022", "id 19870"]) && short.behaviour.rows[0]?.detail === "987 rows");
   const hidden = { values: [], texts: ["1234 5678", "987"] };
   check("a masked text is taken out of a sentence and a name; a short one only where it stands alone in quotes", same(withoutHidden({ a: "- paragraph: Card 1234 5678 ends", b: '- button "987"', c: "9876 rows", nodes: ["1234 5678"] }, hidden),
     { a: "- paragraph: Card \u2022\u2022\u2022 ends", b: '- button "\u2022\u2022\u2022"', c: "9876 rows", nodes: ["1234 5678"] }));
@@ -60,7 +62,7 @@ async function cases(browser: Browser): Promise<void> {
     const out: string[] = [];
     const go = (n: TreeNodeSpec, x: number, y: number): void => {
       const X = x + (n.x ?? 0), Y = y + (n.y ?? 0), f = n.font;
-      if (n.text !== undefined) out.push(`<div style="position:absolute;left:${X}px;top:${Y}px;width:${n.box?.w}px;height:${n.box?.h}px;color:#f00;font:${f?.weight === "Bold" ? 700 : 400} ${String(f?.size)}px '${f?.family}';line-height:${f?.lineHeight && typeof f.lineHeight === "object" && "value" in f.lineHeight ? String(f.lineHeight.value) + "px" : "normal"};text-align:${f?.align ?? "left"};display:flex;flex-direction:column;justify-content:${f?.valign === "center" ? "center" : "flex-start"}"><div style="white-space:${n.truncate ? "nowrap" : "pre-wrap"};overflow:hidden">${n.text}</div></div>`);
+      if (n.text !== undefined) out.push(`<div style="position:absolute;left:${X}px;top:${Y}px;width:${n.box?.w}px;height:${n.box?.h}px;color:#f00;font:${f?.weight === "Bold" ? 700 : 400} ${String(f?.size)}px '${f?.family}';letter-spacing:${f?.letterSpacing && typeof f.letterSpacing === "object" && "value" in f.letterSpacing ? String(f.letterSpacing.value) : 0}px;text-transform:${f?.case === "upper" ? "uppercase" : "none"};line-height:${f?.lineHeight && typeof f.lineHeight === "object" && "value" in f.lineHeight ? String(f.lineHeight.value) + "px" : "normal"};text-align:${f?.align ?? "left"};display:flex;flex-direction:column;justify-content:${f?.valign === "center" ? "center" : "flex-start"}"><div style="white-space:${n.truncate ? "pre" : "pre-wrap"};overflow:hidden">${n.text}</div></div>`);
       for (const c of n.children ?? []) go(c, X, Y);
     };
     go(r.spec, 0, 0);
@@ -77,10 +79,12 @@ async function cases(browser: Browser): Promise<void> {
         ...["text", "email", "number", "search", "tel", "url", "password"].flatMap((t): Array<[string, string]> => ["left", "center", "right"].map((a) => [`a ${t} field, ${a}`, `<input type="${t}" value="${t === "number" ? "1250" : "Sample"}" style="text-align:${a}">`])),
         ["a styled number field, right", `<input type="number" value="1250" style="${styled};text-align:right">`], ["a number field's placeholder, right", '<input type="number" placeholder="Amount" style="text-align:right">'],
         ["an indented field", '<input value="Sample" style="text-indent:14px">'], ["a high field", '<input value="Sample" style="height:44px">'], ["a disabled field", '<input value="Sample" disabled>'],
+        ["spaces before and between the words", '<input value="   two   words">'], ["…after them, right-aligned", '<input value="words   " style="text-align:right">'], ["…on a button", '<input type="submit" value="  Go   now  ">'], ["a button of two lines", '<input type="button" value="Line one&#10;two">'],
+        ["a textarea that wraps nothing", '<textarea wrap="off" style="font:14px Arial;width:120px;overflow:hidden">Go on</textarea>'], ["a small, spaced placeholder in capitals", '<input class="hint" placeholder="Hint here">'],
         ["a submit button", '<input type="submit" value="Send it">'], ["a button's own words", '<input type="reset">'],
         ["a list box", '<select size="2"><option>Second item</select>'], ["a textarea", "<textarea>One line\nand two</textarea>"], ["…right-aligned", '<textarea style="text-align:right;font:14px Arial">One line\nand two</textarea>'],
       ];
-      const css = "input, select, textarea, option { color: #f00 !important; } ::placeholder { color: #f00; } input, select, textarea { resize: none; }", bodies = rows.map(([, h]) => h);
+      const css = "input, select, textarea, option { color: #f00 !important; } ::placeholder { color: #f00; } .hint::placeholder { font-size: 9px; letter-spacing: 2px; text-transform: uppercase; } input, select, textarea { resize: none; }", bodies = rows.map(([, h]) => h);
       const r = await capture(bodies, css), page = await shoot(html(bodies, css)), spec = await shoot(redrawn(r));
       rows.forEach(([what], i) => {
         const a = red(page, i), b = red(spec, i);
@@ -91,6 +95,10 @@ async function cases(browser: Browser): Promise<void> {
       const generic = all(r.spec).filter((n) => /^(monospace|serif|sans-serif|system-ui)$/.test(String(n.font?.family)));
       check(`no text asks the file for a font called monospace: a textarea's is the one it is drawn with (${generic.length})`, generic.length === 0);
       const long = await capture(["<input value='A long value that does not fit in it' style='text-align:right'>"]);
+      const hints = await capture(['<input class="a" placeholder="Hidden">', '<input class="b" placeholder="Clear">', '<input class="c" placeholder="Faint">', '<textarea wrap="off" style="width:90px">one long line of words</textarea>', '<input value="Upright" style="writing-mode:vertical-rl">'], ".a::placeholder { opacity: 0; } .b::placeholder { color: transparent; } .c::placeholder { color: #000; opacity: .4; }");
+      const faint = all(hints.spec).find((n) => n.text === "Faint"), line = all(hints.spec).find((n) => n.text === "one long line of words");
+      check(`a placeholder the page hides is not written, a faint one is faint (${JSON.stringify([textsOf(hints), faint?.font?.color])})`, !textsOf(hints).some((t) => /Hidden|Clear/.test(t)) && String(faint?.font?.color) === "#00000066");
+      check(`a textarea that wraps nothing has a box as wide as its line, and vertical words are in the report (${line?.box?.w})`, (line?.box?.w ?? 0) > 150 && hints.stats.approximated["writing-mode"]?.count === 1);
       const words = all(long.spec).find((n) => n.text !== undefined);
       check(`words longer than their field start at its edge, and the report says they are cut otherwise (${words?.font?.align})`, words?.font?.align === undefined && long.stats.approximated["control-overflow"]?.count === 1);
     }
@@ -98,9 +106,9 @@ async function cases(browser: Browser): Promise<void> {
     console.log("a control has the border the browser draws:");
     {
       const plain = [...["text", "password", "number", "search", "email", "url", "tel"].map((t) => `<input type="${t}">`), "<textarea></textarea>", "<select><option>A</select>", '<select size="3"><option>A</select>'];
-      const odd = ['<input style="background:#eef">', '<input style="border-radius:6px">', '<input style="appearance:none">', '<button style="background:#2563eb">Go</button>', '<input style="border:3px groove #f00">'];
+      const odd = ['<input style="background:#eef">', '<input style="border-radius:6px">', '<input style="appearance:none">', '<button style="background:#2563eb">Go</button>', '<input style="border:3px groove #f00">'], under = '<input style="border-width:0 0 2px">';
       const own = ['<input style="border:2px solid #767676">', '<input style="border:0">', '<textarea style="border:1px solid #f00;border-radius:4px"></textarea>', '<div style="border:2px inset #767676;height:20px;width:20px"></div>', '<div style="border:2px dashed #767676;height:20px;width:20px"></div>', '<div style="border:2px solid;border-color:#f00 #00f;height:20px;width:20px"></div>'];
-      const rows = [...plain, ...odd, ...own], r = await capture(rows), page = await shoot(html(rows, ""));
+      const rows = [...plain, ...odd, ...own, under], r = await capture(rows), page = await shoot(html(rows, ""));
       const look = (i: number): { weight?: unknown; color?: unknown; radius?: unknown } => { const n = all(r.spec).filter((x) => /^(input|textarea|select|button|div)$/.test(x.name ?? "") && x.strokes)[i]; return { weight: n?.strokes?.weight, color: n?.strokes?.colors?.[0], radius: n?.radius }; };
       const px = (x: number, y: number): number[] => [...page.data.slice((y * page.w + x) * 4, (y * page.w + x) * 4 + 3)];
       plain.forEach((h, i) => {
@@ -111,7 +119,9 @@ async function cases(browser: Browser): Promise<void> {
       const at = plain.length;
       for (const [k, h] of odd.entries()) check(`${h}: its width and corners as its style says, in the mean of its shades (${JSON.stringify(look(at + k))})`, look(at + k).weight === (k === 4 ? 3 : 2) && look(at + k).radius === (k === 1 ? 6 : undefined) && (k < 3 ? /^#7[4-8]7[4-8]7[4-8]$/ : k === 3 ? /^#7e7e7e$/ : /^#[a-f][0-9a-f]([0-5][0-9a-f]){2}$/).test(String(look(at + k).color)));
       check(`…a border of the page's own is as before (${JSON.stringify([look(at + 5), look(at + 6), look(at + 7)])})`, same([look(at + 5), look(at + 6), look(at + 7)], [{ weight: 2, color: "#767676" }, { weight: 1, color: "#ff0000", radius: 4 }, { weight: 2, color: "#767676" }]));
-      check(`a border no single stroke can show is in the report, on any element; a control's own even one is not (${JSON.stringify([r.stats.approximated["border-style"]?.count, r.stats.approximated["border-colors"]?.count])})`, r.stats.approximated["border-style"]?.count === odd.length + 2 && r.stats.approximated["border-colors"]?.count === 1);
+      const at60 = Array.from({ length: 30 }, (_, k) => px(60, (rows.length - 1) * 80 + 20 + k)), field = all(r.spec).filter((n) => n.name === "input").at(-1), shade = at60.find((p) => p.some((v) => v < 250)) ?? [];
+      check(`a line under a field has the shade it is drawn in (${JSON.stringify([field?.strokes, shade])})`, field?.strokes?.weights?.bottom === 2 && field.strokes.colors?.[0] === "#" + shade.map((v) => v.toString(16).padStart(2, "0")).join(""));
+      check(`a border no single stroke can show is in the report, on any element; a control's own even one is not (${JSON.stringify([r.stats.approximated["border-style"]?.count, r.stats.approximated["border-colors"]?.count])})`, r.stats.approximated["border-style"]?.count === odd.length + 3 && r.stats.approximated["border-colors"]?.count === 1);
       const dark = await capture(['<input style="color-scheme:dark">', "<input disabled>", '<input style="zoom:2">']), seen = all(dark.spec).filter((n) => n.name === "input").map((n) => [n.strokes?.weight, n.strokes?.colors?.[0]]);
       check(`a dark, a disabled and a zoomed field too (${JSON.stringify(seen)})`, seen[0]?.[0] === 1 && seen[1]?.[0] === 1 && seen[1]?.[1] !== "#767676" && seen[2]?.[0] === 2);
     }
