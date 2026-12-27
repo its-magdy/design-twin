@@ -225,6 +225,17 @@ async function run(browser: Browser): Promise<void> {
       check("a bold phrase over the edge stays bold in both texts", texts(bold.spec).length === 2 && runs(bold.spec) === 2);
     }
 
+    console.log("where a list marker is:");
+    {
+      const bullets = async (html: string): Promise<number[]> => texts((await alone(html)).spec).filter((q) => q.text === "\u2022").map((q) => q.x);
+      const list = (first: string, cls = ""): string => `<ul style="margin:0"><li class="${cls}">${first}</li><li>${S}</li></ul>`;
+      const [plain = NaN] = await bullets(list(T));
+      for (const [what, html, by] of [["beside a float at the left: with its line", float("left", 60, 200) + list(T), 20], ["a float in the item: where it is without one", list(float("left", 40, 30) + T), 0], ["a drop cap in the item: the same", list(T, "cap"), 0], ["beside a float at the right: the same", float("right") + list(T), 0]] as const) {
+        const [x] = await bullets(html);
+        check(`${what} (${x}, ${plain} without)`, near(x, plain + by, 0.6));
+      }
+    }
+
     console.log("what stays one text:");
     {
       for (const [what, html, w] of [

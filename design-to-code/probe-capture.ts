@@ -1013,9 +1013,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const first = firstLine(e), next = cap ? Array.from(after.getClientRects()).pop() : undefined;
     const line = cap && first && first.top + scrollY >= cap.taking.top - first.height && first.height > (next?.height ?? Infinity) ? next ?? first : first;
     let left = r.left + px(cs, "border-left-width") + px(cs, "padding-left"), right = r.right - px(cs, "border-right-width") - px(cs, "padding-right");
-    // beside a float the marker goes with its line's start
+    // beside a float the marker goes with its line's start, but for one in the item itself: that comes after the marker
     if (line) for (const f of beside) {
-      if (f.top >= line.bottom + scrollY || f.bottom <= line.top + scrollY || f.shape || !f.known || f.holder !== holderOf(e)) continue;
+      if (f.top >= line.bottom + scrollY || f.bottom <= line.top + scrollY || f.shape || !f.known || f.holder !== holderOf(e) || dt.within(f.of, e)) continue;
       if (f.side === "left" && f.right - scrollX <= line.left + 1) left = Math.max(left, f.right - scrollX);
       else if (f.side === "right" && f.left - scrollX >= line.right - 1) right = Math.min(right, f.left - scrollX);
     }
@@ -1318,8 +1318,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     return out;
   };
   /** The room a float takes: its margin box where it is laid out, not where a transform or an offset draws it. `shape`: lines
-   *  follow a shape in it. `known` false: that box could not be worked out. `drawn`: where it is drawn (null: nothing is). */
-  interface Taking { left: number; right: number; top: number; bottom: number; side: "left" | "right"; shape: boolean; known: boolean; holder: PageElement | null; drawn: { left: number; right: number; top: number; bottom: number } | null }
+   *  follow a shape in it. `known` false: that box could not be worked out. `of`: the float, or the element whose
+   *  ::before or first letter it is. `drawn`: where it is drawn (null: nothing is). */
+  interface Taking { left: number; right: number; top: number; bottom: number; side: "left" | "right"; shape: boolean; known: boolean; holder: PageElement | null; of: PageElement; drawn: { left: number; right: number; top: number; bottom: number } | null }
   const sideOfFloat = (v: string, around: PageElement | null): "left" | "right" => {
     const rtl = around !== null && getComputedStyle(around).getPropertyValue("direction").trim() === "rtl";
     return v === "right" || v === (rtl ? "inline-start" : "inline-end") ? "right" : "left";
@@ -1351,7 +1352,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     }
     return {
       left: x + scrollX - px(s, "margin-left"), right: x + w + scrollX + px(s, "margin-right"), top: y + scrollY - px(s, "margin-top"), bottom: y + h + scrollY + px(s, "margin-bottom"),
-      side: sideOfFloat(get("float"), up), shape: !/^(none|)$/.test(get("shape-outside")), known, holder: holderOf(up),
+      side: sideOfFloat(get("float"), up), shape: !/^(none|)$/.test(get("shape-outside")), known, holder: holderOf(up), of: f,
       drawn: { left: r.left + scrollX, right: r.right + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY },
     };
   };
@@ -1393,7 +1394,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const box = { left: Math.min(r.left, last.left) + scrollX - edge("left"), right: Math.max(r.right, last.right) + scrollX + edge("right"), top: y - edge("top"), bottom: y + high + edge("bottom") };
     return {
       from, to: { node: from.node, offset: end }, rule: e,
-      taking: { left: box.left - px(s, "margin-left"), right: box.right + px(s, "margin-right"), top: box.top - px(s, "margin-top"), bottom: box.bottom + px(s, "margin-bottom"), side: sideOfFloat(v, block.b), shape: false, known: true, holder: holderOf(block.b), drawn: box },
+      taking: { left: box.left - px(s, "margin-left"), right: box.right + px(s, "margin-right"), top: box.top - px(s, "margin-top"), bottom: box.bottom + px(s, "margin-bottom"), side: sideOfFloat(v, block.b), shape: false, known: true, holder: holderOf(block.b), of: block.b, drawn: box },
     };
   };
   /** The room every float of the page takes, read once, when a text first asks. A ::before that floats has its size in its style,
@@ -1418,7 +1419,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const top = r.top + scrollY + px(s, "border-top-width") + px(s, "padding-top");
       let left = r.left + scrollX + px(s, "border-left-width") + px(s, "padding-left"), right = r.right + scrollX - px(s, "border-right-width") - px(s, "padding-right");
       for (const o of out) if (o.holder === holder && o.top <= top && o.bottom > top + 0.5 && o.right > left && o.left < right) { if (o.side === "left") left = o.right; else right = o.left; }
-      out.push({ ...(side === "left" ? { left, right: left + w } : { left: right - w, right }), top, bottom: top + h, side, shape: !/^(none|)$/.test(get("shape-outside")), known: true, holder, drawn: null });
+      out.push({ ...(side === "left" ? { left, right: left + w } : { left: right - w, right }), top, bottom: top + h, side, shape: !/^(none|)$/.test(get("shape-outside")), known: true, holder, of: e, drawn: null });
     }
     for (const cap of caps.values()) out.push(cap.taking);
     return (takings = out);

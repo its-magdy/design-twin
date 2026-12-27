@@ -1581,7 +1581,7 @@ function walkCapture(input) {
     const line = cap && first && first.top + scrollY >= cap.taking.top - first.height && first.height > (next?.height ?? Infinity) ? next ?? first : first;
     let left = r.left + px(cs, "border-left-width") + px(cs, "padding-left"), right = r.right - px(cs, "border-right-width") - px(cs, "padding-right");
     if (line) for (const f of beside) {
-      if (f.top >= line.bottom + scrollY || f.bottom <= line.top + scrollY || f.shape || !f.known || f.holder !== holderOf(e)) continue;
+      if (f.top >= line.bottom + scrollY || f.bottom <= line.top + scrollY || f.shape || !f.known || f.holder !== holderOf(e) || dt.within(f.of, e)) continue;
       if (f.side === "left" && f.right - scrollX <= line.left + 1) left = Math.max(left, f.right - scrollX);
       else if (f.side === "right" && f.left - scrollX >= line.right - 1) right = Math.min(right, f.left - scrollX);
     }
@@ -1944,6 +1944,7 @@ function walkCapture(input) {
       shape: !/^(none|)$/.test(get("shape-outside")),
       known: known2,
       holder: holderOf(up),
+      of: f,
       drawn: { left: r.left + scrollX, right: r.right + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY }
     };
   };
@@ -1994,7 +1995,7 @@ function walkCapture(input) {
       from,
       to: { node: from.node, offset: end },
       rule: e,
-      taking: { left: box.left - px(s, "margin-left"), right: box.right + px(s, "margin-right"), top: box.top - px(s, "margin-top"), bottom: box.bottom + px(s, "margin-bottom"), side: sideOfFloat(v, block.b), shape: false, known: true, holder: holderOf(block.b), drawn: box }
+      taking: { left: box.left - px(s, "margin-left"), right: box.right + px(s, "margin-right"), top: box.top - px(s, "margin-top"), bottom: box.bottom + px(s, "margin-bottom"), side: sideOfFloat(v, block.b), shape: false, known: true, holder: holderOf(block.b), of: block.b, drawn: box }
     };
   };
   let takings = null;
@@ -2019,7 +2020,7 @@ function walkCapture(input) {
         if (o.side === "left") left = o.right;
         else right = o.left;
       }
-      out.push({ ...side === "left" ? { left, right: left + w } : { left: right - w, right }, top, bottom: top + h, side, shape: !/^(none|)$/.test(get("shape-outside")), known: true, holder: holder2, drawn: null });
+      out.push({ ...side === "left" ? { left, right: left + w } : { left: right - w, right }, top, bottom: top + h, side, shape: !/^(none|)$/.test(get("shape-outside")), known: true, holder: holder2, of: e, drawn: null });
     }
     for (const cap of caps.values()) out.push(cap.taking);
     return takings = out;
