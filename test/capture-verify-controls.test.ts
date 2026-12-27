@@ -39,6 +39,7 @@ const pages: Record<string, string> = {
 // each of these is drawn with something the plain ones do not have: compared as the page draws it, or not at all
 const EDGE: Record<string, string> = {
   tabular: '<input class="f" value="1234 tabular numbers" style="font-variant-numeric:tabular-nums">', spaces: '<textarea class="f" style="height:72px">mid  double</textarea>', rtl: '<input class="f" dir="rtl" value="Centre">',
+  tab: '<textarea class="f" style="height:72px">a\tb tab</textarea>',
   indent: '<input class="f" value="Indented" style="text-indent:40px">', scaled: '<input class="f" value="Scaled field" style="transform:scale(1.5)">', turned: '<input class="f" value="Turned" style="transform:rotate(20deg)">',
   dots: '<input class="f" value="Hidden words" style="-webkit-text-security:disc">', courier: '<input class="f courier" placeholder="Other font">',
 };
@@ -49,7 +50,7 @@ const base = `http://127.0.0.1:${server.port}`;
 
 /** the ink of each text: how far into its box it starts, and how wide it is, as Figma gave them (renderBox) */
 const INK: Record<string, [number, number]> = { "Ada Lovelace": [-0.02, 84.33], "Your e-mail": [0.04, 69.31], Centre: [86.67, 40.77], "Placeholder hint": [1.08, 99.3], "Second choice": [0.63, 90.69],
-  "Plain list": [1.08, 51], "1234 tabular numbers": [0.7, 133.2], "mid  double": [0.9, 74.2], Indented: [1, 53.6], "Scaled field": [0.6, 74.6], Turned: [0.3, 44.8], "Hidden words": [1, 86], "Other font": [0.6, 82.8], "First line\nand a second": [0.51, 82.61], Save: [91.67, 30.71] };
+  "Plain list": [1.08, 51], "1234 tabular numbers": [0.7, 133.2], "mid  double": [0.9, 74.2], "a\tb tab": [0.5, 62.2], Indented: [1, 53.6], "Scaled field": [0.6, 74.6], Turned: [0.3, 44.8], "Hidden words": [1, 86], "Other font": [0.6, 82.8], "First line\nand a second": [0.51, 82.61], Save: [91.67, 30.71] };
 /** the export Figma gives of the written screen: ids in order, boxes in page space, each text with its ink */
 function written(spec: TreeNodeSpec, prefix: string): IrNode {
   let n = 0;
@@ -155,7 +156,7 @@ async function e2e(): Promise<void> {
     const of = (l: Row[] | undefined): Row[] => (l ?? []).filter((d) => d.nodeId === x?.id || d.nodeId === f?.id);
     return { deltas: of(e?.deltas), gaps: of(e?.fieldsNotMeasured) };
   };
-  for (const t of ["1234 tabular numbers", "mid  double"]) check(`'${t}' as the page draws it: no difference (${show(rowsOf(t).deltas)}${show(rowsOf(t).gaps)})`, edge.report !== null && rowsOf(t).deltas.length === 0 && rowsOf(t).gaps.length === 0);
+  for (const t of ["1234 tabular numbers", "mid  double", "a\tb tab"]) check(`'${t}' as the page draws it: no difference (${show(rowsOf(t).deltas)}${show(rowsOf(t).gaps)})`, edge.report !== null && rowsOf(t).deltas.length === 0 && rowsOf(t).gaps.length === 0);
   check(`a text-indent moves the words: a difference in x (${show(rowsOf("Indented").deltas)})`, rowsOf("Indented").deltas.some((d) => /^x /.test(d.field) && Number(d.actual) - Number(d.expected) === 40));
   check(`a scaled control's words are as large as the page draws them: a difference in width (${show(rowsOf("Scaled field").deltas)})`, rowsOf("Scaled field").deltas.some((d) => /^width/.test(d.field) && Math.abs(Number(d.actual) - 1.5 * 74.6) < 4));
   check(`a turned control's words are not measured, and it says why (${show(rowsOf("Turned").gaps)})`, rowsOf("Turned").gaps.some((g) => /turned, mirrored or skewed/.test(g.why ?? "")));
