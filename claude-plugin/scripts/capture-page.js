@@ -1497,6 +1497,7 @@ function walkCapture(input) {
       return;
     }
     const ms = getComputedStyle(e, "::marker");
+    if (["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p))) el.dropped.push("marker-style");
     const size2 = px(cs, "font-size");
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
     const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
@@ -2257,6 +2258,151 @@ async function revealPage(page, o) {
   return scrolled;
 }
 
+// bridge/src/hex-color.ts
+var HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+var HEX_COLOR_HINT = "a hex colour like #1A2B3C (#rgb, #rgba, #rrggbb or #rrggbbaa)";
+function parseHexColor(value) {
+  if (typeof value !== "string" || !HEX_COLOR_RE.test(value)) return null;
+  let h = value.slice(1);
+  if (h.length <= 4) h = h.split("").map((c2) => c2 + c2).join("");
+  const chan = (i) => parseInt(h.slice(i, i + 2), 16) / 255;
+  const c = { r: chan(0), g: chan(2), b: chan(4) };
+  if (h.length === 8) c.a = chan(6);
+  return c;
+}
+function formatHex(c) {
+  const to = (x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, "0");
+  const a = Math.round(c.a * 255);
+  return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
+}
+function hslRgb(h, s, l) {
+  const hue = (h % 360 + 360) % 360;
+  const f = (n) => {
+    const k = (n + hue / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 1e12) / 1e12;
+  };
+  return [f(0), f(8), f(4)];
+}
+
+// design-to-code/color.ts
+var HEX = /^#?([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+function normHex(v) {
+  if (typeof v !== "string") return null;
+  const g = HEX.exec(v.trim())?.[1];
+  if (g === void 0) return null;
+  const h = g.toLowerCase();
+  return "#" + (h.length <= 4 ? h.split("").map((c) => c + c).join("") : h);
+}
+function colorKey(v) {
+  const h = normHex(v);
+  return h === null ? null : h.length === 7 ? h + "ff" : h;
+}
+function parseHex(v) {
+  const k = colorKey(v);
+  if (k === null) return null;
+  const n = (i) => parseInt(k.slice(i, i + 2), 16);
+  return { r: n(1), g: n(3), b: n(5), a: n(7) / 255 };
+}
+var NUM = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?";
+var PCT = `${NUM}%`;
+var CH = `${NUM}%?`;
+var CH_OR_NONE = `(?:${CH}|none)`;
+var legacy = (ch) => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
+var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
+var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
+var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
+var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var ok = (name, third) => new RegExp(`^${name}\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${third})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var OKLAB = ok("oklab", CH_OR_NONE);
+var OKLCH = ok("oklch", `${HUE}|none`);
+var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
+var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
+var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
+var DEGREES = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]];
+var degreesOf = (x) => {
+  const unit2 = DEGREES.find(([u]) => x?.endsWith(u));
+  return x !== void 0 && unit2 ? Number(x.slice(0, -unit2[0].length)) * unit2[1] : comp(x, 1);
+};
+function parseCssColor(v) {
+  if (typeof v !== "string") return null;
+  const t = v.trim().toLowerCase();
+  if (t === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+  if (t.startsWith("#")) return parseHex(t);
+  const leg = RGB_LEGACY.exec(t);
+  const rgb = leg ? leg[1] !== void 0 ? leg.slice(1, 5) : leg.slice(5, 9) : RGB_MODERN.exec(t)?.slice(1, 5);
+  if (rgb) {
+    const ch = (x) => clamp(comp(x, 255), 255);
+    const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const hsl = HSL_LEGACY.exec(t) ?? HSL_MODERN.exec(t);
+  if (hsl) {
+    const sl = (x) => clamp(comp(x, 100), 100) / 100;
+    const [r, g, b] = hslRgb(degreesOf(hsl[1]), sl(hsl[2]), sl(hsl[3]));
+    const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const lab = OKLAB.exec(t), okv = lab ?? OKLCH.exec(t);
+  if (okv) {
+    const L = clamp(comp(okv[1], 1), 1);
+    let a, b;
+    if (lab) {
+      a = comp(okv[2], 0.4);
+      b = comp(okv[3], 0.4);
+    } else {
+      const C = Math.max(0, comp(okv[2], 0.4)), h = degreesOf(okv[3]) * Math.PI / 180;
+      a = C * Math.cos(h);
+      b = C * Math.sin(h);
+    }
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const enc = (c2) => Math.round(255 * clamp(c2 <= 31308e-7 ? 12.92 * c2 : 1.055 * c2 ** (1 / 2.4) - 0.055, 1));
+    const c = {
+      r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
+      g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
+      b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
+      a: alphaOf(okv[4])
+    };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const srgb = SRGB.exec(t);
+  if (srgb) {
+    const ch = (x) => Math.round(clamp(comp(x, 1) * 255, 255));
+    const c = { r: ch(srgb[1]), g: ch(srgb[2]), b: ch(srgb[3]), a: alphaOf(srgb[4]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  return null;
+}
+
+// bridge/src/hash.ts
+import crypto from "node:crypto";
+var sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
+
+// bridge/src/json-util.ts
+function nullProto() {
+  return /* @__PURE__ */ Object.create(null);
+}
+function isRecord(x) {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+// design-to-code/probe-runs.ts
+function walkCount(w) {
+  const draws = {}, add = (k) => {
+    draws[k] = (draws[k] ?? 0) + 1;
+  };
+  const walk = (e) => {
+    e.dropped.forEach(add);
+    if (e.text?.mixed) add("mixed-inline");
+    for (const c of e.children) if (c.kind === "el") walk(c);
+    else if (c.mixed) add("mixed-inline");
+  };
+  if (w.root) walk(w.root);
+  return { elements: w.elements, draws };
+}
+
 // design-to-code/probe-page.ts
 function measureElements(input) {
   const dt = window.__dt;
@@ -2449,9 +2595,13 @@ function measureElements(input) {
         for (const l of get("text-decoration-line").split(" ")) if (l === "underline" || l === "line-through") lines.add(l);
         if (a === el || /^inline-/.test(get("display"))) break;
       }
+      const high = (e) => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(by), high(el));
       return {
         text,
         path: dt.path(by),
+        letterSpacing: px(s.getPropertyValue("letter-spacing")) ?? 0,
+        ...Number.isFinite(line) ? { lineHeight: r22(line) } : {},
+        case: { uppercase: "upper", lowercase: "lower", capitalize: "title" }[s.getPropertyValue("text-transform").trim()] ?? "",
         color: rgba(s.getPropertyValue("color")),
         size: px(s.getPropertyValue("font-size")),
         weight: parseFloat(s.getPropertyValue("font-weight")) || 400,
@@ -3402,124 +3552,6 @@ function contextOptions(viewport, dsf = 1) {
 var KILL_GRACE_MS = 1e3;
 var KILL_CMD_CAP_MS = KILL_STEP_CAP_MS - KILL_GRACE_MS;
 var PROBE_HOST = { ...PROC_HOST, taskkill: taskkillCapped(KILL_CMD_CAP_MS) };
-
-// bridge/src/hex-color.ts
-var HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-var HEX_COLOR_HINT = "a hex colour like #1A2B3C (#rgb, #rgba, #rrggbb or #rrggbbaa)";
-function parseHexColor(value) {
-  if (typeof value !== "string" || !HEX_COLOR_RE.test(value)) return null;
-  let h = value.slice(1);
-  if (h.length <= 4) h = h.split("").map((c2) => c2 + c2).join("");
-  const chan = (i) => parseInt(h.slice(i, i + 2), 16) / 255;
-  const c = { r: chan(0), g: chan(2), b: chan(4) };
-  if (h.length === 8) c.a = chan(6);
-  return c;
-}
-function formatHex(c) {
-  const to = (x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, "0");
-  const a = Math.round(c.a * 255);
-  return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
-}
-function hslRgb(h, s, l) {
-  const hue = (h % 360 + 360) % 360;
-  const f = (n) => {
-    const k = (n + hue / 30) % 12;
-    const a = s * Math.min(l, 1 - l);
-    return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 1e12) / 1e12;
-  };
-  return [f(0), f(8), f(4)];
-}
-
-// design-to-code/color.ts
-var HEX = /^#?([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-function normHex(v) {
-  if (typeof v !== "string") return null;
-  const g = HEX.exec(v.trim())?.[1];
-  if (g === void 0) return null;
-  const h = g.toLowerCase();
-  return "#" + (h.length <= 4 ? h.split("").map((c) => c + c).join("") : h);
-}
-function colorKey(v) {
-  const h = normHex(v);
-  return h === null ? null : h.length === 7 ? h + "ff" : h;
-}
-function parseHex(v) {
-  const k = colorKey(v);
-  if (k === null) return null;
-  const n = (i) => parseInt(k.slice(i, i + 2), 16);
-  return { r: n(1), g: n(3), b: n(5), a: n(7) / 255 };
-}
-var NUM = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?";
-var PCT = `${NUM}%`;
-var CH = `${NUM}%?`;
-var CH_OR_NONE = `(?:${CH}|none)`;
-var legacy = (ch) => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
-var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
-var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
-var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
-var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var ok = (name, third) => new RegExp(`^${name}\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${third})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var OKLAB = ok("oklab", CH_OR_NONE);
-var OKLCH = ok("oklch", `${HUE}|none`);
-var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
-var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
-var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
-var DEGREES = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]];
-var degreesOf = (x) => {
-  const unit2 = DEGREES.find(([u]) => x?.endsWith(u));
-  return x !== void 0 && unit2 ? Number(x.slice(0, -unit2[0].length)) * unit2[1] : comp(x, 1);
-};
-function parseCssColor(v) {
-  if (typeof v !== "string") return null;
-  const t = v.trim().toLowerCase();
-  if (t === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
-  if (t.startsWith("#")) return parseHex(t);
-  const leg = RGB_LEGACY.exec(t);
-  const rgb = leg ? leg[1] !== void 0 ? leg.slice(1, 5) : leg.slice(5, 9) : RGB_MODERN.exec(t)?.slice(1, 5);
-  if (rgb) {
-    const ch = (x) => clamp(comp(x, 255), 255);
-    const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
-  }
-  const hsl = HSL_LEGACY.exec(t) ?? HSL_MODERN.exec(t);
-  if (hsl) {
-    const sl = (x) => clamp(comp(x, 100), 100) / 100;
-    const [r, g, b] = hslRgb(degreesOf(hsl[1]), sl(hsl[2]), sl(hsl[3]));
-    const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
-  }
-  const lab = OKLAB.exec(t), okv = lab ?? OKLCH.exec(t);
-  if (okv) {
-    const L = clamp(comp(okv[1], 1), 1);
-    let a, b;
-    if (lab) {
-      a = comp(okv[2], 0.4);
-      b = comp(okv[3], 0.4);
-    } else {
-      const C = Math.max(0, comp(okv[2], 0.4)), h = degreesOf(okv[3]) * Math.PI / 180;
-      a = C * Math.cos(h);
-      b = C * Math.sin(h);
-    }
-    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-    const enc = (c2) => Math.round(255 * clamp(c2 <= 31308e-7 ? 12.92 * c2 : 1.055 * c2 ** (1 / 2.4) - 0.055, 1));
-    const c = {
-      r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
-      g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
-      b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
-      a: alphaOf(okv[4])
-    };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
-  }
-  const srgb = SRGB.exec(t);
-  if (srgb) {
-    const ch = (x) => Math.round(clamp(comp(x, 1) * 255, 255));
-    const c = { r: ch(srgb[1]), g: ch(srgb[2]), b: ch(srgb[3]), a: alphaOf(srgb[4]) };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
-  }
-  return null;
-}
 
 // design-to-code/verify-shared.ts
 var TOLERANCE = {
@@ -7169,14 +7201,6 @@ function checkCaptured(spec, idOf) {
   return checkTree(filled).problems;
 }
 
-// bridge/src/json-util.ts
-function nullProto() {
-  return /* @__PURE__ */ Object.create(null);
-}
-function isRecord(x) {
-  return typeof x === "object" && x !== null && !Array.isArray(x);
-}
-
 // design-to-code/map-props.ts
 var propBase = (k) => String(k).split("#")[0] ?? "";
 var keysOfBase = (raw, base) => Object.keys(raw || {}).filter((k) => propBase(k) === base).sort();
@@ -7533,10 +7557,6 @@ function findMapFile(cwd) {
   if (fs5.existsSync(legacy2)) return { file: legacy2, rel: LEGACY_MAP_FILE, legacy: true };
   return { file: modern, rel: MAP_FILE, legacy: false, missing: true };
 }
-
-// bridge/src/hash.ts
-import crypto from "node:crypto";
-var sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
 
 // bridge/src/project-file.ts
 import fs6 from "node:fs";
@@ -7911,6 +7931,12 @@ async function platformFonts(context, page, paths) {
 
 // design-to-code/capture-verify.ts
 var PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
+function drawnSince(then, now) {
+  if (!then || !now) return [];
+  const more = Object.entries(now.draws).flatMap(([k, n]) => n > (then.draws[k] ?? 0) ? [`${LOST_WORDS[k] ?? k} \xD7${n - (then.draws[k] ?? 0)}`] : []);
+  return [...now.elements > then.elements ? [`${now.elements - then.elements} element(s)`] : [], ...more];
+}
+var isWalkCount = (v) => isJsonObject(v) && typeof v.elements === "number" && isJsonObject(v.draws) && Object.values(v.draws).every((n) => typeof n === "number");
 var lostOf = (s) => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => k === "image-fit" || k === "mixed-inline")) });
 var LOST_WORDS = {
   shadow: "shadow",
@@ -7923,6 +7949,7 @@ var LOST_WORDS = {
   "button-label": "button label",
   "select-arrow": "select arrow",
   image: "picture",
+  "marker-style": "list marker's own font",
   "image-fit": "picture's fit in its box",
   "mixed-inline": "style of words inside a text"
 };
@@ -8014,7 +8041,7 @@ function tagsFor(root, tree) {
 function isPageMap(v) {
   if (!isJsonObject(v) || v.schema !== PAGE_MAP_SCHEMA) return false;
   const vp = v.viewport;
-  return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" && (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") && (v.lost === void 0 || isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples))) && isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
+  return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" && (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") && (v.walk === void 0 || isWalkCount(v.walk) && isJsonObject(v.walk) && (v.walk.components === null || Array.isArray(v.walk.components))) && (v.lost === void 0 || isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples))) && isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
 }
 function isPageMapNode(v) {
   if (!isJsonObject(v) || v.kind !== "frame" && v.kind !== "text" && v.kind !== "instance") return false;
@@ -8052,6 +8079,7 @@ function screenRoots(doc) {
 }
 
 // design-to-code/capture-verify-run.ts
+var BEHAVIOUR_OFF_ENV = "DESIGNTWIN_TEST_BEHAVIOUR_OFF";
 var PROBE_MS = 3e5;
 var SCRIPT_MS = 12e4;
 async function verifyCapture(o) {
@@ -8097,7 +8125,7 @@ async function verifyCapture(o) {
   const now = captured.length ? await o.stillDrawn({ url, map }, captured.map((r3) => pathOf.get(r3.nodeId) ?? "")) : null;
   const drawn = captured.filter((r3) => now?.has(pathOf.get(r3.nodeId) ?? ""));
   if (captured.length && !now) console.error(`note  could not read which buttons the browser draws itself: ${captured.length} compared with their computed border`);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...drawn.length ? { drawn } : {} }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...map.walk?.components ? { components: map.walk.components } : {}, ...drawn.length ? { drawn } : {} }, null, 1) + "\n");
   const bun = (script, args, timeoutMs) => runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
   const stopped = (step, p) => {
     const out = (p.stdout + (p.stderr ? (p.stdout ? "\n" : "") + p.stderr : "")).trim();
@@ -8123,7 +8151,9 @@ ${out}` : ""}`);
     o.project,
     "--timeout",
     String(o.timeout),
-    ...o.browserPath !== void 0 ? ["--browser-path", o.browserPath] : []
+    ...o.browserPath !== void 0 ? ["--browser-path", o.browserPath] : [],
+    // (tests only, as for the probe itself: the behaviour checks are most of a run's time)
+    ...process.env[BEHAVIOUR_OFF_ENV] === "1" ? ["--behaviour", "off"] : []
   ], PROBE_MS);
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
@@ -8137,8 +8167,9 @@ ${out}` : ""}`);
   const rDoc = readJson(path6.join(o.project, ...reportRel.split("/")), anyJson);
   const compareVerdict = "doc" in rDoc && isJsonObject(rDoc.doc) && typeof rDoc.doc.verdict === "string" ? rDoc.doc.verdict : null;
   const parted = tagging.partings.length > 0;
-  const passes = compare.status === 0 && !parted && lostN === 0;
-  const verdict = parted ? "fail (the file and the capture part)" : lostN ? "fail (the page changed since the capture)" : compare.status === 0 ? "pass" : "fail";
+  const walk = "doc" in mDoc && isJsonObject(mDoc.doc) ? mDoc.doc.walk : void 0, since = drawnSince(map.walk, isWalkCount(walk) ? walk : void 0);
+  const passes = compare.status === 0 && !parted && lostN === 0 && since.length === 0;
+  const verdict = parted ? "fail (the file and the capture part)" : lostN || since.length ? "fail (the page changed since the capture)" : compare.status === 0 ? "pass" : "fail";
   const rowsOf = (key) => {
     const rows = "doc" in rDoc && isJsonObject(rDoc.doc) ? rDoc.doc[key] : void 0;
     return (Array.isArray(rows) ? rows : []).flatMap((r3) => isJsonObject(r3) && typeof r3.nodeId === "string" && typeof r3.field === "string" ? [{ nodeId: r3.nodeId, field: r3.field, ...typeof r3.why === "string" ? { why: r3.why } : {} }] : []);
@@ -8155,9 +8186,10 @@ ${out}` : ""}`);
     textsOfElements: tagging.texts.length,
     noElement: tagging.noElement,
     notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings },
+    ...since.length ? { drawnSince: since } : {},
     ...unchecked.length ? { notCompared: unchecked } : {}
   }, null, 1) + "\n");
-  console.log(`${passes ? "PASS" : "NOT A PASS"} \u2014 '${root.name}' (${root.id}) against ${url}: ${tagging.tagged - lostN} layer(s) paired with their element by the capture's page map, ${tagging.texts.length} text(s) with the part of an element's words they are` + (tagging.noElement ? `, ${tagging.noElement} with neither (matched by the probe's text rule)` : "") + (lostN ? `; ${lostN} layer(s) whose element the page no longer has where it was captured (not measured \u2014 capture again)` : "") + (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) \u2014 compare those by hand, or capture and write again` : "") + ` \xB7 ${verdictRel}`);
+  console.log(`${passes ? "PASS" : "NOT A PASS"} \u2014 '${root.name}' (${root.id}) against ${url}: ${tagging.tagged - lostN} layer(s) paired with their element by the capture's page map, ${tagging.texts.length} text(s) with the part of an element's words they are` + (tagging.noElement ? `, ${tagging.noElement} with neither (matched by the probe's text rule)` : "") + (lostN ? `; ${lostN} layer(s) whose element the page no longer has where it was captured (not measured \u2014 capture again)` : "") + (since.length ? `; the page draws what it did not at the capture: ${since.join(", ")} (no layer of the file is compared with it \u2014 capture again)` : "") + (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) \u2014 compare those by hand, or capture and write again` : "") + ` \xB7 ${verdictRel}`);
   if (unchecked.length) console.log(`NOT COMPARED \u2014 look at these by eye: ${unchecked.join("; ")}`);
   if (measuredLine) console.log(measuredLine);
   for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(/^(PASS|FAIL|INCOMPLETE)\b/.test(line) ? "compare: " + line : line);
@@ -8488,6 +8520,7 @@ async function captureWidth(browser, width, o) {
     const walked = await within(page.evaluate(walkCapture, { root: o.root, maxElements: MAX_WALK, identity: o.map !== null, components: o.map ? o.map.names : [] }), deadline, `reading the page's elements (${o.timeout} ms)`);
     if (!walked.root) throw new CaptureError(walked.missing ?? "nothing to capture", 4);
     if (walked.elements > MAX_WALK) throw new CaptureError(`the page at ${width} px shows more than ${MAX_WALK} elements (${walked.elements}); one spec holds ${MAX_TREE_NODES} nodes \u2014 capture part of it with --root <selector>`, 5);
+    const walk = { ...walkCount(walked), components: o.map ? o.map.names : null };
     const els = [];
     const collect = (e) => {
       els.push(e);
@@ -8504,7 +8537,7 @@ async function captureWidth(browser, width, o) {
       }
     }
     const items = els.map((e, i) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img", ...i === 0 ? { backgroundSpec: true } : {} }));
-    for (const p of [walked.htmlPath, walked.bodyPath]) if (p) items.push({ nodeId: "page:" + p, path: p, isText: false, isPaint: false, isPlaceholder: false, sharesWith: null });
+    for (const p of [walked.htmlPath, walked.bodyPath]) if (p) items.push({ nodeId: "page:" + p, path: p, isText: false, isPaint: false, isPlaceholder: false, sharesWith: null, ...p === walked.htmlPath ? { backgroundSpec: true } : {} });
     const rootRect = walked.root.rect;
     const measured = await within(page.evaluate(measureElements, { frameRect: rootRect, framePath: walked.root.path, keys: STYLE_KEYS, items, capture: true, ...o.root === null ? { canvas: true } : { behind: true } }), deadline, `measuring the page's elements (${o.timeout} ms)`);
     const byPathM = new Map(measured.map((m) => [m.nodeId, m]));
@@ -8756,9 +8789,27 @@ async function captureWidth(browser, width, o) {
     if (late) throw late;
     const htmlBg = paint(byPathM.get("page:" + walked.htmlPath)?.styles.backgroundColor);
     const bodyBg = walked.bodyPath ? paint(byPathM.get("page:" + walked.bodyPath)?.styles.backgroundColor) : null;
-    const behind = byPathM.get(walked.root.path)?.styles.paintedBy;
+    const behind = byPathM.get(o.root === null ? "page:" + walked.htmlPath : walked.root.path)?.styles.paintedBy;
     const shownBg = behind !== null && typeof behind === "object" && !Array.isArray(behind) ? paint(behind.backgroundColor) : null;
-    const doc = { name: o.name, width, url: o.url, document: o.root === null, background: shownBg ?? htmlBg ?? bodyBg, root };
+    const box = byPathM.get("page:" + (walked.bodyPath ?? ""))?.styles, at2 = box ? { x: num2(box.x) + rootRect.x, y: num2(box.y) + rootRect.y, w: num2(box.width), h: num2(box.height) } : null;
+    const onHtml = o.root === null && htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg && at2 && at2.w > 0 && at2.h > 0 && !root.instance ? {
+      ...root,
+      path: walked.htmlPath,
+      tag: "html",
+      name: "html",
+      display: "block",
+      padding: [0, 0, 0, 0],
+      background: null,
+      border: null,
+      radius: null,
+      opacity: 1,
+      image: null,
+      backgroundImage: null,
+      text: null,
+      dropped: [],
+      children: [{ ...root, rect: at2, background: bodyBg, clip: false }]
+    } : null;
+    const doc = { name: o.name, width, url: o.url, document: o.root === null, background: shownBg ?? htmlBg ?? bodyBg, root: onHtml ?? root };
     const r = captureSpec(doc);
     if (!r.ok) throw new CaptureError(`${r.error} \u2014 capture part of the page with --root <selector> (a section, the main column)`, 5);
     const ids = new Map([...images.kept.values()].map((k) => [images.fileOf(k), k.sha]));
@@ -8771,7 +8822,7 @@ ${problems.slice(0, 10).join("\n")}`);
 ${bad.slice(0, 10).join("\n")}`);
     }
     const paths = o.root === null ? [walked.htmlPath, ...r.paths.slice(1)] : r.paths;
-    return { doc, spec: r.spec, paths, textOf: r.textOf, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
+    return { doc, spec: r.spec, paths, textOf: r.textOf, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
   } finally {
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => void 0);
   }
@@ -8962,6 +9013,7 @@ ${USAGE}`);
       ready: readySel,
       viewport: { w: r.doc.width, h: height },
       ...Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {},
+      walk: r.walk,
       tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf)
     };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");

@@ -606,7 +606,9 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         for (const l of get("text-decoration-line").split(" ")) if (l === "underline" || l === "line-through") lines.add(l);
         if (a === el || /^inline-/.test(get("display"))) break;
       }
-      return { text, path: dt.path(by), color: rgba(s.getPropertyValue("color")), size: px(s.getPropertyValue("font-size")), weight: parseFloat(s.getPropertyValue("font-weight")) || 400,
+      const high = (e: PageElement): number => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(by), high(el));
+      return { text, path: dt.path(by), letterSpacing: px(s.getPropertyValue("letter-spacing")) ?? 0, ...(Number.isFinite(line) ? { lineHeight: r2(line) } : {}),
+        case: ({ uppercase: "upper", lowercase: "lower", capitalize: "title" } as Record<string, string>)[s.getPropertyValue("text-transform").trim()] ?? "", color: rgba(s.getPropertyValue("color")), size: px(s.getPropertyValue("font-size")), weight: parseFloat(s.getPropertyValue("font-weight")) || 400,
         italic: /italic|oblique/.test(s.getPropertyValue("font-style")), decoration: ["underline", "line-through"].filter((l) => lines.has(l)).join(" "), family: s.getPropertyValue("font-family") };
     };
     // a form control draws its value itself (no Range reaches it), in its own font — never a child <option>'s

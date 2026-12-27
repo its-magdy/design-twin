@@ -705,6 +705,9 @@ export interface VerifySpec {
   colorOf?: string;
   /** a capture check: the text's characters by style, in order (one part when it has one), each compared where the page draws it */
   parts?: TextPart[];
+  /** a capture check: what this frame does not paint, so that what the page paints there is a difference (`radius`: it is
+   *  painted, with square corners; `picture`: it holds none) */
+  bare?: { background?: true; border?: true; radius?: true; picture?: true };
   backgroundColor?: string | null;
   /** an SVG's paint */
   fill?: string | null;
@@ -959,7 +962,9 @@ export interface MeasuredStyles {
 }
 /** Some of a text's characters and the style they are drawn in: the design's (verify-expect.ts, only what the export states)
  *  or the page's (probe-page.ts). `color` null: no one colour (a gradient, a picture). */
-export interface TextPart { text: string; color?: string | null; family?: string; size?: number; weight?: number; italic?: boolean; decoration?: string }
+export interface TextPart { text: string; color?: string | null; family?: string; size?: number; weight?: number; italic?: boolean; decoration?: string;
+  /** px; and how its letters are cased when drawn ("upper", "lower", "title", "" as written) */
+  letterSpacing?: number; lineHeight?: number; case?: string }
 /** nodes[] of measured.json: `{nodeId, styles}` (canonical) or the styles flat on the row (older probes). */
 export interface MeasuredNode extends MeasuredStyles {
   nodeId: string;
@@ -979,6 +984,8 @@ export interface MeasuredNode extends MeasuredStyles {
   textFrom?: string;
   /** the text is split over several runs; the first run's owner was read */
   textFromMixed?: boolean;
+  /** a capture check: the text is a part of what its element says, whose box and paint are another layer's */
+  partOf?: true;
   /** where `fill` was read from */
   fillSource?: "svg" | "background" | "img" | "css";
 }
@@ -1205,7 +1212,12 @@ export interface MeasuredControl {
   /** the expectation's TEXT layers inside its layer */
   texts: string[];
 }
+/** What the capture's walk counts on a page, before anything is written: its elements, and by kind what it draws that a spec
+ *  cannot say. A page that has more of either than at the capture draws what the screen lacks. */
+export interface WalkCount { elements: number; draws: Record<string, number> }
 export interface VerifyMeasured {
+  /** a capture check: counted on the page as it is now */
+  walk?: WalkCount;
   measuredAt?: string;
   renderer?: string;
   viewport?: string | JsonObject;

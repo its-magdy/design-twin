@@ -16,7 +16,7 @@ import { pngInfo } from "../bridge/src/png.ts";
 import { isLayerFile, screenExportOf, screenRoots } from "./export-shape.ts";
 import { PAINT_TYPES, idSuffix } from "./probe-match.ts";
 import type {
-  Action, Box, DrawnState, ExportInput, IndexRow, IrNode, JsonValue, LayoutSpec, NotComparable, Paint, Plan, Reaction, ScreenDoc, ScreenExport, SolidPaint, TextPart, TextRun, VerifyExpectation,
+  Action, Box, DrawnState, ExportInput, FontSpec, IndexRow, IrNode, JsonValue, LayoutSpec, NotComparable, Paint, Plan, Reaction, ScreenDoc, ScreenExport, SolidPaint, TextPart, TextRun, VerifyExpectation,
   VerifyInstance, VerifyInteraction, VerifyFrame, VerifyReferenceImage, VerifyReferenceUnusable, VerifyRootFrame, VerifySpec,
   VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
@@ -294,7 +294,7 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(ctx.capture ? { capture: true } : {}), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
   expectText(x);
   expectFont(x);
-  if (ctx.capture) expectParts(x);
+  if (ctx.capture) { expectParts(x); expectBare(x); }
   expectPaint(x);
   expectPlaceholder(x);
   expectStroke(x);
@@ -335,6 +335,14 @@ function expectText({ n, spec, skip }: NodeSpecCtx): void {
   else if (n.text != null && (fcase === "small_caps" || fcase === "small_caps_forced"))
     skip("text case", fcase, "small caps (font-variant) not compared — Figma draws the stored characters as small capitals; the build's font-variant is not measured");
 }
+/** A font's letter spacing, px. Figma's percent is a share of the font size; the producer writes "percent" (an older export
+ *  "PERCENT") — read as px, -2% on 20px text would be expected as -2px, not -0.4px. */
+function spacingPx(f: Pick<Partial<FontSpec>, "letterSpacing" | "size">): number | undefined {
+  const ls: { value?: number; unit?: string } | undefined = f.letterSpacing;
+  if (!ls || typeof ls.value !== "number") return undefined;
+  if (String(ls.unit).toLowerCase() !== "percent") return ls.value;
+  return typeof f.size === "number" ? r2((ls.value / 100) * f.size) : undefined;
+}
 /** the typography: family, size, weight, line height, letter spacing and the font colour */
 function expectFont({ n, spec, skip, capture }: NodeSpecCtx): void {
   if (!n.font) return;
@@ -349,13 +357,8 @@ function expectFont({ n, spec, skip, capture }: NodeSpecCtx): void {
   else if (w != null) spec.fontWeight = w;
   const lh = lineHeightPx(n.font.lineHeight, n.font.size);
   if (lh != null) spec.lineHeight = lh;
-  const ls: { value?: number; unit?: string } | undefined = n.font.letterSpacing;
-  // Figma's percent letter-spacing is a share of the font size; the producer writes "percent" (an older
-  // export "PERCENT") — read as px, -2% on 20px text would be expected as -2px, not -0.4px.
-  if (ls && typeof ls.value === "number") {
-    if (String(ls.unit).toLowerCase() !== "percent") spec.letterSpacing = ls.value;
-    else if (typeof n.font.size === "number") spec.letterSpacing = r2((ls.value / 100) * n.font.size);
-  }
+  const ls = spacingPx(n.font);
+  if (ls !== undefined) spec.letterSpacing = ls;
   const runs = colouredRuns(n), colour = firstColour(n);
   if (!runs) { if (colour) spec.color = normColor(colour); return; }
   // in several colours: the element's one colour is compared with the first part that shows, the others' are listed (a
@@ -366,6 +369,16 @@ function expectFont({ n, spec, skip, capture }: NodeSpecCtx): void {
   if (first !== null) { spec.color = first; spec.colorOf = runs[0]?.text ?? ""; }
   const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c): c is string => typeof c === "string" && c !== first);
   if (later.length && !capture) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} — ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
+}
+/** what a captured frame does not paint (an instance paints as its component does) */
+function expectBare({ n, spec, paints }: NodeSpecCtx): void {
+  // (a text's element: one of its own, which would be written as a frame if it painted)
+  if (n.type === "TEXT") { spec.bare = { background: true, border: true }; return; }
+  if (n.type !== "FRAME") return;
+  const shown = paintsShown(paints), st = n.strokes, line = !!st && ((st.colors ?? []).length > 0 || (st.paints ?? []).length > 0);
+  const square = n.radius === undefined || n.radius === 0;
+  const bare = { ...(shown.length ? {} : { background: true as const }), ...(line ? {} : { border: true as const }), ...(square && (shown.length || line) ? { radius: true as const } : {}), ...(shown.some((p) => p.type === "image") || n.asset ? {} : { picture: true as const }) };
+  if (Object.keys(bare).length) spec.bare = bare;
 }
 /** a captured text's characters by style: what its export states of each part's font and colour */
 function expectParts({ n, spec }: NodeSpecCtx): void {
@@ -378,7 +391,8 @@ function expectParts({ n, spec }: NodeSpecCtx): void {
     const one = paint && !paint.byEye && paint.solids.length === 1 ? paint.solids[0] : undefined;
     const color = paint ? (one ? normColor(formatHex(one)) : paint.byEye || paint.solids.length ? null : undefined) : normColor(f.color);
     return [{ text: r.text, ...ifDefined("color", color ?? (color === null && paint ? null : undefined)), ...ifDefined("family", f.family), ...(typeof f.size === "number" ? { size: f.size } : {}), ...ifDefined("weight", w ?? undefined),
-      italic: f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""), decoration: f.decoration === "strikethrough" ? "line-through" : f.decoration ?? "" }];
+      italic: f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""), decoration: f.decoration === "strikethrough" ? "line-through" : f.decoration ?? "",
+      ...ifDefined("letterSpacing", spacingPx(f)), ...ifDefined("lineHeight", lineHeightPx(f.lineHeight, f.size) ?? undefined), case: /^(upper|lower|title)$/.test(f.case ?? "") ? f.case ?? "" : "" }];
   });
 }
 /** the solid fill that shows (a vector's fill, a box's background, a TEXT's colour) and whether other paint decorates it */
@@ -661,6 +675,7 @@ function expectDrawnState({ n, spec }: NodeSpecCtx, inheritedState: InheritedSta
 // it would bury the rows that matter. A stated position counts: the pagination bar that rendered 130px
 // below the frame carries nothing else.
 function checkable(spec: VerifySpec): boolean {
+  if (spec.bare) return true;
   return (["text", "placeholderText", "fontSize", "color", "backgroundColor", "fill", "borderRadius", "radiusCorners", "gap", "padding", "borderColor", "x"] as const).some((k) => spec[k] !== undefined);
 }
 
@@ -988,6 +1003,12 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   // (a <select>'s arrow is in no element of the page: no row, the compare asks the select whether it still has one)
   if (bx.capture && n.id && n.type === "FRAME" && n.name === ARROW && c.parent?.id && /^select(#|$)/.test(c.parent.name ?? "") && !n.children?.length) {
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
+    return;
+  }
+  // a layer inside an instance is its component's: the page has the instance's element, not one for each of its layers. Its
+  // words are looked for there, the rest is not compared
+  if (bx.capture && n.type !== "TEXT" && n.id?.includes(";")) {
+    bx.notComparable.push({ nodeId: n.id, name: n.name, field: "layer inside an instance", value: null, why: "its component's own layer, no element of the page: not compared \u2014 check it by eye" });
     return;
   }
   // A stub (Figma could not read the layer), or a table with such cells: a row that states nothing, which --compare never

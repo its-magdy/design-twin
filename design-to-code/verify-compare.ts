@@ -42,7 +42,7 @@ import type { CompareKind, Expectation, Property, PropertyShape, Rule } from "./
 // Two sets: a measured node's OWN keys (beside `styles`) and the keys INSIDE `styles` — a `styles.states`
 // block is a misplaced key (unknown, with a hint), never read; the flat form (no `styles`) carries both on the node.
 const KNOWN_NODE_KEYS = new Set([
-  "nodeId", "styles", "states", "matchedBy", "note", "notes", "selector", "selectorCount", "unmeasured", "textFrom", "textFromMixed", "fillSource",
+  "nodeId", "styles", "states", "matchedBy", "partOf", "note", "notes", "selector", "selectorCount", "unmeasured", "textFrom", "textFromMixed", "fillSource",
 ]);
 const KNOWN_STYLE_KEYS = new Set([
   // every key a probe is told to send (verify-shared.ts STYLE_KEYS), and the optional ones it may add:
@@ -519,7 +519,7 @@ const MEASURED_TOP_KEYS = {
   measuredAt: true, renderer: true, viewport: true, theme: true, artifacts: true, expectationSha256: true, mode: true, reason: true,
   nodes: true, components: true, interactions: true, consoleErrors: true, notMeasured: true, componentsMissing: true, probe: true,
   frame: true, frames: true, navigation: true, matchedByCensus: true, notes: true, runId: true, build: true, code: true,
-  tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true, wrappers: true, controls: true,
+  tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true, wrappers: true, controls: true, walk: true,
 } as const satisfies Record<keyof VerifyMeasured, true>;
 // (a hand-written probe's top-level `navEvents` object is its page-wide navigation log — the canonical key is
 // `navigation`; the per-interaction count lives on each interactions[] row, never up here)
@@ -860,6 +860,7 @@ function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
   const n = readNode(cx, spec, hit.m, hit.matchedBy);
   if (!n) return;
   checkProperties(cx, n);
+  comparePaintless(cx, n);
   checkPlacement(cx, n);
   const { own, sizeRow } = checkMatchSize(cx, n);
   capSeverity(cx, n, own, sizeRow);
@@ -1629,6 +1630,27 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
     });
   }
 }
+/** What the page paints where a captured layer paints nothing: a fill, a border, rounded corners or a picture the file lost, or
+ *  the page was given since. */
+function comparePaintless(cx: CompareCtx, n: NodeCtx): void {
+  const { spec, got } = n, bare = spec.bare;
+  if (!bare || cx.expectation.capture !== true || n.rawMatch !== "tag" || n.m.partOf === true) return;
+  const root = spec.nodeId === cx.frameOf(spec).nodeId, seen = normColor(root && isPaintedBy(got.paintedBy) ? got.paintedBy.backgroundColor : got.backgroundColor);
+  const add = (field: string, severity: DeltaSeverity, have: JsonValue, note: string): number => cx.push(spec, field, severity, { want: null, got: have, delta: null }, { note, ...matchedByOf(n) });
+  cx.fieldsChecked++;
+  if (bare.picture && PICTURE_TAGS.has(n.tagLc)) return void add("picture", "high", `<${n.tagLc}>`, "the page shows a picture here, the layer has none");
+  if (bare.background && seen !== null && seen !== "transparent") add("background", "high", seen, "the page paints this, the layer has no fill");
+  const widths = Array.isArray(got.borderWidths) ? got.borderWidths.map((w) => cssPx(w) ?? 0) : [cssPx(got.borderWidth) ?? 0], line = Math.max(...widths);
+  if (bare.border && line > TOLERANCE.stroke && normColor(got.borderColor) !== null && normColor(got.borderColor) !== "transparent") {
+    // (a picture made of the element has its border in it)
+    if (!bare.picture && !n.isText) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "border", expected: null, why: "the page draws a border here and the layer has none, but its picture may show it \u2014 check it by eye" });
+    else add("border-width", "medium", line, "the page draws a border, the layer has none");
+  }
+  const round = Math.max(...(Array.isArray(got.borderRadius) ? got.borderRadius : [got.borderRadius]).map((r) => cssPx(r) ?? 0));
+  if (bare.radius && bare.picture && round > TOLERANCE.radius) add("border-radius", "medium", round, "the page rounds these corners, the layer does not");
+}
+/** the elements the capture writes as a picture */
+const PICTURE_TAGS = new Set(["img", "svg", "canvas", "video", "iframe"]);
 /** A captured text's characters, each in the style the page draws it in: one difference per part of the design and field. The
  *  two sides are laid on each other letter by letter, white space and case left out (compareCopy's). */
 function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sameWords: boolean): void {
@@ -1647,7 +1669,7 @@ function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sam
     if (!w || !h || told.has(`${x.i}>${b[k]?.i}`)) return;
     told.add(`${x.i}>${b[k]?.i}`);
     // (a sign or an emoji is drawn with whichever font has it: its family, weight and slant are not the text's)
-    const signs = !/[\p{L}\p{N}]/u.test(w.text) || !/[\p{L}\p{N}]/u.test(h.text), of = want.length > 1 ? ` of '${w.text.trim().replace(/\s+/g, " ").slice(0, 40)}'` : "";
+    const signs = !/[\p{L}\p{N}]/u.test(w.text) || !/[\p{L}\p{N}]/u.test(h.text), named = want.length > 1 ? w : have.length > 1 ? h : null, of = named ? ` of '${named.text.trim().replace(/\s+/g, " ").slice(0, 40)}'` : "";
     const one = (field: string, wanted: JsonValue | undefined, seen: JsonValue | undefined, ok: boolean, severity: DeltaSeverity, delta: number | null = null): void => {
       if (wanted === undefined || told.has(`${x.i} ${field}`)) return;
       cx.fieldsChecked++;
@@ -1655,13 +1677,18 @@ function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sam
       told.add(`${x.i} ${field}`);
       cx.push(spec, field + of, severity, { want: wanted, got: seen ?? null, delta }, matchedByOf(n));
     };
-    // (the first part's font and colour are the node's own rows)
-    const first = x.i === 0, colour = normColor(h.color);
+    // (the font and colour of the characters both sides start with are the node's own rows)
+    const first = x.i === 0 && b[k]?.i === 0, colour = normColor(h.color);
     if (!first) {
       if (typeof w.color === "string") one("color", w.color, colour, w.color === colour, oneStepColour(w.color, colour) ? "low" : "high");
       if (w.size !== undefined) one("font-size", w.size, h.size, Math.abs(w.size - (h.size ?? 0)) <= TOLERANCE.fontSize, "medium");
     }
     if (!signs && (!first || want.length > 1)) one("font-weight", w.weight, h.weight, w.weight === h.weight, "medium");
+    if (!first) {
+      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs((w.letterSpacing ?? 0) - (h.letterSpacing ?? 0)) <= TOLERANCE.letterSpacing, "medium");
+      if (h.lineHeight !== undefined) one("line-height", w.lineHeight, h.lineHeight, Math.abs((w.lineHeight ?? 0) - h.lineHeight) <= TOLERANCE.lineHeight, "medium");
+      one("text case", w.case ?? "", h.case ?? "", (w.case ?? "") === (h.case ?? ""), "medium");
+    }
     if (!signs && !first) one("font-family", w.family, h.family, normFamily(w.family) === normFamily(h.family), "medium");
     if (!signs) one("italic", w.italic === true, h.italic === true, (w.italic === true) === (h.italic === true), "medium");
     one("text decoration", w.decoration ?? "", h.decoration ?? "", (w.decoration ?? "") === (h.decoration ?? ""), "medium");

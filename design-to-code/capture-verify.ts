@@ -22,7 +22,7 @@ import type { DrawnLook } from "./capture-button.ts";
 import { ARROW } from "./verify-shared.ts";
 import type { CapEl } from "./capture-spec.ts";
 import type { TextOf, TextTag } from "./probe-runs.ts";
-import { isJsonObject, type MeasuredNode } from "./types.ts";
+import { isJsonObject, type MeasuredNode, type WalkCount } from "./types.ts";
 
 export const PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
 
@@ -61,15 +61,25 @@ export interface PageMap {
   /** what the page draws and the spec could not say, by kind (the capture report's `dropped`, and the approximations that
    *  show): how often, and where (page paths). The check compares none of it (absent: a map from before) */
   lost?: Lost;
+  /** what the capture's walk counted, and the component names it left whole (null: it read none) */
+  walk?: WalkCount & { components: string[] | null };
   tree: PageMapNode;
 }
+/** What the page draws now that it did not at the capture, by the two walks' counts: more elements, or more of what no spec
+ *  can say. ([] when nothing, or for a map from before.) */
+export function drawnSince(then: WalkCount | undefined, now: WalkCount | undefined): string[] {
+  if (!then || !now) return [];
+  const more = Object.entries(now.draws).flatMap(([k, n]) => (n > (then.draws[k] ?? 0) ? [`${LOST_WORDS[k] ?? k} \u00d7${n - (then.draws[k] ?? 0)}`] : []));
+  return [...(now.elements > then.elements ? [`${now.elements - then.elements} element(s)`] : []), ...more];
+}
+export const isWalkCount = (v: unknown): v is WalkCount => isJsonObject(v) && typeof v.elements === "number" && isJsonObject(v.draws) && Object.values(v.draws).every((n) => typeof n === "number");
 export type Lost = Record<string, { count: number; samples: string[] }>;
 /** What of a capture's stats the check of the written screen cannot see is missing. (An approximated layout, `flex` or `grid`,
  *  is no loss: the places of what is in it are compared.) */
 export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => k === "image-fit" || k === "mixed-inline")) });
 const LOST_WORDS: Record<string, string> = {
   shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
-  "inline-paint": "background, border or padding of words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
+  "inline-paint": "background, border or padding of words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
 };
 /** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
  *  compare lists to look at by eye (`rows`: its notComparable and unverifiable). */
@@ -201,7 +211,8 @@ export function isPageMap(v: unknown): v is PageMap {
   const vp = v.viewport;
   return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" &&
     (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") &&
- (v.lost === undefined || (isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples)))) &&
+ (v.walk === undefined || (isWalkCount(v.walk) && isJsonObject(v.walk) && (v.walk.components === null || Array.isArray(v.walk.components)))) &&
+    (v.lost === undefined || (isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples)))) &&
     isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
 }
 function isPageMapNode(v: unknown): v is PageMapNode {

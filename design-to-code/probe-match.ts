@@ -462,6 +462,7 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
     ...(match.selectorCount !== undefined ? { selectorCount: match.selectorCount } : {}),
     ...(raw.textFrom !== undefined ? { textFrom: raw.textFrom } : {}),
     ...(raw.textFromMixed ? { textFromMixed: true } : {}),
+    ...(match.textOf ? { partOf: true as const } : {}),
     ...(raw.fillSource !== undefined ? { fillSource: raw.fillSource } : {}),
     styles,
     ...(Object.keys(unmeasured).length ? { unmeasured } : {}),

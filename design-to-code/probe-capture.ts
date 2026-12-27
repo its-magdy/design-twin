@@ -903,6 +903,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const ctx = m === "unknown" ? null : document.createElement("canvas").getContext("2d");
     if (m === "unknown" || !ctx) { el.dropped.push("list-marker"); return; }
     const ms = getComputedStyle(e, "::marker");
+    // (it is written in its item's font)
+    if (["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p))) el.dropped.push("marker-style");
     const size = px(cs, "font-size");
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
     const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;

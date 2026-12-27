@@ -16,10 +16,13 @@ import { check, report } from "./assert.ts";
 import type { IrNode } from "../bridge/src/doc-types.ts";
 import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { notCompared } from "../design-to-code/capture-verify.ts";
+import { BEHAVIOUR_OFF_ENV } from "../design-to-code/verify-probe.ts";
 import { runAsync, type ProcResult } from "../design-to-code/proc.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const CI = !!process.env.CI;
+// (what the page does and its accessibility are other suites': each check here takes a third of the time without)
+process.env[BEHAVIOUR_OFF_ENV] = "1";
 const project = fs.mkdtempSync(path.join(os.tmpdir(), "dt-pages-"));
 fs.writeFileSync(path.join(project, "package.json"), "{}\n");
 fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(project, "node_modules"), process.platform === "win32" ? "junction" : "dir");
@@ -46,6 +49,8 @@ const cases: Record<string, Case> = {
   htmlbg: { css: "html{background:#fef3c7}body{background:none}", body: "<p>On html</p>" },
   bothbg: { css: "html{background:#fef3c7}body{background:#dbeafe;margin:20px}", body: "<p>On both</p>" },
   nobg: { css: "body{background:none}", body: "<p>No background</p>" },
+  dark: { css: ":root{color-scheme:dark}body{background:none;color:#ffffff}", body: "<p>Dark page</p>" },
+  boxes: { body: `<div style="background:#dbeafe;border:2px solid #1d4ed8;border-radius:8px;padding:8px">A box</div><div>Plain words</div><img src="${PNG}" width="40" height="40" alt="">${ICON}<p>All <span>in one</span> style</p><button style="padding:8px;background:#e5e7eb;border:0;font:14px/20px Arial">Save <span>all</span> now</button><p>Wide <span style="letter-spacing:3px;text-transform:uppercase">label</span> here</p>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
@@ -60,6 +65,14 @@ pages["reveal-never"] = now("reveal", "classList.add('on')", "classList.add('off
 pages["swap-other"] = now("swap", "Loaded now", "Loaded wrong");
 pages["styled-colour"] = now("styled", "color:#6b7280", "color:#ff0000");
 pages["root-now"] = now("root-nobg", "body{background:none}", "body{background:#dbeafe}");
+const added = (what: string, a: string, b: string): void => { pages["boxes-" + what] = now("boxes", a, b); };
+added("part", "All <span>", '<span></span>All <span style="color:#ff0000">');
+added("label", "Save <span>", 'Save <span style="color:#ff0000">');
+added("letter", "All <span>in one", "All <span><b>i</b>n one");
+added("shadow", "<div>Plain", '<div style="box-shadow:0 2px 4px #000">Plain');
+added("fill", "<div>Plain", '<div style="background:#fde68a">Plain');
+added("badge", "<div>Plain", '<div style="position:absolute;top:0;right:0;background:#ff0000">New</div><div>Plain');
+added("mark", "Plain words", 'Plain <mark style="color:inherit">words</mark>');
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname.slice(1)] ?? "", { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}/`;
 
@@ -139,7 +152,7 @@ async function e2e(): Promise<void> {
     return;
   }
   const names = Object.keys(cases);
-  const caps = await pool(4, names.map((n) => async () => await capturePage(["--url", base + n, "--name", n, "--no-bind", ...(cases[n]?.root ? ["--root", cases[n].root] : [])])));
+  const caps = await pool(6, names.map((n) => async () => await capturePage(["--url", base + n, "--name", n, "--no-bind", ...(cases[n]?.root ? ["--root", cases[n].root] : [])])));
   const failed = names.filter((_n, i) => caps[i]?.status !== 0);
   check(`every page is captured (${failed.join(", ")}${caps.find((c) => c.status !== 0)?.stderr.slice(0, 300) ?? ""})`, failed.length === 0);
   if (failed.length) return;
@@ -157,6 +170,19 @@ async function e2e(): Promise<void> {
     ["a part of another size", "styled", "styled", (a) => { runOf(text(a, "49 per month"), "per month").size = 18; }, /^font-size of 'per/, "49 per month"],
     ["an underline lost", "styled", "styled", (a) => { delete runOf(text(a, "Partly underlined struck"), "Partly").decoration; }, /^text decoration of 'Partly'/, "Partly underlined struck"],
     ["a text with styled words that is too narrow", "styled", "styled", (a) => { const n = text(a, "49 per month"); if (n.box) n.box.w -= 40; }, /^width/, "49 per month"],
+    ["a text whose styles are lost, all in its first part's", "styled", "styled", (a) => { delete text(a, "49 per month").runs; }, /^color of 'per month'/, "49 per month"],
+    ["…a bold part's too", "styled", "styled", (a) => { delete text(a, "This one ends bold").runs; }, /^font-weight of 'bold'/, "This one ends bold"],
+    ["a part of one text given a colour on the page", "boxes", "boxes-part", undefined, /^color of 'in one'/, "All in one style"],
+    ["…of a button's label", "boxes", "boxes-label", undefined, /^color of 'all'/, "Save all now"],
+    ["…one letter made bold", "boxes", "boxes-letter", undefined, /^font-weight of 'i'/, "All in one style"],
+    ["a later part's letter spacing lost", "boxes", "boxes", (a) => { delete runOf(text(a, "Wide label here"), "label").letterSpacing; }, /^letter-spacing of 'label'/, "Wide label here"],
+    ["…its case", "boxes", "boxes", (a) => { delete runOf(text(a, "Wide label here"), "label").case; }, /^text case of 'label'/, "Wide label here"],
+    ["a box that lost its fill", "boxes", "boxes", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "A box")); if (n) delete n.fills; }, /^background$/],
+    ["…its border", "boxes", "boxes", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "A box")); if (n) delete n.strokes; }, /^border-width$/],
+    ["…its corners", "boxes", "boxes", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "A box")); if (n) delete n.radius; }, /^border-radius$/],
+    ["a picture missing from its box", "boxes", "boxes", (a) => { const n = a.find((x) => x.name === "img"); if (n) delete n.fills; }, /^picture$/],
+    ["…a drawing", "boxes", "boxes", (a) => { const n = a.find((x) => x.name === "svg"); if (n) delete n.fills; }, /^picture$/],
+    ["a screen without a fill", "boxes", "boxes", (a) => { if (a[0]) delete a[0].fills; }, /^background$/],
     ["other words around a link", "links", "links", (a) => { const n = a.find((x) => x.text?.startsWith("Read the full")); if (n?.runs?.[0]) { n.text = n.text?.replace("Read", "See") ?? ""; n.runs[0].text = "See "; } }, /^text$/],
     ["a paragraph about a placeholder with other words", "words", "words", (a) => { text(a, "Placeholder copy").text = "Placeholder text"; }, /^text$/, "Placeholder text"],
     ["…in another colour", "words", "words", (a) => { const n = text(a, "Placeholder copy"); n.fills = [{ type: "solid", color: "#ff0000" }]; if (n.font) n.font.color = "#ff0000"; }, /^color$/, "Placeholder copy"],
@@ -180,8 +206,9 @@ async function e2e(): Promise<void> {
     ["what shows on scroll, with other words", "reveal", "reveal", (a) => { text(a, "Shown on scroll").text = "Shown at once"; }, /^text$/, "Shown at once"],
     ["what a scroll loads, changed on the page", "swap", "swap-other", undefined, /^text$/, "Loaded now"],
   ];
+  const since = ["shadow", "fill", "badge", "mark"];
   const right = names.filter((n) => n !== "gradient");
-  const results = await pool(4, [...right.map((n) => async () => await verify(n)), ...wrong.map(([, cap, at, edit]) => async () => await verify(cap, at, edit)), async () => await verify("gradient"), async () => await verify("reveal", "reveal-never"), async () => await verify("divided", "divided-less")]);
+  const results = await pool(6, [...right.map((n) => async () => await verify(n)), ...wrong.map(([, cap, at, edit]) => async () => await verify(cap, at, edit)), async () => await verify("gradient"), async () => await verify("reveal", "reveal-never"), async () => await verify("divided", "divided-less"), ...since.map((w) => async () => await verify("boxes", "boxes-" + w))]);
   right.forEach((n, i) => { const c = results[i]; if (c) check(`${n}: written as captured, it passes (${told(c)})`, c.run.status === 0 && c.report?.verdict === "pass" && /^PASS /m.test(c.run.stdout)); });
   wrong.forEach(([what, , , , field, words], i) => {
     const c = results[right.length + i];
@@ -189,7 +216,8 @@ async function e2e(): Promise<void> {
     const id = words === undefined ? undefined : walk(c.root).find((x) => x.text === words)?.id, hits = (c.report?.deltas ?? []).filter((d) => field.test(d.field) && (words === undefined || d.nodeId === id));
     check(`wrong: ${what} (${told(c)})`, c.run.status === 1 && c.report !== null && c.report.verdict !== "pass" && hits.length > 0);
   });
-  const [gradient, never, less] = results.slice(-3);
+  results.slice(-since.length).forEach((c, i) => { check(`the page was given something no layer of the file is there for, a ${since[i]}: no pass, and said so (${told(c)}; ${c.run.stdout.split("\n")[0]?.slice(-220)})`, c.run.status === 1 && /^NOT A PASS /m.test(c.run.stdout) && (since[i] === "fill" || /draws what it did not at the capture/.test(c.run.stdout))); });
+  const [gradient, never, less] = results.slice(-3 - since.length);
   check(`a page on a gradient is no pass, and it says why (${gradient ? told(gradient) : ""})`, gradient?.run.status === 1 && gradient.report?.deltas.length === 0 && gradient.report.fieldsNotMeasured.some((g) => g.field === "background" && /no one colour/.test(g.why ?? "")));
   check(`what never shows, though it is scrolled to, is no pass (${never ? told(never) : ""})`, never?.run.status === 1);
   check(`text the page no longer has beside its boxes is not measured, and is no pass (${less ? told(less) : ""})`, less?.run.status === 1 && less.report?.notMeasured.length === 1 && /capture the page again/.test(less.report.notMeasured[0]?.why ?? ""));

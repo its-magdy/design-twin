@@ -7,9 +7,9 @@
 // found the runs for the capture (probe-capture.ts walkCapture) finds them again here: the characters, the box of their
 // Range and the style of each part, as the page draws them now. Never looked for by their words.
 import { normText } from "./probe-match.ts";
-import type { WalkEl, WalkRun } from "./probe-capture.ts";
+import type { WalkEl, WalkOutput, WalkRun } from "./probe-capture.ts";
 import type { PageDocument, PageWindow } from "./page-dom.ts";
-import type { MeasuredNode, TextPart } from "./types.ts";
+import type { MeasuredNode, TextPart, WalkCount } from "./types.ts";
 
 declare const document: PageDocument;
 declare const window: PageWindow;
@@ -32,6 +32,18 @@ export function runsByPath(root: WalkEl | null): Map<string, WalkRun[]> {
   return out;
 }
 
+/** What a walk counted (the capture's page map keeps it, and its check counts again). */
+export function walkCount(w: WalkOutput): WalkCount {
+  const draws: Record<string, number> = {}, add = (k: string): void => { draws[k] = (draws[k] ?? 0) + 1; };
+  const walk = (e: WalkEl): void => {
+    e.dropped.forEach(add);
+    if (e.text?.mixed) add("mixed-inline");
+    for (const c of e.children) if (c.kind === "el") walk(c); else if (c.mixed) add("mixed-inline");
+  };
+  if (w.root) walk(w.root);
+  return { elements: w.elements, draws };
+}
+
 /** Whose style a run's characters have when no inline element of it says otherwise: a marker's is its item's. */
 export const runOwner = (of: TextOf, run: WalkRun): string => run.marker?.of ?? of.path;
 
@@ -48,10 +60,13 @@ export function sideBearings(letters: EdgeLetter[]): Array<{ start: number; end:
   });
 }
 
+/** A text-transform as Figma's text case. */
+export const caseOf = (transform: string): string => ({ uppercase: "upper", lowercase: "lower", capitalize: "title" })[transform] ?? "";
+
 /** A run's characters by style. `own`: the style of the element it is a run of (its row's one part, measured with
  *  MeasureItem.element). */
 export function partsOf(run: WalkRun, own: TextPart & { path?: string }): Array<TextPart & { path?: string }> {
-  if (run.marker) return [{ ...own, text: run.text, color: run.marker.color || own.color || null, decoration: "" }];
+  if (run.marker) return [{ ...own, text: run.text, color: run.marker.color || own.color || null, decoration: "", case: "" }];
   const st = run.styles;
   if (!st) return [{ ...own, text: run.text }];
   return st.parts.filter((p) => p.text.trim() !== "").map((p) => {
@@ -59,7 +74,7 @@ export function partsOf(run: WalkRun, own: TextPart & { path?: string }): Array<
     if (!f) return { ...own, text: p.text };
     // (a floating first letter is styled by a rule, no element: `paths` is empty, and its font is the one it asks for)
     const at = f.paths[0];
-    return { text: p.text, color: f.color, size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, ...(at !== undefined ? { path: at } : {}) };
+    return { text: p.text, color: f.color, size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, letterSpacing: f.letterSpacing, ...(f.lineHeight !== null ? { lineHeight: f.lineHeight } : {}), case: caseOf(f.transform), ...(at !== undefined ? { path: at } : {}) };
   });
 }
 

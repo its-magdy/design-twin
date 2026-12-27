@@ -6446,7 +6446,10 @@ function expectNode(n, ctx = {}) {
   const x = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...ctx.capture ? { capture: true } : {}, ...placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" } : {} };
   expectText(x);
   expectFont(x);
-  if (ctx.capture) expectParts(x);
+  if (ctx.capture) {
+    expectParts(x);
+    expectBare(x);
+  }
   expectPaint(x);
   expectPlaceholder(x);
   expectStroke(x);
@@ -6468,6 +6471,12 @@ function expectText({ n, spec, skip }) {
   else if (n.text != null && (fcase === "small_caps" || fcase === "small_caps_forced"))
     skip("text case", fcase, "small caps (font-variant) not compared \u2014 Figma draws the stored characters as small capitals; the build's font-variant is not measured");
 }
+function spacingPx(f) {
+  const ls = f.letterSpacing;
+  if (!ls || typeof ls.value !== "number") return void 0;
+  if (String(ls.unit).toLowerCase() !== "percent") return ls.value;
+  return typeof f.size === "number" ? r2(ls.value / 100 * f.size) : void 0;
+}
 function expectFont({ n, spec, skip, capture }) {
   if (!n.font) return;
   if (n.font.family !== void 0) spec.fontFamily = n.font.family;
@@ -6479,11 +6488,8 @@ function expectFont({ n, spec, skip, capture }) {
   else if (w != null) spec.fontWeight = w;
   const lh = lineHeightPx(n.font.lineHeight, n.font.size);
   if (lh != null) spec.lineHeight = lh;
-  const ls = n.font.letterSpacing;
-  if (ls && typeof ls.value === "number") {
-    if (String(ls.unit).toLowerCase() !== "percent") spec.letterSpacing = ls.value;
-    else if (typeof n.font.size === "number") spec.letterSpacing = r2(ls.value / 100 * n.font.size);
-  }
+  const ls = spacingPx(n.font);
+  if (ls !== void 0) spec.letterSpacing = ls;
   const runs = colouredRuns(n), colour = firstColour(n);
   if (!runs) {
     if (colour) spec.color = normColor(colour);
@@ -6501,6 +6507,17 @@ function expectFont({ n, spec, skip, capture }) {
   const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c) => typeof c === "string" && c !== first);
   if (later.length && !capture) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} \u2014 ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
+function expectBare({ n, spec, paints }) {
+  if (n.type === "TEXT") {
+    spec.bare = { background: true, border: true };
+    return;
+  }
+  if (n.type !== "FRAME") return;
+  const shown = paintsShown(paints), st = n.strokes, line = !!st && ((st.colors ?? []).length > 0 || (st.paints ?? []).length > 0);
+  const square = n.radius === void 0 || n.radius === 0;
+  const bare = { ...shown.length ? {} : { background: true }, ...line ? {} : { border: true }, ...square && (shown.length || line) ? { radius: true } : {}, ...shown.some((p) => p.type === "image") || n.asset ? {} : { picture: true } };
+  if (Object.keys(bare).length) spec.bare = bare;
+}
 function expectParts({ n, spec }) {
   if (n.type !== "TEXT" || typeof n.text !== "string") return;
   const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ text: n.text, ...ifDefined("font", n.font) }];
@@ -6517,7 +6534,10 @@ function expectParts({ n, spec }) {
       ...typeof f.size === "number" ? { size: f.size } : {},
       ...ifDefined("weight", w ?? void 0),
       italic: f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""),
-      decoration: f.decoration === "strikethrough" ? "line-through" : f.decoration ?? ""
+      decoration: f.decoration === "strikethrough" ? "line-through" : f.decoration ?? "",
+      ...ifDefined("letterSpacing", spacingPx(f)),
+      ...ifDefined("lineHeight", lineHeightPx(f.lineHeight, f.size) ?? void 0),
+      case: /^(upper|lower|title)$/.test(f.case ?? "") ? f.case ?? "" : ""
     }];
   });
 }
@@ -6759,6 +6779,7 @@ function expectDrawnState({ n, spec }, inheritedState) {
   }
 }
 function checkable(spec) {
+  if (spec.bare) return true;
   return ["text", "placeholderText", "fontSize", "color", "backgroundColor", "fill", "borderRadius", "radiusCorners", "gap", "padding", "borderColor", "x"].some((k) => spec[k] !== void 0);
 }
 var COORDINATES = "x/y are FRAME-RELATIVE: the node's page-space position minus the frame's own box.x/box.y. Measure el.getBoundingClientRect() minus the rendered frame element's rect (the viewport origin when the frame IS the page). A TEXT node's x and width are read ONLY from textBox {x,w} \u2014 a Range over its characters, never the element's box. Its width is the text box for hug text (autoResize width_and_height) and the INK width (the export's renderBox, widthFrom renderBox) for fixed- or fill-width text, whose box is wider than its words; its x is the box's left edge for hug or left-aligned text, else the ink start. A text that starts with spaces has the ink's x and width, also when it hugs (not with an effect, a stroke or an underline, which the ink includes); the spaces a line of preformatted text starts or ends with are left out of the Range (the ones it ends with stay where the page draws an underline under them; a no-break space or a tab stays where a hug text ends a line with one, as its box has it). A fixed-width text in a parent that hugs its width also carries boxWidth: its box sizes the parent, so its own element's width (never a padded container's) is compared against it. TEXT nodes carry no y and no height (vertical ink and line boxes depend on font metrics). Auto-layout children carry no position (the export does not state one); their parent's is compared.";
@@ -7005,6 +7026,10 @@ function visibleNode(bx, w, n, c) {
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
   if (bx.capture && n.id && n.type === "FRAME" && n.name === ARROW && c.parent?.id && /^select(#|$)/.test(c.parent.name ?? "") && !n.children?.length) {
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
+    return;
+  }
+  if (bx.capture && n.type !== "TEXT" && n.id?.includes(";")) {
+    bx.notComparable.push({ nodeId: n.id, name: n.name, field: "layer inside an instance", value: null, why: "its component's own layer, no element of the page: not compared \u2014 check it by eye" });
     return;
   }
   const lost = unreadableIn([{ ...n, children: [] }]).layers[0] ?? (n.propsUnreadable && !n.component ? { why: "neither its component properties nor its component, so the state it is drawn in is unknown", cells: void 0 } : void 0);
@@ -7334,6 +7359,7 @@ var KNOWN_NODE_KEYS = /* @__PURE__ */ new Set([
   "styles",
   "states",
   "matchedBy",
+  "partOf",
   "note",
   "notes",
   "selector",
@@ -7749,7 +7775,8 @@ var MEASURED_TOP_KEYS = {
   behaviour: true,
   visual: true,
   wrappers: true,
-  controls: true
+  controls: true,
+  walk: true
 };
 var MEASURED_UNTYPED_TOP_KEYS = /* @__PURE__ */ new Set(["inferred"]);
 var TOP_KEY_HINTS = {
@@ -8098,6 +8125,7 @@ function compareSpec(cx, spec) {
   const n = readNode(cx, spec, hit.m, hit.matchedBy);
   if (!n) return;
   checkProperties(cx, n);
+  comparePaintless(cx, n);
   checkPlacement(cx, n);
   const { own, sizeRow } = checkMatchSize(cx, n);
   capSeverity(cx, n, own, sizeRow);
@@ -8783,6 +8811,23 @@ function compareCopy(cx, n) {
     });
   }
 }
+function comparePaintless(cx, n) {
+  const { spec, got } = n, bare = spec.bare;
+  if (!bare || cx.expectation.capture !== true || n.rawMatch !== "tag" || n.m.partOf === true) return;
+  const root = spec.nodeId === cx.frameOf(spec).nodeId, seen = normColor(root && isPaintedBy(got.paintedBy) ? got.paintedBy.backgroundColor : got.backgroundColor);
+  const add = (field2, severity, have, note) => cx.push(spec, field2, severity, { want: null, got: have, delta: null }, { note, ...matchedByOf(n) });
+  cx.fieldsChecked++;
+  if (bare.picture && PICTURE_TAGS.has(n.tagLc)) return void add("picture", "high", `<${n.tagLc}>`, "the page shows a picture here, the layer has none");
+  if (bare.background && seen !== null && seen !== "transparent") add("background", "high", seen, "the page paints this, the layer has no fill");
+  const widths = Array.isArray(got.borderWidths) ? got.borderWidths.map((w) => cssPx(w) ?? 0) : [cssPx(got.borderWidth) ?? 0], line = Math.max(...widths);
+  if (bare.border && line > TOLERANCE.stroke && normColor(got.borderColor) !== null && normColor(got.borderColor) !== "transparent") {
+    if (!bare.picture && !n.isText) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "border", expected: null, why: "the page draws a border here and the layer has none, but its picture may show it \u2014 check it by eye" });
+    else add("border-width", "medium", line, "the page draws a border, the layer has none");
+  }
+  const round = Math.max(...(Array.isArray(got.borderRadius) ? got.borderRadius : [got.borderRadius]).map((r) => cssPx(r) ?? 0));
+  if (bare.radius && bare.picture && round > TOLERANCE.radius) add("border-radius", "medium", round, "the page rounds these corners, the layer does not");
+}
+var PICTURE_TAGS = /* @__PURE__ */ new Set(["img", "svg", "canvas", "video", "iframe"]);
 function compareParts(cx, n, want, sameWords) {
   const { spec, got } = n, have = got.parts;
   const notSeen = (why) => {
@@ -8800,7 +8845,7 @@ function compareParts(cx, n, want, sameWords) {
     const w = want[x.i], h = have[b[k]?.i ?? -1];
     if (!w || !h || told.has(`${x.i}>${b[k]?.i}`)) return;
     told.add(`${x.i}>${b[k]?.i}`);
-    const signs = !/[\p{L}\p{N}]/u.test(w.text) || !/[\p{L}\p{N}]/u.test(h.text), of = want.length > 1 ? ` of '${w.text.trim().replace(/\s+/g, " ").slice(0, 40)}'` : "";
+    const signs = !/[\p{L}\p{N}]/u.test(w.text) || !/[\p{L}\p{N}]/u.test(h.text), named = want.length > 1 ? w : have.length > 1 ? h : null, of = named ? ` of '${named.text.trim().replace(/\s+/g, " ").slice(0, 40)}'` : "";
     const one = (field2, wanted, seen, ok2, severity, delta = null) => {
       if (wanted === void 0 || told.has(`${x.i} ${field2}`)) return;
       cx.fieldsChecked++;
@@ -8808,12 +8853,17 @@ function compareParts(cx, n, want, sameWords) {
       told.add(`${x.i} ${field2}`);
       cx.push(spec, field2 + of, severity, { want: wanted, got: seen ?? null, delta }, matchedByOf(n));
     };
-    const first = x.i === 0, colour = normColor(h.color);
+    const first = x.i === 0 && b[k]?.i === 0, colour = normColor(h.color);
     if (!first) {
       if (typeof w.color === "string") one("color", w.color, colour, w.color === colour, oneStepColour(w.color, colour) ? "low" : "high");
       if (w.size !== void 0) one("font-size", w.size, h.size, Math.abs(w.size - (h.size ?? 0)) <= TOLERANCE.fontSize, "medium");
     }
     if (!signs && (!first || want.length > 1)) one("font-weight", w.weight, h.weight, w.weight === h.weight, "medium");
+    if (!first) {
+      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs((w.letterSpacing ?? 0) - (h.letterSpacing ?? 0)) <= TOLERANCE.letterSpacing, "medium");
+      if (h.lineHeight !== void 0) one("line-height", w.lineHeight, h.lineHeight, Math.abs((w.lineHeight ?? 0) - h.lineHeight) <= TOLERANCE.lineHeight, "medium");
+      one("text case", w.case ?? "", h.case ?? "", (w.case ?? "") === (h.case ?? ""), "medium");
+    }
     if (!signs && !first) one("font-family", w.family, h.family, normFamily(w.family) === normFamily(h.family), "medium");
     if (!signs) one("italic", w.italic === true, h.italic === true, w.italic === true === (h.italic === true), "medium");
     one("text decoration", w.decoration ?? "", h.decoration ?? "", (w.decoration ?? "") === (h.decoration ?? ""), "medium");

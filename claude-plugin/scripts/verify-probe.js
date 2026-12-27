@@ -949,9 +949,13 @@ function measureElements(input) {
         for (const l of get("text-decoration-line").split(" ")) if (l === "underline" || l === "line-through") lines.add(l);
         if (a === el || /^inline-/.test(get("display"))) break;
       }
+      const high = (e) => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(by), high(el));
       return {
         text,
         path: dt.path(by),
+        letterSpacing: px(s.getPropertyValue("letter-spacing")) ?? 0,
+        ...Number.isFinite(line) ? { lineHeight: r2(line) } : {},
+        case: { uppercase: "upper", lowercase: "lower", capitalize: "title" }[s.getPropertyValue("text-transform").trim()] ?? "",
         color: rgba(s.getPropertyValue("color")),
         size: px(s.getPropertyValue("font-size")),
         weight: parseFloat(s.getPropertyValue("font-weight")) || 400,
@@ -3348,6 +3352,7 @@ function walkCapture(input) {
       return;
     }
     const ms = getComputedStyle(e, "::marker");
+    if (["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p))) el.dropped.push("marker-style");
     const size = px(cs, "font-size");
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
     const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
@@ -4318,6 +4323,7 @@ function shapeNode(spec, match, raw, keys) {
     ...match.selectorCount !== void 0 ? { selectorCount: match.selectorCount } : {},
     ...raw.textFrom !== void 0 ? { textFrom: raw.textFrom } : {},
     ...raw.textFromMixed ? { textFromMixed: true } : {},
+    ...match.textOf ? { partOf: true } : {},
     ...raw.fillSource !== void 0 ? { fillSource: raw.fillSource } : {},
     styles,
     ...Object.keys(unmeasured).length ? { unmeasured } : {},
@@ -4359,6 +4365,19 @@ function runsByPath(root) {
   if (root) walk(root);
   return out;
 }
+function walkCount(w) {
+  const draws = {}, add = (k) => {
+    draws[k] = (draws[k] ?? 0) + 1;
+  };
+  const walk = (e) => {
+    e.dropped.forEach(add);
+    if (e.text?.mixed) add("mixed-inline");
+    for (const c of e.children) if (c.kind === "el") walk(c);
+    else if (c.mixed) add("mixed-inline");
+  };
+  if (w.root) walk(w.root);
+  return { elements: w.elements, draws };
+}
 var runOwner = (of, run) => run.marker?.of ?? of.path;
 function sideBearings(letters) {
   const pen = document.createElement("canvas").getContext("2d");
@@ -4369,15 +4388,16 @@ function sideBearings(letters) {
     return { start: -(m.actualBoundingBoxLeft ?? 0), end: m.width - (m.actualBoundingBoxRight ?? m.width) };
   });
 }
+var caseOf = (transform) => ({ uppercase: "upper", lowercase: "lower", capitalize: "title" })[transform] ?? "";
 function partsOf(run, own) {
-  if (run.marker) return [{ ...own, text: run.text, color: run.marker.color || own.color || null, decoration: "" }];
+  if (run.marker) return [{ ...own, text: run.text, color: run.marker.color || own.color || null, decoration: "", case: "" }];
   const st = run.styles;
   if (!st) return [{ ...own, text: run.text }];
   return st.parts.filter((p) => p.text.trim() !== "").map((p) => {
     const f = p.font === void 0 ? void 0 : st.fonts[p.font];
     if (!f) return { ...own, text: p.text };
     const at = f.paths[0];
-    return { text: p.text, color: f.color, size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, ...at !== void 0 ? { path: at } : {} };
+    return { text: p.text, color: f.color, size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, letterSpacing: f.letterSpacing, ...f.lineHeight !== null ? { lineHeight: f.lineHeight } : {}, case: caseOf(f.transform), ...at !== void 0 ? { path: at } : {} };
   });
 }
 function edgeLetters(run, parts) {
@@ -11072,14 +11092,15 @@ async function pass(page, log, o) {
         if (!own) {
           const path18 = o.tags?.list.find((t) => t.nodeId === layer)?.path, cand = pool.byTag.get(layer)?.find((c) => c.path === path18);
           if (path18 === void 0 || !cand || !cand.flags.box || !cand.flags.visible || cand.flags.inClosedDialog) continue;
-          x.m = { nodeId: x.spec.nodeId, matchedBy: "tag", selector: path18, selectorCount: 1, path: path18, cand, sharesWith: layer };
+          x.m = { nodeId: x.spec.nodeId, matchedBy: "tag", selector: path18, selectorCount: 1, path: path18, cand, sharesWith: layer, textOf: true };
         }
         if (isMatch(x.m)) controlOf.set(x.spec.nodeId, of);
       }
     }
+    const walked = o.tags ? await page.evaluate(walkCapture, { root: o.tags.root ?? null, maxElements: MAX_WALK, identity: !!o.tags.components, components: o.tags.components ?? [] }) : null;
     const texted = new Map((o.tags?.texts ?? []).map((t) => [t.nodeId, t])), runOf = /* @__PURE__ */ new Map();
     if (texted.size) {
-      const runs = [...texted.values()].some((t) => t.run !== void 0) ? runsByPath((await page.evaluate(walkCapture, { root: o.tags?.root ?? null, maxElements: MAX_WALK })).root) : /* @__PURE__ */ new Map();
+      const runs = runsByPath(walked?.root ?? null);
       const there = new Set(await page.evaluate(pathsFound, [...new Set([...texted.values()].map((t) => t.path))]));
       for (const x of matches) {
         const t = x.spec.type === "TEXT" ? texted.get(x.spec.nodeId) : void 0;
@@ -11117,14 +11138,14 @@ async function pass(page, log, o) {
       isPaint: isPaintSpec(spec),
       isPlaceholder: controlOf.has(spec.nodeId) ? controlOf.get(spec.nodeId)?.placeholder !== void 0 : spec.placeholder === true,
       sharesWith: m.sharesWith ?? null,
-      ...typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {},
+      ...typeof spec.backgroundColor === "string" || spec.bare?.background ? { backgroundSpec: true } : {},
       ...spec.colorOf !== void 0 ? { colourOf: spec.colorOf } : {},
       ...spec.assetIdentity ? { assetSpec: true } : {},
       ...spec.borderWidths ? { sidesSpec: spec.borderWidths } : {},
       ...spec.paintUnder !== void 0 ? { layersSpec: true } : {},
       ...spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {},
       ...spec.type === "TEXT" && typeof spec.text === "string" ? { words: spec.text } : {},
-      ...o.tags && spec.type === "TEXT" && m.matchedBy === "tag" && (m.textOf || m.cand?.dt === spec.nodeId) ? runOf.has(spec.nodeId) ? { element: true } : { whole: true } : {},
+      ...o.tags && spec.type === "TEXT" && m.matchedBy === "tag" && !controlOf.has(spec.nodeId) && (m.textOf || m.cand?.dt === spec.nodeId) ? runOf.has(spec.nodeId) ? { element: true } : { whole: true } : {},
       ...indentOf(spec),
       ...tailOf(spec)
     });
@@ -11303,6 +11324,7 @@ async function pass(page, log, o) {
       nodes: specs.map((s) => nodes.get(s.nodeId)).filter((n) => n !== void 0),
       hidden,
       ...controls.length ? { controls } : {},
+      ...walked ? { walk: walkCount(walked) } : {},
       notMeasured: matches.flatMap(({ m }) => isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }]),
       frames: [...frames.values()].filter((f) => f !== null),
       components,
@@ -11733,6 +11755,7 @@ ${USAGE}`);
       list: list.map((t) => isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path) } : { nodeId: "", path: "" }),
       document: isJsonObject(r2.doc) && r2.doc.document === true,
       root: isJsonObject(r2.doc) && typeof r2.doc.root === "string" ? r2.doc.root : null,
+      components: isJsonObject(r2.doc) && Array.isArray(r2.doc.components) ? r2.doc.components.filter((c2) => typeof c2 === "string") : null,
       texts: isJsonObject(r2.doc) && Array.isArray(r2.doc.texts) ? r2.doc.texts.flatMap((t) => isTextTag(t) ? [t] : []) : []
     };
   }
@@ -12004,6 +12027,7 @@ ${USAGE}`);
     components: r.components,
     ...r.wrappers.length ? { wrappers: r.wrappers } : {},
     ...r.controls ? { controls: r.controls } : {},
+    ...r.walk ? { walk: r.walk } : {},
     tagsNotInExpectation: r.tagsNotInExpectation,
     ...run.consoleErrors.length ? { consoleErrors: run.consoleErrors } : {},
     runId: participant.runId,
