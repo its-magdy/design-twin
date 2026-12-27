@@ -147,8 +147,9 @@ export function hiddenValues(): Hidden {
   }
   // (a code with a sign in an element of its own each: read as one too)
   const row = new Map<PageElement, string>();
-  for (const m of window.__dt.maskedText()) { const up = m.of.parentElement; if (up) row.set(up, (row.get(up) ?? "") + m.secret.trim()); }
-  for (const t of [...whole.values(), ...row.values()]) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
+  for (const m of window.__dt.maskedText()) { const up = m.of.parentElement; if (up) row.set(up, `${row.get(up) ?? ""} ${m.secret.trim()}`.trim()); }
+  // (its signs with and without a space between: a snapshot parts those that are boxes)
+  for (const t of [...whole.values(), ...[...row.values()].flatMap((r) => [r, r.replace(/\s+/g, "")])]) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
   texts.delete("");
   const look = (root: { querySelectorAll(selector: string): ArrayLike<PageElement> }): void => {
     for (const e of Array.from(root.querySelectorAll("*"))) {
@@ -184,10 +185,12 @@ export function withoutHidden<T>(doc: T, { values: fields, texts }: Hidden): T {
   const masked = (s: string): string => { const t = part ? s.replace(part, HIDDEN) : s; return name ? t.replace(name, `$1${HIDDEN}$1`) : t; };
   // …and as a word of its own in what is a page's text: a message, a name, a snapshot
   const word = short.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${short.map(plain).join("|")})(?![\\p{L}\\p{N}])`, "gu") : null;
-  const clean = (raw: unknown, log: boolean, said_ = false): unknown => { const v = typeof raw === "string" ? (word && (log || said_) ? masked(raw).replace(word, HIDDEN) : masked(raw)) : raw; return (
+  // (in a message a code can stand against a letter)
+  const three = short.filter((t) => t.length === 3), glued = three.length ? new RegExp(`(?<!\\p{N})(?:${three.map(plain).join("|")})(?!\\p{N})`, "gu") : null;
+  const clean = (raw: unknown, log: boolean, said_ = false): unknown => { const v = typeof raw === "string" ? (word && (log || said_) ? masked(log && glued ? raw.replace(glued, HIDDEN) : raw).replace(word, HIDDEN) : masked(raw)) : raw; return (
     typeof v === "string" ? (log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read, `$1${HIDDEN}`))
       : Array.isArray(v) ? v.map((x) => clean(x, log, said_))
-        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|name|domName)$/.test(k))])) : v); };
+        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|domName)$/.test(k))])) : v); };
   return clean(doc, false) as T;
 }
 
@@ -255,10 +258,10 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
     const opacity = parseFloat(ps.getPropertyValue("opacity"));
     const own = (k: string): string => ps.getPropertyValue(k).trim();
     const styled = tag === "optgroup" ? { label: { color: own("color"), fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : {};
-    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : button ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
+    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : button ? (dt.whiteSpace(cs).spaces ? shown.replace(/\r\n?/g, "\n") : shown.replace(/\s+/g, " ").trim()) : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
     // (words drawn in nothing, a floating label's hidden hint, are not shown)
     const clear = (v: string): boolean => v === "transparent" || /^rgba\([^)]*,\s*0(\.0+)?\)$/.test(v) || /\/\s*0%?\)$/.test(v);
-    if (!text.trim() || clear(own("color")) || (placeholder && opacity === 0)) return row({ shows: "" });
+    if (!text.trim() || clear(own("color")) || (placeholder && (opacity === 0 || own("visibility") === "hidden"))) return row({ shows: "" });
     const out = row({ shows: text, ...styled }), first = out[0];
     const pen = document.createElement("canvas").getContext("2d");
     if (!pen || !first) return out;

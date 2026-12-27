@@ -649,6 +649,8 @@ function asShown(node: MeasuredNode, c: ControlRead, frameX: number, asHint: boo
   // (a <textarea> keeps every space, as preformatted text does)
   if (c.shows === null) set("text", null, why);
   else if (c.tag === "textarea") set("text", c.shows.trimEnd(), why);
+  // (…and so does an <input>, between its words)
+  else if (c.tag === "input") set("text", c.shows.trim(), why);
   // (nor is what a hidden value, an option or a browser's own label shows in the element's own text)
   else set("text", normText(c.shows), why);
   const b = c.box, x = (v: number): number => Math.round((v - frameX) * 100) / 100;

@@ -1407,11 +1407,11 @@ function walkCapture(input) {
       const lines = tag === "textarea", hint = getComputedStyle(e, "::placeholder"), of = (p) => hint.getPropertyValue(p).trim();
       const unwrapped = lines && (/^(pre|nowrap)$/.test(get("white-space")) || get("text-wrap-mode") === "nowrap" || (e.getAttribute("wrap") ?? "").toLowerCase() === "off") ? { unwrapped: true } : {};
       if (shows.trim()) {
-        if (!transparent(get("color"))) control = { text: shows, placeholder: false, multiline: lines, ...unwrapped };
-      } else if (own2 === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0) {
+        if (!transparent(get("color"))) control = { text: /^(button|submit|reset)$/.test(type) && !dt.whiteSpace(cs).spaces ? collapse(shows) : shows, placeholder: false, multiline: lines, ...unwrapped };
+      } else if (own2 === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0 && of("visibility") !== "hidden") {
         const faded = parseFloat(of("opacity"));
         control = {
-          text: dt.asDrawn(e, e.getAttribute("placeholder") || "", hint),
+          text: dt.asDrawn(e, lines ? e.getAttribute("placeholder") || "" : (e.getAttribute("placeholder") || "").replace(/[\r\n]+/g, ""), hint),
           placeholder: true,
           multiline: lines,
           ...unwrapped,
@@ -1424,7 +1424,7 @@ function walkCapture(input) {
       }
       if (tag === "textarea" && get("resize") !== "none") {
         const r = e.getBoundingClientRect();
-        arrow = ["resize", r22(r.width % 1), r22(r.height % 1), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
+        arrow = ["resize", r22(r.width % 1), r22(r.height % 1), Math.min(60, Math.floor(r.width)), Math.min(60, Math.floor(r.height)), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
       }
     } else if (tag === "option" && listBoxOf(e)) {
       const label = dt.asDrawn(e, e.label ?? e.text ?? "", cs);
@@ -2242,7 +2242,7 @@ function paintArrow(arg) {
     const ps = getComputedStyle(p), b = p.getBoundingClientRect(), clips = (axis) => ps.getPropertyValue("overflow-" + axis).trim() !== "visible";
     cut = ps.getPropertyValue("clip-path").trim() !== "none" || clips("x") && (b.left > r.left + 0.5 || b.right < r.right - 0.5) || clips("y") && (b.top > r.top + 0.5 || b.bottom < r.bottom - 0.5);
   }
-  return { cut, x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
+  return { cut, rtl: s.getPropertyValue("direction").trim() === "rtl", x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
 }
 function drawnControls(paths) {
   const kindOf = (e) => {
@@ -3933,6 +3933,10 @@ async function readArrow(context, page, { path: path8, handle }, bounded) {
       box = await bounded(page.evaluate(paintArrow, { path: path8, color, handle }));
       if (!box || box.w < 1 || box.h < 1) return null;
       clip = { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.x + box.w) - Math.floor(box.x), height: Math.ceil(box.y + box.h) - Math.floor(box.y) };
+      if (handle) {
+        const most = Math.ceil(MAX_ARROW * box.zoom) + 8, right = clip.x + clip.width, low = clip.y + clip.height, w = Math.min(clip.width, most), h = Math.min(clip.height, most);
+        clip = { x: box.rtl ? clip.x : right - w, y: low - h, width: w, height: h };
+      }
       if (clip.width * SCALE2 > 4096 || clip.height * SCALE2 > 4096) return null;
       const { data } = await bounded(cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { ...clip, scale: SCALE2 } }));
       shots.push(decodePng(Buffer.from(data, "base64")));
@@ -6546,15 +6550,21 @@ function captureSpec(doc) {
         box.h = Math.max(1, cb.y + cb.h - inner.y);
       }
       if (t.unwrapped && w.w > box.w - CONTROL_SPARE) {
-        const wide = w.w + CONTROL_SPARE;
-        if (alignOf(t.font) === "right") box.x += box.w - wide;
+        const wide = w.w + CONTROL_SPARE, rtl = t.font.direction === "rtl", over2 = w.w > box.w + 0.5, moved = over2 && alignOf(t.font) !== (rtl ? "right" : "left");
+        if (rtl) box.x += box.w - wide;
+        else if (over2) box.x = w.x;
         box.w = wide;
+        return { box, ...moved ? { align: rtl ? "right" : "left" } : {}, over: moved && w.lines > 1 };
       }
       return { box, over: false };
     }
     const right = box.x + box.w, end = w.x + w.w, over = w.w > box.w + 0.5, side = alignOf(t.font);
     const drop2 = w.y + w.h / 2 - (cb.y + cb.h / 2);
     if (Math.abs(drop2) > 0.25) box.y += drop2;
+    if (over && w.x > box.x + 0.5 && w.x < right) {
+      box.x = w.x;
+      box.w = right - w.x;
+    }
     if (over) return { box, align: Math.abs(w.x - box.x) <= Math.abs(end - right) ? "left" : "right", over };
     if (side === "right") {
       if (Math.abs(end - right) > 0.5) box.w = end - box.x;

@@ -43,6 +43,7 @@ import { drivable, openOverlay, ownPixels, raf2, readPageOverflow, submitGuard, 
 import type { DetectorRead } from "./probe-drive.ts";
 import { unitCap } from "./probe-session.ts";
 import type { ProbeSession } from "./probe-session.ts";
+import { hiddenValues, withoutHidden } from "./probe-control.ts";
 import { firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind, pwFirstLine } from "./pw-errors.ts";
 import { parseCssColor } from "./color.ts";
@@ -1521,7 +1522,8 @@ function a11yUnit(ctx: UnitCtx): Unit {
       await park(page);
       u.phase("a11y.landmarks");
       let yaml: string | null = null;
-      try { yaml = await page.locator("body").ariaSnapshot({ timeout: Math.min(ctx.session.timeout, 10_000) }); } catch (e) { if (endsUnit(e, page)) throw e; }
+      // (without the characters the page masks: a landmark can be named by such a text)
+      try { yaml = withoutHidden({ snapshot: await page.locator("body").ariaSnapshot({ timeout: Math.min(ctx.session.timeout, 10_000) }) }, await page.evaluate(hiddenValues)).snapshot; } catch (e) { if (endsUnit(e, page)) throw e; }
       const tree = yaml === null ? null : parseAriaLandmarkTree(yaml);
       ctx.landmarks = tree ? tree.landmarks : null;
       for (const c of landmarkFindings(tree, tree ? await page.evaluate(unnamedRegions, null) : [])) u.add(c);

@@ -82,6 +82,11 @@ export async function readArrow(context: BrowserContext, page: Page, { path, han
       if (!box || box.w < 1 || box.h < 1) return null;
       // whole px: the picture starts where the browser's own pixels do
       clip = { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.x + box.w) - Math.floor(box.x), height: Math.ceil(box.y + box.h) - Math.floor(box.y) };
+      // (a handle is in the lower corner at the end of its lines: the rest of a large text area is not read)
+      if (handle) {
+        const most = Math.ceil(MAX_ARROW * box.zoom) + 8, right = clip.x + clip.width, low = clip.y + clip.height, w = Math.min(clip.width, most), h = Math.min(clip.height, most);
+        clip = { x: box.rtl ? clip.x : right - w, y: low - h, width: w, height: h };
+      }
       // the arrow is at one end: of a wide select both ends are kept, a very high one is not read
       if (clip.width * SCALE > 4096 || clip.height * SCALE > 4096) return null;
       const { data } = await bounded(cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { ...clip, scale: SCALE } }));

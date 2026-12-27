@@ -784,10 +784,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const lines = tag === "textarea", hint = getComputedStyle(e, "::placeholder"), of = (p: string): string => hint.getPropertyValue(p).trim();
       const unwrapped = lines && (/^(pre|nowrap)$/.test(get("white-space")) || get("text-wrap-mode") === "nowrap" || (e.getAttribute("wrap") ?? "").toLowerCase() === "off") ? { unwrapped: true as const } : {};
       // (words drawn in nothing, a floating label's hidden hint, do not show)
-      if (shows.trim()) { if (!transparent(get("color"))) control = { text: shows, placeholder: false, multiline: lines, ...unwrapped }; }
-      else if (own === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0) {
+      if (shows.trim()) { if (!transparent(get("color"))) control = { text: /^(button|submit|reset)$/.test(type) && !dt.whiteSpace(cs).spaces ? collapse(shows) : shows, placeholder: false, multiline: lines, ...unwrapped }; }
+      else if (own === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0 && of("visibility") !== "hidden") {
         const faded = parseFloat(of("opacity"));
-        control = { text: dt.asDrawn(e, e.getAttribute("placeholder") || "", hint), placeholder: true, multiline: lines, ...unwrapped,
+        control = { text: dt.asDrawn(e, lines ? e.getAttribute("placeholder") || "" : (e.getAttribute("placeholder") || "").replace(/[\r\n]+/g, ""), hint), placeholder: true, multiline: lines, ...unwrapped,
           hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1 } };
       }
       if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
@@ -795,9 +795,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
         arrow = [r2(r.width), r2(r.height), e.currentCSSZoom || 1, ...["appearance", "direction", "writing-mode", "font-size", "background-color", "background-image", "transform"].map(get), ...sides.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`, `padding-${s}`].map(get))].join("|");
       }
       if (tag === "textarea" && get("resize") !== "none") {
-        // (it is in the box's corner, whatever the box's size)
+        // (it is in the box's corner, whatever the size of a box that has room for it)
         const r = e.getBoundingClientRect();
-        arrow = ["resize", r2(r.width % 1), r2(r.height % 1), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
+        arrow = ["resize", r2(r.width % 1), r2(r.height % 1), Math.min(60, Math.floor(r.width)), Math.min(60, Math.floor(r.height)), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
       }
     } else if (tag === "option" && listBoxOf(e)) {
       const label = dt.asDrawn(e, e.label ?? e.text ?? "", cs);
@@ -1571,7 +1571,7 @@ export function lookKey(tag: string): string | null {
 /** In the page: paint a <select>'s own words in nothing and its arrow in `color` (null: put its style back), for the two
  *  pictures its arrow is read from (capture-control.ts); of a <textarea> (`handle`) all that lies under its handle. Its box on the page and the zoom it is drawn at; null when it is
  *  gone. SELF-CONTAINED. */
-export function paintArrow(arg: { path: string; color: string | null; handle?: boolean }): { x: number; y: number; w: number; h: number; borders: number[]; zoom: number; cut: boolean } | null {
+export function paintArrow(arg: { path: string; color: string | null; handle?: boolean }): { x: number; y: number; w: number; h: number; borders: number[]; zoom: number; cut: boolean; rtl: boolean } | null {
   const el = window.__dt.find(arg.path);
   if (!el) return null;
   const kept = window.__dtArrow || (window.__dtArrow = new WeakMap());
@@ -1593,7 +1593,7 @@ export function paintArrow(arg: { path: string; color: string | null; handle?: b
     const ps = getComputedStyle(p), b = p.getBoundingClientRect(), clips = (axis: string): boolean => ps.getPropertyValue("overflow-" + axis).trim() !== "visible";
     cut = ps.getPropertyValue("clip-path").trim() !== "none" || (clips("x") && (b.left > r.left + 0.5 || b.right < r.right - 0.5)) || (clips("y") && (b.top > r.top + 0.5 || b.bottom < r.bottom - 0.5));
   }
-  return { cut, x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
+  return { cut, rtl: s.getPropertyValue("direction").trim() === "rtl", x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
 }
 
 /** In the page: which of these elements are controls whose border the browser draws as their computed style does not say, each

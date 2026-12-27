@@ -302,12 +302,19 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       // (scrolled, its first lines are above it: its frame cuts them off)
       if (!close(inner.y, cb.y)) { box.y = inner.y; box.h = Math.max(1, cb.y + cb.h - inner.y); }
       // lines it does not wrap run on past it: its frame cuts them off, where a narrower box would wrap them
-      if (t.unwrapped && w.w > box.w - CONTROL_SPARE) { const wide = w.w + CONTROL_SPARE; if (alignOf(t.font) === "right") box.x += box.w - wide; box.w = wide; }
+      // (the longest starts at the edge, whatever text-align says; shorter ones beside it cannot be aligned to the field as well)
+      if (t.unwrapped && w.w > box.w - CONTROL_SPARE) {
+        const wide = w.w + CONTROL_SPARE, rtl = t.font.direction === "rtl", over = w.w > box.w + 0.5, moved = over && alignOf(t.font) !== (rtl ? "right" : "left");
+        if (rtl) box.x += box.w - wide; else if (over) box.x = w.x;
+        box.w = wide;
+        return { box, ...(moved ? { align: rtl ? "right" as const : "left" as const } : {}), over: moved && w.lines > 1 };
+      }
       return { box, over: false };
     }
     const right = box.x + box.w, end = w.x + w.w, over = w.w > box.w + 0.5, side = alignOf(t.font);
     const drop = w.y + w.h / 2 - (cb.y + cb.h / 2);
     if (Math.abs(drop) > 0.25) box.y += drop;
+    if (over && w.x > box.x + 0.5 && w.x < right) { box.x = w.x; box.w = right - w.x; }
     if (over) return { box, align: Math.abs(w.x - box.x) <= Math.abs(end - right) ? "left" : "right", over };
     if (side === "right") { if (Math.abs(end - right) > 0.5) box.w = end - box.x; }
     else if (side === "center") { const off = (w.x + end) / 2 - (box.x + right) / 2; if (Math.abs(off) > 0.5) box.x += off; }

@@ -1742,9 +1742,9 @@ function hiddenValues() {
   const row = /* @__PURE__ */ new Map();
   for (const m of window.__dt.maskedText()) {
     const up = m.of.parentElement;
-    if (up) row.set(up, (row.get(up) ?? "") + m.secret.trim());
+    if (up) row.set(up, `${row.get(up) ?? ""} ${m.secret.trim()}`.trim());
   }
-  for (const t of [...whole.values(), ...row.values()]) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
+  for (const t of [...whole.values(), ...[...row.values()].flatMap((r) => [r, r.replace(/\s+/g, "")])]) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
   texts.delete("");
   const look = (root) => {
     for (const e of Array.from(root.querySelectorAll("*"))) {
@@ -1778,9 +1778,10 @@ function withoutHidden(doc, { values: fields, texts }) {
     return name ? t.replace(name, `$1${HIDDEN}$1`) : t;
   };
   const word = short.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${short.map(plain2).join("|")})(?![\\p{L}\\p{N}])`, "gu") : null;
+  const three = short.filter((t) => t.length === 3), glued = three.length ? new RegExp(`(?<!\\p{N})(?:${three.map(plain2).join("|")})(?!\\p{N})`, "gu") : null;
   const clean = (raw, log, said_ = false) => {
-    const v = typeof raw === "string" ? word && (log || said_) ? masked(raw).replace(word, HIDDEN) : masked(raw) : raw;
-    return typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log, said_)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|name|domName)$/.test(k))])) : v;
+    const v = typeof raw === "string" ? word && (log || said_) ? masked(log && glued ? raw.replace(glued, HIDDEN) : raw).replace(word, HIDDEN) : masked(raw) : raw;
+    return typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log, said_)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|domName)$/.test(k))])) : v;
   };
   return clean(doc, false);
 }
@@ -1847,9 +1848,9 @@ function readControls(input) {
     const opacity = parseFloat(ps.getPropertyValue("opacity"));
     const own = (k) => ps.getPropertyValue(k).trim();
     const styled = tag === "optgroup" ? { label: { color: own("color"), fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : {};
-    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : button ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
+    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : button ? dt.whiteSpace(cs).spaces ? shown.replace(/\r\n?/g, "\n") : shown.replace(/\s+/g, " ").trim() : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
     const clear = (v) => v === "transparent" || /^rgba\([^)]*,\s*0(\.0+)?\)$/.test(v) || /\/\s*0%?\)$/.test(v);
-    if (!text.trim() || clear(own("color")) || placeholder && opacity === 0) return row({ shows: "" });
+    if (!text.trim() || clear(own("color")) || placeholder && (opacity === 0 || own("visibility") === "hidden")) return row({ shows: "" });
     const out = row({ shows: text, ...styled }), first = out[0];
     const pen = document.createElement("canvas").getContext("2d");
     if (!pen || !first) return out;
@@ -6296,7 +6297,7 @@ function a11yUnit(ctx) {
       u.phase("a11y.landmarks");
       let yaml = null;
       try {
-        yaml = await page.locator("body").ariaSnapshot({ timeout: Math.min(ctx.session.timeout, 1e4) });
+        yaml = withoutHidden({ snapshot: await page.locator("body").ariaSnapshot({ timeout: Math.min(ctx.session.timeout, 1e4) }) }, await page.evaluate(hiddenValues)).snapshot;
       } catch (e) {
         if (endsUnit(e, page)) throw e;
       }
@@ -9534,6 +9535,7 @@ function asShown(node, c, frameX, asHint) {
   const why = c.why ?? "the control shows no words";
   if (c.shows === null) set("text", null, why);
   else if (c.tag === "textarea") set("text", c.shows.trimEnd(), why);
+  else if (c.tag === "input") set("text", c.shows.trim(), why);
   else set("text", normText(c.shows), why);
   const b = c.box, x = (v) => Math.round((v - frameX) * 100) / 100;
   set("textBox", b ? { x: x(b.x), w: b.w, ink: { x: x(b.ink.x), w: b.ink.w }, ...b.slack ? { slack: b.slack } : {} } : null, c.boxWhy ?? why);
