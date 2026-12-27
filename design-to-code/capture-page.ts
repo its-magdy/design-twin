@@ -566,7 +566,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const dropped = e.dropped.filter((d) => !(d === "shadow" && border !== null && border.from === "box-shadow"));
       const el: CapEl = {
         kind: "el", path: e.path, tag: e.tag, name: e.name, rect: e.rect,
-        display: e.display, position: e.position, zIndex: e.zIndex, ...(e.float ? { float: true } : {}), ...(e.lifted ? { lifted: true } : {}),
+        display: e.display, position: e.position, zIndex: e.zIndex, ...(e.float ? { float: true } : {}), ...(e.lifted ? { lifted: true } : {}), ...(e.sticking ? { sticking: e.sticking } : {}),
         flexDirection: e.flexDirection, flexWrap: e.flexWrap, justifyContent: e.justifyContent, alignItems: e.alignItems, alignSelf: e.alignSelf, flexGrow: e.flexGrow, order: e.order,
         gridColumns: e.gridColumns, gridRows: e.gridRows, gridPlaced: e.gridPlaced, rowGap: e.rowGap, columnGap: e.columnGap,
         padding: sides(s.padding),

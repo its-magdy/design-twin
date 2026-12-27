@@ -129,6 +129,13 @@ const cases: Array<[string, string]> = [
   ["…one item painted", float("left", 60, 70) + `<ol style="margin:0"><li>One<li style="background:#dcfce7">Two<li>Three</ol>`],
   ["words over a float with a negative margin", float("left", 60, 60, "margin-right:-30px") + p()],
   ["negative top margin over words, float after", p("", S) + float("left", 60, 40, "margin-top:-12px") + p()],
+  ["a drop cap's rule, an icon first: no cap", p("", `<svg width="16" height="16"><rect width="16" height="16" fill="#16a34a"/></svg> ${T}`, "cap")],
+  ["…an empty paragraph first: no cap", `<div class="cap"><p></p>${p()}</div>`],
+  ["…undone by an inner rule: no cap", `<style>.un>*::first-letter{float:none;font-size:16px;line-height:20px;padding:0;color:#18181b}</style><div class="cap un">${p()}</div>`],
+  ["a drop cap after a positioned element", `<div class="cap" style="position:relative"><span style="position:absolute;right:0;top:90px">x</span>${T}</div>`],
+  ["a heading whose letters are higher than its lines", float("left", 60, 30) + `<h2 style="margin:0;font:bold 30px/30px Arial;background:#eee">Head words go on below</h2>`],
+  ["a drop cap in a list item", `<ul style="margin:0"><li class="cap">${T}</li><li>${S}</li></ul>`],
+  ["words the page hyphenates beside a drop cap", `<div lang="en">${p("hyphens:auto", "Incomprehensibilities of extraordinary misunderstandings and counterrevolutionaries everywhere all the time", "cap")}</div>`],
   ["no float", p()], ["no float, painted", p(bg) + p("", S)],
   ["flex, no float", `<div style="display:flex;gap:10px">${p("flex:1")}<b>End</b></div>`],
 ];
@@ -276,6 +283,8 @@ async function run(browser: Browser): Promise<void> {
         const got = (await alone(html)).stats.approximated;
         check(`…${what}: ${kind} (${JSON.stringify(got)})`, (got[kind]?.count ?? 0) >= 1);
       }
+      const tight = await alone(float("left", 60, 30) + `<h2 style="margin:0;font:bold 30px/30px Arial;background:#eee">Head words go on below</h2>`);
+      check(`…while a heading beside one is no false alarm (${JSON.stringify(tight.stats.approximated)})`, tight.stats.approximated["float-order"] === undefined);
       const none = await alone(float("right", 61, 50) + p("background:#fef3c7"));
       check("…while one that is as on the page is not", Object.keys(none.stats.approximated).length === 0);
     }

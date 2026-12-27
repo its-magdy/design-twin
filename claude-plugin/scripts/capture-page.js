@@ -1572,9 +1572,15 @@ function walkCapture(input) {
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
     const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
     const r = e.getBoundingClientRect();
-    const line = firstLine2(e);
+    const beside = takingAll(), cap = Array.from(caps.values()).find((c) => dt.within(c.from.node, e) && c.taking.holder === holderOf(e)), after = document.createRange();
+    if (cap && cap.to.offset < (cap.to.node.nodeValue || "").length) {
+      after.setStart(cap.to.node, cap.to.offset);
+      after.setEnd(cap.to.node, cap.to.offset + 1);
+    }
+    const first = firstLine2(e), next = cap ? Array.from(after.getClientRects()).pop() : void 0;
+    const line = cap && first && first.top + scrollY >= cap.taking.top - first.height && first.height > (next?.height ?? Infinity) ? next ?? first : first;
     let left = r.left + px(cs, "border-left-width") + px(cs, "padding-left"), right = r.right - px(cs, "border-right-width") - px(cs, "padding-right");
-    if (floats.size && line) for (const f of takingAll()) {
+    if (line) for (const f of beside) {
       if (f.top >= line.bottom + scrollY || f.bottom <= line.top + scrollY || f.shape || !f.known || f.holder !== holderOf(e)) continue;
       if (f.side === "left" && f.right - scrollX <= line.left + 1) left = Math.max(left, f.right - scrollX);
       else if (f.side === "right" && f.left - scrollX >= line.right - 1) right = Math.min(right, f.left - scrollX);
@@ -1641,8 +1647,11 @@ function walkCapture(input) {
     const el = element(e, cs);
     if (input.identity) {
       const id = identityOf(e);
-      if (id.hit) el.component = shownHit(e, id.hit);
-      else if (id.codeName) el.codeName = id.codeName;
+      if (id.hit) {
+        el.component = shownHit(e, id.hit);
+        const out = Array.from(floats).filter((f) => f !== e && dt.within(f, e)).map((f) => pageRect(f.getBoundingClientRect())).filter((q) => q.y + q.h > r.y + r.h + 0.5 || q.x < r.x - 0.5 || q.x + q.w > r.x + r.w + 0.5);
+        if (out.length) el.sticking = out;
+      } else if (id.codeName) el.codeName = id.codeName;
     }
     if (list && tag === "optgroup" && !el.component) groupLabel(e, cs, el.children);
     if (!el.media && !el.component && (flatElsewhere(e) || closed(e) || skipsContent(e))) {
@@ -1942,7 +1951,21 @@ function walkCapture(input) {
   const capOf = (e) => {
     const s = getComputedStyle(e, "::first-letter"), v = s.getPropertyValue("float").trim(), own2 = getComputedStyle(e), FLOW = /^(block|list-item|flow-root)$/;
     if (/^(none|)$/.test(v) || !/^(block|list-item|flow-root|inline-block|table-cell|table-caption)$/.test(own2.getPropertyValue("display").trim())) return null;
-    const from = startOf(inner(e), own2, null, true), around = from ? dt.parent(from.node) : null, block = around ? blockOf(around) : null;
+    const firstIn = (n) => {
+      if (n.nodeType === 3) {
+        const at3 = (n.nodeValue || "").search(/\S/);
+        return at3 < 0 ? null : { node: n, offset: at3 };
+      }
+      if (n.nodeType !== 1) return null;
+      const c = n, cs = getComputedStyle(c), assigned = assignedOf(c);
+      if (c !== e && (cs.getPropertyValue("display").trim() === "none" || /absolute|fixed/.test(cs.getPropertyValue("position")))) return null;
+      for (const k of c.shadowRoot ? Array.from(c.shadowRoot.childNodes) : assigned.length ? assigned : inner(c)) {
+        const p = firstIn(k);
+        if (p) return p;
+      }
+      return null;
+    };
+    const from = firstIn(e), around = from ? dt.parent(from.node) : null, block = around ? blockOf(around) : null;
     if (!from || !block) return null;
     for (let b = block.b; b !== e; b = boxAround(b)) if (!b || !FLOW.test(getComputedStyle(b).getPropertyValue("display").trim())) return null;
     const range = document.createRange(), text = from.node.nodeValue || "";
@@ -1959,6 +1982,11 @@ function walkCapture(input) {
       last = q;
     }
     if (!r || !last || end === from.offset + 8) return null;
+    const pen = document.createElement("canvas").getContext("2d");
+    if (!pen) return null;
+    pen.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => s.getPropertyValue(p)).join(" ");
+    const m = pen.measureText(text.slice(from.offset, end));
+    if (Math.abs(Math.round(m.fontBoundingBoxAscent ?? 0) + Math.round(m.fontBoundingBoxDescent ?? 0) - r.height) > 2) return null;
     const edge = (side) => px(s, "padding-" + side) + px(s, `border-${side}-width`);
     const high = parseFloat(s.getPropertyValue("line-height")) || r.height, y = r.top + scrollY - Math.floor((high - r.height) / 2);
     const box = { left: Math.min(r.left, last.left) + scrollX - edge("left"), right: Math.max(r.right, last.right) + scrollX + edge("right"), top: y - edge("top"), bottom: y + high + edge("bottom") };
@@ -2126,7 +2154,7 @@ function walkCapture(input) {
       if (down - from <= 1.5 || !near2.some((f) => f.top < down - 0.25 && f.bottom > from + 0.25)) return false;
       return down - from - Math.max(0, (chars[startAt(i)]?.breaks ?? 0) - 1) * (lh || q.h) > 1.5;
     });
-    const over = lines.map((q) => laid.some((f) => Math.min(f.right, q.r + scrollX) - Math.max(f.left, q.l + scrollX) > 1 && Math.min(f.bottom, q.top + q.h + scrollY) - Math.max(f.top, q.top + scrollY) > 1));
+    const over = lines.map((q) => laid.some((f) => Math.min(f.right, q.r + scrollX) - Math.max(f.left, q.l + scrollX) > 1 && Math.min(f.bottom, q.top + q.h + scrollY, boxOf(q).bottom) - Math.max(f.top, q.top + scrollY, boxOf(q).top) > 1));
     const crossed = (from, end) => over.slice(from, end).includes(true) ? { over: true } : {};
     if (!touched && !pushed.includes(true)) return parts.length ? { parts: [...parts, { from: chars[0].place, to, ...crossed(0, lines.length) }] } : { parts: [], ...crossed(0, lines.length) };
     const reach = (i) => {
@@ -2183,7 +2211,7 @@ function walkCapture(input) {
       const w = (least + most) / 2, mid = (g.lo + g.hi) / 2;
       return [{ ...g, ...align === "center" ? { lo: mid - w / 2, hi: mid + w / 2 } : align === "right" ? { lo: g.hi - w } : { hi: g.lo + w } }];
     });
-    if (out.length > 1) for (let k = 0; k < out.length; k++) {
+    if (out.length > 1 || letter) for (let k = 0; k < out.length; k++) {
       const g = out[k];
       for (let i = g.from + 1; i < g.end; i++) if (parted(i)) {
         out.splice(k, 1, { ...g, end: i }, { ...g, from: i });
@@ -7064,7 +7092,7 @@ function captureSpec(doc) {
   };
   const floatsIn = (c) => {
     if (c.float) return [c.rect];
-    if (c.instance) return [];
+    if (c.instance) return c.sticking ?? [];
     const inside = c.children.flatMap(floatsOf);
     return c.clip ? inside.filter((r) => overlap(r, c.rect)).map((r) => {
       const x = Math.max(r.x, c.rect.x), y = Math.max(r.y, c.rect.y);
@@ -9012,6 +9040,7 @@ async function captureWidth(browser, width, o) {
         zIndex: e.zIndex,
         ...e.float ? { float: true } : {},
         ...e.lifted ? { lifted: true } : {},
+        ...e.sticking ? { sticking: e.sticking } : {},
         flexDirection: e.flexDirection,
         flexWrap: e.flexWrap,
         justifyContent: e.justifyContent,

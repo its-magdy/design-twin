@@ -140,6 +140,8 @@ export interface CapEl {
   float?: boolean;
   /** in the flow, but painted over it as a positioned element is (it is faded, transformed, filtered, …) */
   lifted?: boolean;
+  /** an instance's: where the floats inside it are that stick out of its box */
+  sticking?: CapRect[];
   flexDirection: string;
   flexWrap: string;
   justifyContent: string;
@@ -556,7 +558,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   };
   const floatsIn = (c: CapEl): CapRect[] => {
     if (c.float) return [c.rect];
-    if (c.instance) return [];
+    if (c.instance) return c.sticking ?? [];
     const inside = c.children.flatMap(floatsOf);
     return c.clip ? inside.filter((r) => overlap(r, c.rect)).map((r) => { const x = Math.max(r.x, c.rect.x), y = Math.max(r.y, c.rect.y); return { x, y, w: Math.min(r.x + r.w, c.rect.x + c.rect.w) - x, h: Math.min(r.y + r.h, c.rect.y + c.rect.h) - y }; }) : inside;
   };
