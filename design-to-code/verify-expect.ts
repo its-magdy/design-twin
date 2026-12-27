@@ -29,6 +29,7 @@ import { resolveInside } from "../bridge/src/export-reader.ts";
 import {
   EXPECTATION_SCHEMA, PAD_SIDES, TEXT_BOX_HEIGHT, TOLERANCE, fontWeightOf, lineHeightPx, measuredKeysDoc, normColor, num, r2,
   ARROW,
+  HANDLE,
 } from "./verify-shared.ts";
 import type { PadSide } from "./verify-shared.ts";
 
@@ -968,7 +969,7 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   if (n.id) bx.seen.add(n.id);
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
   // (a <select>'s arrow is in no element of the page: no row, the compare asks the select whether it still has one)
-  if (bx.capture && n.id && n.type === "FRAME" && n.name === ARROW && c.parent?.id && /^select(#|$)/.test(c.parent.name ?? "") && !n.children?.length) {
+  if (bx.capture && n.id && n.type === "FRAME" && c.parent?.id && (n.name === ARROW ? /^select(#|$)/ : n.name === HANDLE ? /^textarea(#|$)/ : /$^/).test(c.parent.name ?? "") && !n.children?.length) {
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
     return;
   }

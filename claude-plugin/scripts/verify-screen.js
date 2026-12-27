@@ -2492,6 +2492,7 @@ var SHAPES = PROPERTIES.flatMap((p) => p.shapes.map((s) => ({ p, s })));
 var labelsOf = (s) => s.parts ? s.parts.map((x) => `${s.label} (${x})`) : [s.label];
 var toleranceOf = (label) => SHAPES.find(({ s }) => labelsOf(s).includes(label))?.s.tol;
 var ARROW = "arrow";
+var HANDLE = "resize handle";
 var wrappersOf = (e) => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w) => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
 var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
@@ -5819,15 +5820,17 @@ function measuredAsDrawn(nodes, rows) {
   const out = nodes.map((n) => {
     const d = byId.get(n.nodeId), s = n.styles;
     if (!d || !s || n.matchedBy !== "tag" || s.strokeFrom !== "border" || s.borderColor !== d.computed.color) return n;
-    if (JSON.stringify(s.borderWidths) !== JSON.stringify(d.computed.widths) || (s.borderRadius ?? 0) !== 0) return n;
+    if (JSON.stringify(s.borderWidths) !== JSON.stringify(d.computed.widths) || d.radius !== void 0 && (s.borderRadius ?? 0) !== 0) return n;
     count2++;
-    const padding = s.padding?.map((p, i) => p === null ? null : Math.round(Math.max(0, p + (d.computed.widths[i] ?? 0) - d.width) * 100) / 100);
-    return { ...n, styles: { ...s, ...padding ? { padding } : {}, borderWidths: [d.width, d.width, d.width, d.width], borderWidth: d.width, borderColor: d.width > 0 ? d.color : null, borderRadius: d.radius } };
+    const width = d.width;
+    if (width === void 0) return { ...n, styles: { ...s, borderColor: d.color } };
+    const padding = s.padding?.map((p, i) => p === null ? null : Math.round(Math.max(0, p + (d.computed.widths[i] ?? 0) - width) * 100) / 100);
+    return { ...n, styles: { ...s, ...padding ? { padding } : {}, borderWidths: [width, width, width, width], borderWidth: width, borderColor: width > 0 ? d.color : null, ...d.radius !== void 0 ? { borderRadius: d.radius } : {} } };
   });
   return { nodes: out, count: count2 };
 }
 function isDrawnButton(v) {
-  return isJsonObject(v) && typeof v.width === "number" && typeof v.color === "string" && typeof v.radius === "number" && isJsonObject(v.computed) && typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
+  return isJsonObject(v) && (v.width === void 0 || typeof v.width === "number") && typeof v.color === "string" && (v.radius === void 0 || typeof v.radius === "number") && (v.key === void 0 || typeof v.key === "string") && isJsonObject(v.computed) && typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
 }
 function isDrawnFile(v) {
   return isJsonObject(v) && Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r));
@@ -6980,7 +6983,7 @@ function visibleNode(bx, w, n, c) {
   if (n.id && bx.seen.has(n.id)) return;
   if (n.id) bx.seen.add(n.id);
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
-  if (bx.capture && n.id && n.type === "FRAME" && n.name === ARROW && c.parent?.id && /^select(#|$)/.test(c.parent.name ?? "") && !n.children?.length) {
+  if (bx.capture && n.id && n.type === "FRAME" && c.parent?.id && (n.name === ARROW ? /^select(#|$)/ : n.name === HANDLE ? /^textarea(#|$)/ : /$^/).test(c.parent.name ?? "") && !n.children?.length) {
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
     return;
   }
@@ -8869,17 +8872,17 @@ function controlRows(cx) {
   for (const a of arrows) {
     const c = cx.controls.get(a.in), of = { nodeId: a.nodeId, name: a.name, path: a.path };
     if (!c) {
-      cx.gap(of, "arrow", "the <select> it is on was not found on the page");
+      cx.gap(of, "arrow", "the control it is on was not found on the page");
       continue;
     }
     if (c.arrow) continue;
     cx.fieldsChecked++;
-    cx.push(of, "arrow", "high", { want: "an arrow", got: null, delta: null }, { note: `the <${c.tag}> on the page draws no arrow` });
+    cx.push(of, "arrow", "high", { want: c.tag === "textarea" ? "a resize handle" : "an arrow", got: null, delta: null }, { note: `the <${c.tag}> on the page draws none` });
   }
   for (const c of cx.controls.values()) {
     const spec = cx.specById.get(c.nodeId), layer = spec ?? cx.wrappers.get(c.nodeId);
     const of = { nodeId: c.nodeId, name: layer?.name ?? c.tag, ...ifDefined("path", layer?.path) };
-    if (c.arrow) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "arrow", expected: null, why: drawn.has(c.nodeId) ? "the arrow the browser draws on this <select> is a picture in the capture: not compared \u2014 check it by eye" : "the browser draws an arrow on this <select>, and its layer has none \u2014 check it by eye" });
+    if (c.arrow) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "arrow", expected: null, why: `the ${c.tag === "textarea" ? "resize handle" : "arrow"} the browser draws on this <${c.tag}> ${drawn.has(c.nodeId) ? "is a picture in the capture: not compared" : "has no layer"} \u2014 check it by eye` });
     if (spec?.type === "TEXT") continue;
     if (typeof c.why === "string") cx.gap(of, "text", c.why);
     else if (c.picture && spec?.assetIdentity) continue;

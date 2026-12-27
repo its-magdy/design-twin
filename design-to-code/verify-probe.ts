@@ -57,7 +57,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
 import { fontNotDrawn, platformFonts, renderedFamilies } from "./probe-fonts.ts";
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
-import { controlsOf, hiddenValues, withoutHidden } from "./probe-control.ts";
+import { controlsOf, hiddenValues, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough } from "./probe-capture.ts";
@@ -649,6 +649,8 @@ function asShown(node: MeasuredNode, c: ControlRead, frameX: number, asHint: boo
   // (a <textarea> keeps every space, as preformatted text does)
   if (c.shows === null) set("text", null, why);
   else if (c.tag === "textarea") set("text", c.shows.trimEnd(), why);
+  // (…and so does an <input>, between its words)
+  else if (c.tag === "input") set("text", c.shows.trim(), why);
   // (nor is what a hidden value, an option or a browser's own label shows in the element's own text)
   else set("text", normText(c.shows), why);
   const b = c.box, x = (v: number): number => Math.round((v - frameX) * 100) / 100;
@@ -680,7 +682,7 @@ interface PassResult {
   components: MeasuredComponent[];
   wrappers: MeasuredWrapper[];
   /** the values the page's fields hide: taken out of what is written, never written themselves */
-  hidden: string[];
+  hidden: Hidden;
   /** --tags: the form controls among the paired elements */
   controls?: MeasuredControl[];
   png: Buffer;
@@ -949,8 +951,9 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const drawn = await renderedFamilies(page.context(), page, [...new Set(texts.map((t) => t.path))]);
       let swapped = 0;
       for (const t of texts) {
-        const d = drawn.get(t.path);
-        if (d && t.node.styles && normFamily(d.family) !== normFamily(t.node.styles.fontFamily)) { t.node.styles.fontFamily = d.family; swapped++; }
+        // (a control's words are in the browser's own tree, which the element's fonts do not tell of)
+        const d = controlOf.get(t.node.nodeId)?.drawnWith ?? drawn.get(t.path)?.family;
+        if (d && t.node.styles && normFamily(d) !== normFamily(t.node.styles.fontFamily)) { t.node.styles.fontFamily = d; swapped++; }
       }
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks — as the capture wrote them`);
     }
