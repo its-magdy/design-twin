@@ -6441,7 +6441,7 @@ function expectNode(n, ctx = {}) {
   const spec = { nodeId: n.id, name: n.name, type: n.type, ...ifDefined("path", ctx.path) };
   const notComparable = [];
   const skip = (field2, value, why) => notComparable.push({ nodeId: n.id, name: n.name, field: field2, value, why });
-  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || !ctx.capture && isPlaceholder(n));
+  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || !ctx.controlText && isPlaceholder(n));
   const x = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...ctx.capture ? { capture: true } : {}, ...placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" } : {} };
   expectText(x);
   expectFont(x);
@@ -6991,7 +6991,7 @@ function visibleNode(bx, w, n, c) {
     ...ifDefined("frameId", w.frameId),
     ...planPlaceholder ? { planPlaceholder } : {},
     ...ifDefined("parentWidthMode", c.parent?.widthMode),
-    ...bx.capture ? { capture: true } : {}
+    ...bx.capture ? { capture: true, controlText: /^(input|select|textarea)(#|$)/.test(c.parent?.name ?? "") } : {}
   });
   spec.ancestorIds = ancestorIds;
   if (n.absolute) spec.absolute = true;

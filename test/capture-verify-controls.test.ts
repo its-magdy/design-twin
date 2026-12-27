@@ -36,12 +36,20 @@ const pages: Record<string, string> = {
   "/changed": page(good.replace("Ada Lovelace", "Grace Hopper").replace('<input class="f"><select', '<input class="f" value="Typed"><select'), " ::placeholder { color: #ff0000; }"),
   "/odd": page(`<input class="f" type="password" value="secret"><select class="f" size="3" style="height:72px"><option>One</option><option>Two</option></select><input type="submit"><input type="checkbox" checked>`),
 };
+// each of these is drawn with something the plain ones do not have: compared as the page draws it, or not at all
+const EDGE: Record<string, string> = {
+  tabular: '<input class="f" value="1234 tabular numbers" style="font-variant-numeric:tabular-nums">', spaces: '<textarea class="f" style="height:72px">mid  double</textarea>', rtl: '<input class="f" dir="rtl" value="Centre">',
+  indent: '<input class="f" value="Indented" style="text-indent:40px">', scaled: '<input class="f" value="Scaled field" style="transform:scale(1.5)">', turned: '<input class="f" value="Turned" style="transform:rotate(20deg)">',
+  dots: '<input class="f" value="Hidden words" style="-webkit-text-security:disc">', courier: '<input class="f courier" placeholder="Other font">',
+};
+pages["/edge"] = page(Object.values(EDGE).join(""), " .courier::placeholder { font-family: 'Courier New', monospace; }");
+pages["/words"] = page("<p>Placeholder copy</p>");
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? "", { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}`;
 
 /** the ink of each text: how far into its box it starts, and how wide it is, as Figma gave them (renderBox) */
 const INK: Record<string, [number, number]> = { "Ada Lovelace": [-0.02, 84.33], "Your e-mail": [0.04, 69.31], Centre: [86.67, 40.77], "Placeholder hint": [1.08, 99.3], "Second choice": [0.63, 90.69],
-  "Plain list": [1.08, 51], "First line\nand a second": [0.51, 82.61], Save: [91.67, 30.71] };
+  "Plain list": [1.08, 51], "1234 tabular numbers": [0.7, 133.2], "mid  double": [0.9, 74.2], Indented: [1, 53.6], "Scaled field": [0.6, 74.6], Turned: [0.3, 44.8], "Hidden words": [1, 86], "Other font": [0.6, 82.8], "First line\nand a second": [0.51, 82.61], Save: [91.67, 30.71] };
 /** the export Figma gives of the written screen: ids in order, boxes in page space, each text with its ink */
 function written(spec: TreeNodeSpec, prefix: string): IrNode {
   let n = 0;
@@ -97,8 +105,8 @@ async function e2e(): Promise<void> {
     check(`chromium is usable (CI must run this): ${why}`, false);
     return;
   }
-  const [cap, capOdd] = await Promise.all([bun("capture-page", ["--url", base + "/good", "--name", "good", "--no-bind"]), bun("capture-page", ["--url", base + "/odd", "--name", "odd", "--no-bind"])]);
-  check(`the captures: exit 0 (${cap.stderr.slice(0, 200)}${capOdd.stderr.slice(0, 200)})`, cap.status === 0 && capOdd.status === 0);
+  const [cap, capOdd, capEdge, capWords] = await Promise.all([bun("capture-page", ["--url", base + "/good", "--name", "good", "--no-bind"]), bun("capture-page", ["--url", base + "/odd", "--name", "odd", "--no-bind"]), bun("capture-page", ["--url", base + "/edge", "--name", "edge", "--no-bind"]), bun("capture-page", ["--url", base + "/words", "--name", "words", "--no-bind"])]);
+  check(`the captures: exit 0 (${cap.stderr.slice(0, 200)}${capOdd.stderr.slice(0, 200)})`, [cap, capOdd, capEdge, capWords].every((c) => c.status === 0));
   const spec = readJson("design/capture/good@1280.json") as TreeNodeSpec, odd = readJson("design/capture/odd@1280.json") as TreeNodeSpec;
 
   // the same screen with a difference on one control each (`edited`), every one of them to be found on its own layer
@@ -138,6 +146,23 @@ async function e2e(): Promise<void> {
     odds.run.status === 1 && odds.report?.verdict !== "pass" && [/password field draws a dot/, /list-box <select>.*writes none/, /browser's own label/].every((re) => whys.some((w) => re.test(w))));
   check(`…only that: their boxes and paints are compared, without a difference (${show(odds.report?.deltas)})`, odds.report?.deltas.length === 0 && whys.length === 3);
   check(`…a check box's picture is listed as not checked (${show(odds.report?.unverifiable)})`, (odds.report?.unverifiable ?? []).some((u) => u.field === "picture" || u.field === "asset identity"));
+
+  const edgeSpec = readJson("design/capture/edge@1280.json") as TreeNodeSpec, edgeRoot = written(edgeSpec, "25:");
+  const [edge, words] = await Promise.all([verify("edge", edgeRoot, "/edge", "edge"), verify("words", written(readJson("design/capture/words@1280.json") as TreeNodeSpec, "26:"), "/words", "words")]);
+  check(`both checks ran to the end (exit ${edge.run.status}, ${words.run.status}; ${(edge.run.status === 1 ? "" : edge.run.stderr).slice(0, 400)}${(words.run.status === 1 ? "" : words.run.stderr).slice(0, 400)})`, edge.report !== null && words.report !== null);
+  const e = edge.report, rowsOf = (t: string): { deltas: Row[]; gaps: Row[] } => {
+    const x = walk(edgeRoot).find((n) => n.text === t), f = walk(edgeRoot).find((n) => n.children?.some((c) => c.text === t));
+    const of = (l: Row[] | undefined): Row[] => (l ?? []).filter((d) => d.nodeId === x?.id || d.nodeId === f?.id);
+    return { deltas: of(e?.deltas), gaps: of(e?.fieldsNotMeasured) };
+  };
+  for (const t of ["1234 tabular numbers", "mid  double"]) check(`'${t}' as the page draws it: no difference (${show(rowsOf(t).deltas)}${show(rowsOf(t).gaps)})`, edge.report !== null && rowsOf(t).deltas.length === 0 && rowsOf(t).gaps.length === 0);
+  check(`a text-indent moves the words: a difference in x (${show(rowsOf("Indented").deltas)})`, rowsOf("Indented").deltas.some((d) => /^x /.test(d.field) && Number(d.actual) - Number(d.expected) === 40));
+  check(`a scaled control's words are as large as the page draws them: a difference in width (${show(rowsOf("Scaled field").deltas)})`, rowsOf("Scaled field").deltas.some((d) => /^width/.test(d.field) && Math.abs(Number(d.actual) - 1.5 * 74.6) < 4));
+  check(`a turned control's words are not measured, and it says why (${show(rowsOf("Turned").gaps)})`, rowsOf("Turned").gaps.some((g) => /turned, mirrored or skewed/.test(g.why ?? "")));
+  check(`a text drawn as dots is no text compared as its words (${show(rowsOf("Hidden words").gaps)})`, rowsOf("Hidden words").gaps.some((g) => /draws a dot for each character/.test(g.why ?? "")));
+  check(`a placeholder in a font of its own, captured in the font it is drawn in: no difference (${show(rowsOf("Other font").deltas)}${show(rowsOf("Other font").gaps)})`,
+    edge.report !== null && walk(edgeRoot).some((n) => n.text === "Other font" && n.font?.family !== "Arial") && rowsOf("Other font").deltas.length === 0 && rowsOf("Other font").gaps.length === 0);
+  check(`a page without a control is judged as before: a paragraph whose words say "placeholder" (${show(words.report?.fieldsNotMeasured)})`, words.report?.verdict === "incomplete" && words.report.deltas.length === 0 && words.report.fieldsNotMeasured.length > 0);
 
   // plain verify: a measured file without `controls` keeps the rule that a leaf's box is not its container's
   const set = "design/check-good/verify/good__1280__21_1", m = readJson(set + ".measured.json") as { controls?: unknown };

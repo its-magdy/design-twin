@@ -1734,7 +1734,7 @@ function controlRows(cx: CompareCtx): void {
     else if (c.picture && spec?.assetIdentity) continue; // (listed as that asset)
     else if (c.picture) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "picture", expected: null, why: `what this <${c.tag}> draws itself is a picture in the capture: its box is compared, the picture is not \u2014 check it by eye` });
     else if (typeof c.shows === "string") {
-      if (c.texts.length) continue;
+      if (c.texts.length) continue; // (compared as those layers are)
       cx.fieldsChecked++;
       if (normText(c.shows)) cx.push(of, "text", "high", { want: null, got: c.shows, delta: null }, { note: `the <${c.tag}> shows these words, its layer has no text` });
     }

@@ -62,7 +62,7 @@ import type { ControlRead } from "./probe-control.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough } from "./probe-capture.ts";
 import type { Candidate, CollectOutput, FadeItem, FadesRead, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
-import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText } from "./probe-match.ts";
+import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText, normText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
 import { STYLE_KEYS, normFamily, normWeight, wrappersOf } from "./verify-shared.ts";
 import { isVerifyExpectation } from "./doc-guards.ts";
@@ -634,26 +634,37 @@ function attachNavLog(page: Page): NavLog {
   return log;
 }
 /** The text of a form control's layer, measured as the words the control shows (probe-control.ts): the string and the line it is
- *  drawn on, and for a placeholder the ::placeholder's own colour, size and weight. `frameX`: the frame's left edge. */
-function asShown(node: MeasuredNode, c: ControlRead, frameX: number): void {
+ *  drawn on, and for a placeholder the ::placeholder's own style. `frameX`: the frame's left edge; `asHint`: the expectation
+ *  states it as a placeholder (its layer's name says so). */
+function asShown(node: MeasuredNode, c: ControlRead, frameX: number, asHint: boolean): void {
   const s = node.styles, um: Record<string, string> = node.unmeasured ?? {};
   if (!s) return;
-  const set = (k: "text" | "color" | "textBox" | "fontSize" | "fontWeight", v: JsonValue | undefined, why: string): void => {
+  const set = (k: "text" | "color" | "textBox" | "fontFamily" | "fontSize" | "fontWeight" | "letterSpacing" | "placeholderText" | "placeholderColor", v: JsonValue | undefined, why: string): void => {
     Object.assign(s, { [k]: v ?? null });
     if (v === null || v === undefined) um[k] = why;
     else delete um[k];
   };
   node.textFrom = c.tag;
   const why = c.why ?? "the control shows no words";
-  if (c.placeholder && c.shows !== null) set("text", c.shows.replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim(), why);
+  // (a <textarea> keeps every space, as preformatted text does)
+  if (c.shows === null) set("text", null, why);
+  else if (c.tag === "textarea") set("text", c.shows.trimEnd(), why);
+  else if (c.placeholder) set("text", normText(c.shows), why);
   const b = c.box, x = (v: number): number => Math.round((v - frameX) * 100) / 100;
-  set("textBox", b ? { x: x(b.x), w: b.w, ink: { x: x(b.ink.x), w: b.ink.w }, ...(b.slack ? { slack: b.slack } : {}) } : null, why);
+  set("textBox", b ? { x: x(b.x), w: b.w, ink: { x: x(b.ink.x), w: b.ink.w }, ...(b.slack ? { slack: b.slack } : {}) } : null, c.boxWhy ?? why);
   if (c.placeholder) {
-    const { opacity, fontSize, fontWeight } = c.placeholder, rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(typeof s.placeholderColor === "string" ? s.placeholderColor : "");
-    const faded = rgb && opacity < 1 ? `rgba(${rgb[1]},${rgb[2]},${rgb[3]}, ${Math.round(Number(rgb[4] ?? 1) * opacity * 1000) / 1000})` : s.placeholderColor;
+    const p = c.placeholder, rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(typeof s.placeholderColor === "string" ? s.placeholderColor : "");
+    const faded = rgb && p.opacity < 1 ? `rgba(${rgb[1]},${rgb[2]},${rgb[3]}, ${Math.round(Number(rgb[4] ?? 1) * p.opacity * 1000) / 1000})` : s.placeholderColor;
     set("color", faded, um.placeholderColor ?? "no computed ::placeholder colour");
-    set("fontSize", parseFloat(fontSize) || null, "no computed ::placeholder size");
-    set("fontWeight", fontWeight || null, "no computed ::placeholder weight");
+    set("fontFamily", p.fontFamily || null, "no computed ::placeholder font-family");
+    set("fontSize", parseFloat(p.fontSize) || null, "no computed ::placeholder size");
+    set("fontWeight", parseFloat(p.fontWeight) || null, "no computed ::placeholder weight");
+    set("letterSpacing", parseFloat(p.letterSpacing) || 0, "");
+    if (p.textTransform) s.textTransform = p.textTransform;
+  }
+  if (asHint) {
+    set("placeholderText", s.text, why);
+    set("placeholderColor", s.color, um.color ?? why);
   }
   if (Object.keys(um).length) node.unmeasured = um;
   else delete node.unmeasured;
@@ -791,11 +802,12 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const shown = new Map((o.tags ? await page.evaluate(readControls, { items: o.tags.list }) : []).map((c) => [c.nodeId, c]));
     const controlOf = new Map<string, ControlRead>(), textsIn = new Map<string, string[]>();
     if (shown.size) {
-      const insideOf = (spec: VerifySpec): string => spec.ancestorIds?.[0] ?? spec.frameId ?? frameIn[0]?.nodeId ?? "";
-      for (const { spec } of matches) if (spec.type === "TEXT" && spec.nodeId !== insideOf(spec) && shown.has(insideOf(spec))) textsIn.set(insideOf(spec), [...(textsIn.get(insideOf(spec)) ?? []), spec.nodeId]);
+      // (a component's text may sit deeper in its layer)
+      const insideOf = (spec: VerifySpec): string | undefined => [...(spec.ancestorIds ?? []), spec.frameId ?? frameIn[0]?.nodeId ?? ""].find((id) => id !== spec.nodeId && shown.has(id));
+      for (const { spec } of matches) { const layer = spec.type === "TEXT" ? insideOf(spec) : undefined; if (layer !== undefined) textsIn.set(layer, [...(textsIn.get(layer) ?? []), spec.nodeId]); }
       for (const x of matches) {
         if (x.spec.type !== "TEXT") continue;
-        const own = shown.get(x.spec.nodeId), layer = insideOf(x.spec), of = own ?? (textsIn.get(layer)?.length === 1 ? shown.get(layer) : undefined);
+        const own = shown.get(x.spec.nodeId), layer = insideOf(x.spec) ?? "", of = own ?? (textsIn.get(layer)?.length === 1 ? shown.get(layer) : undefined);
         if (!of) continue;
         if (!own) {
           const path = o.tags?.list.find((t) => t.nodeId === layer)?.path, cand = pool.byTag.get(layer)?.find((c) => c.path === path);
@@ -820,7 +832,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const tailOf = (spec: VerifySpec): Pick<MeasureItem, "tailSpec"> =>
       spec.type === "TEXT" && typeof spec.text === "string" && spec.width !== undefined && !spec.widthFrom && /[^\S \r\n] *$/m.test(spec.text) ? { tailSpec: "box" } : {};
     const item = (spec: VerifySpec, m: Match): MeasureItem =>
-      ({ nodeId: spec.nodeId, path: m.path, isText: spec.type === "TEXT", isPaint: isPaintSpec(spec), isPlaceholder: spec.placeholder === true || controlOf.get(spec.nodeId)?.placeholder !== undefined, sharesWith: m.sharesWith ?? null,
+      ({ nodeId: spec.nodeId, path: m.path, isText: spec.type === "TEXT", isPaint: isPaintSpec(spec), isPlaceholder: controlOf.has(spec.nodeId) ? controlOf.get(spec.nodeId)?.placeholder !== undefined : spec.placeholder === true, sharesWith: m.sharesWith ?? null,
       ...(typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {}), ...(spec.colorOf !== undefined ? { colourOf: spec.colorOf } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: spec.borderWidths } : {}), ...(spec.paintUnder !== undefined ? { layersSpec: true } : {}), ...(spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}),
       ...indentOf(spec), ...tailOf(spec) });
     const frameOf = (spec: VerifySpec): ResolvedFrame | null | undefined => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
@@ -836,7 +848,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const first = group[0];
       if (!first) continue;
       const raw = await page.evaluate(measureElements, measureIn(first.spec, group.map(({ spec, m }) => item(spec, m))));
-      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x); if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
+      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
     }
 
     // how see-through each measured layer is made by what is around it, and the layers without a row themselves (one element each)

@@ -275,6 +275,8 @@ export interface InheritedState { state: DrawnState; why: string; from: string; 
 export interface ExpectContext { path?: string; frame?: Partial<VerifyFrame> | null; inheritedState?: InheritedState; frameId?: string;
   /** the plan declares this node a placeholder (deviations[] field "placeholder") */
   planPlaceholder?: boolean;
+  /** --capture: the text inside a form control's layer (named by its tag: probe-capture.ts) */
+  controlText?: boolean;
   /** how the parent sizes its width (absent = fixed, or no parent) — a fixed-width TEXT in a hug parent sizes it */
   parentWidthMode?: IrNode["widthMode"];
   /** ExpectOptions.capture */
@@ -287,8 +289,8 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   const spec: VerifySpec = { nodeId: n.id, name: n.name, type: n.type, ...ifDefined("path", ctx.path) };
   const notComparable: NotComparable[] = [];
   const skip = (field: string, value: JsonValue, why: string): number => notComparable.push({ nodeId: n.id, name: n.name, field, value, why });
-  // (a captured text is named by its words, which may say "placeholder": the page's control says what it is)
-  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || (!ctx.capture && isPlaceholder(n)));
+  // (a text captured in a form control is named by its words, which may say "placeholder": the page's control says what it is)
+  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || (!ctx.controlText && isPlaceholder(n)));
   const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(ctx.capture ? { capture: true } : {}), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
   expectText(x);
   expectFont(x);
@@ -976,7 +978,7 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   }
   const planPlaceholder = !!n.id && bx.plan.isPlaceholder(n.id);
   const { spec, notComparable: gaps } = expectNode(n, { path: c.path, frame: w.frame, ...ifDefined("inheritedState", inherited), ...ifDefined("frameId", w.frameId),
-    ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode), ...(bx.capture ? { capture: true } : {}) });
+    ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode), ...(bx.capture ? { capture: true, controlText: /^(input|select|textarea)(#|$)/.test(c.parent?.name ?? "") } : {}) });
   spec.ancestorIds = ancestorIds;
   if (n.absolute) spec.absolute = true;
   const par = c.parent;
