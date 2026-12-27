@@ -1150,11 +1150,21 @@ export function walkCapture(input: WalkInput): WalkOutput {
       left = column.x;
       right = column.x + column.w;
     }
+    if (!flex && !grid) {
+      floats = floats || everything(document).filter((f) => { const v = getComputedStyle(f).getPropertyValue("float").trim(); return v !== "" && v !== "none"; });
+      for (const f of floats) {
+        const o = marginBox(f);
+        if (o && o.top < rect.y + rect.h && o.bottom > rect.y && !f.contains(e)) {
+          beside(f, 0, false);
+          if (o.right > from0 && o.left < to0) floated(o.top <= rect.y + 1 && o.bottom >= rect.y + rect.h - 1 && /^(none|)$/.test(getComputedStyle(f).getPropertyValue("shape-outside").trim()));
+        }
+      }
+    }
     // a pseudo-element cannot be measured: on its side the room ends at the text
     for (const pseudo of ["::before", "::after"]) {
       const p = getComputedStyle(b, pseudo), side = p.getPropertyValue("float").trim();
       if (/^(none|normal|)$/.test(p.getPropertyValue("content").trim()) || p.getPropertyValue("display").trim() === "none" || /absolute|fixed/.test(p.getPropertyValue("position"))) continue;
-      // but a float before the text has its size in its style
+      // but a float before the text has its size in its style, and stands beside the floats already there
       if (!flex && !grid && pseudo === "::before" && /left|right|inline/.test(side)) {
         const all = (kind: "width" | "height", a: string, z: string): number => [a, z].reduce((n, k) => n + px(p, "margin-" + k) + (p.getPropertyValue("box-sizing").trim() === "border-box" ? 0 : px(p, "padding-" + k) + px(p, "border-" + k + "-width")), px(p, kind));
         const w = all("width", "left", "right"), h = all("height", "top", "bottom"), onLeft = side === "left" || side === (rtl ? "inline-end" : "inline-start");
@@ -1170,16 +1180,6 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const first = (pseudo === "::before") !== rtl !== (across && /reverse/.test(get("flex-direction")));
       if (across || grid ? first : /left|inline-start/.test(side)) left = Math.max(left, rect.x);
       else if (across || grid || side !== "none") right = Math.min(right, end);
-    }
-    if (!flex && !grid) {
-      floats = floats || everything(document).filter((f) => { const v = getComputedStyle(f).getPropertyValue("float").trim(); return v !== "" && v !== "none"; });
-      for (const f of floats) {
-        const o = marginBox(f);
-        if (o && o.top < rect.y + rect.h && o.bottom > rect.y && !f.contains(e)) {
-          beside(f, 0, false);
-          if (o.right > from0 && o.left < to0) floated(o.top <= rect.y + 1 && o.bottom >= rect.y + rect.h - 1 && /^(none|)$/.test(getComputedStyle(f).getPropertyValue("shape-outside").trim()));
-        }
-      }
     }
     if (before) {
       const line = before.map((o) => o.rect).filter((o) => o.y + o.h > rect.y + 1);

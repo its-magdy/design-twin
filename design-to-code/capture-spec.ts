@@ -596,13 +596,14 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     return { x: wide.x, y: down ? lines.y : box.y, w: across ? Math.max(Math.ceil(lines.w), wide.w) : box.w, h: down ? lines.h : box.h };
   };
   /** The box of an element that is written as a TEXT, not a frame: it shows its text only, from its own top (beside a float, in
-   *  the width that leaves it). null: it is a frame. */
-  const textBox = (el: CapEl): CapRect | null => {
+   *  the width that leaves it; not in an auto-layout, where a TEXT has no place of its own). null: it is a frame. */
+  const textBox = (el: CapEl, inFlex: boolean): CapRect | null => {
     if (el.text === null || hasLook(el) || padded(el) || el.media) return null;
     const lines = linesBox(el.text, el.rect);
-    return lines === el.rect || (el.text.room?.float && lines.y === el.rect.y && lines.h === el.rect.h) ? lines : el.display === "inline" ? el.rect : null;
+    return lines === el.rect || (!inFlex && el.text.room?.float && lines.y === el.rect.y && lines.h === el.rect.h) ? lines : el.display === "inline" ? el.rect : null;
   };
-  const asText = (el: CapEl): boolean => textBox(el) !== null;
+  /** …of an auto-layout's child. */
+  const asText = (el: CapEl): boolean => textBox(el, true) !== null;
 
   /** The box an auto-layout lays its children in: inside its padding, and its border when `strokesIn`. */
   const innerOf = (el: CapEl, l: TreeLayout, strokesIn: boolean): CapRect => {
@@ -712,7 +713,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       return { name: el.name, box: { w: r2(Math.max(0.01, el.rect.w)), h: r2(Math.max(0.01, el.rect.h)) }, children: [n] };
     }
     // text only, and nothing a frame must keep: the element is its TEXT
-    const alone = parent ? textBox(el) : null;
+    const alone = parent ? textBox(el, inFlex) : null;
     if (parent && alone && el.text) {
       // a flex item wider than its text keeps its width: the flow after it depends on it (in a wrapping row even one its
       // text fills: a fraction more would send the row's last item to the next line)

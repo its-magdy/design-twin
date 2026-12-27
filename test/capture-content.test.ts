@@ -551,6 +551,7 @@ async function cases(browser: Browser): Promise<void> {
         ["…its first line indented", "", float("right") + p("text-indent:30px"), 0, 235],
         ["…its spaces and line breaks kept", "", float("right") + p("white-space:pre-wrap", "Two  words\n" + T), 0, 235],
         ["…beside its own pseudo-element's float", "", pseudo + p("", T, "pf"), 0, 240],
+        ["…and a real one on its side", "", float("right", 60) + pseudo + p("", T, "pf"), 0, 175],
         // the opposite: no float beside it, or beside some of its lines only
         ["a paragraph with no float", "", p(), 0, 300],
         ["…with a clearfix", "", pseudo + p("", T, "cf"), 0, 300],
@@ -593,6 +594,11 @@ async function cases(browser: Browser): Promise<void> {
       const left = await capture(`<section style="width:300px">${float("right")}${p("", "One line")}${p("", "Two<br>lines")}</section>`);
       check("one line at the left beside a float hugs; lines of its own breaks keep the paragraph's box", text(left, "One line")?.n.autoResize === "width_and_height" && near(text(left, "Two\nlines")?.n.box?.w, 300, 0.6));
       check("a paragraph beside a float is one TEXT, no frame around it", text(await capture(`<section style="width:300px">${float("right")}${p()}<div>Next</div></section>`), T)?.up?.n.name === "section");
+      // in an auto-layout a TEXT has no x of its own: the paragraph stays a frame, its text beside its own float
+      for (const [what, style, w] of [["column", "display:flex;flex-direction:column", 225], ["row", "display:flex", 225], ["grid", "display:grid;grid-template-columns:300px", 225]] as const) {
+        const g = text(await capture(`<style>.lf::before{content:"";float:left;width:20%;height:900px;margin-right:5%}</style><section style="width:300px;${style}">${p("flex:1", T, "lf")}</section>`), T);
+        check(`a paragraph with its own float at the left in a ${what} keeps its place (${JSON.stringify([g?.n.x, g?.n.box?.w])})`, g?.up?.n.name !== "section" && near(g?.n.x, 75, 0.6) && near(g?.n.box?.w, w, 0.6));
+      }
       for (const how of ["balance", "pretty"]) {
         const w = all(await capture(`<section style="width:300px">${float("right")}${p("text-wrap:" + how)}</section>`)).find((q) => q.n.text === T)?.n.box?.w ?? 999;
         check(`lines the page does not fill (${how}) keep off the float too (${w})`, w <= 235.6 && w > 120);

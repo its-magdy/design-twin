@@ -1767,6 +1767,19 @@ function walkCapture(input) {
       left = column.x;
       right = column.x + column.w;
     }
+    if (!flex && !grid) {
+      floats = floats || everything(document).filter((f) => {
+        const v = getComputedStyle(f).getPropertyValue("float").trim();
+        return v !== "" && v !== "none";
+      });
+      for (const f of floats) {
+        const o = marginBox(f);
+        if (o && o.top < rect.y + rect.h && o.bottom > rect.y && !f.contains(e)) {
+          beside(f, 0, false);
+          if (o.right > from0 && o.left < to0) floated(o.top <= rect.y + 1 && o.bottom >= rect.y + rect.h - 1 && /^(none|)$/.test(getComputedStyle(f).getPropertyValue("shape-outside").trim()));
+        }
+      }
+    }
     for (const pseudo of ["::before", "::after"]) {
       const p = getComputedStyle(b, pseudo), side = p.getPropertyValue("float").trim();
       if (/^(none|normal|)$/.test(p.getPropertyValue("content").trim()) || p.getPropertyValue("display").trim() === "none" || /absolute|fixed/.test(p.getPropertyValue("position"))) continue;
@@ -1785,19 +1798,6 @@ function walkCapture(input) {
       const first = pseudo === "::before" !== rtl !== (across && /reverse/.test(get("flex-direction")));
       if (across || grid ? first : /left|inline-start/.test(side)) left = Math.max(left, rect.x);
       else if (across || grid || side !== "none") right = Math.min(right, end);
-    }
-    if (!flex && !grid) {
-      floats = floats || everything(document).filter((f) => {
-        const v = getComputedStyle(f).getPropertyValue("float").trim();
-        return v !== "" && v !== "none";
-      });
-      for (const f of floats) {
-        const o = marginBox(f);
-        if (o && o.top < rect.y + rect.h && o.bottom > rect.y && !f.contains(e)) {
-          beside(f, 0, false);
-          if (o.right > from0 && o.left < to0) floated(o.top <= rect.y + 1 && o.bottom >= rect.y + rect.h - 1 && /^(none|)$/.test(getComputedStyle(f).getPropertyValue("shape-outside").trim()));
-        }
-      }
     }
     if (before) {
       const line = before.map((o) => o.rect).filter((o) => o.y + o.h > rect.y + 1);
@@ -6470,12 +6470,12 @@ function captureSpec(doc) {
     const wide = across ? roomy(t, lines) : box;
     return { x: wide.x, y: down ? lines.y : box.y, w: across ? Math.max(Math.ceil(lines.w), wide.w) : box.w, h: down ? lines.h : box.h };
   };
-  const textBox = (el) => {
+  const textBox = (el, inFlex) => {
     if (el.text === null || hasLook(el) || padded(el) || el.media) return null;
     const lines = linesBox(el.text, el.rect);
-    return lines === el.rect || el.text.room?.float && lines.y === el.rect.y && lines.h === el.rect.h ? lines : el.display === "inline" ? el.rect : null;
+    return lines === el.rect || !inFlex && el.text.room?.float && lines.y === el.rect.y && lines.h === el.rect.h ? lines : el.display === "inline" ? el.rect : null;
   };
-  const asText = (el) => textBox(el) !== null;
+  const asText = (el) => textBox(el, true) !== null;
   const innerOf = (el, l, strokesIn) => {
     const [pt = 0, pr = 0, pb = 0, pl = 0] = l.padding || [];
     const b = strokesIn && el.border ? el.border.widths : [0, 0, 0, 0];
@@ -6576,7 +6576,7 @@ function captureSpec(doc) {
       stats.frames++;
       return { name: el.name, box: { w: r2(Math.max(0.01, el.rect.w)), h: r2(Math.max(0.01, el.rect.h)) }, children: [n2] };
     }
-    const alone = parent ? textBox(el) : null;
+    const alone = parent ? textBox(el, inFlex) : null;
     if (parent && alone && el.text) {
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
       const n2 = textNode(el.text, alone, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2, false, inFlex && pf !== null && pf.wrap);
