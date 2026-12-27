@@ -93,7 +93,8 @@ properties of a mapped component. A list box is a frame with a frame per option 
 labels; the options it is scrolled past are counted as skipped. The browser's word on a submit or reset button without a value
 is read over CDP from its own shadow tree. A select's arrow is read off two pictures of the select, one with the arrow black
 and one with it white: what differs is its shape, painted in the select's colour as a picture 4 times its size, in a
-layer named `arrow` at which the select's words stop (`capture-control.ts`). The pure converter (`capture-spec.ts`)
+layer named `arrow` at which the select's words stop (`capture-control.ts`). A control's words that just fill their box (a
+button as wide as its label) get 2 px more, as Figma can need up to a pixel more than the browser and would wrap the last letters away. The pure converter (`capture-spec.ts`)
 maps flex to auto-layout (a reversed direction reverses the children, stretch and grow become `alignSelf` and
 `grow`), a grid of one column or one row to a column or a row and one of several columns to a wrapping row of
 fixed-width cells (an irregular grid keeps its children's positions, noted); every such auto-layout is checked

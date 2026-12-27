@@ -1506,6 +1506,22 @@ export function lookKey(_: null): string | null {
   return s.getPropertyValue("background-color") + "|" + s.getPropertyValue("border-top-color");
 }
 
+/** In the page: how wide each of these controls' words are on one line, px as drawn, by path (one that is gone: left out).
+ *  SELF-CONTAINED. */
+export function controlWidths(rows: Array<{ path: string; text: string; placeholder: boolean }>): Array<[string, number]> {
+  const pen = document.createElement("canvas").getContext("2d");
+  return !pen ? [] : rows.flatMap((row): Array<[string, number]> => {
+    const el = window.__dt.find(row.path);
+    if (!el) return [];
+    const s = getComputedStyle(el, row.placeholder ? "::placeholder" : null), get = (p: string): string => s.getPropertyValue(p).trim();
+    pen.font = ["font-style", "font-weight", "font-size", "font-family"].map(get).join(" ");
+    pen.letterSpacing = /px$/.test(get("letter-spacing")) ? get("letter-spacing") : "0px";
+    pen.wordSpacing = /px$/.test(get("word-spacing")) ? get("word-spacing") : "0px";
+    const how = get("text-transform"), text = how === "uppercase" ? row.text.toUpperCase() : how === "lowercase" ? row.text.toLowerCase() : how === "capitalize" ? row.text.replace(/(^|\s)(\p{L})/gu, (_m, a: string, b: string) => a + b.toUpperCase()) : row.text;
+    return [[row.path, pen.measureText(text).width * (el.currentCSSZoom || 1)]];
+  });
+}
+
 /** In the page: paint a <select>'s own words in nothing and its arrow in `color` (null: put its style back), for the two
  *  pictures its arrow is read from (capture-control.ts). Its box on the page and the zoom it is drawn at; null when it is
  *  gone. SELF-CONTAINED. */

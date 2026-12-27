@@ -86,6 +86,8 @@ export interface CapText {
   /** a form control's value or placeholder: drawn centred in its content box, cut off at its end; "lines" (a textarea): from
    *  the top, its line breaks kept */
   control?: boolean | "lines";
+  /** a control's: how wide its words are on one line, px (absent: not known) */
+  width?: number | undefined;
   /** cut off with an ellipsis after this many lines (text-overflow, line-clamp) */
   cut?: number;
   /** a list item's marker, drawn beside the flow */
@@ -218,6 +220,8 @@ const isEl = (n: CapEl | CapText): n is CapEl => n.kind === "el";
 /** Out of its parent's flow: an absolute or fixed element, a list marker. */
 const outOfFlow = (n: CapEl | CapText): boolean => (isEl(n) ? /absolute|fixed/.test(n.position) : n.marker === true);
 
+/** What the words of a control get over their own width when they just fill their box, px. */
+const CONTROL_SPARE = 2;
 /** A CSS colour as a hex the tree spec takes (#rrggbb, #rrggbbaa); null when it is transparent or unreadable. */
 export function hexOf(css: string | null): string | null {
   if (css === null) return null;
@@ -365,7 +369,11 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, box.h)) };
       // a textarea's lines run from its top, cut off by its frame
       if (t.control !== "lines") { n.font = { ...n.font, valign: "center" }; n.truncate = true; }
-      if (origin) { n.x = r2(box.x - origin.x); n.y = r2(box.y - origin.y); }
+      // words that just fill their box (a button as wide as its label): Figma can need up to a px more for them and would wrap
+      // the last letters away (seen live: "Sub" for "Submit"). The room goes to the side text-align leaves open, on both when centred
+      const free = t.width === undefined || t.control === "lines" ? Infinity : box.w - t.width, room = free > -0.5 && free < CONTROL_SPARE ? CONTROL_SPARE : 0, side = alignOf(t.font);
+      if (room) n.box.w = r2(box.w + room);
+      if (origin) { n.x = r2(box.x - (side === "right" ? room : side === "center" ? room / 2 : 0) - origin.x); n.y = r2(box.y - origin.y); }
       return n;
     }
     if (t.cut !== undefined) {

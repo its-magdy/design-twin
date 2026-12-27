@@ -206,6 +206,8 @@ async function e2e(): Promise<void> {
   check(`nothing is counted as dropped (${JSON.stringify(report528.widths[0]?.dropped)})`, Object.keys(report528.widths[0]?.dropped ?? { none: 1 }).length === 0);
   const unread = readJson("design/capture/unread.capture.json") as typeof report528;
   check(`an arrow that cannot be read is counted as dropped (${JSON.stringify(unread.widths[0]?.dropped)})`, same(unread.widths[0]?.dropped["select-arrow"], { count: 1, samples: ["html > body:nth-child(2) > main:nth-child(1) > select:nth-child(1)"] }));
+  const label = one("Submit"), wide = nodesOf(spec).find((n) => n.text === "Save");
+  check(`the words of a button as wide as its label get a little room, on both sides; those with room keep their box (${JSON.stringify([label?.x, label?.box, wide?.x, wide?.box])})`, (label?.box?.w ?? 0) > 42.5 && (label?.x ?? 9) < 8 && (label?.x ?? 0) > 6 && wide?.box?.w === 214 && wide.x === 13);
   const reviewSpec = readJson("design/capture/review@1280.json") as TreeNodeSpec, rev = nodesOf(reviewSpec), arrowIn_ = (t: string): TreeNodeSpec | undefined => rev.find((n) => n.children?.some((c) => c.text === t))?.children?.find((c) => c.name === "arrow");
   const padded = rev.find((n) => n.text === "Padded"), mid = rev.find((n) => n.text === "Mid");
   check(`a group's label is where its padding and text-align put it (${JSON.stringify([padded, mid])})`, padded?.x === 32 && padded.y === 14 && Math.abs((mid?.x ?? 0) + (mid?.box?.w ?? 0) / 2 - 99) < 1);

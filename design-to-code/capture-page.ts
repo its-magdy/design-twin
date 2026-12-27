@@ -29,7 +29,7 @@ import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page } from "playwright";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlaywright } from "./probe-browser.ts";
-import { eagerImages, hideChildren, scrollThrough, showAlone, untouchedButtons, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
+import { controlWidths, eagerImages, hideChildren, scrollThrough, showAlone, untouchedButtons, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
@@ -514,6 +514,9 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const runs = st.parts.map((p) => { const font = p.font === undefined ? undefined : fonts[p.font]; return { text: p.text, ...(font ? { font } : {}) }; });
       return { font: own, runs, ...(st.box ? { box: st.box } : {}), ...(t.mixed || flat ? { mixed: true as const } : {}) };
     };
+    // how wide the words of each control are: a button is as wide as its own, and Figma can need a little more
+    const oneLine = els.filter((e) => e.control && !e.control.multiline && !e.component), lineOf = (e: WalkEl): string => (e.control?.text ?? "").replace(/\s+/g, " ").trim();
+    const wordWidths = new Map(oneLine.length ? await within(page.evaluate(controlWidths, oneLine.map((e) => ({ path: e.path, text: lineOf(e), placeholder: e.control?.placeholder === true }))), deadline, `measuring the words of the page's controls (${o.timeout} ms)`) : []);
     // the arrows the browser draws on selects: one is read for each kind of select (its size, border, zoom…), in any colour
     const arrows = new Map<string, ArrowShape>(), missed = new Map<string, number>();
     // (two pictures each: at most half of the time left goes to them, so that a page with many still lands)
@@ -600,7 +603,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}) };
         if (!el.text.text) el.text = null;
       }
-      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };
+      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(wordWidths.has(e.path) ? { width: wordWidths.get(e.path) } : {}) };
       if (e.arrow !== undefined) { const arrow = await arrowOf(e, str(s.color)); if (arrow) el.arrow = arrow; else el.dropped.push("select-arrow"); }
       // what the element draws itself: an <img> as the page loaded it (else a screenshot), anything else a screenshot
       if (e.media) {

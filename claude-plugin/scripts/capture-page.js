@@ -2104,6 +2104,19 @@ function lookKey(_) {
   const s = getComputedStyle(b);
   return s.getPropertyValue("background-color") + "|" + s.getPropertyValue("border-top-color");
 }
+function controlWidths(rows) {
+  const pen = document.createElement("canvas").getContext("2d");
+  return !pen ? [] : rows.flatMap((row) => {
+    const el = window.__dt.find(row.path);
+    if (!el) return [];
+    const s = getComputedStyle(el, row.placeholder ? "::placeholder" : null), get = (p) => s.getPropertyValue(p).trim();
+    pen.font = ["font-style", "font-weight", "font-size", "font-family"].map(get).join(" ");
+    pen.letterSpacing = /px$/.test(get("letter-spacing")) ? get("letter-spacing") : "0px";
+    pen.wordSpacing = /px$/.test(get("word-spacing")) ? get("word-spacing") : "0px";
+    const how = get("text-transform"), text = how === "uppercase" ? row.text.toUpperCase() : how === "lowercase" ? row.text.toLowerCase() : how === "capitalize" ? row.text.replace(/(^|\s)(\p{L})/gu, (_m, a, b) => a + b.toUpperCase()) : row.text;
+    return [[row.path, pen.measureText(text).width * (el.currentCSSZoom || 1)]];
+  });
+}
 function paintArrow(arg) {
   const el = window.__dt.find(arg.path);
   if (!el) return null;
@@ -6317,6 +6330,7 @@ var near = (a, b, tol = 1) => Math.abs(a - b) <= tol;
 var sameBox = (a, b) => near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
 var isEl = (n) => n.kind === "el";
 var outOfFlow = (n) => isEl(n) ? /absolute|fixed/.test(n.position) : n.marker === true;
+var CONTROL_SPARE = 2;
 function hexOf(css) {
   if (css === null) return null;
   const c = parseCssColor(css);
@@ -6436,8 +6450,10 @@ function captureSpec(doc) {
         n.font = { ...n.font, valign: "center" };
         n.truncate = true;
       }
+      const free = t.width === void 0 || t.control === "lines" ? Infinity : box.w - t.width, room = free > -0.5 && free < CONTROL_SPARE ? CONTROL_SPARE : 0, side = alignOf(t.font);
+      if (room) n.box.w = r2(box.w + room);
       if (origin) {
-        n.x = r2(box.x - origin.x);
+        n.x = r2(box.x - (side === "right" ? room : side === "center" ? room / 2 : 0) - origin.x);
         n.y = r2(box.y - origin.y);
       }
       return n;
@@ -8389,6 +8405,8 @@ async function captureWidth(browser, width, o) {
       });
       return { font: own2, runs, ...st.box ? { box: st.box } : {}, ...t.mixed || flat ? { mixed: true } : {} };
     };
+    const oneLine = els.filter((e) => e.control && !e.control.multiline && !e.component), lineOf = (e) => (e.control?.text ?? "").replace(/\s+/g, " ").trim();
+    const wordWidths = new Map(oneLine.length ? await within(page.evaluate(controlWidths, oneLine.map((e) => ({ path: e.path, text: lineOf(e), placeholder: e.control?.placeholder === true }))), deadline, `measuring the words of the page's controls (${o.timeout} ms)`) : []);
     const arrows = /* @__PURE__ */ new Map(), missed = /* @__PURE__ */ new Map();
     const arrowsEnd = Date.now() + Math.max(0, deadline - Date.now()) / 2;
     let unreadArrows = 0;
@@ -8498,7 +8516,7 @@ async function captureWidth(browser, width, o) {
         el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...e.text.unwrapped ? { unwrapped: true } : {}, ...e.text.room ? { room: e.text.room } : {}, font: fontOf2(e), ...styled(e.text, e, text), ...e.text.cut !== void 0 ? { cut: e.text.cut } : {} };
         if (!el.text.text) el.text = null;
       }
-      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };
+      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...wordWidths.has(e.path) ? { width: wordWidths.get(e.path) } : {} };
       if (e.arrow !== void 0) {
         const arrow = await arrowOf(e, str2(s.color));
         if (arrow) el.arrow = arrow;

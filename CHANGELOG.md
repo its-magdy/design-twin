@@ -280,6 +280,8 @@ list of merged PRs.
   stop at. Before, all four were missing in Figma and the report did not say so. The options a list box is scrolled past are
   counted as skipped; a label or an arrow that cannot be read is counted as dropped. `capture-page --verify` compares the
   dots, options and labels with the page.
+- A captured button (`<input type="submit">`, `button` or `reset`) as wide as its label shows the whole label in Figma. Its
+  text box was as narrow as the browser's, a little less than Figma needs, so "Save" could show as "Sav".
 - What a field hides never leaves the page. A field that shows dots by CSS (`-webkit-text-security`) was captured with its
   real characters, a password passed as a property to a mapped component went into the instance, and a verify report could
   hold a password in an element's selector or an accessibility snapshot. All of them now have dots.
