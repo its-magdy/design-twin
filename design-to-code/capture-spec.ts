@@ -74,7 +74,7 @@ export interface CapText {
   unwrapped?: true;
   /** where across the page its lines could run, when the page wrapped them (absent: not known). `float`: a float beside them
    *  takes part of their block's width; an element's one line has a room too, then */
-  room?: { x: number; w: number; float?: true };
+  room?: { x: number; w: number; float?: "some" | "all" };
   font: CapFont;
   /** its characters by font, in order, when inline children are styled otherwise (`font` absent: the text's own) */
   runs?: Array<{ text: string; font?: CapFont }>;
@@ -589,14 +589,20 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     const down = Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5;
     const align = t.lines > 1 && t.cut === undefined ? alignOf(t.font) : null;
     const off = align === null ? 0 : align === "center" ? lines.x + lines.w / 2 - box.x - box.w / 2 : align === "right" ? lines.x + lines.w - box.x - box.w : lines.x - box.x;
-    const floated = t.room?.float === true && t.cut === undefined && (t.room.x > box.x + 0.5 || t.room.x + t.room.w < box.x + box.w - 0.5);
+    const floated = t.room?.float !== undefined && t.cut === undefined && (t.room.x > box.x + 0.5 || t.room.x + t.room.w < box.x + box.w - 0.5);
     const across = floated || (Math.abs(off) > 1.5 && lines.w < box.w - 1.5);
     if (!down && !across) return box;
     const wide = across ? roomy(t, lines) : box;
     return { x: wide.x, y: down ? lines.y : box.y, w: across ? Math.max(Math.ceil(lines.w), wide.w) : box.w, h: down ? lines.h : box.h };
   };
-  /** It is written as a TEXT, not a frame (nodeOf's test): it shows its text only, from its own top. */
-  const asText = (el: CapEl): boolean => el.text !== null && !hasLook(el) && !padded(el) && !el.media && (el.display === "inline" || linesBox(el.text, el.rect) === el.rect);
+  /** The box of an element that is written as a TEXT, not a frame: it shows its text only, from its own top (beside a float, in
+   *  the width that leaves it). null: it is a frame. */
+  const textBox = (el: CapEl): CapRect | null => {
+    if (el.text === null || hasLook(el) || padded(el) || el.media) return null;
+    const lines = linesBox(el.text, el.rect);
+    return lines === el.rect || (el.text.room?.float && lines.y === el.rect.y && lines.h === el.rect.h) ? lines : el.display === "inline" ? el.rect : null;
+  };
+  const asText = (el: CapEl): boolean => textBox(el) !== null;
 
   /** The box an auto-layout lays its children in: inside its padding, and its border when `strokesIn`. */
   const innerOf = (el: CapEl, l: TreeLayout, strokesIn: boolean): CapRect => {
@@ -706,11 +712,12 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       return { name: el.name, box: { w: r2(Math.max(0.01, el.rect.w)), h: r2(Math.max(0.01, el.rect.h)) }, children: [n] };
     }
     // text only, and nothing a frame must keep: the element is its TEXT
-    if (parent && asText(el) && el.text) {
+    const alone = parent ? textBox(el) : null;
+    if (parent && alone && el.text) {
       // a flex item wider than its text keeps its width: the flow after it depends on it (in a wrapping row even one its
       // text fills: a fraction more would send the row's last item to the next line)
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
-      const n = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at, false, inFlex && pf !== null && pf.wrap);
+      const n = textNode(el.text, alone, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at, false, inFlex && pf !== null && pf.wrap);
       pagePaths.set(n, at);
       if (el.opacity < 1) n.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at);

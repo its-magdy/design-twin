@@ -102,7 +102,7 @@ and text beside blocks to a TEXT per run (two when it starts beside an inline ic
 wraps below it), a single line to a TEXT that hugs it (or keeps its box's width: aligned in a wider box, stretched or
 grown), several lines to their box's width (text beside blocks or an icon: the width the page wraps it in, less a float or a
 flex or grid neighbour beside it, not that of its widest line; a paragraph beside a float the same, on one line too when
-text-align places it, while one that goes on below the float keeps its box's width; a quarter of a pixel more where a line comes
+text-align places it, while one that goes on below the float, or beside a moved one, keeps its box's width; a quarter of a pixel more where a line comes
 within a pixel of filling it, half where one fills it exactly, as Figma can need a little more than the browser for the
 same line; its widest line's where the page does not fill its lines, `text-wrap:
 balance` or columns), except that lines which come only from line breaks hug a box they fill (Figma

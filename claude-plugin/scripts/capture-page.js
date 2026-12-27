@@ -1490,7 +1490,7 @@ function walkCapture(input) {
         const box = rangeBox(nodes, cs, start);
         if (box) {
           const cutAt = cutAfter(e);
-          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null) : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(e, nodes, cs, box.rect) : null };
+          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null, true) : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(e, nodes, cs, box.rect) : null };
           el.text = { rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...stylesOf(e, nodes, cs, drawn === null ? null : start, null, shown), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
@@ -1664,18 +1664,20 @@ function walkCapture(input) {
     if (!done || words <= 400) wordEnds();
     return { less, right, all: words <= 400 };
   };
-  const roomed = (e, nodes, style, start, to, rect, before) => {
+  const roomed = (e, nodes, style, start, to, rect, before, whole = false) => {
     const lines = filled(nodes, style, start, to, before !== null);
     const w = r22(lines.right + scrollX - rect.x);
     const drawn = dt.whiteSpace(style).spaces && lines.all && w > 0 && w < rect.w ? { ...rect, w } : rect;
-    const room = roomOf(e, nodes, drawn, before);
-    return room && lines.less > room.w - 0.5 ? { rect: drawn, room } : { rect };
+    const room = roomOf(e, nodes, drawn, before, whole);
+    return room && (lines.less > room.w - 0.5 || whole && room.float === "all") ? { rect: drawn, room } : { rect };
   };
   const besideFloat = (e, nodes, style, rect) => {
     const align = style.getPropertyValue("text-align").trim();
     if (!/center|right|end/.test(align) && !(align === "start" && style.getPropertyValue("direction").trim() === "rtl")) return null;
     const room = roomOf(e, nodes, rect, null);
-    return room?.float ? room : null;
+    if (!room?.float) return null;
+    const before = rect.x - room.x, after = room.x + room.w - rect.x - rect.w;
+    return Math.abs(/center/.test(align) ? before - after : Math.min(before, after)) <= 1.5 ? room : null;
   };
   const everything = (root2) => Array.from(root2.querySelectorAll("*")).flatMap((e) => e.shadowRoot ? [e, ...everything(e.shadowRoot)] : [e]);
   const taken = /* @__PURE__ */ new Map();
@@ -1695,7 +1697,7 @@ function walkCapture(input) {
     return box;
   };
   let floats = null;
-  const roomOf = (e, text, rect, before) => {
+  const roomOf = (e, text, rect, before, whole = false) => {
     let b = e, s = getComputedStyle(e);
     while (/^(inline|contents)$/.test(s.getPropertyValue("display").trim())) {
       const up = b.assignedSlot || b.parentElement || b.getRootNode?.()?.host;
@@ -1706,13 +1708,17 @@ function walkCapture(input) {
     const get = (p) => s.getPropertyValue(p).trim();
     const display = get("display"), rtl = get("direction") === "rtl";
     if (/^(vertical|sideways)/.test(get("writing-mode")) || !/^(auto|)$/.test(get("column-count")) || !/^(auto|)$/.test(get("column-width"))) return null;
-    if (/balance|pretty/.test(get("text-wrap-style") + " " + get("text-wrap")) || b.getClientRects().length !== 1) return null;
+    const even = /balance|pretty/.test(get("text-wrap-style") + " " + get("text-wrap"));
+    if (even && !whole || b.getClientRects().length !== 1) return null;
     const r = b.getBoundingClientRect(), bl = px(s, "border-left-width"), br = px(s, "border-right-width");
     const rest = r.width - bl - br - b.clientWidth, bar = rest > 1 ? rest : 0;
     if (rest < -1 || bar && !/auto|scroll/.test(get("overflow-y"))) return null;
     let left = r.left + scrollX + bl + px(s, "padding-left") + (rtl ? bar : 0), right = r.right + scrollX - br - px(s, "padding-right") - (rtl ? 0 : bar);
     const end = rect.x + rect.w, from0 = left, to0 = right;
-    let known2 = true, float = false;
+    let known2 = true, float;
+    const floated = (every) => {
+      float = every && float !== "some" ? "all" : "some";
+    };
     const beside = (el, gap, everyLine) => {
       const o = marginBox(el);
       if (!o || !everyLine && (o.top >= rect.y + rect.h - 0.5 || o.bottom <= rect.y + 0.5)) return;
@@ -1764,10 +1770,21 @@ function walkCapture(input) {
     for (const pseudo of ["::before", "::after"]) {
       const p = getComputedStyle(b, pseudo), side = p.getPropertyValue("float").trim();
       if (/^(none|normal|)$/.test(p.getPropertyValue("content").trim()) || p.getPropertyValue("display").trim() === "none" || /absolute|fixed/.test(p.getPropertyValue("position"))) continue;
+      if (!flex && !grid && pseudo === "::before" && /left|right|inline/.test(side)) {
+        const all = (kind, a, z) => [a, z].reduce((n, k) => n + px(p, "margin-" + k) + (p.getPropertyValue("box-sizing").trim() === "border-box" ? 0 : px(p, "padding-" + k) + px(p, "border-" + k + "-width")), px(p, kind));
+        const w = all("width", "left", "right"), h = all("height", "top", "bottom"), onLeft = side === "left" || side === (rtl ? "inline-end" : "inline-start");
+        if (w <= 0.5 || h <= 0.5) continue;
+        const from = onLeft ? left + w : left, to = onLeft ? right : right - w;
+        if (rect.x >= from - 1 && end <= to + 1) {
+          left = from;
+          right = to;
+          floated(r.top + scrollY + px(s, "border-top-width") + px(s, "padding-top") + h >= rect.y + rect.h - 1);
+          continue;
+        }
+      }
       const first = pseudo === "::before" !== rtl !== (across && /reverse/.test(get("flex-direction")));
       if (across || grid ? first : /left|inline-start/.test(side)) left = Math.max(left, rect.x);
       else if (across || grid || side !== "none") right = Math.min(right, end);
-      if (!flex && !grid && !/^(none|)$/.test(side)) float = true;
     }
     if (!flex && !grid) {
       floats = floats || everything(document).filter((f) => {
@@ -1778,7 +1795,7 @@ function walkCapture(input) {
         const o = marginBox(f);
         if (o && o.top < rect.y + rect.h && o.bottom > rect.y && !f.contains(e)) {
           beside(f, 0, false);
-          if (o.right > from0 && o.left < to0) float = true;
+          if (o.right > from0 && o.left < to0) floated(o.top <= rect.y + 1 && o.bottom >= rect.y + rect.h - 1 && /^(none|)$/.test(getComputedStyle(f).getPropertyValue("shape-outside").trim()));
         }
       }
     }
@@ -1787,7 +1804,9 @@ function walkCapture(input) {
       if (rtl) right = Math.min(right, end + Math.max(0, right - Math.max(end, ...line.map((o) => o.x + o.w))));
       else left = Math.max(left, rect.x - Math.max(0, Math.min(rect.x, ...line.map((o) => o.x)) - left));
     }
-    return known2 && rect.x >= left - 1 && end <= right + 1 ? { x: r22(left), w: r22(right - left), ...float ? { float: true } : {} } : null;
+    if (!known2 || rect.x < left - 1 || end > right + 1) return null;
+    if (even) return float === "all" ? { x: rect.x, w: rect.w, float } : null;
+    return { x: r22(left), w: r22(right - left), ...float ? { float } : {} };
   };
   const kids = (e, into) => {
     let run = [];
@@ -6445,13 +6464,18 @@ function captureSpec(doc) {
     const down = Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5;
     const align = t.lines > 1 && t.cut === void 0 ? alignOf(t.font) : null;
     const off = align === null ? 0 : align === "center" ? lines.x + lines.w / 2 - box.x - box.w / 2 : align === "right" ? lines.x + lines.w - box.x - box.w : lines.x - box.x;
-    const floated = t.room?.float === true && t.cut === void 0 && (t.room.x > box.x + 0.5 || t.room.x + t.room.w < box.x + box.w - 0.5);
+    const floated = t.room?.float !== void 0 && t.cut === void 0 && (t.room.x > box.x + 0.5 || t.room.x + t.room.w < box.x + box.w - 0.5);
     const across = floated || Math.abs(off) > 1.5 && lines.w < box.w - 1.5;
     if (!down && !across) return box;
     const wide = across ? roomy(t, lines) : box;
     return { x: wide.x, y: down ? lines.y : box.y, w: across ? Math.max(Math.ceil(lines.w), wide.w) : box.w, h: down ? lines.h : box.h };
   };
-  const asText = (el) => el.text !== null && !hasLook(el) && !padded(el) && !el.media && (el.display === "inline" || linesBox(el.text, el.rect) === el.rect);
+  const textBox = (el) => {
+    if (el.text === null || hasLook(el) || padded(el) || el.media) return null;
+    const lines = linesBox(el.text, el.rect);
+    return lines === el.rect || el.text.room?.float && lines.y === el.rect.y && lines.h === el.rect.h ? lines : el.display === "inline" ? el.rect : null;
+  };
+  const asText = (el) => textBox(el) !== null;
   const innerOf = (el, l, strokesIn) => {
     const [pt = 0, pr = 0, pb = 0, pl = 0] = l.padding || [];
     const b = strokesIn && el.border ? el.border.widths : [0, 0, 0, 0];
@@ -6552,9 +6576,10 @@ function captureSpec(doc) {
       stats.frames++;
       return { name: el.name, box: { w: r2(Math.max(0.01, el.rect.w)), h: r2(Math.max(0.01, el.rect.h)) }, children: [n2] };
     }
-    if (parent && asText(el) && el.text) {
+    const alone = parent ? textBox(el) : null;
+    if (parent && alone && el.text) {
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
-      const n2 = textNode(el.text, el.rect, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2, false, inFlex && pf !== null && pf.wrap);
+      const n2 = textNode(el.text, alone, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2, false, inFlex && pf !== null && pf.wrap);
       pagePaths.set(n2, at2);
       if (el.opacity < 1) n2.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at2);

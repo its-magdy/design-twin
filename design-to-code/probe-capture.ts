@@ -24,8 +24,9 @@ declare function getComputedStyle(el: PageElement, pseudo?: string | null): Page
 
 /** Page coordinates (viewport rect + scroll). */
 export interface WalkRect { x: number; y: number; w: number; h: number }
-/** The space across that lines of text have, page coordinates. `float`: a float beside them takes part of their block's. */
-export interface LineRoom { x: number; w: number; float?: true }
+/** The space across that lines of text have, page coordinates. `float`: a float beside them takes part of their block's
+ *  ("all": it is beside every line). */
+export interface LineRoom { x: number; w: number; float?: "some" | "all" }
 /** What an inline element styled otherwise than its text's own element draws its characters with (computed values). */
 export interface WalkFont {
   /** the elements whose own characters it draws (the first few) */
@@ -883,7 +884,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
         const box = rangeBox(nodes, cs, start);
         if (box) {
           const cutAt = cutAfter(e);
-          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null)
+          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null, true)
             : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(e, nodes, cs, box.rect) : null };
           el.text = { rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...stylesOf(e, nodes, cs, drawn === null ? null : start, null, shown), ...(drawn !== null ? { drawn } : {}), ...(cutAt !== null ? { cut: cutAt } : {}) };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
@@ -1032,21 +1033,25 @@ export function walkCapture(input: WalkInput): WalkOutput {
     if (!done || words <= 400) wordEnds();
     return { less, right, all: words <= 400 };
   };
-  /** A wrapped text's box and its room, when it is known and the page filled its lines to it (else its box as it is). */
-  const roomed = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null): { rect: WalkRect; room?: LineRoom } => {
+  /** A wrapped text's box and its room, when it is known and the page filled its lines to it (else its box as it is). `whole`:
+   *  it is all of an element's text, whose box runs on under a float: beside one the room counts, filled or not. */
+  const roomed = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null, whole = false): { rect: WalkRect; room?: LineRoom } => {
     const lines = filled(nodes, style, start, to, before !== null);
     // spaces that are kept hang past the edge at a line's end: they are not what the lines need
     const w = r2(lines.right + scrollX - rect.x);
     const drawn = dt.whiteSpace(style).spaces && lines.all && w > 0 && w < rect.w ? { ...rect, w } : rect;
-    const room = roomOf(e, nodes, drawn, before);
-    return room && lines.less > room.w - 0.5 ? { rect: drawn, room } : { rect };
+    const room = roomOf(e, nodes, drawn, before, whole);
+    return room && (lines.less > room.w - 0.5 || (whole && room.float === "all")) ? { rect: drawn, room } : { rect };
   };
   /** The room of an element's one line, when text-align places it beside a float: not where it does in the element's box. */
   const besideFloat = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, rect: WalkRect): LineRoom | null => {
     const align = style.getPropertyValue("text-align").trim();
     if (!/center|right|end/.test(align) && !(align === "start" && style.getPropertyValue("direction").trim() === "rtl")) return null;
     const room = roomOf(e, nodes, rect, null);
-    return room?.float ? room : null;
+    if (!room?.float) return null;
+    // a float it does not stand beside (in an overlay, or under a text laid over it) does not move it
+    const before = rect.x - room.x, after = room.x + room.w - rect.x - rect.w;
+    return Math.abs(/center/.test(align) ? before - after : Math.min(before, after)) <= 1.5 ? room : null;
   };
   // every element of the page, in its open shadow roots too
   const everything = (root: { querySelectorAll(selector: string): ArrayLike<PageElement> }): PageElement[] =>
@@ -1072,8 +1077,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
    *  it is in, less the floats beside it, and in a flex row or a grid its own item's part. A text's own box is only as wide as
    *  its widest line. `before`: what lies before it on its first line, when it starts beside a box there; that takes its part
    *  of the line. null where the room is not known, or the page does not fill its lines (columns, balanced or vertical text,
-   *  a transform, a float beside only some of the lines). `text`: the text's own nodes. */
-  const roomOf = (e: PageElement, text: readonly PageNode[], rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null): LineRoom | null => {
+   *  a transform, a float beside only some of the lines). `text`: the text's own nodes. `whole`: balanced lines beside a float
+   *  have their own width as their room. */
+  const roomOf = (e: PageElement, text: readonly PageNode[], rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null, whole = false): LineRoom | null => {
     let b = e, s = getComputedStyle(e);
     while (/^(inline|contents)$/.test(s.getPropertyValue("display").trim())) {
       const up = b.assignedSlot || b.parentElement || b.getRootNode?.()?.host;
@@ -1084,14 +1090,16 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const get = (p: string): string => s.getPropertyValue(p).trim();
     const display = get("display"), rtl = get("direction") === "rtl";
     if (/^(vertical|sideways)/.test(get("writing-mode")) || !/^(auto|)$/.test(get("column-count")) || !/^(auto|)$/.test(get("column-width"))) return null;
-    if (/balance|pretty/.test(get("text-wrap-style") + " " + get("text-wrap")) || b.getClientRects().length !== 1) return null;
+    const even = /balance|pretty/.test(get("text-wrap-style") + " " + get("text-wrap"));
+    if ((even && !whole) || b.getClientRects().length !== 1) return null;
     const r = b.getBoundingClientRect(), bl = px(s, "border-left-width"), br = px(s, "border-right-width");
     // what is left is a scroll bar's, or the box is drawn at another size than it is laid out
     const rest = r.width - bl - br - b.clientWidth, bar = rest > 1 ? rest : 0;
     if (rest < -1 || (bar && !/auto|scroll/.test(get("overflow-y")))) return null;
     let left = r.left + scrollX + bl + px(s, "padding-left") + (rtl ? bar : 0), right = r.right + scrollX - br - px(s, "padding-right") - (rtl ? 0 : bar);
     const end = rect.x + rect.w, from0 = left, to0 = right;
-    let known = true, float = false;
+    let known = true, float: LineRoom["float"];
+    const floated = (every: boolean): void => { float = every && float !== "some" ? "all" : "some"; };
     // something beside the lines: the room ends there. Beside only some of them, or in their way: not one room
     const beside = (el: PageElement, gap: number, everyLine: boolean): void => {
       const o = marginBox(el);
@@ -1146,10 +1154,22 @@ export function walkCapture(input: WalkInput): WalkOutput {
     for (const pseudo of ["::before", "::after"]) {
       const p = getComputedStyle(b, pseudo), side = p.getPropertyValue("float").trim();
       if (/^(none|normal|)$/.test(p.getPropertyValue("content").trim()) || p.getPropertyValue("display").trim() === "none" || /absolute|fixed/.test(p.getPropertyValue("position"))) continue;
+      // but a float before the text has its size in its style
+      if (!flex && !grid && pseudo === "::before" && /left|right|inline/.test(side)) {
+        const all = (kind: "width" | "height", a: string, z: string): number => [a, z].reduce((n, k) => n + px(p, "margin-" + k) + (p.getPropertyValue("box-sizing").trim() === "border-box" ? 0 : px(p, "padding-" + k) + px(p, "border-" + k + "-width")), px(p, kind));
+        const w = all("width", "left", "right"), h = all("height", "top", "bottom"), onLeft = side === "left" || side === (rtl ? "inline-end" : "inline-start");
+        if (w <= 0.5 || h <= 0.5) continue;
+        const from = onLeft ? left + w : left, to = onLeft ? right : right - w;
+        if (rect.x >= from - 1 && end <= to + 1) {
+          left = from;
+          right = to;
+          floated(r.top + scrollY + px(s, "border-top-width") + px(s, "padding-top") + h >= rect.y + rect.h - 1);
+          continue;
+        }
+      }
       const first = (pseudo === "::before") !== rtl !== (across && /reverse/.test(get("flex-direction")));
       if (across || grid ? first : /left|inline-start/.test(side)) left = Math.max(left, rect.x);
       else if (across || grid || side !== "none") right = Math.min(right, end);
-      if (!flex && !grid && !/^(none|)$/.test(side)) float = true;
     }
     if (!flex && !grid) {
       floats = floats || everything(document).filter((f) => { const v = getComputedStyle(f).getPropertyValue("float").trim(); return v !== "" && v !== "none"; });
@@ -1157,7 +1177,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
         const o = marginBox(f);
         if (o && o.top < rect.y + rect.h && o.bottom > rect.y && !f.contains(e)) {
           beside(f, 0, false);
-          if (o.right > from0 && o.left < to0) float = true;
+          if (o.right > from0 && o.left < to0) floated(o.top <= rect.y + 1 && o.bottom >= rect.y + rect.h - 1 && /^(none|)$/.test(getComputedStyle(f).getPropertyValue("shape-outside").trim()));
         }
       }
     }
@@ -1166,7 +1186,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
       if (rtl) right = Math.min(right, end + Math.max(0, right - Math.max(end, ...line.map((o) => o.x + o.w))));
       else left = Math.max(left, rect.x - Math.max(0, Math.min(rect.x, ...line.map((o) => o.x)) - left));
     }
-    return known && rect.x >= left - 1 && end <= right + 1 ? { x: r2(left), w: r2(right - left), ...(float ? { float: true as const } : {}) } : null;
+    if (!known || rect.x < left - 1 || end > right + 1) return null;
+    if (even) return float === "all" ? { x: rect.x, w: rect.w, float } : null;
+    return { x: r2(left), w: r2(right - left), ...(float ? { float } : {}) };
   };
   /** An element's children: element boxes, and each run of text and inline elements between them as one text. */
   const kids = (e: PageElement, into: Array<WalkEl | WalkRun>): void => {

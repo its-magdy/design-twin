@@ -535,7 +535,7 @@ async function cases(browser: Browser): Promise<void> {
       ];
       // an element of its own beside a float: its box runs on under the float, its lines do not (#502)
       const p = (style = "", html = T, cls = ""): string => `<p class="${cls}" style="margin:0;${style}">${html}</p>`;
-      const pseudo = `<style>.pf::before{content:"";float:right;width:60px;height:900px}.cf::after{content:"";display:table;clear:both}.aw::after{content:"x"}</style>`;
+      const pseudo = `<style>.pf::before{content:"";float:right;width:60px;height:900px}.cf::after{content:"";display:table;clear:both}.aw::after{content:"x"}.af::after{content:"";float:right;width:10px;height:10px}.zf::before{content:"";float:left;width:1px;margin-left:-1px;height:900px}</style>`;
       rows.push(
         ["a paragraph beside a float at the right", "", float("right") + p(), 0, 235],
         ["…justified", "", float("right") + p("text-align:justify"), 0, 235],
@@ -548,10 +548,15 @@ async function cases(browser: Browser): Promise<void> {
         ["…at the right", "", float("left") + p("text-align:right"), 65, 235],
         ["…right to left", "", float("left") + p("direction:rtl"), 65, 235],
         ["a centred paragraph between two floats of one width", "", float("left") + float("right") + p("text-align:center"), 65, 170],
+        ["…its first line indented", "", float("right") + p("text-indent:30px"), 0, 235],
+        ["…its spaces and line breaks kept", "", float("right") + p("white-space:pre-wrap", "Two  words\n" + T), 0, 235],
+        ["…beside its own pseudo-element's float", "", pseudo + p("", T, "pf"), 0, 240],
         // the opposite: no float beside it, or beside some of its lines only
         ["a paragraph with no float", "", p(), 0, 300],
         ["…with a clearfix", "", pseudo + p("", T, "cf"), 0, 300],
         ["…with words of a pseudo-element", "", pseudo + p("", T, "aw"), 0, 300],
+        ["…with a small float of a pseudo-element after its words", "", pseudo + p("", T, "af"), 0, 300],
+        ["…with one of no width before them", "", pseudo + p("text-align:center", T, "zf"), 0, 300],
         ["…below one", "", float("right", 60, 20) + `<div style="clear:both">Next</div>` + p(), 0, 300],
         ["a paragraph that goes on below a float at the right", "", float("right", 60, 30) + p(), 0, 300],
         ["…at the left", "", float("left", 60, 30) + p(), 0, 300],
@@ -575,6 +580,9 @@ async function cases(browser: Browser): Promise<void> {
         ["right to left", float("right") + p("direction:rtl", "One line"), 0, 235],
         ["at the right, beside a float at the left", float("left") + p("text-align:right", "One line"), 65, 235],
         ["at the right, no float", p("text-align:right", "One line"), 0, 300],
+        ["centred, a float of no width before it", pseudo + p("text-align:center", "One line", "zf"), 0, 300],
+        ["centred, laid over a float", float("left") + p("position:absolute;top:0;left:0;width:300px;text-align:center", "One line"), 0, 300],
+        ["centred, beside its own pseudo-element's float", pseudo + p("text-align:center", "One line", "pf"), 0, 240],
         ["centred, no float", p("text-align:center", "One line"), 0, 300],
       ];
       const ones = await capture(lone.map(([, html], i) => `<section style="position:absolute;left:0;top:${i * 1000}px;width:300px">${html}</section>`).join(""));
@@ -584,9 +592,11 @@ async function cases(browser: Browser): Promise<void> {
       }
       const left = await capture(`<section style="width:300px">${float("right")}${p("", "One line")}${p("", "Two<br>lines")}</section>`);
       check("one line at the left beside a float hugs; lines of its own breaks keep the paragraph's box", text(left, "One line")?.n.autoResize === "width_and_height" && near(text(left, "Two\nlines")?.n.box?.w, 300, 0.6));
-      // its own pseudo-element's float cannot be measured: the box is its widest line's, and never covers the float
-      const own = all(await capture(`<section style="width:300px">${pseudo}${p("", T, "pf")}</section>`)).find((q) => q.n.text === T)?.n.box?.w ?? 999;
-      check(`a paragraph beside its own pseudo-element's float (${own})`, own <= 240.6 && own > 150);
+      check("a paragraph beside a float is one TEXT, no frame around it", text(await capture(`<section style="width:300px">${float("right")}${p()}<div>Next</div></section>`), T)?.up?.n.name === "section");
+      for (const how of ["balance", "pretty"]) {
+        const w = all(await capture(`<section style="width:300px">${float("right")}${p("text-wrap:" + how)}</section>`)).find((q) => q.n.text === T)?.n.box?.w ?? 999;
+        check(`lines the page does not fill (${how}) keep off the float too (${w})`, w <= 235.6 && w > 120);
+      }
       // nothing in these texts, or far from them, takes the room away
       const plain: Array<[string, string, string]> = [
         ["words in inline code with padding, in brackets", "", "word (<code style=\"padding:2px 5px\">code</code>) more ".repeat(20)],
