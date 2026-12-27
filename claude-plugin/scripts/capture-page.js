@@ -1256,14 +1256,14 @@ function walkCapture(input) {
       if (drawn !== f.value) hidden.push([f.value, drawn]);
       types.add(f.type || "");
     }
-    return (v) => types.has(v) ? v : hidden.reduce((s, [secret, drawn]) => s === secret ? drawn : secret.length > 3 && !/^\p{L}+$/u.test(secret) ? s.split(secret).join(drawn) : s, v);
+    return (v, name) => name === "type" && types.has(v) ? v : hidden.reduce((s, [secret, drawn]) => s === secret ? drawn : secret.length > 3 ? s.split(secret).join(drawn) : s, v);
   };
   const shownHit = (e, hit) => {
     const clean = unhide(e);
     return {
       name: hit.name,
       props: hit.props.map(([k, v]) => {
-        const s = String(v), c = typeof v === "boolean" ? s : clean(s);
+        const s = String(v), c = typeof v === "boolean" ? s : clean(s, k);
         return [k, c === s ? v : c];
       }),
       text: clean(childrenText(e)),
@@ -2218,7 +2218,7 @@ function measureElements(input) {
   const specText = (el) => {
     const c = controlText(el);
     if (c === null) return { text: dt.shownText(el) };
-    return "text" in c ? { text: c.text.replace(/\r\n?/g, "\n").replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() } : c;
+    return "text" in c ? { text: dt.asDrawn(el, c.text, getComputedStyle(el)).replace(/\r\n?/g, "\n").replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() } : c;
   };
   let ctx = null;
   const rgba = (css) => {
@@ -8390,7 +8390,7 @@ async function captureWidth(browser, width, o) {
       return { font: own2, runs, ...st.box ? { box: st.box } : {}, ...t.mixed || flat ? { mixed: true } : {} };
     };
     const arrows = /* @__PURE__ */ new Map(), missed = /* @__PURE__ */ new Map();
-    const arrowsEnd = Date.now() + Math.max(0, deadline - Date.now()) / 3;
+    const arrowsEnd = Date.now() + Math.max(0, deadline - Date.now()) / 2;
     let unreadArrows = 0;
     const arrowOf = async (e, color) => {
       const kind = e.arrow ?? "";

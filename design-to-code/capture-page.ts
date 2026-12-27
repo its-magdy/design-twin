@@ -516,8 +516,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     };
     // the arrows the browser draws on selects: one is read for each kind of select (its size, border, zoom…), in any colour
     const arrows = new Map<string, ArrowShape>(), missed = new Map<string, number>();
-    // (two pictures each: at most a third of the time left goes to them, so that a page with many still lands)
-    const arrowsEnd = Date.now() + Math.max(0, deadline - Date.now()) / 3;
+    // (two pictures each: at most half of the time left goes to them, so that a page with many still lands)
+    const arrowsEnd = Date.now() + Math.max(0, deadline - Date.now()) / 2;
     let unreadArrows = 0;
     const arrowOf = async (e: WalkEl, color: string): Promise<CapEl["arrow"] | null> => {
       const kind = e.arrow ?? "";

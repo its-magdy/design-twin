@@ -669,7 +669,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     return { hit: null, codeName: outer };
   };
   /** What fields in `e` hide (a password's value) taken out of its component's props: such a value may be passed as one. */
-  const unhide = (e: PageElement): ((v: string) => string) => {
+  const unhide = (e: PageElement): ((v: string, name?: string) => string) => {
     const hidden: Array<[string, string]> = [], types = new Set<string>();
     for (const f of [e, ...Array.from(e.querySelectorAll("input, textarea"))]) {
       if (!/^(input|textarea)$/i.test(f.tagName) || !f.value) continue;
@@ -677,14 +677,14 @@ export function walkCapture(input: WalkInput): WalkOutput {
       if (drawn !== f.value) hidden.push([f.value, drawn]);
       types.add(f.type || "");
     }
-    // (inside a longer string too, unless it is a plain word or so short that any text can have it; and `type="password"`
-    // says what the field is, whatever is typed in it)
-    return (v) => (types.has(v) ? v : hidden.reduce((s, [secret, drawn]) => (s === secret ? drawn : secret.length > 3 && !/^\p{L}+$/u.test(secret) ? s.split(secret).join(drawn) : s), v));
+    // (inside a longer string too, unless it is so short that any text can have it: a label with the same word loses it,
+    // rather than a password being kept. A prop called `type` says what the field is, whatever is typed in it)
+    return (v, name) => (name === "type" && types.has(v) ? v : hidden.reduce((s, [secret, drawn]) => (s === secret ? drawn : secret.length > 3 ? s.split(secret).join(drawn) : s), v));
   };
   /** A component's match as the capture may keep it. */
   const shownHit = (e: PageElement, hit: NonNullable<Identity["hit"]>): NonNullable<WalkEl["component"]> => {
     const clean = unhide(e);
-    return { name: hit.name, props: hit.props.map(([k, v]): Props[number] => { const s = String(v), c = typeof v === "boolean" ? s : clean(s); return [k, c === s ? v : c]; }),
+    return { name: hit.name, props: hit.props.map(([k, v]): Props[number] => { const s = String(v), c = typeof v === "boolean" ? s : clean(s, k); return [k, c === s ? v : c]; }),
       text: clean(childrenText(e)), slots: hit.slots.map(([k, v]): Slots[number] => [k, clean(v)]) };
   };
   // the element's rendered text, for a `children` string prop the code did not pass as a string

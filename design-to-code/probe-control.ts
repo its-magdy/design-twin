@@ -92,9 +92,11 @@ export function hiddenValues(): string[] {
  *  `controls`) are what the page shows, compared as they are: a hidden one is dots there already. */
 export function withoutHidden<T>(doc: T, values: readonly string[]): T {
   if (!values.length) return doc;
+  // (half of an emoji on its own has no URL form)
+  const inUrl = (v: string): string => { try { return encodeURIComponent(v); } catch { return ""; } };
   const HIDDEN = "\u2022\u2022\u2022", plain = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // as written, and as a CSS string, an HTML attribute or a quoted YAML or JSON string escapes it; the longest first
-  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), encodeURIComponent(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))]
+  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), inUrl(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))]
     .filter((v) => v !== "").sort((a, b) => b.length - a.length), any = forms.map(plain).join("|");
   const quoted = new RegExp(`(=\\s*(["']?))(?:${any})(?=\\2(?:[\\]\\s/>]|$))`, "g"), read = new RegExp(`(: (["']?))(?:${any})(?=\\2[ \\t]*$)`, "gm");
   const loose = forms.filter((v) => v.length > 3), said = loose.length ? new RegExp(loose.map(plain).join("|"), "g") : null;

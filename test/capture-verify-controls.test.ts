@@ -47,8 +47,9 @@ const pages: Record<string, string> = {
   "/odd": page(ODD),
   "/review": page(`<p>Password: admin</p><input type="password" value="admin"><select size="4" style="width:200px;font:14px Arial"><optgroup label="Padded" style="padding:14px 0 0 30px"><option>In it</option></optgroup><optgroup label="Mid" style="text-align:center"></optgroup></select>
 <div style="overflow:clip;height:10px"><select style="width:150px"><option>Cut off</option></select></div><select style="width:150px"><option>Whole</option></select><select style="writing-mode:vertical-rl"><option>Down</option></select>`),
-  "/plain-word": page(`<div data-component="Secret" data-props='{"value":"password","hint":"Your password"}'><input type="password" value="password"></div>`),
+  "/plain-word": page(`<div data-component="Secret" data-props='{"value":"password","hint":"was password","type":"password"}'><input type="password" value="password"></div>`),
   "/many": page(Array.from({ length: 120 }, (_, i) => `<select style="width:${80 + i}px"><option>One</option></select>`).join("")),
+  "/tagged": page(`<div data-dt-node="24:1"><input class="f" data-dt-node="24:8" value="${SECRET}" style="-webkit-text-security:square"></div>`),
   "/unread": page(`<select class="f" style="clip-path:inset(0 60px 0 0)"><option>No arrow in view</option></select>`),
   "/mapped": page(`<div data-component="Secret" data-props='{"value":"${SECRET}","hint":"was ${SECRET}"}'><input type="password" value="${SECRET}"></div>`),
   "/odd-changed": page(ODD.replace(SECRET, SECRET + "9").replace("Second row", "Other row").replace('type="submit"', 'type="reset"').replace('class="f arrow"', 'class="f" style="appearance:none"')),
@@ -97,7 +98,7 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
   return node(spec, { x: 0, y: 0 });
 }
 const walk = (n: IrNode): IrNode[] => [n, ...(n.children ?? []).flatMap(walk)];
-fs.writeFileSync(path.join(project, "map.json"), JSON.stringify({ version: 1, components: { s: { figma: { name: "Secret", key: "c3".repeat(20) }, code: { module: "@/ui/secret", export: "Secret" }, props: { Value: { kind: "string", codeProp: "value" }, Hint: { kind: "string", codeProp: "hint" } } } } }));
+fs.writeFileSync(path.join(project, "map.json"), JSON.stringify({ version: 1, components: { s: { figma: { name: "Secret", key: "c3".repeat(20) }, code: { module: "@/ui/secret", export: "Secret" }, props: { Value: { kind: "string", codeProp: "value" }, Hint: { kind: "string", codeProp: "hint" }, Type: { kind: "enum", codeProp: "type", values: { Password: "password", Text: "text" } } } } } }));
 const readJson = (f: string): unknown => { const v: unknown = JSON.parse(fs.readFileSync(path.join(project, f), "utf8")); return v; };
 interface Row { nodeId: string; field: string; why?: string; expected?: unknown; actual?: unknown }
 interface Report { verdict: string; deltas: Row[]; fieldsNotMeasured: Row[]; unverifiable: Row[]; notMeasured: Row[] }
@@ -124,6 +125,7 @@ const show = (rows: Row[] | undefined): string => JSON.stringify((rows ?? []).ma
   check(`a hidden value is taken out where it stands as one, also escaped (${JSON.stringify(got)})`, same(got, { a: `input[value="${h}"] > b`, b: `- textbox "Name": ${h}\n- textbox: "${h}"`, c: "#password > p", d: [`[value=${h}]`, `- textbox: ${h}`], consoleErrors: [`login ${h} failed`], n: 3, z: null }));
   const page = { nodes: [{ text: "Password: admin" }], behaviour: { snapshot: "- textbox: admin", target: ['[value="\\\\31 a"]'.replace("\\\\", "\\")] }, consoleErrors: ["bad a%26b%3D1"] }, left = withoutHidden(page, ["admin", "1a", "a&b=1"]);
   check(`the words the page shows are left as they are; a URL's and a selector's escapes are known (${JSON.stringify(left)})`, same(left, { nodes: page.nodes, behaviour: { snapshot: `- textbox: ${h}`, target: [`[value="${h}"]`] }, consoleErrors: [`bad ${h}`] }));
+  check("a hidden value with half an emoji in it is taken out too", same(withoutHidden({ a: "- textbox: ab\ud83d" }, ["ab\ud83d"]), { a: `- textbox: ${h}` }));
   check("…and nothing is touched on a page that hides none", withoutHidden(doc, []) === doc);
 }
 
@@ -212,7 +214,7 @@ async function e2e(): Promise<void> {
   const revised = await verify("review", written(reviewSpec, "29:"), "/review", "review");
   check(`a password that is also a word on the page: no difference in its words (${show(revised.report?.deltas)})`, revised.report !== null && !revised.report.deltas.some((d) => /^(text|x )/.test(d.field)));
   const word = nodesOf(readJson("design/capture/word@1280.json") as TreeNodeSpec).find((n) => n.component === "c3".repeat(20));
-  check(`a property that only has the same word is kept (${JSON.stringify(word?.props)})`, word?.props?.Hint === "Your password" && word.props.Value !== undefined);
+  check(`a password that is a plain word is dots too, but the field's type stays (${JSON.stringify(word?.props)})`, same(word?.props, { Value: "\u2022".repeat(8), Hint: "was " + "\u2022".repeat(8), Type: "Password" }));
   const many = await bun("capture-page", ["--url", base + "/many", "--name", "many", "--no-bind", "--timeout", "6000"]);
   const manyReport = many.status === 0 ? readJson("design/capture/many.capture.json") as { widths: Array<{ dropped: Record<string, { count: number }>; notes: string[] }> } : null;
   const unreadN = manyReport?.widths[0]?.dropped["select-arrow"]?.count ?? 0;
@@ -253,6 +255,11 @@ async function e2e(): Promise<void> {
   check(`a placeholder in a font of its own, captured in the font it is drawn in: no difference (${show(rowsOf("Other font").deltas)}${show(rowsOf("Other font").gaps)})`,
     edge.report !== null && walk(edgeRoot).some((n) => n.text === "Other font" && n.font?.family !== "Arial") && rowsOf("Other font").deltas.length === 0 && rowsOf("Other font").gaps.length === 0);
   check(`a page without a control is judged as before: a paragraph whose words say "placeholder" (${show(words.report?.fieldsNotMeasured)})`, words.report?.verdict === "incomplete" && words.report.deltas.length === 0 && words.report.fieldsNotMeasured.length > 0);
+
+  // a design→code verify of a field that hides its value by CSS: the TEXT tagged on it is measured as its dots
+  const plainText = await bun("verify-probe", ["--expected", "design/check-odd/verify/odd__1280__24_1.expected.json", "--url", base + "/tagged", "--ready", "none", "--project", project, "--out", "tagged/"]);
+  const taggedFile = fs.existsSync(path.join(project, "tagged")) ? fs.readdirSync(path.join(project, "tagged")).filter((f) => f.endsWith(".measured.json")).map((f) => fs.readFileSync(path.join(project, "tagged", f), "utf8")).join("") : "";
+  check(`a field tagged as a text is measured as the dots it draws (exit ${plainText.status}; ${plainText.stderr.slice(0, 300)})`, taggedFile.includes("\u25a0".repeat(SECRET.length)) && !taggedFile.includes(SECRET));
 
   // plain verify: a measured file without `controls` keeps the rule that a leaf's box is not its container's
   const set = "design/check-good/verify/good__1280__21_1", m = readJson(set + ".measured.json") as { controls?: unknown };
