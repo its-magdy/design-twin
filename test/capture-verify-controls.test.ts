@@ -65,6 +65,7 @@ const EDGE: Record<string, string> = {
   dots: '<input class="f" value="Hidden words" style="-webkit-text-security:disc">', courier: '<input class="f courier" placeholder="Other font">',
 };
 pages["/edge"] = page(Object.values(EDGE).join(""), " .courier::placeholder { font-family: 'Courier New', monospace; }");
+pages["/masked"] = page(`<p style="-webkit-text-security:disc">${SECRET}</p><p>Card <span style="-webkit-text-security:disc">${SECRET}</span> ends</p><button style="-webkit-text-security:disc">${SECRET}</button><input placeholder="Plain">`);
 pages["/words"] = page("<p>Placeholder copy</p>");
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? "", { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}`;
@@ -240,8 +241,15 @@ async function e2e(): Promise<void> {
   // the file as an earlier version wrote it: the list box's frame, empty
   check(`options the page shows and the file has no layer for are no pass, and named (exit ${bare.run.status}; ${show(bare.report?.fieldsNotMeasured)})`, bare.run.status === 1 && bare.report?.verdict !== "pass");
   if (process.env.KEEP) fs.cpSync(path.join(project, "design"), process.env.KEEP, { recursive: true });
+  // a text CSS masks outside a field (#536)
+  const capMasked = await bun("capture-page", ["--url", base + "/masked", "--name", "masked", "--no-bind"]), maskedSpec = readJson("design/capture/masked@1280.json") as TreeNodeSpec;
+  const maskedTexts = nodesOf(maskedSpec).flatMap((n) => (n.text !== undefined ? [n.text] : []));
+  const maskedOk = await verify("masked", written(maskedSpec, "31:"), "/masked", "masked"), maskedBad = await verify("masked", ((): IrNode => { const r = written(maskedSpec, "32:"); for (const n of walk(r)) if (n.text === dots) { n.text = "\u2022"; break; } return r; })(), "/masked", "masked-bad");
+  const wordRows = (r: Report | null): string[] => (r?.deltas ?? []).filter((d) => d.field === "text").map((d) => d.nodeId);
+  check(`a masked text is written as its dots, and compared by them: the same is no difference, another number of them is (${JSON.stringify([maskedTexts, wordRows(maskedOk.report), wordRows(maskedBad.report)])})`,
+    same(maskedTexts, [dots, `Card ${dots} ends`, dots, "Plain"]) && maskedOk.report !== null && wordRows(maskedOk.report).length === 0 && wordRows(maskedBad.report).length === 1);
   const leaks = fs.readdirSync(path.join(project, "design"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && fs.readFileSync(path.join(f.parentPath, f.name)).includes(SECRET)).map((f) => f.name);
-  check(`the password's own characters are in no file and no output (${leaks.join(", ")})`, leaks.length === 0 && ![capOdd, capMapped, odds.run, oddChanged.run, bare.run].some((r) => (r.stdout + r.stderr).includes(SECRET)));
+  check(`the password's own characters are in no file and no output (${leaks.join(", ")})`, leaks.length === 0 && ![capMasked, maskedOk.run, maskedBad.run, capOdd, capMapped, odds.run, oddChanged.run, bare.run].some((r) => (r.stdout + r.stderr).includes(SECRET)));
 
   const edgeSpec = readJson("design/capture/edge@1280.json") as TreeNodeSpec, edgeRoot = written(edgeSpec, "25:");
   const [edge, words] = await Promise.all([verify("edge", edgeRoot, "/edge", "edge"), verify("words", written(readJson("design/capture/words@1280.json") as TreeNodeSpec, "26:"), "/words", "words")]);

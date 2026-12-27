@@ -272,7 +272,7 @@ list of merged PRs.
   compared with the frame it was captured as (paint, border, corners, size), and the value or placeholder it shows with
   the text inside (words, font, colour, place, width). Before, those values were listed as not reported, so such a page
   was always incomplete. A control that differs is now a difference on its layer. The text of a turned or
-  skewed control, whose place cannot be worked out, is no pass, and the report says so. The arrow of a `<select>`, the exact place of its words and the picture of a check box, slider or
+  skewed control, whose place cannot be worked out, is no pass, and the report says so. The arrow of a `<select>` and the picture of a check box, slider or
   date field are listed as not checked. A design→code verify gives the same results as before.
 - `capture-page` writes what the browser draws in a form control and no text of the page holds: the dots of a password
   field, the options a list box (`<select multiple>`, or `size` over 1) shows with their groups' labels, the browser's own
@@ -280,6 +280,24 @@ list of merged PRs.
   stop at. Before, all four were missing in Figma and the report did not say so. The options a list box is scrolled past are
   counted as skipped; a label or an arrow that cannot be read is counted as dropped. `capture-page --verify` compares the
   dots, options and labels with the page.
+- `capture-page` draws form controls as the browser does, in five more ways. The report names what Figma cannot show:
+  - A text field, a text area, a `<select>` or a list box the page gives no border, background or corners has the 1 px border
+    and the slightly rounded corners the browser draws. A text field came out with 2 px and square corners.
+  - A control that keeps the browser's own shaded border under a background, corners or `appearance` of the page's (a button
+    with only a background colour) has that border in the mean of its light and dark sides. A button's was black. A stroke in
+    Figma has one colour and no dashes here, so the report now counts every border drawn in another style than solid, or in
+    several colours, as approximated, on any element.
+  - The words of a control stand where the browser draws them. In a `<select>` they were 4 px off, in a right-aligned number
+    field 11 px, in a list box about 1 px down, and a `text-indent` was lost. `capture-page --verify` now checks their place
+    too, where it said it could not. Words longer than their field start at its edge; Figma ends them with "…" where the
+    browser cuts them, and the report says so.
+  - A text area with no font of its own is written in the font it is drawn with. It asked Figma for a font called
+    `monospace`, which refuses the write. Its resize handle is there, as a small picture.
+  - A `<meter>` or `<progress>` bar is captured, as a picture; it was missing, and nothing said so. A `<fieldset>` whose
+    border makes room for its `<legend>` is counted as approximated.
+- `capture-page` writes text hidden by CSS (`-webkit-text-security`, a masked account number for example) as the dots the
+  browser draws, wherever it is. Outside a form field, its real characters reached the spec and Figma. They are now also kept
+  out of a mapped component's properties, and out of the files `capture-page --verify` and the other verify checks write.
 - A captured button (`<input type="submit">`, `button` or `reset`) as wide as its label shows the whole label in Figma. Its
   text box was as narrow as the browser's, a little less than Figma needs, so "Save" could show as "Sav".
 - What a field hides never leaves the page. A field that shows dots by CSS (`-webkit-text-security`) was captured with its
