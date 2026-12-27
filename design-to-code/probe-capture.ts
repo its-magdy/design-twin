@@ -668,18 +668,42 @@ export function walkCapture(input: WalkInput): WalkOutput {
     }
     return { hit: null, codeName: outer };
   };
-  /** What fields in `e` hide (a password's value) taken out of its component's props: such a value may be passed as one. */
+  /** The values the page's fields hide (a password's), each with the dots drawn for it, the longest first: one can be part of
+   *  another. Read once: nothing changes while the page is walked. */
+  type Hidden = Array<{ field: PageElement; secret: string; drawn: string }>;
+  let hiddenHere: Hidden | null = null;
+  const hiddenFields = (): Hidden => {
+    if (hiddenHere) return hiddenHere;
+    const out: Hidden = [];
+    const look = (root: { querySelectorAll(selector: string): ArrayLike<PageElement> }): void => {
+      for (const f of Array.from(root.querySelectorAll("*"))) {
+        if (f.shadowRoot) look(f.shadowRoot);
+        if (!/^(input|textarea)$/i.test(f.tagName) || !f.value) continue;
+        const drawn = dt.asDrawn(f, f.value, getComputedStyle(f));
+        if (drawn !== f.value) out.push({ field: f, secret: f.value, drawn });
+      }
+    };
+    look(document);
+    return (hiddenHere = out.sort((x, y) => y.secret.length - x.secret.length));
+  };
+  /** Takes what the page's fields hide out of a component's props: such a value may be passed as one, also to a component
+   *  beside the field (a strength meter). */
   const unhide = (e: PageElement): ((v: string, name?: string) => string) => {
-    const hidden: Array<[string, string]> = [], types = new Set<string>();
-    for (const f of [e, ...Array.from(e.querySelectorAll("input, textarea"))]) {
-      if (!/^(input|textarea)$/i.test(f.tagName) || !f.value) continue;
-      const drawn = dt.asDrawn(f, f.value, getComputedStyle(f));
-      if (drawn !== f.value) hidden.push([f.value, drawn]);
-      types.add(f.type || "");
-    }
-    // (inside a longer string too, unless it is so short that any text can have it: a label with the same word loses it,
-    // rather than a password being kept. A prop called `type` says what the field is, whatever is typed in it)
-    return (v, name) => (name === "type" && types.has(v) ? v : hidden.reduce((s, [secret, drawn]) => (s === secret ? drawn : secret.length > 3 ? s.split(secret).join(drawn) : s), v));
+    const hidden = hiddenFields();
+    if (!hidden.length) return (v) => v;
+    const own = hidden.filter((h) => dt.within(h.field, e)), types = new Set(hidden.map((h) => h.field.type || ""));
+    // what the component shows as text is no secret (a button "Show password", whatever the password is)
+    const shows = own.some((h) => h.field.tagName.toLowerCase() === "textarea") ? "" : collapse(dt.shownText(e));
+    return (v, name) => {
+      // (a prop called `type` says what the field is, whatever is typed in it)
+      if (name === "type" && types.has(v)) return v;
+      const whole = hidden.find((h) => h.secret === v);
+      if (whole) return whole.drawn;
+      if (v.trim() && shows.includes(collapse(v).trim())) return v;
+      // inside a longer string too, unless it is so short that any text can have it; of a field elsewhere, as a word of its own
+      return hidden.reduce((s, h) => (h.secret.length <= 3 ? s : own.includes(h) ? s.split(h.secret).join(h.drawn)
+        : s.split(h.secret).reduce((left, right) => left + (/[\p{L}\p{N}]$/u.test(left) || /^[\p{L}\p{N}]/u.test(right) ? h.secret : h.drawn) + right)), v);
+    };
   };
   /** A component's match as the capture may keep it. */
   const shownHit = (e: PageElement, hit: NonNullable<Identity["hit"]>): NonNullable<WalkEl["component"]> => {

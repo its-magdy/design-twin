@@ -282,6 +282,11 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     const x = Math.max(b.x, a.x + a.w);
     return b.x + b.w > x + 1 ? { ...b, x, w: b.x + b.w - x } : b;
   };
+  /** What a control's words get over their box when they just fill it (textNode), px. */
+  const spareOf = (t: CapText, box: CapRect): number => {
+    const free = t.width === undefined || t.control === "lines" ? Infinity : box.w - t.width;
+    return free > -0.5 && free < CONTROL_SPARE ? CONTROL_SPARE : 0;
+  };
   /** It paints, strokes, clips or fills: a frame it must stay. */
   const hasLook = (el: CapEl): boolean => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.clip || el.opacity < 1;
   const padded = (el: CapEl): boolean => el.padding.some((p) => p > 0);
@@ -371,7 +376,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       if (t.control !== "lines") { n.font = { ...n.font, valign: "center" }; n.truncate = true; }
       // words that just fill their box (a button as wide as its label): Figma can need up to a px more for them and would wrap
       // the last letters away (seen live: "Sub" for "Submit"). The room goes to the side text-align leaves open, on both when centred
-      const free = t.width === undefined || t.control === "lines" ? Infinity : box.w - t.width, room = free > -0.5 && free < CONTROL_SPARE ? CONTROL_SPARE : 0, side = alignOf(t.font);
+      const room = spareOf(t, box), side = alignOf(t.font);
       if (room) n.box.w = r2(box.w + room);
       if (origin) { n.x = r2(box.x - (side === "right" ? room : side === "center" ? room / 2 : 0) - origin.x); n.y = r2(box.y - origin.y); }
       return n;
@@ -751,10 +756,11 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     pagePaths.set(n, at);
     look(n, el, at);
     if (el.media && !el.image) drop("image", at);
+    // (a control's words with more room than its content box are placed by hand: an auto-layout would start them at its padding)
     // the whole document is placed as it lies (its <body>'s own layout is not the page's box)
     const none: ReturnType<typeof layoutOf> = { layout: null, dir: null, reverse: false, grid: false };
     const notes: Note[] = [];
-    let lay: ReturnType<typeof layoutOf> = el.media || (!parent && doc.document) ? none : layoutOf(el, at, notes);
+    let lay: ReturnType<typeof layoutOf> = el.media || (!parent && doc.document) || (el.text?.control && spareOf(el.text, besideArrow(el, contentBox(el))) > 0) ? none : layoutOf(el, at, notes);
     const strokesIn = lay.layout !== null && el.border !== null && el.border.from === "border" && el.border.widths.some((w) => w > 0) && !((el.image && el.image.from === "screenshot") || (el.backgroundImage && el.backgroundImage.from === "screenshot"));
     let self: Parent = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, ""), wrap: lay.layout?.flexWrap === "wrap" } : null };
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at, notes);

@@ -1248,15 +1248,33 @@ function walkCapture(input) {
     }
     return { hit: null, codeName: outer };
   };
+  let hiddenHere = null;
+  const hiddenFields = () => {
+    if (hiddenHere) return hiddenHere;
+    const out = [];
+    const look = (root2) => {
+      for (const f of Array.from(root2.querySelectorAll("*"))) {
+        if (f.shadowRoot) look(f.shadowRoot);
+        if (!/^(input|textarea)$/i.test(f.tagName) || !f.value) continue;
+        const drawn = dt.asDrawn(f, f.value, getComputedStyle(f));
+        if (drawn !== f.value) out.push({ field: f, secret: f.value, drawn });
+      }
+    };
+    look(document);
+    return hiddenHere = out.sort((x, y) => y.secret.length - x.secret.length);
+  };
   const unhide = (e) => {
-    const hidden = [], types = /* @__PURE__ */ new Set();
-    for (const f of [e, ...Array.from(e.querySelectorAll("input, textarea"))]) {
-      if (!/^(input|textarea)$/i.test(f.tagName) || !f.value) continue;
-      const drawn = dt.asDrawn(f, f.value, getComputedStyle(f));
-      if (drawn !== f.value) hidden.push([f.value, drawn]);
-      types.add(f.type || "");
-    }
-    return (v, name) => name === "type" && types.has(v) ? v : hidden.reduce((s, [secret, drawn]) => s === secret ? drawn : secret.length > 3 ? s.split(secret).join(drawn) : s, v);
+    const hidden = hiddenFields();
+    if (!hidden.length) return (v) => v;
+    const own2 = hidden.filter((h) => dt.within(h.field, e)), types = new Set(hidden.map((h) => h.field.type || ""));
+    const shows = own2.some((h) => h.field.tagName.toLowerCase() === "textarea") ? "" : collapse(dt.shownText(e));
+    return (v, name) => {
+      if (name === "type" && types.has(v)) return v;
+      const whole = hidden.find((h) => h.secret === v);
+      if (whole) return whole.drawn;
+      if (v.trim() && shows.includes(collapse(v).trim())) return v;
+      return hidden.reduce((s, h) => h.secret.length <= 3 ? s : own2.includes(h) ? s.split(h.secret).join(h.drawn) : s.split(h.secret).reduce((left, right) => left + (/[\p{L}\p{N}]$/u.test(left) || /^[\p{L}\p{N}]/u.test(right) ? h.secret : h.drawn) + right), v);
+    };
   };
   const shownHit = (e, hit) => {
     const clean = unhide(e);
@@ -6374,6 +6392,10 @@ function captureSpec(doc) {
     const x = Math.max(b.x, a.x + a.w);
     return b.x + b.w > x + 1 ? { ...b, x, w: b.x + b.w - x } : b;
   };
+  const spareOf = (t, box) => {
+    const free = t.width === void 0 || t.control === "lines" ? Infinity : box.w - t.width;
+    return free > -0.5 && free < CONTROL_SPARE ? CONTROL_SPARE : 0;
+  };
   const hasLook = (el) => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.clip || el.opacity < 1;
   const padded = (el) => el.padding.some((p) => p > 0);
   const alignOf = (f) => {
@@ -6450,7 +6472,7 @@ function captureSpec(doc) {
         n.font = { ...n.font, valign: "center" };
         n.truncate = true;
       }
-      const free = t.width === void 0 || t.control === "lines" ? Infinity : box.w - t.width, room = free > -0.5 && free < CONTROL_SPARE ? CONTROL_SPARE : 0, side = alignOf(t.font);
+      const room = spareOf(t, box), side = alignOf(t.font);
       if (room) n.box.w = r2(box.w + room);
       if (origin) {
         n.x = r2(box.x - (side === "right" ? room : side === "center" ? room / 2 : 0) - origin.x);
@@ -6801,7 +6823,7 @@ function captureSpec(doc) {
     if (el.media && !el.image) drop("image", at2);
     const none = { layout: null, dir: null, reverse: false, grid: false };
     const notes = [];
-    let lay = el.media || !parent && doc.document ? none : layoutOf(el, at2, notes);
+    let lay = el.media || !parent && doc.document || el.text?.control && spareOf(el.text, besideArrow(el, contentBox(el))) > 0 ? none : layoutOf(el, at2, notes);
     const strokesIn = lay.layout !== null && el.border !== null && el.border.from === "border" && el.border.widths.some((w) => w > 0) && !(el.image && el.image.from === "screenshot" || el.backgroundImage && el.backgroundImage.from === "screenshot");
     let self = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, ""), wrap: lay.layout?.flexWrap === "wrap" } : null };
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at2, notes);
