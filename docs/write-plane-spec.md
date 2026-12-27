@@ -83,17 +83,25 @@ start, at most 10 s: content shown on scroll is there, and a feed that keeps gro
 quiet DOM, and captures the whole document's height (or one `--root` element). A
 walker (`probe-capture.ts`) reads which elements show and their layout facts (`flow-start` / `flow-end`, Chromium 159's
 names for `flex-start` / `flex-end`, under the older names); the probe's reader (`measureElements`)
-every visual value; CDP says which font family Chromium drew each text with. A button the page gives no border,
-background or corner radius is drawn by the browser, not as its computed style says (2 px `outset`, square): which buttons
-are is asked in the page with a rule in the first cascade layer that any rule of the page wins over, and what one looks like is read
-off a picture of a default button in the same browser (`capture-button.ts`). What the browser draws in a form control is in
+every visual value; CDP says which font family Chromium drew each text with. A button, text field, text area or list the page gives no border,
+background or corner radius is drawn by the browser, not as its computed style says (2 px `outset` or `inset`, square): which
+controls are is asked in the page with a rule in the first cascade layer that any rule of the page wins over, and what one looks like is read
+off a picture of a default control of its kind in the same browser (`capture-button.ts`). One that keeps the shaded border
+under a background of the page's gets the mean of the shades it is drawn in, as a stroke has one colour (#519); a border
+of another style than solid, or in several colours, is counted as approximated on any element (`border-style`,
+`border-colors`). A control's words lie in the browser's own shadow tree: CDP gives their box, the box they are laid out in and
+their font (`probe-control.ts controlWords`), never their characters, and the spec puts them there. A text CSS masks outside a
+field is masked for the time of each page read: its text nodes hold the dots it shows (`page-runtime.ts maskedText`) until the
+microtask after it, before any script of the page runs (#536). A `MutationObserver` of such a page is told of the change and
+finds the text as it was; a page that masks no text is not touched. What the browser draws in a form control is in
 no text of the page either (#528). A value the field hides (a password's, or `-webkit-text-security`) is written as the dots
 it draws, one per letter: they are made in the page, so the characters never leave it, nor do they in the
 properties of a mapped component. A list box is a frame with a frame per option in view (its label in it) and its groups'
 labels; the options it is scrolled past are counted as skipped. The browser's word on a submit or reset button without a value
 is read over CDP from its own shadow tree. A select's arrow is read off two pictures of the select, one with the arrow black
 and one with it white: what differs is its shape, painted in the select's colour as a picture 4 times its size, in a
-layer named `arrow` at which the select's words stop (`capture-control.ts`). A control's words that just fill their box (a
+layer named `arrow` (`capture-control.ts`). A text area's `resize handle` is read the same way, with what lies under it black,
+then white. A meter or progress bar is a picture, as a check box is. A control's words that just fill their box (a
 button as wide as its label) get 2 px more, as Figma can need up to a pixel more than the browser and would wrap the last letters away. The pure converter (`capture-spec.ts`)
 maps flex to auto-layout (a reversed direction reverses the children, stretch and grow become `alignSelf` and
 `grow`), a grid of one column or one row to a column or a row and one of several columns to a wrapping row of
@@ -887,7 +895,8 @@ screens.
     - **What was not compared is said beside the verdict**: a line `NOT COMPARED — look at these by eye: …` and `notCompared`
       in the verdict file. It counts, by kind, what the capture could not write (the page map's `lost`: shadows,
       gradients, `::before` / `::after` content, transforms, filters, the background of words inside a text) and what the
-      compare lists to check by eye (a picture's pixels, a `<select>`'s arrow). A pass is about the rest.
+      compare lists to check by eye (a picture's pixels, a `<select>`'s arrow). What a form or a border
+      loses is in it too: a dashed or shaded style, sides in several colours, a legend's gap, where a field cuts off a long value. A pass is about the rest.
     - **What Figma computed for itself is not graded as designed** (found live): `--verify` runs `--expect` with
       `--capture`, which lists as not comparable an inferred layout's gap and padding (a frame the capture wrote without
       auto-layout, whose layout Figma reads off the children — `padding: [0, 0, 446, 0]` on a page root with spare height;
@@ -901,15 +910,14 @@ screens.
       `<input>`, `<select>` or `<textarea>` is a tag that slipped inside the field, so its box and paint are not graded. In a
       capture they are the frame's own, and the one text in the frame is what the control shows: its value, else its
       placeholder. With `--tags` the probe reads the controls (`probe-control.ts`) and writes them as the measured file's
-      `controls`; only then does the compare grade them. A control's words are in no text node, so their place and width are
-      worked out with a canvas in the control's font. Where the browser keeps room of its own, cuts the words off or wraps
-      them, the measurement says how far off it can be: within that, the value is listed as unverifiable (also
-      when the two agree: the capture took the same place for the words, seen live 4 px off in a select), beyond it, it is
-      a difference. A hidden value is read as its dots, the browser's own label as the capture reads it, and an option or
+      `controls`; only then does the compare grade them. A control's words are in no text node of the page: the place and width of
+      one line are read off the browser's own box for it, those of several are worked out with a canvas in the control's font.
+      Where the browser cuts the words off or wraps them, the measurement says how far off it can be: within that, the
+      value is listed as unverifiable (also when the two agree), beyond it, it is a difference. A hidden value is read as its dots, the browser's own label as the capture reads it, and an option or
       a group's label as a control of its own (#528). An option the page shows and the file has no layer for is not measured,
-      so no pass. A select's arrow has no row of its own (`arrows` in the expectation): it is unverifiable while the page
+      so no pass. A select's arrow, or a text area's resize handle, has no row of its own (`arrows` in the expectation): it is unverifiable while the page
       draws one, a difference when it no longer does; a check box's picture is unverifiable. Before a measured file is written (any verify), the values its
-      page's fields hide are taken out of the selectors, accessibility snapshots and console messages in it. `--expect --capture` takes no text
+      page's fields hide, and the texts CSS masks, are taken out of the selectors, accessibility snapshots and console messages in it. `--expect --capture` takes no text
       for a placeholder by its name: a captured text is named by its words.
     - **One command**, after the written root is read to disk (`figma_export_url {url: "<root id>", writeToDisk:
       true}`, whose index names the screen file): `capture-page --verify <export>`. It finds the capture by the root's

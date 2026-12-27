@@ -31,12 +31,12 @@ import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlay
 import { revealPage } from "./reveal-page.ts";
 import { walkCount, type TextOf } from "./probe-runs.ts";
 import type { WalkCount } from "./types.ts";
-import { controlWidths, hideChildren, showAlone, untouchedButtons, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
+import { drawnControls, hideChildren, showAlone, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
 import { STYLE_KEYS } from "./verify-shared.ts";
-import { defaultLooks, type DrawnLook } from "./capture-button.ts";
+import { drawnLooks, type DrawnLook } from "./capture-button.ts";
 import { arrowPng, arrowSize, readArrow, type ArrowShape } from "./capture-control.ts";
 import { captureSpec, checkCaptured, firstFamily, type CapBorder, type CapEl, type CapFont, type CapImage, type CapText, type Candidate, type CaptureDoc, type CaptureStats } from "./capture-spec.ts";
 import { figmaUsageOf, mapEntriesByCode, type CodeIndex } from "./code-usage.ts";
@@ -53,7 +53,7 @@ import { errMsg, firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
-import { nativeLabels } from "./probe-control.ts";
+import { controlWords, nativeLabels, type ControlWords } from "./probe-control.ts";
 import { drawnWeight, faceStyle, ownFamilies, renderedFamilies, type FontGroup, type Rendered } from "./probe-fonts.ts";
 import { PAGE_MAP_SCHEMA, drawnButtons, lostOf, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
@@ -372,6 +372,19 @@ export interface CaptureOptions {
 /** How many instance warnings a report keeps per width (the rest are counted). */
 const MAX_INSTANCE_WARNINGS = 10;
 
+/** A control's words as they are written: a textarea's lines, an <input>'s with the spaces between them (those around them only
+ *  move them), any other's as a text's. */
+function controlText(c: NonNullable<WalkEl["control"]>, tag: string, words: ControlWords | undefined): string {
+  const text = c.text.replace(/\r\n?/g, "\n");
+  if (c.multiline) return text;
+  return tag === "input" ? (words && words.lines > 1 ? text : text.replace(/\n/g, " ")).trim() : text.replace(/\s+/g, " ").trim();
+}
+/** A CSS colour as an opacity over it leaves it. */
+function fadedBy(color: string, opacity: number): string {
+  const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/.exec(color);
+  return m && opacity < 1 ? `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${Math.round(Number(m[4] ?? 1) * opacity * 1000) / 1000})` : color;
+}
+
 export async function captureWidth(browser: Browser, width: number, o: CaptureOptions): Promise<WidthResult> {
   const context = await browser.newContext(contextOptions({ w: width, h: o.height }));
   try {
@@ -425,17 +438,25 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
     const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
 
-    // the buttons the browser draws itself: their computed border is not what shows
-    const buttons = els.filter((e) => /^(button|input)$/.test(e.tag) && !e.media).map((e) => e.path);
-    const drawn = new Map<string, DrawnLook>();
-    if (buttons.length) {
-      const untouched = await within(page.evaluate(untouchedButtons, buttons), deadline, `reading which buttons the browser draws itself (${o.timeout} ms)`);
-      const looks = untouched.length ? await within(defaultLooks(browser, o.timeout).catch(() => null), deadline, `reading how the browser draws a button (${o.timeout} ms)`) : null;
+    // where the browser draws the words of each control, and with which font
+    const worded = els.filter((e) => e.control && !e.component).map((e) => e.path);
+    const wordsOf: Map<string, ControlWords> = worded.length ? await within(controlWords(context, page, worded), deadline, `reading where the words of the page's controls are (${o.timeout} ms)`) : new Map<string, ControlWords>();
+
+    // the controls the browser draws itself: their computed border is not what shows
+    const controls = els.filter((e) => /^(button|input|textarea|select)$/.test(e.tag) && !e.media).map((e) => e.path);
+    const drawn = new Map<string, DrawnLook & { key: string }>();
+    if (controls.length) {
+      const own = await within(page.evaluate(drawnControls, controls), deadline, `reading which controls the browser draws itself (${o.timeout} ms)`);
+      const looks = own.length ? await within(drawnLooks(browser, own.map((u) => u.key), o.timeout).catch(() => null), deadline, `reading how the browser draws a control (${o.timeout} ms)`) : null;
       let unread = 0;
       // a zoomed one's border is drawn in whole pixels
       const thick = (w: number, zoom: number): number => (zoom === 1 || w === 0 ? w : Math.max(1, Math.floor(w * zoom)));
-      for (const u of untouched) { const look = looks?.get(u.key); if (look) drawn.set(u.path, { ...look, width: thick(look.width, u.zoom), radius: look.radius * u.zoom }); else unread++; }
-      if (unread) notes.push(`${unread} button(s) the browser draws itself in a way this could not read: written with their computed border, which is not what shows`);
+      for (const { path, key, zoom } of own) {
+        const look = looks?.get(key);
+        if (look) drawn.set(path, { key, color: look.color, ...(look.width !== undefined ? { width: thick(look.width, zoom) } : {}), ...(look.radius !== undefined ? { radius: look.radius * zoom } : {}) });
+        else unread++;
+      }
+      if (unread) notes.push(`${unread} control(s) the browser draws itself in a way this could not read: written with their computed border, which is not what shows`);
     }
 
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
@@ -452,13 +473,14 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       };
     };
     const fontOf = (e: WalkEl, placeholder = false): CapFont => {
-      const s = styleOf(e);
+      const s = styleOf(e), hint = placeholder ? e.control?.hint : undefined;
       return {
-        ...faceOf(ownDrawn.get(e.path) ?? families.get(e.path), str(s.fontFamily), num(s.fontWeight, 400), /italic|oblique/.test(str(s.fontStyle) || e.fontStyle)),
+        ...faceOf(wordsOf.get(e.path)?.font ?? ownDrawn.get(e.path) ?? families.get(e.path), str(s.fontFamily), num(s.fontWeight, 400), /italic|oblique/.test(str(s.fontStyle) || e.fontStyle)),
         size: num(s.fontSize, 16),
         lineHeight: typeof s.lineHeight === "number" ? s.lineHeight : null, letterSpacing: num(s.letterSpacing),
         color: (placeholder ? str(s.placeholderColor) : "") || str(s.color) || "rgb(0, 0, 0)",
         textAlign: e.textAlign, direction: e.direction, textTransform: str(s.textTransform), textDecoration: str(s.textDecoration) || e.textDecoration,
+        ...(hint ? { size: hint.size || num(s.fontSize, 16), letterSpacing: hint.letterSpacing, textTransform: hint.transform, color: fadedBy(str(s.placeholderColor) || str(s.color) || "rgb(0, 0, 0)", hint.opacity) } : {}),
       };
     };
     /** what a text of `e` says of its styles: its characters by font, and that something of them is not kept */
@@ -493,9 +515,6 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const runs = st.parts.map((p) => { const font = p.font === undefined ? undefined : fonts[p.font]; return { text: p.text, ...(font ? { font } : {}) }; });
       return { font: own, runs, ...(st.box ? { box: st.box } : {}), ...(t.mixed || flat ? { mixed: true as const } : {}) };
     };
-    // how wide the words of each control are: a button is as wide as its own, and Figma can need a little more
-    const oneLine = els.filter((e) => e.control && !e.control.multiline && !e.component), lineOf = (e: WalkEl): string => (e.control?.text ?? "").replace(/\s+/g, " ").trim();
-    const wordWidths = new Map(oneLine.length ? await within(page.evaluate(controlWidths, oneLine.map((e) => ({ path: e.path, text: lineOf(e), placeholder: e.control?.placeholder === true }))), deadline, `measuring the words of the page's controls (${o.timeout} ms)`) : []);
     // the arrows the browser draws on selects: one is read for each kind of select (its size, border, zoom…), in any colour
     const arrows = new Map<string, ArrowShape>(), missed = new Map<string, number>();
     // (two pictures each: at most half of the time left goes to them, so that a page with many still lands)
@@ -507,13 +526,13 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       // (one may be out of view in a scrolled box, where another of its kind is not; not tried for ever)
       if (!shape && Date.now() >= arrowsEnd) unreadArrows++;
       else if (!shape && (missed.get(kind) ?? 0) < 3) {
-        const read = await readArrow(context, page, e.path, async (p) => await within(p, deadline, `reading the arrow of a <select> (${o.timeout} ms)`)).catch((err: unknown) => { if (err instanceof CaptureError) throw err; return null; });
+        const read = await readArrow(context, page, { path: e.path, handle: e.tag === "textarea" }, async (p) => await within(p, deadline, `reading the arrow of a <select> (${o.timeout} ms)`)).catch((err: unknown) => { if (err instanceof CaptureError) throw err; return null; });
         if (read) { if (!read.cut) arrows.set(kind, read); shape = read; } else missed.set(kind, (missed.get(kind) ?? 0) + 1);
       }
       const png = shape && arrowPng(shape, color), k = png && images.made(png);
       if (!shape || !k) return null;
-      const size = arrowSize(shape);
-      return { image: { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", scaleMode: "fill" }, rect: { x: e.rect.x + shape.x, y: e.rect.y + shape.y, ...size } };
+      const size = arrowSize(shape), corner = e.tag === "textarea" ? shape.of : undefined;
+      return { image: { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", scaleMode: "fill" }, rect: { x: e.rect.x + shape.x + (corner && e.direction !== "rtl" ? e.rect.w - corner.w : 0), y: e.rect.y + shape.y + (corner ? e.rect.h - corner.h : 0), ...size } };
     };
     const borderOf = (s: Record<string, PValue>): CapBorder | null => {
       const from = str(s.strokeFrom);
@@ -543,6 +562,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const border = borderOf(s);
       const look = border ? drawn.get(e.path) : undefined;
       const dropped = e.dropped.filter((d) => !(d === "shadow" && border !== null && border.from === "box-shadow"));
+      // (an untouched control's border is even, whatever its style says)
+      const approximated = (e.approximated ?? []).filter((a) => (/^border-/.test(a) ? border !== null && border.from === "border" && look?.width === undefined : a !== "fieldset-legend" || border !== null));
       const el: CapEl = {
         kind: "el", path: e.path, tag: e.tag, name: e.name, rect: e.rect,
         display: e.display, position: e.position, zIndex: e.zIndex, ...(e.float ? { float: true } : {}), ...(e.lifted ? { lifted: true } : {}), ...(e.sticking ? { sticking: e.sticking } : {}),
@@ -552,7 +573,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         background: isRoot && o.root === null ? null : paint(s.backgroundColor),
         border, ...(look ? { drawn: look } : {}), radius: typeof radius === "number" ? (radius > 0 ? radius : null) : Array.isArray(radius) ? sides(radius) : null,
         opacity: num(s.opacity, 1), clip: e.clip,
-        media: e.media, image: null, backgroundImage: null, text: null, dropped, children: [],
+        media: e.media, image: null, backgroundImage: null, text: null, dropped, ...(approximated.length ? { approximated } : {}), children: [],
       };
       if (e.component && o.map) {
         const hit = o.map.get(e.component.name);
@@ -582,8 +603,9 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), of: { path: e.path } };
         if (!el.text.text) el.text = null;
       }
-      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(wordWidths.has(e.path) ? { width: wordWidths.get(e.path) } : {}) };
-      if (e.arrow !== undefined) { const arrow = await arrowOf(e, str(s.color)); if (arrow) el.arrow = arrow; else el.dropped.push("select-arrow"); }
+      const words = wordsOf.get(e.path);
+      if (e.control && e.control.text) el.text = { kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(e.control.unwrapped ? { unwrapped: true as const } : {}), ...(words ? { words } : {}) };
+      if (e.arrow !== undefined) { const arrow = await arrowOf(e, str(s.color)); if (arrow) el.arrow = arrow; else el.dropped.push(e.tag === "textarea" ? "resize-handle" : "select-arrow"); }
       // what the element draws itself: an <img> as the page loaded it (else a screenshot), anything else a screenshot
       if (e.media) {
         let k: Kept | null = null, from: CapImage["from"] = "source";
@@ -621,7 +643,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       return el;
     };
     const root = await convert(walked.root, true);
-    if (unreadArrows) notes.push(`${unreadArrows} <select> arrow(s) were not read, to keep within --timeout: counted as dropped (a longer --timeout reads them)`);
+    if (unreadArrows) notes.push(`${unreadArrows} arrow(s) of a <select> or resize handle(s) of a <textarea> were not read, to keep within --timeout: counted as dropped (a longer --timeout reads them)`);
     // a read that ran past --timeout is refused, whatever it collected on the way
     const late = pastDeadline(deadline, `reading the page at ${width} px (${o.timeout} ms)`);
     if (late) throw late;
@@ -656,8 +678,9 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
   }
 }
 
-/** Which of `paths` are, on the page as it is now, buttons the browser draws itself; null when the page could not be read. */
-async function stillDrawn(o: { project: string; browserPath: string | undefined; timeout: number }, at: { url: string; map: PageMap }, paths: string[]): Promise<Set<string> | null> {
+/** Which of `paths` are, on the page as it is now, controls the browser draws otherwise than their style says, each with what
+ *  that depends on; null when the page could not be read. */
+async function stillDrawn(o: { project: string; browserPath: string | undefined; timeout: number }, at: { url: string; map: PageMap }, paths: string[]): Promise<Map<string, string> | null> {
   const res = resolvePlaywright(o.project);
   if (!res.ok) return null;
   const launched = await launch(res, o.project, o.browserPath);
@@ -668,8 +691,8 @@ async function stillDrawn(o: { project: string; browserPath: string | undefined;
     const page = await context.newPage();
     page.setDefaultTimeout(o.timeout);
     await settle(page, at.url, at.map.ready, o.timeout);
-    const found = await within(page.evaluate(untouchedButtons, paths), Date.now() + o.timeout, "reading which buttons the browser draws itself");
-    return new Set(found.map((u) => u.path));
+    const found = await within(page.evaluate(drawnControls, paths), Date.now() + o.timeout, "reading which controls the browser draws itself");
+    return new Map(found.map((u) => [u.path, u.key]));
   } catch { return null; } finally {
     await within(launched.browser.close(), Date.now() + CLOSE_MS, "closing the browser").catch(() => undefined);
   }
@@ -828,7 +851,7 @@ export async function main(argv: string[]): Promise<number> {
     })),
     candidatesNote: "a candidate is a part repeated with no component: send its specFile as figma_write {op:\"createTree\", treeFile} to make it a component. That does not replace its occurrences in the screen: map the new component to its code component (design/codeconnect.local.json), then capture again",
     images: [...imageFiles],
-    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters, and a button label or a select's arrow that could not be read: not captured (CSS shadows are not mapped to effects yet)",
+    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters, and a button label, a select's arrow or a textarea's resize handle that could not be read: not captured (CSS shadows are not mapped to effects yet)",
     ops,
   };
   writeFileAtomic(fileOf(reportRel), JSON.stringify(report, null, 2) + "\n");

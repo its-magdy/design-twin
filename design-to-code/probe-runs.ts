@@ -46,6 +46,7 @@ export function walkCount(w: WalkOutput): WalkCount {
   let texts = 0;
   const walk = (e: WalkEl): void => {
     e.dropped.forEach(add);
+    e.approximated?.forEach(add);
     if (e.backgroundImages.length) add("background-picture");
     texts += (e.text ? 1 : 0) + e.children.filter((c) => c.kind === "run").length;
     if (e.text?.mixed) add("mixed-inline");

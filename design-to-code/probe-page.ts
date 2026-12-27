@@ -113,6 +113,7 @@ export interface CollectOutput {
 export function collectCandidates(input: CollectInput): CollectOutput {
   const dt = window.__dt;
   dt.calm(true);
+  dt.maskedText();
   const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
   const norm = (s: string | null): string => (s || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
   const pageRect = (r: PageRect): Rect => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -422,6 +423,7 @@ export interface MeasureResult {
 export function measureElements(input: MeasureInput): MeasureResult[] {
   const dt = window.__dt;
   dt.calm(true);
+  dt.maskedText();
   const px = (v: string): number | null => { const n = parseFloat(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null; };
   const r2 = (n: number): number => Math.round(n * 100) / 100;
   const pageRect = (r: PageRect): Rect => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -1329,6 +1331,7 @@ export interface TextPiece { text: string; family: string; weight: string; style
 /** In the page: every @font-face it declares (what it is for, whether its file loaded), and the text at each path piece by piece: the
  *  characters each element there holds itself, with the font it asks for them. SELF-CONTAINED. */
 export function declaredFonts(paths: string[]): { faces: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }>; runs: TextPiece[][] } {
+  window.__dt.maskedText();
   const out: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }> = [];
   if (document.fonts) document.fonts.forEach((f) => { out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style }); });
   return { faces: out, runs: paths.map((p) => {

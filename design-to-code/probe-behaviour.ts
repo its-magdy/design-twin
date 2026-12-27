@@ -43,6 +43,7 @@ import { drivable, openOverlay, ownPixels, raf2, readPageOverflow, submitGuard, 
 import type { DetectorRead } from "./probe-drive.ts";
 import { unitCap } from "./probe-session.ts";
 import type { ProbeSession } from "./probe-session.ts";
+import { hiddenValues, withoutHidden } from "./probe-control.ts";
 import { firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind, pwFirstLine } from "./pw-errors.ts";
 import { parseCssColor } from "./color.ts";
@@ -432,7 +433,8 @@ function stopsCount(_arg: null): { n: number; visible: boolean[] } {
   return st ? { n: st.stops.length, visible: st.stopVisible.slice() } : { n: 0, visible: [] };
 }
 /** The recorded stops, described (after the sentinel is gone: paths are the page's own). SELF-CONTAINED. */
-function stopsInfo(_arg: null): Array<{ path: string; dt: string | null; tag: string; connected: boolean; domName: string | null }> {
+function stopsInfo(_arg: null): Array<{ masked: boolean; path: string; dt: string | null; tag: string; connected: boolean; domName: string | null }> {
+  const masks = window.__dt.maskedText();
   const st = window.__dtBeh;
   if (!st) return [];
   // (a path Playwright's css engine resolves through open shadow roots — dt.path)
@@ -446,7 +448,12 @@ function stopsInfo(_arg: null): Array<{ path: string; dt: string | null; tag: st
     const title = (el.getAttribute("title") || "").trim();
     return title || null;
   };
-  return st.stops.map((el) => ({ path: pathOf(el), dt: el.getAttribute("data-dt-node"), tag: el.tagName.toLowerCase(), connected: el.isConnected,
+  // it, or what names it, holds a text CSS masks
+  const hides = (el: PageElement): boolean => {
+    const from = [el, ...(el.getAttribute("aria-labelledby") || "").split(/\s+/).flatMap((id) => { const x = id ? document.getElementById(id) : null; return x ? [x] : []; })];
+    return masks.some((m) => from.some((x) => window.__dt.within(m.of, x)));
+  };
+  return st.stops.map((el) => ({ masked: hides(el), path: pathOf(el), dt: el.getAttribute("data-dt-node"), tag: el.tagName.toLowerCase(), connected: el.isConnected,
     domName: el.tagName.toLowerCase() === "iframe" || el.tagName.toLowerCase() === "frame" ? domName(el) : el.tagName.toLowerCase() === "summary" ? ((el.textContent || "").trim() || null) : null }));
 }
 interface SubjectRead {
@@ -588,6 +595,7 @@ function blurActive(_arg: null): boolean {
 }
 /** Explicit [role=region] elements with no accessible name (a snapshot drops them). SELF-CONTAINED. */
 function unnamedRegions(_arg: null): string[] {
+  window.__dt.maskedText();
   const dt = window.__dt;
   const pathOf = dt.paths();
   const out: string[] = [];
@@ -839,6 +847,7 @@ function dialogOpenNow(_arg: null): boolean {
 }
 /** Where focus is relative to the remembered dialog (and the destination-tagged element). SELF-CONTAINED. */
 function focusVsDialog(arg: { destId: string | null }): { inside: boolean; body: boolean; desc: string; name: string } {
+  window.__dt.maskedText();
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   const a = document.activeElement;
@@ -931,6 +940,7 @@ function expanderState(_arg: null): string | null {
 }
 /** Visible clickable controls inside the remembered dialog with their accessible names (safe-close candidates). SELF-CONTAINED. */
 function closeCandidates(_arg: null): Array<{ path: string; name: string; ariaLabel: string | null; button: boolean }> {
+  window.__dt.maskedText();
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   if (!d) return [];
@@ -1512,7 +1522,8 @@ function a11yUnit(ctx: UnitCtx): Unit {
       await park(page);
       u.phase("a11y.landmarks");
       let yaml: string | null = null;
-      try { yaml = await page.locator("body").ariaSnapshot({ timeout: Math.min(ctx.session.timeout, 10_000) }); } catch (e) { if (endsUnit(e, page)) throw e; }
+      // (without the characters the page masks: a landmark can be named by such a text)
+      try { yaml = withoutHidden({ snapshot: await page.locator("body").ariaSnapshot({ timeout: Math.min(ctx.session.timeout, 10_000) }) }, await page.evaluate(hiddenValues)).snapshot; } catch (e) { if (endsUnit(e, page)) throw e; }
       const tree = yaml === null ? null : parseAriaLandmarkTree(yaml);
       ctx.landmarks = tree ? tree.landmarks : null;
       for (const c of landmarkFindings(tree, tree ? await page.evaluate(unnamedRegions, null) : [])) u.add(c);
@@ -1667,7 +1678,8 @@ function a11yUnit(ctx: UnitCtx): Unit {
             continue;
           }
           const n = nameStatus(snap, s);
-          const ev: JsonObject = { snapshot: (snap.split("\n")[0] ?? "").slice(0, 120), tag: s.tag, stop: i, ...(s.domName !== null ? { domName: s.domName } : {}) };
+          // (an accessibility snapshot has the characters of a text CSS masks)
+          const ev: JsonObject = { snapshot: s.masked ? "(it holds text the page masks: not written)" : (snap.split("\n")[0] ?? "").slice(0, 120), tag: s.tag, stop: i, ...(s.domName !== null ? { domName: s.domName } : {}) };
           if (n.status === "warn") nameRows.push({ id: "a11y.name", status: "warn", ...(s.dt !== null ? { nodeId: s.dt } : {}), target: s.path, detail: `a focusable <${s.tag}> with no role — give it a role (or use a native control) and a name; names computed by ${NAMES_COMPUTED_BY}`, evidence: ev });
           else if (n.status === "fail") nameRows.push({ id: "a11y.name", status: "fail", ...(s.dt !== null ? { nodeId: s.dt } : {}), target: s.path, detail: `${n.role} with no accessible name — an icon-only control needs aria-label (or visible text); names computed by ${NAMES_COMPUTED_BY}`, evidence: ev });
           else nameOk++;

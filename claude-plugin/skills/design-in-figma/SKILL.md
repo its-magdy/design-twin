@@ -118,7 +118,7 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   again. A line `NOT COMPARED — look at these by eye: …` names what the verdict says nothing about, also on a pass: what the
   capture could not write (a shadow, a gradient, a transform) and pictures. Tell the user about it. A page on a gradient is
   never a pass. A text in several styles is compared part by part (`color of 'per month'`). A form control is compared like any other layer, a password by its dots and a list box by the options it
-  shows; a `<select>`'s arrow, the exact place of its words or a check box's picture is listed as not checked. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
+  shows; a `<select>`'s arrow, a text area's resize handle or a check box's picture is listed as not checked. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
   A screen renamed since: `--name <the capture's name> --width <its width>`; the page moved: `--url`. Layers the
   designer added, removed, retyped or renamed since are not paired: the line says where, and it is no pass (exit 1).
 - With `bind: true` the plugin binds, before anything resolves, every raw colour, gap, padding side, corner radius and text

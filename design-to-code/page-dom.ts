@@ -38,7 +38,7 @@ export interface PageNode {
 }
 /** a constructed style sheet (a page's CSP style-src blocks an injected <style>, never CSSOM) */
 export interface PageSheet { replaceSync(text: string): void }
-/** a sheet's rules, one put in or taken out (probe-capture.ts untouchedButtons) */
+/** a sheet's rules, one put in or taken out (probe-capture.ts drawnControls) */
 export interface PageRules { insertRule(text: string, at: number): number; deleteRule(at: number): void }
 /** an open shadow root */
 export interface PageShadowRoot {
@@ -126,7 +126,7 @@ export interface PageElement extends PageNode {
   scrollIntoView(opts?: PageScrollIntoView): void;
   prepend(node: PageElement): void;
   remove(): void;
-  /** a <style>'s sheet (probe-capture.ts untouchedButtons) */
+  /** a <style>'s sheet (probe-capture.ts drawnControls) */
   sheet?: PageRules | null;
   /** the zoom it is drawn at (Element.currentCSSZoom) */
   currentCSSZoom?: number;
@@ -181,6 +181,9 @@ export interface PageDocument {
   getAnimations?(): PageAnimation[];
   timeline?: object;
 }
+
+/** A text node CSS masks (-webkit-text-security): its element, its own characters, and the signs drawn for them */
+export interface PageMasked { node: PageNode; of: PageElement; secret: string; drawn: string }
 
 // ---------------------------------------------------------------- what the page-side functions keep on window between calls
 /** the drive's snapshot before its click (armDetector → pollDetector) */
@@ -254,6 +257,9 @@ export interface PageRuntime {
   /** the characters `e` draws for a string of its own: `text`, or a dot for each of its letters when it hides them (a
    *  password field, -webkit-text-security in the style `s` the string is drawn in). A hidden string never leaves the page */
   asDrawn(e: PageElement, text: string, s: PageStyle): string;
+  /** Puts the signs the browser draws in place of every text CSS masks outside a field, below `root` (all of the page; `own`: its own text only), until
+   *  the function that asks returns; and says which. Its `secret` must not leave the page */
+  maskedText(root?: PageElement | null, own?: boolean): PageMasked[];
   /** its own direct text nodes, joined as written */
   ownText(el: PageElement): string;
   /** what a style shows of the white space in its text: line breaks, spaces (and tabs) */

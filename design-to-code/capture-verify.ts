@@ -19,7 +19,7 @@
 import type { IrNode } from "../bridge/src/doc-types.ts";
 import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import type { DrawnLook } from "./capture-button.ts";
-import { ARROW } from "./verify-shared.ts";
+import { ARROW, HANDLE } from "./verify-shared.ts";
 import type { CapEl } from "./capture-spec.ts";
 import type { TextOf, TextTag } from "./probe-runs.ts";
 import { isJsonObject, type MeasuredNode, type WalkCount } from "./types.ts";
@@ -41,7 +41,7 @@ export interface PageMapNode {
 }
 /** What a button is drawn with (capture-button.ts), and `computed`, what its style says instead: the border's four sides, px,
  *  its colour as the page gives it. */
-export interface DrawnButton extends DrawnLook { computed: { widths: [number, number, number, number]; color: string } }
+export interface DrawnButton extends DrawnLook { key?: string; computed: { widths: [number, number, number, number]; color: string } }
 /** …of one layer of the written screen. */
 export interface DrawnRow extends DrawnButton { nodeId: string }
 /** `<name>@<width>.paths.json`: one width of a capture — the spec it goes with, how the page was opened, the spec's shape. */
@@ -79,11 +79,13 @@ export type Lost = Record<string, { count: number; samples: string[] }>;
 /** What of a capture's stats the check of the written screen cannot see is missing. (An approximated layout, `flex` or `grid`,
  *  is no loss: the places of what is in it are compared.) */
 export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
-const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "hyphen", "justified-line"]);
+const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "hyphen", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow"]);
 const LOST_WORDS: Record<string, string> = {
   shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
   "text-shadow": "text shadow", "clip-path": "clip path or mask", "blend-mode": "blend mode", "text-stroke": "text outline", "border-image": "border image", overline: "overline", "background-picture": "background picture",
   "inline-paint": "background, border or padding of words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", hyphen: "hyphen the page draws", "justified-line": "line spread to both edges", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
+  "resize-handle": "text area's resize handle", "border-style": "border's style (dashed, dotted, double or shaded)", "border-colors": "border sides in several colours", "fieldset-legend": "gap in a fieldset's border for its legend",
+  "text-indent": "first line's indent", "writing-mode": "vertical writing", "control-overflow": "where a field cuts off its long words",
 };
 /** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
  *  compare lists to look at by eye (`rows`: its notComparable and unverifiable). */
@@ -143,10 +145,13 @@ export function measuredAsDrawn(nodes: readonly MeasuredNode[], rows: readonly D
   const out = nodes.map((n): MeasuredNode => {
     const d = byId.get(n.nodeId), s = n.styles;
     if (!d || !s || n.matchedBy !== "tag" || s.strokeFrom !== "border" || s.borderColor !== d.computed.color) return n;
-    if (JSON.stringify(s.borderWidths) !== JSON.stringify(d.computed.widths) || (s.borderRadius ?? 0) !== 0) return n;
+    if (JSON.stringify(s.borderWidths) !== JSON.stringify(d.computed.widths) || (d.radius !== undefined && (s.borderRadius ?? 0) !== 0)) return n;
     count++;
-    const padding = s.padding?.map((p, i) => (p === null ? null : Math.round(Math.max(0, p + (d.computed.widths[i] ?? 0) - d.width) * 100) / 100));
-    return { ...n, styles: { ...s, ...(padding ? { padding } : {}), borderWidths: [d.width, d.width, d.width, d.width], borderWidth: d.width, borderColor: d.width > 0 ? d.color : null, borderRadius: d.radius } };
+    // (a shaded border: its colour alone is not what the style says)
+    const width = d.width;
+    if (width === undefined) return { ...n, styles: { ...s, borderColor: d.color } };
+    const padding = s.padding?.map((p, i) => (p === null ? null : Math.round(Math.max(0, p + (d.computed.widths[i] ?? 0) - width) * 100) / 100));
+    return { ...n, styles: { ...s, ...(padding ? { padding } : {}), borderWidths: [width, width, width, width], borderWidth: width, borderColor: width > 0 ? d.color : null, ...(d.radius !== undefined ? { borderRadius: d.radius } : {}) } };
   });
   return { nodes: out, count };
 }
@@ -196,7 +201,7 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
       out.tags.push({ nodeId: e.id, path: s.path });
       out.tagged++;
     } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
-    else if (s.kind !== "frame" || s.name !== ARROW) out.noElement++; // (a select's arrow is asked of its select)
+    else if (s.kind !== "frame" || (s.name !== ARROW && s.name !== HANDLE)) out.noElement++; // (a select's arrow, a textarea's handle, is asked of its control)
     // an instance's layers are its component's: the page has none of them
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
@@ -231,7 +236,7 @@ function isPageMapNode(v: unknown): v is PageMapNode {
   return v.children === undefined || (Array.isArray(v.children) && v.children.every(isPageMapNode));
 }
 function isDrawnButton(v: unknown): v is DrawnButton {
-  return isJsonObject(v) && typeof v.width === "number" && typeof v.color === "string" && typeof v.radius === "number" && isJsonObject(v.computed) &&
+  return isJsonObject(v) && (v.width === undefined || typeof v.width === "number") && typeof v.color === "string" && (v.radius === undefined || typeof v.radius === "number") && (v.key === undefined || typeof v.key === "string") && isJsonObject(v.computed) &&
     typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
 }
 /** The tags file of a capture check (capture-verify-run.ts), as `verify-screen --compare --drawn` reads it. */

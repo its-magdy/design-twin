@@ -59,19 +59,21 @@ const pages: Record<string, string> = {
 // each of these is drawn with something the plain ones do not have: compared as the page draws it, or not at all
 const EDGE: Record<string, string> = {
   tabular: '<input class="f" value="1234 tabular numbers" style="font-variant-numeric:tabular-nums">', spaces: '<textarea class="f" style="height:72px">mid  double</textarea>', rtl: '<input class="f" dir="rtl" value="Centre">',
+  lacksArea: '<textarea class="f" style="height:72px;font-family:NoSuchFont,Arial">Other face</textarea>', lacksSelect: '<select class="f" style="font-family:NoSuchFont,Arial"><option>Another face</option></select>', lacksHint: '<input class="f lacks" placeholder="Third face">',
   tab: '<textarea class="f" style="height:72px">a\tb tab</textarea>',
   tabIndent: '<textarea class="f" style="height:72px;text-indent:20px">a\tindent</textarea>',
   indent: '<input class="f" value="Indented" style="text-indent:40px">', scaled: '<input class="f" value="Scaled field" style="transform:scale(1.5)">', number: '<input class="f" type="number" value="7" style="text-align:right">', turned: '<input class="f" value="Turned" style="transform:rotate(20deg)">',
   dots: '<input class="f" value="Hidden words" style="-webkit-text-security:disc">', courier: '<input class="f courier" placeholder="Other font">',
 };
-pages["/edge"] = page(Object.values(EDGE).join(""), " .courier::placeholder { font-family: 'Courier New', monospace; }");
+pages["/edge"] = page(Object.values(EDGE).join(""), " .courier::placeholder { font-family: 'Courier New', monospace; } .lacks { font-family: NoSuchFont, Arial; }");
+pages["/masked"] = page(`<p style="-webkit-text-security:disc">${SECRET}</p><p>Card <span style="-webkit-text-security:disc">${SECRET}</span> ends</p><button style="-webkit-text-security:disc">${SECRET}</button><input placeholder="Plain"><div tabindex="0">Code <span style="-webkit-text-security:disc">739</span></div><div tabindex="0">Pin ${[...`95`].map((c) => `<span style="-webkit-text-security:disc">${c}8</span>`).join("")}</div><span id="n1" style="display:none">Nm <span style="-webkit-text-security:disc">739</span></span><nav aria-labelledby="n1"><p>One</p></nav><nav aria-labelledby="n1"><p>Two</p></nav><input value="two  gaps">`);
 pages["/words"] = page("<p>Placeholder copy</p>");
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? "", { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}`;
 
 /** the ink of each text: how far into its box it starts, and how wide it is, as Figma gave them (renderBox) */
 const INK: Record<string, [number, number]> = { "Ada Lovelace": [-0.02, 84.33], "Your e-mail": [0.04, 69.31], Centre: [86.67, 40.77], "Placeholder hint": [1.08, 99.3], "Second choice": [0.63, 90.69],
-  "Plain list": [1.08, 51], "1234 tabular numbers": [0.7, 133.2], "mid  double": [0.9, 74.2], "a\tb tab": [0.5, 62.2], "a\tindent": [0.5, 48], Indented: [1, 53.6], "Scaled field": [0.6, 74.6], Turned: [0.3, 44.8], "7": [206.6, 6.8], "Hidden words": [1, 86], "Other font": [0.6, 82.8], "First line\nand a second": [0.51, 82.61], Save: [91.67, 30.71] };
+  "Plain list": [1.08, 51], "1234 tabular numbers": [0.7, 133.2], "mid  double": [0.9, 74.2], "a\tb tab": [0.5, 62.2], "a\tindent": [0.5, 48], Indented: [1, 53.6], "Scaled field": [0.6, 74.6], Turned: [0.3, 44.8], "Hidden words": [1, 86], "Other font": [0.6, 82.8], "First line\nand a second": [0.51, 82.61], Save: [91.67, 30.71] };
 /** the export Figma gives of the written screen: ids in order, boxes in page space, each text with its ink */
 function written(spec: TreeNodeSpec, prefix: string): IrNode {
   let n = 0;
@@ -84,7 +86,7 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
     if (s.strokesInLayout) out.strokesInLayout = true;
     if (s.layout) out.layout = { ...s.layout };
     if (s.text !== undefined) {
-      const colour = s.font?.color, ink = s.text === "42" ? (s.font?.align === "right" ? [198.59, 14.66] : [0.3, 14.66]) : INK[s.text], x = at?.x ?? 37;
+      const colour = s.font?.color, ink = s.text === "42" ? (s.font?.align === "right" ? [198.59, 14.66] : [0.3, 14.66]) : s.text === "7" ? [(s.box?.w ?? 0) - 7.4, 6.8] : INK[s.text], x = at?.x ?? 37;
       out.text = s.text;
       out.autoResize = "truncate";
       if (ink && out.box) out.renderBox = { x: x + (ink[0] ?? 0), y: at?.y ?? 0, w: ink[1] ?? 0, h: 10 };
@@ -123,12 +125,12 @@ const show = (rows: Row[] | undefined): string => JSON.stringify((rows ?? []).ma
 // what the probe writes, without a hidden value: as a selector or a snapshot has it, never a word that only looks like one
 {
   const doc = { a: 'input[value="p@ss\\"w"] > b', b: '- textbox "Name": p@ss"w\n- textbox: "p@ss\\"w"', c: "#password > p", d: ["[value=password]", "- textbox: password"], consoleErrors: ["login password failed"], n: 3, z: null };
-  const got = withoutHidden(doc, ['p@ss"w', "password"]), h = "\u2022".repeat(3);
+  const got = withoutHidden(doc, { values: ['p@ss"w', "password"], texts: [] }), h = "\u2022".repeat(3);
   check(`a hidden value is taken out where it stands as one, also escaped (${JSON.stringify(got)})`, same(got, { a: `input[value="${h}"] > b`, b: `- textbox "Name": ${h}\n- textbox: "${h}"`, c: "#password > p", d: [`[value=${h}]`, `- textbox: ${h}`], consoleErrors: [`login ${h} failed`], n: 3, z: null }));
-  const page = { nodes: [{ text: "Password: admin" }], behaviour: { snapshot: "- textbox: admin", target: ['[value="\\\\31 a"]'.replace("\\\\", "\\")] }, consoleErrors: ["bad a%26b%3D1"] }, left = withoutHidden(page, ["admin", "1a", "a&b=1"]);
+  const page = { nodes: [{ text: "Password: admin" }], behaviour: { snapshot: "- textbox: admin", target: ['[value="\\\\31 a"]'.replace("\\\\", "\\")] }, consoleErrors: ["bad a%26b%3D1"] }, left = withoutHidden(page, { values: ["admin", "1a", "a&b=1"], texts: [] });
   check(`the words the page shows are left as they are; a URL's and a selector's escapes are known (${JSON.stringify(left)})`, same(left, { nodes: page.nodes, behaviour: { snapshot: `- textbox: ${h}`, target: [`[value="${h}"]`] }, consoleErrors: [`bad ${h}`] }));
-  check("a hidden value with half an emoji in it is taken out too", same(withoutHidden({ a: "- textbox: ab\ud83d" }, ["ab\ud83d"]), { a: `- textbox: ${h}` }));
-  check("…and nothing is touched on a page that hides none", withoutHidden(doc, []) === doc);
+  check("a hidden value with half an emoji in it is taken out too", same(withoutHidden({ a: "- textbox: ab\ud83d" }, { values: ["ab\ud83d"], texts: [] }), { a: `- textbox: ${h}` }));
+  check("…and nothing is touched on a page that hides none", withoutHidden(doc, { values: [], texts: [] }) === doc);
 }
 
 // a select's arrow, from a picture with it black and one with it white, over any background
@@ -177,10 +179,10 @@ async function e2e(): Promise<void> {
   const nodes = walk(written(spec, "21:"));
   check(`a page of controls, written as the capture made it, passes (exit ${ok.run.status}; ${ok.run.stderr.slice(0, 300)}${show(ok.report?.deltas)}${show(ok.report?.fieldsNotMeasured)}${show(ok.report?.notMeasured)})`,
     ok.run.status === 0 && /^PASS — /m.test(ok.run.stdout) && ok.report?.verdict === "pass" && ok.report.fieldsNotMeasured.length === 0 && ok.report.notMeasured.length === 0);
-  // (the browser keeps room of its own before a select's words: 4 px, seen live. The capture and the probe both take none.)
+  // (the browser keeps room of its own before a select's words: read off its own box for them, so their place is checked)
   const select = nodes.find((x) => x.children?.some((c) => c.text === "Second choice"));
-  check(`…only a <select>'s arrow, the place of its words and how high a textarea's start are listed as not checked (${show(ok.report?.unverifiable)})`,
-    same((ok.report?.unverifiable ?? []).map((u) => [u.nodeId, u.field]).sort(), [[select?.id, "arrow"], [select?.children?.[0]?.id, "x (frame-relative)"], [nodes.find((x) => x.text?.startsWith("First line"))?.id, "y (frame-relative)"]].sort()));
+  check(`…only a <select>'s arrow, a <textarea>'s resize handle and how high a textarea's words start are listed as not checked (${show(ok.report?.unverifiable)})`,
+    same((ok.report?.unverifiable ?? []).map((u) => [u.nodeId, u.field]).sort(), [[select?.id, "arrow"], [nodes.find((x) => x.name === "textarea")?.id, "arrow"], [nodes.find((x) => x.text?.startsWith("First line"))?.id, "y (frame-relative)"]].sort()));
   check(`the edited screen is no pass (exit ${bad.run.status})`, bad.run.status === 1 && bad.report !== null);
   for (const [what, id, field] of expected) check(`…${what}: a difference on that layer (${id}: ${show(bad.report?.deltas.filter((d) => d.nodeId === id))})`, id !== undefined && (bad.report?.deltas ?? []).some((d) => d.nodeId === id && field.test(d.field)));
   check(`…and on no other (${show(bad.report?.deltas.filter((d) => !expected.some(([, id]) => id === d.nodeId)))})`, (bad.report?.deltas ?? []).every((d) => expected.some(([, id]) => id === d.nodeId)));
@@ -226,7 +228,7 @@ async function e2e(): Promise<void> {
   const many = await bun("capture-page", ["--url", base + "/many", "--name", "many", "--no-bind", "--timeout", "6000"]);
   const manyReport = many.status === 0 ? readJson("design/capture/many.capture.json") as { widths: Array<{ dropped: Record<string, { count: number }>; notes: string[] }> } : null;
   const unreadN = manyReport?.widths[0]?.dropped["select-arrow"]?.count ?? 0;
-  check(`many different selects and little time: captured, the arrows not read counted (exit ${many.status}, ${unreadN}; ${many.stderr.slice(0, 200)})`, many.status === 0 && (unreadN === 0 || (manyReport?.widths[0]?.notes ?? []).some((n) => n.startsWith(`${unreadN} <select> arrow(s) were not read`))));
+  check(`many different selects and little time: captured, the arrows not read counted (exit ${many.status}, ${unreadN}; ${many.stderr.slice(0, 200)})`, many.status === 0 && (unreadN === 0 || (manyReport?.widths[0]?.notes ?? []).some((n) => n.startsWith(`${unreadN} arrow(s) of a <select> or resize handle(s) of a <textarea> were not read`))));
   const instance = nodesOf(readJson("design/capture/mapped@1280.json") as TreeNodeSpec).find((n) => n.component === "c3".repeat(20));
   check(`a password passed to a mapped component is dots in its properties too (${JSON.stringify(instance?.props)})`, instance?.props?.Value === dots && instance.props.Hint === `was ${dots}`);
 
@@ -240,8 +242,17 @@ async function e2e(): Promise<void> {
   // the file as an earlier version wrote it: the list box's frame, empty
   check(`options the page shows and the file has no layer for are no pass, and named (exit ${bare.run.status}; ${show(bare.report?.fieldsNotMeasured)})`, bare.run.status === 1 && bare.report?.verdict !== "pass");
   if (process.env.KEEP) fs.cpSync(path.join(project, "design"), process.env.KEEP, { recursive: true });
+  // a text CSS masks outside a field (#536)
+  const capMasked = await bun("capture-page", ["--url", base + "/masked", "--name", "masked", "--no-bind"]), maskedSpec = readJson("design/capture/masked@1280.json") as TreeNodeSpec;
+  const maskedTexts = nodesOf(maskedSpec).flatMap((n) => (n.text !== undefined ? [n.text] : []));
+  const maskedOk = await verify("masked", written(maskedSpec, "31:"), "/masked", "masked"), maskedBad = await verify("masked", ((): IrNode => { const r = written(maskedSpec, "32:"); for (const n of walk(r)) if (n.text === dots) { n.text = "\u2022"; break; } return r; })(), "/masked", "masked-bad");
+  const wordRows = (r: Report | null): string[] => (r?.deltas ?? []).filter((d) => d.field === "text").map((d) => d.nodeId);
+  check(`a masked text is written as its dots, and compared by them: the same is no difference, another number of them is (${JSON.stringify([maskedTexts, wordRows(maskedOk.report), wordRows(maskedBad.report)])})`,
+    same(maskedTexts, [dots, `Card ${dots} ends`, dots, "Plain", `Code ${"\u2022".repeat(3)}`, `Pin ${"\u2022".repeat(4)}`, "One", "Two", "two  gaps"]) && maskedOk.report !== null && wordRows(maskedOk.report).length === 0 && wordRows(maskedBad.report).length === 1);
+  const codes = fs.readdirSync(path.join(project, "design"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && /masked/.test(path.join(f.parentPath, f.name)) && /\b739\b|9858/.test(fs.readFileSync(path.join(f.parentPath, f.name), "utf8"))).map((f) => f.name);
+  check(`…a short code, and one in several elements, are in no file either (${codes.join(", ")})`, codes.length === 0);
   const leaks = fs.readdirSync(path.join(project, "design"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && fs.readFileSync(path.join(f.parentPath, f.name)).includes(SECRET)).map((f) => f.name);
-  check(`the password's own characters are in no file and no output (${leaks.join(", ")})`, leaks.length === 0 && ![capOdd, capMapped, odds.run, oddChanged.run, bare.run].some((r) => (r.stdout + r.stderr).includes(SECRET)));
+  check(`the password's own characters are in no file and no output (${leaks.join(", ")})`, leaks.length === 0 && ![capMasked, maskedOk.run, maskedBad.run, capOdd, capMapped, odds.run, oddChanged.run, bare.run].some((r) => (r.stdout + r.stderr).includes(SECRET)));
 
   const edgeSpec = readJson("design/capture/edge@1280.json") as TreeNodeSpec, edgeRoot = written(edgeSpec, "25:");
   const [edge, words] = await Promise.all([verify("edge", edgeRoot, "/edge", "edge"), verify("words", written(readJson("design/capture/words@1280.json") as TreeNodeSpec, "26:"), "/words", "words")]);
@@ -252,12 +263,13 @@ async function e2e(): Promise<void> {
     return { deltas: of(e?.deltas), gaps: of(e?.fieldsNotMeasured) };
   };
   for (const t of ["1234 tabular numbers", "mid  double", "a\tb tab"]) check(`'${t}' as the page draws it: no difference (${show(rowsOf(t).deltas)}${show(rowsOf(t).gaps)})`, edge.report !== null && rowsOf(t).deltas.length === 0 && rowsOf(t).gaps.length === 0);
-  check(`a text-indent moves the words: a difference in x (${show(rowsOf("Indented").deltas)})`, rowsOf("Indented").deltas.some((d) => /^x /.test(d.field) && Number(d.actual) - Number(d.expected) === 40));
+  for (const t of ["Other face", "Another face", "Third face"]) check(`'${t}', whose first family the browser lacks: compared by the one it is drawn with (${show(rowsOf(t).deltas)})`, walk(edgeRoot).some((n) => n.text === t && !/NoSuch/i.test(String(n.font?.family))) && !rowsOf(t).deltas.some((d) => d.field === "font-family"));
+  check(`a text-indent moves the words, in the file too: no difference (${show(rowsOf("Indented").deltas)})`, rowsOf("Indented").deltas.length === 0 && rowsOf("Indented").gaps.length === 0);
   check(`a tab after a text-indent goes on to the stop counted from the field's edge: the indent is the only difference (${show(rowsOf("a\tindent").deltas)})`,
     rowsOf("a\tindent").deltas.length === 1 && /^x /.test(rowsOf("a\tindent").deltas[0]?.field ?? ""));
   check(`a scaled control's words are as large as the page draws them: a difference in width (${show(rowsOf("Scaled field").deltas)})`, rowsOf("Scaled field").deltas.some((d) => /^width/.test(d.field) && Math.abs(Number(d.actual) - 1.5 * 74.6) < 4));
-  check(`the place of a right-aligned number, beside the browser's own button, is listed as not checked though the file has it where the probe does (${show(e?.unverifiable)})`,
-    rowsOf("7").deltas.length === 0 && (e?.unverifiable ?? []).some((u) => u.field === "x (frame-relative)" && u.nodeId === walk(edgeRoot).find((n) => n.text === "7")?.id));
+  check(`the place of a right-aligned number, beside the browser's own button, is checked and right (${show(rowsOf("7").deltas)}${show(e?.unverifiable)})`,
+    rowsOf("7").deltas.length === 0 && !(e?.unverifiable ?? []).some((u) => u.field === "x (frame-relative)" && u.nodeId === walk(edgeRoot).find((n) => n.text === "7")?.id));
   check(`a turned control's words are not measured, and it says why (${show(rowsOf("Turned").gaps)})`, rowsOf("Turned").gaps.some((g) => /turned, mirrored or skewed/.test(g.why ?? "")));
   check(`a text drawn as dots is captured and compared as dots, not as its words (${show(rowsOf("\u2022".repeat(12)).deltas)}${show(rowsOf("\u2022".repeat(12)).gaps)})`, !walk(edgeRoot).some((n) => n.text === "Hidden words") && rowsOf("\u2022".repeat(12)).deltas.length === 0 && rowsOf("\u2022".repeat(12)).gaps.length === 0);
   check(`a placeholder in a font of its own, captured in the font it is drawn in: no difference (${show(rowsOf("Other font").deltas)}${show(rowsOf("Other font").gaps)})`,

@@ -506,6 +506,7 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
 function collectCandidates(input) {
   const dt = window.__dt;
   dt.calm(true);
+  dt.maskedText();
   const SKIP = /* @__PURE__ */ new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
   const norm = (s) => (s || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
   const pageRect = (r) => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -761,6 +762,7 @@ function collectCandidates(input) {
 function measureElements(input) {
   const dt = window.__dt;
   dt.calm(true);
+  dt.maskedText();
   const px = (v) => {
     const n = parseFloat(v);
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
@@ -1725,6 +1727,7 @@ function readFades(input) {
   });
 }
 function declaredFonts(paths) {
+  window.__dt.maskedText();
   const out = [];
   if (document.fonts) document.fonts.forEach((f) => {
     out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style });
@@ -1897,8 +1900,79 @@ async function nativeLabels(context, page, paths) {
   }
   return out;
 }
+async function controlWords(context, page, paths) {
+  const out = /* @__PURE__ */ new Map();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  const read2 = `function (...texts) {
+    const at = (r) => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
+    const rects = [], shown = [];
+    for (const t of texts) {
+      const range = document.createRange(), v = t.nodeValue, ink = v.trim();
+      range.selectNodeContents(t);
+      // (the spaces around the words are in their place, not in their box)
+      if (ink) { const from = v.indexOf(ink); range.setStart(t, from); range.setEnd(t, from + ink.length); }
+      const own = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+      if (own.length) { shown.push(t); rects.push(...own); }
+    }
+    if (!shown.length) return null;
+    const x = Math.min(...rects.map((r) => r.left)), y = Math.min(...rects.map((r) => r.top)), right = Math.max(...rects.map((r) => r.right)), bottom = Math.max(...rects.map((r) => r.bottom));
+    const tops = [];
+    for (const r of rects) if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, r.height / 2))) tops.push(r.top);
+    const up = shown[0].parentElement, box = up && up.getClientRects().length ? up.getBoundingClientRect() : null;
+    return { x: x + scrollX, y: y + scrollY, w: right - x, h: bottom - y, lines: tops.length, first: texts.indexOf(shown[0]), ...(box ? { inner: at(box) } : {}) };
+  }`;
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    await s.send("DOM.getDocument", { depth: 0 });
+    const one = async (path18) => {
+      const { result } = await s.send("Runtime.evaluate", { expression: `window.__dt.find(${JSON.stringify(path18)})` });
+      if (!result.objectId) return;
+      const { node } = await s.send("DOM.describeNode", { objectId: result.objectId, depth: -1, pierce: true });
+      const tree = node.shadowRoots?.find((r) => r.shadowRootType === "user-agent");
+      if (!tree) return;
+      const texts = [];
+      const look = (n) => {
+        for (const c of n.children ?? []) if (c.nodeType === 3) texts.push(c.backendNodeId);
+        else look(c);
+      };
+      look(tree);
+      if (!texts.length || texts.length > 2e3) return;
+      const objects = await Promise.all(texts.map(async (backendNodeId) => (await s.send("DOM.resolveNode", { backendNodeId })).object.objectId));
+      const got = await s.send("Runtime.callFunctionOn", { objectId: result.objectId, functionDeclaration: read2, arguments: objects.map((objectId) => ({ ...objectId ? { objectId } : {} })), returnByValue: true });
+      const v = got.result.value;
+      if (!v) return;
+      const { first, ...words } = v;
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [texts[first] ?? 0] });
+      const nodeId = nodeIds[0], fonts = nodeId ? (await s.send("CSS.getPlatformFontsForNode", { nodeId })).fonts : [];
+      const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+      out.set(path18, { ...words, ...best?.familyName ? { font: { family: best.familyName, face: best.postScriptName } } : {} });
+    };
+    await Promise.all(paths.map(async (p) => {
+      try {
+        await one(p);
+      } catch {
+      }
+    }));
+  } finally {
+    await s.detach().catch(() => void 0);
+  }
+  return out;
+}
 function hiddenValues() {
-  const out = /* @__PURE__ */ new Set();
+  const out = /* @__PURE__ */ new Set(), texts = /* @__PURE__ */ new Set(), whole = /* @__PURE__ */ new Map();
+  for (const m of window.__dt.maskedText()) {
+    texts.add(m.secret.trim().replace(/\s+/g, " "));
+    for (let e = m.of; e && getComputedStyle(e).getPropertyValue("-webkit-text-security").trim() !== "none"; e = e.parentElement) whole.set(e, (whole.get(e) ?? "") + m.secret);
+  }
+  const row = /* @__PURE__ */ new Map();
+  for (const m of window.__dt.maskedText()) {
+    const up = m.of.parentElement;
+    if (up) row.set(up, `${row.get(up) ?? ""} ${m.secret.trim()}`.trim());
+  }
+  for (const t of [...whole.values(), ...[...row.values()].flatMap((r) => [r, r.replace(/\s+/g, "")])]) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
+  texts.delete("");
   const look = (root) => {
     for (const e of Array.from(root.querySelectorAll("*"))) {
       if (e.shadowRoot) look(e.shadowRoot);
@@ -1908,9 +1982,10 @@ function hiddenValues() {
     }
   };
   look(document);
-  return [...out];
+  return { values: [...out], texts: [...texts] };
 }
-function withoutHidden(doc, values) {
+function withoutHidden(doc, { values: fields, texts }) {
+  const values = [.../* @__PURE__ */ new Set([...fields, ...texts])];
   if (!values.length) return doc;
   const inUrl = (v) => {
     try {
@@ -1920,18 +1995,32 @@ function withoutHidden(doc, values) {
     }
   };
   const HIDDEN = "\u2022\u2022\u2022", plain2 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), inUrl(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))].filter((v) => v !== "").sort((a, b) => b.length - a.length), any = forms.map(plain2).join("|");
+  const formsOf = (all) => [...new Set(all.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), inUrl(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))].filter((v) => v !== "").sort((a, b) => b.length - a.length), forms = formsOf(values), any = forms.map(plain2).join("|");
   const quoted = new RegExp(`(=\\s*(["']?))(?:${any})(?=\\2(?:[\\]\\s/>]|$))`, "g"), read2 = new RegExp(`(: (["']?))(?:${any})(?=\\2[ \\t]*$)`, "gm");
   const loose = forms.filter((v) => v.length > 3), said = loose.length ? new RegExp(loose.map(plain2).join("|"), "g") : null;
-  const clean = (v, log) => typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors")])) : v;
+  const long = formsOf(texts.filter((t) => t.length > 3)), part = long.length ? new RegExp(long.map(plain2).join("|"), "g") : null;
+  const short = texts.filter((t) => t.length <= 3), name = short.length ? new RegExp(`(["'])(?:${short.map(plain2).join("|")})\\1`, "g") : null;
+  const masked = (s) => {
+    const t = part ? s.replace(part, HIDDEN) : s;
+    return name ? t.replace(name, `$1${HIDDEN}$1`) : t;
+  };
+  const word = short.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${short.map(plain2).join("|")})(?![\\p{L}\\p{N}])`, "gu") : null;
+  const three = short.filter((t) => t.length === 3), glued = three.length ? new RegExp(`(?<!\\p{N})(?:${three.map(plain2).join("|")})(?!\\p{N})`, "gu") : null;
+  const ofFields = (v, log) => log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`);
+  const text = (raw, log, shown) => {
+    const v = ofFields(raw, log);
+    return word && (log || shown) ? masked(log && glued ? v.replace(glued, HIDDEN) : v).replace(word, HIDDEN) : masked(v);
+  };
+  const clean = (v, log, shown = false) => typeof v === "string" ? text(v, log, shown) : Array.isArray(v) ? v.map((x) => clean(x, log, shown)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|domName)$/.test(k))])) : v;
   return clean(doc, false);
 }
 async function controlsOf(context, page, items) {
-  const rows = await page.evaluate(readControls, { items });
+  const words = [...await controlWords(context, page, items.filter((i) => /(^|[\s>])(input|select|textarea|option|optgroup)(:|$)[^\s>]*$/.test(i.path)).map((i) => i.path))];
+  const rows = await page.evaluate(readControls, { items, words });
   const unnamed = new Set(rows.filter((r) => r.ownLabel).map((r) => r.nodeId));
   if (!unnamed.size) return rows;
   const labels = await nativeLabels(context, page, items.filter((i) => unnamed.has(i.nodeId)).map((i) => i.path));
-  return await page.evaluate(readControls, { items, labels: [...labels] });
+  return await page.evaluate(readControls, { items, words, labels: [...labels] });
 }
 function readControls(input) {
   const dt = window.__dt;
@@ -1941,7 +2030,7 @@ function readControls(input) {
     const r = e.getBoundingClientRect();
     return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height };
   };
-  const labels = new Map(input.labels ?? []), known = new Set(input.items.map((i) => i.path)), pathOf = dt.paths();
+  const labels = new Map(input.labels ?? []), wordsAt = new Map(input.words ?? []), known = new Set(input.items.map((i) => i.path)), pathOf = dt.paths();
   const listBox = (e) => e !== null && e.tagName.toLowerCase() === "select" && (e.multiple === true || (e.size ?? 0) > 1);
   const inView = (list) => {
     const b = list.getBoundingClientRect(), top = b.top + list.clientTop, left = b.left + list.clientLeft;
@@ -1955,9 +2044,10 @@ function readControls(input) {
   return input.items.flatMap((item) => {
     const el = dt.find(item.path), tag = el ? el.tagName.toLowerCase() : "";
     const listed = !!el && (tag === "option" || tag === "optgroup") && listBox(el.closest("select"));
+    if (tag === "meter" || tag === "progress") return [{ nodeId: item.nodeId, tag, shows: null, picture: true }];
     if (!el || tag !== "input" && tag !== "select" && tag !== "textarea" && !listed) return [];
     const type = tag === "input" ? (el.type || "text").toLowerCase() : "";
-    const arrow = tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";
+    const arrow = tag === "textarea" && getComputedStyle(el).getPropertyValue("resize").trim() !== "none" || tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";
     const row = (more) => [{ nodeId: item.nodeId, tag, shows: null, ...arrow ? { arrow } : {}, ...more }];
     const button = /^(button|submit|reset)$/.test(type);
     if (tag === "input" && !button && !/^(text|search|email|url|tel|number|password)$/.test(type)) return row({ picture: true });
@@ -1987,9 +2077,12 @@ function readControls(input) {
     const opacity = parseFloat(ps.getPropertyValue("opacity"));
     const own = (k) => ps.getPropertyValue(k).trim();
     const styled = tag === "optgroup" ? { label: { color: own("color"), fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : {};
-    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
-    if (!text.trim()) return row({ shows: "" });
+    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : button ? dt.whiteSpace(cs).spaces ? shown.replace(/\r\n?/g, "\n") : shown.replace(/\s+/g, " ").trim() : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
+    const clear = (v) => v === "transparent" || /^rgba\([^)]*,\s*0(\.0+)?\)$/.test(v) || /\/\s*0%?\)$/.test(v);
+    if (!text.trim() || clear(own("color")) || placeholder && (opacity === 0 || own("visibility") === "hidden")) return row({ shows: "" });
     const out = row({ shows: text, ...styled }), first = out[0];
+    const face = wordsAt.get(item.path)?.font?.family;
+    if (first && face) first.drawnWith = face;
     const pen = document.createElement("canvas").getContext("2d");
     if (!pen || !first) return out;
     pen.font = `${own("font-style")} ${own("font-weight")} ${own("font-size")} ${own("font-family")}`;
@@ -2024,29 +2117,37 @@ function readControls(input) {
       const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), end = z.width - (z.actualBoundingBoxRight ?? z.width);
       return { over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w: w2, start, end };
     });
+    const drawn = wordsAt.get(item.path), only = lines.length === 1 ? lines[0] : void 0, exact = drawn !== void 0 && drawn.lines === 1 && only !== void 0 && !wraps && !/\n/.test(text.trim());
+    const space = exact && drawn.inner ? drawn.inner.w / scale : room;
+    if (exact) {
+      only.x = (drawn.x - box.x) / scale;
+      only.w = drawn.w / scale;
+      only.over = drawn.w / scale > space + 0.5;
+    }
     const at = lines.reduce((a, b) => b.x < a.x ? b : a), wide = lines.reduce((a, b) => b.w > a.w ? b : a), over = lines.some((l) => l.over);
     const size = parseFloat(ps.getPropertyValue("font-size")) || 16;
     const slack = {}, whys = [];
-    if (arrow) {
+    if (exact) {
+    } else if (tag === "select" && arrow) {
       slack.x = side === "left" && !rtl ? ROOM : room;
       whys.push("the browser keeps room of its own beside a <select>'s words");
     } else if (side !== "left" && /^(number|search)$/.test(type)) {
       slack.x = ROOM;
       whys.push(`the browser keeps room for its own button in an <input type="${type}">`);
     }
-    if (arrow && wide.w > room - ROOM) slack.w = ROOM;
+    if (!exact && tag === "select" && arrow && wide.w > room - ROOM) slack.w = ROOM;
     if (over) {
       slack.w = wraps ? room : 2 * size;
-      if (side !== "left" || rtl) slack.x = room;
+      if (!exact && (side !== "left" || rtl)) slack.x = room;
       whys.push(wraps ? "it is wrapped by the control: how wide its widest line is cannot be read" : "it is longer than the control, which cuts it off");
     }
     const plain2 = (k) => /^(normal|auto|none|100%)?$/.test(own(k));
-    if (!["font-feature-settings", "font-variation-settings", "font-variant-caps", "font-variant-numeric", "font-variant-ligatures", "font-variant-alternates", "font-variant-east-asian", "font-variant-position", "font-kerning", "font-stretch"].every(plain2)) {
+    if (!exact && !["font-feature-settings", "font-variation-settings", "font-variant-caps", "font-variant-numeric", "font-variant-ligatures", "font-variant-alternates", "font-variant-east-asian", "font-variant-position", "font-kerning", "font-stretch"].every(plain2)) {
       slack.w = Math.max(slack.w ?? 0, 2 * size);
       if (side !== "left" || rtl) slack.x = Math.max(slack.x ?? 0, 2 * size);
       whys.push("its font settings are not in the width worked out for it");
     }
-    const w = over ? Math.min(wide.w, room) : wide.w, inPage = (v) => r2(box.x + v * scale);
+    const w = over ? Math.min(wide.w, space) : wide.w, inPage = (v) => r2(box.x + v * scale);
     first.box = {
       x: inPage(at.x),
       w: r2(w * scale),
@@ -2139,7 +2240,64 @@ function installPageRuntime() {
     if (!hides && !(e.tagName.toLowerCase() === "input" && (e.type || "").toLowerCase() === "password" && text === e.value)) return text;
     return Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(text), ({ segment }) => /[\r\n]/.test(segment) ? "\n" : DOTS[how] || "\u2022").join("");
   };
-  const ownText = (el) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join("");
+  let masked = null, maskedAll = false;
+  const put = (n, v) => {
+    n.nodeValue = "";
+    n.nodeValue = v;
+  };
+  const maskedText = (root = null, own = false) => {
+    const top = root ?? document.documentElement, found = masked ?? [], had = new Set(found.map((m) => m.node));
+    if (maskedAll || !top) return found;
+    const fresh = [];
+    const left = [], looks = /* @__PURE__ */ new Map();
+    const open = (e) => {
+      if (/^(script|style|template|noscript|input|textarea|select|option|optgroup)$/i.test(e.tagName)) return;
+      const inside = [...Array.from(e.childNodes ?? []), ...e.shadowRoot ? Array.from(e.shadowRoot.childNodes) : []];
+      for (let k = inside.length - 1; k >= 0; k--) {
+        const n = inside[k];
+        if (n && (n.nodeType === 3 || n.nodeType === 1 && !own)) left.push({ n, of: e });
+      }
+    };
+    open(top);
+    for (let at = left.pop(); at; at = left.pop()) {
+      const { n, of } = at;
+      if (n.nodeType === 1) {
+        open(n);
+        continue;
+      }
+      if (!n.nodeValue || had.has(n)) continue;
+      let l = looks.get(of);
+      if (!l) {
+        const s = getComputedStyle(of);
+        l = { how: s.getPropertyValue("-webkit-text-security").trim(), upper: s.getPropertyValue("text-transform").trim() === "uppercase" };
+        looks.set(of, l);
+      }
+      if (l.how === "" || l.how === "none") continue;
+      if (!n.nodeValue.trim()) {
+        const r = document.createRange();
+        r.selectNodeContents(n);
+        if (!r.getClientRects().length) continue;
+      }
+      const sign = DOTS[l.how] || "\u2022", letters = l.upper ? n.nodeValue.toUpperCase() : n.nodeValue;
+      const drawn = Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(letters), () => sign).join("");
+      if (drawn !== n.nodeValue) fresh.push({ node: n, of, secret: n.nodeValue, drawn });
+    }
+    if (!masked) {
+      masked = found;
+      queueMicrotask(() => {
+        for (const m of found) put(m.node, m.secret);
+        masked = null;
+        maskedAll = false;
+      });
+    }
+    for (const m of fresh) {
+      found.push(m);
+      put(m.node, m.drawn);
+    }
+    if (!root) maskedAll = true;
+    return found;
+  };
+  const ownText = (el) => (maskedText(el, true), Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join(""));
   const whiteSpace = (s) => {
     const v = (s.getPropertyValue("white-space-collapse").trim() || s.getPropertyValue("white-space").trim()).split(" ")[0] || "";
     const spaces = /^(preserve|break-spaces|pre|pre-wrap)$/.test(v);
@@ -2173,6 +2331,7 @@ function installPageRuntime() {
     }).join("\n").replace(/\uFDD1/g, " ").replace(/\uFDD3/g, "\xA0");
   };
   const shownText = (root, lines = true) => {
+    maskedText(root);
     let out = "";
     const walk = (e) => {
       let style = null;
@@ -2188,7 +2347,10 @@ function installPageRuntime() {
           else if (c.tagName === "SELECT" || c.tagName === "TEXTAREA") {
             const t = controlText(c);
             if (t === null || !("text" in t)) walk(c);
-            else out += ` ${lines ? t.text.replace(/\n/g, "\uFDD0") : t.text} `;
+            else {
+              const shows2 = asDrawn(c, t.text, getComputedStyle(c));
+              out += ` ${lines ? shows2.replace(/\n/g, "\uFDD0") : shows2} `;
+            }
           } else if (!lines && c.querySelectorAll("br, select, textarea").length === 0) out += c.textContent || "";
           else walk(c);
         }
@@ -2283,6 +2445,7 @@ function installPageRuntime() {
     s += ">";
     if (!name) return s;
     const label = el.getAttribute("aria-label");
+    maskedText(el);
     const text = (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 30);
     return label ? `${s} "${label}"` : text ? `${s} "${text}"` : s;
   };
@@ -2595,6 +2758,7 @@ function installPageRuntime() {
     find,
     controlText,
     asDrawn,
+    maskedText,
     ownText,
     whiteSpace,
     markSpaces,
@@ -2642,6 +2806,7 @@ var byPath = (page, path18) => page.locator(pathEngine ? `${PATH_ENGINE}=${path1
 // design-to-code/probe-capture.ts
 function walkCapture(input) {
   const dt = window.__dt;
+  const masks = dt.maskedText();
   const pathOf = dt.paths();
   const r2 = (n) => Math.round(n * 100) / 100;
   const pageRect = (r) => ({ x: r2(r.x + scrollX), y: r2(r.y + scrollY), w: r2(r.width), h: r2(r.height) });
@@ -2657,7 +2822,7 @@ function walkCapture(input) {
   };
   let count = 0;
   const NO_BOX = /^(script|style|template|head|meta|link|title|noscript|base)$/;
-  const REPLACED = /^(img|svg|video|canvas|iframe|embed|object|input|select|textarea|button|picture|audio|math)$/;
+  const REPLACED = /^(img|svg|video|canvas|iframe|embed|object|input|select|textarea|button|picture|audio|math|meter|progress)$/;
   const TEXT_FIELD = /^(text|search|email|url|tel|number|password)$/;
   const assignedOf = (e) => e.tagName.toLowerCase() === "slot" && e.assignedNodes ? e.assignedNodes() : [];
   const flatElsewhere = (e) => !!e.shadowRoot || assignedOf(e).length > 0;
@@ -3228,6 +3393,15 @@ function walkCapture(input) {
       }
     };
     look(document);
+    const whole = /* @__PURE__ */ new Map();
+    for (const m of masks) {
+      out.push({ field: m.of, secret: m.secret.trim(), drawn: Array.from(m.drawn).slice(0, Array.from(m.secret.trim()).length).join("") });
+      for (let e = m.of; e && !/^(none|)$/.test(getComputedStyle(e).getPropertyValue("-webkit-text-security").trim()); e = e.parentElement) {
+        const w = whole.get(e) || { field: e, secret: "", drawn: "" };
+        whole.set(e, { field: e, secret: w.secret + m.secret, drawn: w.drawn + m.drawn });
+      }
+    }
+    for (const w of whole.values()) if (w.secret.length <= 500) out.push(w);
     return hiddenHere = out.sort((x, y) => y.secret.length - x.secret.length);
   };
   const unhide = (e) => {
@@ -3295,17 +3469,34 @@ function walkCapture(input) {
     if (tag === "img" || tag === "svg" || tag === "canvas" || tag === "video" || tag === "iframe") media = tag;
     else if (tag === "embed" || tag === "object") media = "iframe";
     else if (tag === "input" && !TEXT_FIELD.test((e.type || "text").toLowerCase()) && !/^(button|submit|reset)$/.test((e.type || "").toLowerCase())) media = "control";
+    else if (tag === "meter" || tag === "progress") media = "control";
     let control = null, ownLabel = false, arrow = "";
     if (tag === "input" || tag === "textarea" || tag === "select") {
       const c = dt.controlText(e), type = tag === "input" ? (e.type || "text").toLowerCase() : "";
       const own = type === "password" ? e.value ?? "" : c !== null && "text" in c ? c.text : "";
       const shows2 = dt.asDrawn(e, own, cs);
       ownLabel = /^(submit|reset)$/.test(type) && !e.hasAttribute("value") && own === "";
-      if (shows2.trim()) control = { text: shows2, placeholder: false, multiline: tag === "textarea" };
-      else if (own === "" && !ownLabel && e.getAttribute("placeholder")) control = { text: dt.asDrawn(e, e.getAttribute("placeholder") || "", getComputedStyle(e, "::placeholder")), placeholder: true, multiline: tag === "textarea" };
+      const lines = tag === "textarea", hint = getComputedStyle(e, "::placeholder"), of = (p) => hint.getPropertyValue(p).trim();
+      const unwrapped = lines && (/^(pre|nowrap)$/.test(get("white-space")) || get("text-wrap-mode") === "nowrap" || (e.getAttribute("wrap") ?? "").toLowerCase() === "off") ? { unwrapped: true } : {};
+      if (shows2.trim()) {
+        if (!transparent(get("color"))) control = { text: /^(button|submit|reset)$/.test(type) && !dt.whiteSpace(cs).spaces ? collapse(shows2) : shows2, placeholder: false, multiline: lines, ...unwrapped };
+      } else if (own === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0 && of("visibility") !== "hidden") {
+        const faded = parseFloat(of("opacity"));
+        control = {
+          text: dt.asDrawn(e, lines ? e.getAttribute("placeholder") || "" : (e.getAttribute("placeholder") || "").replace(/[\r\n]+/g, ""), hint),
+          placeholder: true,
+          multiline: lines,
+          ...unwrapped,
+          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1 }
+        };
+      }
       if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
         const r = e.getBoundingClientRect(), sides = ["top", "right", "bottom", "left"];
         arrow = [r2(r.width), r2(r.height), e.currentCSSZoom || 1, ...["appearance", "direction", "writing-mode", "font-size", "background-color", "background-image", "transform"].map(get), ...sides.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`, `padding-${s}`].map(get))].join("|");
+      }
+      if (tag === "textarea" && get("resize") !== "none") {
+        const r = e.getBoundingClientRect();
+        arrow = ["resize", r2(r.width % 1), r2(r.height % 1), Math.min(60, Math.floor(r.width)), Math.min(60, Math.floor(r.height)), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
       }
     } else if (tag === "option" && listBoxOf(e)) {
       const label = dt.asDrawn(e, e.label ?? e.text ?? "", cs);
@@ -3325,6 +3516,14 @@ function walkCapture(input) {
     if (!/^(normal|)$/.test(get("mix-blend-mode"))) dropped.push("blend-mode");
     if (!/^(none|)$/.test(get("border-image-source"))) dropped.push("border-image");
     if (/overline/.test(get("text-decoration-line"))) dropped.push("overline");
+    const edges = ["top", "right", "bottom", "left"].filter((s) => parseFloat(get(`border-${s}-width`)) > 0 && !/^(none|hidden)$/.test(get(`border-${s}-style`)) && !transparent(get(`border-${s}-color`)));
+    const approximated = [
+      .../^(input|textarea|select)$/.test(tag) && !media && /^(vertical|sideways)/.test(get("writing-mode")) ? ["writing-mode"] : [],
+      ...edges.some((s) => get(`border-${s}-style`) !== "solid") ? ["border-style"] : [],
+      ...new Set(edges.map((s) => get(`border-${s}-color`))).size > 1 ? ["border-colors"] : [],
+      ...tag === "textarea" && parseFloat(get("text-indent")) !== 0 ? ["text-indent"] : [],
+      ...tag === "fieldset" && edges.length && Array.from(e.children).some((c) => c.tagName.toLowerCase() === "legend" && c.getClientRects().length > 0) ? ["fieldset-legend"] : []
+    ];
     const z = parseInt(get("z-index"), 10);
     const lifted = parseFloat(get("opacity")) < 1 || get("isolation") === "isolate" || ["transform", "translate", "scale", "rotate", "filter", "backdrop-filter", "perspective", "clip-path", "mask-image"].some((p) => !/^(none|)$/.test(get(p))) || !/^(normal|)$/.test(get("mix-blend-mode")) || /transform|opacity|filter|perspective/.test(get("will-change")) || /paint|layout|strict|content/.test(get("contain"));
     const alt = tag === "img" ? (e.getAttribute("alt") || "").trim() : "";
@@ -3365,6 +3564,7 @@ function walkCapture(input) {
       media,
       src: tag === "img" ? e.currentSrc || e.src || null : tag === "video" ? e.getAttribute("poster") : null,
       dropped,
+      ...approximated.length ? { approximated } : {},
       children: []
     };
   };
@@ -4937,6 +5137,7 @@ function walkCount(w) {
   let texts = 0;
   const walk = (e) => {
     e.dropped.forEach(add);
+    e.approximated?.forEach(add);
     if (e.backgroundImages.length) add("background-picture");
     texts += (e.text ? 1 : 0) + e.children.filter((c) => c.kind === "run").length;
     if (e.text?.mixed) add("mixed-inline");
@@ -7328,6 +7529,7 @@ function stopsCount(_arg) {
   return st ? { n: st.stops.length, visible: st.stopVisible.slice() } : { n: 0, visible: [] };
 }
 function stopsInfo(_arg) {
+  const masks = window.__dt.maskedText();
   const st = window.__dtBeh;
   if (!st) return [];
   const pathOf = window.__dt.paths();
@@ -7339,7 +7541,15 @@ function stopsInfo(_arg) {
     const title = (el.getAttribute("title") || "").trim();
     return title || null;
   };
+  const hides = (el) => {
+    const from = [el, ...(el.getAttribute("aria-labelledby") || "").split(/\s+/).flatMap((id) => {
+      const x = id ? document.getElementById(id) : null;
+      return x ? [x] : [];
+    })];
+    return masks.some((m) => from.some((x) => window.__dt.within(m.of, x)));
+  };
   return st.stops.map((el) => ({
+    masked: hides(el),
     path: pathOf(el),
     dt: el.getAttribute("data-dt-node"),
     tag: el.tagName.toLowerCase(),
@@ -7472,6 +7682,7 @@ function blurActive(_arg) {
   return true;
 }
 function unnamedRegions(_arg) {
+  window.__dt.maskedText();
   const dt = window.__dt;
   const pathOf = dt.paths();
   const out = [];
@@ -7690,6 +7901,7 @@ function dialogOpenNow(_arg) {
   return true;
 }
 function focusVsDialog(arg) {
+  window.__dt.maskedText();
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   const a = document.activeElement;
@@ -7767,6 +7979,7 @@ function expanderState(_arg) {
   return x && x.isConnected ? x.getAttribute("aria-expanded") : null;
 }
 function closeCandidates(_arg) {
+  window.__dt.maskedText();
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   if (!d) return [];
@@ -8289,7 +8502,7 @@ function a11yUnit(ctx) {
       u.phase("a11y.landmarks");
       let yaml = null;
       try {
-        yaml = await page.locator("body").ariaSnapshot({ timeout: Math.min(ctx.session.timeout, 1e4) });
+        yaml = withoutHidden({ snapshot: await page.locator("body").ariaSnapshot({ timeout: Math.min(ctx.session.timeout, 1e4) }) }, await page.evaluate(hiddenValues)).snapshot;
       } catch (e) {
         if (endsUnit(e, page)) throw e;
       }
@@ -8494,7 +8707,7 @@ function a11yUnit(ctx) {
             continue;
           }
           const n = nameStatus(snap, s);
-          const ev = { snapshot: (snap.split("\n")[0] ?? "").slice(0, 120), tag: s.tag, stop: i, ...s.domName !== null ? { domName: s.domName } : {} };
+          const ev = { snapshot: s.masked ? "(it holds text the page masks: not written)" : (snap.split("\n")[0] ?? "").slice(0, 120), tag: s.tag, stop: i, ...s.domName !== null ? { domName: s.domName } : {} };
           if (n.status === "warn") nameRows.push({ id: "a11y.name", status: "warn", ...s.dt !== null ? { nodeId: s.dt } : {}, target: s.path, detail: `a focusable <${s.tag}> with no role \u2014 give it a role (or use a native control) and a name; names computed by ${NAMES_COMPUTED_BY}`, evidence: ev });
           else if (n.status === "fail") nameRows.push({ id: "a11y.name", status: "fail", ...s.dt !== null ? { nodeId: s.dt } : {}, target: s.path, detail: `${n.role} with no accessible name \u2014 an icon-only control needs aria-label (or visible text); names computed by ${NAMES_COMPUTED_BY}`, evidence: ev });
           else nameOk++;
@@ -11544,6 +11757,7 @@ function asShown(node, c, frameX, asHint) {
   const why = c.why ?? "the control shows no words";
   if (c.shows === null) set("text", null, why);
   else if (c.tag === "textarea") set("text", c.shows.trimEnd(), why);
+  else if (c.tag === "input") set("text", c.shows.trim(), why);
   else set("text", normText(c.shows), why);
   const b = c.box, x = (v) => Math.round((v - frameX) * 100) / 100;
   set("textBox", b ? { x: x(b.x), w: b.w, ink: { x: x(b.ink.x), w: b.ink.w }, ...b.slack ? { slack: b.slack } : {} } : null, c.boxWhy ?? why);
@@ -11904,9 +12118,9 @@ async function pass(page, log, o) {
           if (first.weight !== void 0) t.node.styles.fontWeight = first.weight;
           continue;
         }
-        const d = drawn.get(t.path);
-        if (d && t.node.styles && normFamily(d.family) !== normFamily(t.node.styles.fontFamily)) {
-          t.node.styles.fontFamily = d.family;
+        const d = controlOf.get(t.node.nodeId)?.drawnWith ?? drawn.get(t.path)?.family;
+        if (d && t.node.styles && normFamily(d) !== normFamily(t.node.styles.fontFamily)) {
+          t.node.styles.fontFamily = d;
           swapped++;
         }
       }

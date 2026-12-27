@@ -339,6 +339,8 @@ export const toleranceOf = (label: string): number | null | undefined => SHAPES.
 /** The layer a captured <select>'s arrow is written as, inside the select's (capture-spec.ts); --expect --capture reads it by
  *  this name. */
 export const ARROW = "arrow";
+/** …and the picture of a <textarea>'s resize handle. */
+export const HANDLE = "resize handle";
 /** expectation.wrappers, leaving out what a damaged file holds in it */
 export const wrappersOf = (e: { wrappers?: unknown }): VerifyWrapper[] => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w: unknown): w is VerifyWrapper => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 /** The spec fields compared one-to-one against a measured style of the same name. */
