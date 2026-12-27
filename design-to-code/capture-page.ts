@@ -54,7 +54,7 @@ import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
 import { nativeLabels } from "./probe-control.ts";
 import { drawnWeight, faceStyle, ownFamilies, renderedFamilies, type FontGroup, type Rendered } from "./probe-fonts.ts";
-import { PAGE_MAP_SCHEMA, drawnButtons, pageMapTree, type PageMap } from "./capture-verify.ts";
+import { PAGE_MAP_SCHEMA, drawnButtons, lostOf, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
 
 const TOOL = "capture-page";
@@ -792,7 +792,7 @@ export async function main(argv: string[]): Promise<number> {
   const readySel = f.ready === undefined || f.ready === "none" ? null : f.ready;
   results.forEach((r, i) => {
     const pm: PageMap = { schema: PAGE_MAP_SCHEMA, name, width: r.doc.width, spec: ops[i]?.treeFile ?? "", url, root: f.root ?? null, ready: readySel,
-      viewport: { w: r.doc.width, h: height }, tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf) };
+      viewport: { w: r.doc.width, h: height }, ...(Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {}), tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf) };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
   });
   // each width's candidate components, in a directory of their own: one an earlier capture wrote is not left beside them

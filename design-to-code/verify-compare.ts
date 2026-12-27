@@ -963,13 +963,15 @@ function readNode(cx: CompareCtx, spec: VerifySpec, m: MeasuredNode, matchedBy: 
   if (isText && tagLc && (CONTAINER_TAGS.has(tagLc) || tagLc === "div") && m.textFrom === undefined) typographyOn.set(String(spec.nodeId), tagLc);
   const table = got.tag && TABLE_TAGS.has(String(got.tag).toLowerCase());
   // (in a capture check the control is the element the frame was made from: its box, paint and border are the frame's)
-  const onLeaf = !!(CONTAINER_TYPES.has(spec.type) && got.tag && LEAF_TAGS.has(String(got.tag).toLowerCase())) && !cx.controls.has(String(spec.nodeId));
+  // (as is a picture, and an inline element with a box of its own: the frame has the very box the page gives it)
+  const captured = cx.expectation.capture === true && rawMatch === "tag";
+  const onLeaf = !!(CONTAINER_TYPES.has(spec.type) && got.tag && LEAF_TAGS.has(String(got.tag).toLowerCase())) && !captured && !cx.controls.has(String(spec.nodeId));
   // an exported asset built as the <img>/<svg> it was exported to: that leaf IS the node (its box is measured)
   const assetLeaf = onLeaf && spec.asset === true && (tagLc === "img" || tagLc === "svg");
   const leafWhy = assetLeaf ? `this ${spec.type} is an exported asset built as an <${String(got.tag).toLowerCase()}>: only its box is measured — the rest is drawn inside the asset file`
     : onLeaf ? `this ${spec.type}'s id sits on a leaf <${String(got.tag).toLowerCase()}> inside the element that implements it (a ...rest spread?) — tag and measure the container` : "";
   const rowTag = ROW_TAGS.has(tagLc);
-  const inline = CONTAINER_TYPES.has(spec.type) && typeof got.display === "string" && got.display.trim() === "inline";
+  const inline = CONTAINER_TYPES.has(spec.type) && typeof got.display === "string" && got.display.trim() === "inline" && !captured;
   // copy that differs renders a different width (and a centred/right-aligned start) — judge the copy first
   // (the RENDERED strings — the same rule as the copy compare below)
   const textDiffers = isText && spec.text !== undefined && typeof got.text === "string" && !renderedText(spec.text, spec.textCase, got.text, got.textTransform, normText).same;
@@ -1602,7 +1604,9 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
       : realData ? `repeated placeholder copy: the design shows '${w}' in every sibling row; the build shows ${distinct} different values across them (real data?) — check the copy is the data the design means`
       : undefined;
     const note = [why, renderNote].filter((x): x is string => x !== undefined).join(" — ");
-    push(spec, "text", wsOnly || spaceKind || caseOnly || extraGlyphs || realData ? "low" : "high",
+    // (a captured text is the page's own: another case, or more after it, is a change)
+    const small = wsOnly || spaceKind || (cx.expectation.capture !== true && (caseOnly || extraGlyphs || realData));
+    push(spec, "text", small ? "low" : "high",
       { want: spec.textCase ? rt.want : designText, got: caseShown && rt.transform !== null ? rt.have : got.text, delta: null }, {
       ...(note ? { note } : {}),
     });

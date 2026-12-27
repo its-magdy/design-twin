@@ -7911,6 +7911,26 @@ async function platformFonts(context, page, paths) {
 
 // design-to-code/capture-verify.ts
 var PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
+var lostOf = (s) => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => k === "image-fit" || k === "mixed-inline")) });
+var LOST_WORDS = {
+  shadow: "shadow",
+  gradient: "gradient",
+  "pseudo-element": "::before/::after content",
+  transform: "transform (turned, moved or scaled by CSS)",
+  filter: "filter",
+  "list-marker": "list marker",
+  "inline-paint": "background, border or padding of words inside a text",
+  "button-label": "button label",
+  "select-arrow": "select arrow",
+  image: "picture",
+  "image-fit": "picture's fit in its box",
+  "mixed-inline": "style of words inside a text"
+};
+function notCompared(lost, rows) {
+  const seen = /* @__PURE__ */ new Map();
+  for (const r of rows) if (/by eye/.test(r.why ?? "")) seen.set(r.field, (seen.get(r.field) ?? /* @__PURE__ */ new Set()).add(r.nodeId));
+  return [...Object.entries(lost ?? {}).map(([k, t]) => `${LOST_WORDS[k] ?? k} \xD7${t.count} (on the page, not in the capture)`), ...[...seen].map(([field2, ids]) => `${field2} \xD7${ids.size}`)];
+}
 function pageMapTree(spec, paths, drawn, textOf) {
   let i = 0;
   const node = (n) => {
@@ -7994,7 +8014,7 @@ function tagsFor(root, tree) {
 function isPageMap(v) {
   if (!isJsonObject(v) || v.schema !== PAGE_MAP_SCHEMA) return false;
   const vp = v.viewport;
-  return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" && (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") && isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
+  return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" && (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") && (v.lost === void 0 || isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples))) && isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
 }
 function isPageMapNode(v) {
   if (!isJsonObject(v) || v.kind !== "frame" && v.kind !== "text" && v.kind !== "instance") return false;
@@ -8119,6 +8139,11 @@ ${out}` : ""}`);
   const parted = tagging.partings.length > 0;
   const passes = compare.status === 0 && !parted && lostN === 0;
   const verdict = parted ? "fail (the file and the capture part)" : lostN ? "fail (the page changed since the capture)" : compare.status === 0 ? "pass" : "fail";
+  const rowsOf = (key) => {
+    const rows = "doc" in rDoc && isJsonObject(rDoc.doc) ? rDoc.doc[key] : void 0;
+    return (Array.isArray(rows) ? rows : []).flatMap((r3) => isJsonObject(r3) && typeof r3.nodeId === "string" && typeof r3.field === "string" ? [{ nodeId: r3.nodeId, field: r3.field, ...typeof r3.why === "string" ? { why: r3.why } : {} }] : []);
+  };
+  const unchecked = notCompared(map.lost, [...rowsOf("notComparable"), ...rowsOf("unverifiable")]);
   const verdictRel = `${o.outRel}/${name}@${width}.verify.json`;
   writeFileAtomic(path6.join(o.project, ...verdictRel.split("/")), JSON.stringify({
     screen: root.id,
@@ -8129,9 +8154,11 @@ ${out}` : ""}`);
     elementGone: lostN,
     textsOfElements: tagging.texts.length,
     noElement: tagging.noElement,
-    notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings }
+    notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings },
+    ...unchecked.length ? { notCompared: unchecked } : {}
   }, null, 1) + "\n");
   console.log(`${passes ? "PASS" : "NOT A PASS"} \u2014 '${root.name}' (${root.id}) against ${url}: ${tagging.tagged - lostN} layer(s) paired with their element by the capture's page map, ${tagging.texts.length} text(s) with the part of an element's words they are` + (tagging.noElement ? `, ${tagging.noElement} with neither (matched by the probe's text rule)` : "") + (lostN ? `; ${lostN} layer(s) whose element the page no longer has where it was captured (not measured \u2014 capture again)` : "") + (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) \u2014 compare those by hand, or capture and write again` : "") + ` \xB7 ${verdictRel}`);
+  if (unchecked.length) console.log(`NOT COMPARED \u2014 look at these by eye: ${unchecked.join("; ")}`);
   if (measuredLine) console.log(measuredLine);
   for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(/^(PASS|FAIL|INCOMPLETE)\b/.test(line) ? "compare: " + line : line);
   return passes ? 0 : 1;
@@ -8934,6 +8961,7 @@ ${USAGE}`);
       root: f.root ?? null,
       ready: readySel,
       viewport: { w: r.doc.width, h: height },
+      ...Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {},
       tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf)
     };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");

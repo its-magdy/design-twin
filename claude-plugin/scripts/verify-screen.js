@@ -7267,6 +7267,7 @@ function expectationOf(bx, docs, plan, referenceImage) {
     },
     nodes,
     wrappers: bx.wrappers,
+    ...bx.capture ? { capture: true } : {},
     ...bx.arrows.length ? { arrows: bx.arrows } : {},
     instances,
     interactions,
@@ -8197,11 +8198,12 @@ function readNode(cx, spec, m, matchedBy) {
   const tagLc = typeof got.tag === "string" ? got.tag.toLowerCase() : "";
   if (isText && tagLc && (CONTAINER_TAGS.has(tagLc) || tagLc === "div") && m.textFrom === void 0) typographyOn.set(String(spec.nodeId), tagLc);
   const table = got.tag && TABLE_TAGS.has(String(got.tag).toLowerCase());
-  const onLeaf = !!(CONTAINER_TYPES.has(spec.type) && got.tag && LEAF_TAGS.has(String(got.tag).toLowerCase())) && !cx.controls.has(String(spec.nodeId));
+  const captured = cx.expectation.capture === true && rawMatch === "tag";
+  const onLeaf = !!(CONTAINER_TYPES.has(spec.type) && got.tag && LEAF_TAGS.has(String(got.tag).toLowerCase())) && !captured && !cx.controls.has(String(spec.nodeId));
   const assetLeaf = onLeaf && spec.asset === true && (tagLc === "img" || tagLc === "svg");
   const leafWhy = assetLeaf ? `this ${spec.type} is an exported asset built as an <${String(got.tag).toLowerCase()}>: only its box is measured \u2014 the rest is drawn inside the asset file` : onLeaf ? `this ${spec.type}'s id sits on a leaf <${String(got.tag).toLowerCase()}> inside the element that implements it (a ...rest spread?) \u2014 tag and measure the container` : "";
   const rowTag = ROW_TAGS.has(tagLc);
-  const inline = CONTAINER_TYPES.has(spec.type) && typeof got.display === "string" && got.display.trim() === "inline";
+  const inline = CONTAINER_TYPES.has(spec.type) && typeof got.display === "string" && got.display.trim() === "inline" && !captured;
   const textDiffers = isText && spec.text !== void 0 && typeof got.text === "string" && !renderedText(spec.text, spec.textCase, got.text, got.textTransform, normText).same;
   const firstDelta = deltas.length;
   return { spec, m, matchedBy, rawMatch, base, got, measuredIn, state, st, um, gapNull, zeroAtRest, stateWhy, isText, container, tb, tagLc, table, onLeaf, assetLeaf, leafWhy, rowTag, inline, textDiffers, firstDelta };
@@ -8755,10 +8757,11 @@ function compareCopy(cx, n) {
     const caseHead = caseWs ? "differs only in case and whitespace" : "differs only in case";
     const why = wsR !== null && wsOnly ? `differs only in whitespace: ${gc !== null ? whitespaceWhy(designRender(rt.want), buildRender(rt.have)) : whitespaceWhy(nbspTrim(wsR.want), nbspTrim(wsR.have))}` : spaceKind ? spaceKindWhy(w, g) : nbspGap ? gapWidthWhy(rt.want, rt.have) : caseOnly ? `${caseShown ? `${caseHead}, as rendered` : `${caseHead} \u2014 check for a text-transform, which Figma applies at render time while storing the original`}${caseWs ? ` \u2014 the whitespace: ${whitespaceWhy(w, g)}` : ""}` : extraGlyphs ? `the designed text is intact, followed by '${g.slice(w.length).trim()}' (an icon or caret inside the same element?)` : realData ? `repeated placeholder copy: the design shows '${w}' in every sibling row; the build shows ${distinct} different values across them (real data?) \u2014 check the copy is the data the design means` : void 0;
     const note = [why, renderNote].filter((x) => x !== void 0).join(" \u2014 ");
+    const small = wsOnly || spaceKind || cx.expectation.capture !== true && (caseOnly || extraGlyphs || realData);
     push(
       spec,
       "text",
-      wsOnly || spaceKind || caseOnly || extraGlyphs || realData ? "low" : "high",
+      small ? "low" : "high",
       { want: spec.textCase ? rt.want : designText, got: caseShown && rt.transform !== null ? rt.have : got.text, delta: null },
       {
         ...note ? { note } : {}

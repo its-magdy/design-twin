@@ -58,7 +58,25 @@ export interface PageMap {
   ready: string | null;
   /** the browser viewport the capture used */
   viewport: { w: number; h: number };
+  /** what the page draws and the spec could not say, by kind (the capture report's `dropped`, and the approximations that
+   *  show): how often, and where (page paths). The check compares none of it (absent: a map from before) */
+  lost?: Lost;
   tree: PageMapNode;
+}
+export type Lost = Record<string, { count: number; samples: string[] }>;
+/** What of a capture's stats the check of the written screen cannot see is missing. (An approximated layout, `flex` or `grid`,
+ *  is no loss: the places of what is in it are compared.) */
+export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => k === "image-fit" || k === "mixed-inline")) });
+const LOST_WORDS: Record<string, string> = {
+  shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
+  "inline-paint": "background, border or padding of words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
+};
+/** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
+ *  compare lists to look at by eye (`rows`: its notComparable and unverifiable). */
+export function notCompared(lost: Lost | undefined, rows: ReadonlyArray<{ nodeId: string; field: string; why?: string }>): string[] {
+  const seen = new Map<string, Set<string>>();
+  for (const r of rows) if (/by eye/.test(r.why ?? "")) seen.set(r.field, (seen.get(r.field) ?? new Set()).add(r.nodeId));
+  return [...Object.entries(lost ?? {}).map(([k, t]) => `${LOST_WORDS[k] ?? k} \u00d7${t.count} (on the page, not in the capture)`), ...[...seen].map(([field, ids]) => `${field} \u00d7${ids.size}`)];
 }
 
 /** The page map's tree for a spec and its pre-order paths (capture-spec.ts CaptureResult.paths); `drawn`: the buttons the
@@ -183,6 +201,7 @@ export function isPageMap(v: unknown): v is PageMap {
   const vp = v.viewport;
   return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" &&
     (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") &&
+ (v.lost === undefined || (isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples)))) &&
     isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
 }
 function isPageMapNode(v: unknown): v is PageMapNode {

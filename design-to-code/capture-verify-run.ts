@@ -18,7 +18,7 @@ import { siblingScript } from "./cli-args.ts";
 import { screenRoots } from "./export-shape.ts";
 import { runSync, type ProcResult } from "./proc.ts";
 import { isJsonObject } from "./types.ts";
-import { captureOfRoot, drawnRows, isPageMap, tagsFor, type PageMap } from "./capture-verify.ts";
+import { captureOfRoot, drawnRows, isPageMap, notCompared, tagsFor, type PageMap } from "./capture-verify.ts";
 
 export interface VerifyCaptureOptions {
   project: string;
@@ -118,10 +118,17 @@ export async function verifyCapture(o: VerifyCaptureOptions): Promise<number> {
   const parted = tagging.partings.length > 0;
   const passes = compare.status === 0 && !parted && lostN === 0;
   const verdict = parted ? "fail (the file and the capture part)" : lostN ? "fail (the page changed since the capture)" : compare.status === 0 ? "pass" : "fail";
+  // said beside the verdict, whatever it is: a pass is about what was compared
+  const rowsOf = (key: string): Array<{ nodeId: string; field: string; why?: string }> => {
+    const rows = "doc" in rDoc && isJsonObject(rDoc.doc) ? rDoc.doc[key] : undefined;
+    return (Array.isArray(rows) ? rows : []).flatMap((r) => (isJsonObject(r) && typeof r.nodeId === "string" && typeof r.field === "string" ? [{ nodeId: r.nodeId, field: r.field, ...(typeof r.why === "string" ? { why: r.why } : {}) }] : []));
+  };
+  const unchecked = notCompared(map.lost, [...rowsOf("notComparable"), ...rowsOf("unverifiable")]);
   const verdictRel = `${o.outRel}/${name}@${width}.verify.json`;
   writeFileAtomic(path.join(o.project, ...verdictRel.split("/")), JSON.stringify({
     screen: root.id, url, verdict, compare: { verdict: compareVerdict, report: reportRel },
     paired: tagging.tagged - lostN, elementGone: lostN, textsOfElements: tagging.texts.length, noElement: tagging.noElement, notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings },
+    ...(unchecked.length ? { notCompared: unchecked } : {}),
   }, null, 1) + "\n");
 
   console.log(`${passes ? "PASS" : "NOT A PASS"} — '${root.name}' (${root.id}) against ${url}: ${tagging.tagged - lostN} layer(s) paired with their element by the capture's page map, ` +
@@ -129,6 +136,7 @@ export async function verifyCapture(o: VerifyCaptureOptions): Promise<number> {
     (lostN ? `; ${lostN} layer(s) whose element the page no longer has where it was captured (not measured — capture again)` : "") +
     (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) — compare those by hand, or capture and write again` : "") +
     ` · ${verdictRel}`);
+  if (unchecked.length) console.log(`NOT COMPARED \u2014 look at these by eye: ${unchecked.join("; ")}`);
   if (measuredLine) console.log(measuredLine);
   // the compare's own lines (its headline, the probe, behaviour and visual lines, where the report went), not its notes —
   // its headline is about the paired layers only

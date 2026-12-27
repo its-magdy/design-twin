@@ -1273,6 +1273,7 @@ function expectationOf(bx: ExpectBuild, docs: ExpectInput[], plan: Pick<VerifyEx
     },
     nodes,
     wrappers: bx.wrappers,
+    ...(bx.capture ? { capture: true as const } : {}),
     ...(bx.arrows.length ? { arrows: bx.arrows } : {}),
     instances,
     interactions,
