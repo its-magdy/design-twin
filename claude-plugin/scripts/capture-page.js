@@ -1264,9 +1264,10 @@ function walkCapture(input) {
     return hiddenHere = out.sort((x, y) => y.secret.length - x.secret.length);
   };
   const unhide = (e) => {
-    const hidden = hiddenFields();
+    const inside = (h) => dt.within(h.field, e);
+    const hidden = hiddenFields().filter((h) => h.secret.length > 3 || inside(h));
     if (!hidden.length) return (v) => v;
-    const own2 = hidden.filter((h) => dt.within(h.field, e)), types = new Set(hidden.map((h) => h.field.type || ""));
+    const own2 = hidden.filter(inside), types = new Set(hidden.map((h) => h.field.type || ""));
     const shows = own2.some((h) => h.field.tagName.toLowerCase() === "textarea") ? "" : collapse(dt.shownText(e));
     return (v, name) => {
       if (name === "type" && types.has(v)) return v;

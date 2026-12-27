@@ -49,7 +49,7 @@ const pages: Record<string, string> = {
 <div style="overflow:clip;height:10px"><select style="width:150px"><option>Cut off</option></select></div><select style="width:150px"><option>Whole</option></select><select style="writing-mode:vertical-rl"><option>Down</option></select>`),
   "/plain-word": page(`<div data-component="Secret" data-props='{"value":"password","hint":"was password","type":"password"}'><input type="password" value="password"></div>`),
   "/two": page(`<div data-component="Secret" data-props='{"value":"hunter2024","hint":"now hunter2024"}'><input type="password" value="hunter"><input type="password" value="hunter2024"></div>
-<div data-component="Secret" data-props='{"value":"hunter2024","hint":"hunters"}'>Weak</div><div data-component="Secret" data-props='{"value":"x","hint":"Show hunter"}'>Show hunter</div><input type="submit" value="Flexed" style="display:inline-flex;padding:8px;border:0">`),
+<div data-component="Secret" data-props='{"value":"hunter2024","hint":"hunters"}'>Weak</div><div data-component="Secret" data-props='{"value":"x","hint":"Show hunter"}'>Show hunter</div><div data-component="Secret" data-props='{"value":"2","hint":"2"}'>Two</div><input type="password" maxlength="1" value="2"><input type="submit" value="Flexed" style="display:inline-flex;padding:8px;border:0">`),
   "/many": page(Array.from({ length: 120 }, (_, i) => `<select style="width:${80 + i}px"><option>One</option></select>`).join("")),
   "/tagged": page(`<div data-dt-node="24:1"><input class="f" data-dt-node="24:8" value="${SECRET}" style="-webkit-text-security:square"></div>`),
   "/unread": page(`<select class="f" style="clip-path:inset(0 60px 0 0)"><option>No arrow in view</option></select>`),
@@ -220,7 +220,7 @@ async function e2e(): Promise<void> {
   const word = nodesOf(readJson("design/capture/word@1280.json") as TreeNodeSpec).find((n) => n.component === "c3".repeat(20));
   check(`a password that is a plain word is dots too, but the field's type stays (${JSON.stringify(word?.props)})`, same(word?.props, { Value: "\u2022".repeat(8), Hint: "was " + "\u2022".repeat(8), Type: "Password" }));
   const two = nodesOf(readJson("design/capture/two@1280.json") as TreeNodeSpec), props = two.flatMap((n) => (n.component === "c3".repeat(20) ? [n.props] : [])), ten = "\u2022".repeat(10);
-  check(`one password in another, one beside its component, and words the component shows (${JSON.stringify(props)})`, same(props, [{ Value: ten, Hint: `now ${ten}` }, { Value: ten, Hint: "hunters" }, { Value: "x", Hint: "Show hunter" }]));
+  check(`one password in another, one beside its component, words the component shows, and a PIN's digit elsewhere (${JSON.stringify(props)})`, same(props, [{ Value: ten, Hint: `now ${ten}` }, { Value: ten, Hint: "hunters" }, { Value: "x", Hint: "Show hunter" }, { Value: "2", Hint: "2" }]));
   const flexed = two.find((n) => n.children?.some((c) => c.text === "Flexed")), inFlexed = flexed?.children?.[0];
   check(`a flex button's words get their room on both sides too (${JSON.stringify(inFlexed)})`, inFlexed?.x === 7 && flexed?.layout === undefined && Math.abs((inFlexed.box?.w ?? 0) + 14 - (flexed?.box?.w ?? 0)) < 0.1);
   const many = await bun("capture-page", ["--url", base + "/many", "--name", "many", "--no-bind", "--timeout", "6000"]);

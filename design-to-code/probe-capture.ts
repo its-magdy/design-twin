@@ -689,9 +689,11 @@ export function walkCapture(input: WalkInput): WalkOutput {
   /** Takes what the page's fields hide out of a component's props: such a value may be passed as one, also to a component
    *  beside the field (a strength meter). */
   const unhide = (e: PageElement): ((v: string, name?: string) => string) => {
-    const hidden = hiddenFields();
+    const inside = (h: Hidden[number]): boolean => dt.within(h.field, e);
+    // (of a field elsewhere only one long enough to be told from any other value: a PIN's digit is in many a `size={2}`)
+    const hidden = hiddenFields().filter((h) => h.secret.length > 3 || inside(h));
     if (!hidden.length) return (v) => v;
-    const own = hidden.filter((h) => dt.within(h.field, e)), types = new Set(hidden.map((h) => h.field.type || ""));
+    const own = hidden.filter(inside), types = new Set(hidden.map((h) => h.field.type || ""));
     // what the component shows as text is no secret (a button "Show password", whatever the password is)
     const shows = own.some((h) => h.field.tagName.toLowerCase() === "textarea") ? "" : collapse(dt.shownText(e));
     return (v, name) => {
