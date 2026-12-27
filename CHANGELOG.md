@@ -316,6 +316,9 @@ list of merged PRs.
     line, so Figma, which can need slightly more for the same line, moved words down. The box now has the width the page
     gives the text, less a float or a neighbour beside it, and a fraction of a pixel more where a line fills it, in any
     alignment.
+  - A paragraph beside a float gets the width the float leaves it. It had its full width, so in Figma its text covered the
+    float and broke at other words. A one-line paragraph that is centred or at the right no longer lies on the float
+    either. A paragraph that goes on below the float is written as before.
   - Bold, slanted, underlined, coloured, bigger or smaller words inside a text keep their style in Figma. They came out in
     the style of the text around them, and beside a block or an icon the report did not say so. Words around a long bold
     phrase no longer turn bold. The report counts what is still lost: the height of a raised or lowered word (`<sup>`,
