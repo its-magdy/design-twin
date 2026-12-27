@@ -150,6 +150,9 @@ export interface PageCanvasContext {
   fillStyle: string;
   /** a list marker's width (probe-capture.ts) */
   font: string;
+  /** Chromium's own, in px (probe-control.ts) */
+  letterSpacing?: string;
+  wordSpacing?: string;
   measureText(text: string): { width: number; actualBoundingBoxLeft?: number; actualBoundingBoxRight?: number };
   clearRect(x: number, y: number, w: number, h: number): void;
   fillRect(x: number, y: number, w: number, h: number): void;

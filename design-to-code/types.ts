@@ -932,7 +932,9 @@ export interface MeasuredStyles {
   tag?: string | null;
   /** `ink`: the same for the glyphs' ink, by the first and last character's side bearings in the font drawn; `unwrapped`: the page
    *  draws each line on one line, with the spaces it starts with (absent: it does not, or that is not known) */
-  textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number }; unwrapped?: boolean } | null;
+  textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number }; unwrapped?: boolean;
+    /** a form control's own words (probe-control.ts): how far x and w can be off, and why */
+    slack?: { x?: number; w?: number; why: string } } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
   fontDrawn?: FontDrawn | null;
   /** getComputedStyle(el).display */
@@ -1178,6 +1180,19 @@ const isNames = (x: unknown): x is string[] => Array.isArray(x) && x.every((f) =
 export const isMeasuredCode = (x: unknown): x is MeasuredCode => isJsonObject(x) && typeof x.root === "string" && isCodeHashes(x.files)
   && isJsonObject(x.plans) && Object.values(x.plans).every(isNames) && isJsonObject(x.frames) && Object.values(x.frames).every(isNames) && (x.changed === undefined || isNames(x.changed));
 /** <Screen>.measured.json — the probe's output, read as-is. */
+/** A form control a layer of a captured screen was made from (verify-probe --tags; probe-control.ts), as the page shows it. */
+export interface MeasuredControl {
+  nodeId: string;
+  tag: string;
+  /** the string it shows, "" for none; null: none that can be read (`why`), or it is a `picture` */
+  shows: string | null;
+  why?: string;
+  picture?: true;
+  /** a <select> the browser draws an arrow on */
+  arrow?: true;
+  /** the expectation's TEXT layers inside its layer */
+  texts: string[];
+}
 export interface VerifyMeasured {
   measuredAt?: string;
   renderer?: string;
@@ -1191,6 +1206,8 @@ export interface VerifyMeasured {
   components?: MeasuredComponent[];
   /** the layers of expectation.wrappers found by their tag: how see-through each is */
   wrappers?: MeasuredWrapper[];
+  /** a capture check only: the form controls its layers were made from */
+  controls?: MeasuredControl[];
   interactions?: InteractionEvidence[];
   consoleErrors?: JsonValue[];
   /** `{nodeId, why}` from the shipped probe; hand-written probes wrote bare ids or `{nodeId, reason}` */

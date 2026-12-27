@@ -287,7 +287,8 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   const spec: VerifySpec = { nodeId: n.id, name: n.name, type: n.type, ...ifDefined("path", ctx.path) };
   const notComparable: NotComparable[] = [];
   const skip = (field: string, value: JsonValue, why: string): number => notComparable.push({ nodeId: n.id, name: n.name, field, value, why });
-  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || isPlaceholder(n));
+  // (a captured text is named by its words, which may say "placeholder": the page's control says what it is)
+  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || (!ctx.capture && isPlaceholder(n)));
   const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(ctx.capture ? { capture: true } : {}), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
   expectText(x);
   expectFont(x);

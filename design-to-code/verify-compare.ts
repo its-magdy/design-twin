@@ -25,7 +25,7 @@ import type {
   MeasuredNode, MeasuredStyles, InferredRow, PageOverflowCoverage, PaintedBy, ProbeFrame, ReportBehaviour,
   ReportVisual, VerifyDelta, VerifyCoverageV2, VerifyInteraction, VerifyInteractionResult, VerifyMeasured, VerifyAgainst, VerifyReport, VerifyReportV2,
   VerifyRootFrame, VerifySpec, VerifyVerdict,
-  Fader, Fades, MeasuredWrapper, VerifyWrapper } from "./types.ts";
+  Fader, Fades, MeasuredControl, MeasuredWrapper, VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
 import {
@@ -517,7 +517,7 @@ const MEASURED_TOP_KEYS = {
   measuredAt: true, renderer: true, viewport: true, theme: true, artifacts: true, expectationSha256: true, mode: true, reason: true,
   nodes: true, components: true, interactions: true, consoleErrors: true, notMeasured: true, componentsMissing: true, probe: true,
   frame: true, frames: true, navigation: true, matchedByCensus: true, notes: true, runId: true, build: true, code: true,
-  tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true, wrappers: true,
+  tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true, wrappers: true, controls: true,
 } as const satisfies Record<keyof VerifyMeasured, true>;
 // (a hand-written probe's top-level `navEvents` object is its page-wide navigation log — the canonical key is
 // `navigation`; the per-interaction count lives on each interactions[] row, never up here)
@@ -591,13 +591,15 @@ interface CompareCtx extends MeasuredIndex {
   /** texts whose first CSS family is not the one drawn, by family (fontAsDrawn) */
   fontsNotDrawn: Map<string, { spec: VerifySpec; label: string; want: JsonValue; drawn: Set<string>; why: "loading" | "missing"; more: number }>;
   paintedVia: Array<{ nodeId: string; how: string }>; lineBoxWhyOf: Map<string, string>;
-  gap: (spec: VerifySpec, field: string, why: string, absent?: boolean) => number;
+  gap: (spec: Pick<VerifySpec, "nodeId" | "name">, field: string, why: string, absent?: boolean) => number;
   push: (spec: Pick<VerifySpec, "nodeId" | "name" | "path">, field: string, severity: DeltaSeverity, bad: Bad, extra?: Partial<VerifyDelta>) => number;
   plan: PlanBinding; folded: VerifyReportV2["folded"]; probeFrames: ProbeFrame[]; multiFrame: boolean; frameMeasured: (id: string) => boolean;
   /** the design's own opacity of every layer, and the faded surroundings the walk read (fadesAround) */
   designOpacity: ReadonlyMap<string, number>; faded: Surroundings[];
   /** the page's layers without a row that paint nothing, by id, and the ones a measured layer is in (seenThrough) */
   bareWrappers: ReadonlyMap<string, MeasuredWrapper>; holding: Set<string>;
+  /** a capture check: the form controls layers were made from, by layer */
+  controls: ReadonlyMap<string, MeasuredControl>;
   /** expectation.wrappers by id, and every layer whose surroundings were read this round */
   wrappers: ReadonlyMap<string, VerifyWrapper>; fadeRead: Set<string>;
   builtTexts: Map<string, string[]>; inputNotes: string[]; reopened: VerifyReportV2["waivers"]["reopened"]; unused: VerifyReportV2["waivers"]["unused"];
@@ -685,6 +687,7 @@ interface Graded {
 export function compare(expectation: Expectation, measured: VerifyMeasured | null | undefined, opts?: CompareOptions | null): VerifyReportV2 {
   const cx = compareCtx(expectation, measured || {}, opts || {});
   for (const spec of cx.specs) compareSpec(cx, spec);
+  controlRows(cx);
   fontsNotDrawnRows(cx);
   fadedRows(cx);
   const { pageNotes, rootF, pageOverflow } = pageOverflowOf(cx);
@@ -805,7 +808,7 @@ function compareCtx(expectation: Expectation, measured: VerifyMeasured, opts: Co
   const paintedVia: Array<{ nodeId: string; how: string }> = [];
   // nodes whose line box is taller than their fixed text box (the expectation's notComparable rows)
   const lineBoxWhyOf = new Map((expectation.notComparable || []).filter((g) => g.field === TEXT_BOX_HEIGHT).map((g) => [g.nodeId, g.why]));
-  const gap = (spec: VerifySpec, field: string, why: string, absent = false): number => {
+  const gap = (spec: Pick<VerifySpec, "nodeId" | "name">, field: string, why: string, absent = false): number => {
     if (absent) absentGaps.add(`${spec.nodeId}\u0000${field}`);
     return fieldsNotMeasured.push({ nodeId: spec.nodeId, name: spec.name, field, why });
   };
@@ -836,7 +839,7 @@ function compareCtx(expectation: Expectation, measured: VerifyMeasured, opts: Co
   return {
     expectation, measured, opts, hiddenSet, legacy, specs, specById: new Map(specs.map((s) => [String(s.nodeId), s])), frameOf, byId, duplicateNodeIds, unknownKeys, keysSeen, expectedIds, viaSharedPath, probeWhy, deltas, notMeasured, fieldsNotMeasured, unverifiable, census,
       tally, fieldsChecked, assetsVerified: 0, assetsWrong: 0, assetsUnplaced: 0, nodesMeasured, nodesMatchedByComponentPath, fieldsReportedNull, matchedByCensus, typographyOn, matchKind, matchCapOf, absentGaps, placementGaps, undrawnStates, fontsNotDrawn: new Map(), paintedVia, lineBoxWhyOf, gap,
-      push, designOpacity: designOpacities(expectation), faded: [], bareWrappers: bareWrappers(expectation, measured), holding: new Set(), wrappers: new Map(wrappersOf(expectation).map((w) => [w.nodeId, w])), fadeRead: new Set(), plan, folded, probeFrames, multiFrame, frameMeasured, builtTexts, inputNotes, reopened, unused,
+      push, designOpacity: designOpacities(expectation), faded: [], bareWrappers: bareWrappers(expectation, measured), controls: measuredControls(measured), holding: new Set(), wrappers: new Map(wrappersOf(expectation).map((w) => [w.nodeId, w])), fadeRead: new Set(), plan, folded, probeFrames, multiFrame, frameMeasured, builtTexts, inputNotes, reopened, unused,
   };
 }
 
@@ -957,7 +960,8 @@ function readNode(cx: CompareCtx, spec: VerifySpec, m: MeasuredNode, matchedBy: 
   const tagLc = typeof got.tag === "string" ? got.tag.toLowerCase() : "";
   if (isText && tagLc && (CONTAINER_TAGS.has(tagLc) || tagLc === "div") && m.textFrom === undefined) typographyOn.set(String(spec.nodeId), tagLc);
   const table = got.tag && TABLE_TAGS.has(String(got.tag).toLowerCase());
-  const onLeaf = !!(CONTAINER_TYPES.has(spec.type) && got.tag && LEAF_TAGS.has(String(got.tag).toLowerCase()));
+  // (in a capture check the control is the element the frame was made from: its box, paint and border are the frame's)
+  const onLeaf = !!(CONTAINER_TYPES.has(spec.type) && got.tag && LEAF_TAGS.has(String(got.tag).toLowerCase())) && !cx.controls.has(String(spec.nodeId));
   // an exported asset built as the <img>/<svg> it was exported to: that leaf IS the node (its box is measured)
   const assetLeaf = onLeaf && spec.asset === true && (tagLc === "img" || tagLc === "svg");
   const leafWhy = assetLeaf ? `this ${spec.type} is an exported asset built as an <${String(got.tag).toLowerCase()}>: only its box is measured — the rest is drawn inside the asset file`
@@ -1167,6 +1171,10 @@ function bareWrappers(e: Expectation, measured: VerifyMeasured): Map<string, Mea
   const paints = new Map(wrappersOf(e).map((w) => [w.nodeId, w.paints === true]));
   return new Map((Array.isArray(measured.wrappers) ? measured.wrappers : []).filter((m) => m && paints.get(m.nodeId) === false && num(m.opacity) && isFades(m.fades)).map((m) => [m.nodeId, m]));
 }
+const isControl = (x: unknown): x is MeasuredControl => isJsonObject(x) && typeof x.nodeId === "string" && typeof x.tag === "string" && (x.shows === null || typeof x.shows === "string") && Array.isArray(x.texts);
+/** the form controls of a capture check (verify-probe --tags), by the layer each was made into */
+const measuredControls = (measured: VerifyMeasured): Map<string, MeasuredControl> =>
+  new Map((Array.isArray(measured.controls) ? measured.controls : []).filter(isControl).map((x) => [x.nodeId, x]));
 /** A layer's surroundings past every such layer around it, up to one that is judged by itself: its opacity may as well be on a
  *  wrapper around it or on each layer in it. A text written into its element has that element's opacity as its own. */
 function seenThrough(cx: CompareCtx, fades: Fades): Omit<Fades, "by"> & { by: Around[] } {
@@ -1408,6 +1416,13 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     const ink = n.isText ? n.tb?.ink : undefined, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : undefined;
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
     if (!bad) { if (s.spec === "fontFamily") fontAsDrawn(cx, n, s, want); return; }
+    // a form control's own words, whose place or width is known only so closely: not checked within that, a difference beyond it
+    const loose = n.isText && s.read === "textBox" ? n.tb?.slack : undefined, by = s.spec === "x" ? loose?.x : loose?.w;
+    if (loose && num(by) && num(want) && num(have) && Math.abs(want - have) <= by + (s.tol ?? 0)) {
+      cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `${loose.why} (about ${r2(have)}px on the page) \u2014 check it by eye` });
+      cx.fieldsChecked--;
+      return;
+    }
     const axis = s.spec === "width" ? "w" : s.spec === "height" ? "h" : null;
     // a hug box whose design stroke takes layout space, built with a ring (no layout space): short by the stroke on both sides
     let layoutNote: string | undefined;
@@ -1706,6 +1721,24 @@ function checkMatchSize(cx: CompareCtx, n: NodeCtx): { own: VerifyDelta[]; sizeR
     }
   }
   return { own, sizeRow };
+}
+/** The form controls a captured screen's layers were made from: what one shows that its layer has no text for, and what it
+ *  draws that no text can say. */
+function controlRows(cx: CompareCtx): void {
+  for (const c of cx.controls.values()) {
+    const spec = cx.specById.get(c.nodeId), layer = spec ?? cx.wrappers.get(c.nodeId);
+    const of = { nodeId: c.nodeId, name: layer?.name ?? c.tag, ...ifDefined("path", layer?.path) };
+    if (c.arrow) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "arrow", expected: null, why: "the browser draws an arrow on this <select>, which the capture does not write \u2014 check it by eye" });
+    if (spec?.type === "TEXT") continue; // (the control is that text: compared as one)
+    if (typeof c.why === "string") cx.gap(of, "text", c.why);
+    else if (c.picture && spec?.assetIdentity) continue; // (listed as that asset)
+    else if (c.picture) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "picture", expected: null, why: `what this <${c.tag}> draws itself is a picture in the capture: its box is compared, the picture is not \u2014 check it by eye` });
+    else if (typeof c.shows === "string") {
+      if (c.texts.length) continue;
+      cx.fieldsChecked++;
+      if (normText(c.shows)) cx.push(of, "text", "high", { want: null, got: c.shows, delta: null }, { note: `the <${c.tag}> shows these words, its layer has no text` });
+    }
+  }
 }
 /** the node's deltas capped by how the element was found (and by a `match (size)` row) */
 function capSeverity(cx: CompareCtx, n: NodeCtx, own: VerifyDelta[], sizeRow: VerifyDelta | undefined): void {

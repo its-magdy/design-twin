@@ -6441,7 +6441,7 @@ function expectNode(n, ctx = {}) {
   const spec = { nodeId: n.id, name: n.name, type: n.type, ...ifDefined("path", ctx.path) };
   const notComparable = [];
   const skip = (field2, value, why) => notComparable.push({ nodeId: n.id, name: n.name, field: field2, value, why });
-  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || isPlaceholder(n));
+  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || !ctx.capture && isPlaceholder(n));
   const x = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...ctx.capture ? { capture: true } : {}, ...placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" } : {} };
   expectText(x);
   expectFont(x);
@@ -7715,7 +7715,8 @@ var MEASURED_TOP_KEYS = {
   page: true,
   behaviour: true,
   visual: true,
-  wrappers: true
+  wrappers: true,
+  controls: true
 };
 var MEASURED_UNTYPED_TOP_KEYS = /* @__PURE__ */ new Set(["inferred"]);
 var TOP_KEY_HINTS = {
@@ -7761,6 +7762,7 @@ function evidenceGaps(hit, action) {
 function compare(expectation, measured, opts) {
   const cx = compareCtx(expectation, measured || {}, opts || {});
   for (const spec of cx.specs) compareSpec(cx, spec);
+  controlRows(cx);
   fontsNotDrawnRows(cx);
   fadedRows(cx);
   const { pageNotes, rootF, pageOverflow } = pageOverflowOf(cx);
@@ -8037,6 +8039,7 @@ function compareCtx(expectation, measured, opts) {
     designOpacity: designOpacities(expectation),
     faded: [],
     bareWrappers: bareWrappers(expectation, measured),
+    controls: measuredControls(measured),
     holding: /* @__PURE__ */ new Set(),
     wrappers: new Map(wrappersOf(expectation).map((w) => [w.nodeId, w])),
     fadeRead: /* @__PURE__ */ new Set(),
@@ -8162,7 +8165,7 @@ function readNode(cx, spec, m, matchedBy) {
   const tagLc = typeof got.tag === "string" ? got.tag.toLowerCase() : "";
   if (isText && tagLc && (CONTAINER_TAGS.has(tagLc) || tagLc === "div") && m.textFrom === void 0) typographyOn.set(String(spec.nodeId), tagLc);
   const table = got.tag && TABLE_TAGS.has(String(got.tag).toLowerCase());
-  const onLeaf = !!(CONTAINER_TYPES.has(spec.type) && got.tag && LEAF_TAGS.has(String(got.tag).toLowerCase()));
+  const onLeaf = !!(CONTAINER_TYPES.has(spec.type) && got.tag && LEAF_TAGS.has(String(got.tag).toLowerCase())) && !cx.controls.has(String(spec.nodeId));
   const assetLeaf = onLeaf && spec.asset === true && (tagLc === "img" || tagLc === "svg");
   const leafWhy = assetLeaf ? `this ${spec.type} is an exported asset built as an <${String(got.tag).toLowerCase()}>: only its box is measured \u2014 the rest is drawn inside the asset file` : onLeaf ? `this ${spec.type}'s id sits on a leaf <${String(got.tag).toLowerCase()}> inside the element that implements it (a ...rest spread?) \u2014 tag and measure the container` : "";
   const rowTag = ROW_TAGS.has(tagLc);
@@ -8338,6 +8341,8 @@ function bareWrappers(e, measured) {
   const paints = new Map(wrappersOf(e).map((w) => [w.nodeId, w.paints === true]));
   return new Map((Array.isArray(measured.wrappers) ? measured.wrappers : []).filter((m) => m && paints.get(m.nodeId) === false && num(m.opacity) && isFades(m.fades)).map((m) => [m.nodeId, m]));
 }
+var isControl = (x) => isJsonObject(x) && typeof x.nodeId === "string" && typeof x.tag === "string" && (x.shows === null || typeof x.shows === "string") && Array.isArray(x.texts);
+var measuredControls = (measured) => new Map((Array.isArray(measured.controls) ? measured.controls : []).filter(isControl).map((x) => [x.nodeId, x]));
 function seenThrough(cx, fades) {
   let { in: inside2, shared } = fades, by = fades.by;
   const passed = /* @__PURE__ */ new Set();
@@ -8554,6 +8559,12 @@ var COMPARE = {
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
     if (!bad) {
       if (s.spec === "fontFamily") fontAsDrawn(cx, n, s, want);
+      return;
+    }
+    const loose = n.isText && s.read === "textBox" ? n.tb?.slack : void 0, by = s.spec === "x" ? loose?.x : loose?.w;
+    if (loose && num(by) && num(want) && num(have) && Math.abs(want - have) <= by + (s.tol ?? 0)) {
+      cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `${loose.why} (about ${r2(have)}px on the page) \u2014 check it by eye` });
+      cx.fieldsChecked--;
       return;
     }
     const axis = s.spec === "width" ? "w" : s.spec === "height" ? "h" : null;
@@ -8845,6 +8856,22 @@ function checkMatchSize(cx, n) {
     }
   }
   return { own, sizeRow };
+}
+function controlRows(cx) {
+  for (const c of cx.controls.values()) {
+    const spec = cx.specById.get(c.nodeId), layer = spec ?? cx.wrappers.get(c.nodeId);
+    const of = { nodeId: c.nodeId, name: layer?.name ?? c.tag, ...ifDefined("path", layer?.path) };
+    if (c.arrow) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "arrow", expected: null, why: "the browser draws an arrow on this <select>, which the capture does not write \u2014 check it by eye" });
+    if (spec?.type === "TEXT") continue;
+    if (typeof c.why === "string") cx.gap(of, "text", c.why);
+    else if (c.picture && spec?.assetIdentity) continue;
+    else if (c.picture) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "picture", expected: null, why: `what this <${c.tag}> draws itself is a picture in the capture: its box is compared, the picture is not \u2014 check it by eye` });
+    else if (typeof c.shows === "string") {
+      if (c.texts.length) continue;
+      cx.fieldsChecked++;
+      if (normText(c.shows)) cx.push(of, "text", "high", { want: null, got: c.shows, delta: null }, { note: `the <${c.tag}> shows these words, its layer has no text` });
+    }
+  }
 }
 function capSeverity(cx, n, own, sizeRow) {
   const { matchCapOf } = cx;

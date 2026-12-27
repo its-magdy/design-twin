@@ -1645,6 +1645,91 @@ function focusInfo(path18) {
   return { focused, focusVisible: focused && !!el && el.matches(":focus-visible") };
 }
 
+// design-to-code/probe-control.ts
+function readControls(input) {
+  const dt = window.__dt;
+  dt.calm(true);
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const pageRect = (e) => {
+    const r = e.getBoundingClientRect();
+    return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height };
+  };
+  const ROOM = 24;
+  return input.items.flatMap((item) => {
+    const el = dt.find(item.path), tag = el ? el.tagName.toLowerCase() : "";
+    if (!el || tag !== "input" && tag !== "select" && tag !== "textarea") return [];
+    const type = tag === "input" ? (el.type || "text").toLowerCase() : "";
+    const arrow = tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";
+    const row = (more) => [{ nodeId: item.nodeId, tag, shows: null, ...arrow ? { arrow } : {}, ...more }];
+    const button = /^(button|submit|reset)$/.test(type);
+    if (tag === "input" && !button && !/^(text|search|email|url|tel|number|password)$/.test(type)) return row({ picture: true });
+    const value = el.value ?? "", hint = tag === "select" || button ? "" : el.getAttribute("placeholder") ?? "";
+    let shown = value, placeholder = false;
+    if (tag === "select") {
+      const c = dt.controlText(el);
+      if (c !== null && "why" in c) return el.children.length ? row({ why: `${c.why}: the capture writes none of them` }) : row({ shows: "" });
+      shown = c !== null ? c.text : "";
+    } else if (button) {
+      if (type !== "button" && !el.hasAttribute("value") && value === "") return row({ why: `an <input type="${type}"> without a value shows the browser's own label: the capture does not write it` });
+    } else if (type === "password" && value !== "") return row({ why: "a password field draws a dot for each character: the capture does not write them" });
+    else if (value === "") {
+      shown = hint;
+      placeholder = hint.trim() !== "";
+    }
+    const cs = getComputedStyle(el), ps = placeholder ? getComputedStyle(el, "::placeholder") : cs;
+    const get = (k) => cs.getPropertyValue(k).trim(), px = (k) => parseFloat(get(k)) || 0;
+    const opacity = parseFloat(ps.getPropertyValue("opacity"));
+    const styled = placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontSize: ps.getPropertyValue("font-size").trim(), fontWeight: ps.getPropertyValue("font-weight").trim() } } : {};
+    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" ? " " : "");
+    if (!text.trim()) return row({ shows: "" });
+    const out = row({ shows: text, ...styled }), first = out[0];
+    const pen = document.createElement("canvas").getContext("2d");
+    if (!pen || !first) return out;
+    pen.font = ps.getPropertyValue("font");
+    const spacing = ps.getPropertyValue("letter-spacing").trim(), words = ps.getPropertyValue("word-spacing").trim();
+    pen.letterSpacing = /px$/.test(spacing) ? spacing : "0px";
+    pen.wordSpacing = /px$/.test(words) ? words : "0px";
+    const tt = ps.getPropertyValue("text-transform").trim();
+    const cased = (t) => tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : tt === "capitalize" ? t.replace(/(^|[^\p{L}\p{N}\p{M}'\u2019])(\p{L})/gu, (_m, a, b) => a + b.toUpperCase()) : t;
+    const box = pageRect(el);
+    const left = box.x + px("border-left-width") + px("padding-left"), right = box.x + box.w - px("border-right-width") - px("padding-right"), room = right - left;
+    const rtl = get("direction") === "rtl", align = get("text-align");
+    const side = /center/.test(align) ? "center" : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? "right" : "left";
+    const wraps = tag === "textarea" && !/^(pre|nowrap)$/.test(get("white-space")) && get("text-wrap-mode") !== "nowrap" && (el.getAttribute("wrap") ?? "").toLowerCase() !== "off";
+    const lines = text.split("\n").filter((l) => l.trim()).map((l) => {
+      const t = cased(tag === "select" ? l.replace(/\s+/g, " ").trim() : l), letters = t.trim(), chars = Array.from(letters), whole = pen.measureText(t).width;
+      const before = pen.measureText(t.slice(0, t.length - t.trimStart().length)).width, w2 = pen.measureText(letters).width;
+      const from = whole > room ? rtl ? right - whole : left : side === "center" ? left + (room - whole) / 2 : side === "right" ? right - whole : left;
+      const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+      return { over: whole > room + 0.5, x: from + (rtl ? 0 : before), w: w2, start, stop };
+    });
+    const at = lines.reduce((a, b) => b.x < a.x ? b : a), wide = lines.reduce((a, b) => b.w > a.w ? b : a), over = lines.some((l) => l.over);
+    const size = parseFloat(ps.getPropertyValue("font-size")) || 16;
+    const slack = {}, whys = [];
+    if (arrow) {
+      slack.x = side === "left" && !rtl ? ROOM : room;
+      whys.push("the browser keeps room of its own beside a <select>'s words");
+    } else if (side !== "left" && /^(number|search)$/.test(type)) {
+      slack.x = ROOM;
+      whys.push(`the browser keeps room for its own button in an <input type="${type}">`);
+    }
+    if (arrow && wide.w > room - ROOM) slack.w = ROOM;
+    if (over) {
+      slack.w = wraps ? room : 2 * size;
+      if (side !== "left" || rtl) slack.x = room;
+      whys.push(wraps ? "it is wrapped by the control: how wide its widest line is cannot be read" : "it is longer than the control, which cuts it off");
+    }
+    if (!/^(normal)?$/.test(ps.getPropertyValue("font-feature-settings").trim()) || !/^(normal)?$/.test(ps.getPropertyValue("font-variation-settings").trim())) {
+      slack.w = Math.max(slack.w ?? 0, 2 * size);
+      if (side !== "left" || rtl) slack.x = Math.max(slack.x ?? 0, 2 * size);
+      whys.push("its font settings are not in the width worked out for it");
+    }
+    const w = over ? Math.min(wide.w, room) : wide.w;
+    first.box = { x: r2(at.x), w: r2(w), ink: { x: r2(at.x + at.start), w: r2(w - wide.start - wide.stop) }, ...whys.length ? { slack: { ...slack, why: whys.join("; ") } } : {} };
+    return out;
+  });
+}
+
 // design-to-code/page-runtime.ts
 function installPageRuntime() {
   const parent = (n) => n.assignedSlot ?? n.parentElement ?? (n.getRootNode ? n.getRootNode()?.host ?? null : null);
@@ -9162,6 +9247,29 @@ function attachNavLog(page) {
   });
   return log;
 }
+function asShown(node, c, frameX) {
+  const s = node.styles, um = node.unmeasured ?? {};
+  if (!s) return;
+  const set = (k, v, why2) => {
+    Object.assign(s, { [k]: v ?? null });
+    if (v === null || v === void 0) um[k] = why2;
+    else delete um[k];
+  };
+  node.textFrom = c.tag;
+  const why = c.why ?? "the control shows no words";
+  if (c.placeholder && c.shows !== null) set("text", c.shows.replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim(), why);
+  const b = c.box, x = (v) => Math.round((v - frameX) * 100) / 100;
+  set("textBox", b ? { x: x(b.x), w: b.w, ink: { x: x(b.ink.x), w: b.ink.w }, ...b.slack ? { slack: b.slack } : {} } : null, why);
+  if (c.placeholder) {
+    const { opacity, fontSize, fontWeight } = c.placeholder, rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(typeof s.placeholderColor === "string" ? s.placeholderColor : "");
+    const faded = rgb && opacity < 1 ? `rgba(${rgb[1]},${rgb[2]},${rgb[3]}, ${Math.round(Number(rgb[4] ?? 1) * opacity * 1e3) / 1e3})` : s.placeholderColor;
+    set("color", faded, um.placeholderColor ?? "no computed ::placeholder colour");
+    set("fontSize", parseFloat(fontSize) || null, "no computed ::placeholder size");
+    set("fontWeight", fontWeight || null, "no computed ::placeholder weight");
+  }
+  if (Object.keys(um).length) node.unmeasured = um;
+  else delete node.unmeasured;
+}
 function foreignTags(tagged, expectedIds, frameIds) {
   const n = /* @__PURE__ */ new Map();
   for (const c of tagged) {
@@ -9271,6 +9379,23 @@ async function pass(page, log, o) {
       const gone2 = lost.get(spec.nodeId);
       return { spec, m: gone2 !== void 0 ? { nodeId: spec.nodeId, why: `the capture's page map pairs it with ${gone2}, which names no element on the page now \u2014 capture the page again` } : chooseMatch(spec, pool, { position: o.position }) };
     });
+    const shown = new Map((o.tags ? await page.evaluate(readControls, { items: o.tags.list }) : []).map((c) => [c.nodeId, c]));
+    const controlOf = /* @__PURE__ */ new Map(), textsIn = /* @__PURE__ */ new Map();
+    if (shown.size) {
+      const insideOf = (spec) => spec.ancestorIds?.[0] ?? spec.frameId ?? frameIn[0]?.nodeId ?? "";
+      for (const { spec } of matches) if (spec.type === "TEXT" && spec.nodeId !== insideOf(spec) && shown.has(insideOf(spec))) textsIn.set(insideOf(spec), [...textsIn.get(insideOf(spec)) ?? [], spec.nodeId]);
+      for (const x of matches) {
+        if (x.spec.type !== "TEXT") continue;
+        const own = shown.get(x.spec.nodeId), layer = insideOf(x.spec), of = own ?? (textsIn.get(layer)?.length === 1 ? shown.get(layer) : void 0);
+        if (!of) continue;
+        if (!own) {
+          const path18 = o.tags?.list.find((t) => t.nodeId === layer)?.path, cand = pool.byTag.get(layer)?.find((c) => c.path === path18);
+          if (path18 === void 0 || !cand || !cand.flags.box || !cand.flags.visible || cand.flags.inClosedDialog) continue;
+          x.m = { nodeId: x.spec.nodeId, matchedBy: "tag", selector: path18, selectorCount: 1, path: path18, cand, sharesWith: layer };
+        }
+        if (isMatch(x.m)) controlOf.set(x.spec.nodeId, of);
+      }
+    }
     const claimed = claimOnce(matches.map(({ m }) => m));
     matches.forEach((x, i) => {
       const c = claimed[i];
@@ -9288,7 +9413,7 @@ async function pass(page, log, o) {
       path: m.path,
       isText: spec.type === "TEXT",
       isPaint: isPaintSpec(spec),
-      isPlaceholder: spec.placeholder === true,
+      isPlaceholder: spec.placeholder === true || controlOf.get(spec.nodeId)?.placeholder !== void 0,
       sharesWith: m.sharesWith ?? null,
       ...typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {},
       ...spec.colorOf !== void 0 ? { colourOf: spec.colorOf } : {},
@@ -9319,7 +9444,8 @@ async function pass(page, log, o) {
       group.forEach(({ spec, m }, i) => {
         const r = raw[i];
         if (!r) return;
-        const node = shapeNode(spec, m, r, STYLE_KEYS);
+        const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId);
+        if (control) asShown(node, control, frameRectOf(spec).x);
         if (node.styles) nameEdges(node.styles, found);
         nodes.set(spec.nodeId, node);
       });
@@ -9440,9 +9566,11 @@ async function pass(page, log, o) {
       const own = specs.find((s) => s.nodeId === i.nodeId);
       if ((pool.byTag.get(i.nodeId) || []).some((c) => c.flags.box && c.flags.visible && (own === void 0 || c.flags.inClosedDialog || shows(c, own)))) components.push({ nodeId: i.nodeId, ...i.setName !== void 0 ? { setName: i.setName } : {} });
     }
+    const controls = [...shown.values()].map((c) => ({ nodeId: c.nodeId, tag: c.tag, shows: c.shows, ...c.why !== void 0 ? { why: c.why } : {}, ...c.picture ? { picture: true } : {}, ...c.arrow ? { arrow: true } : {}, texts: textsIn.get(c.nodeId) ?? [] }));
     const notes = [settleNote, ...[...frames.values()].map((f) => f?.note ?? null), ...stateNotes].filter((n) => typeof n === "string");
     return {
       nodes: specs.map((s) => nodes.get(s.nodeId)).filter((n) => n !== void 0),
+      ...controls.length ? { controls } : {},
       notMeasured: matches.flatMap(({ m }) => isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }]),
       frames: [...frames.values()].filter((f) => f !== null),
       components,
@@ -10141,6 +10269,7 @@ ${USAGE}`);
     notMeasured: r.notMeasured,
     components: r.components,
     ...r.wrappers.length ? { wrappers: r.wrappers } : {},
+    ...r.controls ? { controls: r.controls } : {},
     tagsNotInExpectation: r.tagsNotInExpectation,
     ...run.consoleErrors.length ? { consoleErrors: run.consoleErrors } : {},
     runId: participant.runId,
