@@ -833,6 +833,8 @@ export interface VerifyExpectation {
   nodes: VerifySpec[];
   /** the visible layers without a row (absent on an older expectation: then no opacity but a row's own is compared) */
   wrappers?: VerifyWrapper[];
+  /** --capture: the pictures of the arrows the browser draws on selects, each `in` its select's layer; no spec row */
+  arrows?: Array<{ nodeId: string; name: string; path: string; in: string }>;
   instances?: VerifyInstance[];
   interactions?: VerifyInteraction[];
   notComparable?: NotComparable[];

@@ -711,7 +711,7 @@ function measureElements(input) {
   const specText2 = (el) => {
     const c = controlText(el);
     if (c === null) return { text: dt.shownText(el) };
-    return "text" in c ? { text: c.text.replace(/\r\n?/g, "\n").replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() } : c;
+    return "text" in c ? { text: dt.asDrawn(el, c.text, getComputedStyle(el)).replace(/\r\n?/g, "\n").replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() } : c;
   };
   let ctx = null;
   const rgba = (css) => {
@@ -1505,7 +1505,7 @@ function declaredFonts(paths) {
   return { faces: out, runs: paths.map((p) => {
     const el = window.__dt.find(p);
     return !el ? [] : [el, ...Array.from(el.querySelectorAll("*"))].flatMap((e) => {
-      const c = window.__dt.controlText(e), text = c === null ? window.__dt.ownText(e) : "text" in c ? c.text : "", s = getComputedStyle(e);
+      const c = window.__dt.controlText(e), text = c === null ? window.__dt.ownText(e) : "text" in c ? window.__dt.asDrawn(e, c.text, getComputedStyle(e)) : "", s = getComputedStyle(e);
       return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim() }] : [];
     });
   }) };
@@ -1646,6 +1646,66 @@ function focusInfo(path18) {
 }
 
 // design-to-code/probe-control.ts
+async function nativeLabels(context, page, paths) {
+  const out = /* @__PURE__ */ new Map();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await Promise.all(paths.map(async (p) => {
+      try {
+        const { result } = await s.send("Runtime.evaluate", { expression: `window.__dt.find(${JSON.stringify(p)})` });
+        if (!result.objectId) return;
+        const { node } = await s.send("DOM.describeNode", { objectId: result.objectId, depth: -1, pierce: true });
+        const type = /^(submit|reset)$/i, at = (node.attributes ?? []).findIndex((a, i) => i % 2 === 0 && a === "type");
+        if (node.nodeName.toUpperCase() !== "INPUT" || !type.test(node.attributes?.[at + 1] ?? "")) return;
+        const tree = node.shadowRoots?.find((r) => r.shadowRootType === "user-agent");
+        if (!tree) return;
+        const words = (n) => n.nodeType === 3 ? n.nodeValue : (n.children ?? []).map(words).join("");
+        out.set(p, words(tree));
+      } catch {
+      }
+    }));
+  } finally {
+    await s.detach().catch(() => void 0);
+  }
+  return out;
+}
+function hiddenValues() {
+  const out = /* @__PURE__ */ new Set();
+  const look = (root) => {
+    for (const e of Array.from(root.querySelectorAll("*"))) {
+      if (e.shadowRoot) look(e.shadowRoot);
+      if (!/^(input|textarea)$/i.test(e.tagName)) continue;
+      const cs = getComputedStyle(e);
+      for (const v of [e.value ?? "", e.getAttribute("value") ?? ""]) if (v !== "" && (window.__dt.asDrawn(e, v, cs) !== v || e.type === "password")) out.add(v);
+    }
+  };
+  look(document);
+  return [...out];
+}
+function withoutHidden(doc, values) {
+  if (!values.length) return doc;
+  const inUrl = (v) => {
+    try {
+      return encodeURIComponent(v);
+    } catch {
+      return "";
+    }
+  };
+  const HIDDEN = "\u2022\u2022\u2022", plain2 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), inUrl(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))].filter((v) => v !== "").sort((a, b) => b.length - a.length), any = forms.map(plain2).join("|");
+  const quoted = new RegExp(`(=\\s*(["']?))(?:${any})(?=\\2(?:[\\]\\s/>]|$))`, "g"), read2 = new RegExp(`(: (["']?))(?:${any})(?=\\2[ \\t]*$)`, "gm");
+  const loose = forms.filter((v) => v.length > 3), said = loose.length ? new RegExp(loose.map(plain2).join("|"), "g") : null;
+  const clean = (v, log) => typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors")])) : v;
+  return clean(doc, false);
+}
+async function controlsOf(context, page, items) {
+  const rows = await page.evaluate(readControls, { items });
+  const unnamed = new Set(rows.filter((r) => r.ownLabel).map((r) => r.nodeId));
+  if (!unnamed.size) return rows;
+  const labels = await nativeLabels(context, page, items.filter((i) => unnamed.has(i.nodeId)).map((i) => i.path));
+  return await page.evaluate(readControls, { items, labels: [...labels] });
+}
 function readControls(input) {
   const dt = window.__dt;
   dt.calm(true);
@@ -1654,10 +1714,21 @@ function readControls(input) {
     const r = e.getBoundingClientRect();
     return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height };
   };
+  const labels = new Map(input.labels ?? []), known = new Set(input.items.map((i) => i.path)), pathOf = dt.paths();
+  const listBox = (e) => e !== null && e.tagName.toLowerCase() === "select" && (e.multiple === true || (e.size ?? 0) > 1);
+  const inView = (list) => {
+    const b = list.getBoundingClientRect(), top = b.top + list.clientTop, left = b.left + list.clientLeft;
+    return Array.from(list.querySelectorAll("option, optgroup")).filter((o) => {
+      if (!dt.visible(o, { sized: true })) return false;
+      const r = o.getBoundingClientRect();
+      return r.bottom > top + 0.5 && r.top < top + list.clientHeight - 0.5 && r.right > left && r.left < left + list.clientWidth;
+    });
+  };
   const ROOM = 24;
   return input.items.flatMap((item) => {
     const el = dt.find(item.path), tag = el ? el.tagName.toLowerCase() : "";
-    if (!el || tag !== "input" && tag !== "select" && tag !== "textarea") return [];
+    const listed = !!el && (tag === "option" || tag === "optgroup") && listBox(el.closest("select"));
+    if (!el || tag !== "input" && tag !== "select" && tag !== "textarea" && !listed) return [];
     const type = tag === "input" ? (el.type || "text").toLowerCase() : "";
     const arrow = tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";
     const row = (more) => [{ nodeId: item.nodeId, tag, shows: null, ...arrow ? { arrow } : {}, ...more }];
@@ -1665,25 +1736,31 @@ function readControls(input) {
     if (tag === "input" && !button && !/^(text|search|email|url|tel|number|password)$/.test(type)) return row({ picture: true });
     const value = el.value ?? "", hint = tag === "select" || button ? "" : el.getAttribute("placeholder") ?? "";
     let shown = value, placeholder = false;
-    if (tag === "select") {
+    if (listed) shown = tag === "option" ? el.label ?? el.text ?? "" : el.getAttribute("label") ?? "";
+    else if (tag === "select") {
       const c = dt.controlText(el);
-      if (c !== null && "why" in c) return el.children.length ? row({ why: `${c.why}: the capture writes none of them` }) : row({ shows: "" });
-      shown = c !== null ? c.text : "";
+      if (listBox(el)) {
+        const bare = inView(el).filter((o) => !known.has(pathOf(o)) && (o.label ?? o.getAttribute("label") ?? "").trim() !== "").length;
+        return bare ? row({ why: `this list box shows ${bare} option(s) or group(s) that are no layer of the file: not compared` }) : row({ shows: "" });
+      }
+      shown = c !== null && "text" in c ? c.text : "";
     } else if (button) {
-      if (type !== "button" && !el.hasAttribute("value") && value === "") return row({ why: `an <input type="${type}"> without a value shows the browser's own label: the capture does not write it` });
-    } else if (value !== "" && !/^(none)?$/.test(getComputedStyle(el).getPropertyValue("-webkit-text-security").trim())) {
-      return row({ why: `${type === "password" ? "a password field" : `this <${tag}>`} draws a dot for each character: the capture does not write them` });
-    } else if (type === "password" && value !== "") return row({ why: "a password field draws a dot for each character: the capture does not write them" });
-    else if (value === "") {
+      if (type !== "button" && !el.hasAttribute("value") && value === "") {
+        const label = labels.get(item.path);
+        if (label === void 0) return row({ ownLabel: true, why: `an <input type="${type}"> without a value shows the browser's own label, which could not be read` });
+        shown = label;
+      }
+    } else if (value === "") {
       shown = hint;
       placeholder = hint.trim() !== "";
     }
     const cs = getComputedStyle(el), ps = placeholder ? getComputedStyle(el, "::placeholder") : cs;
+    shown = dt.asDrawn(el, shown, ps);
     const get = (k) => cs.getPropertyValue(k).trim(), px = (k) => parseFloat(get(k)) || 0;
     const opacity = parseFloat(ps.getPropertyValue("opacity"));
     const own = (k) => ps.getPropertyValue(k).trim();
-    const styled = placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : {};
-    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" ? " " : "");
+    const styled = tag === "optgroup" ? { label: { color: own("color"), fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : {};
+    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
     if (!text.trim()) return row({ shows: "" });
     const out = row({ shows: text, ...styled }), first = out[0];
     const pen = document.createElement("canvas").getContext("2d");
@@ -1703,7 +1780,7 @@ function readControls(input) {
     }
     const box = pageRect(el), sidesW = px("border-left-width") + px("padding-left") + px("border-right-width") + px("padding-right");
     const full = px("width") + (get("box-sizing") === "border-box" ? 0 : sidesW), scale = full > 0 ? box.w / full : 1;
-    const left = px("border-left-width") + px("padding-left"), right = full - px("border-right-width") - px("padding-right"), room = right - left;
+    const left = px("border-left-width") + px("padding-left") + (tag === "optgroup" ? 2 : 0), right = full - px("border-right-width") - px("padding-right"), room = right - left;
     const indentOf = get("text-indent"), indent = /%$/.test(indentOf) ? room * parseFloat(indentOf) / 100 : parseFloat(indentOf) || 0;
     const rtl = get("direction") === "rtl", align = get("text-align");
     const side = /center/.test(align) ? "center" : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? "right" : "left";
@@ -1714,7 +1791,7 @@ function readControls(input) {
       return (near - at2 < pen.measureText(" ").width / 2 && near > at2 ? near + stop : near) + pen.measureText(part).width;
     }, by) - by;
     const lines = text.split("\n").map((l, i) => ({ l, by: i === 0 ? indent : 0 })).filter(({ l }) => l.trim()).map(({ l, by }) => {
-      const t = cased(tag === "select" ? l.replace(/\s+/g, " ").trim() : l), letters = t.trim(), chars = Array.from(letters), whole = advance(t, by);
+      const t = cased(tag === "select" || listed ? l.replace(/\s+/g, " ").trim() : l), letters = t.trim(), chars = Array.from(letters), whole = advance(t, by);
       const before = advance(t.slice(0, t.length - t.trimStart().length), by), w2 = advance(t.trimEnd(), by) - before;
       const from = whole + by > room ? rtl ? right - by - whole : left + by : side === "center" ? left + (room - whole + (rtl ? -by : by)) / 2 : side === "right" ? right - whole - (rtl ? by : 0) : left + (rtl ? 0 : by);
       const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), end = z.width - (z.actualBoundingBoxRight ?? z.width);
@@ -1828,6 +1905,12 @@ function installPageRuntime() {
     if (/^(text|search|email|url|tel|number)$/.test(type)) return { text: e.value ?? "" };
     if (/^(button|submit|reset)$/.test(type) && e.value) return { text: e.value };
     return { why: `an <input type="${type}"> draws its own text \u2014 its value is not the string shown` };
+  };
+  const DOTS = { disc: "\u2022", circle: "\u25E6", square: "\u25A0" };
+  const asDrawn = (e, text, s) => {
+    const how = s.getPropertyValue("-webkit-text-security").trim(), hides = how !== "" && how !== "none";
+    if (!hides && !(e.tagName.toLowerCase() === "input" && (e.type || "").toLowerCase() === "password" && text === e.value)) return text;
+    return Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(text), ({ segment }) => /[\r\n]/.test(segment) ? "\n" : DOTS[how] || "\u2022").join("");
   };
   const ownText = (el) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join("");
   const whiteSpace = (s) => {
@@ -2284,6 +2367,7 @@ function installPageRuntime() {
     path: (el) => paths()(el),
     find,
     controlText,
+    asDrawn,
     ownText,
     whiteSpace,
     markSpaces,
@@ -3555,22 +3639,23 @@ function chunk(type, data) {
   crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
   return Buffer.concat([head, data, crc]);
 }
-function encodePng(img) {
+function encodePng(img, alpha = false) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(img.w, 0);
   ihdr.writeUInt32BE(img.h, 4);
   ihdr[8] = 8;
-  ihdr[9] = 2;
+  ihdr[9] = alpha ? 6 : 2;
   ihdr[10] = 0;
   ihdr[11] = 0;
   ihdr[12] = 0;
-  const stride = img.w * 3 + 1, raw = Buffer.alloc(stride * img.h);
+  const stride = img.w * (alpha ? 4 : 3) + 1, raw = Buffer.alloc(stride * img.h);
   for (let y = 0; y < img.h; y++) {
     let o = y * stride + 1, i = y * img.w * 4;
     for (let x = 0; x < img.w; x++, i += 4) {
       raw[o++] = img.data[i] ?? 0;
       raw[o++] = img.data[i + 1] ?? 0;
       raw[o++] = img.data[i + 2] ?? 0;
+      if (alpha) raw[o++] = img.data[i + 3] ?? 0;
     }
   }
   return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0))]);
@@ -9282,16 +9367,19 @@ function asShown(node, c, frameX, asHint) {
   const why = c.why ?? "the control shows no words";
   if (c.shows === null) set("text", null, why);
   else if (c.tag === "textarea") set("text", c.shows.trimEnd(), why);
-  else if (c.placeholder) set("text", normText(c.shows), why);
+  else set("text", normText(c.shows), why);
   const b = c.box, x = (v) => Math.round((v - frameX) * 100) / 100;
   set("textBox", b ? { x: x(b.x), w: b.w, ink: { x: x(b.ink.x), w: b.ink.w }, ...b.slack ? { slack: b.slack } : {} } : null, c.boxWhy ?? why);
   if (c.placeholder) {
-    const p = c.placeholder, rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(typeof s.placeholderColor === "string" ? s.placeholderColor : "");
-    const faded = rgb && p.opacity < 1 ? `rgba(${rgb[1]},${rgb[2]},${rgb[3]}, ${Math.round(Number(rgb[4] ?? 1) * p.opacity * 1e3) / 1e3})` : s.placeholderColor;
+    const p2 = c.placeholder, rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(typeof s.placeholderColor === "string" ? s.placeholderColor : "");
+    const faded = rgb && p2.opacity < 1 ? `rgba(${rgb[1]},${rgb[2]},${rgb[3]}, ${Math.round(Number(rgb[4] ?? 1) * p2.opacity * 1e3) / 1e3})` : s.placeholderColor;
     set("color", faded, um.placeholderColor ?? "no computed ::placeholder colour");
-    set("fontFamily", p.fontFamily || null, "no computed ::placeholder font-family");
-    set("fontSize", parseFloat(p.fontSize) || null, "no computed ::placeholder size");
-    set("fontWeight", parseFloat(p.fontWeight) || null, "no computed ::placeholder weight");
+  } else if (c.label) set("color", c.label.color, "no computed colour");
+  const p = c.placeholder ?? c.label;
+  if (p) {
+    set("fontFamily", p.fontFamily || null, "no computed font-family");
+    set("fontSize", parseFloat(p.fontSize) || null, "no computed font size");
+    set("fontWeight", parseFloat(p.fontWeight) || null, "no computed font weight");
     set("letterSpacing", parseFloat(p.letterSpacing) || 0, "");
     if (p.textTransform) s.textTransform = p.textTransform;
   }
@@ -9411,7 +9499,7 @@ async function pass(page, log, o) {
       const gone2 = lost.get(spec.nodeId);
       return { spec, m: gone2 !== void 0 ? { nodeId: spec.nodeId, why: `the capture's page map pairs it with ${gone2}, which names no element on the page now \u2014 capture the page again` } : chooseMatch(spec, pool, { position: o.position }) };
     });
-    const shown = new Map((o.tags ? await page.evaluate(readControls, { items: o.tags.list }) : []).map((c) => [c.nodeId, c]));
+    const shown = new Map((o.tags ? await controlsOf(page.context(), page, o.tags.list) : []).map((c) => [c.nodeId, c]));
     const controlOf = /* @__PURE__ */ new Map(), textsIn = /* @__PURE__ */ new Map();
     if (shown.size) {
       const insideOf = (spec) => [...spec.ancestorIds ?? [], spec.frameId ?? frameIn[0]?.nodeId ?? ""].find((id) => id !== spec.nodeId && shown.has(id));
@@ -9592,6 +9680,7 @@ async function pass(page, log, o) {
     const png = await page.screenshot({ animations: "disabled", caret: "hide" });
     const { compatMode, ...overflow } = await page.evaluate(readPageOverflow, null);
     const pageOverflow = { ...overflow, compatMode };
+    const hidden = await page.evaluate(hiddenValues);
     const tokenNow = await docToken(page);
     if (tokenNow !== token || token === "" && log.docLoads !== navsAtReach) throw new NavigatedError("the page loaded a new document during measurement");
     if (compatMode !== "CSS1Compat") stateNotes.add(`the page renders in quirks mode (document.compatMode ${compatMode}: no <!doctype html>) \u2014 its layout and page overflow measure differently from a standards-mode build`);
@@ -9605,6 +9694,7 @@ async function pass(page, log, o) {
     const notes = [settleNote, ...[...frames.values()].map((f) => f?.note ?? null), ...stateNotes].filter((n) => typeof n === "string");
     return {
       nodes: specs.map((s) => nodes.get(s.nodeId)).filter((n) => n !== void 0),
+      hidden,
       ...controls.length ? { controls } : {},
       notMeasured: matches.flatMap(({ m }) => isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }]),
       frames: [...frames.values()].filter((f) => f !== null),
@@ -10324,7 +10414,7 @@ ${USAGE}`);
       if (visual.ran) visual = { ...visual, diff: null, notes: [...visual.notes, `the diff image could not be written (${firstLine(e)})`] };
     }
     const measured = { ...measuredBase, visual };
-    const measuredText2 = JSON.stringify(allNotes.length ? { ...measured, notes: allNotes } : measured, null, 2) + "\n";
+    const measuredText2 = JSON.stringify(withoutHidden(allNotes.length ? { ...measured, notes: allNotes } : measured, r.hidden), null, 2) + "\n";
     writeFileAtomic(png, r.png);
     const forcedPath = setFile(outBase, "forcedColors");
     try {

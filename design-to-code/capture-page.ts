@@ -29,12 +29,13 @@ import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page } from "playwright";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlaywright } from "./probe-browser.ts";
-import { eagerImages, hideChildren, scrollThrough, showAlone, untouchedButtons, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
+import { controlWidths, eagerImages, hideChildren, scrollThrough, showAlone, untouchedButtons, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
 import { STYLE_KEYS } from "./verify-shared.ts";
 import { defaultLooks, type DrawnLook } from "./capture-button.ts";
+import { arrowPng, arrowSize, readArrow, type ArrowShape } from "./capture-control.ts";
 import { captureSpec, checkCaptured, firstFamily, type CapBorder, type CapEl, type CapFont, type CapImage, type CapText, type Candidate, type CaptureDoc, type CaptureStats } from "./capture-spec.ts";
 import { figmaUsageOf, mapEntriesByCode, type CodeIndex } from "./code-usage.ts";
 import { isCodeConnectMap } from "./map-validate-core.ts";
@@ -50,6 +51,7 @@ import { errMsg, firstLine } from "../bridge/src/errmsg.ts";
 import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
+import { nativeLabels } from "./probe-control.ts";
 import { ownFamilies, renderedFamilies, type FontGroup, type Rendered } from "./probe-fonts.ts";
 import { PAGE_MAP_SCHEMA, drawnButtons, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
@@ -310,6 +312,8 @@ class Images {
     return k;
   }
   fileOf(k: Kept): string { return this.outRel + "/images/" + k.sha + "." + k.ext; }
+  /** A PNG made here (a select's arrow), kept. */
+  made(b: Buffer): Kept | null { return this.keep(b); }
   /** The image at `url` as the page loaded it, when Figma takes it. */
   async source(url: string): Promise<Kept | null> {
     if (!url) return null;
@@ -411,6 +415,12 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     const els: WalkEl[] = [];
     const collect = (e: WalkEl): void => { els.push(e); for (const c of e.children) if (c.kind === "el") collect(c); };
     collect(walked.root);
+    // the browser's own words on a submit or reset button without a value
+    const unnamed = els.filter((e) => e.ownLabel && !e.component);
+    if (unnamed.length) {
+      const labels = await within(nativeLabels(context, page, unnamed.map((e) => e.path)), deadline, `reading the browser's own button labels (${o.timeout} ms)`);
+      for (const e of unnamed) { const text = labels.get(e.path); if (text === undefined) e.dropped.push("button-label"); else if (text.trim()) e.control = { text, placeholder: false, multiline: false }; }
+    }
     const items: MeasureItem[] = els.map((e) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img" }));
     for (const p of [walked.htmlPath, walked.bodyPath]) if (p) items.push({ nodeId: "page:" + p, path: p, isText: false, isPaint: false, isPlaceholder: false, sharesWith: null });
     const rootRect = walked.root.rect;
@@ -504,6 +514,28 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const runs = st.parts.map((p) => { const font = p.font === undefined ? undefined : fonts[p.font]; return { text: p.text, ...(font ? { font } : {}) }; });
       return { font: own, runs, ...(st.box ? { box: st.box } : {}), ...(t.mixed || flat ? { mixed: true as const } : {}) };
     };
+    // how wide the words of each control are: a button is as wide as its own, and Figma can need a little more
+    const oneLine = els.filter((e) => e.control && !e.control.multiline && !e.component), lineOf = (e: WalkEl): string => (e.control?.text ?? "").replace(/\s+/g, " ").trim();
+    const wordWidths = new Map(oneLine.length ? await within(page.evaluate(controlWidths, oneLine.map((e) => ({ path: e.path, text: lineOf(e), placeholder: e.control?.placeholder === true }))), deadline, `measuring the words of the page's controls (${o.timeout} ms)`) : []);
+    // the arrows the browser draws on selects: one is read for each kind of select (its size, border, zoom…), in any colour
+    const arrows = new Map<string, ArrowShape>(), missed = new Map<string, number>();
+    // (two pictures each: at most half of the time left goes to them, so that a page with many still lands)
+    const arrowsEnd = Date.now() + Math.max(0, deadline - Date.now()) / 2;
+    let unreadArrows = 0;
+    const arrowOf = async (e: WalkEl, color: string): Promise<CapEl["arrow"] | null> => {
+      const kind = e.arrow ?? "";
+      let shape = arrows.get(kind);
+      // (one may be out of view in a scrolled box, where another of its kind is not; not tried for ever)
+      if (!shape && Date.now() >= arrowsEnd) unreadArrows++;
+      else if (!shape && (missed.get(kind) ?? 0) < 3) {
+        const read = await readArrow(context, page, e.path, async (p) => await within(p, deadline, `reading the arrow of a <select> (${o.timeout} ms)`)).catch((err: unknown) => { if (err instanceof CaptureError) throw err; return null; });
+        if (read) { if (!read.cut) arrows.set(kind, read); shape = read; } else missed.set(kind, (missed.get(kind) ?? 0) + 1);
+      }
+      const png = shape && arrowPng(shape, color), k = png && images.made(png);
+      if (!shape || !k) return null;
+      const size = arrowSize(shape);
+      return { image: { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", scaleMode: "fill" }, rect: { x: e.rect.x + shape.x, y: e.rect.y + shape.y, ...size } };
+    };
     const borderOf = (s: Record<string, PValue>): CapBorder | null => {
       const from = str(s.strokeFrom);
       const widths = sides(s.borderWidths);
@@ -571,7 +603,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}) };
         if (!el.text.text) el.text = null;
       }
-      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };
+      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(wordWidths.has(e.path) ? { width: wordWidths.get(e.path) } : {}) };
+      if (e.arrow !== undefined) { const arrow = await arrowOf(e, str(s.color)); if (arrow) el.arrow = arrow; else el.dropped.push("select-arrow"); }
       // what the element draws itself: an <img> as the page loaded it (else a screenshot), anything else a screenshot
       if (e.media) {
         let k: Kept | null = null, from: CapImage["from"] = "source";
@@ -608,6 +641,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       return el;
     };
     const root = await convert(walked.root, true);
+    if (unreadArrows) notes.push(`${unreadArrows} <select> arrow(s) were not read, to keep within --timeout: counted as dropped (a longer --timeout reads them)`);
     // a read that ran past --timeout is refused, whatever it collected on the way
     const late = pastDeadline(deadline, `reading the page at ${width} px (${o.timeout} ms)`);
     if (late) throw late;
@@ -805,7 +839,7 @@ export async function main(argv: string[]): Promise<number> {
     })),
     candidatesNote: "a candidate is a part repeated with no component: send its specFile as figma_write {op:\"createTree\", treeFile} to make it a component. That does not replace its occurrences in the screen: map the new component to its code component (design/codeconnect.local.json), then capture again",
     images: [...imageFiles],
-    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters: not captured (CSS shadows are not mapped to effects yet)",
+    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters, and a button label or a select's arrow that could not be read: not captured (CSS shadows are not mapped to effects yet)",
     ops,
   };
   writeFileAtomic(fileOf(reportRel), JSON.stringify(report, null, 2) + "\n");

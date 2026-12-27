@@ -2491,6 +2491,7 @@ var CHECK_ORDER = [
 var SHAPES = PROPERTIES.flatMap((p) => p.shapes.map((s) => ({ p, s })));
 var labelsOf = (s) => s.parts ? s.parts.map((x) => `${s.label} (${x})`) : [s.label];
 var toleranceOf = (label) => SHAPES.find(({ s }) => labelsOf(s).includes(label))?.s.tol;
+var ARROW = "arrow";
 var wrappersOf = (e) => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w) => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
 var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
@@ -6885,6 +6886,7 @@ function expectBuildCtx(opts) {
   return {
     nodes: [],
     wrappers: [],
+    arrows: [],
     instances: [],
     interactions: [],
     notComparable: [],
@@ -6978,6 +6980,10 @@ function visibleNode(bx, w, n, c) {
   if (n.id && bx.seen.has(n.id)) return;
   if (n.id) bx.seen.add(n.id);
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
+  if (bx.capture && n.id && n.type === "FRAME" && n.name === ARROW && c.parent?.id && /^select(#|$)/.test(c.parent.name ?? "") && !n.children?.length) {
+    bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
+    return;
+  }
   const lost = unreadableIn([{ ...n, children: [] }]).layers[0] ?? (n.propsUnreadable && !n.component ? { why: "neither its component properties nor its component, so the state it is drawn in is unknown", cells: void 0 } : void 0);
   if (lost) {
     bx.nodes.push({ nodeId: n.id, name: n.name, type: n.type, path: c.path, unreadable: lost.cells ? `${lost.cells} of its cells: ${lost.why}` : lost.why, ...ifDefined("frameId", w.frameId), ancestorIds });
@@ -6991,7 +6997,7 @@ function visibleNode(bx, w, n, c) {
     ...ifDefined("frameId", w.frameId),
     ...planPlaceholder ? { planPlaceholder } : {},
     ...ifDefined("parentWidthMode", c.parent?.widthMode),
-    ...bx.capture ? { capture: true, controlText: /^(input|select|textarea)(#|$)/.test(c.parent?.name ?? "") } : {}
+    ...bx.capture ? { capture: true, controlText: /^(input|select|textarea|option|optgroup)(#|$)/.test(c.parent?.name ?? "") } : {}
   });
   spec.ancestorIds = ancestorIds;
   if (n.absolute) spec.absolute = true;
@@ -7238,6 +7244,7 @@ function expectationOf(bx, docs, plan, referenceImage) {
     },
     nodes,
     wrappers: bx.wrappers,
+    ...bx.arrows.length ? { arrows: bx.arrows } : {},
     instances,
     interactions,
     notComparable,
@@ -8858,10 +8865,21 @@ function checkMatchSize(cx, n) {
   return { own, sizeRow };
 }
 function controlRows(cx) {
+  const arrows = Array.isArray(cx.expectation.arrows) ? cx.expectation.arrows : [], drawn = new Set(arrows.map((a) => a.in));
+  for (const a of arrows) {
+    const c = cx.controls.get(a.in), of = { nodeId: a.nodeId, name: a.name, path: a.path };
+    if (!c) {
+      cx.gap(of, "arrow", "the <select> it is on was not found on the page");
+      continue;
+    }
+    if (c.arrow) continue;
+    cx.fieldsChecked++;
+    cx.push(of, "arrow", "high", { want: "an arrow", got: null, delta: null }, { note: `the <${c.tag}> on the page draws no arrow` });
+  }
   for (const c of cx.controls.values()) {
     const spec = cx.specById.get(c.nodeId), layer = spec ?? cx.wrappers.get(c.nodeId);
     const of = { nodeId: c.nodeId, name: layer?.name ?? c.tag, ...ifDefined("path", layer?.path) };
-    if (c.arrow) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "arrow", expected: null, why: "the browser draws an arrow on this <select>, which the capture does not write \u2014 check it by eye" });
+    if (c.arrow) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "arrow", expected: null, why: drawn.has(c.nodeId) ? "the arrow the browser draws on this <select> is a picture in the capture: not compared \u2014 check it by eye" : "the browser draws an arrow on this <select>, and its layer has none \u2014 check it by eye" });
     if (spec?.type === "TEXT") continue;
     if (typeof c.why === "string") cx.gap(of, "text", c.why);
     else if (c.picture && spec?.assetIdentity) continue;

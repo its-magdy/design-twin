@@ -109,6 +109,13 @@ export function installPageRuntime(): void {
     if (/^(button|submit|reset)$/.test(type) && e.value) return { text: e.value };
     return { why: `an <input type="${type}"> draws its own text \u2014 its value is not the string shown` };
   };
+  const DOTS: Record<string, string> = { disc: "\u2022", circle: "\u25e6", square: "\u25a0" };
+  const asDrawn = (e: PageElement, text: string, s: PageStyle): string => {
+    const how = s.getPropertyValue("-webkit-text-security").trim(), hides = how !== "" && how !== "none";
+    if (!hides && !(e.tagName.toLowerCase() === "input" && (e.type || "").toLowerCase() === "password" && text === e.value)) return text;
+    // (one per letter as it shows: an emoji of several code points is one)
+    return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), ({ segment }) => (/[\r\n]/.test(segment) ? "\n" : DOTS[how] || "\u2022")).join("");
+  };
   /** its OWN direct text nodes, joined as written (not its descendants') */
   const ownText = (el: PageElement): string => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join("");
   // What of the white space in its text an element shows (CSS white-space): `breaks`, a newline breaks the line; `spaces`,
@@ -639,7 +646,7 @@ export function installPageRuntime(): void {
   };
 
   const dt: PageRuntime = {
-    calm, entrance: (el, name) => entering.get(el)?.has(name) === true, parent, paths, path: (el) => paths()(el), find, controlText, ownText, whiteSpace, markSpaces, showSpaces, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
+    calm, entrance: (el, name) => entering.get(el)?.has(name) === true, parent, paths, path: (el) => paths()(el), find, controlText, asDrawn, ownText, whiteSpace, markSpaces, showSpaces, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
   };
   Object.defineProperty(window, "__dt", { value: dt, configurable: true });
 }
