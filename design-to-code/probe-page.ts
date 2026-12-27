@@ -416,7 +416,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
   const specText = (el: PageElement): { text: string } | { why: string } => {
     const c = controlText(el);
     if (c === null) return { text: dt.shownText(el) };
-    return "text" in c ? { text: c.text.replace(/\r\n?/g, "\n").replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() } : c;
+    // (dots for a value it hides by CSS: its characters are never written)
+    return "text" in c ? { text: dt.asDrawn(el, c.text, getComputedStyle(el)).replace(/\r\n?/g, "\n").replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() } : c;
   };
   // Colours as rgba(): the browser may compute oklch()/color(srgb …) (Tailwind v4), which the compare's
   // colour normaliser does not read — so anything that is not already rgb()/rgba() is painted on a 1×1
@@ -1180,7 +1181,7 @@ export function declaredFonts(paths: string[]): { faces: Array<{ family: string;
   return { faces: out, runs: paths.map((p) => {
     const el = window.__dt.find(p);
     return !el ? [] : [el, ...Array.from(el.querySelectorAll("*"))].flatMap((e) => {
-      const c = window.__dt.controlText(e), text = c === null ? window.__dt.ownText(e) : "text" in c ? c.text : "", s = getComputedStyle(e);
+      const c = window.__dt.controlText(e), text = c === null ? window.__dt.ownText(e) : "text" in c ? window.__dt.asDrawn(e, c.text, getComputedStyle(e)) : "", s = getComputedStyle(e);
       return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim() }] : [];
     });
   }) };

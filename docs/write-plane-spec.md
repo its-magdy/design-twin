@@ -86,7 +86,15 @@ names for `flex-start` / `flex-end`, under the older names); the probe's reader 
 every visual value; CDP says which font family Chromium drew each text with. A button the page gives no border,
 background or corner radius is drawn by the browser, not as its computed style says (2 px `outset`, square): which buttons
 are is asked in the page with a rule in the first cascade layer that any rule of the page wins over, and what one looks like is read
-off a picture of a default button in the same browser (`capture-button.ts`). The pure converter (`capture-spec.ts`)
+off a picture of a default button in the same browser (`capture-button.ts`). What the browser draws in a form control is in
+no text of the page either (#528). A value the field hides (a password's, or `-webkit-text-security`) is written as the dots
+it draws, one per letter: they are made in the page, so the characters never leave it, nor do they in the
+properties of a mapped component. A list box is a frame with a frame per option in view (its label in it) and its groups'
+labels; the options it is scrolled past are counted as skipped. The browser's word on a submit or reset button without a value
+is read over CDP from its own shadow tree. A select's arrow is read off two pictures of the select, one with the arrow black
+and one with it white: what differs is its shape, painted in the select's colour as a picture 4 times its size, in a
+layer named `arrow` at which the select's words stop (`capture-control.ts`). A control's words that just fill their box (a
+button as wide as its label) get 2 px more, as Figma can need up to a pixel more than the browser and would wrap the last letters away. The pure converter (`capture-spec.ts`)
 maps flex to auto-layout (a reversed direction reverses the children, stretch and grow become `alignSelf` and
 `grow`), a grid of one column or one row to a column or a row and one of several columns to a wrapping row of
 fixed-width cells (an irregular grid keeps its children's positions, noted); every such auto-layout is checked
@@ -121,7 +129,7 @@ spec's own check before anything is written; one over 500 nodes or 40 levels, or
 32 MB batch cap, is refused (capture part of the page with `--root`). Its root is keyed `capture:<name>@<width>`, so
 a re-capture sent again updates the screen in place. The report (`<name>.capture.json`) lists every font up front and
 counts, with sample paths, what was dropped (shadows, gradients, pseudo-element content, transforms, filters, list markers
-that are pictures: not captured; CSS shadows are not mapped to a node's `effects` yet) or approximated (the summary line has the totals), and the ops to send (several widths: one batch, all or nothing).
+that are pictures, a button label or a select's arrow that could not be read: not captured; CSS shadows are not mapped to a node's `effects` yet) or approximated (the summary line has the totals), and the ops to send (several widths: one batch, all or nothing).
 3. Values that equal a variable or style in the file are bound to it, and an element the component map
    names arrives as an instance. The component map is used in the write direction: a code component and
    its props resolve to the Figma component and its property values.
@@ -846,8 +854,11 @@ screens.
       worked out with a canvas in the control's font. Where the browser keeps room of its own, cuts the words off or wraps
       them, the measurement says how far off it can be: within that, the value is listed as unverifiable (also
       when the two agree: the capture took the same place for the words, seen live 4 px off in a select), beyond it, it is
-      a difference. What the capture cannot write (a password's dots, a list box's options, the browser's own label) is not
-      measured, so no pass; a select's arrow and a check box's picture are unverifiable. `--expect --capture` takes no text
+      a difference. A hidden value is read as its dots, the browser's own label as the capture reads it, and an option or
+      a group's label as a control of its own (#528). An option the page shows and the file has no layer for is not measured,
+      so no pass. A select's arrow has no row of its own (`arrows` in the expectation): it is unverifiable while the page
+      draws one, a difference when it no longer does; a check box's picture is unverifiable. Before a measured file is written (any verify), the values its
+      page's fields hide are taken out of the selectors, accessibility snapshots and console messages in it. `--expect --capture` takes no text
       for a placeholder by its name: a captured text is named by its words.
     - **One command**, after the written root is read to disk (`figma_export_url {url: "<root id>", writeToDisk:
       true}`, whose index names the screen file): `capture-page --verify <export>`. It finds the capture by the root's

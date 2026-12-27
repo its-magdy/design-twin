@@ -88,6 +88,12 @@ function installPageRuntime() {
     if (/^(button|submit|reset)$/.test(type) && e.value) return { text: e.value };
     return { why: `an <input type="${type}"> draws its own text \u2014 its value is not the string shown` };
   };
+  const DOTS = { disc: "\u2022", circle: "\u25E6", square: "\u25A0" };
+  const asDrawn = (e, text, s) => {
+    const how = s.getPropertyValue("-webkit-text-security").trim(), hides = how !== "" && how !== "none";
+    if (!hides && !(e.tagName.toLowerCase() === "input" && (e.type || "").toLowerCase() === "password" && text === e.value)) return text;
+    return Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(text), ({ segment }) => /[\r\n]/.test(segment) ? "\n" : DOTS[how] || "\u2022").join("");
+  };
   const ownText = (el) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join("");
   const whiteSpace = (s) => {
     const v = (s.getPropertyValue("white-space-collapse").trim() || s.getPropertyValue("white-space").trim()).split(" ")[0] || "";
@@ -543,6 +549,7 @@ function installPageRuntime() {
     path: (el) => paths()(el),
     find,
     controlText,
+    asDrawn,
     ownText,
     whiteSpace,
     markSpaces,
@@ -1241,6 +1248,47 @@ function walkCapture(input) {
     }
     return { hit: null, codeName: outer };
   };
+  let hiddenHere = null;
+  const hiddenFields = () => {
+    if (hiddenHere) return hiddenHere;
+    const out = [];
+    const look = (root2) => {
+      for (const f of Array.from(root2.querySelectorAll("*"))) {
+        if (f.shadowRoot) look(f.shadowRoot);
+        if (!/^(input|textarea)$/i.test(f.tagName) || !f.value) continue;
+        const drawn = dt.asDrawn(f, f.value, getComputedStyle(f));
+        if (drawn !== f.value) out.push({ field: f, secret: f.value, drawn });
+      }
+    };
+    look(document);
+    return hiddenHere = out.sort((x, y) => y.secret.length - x.secret.length);
+  };
+  const unhide = (e) => {
+    const inside = (h) => dt.within(h.field, e);
+    const hidden = hiddenFields().filter((h) => h.secret.length > 3 || inside(h));
+    if (!hidden.length) return (v) => v;
+    const own2 = hidden.filter(inside), types = new Set(hidden.map((h) => h.field.type || ""));
+    const shows = own2.some((h) => h.field.tagName.toLowerCase() === "textarea") ? "" : collapse(dt.shownText(e));
+    return (v, name) => {
+      if (name === "type" && types.has(v)) return v;
+      const whole = hidden.find((h) => h.secret === v);
+      if (whole) return whole.drawn;
+      if (v.trim() && shows.includes(collapse(v).trim())) return v;
+      return hidden.reduce((s, h) => h.secret.length <= 3 ? s : own2.includes(h) ? s.split(h.secret).join(h.drawn) : s.split(h.secret).reduce((left, right) => left + (/[\p{L}\p{N}]$/u.test(left) || /^[\p{L}\p{N}]/u.test(right) ? h.secret : h.drawn) + right), v);
+    };
+  };
+  const shownHit = (e, hit) => {
+    const clean = unhide(e);
+    return {
+      name: hit.name,
+      props: hit.props.map(([k, v]) => {
+        const s = String(v), c = typeof v === "boolean" ? s : clean(s, k);
+        return [k, c === s ? v : c];
+      }),
+      text: clean(childrenText(e)),
+      slots: hit.slots.map(([k, v]) => [k, clean(v)])
+    };
+  };
   const childrenText = (e) => collapse(dt.shownText(e)).trim();
   const rootEl = input.root ? document.querySelector(input.root) : document.body;
   const htmlPath = pathOf(document.documentElement);
@@ -1250,6 +1298,26 @@ function walkCapture(input) {
   if (!rootEl) return { root: null, missing: input.root ? "no element matches " + input.root : "the document has no <body>", doc, elements: 0, skipped, htmlPath, bodyPath };
   if (input.root && !dt.visible(rootEl, { sized: true })) return { root: null, missing: input.root + " matches an element that is not visible (no box, display none, or visibility hidden)", doc, elements: 0, skipped, htmlPath, bodyPath };
   const rootBox = input.root ? pageRect(rootEl.getBoundingClientRect()) : { x: 0, y: 0, w: doc.w, h: doc.h };
+  const listBox = (e) => e.tagName.toLowerCase() === "select" && (e.multiple === true || (e.size ?? 0) > 1);
+  const listBoxOf = (e) => {
+    const s = e.closest("select");
+    return s && listBox(s) ? s : null;
+  };
+  const groupLabel = (e, cs, into) => {
+    const text = dt.asDrawn(e, (e.getAttribute("label") || "").replace(/\s+/g, " ").trim(), cs);
+    if (!text) return;
+    const r = e.getBoundingClientRect(), first = Array.from(e.children).find((c) => c.getClientRects().length > 0);
+    const side = (p) => (parseFloat(cs.getPropertyValue(`border-${p}-width`)) || 0) + (parseFloat(cs.getPropertyValue("padding-" + p)) || 0);
+    const top = r.top + side("top"), left = r.left + side("left") + 2, right = r.right - side("right") - 2;
+    const h = (first ? first.getBoundingClientRect().top : r.bottom - side("bottom")) - top - 1, ctx = document.createElement("canvas").getContext("2d");
+    if (!(h > 1) || !ctx) return;
+    ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
+    const w = ctx.measureText(text).width, align = cs.getPropertyValue("text-align").trim(), rtl = cs.getPropertyValue("direction").trim() === "rtl";
+    const x = w >= right - left ? rtl ? right - w : left : /center/.test(align) ? (left + right - w) / 2 : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? right - w : left;
+    count2++;
+    if (count2 > input.maxElements) return;
+    into.push({ kind: "run", text, rect: { x: r22(x + scrollX), y: r22(top + scrollY), w: r22(w), h: r22(h) }, lines: 1, unwrapped: true });
+  };
   const element = (e, cs) => {
     const tag = e.tagName.toLowerCase();
     const get = (p) => cs.getPropertyValue(p).trim();
@@ -1260,11 +1328,21 @@ function walkCapture(input) {
     if (tag === "img" || tag === "svg" || tag === "canvas" || tag === "video" || tag === "iframe") media = tag;
     else if (tag === "embed" || tag === "object") media = "iframe";
     else if (tag === "input" && !TEXT_FIELD.test((e.type || "text").toLowerCase()) && !/^(button|submit|reset)$/.test((e.type || "").toLowerCase())) media = "control";
-    let control = null;
+    let control = null, ownLabel = false, arrow = "";
     if (tag === "input" || tag === "textarea" || tag === "select") {
-      const c = dt.controlText(e);
-      if (c !== null && "text" in c && c.text.trim()) control = { text: c.text, placeholder: false, multiline: tag === "textarea" };
-      else if (!(c !== null && "text" in c && c.text !== "") && e.getAttribute("placeholder")) control = { text: e.getAttribute("placeholder") || "", placeholder: true, multiline: tag === "textarea" };
+      const c = dt.controlText(e), type = tag === "input" ? (e.type || "text").toLowerCase() : "";
+      const own2 = type === "password" ? e.value ?? "" : c !== null && "text" in c ? c.text : "";
+      const shows = dt.asDrawn(e, own2, cs);
+      ownLabel = /^(submit|reset)$/.test(type) && !e.hasAttribute("value") && own2 === "";
+      if (shows.trim()) control = { text: shows, placeholder: false, multiline: tag === "textarea" };
+      else if (own2 === "" && !ownLabel && e.getAttribute("placeholder")) control = { text: dt.asDrawn(e, e.getAttribute("placeholder") || "", getComputedStyle(e, "::placeholder")), placeholder: true, multiline: tag === "textarea" };
+      if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
+        const r = e.getBoundingClientRect(), sides2 = ["top", "right", "bottom", "left"];
+        arrow = [r22(r.width), r22(r.height), e.currentCSSZoom || 1, ...["appearance", "direction", "writing-mode", "font-size", "background-color", "background-image", "transform"].map(get), ...sides2.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`, `padding-${s}`].map(get))].join("|");
+      }
+    } else if (tag === "option" && listBoxOf(e)) {
+      const label = dt.asDrawn(e, e.label ?? e.text ?? "", cs);
+      if (label.trim()) control = { text: label, placeholder: false, multiline: false };
     }
     const dropped = [];
     if (drawsShadow(get("box-shadow"))) dropped.push("shadow");
@@ -1305,6 +1383,8 @@ function walkCapture(input) {
       direction: get("direction"),
       text: null,
       control,
+      ...ownLabel ? { ownLabel: true } : {},
+      ...arrow ? { arrow } : {},
       media,
       src: tag === "img" ? e.currentSrc || e.src || null : tag === "video" ? e.getAttribute("poster") : null,
       dropped,
@@ -1464,6 +1544,14 @@ function walkCapture(input) {
         return;
       }
     }
+    const list = tag === "option" || tag === "optgroup" ? listBoxOf(e) : null;
+    if (list) {
+      const b = pageRect(list.getBoundingClientRect()), top = b.y + list.clientTop, left = b.x + list.clientLeft;
+      if (r.y + r.h <= top + 0.5 || r.y >= top + list.clientHeight - 0.5 || r.x + r.w <= left || r.x >= left + list.clientWidth) {
+        skip("scrolled out of a list box");
+        return;
+      }
+    }
     const cutsOff = (axis) => display !== "inline" && tag !== "body" && cs.getPropertyValue("overflow-" + axis).trim() !== "visible";
     if (e.childNodes.length > 0 && (r.h <= 0.5 && cutsOff("y") || r.w <= 0.5 && cutsOff("x"))) {
       skip("collapsed");
@@ -1475,9 +1563,10 @@ function walkCapture(input) {
     const el = element(e, cs);
     if (input.identity) {
       const id = identityOf(e);
-      if (id.hit) el.component = { name: id.hit.name, props: id.hit.props, text: childrenText(e), slots: id.hit.slots };
+      if (id.hit) el.component = shownHit(e, id.hit);
       else if (id.codeName) el.codeName = id.codeName;
     }
+    if (list && tag === "optgroup" && !el.component) groupLabel(e, cs, el.children);
     if (!el.media && !el.component && (flatElsewhere(e) || closed(e) || skipsContent(e))) {
       if (!el.control) kids(e, el.children);
     } else if (!el.media && !el.component) {
@@ -1897,7 +1986,7 @@ function walkCapture(input) {
   }
   if (input.identity) {
     const id = identityOf(rootEl);
-    if (id.hit) root.component = { name: id.hit.name, props: id.hit.props, text: childrenText(rootEl), slots: id.hit.slots };
+    if (id.hit) root.component = shownHit(rootEl, id.hit);
     else if (id.codeName) root.codeName = id.codeName;
   }
   if (!root.component) kids(rootEl, root.children);
@@ -2034,6 +2123,44 @@ function lookKey(_) {
   const s = getComputedStyle(b);
   return s.getPropertyValue("background-color") + "|" + s.getPropertyValue("border-top-color");
 }
+function controlWidths(rows) {
+  const pen = document.createElement("canvas").getContext("2d");
+  return !pen ? [] : rows.flatMap((row) => {
+    const el = window.__dt.find(row.path);
+    if (!el) return [];
+    const s = getComputedStyle(el, row.placeholder ? "::placeholder" : null), get = (p) => s.getPropertyValue(p).trim();
+    pen.font = ["font-style", "font-weight", "font-size", "font-family"].map(get).join(" ");
+    pen.letterSpacing = /px$/.test(get("letter-spacing")) ? get("letter-spacing") : "0px";
+    pen.wordSpacing = /px$/.test(get("word-spacing")) ? get("word-spacing") : "0px";
+    const how = get("text-transform"), text = how === "uppercase" ? row.text.toUpperCase() : how === "lowercase" ? row.text.toLowerCase() : how === "capitalize" ? row.text.replace(/(^|\s)(\p{L})/gu, (_m, a, b) => a + b.toUpperCase()) : row.text;
+    return [[row.path, pen.measureText(text).width * (el.currentCSSZoom || 1)]];
+  });
+}
+function paintArrow(arg) {
+  const el = window.__dt.find(arg.path);
+  if (!el) return null;
+  const kept = window.__dtArrow || (window.__dtArrow = /* @__PURE__ */ new WeakMap());
+  const was = kept.get(el);
+  if (arg.color === null) {
+    if (was) {
+      el.setAttribute("style", was.style === null ? "" : was.style);
+      if (was.style === null) el.removeAttribute("style");
+      kept.delete(el);
+    }
+    return null;
+  }
+  if (!was) kept.set(el, { style: el.getAttribute("style") });
+  const set = { transition: "none", animation: "none", filter: "none", opacity: "1", "text-shadow": "none", "-webkit-text-fill-color": "transparent", "-webkit-text-stroke-color": "transparent", "text-decoration-color": "transparent", color: arg.color };
+  for (const [k, v] of Object.entries(set)) el.style.setProperty(k, v, "important");
+  el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  const r = el.getBoundingClientRect(), s = getComputedStyle(el), zoom = el.currentCSSZoom || 1;
+  let cut = s.getPropertyValue("clip-path").trim() !== "none";
+  for (let p = window.__dt.parent(el); p && !cut && p !== document.documentElement && p !== document.body; p = window.__dt.parent(p)) {
+    const ps = getComputedStyle(p), b = p.getBoundingClientRect(), clips = (axis) => ps.getPropertyValue("overflow-" + axis).trim() !== "visible";
+    cut = ps.getPropertyValue("clip-path").trim() !== "none" || clips("x") && (b.left > r.left + 0.5 || b.right < r.right - 0.5) || clips("y") && (b.top > r.top + 0.5 || b.bottom < r.bottom - 0.5);
+  }
+  return { cut, x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
+}
 function untouchedButtons(paths) {
   const edges = ["top", "right", "bottom", "left"].flatMap((s) => ["color", "style", "width"].map((p) => `border-${s}-${p}`));
   const props = [
@@ -2123,7 +2250,7 @@ function measureElements(input) {
   const specText = (el) => {
     const c = controlText(el);
     if (c === null) return { text: dt.shownText(el) };
-    return "text" in c ? { text: c.text.replace(/\r\n?/g, "\n").replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() } : c;
+    return "text" in c ? { text: dt.asDrawn(el, c.text, getComputedStyle(el)).replace(/\r\n?/g, "\n").replace(/[ \t\f]*\n[ \t\f]*/g, "\n").replace(/[ \t\f]+/g, " ").trim() } : c;
   };
   let ctx = null;
   const rgba = (css) => {
@@ -2950,13 +3077,13 @@ function trackWrites(s) {
   const settle2 = () => {
     if (--st.n === 0) for (const r of st.idle.splice(0)) r();
   };
-  s.write = (chunk, encoding, cb) => {
+  s.write = (chunk2, encoding, cb) => {
     const done = typeof encoding === "function" ? encoding : cb;
     const enc = typeof encoding === "function" ? void 0 : encoding;
-    if (chunk.length === 0) return write(chunk, enc, done);
+    if (chunk2.length === 0) return write(chunk2, enc, done);
     st.n++;
     let called = false;
-    return write(chunk, enc, (err) => {
+    return write(chunk2, enc, (err) => {
       if (!called) {
         called = true;
         settle2();
@@ -3453,6 +3580,7 @@ var PROPERTIES = [
   }] }
 ];
 var SHAPES = PROPERTIES.flatMap((p) => p.shapes.map((s) => ({ p, s })));
+var ARROW = "arrow";
 var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
 var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
   key: s.spec,
@@ -3546,6 +3674,35 @@ function decodePng(b) {
   }
   return { w, h, data };
 }
+function chunk(type, data) {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, "latin1");
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
+  return Buffer.concat([head, data, crc]);
+}
+function encodePng(img, alpha = false) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(img.w, 0);
+  ihdr.writeUInt32BE(img.h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = alpha ? 6 : 2;
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+  const stride = img.w * (alpha ? 4 : 3) + 1, raw = Buffer.alloc(stride * img.h);
+  for (let y = 0; y < img.h; y++) {
+    let o = y * stride + 1, i = y * img.w * 4;
+    for (let x = 0; x < img.w; x++, i += 4) {
+      raw[o++] = img.data[i] ?? 0;
+      raw[o++] = img.data[i + 1] ?? 0;
+      raw[o++] = img.data[i + 2] ?? 0;
+      if (alpha) raw[o++] = img.data[i + 3] ?? 0;
+    }
+  }
+  return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0))]);
+}
 
 // design-to-code/capture-button.ts
 var W = 40;
@@ -3596,6 +3753,65 @@ async function defaultLooks(browser, timeout) {
     await context.close();
   }
 }
+
+// design-to-code/capture-control.ts
+var SCALE2 = 4;
+var MAX_ARROW = 24;
+function arrowIn(black, white, inner, max) {
+  if (black.w !== white.w || black.h !== white.h) return null;
+  const at2 = (x, y) => {
+    const i = (y * black.w + x) * 4;
+    return Math.max(0, (white.data[i] ?? 0) - (black.data[i] ?? 0));
+  };
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  for (let y = Math.max(0, inner.y0); y < Math.min(black.h, inner.y1); y++) for (let x = Math.max(0, inner.x0); x < Math.min(black.w, inner.x1); x++) {
+    if (at2(x, y) <= 4) continue;
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  }
+  const w = x1 - x0 + 1, h = y1 - y0 + 1;
+  if (x1 < 0 || w > max || h > max) return null;
+  const alpha = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) alpha[y * w + x] = at2(x0 + x, y0 + y);
+  return { alpha, x: x0, y: y0, w, h };
+}
+function arrowPng(a, color) {
+  const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/.exec(color);
+  if (!m) return null;
+  const rgb = [m[1], m[2], m[3]].map((v) => Math.round(Number(v))), opacity = m[4] === void 0 ? 1 : Number(m[4]);
+  const data = new Uint8Array(a.w * a.h * 4);
+  a.alpha.forEach((v, i) => data.set([...rgb, Math.round(v * opacity)], i * 4));
+  return encodePng({ w: a.w, h: a.h, data }, true);
+}
+async function readArrow(context, page, path8, bounded) {
+  const cdp = await bounded(context.newCDPSession(page));
+  try {
+    await bounded(page.evaluate(showAlone, { path: path8, alone: true }));
+    const shots = [];
+    let box = null, clip = { x: 0, y: 0, width: 0, height: 0 };
+    for (const color of ["rgb(0, 0, 0)", "rgb(255, 255, 255)"]) {
+      box = await bounded(page.evaluate(paintArrow, { path: path8, color }));
+      if (!box || box.w < 1 || box.h < 1) return null;
+      clip = { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.x + box.w) - Math.floor(box.x), height: Math.ceil(box.y + box.h) - Math.floor(box.y) };
+      if (clip.width * SCALE2 > 4096 || clip.height * SCALE2 > 4096) return null;
+      const { data } = await bounded(cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { ...clip, scale: SCALE2 } }));
+      shots.push(decodePng(Buffer.from(data, "base64")));
+    }
+    const [black, white] = shots;
+    if (!box || !black || !white) return null;
+    const [t = 0, r = 0, b = 0, l = 0] = box.borders, dx = box.x - clip.x, dy = box.y - clip.y;
+    const inner = { x0: Math.ceil((dx + l) * SCALE2), y0: Math.ceil((dy + t) * SCALE2), x1: Math.floor((dx + box.w - r) * SCALE2), y1: Math.floor((dy + box.h - b) * SCALE2) };
+    const a = arrowIn(black, white, inner, MAX_ARROW * SCALE2 * box.zoom);
+    return a && { ...box.cut ? { cut: true } : {}, alpha: a.alpha, w: a.w, h: a.h, x: a.x / SCALE2 - dx, y: a.y / SCALE2 - dy };
+  } finally {
+    await bounded(page.evaluate(paintArrow, { path: path8, color: null })).catch(() => void 0);
+    await bounded(page.evaluate(showAlone, { path: path8, alone: false })).catch(() => void 0);
+    await cdp.detach().catch(() => void 0);
+  }
+}
+var arrowSize = (a) => ({ w: a.w / SCALE2, h: a.h / SCALE2 });
 
 // bridge/src/name-match.ts
 function distance(a, b) {
@@ -6133,6 +6349,7 @@ var near = (a, b, tol = 1) => Math.abs(a - b) <= tol;
 var sameBox = (a, b) => near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
 var isEl = (n) => n.kind === "el";
 var outOfFlow = (n) => isEl(n) ? /absolute|fixed/.test(n.position) : n.marker === true;
+var CONTROL_SPARE = 2;
 function hexOf(css) {
   if (css === null) return null;
   const c = parseCssColor(css);
@@ -6167,6 +6384,18 @@ function captureSpec(doc) {
     const b = el.border && el.border.from === "border" ? el.border.widths : [0, 0, 0, 0];
     const bt = b[0] || 0, br = b[1] || 0, bb = b[2] || 0, bl = b[3] || 0;
     return { x: el.rect.x + bl + pl, y: el.rect.y + bt + pt, w: Math.max(0, el.rect.w - bl - br - pl - pr), h: Math.max(0, el.rect.h - bt - bb - pt - pb) };
+  };
+  const besideArrow = (el, b) => {
+    const a = el.arrow?.rect;
+    const at2 = a ? (a.x + a.w / 2 - el.rect.x) / el.rect.w : 0.5;
+    if (!a || at2 > 0.25 && at2 < 0.75) return b;
+    if (at2 > 0.5) return a.x > b.x + 1 ? { ...b, w: Math.min(b.w, a.x - b.x) } : b;
+    const x = Math.max(b.x, a.x + a.w);
+    return b.x + b.w > x + 1 ? { ...b, x, w: b.x + b.w - x } : b;
+  };
+  const spareOf = (t, box) => {
+    const free = t.width === void 0 || t.control === "lines" ? Infinity : box.w - t.width;
+    return free > -0.5 && free < CONTROL_SPARE ? CONTROL_SPARE : 0;
   };
   const hasLook = (el) => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.clip || el.opacity < 1;
   const padded = (el) => el.padding.some((p) => p > 0);
@@ -6244,8 +6473,10 @@ function captureSpec(doc) {
         n.font = { ...n.font, valign: "center" };
         n.truncate = true;
       }
+      const room = spareOf(t, box), side = alignOf(t.font);
+      if (room) n.box.w = r2(box.w + room);
       if (origin) {
-        n.x = r2(box.x - origin.x);
+        n.x = r2(box.x - (side === "right" ? room : side === "center" ? room / 2 : 0) - origin.x);
         n.y = r2(box.y - origin.y);
       }
       return n;
@@ -6471,7 +6702,7 @@ function captureSpec(doc) {
     return { x: wide.x, y: down ? lines.y : box.y, w: across ? Math.max(Math.ceil(lines.w), wide.w) : box.w, h: down ? lines.h : box.h };
   };
   const textBox = (el, inFlex) => {
-    if (el.text === null || hasLook(el) || padded(el) || el.media) return null;
+    if (el.text === null || hasLook(el) || padded(el) || el.media || el.arrow) return null;
     const lines = linesBox(el.text, el.rect);
     return lines === el.rect || !inFlex && el.text.room?.float && lines.y === el.rect.y && lines.h === el.rect.h ? lines : el.display === "inline" ? el.rect : null;
   };
@@ -6593,7 +6824,7 @@ function captureSpec(doc) {
     if (el.media && !el.image) drop("image", at2);
     const none = { layout: null, dir: null, reverse: false, grid: false };
     const notes = [];
-    let lay = el.media || !parent && doc.document ? none : layoutOf(el, at2, notes);
+    let lay = el.media || !parent && doc.document || el.text?.control && spareOf(el.text, besideArrow(el, contentBox(el))) > 0 ? none : layoutOf(el, at2, notes);
     const strokesIn = lay.layout !== null && el.border !== null && el.border.from === "border" && el.border.widths.some((w) => w > 0) && !(el.image && el.image.from === "screenshot" || el.backgroundImage && el.backgroundImage.from === "screenshot");
     let self = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, ""), wrap: lay.layout?.flexWrap === "wrap" } : null };
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at2, notes);
@@ -6637,7 +6868,7 @@ function captureSpec(doc) {
     const kids = [];
     if (el.text) {
       const cb = contentBox(el);
-      const t = textNode(el.text, el.text.control ? cb : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at2, row);
+      const t = textNode(el.text, el.text.control ? besideArrow(el, cb) : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at2, row);
       kids.push(t);
     } else if (!el.media) {
       for (const c of list) {
@@ -6654,6 +6885,11 @@ function captureSpec(doc) {
       if (lay.grid && lay.layout && lay.layout.flexWrap === "wrap") {
         for (const k of kids) if (k.box && !k.absolute) k.box = { w: f2(k.box.w), h: k.box.h };
       }
+    }
+    if (el.arrow) {
+      const { rect, image } = el.arrow;
+      stats.frames++;
+      kids.push({ name: ARROW, box: { w: r2(rect.w), h: r2(rect.h) }, x: r2(rect.x - el.rect.x), y: r2(rect.y - el.rect.y), ...self.flex ? { absolute: true } : {}, fills: [imagePaint(image, at2)] });
     }
     if (kids.length) n.children = kids;
     if (parent && !kids.length && !n.fills && !n.strokes && !inFlex) {
@@ -7407,6 +7643,32 @@ ${usage}`;
   exitCli(exitCode);
 }
 
+// design-to-code/probe-control.ts
+async function nativeLabels(context, page, paths) {
+  const out = /* @__PURE__ */ new Map();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await Promise.all(paths.map(async (p) => {
+      try {
+        const { result } = await s.send("Runtime.evaluate", { expression: `window.__dt.find(${JSON.stringify(p)})` });
+        if (!result.objectId) return;
+        const { node } = await s.send("DOM.describeNode", { objectId: result.objectId, depth: -1, pierce: true });
+        const type = /^(submit|reset)$/i, at2 = (node.attributes ?? []).findIndex((a, i) => i % 2 === 0 && a === "type");
+        if (node.nodeName.toUpperCase() !== "INPUT" || !type.test(node.attributes?.[at2 + 1] ?? "")) return;
+        const tree = node.shadowRoots?.find((r) => r.shadowRootType === "user-agent");
+        if (!tree) return;
+        const words = (n) => n.nodeType === 3 ? n.nodeValue : (n.children ?? []).map(words).join("");
+        out.set(p, words(tree));
+      } catch {
+      }
+    }));
+  } finally {
+    await s.detach().catch(() => void 0);
+  }
+  return out;
+}
+
 // design-to-code/probe-fonts.ts
 async function renderedFamilies(context, page, paths) {
   const out = /* @__PURE__ */ new Map();
@@ -7540,7 +7802,7 @@ function tagsFor(root, tree) {
       seen.add(s.path);
       out.tags.push({ nodeId: e.id, path: s.path });
       out.tagged++;
-    } else out.noElement++;
+    } else if (s.kind !== "frame" || s.name !== ARROW) out.noElement++;
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
     if (ek.length !== sk.length) {
@@ -7979,6 +8241,10 @@ var Images = class {
   fileOf(k) {
     return this.outRel + "/images/" + k.sha + "." + k.ext;
   }
+  /** A PNG made here (a select's arrow), kept. */
+  made(b) {
+    return this.keep(b);
+  }
   /** The image at `url` as the page loaded it, when Figma takes it. */
   async source(url) {
     if (!url) return null;
@@ -8059,6 +8325,15 @@ async function captureWidth(browser, width, o) {
       for (const c of e.children) if (c.kind === "el") collect(c);
     };
     collect(walked.root);
+    const unnamed = els.filter((e) => e.ownLabel && !e.component);
+    if (unnamed.length) {
+      const labels = await within(nativeLabels(context, page, unnamed.map((e) => e.path)), deadline, `reading the browser's own button labels (${o.timeout} ms)`);
+      for (const e of unnamed) {
+        const text = labels.get(e.path);
+        if (text === void 0) e.dropped.push("button-label");
+        else if (text.trim()) e.control = { text, placeholder: false, multiline: false };
+      }
+    }
     const items = els.map((e) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img" }));
     for (const p of [walked.htmlPath, walked.bodyPath]) if (p) items.push({ nodeId: "page:" + p, path: p, isText: false, isPaint: false, isPlaceholder: false, sharesWith: null });
     const rootRect = walked.root.rect;
@@ -8153,6 +8428,30 @@ async function captureWidth(browser, width, o) {
       });
       return { font: own2, runs, ...st.box ? { box: st.box } : {}, ...t.mixed || flat ? { mixed: true } : {} };
     };
+    const oneLine = els.filter((e) => e.control && !e.control.multiline && !e.component), lineOf = (e) => (e.control?.text ?? "").replace(/\s+/g, " ").trim();
+    const wordWidths = new Map(oneLine.length ? await within(page.evaluate(controlWidths, oneLine.map((e) => ({ path: e.path, text: lineOf(e), placeholder: e.control?.placeholder === true }))), deadline, `measuring the words of the page's controls (${o.timeout} ms)`) : []);
+    const arrows = /* @__PURE__ */ new Map(), missed = /* @__PURE__ */ new Map();
+    const arrowsEnd = Date.now() + Math.max(0, deadline - Date.now()) / 2;
+    let unreadArrows = 0;
+    const arrowOf = async (e, color) => {
+      const kind = e.arrow ?? "";
+      let shape = arrows.get(kind);
+      if (!shape && Date.now() >= arrowsEnd) unreadArrows++;
+      else if (!shape && (missed.get(kind) ?? 0) < 3) {
+        const read = await readArrow(context, page, e.path, async (p) => await within(p, deadline, `reading the arrow of a <select> (${o.timeout} ms)`)).catch((err) => {
+          if (err instanceof CaptureError) throw err;
+          return null;
+        });
+        if (read) {
+          if (!read.cut) arrows.set(kind, read);
+          shape = read;
+        } else missed.set(kind, (missed.get(kind) ?? 0) + 1);
+      }
+      const png = shape && arrowPng(shape, color), k = png && images.made(png);
+      if (!shape || !k) return null;
+      const size2 = arrowSize(shape);
+      return { image: { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", scaleMode: "fill" }, rect: { x: e.rect.x + shape.x, y: e.rect.y + shape.y, ...size2 } };
+    };
     const borderOf = (s) => {
       const from = str2(s.strokeFrom);
       const widths = sides(s.borderWidths);
@@ -8240,7 +8539,12 @@ async function captureWidth(browser, width, o) {
         el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...e.text.unwrapped ? { unwrapped: true } : {}, ...e.text.room ? { room: e.text.room } : {}, font: fontOf2(e), ...styled(e.text, e, text), ...e.text.cut !== void 0 ? { cut: e.text.cut } : {} };
         if (!el.text.text) el.text = null;
       }
-      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true };
+      if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...wordWidths.has(e.path) ? { width: wordWidths.get(e.path) } : {} };
+      if (e.arrow !== void 0) {
+        const arrow = await arrowOf(e, str2(s.color));
+        if (arrow) el.arrow = arrow;
+        else el.dropped.push("select-arrow");
+      }
       if (e.media) {
         let k = null, from = "source";
         if (e.media === "img") {
@@ -8277,6 +8581,7 @@ async function captureWidth(browser, width, o) {
       return el;
     };
     const root = await convert(walked.root, true);
+    if (unreadArrows) notes.push(`${unreadArrows} <select> arrow(s) were not read, to keep within --timeout: counted as dropped (a longer --timeout reads them)`);
     const late = pastDeadline(deadline, `reading the page at ${width} px (${o.timeout} ms)`);
     if (late) throw late;
     const htmlBg = paint(byPathM.get("page:" + walked.htmlPath)?.styles.backgroundColor);
@@ -8524,7 +8829,7 @@ ${USAGE}`);
     })),
     candidatesNote: 'a candidate is a part repeated with no component: send its specFile as figma_write {op:"createTree", treeFile} to make it a component. That does not replace its occurrences in the screen: map the new component to its code component (design/codeconnect.local.json), then capture again',
     images: [...imageFiles],
-    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters: not captured (CSS shadows are not mapped to effects yet)",
+    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters, and a button label or a select's arrow that could not be read: not captured (CSS shadows are not mapped to effects yet)",
     ops
   };
   writeFileAtomic(fileOf(reportRel), JSON.stringify(report, null, 2) + "\n");

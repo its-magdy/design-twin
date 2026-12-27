@@ -57,7 +57,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
 import { fontNotDrawn, platformFonts, renderedFamilies } from "./probe-fonts.ts";
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
-import { readControls } from "./probe-control.ts";
+import { controlsOf, hiddenValues, withoutHidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough } from "./probe-capture.ts";
@@ -649,16 +649,20 @@ function asShown(node: MeasuredNode, c: ControlRead, frameX: number, asHint: boo
   // (a <textarea> keeps every space, as preformatted text does)
   if (c.shows === null) set("text", null, why);
   else if (c.tag === "textarea") set("text", c.shows.trimEnd(), why);
-  else if (c.placeholder) set("text", normText(c.shows), why);
+  // (nor is what a hidden value, an option or a browser's own label shows in the element's own text)
+  else set("text", normText(c.shows), why);
   const b = c.box, x = (v: number): number => Math.round((v - frameX) * 100) / 100;
   set("textBox", b ? { x: x(b.x), w: b.w, ink: { x: x(b.ink.x), w: b.ink.w }, ...(b.slack ? { slack: b.slack } : {}) } : null, c.boxWhy ?? why);
   if (c.placeholder) {
     const p = c.placeholder, rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(typeof s.placeholderColor === "string" ? s.placeholderColor : "");
     const faded = rgb && p.opacity < 1 ? `rgba(${rgb[1]},${rgb[2]},${rgb[3]}, ${Math.round(Number(rgb[4] ?? 1) * p.opacity * 1000) / 1000})` : s.placeholderColor;
     set("color", faded, um.placeholderColor ?? "no computed ::placeholder colour");
-    set("fontFamily", p.fontFamily || null, "no computed ::placeholder font-family");
-    set("fontSize", parseFloat(p.fontSize) || null, "no computed ::placeholder size");
-    set("fontWeight", parseFloat(p.fontWeight) || null, "no computed ::placeholder weight");
+  } else if (c.label) set("color", c.label.color, "no computed colour");
+  const p = c.placeholder ?? c.label;
+  if (p) {
+    set("fontFamily", p.fontFamily || null, "no computed font-family");
+    set("fontSize", parseFloat(p.fontSize) || null, "no computed font size");
+    set("fontWeight", parseFloat(p.fontWeight) || null, "no computed font weight");
     set("letterSpacing", parseFloat(p.letterSpacing) || 0, "");
     if (p.textTransform) s.textTransform = p.textTransform;
   }
@@ -675,6 +679,8 @@ interface PassResult {
   frames: ResolvedFrame[];
   components: MeasuredComponent[];
   wrappers: MeasuredWrapper[];
+  /** the values the page's fields hide: taken out of what is written, never written themselves */
+  hidden: string[];
   /** --tags: the form controls among the paired elements */
   controls?: MeasuredControl[];
   png: Buffer;
@@ -799,7 +805,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     });
     // --tags: the form controls the layers were made from. The one text in a control's layer is what the control shows, its
     // value or its placeholder: matched to it by the page map, whatever other control shows the same words.
-    const shown = new Map((o.tags ? await page.evaluate(readControls, { items: o.tags.list }) : []).map((c) => [c.nodeId, c]));
+    const shown = new Map((o.tags ? await controlsOf(page.context(), page, o.tags.list) : []).map((c) => [c.nodeId, c]));
     const controlOf = new Map<string, ControlRead>(), textsIn = new Map<string, string[]>();
     if (shown.size) {
       // (a component's text may sit deeper in its layer)
@@ -957,6 +963,8 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     // the page's sideways overflow at this viewport — before the token check, so a reload re-runs it too
     const { compatMode, ...overflow } = await page.evaluate(readPageOverflow, null);
     const pageOverflow: PageOverflow = { ...overflow, compatMode };
+    // (before the check below: read off the page that was measured, never off one it went to since)
+    const hidden = await page.evaluate(hiddenValues);
     const tokenNow = await docToken(page);
     if (tokenNow !== token || (token === "" && log.docLoads !== navsAtReach)) throw new NavigatedError("the page loaded a new document during measurement");
     if (compatMode !== "CSS1Compat") stateNotes.add(`the page renders in quirks mode (document.compatMode ${compatMode}: no <!doctype html>) — ` +
@@ -973,6 +981,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const notes = [settleNote, ...[...frames.values()].map((f) => f?.note ?? null), ...stateNotes].filter((n): n is string => typeof n === "string");
     return {
       nodes: specs.map((s) => nodes.get(s.nodeId)).filter((n): n is MeasuredNode => n !== undefined),
+      hidden,
       ...(controls.length ? { controls } : {}),
       notMeasured: matches.flatMap(({ m }) => (isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }])),
       frames: [...frames.values()].filter((f): f is ResolvedFrame => f !== null),
@@ -1691,7 +1700,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     }
     const measured: VerifyMeasured = { ...measuredBase, visual };
     // atomic, the picture first — a reader that sees measured.json sees the screenshot it lists
-    const measuredText = JSON.stringify(allNotes.length ? { ...measured, notes: allNotes } : measured, null, 2) + "\n";
+    const measuredText = JSON.stringify(withoutHidden(allNotes.length ? { ...measured, notes: allNotes } : measured, r.hidden), null, 2) + "\n";
     writeFileAtomic(png, r.png);
     // Listed in behaviour.artifacts only (never measured.artifacts: compare's artifact check stays verdict-neutral). A run
     // that takes none removes an earlier run's (that exact path) — it would sit unlisted next to a measured file that never saw

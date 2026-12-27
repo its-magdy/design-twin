@@ -36,6 +36,7 @@
 //     nothing inside it is written. A --root element the map names is the instance inside the keyed root frame.
 // Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet):
 // they are counted under `dropped`.
+import { ARROW } from "./verify-shared.ts";
 import type { DrawnLook } from "./capture-button.ts";
 import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeRun, TreeRunFont, TreeStrokes } from "../bridge/src/tree-spec.ts";
 import { MAX_TEXT_RUNS, MAX_TREE_DEPTH, MAX_TREE_NODES } from "../bridge/src/tree-spec.ts";
@@ -85,6 +86,8 @@ export interface CapText {
   /** a form control's value or placeholder: drawn centred in its content box, cut off at its end; "lines" (a textarea): from
    *  the top, its line breaks kept */
   control?: boolean | "lines";
+  /** a control's: how wide its words are on one line, px (absent: not known) */
+  width?: number | undefined;
   /** cut off with an ellipsis after this many lines (text-overflow, line-clamp) */
   cut?: number;
   /** a list item's marker, drawn beside the flow */
@@ -151,10 +154,12 @@ export interface CapEl {
   backgroundImage: CapImage | null;
   /** the background images under that one, top to bottom (absent: it has one, or none) */
   moreBackgroundImages?: CapImage[];
+  /** the arrow the browser draws on a <select> (capture-control.ts): its picture and where it is on the page */
+  arrow?: { image: CapImage; rect: CapRect };
   /** its text, when its content is text and inline elements only */
   text: CapText | null;
   /** what cannot be written on it (`shadow`, `gradient`, `pseudo-element`, `transform`, `filter`, `inline-paint`, `image`,
-   *  `list-marker`) */
+   *  `list-marker`, `button-label`, `select-arrow`) */
   dropped: string[];
   /** the Figma component it renders as (the component map read in the write direction: code-usage.ts figmaUsageOf): an
    *  instance at its place, with these property values; its children are not captured */
@@ -215,6 +220,8 @@ const isEl = (n: CapEl | CapText): n is CapEl => n.kind === "el";
 /** Out of its parent's flow: an absolute or fixed element, a list marker. */
 const outOfFlow = (n: CapEl | CapText): boolean => (isEl(n) ? /absolute|fixed/.test(n.position) : n.marker === true);
 
+/** What the words of a control get over their own width when they just fill their box, px. */
+const CONTROL_SPARE = 2;
 /** A CSS colour as a hex the tree spec takes (#rrggbb, #rrggbbaa); null when it is transparent or unreadable. */
 export function hexOf(css: string | null): string | null {
   if (css === null) return null;
@@ -264,6 +271,21 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     const b = el.border && el.border.from === "border" ? el.border.widths : [0, 0, 0, 0];
     const bt = b[0] || 0, br = b[1] || 0, bb = b[2] || 0, bl = b[3] || 0;
     return { x: el.rect.x + bl + pl, y: el.rect.y + bt + pt, w: Math.max(0, el.rect.w - bl - br - pl - pr), h: Math.max(0, el.rect.h - bt - bb - pt - pb) };
+  };
+  /** The part of a select's content box its arrow leaves: its words are cut off there. */
+  const besideArrow = (el: CapEl, b: CapRect): CapRect => {
+    const a = el.arrow?.rect;
+    // (at the bottom of a vertical or turned one, it is beside no words)
+    const at = a ? (a.x + a.w / 2 - el.rect.x) / el.rect.w : 0.5;
+    if (!a || (at > 0.25 && at < 0.75)) return b;
+    if (at > 0.5) return a.x > b.x + 1 ? { ...b, w: Math.min(b.w, a.x - b.x) } : b;
+    const x = Math.max(b.x, a.x + a.w);
+    return b.x + b.w > x + 1 ? { ...b, x, w: b.x + b.w - x } : b;
+  };
+  /** What a control's words get over their box when they just fill it (textNode), px. */
+  const spareOf = (t: CapText, box: CapRect): number => {
+    const free = t.width === undefined || t.control === "lines" ? Infinity : box.w - t.width;
+    return free > -0.5 && free < CONTROL_SPARE ? CONTROL_SPARE : 0;
   };
   /** It paints, strokes, clips or fills: a frame it must stay. */
   const hasLook = (el: CapEl): boolean => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.clip || el.opacity < 1;
@@ -352,7 +374,11 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, box.h)) };
       // a textarea's lines run from its top, cut off by its frame
       if (t.control !== "lines") { n.font = { ...n.font, valign: "center" }; n.truncate = true; }
-      if (origin) { n.x = r2(box.x - origin.x); n.y = r2(box.y - origin.y); }
+      // words that just fill their box (a button as wide as its label): Figma can need up to a px more for them and would wrap
+      // the last letters away (seen live: "Sub" for "Submit"). The room goes to the side text-align leaves open, on both when centred
+      const room = spareOf(t, box), side = alignOf(t.font);
+      if (room) n.box.w = r2(box.w + room);
+      if (origin) { n.x = r2(box.x - (side === "right" ? room : side === "center" ? room / 2 : 0) - origin.x); n.y = r2(box.y - origin.y); }
       return n;
     }
     if (t.cut !== undefined) {
@@ -598,7 +624,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   /** The box of an element that is written as a TEXT, not a frame: it shows its text only, from its own top (beside a float, in
    *  the width that leaves it; not in an auto-layout, where a TEXT has no place of its own). null: it is a frame. */
   const textBox = (el: CapEl, inFlex: boolean): CapRect | null => {
-    if (el.text === null || hasLook(el) || padded(el) || el.media) return null;
+    if (el.text === null || hasLook(el) || padded(el) || el.media || el.arrow) return null;
     const lines = linesBox(el.text, el.rect);
     return lines === el.rect || (!inFlex && el.text.room?.float && lines.y === el.rect.y && lines.h === el.rect.h) ? lines : el.display === "inline" ? el.rect : null;
   };
@@ -730,10 +756,11 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     pagePaths.set(n, at);
     look(n, el, at);
     if (el.media && !el.image) drop("image", at);
+    // (a control's words with more room than its content box are placed by hand: an auto-layout would start them at its padding)
     // the whole document is placed as it lies (its <body>'s own layout is not the page's box)
     const none: ReturnType<typeof layoutOf> = { layout: null, dir: null, reverse: false, grid: false };
     const notes: Note[] = [];
-    let lay: ReturnType<typeof layoutOf> = el.media || (!parent && doc.document) ? none : layoutOf(el, at, notes);
+    let lay: ReturnType<typeof layoutOf> = el.media || (!parent && doc.document) || (el.text?.control && spareOf(el.text, besideArrow(el, contentBox(el))) > 0) ? none : layoutOf(el, at, notes);
     const strokesIn = lay.layout !== null && el.border !== null && el.border.from === "border" && el.border.widths.some((w) => w > 0) && !((el.image && el.image.from === "screenshot") || (el.backgroundImage && el.backgroundImage.from === "screenshot"));
     let self: Parent = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, ""), wrap: lay.layout?.flexWrap === "wrap" } : null };
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at, notes);
@@ -783,7 +810,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.text) {
       // a painted or padded text: its frame, the TEXT inside its content box
       const cb = contentBox(el);
-      const t = textNode(el.text, el.text.control ? cb : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at, row);
+      const t = textNode(el.text, el.text.control ? besideArrow(el, cb) : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at, row);
       kids.push(t);
     } else if (!el.media) {
       for (const c of list) {
@@ -798,6 +825,11 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
         }
       }
       if (lay.grid && lay.layout && lay.layout.flexWrap === "wrap") for (const k of kids) if (k.box && !k.absolute) k.box = { w: f2(k.box.w), h: k.box.h };
+    }
+    if (el.arrow) {
+      const { rect, image } = el.arrow;
+      stats.frames++;
+      kids.push({ name: ARROW, box: { w: r2(rect.w), h: r2(rect.h) }, x: r2(rect.x - el.rect.x), y: r2(rect.y - el.rect.y), ...(self.flex ? { absolute: true as const } : {}), fills: [imagePaint(image, at)] });
     }
     if (kids.length) n.children = kids;
     // an empty, unpainted leaf shows nothing; in an auto-layout parent it still takes its space

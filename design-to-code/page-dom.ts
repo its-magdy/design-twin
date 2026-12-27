@@ -251,6 +251,9 @@ export interface PageRuntime {
   find(path: string): PageElement | null;
   /** a form control's shown string, why its value is not the string shown, or null for any other element */
   controlText(e: PageElement): { text: string } | { why: string } | null;
+  /** the characters `e` draws for a string of its own: `text`, or a dot for each of its letters when it hides them (a
+   *  password field, -webkit-text-security in the style `s` the string is drawn in). A hidden string never leaves the page */
+  asDrawn(e: PageElement, text: string, s: PageStyle): string;
   /** its own direct text nodes, joined as written */
   ownText(el: PageElement): string;
   /** what a style shows of the white space in its text: line breaks, spaces (and tabs) */
@@ -305,6 +308,8 @@ export interface PageWindow {
   /** the element a capture's screenshot is taking alone (probe-capture.ts showAlone): the attribute it is marked by,
    *  the style attribute of every element changed, and the sheet that hides the rest with the roots it was adopted into */
   __dtAlone?: { el: PageElement; mark: string; styles: Array<[PageElement, string | null]>; sheet: PageSheet; roots: Array<{ adoptedStyleSheets: PageSheet[] }> };
+  /** paintArrow's: the style attribute of a <select> as it was (null: none) */
+  __dtArrow?: WeakMap<PageElement, { style: string | null }>;
   __dtHidden?: WeakMap<PageElement, Array<[PageElement, string | null]>>;
   scrollTo(opts: { top: number; left: number; behavior: string }): void;
 }

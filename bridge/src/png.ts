@@ -114,15 +114,15 @@ function chunk(type: string, data: Buffer): Buffer {
   crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
   return Buffer.concat([head, data, crc]);
 }
-/** Encode as RGB8 (alpha dropped — the diff image is opaque), filter 0, deflate level 1. */
-export function encodePng(img: Rgba): Buffer {
+/** Encode as RGB8 (alpha dropped — the diff image is opaque), or with `alpha` as RGBA8; filter 0, deflate level 1. */
+export function encodePng(img: Rgba, alpha = false): Buffer {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(img.w, 0); ihdr.writeUInt32BE(img.h, 4);
-  ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
-  const stride = img.w * 3 + 1, raw = Buffer.alloc(stride * img.h);
+  ihdr[8] = 8; ihdr[9] = alpha ? 6 : 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  const stride = img.w * (alpha ? 4 : 3) + 1, raw = Buffer.alloc(stride * img.h);
   for (let y = 0; y < img.h; y++) {
     let o = y * stride + 1, i = y * img.w * 4;
-    for (let x = 0; x < img.w; x++, i += 4) { raw[o++] = img.data[i] ?? 0; raw[o++] = img.data[i + 1] ?? 0; raw[o++] = img.data[i + 2] ?? 0; }
+    for (let x = 0; x < img.w; x++, i += 4) { raw[o++] = img.data[i] ?? 0; raw[o++] = img.data[i + 1] ?? 0; raw[o++] = img.data[i + 2] ?? 0; if (alpha) raw[o++] = img.data[i + 3] ?? 0; }
   }
   return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0))]);
 }
