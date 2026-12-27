@@ -227,6 +227,7 @@ async function e2e(): Promise<void> {
     ["a box that lost its fill", "boxes", "boxes", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "A box")); if (n) delete n.fills; }, /^background$/],
     ["…its border", "boxes", "boxes", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "A box")); if (n) delete n.strokes; }, /^border-width$/],
     ["…its corners", "boxes", "boxes", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "A box")); if (n) delete n.radius; }, /^border-radius$/],
+    ["a check box without its picture", "controls", "controls", (a) => { const n = a.find((x) => x.name === "input" && x.fills?.some((f) => f.type === "image")); if (!n) throw new Error("no check box in the file"); delete n.fills; }, /^picture$/],
     ["a picture missing from its box", "boxes", "boxes", (a) => { const n = a.find((x) => x.name === "img"); if (n) delete n.fills; }, /^picture$/],
     ["…a drawing", "boxes", "boxes", (a) => { const n = a.find((x) => x.name === "svg"); if (n) delete n.fills; }, /^picture$/],
     ["a screen without a fill", "boxes", "boxes", (a) => { if (a[0]) delete a[0].fills; }, /^background$/],

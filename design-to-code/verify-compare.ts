@@ -1651,7 +1651,7 @@ function comparePaintless(cx: CompareCtx, n: NodeCtx): void {
   const root = spec.nodeId === cx.frameOf(spec).nodeId, seen = normColor(root && isPaintedBy(got.paintedBy) ? got.paintedBy.backgroundColor : got.backgroundColor);
   const add = (field: string, severity: DeltaSeverity, have: JsonValue, note: string): number => cx.push(spec, field, severity, { want: null, got: have, delta: null }, { note, ...matchedByOf(n) });
   cx.fieldsChecked++;
-  if (bare.picture && PICTURE_TAGS.has(n.tagLc)) return void add("picture", "high", `<${n.tagLc}>`, "the page shows a picture here, the layer has none");
+  if (bare.picture && (PICTURE_TAGS.has(n.tagLc) || cx.controls.get(spec.nodeId)?.picture)) return void add("picture", "high", `<${n.tagLc}>`, "the page shows a picture here, the layer has none");
   if (bare.background && seen !== null && seen !== "transparent") add("background", "high", seen, "the page paints this, the layer has no fill");
   const widths = Array.isArray(got.borderWidths) ? got.borderWidths.map((w) => cssPx(w) ?? 0) : [cssPx(got.borderWidth) ?? 0], line = Math.max(...widths);
   if (bare.border && line > TOLERANCE.stroke && normColor(got.borderColor) !== null && normColor(got.borderColor) !== "transparent") {
