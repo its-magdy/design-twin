@@ -1779,10 +1779,12 @@ function withoutHidden(doc, { values: fields, texts }) {
   };
   const word = short.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${short.map(plain2).join("|")})(?![\\p{L}\\p{N}])`, "gu") : null;
   const three = short.filter((t) => t.length === 3), glued = three.length ? new RegExp(`(?<!\\p{N})(?:${three.map(plain2).join("|")})(?!\\p{N})`, "gu") : null;
-  const clean = (raw, log, said_ = false) => {
-    const v = typeof raw === "string" ? word && (log || said_) ? masked(log && glued ? raw.replace(glued, HIDDEN) : raw).replace(word, HIDDEN) : masked(raw) : raw;
-    return typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log, said_)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|domName)$/.test(k))])) : v;
+  const ofFields = (v, log) => log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`);
+  const text = (raw, log, shown) => {
+    const v = ofFields(raw, log);
+    return word && (log || shown) ? masked(log && glued ? v.replace(glued, HIDDEN) : v).replace(word, HIDDEN) : masked(v);
   };
+  const clean = (v, log, shown = false) => typeof v === "string" ? text(v, log, shown) : Array.isArray(v) ? v.map((x) => clean(x, log, shown)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|domName)$/.test(k))])) : v;
   return clean(doc, false);
 }
 async function controlsOf(context, page, items) {

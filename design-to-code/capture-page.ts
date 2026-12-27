@@ -564,7 +564,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       return { widths, color, from, align: align === "outside" || align === "center" ? align : "inside" };
     };
     const runText = (r: WalkRun, parent: WalkEl): CapText => {
-      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
+      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.spread ? { spread: true } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.over ? { over: true } : {}), ...(r.hyphen ? { hyphen: true } : {}), ...(r.letter ? { letter: r.letter } : {}), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
       const m = r.marker;
       const item = m ? parent.children.find((c): c is WalkEl => c.kind === "el" && c.path === m.of) : undefined;
       if (!m || !item) return t;
@@ -587,7 +587,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const approximated = (e.approximated ?? []).filter((a) => (/^border-/.test(a) ? border !== null && border.from === "border" && look?.width === undefined : a !== "fieldset-legend" || border !== null));
       const el: CapEl = {
         kind: "el", path: e.path, tag: e.tag, name: e.name, rect: e.rect,
-        display: e.display, position: e.position, zIndex: e.zIndex,
+        display: e.display, position: e.position, zIndex: e.zIndex, ...(e.float ? { float: true } : {}), ...(e.lifted ? { lifted: true } : {}), ...(e.sticking ? { sticking: e.sticking } : {}),
         flexDirection: e.flexDirection, flexWrap: e.flexWrap, justifyContent: e.justifyContent, alignItems: e.alignItems, alignSelf: e.alignSelf, flexGrow: e.flexGrow, order: e.order,
         gridColumns: e.gridColumns, gridRows: e.gridRows, gridPlaced: e.gridPlaced, rowGap: e.rowGap, columnGap: e.columnGap,
         padding: sides(s.padding),
@@ -621,7 +621,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (e.text) {
         // the walk's drawn characters when part of the content is not drawn (the measured text counts it), else the measured text
         const text = e.text.drawn ?? str(s.text);
-        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}) };
+        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}) };
         if (!el.text.text) el.text = null;
       }
       const words = wordsOf.get(e.path);
