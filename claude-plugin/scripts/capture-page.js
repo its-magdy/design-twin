@@ -1490,7 +1490,7 @@ function walkCapture(input) {
         const box = rangeBox(nodes, cs, start);
         if (box) {
           const cutAt = cutAfter(e);
-          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null) : { rect: box.rect, room: void 0 };
+          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null) : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(e, nodes, cs, box.rect) : null };
           el.text = { rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...stylesOf(e, nodes, cs, drawn === null ? null : start, null, shown), ...drawn !== null ? { drawn } : {}, ...cutAt !== null ? { cut: cutAt } : {} };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
@@ -1671,6 +1671,12 @@ function walkCapture(input) {
     const room = roomOf(e, nodes, drawn, before);
     return room && lines.less > room.w - 0.5 ? { rect: drawn, room } : { rect };
   };
+  const besideFloat = (e, nodes, style, rect) => {
+    const align = style.getPropertyValue("text-align").trim();
+    if (!/center|right|end/.test(align) && !(align === "start" && style.getPropertyValue("direction").trim() === "rtl")) return null;
+    const room = roomOf(e, nodes, rect, null);
+    return room?.float ? room : null;
+  };
   const everything = (root2) => Array.from(root2.querySelectorAll("*")).flatMap((e) => e.shadowRoot ? [e, ...everything(e.shadowRoot)] : [e]);
   const taken = /* @__PURE__ */ new Map();
   const marginBox = (el) => {
@@ -1705,8 +1711,8 @@ function walkCapture(input) {
     const rest = r.width - bl - br - b.clientWidth, bar = rest > 1 ? rest : 0;
     if (rest < -1 || bar && !/auto|scroll/.test(get("overflow-y"))) return null;
     let left = r.left + scrollX + bl + px(s, "padding-left") + (rtl ? bar : 0), right = r.right + scrollX - br - px(s, "padding-right") - (rtl ? 0 : bar);
-    const end = rect.x + rect.w;
-    let known2 = true;
+    const end = rect.x + rect.w, from0 = left, to0 = right;
+    let known2 = true, float = false;
     const beside = (el, gap, everyLine) => {
       const o = marginBox(el);
       if (!o || !everyLine && (o.top >= rect.y + rect.h - 0.5 || o.bottom <= rect.y + 0.5)) return;
@@ -1761,6 +1767,7 @@ function walkCapture(input) {
       const first = pseudo === "::before" !== rtl !== (across && /reverse/.test(get("flex-direction")));
       if (across || grid ? first : /left|inline-start/.test(side)) left = Math.max(left, rect.x);
       else if (across || grid || side !== "none") right = Math.min(right, end);
+      if (!flex && !grid && !/^(none|)$/.test(side)) float = true;
     }
     if (!flex && !grid) {
       floats = floats || everything(document).filter((f) => {
@@ -1769,7 +1776,10 @@ function walkCapture(input) {
       });
       for (const f of floats) {
         const o = marginBox(f);
-        if (o && o.top < rect.y + rect.h && o.bottom > rect.y && !f.contains(e)) beside(f, 0, false);
+        if (o && o.top < rect.y + rect.h && o.bottom > rect.y && !f.contains(e)) {
+          beside(f, 0, false);
+          if (o.right > from0 && o.left < to0) float = true;
+        }
       }
     }
     if (before) {
@@ -1777,7 +1787,7 @@ function walkCapture(input) {
       if (rtl) right = Math.min(right, end + Math.max(0, right - Math.max(end, ...line.map((o) => o.x + o.w))));
       else left = Math.max(left, rect.x - Math.max(0, Math.min(rect.x, ...line.map((o) => o.x)) - left));
     }
-    return known2 && rect.x >= left - 1 && end <= right + 1 ? { x: r22(left), w: r22(right - left) } : null;
+    return known2 && rect.x >= left - 1 && end <= right + 1 ? { x: r22(left), w: r22(right - left), ...float ? { float: true } : {} } : null;
   };
   const kids = (e, into) => {
     let run = [];
@@ -6421,7 +6431,7 @@ function captureSpec(doc) {
     return lh !== null && lh > 0 ? { x: c.rect.x, y: c.rect.y - (lh * lines - c.rect.h) / 2, w: c.rect.w, h: lh * lines } : c.rect;
   };
   const roomy = (t, r) => {
-    if (!t.room || t.lines < 2 || t.unwrapped || t.cut !== void 0) return r;
+    if (!t.room || t.cut !== void 0 || !t.room.float && (t.lines < 2 || t.unwrapped)) return r;
     const left = Math.max(0, r.x - t.room.x), right = Math.max(0, t.room.x + t.room.w - r.x - r.w), align = alignOf(t.font);
     if (align === "center") {
       const side = Math.min(left, right);
@@ -6435,7 +6445,8 @@ function captureSpec(doc) {
     const down = Math.abs(box.h - lines.h) > 1.5 && Math.abs(lines.y - box.y) > 1.5;
     const align = t.lines > 1 && t.cut === void 0 ? alignOf(t.font) : null;
     const off = align === null ? 0 : align === "center" ? lines.x + lines.w / 2 - box.x - box.w / 2 : align === "right" ? lines.x + lines.w - box.x - box.w : lines.x - box.x;
-    const across = Math.abs(off) > 1.5 && lines.w < box.w - 1.5;
+    const floated = t.room?.float === true && t.cut === void 0 && (t.room.x > box.x + 0.5 || t.room.x + t.room.w < box.x + box.w - 0.5);
+    const across = floated || Math.abs(off) > 1.5 && lines.w < box.w - 1.5;
     if (!down && !across) return box;
     const wide = across ? roomy(t, lines) : box;
     return { x: wide.x, y: down ? lines.y : box.y, w: across ? Math.max(Math.ceil(lines.w), wide.w) : box.w, h: down ? lines.h : box.h };

@@ -533,6 +533,32 @@ async function cases(browser: Browser): Promise<void> {
         ["in a flex column", "display:flex;flex-direction:column;align-items:center", fixed + T, 0, 300],
         ["in a grid's column", "display:grid;grid-template-columns:20px 1fr 50px;column-gap:10px", `${fixed}${T}<b>E</b>`, 30, 210],
       ];
+      // an element of its own beside a float: its box runs on under the float, its lines do not (#502)
+      const p = (style = "", html = T, cls = ""): string => `<p class="${cls}" style="margin:0;${style}">${html}</p>`;
+      const pseudo = `<style>.pf::before{content:"";float:right;width:60px;height:900px}.cf::after{content:"";display:table;clear:both}.aw::after{content:"x"}</style>`;
+      rows.push(
+        ["a paragraph beside a float at the right", "", float("right") + p(), 0, 235],
+        ["…justified", "", float("right") + p("text-align:justify"), 0, 235],
+        ["…centred", "", float("right") + p("text-align:center"), 0, 235],
+        ["…at the right", "", float("right") + p("text-align:right"), 0, 235],
+        ["…all of it in a bold child", "", float("right") + p("", `<b>${T}</b>`), 0, 235],
+        ["…padded and painted", "", float("right") + p("padding:0 10px;background:#eee"), 10, 225],
+        ["…with a clearfix", "", float("right") + pseudo + p("", T, "cf"), 0, 235],
+        ["a paragraph beside a float at the left", "", float("left") + p(), 65, 235],
+        ["…at the right", "", float("left") + p("text-align:right"), 65, 235],
+        ["…right to left", "", float("left") + p("direction:rtl"), 65, 235],
+        ["a centred paragraph between two floats of one width", "", float("left") + float("right") + p("text-align:center"), 65, 170],
+        // the opposite: no float beside it, or beside some of its lines only
+        ["a paragraph with no float", "", p(), 0, 300],
+        ["…with a clearfix", "", pseudo + p("", T, "cf"), 0, 300],
+        ["…with words of a pseudo-element", "", pseudo + p("", T, "aw"), 0, 300],
+        ["…below one", "", float("right", 60, 20) + `<div style="clear:both">Next</div>` + p(), 0, 300],
+        ["a paragraph that goes on below a float at the right", "", float("right", 60, 30) + p(), 0, 300],
+        ["…at the left", "", float("left", 60, 30) + p(), 0, 300],
+        ["a paragraph that is a flex row, beside a float", "", float("right") + p("display:flex"), 0, 235],
+        ["a paragraph in a flex row, one item a float by its style", "display:flex", `<div style="float:right;flex:none;width:60px;height:9px"></div>` + p(), 60, 240],
+        ["a paragraph in a grid's column, one item a float by its style", "display:grid;grid-template-columns:200px 100px", p() + `<div style="float:right;width:60px;height:9px"></div>`, 0, 200],
+      );
       const sections = rows.map(([, style, html], i) => `<section style="position:absolute;left:0;top:${i * 1000}px;width:300px;${style}">${html}</section>`).join("");
       const r = await capture(sections);
       for (const [i, [what, , , x, w]] of rows.entries()) {
@@ -542,6 +568,25 @@ async function cases(browser: Browser): Promise<void> {
         // a child of an auto-layout has no x of its own
         check(`${what} (${JSON.stringify([g?.x, g?.n.box?.w, g?.n.autoResize])})`, mine.length === 1 && g?.n.autoResize === "height" && near(g.n.box?.w, w, 0.6) && (g.x === null || near(g.x, x, 0.6)));
       }
+      // one line that text-align places: beside a float it is not where it is in the paragraph's box. [what, its content, x, width]
+      const lone: Array<[string, string, number, number]> = [
+        ["at the right, beside a float there", float("right") + p("text-align:right", "One line"), 0, 235],
+        ["centred", float("right") + p("text-align:center", "One line"), 0, 235],
+        ["right to left", float("right") + p("direction:rtl", "One line"), 0, 235],
+        ["at the right, beside a float at the left", float("left") + p("text-align:right", "One line"), 65, 235],
+        ["at the right, no float", p("text-align:right", "One line"), 0, 300],
+        ["centred, no float", p("text-align:center", "One line"), 0, 300],
+      ];
+      const ones = await capture(lone.map(([, html], i) => `<section style="position:absolute;left:0;top:${i * 1000}px;width:300px">${html}</section>`).join(""));
+      for (const [i, [what, , x, w]] of lone.entries()) {
+        const g = all(ones).find((q) => q.n.text === "One line" && within(q, i));
+        check(`one line ${what} (${JSON.stringify([g?.x, g?.n.box?.w])})`, near(g?.x ?? undefined, x, 0.6) && near(g?.n.box?.w, w, 0.6));
+      }
+      const left = await capture(`<section style="width:300px">${float("right")}${p("", "One line")}${p("", "Two<br>lines")}</section>`);
+      check("one line at the left beside a float hugs; lines of its own breaks keep the paragraph's box", text(left, "One line")?.n.autoResize === "width_and_height" && near(text(left, "Two\nlines")?.n.box?.w, 300, 0.6));
+      // its own pseudo-element's float cannot be measured: the box is its widest line's, and never covers the float
+      const own = all(await capture(`<section style="width:300px">${pseudo}${p("", T, "pf")}</section>`)).find((q) => q.n.text === T)?.n.box?.w ?? 999;
+      check(`a paragraph beside its own pseudo-element's float (${own})`, own <= 240.6 && own > 150);
       // nothing in these texts, or far from them, takes the room away
       const plain: Array<[string, string, string]> = [
         ["words in inline code with padding, in brackets", "", "word (<code style=\"padding:2px 5px\">code</code>) more ".repeat(20)],
