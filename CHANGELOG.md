@@ -334,8 +334,8 @@ list of merged PRs.
     width, so its lines break at the same words and none runs over the float. That holds for a float in the middle of the
     words, inside a link, moved by `position` or a transform, with a `shape-outside`, or made by `::before`; and for a drop
     cap made with `::first-letter`, which was lost. List markers stand beside the float too. The report counts what Figma
-    cannot show: a justified line that ends the part beside a float (`justified-line`), a float in columns (`float-text`),
-    and an order of layers Figma does not have (`float-order`).
+    cannot show: a justified line that ends the part beside a float (`justified-line`), a hyphen the page puts in there
+    (`hyphen`), a float in columns or turned (`float-text`), and an order of layers Figma does not have (`float-order`).
   - A tab in preformatted text beside an icon or a float is as many spaces as fit in it on the page. It got too many.
   - Bold, slanted, underlined, coloured, bigger or smaller words inside a text keep their style in Figma. They came out in
     the style of the text around them, and beside a block or an icon the report did not say so. Words around a long bold

@@ -117,6 +117,18 @@ const cases: Array<[string, string]> = [
   ["faded float", float("right", 60, 60, "opacity:.5") + p(bg)],
   ["one wide word a line", float("left", 200, 45) + p("", "Extraordinary incomprehensible " + T)],
   ["float then painted box holding a painted box", float("left", 60, 70) + `<div style="background:#fef3c7;padding:4px"><div style="background:#fecaca">${T}</div></div>`],
+  ["words the page hyphenates", `<div lang="en">${float("right", 60, 50)}${p("hyphens:auto", "Incomprehensibilities of extraordinary misunderstandings and counterrevolutionaries everywhere all the time")}</div>`],
+  ["…at a soft hyphen", float("right", 60, 15) + p("", "Some words that are ex&shy;traor&shy;di&shy;nary and incom&shy;pre&shy;hen&shy;si&shy;ble to every&shy;one")],
+  ["a float that sticks out of a faded box", `<div style="opacity:.99">${float("right", 60, 70)}Short</div>` + p("background:#fef3c7")],
+  ["…of a transformed one in a section", `<section><div style="transform:translateZ(0)">${float("right", 60, 70)}Short</div></section>` + p("background:#fef3c7")],
+  ["a drop cap taller than its paragraph", p("", "Short one.", "cap") + p()],
+  ["…the next one painted", p("", "Short one.", "cap") + p("background:#fef3c7")],
+  ["a drop cap by a rule on the box around", `<div class="cap">${p()}${p("", S)}</div>`],
+  ["a painted drop cap", `<style>.pc::first-letter{float:left;font-size:40px;line-height:44px;background:#1e293b;color:#fff;padding:0 6px;margin-right:6px;border:2px solid #dc2626}</style>` + p("", T, "pc")],
+  ["markers over a float, the list painted", float("left", 60, 70) + `<ul style="margin:0;background:#dcfce7"><li>One<li>Two</ul>`],
+  ["…one item painted", float("left", 60, 70) + `<ol style="margin:0"><li>One<li style="background:#dcfce7">Two<li>Three</ol>`],
+  ["words over a float with a negative margin", float("left", 60, 60, "margin-right:-30px") + p()],
+  ["negative top margin over words, float after", p("", S) + float("left", 60, 40, "margin-top:-12px") + p()],
   ["no float", p()], ["no float, painted", p(bg) + p("", S)],
   ["flex, no float", `<div style="display:flex;gap:10px">${p("flex:1")}<b>End</b></div>`],
 ];
@@ -255,6 +267,15 @@ async function run(browser: Browser): Promise<void> {
       check(`a justified line that ends the text beside a float is counted (${JSON.stringify(justified.stats.approximated)})`, justified.stats.approximated["justified-line"]?.count === 1 && all.stats.approximated["justified-line"] === undefined);
       const columns = await alone(`<div style="columns:2">${float("left", 40, 30)}${T}</div>`);
       check(`…and so is a text beside a float in columns (${JSON.stringify(columns.stats.approximated)})`, columns.stats.approximated["float-text"]?.count === 1);
+      for (const [kind, what, html] of [
+        ["float-order", "words over a float, in a paragraph whose background is under it", float("left", 60, 60, "margin-right:-30px") + p("background:#fef3c7")],
+        ["float-text", "a text beside a turned float", float("right", 60, 50, "rotate:10deg") + p()],
+        ["float-text", "a vertical text beside a float", `<div style="writing-mode:vertical-rl;height:200px">${float("left", 40, 30)}${T}</div>`],
+        ["hyphen", "a hyphen the page puts in where the text beside a float ends", float("right", 60, 15) + p("", `Some words that are ${"ex&shy;traor&shy;di&shy;nary".repeat(3)} and ${T}`)],
+      ] as const) {
+        const got = (await alone(html)).stats.approximated;
+        check(`…${what}: ${kind} (${JSON.stringify(got)})`, (got[kind]?.count ?? 0) >= 1);
+      }
       const none = await alone(float("right", 61, 50) + p("background:#fef3c7"));
       check("…while one that is as on the page is not", Object.keys(none.stats.approximated).length === 0);
     }
