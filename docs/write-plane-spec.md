@@ -836,6 +836,16 @@ screens.
       (`probe-fonts.ts`, the capture's own reading): a CSS family the browser lacks is drawn with another, the capture
       writes that one, and the page shows it (Arial drawn as Liberation Sans on Linux). A design→code check grades all
       three as before.
+    - **A form control is the element its frame was made from** (#522). In a design→code verify a frame's id on an
+      `<input>`, `<select>` or `<textarea>` is a tag that slipped inside the field, so its box and paint are not graded. In a
+      capture they are the frame's own, and the one text in the frame is what the control shows: its value, else its
+      placeholder. With `--tags` the probe reads the controls (`probe-control.ts`) and writes them as the measured file's
+      `controls`; only then does the compare grade them. A control's words are in no text node, so their place and width are
+      worked out with a canvas in the control's font. Where the browser keeps room of its own, cuts the words off or wraps
+      them, the measurement says how far off it can be: within that, the value is listed as unverifiable, beyond it, it is
+      a difference. What the capture cannot write (a password's dots, a list box's options, the browser's own label) is not
+      measured, so no pass; a select's arrow and a check box's picture are unverifiable. `--expect --capture` takes no text
+      for a placeholder by its name: a captured text is named by its words.
     - **One command**, after the written root is read to disk (`figma_export_url {url: "<root id>", writeToDisk:
       true}`, whose index names the screen file): `capture-page --verify <export>`. It finds the capture by the root's
       name (`<name> @<width>`; `--name` and `--width` when renamed, `--url` when the page has moved), writes the tags
