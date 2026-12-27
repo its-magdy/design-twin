@@ -83,8 +83,9 @@ export function partsOf(run: WalkRun, own: TextPart & { path?: string }): Array<
   return st.parts.filter((p) => p.text.trim() !== "").map((p) => {
     const f = p.font === undefined ? undefined : st.fonts[p.font];
     if (!f) return { ...own, text: p.text };
-    // (a floating first letter is styled by a rule, no element: `paths` is empty, and its font is the one it asks for)
-    const at = f.paths[0];
+    // (a floating first letter is styled by a rule, no element: `paths` is empty. In its element's font it is drawn as that is;
+    // in one of its own, by the font it asks for, as the capture writes it)
+    const at = f.paths[0] ?? (f.face ? undefined : own.path);
     return { text: p.text, color: f.color, size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, letterSpacing: f.letterSpacing, ...(f.lineHeight !== null ? { lineHeight: f.lineHeight } : {}), case: caseOf(f.transform), ...(at !== undefined ? { path: at } : {}) };
   });
 }

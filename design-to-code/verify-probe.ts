@@ -1003,8 +1003,10 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       });
       // each part of a text by the font its own characters are drawn in, as the capture wrote it; a text's is its first part's
       const partsOf = texts.flatMap((t) => t.node.styles?.parts ?? []), own = await ownFamilies(page.context(), page, new Map(partsOf.flatMap((p) => (p.path !== undefined ? [[p.path, { paths: [p.path], words: true }] as const] : []))));
+      // (an element all of whose characters are a first letter has none of its own to ask: then the element's, as the capture)
+      const around = await renderedFamilies(page.context(), page, [...new Set(partsOf.flatMap((p) => (p.path !== undefined && !own.has(p.path) ? [p.path] : [])))]);
       for (const p of partsOf) {
-        const d = p.path !== undefined ? own.get(p.path) : undefined, face = d && faceStyle(d.face);
+        const d = p.path !== undefined ? own.get(p.path) ?? around.get(p.path) : undefined, face = d && faceStyle(d.face);
         if (d && face) Object.assign(p, { family: d.family, weight: drawnWeight(face.weight, p.weight ?? 400), italic: p.italic === true || face.italic });
       }
       const drawn = await renderedFamilies(page.context(), page, [...new Set(texts.filter((t) => !t.node.styles?.parts).map((t) => t.path))]);

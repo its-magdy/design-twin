@@ -57,8 +57,8 @@ const cases: Record<string, Case> = {
   nobg: { css: "body{background:none}", body: "<p>No background</p>" },
   dark: { css: ":root{color-scheme:dark}body{background:none;color:#ffffff}", body: "<p>Dark page</p>" },
   boxes: { body: `<div style="background:#dbeafe;border:2px solid #1d4ed8;border-radius:8px;padding:8px">A box</div><div>Plain words</div><img src="${PNG}" width="40" height="40" alt="">${ICON}<p>All <span>in one</span> style</p><button style="padding:8px;background:#e5e7eb;border:0;font:14px/20px Arial">Save <span>all</span> now</button><p>Wide <span style="letter-spacing:3px;text-transform:uppercase">label</span> here</p>` },
-  // #540: a paragraph a float divides, a first letter that floats, one on a box of its own
-  floats: { css: ".cap::first-letter{float:left;font-size:58px;line-height:48px;margin-right:6px;color:#b91c1c}.box::first-letter{float:left;font-size:40px;line-height:44px;padding:0 8px;margin-right:8px;background:#111827;color:#ffffff}li{list-style:none}",
+  // #540: a paragraph a float divides, a first letter that floats, one on a box of its own (in a font the browser lacks: the one drawn counts)
+  floats: { css: ".cap,.box{font-family:'Missing Sans',Arial}.cap::first-letter{float:left;font-size:58px;line-height:48px;margin-right:6px;color:#b91c1c}.box::first-letter{float:left;font-size:40px;line-height:44px;padding:0 8px;margin-right:8px;background:#111827;color:#ffffff}li{list-style:none}",
     body: `<div style="width:300px"><div style="float:right;width:61px;height:30px;background:#c7d2fe"></div><p>${FLOATED}</p></div><p class="box">Boxed letters are drawn on a background of their own.</p><ul><li class="cap">W</li></ul>` },
   // what Figma draws in another width than the browser: a text it cuts off, an emoji
   cut: { body: `<p style="width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${LONG}</p><p>Emoji \u{1f600} in words \u{1f389}</p>` },

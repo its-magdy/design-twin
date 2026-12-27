@@ -4964,7 +4964,7 @@ function partsOf(run, own) {
   return st.parts.filter((p) => p.text.trim() !== "").map((p) => {
     const f = p.font === void 0 ? void 0 : st.fonts[p.font];
     if (!f) return { ...own, text: p.text };
-    const at = f.paths[0];
+    const at = f.paths[0] ?? (f.face ? void 0 : own.path);
     return { text: p.text, color: f.color, size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, letterSpacing: f.letterSpacing, ...f.lineHeight !== null ? { lineHeight: f.lineHeight } : {}, case: caseOf(f.transform), ...at !== void 0 ? { path: at } : {} };
   });
 }
@@ -11887,8 +11887,9 @@ async function pass(page, log, o) {
         return spec.type === "TEXT" && isMatch(m) && node && node.styles && typeof node.styles.fontFamily === "string" ? [{ node, path: m.path }] : [];
       });
       const partsOf2 = texts2.flatMap((t) => t.node.styles?.parts ?? []), own = await ownFamilies(page.context(), page, new Map(partsOf2.flatMap((p) => p.path !== void 0 ? [[p.path, { paths: [p.path], words: true }]] : [])));
+      const around = await renderedFamilies(page.context(), page, [...new Set(partsOf2.flatMap((p) => p.path !== void 0 && !own.has(p.path) ? [p.path] : []))]);
       for (const p of partsOf2) {
-        const d = p.path !== void 0 ? own.get(p.path) : void 0, face = d && faceStyle(d.face);
+        const d = p.path !== void 0 ? own.get(p.path) ?? around.get(p.path) : void 0, face = d && faceStyle(d.face);
         if (d && face) Object.assign(p, { family: d.family, weight: drawnWeight(face.weight, p.weight ?? 400), italic: p.italic === true || face.italic });
       }
       const drawn = await renderedFamilies(page.context(), page, [...new Set(texts2.filter((t) => !t.node.styles?.parts).map((t) => t.path))]);
