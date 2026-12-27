@@ -533,7 +533,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       // (one may be out of view in a scrolled box, where another of its kind is not; not tried for ever)
       if (!shape && Date.now() >= arrowsEnd) unreadArrows++;
       else if (!shape && (missed.get(kind) ?? 0) < 3) {
-        const read = await readArrow(context, page, e.path, async (p) => await within(p, deadline, `reading the arrow of a <select> (${o.timeout} ms)`)).catch((err: unknown) => { if (err instanceof CaptureError) throw err; return null; });
+        const read = await readArrow(context, page, { path: e.path, handle: e.tag === "textarea" }, async (p) => await within(p, deadline, `reading the arrow of a <select> (${o.timeout} ms)`)).catch((err: unknown) => { if (err instanceof CaptureError) throw err; return null; });
         if (read) { if (!read.cut) arrows.set(kind, read); shape = read; } else missed.set(kind, (missed.get(kind) ?? 0) + 1);
       }
       const png = shape && arrowPng(shape, color), k = png && images.made(png);
@@ -612,7 +612,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       }
       const words = wordsOf.get(e.path);
       if (e.control && e.control.text) el.text = { kind: "text", text: e.control.multiline ? e.control.text.replace(/\r\n?/g, "\n") : e.control.text.replace(/\s+/g, " ").trim(), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(words ? { words } : {}) };
-      if (e.arrow !== undefined) { const arrow = await arrowOf(e, str(s.color)); if (arrow) el.arrow = arrow; else el.dropped.push("select-arrow"); }
+      if (e.arrow !== undefined) { const arrow = await arrowOf(e, str(s.color)); if (arrow) el.arrow = arrow; else el.dropped.push(e.tag === "textarea" ? "resize-handle" : "select-arrow"); }
       // what the element draws itself: an <img> as the page loaded it (else a screenshot), anything else a screenshot
       if (e.media) {
         let k: Kept | null = null, from: CapImage["from"] = "source";
@@ -649,7 +649,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       return el;
     };
     const root = await convert(walked.root, true);
-    if (unreadArrows) notes.push(`${unreadArrows} <select> arrow(s) were not read, to keep within --timeout: counted as dropped (a longer --timeout reads them)`);
+    if (unreadArrows) notes.push(`${unreadArrows} arrow(s) of a <select> or resize handle(s) of a <textarea> were not read, to keep within --timeout: counted as dropped (a longer --timeout reads them)`);
     // a read that ran past --timeout is refused, whatever it collected on the way
     const late = pastDeadline(deadline, `reading the page at ${width} px (${o.timeout} ms)`);
     if (late) throw late;
@@ -848,7 +848,7 @@ export async function main(argv: string[]): Promise<number> {
     })),
     candidatesNote: "a candidate is a part repeated with no component: send its specFile as figma_write {op:\"createTree\", treeFile} to make it a component. That does not replace its occurrences in the screen: map the new component to its code component (design/codeconnect.local.json), then capture again",
     images: [...imageFiles],
-    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters, and a button label or a select's arrow that could not be read: not captured (CSS shadows are not mapped to effects yet)",
+    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters, and a button label, a select's arrow or a textarea's resize handle that could not be read: not captured (CSS shadows are not mapped to effects yet)",
     ops,
   };
   writeFileAtomic(fileOf(reportRel), JSON.stringify(report, null, 2) + "\n");

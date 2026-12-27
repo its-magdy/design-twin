@@ -116,7 +116,7 @@ export interface WalkEl {
   /** a submit or reset button without a value: its words are the browser's own, which the page cannot read (probe-control.ts
    *  nativeLabels) */
   ownLabel?: true;
-  /** a <select> the browser draws an arrow on: what the arrow's shape and place depend on, one string (capture-control.ts) */
+  /** a <select> the browser draws an arrow on, a <textarea> with a resize handle: what its shape and place depend on, one string (capture-control.ts) */
   arrow?: string;
   media: WalkMedia | null;
   /** an image's source (currentSrc), a video's poster */
@@ -785,6 +785,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
       if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
         const r = e.getBoundingClientRect(), sides = ["top", "right", "bottom", "left"];
         arrow = [r2(r.width), r2(r.height), e.currentCSSZoom || 1, ...["appearance", "direction", "writing-mode", "font-size", "background-color", "background-image", "transform"].map(get), ...sides.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`, `padding-${s}`].map(get))].join("|");
+      }
+      if (tag === "textarea" && get("resize") !== "none") {
+        const r = e.getBoundingClientRect();
+        arrow = ["resize", r2(r.width), r2(r.height), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
       }
     } else if (tag === "option" && listBoxOf(e)) {
       const label = dt.asDrawn(e, e.label ?? e.text ?? "", cs);
@@ -1554,9 +1558,9 @@ export function lookKey(tag: string): string | null {
 }
 
 /** In the page: paint a <select>'s own words in nothing and its arrow in `color` (null: put its style back), for the two
- *  pictures its arrow is read from (capture-control.ts). Its box on the page and the zoom it is drawn at; null when it is
+ *  pictures its arrow is read from (capture-control.ts); of a <textarea> (`handle`) all that lies under its handle. Its box on the page and the zoom it is drawn at; null when it is
  *  gone. SELF-CONTAINED. */
-export function paintArrow(arg: { path: string; color: string | null }): { x: number; y: number; w: number; h: number; borders: number[]; zoom: number; cut: boolean } | null {
+export function paintArrow(arg: { path: string; color: string | null; handle?: boolean }): { x: number; y: number; w: number; h: number; borders: number[]; zoom: number; cut: boolean } | null {
   const el = window.__dt.find(arg.path);
   if (!el) return null;
   const kept = window.__dtArrow || (window.__dtArrow = new WeakMap());
@@ -1569,6 +1573,7 @@ export function paintArrow(arg: { path: string; color: string | null }): { x: nu
   if (!was) kept.set(el, { style: el.getAttribute("style") });
   const set: Record<string, string> = { transition: "none", animation: "none", filter: "none", opacity: "1", "text-shadow": "none", "-webkit-text-fill-color": "transparent", "-webkit-text-stroke-color": "transparent", "text-decoration-color": "transparent", color: arg.color };
   for (const [k, v] of Object.entries(set)) el.style.setProperty(k, v, "important");
+  if (arg.handle) for (const [k, v] of [["background", arg.color], ["border-color", arg.color], ["box-shadow", "none"], ["border-radius", "0"]] as const) el.style.setProperty(k, v, "important");
   el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   const r = el.getBoundingClientRect(), s = getComputedStyle(el), zoom = el.currentCSSZoom || 1;
   // something around it can cut its arrow off

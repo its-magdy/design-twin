@@ -446,6 +446,7 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
 function collectCandidates(input) {
   const dt = window.__dt;
   dt.calm(true);
+  dt.maskedText();
   const SKIP = /* @__PURE__ */ new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
   const norm = (s) => (s || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
   const pageRect = (r) => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -701,6 +702,7 @@ function collectCandidates(input) {
 function measureElements(input) {
   const dt = window.__dt;
   dt.calm(true);
+  dt.maskedText();
   const px = (v) => {
     const n = parseFloat(v);
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
@@ -1498,6 +1500,7 @@ function readFades(input) {
   });
 }
 function declaredFonts(paths) {
+  window.__dt.maskedText();
   const out = [];
   if (document.fonts) document.fonts.forEach((f) => {
     out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style });
@@ -1670,8 +1673,72 @@ async function nativeLabels(context, page, paths) {
   }
   return out;
 }
+async function controlWords(context, page, paths) {
+  const out = /* @__PURE__ */ new Map();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  const read2 = `function (...texts) {
+    const at = (r) => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
+    const rects = [], shown = [];
+    for (const t of texts) {
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      const own = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+      if (own.length) { shown.push(t); rects.push(...own); }
+    }
+    if (!shown.length) return null;
+    const x = Math.min(...rects.map((r) => r.left)), y = Math.min(...rects.map((r) => r.top)), right = Math.max(...rects.map((r) => r.right)), bottom = Math.max(...rects.map((r) => r.bottom));
+    const tops = [];
+    for (const r of rects) if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, r.height / 2))) tops.push(r.top);
+    const up = shown[0].parentElement, box = up && up.getClientRects().length ? up.getBoundingClientRect() : null;
+    return { x: x + scrollX, y: y + scrollY, w: right - x, h: bottom - y, lines: tops.length, first: texts.indexOf(shown[0]), ...(box ? { inner: at(box) } : {}) };
+  }`;
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    await s.send("DOM.getDocument", { depth: 0 });
+    const one = async (path18) => {
+      const { result } = await s.send("Runtime.evaluate", { expression: `window.__dt.find(${JSON.stringify(path18)})` });
+      if (!result.objectId) return;
+      const { node } = await s.send("DOM.describeNode", { objectId: result.objectId, depth: -1, pierce: true });
+      const tree = node.shadowRoots?.find((r) => r.shadowRootType === "user-agent");
+      if (!tree) return;
+      const texts = [];
+      const look = (n) => {
+        for (const c of n.children ?? []) if (c.nodeType === 3) texts.push(c.backendNodeId);
+        else look(c);
+      };
+      look(tree);
+      if (!texts.length || texts.length > 2e3) return;
+      const objects = await Promise.all(texts.map(async (backendNodeId) => (await s.send("DOM.resolveNode", { backendNodeId })).object.objectId));
+      const got = await s.send("Runtime.callFunctionOn", { objectId: result.objectId, functionDeclaration: read2, arguments: objects.map((objectId) => ({ ...objectId ? { objectId } : {} })), returnByValue: true });
+      const v = got.result.value;
+      if (!v) return;
+      const { first, ...words } = v;
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [texts[first] ?? 0] });
+      const nodeId = nodeIds[0], fonts = nodeId ? (await s.send("CSS.getPlatformFontsForNode", { nodeId })).fonts : [];
+      const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+      out.set(path18, { ...words, ...best?.familyName ? { font: { family: best.familyName, face: best.postScriptName } } : {} });
+    };
+    await Promise.all(paths.map(async (p) => {
+      try {
+        await one(p);
+      } catch {
+      }
+    }));
+  } finally {
+    await s.detach().catch(() => void 0);
+  }
+  return out;
+}
 function hiddenValues() {
-  const out = /* @__PURE__ */ new Set();
+  const out = /* @__PURE__ */ new Set(), texts = /* @__PURE__ */ new Set(), whole = /* @__PURE__ */ new Map();
+  for (const m of window.__dt.maskedText()) {
+    texts.add(m.secret.trim().replace(/\s+/g, " "));
+    for (let e = m.of; e && getComputedStyle(e).getPropertyValue("-webkit-text-security").trim() !== "none"; e = e.parentElement) whole.set(e, (whole.get(e) ?? "") + m.secret);
+  }
+  for (const t of whole.values()) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
+  texts.delete("");
   const look = (root) => {
     for (const e of Array.from(root.querySelectorAll("*"))) {
       if (e.shadowRoot) look(e.shadowRoot);
@@ -1681,9 +1748,10 @@ function hiddenValues() {
     }
   };
   look(document);
-  return [...out];
+  return { values: [...out], texts: [...texts] };
 }
-function withoutHidden(doc, values) {
+function withoutHidden(doc, { values: fields, texts }) {
+  const values = [.../* @__PURE__ */ new Set([...fields, ...texts])];
   if (!values.length) return doc;
   const inUrl = (v) => {
     try {
@@ -1693,18 +1761,28 @@ function withoutHidden(doc, values) {
     }
   };
   const HIDDEN = "\u2022\u2022\u2022", plain2 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), inUrl(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))].filter((v) => v !== "").sort((a, b) => b.length - a.length), any = forms.map(plain2).join("|");
+  const formsOf = (all) => [...new Set(all.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), inUrl(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))].filter((v) => v !== "").sort((a, b) => b.length - a.length), forms = formsOf(values), any = forms.map(plain2).join("|");
   const quoted = new RegExp(`(=\\s*(["']?))(?:${any})(?=\\2(?:[\\]\\s/>]|$))`, "g"), read2 = new RegExp(`(: (["']?))(?:${any})(?=\\2[ \\t]*$)`, "gm");
   const loose = forms.filter((v) => v.length > 3), said = loose.length ? new RegExp(loose.map(plain2).join("|"), "g") : null;
-  const clean = (v, log) => typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors")])) : v;
+  const long = formsOf(texts.filter((t) => t.length > 3)), part = long.length ? new RegExp(long.map(plain2).join("|"), "g") : null;
+  const short = texts.filter((t) => t.length <= 3), name = short.length ? new RegExp(`(["'])(?:${short.map(plain2).join("|")})\\1`, "g") : null;
+  const masked = (s) => {
+    const t = part ? s.replace(part, HIDDEN) : s;
+    return name ? t.replace(name, `$1${HIDDEN}$1`) : t;
+  };
+  const clean = (raw, log) => {
+    const v = typeof raw === "string" ? masked(raw) : raw;
+    return typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors")])) : v;
+  };
   return clean(doc, false);
 }
 async function controlsOf(context, page, items) {
-  const rows = await page.evaluate(readControls, { items });
+  const words = [...await controlWords(context, page, items.filter((i) => /(^|[\s>])(input|select|textarea|option|optgroup)(:|$)[^\s>]*$/.test(i.path)).map((i) => i.path))];
+  const rows = await page.evaluate(readControls, { items, words });
   const unnamed = new Set(rows.filter((r) => r.ownLabel).map((r) => r.nodeId));
   if (!unnamed.size) return rows;
   const labels = await nativeLabels(context, page, items.filter((i) => unnamed.has(i.nodeId)).map((i) => i.path));
-  return await page.evaluate(readControls, { items, labels: [...labels] });
+  return await page.evaluate(readControls, { items, words, labels: [...labels] });
 }
 function readControls(input) {
   const dt = window.__dt;
@@ -1714,7 +1792,7 @@ function readControls(input) {
     const r = e.getBoundingClientRect();
     return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height };
   };
-  const labels = new Map(input.labels ?? []), known = new Set(input.items.map((i) => i.path)), pathOf = dt.paths();
+  const labels = new Map(input.labels ?? []), wordsAt = new Map(input.words ?? []), known = new Set(input.items.map((i) => i.path)), pathOf = dt.paths();
   const listBox = (e) => e !== null && e.tagName.toLowerCase() === "select" && (e.multiple === true || (e.size ?? 0) > 1);
   const inView = (list) => {
     const b = list.getBoundingClientRect(), top = b.top + list.clientTop, left = b.left + list.clientLeft;
@@ -1728,9 +1806,10 @@ function readControls(input) {
   return input.items.flatMap((item) => {
     const el = dt.find(item.path), tag = el ? el.tagName.toLowerCase() : "";
     const listed = !!el && (tag === "option" || tag === "optgroup") && listBox(el.closest("select"));
+    if (tag === "meter" || tag === "progress") return [{ nodeId: item.nodeId, tag, shows: null, picture: true }];
     if (!el || tag !== "input" && tag !== "select" && tag !== "textarea" && !listed) return [];
     const type = tag === "input" ? (el.type || "text").toLowerCase() : "";
-    const arrow = tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";
+    const arrow = tag === "textarea" && getComputedStyle(el).getPropertyValue("resize").trim() !== "none" || tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";
     const row = (more) => [{ nodeId: item.nodeId, tag, shows: null, ...arrow ? { arrow } : {}, ...more }];
     const button = /^(button|submit|reset)$/.test(type);
     if (tag === "input" && !button && !/^(text|search|email|url|tel|number|password)$/.test(type)) return row({ picture: true });
@@ -1795,31 +1874,39 @@ function readControls(input) {
       const before = advance(t.slice(0, t.length - t.trimStart().length), by), w2 = advance(t.trimEnd(), by) - before;
       const from = whole + by > room ? rtl ? right - by - whole : left + by : side === "center" ? left + (room - whole + (rtl ? -by : by)) / 2 : side === "right" ? right - whole - (rtl ? by : 0) : left + (rtl ? 0 : by);
       const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), end = z.width - (z.actualBoundingBoxRight ?? z.width);
-      return { over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w: w2, start, end };
+      return { from, whole, over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w: w2, start, end };
     });
+    const drawn = wordsAt.get(item.path), only = lines.length === 1 ? lines[0] : void 0, exact = drawn !== void 0 && drawn.lines === 1 && only !== void 0 && !wraps && !/\n/.test(text.trim());
+    const space = exact && drawn.inner ? drawn.inner.w / scale : room;
+    if (exact) {
+      only.x += (drawn.x - box.x) / scale - only.from;
+      only.w += drawn.w / scale - only.whole;
+      only.over = drawn.w / scale > space + 0.5;
+    }
     const at = lines.reduce((a, b) => b.x < a.x ? b : a), wide = lines.reduce((a, b) => b.w > a.w ? b : a), over = lines.some((l) => l.over);
     const size = parseFloat(ps.getPropertyValue("font-size")) || 16;
     const slack = {}, whys = [];
-    if (arrow) {
+    if (exact) {
+    } else if (tag === "select" && arrow) {
       slack.x = side === "left" && !rtl ? ROOM : room;
       whys.push("the browser keeps room of its own beside a <select>'s words");
     } else if (side !== "left" && /^(number|search)$/.test(type)) {
       slack.x = ROOM;
       whys.push(`the browser keeps room for its own button in an <input type="${type}">`);
     }
-    if (arrow && wide.w > room - ROOM) slack.w = ROOM;
+    if (!exact && tag === "select" && arrow && wide.w > room - ROOM) slack.w = ROOM;
     if (over) {
       slack.w = wraps ? room : 2 * size;
-      if (side !== "left" || rtl) slack.x = room;
+      if (!exact && (side !== "left" || rtl)) slack.x = room;
       whys.push(wraps ? "it is wrapped by the control: how wide its widest line is cannot be read" : "it is longer than the control, which cuts it off");
     }
     const plain2 = (k) => /^(normal|auto|none|100%)?$/.test(own(k));
-    if (!["font-feature-settings", "font-variation-settings", "font-variant-caps", "font-variant-numeric", "font-variant-ligatures", "font-variant-alternates", "font-variant-east-asian", "font-variant-position", "font-kerning", "font-stretch"].every(plain2)) {
+    if (!exact && !["font-feature-settings", "font-variation-settings", "font-variant-caps", "font-variant-numeric", "font-variant-ligatures", "font-variant-alternates", "font-variant-east-asian", "font-variant-position", "font-kerning", "font-stretch"].every(plain2)) {
       slack.w = Math.max(slack.w ?? 0, 2 * size);
       if (side !== "left" || rtl) slack.x = Math.max(slack.x ?? 0, 2 * size);
       whys.push("its font settings are not in the width worked out for it");
     }
-    const w = over ? Math.min(wide.w, room) : wide.w, inPage = (v) => r2(box.x + v * scale);
+    const w = over ? Math.min(wide.w, space) : wide.w, inPage = (v) => r2(box.x + v * scale);
     first.box = {
       x: inPage(at.x),
       w: r2(w * scale),
@@ -1912,7 +1999,56 @@ function installPageRuntime() {
     if (!hides && !(e.tagName.toLowerCase() === "input" && (e.type || "").toLowerCase() === "password" && text === e.value)) return text;
     return Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(text), ({ segment }) => /[\r\n]/.test(segment) ? "\n" : DOTS[how] || "\u2022").join("");
   };
-  const ownText = (el) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join("");
+  let masked = null, maskedAll = false;
+  const maskedText = (root = null) => {
+    const top = root ?? document.documentElement, found = masked ?? [], had = new Set(found.map((m) => m.node));
+    if (maskedAll || !top) return found;
+    const fresh = [];
+    const look = (e, of) => {
+      if (/^(script|style|template|noscript|input|textarea|select|option|optgroup)$/i.test(of.tagName)) return;
+      let how = null, upper = false;
+      for (const n of Array.from(e.childNodes ?? [])) {
+        if (n.nodeType === 1) {
+          const c = n;
+          look(c, c);
+          if (c.shadowRoot) look(c.shadowRoot, c);
+          continue;
+        }
+        if (n.nodeType !== 3 || !n.nodeValue || had.has(n)) continue;
+        if (how === null) {
+          const s = getComputedStyle(of);
+          how = s.getPropertyValue("-webkit-text-security").trim();
+          upper = s.getPropertyValue("text-transform").trim() === "uppercase";
+        }
+        if (how === "" || how === "none") continue;
+        if (!n.nodeValue.trim()) {
+          const r = document.createRange();
+          r.selectNodeContents(n);
+          if (!r.getClientRects().length) continue;
+        }
+        const sign = DOTS[how] || "\u2022", letters = upper ? n.nodeValue.toUpperCase() : n.nodeValue;
+        const drawn = Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(letters), () => sign).join("");
+        if (drawn !== n.nodeValue) fresh.push({ node: n, of, secret: n.nodeValue, drawn });
+      }
+    };
+    look(top, top);
+    if (top.shadowRoot) look(top.shadowRoot, top);
+    if (!masked) {
+      masked = found;
+      queueMicrotask(() => {
+        for (const m of found) m.node.nodeValue = m.secret;
+        masked = null;
+        maskedAll = false;
+      });
+    }
+    for (const m of fresh) {
+      found.push(m);
+      m.node.nodeValue = m.drawn;
+    }
+    if (!root) maskedAll = true;
+    return found;
+  };
+  const ownText = (el) => (maskedText(el), Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join(""));
   const whiteSpace = (s) => {
     const v = (s.getPropertyValue("white-space-collapse").trim() || s.getPropertyValue("white-space").trim()).split(" ")[0] || "";
     const spaces = /^(preserve|break-spaces|pre|pre-wrap)$/.test(v);
@@ -1946,6 +2082,7 @@ function installPageRuntime() {
     }).join("\n").replace(/\uFDD1/g, " ").replace(/\uFDD3/g, "\xA0");
   };
   const shownText = (root, lines = true) => {
+    maskedText(root);
     let out = "";
     const walk = (e) => {
       let style = null;
@@ -1961,7 +2098,10 @@ function installPageRuntime() {
           else if (c.tagName === "SELECT" || c.tagName === "TEXTAREA") {
             const t = controlText(c);
             if (t === null || !("text" in t)) walk(c);
-            else out += ` ${lines ? t.text.replace(/\n/g, "\uFDD0") : t.text} `;
+            else {
+              const shows2 = asDrawn(c, t.text, getComputedStyle(c));
+              out += ` ${lines ? shows2.replace(/\n/g, "\uFDD0") : shows2} `;
+            }
           } else if (!lines && c.querySelectorAll("br, select, textarea").length === 0) out += c.textContent || "";
           else walk(c);
         }
@@ -2056,6 +2196,7 @@ function installPageRuntime() {
     s += ">";
     if (!name) return s;
     const label = el.getAttribute("aria-label");
+    maskedText(el);
     const text = (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 30);
     return label ? `${s} "${label}"` : text ? `${s} "${text}"` : s;
   };
@@ -2368,6 +2509,7 @@ function installPageRuntime() {
     find,
     controlText,
     asDrawn,
+    maskedText,
     ownText,
     whiteSpace,
     markSpaces,
@@ -5168,6 +5310,7 @@ function stopsCount(_arg) {
   return st ? { n: st.stops.length, visible: st.stopVisible.slice() } : { n: 0, visible: [] };
 }
 function stopsInfo(_arg) {
+  window.__dt.maskedText();
   const st = window.__dtBeh;
   if (!st) return [];
   const pathOf = window.__dt.paths();
@@ -5312,6 +5455,7 @@ function blurActive(_arg) {
   return true;
 }
 function unnamedRegions(_arg) {
+  window.__dt.maskedText();
   const dt = window.__dt;
   const pathOf = dt.paths();
   const out = [];
@@ -5530,6 +5674,7 @@ function dialogOpenNow(_arg) {
   return true;
 }
 function focusVsDialog(arg) {
+  window.__dt.maskedText();
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   const a = document.activeElement;
@@ -5607,6 +5752,7 @@ function expanderState(_arg) {
   return x && x.isConnected ? x.getAttribute("aria-expanded") : null;
 }
 function closeCandidates(_arg) {
+  window.__dt.maskedText();
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   if (!d) return [];

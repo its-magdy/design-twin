@@ -36,7 +36,7 @@
 //     nothing inside it is written. A --root element the map names is the instance inside the keyed root frame.
 // Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet):
 // they are counted under `dropped`.
-import { ARROW } from "./verify-shared.ts";
+import { ARROW, HANDLE } from "./verify-shared.ts";
 import type { DrawnLook } from "./capture-button.ts";
 import type { ControlWords } from "./probe-control.ts";
 import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeRun, TreeRunFont, TreeStrokes } from "../bridge/src/tree-spec.ts";
@@ -155,12 +155,12 @@ export interface CapEl {
   backgroundImage: CapImage | null;
   /** the background images under that one, top to bottom (absent: it has one, or none) */
   moreBackgroundImages?: CapImage[];
-  /** the arrow the browser draws on a <select> (capture-control.ts): its picture and where it is on the page */
+  /** the arrow the browser draws on a <select>, or a <textarea>'s resize handle (capture-control.ts): its picture and where it is on the page */
   arrow?: { image: CapImage; rect: CapRect };
   /** its text, when its content is text and inline elements only */
   text: CapText | null;
   /** what cannot be written on it (`shadow`, `gradient`, `pseudo-element`, `transform`, `filter`, `inline-paint`, `image`,
-   *  `list-marker`, `button-label`, `select-arrow`) */
+   *  `list-marker`, `button-label`, `select-arrow`, `resize-handle`) */
   dropped: string[];
   /** what is written otherwise than it is drawn (`border-style`, `border-colors`, `fieldset-legend`) */
   approximated?: string[];
@@ -858,7 +858,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.arrow) {
       const { rect, image } = el.arrow;
       stats.frames++;
-      kids.push({ name: ARROW, box: { w: r2(rect.w), h: r2(rect.h) }, x: r2(rect.x - el.rect.x), y: r2(rect.y - el.rect.y), ...(self.flex ? { absolute: true as const } : {}), fills: [imagePaint(image, at)] });
+      kids.push({ name: el.tag === "textarea" ? HANDLE : ARROW, box: { w: r2(rect.w), h: r2(rect.h) }, x: r2(rect.x - el.rect.x), y: r2(rect.y - el.rect.y), ...(self.flex ? { absolute: true as const } : {}), fills: [imagePaint(image, at)] });
     }
     if (kids.length) n.children = kids;
     // an empty, unpainted leaf shows nothing; in an auto-layout parent it still takes its space

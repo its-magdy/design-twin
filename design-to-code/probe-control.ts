@@ -34,7 +34,8 @@ export interface ControlRead {
   why?: string;
   /** a check box, a slider, a date field…: the capture writes what it draws as a picture */
   picture?: true;
-  /** a <select> the browser draws an arrow on (in the capture a picture, or counted as dropped) */
+  /** a <select> the browser draws an arrow on, a <textarea> with a handle to resize it (in the capture a picture, or counted
+   *  as dropped) */
   arrow?: true;
   /** a submit or reset button without a value: the browser's own words are on it */
   ownLabel?: true;
@@ -185,21 +186,22 @@ export function withoutHidden<T>(doc: T, { values: fields, texts }: Hidden): T {
 
 /** What each item's element shows (readControls), the browser's own labels among it. */
 export async function controlsOf(context: BrowserContext, page: Page, items: Array<{ nodeId: string; path: string }>): Promise<ControlRead[]> {
-  const rows = await page.evaluate(readControls, { items });
+  const words = [...await controlWords(context, page, items.filter((i) => /(^|[\s>])(input|select|textarea|option|optgroup)(:|$)[^\s>]*$/.test(i.path)).map((i) => i.path))];
+  const rows = await page.evaluate(readControls, { items, words });
   const unnamed = new Set(rows.filter((r) => r.ownLabel).map((r) => r.nodeId));
   if (!unnamed.size) return rows;
   const labels = await nativeLabels(context, page, items.filter((i) => unnamed.has(i.nodeId)).map((i) => i.path));
-  return await page.evaluate(readControls, { items, labels: [...labels] });
+  return await page.evaluate(readControls, { items, words, labels: [...labels] });
 }
 
 /** In the page: what each item's element shows, when it is a form control (any other element, or one that is gone, has no
  *  row). SELF-CONTAINED but for window.__dt (page-runtime.ts). */
-export function readControls(input: { items: Array<{ nodeId: string; path: string }>; labels?: Array<[string, string]> }): ControlRead[] {
+export function readControls(input: { items: Array<{ nodeId: string; path: string }>; words?: Array<[string, ControlWords]>; labels?: Array<[string, string]> }): ControlRead[] {
   const dt = window.__dt;
   dt.calm(true);
   const r2 = (n: number): number => Math.round(n * 100) / 100;
   const pageRect = (e: PageElement): Rect => { const r = e.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height }; };
-  const labels = new Map(input.labels ?? []), known = new Set(input.items.map((i) => i.path)), pathOf = dt.paths();
+  const labels = new Map(input.labels ?? []), wordsAt = new Map(input.words ?? []), known = new Set(input.items.map((i) => i.path)), pathOf = dt.paths();
   const listBox = (e: PageElement | null): boolean => e !== null && e.tagName.toLowerCase() === "select" && (e.multiple === true || (e.size ?? 0) > 1);
   // what a list box shows of its options now: the ones it is scrolled past do not show (as the capture's walker has it)
   const inView = (list: PageElement): PageElement[] => {
@@ -217,7 +219,7 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
     if (tag === "meter" || tag === "progress") return [{ nodeId: item.nodeId, tag, shows: null, picture: true }];
     if (!el || (tag !== "input" && tag !== "select" && tag !== "textarea" && !listed)) return [];
     const type = tag === "input" ? (el.type || "text").toLowerCase() : "";
-    const arrow = tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";
+    const arrow = (tag === "textarea" && getComputedStyle(el).getPropertyValue("resize").trim() !== "none") || tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";
     const row = (more: Partial<ControlRead>): ControlRead[] => [{ nodeId: item.nodeId, tag, shows: null, ...(arrow ? { arrow } : {}), ...more }];
     const button = /^(button|submit|reset)$/.test(type);
     if (tag === "input" && !button && !/^(text|search|email|url|tel|number|password)$/.test(type)) return row({ picture: true });
@@ -287,28 +289,37 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
       const before = advance(t.slice(0, t.length - t.trimStart().length), by), w = advance(t.trimEnd(), by) - before;
       const from = whole + by > room ? (rtl ? right - by - whole : left + by) : side === "center" ? left + (room - whole + (rtl ? -by : by)) / 2 : side === "right" ? right - whole - (rtl ? by : 0) : left + (rtl ? 0 : by);
       const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), end = z.width - (z.actualBoundingBoxRight ?? z.width);
-      return { over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w, start, end };
+      return { from, whole, over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w, start, end };
     });
+    // one line: where it is, and how wide, is read off the browser's own box for it (controlWords), its room there too
+    const drawn = wordsAt.get(item.path), only = lines.length === 1 ? lines[0] : undefined, exact = drawn !== undefined && drawn.lines === 1 && only !== undefined && !wraps && !/\n/.test(text.trim());
+    const space = exact && drawn.inner ? drawn.inner.w / scale : room;
+    if (exact) {
+      only.x += (drawn.x - box.x) / scale - only.from;
+      only.w += drawn.w / scale - only.whole;
+      only.over = drawn.w / scale > space + 0.5;
+    }
     const at = lines.reduce((a, b) => (b.x < a.x ? b : a)), wide = lines.reduce((a, b) => (b.w > a.w ? b : a)), over = lines.some((l) => l.over);
     const size = parseFloat(ps.getPropertyValue("font-size")) || 16;
     const slack: { x?: number; w?: number } = {}, whys: string[] = [];
     // (`appearance: none` leaves a select's words at its content box)
-    if (arrow) { slack.x = side === "left" && !rtl ? ROOM : room; whys.push("the browser keeps room of its own beside a <select>'s words"); }
+    if (exact) { /* nothing about its place is guessed */ }
+    else if (tag === "select" && arrow) { slack.x = side === "left" && !rtl ? ROOM : room; whys.push("the browser keeps room of its own beside a <select>'s words"); }
     else if (side !== "left" && /^(number|search)$/.test(type)) { slack.x = ROOM; whys.push(`the browser keeps room for its own button in an <input type="${type}">`); }
     // (how much of a select's words shows beside its arrow is not known to the pixel)
-    if (arrow && wide.w > room - ROOM) slack.w = ROOM;
+    if (!exact && tag === "select" && arrow && wide.w > room - ROOM) slack.w = ROOM;
     if (over) {
       slack.w = wraps ? room : 2 * size;
-      if (side !== "left" || rtl) slack.x = room;
+      if (!exact && (side !== "left" || rtl)) slack.x = room;
       whys.push(wraps ? "it is wrapped by the control: how wide its widest line is cannot be read" : "it is longer than the control, which cuts it off");
     }
     const plain = (k: string): boolean => /^(normal|auto|none|100%)?$/.test(own(k));
-    if (!["font-feature-settings", "font-variation-settings", "font-variant-caps", "font-variant-numeric", "font-variant-ligatures", "font-variant-alternates", "font-variant-east-asian", "font-variant-position", "font-kerning", "font-stretch"].every(plain)) {
+    if (!exact && !["font-feature-settings", "font-variation-settings", "font-variant-caps", "font-variant-numeric", "font-variant-ligatures", "font-variant-alternates", "font-variant-east-asian", "font-variant-position", "font-kerning", "font-stretch"].every(plain)) {
       slack.w = Math.max(slack.w ?? 0, 2 * size);
       if (side !== "left" || rtl) slack.x = Math.max(slack.x ?? 0, 2 * size);
       whys.push("its font settings are not in the width worked out for it");
     }
-    const w = over ? Math.min(wide.w, room) : wide.w, inPage = (v: number): number => r2(box.x + v * scale);
+    const w = over ? Math.min(wide.w, space) : wide.w, inPage = (v: number): number => r2(box.x + v * scale);
     first.box = { x: inPage(at.x), w: r2(w * scale), ink: { x: inPage(at.x + at.start), w: r2((w - wide.start - wide.end) * scale) },
       ...(whys.length ? { slack: { ...(slack.x !== undefined ? { x: r2(slack.x * scale) } : {}), ...(slack.w !== undefined ? { w: r2(slack.w * scale) } : {}), why: whys.join("; ") } } : {}) };
     return out;

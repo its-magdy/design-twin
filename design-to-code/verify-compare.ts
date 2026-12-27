@@ -1729,15 +1729,15 @@ function controlRows(cx: CompareCtx): void {
   const arrows = Array.isArray(cx.expectation.arrows) ? cx.expectation.arrows : [], drawn = new Set(arrows.map((a) => a.in));
   for (const a of arrows) {
     const c = cx.controls.get(a.in), of = { nodeId: a.nodeId, name: a.name, path: a.path };
-    if (!c) { cx.gap(of, "arrow", "the <select> it is on was not found on the page"); continue; }
+    if (!c) { cx.gap(of, "arrow", "the control it is on was not found on the page"); continue; }
     if (c.arrow) continue;
     cx.fieldsChecked++;
-    cx.push(of, "arrow", "high", { want: "an arrow", got: null, delta: null }, { note: `the <${c.tag}> on the page draws no arrow` });
+    cx.push(of, "arrow", "high", { want: c.tag === "textarea" ? "a resize handle" : "an arrow", got: null, delta: null }, { note: `the <${c.tag}> on the page draws none` });
   }
   for (const c of cx.controls.values()) {
     const spec = cx.specById.get(c.nodeId), layer = spec ?? cx.wrappers.get(c.nodeId);
     const of = { nodeId: c.nodeId, name: layer?.name ?? c.tag, ...ifDefined("path", layer?.path) };
-    if (c.arrow) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "arrow", expected: null, why: drawn.has(c.nodeId) ? "the arrow the browser draws on this <select> is a picture in the capture: not compared \u2014 check it by eye" : "the browser draws an arrow on this <select>, and its layer has none \u2014 check it by eye" });
+    if (c.arrow) cx.unverifiable.push({ nodeId: of.nodeId, name: of.name, field: "arrow", expected: null, why: `the ${c.tag === "textarea" ? "resize handle" : "arrow"} the browser draws on this <${c.tag}> ${drawn.has(c.nodeId) ? "is a picture in the capture: not compared" : "has no layer"} \u2014 check it by eye` });
     if (spec?.type === "TEXT") continue; // (the control is that text: compared as one)
     if (typeof c.why === "string") cx.gap(of, "text", c.why);
     else if (c.picture && spec?.assetIdentity) continue; // (listed as that asset)
