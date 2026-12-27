@@ -243,7 +243,7 @@ async function run(browser: Browser): Promise<void> {
         const pg = await browser.newPage();
         try {
           await pg.setContent(`<style>${STYLE}</style><section style="position:absolute;left:0;top:0;width:300px">${html}</section><span id="ch" style="${mono};position:absolute">${"m".repeat(50)}</span>`);
-          const [x, ch] = await pg.evaluate(`(() => { const w = document.createTreeWalker(document.querySelector("section"), 4); let n; while ((n = w.nextNode())) { const i = n.nodeValue.indexOf("two"); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return [r.getBoundingClientRect().left, document.querySelector("#ch").getBoundingClientRect().width / 50]; } } })()`) as [number, number];
+          const [x, ch] = await pg.evaluate<[number, number]>(`(() => { const w = document.createTreeWalker(document.querySelector("section"), 4); let n; while ((n = w.nextNode())) { const i = n.nodeValue.indexOf("two"); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return [r.getBoundingClientRect().left, document.querySelector("#ch").getBoundingClientRect().width / 50]; } } })()`);
           return [x, (t?.x ?? NaN) + (t?.text.split("\n").find((l) => l.includes("two"))?.indexOf("two") ?? NaN) * ch];
         } finally { await pg.close(); }
       };
@@ -258,7 +258,7 @@ async function run(browser: Browser): Promise<void> {
       const none = await alone(float("right", 61, 50) + p("background:#fef3c7"));
       check("…while one that is as on the page is not", Object.keys(none.stats.approximated).length === 0);
     }
-  } finally { server.stop(true); }
+  } finally { await server.stop(true); }
 }
 
 const res = resolvePlaywright(ROOT);

@@ -1496,7 +1496,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const q = lines[i], room = rooms[i];
       return !q || !room ? 0 : align === "center" ? q.r - q.l : align === "right" ? room.hi - q.l - scrollX : q.r + scrollX - room.lo;
     };
-    /** The line is too narrow for this much: what is on it and the first of the next one. A line that ends at a break: any. */
+    /** The line is too narrow for this much: what is on it and the first of the next one. A line that ends at a break has no such limit. */
     const less = (i: number): number => {
       const k = startAt(i + 1), at = chars[k], q = rectAt(k);
       if (i >= LAST || !at || at.breaks) return Infinity;

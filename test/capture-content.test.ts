@@ -317,7 +317,7 @@ async function cases(browser: Browser): Promise<void> {
         ["none: …with a <br> at its end", `<button style="${BOX}">WXYZ<br></button>`, "WXYZ", 48, 24],
         ["none: two lines centred by a button", `<button style="${BOX}">WX<br>YZ</button>`, "WX\nYZ", 36, 48],
       ];
-      const r = await capture(rows.map(([, html], i) => `<div style="position:absolute;left:0;top:${i * 200}px">${html}</div>`).join(""), ".glyph::before { content: '*'; } .cap::first-letter { font-size: 3em; line-height: 1; float: left; }");
+      const r = await capture(rows.map(([, html], i) => `<div style="position:absolute;left:0;top:${i * 200}px">${html}</div>`).join(""), ".glyph::before { content: '*'; } .cap::first-letter { font-size: 5em; line-height: 1; float: left; }");
       for (const [i, [what, , t, y, h]] of rows.entries()) {
         const hit = all(r).find((q) => q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 && (q.n.text ?? "").replace(/[ \u00a0]+/g, "") === t.replace(/[ \u00a0]+/g, ""));
         const got = [hit?.y === null || hit?.y === undefined ? null : hit.y - i * 200, hit?.n.box?.h];
