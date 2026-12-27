@@ -273,8 +273,14 @@ async function e2e(): Promise<void> {
   const set = "design/check-good/verify/good__1280__21_1", m = readJson(set + ".measured.json") as { controls?: unknown };
   check("the measured file of a capture check names the controls", Array.isArray(m.controls) && m.controls.length === 11);
   delete m.controls;
-  fs.writeFileSync(path.join(project, "plain.measured.json"), JSON.stringify(m));
-  const plain = await bun("verify-screen", ["--compare", set + ".expected.json", "plain.measured.json", "--out", "plain/"]);
+  // (…nor does its expectation say it is a capture's)
+  const e2 = readJson(set + ".expected.json") as { capture?: unknown }, plainSet = "design/plain/good__1280__21_1.expected.json";
+  check("the expectation of a capture check says so", e2.capture === true);
+  delete e2.capture;
+  fs.mkdirSync(path.join(project, "design", "plain"), { recursive: true });
+  fs.writeFileSync(path.join(project, plainSet), JSON.stringify(e2));
+  fs.writeFileSync(path.join(project, "plain.measured.json"), JSON.stringify({ ...m, expectationSha256: new Bun.CryptoHasher("sha256").update(JSON.stringify(e2)).digest("hex") }));
+  const plain = await bun("verify-screen", ["--compare", plainSet, "plain.measured.json", "--out", "plain/"]);
   const plainFile = path.join(project, "plain", "good__1280__21_1.report.json"), p = fs.existsSync(plainFile) ? JSON.parse(fs.readFileSync(plainFile, "utf8")) as Report : null;
   check(`without them (a design→code verify), a frame's id on an <input> is not graded, as before (exit ${plain.status}; ${plain.stderr.slice(0, 200)})`,
     plain.status === 1 && (p?.fieldsNotMeasured ?? []).filter((g) => /sits on a leaf <(input|select|textarea)>/.test(g.why ?? "")).length >= 11);
