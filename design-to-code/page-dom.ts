@@ -257,9 +257,9 @@ export interface PageRuntime {
   /** the characters `e` draws for a string of its own: `text`, or a dot for each of its letters when it hides them (a
    *  password field, -webkit-text-security in the style `s` the string is drawn in). A hidden string never leaves the page */
   asDrawn(e: PageElement, text: string, s: PageStyle): string;
-  /** Puts the signs the browser draws in place of every text CSS masks outside a field, below `root` (all of the page), until
+  /** Puts the signs the browser draws in place of every text CSS masks outside a field, below `root` (all of the page; `own`: its own text only), until
    *  the function that asks returns; and says which. Its `secret` must not leave the page */
-  maskedText(root?: PageElement | null): PageMasked[];
+  maskedText(root?: PageElement | null, own?: boolean): PageMasked[];
   /** its own direct text nodes, joined as written */
   ownText(el: PageElement): string;
   /** what a style shows of the white space in its text: line breaks, spaces (and tabs) */

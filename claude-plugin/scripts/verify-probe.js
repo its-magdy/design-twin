@@ -2014,39 +2014,43 @@ function installPageRuntime() {
     n.nodeValue = "";
     n.nodeValue = v;
   };
-  const maskedText = (root = null) => {
+  const maskedText = (root = null, own = false) => {
     const top = root ?? document.documentElement, found = masked ?? [], had = new Set(found.map((m) => m.node));
     if (maskedAll || !top) return found;
     const fresh = [];
-    const look = (e, of) => {
-      if (/^(script|style|template|noscript|input|textarea|select|option|optgroup)$/i.test(of.tagName)) return;
-      let how = null, upper = false;
-      for (const n of Array.from(e.childNodes ?? [])) {
-        if (n.nodeType === 1) {
-          const c = n;
-          look(c, c);
-          if (c.shadowRoot) look(c.shadowRoot, c);
-          continue;
-        }
-        if (n.nodeType !== 3 || !n.nodeValue || had.has(n)) continue;
-        if (how === null) {
-          const s = getComputedStyle(of);
-          how = s.getPropertyValue("-webkit-text-security").trim();
-          upper = s.getPropertyValue("text-transform").trim() === "uppercase";
-        }
-        if (how === "" || how === "none") continue;
-        if (!n.nodeValue.trim()) {
-          const r = document.createRange();
-          r.selectNodeContents(n);
-          if (!r.getClientRects().length) continue;
-        }
-        const sign = DOTS[how] || "\u2022", letters = upper ? n.nodeValue.toUpperCase() : n.nodeValue;
-        const drawn = Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(letters), () => sign).join("");
-        if (drawn !== n.nodeValue) fresh.push({ node: n, of, secret: n.nodeValue, drawn });
+    const left = [], looks = /* @__PURE__ */ new Map();
+    const open = (e) => {
+      if (/^(script|style|template|noscript|input|textarea|select|option|optgroup)$/i.test(e.tagName)) return;
+      const inside = [...Array.from(e.childNodes ?? []), ...e.shadowRoot ? Array.from(e.shadowRoot.childNodes) : []];
+      for (let k = inside.length - 1; k >= 0; k--) {
+        const n = inside[k];
+        if (n && (n.nodeType === 3 || n.nodeType === 1 && !own)) left.push({ n, of: e });
       }
     };
-    look(top, top);
-    if (top.shadowRoot) look(top.shadowRoot, top);
+    open(top);
+    for (let at = left.pop(); at; at = left.pop()) {
+      const { n, of } = at;
+      if (n.nodeType === 1) {
+        open(n);
+        continue;
+      }
+      if (!n.nodeValue || had.has(n)) continue;
+      let l = looks.get(of);
+      if (!l) {
+        const s = getComputedStyle(of);
+        l = { how: s.getPropertyValue("-webkit-text-security").trim(), upper: s.getPropertyValue("text-transform").trim() === "uppercase" };
+        looks.set(of, l);
+      }
+      if (l.how === "" || l.how === "none") continue;
+      if (!n.nodeValue.trim()) {
+        const r = document.createRange();
+        r.selectNodeContents(n);
+        if (!r.getClientRects().length) continue;
+      }
+      const sign = DOTS[l.how] || "\u2022", letters = l.upper ? n.nodeValue.toUpperCase() : n.nodeValue;
+      const drawn = Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(letters), () => sign).join("");
+      if (drawn !== n.nodeValue) fresh.push({ node: n, of, secret: n.nodeValue, drawn });
+    }
     if (!masked) {
       masked = found;
       queueMicrotask(() => {
@@ -2062,7 +2066,7 @@ function installPageRuntime() {
     if (!root) maskedAll = true;
     return found;
   };
-  const ownText = (el) => (maskedText(el), Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join(""));
+  const ownText = (el) => (maskedText(el, true), Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join(""));
   const whiteSpace = (s) => {
     const v = (s.getPropertyValue("white-space-collapse").trim() || s.getPropertyValue("white-space").trim()).split(" ")[0] || "";
     const spaces = /^(preserve|break-spaces|pre|pre-wrap)$/.test(v);

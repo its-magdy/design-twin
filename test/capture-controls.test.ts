@@ -156,7 +156,7 @@ async function cases(browser: Browser): Promise<void> {
       // what the page's own scripts see of it: nothing
       const script = `<script>class C extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = "<p style='${m}'>4417</p>"; } } customElements.define("x-card", C);
         window.seen = []; new MutationObserver((l) => { for (const r of l) if (r.type === "characterData") window.seen.push(r.target.nodeValue); if (window.seen.some((v) => /\\u2022/.test(v))) document.title = "changed"; }).observe(document, { subtree: true, characterData: true });</script>`;
-      const map = mapEntriesByCode({ version: 1, components: { s: { figma: { name: "Secret", key: "c3".repeat(20) }, code: { module: "@/ui/secret", export: "Secret" }, props: {} } } } as unknown as Parameters<typeof mapEntriesByCode>[0]);
+      const map = mapEntriesByCode({ components: { s: { figma: { name: "Secret", key: "c3".repeat(20) }, code: { module: "@/ui/secret", export: "Secret" }, props: {} } } });
       const r = await capture([...rows.map(([, h]) => h), script], "p, pre, ul { margin: 0; }", map), got = textsOf(r);
       let from = 0;
       for (const [what, , want] of rows) { check(`${what} (${JSON.stringify(got.slice(from, from + want.length))})`, same(got.slice(from, from + want.length), want)); from += want.length; }

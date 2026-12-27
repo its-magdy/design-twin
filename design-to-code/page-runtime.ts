@@ -124,34 +124,38 @@ export function installPageRuntime(): void {
   let masked: PageMasked[] | null = null, maskedAll = false;
   // (emptied first: Chromium gives no box for a range over a text whose capitals are more letters than it has, once it changes)
   const put = (n: PageNode, v: string): void => { n.nodeValue = ""; n.nodeValue = v; };
-  const maskedText = (root: PageElement | null = null): PageMasked[] => {
+  const maskedText = (root: PageElement | null = null, own = false): PageMasked[] => {
     const top = root ?? document.documentElement, found = masked ?? [], had = new Set(found.map((m) => m.node));
     if (maskedAll || !top) return found;
     const fresh: Array<PageMasked & { node: PageNode }> = [];
-    const look = (e: { childNodes: ArrayLike<PageNode> }, of: PageElement): void => {
-      if (/^(script|style|template|noscript|input|textarea|select|option|optgroup)$/i.test(of.tagName)) return;
-      let how: string | null = null, upper = false;
-      for (const n of Array.from(e.childNodes ?? [])) {
-        if (n.nodeType === 1) { const c = n as PageElement; look(c, c); if (c.shadowRoot) look(c.shadowRoot, c); continue; }
-        if (n.nodeType !== 3 || !n.nodeValue || had.has(n)) continue;
-        if (how === null) { const s = getComputedStyle(of); how = s.getPropertyValue("-webkit-text-security").trim(); upper = s.getPropertyValue("text-transform").trim() === "uppercase"; }
-        if (how === "" || how === "none") continue;
-        // (white space between two blocks is no text of the page)
-        if (!n.nodeValue.trim()) { const r = document.createRange(); r.selectNodeContents(n); if (!r.getClientRects().length) continue; }
-        const sign = DOTS[how] || "\u2022", letters = upper ? n.nodeValue.toUpperCase() : n.nodeValue;
-        const drawn = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(letters), () => sign).join("");
-        if (drawn !== n.nodeValue) fresh.push({ node: n, of, secret: n.nodeValue, drawn });
-      }
+    // (a list of what is left, not a call for each level: a page can be thousands of elements deep)
+    const left: Array<{ n: PageNode; of: PageElement }> = [], looks = new Map<PageElement, { how: string; upper: boolean }>();
+    const open = (e: PageElement): void => {
+      if (/^(script|style|template|noscript|input|textarea|select|option|optgroup)$/i.test(e.tagName)) return;
+      const inside = [...Array.from(e.childNodes ?? []), ...(e.shadowRoot ? Array.from(e.shadowRoot.childNodes) : [])];
+      for (let k = inside.length - 1; k >= 0; k--) { const n = inside[k]; if (n && (n.nodeType === 3 || (n.nodeType === 1 && !own))) left.push({ n, of: e }); }
     };
-    look(top, top);
-    if (top.shadowRoot) look(top.shadowRoot, top);
+    open(top);
+    for (let at = left.pop(); at; at = left.pop()) {
+      const { n, of } = at;
+      if (n.nodeType === 1) { open(n as PageElement); continue; }
+      if (!n.nodeValue || had.has(n)) continue;
+      let l = looks.get(of);
+      if (!l) { const s = getComputedStyle(of); l = { how: s.getPropertyValue("-webkit-text-security").trim(), upper: s.getPropertyValue("text-transform").trim() === "uppercase" }; looks.set(of, l); }
+      if (l.how === "" || l.how === "none") continue;
+      // (white space between two blocks is no text of the page)
+      if (!n.nodeValue.trim()) { const r = document.createRange(); r.selectNodeContents(n); if (!r.getClientRects().length) continue; }
+      const sign = DOTS[l.how] || "\u2022", letters = l.upper ? n.nodeValue.toUpperCase() : n.nodeValue;
+      const drawn = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(letters), () => sign).join("");
+      if (drawn !== n.nodeValue) fresh.push({ node: n, of, secret: n.nodeValue, drawn });
+    }
     if (!masked) { masked = found; queueMicrotask(() => { for (const m of found) put(m.node, m.secret); masked = null; maskedAll = false; }); }
     for (const m of fresh) { found.push(m); put(m.node, m.drawn); }
     if (!root) maskedAll = true;
     return found;
   };
   /** its OWN direct text nodes, joined as written (not its descendants'); dots for one CSS masks */
-  const ownText = (el: PageElement): string => (maskedText(el), Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join(""));
+  const ownText = (el: PageElement): string => (maskedText(el, true), Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join(""));
   // What of the white space in its text an element shows (CSS white-space): `breaks`, a newline breaks the line; `spaces`,
   // every space and tab is drawn. Elsewhere it collapses.
   const whiteSpace = (s: PageStyle): { breaks: boolean; spaces: boolean } => {

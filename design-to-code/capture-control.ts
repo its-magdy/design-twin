@@ -19,7 +19,7 @@ const MAX_ARROW = 24;
 /** An arrow's shape: how opaque each pixel is (0 to 255), and where it is in the select's box, px. `cut`: something around the
  *  select may cut it off, so it is no other select's. */
 export interface ArrowShape { alpha: Uint8Array; w: number; h: number; x: number; y: number; cut?: boolean;
-  /** its own colours, where it has any (a resize handle's), as RGBA */
+  /** its own colours, where it has some (a resize handle's), as RGBA */
   rgba?: Uint8Array;
   /** the size of the box it was read in, px */
   of?: { w: number; h: number } }

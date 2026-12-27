@@ -488,7 +488,8 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.opacity < 1) n.opacity = r2(Math.max(0, el.opacity));
     if (el.clip) n.clip = true;
     for (const d of el.dropped) drop(d, at);
-    for (const a of el.approximated ?? []) approx(a, at);
+    // (a picture of the element has its border as it is)
+    for (const a of el.approximated ?? []) if (!shot || !/^border-/.test(a)) approx(a, at);
   };
 
   /** The auto-layout an element gets (null: none), its children in the order Figma lays them out, and any note. */

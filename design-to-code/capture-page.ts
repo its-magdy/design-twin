@@ -461,7 +461,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
 
     // where the browser draws the words of each control, and with which font
     const worded = els.filter((e) => e.control && !e.component).map((e) => e.path);
-    const wordsOf: Map<string, ControlWords> = worded.length ? await within(controlWords(context, page, worded), deadline, `reading where the words of the page's controls are (${o.timeout} ms)`) : new Map();
+    const wordsOf: Map<string, ControlWords> = worded.length ? await within(controlWords(context, page, worded), deadline, `reading where the words of the page's controls are (${o.timeout} ms)`) : new Map<string, ControlWords>();
 
     // the controls the browser draws itself: their computed border is not what shows
     const controls = els.filter((e) => /^(button|input|textarea|select)$/.test(e.tag) && !e.media).map((e) => e.path);
