@@ -42,8 +42,8 @@ import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDo
 
 /** A patch op whose node, fonts and names all resolved. */
 export interface PatchTarget {
-  /** a re-send's text: called once its box is resized, which changes its width and not its place (tree.ts standing) */
-  resized?: () => void;
+  /** a re-send's text: called after each step that can change its size (tree.ts standing), so each is judged alone */
+  stepped?: () => void;
   node: SceneNode;
   /** the node's name as the batch resolved it: what an error says of it once it is removed (Figma then reads no field
    *  of it but `id`, `removed` and `type`) */
@@ -933,7 +933,7 @@ async function setFields(t: PatchTarget, consent: () => void, kept?: Restore): P
     if (fixable && box.w !== undefined) setF(n, "layoutSizingHorizontal", "FIXED");
     if (fixable && box.h !== undefined) setF(n, "layoutSizingVertical", "FIXED");
     n.resize(box.w !== undefined ? box.w : n.width, box.h !== undefined ? box.h : n.height);
-    if (t.resized) t.resized();
+    if (t.stepped) t.stepped();
   }
   for (const [axis, field] of [["widthMode", "layoutSizingHorizontal"], ["heightMode", "layoutSizingVertical"]] as const) {
     const m = set[axis];
@@ -1005,8 +1005,10 @@ async function setFields(t: PatchTarget, consent: () => void, kept?: Restore): P
       leave();
       await n.setTextStyleIdAsync(style.id);
       back(["font"]);
+      if (t.stepped) t.stepped();
     }
     if (set.text !== undefined || set.runs) n.characters = textOf(set);
+    if (t.stepped) t.stepped();
     if (set.runs) {
       // Over the text as it is now that its characters are set (each takes the first one's formatting): its text style,
       // the patch's or the one it had, else its font.

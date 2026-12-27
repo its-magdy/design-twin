@@ -123,6 +123,8 @@ const kids = (n: FakeNode | undefined): readonly FakeNode[] => n?.children ?? []
  *
  * With `grows`, a text that sizes to its content takes the width of its words (half its font size a character, bold ones
  * more) whenever they change, and grows as Figma's does: around its middle when centred, to the left when right-aligned.
+ * One at a fixed width wraps them instead (its line height, else 20, a line) and grows down, up when bottom-aligned, both ways in the middle
+ * (to a whole pixel).
  */
 export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: ReadonlyArray<readonly [string, string]>; flows?: boolean; pageLimit?: number; rich?: boolean; grows?: boolean } = {}) {
   const fonts: ReadonlyArray<readonly [string, string]> = [...AVAILABLE_FONTS, ...(opts.fonts ?? [])];
@@ -356,6 +358,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         if (!loadedFonts.has(fontKey(st.fontName))) throw new Error("in Figma: font " + fontKey(st.fontName) + " is not loaded (setting a text style)");
         fields.textStyleId = id;
         fields.fontName = st.fontName;
+        if (opts.grows && typeof st.fontSize === "number") fields.fontSize = st.fontSize;
         fields.lineHeight = { unit: "AUTO" }; // a style replaces the formatting it sets, per node ones included
         Object.assign(fields, { leadingTrim: "CAP_HEIGHT", hangingPunctuation: true, hangingList: true });
         if (hooks.onStyle) await hooks.onStyle();
@@ -363,9 +366,17 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     }
     /** `grows`: the text's box follows its words as they are now, keeping the edge or middle it is aligned on. */
     const grow = (): void => {
-      if (!opts.grows || type !== "TEXT" || fields.textAutoResize !== "WIDTH_AND_HEIGHT") return;
+      if (!opts.grows || type !== "TEXT" || (fields.textAutoResize !== "WIDTH_AND_HEIGHT" && fields.textAutoResize !== "HEIGHT")) return;
       const segs = opts.rich ? (n.getStyledTextSegments as (f: readonly string[]) => FakeNode[])(["fontName", "fontSize"]) : [fields];
       const width = segs.reduce((sum, r) => sum + String(r.characters).length * num(r, "fontSize") * (isNode(r.fontName) && r.fontName.style === "Bold" ? 0.6 : 0.5), 0);
+      if (fields.textAutoResize === "HEIGHT") {
+        const line = isNode(fields.lineHeight) && fields.lineHeight.unit === "PIXELS" ? num(fields.lineHeight, "value") : 20;
+        const height = line * Math.max(1, Math.ceil(width / num(fields, "width"))), up = height - num(fields, "height");
+        if (fields.textAlignVertical === "CENTER") fields.y = Math.floor(num(fields, "y") - up / 2);
+        if (fields.textAlignVertical === "BOTTOM") fields.y = num(fields, "y") - up;
+        fields.height = height;
+        return;
+      }
       const by = width - num(fields, "width");
       if (fields.textAlignHorizontal === "CENTER") fields.x = num(fields, "x") - by / 2;
       if (fields.textAlignHorizontal === "RIGHT") fields.x = num(fields, "x") - by;
@@ -413,7 +424,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         // New paints detach the paint style (as in Figma).
         const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : key === "effects" ? "effectStyleId" : null;
         if (link && Object.getOwnPropertyDescriptor(t, link)?.writable) t[link] = "";
-        if (["characters", "fontName", "fontSize", "textAutoResize"].includes(key)) grow();
+        if (["characters", "fontName", "fontSize", "lineHeight", "textAutoResize"].includes(key)) grow();
         return true;
       },
     });

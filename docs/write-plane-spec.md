@@ -246,7 +246,8 @@ screens.
     runs, truncation, sizing mode, a dropped style) carries over hand-edited words, colour and name the new spec does not
     change, with a warning, and is refused when new `runs` leave the edited words no place.
     A text that sizes to its content grows around its middle when centred, and to the left when right-aligned, so new
-    words, a font or a style move it. One that stood at its spec's `x`/`y` before the update is put back there (#514,
+    words, a font or a style move it. Middle- or bottom-aligned, it grows upwards too, and so does one of a fixed width as
+    its lines wrap (#525): its `y` alone, for Figma keeps its width. One that stood at its spec's `x`/`y` before the update is put back there (#514,
     `standing` in `tree.ts`; a component's text whose property has a new default too). Each axis is judged alone: one the
     designer moved is not put back, and there the text grows as Figma grows it. Words they typed into it move it too, so
     it counts as moved. So does a shift its own growth does not explain (dragged while the write waits), and a locked text

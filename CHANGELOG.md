@@ -335,6 +335,11 @@ list of merged PRs.
   again with other words, another font or another text style. It moved as the text grew or shrank. The same goes for a
   copied text (`clone`) given new words, and for a component's text whose property has a new default. A text the designer
   moved by hand stays where they put it. Update the Figma plugin.
+- `figma_write` keeps a middle- or bottom-aligned text of a fixed width (`autoResize: "height"`) where its spec says when
+  other words, a font, a text style or a new width change how many lines it has. It moved up as it got more lines and down
+  as it got fewer. The same goes for a new one with a text style or styled words, for a copied text given new words, and
+  for a component's text whose property has a new default. One the designer moved up or down by hand grows from there.
+  Update the Figma plugin.
 - A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
   when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
   compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and
