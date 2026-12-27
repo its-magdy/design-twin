@@ -89,7 +89,7 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
       out.autoResize = "truncate";
       if (ink && out.box) out.renderBox = { x: x + (ink[0] ?? 0), y: at?.y ?? 0, w: ink[1] ?? 0, h: 10 };
       out.font = { ...(s.font?.family ? { family: s.font.family } : {}), ...(s.font?.weight ? { weight: s.font.weight } : {}), ...(typeof s.font?.size === "number" ? { size: s.font.size } : {}),
-        ...(s.font?.align ? { align: s.font.align } : {}), ...(typeof colour === "string" ? { color: colour } : {}) };
+        ...(s.font?.align ? { align: s.font.align } : {}), ...(s.font?.valign ? { valign: s.font.valign } : {}), ...(typeof colour === "string" ? { color: colour } : {}) };
       if (typeof colour === "string") out.fills = [{ type: "solid", color: colour }];
     }
     // (main's children are placed by its auto-layout: 24 px in; a control's text by its own x and y)
@@ -179,8 +179,8 @@ async function e2e(): Promise<void> {
     ok.run.status === 0 && /^PASS — /m.test(ok.run.stdout) && ok.report?.verdict === "pass" && ok.report.fieldsNotMeasured.length === 0 && ok.report.notMeasured.length === 0);
   // (the browser keeps room of its own before a select's words: 4 px, seen live. The capture and the probe both take none.)
   const select = nodes.find((x) => x.children?.some((c) => c.text === "Second choice"));
-  check(`…only a <select>'s arrow and the place of its words are listed as not checked (${show(ok.report?.unverifiable)})`,
-    same((ok.report?.unverifiable ?? []).map((u) => [u.nodeId, u.field]).sort(), [[select?.id, "arrow"], [select?.children?.[0]?.id, "x (frame-relative)"]].sort()));
+  check(`…only a <select>'s arrow, the place of its words and how high a textarea's start are listed as not checked (${show(ok.report?.unverifiable)})`,
+    same((ok.report?.unverifiable ?? []).map((u) => [u.nodeId, u.field]).sort(), [[select?.id, "arrow"], [select?.children?.[0]?.id, "x (frame-relative)"], [nodes.find((x) => x.text?.startsWith("First line"))?.id, "y (frame-relative)"]].sort()));
   check(`the edited screen is no pass (exit ${bad.run.status})`, bad.run.status === 1 && bad.report !== null);
   for (const [what, id, field] of expected) check(`…${what}: a difference on that layer (${id}: ${show(bad.report?.deltas.filter((d) => d.nodeId === id))})`, id !== undefined && (bad.report?.deltas ?? []).some((d) => d.nodeId === id && field.test(d.field)));
   check(`…and on no other (${show(bad.report?.deltas.filter((d) => !expected.some(([, id]) => id === d.nodeId)))})`, (bad.report?.deltas ?? []).every((d) => expected.some(([, id]) => id === d.nodeId)));

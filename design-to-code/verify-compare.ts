@@ -1668,7 +1668,7 @@ function compareTop(cx: CompareCtx, n: NodeCtx): void {
   const want = n.spec.textTop, have = n.tb?.y;
   if (!num(want) || n.rawMatch !== "tag" || !n.tb || n.tb.slack) return;
   if (!num(have)) {
-    cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "y (frame-relative)", expected: want, why: "its words are not all as high, or not on one line: where its first line starts is not read \u2014 check it by eye" });
+    cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "y (frame-relative)", expected: want, why: `${n.m.partOf && n.m.textFrom && /^(input|textarea|select)$/.test(n.m.textFrom) ? `a <${n.m.textFrom}> draws its words itself` : "its words are not all as high, or not on one line"}: where its first line starts is not read \u2014 check it by eye` });
     return;
   }
   cx.fieldsChecked++;
