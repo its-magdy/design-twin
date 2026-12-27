@@ -1026,7 +1026,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const first = firstLine(e), next = lineAfter(e);
     if (cap) { after.setStart(cap.from.node, cap.from.offset); after.setEnd(cap.from.node, cap.from.offset + 1); }
     const letter = cap ? after.getClientRects()[0] : undefined;
-    const line = first && letter && next && Math.abs(first.top - letter.top) < 0.5 && Math.abs(first.left - letter.left) < 0.5 ? next : first;
+    // (an item that is the letter alone: the line it would have)
+    const high = size * 1.15, top = r.top + px(cs, "border-top-width") + px(cs, "padding-top") + ((parseFloat(cs.getPropertyValue("line-height")) || high) - high) / 2;
+    const line = first && letter && Math.abs(first.top - letter.top) < 0.5 && Math.abs(first.left - letter.left) < 0.5 ? next ?? { ...first, left: letter.left, right: letter.right, top, height: high, bottom: top + high } : first;
     let left = r.left + px(cs, "border-left-width") + px(cs, "padding-left"), right = r.right - px(cs, "border-right-width") - px(cs, "padding-right");
     // beside a float the marker goes with its line's start, but for one in the item itself: that comes after the marker
     if (line) for (const f of beside) {

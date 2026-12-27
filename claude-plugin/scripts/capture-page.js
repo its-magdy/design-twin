@@ -1595,7 +1595,8 @@ function walkCapture(input) {
       after.setEnd(cap.from.node, cap.from.offset + 1);
     }
     const letter = cap ? after.getClientRects()[0] : void 0;
-    const line = first && letter && next && Math.abs(first.top - letter.top) < 0.5 && Math.abs(first.left - letter.left) < 0.5 ? next : first;
+    const high = size2 * 1.15, top = r.top + px(cs, "border-top-width") + px(cs, "padding-top") + ((parseFloat(cs.getPropertyValue("line-height")) || high) - high) / 2;
+    const line = first && letter && Math.abs(first.top - letter.top) < 0.5 && Math.abs(first.left - letter.left) < 0.5 ? next ?? { ...first, left: letter.left, right: letter.right, top, height: high, bottom: top + high } : first;
     let left = r.left + px(cs, "border-left-width") + px(cs, "padding-left"), right = r.right - px(cs, "border-right-width") - px(cs, "padding-right");
     if (line) for (const f of beside) {
       if (f.top >= line.bottom + scrollY || f.bottom <= line.top + scrollY || f.shape || !f.known || f.holder !== holderOf(e) || dt.within(f.of, e)) continue;
