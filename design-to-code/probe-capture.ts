@@ -1011,7 +1011,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const beside = takingAll(), cap = Array.from(caps.values()).find((c) => dt.within(c.from.node as PageElement, e) && c.taking.holder === holderOf(e)), after = document.createRange();
     if (cap && cap.to.offset < (cap.to.node.nodeValue || "").length) { after.setStart(cap.to.node, cap.to.offset); after.setEnd(cap.to.node, cap.to.offset + 1); }
     const first = firstLine(e), next = cap ? Array.from(after.getClientRects()).pop() : undefined;
-    const line = cap && first && first.top + scrollY >= cap.taking.top - first.height && first.height > (next?.height ?? Infinity) ? next ?? first : first;
+    if (cap) { after.setStart(cap.from.node, cap.from.offset); after.setEnd(cap.from.node, cap.from.offset + 1); }
+    const letter = cap ? after.getClientRects()[0] : undefined;
+    const line = first && letter && next && Math.abs(first.top - letter.top) < 0.5 && Math.abs(first.left - letter.left) < 0.5 ? next : first;
     let left = r.left + px(cs, "border-left-width") + px(cs, "padding-left"), right = r.right - px(cs, "border-right-width") - px(cs, "padding-right");
     // beside a float the marker goes with its line's start, but for one in the item itself: that comes after the marker
     if (line) for (const f of beside) {
@@ -1068,7 +1070,19 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const id = identityOf(e);
       if (id.hit) {
         el.component = shownHit(e, id.hit);
-        const out = Array.from(floats).filter((f) => f !== e && dt.within(f, e)).map((f) => pageRect(f.getBoundingClientRect())).filter((q) => q.y + q.h > r.y + r.h + 0.5 || q.x < r.x - 0.5 || q.x + q.w > r.x + r.w + 0.5);
+        takingAll();
+        const letters = Array.from(caps.values()).flatMap((c) => (c.taking.drawn && dt.within(c.taking.of, e) ? [{ of: c.taking.of, ...c.taking.drawn }] : []));
+        const inside = Array.from(floats).filter((f) => f !== e && dt.within(f, e)).map((f) => { const q = pageRect(f.getBoundingClientRect()); return { of: f, left: q.x, top: q.y, right: q.x + q.w, bottom: q.y + q.h }; });
+        // (what a box on the way cuts off does not show)
+        const out = [...letters, ...inside].map((q): WalkRect => {
+          let { left, top, right, bottom } = q;
+          for (let b: PageElement | null = q.of; b; b = b === e ? null : dt.parent(b)) {
+            const bs = getComputedStyle(b), cuts = (axis: string): boolean => bs.getPropertyValue("overflow-" + axis).trim() !== "visible", at = b.getBoundingClientRect();
+            if (cuts("x")) { left = Math.max(left, at.left + scrollX); right = Math.min(right, at.right + scrollX); }
+            if (cuts("y")) { top = Math.max(top, at.top + scrollY); bottom = Math.min(bottom, at.bottom + scrollY); }
+          }
+          return { x: r2(left), y: r2(top), w: r2(right - left), h: r2(bottom - top) };
+        }).filter((q) => q.w > 0 && q.h > 0).filter((q) => q.y + q.h > r.y + r.h + 0.5 || q.x < r.x - 0.5 || q.x + q.w > r.x + r.w + 0.5);
         if (out.length) el.sticking = out;
       }
       else if (id.codeName) el.codeName = id.codeName;
@@ -1375,13 +1389,13 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const from = firstIn(e), around = from ? dt.parent(from.node as PageElement) : null, block = around ? blockOf(around) : null;
     if (!from || !block) return null;
     for (let b: PageElement | null = block.b; b !== e; b = boxAround(b)) if (!b || !FLOW.test(getComputedStyle(b).getPropertyValue("display").trim())) return null;
-    // what is as high as the letter, on its line
-    const range = document.createRange(), text = from.node.nodeValue || "";
-    const at = (i: number): PageRect | undefined => { range.setStart(from.node, i); range.setEnd(from.node, i + 1); return range.getClientRects()[0]; };
-    const r = at(from.offset);
-    let end = from.offset + 1, last = r;
-    for (; r && end < text.length && end < from.offset + 8 && (text[end] || "").trim(); end++) { const q = at(end); if (!q || q.top !== r.top || q.height !== r.height) break; last = q; }
-    if (!r || !last || end === from.offset + 8) return null;
+    // the letter, with the signs before and after it
+    const text = from.node.nodeValue || "", sign = "[\\p{Ps}\\p{Pe}\\p{Pi}\\p{Pf}\\p{Po}]", found = new RegExp(`^${sign}*[^\\s]\\p{M}*${sign}*`, "u").exec(text.slice(from.offset));
+    const range = document.createRange(), end = from.offset + (found ? found[0].length : 1);
+    range.setStart(from.node, from.offset);
+    range.setEnd(from.node, end);
+    const r = Array.from(range.getClientRects()).find((q) => q.width > 0 && q.height > 0);
+    if (!r) return null;
     // the rule draws no letter where something else is first on the line (an icon, a rule, an empty block), or an inner rule
     // undoes it: the letter is not as high as the rule's font then
     const pen = document.createElement("canvas").getContext("2d");
@@ -1389,9 +1403,16 @@ export function walkCapture(input: WalkInput): WalkOutput {
     pen.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => s.getPropertyValue(p)).join(" ");
     const m = pen.measureText(text.slice(from.offset, end));
     if (Math.abs(Math.round(m.fontBoundingBoxAscent ?? 0) + Math.round(m.fontBoundingBoxDescent ?? 0) - r.height) > 2) return null;
+    // in a font no higher than the text's that shows nothing: it must stand where such a float does, at the start of the box
+    const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1.5, main = around ? getComputedStyle(around) : own;
+    const small = parseFloat(s.getPropertyValue("font-size")) === parseFloat(main.getPropertyValue("font-size"));
     const edge = (side: string): number => px(s, "padding-" + side) + px(s, `border-${side}-width`);
     const high = parseFloat(s.getPropertyValue("line-height")) || r.height, y = r.top + scrollY - Math.floor((high - r.height) / 2);
-    const box = { left: Math.min(r.left, last.left) + scrollX - edge("left"), right: Math.max(r.right, last.right) + scrollX + edge("right"), top: y - edge("top"), bottom: y + high + edge("bottom") };
+    const box = { left: r.left + scrollX - edge("left"), right: r.right + scrollX + edge("right"), top: y - edge("top"), bottom: y + high + edge("bottom") };
+    if (small) {
+      const top = e.getBoundingClientRect().top + scrollY + px(own, "border-top-width") + px(own, "padding-top"), left = sideOfFloat(v, block.b) === "left";
+      if (!near(box.top - px(s, "margin-top"), top) || !near(left ? box.left - px(s, "margin-left") : box.right + px(s, "margin-right"), left ? block.left : block.right)) return null;
+    }
     return {
       from, to: { node: from.node, offset: end }, rule: e,
       taking: { left: box.left - px(s, "margin-left"), right: box.right + px(s, "margin-right"), top: box.top - px(s, "margin-top"), bottom: box.bottom + px(s, "margin-bottom"), side: sideOfFloat(v, block.b), shape: false, known: true, holder: holderOf(block.b), of: block.b, drawn: box },

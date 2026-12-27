@@ -136,6 +136,9 @@ const cases: Array<[string, string]> = [
   ["a heading whose letters are higher than its lines", float("left", 60, 30) + `<h2 style="margin:0;font:bold 30px/30px Arial;background:#eee">Head words go on below</h2>`],
   ["a drop cap in a list item", `<ul style="margin:0"><li class="cap">${T}</li><li>${S}</li></ul>`],
   ["words the page hyphenates beside a drop cap", `<div lang="en">${p("hyphens:auto", "Incomprehensibilities of extraordinary misunderstandings and counterrevolutionaries everywhere all the time", "cap")}</div>`],
+  ["a drop cap below a heading in a list item", `<ul style="margin:0"><li><h3 style="margin:0;font:bold 24px/24px Arial">Heading</h3>${p("", T, "cap")}</li></ul>`],
+  ["a drop cap no bigger than the text, and none after an icon", `<style>.sm::first-letter{float:left;margin-right:4px;color:red;font-weight:bold}</style>` + p("", T, "sm") + p("", `<svg width="16" height="16"></svg> ${T}`, "sm")],
+  ["a drop cap in capitals", `<style>.up::first-letter{float:left;font-size:58px;line-height:60px;text-transform:uppercase}</style>` + p("", "words" + T.slice(5), "up")],
   ["no float", p()], ["no float, painted", p(bg) + p("", S)],
   ["flex, no float", `<div style="display:flex;gap:10px">${p("flex:1")}<b>End</b></div>`],
 ];
@@ -149,7 +152,7 @@ function drawn(r: WidthResult): string {
   const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "'");
   const font = (f: TreeRunFont | undefined): string => (f ? [
     f.family && `font-family:'${f.family}'`, f.weight && `font-weight:${/Bold/.test(String(f.weight)) ? 700 : 400};font-style:${/Italic/.test(String(f.weight)) ? "italic" : "normal"}`, f.size && `font-size:${f.size}px`,
-    f.color && `color:${f.color}`, f.lineHeight && typeof f.lineHeight === "object" && "value" in f.lineHeight && `line-height:${f.lineHeight.value}px`, f.decoration && `text-decoration:${f.decoration}`,
+    f.color && `color:${f.color}`, f.lineHeight && typeof f.lineHeight === "object" && "value" in f.lineHeight && `line-height:${f.lineHeight.value}px`, f.decoration && `text-decoration:${f.decoration}`, f.case && `text-transform:${f.case}case`,
   ].filter(Boolean).join(";") + ";" : "");
   const draw = (n: TreeNodeSpec, inFlow: boolean): string => {
     const hug = n.autoResize === "width_and_height", l = n.layout?.display === "flex" ? n.layout : undefined;
@@ -230,7 +233,7 @@ async function run(browser: Browser): Promise<void> {
       const bullets = async (html: string): Promise<number[]> => texts((await alone(html)).spec).filter((q) => q.text === "\u2022").map((q) => q.x);
       const list = (first: string, cls = ""): string => `<ul style="margin:0"><li class="${cls}">${first}</li><li>${S}</li></ul>`;
       const [plain = NaN] = await bullets(list(T));
-      for (const [what, html, by] of [["beside a float at the left: with its line", float("left", 60, 200) + list(T), 20], ["a float in the item: where it is without one", list(float("left", 40, 30) + T), 0], ["a drop cap in the item: the same", list(T, "cap"), 0], ["beside a float at the right: the same", float("right") + list(T), 0]] as const) {
+      for (const [what, html, by] of [["beside a float at the left: with its line", float("left", 60, 200) + list(T), 20], ["a float in the item: where it is without one", list(float("left", 40, 30) + T), 0], ["a drop cap in the item: the same", list(T, "cap"), 0], ["a drop cap below a heading in the item: the same", list(`<h3 style="margin:0;font:bold 24px/24px Arial">Heading</h3>${p("", T, "cap")}`), 0], ["beside a float at the right: the same", float("right") + list(T), 0]] as const) {
         const [x] = await bullets(html);
         check(`${what} (${x}, ${plain} without)`, near(x, plain + by, 0.6));
       }
