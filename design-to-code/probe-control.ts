@@ -6,7 +6,9 @@
 // reaches them. So they are read here: the string shown, where its line starts and how wide it is, set with a canvas in the
 // control's own font. What cannot be read exactly (the room a native <select> keeps before its words, where a <textarea>
 // wraps) comes with how far off it can be (`slack`): the compare says "not checked" within it, and a difference beyond it.
-// What a control draws that a capture cannot write (a password's dots, a list box's options) is named, never passed over.
+// A value the control hides is read as the dots it draws; the options of a list box, and their groups' labels, are read as
+// controls of their own. What a control draws that is no layer of the capture is named, never passed over.
+import type { BrowserContext, Page } from "playwright";
 import type { PageDocument, PageElement, PageStyle, PageWindow } from "./page-dom.ts";
 import type { Rect } from "./probe-page.ts";
 
@@ -26,28 +28,114 @@ export interface ControlRead {
   shows: string | null;
   /** the string is its placeholder, drawn in the ::placeholder's own style */
   placeholder?: { opacity: number; fontFamily: string; fontSize: string; fontWeight: string; letterSpacing: string; textTransform: string };
+  /** an <optgroup>'s label is drawn in the group's own font, which its options' text is not */
+  label?: { color: string; fontFamily: string; fontSize: string; fontWeight: string; letterSpacing: string; textTransform: string };
   /** why what it draws is not a string that can be read */
   why?: string;
   /** a check box, a slider, a date field…: the capture writes what it draws as a picture */
   picture?: true;
-  /** a <select> the browser draws an arrow on, which the capture does not write */
+  /** a <select> the browser draws an arrow on (in the capture a picture, or counted as dropped) */
   arrow?: true;
+  /** a submit or reset button without a value: the browser's own words are on it */
+  ownLabel?: true;
   box?: ControlBox;
   /** why there is no `box` though it shows words */
   boxWhy?: string;
 }
 
+/** The words the browser itself puts on a submit or reset button without a value, by path; one that cannot be read is left
+ *  out. No script of the page sees them: they are in the browser's own shadow tree, which CDP shows. */
+export async function nativeLabels(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await Promise.all(paths.map(async (p) => {
+      try {
+        const { result } = await s.send("Runtime.evaluate", { expression: `window.__dt.find(${JSON.stringify(p)})` });
+        if (!result.objectId) return;
+        const { node } = await s.send("DOM.describeNode", { objectId: result.objectId, depth: -1, pierce: true });
+        // (never a field's: its value is in that tree as typed)
+        const type = /^(submit|reset)$/i, at = (node.attributes ?? []).findIndex((a, i) => i % 2 === 0 && a === "type");
+        if (node.nodeName.toUpperCase() !== "INPUT" || !type.test(node.attributes?.[at + 1] ?? "")) return;
+        const tree = node.shadowRoots?.find((r) => r.shadowRootType === "user-agent");
+        if (!tree) return;
+        const words = (n: { nodeType: number; nodeValue: string; children?: Array<typeof tree> }): string => (n.nodeType === 3 ? n.nodeValue : (n.children ?? []).map(words).join(""));
+        out.set(p, words(tree));
+      } catch { /* gone, or a context without the runtime: not read */ }
+    }));
+  } finally {
+    await s.detach().catch(() => undefined);
+  }
+  return out;
+}
+
+/** In the page: the values its fields hide (a password's, one -webkit-text-security draws as dots), open shadow roots included.
+ *  For withoutHidden alone: never written. SELF-CONTAINED but for window.__dt. */
+export function hiddenValues(): string[] {
+  const out = new Set<string>();
+  const look = (root: { querySelectorAll(selector: string): ArrayLike<PageElement> }): void => {
+    for (const e of Array.from(root.querySelectorAll("*"))) {
+      if (e.shadowRoot) look(e.shadowRoot);
+      if (!/^(input|textarea)$/i.test(e.tagName)) continue;
+      const cs = getComputedStyle(e);
+      // (its value attribute too: a selector names an element by that one)
+      for (const v of [e.value ?? "", e.getAttribute("value") ?? ""]) if (v !== "" && (window.__dt.asDrawn(e, v, cs) !== v || e.type === "password")) out.add(v);
+    }
+  };
+  look(document);
+  return [...out];
+}
+/** What the probe is about to write, without the values its page's fields hide: a behaviour check names an element by its
+ *  attributes (`input[value="…"]`), and an accessibility snapshot reads a field's value out. Only where a value stands as one
+ *  (a password can be a word any selector or note has); in a console message, anywhere. */
+export function withoutHidden<T>(doc: T, values: readonly string[]): T {
+  if (!values.length) return doc;
+  const HIDDEN = "\u2022\u2022\u2022", plain = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // as written, and as a CSS string, an HTML attribute or a quoted YAML or JSON string escapes it; the longest first
+  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))]
+    .filter((v) => v !== "").sort((a, b) => b.length - a.length), any = forms.map(plain).join("|");
+  const quoted = new RegExp(`(=\\s*(["']?))(?:${any})(?=\\2(?:[\\]\\s/>]|$))`, "g"), read = new RegExp(`(: (["']?))(?:${any})(?=\\2[ \\t]*$)`, "gm");
+  const loose = forms.filter((v) => v.length > 3), said = loose.length ? new RegExp(loose.map(plain).join("|"), "g") : null;
+  const clean = (v: unknown, log: boolean): unknown =>
+    typeof v === "string" ? (log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read, `$1${HIDDEN}`))
+      : Array.isArray(v) ? v.map((x) => clean(x, log))
+        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x, log || k === "consoleErrors")])) : v;
+  return clean(doc, false) as T;
+}
+
+/** What each item's element shows (readControls), the browser's own labels among it. */
+export async function controlsOf(context: BrowserContext, page: Page, items: Array<{ nodeId: string; path: string }>): Promise<ControlRead[]> {
+  const rows = await page.evaluate(readControls, { items });
+  const unnamed = new Set(rows.filter((r) => r.ownLabel).map((r) => r.nodeId));
+  if (!unnamed.size) return rows;
+  const labels = await nativeLabels(context, page, items.filter((i) => unnamed.has(i.nodeId)).map((i) => i.path));
+  return await page.evaluate(readControls, { items, labels: [...labels] });
+}
+
 /** In the page: what each item's element shows, when it is a form control (any other element, or one that is gone, has no
  *  row). SELF-CONTAINED but for window.__dt (page-runtime.ts). */
-export function readControls(input: { items: Array<{ nodeId: string; path: string }> }): ControlRead[] {
+export function readControls(input: { items: Array<{ nodeId: string; path: string }>; labels?: Array<[string, string]> }): ControlRead[] {
   const dt = window.__dt;
   dt.calm(true);
   const r2 = (n: number): number => Math.round(n * 100) / 100;
   const pageRect = (e: PageElement): Rect => { const r = e.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height }; };
+  const labels = new Map(input.labels ?? []), known = new Set(input.items.map((i) => i.path)), pathOf = dt.paths();
+  const listBox = (e: PageElement | null): boolean => e !== null && e.tagName.toLowerCase() === "select" && (e.multiple === true || (e.size ?? 0) > 1);
+  // what a list box shows of its options now: the ones it is scrolled past do not show (as the capture's walker has it)
+  const inView = (list: PageElement): PageElement[] => {
+    const b = list.getBoundingClientRect(), top = b.top + list.clientTop, left = b.left + list.clientLeft;
+    return Array.from(list.querySelectorAll("option, optgroup")).filter((o) => {
+      if (!dt.visible(o, { sized: true })) return false;
+      const r = o.getBoundingClientRect();
+      return r.bottom > top + 0.5 && r.top < top + list.clientHeight - 0.5 && r.right > left && r.left < left + list.clientWidth;
+    });
+  };
   const ROOM = 24; // the most a native control keeps free beside its words (a select's inset and arrow, a spin button, a clear button)
   return input.items.flatMap((item): ControlRead[] => {
     const el = dt.find(item.path), tag = el ? el.tagName.toLowerCase() : "";
-    if (!el || (tag !== "input" && tag !== "select" && tag !== "textarea")) return [];
+    const listed = !!el && (tag === "option" || tag === "optgroup") && listBox(el.closest("select"));
+    if (!el || (tag !== "input" && tag !== "select" && tag !== "textarea" && !listed)) return [];
     const type = tag === "input" ? (el.type || "text").toLowerCase() : "";
     const arrow = tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";
     const row = (more: Partial<ControlRead>): ControlRead[] => [{ nodeId: item.nodeId, tag, shows: null, ...(arrow ? { arrow } : {}), ...more }];
@@ -55,23 +143,30 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
     if (tag === "input" && !button && !/^(text|search|email|url|tel|number|password)$/.test(type)) return row({ picture: true });
     const value = el.value ?? "", hint = tag === "select" || button ? "" : el.getAttribute("placeholder") ?? "";
     let shown = value, placeholder = false;
-    if (tag === "select") {
+    if (listed) shown = tag === "option" ? el.label ?? el.text ?? "" : el.getAttribute("label") ?? "";
+    else if (tag === "select") {
       const c = dt.controlText(el);
-      if (c !== null && "why" in c) return el.children.length ? row({ why: `${c.why}: the capture writes none of them` }) : row({ shows: "" });
-      shown = c !== null ? c.text : "";
+      if (listBox(el)) {
+        const bare = inView(el).filter((o) => !known.has(pathOf(o)) && (o.label ?? o.getAttribute("label") ?? "").trim() !== "").length;
+        return bare ? row({ why: `this list box shows ${bare} option(s) or group(s) that are no layer of the file: not compared` }) : row({ shows: "" });
+      }
+      shown = c !== null && "text" in c ? c.text : "";
     } else if (button) {
       // (without a value a submit or reset button shows the browser's own word for it)
-      if (type !== "button" && !el.hasAttribute("value") && value === "") return row({ why: `an <input type="${type}"> without a value shows the browser's own label: the capture does not write it` });
-    } else if (value !== "" && !/^(none)?$/.test(getComputedStyle(el).getPropertyValue("-webkit-text-security").trim())) {
-      return row({ why: `${type === "password" ? "a password field" : `this <${tag}>`} draws a dot for each character: the capture does not write them` });
-    } else if (type === "password" && value !== "") return row({ why: "a password field draws a dot for each character: the capture does not write them" });
-    else if (value === "") { shown = hint; placeholder = hint.trim() !== ""; }
+      if (type !== "button" && !el.hasAttribute("value") && value === "") {
+        const label = labels.get(item.path);
+        if (label === undefined) return row({ ownLabel: true, why: `an <input type="${type}"> without a value shows the browser's own label, which could not be read` });
+        shown = label;
+      }
+    } else if (value === "") { shown = hint; placeholder = hint.trim() !== ""; }
     const cs = getComputedStyle(el), ps = placeholder ? getComputedStyle(el, "::placeholder") : cs;
+    // (dots for what it hides: never the characters themselves)
+    shown = dt.asDrawn(el, shown, ps);
     const get = (k: string): string => cs.getPropertyValue(k).trim(), px = (k: string): number => parseFloat(get(k)) || 0;
     const opacity = parseFloat(ps.getPropertyValue("opacity"));
     const own = (k: string): string => ps.getPropertyValue(k).trim();
-    const styled = placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : {};
-    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" ? " " : "");
+    const styled = tag === "optgroup" ? { label: { color: own("color"), fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : {};
+    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" || listed ? " " : "");
     if (!text.trim()) return row({ shows: "" });
     const out = row({ shows: text, ...styled }), first = out[0];
     const pen = document.createElement("canvas").getContext("2d");
@@ -94,7 +189,8 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
     // px of its own per px of the page: a scale or a zoom, on it or around it, enlarges its words too
     const box = pageRect(el), sidesW = px("border-left-width") + px("padding-left") + px("border-right-width") + px("padding-right");
     const full = px("width") + (get("box-sizing") === "border-box" ? 0 : sidesW), scale = full > 0 ? box.w / full : 1;
-    const left = px("border-left-width") + px("padding-left"), right = full - px("border-right-width") - px("padding-right"), room = right - left;
+    // (a group's label is 2 px in, in the browser's own tree)
+    const left = px("border-left-width") + px("padding-left") + (tag === "optgroup" ? 2 : 0), right = full - px("border-right-width") - px("padding-right"), room = right - left;
     const indentOf = get("text-indent"), indent = /%$/.test(indentOf) ? (room * parseFloat(indentOf)) / 100 : parseFloat(indentOf) || 0;
     const rtl = get("direction") === "rtl", align = get("text-align");
     const side = /center/.test(align) ? "center" : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? "right" : "left";
@@ -107,7 +203,7 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
     }, by) - by;
     // each line from its first letter to its last, as the design's ink runs; the spaces before it move it
     const lines = text.split("\n").map((l, i) => ({ l, by: i === 0 ? indent : 0 })).filter(({ l }) => l.trim()).map(({ l, by }) => {
-      const t = cased(tag === "select" ? l.replace(/\s+/g, " ").trim() : l), letters = t.trim(), chars = Array.from(letters), whole = advance(t, by);
+      const t = cased(tag === "select" || listed ? l.replace(/\s+/g, " ").trim() : l), letters = t.trim(), chars = Array.from(letters), whole = advance(t, by);
       const before = advance(t.slice(0, t.length - t.trimStart().length), by), w = advance(t.trimEnd(), by) - before;
       const from = whole + by > room ? (rtl ? right - by - whole : left + by) : side === "center" ? left + (room - whole + (rtl ? -by : by)) / 2 : side === "right" ? right - whole - (rtl ? by : 0) : left + (rtl ? 0 : by);
       const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), end = z.width - (z.actualBoundingBoxRight ?? z.width);

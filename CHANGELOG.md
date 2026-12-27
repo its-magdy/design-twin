@@ -271,10 +271,18 @@ list of merged PRs.
 - `capture-page --verify` can pass a page with a form control on it. An `<input>`, `<select>` or `<textarea>` is now
   compared with the frame it was captured as (paint, border, corners, size), and the value or placeholder it shows with
   the text inside (words, font, colour, place, width). Before, those values were listed as not reported, so such a page
-  was always incomplete. A control that differs is now a difference on its layer. What the capture cannot write is still no
-  pass, and the report says what it is: a password's dots, the options of a list box, the browser's own label on a submit
-  button without a value. So is the text of a turned or skewed control, whose place cannot be worked out. The arrow of a `<select>`, the exact place of its words and the picture of a check box, slider or
+  was always incomplete. A control that differs is now a difference on its layer. The text of a turned or
+  skewed control, whose place cannot be worked out, is no pass, and the report says so. The arrow of a `<select>`, the exact place of its words and the picture of a check box, slider or
   date field are listed as not checked. A design→code verify gives the same results as before.
+- `capture-page` writes what the browser draws in a form control and no text of the page holds: the dots of a password
+  field, the options a list box (`<select multiple>`, or `size` over 1) shows with their groups' labels, the browser's own
+  word on a submit or reset button without a value, and the arrow of a `<select>`, as a small picture that the select's words
+  stop at. Before, all four were missing in Figma and the report did not say so. The options a list box is scrolled past are
+  counted as skipped; a label or an arrow that cannot be read is counted as dropped. `capture-page --verify` compares the
+  dots, options and labels with the page.
+- What a field hides never leaves the page. A field that shows dots by CSS (`-webkit-text-security`) was captured with its
+  real characters, a password passed as a property to a mapped component went into the instance, and a verify report could
+  hold a password in an element's selector or an accessibility snapshot. All of them now have dots.
 - Two ordinary collections with the same name are no longer one set in `tokens.resolver.json`. Each is a set of its own,
   with its own modes and default, called `Spacing (<key>)` as same-named brands are, in
   `tokens/spacing-<first 8 of the key>.json` (more of the key when two start alike). Before, one could get the other's

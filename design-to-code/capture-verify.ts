@@ -19,6 +19,7 @@
 import type { IrNode } from "../bridge/src/doc-types.ts";
 import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import type { DrawnLook } from "./capture-button.ts";
+import { ARROW } from "./verify-shared.ts";
 import type { CapEl } from "./capture-spec.ts";
 import { isJsonObject, type MeasuredNode } from "./types.ts";
 
@@ -151,7 +152,7 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
       seen.add(s.path);
       out.tags.push({ nodeId: e.id, path: s.path });
       out.tagged++;
-    } else out.noElement++;
+    } else if (s.kind !== "frame" || s.name !== ARROW) out.noElement++; // (a select's arrow is asked of its select)
     // an instance's layers are its component's: the page has none of them
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];

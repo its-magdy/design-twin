@@ -28,6 +28,7 @@ import { EXPORT_DIR } from "../bridge/src/project-layout.ts";
 import { resolveInside } from "../bridge/src/export-reader.ts";
 import {
   EXPECTATION_SCHEMA, PAD_SIDES, TEXT_BOX_HEIGHT, TOLERANCE, fontWeightOf, lineHeightPx, measuredKeysDoc, normColor, num, r2,
+  ARROW,
 } from "./verify-shared.ts";
 import type { PadSide } from "./verify-shared.ts";
 
@@ -851,7 +852,7 @@ interface ExpectBuild {
   /** ExpectOptions.capture */
   capture: boolean;
   assets: { of: (n: IrNode) => VerifySpec["assetIdentity"]; known: () => Record<string, string> } | null;
-  nodes: VerifySpec[]; wrappers: VerifyWrapper[]; instances: VerifyInstance[]; interactions: VerifyInteraction[]; notComparable: NotComparable[]; hidden: HiddenTally;
+  nodes: VerifySpec[]; wrappers: VerifyWrapper[]; arrows: NonNullable<VerifyExpectation["arrows"]>; instances: VerifyInstance[]; interactions: VerifyInteraction[]; notComparable: NotComparable[]; hidden: HiddenTally;
   frames: Array<Partial<VerifyFrame>>; seen: Set<string>;
   screen: string | undefined; exportedAt: string | undefined; reference: string | null;
   // every node id each Figma file's docs carry (ids are per FILE), and the file each interaction came from
@@ -882,7 +883,7 @@ function expectBuildCtx(opts: ExpectOptions | null | undefined): ExpectBuild {
     return siblingCache.get(file) ?? null;
   };
   return {
-    nodes: [], wrappers: [], instances: [], interactions: [], notComparable: [], hidden: { roots: [], ids: [], specsSkipped: 0, instancesSkipped: 0, interactionsSkipped: 0 },
+    nodes: [], wrappers: [], arrows: [], instances: [], interactions: [], notComparable: [], hidden: { roots: [], ids: [], specsSkipped: 0, instancesSkipped: 0, interactionsSkipped: 0 },
     frames: [], seen: new Set<string>(), screen: undefined, exportedAt: undefined, reference: null,
     idsByFile: new Map(), rootsByFile: new Map(), interactionFile: new Map(), roots: [], referenceOf: new Map(), rootNodesByFile: new Map(), visibleById: new Map(),
     index: opts && opts.index, readSibling, sibling, assets: assetIdentities(opts), capture: !!(opts && opts.capture),
@@ -966,6 +967,11 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   if (n.id && bx.seen.has(n.id)) return;
   if (n.id) bx.seen.add(n.id);
   if (n.id) bx.visibleById.set(n.id, { name: n.name, file: w.sourceFile ?? "", type: n.type });
+  // (a <select>'s arrow is in no element of the page: no row, the compare asks the select whether it still has one)
+  if (bx.capture && n.id && n.type === "FRAME" && n.name === ARROW && c.parent?.id && /^select(#|$)/.test(c.parent.name ?? "") && !n.children?.length) {
+    bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
+    return;
+  }
   // A stub (Figma could not read the layer), or a table with such cells: a row that states nothing, which --compare never
   // counts as measured.
   // …or an instance with neither its props nor its component's variant name: the state it is drawn in (drawnStateOf) is
@@ -978,7 +984,7 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   }
   const planPlaceholder = !!n.id && bx.plan.isPlaceholder(n.id);
   const { spec, notComparable: gaps } = expectNode(n, { path: c.path, frame: w.frame, ...ifDefined("inheritedState", inherited), ...ifDefined("frameId", w.frameId),
-    ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode), ...(bx.capture ? { capture: true, controlText: /^(input|select|textarea)(#|$)/.test(c.parent?.name ?? "") } : {}) });
+    ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode), ...(bx.capture ? { capture: true, controlText: /^(input|select|textarea|option|optgroup)(#|$)/.test(c.parent?.name ?? "") } : {}) });
   spec.ancestorIds = ancestorIds;
   if (n.absolute) spec.absolute = true;
   const par = c.parent;
@@ -1249,6 +1255,7 @@ function expectationOf(bx: ExpectBuild, docs: ExpectInput[], plan: Pick<VerifyEx
     },
     nodes,
     wrappers: bx.wrappers,
+    ...(bx.arrows.length ? { arrows: bx.arrows } : {}),
     instances,
     interactions,
     notComparable,
