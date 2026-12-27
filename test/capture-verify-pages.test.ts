@@ -1,0 +1,213 @@
+// The pages a user checks with `capture-page --verify`, each written as the capture made it: a right one passes, and one that
+// is wrong in the way a rule was loosened for still does not.
+//   - #515 a text with styled words is measured whole, and its parts are compared by style; #529 a paragraph whose words say
+//     "placeholder"; #520 a --root screen of a page without a background; #324 what shows only once it is scrolled to;
+//     #539 text beside a block, an icon or a box, and a list's markers;
+//   - a picture, an <svg> and an inline element with a box of its own; words in the page that do not show;
+//   - what the check cannot compare (a shadow, a gradient, a transform, a picture's pixels) is named beside the verdict.
+// The export is made from the spec, as Figma states one: ids in order, a placed layer's box in page space. The ink Figma gives
+// a text is stated only where a case needs it (read live, Arial).
+// Locally the browser half prints SKIPPED when chromium is not installed; in CI (CI=true) that is a failure.
+//   bun test/capture-verify-pages.test.ts
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { check, report } from "./assert.ts";
+import type { IrNode } from "../bridge/src/doc-types.ts";
+import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
+import { notCompared } from "../design-to-code/capture-verify.ts";
+import { runAsync, type ProcResult } from "../design-to-code/proc.ts";
+
+const ROOT = path.resolve(import.meta.dir, "..");
+const CI = !!process.env.CI;
+const project = fs.mkdtempSync(path.join(os.tmpdir(), "dt-pages-"));
+fs.writeFileSync(path.join(project, "package.json"), "{}\n");
+fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(project, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+const capturePage = async (args: string[]): Promise<ProcResult> =>
+  await runAsync(process.execPath, ["--no-install", "--no-env-file", path.join(ROOT, "claude-plugin", "scripts", "capture-page.js"), ...args], { cwd: project, timeoutMs: 400_000 }).done;
+
+const CSS = "body{margin:0;background:#ffffff;font:16px/24px Arial;color:#111827}main{padding:24px;width:600px}p{margin:0 0 12px}a{color:#1d4ed8}";
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC";
+const ICON = '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8l4 4 8-8" fill="none" stroke="#059669" stroke-width="2"/></svg>';
+const REVEAL = `const o=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)e.target.classList.add('on')}));document.querySelectorAll('.r').forEach(e=>o.observe(e))`;
+const SWAP = `const s=document.getElementById('slot');new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)s.innerHTML='<p>Loaded now</p>'})).observe(s)`;
+interface Case { body: string; css?: string; root?: string; script?: string; head?: string }
+const cases: Record<string, Case> = {
+  styled: { body: `<p>49 <span style="color:#6b7280;font-size:14px">per month</span></p><p><b>Bold</b> starts this one</p><p>This one ends <b>bold</b></p><p><i>All</i> <b>styled</b></p><p>Outer <span>inner <b>deep <i>deeper</i></b></span></p><p><u>Partly</u> underlined <s>struck</s></p><p style="text-transform:uppercase">Upper <b>and bold</b></p><p style="font-weight:600">Semi bold</p><p>Run <code style="font:14px/20px 'Courier New'">bun install</code> first</p><p style="line-height:1.5"><small>Small first</small> then normal</p>` },
+  links: { body: `<nav style="display:flex;gap:16px"><a href="#a">Home</a><a href="#b">About us</a></nav><p>Read <a href="#d">the full guide</a> before you start, or <a href="#e">ask us</a></p><h2>Heading <em>two</em></h2>` },
+  words: { body: `<h2>Placeholder</h2><p>Placeholder copy</p><p>Set a <b>placeholder</b> here</p><button style="border:0;background:#eeeeee;font:14px/20px Arial">Clear placeholder</button>` },
+  lists: { body: `<ul><li>First item</li><li>Second <b>bold</b> item</li><li>Fruit<ul><li>Apple</li></ul></li></ul><ol><li>One</li><li>Two</li></ol>` },
+  divided: { body: `<div>Words beside a block<div style="background:#f3f4f6;padding:8px">The block</div>and <b>words</b> after it</div><p>${ICON} Icon in the line</p><p>Words with <span style="display:inline-block;background:#fee2e2;padding:0 6px">a badge</span> inside</p><button style="padding:8px 16px;background:#e5e7eb;border:0;font:14px/20px Arial">Save <b>all</b></button>` },
+  images: { body: `<img src="${PNG}" width="120" height="120" alt=""><p>Below a picture</p>${ICON}<a href="#" style="background:#111827;color:#ffffff;padding:4px 8px"><img src="${PNG}" width="16" height="16" alt=""> Boxed link</a><div style="box-shadow:0 4px 12px rgba(0,0,0,.3);background:#ffffff">Shadowed</div><div style="transform:rotate(3deg);background:#fee2e2;width:100px">Turned</div>` },
+  hidden: { css: ".sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}", body: `<p>Read more<span class="sr"> about the plan</span></p><p>Shown <span style="display:none">not shown</span> words</p>` },
+  "root-nobg": { root: "main", css: "body{background:none}", body: "<h1>Root</h1><p>One line.</p>" },
+  "root-dark": { root: "main", css: "body{background:none;color:#ffffff}", head: '<meta name="color-scheme" content="dark">', body: "<h1>Root</h1>" },
+  "root-tint": { root: "#card", css: "body{background:none}main{background:rgba(0,0,0,.1)}", body: `<div id="card"><p>On a tint</p></div>` },
+  htmlbg: { css: "html{background:#fef3c7}body{background:none}", body: "<p>On html</p>" },
+  bothbg: { css: "html{background:#fef3c7}body{background:#dbeafe;margin:20px}", body: "<p>On both</p>" },
+  nobg: { css: "body{background:none}", body: "<p>No background</p>" },
+  gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
+  reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
+  swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
+};
+const html = (c: Case): string => `<!doctype html><html lang="en"><head><meta charset="utf-8">${c.head ?? ""}<style>${CSS}${c.css ?? ""}</style></head><body><main>${c.body}</main>${c.script ? `<script>${c.script}</script>` : ""}</body></html>`;
+const pages: Record<string, string> = Object.fromEntries(Object.entries(cases).map(([k, c]) => [k, html(c)]));
+// the pages changed since their capture
+const now = (name: string, a: string, b: string): string => { const t = pages[name] ?? ""; if (!t.includes(a)) throw new Error(`no '${a}' in ${name}`); return t.replace(a, b); };
+pages["divided-now"] = now("divided", "Words beside a block", "Other words <i>here</i>");
+pages["divided-less"] = now("divided", "and <b>words</b> after it", "");
+pages["reveal-never"] = now("reveal", "classList.add('on')", "classList.add('off')");
+pages["swap-other"] = now("swap", "Loaded now", "Loaded wrong");
+pages["styled-colour"] = now("styled", "color:#6b7280", "color:#ff0000");
+pages["root-now"] = now("root-nobg", "body{background:none}", "body{background:#dbeafe}");
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname.slice(1)] ?? "", { headers: { "content-type": "text/html" } }) });
+const base = `http://127.0.0.1:${server.port}/`;
+
+type RunFont = NonNullable<NonNullable<TreeNodeSpec["runs"]>[number]["font"]>;
+/** a font as the export states one */
+function fontOf(f: TreeNodeSpec["font"] | RunFont): NonNullable<IrNode["font"]> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(f ?? {})) if (/^(family|weight|size|color|align|case|decoration|lineHeight|letterSpacing)$/.test(k) && v !== undefined) out[k] = v;
+  return out;
+}
+/** the export Figma gives of the written screen: ids in order, a placed layer's box in page space */
+function written(spec: TreeNodeSpec, prefix: string): IrNode {
+  let n = 0;
+  const node = (s: TreeNodeSpec, at: { x: number; y: number } | null): IrNode => {
+    const text = s.text ?? s.runs?.map((r) => r.text).join("");
+    const out: IrNode = { id: `${prefix}:${++n}`, type: nodeKind(s) === "TEXT" ? "TEXT" : "FRAME", name: s.name ?? text ?? "Frame" };
+    if (s.box) out.box = { w: s.box.w, h: s.box.h, ...(at ?? {}) };
+    if (s.fills) out.fills = s.fills.flatMap((p): NonNullable<IrNode["fills"]> => (p.type === "solid" && typeof p.color === "string" ? [{ type: "solid", color: p.color }] : p.type === "image" ? [{ type: "image" }] : []));
+    if (s.radius !== undefined) out.radius = s.radius;
+    if (s.strokes) out.strokes = { colors: (s.strokes.colors ?? []).flatMap((c) => (typeof c === "string" ? [c] : [])), align: "inside", ...(s.strokes.weights ? { weights: s.strokes.weights } : { weight: s.strokes.weight ?? 1 }) };
+    if (s.strokesInLayout) out.strokesInLayout = true;
+    if (s.layout) out.layout = { ...s.layout };
+    if (text !== undefined) {
+      const font = fontOf(s.font), first = s.runs?.[0];
+      out.text = text;
+      out.font = first ? { ...font, ...fontOf(first.font) } : font;
+      if (s.runs) out.runs = s.runs.map((r) => ({ text: r.text, font: { ...font, ...fontOf(r.font) } }));
+      out.autoResize = s.autoResize ?? "truncate";
+      if (out.font?.color) out.fills = [{ type: "solid", color: out.font.color }];
+    }
+    const kids = (s.children ?? []).map((c) => node(c, at && typeof c.x === "number" && typeof c.y === "number" ? { x: at.x + c.x, y: at.y + c.y } : null));
+    if (kids.length) out.children = kids;
+    return out;
+  };
+  return node(spec, { x: 0, y: 0 });
+}
+const walk = (n: IrNode): IrNode[] => [n, ...(n.children ?? []).flatMap(walk)];
+const readJson = (f: string): unknown => { const v: unknown = JSON.parse(fs.readFileSync(path.join(project, f), "utf8")); return v; };
+interface Row { nodeId: string; name?: string; field: string; why?: string; expected?: unknown; actual?: unknown }
+interface Report { verdict: string; deltas: Row[]; fieldsNotMeasured: Row[]; notMeasured: Row[] }
+interface Checked { run: ProcResult; report: Report | null; root: IrNode; verdict: { verdict?: string; notCompared?: string[] } }
+let made = 0;
+/** the captured `name`, written (and changed in the file: `edit`), checked against the page `at` */
+async function verify(name: string, at = name, edit?: (all: IrNode[]) => void): Promise<Checked> {
+  const root = written(readJson(`design/capture/${name}@1280.json`) as TreeNodeSpec, String(40 + ++made)), out = `design/check-${made}`, file = `${out}/export.json`, map = `${name}@1280.paths.json`;
+  edit?.(walk(root));
+  fs.mkdirSync(path.join(project, out), { recursive: true });
+  fs.writeFileSync(path.join(project, file), JSON.stringify({ exportedAt: "2026-12-27T00:00:00Z", screen: root.name, page: "Page 1", pageId: "0:1", nodeId: root.id, sourceFile: "Sample App", nodes: [root] }));
+  fs.copyFileSync(path.join(project, "design", "capture", map), path.join(project, out, map));
+  const run = await capturePage(["--verify", file, "--out", out, "--url", base + at]);
+  const dir = path.join(project, out, "verify"), rep = fs.existsSync(dir) ? fs.readdirSync(dir).find((f) => f.endsWith(".report.json")) : undefined, verdict = `${out}/${name}@1280.verify.json`;
+  return { run, root, report: rep ? readJson(`${out}/verify/${rep}`) as Report : null, verdict: fs.existsSync(path.join(project, verdict)) ? readJson(verdict) as Checked["verdict"] : {} };
+}
+const show = (rows: Row[] | undefined): string => JSON.stringify((rows ?? []).map((r) => [r.name?.slice(0, 30), r.field, r.expected, r.actual, r.why?.slice(0, 90)]));
+const told = (c: Checked): string => `exit ${c.run.status}; ${show(c.report?.deltas)}${show(c.report?.notMeasured)}${show(c.report?.fieldsNotMeasured)}${c.report ? "" : c.run.stderr.slice(0, 300)}`;
+/** at most `n` of the jobs at a time, in order */
+async function pool<T>(n: number, jobs: ReadonlyArray<() => Promise<T>>): Promise<T[]> {
+  const out: T[] = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: n }, async () => { for (let i = next++; i < jobs.length; i = next++) { const j = jobs[i]; if (j) out[i] = await j(); } }));
+  return out;
+}
+
+console.log("what a check did not compare, said beside its verdict:");
+{
+  const got = notCompared({ shadow: { count: 2, samples: [] } }, [{ nodeId: "1:2", field: "image fill", why: "not compared \u2014 check it by eye" }, { nodeId: "1:3", field: "image fill", why: "check it by eye" }, { nodeId: "1:4", field: "width", why: "truncated" }]);
+  check(`the capture's losses and the rows to look at by eye, by kind (${JSON.stringify(got)})`, got.length === 2 && got[0] === "shadow \u00d72 (on the page, not in the capture)" && got[1] === "image fill \u00d72");
+}
+
+async function e2e(): Promise<void> {
+  console.log("pages checked against themselves (chromium):");
+  const probe = await capturePage(["--check", "--project", project]);
+  if (probe.status !== 0) {
+    const why = (probe.stderr.split("\n")[0] ?? "").slice(0, 200);
+    if (!CI) { console.log(`SKIPPED (no playwright: ${why})`); return; }
+    check(`chromium is usable (CI must run this): ${why}`, false);
+    return;
+  }
+  const names = Object.keys(cases);
+  const caps = await pool(4, names.map((n) => async () => await capturePage(["--url", base + n, "--name", n, "--no-bind", ...(cases[n]?.root ? ["--root", cases[n].root] : [])])));
+  const failed = names.filter((_n, i) => caps[i]?.status !== 0);
+  check(`every page is captured (${failed.join(", ")}${caps.find((c) => c.status !== 0)?.stderr.slice(0, 300) ?? ""})`, failed.length === 0);
+  if (failed.length) return;
+
+  const text = (all: IrNode[], t: string): IrNode => { const n = all.find((x) => x.text === t); if (!n) throw new Error(`no text '${t}' in the file: ${all.flatMap((x) => (x.text === undefined ? [] : [x.text])).join(" | ")}`); return n; };
+  const runOf = (n: IrNode, t: string): NonNullable<IrNode["font"]> => { const r = n.runs?.find((x) => x.text.trim() === t); if (!r?.font) throw new Error(`no part '${t}' in '${n.text}'`); return r.font; };
+  /** wrong in the file, or a page changed since: [what, capture, page, edit, a field the difference is on, the layer's words] */
+  const wrong: Array<[string, string, string, ((all: IrNode[]) => void) | undefined, RegExp, string?]> = [
+    ["a styled part of another colour", "styled", "styled", (a) => { runOf(text(a, "49 per month"), "per month").color = "#ff0000"; }, /^color of 'per month'/, "49 per month"],
+    ["…changed on the page", "styled", "styled-colour", undefined, /^color of 'per month'/, "49 per month"],
+    ["a bold part that is not bold", "styled", "styled", (a) => { runOf(text(a, "This one ends bold"), "bold").weight = "Regular"; }, /^font-weight of 'bold'/, "This one ends bold"],
+    ["a plain part made bold", "styled", "styled", (a) => { runOf(text(a, "Bold starts this one"), "starts this one").weight = "Bold"; }, /^font-weight of 'starts/, "Bold starts this one"],
+    ["a slanted part that is upright", "styled", "styled", (a) => { runOf(text(a, "All styled"), "All").weight = "Regular"; }, /^italic of 'All'/, "All styled"],
+    ["a part in another font", "styled", "styled", (a) => { runOf(text(a, "Run bun install first"), "bun install").family = "Arial"; }, /^font-family of 'bun/, "Run bun install first"],
+    ["a part of another size", "styled", "styled", (a) => { runOf(text(a, "49 per month"), "per month").size = 18; }, /^font-size of 'per/, "49 per month"],
+    ["an underline lost", "styled", "styled", (a) => { delete runOf(text(a, "Partly underlined struck"), "Partly").decoration; }, /^text decoration of 'Partly'/, "Partly underlined struck"],
+    ["a text with styled words that is too narrow", "styled", "styled", (a) => { const n = text(a, "49 per month"); if (n.box) n.box.w -= 40; }, /^width/, "49 per month"],
+    ["other words around a link", "links", "links", (a) => { const n = a.find((x) => x.text?.startsWith("Read the full")); if (n?.runs?.[0]) { n.text = n.text?.replace("Read", "See") ?? ""; n.runs[0].text = "See "; } }, /^text$/],
+    ["a paragraph about a placeholder with other words", "words", "words", (a) => { text(a, "Placeholder copy").text = "Placeholder text"; }, /^text$/, "Placeholder text"],
+    ["…in another colour", "words", "words", (a) => { const n = text(a, "Placeholder copy"); n.fills = [{ type: "solid", color: "#ff0000" }]; if (n.font) n.font.color = "#ff0000"; }, /^color$/, "Placeholder copy"],
+    ["another list marker", "lists", "lists", (a) => { text(a, "\u2022").text = "\u2013"; }, /^text$/, "\u2013"],
+    ["another number in a list", "lists", "lists", (a) => { text(a, "2.").text = "3."; }, /^text$/, "3."],
+    ["text beside a block with other words", "divided", "divided", (a) => { text(a, "Words beside a block").text = "Words beside a wall"; }, /^text$/, "Words beside a wall"],
+    ["…of another colour", "divided", "divided", (a) => { const n = text(a, "Words beside a block"); n.fills = [{ type: "solid", color: "#ff0000" }]; if (n.font) n.font.color = "#ff0000"; }, /^color$/, "Words beside a block"],
+    ["…moved", "divided", "divided", (a) => { const n = text(a, "Words beside a block"); if (n.box) n.box.x = (n.box.x ?? 0) + 40; }, /^x /, "Words beside a block"],
+    ["…changed on the page", "divided", "divided-now", undefined, /^text$/, "Words beside a block"],
+    ["a bold part of the text after a block that is not bold", "divided", "divided", (a) => { runOf(text(a, "and words after it"), "words").weight = "Regular"; }, /^font-weight of 'words'/, "and words after it"],
+    ["words in a painted box", "divided", "divided", (a) => { const n = text(a, "Save all"); n.text = "Save one"; const r = n.runs?.[1]; if (r) r.text = "one"; }, /^text$/, "Save one"],
+    ["a picture of another size", "images", "images", (a) => { const n = a.find((x) => x.name === "img"); if (n?.box) n.box.w = 90; }, /^width$/],
+    ["a drawing of another size", "images", "images", (a) => { const n = a.find((x) => x.name === "svg"); if (n?.box) n.box.h = 30; }, /^height$/],
+    ["an inline element's box of another colour", "images", "images", (a) => { const n = a.find((x) => x.name === "a"); if (n) n.fills = [{ type: "solid", color: "#ff0000" }]; }, /^background$/],
+    ["hidden words that show in the file", "hidden", "hidden", (a) => { text(a, "Shown").text = "Shown not shown"; }, /^text$/, "Shown not shown"],
+    ["a --root screen on another colour than the page's white", "root-nobg", "root-nobg", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#fde68a" }]; }, /^background$/],
+    ["…on a page given a background since", "root-nobg", "root-now", undefined, /^background$/],
+    ["a --root screen on white where the page is dark", "root-dark", "root-dark", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#ffffff" }]; }, /^background$/],
+    ["…on white where the page shows a tint", "root-tint", "root-tint", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#ffffff" }]; }, /^background$/],
+    ["a page on <body>'s colour where <html> has one", "bothbg", "bothbg", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#dbeafe" }]; }, /^background$/],
+    ["what shows on scroll, with other words", "reveal", "reveal", (a) => { text(a, "Shown on scroll").text = "Shown at once"; }, /^text$/, "Shown at once"],
+    ["what a scroll loads, changed on the page", "swap", "swap-other", undefined, /^text$/, "Loaded now"],
+  ];
+  const right = names.filter((n) => n !== "gradient");
+  const results = await pool(4, [...right.map((n) => async () => await verify(n)), ...wrong.map(([, cap, at, edit]) => async () => await verify(cap, at, edit)), async () => await verify("gradient"), async () => await verify("reveal", "reveal-never"), async () => await verify("divided", "divided-less")]);
+  right.forEach((n, i) => { const c = results[i]; if (c) check(`${n}: written as captured, it passes (${told(c)})`, c.run.status === 0 && c.report?.verdict === "pass" && /^PASS /m.test(c.run.stdout)); });
+  wrong.forEach(([what, , , , field, words], i) => {
+    const c = results[right.length + i];
+    if (!c) return;
+    const id = words === undefined ? undefined : walk(c.root).find((x) => x.text === words)?.id, hits = (c.report?.deltas ?? []).filter((d) => field.test(d.field) && (words === undefined || d.nodeId === id));
+    check(`wrong: ${what} (${told(c)})`, c.run.status === 1 && c.report !== null && c.report.verdict !== "pass" && hits.length > 0);
+  });
+  const [gradient, never, less] = results.slice(-3);
+  check(`a page on a gradient is no pass, and it says why (${gradient ? told(gradient) : ""})`, gradient?.run.status === 1 && gradient.report?.deltas.length === 0 && gradient.report.fieldsNotMeasured.some((g) => g.field === "background" && /no one colour/.test(g.why ?? "")));
+  check(`what never shows, though it is scrolled to, is no pass (${never ? told(never) : ""})`, never?.run.status === 1);
+  check(`text the page no longer has beside its boxes is not measured, and is no pass (${less ? told(less) : ""})`, less?.run.status === 1 && less.report?.notMeasured.length === 1 && /capture the page again/.test(less.report.notMeasured[0]?.why ?? ""));
+  const images = results[right.indexOf("images")], said = images?.verdict.notCompared ?? [];
+  check(`what the check did not compare is said, on screen and in the verdict file (${JSON.stringify(said)})`, /^NOT COMPARED /m.test(images?.run.stdout ?? "") && ["shadow \u00d71", "transform", "image fill \u00d7"].every((w) => said.some((s) => s.includes(w))));
+  const plain = results[right.indexOf("words")];
+  check("…and a page all of which is compared has no such line", plain !== undefined && !/NOT COMPARED/.test(plain.run.stdout) && plain.verdict.notCompared === undefined);
+}
+
+void (async () => {
+  try {
+    await e2e();
+  } catch (e) {
+    check(`the suite ran to the end (${e instanceof Error ? e.stack ?? e.message : String(e)})`, false);
+  } finally {
+    void server.stop(true);
+    fs.unlinkSync(path.join(project, "node_modules"));
+    fs.rmSync(project, { recursive: true, force: true });
+    report();
+  }
+})();

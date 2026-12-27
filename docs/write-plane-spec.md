@@ -806,8 +806,8 @@ screens.
       text and, with `--position`, by box; a read states no `x`/`y` for a child of an auto-layout frame, so most frames of
       a captured screen had no match. So every capture writes, beside each width's spec, its page map
       (`<name>@<width>.paths.json`, `design-to-code/capture-verify.ts`): the spec's shape, each node with the page path of
-      its element (`capture-spec.ts` `paths`; null for a text that is no element of its own), and how the page was opened
-      (url, `--root`, `--ready`, the viewport). The written screen's export has the same shape (createTree builds the
+      its element (`capture-spec.ts` `paths`; null for a text that is no element of its own, which has `text` instead: below),
+      and how the page was opened (url, `--root`, `--ready`, the viewport). The written screen's export has the same shape (createTree builds the
       spec's nodes in order) and the file's ids, so `tagsFor` pairs them; with `verify-probe --tags` the probe's collect
       pass (`probe-page.ts` `collectCandidates` `pathTags`) treats each paired element as tagged with its layer's id, and
       the match and the compare run unchanged: every paired layer is matched by its tag, reported by its page path.
@@ -837,6 +837,35 @@ screens.
       document, and a transparent `<html>` with no image painted by
       `<body>`'s background when CSS propagates it there (not when either contains its paint or layout). A design→code
       check is measured as before, and so is a `--root` capture's root — that element, `<html>` included.
+    - **A page is checked in the state it was captured in** (#324). The capture scrolls through the page once before it
+      reads it, so what shows, mounts or changes when it comes into view is in the screen. With `--tags` the probe does the
+      same before it measures (`reveal-page.ts`, one function for both). An ordinary verify is as before: it scrolls only
+      when a tagged layer does not show.
+    - **A root that paints nothing has the colour the page shows behind it** (#520): its ancestors' colours as they lie on
+      each other, then `<html>`'s, else `<body>`'s, then the browser's white (dark for a page whose `color-scheme` is dark
+      only). The capture writes that under the root and the check measures it, both by `probe-page.ts` `shownBehind`. When a
+      gradient or a picture shows there, or an ancestor paints only a part of it, it is no one colour: not measured, no pass.
+    - **A text is measured whole, and part by part** (#515). A captured text's characters are its element's text nodes and its
+      inline children's, those that show; its x and width run over all of them. (In a design→code verify the inline
+      children count when the element's whole text is the design's: a button's badge is another layer's.) `--expect --capture`
+      writes the text's `parts` from the export's `runs`, the probe the same from the page (`styles.parts`: each element's
+      characters with the colour, size, weight, slant, underline or strike-through, and the font Chromium drew them in, read
+      as the capture reads it), and the compare lays the two on each other letter by letter: `color of 'per month'`.
+    - **A text that is part of what an element says is found by that part** (#539), never by its words: text beside a block, an
+      icon or a float, the words in a painted box, a list's markers. The page map gives such a text its element and which of
+      the element's runs of text it is (`text: {path, run}`; no `run`: all its words), and the probe runs the capture's own
+      walk (`walkCapture`) to read that run as the page draws it now (`probe-runs.ts`): characters, box, parts. A run the
+      element no longer has is not measured, no pass. A page map from before has none: those texts are looked for by their
+      words, as they were.
+    - **Rules about a build's mistakes do not apply to a capture.** The expectation says `capture`, and then: a layer paired
+      with an `<img>`, an `<svg>` or an inline element has that element's box (in a build the tag slipped inside the
+      container); no text is a placeholder and no layer a hover state by its name or its variable's (#529: a captured text is
+      named by its words, a bound colour by its value); words in another case, or with more after them, are a difference that
+      counts, also where the page repeats them.
+    - **What was not compared is said beside the verdict**: a line `NOT COMPARED — look at these by eye: …` and `notCompared`
+      in the verdict file. It counts, by kind, what the capture could not write (the page map's `lost`: shadows,
+      gradients, `::before` / `::after` content, transforms, filters, the background of words inside a text) and what the
+      compare lists to check by eye (a picture's pixels, a `<select>`'s arrow). A pass is about the rest.
     - **What Figma computed for itself is not graded as designed** (found live): `--verify` runs `--expect` with
       `--capture`, which lists as not comparable an inferred layout's gap and padding (a frame the capture wrote without
       auto-layout, whose layout Figma reads off the children — `padding: [0, 0, 446, 0]` on a page root with spare height;
