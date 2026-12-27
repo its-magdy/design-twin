@@ -123,6 +123,7 @@ const kids = (n: FakeNode | undefined): readonly FakeNode[] => n?.children ?? []
  *
  * With `grows`, a text that sizes to its content takes the width of its words (half its font size a character, bold ones
  * more) whenever they change, and grows as Figma's does: around its middle when centred, to the left when right-aligned.
+ * One at a fixed width wraps them instead (20 high a line) and grows down, up when bottom-aligned, both ways in the middle.
  */
 export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: ReadonlyArray<readonly [string, string]>; flows?: boolean; pageLimit?: number; rich?: boolean; grows?: boolean } = {}) {
   const fonts: ReadonlyArray<readonly [string, string]> = [...AVAILABLE_FONTS, ...(opts.fonts ?? [])];
@@ -363,9 +364,16 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     }
     /** `grows`: the text's box follows its words as they are now, keeping the edge or middle it is aligned on. */
     const grow = (): void => {
-      if (!opts.grows || type !== "TEXT" || fields.textAutoResize !== "WIDTH_AND_HEIGHT") return;
+      if (!opts.grows || type !== "TEXT" || (fields.textAutoResize !== "WIDTH_AND_HEIGHT" && fields.textAutoResize !== "HEIGHT")) return;
       const segs = opts.rich ? (n.getStyledTextSegments as (f: readonly string[]) => FakeNode[])(["fontName", "fontSize"]) : [fields];
       const width = segs.reduce((sum, r) => sum + String(r.characters).length * num(r, "fontSize") * (isNode(r.fontName) && r.fontName.style === "Bold" ? 0.6 : 0.5), 0);
+      if (fields.textAutoResize === "HEIGHT") {
+        const height = 20 * Math.max(1, Math.ceil(width / num(fields, "width"))), up = height - num(fields, "height");
+        if (fields.textAlignVertical === "CENTER") fields.y = num(fields, "y") - up / 2;
+        if (fields.textAlignVertical === "BOTTOM") fields.y = num(fields, "y") - up;
+        fields.height = height;
+        return;
+      }
       const by = width - num(fields, "width");
       if (fields.textAlignHorizontal === "CENTER") fields.x = num(fields, "x") - by / 2;
       if (fields.textAlignHorizontal === "RIGHT") fields.x = num(fields, "x") - by;

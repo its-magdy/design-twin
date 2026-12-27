@@ -843,6 +843,54 @@ void (async () => {
       await send("k:turn", [hug("Turn", "abcd", "right")]);
       const turn = await send("k:turn", [hug("Turn", "abcdefgh", "center", { font: { size: 30 } })]);
       check(`a new alignment with a new font and words keeps the place (${JSON.stringify([turn.error, at("Turn")])})`, turn.ok && at("Turn") === "50,5");
+
+      // A fixed-width text grows in height as its words wrap: up when bottom-aligned, both ways in the middle (#525).
+      const tall = (name: string, text: string, valign: "center" | "bottom" | undefined, more: Record<string, unknown> = {}): TreeNodeSpec => ({ name, x: 20, y: 100, text, box: { w: 80, h: 20 }, autoResize: "height", ...more, font: { family: "Inter", weight: "Regular", size: 16, ...(valign ? { valign } : {}), ...(more.font as object | undefined) } });
+      const high = (name: string): unknown => wg.alive().find((n) => n.name === name)?.height;
+      const rows = ["Low", "Half", "Top"];
+      const three = (text: string, more: Record<string, unknown> = {}): TreeNodeSpec[] => [tall("Low", text, "bottom", more), tall("Half", text, "center", more), tall("Top", text, undefined, more)];
+      const t1 = await send("k:lines", three("one line"));
+      const tallIds = ids(rows);
+      const four = "words that wrap onto four lines here";
+      for (const [what, h, next] of [
+        ["more lines", 80, three(four)], ["fewer lines", 20, three("one line")], ["more lines and their box", 80, three(four, { box: { w: 80, h: 80 } })],
+        ["a narrower box", 160, three(four, { box: { w: 40, h: 160 } })], ["a smaller font", 80, three(four, { box: { w: 40, h: 160 }, font: { size: 8 } })],
+      ] as const) {
+        const r = await send("k:lines", next);
+        check(`a fixed-width text sent again with ${what} keeps its spec's place (${JSON.stringify([t1.error, r.error, ...rows.map((n) => [at(n), high(n)])])})`, t1.ok && r.ok && ids(rows) === tallIds && rows.every((n) => at(n) === "20,100" && high(n) === h));
+      }
+      const tallStyle = await send("k:style", [tall("Styled low", four, "bottom")]);
+      const restyled = await send("k:style", [tall("Styled low", four, "bottom", { styles: { text: "Heading/H1" }, font: { size: undefined } })]);
+      check(`…and one built or sent again with a text style (${JSON.stringify([tallStyle.error, restyled.error, at("Styled low")])})`, tallStyle.ok && restyled.ok && at("Styled low") === "20,100");
+      const boldRuns = await send("k:runs", [tall("Runs low", "", "bottom", { text: undefined, runs: [{ text: "four words are " }, { text: "bold", font: { size: 60 } }] })]);
+      check(`…and one whose runs add lines (${JSON.stringify([boldRuns.error, at("Runs low"), high("Runs low")])})`, boldRuns.ok && Number(high("Runs low")) > 40 && at("Runs low") === "20,100");
+
+      // moved by hand: down only, it grows from where it stands; sideways only, it keeps that and its spec's y
+      await send("k:tallhand", [tall("Low down", "one line", "bottom"), tall("Low side", "one line", "bottom")]);
+      set("Low down", { y: 300 }); set("Low side", { x: 70 });
+      const tallHand = await send("k:tallhand", [tall("Low down", four, "bottom"), tall("Low side", four, "bottom")]);
+      check(`a bottom-aligned text the designer moved keeps its bottom edge there (${JSON.stringify([tallHand.error, at("Low down"), at("Low side")])})`, tallHand.ok && at("Low down") === "20,240" && at("Low side") === "70,100");
+      const tallSame = await send("k:tallhand", [tall("Low down", four, "bottom"), tall("Low side", four, "bottom")]);
+      check("…and the same spec again changes nothing", tallSame.ok && (tallSame.applied[0] as { unchanged?: boolean }).unchanged === true && at("Low down") === "20,240" && at("Low side") === "70,100");
+
+      await send("k:tallflex", [tall("Low flows", "one line", "bottom"), tall("Low free", "one line", "bottom", { absolute: true })], flex);
+      set("Low flows", { y: 200 });
+      const tallFlex = await send("k:tallflex", [tall("Low flows", four, "bottom"), tall("Low free", four, "bottom", { absolute: true })], flex);
+      check(`…one in an auto-layout is left to it, an absolute one keeps its place (${JSON.stringify([tallFlex.error, at("Low flows"), at("Low free")])})`, tallFlex.ok && at("Low flows") === "0,140" && at("Low free") === "20,100");
+
+      await send("k:tallsource", [tall("Low source", "one line", "bottom")]);
+      const tallCopy = await send("k:tallcopy", [{ clone: ids(["Low source"]), name: "Low copy", x: 30, y: 200, text: four }]);
+      check(`a copied fixed-width text with new words is where its spec puts it (${JSON.stringify([tallCopy.error, at("Low copy"), high("Low copy")])})`, tallCopy.ok && at("Low copy") === "30,200" && high("Low copy") === 80);
+
+      await send("k:tallanew", [tall("Low carry", "one line", "bottom")]);
+      set("Low carry", { characters: four });
+      const tallAnew = await send("k:tallanew", [tall("Low carry", "one line", "bottom", { truncate: true })]);
+      check(`one built anew with the designer's words is at its spec's place (${JSON.stringify([tallAnew.error, at("Low carry"), high("Low carry")])})`, tallAnew.ok && at("Low carry") === "20,100" && high("Low carry") === 80);
+
+      const card = (label: string): WriteOp => ({ op: "createTree", tree: { type: "COMPONENT", name: "Tall card", box: { w: 200, h: 400 }, props: { Label: { type: "TEXT", default: label } }, children: [tall("Low follows", label, "bottom", { propRefs: { characters: "Label" } })] } });
+      const c1 = await wg.api.applyWrites([card("one line")]);
+      const c2 = await wg.api.applyWrites([card(four)]);
+      check(`a component's fixed-width text whose property has a new default stays at its spec's place (${JSON.stringify([c1.error, c2.error, at("Low follows"), high("Low follows")])})`, c1.ok && c2.ok && at("Low follows") === "20,100" && high("Low follows") === 80);
     }
     // a patch sets an effect style; a style of another kind is refused by name
     const mul = kids(fxRoot)[2];

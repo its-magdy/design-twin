@@ -14782,12 +14782,12 @@
     }
     for (const p of made2.patches.slice(from.patches)) {
       stillInDocument(p.node);
-      const hugged = hugs(p.node);
+      const grew = growsOn(p.node);
       await patchCopy(p.target, p.node, consent2);
       consent2();
       if (p.node.type === "TEXT") {
         stillInDocument(p.node);
-        placeAgain(p.node, specOf(p.node), hugged);
+        placeAgain(p.node, specOf(p.node), grew);
       }
     }
     checkMade(made2, from);
@@ -14970,13 +14970,14 @@
     }
   }
   var AXES = ["x", "y"];
-  var hugs = (n) => n.type === "TEXT" && n.textAutoResize === "WIDTH_AND_HEIGHT";
+  var growsOn = (n) => n.type !== "TEXT" ? [] : n.textAutoResize === "WIDTH_AND_HEIGHT" ? AXES : n.textAutoResize === "HEIGHT" ? ["y"] : [];
   var placedByXY2 = (n) => !!n.parent && "layoutMode" in n.parent && !inFlow(n);
-  function placeAgain(t, s, hugged = false) {
-    if (!s || !(hugged || hugs(t)) || !placedByXY2(t)) return;
+  function placeAgain(t, s, grew = []) {
+    if (!s || !placedByXY2(t)) return;
+    const now = growsOn(t);
     for (const k of AXES) {
       const v = s[k];
-      if (v !== void 0) t[k] = v;
+      if (v !== void 0 && (now.includes(k) || grew.includes(k))) t[k] = v;
     }
   }
   function standing(n, s) {
@@ -14986,7 +14987,7 @@
       y: n.y,
       w: n.width,
       h: n.height,
-      hugs: hugs(n),
+      on: growsOn(n),
       ax: n.textAlignHorizontal === "CENTER" ? 0.5 : n.textAlignHorizontal === "RIGHT" ? 1 : 0,
       ay: n.textAlignVertical === "CENTER" ? 0.5 : n.textAlignVertical === "BOTTOM" ? 1 : 0
     });
@@ -15002,7 +15003,7 @@
         const by = now[k] - was[k];
         if (by === 0) return true;
         const grew = k === "x" ? (now.w - was.w) * was.ax : (now.h - was.h) * was.ay;
-        if (!(was.hugs || now.hugs) || Math.abs(by + grew) > 1) {
+        if (!(was.on.includes(k) || now.on.includes(k)) || Math.abs(by + grew) > 1) {
           moved.delete(k);
           return false;
         }

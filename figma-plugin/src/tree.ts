@@ -450,11 +450,11 @@ async function finish(made: Made, from: MadeFrom, consent: () => void): Promise<
   }
   for (const p of made.patches.slice(from.patches)) {
     stillInDocument(p.node);
-    const hugged = hugs(p.node);
+    const grew = growsOn(p.node);
     await patchCopy(p.target, p.node, consent);
     consent();
     // The copy itself, when it is a text: a layer inside a copy has no place in the spec.
-    if (p.node.type === "TEXT") { stillInDocument(p.node); placeAgain(p.node, specOf(p.node), hugged); }
+    if (p.node.type === "TEXT") { stillInDocument(p.node); placeAgain(p.node, specOf(p.node), grew); }
   }
   checkMade(made, from);
 }
@@ -703,16 +703,19 @@ function place(n: SceneNode, s: TreeNodeSpec, parent: Parent): void {
 
 const AXES = ["x", "y"] as const;
 type Axis = (typeof AXES)[number];
-const hugs = (n: SceneNode): boolean => n.type === "TEXT" && n.textAutoResize === "WIDTH_AND_HEIGHT";
+/** The axes a text's box follows its words on: both when it sizes to its content, its height alone at a fixed width. */
+const growsOn = (n: SceneNode): readonly Axis[] => (n.type !== "TEXT" ? [] : n.textAutoResize === "WIDTH_AND_HEIGHT" ? AXES : n.textAutoResize === "HEIGHT" ? ["y"] : []);
 /** Whether `n`'s own x / y place it: a frame's child, out of its auto-layout flow. */
 const placedByXY = (n: SceneNode): boolean => !!n.parent && "layoutMode" in n.parent && !inFlow(n);
 
-/** A centred or right-aligned text as wide as its content grows around its middle or to the left when its words, a style
- *  or a run change that width (seen live, #441): back to the place its spec gives. A frame's child only, where `place`
- *  put it. `hugged`: it sized to its content before the change, whatever it does now. */
-export function placeAgain(t: SceneNode, s: TreeNodeSpec | undefined, hugged = false): void {
-  if (!s || !(hugged || hugs(t)) || !placedByXY(t)) return;
-  for (const k of AXES) { const v = s[k]; if (v !== undefined) t[k] = v; }
+/** A text grows from the edge or middle it is aligned on when its words, a style or a run change its size: a centred or
+ *  right-aligned one that sizes to its content sideways (seen live, #441), a middle- or bottom-aligned one upwards, at a
+ *  fixed width too (#525). Back to the place its spec gives, on the axes it grows on. A frame's child only, where `place`
+ *  put it. `grew`: the axes it grew on before the change, whatever it does now. */
+export function placeAgain(t: SceneNode, s: TreeNodeSpec | undefined, grew: readonly Axis[] = []): void {
+  if (!s || !placedByXY(t)) return;
+  const now = growsOn(t);
+  for (const k of AXES) { const v = s[k]; if (v !== undefined && (now.includes(k) || grew.includes(k))) t[k] = v; }
 }
 /** The same for a text a re-send keeps (#514), asked before its words or font change. The answer is called after each
  *  step that changes them, and gives the axes those steps have moved off the spec's place. Only an axis on that place
@@ -720,8 +723,8 @@ export function placeAgain(t: SceneNode, s: TreeNodeSpec | undefined, hugged = f
  *  drag it at one of the step's awaits. */
 export function standing(n: SceneNode, s: TreeNodeSpec): () => Axis[] {
   if (n.type !== "TEXT" || !placedByXY(n)) return () => [];
-  const read = (): { x: number; y: number; w: number; h: number; hugs: boolean; ax: number; ay: number } => ({
-    x: n.x, y: n.y, w: n.width, h: n.height, hugs: hugs(n),
+  const read = (): { x: number; y: number; w: number; h: number; on: readonly Axis[]; ax: number; ay: number } => ({
+    x: n.x, y: n.y, w: n.width, h: n.height, on: growsOn(n),
     ax: n.textAlignHorizontal === "CENTER" ? 0.5 : n.textAlignHorizontal === "RIGHT" ? 1 : 0,
     ay: n.textAlignVertical === "CENTER" ? 0.5 : n.textAlignVertical === "BOTTOM" ? 1 : 0,
   });
@@ -735,7 +738,7 @@ export function standing(n: SceneNode, s: TreeNodeSpec): () => Axis[] {
       const by = now[k] - was[k];
       if (by === 0) return true;
       const grew = k === "x" ? (now.w - was.w) * was.ax : (now.h - was.h) * was.ay;
-      if (!(was.hugs || now.hugs) || Math.abs(by + grew) > 1) { moved.delete(k); return false; }
+      if (!(was.on.includes(k) || now.on.includes(k)) || Math.abs(by + grew) > 1) { moved.delete(k); return false; }
       moved.add(k);
       return true;
     });
