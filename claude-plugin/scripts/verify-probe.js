@@ -9680,6 +9680,7 @@ async function pass(page, log, o) {
     const png = await page.screenshot({ animations: "disabled", caret: "hide" });
     const { compatMode, ...overflow } = await page.evaluate(readPageOverflow, null);
     const pageOverflow = { ...overflow, compatMode };
+    const hidden = await page.evaluate(hiddenValues);
     const tokenNow = await docToken(page);
     if (tokenNow !== token || token === "" && log.docLoads !== navsAtReach) throw new NavigatedError("the page loaded a new document during measurement");
     if (compatMode !== "CSS1Compat") stateNotes.add(`the page renders in quirks mode (document.compatMode ${compatMode}: no <!doctype html>) \u2014 its layout and page overflow measure differently from a standards-mode build`);
@@ -9693,7 +9694,7 @@ async function pass(page, log, o) {
     const notes = [settleNote, ...[...frames.values()].map((f) => f?.note ?? null), ...stateNotes].filter((n) => typeof n === "string");
     return {
       nodes: specs.map((s) => nodes.get(s.nodeId)).filter((n) => n !== void 0),
-      hidden: await page.evaluate(hiddenValues),
+      hidden,
       ...controls.length ? { controls } : {},
       notMeasured: matches.flatMap(({ m }) => isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }]),
       frames: [...frames.values()].filter((f) => f !== null),

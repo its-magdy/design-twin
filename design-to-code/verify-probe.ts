@@ -963,6 +963,8 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     // the page's sideways overflow at this viewport — before the token check, so a reload re-runs it too
     const { compatMode, ...overflow } = await page.evaluate(readPageOverflow, null);
     const pageOverflow: PageOverflow = { ...overflow, compatMode };
+    // (before the check below: read off the page that was measured, never off one it went to since)
+    const hidden = await page.evaluate(hiddenValues);
     const tokenNow = await docToken(page);
     if (tokenNow !== token || (token === "" && log.docLoads !== navsAtReach)) throw new NavigatedError("the page loaded a new document during measurement");
     if (compatMode !== "CSS1Compat") stateNotes.add(`the page renders in quirks mode (document.compatMode ${compatMode}: no <!doctype html>) — ` +
@@ -979,7 +981,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const notes = [settleNote, ...[...frames.values()].map((f) => f?.note ?? null), ...stateNotes].filter((n): n is string => typeof n === "string");
     return {
       nodes: specs.map((s) => nodes.get(s.nodeId)).filter((n): n is MeasuredNode => n !== undefined),
-      hidden: await page.evaluate(hiddenValues),
+      hidden,
       ...(controls.length ? { controls } : {}),
       notMeasured: matches.flatMap(({ m }) => (isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }])),
       frames: [...frames.values()].filter((f): f is ResolvedFrame => f !== null),
