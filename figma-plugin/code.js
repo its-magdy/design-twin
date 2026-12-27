@@ -12559,7 +12559,7 @@
       if (fixable && box.w !== void 0) setF(n, "layoutSizingHorizontal", "FIXED");
       if (fixable && box.h !== void 0) setF(n, "layoutSizingVertical", "FIXED");
       n.resize(box.w !== void 0 ? box.w : n.width, box.h !== void 0 ? box.h : n.height);
-      if (t.resized) t.resized();
+      if (t.stepped) t.stepped();
     }
     for (const [axis, field2] of [["widthMode", "layoutSizingHorizontal"], ["heightMode", "layoutSizingVertical"]]) {
       const m = set[axis];
@@ -12627,8 +12627,10 @@
         leave();
         await n.setTextStyleIdAsync(style.id);
         back(["font"]);
+        if (t.stepped) t.stepped();
       }
       if (set.text !== void 0 || set.runs) n.characters = textOf(set);
+      if (t.stepped) t.stepped();
       if (set.runs) {
         leave();
         const style = styleRef !== void 0 ? t.refs.textStyles.get(styleRef) || null : await textStyleNow(n);
@@ -17861,7 +17863,7 @@
     w.settle();
   }
   var ALIGN_H = { left: "LEFT", center: "CENTER", right: "RIGHT", justified: "JUSTIFIED" };
-  async function applyFont(n, from, to, consent2, changes) {
+  async function applyFont(n, from, to, consent2, changes, stepped) {
     const still = () => stillInDocument(n);
     const kept = await keepText(n, still);
     still();
@@ -17897,12 +17899,28 @@
       const { family, weight } = fontOf(to);
       const vs = to.variationSettings;
       n.fontName = vs && Object.keys(vs).length ? { family, style: weight, variationSettings: vs } : { family, style: weight };
+      stepped();
     }
-    if (differs2("size")) n.fontSize = to.size !== void 0 ? to.size : 12;
-    if (differs2("lineHeight")) n.lineHeight = to.lineHeight ? LINE_HEIGHT(to.lineHeight) : { unit: "AUTO" };
-    if (differs2("letterSpacing")) n.letterSpacing = to.letterSpacing ? LETTER_SPACING(to.letterSpacing) : { unit: "PERCENT", value: 0 };
-    if (differs2("case")) n.textCase = to.case ? TEXT_CASE(to.case) : "ORIGINAL";
-    if (differs2("decoration")) n.textDecoration = to.decoration ? DECORATION(to.decoration) : "NONE";
+    if (differs2("size")) {
+      n.fontSize = to.size !== void 0 ? to.size : 12;
+      stepped();
+    }
+    if (differs2("lineHeight")) {
+      n.lineHeight = to.lineHeight ? LINE_HEIGHT(to.lineHeight) : { unit: "AUTO" };
+      stepped();
+    }
+    if (differs2("letterSpacing")) {
+      n.letterSpacing = to.letterSpacing ? LETTER_SPACING(to.letterSpacing) : { unit: "PERCENT", value: 0 };
+      stepped();
+    }
+    if (differs2("case")) {
+      n.textCase = to.case ? TEXT_CASE(to.case) : "ORIGINAL";
+      stepped();
+    }
+    if (differs2("decoration")) {
+      n.textDecoration = to.decoration ? DECORATION(to.decoration) : "NONE";
+      stepped();
+    }
     if (differs2("align")) n.textAlignHorizontal = ALIGN_H[to.align || "left"];
     if (differs2("valign")) n.textAlignVertical = to.valign === "center" ? "CENTER" : to.valign === "bottom" ? "BOTTOM" : "TOP";
     kept.settle();
@@ -18007,13 +18025,13 @@
       }
       if (up.font && up.ref.type === "TEXT") {
         consent2();
-        await applyFont(up.ref, up.font.from, up.font.to, consent2, changes);
+        await applyFont(up.ref, up.font.from, up.font.to, consent2, changes, moved);
         stillInDocument(up.ref);
         moved();
       }
       if (p) {
         consent2();
-        p.resized = moved;
+        p.stepped = moved;
         await applyPatch(p, consent2, allowed2, changes);
       }
       stillInDocument(up.ref);

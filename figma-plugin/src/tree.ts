@@ -719,8 +719,8 @@ export function placeAgain(t: SceneNode, s: TreeNodeSpec | undefined, grew: read
 }
 /** The same for a text a re-send keeps (#514), asked before its words or font change. The answer is called after each
  *  step that changes them, and gives the axes those steps have moved off the spec's place. Only an axis on that place
- *  before, and only a shift the text's own growth makes, from the step's alignment: another shift is the designer's, who can
- *  drag it at one of the step's awaits. */
+ *  before, and only a shift the text's own growth makes, from the step's alignment, give or take the pixel Figma rounds a
+ *  middle-aligned one by: another shift is the designer's, who can drag it at one of the step's awaits. */
 export function standing(n: SceneNode, s: TreeNodeSpec): () => Axis[] {
   if (n.type !== "TEXT" || !placedByXY(n)) return () => [];
   const read = (): { x: number; y: number; w: number; h: number; on: readonly Axis[]; ax: number; ay: number } => ({

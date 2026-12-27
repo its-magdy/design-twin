@@ -738,7 +738,7 @@ const ALIGN_H = { left: "LEFT", center: "CENTER", right: "RIGHT", justified: "JU
  * new font leaves out goes back to a new text's. The text's own fonts were loaded with the batch (resolveKeyed), and the
  * new one's (resolveTreeOps).
  */
-async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () => void, changes: Change[]): Promise<void> {
+async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () => void, changes: Change[], stepped: () => void): Promise<void> {
   const still = (): void => stillInDocument(n);
   const kept = await keepText(n, still);
   still();
@@ -772,12 +772,13 @@ async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () 
     const { family, weight } = fontOf(to);
     const vs = to.variationSettings;
     n.fontName = vs && Object.keys(vs).length ? { family, style: weight, variationSettings: vs } : { family, style: weight };
+    stepped();
   }
-  if (differs("size")) n.fontSize = to.size !== undefined ? to.size : 12;
-  if (differs("lineHeight")) n.lineHeight = to.lineHeight ? LINE_HEIGHT(to.lineHeight) : { unit: "AUTO" };
-  if (differs("letterSpacing")) n.letterSpacing = to.letterSpacing ? LETTER_SPACING(to.letterSpacing) : { unit: "PERCENT", value: 0 };
-  if (differs("case")) n.textCase = to.case ? TEXT_CASE(to.case) : "ORIGINAL";
-  if (differs("decoration")) n.textDecoration = to.decoration ? DECORATION(to.decoration) : "NONE";
+  if (differs("size")) { n.fontSize = to.size !== undefined ? to.size : 12; stepped(); }
+  if (differs("lineHeight")) { n.lineHeight = to.lineHeight ? LINE_HEIGHT(to.lineHeight) : { unit: "AUTO" }; stepped(); }
+  if (differs("letterSpacing")) { n.letterSpacing = to.letterSpacing ? LETTER_SPACING(to.letterSpacing) : { unit: "PERCENT", value: 0 }; stepped(); }
+  if (differs("case")) { n.textCase = to.case ? TEXT_CASE(to.case) : "ORIGINAL"; stepped(); }
+  if (differs("decoration")) { n.textDecoration = to.decoration ? DECORATION(to.decoration) : "NONE"; stepped(); }
   if (differs("align")) n.textAlignHorizontal = ALIGN_H[to.align || "left"];
   if (differs("valign")) n.textAlignVertical = to.valign === "center" ? "CENTER" : to.valign === "bottom" ? "BOTTOM" : "TOP";
   kept.settle();
@@ -896,8 +897,8 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     const moved = standing(up.ref, up.spec);
     if (up.extras.length) { consent(); applyExtras(up.ref, up.spec, up.extras, BEFORE_FIELDS, t.refs.variables, changes); asLeft(up.ref); }
     // The font before the patch: a text style the patch sets replaces it.
-    if (up.font && up.ref.type === "TEXT") { consent(); await applyFont(up.ref, up.font.from, up.font.to, consent, changes); stillInDocument(up.ref); moved(); }
-    if (p) { consent(); p.resized = moved; await applyPatch(p, consent, allowed, changes); }
+    if (up.font && up.ref.type === "TEXT") { consent(); await applyFont(up.ref, up.font.from, up.font.to, consent, changes, moved); stillInDocument(up.ref); moved(); }
+    if (p) { consent(); p.stepped = moved; await applyPatch(p, consent, allowed, changes); }
     stillInDocument(up.ref);
     // A text its new words or font moved (tree.ts standing) goes back to its spec's place with the fields that changed.
     const after = up.extras.concat(moved().filter((k) => up.extras.indexOf(k) < 0));

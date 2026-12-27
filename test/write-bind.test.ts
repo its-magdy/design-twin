@@ -862,6 +862,12 @@ void (async () => {
       const tallStyle = await send("k:style", [tall("Styled low", four, "bottom")]);
       const restyled = await send("k:style", [tall("Styled low", four, "bottom", { styles: { text: "Heading/H1" }, font: { size: undefined } })]);
       check(`…and one built or sent again with a text style (${JSON.stringify([tallStyle.error, restyled.error, at("Styled low")])})`, tallStyle.ok && restyled.ok && at("Styled low") === "20,100");
+      const born = await send("k:born", [tall("Born low", four, "bottom", { styles: { text: "Heading/H1" }, font: { size: undefined, weight: undefined, family: undefined } })]);
+      check(`…a new one with a text style too (${JSON.stringify([born.error, at("Born low"), high("Born low")])})`, born.ok && at("Born low") === "20,100");
+      // each font field rounds a middle-aligned text's half pixel: together more than the pixel one step is given
+      const odd = await send("k:odd", [tall("Odd", four, "center", { font: { weight: "Bold", size: 15, lineHeight: { unit: "px", value: 17 } } })]);
+      const even = await send("k:odd", [tall("Odd", "ab", "center", { font: { size: 18 } })]);
+      check(`…and a middle-aligned one whose font fields all change (${JSON.stringify([odd.error, even.error, at("Odd"), high("Odd")])})`, odd.ok && even.ok && at("Odd") === "20,100");
       const boldRuns = await send("k:runs", [tall("Runs low", "", "bottom", { text: undefined, runs: [{ text: "four words are " }, { text: "bold", font: { size: 60 } }] })]);
       check(`…and one whose runs add lines (${JSON.stringify([boldRuns.error, at("Runs low"), high("Runs low")])})`, boldRuns.ok && Number(high("Runs low")) > 40 && at("Runs low") === "20,100");
 
