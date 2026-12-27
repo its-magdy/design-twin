@@ -153,7 +153,7 @@ export interface PageCanvasContext {
   /** Chromium's own, in px (probe-control.ts) */
   letterSpacing?: string;
   wordSpacing?: string;
-  measureText(text: string): { width: number; actualBoundingBoxLeft?: number; actualBoundingBoxRight?: number };
+  measureText(text: string): { width: number; actualBoundingBoxLeft?: number; actualBoundingBoxRight?: number; fontBoundingBoxAscent?: number; fontBoundingBoxDescent?: number };
   clearRect(x: number, y: number, w: number, h: number): void;
   fillRect(x: number, y: number, w: number, h: number): void;
   getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> };

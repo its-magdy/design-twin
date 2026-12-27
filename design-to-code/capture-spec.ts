@@ -27,6 +27,8 @@
 //     one the page wrapped it in (not its widest line's, nor its element's where a float takes part of that), and a fraction of a pixel more where a line fills it; lines
 //     that come only from line breaks hug where they fill their box (Figma may need a fraction more than the browser, and
 //     would wrap inside a word), and keep the box where it has room;
+//   - text beside floats → a TEXT for each width they leave its lines (the walk divides it: probe-capture.ts besideFloats); what
+//     holds a float comes after its siblings that paint under it, as the page paints floats over blocks (floatsOver);
 //   - borders → strokes inside (per-side weights when the sides differ), a ring → the stroke the probe read; radius
 //     (a button the browser draws itself: the border and corners it draws);
 //     opacity; overflow hidden → clip; images → image paints by file;
@@ -75,7 +77,17 @@ export interface CapText {
   unwrapped?: true;
   /** where across the page its lines could run, when the page wrapped them (absent: not known). `float`: a float beside them
    *  takes part of their block's width; an element's one line has a room too, then */
-  room?: { x: number; w: number; float?: "some" | "all" };
+  room?: { x: number; w: number; float?: true };
+  /** the page spreads its last line's words to both edges: its text goes on below, in another TEXT */
+  spread?: boolean;
+  /** a float beside it takes room that could not be worked out */
+  unsure?: boolean;
+  /** the page draws it over a float */
+  over?: boolean;
+  /** the page draws a hyphen at its end, inside a word that goes on in the next TEXT */
+  hyphen?: boolean;
+  /** a first letter that floats: the box it is drawn on */
+  letter?: { rect: CapRect; background: string | null; border: { widths: [number, number, number, number]; color: string } | null; radius: number };
   font: CapFont;
   /** its characters by font, in order, when inline children are styled otherwise (`font` absent: the text's own) */
   runs?: Array<{ text: string; font?: CapFont }>;
@@ -124,6 +136,12 @@ export interface CapEl {
   display: string;
   position: string;
   zIndex: number;
+  /** a float: the page paints it over the backgrounds and borders of the blocks around it, those that follow it too */
+  float?: boolean;
+  /** in the flow, but painted over it as a positioned element is (it is faded, transformed, filtered, …) */
+  lifted?: boolean;
+  /** an instance's: where the floats inside it are that stick out of its box */
+  sticking?: CapRect[];
   flexDirection: string;
   flexWrap: string;
   justifyContent: string;
@@ -368,6 +386,10 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     // the next (seen live, #441): with a bigger word in one of several lines, some lie a few px off
     const highest = Math.max(t.font.lineHeight ?? 0, ...(t.runs ?? []).map((r) => r.font?.lineHeight ?? 0));
     if (t.box && t.box.h > 1.3 * highest && (t.runs ?? []).some((r) => r.font && r.font.size > t.font.size)) approx("mixed-size-lines", at);
+    // Figma spreads no line that ends a text; what room its lines have is a guess where a float's is not known
+    if (t.spread) approx("justified-line", at);
+    if (t.unsure) approx("float-text", at);
+    if (t.hyphen) approx("hyphen", at);
     const n: TreeNodeSpec = { text: t.text, ...fontsOf(t, at) };
     if (t.control) {
       // a control's string: its content box, centred, cut off at the end
@@ -523,6 +545,73 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     return { layout: null, dir: null, reverse: false, grid: false };
   };
 
+  const overlap = (a: CapRect, b: CapRect): boolean => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.5;
+  /** The page paints it over the floats around it, whatever it is in: a positioned, faded or transformed element, an inline box. */
+  const overFloats = (c: CapEl): boolean => c.lifted === true || /absolute|fixed|relative|sticky/.test(c.position) || /^inline/.test(c.display);
+  /** The floats of `c`, itself or inside it, that show over the blocks after it too: where they are. */
+  const floatRects = new Map<CapEl, CapRect[]>();
+  const floatsOf = (c: CapEl | CapText): CapRect[] => {
+    if (!isEl(c)) return c.letter ? [c.letter.rect] : [];
+    let rects = floatRects.get(c);
+    if (!rects) floatRects.set(c, rects = floatsIn(c));
+    return rects;
+  };
+  const floatsIn = (c: CapEl): CapRect[] => {
+    if (c.float) return [c.rect];
+    if (c.instance) return c.sticking ?? [];
+    const inside = c.children.flatMap(floatsOf);
+    return c.clip ? inside.filter((r) => overlap(r, c.rect)).map((r) => { const x = Math.max(r.x, c.rect.x), y = Math.max(r.y, c.rect.y); return { x, y, w: Math.min(r.x + r.w, c.rect.x + c.rect.w) - x, h: Math.min(r.y + r.h, c.rect.y + c.rect.h) - y }; }) : inside;
+  };
+  /** `c`, or a block in it, paints something at `r` that a float there covers. */
+  const under = (c: CapEl | CapText, r: CapRect): boolean => isEl(c) && !c.float && !overFloats(c) &&
+    ((overlap(c.rect, r) && (c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.media !== null || c.instance !== undefined)) || c.children.some((k) => under(k, r)));
+  /** List markers written over a float, out of their items. */
+  const raised = new Set<CapText>();
+  /** The texts in `c` the page draws over a float, and its list markers, which can be. */
+  const overTexts = (c: CapEl | CapText): CapText[] => {
+    if (!isEl(c)) return c.over ? [c] : [];
+    if (c.float) return [];
+    return [...(c.text?.over ? [c.text] : []), ...c.children.flatMap((k) => (!isEl(k) && k.marker ? [k] : overTexts(k)))];
+  };
+  /** `list` as Figma must paint it, in the order of the layers: the page paints a float over the backgrounds and borders of all
+   *  the blocks around it, so what holds one follows every sibling that paints under it, and the rest keep their order. */
+  const floatsOver = (list: Array<CapEl | CapText>, at: string): Array<CapEl | CapText> => {
+    const holding = list.map(floatsOf), left = list.map((_, i) => i), out: number[] = [];
+    if (!holding.some((r) => r.length)) return list;
+    /** a text the page draws over the float at `r`, by itself or as an unpainted element: the float comes before it */
+    const drawnOver = (c: CapEl | CapText, r: CapRect): boolean => { const t = isEl(c) ? c.text : c; return t !== null && t.over === true && overlap(t.rect, r) && !under(c, r); };
+    /** `a` is painted before `b` */
+    const before = (a: number, b: number): boolean => {
+      const A = list[a], B = list[b], rects = holding[b] ?? [];
+      if (!A || !B || a === b) return false;
+      if ((holding[a] ?? []).some((r) => drawnOver(B, r))) return true;
+      if (rects.some((r) => drawnOver(A, r))) return false;
+      return rects.some((r) => under(A, r) || (a < b && (holding[a] ?? []).some((q) => overlap(q, r))));
+    };
+    while (left.length) {
+      // (two that each hold a float over the other: Figma has no such order)
+      const free = left.findIndex((b) => !left.some((a) => before(a, b)));
+      if (free < 0) approx("float-order", at);
+      out.push(...left.splice(Math.max(0, free), 1));
+    }
+    // what a block paints itself goes with its float, over the siblings it now follows
+    for (const [k, i] of out.entries()) {
+      const c = list[i];
+      if (c && isEl(c) && !c.float && out.slice(0, k).some((o) => { const d = list[o]; return o > i && d && isEl(d) && !d.float && under(c, d.rect); })) approx("float-order", c.path);
+    }
+    // text the page draws over a float that now covers it: a list marker leaves its item for the place over the float, any other
+    // stays in its paragraph, which cannot be both under and over the float
+    const last: CapText[] = [];
+    for (const [k, i] of out.entries()) {
+      const rects = holding[i] ?? [];
+      if (rects.length) for (const o of out.slice(0, k)) {
+        const c = list[o];
+        if (c) for (const t of overTexts(c)) if (rects.some((r) => overlap(t.rect, r))) { if (t.marker) { if (!raised.has(t)) { raised.add(t); last.push(t); } } else approx("float-order", isEl(c) ? c.path : at); }
+      }
+    }
+    return [...out.flatMap((i) => list[i] ?? []), ...last];
+  };
+
   /** The children as they are placed: a zero-size wrapper's own children in its place, the flow first (in flex order,
    *  reversed for a reversed flex), then the positioned ones by z-index. */
   const childList = (el: CapEl, flex: boolean, reverse: boolean, at: string, notes: Note[]): Array<CapEl | CapText> => {
@@ -534,11 +623,13 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       }
       flat.push(c);
     };
-    for (const c of el.children) add(c, isEl(c) ? c.path : at);
-    const positioned = (c: CapEl | CapText): boolean => (flex ? outOfFlow(c) : isEl(c) && /absolute|fixed|relative|sticky/.test(c.position));
+    for (const c of el.children) if (isEl(c) || !raised.has(c)) add(c, isEl(c) ? c.path : at);
+    // where a float is in the way, a faded or transformed element counts as the page paints it: over the flow
+    const floated = !flex && !/(flex|grid)$/.test(el.display) && flat.some((c) => (isEl(c) && c.float === true) || floatsOf(c).length > 0);
+    const positioned = (c: CapEl | CapText): boolean => (floated && isEl(c) && c.lifted === true) || (flex ? outOfFlow(c) : isEl(c) && /absolute|fixed|relative|sticky/.test(c.position));
     const flow = flat.filter((c) => !positioned(c)).map((c, i) => ({ c, i }));
     if (flex) flow.sort((a, b) => ((isEl(a.c) ? a.c.order : 0) - (isEl(b.c) ? b.c.order : 0)) || a.i - b.i);
-    const inFlow = flow.map((x) => x.c);
+    const ordered = flow.map((x) => x.c), inFlow = floated ? floatsOver(ordered, at) : ordered;
     if (reverse) inFlow.reverse();
     const out = flat.filter(positioned).map((c, i) => ({ c, i }));
     out.sort((a, b) => ((isEl(a.c) ? a.c.zIndex : 0) - (isEl(b.c) ? b.c.zIndex : 0)) || a.i - b.i);
@@ -818,8 +909,18 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
           const k = nodeOf(c, self);
           if (k) kids.push(k);
         } else {
-          const box = runBox(c);
-          const k = textNode({ ...c, rect: lineBox(c) }, box, self.flex ? null : el.rect, self.flex !== null, false, at);
+          const box = runBox(c), on = c.letter && (c.letter.background !== null || c.letter.border !== null) ? c.letter : null;
+          const k = textNode({ ...c, rect: lineBox(c) }, box, on ? on.rect : self.flex ? null : el.rect, self.flex !== null && !on, false, at);
+          if (on) {
+            // the letter's own background and border: a frame around it
+            const fill = hexOf(on.background), line = hexOf(on.border?.color ?? null), [top, right, bottom, left] = on.border?.widths ?? [0, 0, 0, 0];
+            stats.frames++;
+            kids.push({
+              name: "first-letter", box: { w: r2(on.rect.w), h: r2(on.rect.h) }, x: r2(on.rect.x - el.rect.x), y: r2(on.rect.y - el.rect.y), ...(fill ? { fills: [{ type: "solid" as const, color: fill }] } : {}),
+              ...(line ? { strokes: { colors: [line], align: "inside" as const, weights: { top: r2(top), right: r2(right), bottom: r2(bottom), left: r2(left) } } } : {}), ...(on.radius > 0 ? { radius: r2(Math.min(on.radius, on.rect.w / 2, on.rect.h / 2)) } : {}), children: [k],
+            });
+            continue;
+          }
           place(k, { ...c, rect: box }, self, true);
           kids.push(k);
         }
