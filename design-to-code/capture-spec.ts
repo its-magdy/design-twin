@@ -409,6 +409,14 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       // a textarea's lines run from its top, cut off by its frame
       // (a button's words can be on several lines)
       if (t.control !== "lines") { n.font = { ...n.font, valign: "center" }; if ((t.words?.lines ?? 1) <= 1) n.truncate = true; }
+      if (t.control !== "lines" && t.words && t.words.lines <= 1 && t.words.w > box.w + 0.5) {
+        // longer than its field: a fixed box would wrap it (seen live), one as high as its line ends it with Figma's ellipsis
+        n.maxLines = 1;
+        n.autoResize = "height";
+        n.box.h = r2(t.words.h);
+        if (origin) { n.x = r2(box.x - origin.x); n.y = r2(t.words.y - origin.y); }
+        return n;
+      }
       // words that just fill their box (a button as wide as its label): Figma can need up to a px more for them and would wrap
       // the last letters away (seen live: "Sub" for "Submit"). The room goes to the side text-align leaves open, on both when centred
       const room = spareOf(t, box), side = alignOf(t.font);

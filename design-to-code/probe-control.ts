@@ -189,10 +189,16 @@ export function withoutHidden<T>(doc: T, { values: fields, texts }: Hidden): T {
   const word = short.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${short.map(plain).join("|")})(?![\\p{L}\\p{N}])`, "gu") : null;
   // (in a message a code can stand against a letter)
   const three = short.filter((t) => t.length === 3), glued = three.length ? new RegExp(`(?<!\\p{N})(?:${three.map(plain).join("|")})(?!\\p{N})`, "gu") : null;
-  const clean = (raw: unknown, log: boolean, said_ = false): unknown => { const v = typeof raw === "string" ? (word && (log || said_) ? masked(log && glued ? raw.replace(glued, HIDDEN) : raw).replace(word, HIDDEN) : masked(raw)) : raw; return (
-    typeof v === "string" ? (log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read, `$1${HIDDEN}`))
-      : Array.isArray(v) ? v.map((x) => clean(x, log, said_))
-        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|domName)$/.test(k))])) : v); };
+  // (the fields' values first, whole: a masked text can be part of one)
+  const ofFields = (v: string, log: boolean): string => (log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read, `$1${HIDDEN}`));
+  const text = (raw: string, log: boolean, shown: boolean): string => {
+    const v = ofFields(raw, log);
+    return word && (log || shown) ? masked(log && glued ? v.replace(glued, HIDDEN) : v).replace(word, HIDDEN) : masked(v);
+  };
+  const clean = (v: unknown, log: boolean, shown = false): unknown =>
+    typeof v === "string" ? text(v, log, shown)
+      : Array.isArray(v) ? v.map((x) => clean(x, log, shown))
+        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors", /^(snapshot|domName)$/.test(k))])) : v;
   return clean(doc, false) as T;
 }
 

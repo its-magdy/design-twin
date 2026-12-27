@@ -33,6 +33,8 @@ const textsOf = (r: WidthResult): string[] => all(r.spec).flatMap((n) => (n.text
   check("a border that draws nothing has no shade", shadeOf(clear) === null);
   const short = withoutHidden({ behaviour: { rows: [{ detail: "987 rows", evidence: { snapshot: "- text: Card 987", tag: "p" } }], consoleErrors: ["cvv 987", "id 19870"] }, consoleErrors: ["cvv 987", "id 19870"] }, { values: [], texts: ["987"] });
   check(`a short masked text goes from a snapshot and a console message as a word of its own (${JSON.stringify(short)})`, short.behaviour.rows[0]?.evidence.snapshot === "- text: Card \u2022\u2022\u2022" && same(short.consoleErrors, ["cvv \u2022\u2022\u2022", "id 19870"]) && short.behaviour.rows[0]?.detail === "987 rows");
+  const both = withoutHidden({ snapshot: "- textbox: made-up-1234", a: '[value="made-up-1234"]', consoleErrors: ["got made-up-1234"] }, { values: ["made-up-1234"], texts: ["1234", "up"] });
+  check(`a field's value that holds a masked text goes whole, not that part of it (${JSON.stringify(both)})`, same(both, { snapshot: "- textbox: \u2022\u2022\u2022", a: '[value="\u2022\u2022\u2022"]', consoleErrors: ["got \u2022\u2022\u2022"] }));
   const hidden = { values: [], texts: ["1234 5678", "987"] };
   check("a masked text is taken out of a sentence and a name; a short one only where it stands alone in quotes", same(withoutHidden({ a: "- paragraph: Card 1234 5678 ends", b: '- button "987"', c: "9876 rows", nodes: ["1234 5678"] }, hidden),
     { a: "- paragraph: Card \u2022\u2022\u2022 ends", b: '- button "\u2022\u2022\u2022"', c: "9876 rows", nodes: ["1234 5678"] }));
@@ -101,7 +103,7 @@ async function cases(browser: Browser): Promise<void> {
       check(`a placeholder the page hides is not written, a faint one is faint (${JSON.stringify([textsOf(hints), faint?.font?.color])})`, !textsOf(hints).some((t) => /Hidden|Clear/.test(t)) && String(faint?.font?.color) === "#00000066");
       check(`a textarea that wraps nothing has a box as wide as its line, and vertical words are in the report (${line?.box?.w})`, (line?.box?.w ?? 0) > 150 && hints.stats.approximated["writing-mode"]?.count === 1);
       const words = all(long.spec).find((n) => n.text !== undefined);
-      check(`words longer than their field start at its edge, and the report says they are cut otherwise (${words?.font?.align})`, words?.font?.align === undefined && long.stats.approximated["control-overflow"]?.count === 1);
+      check(`words longer than their field start at its edge, and the report says they are cut otherwise (${words?.font?.align})`, words?.font?.align === undefined && words?.maxLines === 1 && words.autoResize === "height" && (words.box?.h ?? 99) < 20 && long.stats.approximated["control-overflow"]?.count === 1);
     }
 
     console.log("a control has the border the browser draws:");
