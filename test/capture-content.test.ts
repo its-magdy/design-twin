@@ -304,7 +304,7 @@ async function cases(browser: Browser): Promise<void> {
         ["one after a line with smaller text", `<button style="${BOX}font:24px/36px Arial;width:300px">Price <span style="font-size:12px">/month</span><br><br>text</button>`, "Price /month\n\ntext", 3.5, 112],
         // a padded element's box is taller than its line, a drop cap than the letters after it
         ["one above two padded links", `<p style="font:16px/24px Arial;margin:0;width:300px">Ready?<br><br><a style="padding:12px 24px">Go</a> <a style="padding:12px 24px">More</a></p>`, "Ready?\n\nGo More", 0, 72],
-        ["one after a drop cap", `<p class="cap" style="font:16px/24px Arial;margin:0;width:300px">Wxyz abc<br><br>YZ</p>`, "Wxyz abc\n\nYZ", 0, 72],
+        ["one after a drop cap", `<p class="cap" style="font:16px/24px Arial;margin:0;width:300px">Wxyz abc<br><br>YZ</p>`, "xyz abc\n\nYZ", 0, 72],
         ["one in vertical text: the box as it is", p("WX<br><br>YZ", "writing-mode:vertical-rl;width:auto;height:60px"), "WX\n\nYZ", 0, 60],
         // no more lines than there are: these were right before, and stay so
         ["none: a <br> alone", p("WXYZ<br>EFGH"), "WXYZ\nEFGH", 0, 48],

@@ -102,11 +102,21 @@ and text beside blocks to a TEXT per run (two when it starts beside an inline ic
 wraps below it), a single line to a TEXT that hugs it (or keeps its box's width: aligned in a wider box, stretched or
 grown), several lines to their box's width (text beside blocks or an icon: the width the page wraps it in, less a float or a
 flex or grid neighbour beside it, not that of its widest line; a paragraph beside a float the same, on one line too when
-text-align places it, while one that goes on below the float, or beside a moved one, keeps its box's width; a quarter of a pixel more where a line comes
+text-align places it; a quarter of a pixel more where a line comes
 within a pixel of filling it, half where one fills it exactly, as Figma can need a little more than the browser for the
 same line; its widest line's where the page does not fill its lines, `text-wrap:
 balance` or columns), except that lines which come only from line breaks hug a box they fill (Figma
-can need a fraction more than the browser, and would wrap inside a word; in a wrapping row the box is kept), a list marker
+can need a fraction more than the browser, and would wrap inside a word; in a wrapping row the box is kept).
+A text that a float leaves lines of several widths (one that goes on below it, beside floats of other heights, or that a float
+stands in the middle of) becomes a TEXT for each width, in a frame for its element, as a Figma text has one width; it stays one where one box breaks
+every line as the page does (lines of their own breaks beside a float they do not reach). The room a float takes is its margin box where it is
+laid out, whatever moves it (`position: relative`, a transform); beside a `shape-outside` each line is a TEXT; a `::before` float
+takes room too, and a letter floated by `::first-letter` is a TEXT in its own style. The page paints a float over the backgrounds
+and borders of the blocks around it, so the layer that holds one comes after every sibling that paints under it.
+What Figma cannot show is counted: `justified-line` (the page spreads the last line beside a float to both edges, Figma no line that ends a text),
+`float-order` (a painted block whose float sticks out over the next, and that covers a sibling itself), `float-text` (the room a float takes is not known: in columns, vertical text,
+under a turned or 3D transform by `rotate`, `scale` or `matrix3d`). A tab in a text beside a float or an icon is as many spaces as fit in it on the page, to the nearest one.
+A list marker maps
 to a TEXT beside its item, a textarea to its lines, text cut off with an ellipsis to a truncated TEXT; text its box does
 not draw from the top (a button, a table cell, a grid's `place-items`) to a frame of the box with the TEXT at its line's
 place; borders and rings to strokes, radius,
