@@ -80,7 +80,7 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
   const node = (s: TreeNodeSpec, at: { x: number; y: number } | null): IrNode => {
     const out: IrNode = { id: prefix + ++n, type: nodeKind(s) === "TEXT" ? "TEXT" : "FRAME", name: s.name ?? s.text ?? "Frame" };
     if (s.box) out.box = { w: s.box.w, h: s.box.h, ...(at ?? {}) };
-    if (s.fills) out.fills = s.fills.flatMap((p) => (p.type === "solid" && typeof p.color === "string" ? [{ type: "solid" as const, color: p.color }] : []));
+    if (s.fills) out.fills = s.fills.flatMap((p): NonNullable<IrNode["fills"]> => (p.type === "solid" && typeof p.color === "string" ? [{ type: "solid", color: p.color }] : p.type === "image" ? [{ type: "image" }] : []));
     if (s.radius !== undefined) out.radius = s.radius;
     if (s.strokes) out.strokes = { colors: (s.strokes.colors ?? []).flatMap((c) => (typeof c === "string" ? [c] : [])), align: "inside", weight: s.strokes.weight ?? 1 };
     if (s.strokesInLayout) out.strokesInLayout = true;
