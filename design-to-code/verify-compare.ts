@@ -1415,14 +1415,15 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     // a design value read off the glyphs' ink, measured from the text's start: right anywhere between the build's start and its ink
     const ink = n.isText ? n.tb?.ink : undefined, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : undefined;
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
-    if (!bad) { if (s.spec === "fontFamily") fontAsDrawn(cx, n, s, want); return; }
-    // a form control's own words, whose place or width is known only so closely: not checked within that, a difference beyond it
+    // a form control's own words, whose place or width is known only so closely: never checked within that (also when
+    // the two agree: the capture took the same place for them), a difference beyond it
     const loose = n.isText && s.read === "textBox" ? n.tb?.slack : undefined, by = s.spec === "x" ? loose?.x : loose?.w;
     if (loose && num(by) && num(want) && num(have) && Math.abs(want - have) <= by + (s.tol ?? 0)) {
       cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `${loose.why} (about ${r2(have)}px on the page) \u2014 check it by eye` });
       cx.fieldsChecked--;
       return;
     }
+    if (!bad) { if (s.spec === "fontFamily") fontAsDrawn(cx, n, s, want); return; }
     const axis = s.spec === "width" ? "w" : s.spec === "height" ? "h" : null;
     // a hug box whose design stroke takes layout space, built with a ring (no layout space): short by the stroke on both sides
     let layoutNote: string | undefined;

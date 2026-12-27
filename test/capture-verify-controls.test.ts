@@ -40,7 +40,7 @@ const pages: Record<string, string> = {
 const EDGE: Record<string, string> = {
   tabular: '<input class="f" value="1234 tabular numbers" style="font-variant-numeric:tabular-nums">', spaces: '<textarea class="f" style="height:72px">mid  double</textarea>', rtl: '<input class="f" dir="rtl" value="Centre">',
   tab: '<textarea class="f" style="height:72px">a\tb tab</textarea>',
-  indent: '<input class="f" value="Indented" style="text-indent:40px">', scaled: '<input class="f" value="Scaled field" style="transform:scale(1.5)">', turned: '<input class="f" value="Turned" style="transform:rotate(20deg)">',
+  indent: '<input class="f" value="Indented" style="text-indent:40px">', scaled: '<input class="f" value="Scaled field" style="transform:scale(1.5)">', number: '<input class="f" type="number" value="7" style="text-align:right">', turned: '<input class="f" value="Turned" style="transform:rotate(20deg)">',
   dots: '<input class="f" value="Hidden words" style="-webkit-text-security:disc">', courier: '<input class="f courier" placeholder="Other font">',
 };
 pages["/edge"] = page(Object.values(EDGE).join(""), " .courier::placeholder { font-family: 'Courier New', monospace; }");
@@ -50,7 +50,7 @@ const base = `http://127.0.0.1:${server.port}`;
 
 /** the ink of each text: how far into its box it starts, and how wide it is, as Figma gave them (renderBox) */
 const INK: Record<string, [number, number]> = { "Ada Lovelace": [-0.02, 84.33], "Your e-mail": [0.04, 69.31], Centre: [86.67, 40.77], "Placeholder hint": [1.08, 99.3], "Second choice": [0.63, 90.69],
-  "Plain list": [1.08, 51], "1234 tabular numbers": [0.7, 133.2], "mid  double": [0.9, 74.2], "a\tb tab": [0.5, 62.2], Indented: [1, 53.6], "Scaled field": [0.6, 74.6], Turned: [0.3, 44.8], "Hidden words": [1, 86], "Other font": [0.6, 82.8], "First line\nand a second": [0.51, 82.61], Save: [91.67, 30.71] };
+  "Plain list": [1.08, 51], "1234 tabular numbers": [0.7, 133.2], "mid  double": [0.9, 74.2], "a\tb tab": [0.5, 62.2], Indented: [1, 53.6], "Scaled field": [0.6, 74.6], Turned: [0.3, 44.8], "7": [206.6, 6.8], "Hidden words": [1, 86], "Other font": [0.6, 82.8], "First line\nand a second": [0.51, 82.61], Save: [91.67, 30.71] };
 /** the export Figma gives of the written screen: ids in order, boxes in page space, each text with its ink */
 function written(spec: TreeNodeSpec, prefix: string): IrNode {
   let n = 0;
@@ -95,6 +95,7 @@ async function verify(name: string, root: IrNode, url: string, out: string): Pro
   const rep = `${dir}/verify/${name}__1280__${id.replace(":", "_")}.report.json`;
   return { run, report: fs.existsSync(path.join(project, rep)) ? readJson(rep) as Report : null };
 }
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const show = (rows: Row[] | undefined): string => JSON.stringify((rows ?? []).map((r) => [r.nodeId, r.field, r.expected, r.actual, r.why?.slice(0, 80)]));
 
 async function e2e(): Promise<void> {
@@ -130,8 +131,10 @@ async function e2e(): Promise<void> {
   const nodes = walk(written(spec, "21:"));
   check(`a page of controls, written as the capture made it, passes (exit ${ok.run.status}; ${ok.run.stderr.slice(0, 300)}${show(ok.report?.deltas)}${show(ok.report?.fieldsNotMeasured)}${show(ok.report?.notMeasured)})`,
     ok.run.status === 0 && /^PASS — /m.test(ok.run.stdout) && ok.report?.verdict === "pass" && ok.report.fieldsNotMeasured.length === 0 && ok.report.notMeasured.length === 0);
-  check(`…only the arrow the browser draws on a <select> is listed as not checked (${show(ok.report?.unverifiable)})`,
-    ok.report?.unverifiable.length === 1 && ok.report.unverifiable[0]?.field === "arrow" && ok.report.unverifiable[0].nodeId === nodes.find((x) => x.children?.some((c) => c.text === "Second choice"))?.id);
+  // (the browser keeps room of its own before a select's words: 4 px, seen live. The capture and the probe both take none.)
+  const select = nodes.find((x) => x.children?.some((c) => c.text === "Second choice"));
+  check(`…only a <select>'s arrow and the place of its words are listed as not checked (${show(ok.report?.unverifiable)})`,
+    same((ok.report?.unverifiable ?? []).map((u) => [u.nodeId, u.field]).sort(), [[select?.id, "arrow"], [select?.children?.[0]?.id, "x (frame-relative)"]].sort()));
   check(`the edited screen is no pass (exit ${bad.run.status})`, bad.run.status === 1 && bad.report !== null);
   for (const [what, id, field] of expected) check(`…${what}: a difference on that layer (${id}: ${show(bad.report?.deltas.filter((d) => d.nodeId === id))})`, id !== undefined && (bad.report?.deltas ?? []).some((d) => d.nodeId === id && field.test(d.field)));
   check(`…and on no other (${show(bad.report?.deltas.filter((d) => !expected.some(([, id]) => id === d.nodeId)))})`, (bad.report?.deltas ?? []).every((d) => expected.some(([, id]) => id === d.nodeId)));
@@ -159,6 +162,8 @@ async function e2e(): Promise<void> {
   for (const t of ["1234 tabular numbers", "mid  double", "a\tb tab"]) check(`'${t}' as the page draws it: no difference (${show(rowsOf(t).deltas)}${show(rowsOf(t).gaps)})`, edge.report !== null && rowsOf(t).deltas.length === 0 && rowsOf(t).gaps.length === 0);
   check(`a text-indent moves the words: a difference in x (${show(rowsOf("Indented").deltas)})`, rowsOf("Indented").deltas.some((d) => /^x /.test(d.field) && Number(d.actual) - Number(d.expected) === 40));
   check(`a scaled control's words are as large as the page draws them: a difference in width (${show(rowsOf("Scaled field").deltas)})`, rowsOf("Scaled field").deltas.some((d) => /^width/.test(d.field) && Math.abs(Number(d.actual) - 1.5 * 74.6) < 4));
+  check(`the place of a right-aligned number, beside the browser's own button, is listed as not checked though the file has it where the probe does (${show(e?.unverifiable)})`,
+    rowsOf("7").deltas.length === 0 && (e?.unverifiable ?? []).some((u) => u.field === "x (frame-relative)" && u.nodeId === walk(edgeRoot).find((n) => n.text === "7")?.id));
   check(`a turned control's words are not measured, and it says why (${show(rowsOf("Turned").gaps)})`, rowsOf("Turned").gaps.some((g) => /turned, mirrored or skewed/.test(g.why ?? "")));
   check(`a text drawn as dots is no text compared as its words (${show(rowsOf("Hidden words").gaps)})`, rowsOf("Hidden words").gaps.some((g) => /draws a dot for each character/.test(g.why ?? "")));
   check(`a placeholder in a font of its own, captured in the font it is drawn in: no difference (${show(rowsOf("Other font").deltas)}${show(rowsOf("Other font").gaps)})`,

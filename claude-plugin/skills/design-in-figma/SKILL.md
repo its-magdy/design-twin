@@ -118,7 +118,7 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   shadow, a gradient — is expected there; the capture report lists them), then `patch` those layers by id or capture
   again. A form control is compared like any other layer, except for what the capture
   cannot write: a password's dots, a list box's options or an unlabelled submit button is no pass, and a `<select>`'s
-  arrow or a check box's picture is listed as not checked. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
+  arrow, the exact place of its words or a check box's picture is listed as not checked. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
   A screen renamed since: `--name <the capture's name> --width <its width>`; the page moved: `--url`. Layers the
   designer added, removed, retyped or renamed since are not paired: the line says where, and it is no pass (exit 1).
 - With `bind: true` the plugin binds, before anything resolves, every raw colour, gap, padding side, corner radius and text

@@ -273,8 +273,8 @@ list of merged PRs.
   the text inside (words, font, colour, place, width). Before, those values were listed as not reported, so such a page
   was always incomplete. A control that differs is now a difference on its layer. What the capture cannot write is still no
   pass, and the report says what it is: a password's dots, the options of a list box, the browser's own label on a submit
-  button without a value. So is the text of a turned or skewed control, whose place cannot be worked out. The arrow of a `<select>` and the picture of a check box, slider or date field are listed as
-  not checked. A design→code verify gives the same results as before.
+  button without a value. So is the text of a turned or skewed control, whose place cannot be worked out. The arrow of a `<select>`, the exact place of its words and the picture of a check box, slider or
+  date field are listed as not checked. A design→code verify gives the same results as before.
 - Two ordinary collections with the same name are no longer one set in `tokens.resolver.json`. Each is a set of its own,
   with its own modes and default, called `Spacing (<key>)` as same-named brands are, in
   `tokens/spacing-<first 8 of the key>.json` (more of the key when two start alike). Before, one could get the other's
