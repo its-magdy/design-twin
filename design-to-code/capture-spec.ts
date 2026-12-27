@@ -38,6 +38,7 @@
 // they are counted under `dropped`.
 import { ARROW } from "./verify-shared.ts";
 import type { DrawnLook } from "./capture-button.ts";
+import type { ControlWords } from "./probe-control.ts";
 import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeRun, TreeRunFont, TreeStrokes } from "../bridge/src/tree-spec.ts";
 import { MAX_TEXT_RUNS, MAX_TREE_DEPTH, MAX_TREE_NODES } from "../bridge/src/tree-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
@@ -86,8 +87,8 @@ export interface CapText {
   /** a form control's value or placeholder: drawn centred in its content box, cut off at its end; "lines" (a textarea): from
    *  the top, its line breaks kept */
   control?: boolean | "lines";
-  /** a control's: how wide its words are on one line, px (absent: not known) */
-  width?: number | undefined;
+  /** a control's: where the browser draws its words, on the page (absent: not known) */
+  words?: ControlWords;
   /** cut off with an ellipsis after this many lines (text-overflow, line-clamp) */
   cut?: number;
   /** a list item's marker, drawn beside the flow */
@@ -141,9 +142,9 @@ export interface CapEl {
   /** a CSS colour; null when transparent */
   background: string | null;
   border: CapBorder | null;
-  /** a button the browser draws itself (capture-button.ts): the border and corners it draws, where `border` and `radius` are
-   *  what the computed style says — the border the page lays its content out in */
-  drawn?: DrawnLook;
+  /** a control the browser draws itself (capture-button.ts): the border and corners it draws, where `border` and `radius` are
+   *  what the computed style says — the border the page lays its content out in. `key`: what that drawing depends on */
+  drawn?: DrawnLook & { key?: string };
   radius: number | [number, number, number, number] | null;
   opacity: number;
   clip: boolean;
@@ -161,6 +162,8 @@ export interface CapEl {
   /** what cannot be written on it (`shadow`, `gradient`, `pseudo-element`, `transform`, `filter`, `inline-paint`, `image`,
    *  `list-marker`, `button-label`, `select-arrow`) */
   dropped: string[];
+  /** what is written otherwise than it is drawn (`border-style`, `border-colors`, `fieldset-legend`) */
+  approximated?: string[];
   /** the Figma component it renders as (the component map read in the write direction: code-usage.ts figmaUsageOf): an
    *  instance at its place, with these property values; its children are not captured */
   instance?: CapInstance;
@@ -284,8 +287,30 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   };
   /** What a control's words get over their box when they just fill it (textNode), px. */
   const spareOf = (t: CapText, box: CapRect): number => {
-    const free = t.width === undefined || t.control === "lines" ? Infinity : box.w - t.width;
+    const free = t.words === undefined || t.control === "lines" ? Infinity : box.w - t.words.w;
     return free > -0.5 && free < CONTROL_SPARE ? CONTROL_SPARE : 0;
+  };
+  /** The box a control's words are written in, and how they are aligned there: the one the browser lays them out in (the room it
+   *  keeps beside them is not in it), moved to where it draws them (a text-indent, a line a list box sets higher). Words longer
+   *  than it start at its edge, whatever text-align says. */
+  const wordsBox = (el: CapEl, t: CapText): { box: CapRect; align?: "left" | "right"; over: boolean } => {
+    const cb = contentBox(el), w = t.words;
+    if (!w) return { box: besideArrow(el, cb), over: false };
+    const close = (a: number, b: number): boolean => Math.abs(a - b) <= 0.05, inner = w.inner ?? cb;
+    const box = close(inner.x, cb.x) && close(inner.w, cb.w) ? { ...cb } : { ...cb, x: inner.x, w: inner.w };
+    if (t.control === "lines") {
+      // (scrolled, its first lines are above it: its frame cuts them off)
+      if (!close(inner.y, cb.y)) { box.y = inner.y; box.h = Math.max(1, cb.y + cb.h - inner.y); }
+      return { box, over: false };
+    }
+    const right = box.x + box.w, end = w.x + w.w, over = w.w > box.w + 0.5, side = alignOf(t.font);
+    const drop = w.y + w.h / 2 - (cb.y + cb.h / 2);
+    if (Math.abs(drop) > 0.25) box.y += drop;
+    if (over) return { box, align: Math.abs(w.x - box.x) <= Math.abs(end - right) ? "left" : "right", over };
+    if (side === "right") { if (Math.abs(end - right) > 0.5) box.w = end - box.x; }
+    else if (side === "center") { const off = (w.x + end) / 2 - (box.x + right) / 2; if (Math.abs(off) > 0.5) box.x += off; }
+    else if (Math.abs(w.x - box.x) > 0.5) { box.x = w.x; box.w = right - w.x; }
+    return { box, over };
   };
   /** It paints, strokes, clips or fills: a frame it must stay. */
   const hasLook = (el: CapEl): boolean => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.clip || el.opacity < 1;
@@ -434,6 +459,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.image) fills.push(imagePaint(el.image, at));
     if (fills.length) n.fills = fills;
     if (el.border && !shot) {
+      for (const a of el.approximated ?? []) approx(a, at);
       const w = el.drawn?.width;
       const [t, r, b, l] = w === undefined ? el.border.widths : [w, w, w, w];
       const color = hexOf(el.drawn ? el.drawn.color : el.border.color);
@@ -444,7 +470,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
         n.strokes = s;
       }
     }
-    const rad = el.drawn ? el.drawn.radius : el.radius;
+    const rad = el.drawn?.radius ?? el.radius;
     if (typeof rad === "number" && rad > 0) n.radius = r2(Math.min(rad, el.rect.w / 2, el.rect.h / 2));
     else if (Array.isArray(rad) && rad.some((v) => v > 0)) {
       const cap = (v: number): number => r2(Math.min(v, el.rect.w / 2, el.rect.h / 2));
@@ -760,7 +786,10 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     // the whole document is placed as it lies (its <body>'s own layout is not the page's box)
     const none: ReturnType<typeof layoutOf> = { layout: null, dir: null, reverse: false, grid: false };
     const notes: Note[] = [];
-    let lay: ReturnType<typeof layoutOf> = el.media || (!parent && doc.document) || (el.text?.control && spareOf(el.text, besideArrow(el, contentBox(el))) > 0) ? none : layoutOf(el, at, notes);
+    const cb0 = contentBox(el), at0 = el.text?.control ? wordsBox(el, el.text) : null;
+    const words = at0 && el.text ? { box: at0.box, t: at0.align ? { ...el.text, font: { ...el.text.font, textAlign: at0.align } } : el.text } : null;
+    if (at0?.over) approx("control-overflow", at);
+    let lay: ReturnType<typeof layoutOf> = el.media || (!parent && doc.document) || (words && (spareOf(words.t, words.box) > 0 || !(near(words.box.x, cb0.x, 0.05) && near(words.box.y, cb0.y, 0.05) && near(words.box.w, cb0.w, 0.05)))) ? none : layoutOf(el, at, notes);
     const strokesIn = lay.layout !== null && el.border !== null && el.border.from === "border" && el.border.widths.some((w) => w > 0) && !((el.image && el.image.from === "screenshot") || (el.backgroundImage && el.backgroundImage.from === "screenshot"));
     let self: Parent = { el, flex: lay.dir ? { dir: lay.dir, align: lay.grid ? "flex-start" : el.alignItems.replace(/^(un)?safe\s+/, ""), wrap: lay.layout?.flexWrap === "wrap" } : null };
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at, notes);
@@ -797,7 +826,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     for (const [kind, p] of notes) approx(kind, p);
     if (lay.layout) {
       n.layout = lay.layout;
-      if (strokesIn && el.drawn && el.border) {
+      if (strokesIn && el.drawn?.width !== undefined && el.border) {
         // drawn thinner than it is laid out: the padding takes up the rest, so its content stays where the page has it
         const p = lay.layout.padding || [], w = el.drawn.width;
         const [t, r, b, l] = el.border.widths;
@@ -810,7 +839,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.text) {
       // a painted or padded text: its frame, the TEXT inside its content box
       const cb = contentBox(el);
-      const t = textNode(el.text, el.text.control ? besideArrow(el, cb) : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at, row);
+      const t = textNode(words ? words.t : el.text, words ? words.box : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at, row);
       kids.push(t);
     } else if (!el.media) {
       for (const c of list) {

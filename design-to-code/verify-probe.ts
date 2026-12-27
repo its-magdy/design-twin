@@ -57,7 +57,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
 import { fontNotDrawn, platformFonts, renderedFamilies } from "./probe-fonts.ts";
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
-import { controlsOf, hiddenValues, withoutHidden } from "./probe-control.ts";
+import { controlsOf, hiddenValues, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough } from "./probe-capture.ts";
@@ -680,7 +680,7 @@ interface PassResult {
   components: MeasuredComponent[];
   wrappers: MeasuredWrapper[];
   /** the values the page's fields hide: taken out of what is written, never written themselves */
-  hidden: string[];
+  hidden: Hidden;
   /** --tags: the form controls among the paired elements */
   controls?: MeasuredControl[];
   png: Buffer;

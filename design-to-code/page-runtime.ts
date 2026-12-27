@@ -14,7 +14,7 @@
 // test/verify-probe.test.ts runs it on a fake DOM.
 
 import type { Locator, Page, Selectors } from "playwright";
-import type { PageAnimation, PageDocument, PageElement, PageNode, PageBox, PageRuntime, PageShadowRoot, PageStyle, PageWindow, PageVisibleOpts } from "./page-dom.ts";
+import type { PageAnimation, PageDocument, PageElement, PageMasked, PageNode, PageBox, PageRuntime, PageShadowRoot, PageStyle, PageWindow, PageVisibleOpts } from "./page-dom.ts";
 
 // ---------------------------------------------------------------- the page, as far as the runtime uses it (page-dom.ts)
 declare const document: PageDocument;
@@ -116,8 +116,39 @@ export function installPageRuntime(): void {
     // (one per letter as it shows: an emoji of several code points is one)
     return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), ({ segment }) => (/[\r\n]/.test(segment) ? "\n" : DOTS[how] || "\u2022")).join("");
   };
-  /** its OWN direct text nodes, joined as written (not its descendants') */
-  const ownText = (el: PageElement): string => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join("");
+  // Text outside a field that CSS masks (-webkit-text-security): the page's own characters never leave it. For as long as the
+  // function that asks runs, the text nodes hold what is drawn for them, one sign per letter; the browser draws a sign as
+  // itself, so nothing moves. A white space is a letter here, as it is to the browser: it masks a text before it collapses
+  // its spaces. The characters are back before any script of the page runs: the microtask is queued before the first change.
+  let masked: PageMasked[] | null = null, maskedAll = false;
+  const maskedText = (root: PageElement | null = null): PageMasked[] => {
+    const top = root ?? document.documentElement, found = masked ?? [], had = new Set(found.map((m) => m.node));
+    if (maskedAll || !top) return found;
+    const fresh: Array<PageMasked & { node: PageNode }> = [];
+    const look = (e: { childNodes: ArrayLike<PageNode> }, of: PageElement): void => {
+      if (/^(script|style|template|noscript|input|textarea|select|option|optgroup)$/i.test(of.tagName)) return;
+      let how: string | null = null, upper = false;
+      for (const n of Array.from(e.childNodes ?? [])) {
+        if (n.nodeType === 1) { const c = n as PageElement; look(c, c); if (c.shadowRoot) look(c.shadowRoot, c); continue; }
+        if (n.nodeType !== 3 || !n.nodeValue || had.has(n)) continue;
+        if (how === null) { const s = getComputedStyle(of); how = s.getPropertyValue("-webkit-text-security").trim(); upper = s.getPropertyValue("text-transform").trim() === "uppercase"; }
+        if (how === "" || how === "none") continue;
+        // (white space between two blocks is no text of the page)
+        if (!n.nodeValue.trim()) { const r = document.createRange(); r.selectNodeContents(n); if (!r.getClientRects().length) continue; }
+        const sign = DOTS[how] || "\u2022", letters = upper ? n.nodeValue.toUpperCase() : n.nodeValue;
+        const drawn = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(letters), () => sign).join("");
+        if (drawn !== n.nodeValue) fresh.push({ node: n, of, secret: n.nodeValue, drawn });
+      }
+    };
+    look(top, top);
+    if (top.shadowRoot) look(top.shadowRoot, top);
+    if (!masked) { masked = found; queueMicrotask(() => { for (const m of found) m.node.nodeValue = m.secret; masked = null; maskedAll = false; }); }
+    for (const m of fresh) { found.push(m); m.node.nodeValue = m.drawn; }
+    if (!root) maskedAll = true;
+    return found;
+  };
+  /** its OWN direct text nodes, joined as written (not its descendants'); dots for one CSS masks */
+  const ownText = (el: PageElement): string => (maskedText(el), Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join(""));
   // What of the white space in its text an element shows (CSS white-space): `breaks`, a newline breaks the line; `spaces`,
   // every space and tab is drawn. Elsewhere it collapses.
   const whiteSpace = (s: PageStyle): { breaks: boolean; spaces: boolean } => {
@@ -166,6 +197,7 @@ export function installPageRuntime(): void {
   // the form a text is FOUND by, and no computed style is read (a child holding no <br> or control is read by its
   // textContent).
   const shownText = (root: PageElement, lines = true): string => {
+    maskedText(root);
     let out = "";
     const walk = (e: PageElement): void => {
       let style: PageStyle | null = null;
@@ -181,7 +213,7 @@ export function installPageRuntime(): void {
           else if (c.tagName === "SELECT" || c.tagName === "TEXTAREA") {
             const t = controlText(c);
             if (t === null || !("text" in t)) walk(c);
-            else out += ` ${lines ? t.text.replace(/\n/g, "\uFDD0") : t.text} `;
+            else { const shows = asDrawn(c, t.text, getComputedStyle(c)); out += ` ${lines ? shows.replace(/\n/g, "\uFDD0") : shows} `; }
           } else if (!lines && c.querySelectorAll("br, select, textarea").length === 0) out += c.textContent || "";
           else walk(c);
         }
@@ -290,6 +322,7 @@ export function installPageRuntime(): void {
     s += ">";
     if (!name) return s;
     const label = el.getAttribute("aria-label");
+    maskedText(el);
     const text = (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 30);
     return label ? `${s} "${label}"` : text ? `${s} "${text}"` : s;
   };
@@ -646,7 +679,7 @@ export function installPageRuntime(): void {
   };
 
   const dt: PageRuntime = {
-    calm, entrance: (el, name) => entering.get(el)?.has(name) === true, parent, paths, path: (el) => paths()(el), find, controlText, asDrawn, ownText, whiteSpace, markSpaces, showSpaces, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
+    calm, entrance: (el, name) => entering.get(el)?.has(name) === true, parent, paths, path: (el) => paths()(el), find, controlText, asDrawn, maskedText, ownText, whiteSpace, markSpaces, showSpaces, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
   };
   Object.defineProperty(window, "__dt", { value: dt, configurable: true });
 }

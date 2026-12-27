@@ -9,7 +9,7 @@ import { check, report } from "./assert.ts";
 import { decodePng, encodePng } from "../bridge/src/png.ts";
 import type { TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { ImageBudget, captureWidth, summaryLine, type WidthResult } from "../design-to-code/capture-page.ts";
-import { showAlone, untouchedButtons } from "../design-to-code/probe-capture.ts";
+import { drawnControls, showAlone } from "../design-to-code/probe-capture.ts";
 import { INIT_SCRIPT, launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
@@ -127,25 +127,27 @@ async function cases(browser: Browser): Promise<void> {
 
       // the opposite: one word from the page about the border, the background or the corners, and the browser draws the CSS
       const black = { colors: ["#000000"], align: "inside", weight: 2 };
+      // (what a border the browser shades looks like in one colour: the mean of its light and its dark sides)
+      const shaded = { ...black, colors: ["#7e7e7e"] };
       const cases: Array<[string, string, unknown, number | undefined]> = [
         ["solid", "border: 2px solid #000", black, undefined],
-        ["outset", "border: 2px outset #000", black, undefined],
-        ["colour", "border-color: #000", black, undefined],
-        ["ending", "border-bottom-width: 2px", black, undefined],
+        ["outset", "border: 2px outset #000", shaded, undefined],
+        ["colour", "border-color: #000", shaded, undefined],
+        ["ending", "border-bottom-width: 2px", shaded, undefined],
         ["red", "border: 3px solid #f00", { colors: ["#ff0000"], align: "inside", weight: 3 }, undefined],
         ["left", "border: 0; border-left: 4px solid #0f0", { colors: ["#00ff00"], align: "inside", weights: { top: 0, right: 0, bottom: 0, left: 4 } }, undefined],
         ["none", "border: none", undefined, undefined],
         ["zero", "border-width: 0", undefined, undefined],
-        ["round", "border-radius: 8px", black, 8],
-        ["square", "border-radius: 0", black, undefined],
-        ["off", "appearance: none", black, undefined],
+        ["round", "border-radius: 8px", shaded, 8],
+        ["square", "border-radius: 0", shaded, undefined],
+        ["off", "appearance: none", shaded, undefined],
         ["still", "border: 2px solid #000; transition: all 1s", black, undefined],
       ];
       const own = await capture(cases.map(([id]) => wrap(id)).join("") + wrap("inline", 'style="border:2px solid #000"'), rules + cases.map(([id, c]) => `#${id} { ${c}; }`).join(" "));
       for (const [id, c, strokes, radius] of cases) check(`${c}: as the page says (${JSON.stringify(look(own, id))})`, same(look(own, id), { strokes, radius }));
       check("an inline style too", same(look(own, "inline"), { strokes: black, radius: undefined }));
       const pictured = await capture(wrap("pic"), rules + "#pic { background-color: rgb(239, 239, 239); }");
-      check(`a background of the page's, whatever its colour, takes the browser's drawing away (${JSON.stringify(look(pictured, "pic"))})`, same(look(pictured, "pic"), { strokes: black, radius: undefined }));
+      check(`a background of the page's, whatever its colour, takes the browser's drawing away (${JSON.stringify(look(pictured, "pic"))})`, same(look(pictured, "pic"), { strokes: shaded, radius: undefined }) && pictured.stats.approximated["border-style"]?.count === 1);
 
       const fields = '<input id="text" value="a"><select id="select"><option>a</option></select><textarea id="area">a</textarea><div id="box" style="border:2px outset #000;height:20px"></div>';
       const f = await capture(fields);
@@ -153,10 +155,9 @@ async function cases(browser: Browser): Promise<void> {
       try {
         await pg.setContent(`<style>${css}</style>${fields}`);
         const width = (id: string): Promise<number> => pg.evaluate(`parseFloat(getComputedStyle(document.getElementById("${id}")).borderTopWidth)`);
-        for (const id of ["text", "select", "area", "box"]) {
-          const n = all(f).find((p) => p.n.name?.endsWith("#" + id))?.n, w = await width(id);
-          check(`#${id}: another element's border is the computed one, as before (${JSON.stringify(look(f, id))})`, n?.strokes?.weight === w && n.radius === undefined);
-        }
+        const w = await width("box"), n = all(f).find((p) => p.n.name?.endsWith("#box"))?.n;
+        check(`#box: an element that is no control has its computed border, as before (${JSON.stringify(look(f, "box"))})`, n?.strokes?.weight === w && n.radius === undefined);
+        for (const id of ["text", "select", "area"]) check(`#${id}: a control of another kind has the border the browser draws, not the ${await width(id)} px its style says (${JSON.stringify(look(f, id))})`, same(look(f, id), { strokes: { colors: ["#767676"], align: "inside", weight: 1 }, radius: 2.5 }));
       } finally { await pg.close(); }
 
       // where the page's rules are: in cascade layers, in shadow roots, under a CSP that blocks a <style>'s text
@@ -198,7 +199,7 @@ async function cases(browser: Browser): Promise<void> {
         const paths = await live.evaluate<string[]>("[...document.querySelectorAll('button')].map(window.__dt.paths())");
         const state = "document.documentElement.outerHTML + '|' + JSON.stringify([...document.querySelectorAll('button')].map((b) => { const s = getComputedStyle(b); return [...s].map((p) => s.getPropertyValue(p)); })) + '|' + document.getAnimations().length";
         const before = await live.evaluate(state);
-        const found = await live.evaluate(untouchedButtons, paths);
+        const found = await live.evaluate(drawnControls, paths);
         check(`…and after it the page is as it was: no rule, attribute or running transition left (${JSON.stringify(found.map((x) => x.path))})`, same(found.map((x) => x.path), paths.slice(0, 1)) && (await live.evaluate(state)) === before);
       } finally { await live.close(); }
     }

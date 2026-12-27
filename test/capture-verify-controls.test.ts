@@ -123,12 +123,12 @@ const show = (rows: Row[] | undefined): string => JSON.stringify((rows ?? []).ma
 // what the probe writes, without a hidden value: as a selector or a snapshot has it, never a word that only looks like one
 {
   const doc = { a: 'input[value="p@ss\\"w"] > b', b: '- textbox "Name": p@ss"w\n- textbox: "p@ss\\"w"', c: "#password > p", d: ["[value=password]", "- textbox: password"], consoleErrors: ["login password failed"], n: 3, z: null };
-  const got = withoutHidden(doc, ['p@ss"w', "password"]), h = "\u2022".repeat(3);
+  const got = withoutHidden(doc, { values: ['p@ss"w', "password"], texts: [] }), h = "\u2022".repeat(3);
   check(`a hidden value is taken out where it stands as one, also escaped (${JSON.stringify(got)})`, same(got, { a: `input[value="${h}"] > b`, b: `- textbox "Name": ${h}\n- textbox: "${h}"`, c: "#password > p", d: [`[value=${h}]`, `- textbox: ${h}`], consoleErrors: [`login ${h} failed`], n: 3, z: null }));
-  const page = { nodes: [{ text: "Password: admin" }], behaviour: { snapshot: "- textbox: admin", target: ['[value="\\\\31 a"]'.replace("\\\\", "\\")] }, consoleErrors: ["bad a%26b%3D1"] }, left = withoutHidden(page, ["admin", "1a", "a&b=1"]);
+  const page = { nodes: [{ text: "Password: admin" }], behaviour: { snapshot: "- textbox: admin", target: ['[value="\\\\31 a"]'.replace("\\\\", "\\")] }, consoleErrors: ["bad a%26b%3D1"] }, left = withoutHidden(page, { values: ["admin", "1a", "a&b=1"], texts: [] });
   check(`the words the page shows are left as they are; a URL's and a selector's escapes are known (${JSON.stringify(left)})`, same(left, { nodes: page.nodes, behaviour: { snapshot: `- textbox: ${h}`, target: [`[value="${h}"]`] }, consoleErrors: [`bad ${h}`] }));
-  check("a hidden value with half an emoji in it is taken out too", same(withoutHidden({ a: "- textbox: ab\ud83d" }, ["ab\ud83d"]), { a: `- textbox: ${h}` }));
-  check("…and nothing is touched on a page that hides none", withoutHidden(doc, []) === doc);
+  check("a hidden value with half an emoji in it is taken out too", same(withoutHidden({ a: "- textbox: ab\ud83d" }, { values: ["ab\ud83d"], texts: [] }), { a: `- textbox: ${h}` }));
+  check("…and nothing is touched on a page that hides none", withoutHidden(doc, { values: [], texts: [] }) === doc);
 }
 
 // a select's arrow, from a picture with it black and one with it white, over any background

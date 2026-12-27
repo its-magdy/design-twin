@@ -70,10 +70,80 @@ export async function nativeLabels(context: BrowserContext, page: Page, paths: r
   return out;
 }
 
-/** In the page: the values its fields hide (a password's, one -webkit-text-security draws as dots), open shadow roots included.
- *  For withoutHidden alone: never written. SELF-CONTAINED but for window.__dt. */
-export function hiddenValues(): string[] {
-  const out = new Set<string>();
+/** Where the browser draws a control's words, page coordinates: `x`, `y`, `w`, `h` hold them all, `lines` how many lines they
+ *  are. `inner`: the box in the browser's own tree they are laid out in (absent: they lie in the control's own content box,
+ *  as on a button). `font`: the face they are drawn with. Their characters are not in it. */
+export interface ControlWords { x: number; y: number; w: number; h: number; lines: number; inner?: Rect; font?: { family: string; face: string } }
+/** Where the words of these controls are, by path. The page's scripts cannot reach them: a control keeps its words, and room of
+ *  its own beside them (a select's inset, a number field's buttons), in the browser's own shadow tree, which CDP shows. One
+ *  that shows no words, or cannot be read, is left out. */
+export async function controlWords(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, ControlWords>> {
+  const out = new Map<string, ControlWords>();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  // SELF-CONTAINED; `this`: the control, `texts`: its text nodes
+  const read = `function (...texts) {
+    const at = (r) => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
+    const rects = [], shown = [];
+    for (const t of texts) {
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      const own = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+      if (own.length) { shown.push(t); rects.push(...own); }
+    }
+    if (!shown.length) return null;
+    const x = Math.min(...rects.map((r) => r.left)), y = Math.min(...rects.map((r) => r.top)), right = Math.max(...rects.map((r) => r.right)), bottom = Math.max(...rects.map((r) => r.bottom));
+    const tops = [];
+    for (const r of rects) if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, r.height / 2))) tops.push(r.top);
+    const up = shown[0].parentElement, box = up && up.getClientRects().length ? up.getBoundingClientRect() : null;
+    return { x: x + scrollX, y: y + scrollY, w: right - x, h: bottom - y, lines: tops.length, first: texts.indexOf(shown[0]), ...(box ? { inner: at(box) } : {}) };
+  }`;
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    await s.send("DOM.getDocument", { depth: 0 });
+    const one = async (path: string): Promise<void> => {
+      const { result } = await s.send("Runtime.evaluate", { expression: `window.__dt.find(${JSON.stringify(path)})` });
+      if (!result.objectId) return;
+      const { node } = await s.send("DOM.describeNode", { objectId: result.objectId, depth: -1, pierce: true });
+      const tree = node.shadowRoots?.find((r) => r.shadowRootType === "user-agent");
+      if (!tree) return;
+      const texts: number[] = [];
+      const look = (n: typeof tree): void => { for (const c of n.children ?? []) if (c.nodeType === 3) texts.push(c.backendNodeId); else look(c); };
+      look(tree);
+      // (a <textarea> has a text for each line: the first ones say its font, all of them its box)
+      if (!texts.length || texts.length > 2000) return;
+      const objects = await Promise.all(texts.map(async (backendNodeId) => (await s.send("DOM.resolveNode", { backendNodeId })).object.objectId));
+      const got = await s.send("Runtime.callFunctionOn", { objectId: result.objectId, functionDeclaration: read, arguments: objects.map((objectId) => ({ ...(objectId ? { objectId } : {}) })), returnByValue: true });
+      const v = got.result.value as (ControlWords & { first: number }) | null | undefined;
+      if (!v) return;
+      const { first, ...words } = v;
+      // (its own text node: an element's fonts are not told of what is in the browser's tree below it)
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [texts[first] ?? 0] });
+      const nodeId = nodeIds[0], fonts = nodeId ? (await s.send("CSS.getPlatformFontsForNode", { nodeId })).fonts : [];
+      const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+      out.set(path, { ...words, ...(best?.familyName ? { font: { family: best.familyName, face: best.postScriptName } } : {}) });
+    };
+    await Promise.all(paths.map(async (p) => { try { await one(p); } catch { /* gone, or a context without the runtime: not read */ } }));
+  } finally {
+    await s.detach().catch(() => undefined);
+  }
+  return out;
+}
+
+/** What a page hides: its fields' values (`values`), and other text CSS masks (`texts`). */
+export interface Hidden { values: string[]; texts: string[] }
+/** In the page: the values its fields hide (a password's, one -webkit-text-security draws as dots) and the texts CSS masks
+ *  outside them, open shadow roots included. For withoutHidden alone: never written. SELF-CONTAINED but for window.__dt. */
+export function hiddenValues(): Hidden {
+  const out = new Set<string>(), texts = new Set<string>(), whole = new Map<PageElement, string>();
+  for (const m of window.__dt.maskedText()) {
+    texts.add(m.secret.trim().replace(/\s+/g, " "));
+    // (one text in several styles is read as one)
+    for (let e: PageElement | null = m.of; e && getComputedStyle(e).getPropertyValue("-webkit-text-security").trim() !== "none"; e = e.parentElement) whole.set(e, (whole.get(e) ?? "") + m.secret);
+  }
+  for (const t of whole.values()) if (t.length <= 500) texts.add(t.trim().replace(/\s+/g, " "));
+  texts.delete("");
   const look = (root: { querySelectorAll(selector: string): ArrayLike<PageElement> }): void => {
     for (const e of Array.from(root.querySelectorAll("*"))) {
       if (e.shadowRoot) look(e.shadowRoot);
@@ -84,26 +154,32 @@ export function hiddenValues(): string[] {
     }
   };
   look(document);
-  return [...out];
+  return { values: [...out], texts: [...texts] };
 }
 /** What the probe is about to write, without the values its page's fields hide: a behaviour check names an element by its
  *  attributes (`input[value="…"]`), and an accessibility snapshot reads a field's value out. Only where a value stands as one
  *  (a password can be a word any selector or note has); in a console message, anywhere. The layers' own values (`nodes`,
- *  `controls`) are what the page shows, compared as they are: a hidden one is dots there already. */
-export function withoutHidden<T>(doc: T, values: readonly string[]): T {
+ *  `controls`) are what the page shows, compared as they are: a hidden one is dots there already. A masked text of more than 3
+ *  characters goes wherever it is: it can be part of a name or a sentence. */
+export function withoutHidden<T>(doc: T, { values: fields, texts }: Hidden): T {
+  const values = [...new Set([...fields, ...texts])];
   if (!values.length) return doc;
   // (half of an emoji on its own has no URL form)
   const inUrl = (v: string): string => { try { return encodeURIComponent(v); } catch { return ""; } };
   const HIDDEN = "\u2022\u2022\u2022", plain = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // as written, and as a CSS string, an HTML attribute or a quoted YAML or JSON string escapes it; the longest first
-  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), inUrl(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))]
-    .filter((v) => v !== "").sort((a, b) => b.length - a.length), any = forms.map(plain).join("|");
+  const formsOf = (all: readonly string[]): string[] => [...new Set(all.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), inUrl(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))]
+    .filter((v) => v !== "").sort((a, b) => b.length - a.length), forms = formsOf(values), any = forms.map(plain).join("|");
   const quoted = new RegExp(`(=\\s*(["']?))(?:${any})(?=\\2(?:[\\]\\s/>]|$))`, "g"), read = new RegExp(`(: (["']?))(?:${any})(?=\\2[ \\t]*$)`, "gm");
   const loose = forms.filter((v) => v.length > 3), said = loose.length ? new RegExp(loose.map(plain).join("|"), "g") : null;
-  const clean = (v: unknown, log: boolean): unknown =>
+  const long = formsOf(texts.filter((t) => t.length > 3)), part = long.length ? new RegExp(long.map(plain).join("|"), "g") : null;
+  // (a short one, a security code, where it stands in quotes: an accessible name)
+  const short = texts.filter((t) => t.length <= 3), name = short.length ? new RegExp(`(["'])(?:${short.map(plain).join("|")})\\1`, "g") : null;
+  const masked = (s: string): string => { const t = part ? s.replace(part, HIDDEN) : s; return name ? t.replace(name, `$1${HIDDEN}$1`) : t; };
+  const clean = (raw: unknown, log: boolean): unknown => { const v = typeof raw === "string" ? masked(raw) : raw; return (
     typeof v === "string" ? (log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read, `$1${HIDDEN}`))
       : Array.isArray(v) ? v.map((x) => clean(x, log))
-        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors")])) : v;
+        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors")])) : v); };
   return clean(doc, false) as T;
 }
 
@@ -138,6 +214,7 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
   return input.items.flatMap((item): ControlRead[] => {
     const el = dt.find(item.path), tag = el ? el.tagName.toLowerCase() : "";
     const listed = !!el && (tag === "option" || tag === "optgroup") && listBox(el.closest("select"));
+    if (tag === "meter" || tag === "progress") return [{ nodeId: item.nodeId, tag, shows: null, picture: true }];
     if (!el || (tag !== "input" && tag !== "select" && tag !== "textarea" && !listed)) return [];
     const type = tag === "input" ? (el.type || "text").toLowerCase() : "";
     const arrow = tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";

@@ -433,6 +433,7 @@ function stopsCount(_arg: null): { n: number; visible: boolean[] } {
 }
 /** The recorded stops, described (after the sentinel is gone: paths are the page's own). SELF-CONTAINED. */
 function stopsInfo(_arg: null): Array<{ path: string; dt: string | null; tag: string; connected: boolean; domName: string | null }> {
+  window.__dt.maskedText();
   const st = window.__dtBeh;
   if (!st) return [];
   // (a path Playwright's css engine resolves through open shadow roots — dt.path)
@@ -588,6 +589,7 @@ function blurActive(_arg: null): boolean {
 }
 /** Explicit [role=region] elements with no accessible name (a snapshot drops them). SELF-CONTAINED. */
 function unnamedRegions(_arg: null): string[] {
+  window.__dt.maskedText();
   const dt = window.__dt;
   const pathOf = dt.paths();
   const out: string[] = [];
@@ -839,6 +841,7 @@ function dialogOpenNow(_arg: null): boolean {
 }
 /** Where focus is relative to the remembered dialog (and the destination-tagged element). SELF-CONTAINED. */
 function focusVsDialog(arg: { destId: string | null }): { inside: boolean; body: boolean; desc: string; name: string } {
+  window.__dt.maskedText();
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   const a = document.activeElement;
@@ -931,6 +934,7 @@ function expanderState(_arg: null): string | null {
 }
 /** Visible clickable controls inside the remembered dialog with their accessible names (safe-close candidates). SELF-CONTAINED. */
 function closeCandidates(_arg: null): Array<{ path: string; name: string; ariaLabel: string | null; button: boolean }> {
+  window.__dt.maskedText();
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   if (!d) return [];

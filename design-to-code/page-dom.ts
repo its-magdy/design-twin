@@ -182,6 +182,9 @@ export interface PageDocument {
   timeline?: object;
 }
 
+/** A text node CSS masks (-webkit-text-security): its element, its own characters, and the signs drawn for them */
+export interface PageMasked { node: PageNode; of: PageElement; secret: string; drawn: string }
+
 // ---------------------------------------------------------------- what the page-side functions keep on window between calls
 /** the drive's snapshot before its click (armDetector → pollDetector) */
 export interface DriveState { before: PageElement[]; destBefore: PageElement[]; destPaths: string[]; roots?: PageElement[] }
@@ -254,6 +257,9 @@ export interface PageRuntime {
   /** the characters `e` draws for a string of its own: `text`, or a dot for each of its letters when it hides them (a
    *  password field, -webkit-text-security in the style `s` the string is drawn in). A hidden string never leaves the page */
   asDrawn(e: PageElement, text: string, s: PageStyle): string;
+  /** Puts the signs the browser draws in place of every text CSS masks outside a field, below `root` (all of the page), until
+   *  the function that asks returns; and says which. Its `secret` must not leave the page */
+  maskedText(root?: PageElement | null): PageMasked[];
   /** its own direct text nodes, joined as written */
   ownText(el: PageElement): string;
   /** what a style shows of the white space in its text: line breaks, spaces (and tabs) */

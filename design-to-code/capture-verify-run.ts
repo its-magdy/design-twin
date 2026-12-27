@@ -37,8 +37,9 @@ export interface VerifyCaptureOptions {
   url?: string | undefined;
   timeout: number;
   browserPath?: string | undefined;
-  /** which of these elements of the page are, now, buttons the browser draws itself (null: that could not be read) */
-  stillDrawn: (at: { url: string; map: PageMap }, paths: string[]) => Promise<Set<string> | null>;
+  /** which of these elements of the page are, now, controls the browser draws itself, each with what that drawing depends on
+   *  (null: that could not be read) */
+  stillDrawn: (at: { url: string; map: PageMap }, paths: string[]) => Promise<Map<string, string> | null>;
   tool: string;
 }
 
@@ -81,8 +82,8 @@ export async function verifyCapture(o: VerifyCaptureOptions): Promise<number> {
   const captured = drawnRows(tagging.tags, map.tree);
   // …while it still does: a border the page gives one since can have the very values the default one computes to
   const now = captured.length ? await o.stillDrawn({ url, map }, captured.map((r) => pathOf.get(r.nodeId) ?? "")) : null;
-  const drawn = captured.filter((r) => now?.has(pathOf.get(r.nodeId) ?? ""));
-  if (captured.length && !now) console.error(`note  could not read which buttons the browser draws itself: ${captured.length} compared with their computed border`);
+  const drawn = captured.filter((r) => { const key = now?.get(pathOf.get(r.nodeId) ?? ""); return key !== undefined && (r.key === undefined || r.key === key); });
+  if (captured.length && !now) console.error(`note  could not read which controls the browser draws itself: ${captured.length} compared with their computed border`);
   writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags, ...(drawn.length ? { drawn } : {}) }, null, 1) + "\n");
 
   const bun = (script: string, args: string[], timeoutMs: number): ProcResult =>
