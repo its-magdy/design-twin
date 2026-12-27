@@ -1645,6 +1645,114 @@ function focusInfo(path18) {
   return { focused, focusVisible: focused && !!el && el.matches(":focus-visible") };
 }
 
+// design-to-code/probe-control.ts
+function readControls(input) {
+  const dt = window.__dt;
+  dt.calm(true);
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const pageRect = (e) => {
+    const r = e.getBoundingClientRect();
+    return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height };
+  };
+  const ROOM = 24;
+  return input.items.flatMap((item) => {
+    const el = dt.find(item.path), tag = el ? el.tagName.toLowerCase() : "";
+    if (!el || tag !== "input" && tag !== "select" && tag !== "textarea") return [];
+    const type = tag === "input" ? (el.type || "text").toLowerCase() : "";
+    const arrow = tag === "select" && !el.multiple && (el.size ?? 0) <= 1 && getComputedStyle(el).getPropertyValue("appearance").trim() !== "none";
+    const row = (more) => [{ nodeId: item.nodeId, tag, shows: null, ...arrow ? { arrow } : {}, ...more }];
+    const button = /^(button|submit|reset)$/.test(type);
+    if (tag === "input" && !button && !/^(text|search|email|url|tel|number|password)$/.test(type)) return row({ picture: true });
+    const value = el.value ?? "", hint = tag === "select" || button ? "" : el.getAttribute("placeholder") ?? "";
+    let shown = value, placeholder = false;
+    if (tag === "select") {
+      const c = dt.controlText(el);
+      if (c !== null && "why" in c) return el.children.length ? row({ why: `${c.why}: the capture writes none of them` }) : row({ shows: "" });
+      shown = c !== null ? c.text : "";
+    } else if (button) {
+      if (type !== "button" && !el.hasAttribute("value") && value === "") return row({ why: `an <input type="${type}"> without a value shows the browser's own label: the capture does not write it` });
+    } else if (value !== "" && !/^(none)?$/.test(getComputedStyle(el).getPropertyValue("-webkit-text-security").trim())) {
+      return row({ why: `${type === "password" ? "a password field" : `this <${tag}>`} draws a dot for each character: the capture does not write them` });
+    } else if (type === "password" && value !== "") return row({ why: "a password field draws a dot for each character: the capture does not write them" });
+    else if (value === "") {
+      shown = hint;
+      placeholder = hint.trim() !== "";
+    }
+    const cs = getComputedStyle(el), ps = placeholder ? getComputedStyle(el, "::placeholder") : cs;
+    const get = (k) => cs.getPropertyValue(k).trim(), px = (k) => parseFloat(get(k)) || 0;
+    const opacity = parseFloat(ps.getPropertyValue("opacity"));
+    const own = (k) => ps.getPropertyValue(k).trim();
+    const styled = placeholder ? { placeholder: { opacity: Number.isFinite(opacity) ? opacity : 1, fontFamily: own("font-family"), fontSize: own("font-size"), fontWeight: own("font-weight"), letterSpacing: own("letter-spacing"), textTransform: own("text-transform") } } : {};
+    const text = tag === "textarea" ? shown.replace(/\r\n?/g, "\n") : shown.replace(/[\r\n]+/g, tag === "select" ? " " : "");
+    if (!text.trim()) return row({ shows: "" });
+    const out = row({ shows: text, ...styled }), first = out[0];
+    const pen = document.createElement("canvas").getContext("2d");
+    if (!pen || !first) return out;
+    pen.font = `${own("font-style")} ${own("font-weight")} ${own("font-size")} ${own("font-family")}`;
+    const spacing = own("letter-spacing"), words = own("word-spacing");
+    pen.letterSpacing = /px$/.test(spacing) ? spacing : "0px";
+    pen.wordSpacing = /px$/.test(words) ? words : "0px";
+    const tt = own("text-transform");
+    const cased = (t) => tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : tt === "capitalize" ? t.replace(/(^|[^\p{L}\p{N}\p{M}'\u2019])(\p{L})/gu, (_m, a, b) => a + b.toUpperCase()) : t;
+    for (let e = el; e; e = dt.parent(e)) {
+      const st = getComputedStyle(e), m = /^matrix\(([^)]+)\)$/.exec(st.getPropertyValue("transform").trim()), n = (m?.[1] ?? "").split(",").map(Number);
+      if (/^matrix3d/.test(st.getPropertyValue("transform").trim()) || !/^(none)?$/.test(st.getPropertyValue("rotate").trim()) || m && (Math.abs(n[1] ?? 0) > 1e-3 || Math.abs(n[2] ?? 0) > 1e-3 || (n[0] ?? 1) <= 0)) {
+        first.boxWhy = "the control is turned, mirrored or skewed: where its words are cannot be worked out";
+        return out;
+      }
+    }
+    const box = pageRect(el), sidesW = px("border-left-width") + px("padding-left") + px("border-right-width") + px("padding-right");
+    const full = px("width") + (get("box-sizing") === "border-box" ? 0 : sidesW), scale = full > 0 ? box.w / full : 1;
+    const left = px("border-left-width") + px("padding-left"), right = full - px("border-right-width") - px("padding-right"), room = right - left;
+    const indentOf = get("text-indent"), indent = /%$/.test(indentOf) ? room * parseFloat(indentOf) / 100 : parseFloat(indentOf) || 0;
+    const rtl = get("direction") === "rtl", align = get("text-align");
+    const side = /center/.test(align) ? "center" : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? "right" : "left";
+    const wraps = tag === "textarea" && !/^(pre|nowrap)$/.test(get("white-space")) && get("text-wrap-mode") !== "nowrap" && (el.getAttribute("wrap") ?? "").toLowerCase() !== "off";
+    const tabSize = own("tab-size"), tabs = parseFloat(tabSize), stop = /px$/.test(tabSize) ? tabs : (Number.isFinite(tabs) ? tabs : 8) * pen.measureText(" ").width;
+    const advance = (t, by = 0) => t.split("	").reduce((at2, part, i) => {
+      const near = i === 0 || !(stop > 0) ? at2 : (Math.floor(at2 / stop) + 1) * stop;
+      return (near - at2 < pen.measureText(" ").width / 2 && near > at2 ? near + stop : near) + pen.measureText(part).width;
+    }, by) - by;
+    const lines = text.split("\n").map((l, i) => ({ l, by: i === 0 ? indent : 0 })).filter(({ l }) => l.trim()).map(({ l, by }) => {
+      const t = cased(tag === "select" ? l.replace(/\s+/g, " ").trim() : l), letters = t.trim(), chars = Array.from(letters), whole = advance(t, by);
+      const before = advance(t.slice(0, t.length - t.trimStart().length), by), w2 = advance(t.trimEnd(), by) - before;
+      const from = whole + by > room ? rtl ? right - by - whole : left + by : side === "center" ? left + (room - whole + (rtl ? -by : by)) / 2 : side === "right" ? right - whole - (rtl ? by : 0) : left + (rtl ? 0 : by);
+      const z = pen.measureText(chars[chars.length - 1] ?? ""), start = -(pen.measureText(chars[0] ?? "").actualBoundingBoxLeft ?? 0), end = z.width - (z.actualBoundingBoxRight ?? z.width);
+      return { over: whole + by > room + 0.5, x: from + (rtl ? 0 : before), w: w2, start, end };
+    });
+    const at = lines.reduce((a, b) => b.x < a.x ? b : a), wide = lines.reduce((a, b) => b.w > a.w ? b : a), over = lines.some((l) => l.over);
+    const size = parseFloat(ps.getPropertyValue("font-size")) || 16;
+    const slack = {}, whys = [];
+    if (arrow) {
+      slack.x = side === "left" && !rtl ? ROOM : room;
+      whys.push("the browser keeps room of its own beside a <select>'s words");
+    } else if (side !== "left" && /^(number|search)$/.test(type)) {
+      slack.x = ROOM;
+      whys.push(`the browser keeps room for its own button in an <input type="${type}">`);
+    }
+    if (arrow && wide.w > room - ROOM) slack.w = ROOM;
+    if (over) {
+      slack.w = wraps ? room : 2 * size;
+      if (side !== "left" || rtl) slack.x = room;
+      whys.push(wraps ? "it is wrapped by the control: how wide its widest line is cannot be read" : "it is longer than the control, which cuts it off");
+    }
+    const plain2 = (k) => /^(normal|auto|none|100%)?$/.test(own(k));
+    if (!["font-feature-settings", "font-variation-settings", "font-variant-caps", "font-variant-numeric", "font-variant-ligatures", "font-variant-alternates", "font-variant-east-asian", "font-variant-position", "font-kerning", "font-stretch"].every(plain2)) {
+      slack.w = Math.max(slack.w ?? 0, 2 * size);
+      if (side !== "left" || rtl) slack.x = Math.max(slack.x ?? 0, 2 * size);
+      whys.push("its font settings are not in the width worked out for it");
+    }
+    const w = over ? Math.min(wide.w, room) : wide.w, inPage = (v) => r2(box.x + v * scale);
+    first.box = {
+      x: inPage(at.x),
+      w: r2(w * scale),
+      ink: { x: inPage(at.x + at.start), w: r2((w - wide.start - wide.end) * scale) },
+      ...whys.length ? { slack: { ...slack.x !== void 0 ? { x: r2(slack.x * scale) } : {}, ...slack.w !== void 0 ? { w: r2(slack.w * scale) } : {}, why: whys.join("; ") } } : {}
+    };
+    return out;
+  });
+}
+
 // design-to-code/page-runtime.ts
 function installPageRuntime() {
   const parent = (n) => n.assignedSlot ?? n.parentElement ?? (n.getRootNode ? n.getRootNode()?.host ?? null : null);
@@ -9162,6 +9270,38 @@ function attachNavLog(page) {
   });
   return log;
 }
+function asShown(node, c, frameX, asHint) {
+  const s = node.styles, um = node.unmeasured ?? {};
+  if (!s) return;
+  const set = (k, v, why2) => {
+    Object.assign(s, { [k]: v ?? null });
+    if (v === null || v === void 0) um[k] = why2;
+    else delete um[k];
+  };
+  node.textFrom = c.tag;
+  const why = c.why ?? "the control shows no words";
+  if (c.shows === null) set("text", null, why);
+  else if (c.tag === "textarea") set("text", c.shows.trimEnd(), why);
+  else if (c.placeholder) set("text", normText(c.shows), why);
+  const b = c.box, x = (v) => Math.round((v - frameX) * 100) / 100;
+  set("textBox", b ? { x: x(b.x), w: b.w, ink: { x: x(b.ink.x), w: b.ink.w }, ...b.slack ? { slack: b.slack } : {} } : null, c.boxWhy ?? why);
+  if (c.placeholder) {
+    const p = c.placeholder, rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(typeof s.placeholderColor === "string" ? s.placeholderColor : "");
+    const faded = rgb && p.opacity < 1 ? `rgba(${rgb[1]},${rgb[2]},${rgb[3]}, ${Math.round(Number(rgb[4] ?? 1) * p.opacity * 1e3) / 1e3})` : s.placeholderColor;
+    set("color", faded, um.placeholderColor ?? "no computed ::placeholder colour");
+    set("fontFamily", p.fontFamily || null, "no computed ::placeholder font-family");
+    set("fontSize", parseFloat(p.fontSize) || null, "no computed ::placeholder size");
+    set("fontWeight", parseFloat(p.fontWeight) || null, "no computed ::placeholder weight");
+    set("letterSpacing", parseFloat(p.letterSpacing) || 0, "");
+    if (p.textTransform) s.textTransform = p.textTransform;
+  }
+  if (asHint) {
+    set("placeholderText", s.text, why);
+    set("placeholderColor", s.color, um.color ?? why);
+  }
+  if (Object.keys(um).length) node.unmeasured = um;
+  else delete node.unmeasured;
+}
 function foreignTags(tagged, expectedIds, frameIds) {
   const n = /* @__PURE__ */ new Map();
   for (const c of tagged) {
@@ -9271,6 +9411,26 @@ async function pass(page, log, o) {
       const gone2 = lost.get(spec.nodeId);
       return { spec, m: gone2 !== void 0 ? { nodeId: spec.nodeId, why: `the capture's page map pairs it with ${gone2}, which names no element on the page now \u2014 capture the page again` } : chooseMatch(spec, pool, { position: o.position }) };
     });
+    const shown = new Map((o.tags ? await page.evaluate(readControls, { items: o.tags.list }) : []).map((c) => [c.nodeId, c]));
+    const controlOf = /* @__PURE__ */ new Map(), textsIn = /* @__PURE__ */ new Map();
+    if (shown.size) {
+      const insideOf = (spec) => [...spec.ancestorIds ?? [], spec.frameId ?? frameIn[0]?.nodeId ?? ""].find((id) => id !== spec.nodeId && shown.has(id));
+      for (const { spec } of matches) {
+        const layer = spec.type === "TEXT" ? insideOf(spec) : void 0;
+        if (layer !== void 0) textsIn.set(layer, [...textsIn.get(layer) ?? [], spec.nodeId]);
+      }
+      for (const x of matches) {
+        if (x.spec.type !== "TEXT") continue;
+        const own = shown.get(x.spec.nodeId), layer = insideOf(x.spec) ?? "", of = own ?? (textsIn.get(layer)?.length === 1 ? shown.get(layer) : void 0);
+        if (!of) continue;
+        if (!own) {
+          const path18 = o.tags?.list.find((t) => t.nodeId === layer)?.path, cand = pool.byTag.get(layer)?.find((c) => c.path === path18);
+          if (path18 === void 0 || !cand || !cand.flags.box || !cand.flags.visible || cand.flags.inClosedDialog) continue;
+          x.m = { nodeId: x.spec.nodeId, matchedBy: "tag", selector: path18, selectorCount: 1, path: path18, cand, sharesWith: layer };
+        }
+        if (isMatch(x.m)) controlOf.set(x.spec.nodeId, of);
+      }
+    }
     const claimed = claimOnce(matches.map(({ m }) => m));
     matches.forEach((x, i) => {
       const c = claimed[i];
@@ -9288,7 +9448,7 @@ async function pass(page, log, o) {
       path: m.path,
       isText: spec.type === "TEXT",
       isPaint: isPaintSpec(spec),
-      isPlaceholder: spec.placeholder === true,
+      isPlaceholder: controlOf.has(spec.nodeId) ? controlOf.get(spec.nodeId)?.placeholder !== void 0 : spec.placeholder === true,
       sharesWith: m.sharesWith ?? null,
       ...typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {},
       ...spec.colorOf !== void 0 ? { colourOf: spec.colorOf } : {},
@@ -9319,7 +9479,8 @@ async function pass(page, log, o) {
       group.forEach(({ spec, m }, i) => {
         const r = raw[i];
         if (!r) return;
-        const node = shapeNode(spec, m, r, STYLE_KEYS);
+        const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId);
+        if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true);
         if (node.styles) nameEdges(node.styles, found);
         nodes.set(spec.nodeId, node);
       });
@@ -9440,9 +9601,11 @@ async function pass(page, log, o) {
       const own = specs.find((s) => s.nodeId === i.nodeId);
       if ((pool.byTag.get(i.nodeId) || []).some((c) => c.flags.box && c.flags.visible && (own === void 0 || c.flags.inClosedDialog || shows(c, own)))) components.push({ nodeId: i.nodeId, ...i.setName !== void 0 ? { setName: i.setName } : {} });
     }
+    const controls = [...shown.values()].map((c) => ({ nodeId: c.nodeId, tag: c.tag, shows: c.shows, ...c.why !== void 0 ? { why: c.why } : {}, ...c.picture ? { picture: true } : {}, ...c.arrow ? { arrow: true } : {}, texts: textsIn.get(c.nodeId) ?? [] }));
     const notes = [settleNote, ...[...frames.values()].map((f) => f?.note ?? null), ...stateNotes].filter((n) => typeof n === "string");
     return {
       nodes: specs.map((s) => nodes.get(s.nodeId)).filter((n) => n !== void 0),
+      ...controls.length ? { controls } : {},
       notMeasured: matches.flatMap(({ m }) => isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }]),
       frames: [...frames.values()].filter((f) => f !== null),
       components,
@@ -10141,6 +10304,7 @@ ${USAGE}`);
     notMeasured: r.notMeasured,
     components: r.components,
     ...r.wrappers.length ? { wrappers: r.wrappers } : {},
+    ...r.controls ? { controls: r.controls } : {},
     tagsNotInExpectation: r.tagsNotInExpectation,
     ...run.consoleErrors.length ? { consoleErrors: run.consoleErrors } : {},
     runId: participant.runId,

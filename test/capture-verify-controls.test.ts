@@ -1,0 +1,198 @@
+// A captured page with form controls, checked against the page (`capture-page --verify`, #522). In a capture an <input>,
+// <select> or <textarea> is the element its frame was made from, and the value or placeholder it shows is the TEXT inside.
+//   - a page of them, written as the capture made it, passes: every value of a control and of its words compared;
+//   - a control that really differs (paint, size, words, their place) fails, on that layer; so does one the page changed since;
+//   - what a control draws that the capture cannot write (a password's dots, a list box's options, the browser's own label)
+//     is no pass, and says so; an arrow or a picture is listed as not checked;
+//   - a design→code verify of the same page is as before: a frame's id on an <input> is not graded, and no `controls`.
+// The export is made from the spec, with the ink bounds Figma gave for these words (read live, Arial 14 px).
+// Locally the browser half prints SKIPPED when chromium is not installed; in CI (CI=true) that is a failure.
+//   bun test/capture-verify-controls.test.ts
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { check, report } from "./assert.ts";
+import type { IrNode } from "../bridge/src/doc-types.ts";
+import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
+import { runAsync, type ProcResult } from "../design-to-code/proc.ts";
+
+const ROOT = path.resolve(import.meta.dir, "..");
+const CI = !!process.env.CI;
+const project = fs.mkdtempSync(path.join(os.tmpdir(), "dt-controls-"));
+fs.writeFileSync(path.join(project, "package.json"), "{}\n");
+fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(project, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+const bun = async (script: string, args: string[]): Promise<ProcResult> =>
+  await runAsync(process.execPath, ["--no-install", "--no-env-file", path.join(ROOT, "claude-plugin", "scripts", script + ".js"), ...args], { cwd: project, timeoutMs: 400_000 }).done;
+
+const CSS = `body { margin: 0; background: #f3f4f6; font: 14px/20px Arial; color: #111827; } main { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 24px; }
+  p { margin: 0; } .f { box-sizing: border-box; width: 240px; height: 40px; padding: 8px 12px; border: 1px solid #9ca3af; border-radius: 6px; background: #ffffff; color: #111827; font: 14px/20px Arial; }`;
+const page = (body: string, css = ""): string => `<!doctype html><meta charset="utf-8"><style>${CSS}${css}</style><main>${body}</main>`;
+const good = `<input class="f" value="Ada Lovelace"><input class="f" placeholder="Your e-mail"><input class="f" value="42" style="text-align:right"><input class="f" value="Centre" style="text-align:center">
+<input class="f" placeholder="Placeholder hint"><input class="f"><select class="f"><option>One</option><option selected>Second choice</option></select><select class="f" style="appearance:none"><option>Plain list</option></select>
+<textarea class="f" style="height:72px">First line\nand a second</textarea><input class="f" type="submit" value="Save" style="background:#2563eb;color:#ffffff"><input class="f" value="42">`;
+const pages: Record<string, string> = {
+  "/good": page(good),
+  // …since the capture: another value, a value in the empty field, a placeholder of its own colour
+  "/changed": page(good.replace("Ada Lovelace", "Grace Hopper").replace('<input class="f"><select', '<input class="f" value="Typed"><select'), " ::placeholder { color: #ff0000; }"),
+  "/odd": page(`<input class="f" type="password" value="secret"><select class="f" size="3" style="height:72px"><option>One</option><option>Two</option></select><input type="submit"><input type="checkbox" checked>`),
+};
+// each of these is drawn with something the plain ones do not have: compared as the page draws it, or not at all
+const EDGE: Record<string, string> = {
+  tabular: '<input class="f" value="1234 tabular numbers" style="font-variant-numeric:tabular-nums">', spaces: '<textarea class="f" style="height:72px">mid  double</textarea>', rtl: '<input class="f" dir="rtl" value="Centre">',
+  tab: '<textarea class="f" style="height:72px">a\tb tab</textarea>',
+  tabIndent: '<textarea class="f" style="height:72px;text-indent:20px">a\tindent</textarea>',
+  indent: '<input class="f" value="Indented" style="text-indent:40px">', scaled: '<input class="f" value="Scaled field" style="transform:scale(1.5)">', number: '<input class="f" type="number" value="7" style="text-align:right">', turned: '<input class="f" value="Turned" style="transform:rotate(20deg)">',
+  dots: '<input class="f" value="Hidden words" style="-webkit-text-security:disc">', courier: '<input class="f courier" placeholder="Other font">',
+};
+pages["/edge"] = page(Object.values(EDGE).join(""), " .courier::placeholder { font-family: 'Courier New', monospace; }");
+pages["/words"] = page("<p>Placeholder copy</p>");
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? "", { headers: { "content-type": "text/html" } }) });
+const base = `http://127.0.0.1:${server.port}`;
+
+/** the ink of each text: how far into its box it starts, and how wide it is, as Figma gave them (renderBox) */
+const INK: Record<string, [number, number]> = { "Ada Lovelace": [-0.02, 84.33], "Your e-mail": [0.04, 69.31], Centre: [86.67, 40.77], "Placeholder hint": [1.08, 99.3], "Second choice": [0.63, 90.69],
+  "Plain list": [1.08, 51], "1234 tabular numbers": [0.7, 133.2], "mid  double": [0.9, 74.2], "a\tb tab": [0.5, 62.2], "a\tindent": [0.5, 48], Indented: [1, 53.6], "Scaled field": [0.6, 74.6], Turned: [0.3, 44.8], "7": [206.6, 6.8], "Hidden words": [1, 86], "Other font": [0.6, 82.8], "First line\nand a second": [0.51, 82.61], Save: [91.67, 30.71] };
+/** the export Figma gives of the written screen: ids in order, boxes in page space, each text with its ink */
+function written(spec: TreeNodeSpec, prefix: string): IrNode {
+  let n = 0;
+  const node = (s: TreeNodeSpec, at: { x: number; y: number } | null): IrNode => {
+    const out: IrNode = { id: prefix + ++n, type: nodeKind(s) === "TEXT" ? "TEXT" : "FRAME", name: s.name ?? s.text ?? "Frame" };
+    if (s.box) out.box = { w: s.box.w, h: s.box.h, ...(at ?? {}) };
+    if (s.fills) out.fills = s.fills.flatMap((p) => (p.type === "solid" && typeof p.color === "string" ? [{ type: "solid" as const, color: p.color }] : []));
+    if (s.radius !== undefined) out.radius = s.radius;
+    if (s.strokes) out.strokes = { colors: (s.strokes.colors ?? []).flatMap((c) => (typeof c === "string" ? [c] : [])), align: "inside", weight: s.strokes.weight ?? 1 };
+    if (s.strokesInLayout) out.strokesInLayout = true;
+    if (s.layout) out.layout = { ...s.layout };
+    if (s.text !== undefined) {
+      const colour = s.font?.color, ink = s.text === "42" ? (s.font?.align === "right" ? [198.59, 14.66] : [0.3, 14.66]) : INK[s.text], x = at?.x ?? 37;
+      out.text = s.text;
+      out.autoResize = "truncate";
+      if (ink && out.box) out.renderBox = { x: x + (ink[0] ?? 0), y: at?.y ?? 0, w: ink[1] ?? 0, h: 10 };
+      out.font = { ...(s.font?.family ? { family: s.font.family } : {}), ...(s.font?.weight ? { weight: s.font.weight } : {}), ...(typeof s.font?.size === "number" ? { size: s.font.size } : {}),
+        ...(s.font?.align ? { align: s.font.align } : {}), ...(typeof colour === "string" ? { color: colour } : {}) };
+      if (typeof colour === "string") out.fills = [{ type: "solid", color: colour }];
+    }
+    // (main's children are placed by its auto-layout: 24 px in; a control's text by its own x and y)
+    const kids = (s.children ?? []).map((c) => node(c, typeof c.x === "number" && typeof c.y === "number" ? { x: (at?.x ?? 24) + c.x, y: (at?.y ?? 0) + c.y } : null));
+    if (kids.length) out.children = kids;
+    return out;
+  };
+  return node(spec, { x: 0, y: 0 });
+}
+const walk = (n: IrNode): IrNode[] => [n, ...(n.children ?? []).flatMap(walk)];
+const readJson = (f: string): unknown => { const v: unknown = JSON.parse(fs.readFileSync(path.join(project, f), "utf8")); return v; };
+interface Row { nodeId: string; field: string; why?: string; expected?: unknown; actual?: unknown }
+interface Report { verdict: string; deltas: Row[]; fieldsNotMeasured: Row[]; unverifiable: Row[]; notMeasured: Row[] }
+/** a screen written to disk as its export, and checked: each under a prefix of its own, so they can run side by side */
+async function verify(name: string, root: IrNode, url: string, out: string): Promise<{ run: ProcResult; report: Report | null }> {
+  const id = root.id, file = `design/export/${out}.json`;
+  fs.mkdirSync(path.join(project, "design", "export"), { recursive: true });
+  fs.writeFileSync(path.join(project, file), JSON.stringify({ exportedAt: "2026-12-27T00:00:00Z", screen: root.name, page: "Page 1", pageId: "0:1", nodeId: id, sourceFile: "Sample App", nodes: [root] }));
+  // (one check at a time writes to an --out: one of its own for each, with the page map)
+  const dir = `design/check-${out}`, map = `${name}@1280.paths.json`;
+  fs.mkdirSync(path.join(project, dir), { recursive: true });
+  fs.copyFileSync(path.join(project, "design", "capture", map), path.join(project, dir, map));
+  const run = await bun("capture-page", ["--verify", file, "--out", dir, "--url", base + url]);
+  const rep = `${dir}/verify/${name}__1280__${id.replace(":", "_")}.report.json`;
+  return { run, report: fs.existsSync(path.join(project, rep)) ? readJson(rep) as Report : null };
+}
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const show = (rows: Row[] | undefined): string => JSON.stringify((rows ?? []).map((r) => [r.nodeId, r.field, r.expected, r.actual, r.why?.slice(0, 80)]));
+
+async function e2e(): Promise<void> {
+  console.log("form controls in a capture check (chromium):");
+  const probe = await bun("capture-page", ["--check", "--project", project]);
+  if (probe.status !== 0) {
+    const why = (probe.stderr.split("\n")[0] ?? "").slice(0, 200);
+    if (!CI) { console.log(`SKIPPED (no playwright: ${why})`); return; }
+    check(`chromium is usable (CI must run this): ${why}`, false);
+    return;
+  }
+  const [cap, capOdd, capEdge, capWords] = await Promise.all([bun("capture-page", ["--url", base + "/good", "--name", "good", "--no-bind"]), bun("capture-page", ["--url", base + "/odd", "--name", "odd", "--no-bind"]), bun("capture-page", ["--url", base + "/edge", "--name", "edge", "--no-bind"]), bun("capture-page", ["--url", base + "/words", "--name", "words", "--no-bind"])]);
+  check(`the captures: exit 0 (${cap.stderr.slice(0, 200)}${capOdd.stderr.slice(0, 200)})`, [cap, capOdd, capEdge, capWords].every((c) => c.status === 0));
+  const spec = readJson("design/capture/good@1280.json") as TreeNodeSpec, odd = readJson("design/capture/odd@1280.json") as TreeNodeSpec;
+
+  // the same screen with a difference on one control each (`edited`), every one of them to be found on its own layer
+  const edited = written(spec, "22:"), all = walk(edited), textOf = (t: string, i = 0): IrNode | undefined => all.filter((x) => x.text === t)[i], frameOf = (t: string): IrNode | undefined => all.find((x) => x.children?.some((c) => c.text === t));
+  const expected: Array<[string, string | undefined, RegExp]> = [];
+  const edit = (what: string, n: IrNode | undefined, field: RegExp, f: (n: IrNode) => void): void => { expected.push([what, n?.id, field]); if (n) f(n); };
+  edit("another fill", frameOf("Ada Lovelace"), /^background$/, (n) => { n.fills = [{ type: "solid", color: "#fde68a" }]; });
+  edit("another border", frameOf("Your e-mail"), /^border-width/, (n) => { n.strokes = { colors: ["#9ca3af"], align: "inside", weight: 5 }; });
+  edit("another height", frameOf("Centre"), /^height$/, (n) => { if (n.box) n.box.h = 60; });
+  edit("other corners", frameOf("Second choice"), /^border-radius/, (n) => { n.radius = 16; });
+  edit("a placeholder with other words", textOf("Placeholder hint"), /^text$/, (n) => { n.text = "Another hint"; });
+  edit("a value of another colour", textOf("Save"), /^color$/, (n) => { n.fills = [{ type: "solid", color: "#000000" }]; if (n.font) n.font.color = "#000000"; });
+  edit("a select's words of another size", textOf("Plain list"), /^font-size$/, (n) => { if (n.font) n.font.size = 18; });
+  edit("a right-aligned value moved to the left", textOf("42"), /^x /, (n) => { if (n.font) n.font.align = "left"; });
+  edit("words cut off by their box", textOf("First line\nand a second"), /^width/, (n) => { if (n.renderBox) n.renderBox.w = 60; });
+  // the one of two fields with the same value that differs is the one named
+  edit("the second of two equal values", textOf("42", 1), /^text$/, (n) => { n.text = "43"; });
+  const [ok, bad, changed, odds] = await Promise.all([verify("good", written(spec, "21:"), "/good", "good"), verify("good", edited, "/good", "edited"), verify("good", written(spec, "23:"), "/changed", "changed"), verify("odd", written(odd, "24:"), "/odd", "odd")]);
+
+  const nodes = walk(written(spec, "21:"));
+  check(`a page of controls, written as the capture made it, passes (exit ${ok.run.status}; ${ok.run.stderr.slice(0, 300)}${show(ok.report?.deltas)}${show(ok.report?.fieldsNotMeasured)}${show(ok.report?.notMeasured)})`,
+    ok.run.status === 0 && /^PASS — /m.test(ok.run.stdout) && ok.report?.verdict === "pass" && ok.report.fieldsNotMeasured.length === 0 && ok.report.notMeasured.length === 0);
+  // (the browser keeps room of its own before a select's words: 4 px, seen live. The capture and the probe both take none.)
+  const select = nodes.find((x) => x.children?.some((c) => c.text === "Second choice"));
+  check(`…only a <select>'s arrow and the place of its words are listed as not checked (${show(ok.report?.unverifiable)})`,
+    same((ok.report?.unverifiable ?? []).map((u) => [u.nodeId, u.field]).sort(), [[select?.id, "arrow"], [select?.children?.[0]?.id, "x (frame-relative)"]].sort()));
+  check(`the edited screen is no pass (exit ${bad.run.status})`, bad.run.status === 1 && bad.report !== null);
+  for (const [what, id, field] of expected) check(`…${what}: a difference on that layer (${id}: ${show(bad.report?.deltas.filter((d) => d.nodeId === id))})`, id !== undefined && (bad.report?.deltas ?? []).some((d) => d.nodeId === id && field.test(d.field)));
+  check(`…and on no other (${show(bad.report?.deltas.filter((d) => !expected.some(([, id]) => id === d.nodeId)))})`, (bad.report?.deltas ?? []).every((d) => expected.some(([, id]) => id === d.nodeId)));
+
+  const at = (t: string): string | undefined => walk(written(spec, "23:")).find((x) => x.text === t)?.id, deltas = changed.report?.deltas ?? [];
+  const empty = walk(written(spec, "23:")).find((x) => x.name === "input" && !x.children)?.id;
+  check(`the page changed since: another value, another placeholder colour, words in a field the file has empty (${show(deltas)})`,
+    changed.run.status === 1 && deltas.some((d) => d.nodeId === at("Ada Lovelace") && d.field === "text" && d.actual === "Grace Hopper") && deltas.some((d) => d.nodeId === at("Your e-mail") && d.field === "color") &&
+    empty !== undefined && deltas.some((d) => d.nodeId === empty && d.field === "text" && d.actual === "Typed"));
+
+  const whys = (odds.report?.fieldsNotMeasured ?? []).map((g) => g.why ?? "");
+  check(`what the capture cannot write is no pass, and named: a password's dots, a list box's options, the browser's own label (exit ${odds.run.status}; ${show(odds.report?.fieldsNotMeasured)})`,
+    odds.run.status === 1 && odds.report?.verdict !== "pass" && [/password field draws a dot/, /list-box <select>.*writes none/, /browser's own label/].every((re) => whys.some((w) => re.test(w))));
+  check(`…only that: their boxes and paints are compared, without a difference (${show(odds.report?.deltas)})`, odds.report?.deltas.length === 0 && whys.length === 3);
+  check(`…a check box's picture is listed as not checked (${show(odds.report?.unverifiable)})`, (odds.report?.unverifiable ?? []).some((u) => u.field === "picture" || u.field === "asset identity"));
+
+  const edgeSpec = readJson("design/capture/edge@1280.json") as TreeNodeSpec, edgeRoot = written(edgeSpec, "25:");
+  const [edge, words] = await Promise.all([verify("edge", edgeRoot, "/edge", "edge"), verify("words", written(readJson("design/capture/words@1280.json") as TreeNodeSpec, "26:"), "/words", "words")]);
+  check(`both checks ran to the end (exit ${edge.run.status}, ${words.run.status}; ${(edge.run.status === 1 ? "" : edge.run.stderr).slice(0, 400)}${(words.run.status === 1 ? "" : words.run.stderr).slice(0, 400)})`, edge.report !== null && words.report !== null);
+  const e = edge.report, rowsOf = (t: string): { deltas: Row[]; gaps: Row[] } => {
+    const x = walk(edgeRoot).find((n) => n.text === t), f = walk(edgeRoot).find((n) => n.children?.some((c) => c.text === t));
+    const of = (l: Row[] | undefined): Row[] => (l ?? []).filter((d) => d.nodeId === x?.id || d.nodeId === f?.id);
+    return { deltas: of(e?.deltas), gaps: of(e?.fieldsNotMeasured) };
+  };
+  for (const t of ["1234 tabular numbers", "mid  double", "a\tb tab"]) check(`'${t}' as the page draws it: no difference (${show(rowsOf(t).deltas)}${show(rowsOf(t).gaps)})`, edge.report !== null && rowsOf(t).deltas.length === 0 && rowsOf(t).gaps.length === 0);
+  check(`a text-indent moves the words: a difference in x (${show(rowsOf("Indented").deltas)})`, rowsOf("Indented").deltas.some((d) => /^x /.test(d.field) && Number(d.actual) - Number(d.expected) === 40));
+  check(`a tab after a text-indent goes on to the stop counted from the field's edge: the indent is the only difference (${show(rowsOf("a\tindent").deltas)})`,
+    rowsOf("a\tindent").deltas.length === 1 && /^x /.test(rowsOf("a\tindent").deltas[0]?.field ?? ""));
+  check(`a scaled control's words are as large as the page draws them: a difference in width (${show(rowsOf("Scaled field").deltas)})`, rowsOf("Scaled field").deltas.some((d) => /^width/.test(d.field) && Math.abs(Number(d.actual) - 1.5 * 74.6) < 4));
+  check(`the place of a right-aligned number, beside the browser's own button, is listed as not checked though the file has it where the probe does (${show(e?.unverifiable)})`,
+    rowsOf("7").deltas.length === 0 && (e?.unverifiable ?? []).some((u) => u.field === "x (frame-relative)" && u.nodeId === walk(edgeRoot).find((n) => n.text === "7")?.id));
+  check(`a turned control's words are not measured, and it says why (${show(rowsOf("Turned").gaps)})`, rowsOf("Turned").gaps.some((g) => /turned, mirrored or skewed/.test(g.why ?? "")));
+  check(`a text drawn as dots is no text compared as its words (${show(rowsOf("Hidden words").gaps)})`, rowsOf("Hidden words").gaps.some((g) => /draws a dot for each character/.test(g.why ?? "")));
+  check(`a placeholder in a font of its own, captured in the font it is drawn in: no difference (${show(rowsOf("Other font").deltas)}${show(rowsOf("Other font").gaps)})`,
+    edge.report !== null && walk(edgeRoot).some((n) => n.text === "Other font" && n.font?.family !== "Arial") && rowsOf("Other font").deltas.length === 0 && rowsOf("Other font").gaps.length === 0);
+  check(`a page without a control is judged as before: a paragraph whose words say "placeholder" (${show(words.report?.fieldsNotMeasured)})`, words.report?.verdict === "incomplete" && words.report.deltas.length === 0 && words.report.fieldsNotMeasured.length > 0);
+
+  // plain verify: a measured file without `controls` keeps the rule that a leaf's box is not its container's
+  const set = "design/check-good/verify/good__1280__21_1", m = readJson(set + ".measured.json") as { controls?: unknown };
+  check("the measured file of a capture check names the controls", Array.isArray(m.controls) && m.controls.length === 11);
+  delete m.controls;
+  fs.writeFileSync(path.join(project, "plain.measured.json"), JSON.stringify(m));
+  const plain = await bun("verify-screen", ["--compare", set + ".expected.json", "plain.measured.json", "--out", "plain/"]);
+  const plainFile = path.join(project, "plain", "good__1280__21_1.report.json"), p = fs.existsSync(plainFile) ? JSON.parse(fs.readFileSync(plainFile, "utf8")) as Report : null;
+  check(`without them (a design→code verify), a frame's id on an <input> is not graded, as before (exit ${plain.status}; ${plain.stderr.slice(0, 200)})`,
+    plain.status === 1 && (p?.fieldsNotMeasured ?? []).filter((g) => /sits on a leaf <(input|select|textarea)>/.test(g.why ?? "")).length >= 11);
+}
+
+void (async () => {
+  try {
+    await e2e();
+  } catch (e) {
+    check(`the suite ran to the end (${e instanceof Error ? e.stack ?? e.message : String(e)})`, false);
+  } finally {
+    void server.stop(true);
+    fs.unlinkSync(path.join(project, "node_modules"));
+    fs.rmSync(project, { recursive: true, force: true });
+    report();
+  }
+})();

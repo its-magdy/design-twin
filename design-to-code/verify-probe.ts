@@ -57,10 +57,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
 import { fontNotDrawn, platformFonts, renderedFamilies } from "./probe-fonts.ts";
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
+import { readControls } from "./probe-control.ts";
+import type { ControlRead } from "./probe-control.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough } from "./probe-capture.ts";
 import type { Candidate, CollectOutput, FadeItem, FadesRead, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
-import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText } from "./probe-match.ts";
+import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText, normText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
 import { STYLE_KEYS, normFamily, normWeight, wrappersOf } from "./verify-shared.ts";
 import { isVerifyExpectation } from "./doc-guards.ts";
@@ -68,7 +70,7 @@ import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { isJsonObject } from "./types.ts";
 import type { BuildIdentity, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, MeasuredStyles, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
-  VerifySpec, MeasuredWrapper } from "./types.ts";
+  VerifySpec, JsonValue, MeasuredControl, MeasuredWrapper } from "./types.ts";
 import { describeStep, parseSteps, stepsSha256 } from "./probe-steps.ts";
 import { drivable, driveInteractions, raf2, readPageOverflow, submitGuard } from "./probe-drive.ts";
 import type { DriveResult } from "./probe-drive.ts";
@@ -631,12 +633,50 @@ function attachNavLog(page: Page): NavLog {
   });
   return log;
 }
+/** The text of a form control's layer, measured as the words the control shows (probe-control.ts): the string and the line it is
+ *  drawn on, and for a placeholder the ::placeholder's own style. `frameX`: the frame's left edge; `asHint`: the expectation
+ *  states it as a placeholder (its layer's name says so). */
+function asShown(node: MeasuredNode, c: ControlRead, frameX: number, asHint: boolean): void {
+  const s = node.styles, um: Record<string, string> = node.unmeasured ?? {};
+  if (!s) return;
+  const set = (k: "text" | "color" | "textBox" | "fontFamily" | "fontSize" | "fontWeight" | "letterSpacing" | "placeholderText" | "placeholderColor", v: JsonValue | undefined, why: string): void => {
+    Object.assign(s, { [k]: v ?? null });
+    if (v === null || v === undefined) um[k] = why;
+    else delete um[k];
+  };
+  node.textFrom = c.tag;
+  const why = c.why ?? "the control shows no words";
+  // (a <textarea> keeps every space, as preformatted text does)
+  if (c.shows === null) set("text", null, why);
+  else if (c.tag === "textarea") set("text", c.shows.trimEnd(), why);
+  else if (c.placeholder) set("text", normText(c.shows), why);
+  const b = c.box, x = (v: number): number => Math.round((v - frameX) * 100) / 100;
+  set("textBox", b ? { x: x(b.x), w: b.w, ink: { x: x(b.ink.x), w: b.ink.w }, ...(b.slack ? { slack: b.slack } : {}) } : null, c.boxWhy ?? why);
+  if (c.placeholder) {
+    const p = c.placeholder, rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(typeof s.placeholderColor === "string" ? s.placeholderColor : "");
+    const faded = rgb && p.opacity < 1 ? `rgba(${rgb[1]},${rgb[2]},${rgb[3]}, ${Math.round(Number(rgb[4] ?? 1) * p.opacity * 1000) / 1000})` : s.placeholderColor;
+    set("color", faded, um.placeholderColor ?? "no computed ::placeholder colour");
+    set("fontFamily", p.fontFamily || null, "no computed ::placeholder font-family");
+    set("fontSize", parseFloat(p.fontSize) || null, "no computed ::placeholder size");
+    set("fontWeight", parseFloat(p.fontWeight) || null, "no computed ::placeholder weight");
+    set("letterSpacing", parseFloat(p.letterSpacing) || 0, "");
+    if (p.textTransform) s.textTransform = p.textTransform;
+  }
+  if (asHint) {
+    set("placeholderText", s.text, why);
+    set("placeholderColor", s.color, um.color ?? why);
+  }
+  if (Object.keys(um).length) node.unmeasured = um;
+  else delete node.unmeasured;
+}
 interface PassResult {
   nodes: MeasuredNode[];
   notMeasured: ProbeNotMeasured[];
   frames: ResolvedFrame[];
   components: MeasuredComponent[];
   wrappers: MeasuredWrapper[];
+  /** --tags: the form controls among the paired elements */
+  controls?: MeasuredControl[];
   png: Buffer;
   notes: string[];
   tagsNotInExpectation: NonNullable<VerifyMeasured["tagsNotInExpectation"]>;
@@ -757,6 +797,26 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const gone = lost.get(spec.nodeId);
       return { spec, m: gone !== undefined ? { nodeId: spec.nodeId, why: `the capture's page map pairs it with ${gone}, which names no element on the page now — capture the page again` } : chooseMatch(spec, pool, { position: o.position }) };
     });
+    // --tags: the form controls the layers were made from. The one text in a control's layer is what the control shows, its
+    // value or its placeholder: matched to it by the page map, whatever other control shows the same words.
+    const shown = new Map((o.tags ? await page.evaluate(readControls, { items: o.tags.list }) : []).map((c) => [c.nodeId, c]));
+    const controlOf = new Map<string, ControlRead>(), textsIn = new Map<string, string[]>();
+    if (shown.size) {
+      // (a component's text may sit deeper in its layer)
+      const insideOf = (spec: VerifySpec): string | undefined => [...(spec.ancestorIds ?? []), spec.frameId ?? frameIn[0]?.nodeId ?? ""].find((id) => id !== spec.nodeId && shown.has(id));
+      for (const { spec } of matches) { const layer = spec.type === "TEXT" ? insideOf(spec) : undefined; if (layer !== undefined) textsIn.set(layer, [...(textsIn.get(layer) ?? []), spec.nodeId]); }
+      for (const x of matches) {
+        if (x.spec.type !== "TEXT") continue;
+        const own = shown.get(x.spec.nodeId), layer = insideOf(x.spec) ?? "", of = own ?? (textsIn.get(layer)?.length === 1 ? shown.get(layer) : undefined);
+        if (!of) continue;
+        if (!own) {
+          const path = o.tags?.list.find((t) => t.nodeId === layer)?.path, cand = pool.byTag.get(layer)?.find((c) => c.path === path);
+          if (path === undefined || !cand || !cand.flags.box || !cand.flags.visible || cand.flags.inClosedDialog) continue;
+          x.m = { nodeId: x.spec.nodeId, matchedBy: "tag", selector: path, selectorCount: 1, path, cand, sharesWith: layer };
+        }
+        if (isMatch(x.m)) controlOf.set(x.spec.nodeId, of);
+      }
+    }
     // one element, one spec (five rows' identical dates all landed on one cell)
     const claimed = claimOnce(matches.map(({ m }) => m));
     matches.forEach((x, i) => { const c = claimed[i]; if (c) x.m = c; });
@@ -772,7 +832,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const tailOf = (spec: VerifySpec): Pick<MeasureItem, "tailSpec"> =>
       spec.type === "TEXT" && typeof spec.text === "string" && spec.width !== undefined && !spec.widthFrom && /[^\S \r\n] *$/m.test(spec.text) ? { tailSpec: "box" } : {};
     const item = (spec: VerifySpec, m: Match): MeasureItem =>
-      ({ nodeId: spec.nodeId, path: m.path, isText: spec.type === "TEXT", isPaint: isPaintSpec(spec), isPlaceholder: spec.placeholder === true, sharesWith: m.sharesWith ?? null,
+      ({ nodeId: spec.nodeId, path: m.path, isText: spec.type === "TEXT", isPaint: isPaintSpec(spec), isPlaceholder: controlOf.has(spec.nodeId) ? controlOf.get(spec.nodeId)?.placeholder !== undefined : spec.placeholder === true, sharesWith: m.sharesWith ?? null,
       ...(typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {}), ...(spec.colorOf !== undefined ? { colourOf: spec.colorOf } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: spec.borderWidths } : {}), ...(spec.paintUnder !== undefined ? { layersSpec: true } : {}), ...(spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}),
       ...indentOf(spec), ...tailOf(spec) });
     const frameOf = (spec: VerifySpec): ResolvedFrame | null | undefined => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
@@ -788,7 +848,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const first = group[0];
       if (!first) continue;
       const raw = await page.evaluate(measureElements, measureIn(first.spec, group.map(({ spec, m }) => item(spec, m))));
-      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS); if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
+      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
     }
 
     // how see-through each measured layer is made by what is around it, and the layers without a row themselves (one element each)
@@ -909,9 +969,11 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const own = specs.find((s) => s.nodeId === i.nodeId);
       if ((pool.byTag.get(i.nodeId) || []).some((c) => c.flags.box && c.flags.visible && (own === undefined || c.flags.inClosedDialog || shows(c, own)))) components.push({ nodeId: i.nodeId, ...(i.setName !== undefined ? { setName: i.setName } : {}) });
     }
+    const controls: MeasuredControl[] = [...shown.values()].map((c) => ({ nodeId: c.nodeId, tag: c.tag, shows: c.shows, ...(c.why !== undefined ? { why: c.why } : {}), ...(c.picture ? { picture: true as const } : {}), ...(c.arrow ? { arrow: true as const } : {}), texts: textsIn.get(c.nodeId) ?? [] }));
     const notes = [settleNote, ...[...frames.values()].map((f) => f?.note ?? null), ...stateNotes].filter((n): n is string => typeof n === "string");
     return {
       nodes: specs.map((s) => nodes.get(s.nodeId)).filter((n): n is MeasuredNode => n !== undefined),
+      ...(controls.length ? { controls } : {}),
       notMeasured: matches.flatMap(({ m }) => (isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }])),
       frames: [...frames.values()].filter((f): f is ResolvedFrame => f !== null),
       components,
@@ -1604,6 +1666,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     notMeasured: r.notMeasured,
     components: r.components,
     ...(r.wrappers.length ? { wrappers: r.wrappers } : {}),
+    ...(r.controls ? { controls: r.controls } : {}),
     tagsNotInExpectation: r.tagsNotInExpectation,
     ...(run.consoleErrors.length ? { consoleErrors: run.consoleErrors } : {}),
     runId: participant.runId,
