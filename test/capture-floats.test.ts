@@ -139,6 +139,12 @@ const cases: Array<[string, string]> = [
   ["a drop cap below a heading in a list item", `<ul style="margin:0"><li><h3 style="margin:0;font:bold 24px/24px Arial">Heading</h3>${p("", T, "cap")}</li></ul>`],
   ["a drop cap no bigger than the text, and none after an icon", `<style>.sm::first-letter{float:left;margin-right:4px;color:red;font-weight:bold}</style>` + p("", T, "sm") + p("", `<svg width="16" height="16"></svg> ${T}`, "sm")],
   ["a drop cap in capitals", `<style>.up::first-letter{float:left;font-size:58px;line-height:60px;text-transform:uppercase}</style>` + p("", "words" + T.slice(5), "up")],
+  ["a drop cap with a dash before it", p("", "\u2014" + T, "cap")],
+  ["a flag for a drop cap", p("", "\u{1F1EF}\u{1F1F4} " + T, "cap")],
+  ["a rule for a small drop cap that draws none", `<style>.sm::first-letter{float:left;margin-right:4px;color:red;font-weight:bold}</style><div class="sm"><p style="margin:0"></p>${p()}</div>`],
+  ["a drop cap no bigger than the text, beside a float", `<div style="padding:8px">${float("left", 40, 25)}${p("margin:6px 0", T, "sm")}</div>` + p("text-align:left", T, "sm")],
+  ["a drop cap in a list item, the rest of its word in another element", `<ul style="margin:0"><li class="cap">W<i>ords</i> ${T.slice(5)}</li></ul>`],
+  ["a list item that is a drop cap alone", `<ul style="margin:0"><li class="cap">W</li></ul>`],
   ["no float", p()], ["no float, painted", p(bg) + p("", S)],
   ["flex, no float", `<div style="display:flex;gap:10px">${p("flex:1")}<b>End</b></div>`],
 ];

@@ -1573,11 +1573,23 @@ function walkCapture(input) {
     const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
     const r = e.getBoundingClientRect();
     const beside = takingAll(), cap = Array.from(caps.values()).find((c) => dt.within(c.from.node, e) && c.taking.holder === holderOf(e)), after = document.createRange();
-    if (cap && cap.to.offset < (cap.to.node.nodeValue || "").length) {
-      after.setStart(cap.to.node, cap.to.offset);
-      after.setEnd(cap.to.node, cap.to.offset + 1);
-    }
-    const first = firstLine2(e), next = cap ? Array.from(after.getClientRects()).pop() : void 0;
+    let past = false;
+    const lineAfter = (n) => {
+      if (!cap) return null;
+      if (n === cap.to.node) {
+        past = true;
+        after.setStart(n, cap.to.offset);
+        after.setEnd(n, (n.nodeValue || "").length);
+        return Array.from(after.getClientRects()).find((r3) => r3.width > 0 && r3.height > 0) ?? null;
+      }
+      if (n.nodeType === 3) return past ? firstLine2(n) : null;
+      for (const c of inner(n)) {
+        const r3 = lineAfter(c);
+        if (r3) return r3;
+      }
+      return null;
+    };
+    const first = firstLine2(e), next = lineAfter(e);
     if (cap) {
       after.setStart(cap.from.node, cap.from.offset);
       after.setEnd(cap.from.node, cap.from.offset + 1);
@@ -1690,7 +1702,7 @@ function walkCapture(input) {
       if (!el.control && shown && inlineOnly) {
         const box = rangeBox(nodes, cs, start), cutAt = cutAfter(e);
         const beside = box && start && cutAt === null ? besideFloats(e, nodes, cs, start, null) : null, only = beside && beside.parts.length === 1 ? beside.parts[0] : void 0;
-        if (box && beside && beside.parts.length > 1) {
+        if (box && beside && (beside.parts.length > 1 || only?.letter)) {
           for (const part of beside.parts) addRun(e, cs, nodes, part, false, el.children, 0, true);
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         } else if (box) {
@@ -1994,26 +2006,37 @@ function walkCapture(input) {
     const from = firstIn(e), around = from ? dt.parent(from.node) : null, block = around ? blockOf(around) : null;
     if (!from || !block) return null;
     for (let b = block.b; b !== e; b = boxAround(b)) if (!b || !FLOW.test(getComputedStyle(b).getPropertyValue("display").trim())) return null;
-    const text = from.node.nodeValue || "", sign = "[\\p{Ps}\\p{Pe}\\p{Pi}\\p{Pf}\\p{Po}]", found = new RegExp(`^${sign}*[^\\s]\\p{M}*${sign}*`, "u").exec(text.slice(from.offset));
-    const range = document.createRange(), end = from.offset + (found ? found[0].length : 1);
-    range.setStart(from.node, from.offset);
-    range.setEnd(from.node, end);
-    const r = Array.from(range.getClientRects()).find((q) => q.width > 0 && q.height > 0);
+    const text = from.node.nodeValue || "", range = document.createRange();
+    const boxes = (at2, to) => {
+      range.setStart(from.node, at2);
+      range.setEnd(from.node, to);
+      return Array.from(range.getClientRects()).filter((q) => q.width > 0 && q.height > 0);
+    };
+    const [r] = boxes(from.offset, text.length);
     if (!r) return null;
+    const sized = s.getPropertyValue("font-size") !== (around ? getComputedStyle(around) : own2).getPropertyValue("font-size");
+    let left = r.left, right = r.right;
+    let end = from.offset;
+    for (const { segment } of new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(text.slice(from.offset, from.offset + 80))) {
+      const [q] = boxes(end, end + segment.length);
+      if (q && (q.top !== r.top || q.height !== r.height || !sized && (q.right > r.right + 0.5 || q.left < r.left - 0.5))) break;
+      if (q) {
+        left = Math.min(left, q.left);
+        right = Math.max(right, q.right);
+      }
+      end += segment.length;
+    }
+    const letters2 = text.slice(from.offset, end).trimEnd();
+    end = from.offset + letters2.length;
+    if (Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(letters2.replace(/[\p{P}\s]/gu, ""))).length > 1) return null;
     const pen = document.createElement("canvas").getContext("2d");
     if (!pen) return null;
     pen.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => s.getPropertyValue(p)).join(" ");
     const m = pen.measureText(text.slice(from.offset, end));
     if (Math.abs(Math.round(m.fontBoundingBoxAscent ?? 0) + Math.round(m.fontBoundingBoxDescent ?? 0) - r.height) > 2) return null;
-    const near2 = (a, b) => Math.abs(a - b) <= 1.5, main2 = around ? getComputedStyle(around) : own2;
-    const small = parseFloat(s.getPropertyValue("font-size")) === parseFloat(main2.getPropertyValue("font-size"));
     const edge = (side) => px(s, "padding-" + side) + px(s, `border-${side}-width`);
     const high = parseFloat(s.getPropertyValue("line-height")) || r.height, y = r.top + scrollY - Math.floor((high - r.height) / 2);
-    const box = { left: r.left + scrollX - edge("left"), right: r.right + scrollX + edge("right"), top: y - edge("top"), bottom: y + high + edge("bottom") };
-    if (small) {
-      const top = e.getBoundingClientRect().top + scrollY + px(own2, "border-top-width") + px(own2, "padding-top"), left = sideOfFloat(v, block.b) === "left";
-      if (!near2(box.top - px(s, "margin-top"), top) || !near2(left ? box.left - px(s, "margin-left") : box.right + px(s, "margin-right"), left ? block.left : block.right)) return null;
-    }
+    const box = { left: left + scrollX - edge("left"), right: right + scrollX + edge("right"), top: y - edge("top"), bottom: y + high + edge("bottom") };
     return {
       from,
       to: { node: from.node, offset: end },
