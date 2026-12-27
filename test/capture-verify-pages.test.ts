@@ -40,6 +40,8 @@ const FLOATED = "Words that go on over several lines, beside a float at first an
 const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75, "Run bun install": 155.19,
   // (wrapped by a float: the widest line, less its side bearings)
   "Words that go on over": 215, "then below it": 293, "$12 /month": 111 };
+/** what a page masks by CSS, and how: its words may reach no file */
+const SECRET = "Quokka Zanzibar", MASK = "-webkit-text-security:disc", DOTS = "\u2022".repeat(SECRET.length);
 interface Case { body: string; css?: string; root?: string; script?: string; head?: string }
 const cases: Record<string, Case> = {
   styled: { body: `<p>49 <span style="color:#6b7280;font-size:14px">per month</span></p><p><b>Bold</b> starts this one</p><p>This one ends <b>bold</b></p><p><i>All</i> <b>styled</b></p><p>Outer <span>inner <b>deep <i>deeper</i></b></span></p><p><u>Partly</u> underlined <s>struck</s></p><p style="text-transform:uppercase">Upper <b>and bold</b></p><p style="font-weight:600">Semi bold</p><p>Run <code style="font:14px/20px 'Courier New'">bun install</code> first</p><p style="line-height:1.5"><small>Small first</small> then normal</p>` },
@@ -67,6 +69,11 @@ const cases: Record<string, Case> = {
   bodyborder: { css: "body{border-top:4px solid #2563eb}", body: "<p>Under a line</p>" },
   effects: { body: `<p style="text-shadow:1px 1px 2px #888888">Shadowed <b>words</b></p><div style="clip-path:inset(0 10px 0 0);background:#dbeafe">Clipped</div><div style="mix-blend-mode:multiply;background:#fee2e2">Blended</div><img src="${PNG}" width="40" height="40" style="border-radius:8px" alt=""><div style="height:20px"></div><div style="height:20px;background:#eeeeee"></div>` },
   heights: { body: `<p>From <b style="font-size:32px">$49</b> per month</p><p style="line-height:normal">Now <b style="font-size:32px">$59</b></p><h1><span style="font-size:14px">NEW</span> Title</h1><p><sup>1</sup> A note</p><p>Then <span style="line-height:40px">higher</span></p><div><span style="font-size:36px;font-weight:700">$12</span> <span>/month</span></div><div><b>Bold</b> <span>not bold</span></div>` },
+  masked: { body: `<p>Card <span style="${MASK}">${SECRET}</span> of <b>yours</b></p><p>Bold <b style="${MASK};color:#1d4ed8">${SECRET}</b></p><div>Beside <span style="${MASK}">${SECRET}</span><div style="background:#f3f4f6;padding:8px">The block</div><i style="${MASK}">${SECRET}</i> after it</div><button style="padding:8px 16px;background:#e5e7eb;border:0;font:14px/20px Arial">Show <span style="${MASK}">${SECRET}</span></button><ul style="${MASK}"><li>${SECRET}</li></ul>` },
+  // (the button is as wide as its word: the ink Figma gives a centred one is not in this export)
+  // what the browser draws itself: no border or corners of theirs in the style it computes
+  controls: { css: ".c>*{display:block;margin:0 0 12px;width:240px;font:16px/20px Arial}", body: `<div class="c"><input value="Ada"><input placeholder="A hint"><input style="background:#fef3c7" value="Shaded"><textarea rows="2">Two lines</textarea><select><option>First choice</option></select><select size="2"><option>One</option><option>Two</option></select><button style="width:auto">Save</button><meter value=".4"></meter><progress value=".6"></progress><input type="checkbox" style="width:auto"></div>` },
+  borders: { body: `<div style="border:2px dashed #1d4ed8;padding:8px">Dashed</div><div style="border:2px solid #1d4ed8;border-left-color:#b91c1c;padding:8px">Two colours</div><fieldset style="border:1px solid #6b7280"><legend>Legend</legend>Inside</fieldset><input style="width:120px;font:16px/20px Arial" value="A value that is much longer than its field">` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
@@ -93,6 +100,7 @@ pages["effects-words"] = now("effects", '<div style="height:20px"></div>', '<div
 pages["effects-panel"] = now("effects", 'background:#eeeeee"></div>', 'background:#eeeeee">Now said</div>');
 pages["effects-picture"] = now("effects", "height:20px;background:#eeeeee", `height:20px;background:#eeeeee url(${PNG})`);
 pages["effects-shadow"] = now("effects", "mix-blend-mode:multiply;", "mix-blend-mode:multiply;text-shadow:0 0 3px #000000;");
+pages["boxes-dashed"] = now("boxes", "border:2px solid", "border:2px dashed");
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname.slice(1)] ?? "", { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}/`;
 
@@ -242,10 +250,14 @@ async function e2e(): Promise<void> {
     ["a --root screen on white where the page is dark", "root-dark", "root-dark", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#ffffff" }]; }, /^background$/],
     ["…on white where the page shows a tint", "root-tint", "root-tint", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#ffffff" }]; }, /^background$/],
     ["a page on <body>'s colour where <html> has one", "bothbg", "bothbg", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#dbeafe" }]; }, /^background$/],
+    ["a masked text with one dot less", "masked", "masked", (a) => { const n = text(a, `Card ${DOTS} of yours`); n.text = `Card ${DOTS.slice(1)} of yours`; const r = n.runs?.[0]; if (r) r.text = r.text.replace(DOTS, DOTS.slice(1)); }, /^text$/, `Card ${DOTS.slice(1)} of yours`],
+    ["a bar without its picture", "controls", "controls", (a) => { const n = a.find((x) => x.name === "meter"); if (n) delete n.fills; }, /^picture$/],
+    ["a field that lost the border the browser draws", "controls", "controls", (a) => { const n = a.find((x) => x.name === "input"); if (n) delete n.strokes; }, /^border-width$/],
+    ["…its corners", "controls", "controls", (a) => { const n = a.find((x) => x.name === "textarea"); if (n) delete n.radius; }, /^border-radius$/],
     ["what shows on scroll, with other words", "reveal", "reveal", (a) => { text(a, "Shown on scroll").text = "Shown at once"; }, /^text$/, "Shown at once"],
     ["what a scroll loads, changed on the page", "swap", "swap-other", undefined, /^text$/, "Loaded now"],
   ];
-  const since = ["shadow", "fill", "badge", "mark"];
+  const since = ["shadow", "fill", "badge", "mark", "dashed"];
   const right = names.filter((n) => n !== "gradient" && n !== "padded");
   const results = await pool(6, [...right.map((n) => async () => await verify(n)), ...wrong.map(([, cap, at, edit]) => async () => await verify(cap, at, edit)), async () => await verify("gradient"), async () => await verify("reveal", "reveal-never"), async () => await verify("divided", "divided-less"), 
     ...["words", "panel", "picture", "shadow"].map((w) => async () => await verify("effects", "effects-" + w)), async () => await verify("words", "words", (a) => { text(a, "Placeholder copy").hidden = true; }), async () => await verify("words", "words", (a) => { const n = a.find((x) => x.name === "button"); if (n) n.sourceTransform = { rotation: 10 }; }),
@@ -255,6 +267,12 @@ async function e2e(): Promise<void> {
   extra.slice(4).forEach((c, i) => check(`a layer ${["hidden", "turned"][i]} in the file is no pass, and said so (${c.run.stdout.split("\n")[0]?.slice(-300)})`, c.run.status === 1 && new RegExp(i ? "turned, flipped or skewed in the file" : "hidden in the file").test(c.run.stdout)));
   const effects = results[right.indexOf("effects")]?.verdict.notCompared ?? [];
   check(`effects no spec can say are named (${JSON.stringify(effects)})`, ["text shadow \u00d71", "clip path or mask \u00d71", "blend mode \u00d71"].every((w) => effects.some((s) => s.startsWith(w))));
+  const lossy = results[right.indexOf("borders")]?.verdict.notCompared ?? [];
+  check(`a border's style and colours, a legend's gap and a cut-off value are named too (${JSON.stringify(lossy)})`, ["border's style", "border sides in several colours", "gap in a fieldset's border", "where a field cuts off"].every((w) => lossy.some((s) => s.startsWith(w))));
+  // (the words, each of them, in any case, in every file of the captures and the checks and in all that was printed)
+  const leaked = new RegExp(SECRET.split(" ").join("|"), "i"), files = fs.readdirSync(path.join(project, "design"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name));
+  const leaks = [...files.filter((f) => leaked.test(f) || leaked.test(fs.readFileSync(f, "utf8"))), ...[...caps, ...results.map((c) => c.run)].flatMap((r) => (leaked.test(r.stdout + r.stderr) ? ["(printed)"] : []))];
+  check(`a text the page masks is written and compared as its dots, and its words are in none of ${files.length} files (${leaks.slice(0, 5).join(", ")})`, leaks.length === 0 && files.some((f) => f.endsWith("masked@1280.json") && fs.readFileSync(f, "utf8").includes(DOTS)));
   right.forEach((n, i) => { const c = results[i]; if (c) check(`${n}: written as captured, it passes (${told(c)})`, c.run.status === 0 && c.report?.verdict === "pass" && /^PASS /m.test(c.run.stdout)); });
   wrong.forEach(([what, , , , field, words], i) => {
     const c = results[right.length + i];
