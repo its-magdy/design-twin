@@ -262,7 +262,7 @@ async function e2e(): Promise<void> {
   check(`a text drawn as dots is captured and compared as dots, not as its words (${show(rowsOf("\u2022".repeat(12)).deltas)}${show(rowsOf("\u2022".repeat(12)).gaps)})`, !walk(edgeRoot).some((n) => n.text === "Hidden words") && rowsOf("\u2022".repeat(12)).deltas.length === 0 && rowsOf("\u2022".repeat(12)).gaps.length === 0);
   check(`a placeholder in a font of its own, captured in the font it is drawn in: no difference (${show(rowsOf("Other font").deltas)}${show(rowsOf("Other font").gaps)})`,
     edge.report !== null && walk(edgeRoot).some((n) => n.text === "Other font" && n.font?.family !== "Arial") && rowsOf("Other font").deltas.length === 0 && rowsOf("Other font").gaps.length === 0);
-  check(`a page without a control is judged as before: a paragraph whose words say "placeholder" (${show(words.report?.fieldsNotMeasured)})`, words.report?.verdict === "incomplete" && words.report.deltas.length === 0 && words.report.fieldsNotMeasured.length > 0);
+  check(`a paragraph whose words say "placeholder" is a paragraph: compared as one, and it passes (#529; ${show(words.report?.deltas)}${show(words.report?.fieldsNotMeasured)})`, words.run.status === 0 && words.report?.verdict === "pass");
 
   // a design→code verify of a field that hides its value by CSS: the TEXT tagged on it is measured as its dots
   const plainText = await bun("verify-probe", ["--expected", "design/check-odd/verify/odd__1280__24_1.expected.json", "--url", base + "/tagged", "--ready", "none", "--project", project, "--out", "tagged/"]);

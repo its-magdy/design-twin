@@ -21,6 +21,7 @@ import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import type { DrawnLook } from "./capture-button.ts";
 import { ARROW } from "./verify-shared.ts";
 import type { CapEl } from "./capture-spec.ts";
+import type { TextOf, TextTag } from "./probe-runs.ts";
 import { isJsonObject, type MeasuredNode } from "./types.ts";
 
 export const PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
@@ -33,6 +34,8 @@ export interface PageMapNode {
   path: string | null;
   /** a button the browser draws itself: the border and corners the spec has, and the ones the page's computed style says */
   drawn?: DrawnButton;
+  /** a text that is no element of its own: whose words it is part of, and which part (probe-runs.ts) */
+  text?: TextOf;
   children?: PageMapNode[];
 }
 /** What a button is drawn with (capture-button.ts), and `computed`, what its style says instead: the border's four sides, px,
@@ -59,12 +62,15 @@ export interface PageMap {
 }
 
 /** The page map's tree for a spec and its pre-order paths (capture-spec.ts CaptureResult.paths); `drawn`: the buttons the
- *  browser draws itself, by path. */
-export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | null>, drawn?: ReadonlyMap<string, DrawnButton>): PageMapNode {
+ *  browser draws itself, by path; `textOf`: its texts that are part of what an element says (CaptureResult.textOf). */
+export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | null>, drawn?: ReadonlyMap<string, DrawnButton>, textOf?: ReadonlyArray<TextOf | null>): PageMapNode {
   let i = 0;
   const node = (n: TreeNodeSpec): PageMapNode => {
     const k = nodeKind(n);
-    const out: PageMapNode = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i++] ?? null };
+    const out: PageMapNode = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i] ?? null };
+    const of = textOf?.[i] ?? null;
+    i++;
+    if (of && out.path === null && out.kind === "text") out.text = of;
     if (n.name !== undefined) out.name = n.name;
     const look = out.path !== null && out.kind === "frame" ? drawn?.get(out.path) : undefined;
     if (look) out.drawn = look;
@@ -122,9 +128,11 @@ export function captureOfRoot(name: string): { name: string; width: number } | n
 export interface Tag { nodeId: string; path: string }
 export interface Tagging {
   tags: Tag[];
+  /** texts that are part of what an element says: a text beside a block, the words in a painted box */
+  texts: TextTag[];
   /** layers paired with an element */
   tagged: number;
-  /** layers of the spec that are no element of their own (a text beside other children): matched by the probe's own rules */
+  /** layers of the spec the page map pairs with nothing (a map from before `text`): matched by the probe's own rules */
   noElement: number;
   /** layers of the export where its shape and the spec's part, and their subtrees: not tagged */
   unmapped: number;
@@ -140,7 +148,7 @@ const countMap = (n: PageMapNode): number => 1 + (n.children || []).reduce((s, c
 
 /** Pair each layer of the written screen (`root`, its export) with the element of the page its spec node was made from. */
 export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
-  const out: Tagging = { tags: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
+  const out: Tagging = { tags: [], texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
   const part = (at: string, why: string): void => { if (out.partings.length < 10) out.partings.push(`${at}: ${why}`); };
   const seen = new Set<string>();
   const walk = (e: IrNode, s: PageMapNode, at: string, isRoot: boolean): void => {
@@ -152,7 +160,8 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
       seen.add(s.path);
       out.tags.push({ nodeId: e.id, path: s.path });
       out.tagged++;
-    } else if (s.kind !== "frame" || s.name !== ARROW) out.noElement++; // (a select's arrow is asked of its select)
+    } else if (s.kind === "text" && s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
+    else if (s.kind !== "frame" || s.name !== ARROW) out.noElement++; // (a select's arrow is asked of its select)
     // an instance's layers are its component's: the page has none of them
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
@@ -181,6 +190,7 @@ function isPageMapNode(v: unknown): v is PageMapNode {
   if (v.path !== null && typeof v.path !== "string") return false;
   if (v.name !== undefined && typeof v.name !== "string") return false;
   if (v.drawn !== undefined && !isDrawnButton(v.drawn)) return false;
+  if (v.text !== undefined && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === undefined || typeof v.text.run === "number"))) return false;
   return v.children === undefined || (Array.isArray(v.children) && v.children.every(isPageMapNode));
 }
 function isDrawnButton(v: unknown): v is DrawnButton {

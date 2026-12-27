@@ -83,7 +83,7 @@ export async function verifyCapture(o: VerifyCaptureOptions): Promise<number> {
   const now = captured.length ? await o.stillDrawn({ url, map }, captured.map((r) => pathOf.get(r.nodeId) ?? "")) : null;
   const drawn = captured.filter((r) => now?.has(pathOf.get(r.nodeId) ?? ""));
   if (captured.length && !now) console.error(`note  could not read which buttons the browser draws itself: ${captured.length} compared with their computed border`);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags, ...(drawn.length ? { drawn } : {}) }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...(drawn.length ? { drawn } : {}) }, null, 1) + "\n");
 
   const bun = (script: string, args: string[], timeoutMs: number): ProcResult =>
     runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
@@ -121,11 +121,11 @@ export async function verifyCapture(o: VerifyCaptureOptions): Promise<number> {
   const verdictRel = `${o.outRel}/${name}@${width}.verify.json`;
   writeFileAtomic(path.join(o.project, ...verdictRel.split("/")), JSON.stringify({
     screen: root.id, url, verdict, compare: { verdict: compareVerdict, report: reportRel },
-    paired: tagging.tagged - lostN, elementGone: lostN, noElement: tagging.noElement, notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings },
+    paired: tagging.tagged - lostN, elementGone: lostN, textsOfElements: tagging.texts.length, noElement: tagging.noElement, notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings },
   }, null, 1) + "\n");
 
   console.log(`${passes ? "PASS" : "NOT A PASS"} — '${root.name}' (${root.id}) against ${url}: ${tagging.tagged - lostN} layer(s) paired with their element by the capture's page map, ` +
-    `${tagging.noElement} with no element of their own (matched by the probe's text rule)` +
+    `${tagging.texts.length} text(s) with the part of an element's words they are` + (tagging.noElement ? `, ${tagging.noElement} with neither (matched by the probe's text rule)` : "") +
     (lostN ? `; ${lostN} layer(s) whose element the page no longer has where it was captured (not measured — capture again)` : "") +
     (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) — compare those by hand, or capture and write again` : "") +
     ` · ${verdictRel}`);

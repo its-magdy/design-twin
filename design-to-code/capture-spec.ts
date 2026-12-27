@@ -36,6 +36,7 @@
 //     nothing inside it is written. A --root element the map names is the instance inside the keyed root frame.
 // Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet):
 // they are counted under `dropped`.
+import type { TextOf } from "./probe-runs.ts";
 import { ARROW } from "./verify-shared.ts";
 import type { DrawnLook } from "./capture-button.ts";
 import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeRun, TreeRunFont, TreeStrokes } from "../bridge/src/tree-spec.ts";
@@ -92,6 +93,8 @@ export interface CapText {
   cut?: number;
   /** a list item's marker, drawn beside the flow */
   marker?: boolean;
+  /** which of the page's words it is (the page map's: probe-runs.ts) */
+  of?: TextOf;
 }
 /** An image saved under <out>/images: its path relative to the project, its id and size, and how it fills its node. */
 export interface CapImage {
@@ -201,7 +204,9 @@ export interface CaptureStats {
 /** `paths`: for every node of `spec` in pre-order (the root first, then each child's subtree in order), the page path of the
  *  element it was made from (the root's: the captured element), null for a text that is no element of its own (a run of
  *  text beside other children, a painted element's text inside its frame) — what verify after write pairs the written layers with. */
-export type CaptureResult = { ok: true; spec: TreeNodeSpec; stats: CaptureStats; candidates: Candidate[]; paths: Array<string | null> } | { ok: false; error: string; stats: CaptureStats };
+export type CaptureResult = { ok: true; spec: TreeNodeSpec; stats: CaptureStats; candidates: Candidate[]; paths: Array<string | null>;
+  /** …and for a TEXT that is part of what an element says, which part (as `paths`, one for every node) */
+  textOf: Array<TextOf | null> } | { ok: false; error: string; stats: CaptureStats };
 
 /** How many sample paths a tally keeps. */
 const SAMPLES = 3;
@@ -260,6 +265,8 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   const fontSeen = new Set<string>();
   /** the page path of the element each frame and instance of the spec was made from (a candidate's sample paths) */
   const pagePaths = new Map<TreeNodeSpec, string>();
+  /** the texts that are part of what an element says, no element of their own */
+  const texts = new Map<TreeNodeSpec, TextOf>();
 
   /** The parent a node is placed in: its element, and the auto-layout it got (null: none). */
   interface Parent { el: CapEl; flex: { dir: "row" | "column"; align: string; wrap: boolean; grow?: boolean } | null }
@@ -811,6 +818,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       // a painted or padded text: its frame, the TEXT inside its content box
       const cb = contentBox(el);
       const t = textNode(el.text, el.text.control ? besideArrow(el, cb) : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at, row);
+      if (el.text.of) texts.set(t, el.text.of);
       kids.push(t);
     } else if (!el.media) {
       for (const c of list) {
@@ -820,6 +828,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
         } else {
           const box = runBox(c);
           const k = textNode({ ...c, rect: lineBox(c) }, box, self.flex ? null : el.rect, self.flex !== null, false, at);
+          if (c.of) texts.set(k, c.of);
           place(k, { ...c, rect: box }, self, true);
           kids.push(k);
         }
@@ -851,15 +860,16 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   if (stats.nodes > MAX_TREE_NODES) return { ok: false, error: `the capture at ${doc.width} px is ${stats.nodes} nodes, more than the ${MAX_TREE_NODES} one spec may hold`, stats };
   if (stats.depth > MAX_TREE_DEPTH) return { ok: false, error: `the capture at ${doc.width} px nests ${stats.depth} levels deep, more than the ${MAX_TREE_DEPTH} one spec may`, stats };
   // one element, one node: the root's instance (the --root element is one) is the root's element too, so the root keeps it
-  const paths: Array<string | null> = [];
+  const paths: Array<string | null> = [], textOf: Array<TextOf | null> = [];
   const seen = new Set<string>();
   const pre = (n: TreeNodeSpec, p: string | undefined): void => {
     paths.push(p !== undefined && !seen.has(p) ? p : null);
+    textOf.push(texts.get(n) ?? null);
     if (p !== undefined) seen.add(p);
     for (const c of n.children || []) pre(c, pagePaths.get(c));
   };
   pre(root, doc.root.path);
-  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths };
+  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths, textOf };
 }
 
 // ---------------------------------------------------------------- candidate components

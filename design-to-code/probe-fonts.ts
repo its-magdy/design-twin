@@ -19,6 +19,22 @@ export async function renderedFamilies(context: BrowserContext, page: Page, path
   return out;
 }
 
+/** The weight and italic a face's PostScript name says (`Arial-BoldMT`, `Inter-SemiBoldItalic`), or null when it names
+ *  none it knows. */
+export function faceStyle(face: string): { weight: number | null; italic: boolean } {
+  const i = face.lastIndexOf("-");
+  const tail = (i < 0 ? "" : face.slice(i + 1)).replace(/(MT|PS)$/, "").toLowerCase();
+  const italic = /italic|oblique/.test(tail);
+  const w = tail.replace(/italic|oblique/g, "");
+  const table: Array<[RegExp, number]> = [[/^(thin|hairline)$/, 100], [/^(extra|ultra)light$/, 200], [/^light$/, 300], [/^(regular|roman|book|normal|)$/, 400],
+    [/^medium$/, 500], [/^(semi|demi)bold$/, 600], [/^bold$/, 700], [/^(extra|ultra)bold$/, 800], [/^(black|heavy)$/, 900]];
+  const hit = i < 0 ? undefined : table.find(([re]) => re.test(w));
+  return { weight: hit ? hit[1] : null, italic };
+}
+/** The weight a text asking for `asked` is drawn in: its face's when that is at least as bold (a heavier face is what shows; a
+ *  lighter one is a variable font's default instance, or a bold the browser made up). */
+export const drawnWeight = (face: number | null, asked: number): number => (face !== null && face >= Math.round(asked / 100) * 100 ? face : asked);
+
 /** Characters read to say the font of: `paths`, the elements whose own text they are; `words`: its text nodes with a
  *  letter or a digit say it, the others only when there are none, and an emoji's font never does. */
 export interface FontGroup { paths: readonly string[]; words: boolean }

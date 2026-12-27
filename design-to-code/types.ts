@@ -703,6 +703,8 @@ export interface VerifySpec {
   color?: string | null;
   /** a text in several colours: `color` is its first part's, these words — the probe reads it where they are */
   colorOf?: string;
+  /** a capture check: the text's characters by style, in order (one part when it has one), each compared where the page draws it */
+  parts?: TextPart[];
   backgroundColor?: string | null;
   /** an SVG's paint */
   fill?: string | null;
@@ -939,6 +941,8 @@ export interface MeasuredStyles {
     slack?: { x?: number; w?: number; why: string } } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
   fontDrawn?: FontDrawn | null;
+  /** a capture check: the text's characters by the element that styles them (`path`), as the page draws them */
+  parts?: Array<TextPart & { path?: string }>;
   /** getComputedStyle(el).display */
   display?: string | null;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
@@ -950,6 +954,9 @@ export interface MeasuredStyles {
   visible?: boolean | null;
   [key: string]: unknown;
 }
+/** Some of a text's characters and the style they are drawn in: the design's (verify-expect.ts, only what the export states)
+ *  or the page's (probe-page.ts). `color` null: no one colour (a gradient, a picture). */
+export interface TextPart { text: string; color?: string | null; family?: string; size?: number; weight?: number; italic?: boolean; decoration?: string }
 /** nodes[] of measured.json: `{nodeId, styles}` (canonical) or the styles flat on the row (older probes). */
 export interface MeasuredNode extends MeasuredStyles {
   nodeId: string;

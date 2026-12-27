@@ -6442,10 +6442,11 @@ function expectNode(n, ctx = {}) {
   const spec = { nodeId: n.id, name: n.name, type: n.type, ...ifDefined("path", ctx.path) };
   const notComparable = [];
   const skip = (field2, value, why) => notComparable.push({ nodeId: n.id, name: n.name, field: field2, value, why });
-  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || !ctx.controlText && isPlaceholder(n));
+  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || !ctx.capture && isPlaceholder(n));
   const x = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...ctx.capture ? { capture: true } : {}, ...placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" } : {} };
   expectText(x);
   expectFont(x);
+  if (ctx.capture) expectParts(x);
   expectPaint(x);
   expectPlaceholder(x);
   expectStroke(x);
@@ -6454,7 +6455,7 @@ function expectNode(n, ctx = {}) {
   if (n.box) expectSize(x, n.box);
   expectPosition(x, ctx.frame);
   expectOpacity(x);
-  expectDrawnState(x, ctx.inheritedState);
+  if (!ctx.capture) expectDrawnState(x, ctx.inheritedState);
   expectUncompared(x);
   if (n.tokens && Object.keys(n.tokens).length) spec.tokens = n.tokens;
   if (ctx.frameId) spec.frameId = ctx.frameId;
@@ -6467,13 +6468,14 @@ function expectText({ n, spec, skip }) {
   else if (n.text != null && (fcase === "small_caps" || fcase === "small_caps_forced"))
     skip("text case", fcase, "small caps (font-variant) not compared \u2014 Figma draws the stored characters as small capitals; the build's font-variant is not measured");
 }
-function expectFont({ n, spec, skip }) {
+function expectFont({ n, spec, skip, capture }) {
   if (!n.font) return;
   if (n.font.family !== void 0) spec.fontFamily = n.font.family;
   if (typeof n.font.size === "number") spec.fontSize = n.font.size;
   const runWeights = [...new Set((Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font ? fontWeightOf(r.font) : null).filter((w2) => w2 != null))];
   const w = fontWeightOf(n.font);
-  if (runWeights.length > 1) skip("font-weight", runWeights, `mixed text: its runs are ${runWeights.join(" / ")} \u2014 no single weight for the node's element (the build sets each run on its own inline element)`);
+  if (runWeights.length > 1 && capture) {
+  } else if (runWeights.length > 1) skip("font-weight", runWeights, `mixed text: its runs are ${runWeights.join(" / ")} \u2014 no single weight for the node's element (the build sets each run on its own inline element)`);
   else if (w != null) spec.fontWeight = w;
   const lh = lineHeightPx(n.font.lineHeight, n.font.size);
   if (lh != null) spec.lineHeight = lh;
@@ -6497,7 +6499,27 @@ function expectFont({ n, spec, skip }) {
     spec.colorOf = runs[0]?.text ?? "";
   }
   const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c) => typeof c === "string" && c !== first);
-  if (later.length) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} \u2014 ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
+  if (later.length && !capture) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} \u2014 ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
+}
+function expectParts({ n, spec }) {
+  if (n.type !== "TEXT" || typeof n.text !== "string") return;
+  const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ text: n.text, ...ifDefined("font", n.font) }];
+  const drawn = drawnRuns(n);
+  spec.parts = runs.flatMap((r) => {
+    if (typeof r?.text !== "string" || !r.text.trim()) return [];
+    const f = r.font ?? {}, w = fontWeightOf(f), paint = drawn.find((d) => d.text === r.text && d.font === r.font);
+    const one = paint && !paint.byEye && paint.solids.length === 1 ? paint.solids[0] : void 0;
+    const color = paint ? one ? normColor(formatHex(one)) : paint.byEye || paint.solids.length ? null : void 0 : normColor(f.color);
+    return [{
+      text: r.text,
+      ...ifDefined("color", color ?? (color === null && paint ? null : void 0)),
+      ...ifDefined("family", f.family),
+      ...typeof f.size === "number" ? { size: f.size } : {},
+      ...ifDefined("weight", w ?? void 0),
+      italic: f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""),
+      decoration: f.decoration === "strikethrough" ? "line-through" : f.decoration ?? ""
+    }];
+  });
 }
 function expectPaint({ n, spec, paints }) {
   const fill = solidDrawn(Array.isArray(n.fills) ? n.fills : []);
@@ -6680,7 +6702,7 @@ function expectOpacity({ n, spec }) {
   else if (spec.text !== void 0 || spec.placeholderText !== void 0 || spec.color !== void 0 || spec.backgroundColor !== void 0 || spec.fill !== void 0 || spec.borderColor !== void 0 || spec.decorated)
     spec.opacity = 1;
 }
-function expectUncompared({ n, skip, paints }) {
+function expectUncompared({ n, skip, paints, capture }) {
   if (n.asset) return;
   const byEye = (what) => `${what} not compared \u2014 check it by eye against the design`;
   for (const e of Array.isArray(n.effects) ? n.effects : []) {
@@ -6719,6 +6741,7 @@ function expectUncompared({ n, skip, paints }) {
       listPaint(p, "fill", i > 0);
     }
   }
+  if (capture) return;
   const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
   if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));
   for (const d of new Set(fonts.map((f) => f.decoration))) if (d) skip("text decoration", d, byEye(`the ${d} (text-decoration) is`));
@@ -6826,7 +6849,7 @@ function buildExpectation(docs, opts) {
   for (const input of docs) readInput(bx, input);
   const plan = planRows2(bx);
   const specById = new Map(bx.nodes.map((s) => [s.nodeId, s]));
-  for (const r of bx.roots) markRepeatedText(r, specById);
+  if (!bx.capture) for (const r of bx.roots) markRepeatedText(r, specById);
   markUndesigned(bx);
   if (bx.index && bx.readSibling) addAliases(bx, specById);
   addOverlays(bx);
@@ -6997,7 +7020,7 @@ function visibleNode(bx, w, n, c) {
     ...ifDefined("frameId", w.frameId),
     ...planPlaceholder ? { planPlaceholder } : {},
     ...ifDefined("parentWidthMode", c.parent?.widthMode),
-    ...bx.capture ? { capture: true, controlText: /^(input|select|textarea|option|optgroup)(#|$)/.test(c.parent?.name ?? "") } : {}
+    ...bx.capture ? { capture: true } : {}
   });
   spec.ancestorIds = ancestorIds;
   if (n.absolute) spec.absolute = true;
@@ -7340,6 +7363,8 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   "fades",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
   "fontDrawn",
+  // a captured text's characters by style (an optional key)
+  "parts",
   // free text, never read for a judgement — tolerated on either level
   "note",
   "notes"
@@ -8740,7 +8765,8 @@ function compareCopy(cx, n) {
       }
     );
   }
-  if (/\u00a0/.test(String(spec.text))) {
+  if (spec.parts) compareParts(cx, n, spec.parts, same);
+  if (!(spec.parts && same) && /\u00a0/.test(String(spec.text))) {
     const show = (t) => String(t).replace(/\u00a0/g, "\\u00a0");
     const builtNbsp = /\u00a0/.test(String(got.text));
     deltas.push({
@@ -8753,6 +8779,42 @@ function compareCopy(cx, n) {
       note: builtNbsp ? "the designed string contains a non-breaking space (U+00A0) \u2014 a Figma auto-substitution. Carrying it into the DOM verbatim is usually not what anyone meant; decide deliberately." : "the designed string contains a non-breaking space (U+00A0) \u2014 a Figma auto-substitution; the build uses an ordinary space there, which is fine unless the non-breaking space was meant to keep the words on one line."
     });
   }
+}
+function compareParts(cx, n, want, sameWords) {
+  const { spec, got } = n, have = got.parts;
+  const notSeen = (why) => {
+    if (want.length > 1 || want.some((p) => p.italic || p.decoration)) cx.gap(spec, "text styles", why);
+  };
+  if (!Array.isArray(have)) return notSeen("the styles of this text's parts were not read on the page \u2014 check them by eye");
+  const letters = (parts) => parts.flatMap((p, i) => Array.from(p.text.replace(/\s+/g, "").toLowerCase()).map((ch) => ({ ch, i })));
+  const a = letters(want), b = letters(have);
+  if (a.length !== b.length || a.some((x, i) => x.ch !== b[i]?.ch)) {
+    if (sameWords) notSeen("this text's words could not be laid on the page's, so the styles of its parts are not compared \u2014 check them by eye");
+    return;
+  }
+  const told = /* @__PURE__ */ new Set();
+  a.forEach((x, k) => {
+    const w = want[x.i], h = have[b[k]?.i ?? -1];
+    if (!w || !h || told.has(`${x.i}>${b[k]?.i}`)) return;
+    told.add(`${x.i}>${b[k]?.i}`);
+    const signs = !/[\p{L}\p{N}]/u.test(w.text) || !/[\p{L}\p{N}]/u.test(h.text), of = want.length > 1 ? ` of '${w.text.trim().replace(/\s+/g, " ").slice(0, 40)}'` : "";
+    const one = (field2, wanted, seen, ok2, severity, delta = null) => {
+      if (wanted === void 0 || told.has(`${x.i} ${field2}`)) return;
+      cx.fieldsChecked++;
+      if (ok2) return;
+      told.add(`${x.i} ${field2}`);
+      cx.push(spec, field2 + of, severity, { want: wanted, got: seen ?? null, delta }, matchedByOf(n));
+    };
+    const first = x.i === 0, colour = normColor(h.color);
+    if (!first) {
+      if (typeof w.color === "string") one("color", w.color, colour, w.color === colour, oneStepColour(w.color, colour) ? "low" : "high");
+      if (w.size !== void 0) one("font-size", w.size, h.size, Math.abs(w.size - (h.size ?? 0)) <= TOLERANCE.fontSize, "medium");
+    }
+    if (!signs && (!first || want.length > 1)) one("font-weight", w.weight, h.weight, w.weight === h.weight, "medium");
+    if (!signs && !first) one("font-family", w.family, h.family, normFamily(w.family) === normFamily(h.family), "medium");
+    if (!signs) one("italic", w.italic === true, h.italic === true, w.italic === true === (h.italic === true), "medium");
+    one("text decoration", w.decoration ?? "", h.decoration ?? "", (w.decoration ?? "") === (h.decoration ?? ""), "medium");
+  });
 }
 function viewportOf(measured) {
   const ok2 = (w, h) => num(w) && num(h) && w > 0 && h > 0 ? { w, h } : null;

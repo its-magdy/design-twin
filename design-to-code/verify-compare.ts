@@ -25,7 +25,7 @@ import type {
   MeasuredNode, MeasuredStyles, InferredRow, PageOverflowCoverage, PaintedBy, ProbeFrame, ReportBehaviour,
   ReportVisual, VerifyDelta, VerifyCoverageV2, VerifyInteraction, VerifyInteractionResult, VerifyMeasured, VerifyAgainst, VerifyReport, VerifyReportV2,
   VerifyRootFrame, VerifySpec, VerifyVerdict,
-  Fader, Fades, MeasuredControl, MeasuredWrapper, VerifyWrapper } from "./types.ts";
+  Fader, Fades, MeasuredControl, MeasuredWrapper, TextPart, VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
 import {
@@ -59,6 +59,8 @@ const KNOWN_STYLE_KEYS = new Set([
   "fades",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
   "fontDrawn",
+  // a captured text's characters by style (an optional key)
+  "parts",
   // free text, never read for a judgement — tolerated on either level
   "note", "notes",
 ]);
@@ -1605,7 +1607,9 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
       ...(note ? { note } : {}),
     });
   }
-  if (/\u00a0/.test(String(spec.text))) {
+  if (spec.parts) compareParts(cx, n, spec.parts, same);
+  // (a captured text has the page's own non-breaking spaces)
+  if (!(spec.parts && same) && /\u00a0/.test(String(spec.text))) {
     // Show the escape, not the character. Printed raw, this row reads as two identical strings
     // flagged as a mismatch — the whole point is that the difference is INVISIBLE.
     const show = (t: unknown): string => String(t).replace(/\u00a0/g, "\\u00a0");
@@ -1620,6 +1624,44 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
           "which is fine unless the non-breaking space was meant to keep the words on one line.",
     });
   }
+}
+/** A captured text's characters, each in the style the page draws it in: one difference per part of the design and field. The
+ *  two sides are laid on each other letter by letter, white space and case left out (compareCopy's). */
+function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sameWords: boolean): void {
+  const { spec, got } = n, have = got.parts;
+  const notSeen = (why: string): void => { if (want.length > 1 || want.some((p) => p.italic || p.decoration)) cx.gap(spec, "text styles", why); };
+  if (!Array.isArray(have)) return notSeen("the styles of this text's parts were not read on the page \u2014 check them by eye");
+  const letters = (parts: readonly TextPart[]): Array<{ ch: string; i: number }> => parts.flatMap((p, i) => Array.from(p.text.replace(/\s+/g, "").toLowerCase()).map((ch) => ({ ch, i })));
+  const a = letters(want), b = letters(have);
+  if (a.length !== b.length || a.some((x, i) => x.ch !== b[i]?.ch)) {
+    if (sameWords) notSeen("this text's words could not be laid on the page's, so the styles of its parts are not compared \u2014 check them by eye");
+    return; // (other words: that is the difference)
+  }
+  const told = new Set<string>();
+  a.forEach((x, k) => {
+    const w = want[x.i], h = have[b[k]?.i ?? -1];
+    if (!w || !h || told.has(`${x.i}>${b[k]?.i}`)) return;
+    told.add(`${x.i}>${b[k]?.i}`);
+    // (a sign or an emoji is drawn with whichever font has it: its family, weight and slant are not the text's)
+    const signs = !/[\p{L}\p{N}]/u.test(w.text) || !/[\p{L}\p{N}]/u.test(h.text), of = want.length > 1 ? ` of '${w.text.trim().replace(/\s+/g, " ").slice(0, 40)}'` : "";
+    const one = (field: string, wanted: JsonValue | undefined, seen: JsonValue | undefined, ok: boolean, severity: DeltaSeverity, delta: number | null = null): void => {
+      if (wanted === undefined || told.has(`${x.i} ${field}`)) return;
+      cx.fieldsChecked++;
+      if (ok) return;
+      told.add(`${x.i} ${field}`);
+      cx.push(spec, field + of, severity, { want: wanted, got: seen ?? null, delta }, matchedByOf(n));
+    };
+    // (the first part's font and colour are the node's own rows)
+    const first = x.i === 0, colour = normColor(h.color);
+    if (!first) {
+      if (typeof w.color === "string") one("color", w.color, colour, w.color === colour, oneStepColour(w.color, colour) ? "low" : "high");
+      if (w.size !== undefined) one("font-size", w.size, h.size, Math.abs(w.size - (h.size ?? 0)) <= TOLERANCE.fontSize, "medium");
+    }
+    if (!signs && (!first || want.length > 1)) one("font-weight", w.weight, h.weight, w.weight === h.weight, "medium");
+    if (!signs && !first) one("font-family", w.family, h.family, normFamily(w.family) === normFamily(h.family), "medium");
+    if (!signs) one("italic", w.italic === true, h.italic === true, (w.italic === true) === (h.italic === true), "medium");
+    one("text decoration", w.decoration ?? "", h.decoration ?? "", (w.decoration ?? "") === (h.decoration ?? ""), "medium");
+  });
 }
 /** the measured viewport's size: the page block's, else measured.viewport "WxH"; null when neither says */
 function viewportOf(measured: VerifyMeasured): { w: number; h: number } | null {

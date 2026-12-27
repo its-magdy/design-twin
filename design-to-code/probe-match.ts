@@ -40,6 +40,8 @@ export interface Match {
   placeholder?: true;
   /** a TEXT spec whose label is written straight into its tagged ancestor's element: that ancestor's id */
   sharesWith?: string;
+  /** a capture check: the text is this part of the element's words (probe-runs.ts), so other texts may be of it too */
+  textOf?: true;
 }
 export interface NoMatch { nodeId: string; why: string }
 export const isMatch = (m: Match | NoMatch): m is Match => "matchedBy" in m;
@@ -333,8 +335,8 @@ export function claimOnce(results: Array<Match | NoMatch>): Array<Match | NoMatc
   // A placeholder, and a label sharing its tagged ancestor's element, may share with that element's owner —
   // but only one such label per element (two would be a guess).
   const sharers = new Map<string, number>();
-  for (const r of results) if (isMatch(r) && r.sharesWith !== undefined) sharers.set(r.path, (sharers.get(r.path) || 0) + 1);
-  const exempt = (m: Match): boolean => m.placeholder === true || (m.sharesWith !== undefined && sharers.get(m.path) === 1);
+  for (const r of results) if (isMatch(r) && r.sharesWith !== undefined && !r.textOf) sharers.set(r.path, (sharers.get(r.path) || 0) + 1);
+  const exempt = (m: Match): boolean => m.placeholder === true || m.textOf === true || (m.sharesWith !== undefined && sharers.get(m.path) === 1);
   for (const r of results) if (isMatch(r) && !exempt(r)) byPath.set(r.path, [...(byPath.get(r.path) || []), r]);
   const owner = new Map<string, Match | null>();
   for (const [p, ms] of byPath) {
@@ -450,6 +452,8 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
   if (typeof tt === "string" && tt !== "") styles.textTransform = tt;
   const edges = raw.styles.sharedEdges;
   if (isSharedEdges(edges)) styles.sharedEdges = edges;
+  const parts = raw.styles.parts;
+  if (isTextParts(parts)) styles.parts = parts;
   if (typeof raw.styles.layersOver === "boolean") styles.layersOver = raw.styles.layersOver;
   return {
     nodeId: spec.nodeId,
@@ -466,6 +470,10 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
   };
 }
 
+/** probe-page's styles.parts, as JSON came back from the page. */
+export function isTextParts(x: unknown): x is NonNullable<MeasuredStyles["parts"]> {
+  return Array.isArray(x) && x.every((p: unknown) => isJsonObject(p) && typeof p.text === "string");
+}
 /** probe-page's styles.paintedBy, as JSON came back from the page. */
 export function isPaintedBy(x: unknown): x is PaintedBy {
   return typeof x === "object" && x !== null && "backgroundColor" in x && typeof x.backgroundColor === "string" && "via" in x && (x.via === "ancestor" || x.via === "child")
