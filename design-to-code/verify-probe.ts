@@ -951,8 +951,9 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const drawn = await renderedFamilies(page.context(), page, [...new Set(texts.map((t) => t.path))]);
       let swapped = 0;
       for (const t of texts) {
-        const d = drawn.get(t.path);
-        if (d && t.node.styles && normFamily(d.family) !== normFamily(t.node.styles.fontFamily)) { t.node.styles.fontFamily = d.family; swapped++; }
+        // (a control's words are in the browser's own tree, which the element's fonts do not tell of)
+        const d = controlOf.get(t.node.nodeId)?.drawnWith ?? drawn.get(t.path)?.family;
+        if (d && t.node.styles && normFamily(d) !== normFamily(t.node.styles.fontFamily)) { t.node.styles.fontFamily = d; swapped++; }
       }
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks — as the capture wrote them`);
     }

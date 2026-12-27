@@ -59,12 +59,13 @@ const pages: Record<string, string> = {
 // each of these is drawn with something the plain ones do not have: compared as the page draws it, or not at all
 const EDGE: Record<string, string> = {
   tabular: '<input class="f" value="1234 tabular numbers" style="font-variant-numeric:tabular-nums">', spaces: '<textarea class="f" style="height:72px">mid  double</textarea>', rtl: '<input class="f" dir="rtl" value="Centre">',
+  lacksArea: '<textarea class="f" style="height:72px;font-family:NoSuchFont,Arial">Other face</textarea>', lacksSelect: '<select class="f" style="font-family:NoSuchFont,Arial"><option>Another face</option></select>', lacksHint: '<input class="f lacks" placeholder="Third face">',
   tab: '<textarea class="f" style="height:72px">a\tb tab</textarea>',
   tabIndent: '<textarea class="f" style="height:72px;text-indent:20px">a\tindent</textarea>',
   indent: '<input class="f" value="Indented" style="text-indent:40px">', scaled: '<input class="f" value="Scaled field" style="transform:scale(1.5)">', number: '<input class="f" type="number" value="7" style="text-align:right">', turned: '<input class="f" value="Turned" style="transform:rotate(20deg)">',
   dots: '<input class="f" value="Hidden words" style="-webkit-text-security:disc">', courier: '<input class="f courier" placeholder="Other font">',
 };
-pages["/edge"] = page(Object.values(EDGE).join(""), " .courier::placeholder { font-family: 'Courier New', monospace; }");
+pages["/edge"] = page(Object.values(EDGE).join(""), " .courier::placeholder { font-family: 'Courier New', monospace; } .lacks { font-family: NoSuchFont, Arial; }");
 pages["/masked"] = page(`<p style="-webkit-text-security:disc">${SECRET}</p><p>Card <span style="-webkit-text-security:disc">${SECRET}</span> ends</p><button style="-webkit-text-security:disc">${SECRET}</button><input placeholder="Plain"><div tabindex="0">Code <span style="-webkit-text-security:disc">739</span></div><div tabindex="0">Pin ${[...`95`].map((c) => `<span style="-webkit-text-security:disc">${c}8</span>`).join("")}</div><span id="n1" style="display:none">Nm <span style="-webkit-text-security:disc">739</span></span><nav aria-labelledby="n1"><p>One</p></nav><nav aria-labelledby="n1"><p>Two</p></nav><input value="two  gaps">`);
 pages["/words"] = page("<p>Placeholder copy</p>");
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname] ?? "", { headers: { "content-type": "text/html" } }) });
@@ -262,6 +263,7 @@ async function e2e(): Promise<void> {
     return { deltas: of(e?.deltas), gaps: of(e?.fieldsNotMeasured) };
   };
   for (const t of ["1234 tabular numbers", "mid  double", "a\tb tab"]) check(`'${t}' as the page draws it: no difference (${show(rowsOf(t).deltas)}${show(rowsOf(t).gaps)})`, edge.report !== null && rowsOf(t).deltas.length === 0 && rowsOf(t).gaps.length === 0);
+  for (const t of ["Other face", "Another face", "Third face"]) check(`'${t}', whose first family the browser lacks: compared by the one it is drawn with (${show(rowsOf(t).deltas)})`, walk(edgeRoot).some((n) => n.text === t && !/NoSuch/i.test(String(n.font?.family))) && !rowsOf(t).deltas.some((d) => d.field === "font-family"));
   check(`a text-indent moves the words, in the file too: no difference (${show(rowsOf("Indented").deltas)})`, rowsOf("Indented").deltas.length === 0 && rowsOf("Indented").gaps.length === 0);
   check(`a tab after a text-indent goes on to the stop counted from the field's edge: the indent is the only difference (${show(rowsOf("a\tindent").deltas)})`,
     rowsOf("a\tindent").deltas.length === 1 && /^x /.test(rowsOf("a\tindent").deltas[0]?.field ?? ""));

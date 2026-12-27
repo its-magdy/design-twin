@@ -40,6 +40,8 @@ export interface ControlRead {
   /** a submit or reset button without a value: the browser's own words are on it */
   ownLabel?: true;
   box?: ControlBox;
+  /** the family the browser draws its words with (controlWords), which can be another than its style names */
+  drawnWith?: string;
   /** why there is no `box` though it shows words */
   boxWhy?: string;
 }
@@ -263,6 +265,8 @@ export function readControls(input: { items: Array<{ nodeId: string; path: strin
     const clear = (v: string): boolean => v === "transparent" || /^rgba\([^)]*,\s*0(\.0+)?\)$/.test(v) || /\/\s*0%?\)$/.test(v);
     if (!text.trim() || clear(own("color")) || (placeholder && (opacity === 0 || own("visibility") === "hidden"))) return row({ shows: "" });
     const out = row({ shows: text, ...styled }), first = out[0];
+    const face = wordsAt.get(item.path)?.font?.family;
+    if (first && face) first.drawnWith = face;
     const pen = document.createElement("canvas").getContext("2d");
     if (!pen || !first) return out;
     // (from its longhands: the `font` shorthand is empty when a feature it cannot say is set)

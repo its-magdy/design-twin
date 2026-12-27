@@ -1852,6 +1852,8 @@ function readControls(input) {
     const clear = (v) => v === "transparent" || /^rgba\([^)]*,\s*0(\.0+)?\)$/.test(v) || /\/\s*0%?\)$/.test(v);
     if (!text.trim() || clear(own("color")) || placeholder && (opacity === 0 || own("visibility") === "hidden")) return row({ shows: "" });
     const out = row({ shows: text, ...styled }), first = out[0];
+    const face = wordsAt.get(item.path)?.font?.family;
+    if (first && face) first.drawnWith = face;
     const pen = document.createElement("canvas").getContext("2d");
     if (!pen || !first) return out;
     pen.font = `${own("font-style")} ${own("font-weight")} ${own("font-size")} ${own("font-family")}`;
@@ -9838,9 +9840,9 @@ async function pass(page, log, o) {
       const drawn = await renderedFamilies(page.context(), page, [...new Set(texts2.map((t) => t.path))]);
       let swapped = 0;
       for (const t of texts2) {
-        const d = drawn.get(t.path);
-        if (d && t.node.styles && normFamily(d.family) !== normFamily(t.node.styles.fontFamily)) {
-          t.node.styles.fontFamily = d.family;
+        const d = controlOf.get(t.node.nodeId)?.drawnWith ?? drawn.get(t.path)?.family;
+        if (d && t.node.styles && normFamily(d) !== normFamily(t.node.styles.fontFamily)) {
+          t.node.styles.fontFamily = d;
           swapped++;
         }
       }
