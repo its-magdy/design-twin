@@ -1380,8 +1380,9 @@ component, written as a `COMPONENT` spec (a TEXT property per text that differs)
 Each width also gets a page map, `<name>@<width>.paths.json` (which element each node of the spec was made from). Once
 the screen is written, `capture-page.js --verify <export>` checks it against the page — the export being the root read
 with `figma_export_url {url: "<root id>", writeToDisk: true}` — with the verify step's own `verify-screen --expect`,
-`verify-probe` (each layer matched by its element through the page map) and `verify-screen --compare`, and prints the
-compare's headline; the verify set and its report are under `<out>/verify/` (by default
+`verify-probe` (each layer matched by its element, or the part of its words, through the page map; the page scrolled
+through first, as the capture does) and `verify-screen --compare`, and prints its verdict, what it did not compare (what the
+capture could not write, pictures) and the compare's headline; the verify set and its report are under `<out>/verify/` (by default
 `design/capture/verify/<Layer>__<id>.report.json`), never in `design/verify/`.
 The design-in-figma skill, Capture a page.
 

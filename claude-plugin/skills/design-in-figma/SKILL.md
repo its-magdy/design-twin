@@ -110,13 +110,14 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   scripts (each layer matched to the element it was made from, by the page map every capture writes beside its spec), and
   prints its verdict first (`PASS` / `NOT A PASS`, with how the layers were paired), then the compare's headline
   (`compare: PASS` / `FAIL` / `INCOMPLETE`, for the paired layers). The two count differently: the first line counts
-  layers paired with an element (texts inside one matched by their words); the compare counts the rows of its
+  layers paired with an element, and the texts that are a part of what one says; the compare counts the rows of its
   expectation, which leaves out layers with nothing to compare (an unpainted frame that only holds a text). Exit 0: it
   matches; 1: read
   `design/capture/verify/<Layer>__<id>.report.md` (under the capture's `--out`; never in `design/verify`, so it is no
-  screen's verify evidence) for what differs (a value the spec could not write — a
-  shadow, a gradient — is expected there; the capture report lists them), then `patch` those layers by id or capture
-  again. A form control is compared like any other layer, a password by its dots and a list box by the options it
+  screen's verify evidence) for what differs, then `patch` those layers by id or capture
+  again. A line `NOT COMPARED — look at these by eye: …` names what the verdict says nothing about, also on a pass: what the
+  capture could not write (a shadow, a gradient, a transform) and pictures. Tell the user about it. A page on a gradient is
+  never a pass. A text in several styles is compared part by part (`color of 'per month'`). A form control is compared like any other layer, a password by its dots and a list box by the options it
   shows; a `<select>`'s arrow, a text area's resize handle or a check box's picture is listed as not checked. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
   A screen renamed since: `--name <the capture's name> --width <its width>`; the page moved: `--url`. Layers the
   designer added, removed, retyped or renamed since are not paired: the line says where, and it is no pass (exit 1).

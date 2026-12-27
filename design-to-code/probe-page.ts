@@ -371,6 +371,16 @@ export interface MeasureItem {
   /** a line of the design's text ends with a no-break space or a tab and its width is its text box's: Figma's box has those in
    *  it (it leaves plain spaces out) */
   tailSpec?: "box";
+  /** the design's words: when they are all the element shows, its inline children's words are the text's too (`49 <span>per
+   *  month</span>`), else only its own (a button's badge is another layer's) */
+  words?: string;
+  /** a capture check: the element is what this text was captured from, whatever it says now — all its words that show are its */
+  whole?: true;
+  /** the capture: a text whose parts are styled by the walk has its element's own style, not its first part's */
+  ownStyle?: true;
+  /** a capture check: the text is one run of the element's (probe-runs.ts reads its words): only the element's own style is
+   *  read, as the one part of styles.parts */
+  element?: true;
 }
 export interface MeasureInput {
   /** the frame root's rect, PAGE coordinates — x/y/textBox are reported relative to it */
@@ -387,6 +397,11 @@ export interface MeasureInput {
    *  at least the viewport, as capture-page sizes a whole-page capture — painted by <body>'s background when it
    *  propagates there (CSS backgrounds, "the canvas background") */
   canvas?: boolean;
+  /** verify-probe --tags: the elements the layers were made from, for what one of them shares with another (a table's lines) */
+  mapped?: Array<{ nodeId: string; path: string }>;
+  /** the frame root is an element of the page (a capture's --root, and its check): one that paints nothing is written with what
+   *  the page shows behind it, so that is its background (`canvas` too: the document on the browser's own white) */
+  behind?: boolean;
 }
 export type PValue = string | number | boolean | null | PValue[] | { [k: string]: PValue };
 export interface MeasureResult {
@@ -466,6 +481,34 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     const first = owners[0];
     return first ? { owner: first, mixed } : null;
   };
+  /** The text nodes that show in `el`, in order, its inline children's too, each with the element it is styled by; `null`, a
+   *  line break (<br>). A control's words are its own drawing: none here. */
+  interface Piece { n: PageNode | null; by: PageElement }
+  const piecesOf = (el: PageElement): Piece[] => {
+    const out: Piece[] = [];
+    const walk = (e: PageElement): void => {
+      let k = 0; // e.children lists the element nodes of e.childNodes, in the same order
+      for (const n of Array.from(e.childNodes)) {
+        if (n.nodeType === 3) { if (n.nodeValue) out.push({ n, by: e }); continue; }
+        if (n.nodeType !== 1) continue;
+        const c = e.children[k++];
+        if (!c) continue;
+        const tag = c.tagName.toLowerCase();
+        if (tag === "br") { if (dt.visible(c) || c.getClientRects().length > 0) out.push({ n: null, by: e }); continue; }
+        if (/^(svg|script|style|template|noscript|title)$/.test(tag) || controlText(c) !== null) continue;
+        const contents = getComputedStyle(c).getPropertyValue("display").trim() === "contents";
+        // (visibility: hidden can be lifted further in: each text's own element says whether it shows)
+        if (!contents && (c.getClientRects().length === 0 || Number(getComputedStyle(c).getPropertyValue("opacity")) === 0)) continue;
+        walk(c);
+      }
+    };
+    walk(el);
+    return out.filter((p) => p.n === null || /^(visible)?$/.test(getComputedStyle(p.by).getPropertyValue("visibility").trim()));
+  };
+  /** what those say, as the page shows it (dt.shownText, without what does not show) */
+  const wordsOf = (pieces: readonly Piece[], el: PageElement): string =>
+    dt.showSpaces(pieces.map((p) => (p.n === null ? "\uFDD0" : dt.markSpaces(p.n.nodeValue || "", getComputedStyle(p.by)))).join(""), getComputedStyle(el));
+  const flatWords = (t: string): string => t.replace(/\s+/g, " ").trim().toLowerCase();
   /** the shown element whose own text starts with `words` (or is their start), the first in document order; null = none does */
   const holderOf = (el: PageElement, words: string): PageElement | null => {
     const flat = (t: string): string => t.replace(/\s+/g, " ").trim().toLowerCase();
@@ -543,6 +586,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     return grid;
   };
 
+  const mappedIds = input.mapped ? new Map(input.mapped.flatMap((t) => { const e = dt.find(t.path); return e ? [[e, t.nodeId] as const] : []; })) : null;
   return input.items.map((item): MeasureResult => {
     const styles: Record<string, PValue> = {};
     const unmeasured: Record<string, string> = {};
@@ -557,35 +601,76 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     const fr = input.frameRect;
 
     let typo = el, typoCs = cs;
+    /** what a captured text's element shows now, without what of it does not show */
+    let shownWords: string | null = null;
     let textBox: PValue = null, textBoxWhy = item.isPlaceholder ? "an input placeholder: its characters are not in the DOM (see placeholderText)" : "not a TEXT node";
+    /** some of a captured text's characters, in the style of the element they are written in */
+    const partOf = (by: PageElement, text: string): Record<string, PValue> => {
+      const s = getComputedStyle(by), lines = new Set<string>();
+      // a line goes on through the content of its element, not into a box of its own; the capture writes these two
+      for (let a: PageElement | null = by; a; a = a.parentElement) {
+        const v = getComputedStyle(a), get = (k: string): string => v.getPropertyValue(k).trim();
+        for (const l of get("text-decoration-line").split(" ")) if (l === "underline" || l === "line-through") lines.add(l);
+        if (a === el || /^inline-/.test(get("display"))) break;
+      }
+      const high = (e: PageElement): number => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(by), high(el));
+      return { text, path: dt.path(by), letterSpacing: px(s.getPropertyValue("letter-spacing")) ?? 0, ...(Number.isFinite(line) ? { lineHeight: r2(line) } : {}),
+        case: ({ uppercase: "upper", lowercase: "lower", capitalize: "title" } as Record<string, string>)[s.getPropertyValue("text-transform").trim()] ?? "", color: rgba(s.getPropertyValue("color")), size: px(s.getPropertyValue("font-size")), weight: parseFloat(s.getPropertyValue("font-weight")) || 400,
+        italic: /italic|oblique/.test(s.getPropertyValue("font-style")), decoration: ["underline", "line-through"].filter((l) => lines.has(l)).join(" "), family: s.getPropertyValue("font-family") };
+    };
     // a form control draws its value itself (no Range reaches it), in its own font — never a child <option>'s
-    if (item.isText && !item.isPlaceholder && controlText(el) !== null) textBoxWhy = `a form control (<${tag}>) draws its value itself: no Range reaches its characters`;
+    if (item.element) { textBoxWhy = "one run of its element's text, read by the capture's walk"; styles.parts = [partOf(el, "")]; }
+    else if (item.isText && !item.isPlaceholder && controlText(el) !== null) textBoxWhy = `a form control (<${tag}>) draws its value itself: no Range reaches its characters`;
     else if (item.isText && !item.isPlaceholder) {
       const own = textOwner(el);
       if (own) {
-        typo = own.owner; typoCs = getComputedStyle(typo);
+        typo = own.owner;
+        // (a captured text's font is its first characters', as Figma gives a text in several)
+        const shownFirst = item.whole ? piecesOf(el).find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : undefined;
+        if (shownFirst) typo = shownFirst.by;
+        if (item.ownStyle) typo = el;
+        typoCs = getComputedStyle(typo);
         res.textFrom = typo.tagName.toLowerCase();
         if (own.mixed) res.textFromMixed = true;
         if (controlText(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
-        // over the owner's OWN text nodes only — a Range over the whole element spans its icon children too
-        // (<button><svg/>Filter</button> read 50.9 wide for a 28.9 label)
-        let left = Infinity, right = -Infinity, words = "";
-        // The white space a line starts with is drawn in preformatted text, and is no part of its letters: a Range from the
-        // first letter of each line leaves it out, as the design's ink does. White space that collapses is measured as it is.
-        const collapse = (typoCs.getPropertyValue("white-space-collapse").trim() || typoCs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
-        const kept = /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
-        const letters = item.indentSpec === "ink" || (item.indentSpec === undefined && kept);
-        // So is the white space a line ends with, also where the page wraps it (it hangs there): the letters end before it, and
-        // so do Figma's ink and its hugging text box. Kept where the page shows it, under a text decoration (Figma draws none
-        // there; one goes on through the content of its element, not into a box of its own). For tailSpec only plain spaces go.
-        let decorated = false;
-        for (let e: PageElement | null = typo; e && !decorated; e = e.parentElement) {
-          const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim();
-          decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
-          if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
+        // The text's own words only — a Range over the whole element spans its icon children too (<button><svg/>Filter</button>
+        // read 50.9 wide for a 28.9 label): the owner's text nodes, and its inline children's when they are part of this text.
+        const all = item.whole || item.words !== undefined ? piecesOf(el) : [];
+        const whole = item.whole === true || (own.mixed && item.words !== undefined && flatWords(wordsOf(all, el)) === flatWords(item.words));
+        const pieces: Piece[] = controlText(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).filter((n) => n.nodeType === 3).map((n) => ({ n, by: typo }));
+        if (item.whole) {
+          shownWords = wordsOf(all, el);
+          styles.parts = all.flatMap((p) => (p.n !== null && (p.n.nodeValue || "").trim() ? [partOf(p.by, p.n.nodeValue || "")] : []));
         }
-        const tails = (kept || item.indentSpec === "ink") && !decorated;
-        const lineOf = letters ? (tails ? (item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g) : /\S[^\r\n]*/g) : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
+        let left = Infinity, right = -Infinity, words = "";
+        /** the pieces the text's left and right edges are in: whose font its side bearings are read in */
+        let first: { by: PageElement; text: string } | null = null, last: { by: PageElement; text: string } | null = null;
+        interface PieceStyle { kept: boolean; letters: boolean; tails: boolean; lineOf: RegExp }
+        const styleOf = new Map<PageElement, PieceStyle>();
+        const readStyle = (by: PageElement): PieceStyle => {
+          const known = styleOf.get(by);
+          if (known) return known;
+          const bs = getComputedStyle(by);
+          // The white space a line starts with is drawn in preformatted text, and is no part of its letters: a Range from the
+          // first letter of each line leaves it out, as the design's ink does. White space that collapses is measured as it is.
+          const collapse = (bs.getPropertyValue("white-space-collapse").trim() || bs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
+          const kept = /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
+          const letters = item.indentSpec === "ink" || (item.indentSpec === undefined && kept);
+          // So is the white space a line ends with, also where the page wraps it (it hangs there): the letters end before it, and
+          // so do Figma's ink and its hugging text box. Kept where the page shows it, under a text decoration (Figma draws none
+          // there; one goes on through the content of its element, not into a box of its own). For tailSpec only plain spaces go.
+          let decorated = false;
+          for (let e: PageElement | null = by; e && !decorated; e = e.parentElement) {
+            const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim();
+            decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
+            if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
+          }
+          const tails = (kept || item.indentSpec === "ink") && !decorated;
+          const lineOf = letters ? (tails ? (item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g) : /\S[^\r\n]*/g) : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
+          const read = { kept, letters, tails, lineOf };
+          styleOf.set(by, read);
+          return read;
+        };
         /** where each line measured from its first letter starts, and that letter */
         const starts: Array<{ x: number; ch: string }> = [];
         // Each line measured from its first letter is drawn on one line, with the spaces before it: the page wraps none (what
@@ -596,9 +681,11 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           if (n.nodeType === 3 && (n.nodeValue || "").trim()) { if (!lineEnd) unwrapped = false; lineEnd = false; }
           else if (n.nodeType === 1) { if ((n as PageElement).tagName.toLowerCase() === "br") lineEnd = true; else unwrapped = false; }
         }
-        for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
+        for (const { n, by } of pieces) {
+          if (n === null) continue;
           const v = n.nodeValue || "";
-          if (n.nodeType !== 3 || !v.trim()) continue;
+          if (!v.trim()) continue;
+          const { letters, tails, lineOf } = readStyle(by);
           const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
           if (!indented) unwrapped = false;
           const whole = document.createRange();
@@ -624,7 +711,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
               }
               if (l < r) { x1 = r; if (letters) x0 = l; }
             }
-            left = Math.min(left, x0); right = Math.max(right, x1);
+            if (x0 < left) { left = x0; first = { by, text: v }; }
+            if (x1 > right) { right = x1; last = { by, text: v }; }
             if (line && indented) {
               // (with the white space before it, and after it but for the ink of an indented design)
               const rest = item.indentSpec === "ink" ? 0 : (/^[^\S\r\n]*/.exec(v.slice(line.index + line[0].length))?.[0].length ?? 0);
@@ -635,21 +723,50 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           }
           words += v;
         }
+        // where the first line's box starts: its characters' own height is centred in it
+        let top: number | null = null;
+        // (known so only when every word is as high and on the same line: verify-probe takes the others' from the capture's walk)
+        const heights = new Set(item.whole ? pieces.flatMap((p) => (p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : [])).map((e) => { const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim(); return [get("font-size"), get("font-family"), get("line-height"), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle(e, "::first-letter").getPropertyValue("font-size")].join(); }) : []);
+        const lead = heights.size === 1 && (!item.whole || getComputedStyle(el, "::first-letter").getPropertyValue("font-size") === cs.getPropertyValue("font-size")) ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : undefined;
+        if (lead?.n) {
+          const range = document.createRange(), v = lead.n.nodeValue || "", at = v.search(/\S/);
+          range.setStart(lead.n, at); range.setEnd(lead.n, at + 1);
+          const r = Array.from(range.getClientRects()).find((q) => q.width > 0), high = (e: PageElement): number => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(lead.by), high(el));
+          if (r) top = r.top + scrollY - (Number.isFinite(line) ? (line - r.height) / 2 : 0);
+        }
+        // cut off by the element's own ellipsis: what shows ends where its content box does, or up to a letter before
+        let cut = false;
+        if (item.whole && cs.getPropertyValue("text-overflow").trim().endsWith("ellipsis") && cs.getPropertyValue("overflow-x").trim() !== "visible" && el.scrollWidth > el.clientWidth && cs.getPropertyValue("direction").trim() !== "rtl") {
+          const edge = rect.x + el.clientLeft + el.clientWidth - (px(cs.getPropertyValue("padding-right")) ?? 0);
+          if (right > edge + 1 && left < edge) { right = edge; cut = true; }
+        }
+        // room the inline elements in the text take beside their words: a text in Figma has none
+        let room = 0;
+        if (item.whole) {
+          const inner = new Set<PageElement>();
+          for (const p of pieces) for (let e: PageElement | null = p.by; e && e !== el; e = e.parentElement) inner.add(e);
+          for (const e of inner) for (const k of ["margin-left", "border-left-width", "padding-left", "padding-right", "border-right-width", "margin-right"]) room += px(getComputedStyle(e).getPropertyValue(k)) ?? 0;
+        }
         if (Number.isFinite(left)) {
           // where the ink starts and ends: the first and the last character's side bearings, in the font the text is drawn in
-          const tt = typoCs.getPropertyValue("text-transform").trim(), cased = (t: string): string => (tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t), chars = Array.from(cased(words.trim()));
+          // (of a text in several styles: the letters at its two edges, each in its own)
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
           let ink: { x: number; w: number } | undefined;
           if (pen) {
-            pen.font = typoCs.getPropertyValue("font");
-            const bearing = (ch: string): number => -(pen.measureText(ch).actualBoundingBoxLeft ?? 0);
-            const z = pen.measureText(chars[chars.length - 1] ?? ""), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            const bearings = (by: PageElement, text: string): { chars: string[]; start: (ch: string) => number; stop: (ch: string) => number } => {
+              const bs = getComputedStyle(by), tt = bs.getPropertyValue("text-transform").trim(), cased = (t: string): string => (tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t);
+              const inFont = (ch: string): ReturnType<PageCanvasContext["measureText"]> => { pen.font = bs.getPropertyValue("font"); return pen.measureText(ch); };
+              return { chars: Array.from(cased(text.trim())), start: (ch) => -(inFont(Array.from(cased(ch))[0] ?? "").actualBoundingBoxLeft ?? 0), stop: (ch) => { const z = inFont(ch); return z.width - (z.actualBoundingBoxRight ?? z.width); } };
+            };
+            const from = bearings(whole && first ? first.by : typo, whole && first ? first.text : words), to = whole && last ? bearings(last.by, last.text) : from;
+            const stop = to.stop(to.chars[to.chars.length - 1] ?? "");
             // (lines measured from their first letter: the leftmost one's letter, which need not be the text's first)
             const edge = starts.filter((l) => l.x - left < 0.5).map((l) => l.ch);
-            const start = edge.length ? Math.min(...[...new Set(edge)].map((ch) => bearing(Array.from(cased(ch))[0] ?? ""))) : bearing(chars[0] ?? "");
+            const start = edge.length ? Math.min(...[...new Set(edge)].map(from.start)) : from.start(from.chars[0] ?? "");
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop) };
           }
-          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}) };
+          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}), ...(room > 0 ? { room: r2(room) } : {}), ...(top !== null ? { y: r2(top - fr.y) } : {}),
+            ...(cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) };
         }
         else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
@@ -749,17 +866,45 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       const dt = e.getAttribute("data-dt-node");
       return { backgroundColor: color, via, tag: e.tagName.toLowerCase(), depth, ...(dt !== null ? { dt } : {}) };
     };
+    /** What the page shows behind an element that paints nothing: its ancestors' colours as they lie on each other, down to
+     *  the canvas (<html>'s background, else <body>'s, which CSS then draws over the whole of it, whatever <body>'s own box
+     *  is — unless either contains its paint or layout) and the browser's own colour under that. null: no one colour (a
+     *  picture or a gradient is among them, or an ancestor paints only a part of it). */
+    const shownBehind = (): PValue | null => {
+      const root = document.documentElement, body = document.body, colours: string[] = [];
+      const contained = (e: PageElement): boolean => /\b(paint|layout|strict|content)\b/.test(getComputedStyle(e).getPropertyValue("contain"));
+      const alpha = (c: string): number => { const m = /^rgba\(([^)]*)\)$/.exec(c); return m ? Number((m[1] || "").split(/[\s,/]+/).filter(Boolean)[3] ?? 1) : 1; };
+      const canvasBy = !transparentColour(paintOf(root).color) || paintOf(root).image || !body || contained(root) || contained(body) ? root : body;
+      let by: { e: PageElement; depth: number } | null = null, depth = 0, a: PageElement | null = el === root ? el : dt.parent(el);
+      for (; a; a = dt.parent(a)) {
+        depth++;
+        // (<body>'s background is the canvas': it is not painted on its own box too)
+        const e: PageElement = a === root ? canvasBy : a;
+        if (a === body && canvasBy === body) continue;
+        const p = paintOf(e);
+        if (p.image) return null;
+        if (transparentColour(p.color) || p.color === null) continue;
+        const r = pageRect(e.getBoundingClientRect());
+        if (a !== root && !(rect.x >= r.x - 1 && rect.y >= r.y - 1 && rect.x + rect.w <= r.x + r.w + 1 && rect.y + rect.h <= r.y + r.h + 1)) return null;
+        by ??= { e, depth };
+        colours.push(p.color);
+        if (alpha(p.color) === 1) break;
+      }
+      // (what the browser paints under a page with no background: dark for a page that says it is)
+      const set = getComputedStyle(root).getPropertyValue("color-scheme").trim(), scheme = set !== "" && set !== "normal" ? set : document.querySelector("meta[name=color-scheme]")?.getAttribute("content") ?? "";
+      const base = /\bdark\b/.test(scheme) && !/\blight\b/.test(scheme) ? "rgb(18, 18, 18)" : "rgb(255, 255, 255)";
+      if (!by) return { backgroundColor: base, via: "ancestor", tag: "html", depth: Math.max(1, depth) };
+      const lowest = colours[colours.length - 1];
+      if (colours.length === 1 && lowest !== undefined && alpha(lowest) === 1) return painter(by.e, el === root ? "child" : "ancestor", by.depth, lowest);
+      const c = document.createElement("canvas"), pen = c.getContext("2d", { willReadFrequently: true });
+      if (!pen) return null;
+      c.width = 1; c.height = 1;
+      for (const colour of [base, ...colours.reverse()]) { pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); }
+      const d = pen.getImageData(0, 0, 1, 1).data;
+      return painter(by.e, el === root ? "child" : "ancestor", by.depth, `rgb(${d[0] ?? 0}, ${d[1] ?? 0}, ${d[2] ?? 0})`);
+    };
     const paintedBy = (): PValue | null => {
       const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1;
-      // verify after write: a transparent <html> with no image of its own takes <body>'s background for the whole canvas
-      // (CSS backgrounds, "the canvas background"), whatever <body>'s own box is — unless either contains its paint or
-      // layout (CSS containment: then nothing propagates)
-      const contained = (e: PageElement): boolean => /\b(paint|layout|strict|content)\b/.test(getComputedStyle(e).getPropertyValue("contain"));
-      if (input.canvas && el === document.documentElement && document.body && !paintOf(el).image && !contained(el) && !contained(document.body)) {
-        const p = paintOf(document.body);
-        if (p.image) return null;
-        if (!transparentColour(p.color) && p.color !== null) return painter(document.body, "child", 1, p.color);
-      }
       let cur = el, depth = 0;
       for (;;) {
         const kids = Array.from(cur.children);
@@ -846,7 +991,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       if (!grid || !at || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb"
         || (collapse && Array.from(table.querySelectorAll("col, colgroup")).some((c) => c.closest("table") === table && NAMES.some((n) => getComputedStyle(c).getPropertyValue(`border-${n}-style`).trim() !== "none"))))
         return collapse || tag === "tr" ? NAMES.map((): Edge[] => [{ dt: null, line: null }]) : none;
-      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e: PageElement): string | null => e.getAttribute("data-dt-node");
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e: PageElement): string | null => (mappedIds ? mappedIds.get(e) ?? null : e.getAttribute("data-dt-node"));
       const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
       const border = (e: PageElement, side: number): Line => {
         const s = getComputedStyle(e), v = (k: string): string => s.getPropertyValue(`border-${NAMES[side] ?? ""}-${k}`).trim();
@@ -978,7 +1123,11 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         case "fontSize": put(k, px(typoCs.getPropertyValue("font-size")), "no computed font-size"); break;
         // parseFloat, not parseInt: a variable font's computed weight may be fractional ("650.5", CSS Fonts 4 §2.2)
         case "fontWeight": { const w = parseFloat(typoCs.getPropertyValue("font-weight")); put(k, Number.isFinite(w) ? w : null, "no numeric font-weight"); break; }
-        case "lineHeight": { const v = typoCs.getPropertyValue("line-height"); put(k, v === "normal" ? null : px(v), "line-height: normal — its pixel value depends on the font's metrics"); break; }
+        case "lineHeight": {
+          const own = typoCs.getPropertyValue("line-height"), around = cs.getPropertyValue("line-height");
+          // (a line is as high as its highest part: the element's own height is the least of it)
+          const v = item.whole && typo !== el && own !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own) ? around : own;
+          put(k, v === "normal" ? null : px(v), "line-height: normal — its pixel value depends on the font's metrics"); break; }
         case "letterSpacing": { const v = typoCs.getPropertyValue("letter-spacing"); put(k, v === "normal" ? 0 : px(v), "no computed letter-spacing"); break; }
         case "color": {
           // (`<p><b>Total</b> due</p>`: the <p> owns text of its own, but the first part is the <b>'s)
@@ -989,7 +1138,11 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         case "backgroundColor": {
           const bg = rgba(cs.getPropertyValue("background-color"));
           put(k, bg, "no computed background-color");
-          if (item.backgroundSpec && bg !== null && transparentColour(bg)) { const pb = paintedBy(); if (pb !== null) styles.paintedBy = pb; }
+          if (item.backgroundSpec && bg !== null && transparentColour(bg) && ((input.canvas && el === document.documentElement) || (input.behind && item.path === input.framePath))) {
+            const behind = paintOf(el).image ? null : shownBehind();
+            if (behind !== null) styles.paintedBy = behind;
+            else put(k, null, "it paints no colour of its own, and what the page shows there is no one colour (a gradient, a picture, or a part of it only)");
+          } else if (item.backgroundSpec && bg !== null && transparentColour(bg)) { const pb = paintedBy(); if (pb !== null) styles.paintedBy = pb; }
           break;
         }
         case "fill": { const f = fill(); if (f.source) res.fillSource = f.source; put(k, f.v, f.why); break; }
@@ -1083,7 +1236,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         case "opacity": put(k, px(cs.getPropertyValue("opacity")), "no computed opacity"); break;
         case "text": {
           if (!item.isText || item.isPlaceholder) { put(k, null, item.isPlaceholder ? "an input placeholder: see placeholderText" : "not a TEXT node"); break; }
-          const st = specText(el);
+          const st = shownWords !== null ? { text: shownWords } : specText(el);
           put(k, "text" in st ? st.text : null, "why" in st ? st.why : "");
           break;
         }

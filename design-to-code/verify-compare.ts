@@ -25,7 +25,7 @@ import type {
   MeasuredNode, MeasuredStyles, InferredRow, PageOverflowCoverage, PaintedBy, ProbeFrame, ReportBehaviour,
   ReportVisual, VerifyDelta, VerifyCoverageV2, VerifyInteraction, VerifyInteractionResult, VerifyMeasured, VerifyAgainst, VerifyReport, VerifyReportV2,
   VerifyRootFrame, VerifySpec, VerifyVerdict,
-  Fader, Fades, MeasuredControl, MeasuredWrapper, VerifyWrapper } from "./types.ts";
+  Fader, Fades, MeasuredControl, MeasuredWrapper, TextPart, VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
 import {
@@ -42,7 +42,7 @@ import type { CompareKind, Expectation, Property, PropertyShape, Rule } from "./
 // Two sets: a measured node's OWN keys (beside `styles`) and the keys INSIDE `styles` — a `styles.states`
 // block is a misplaced key (unknown, with a hint), never read; the flat form (no `styles`) carries both on the node.
 const KNOWN_NODE_KEYS = new Set([
-  "nodeId", "styles", "states", "matchedBy", "note", "notes", "selector", "selectorCount", "unmeasured", "textFrom", "textFromMixed", "fillSource",
+  "nodeId", "styles", "states", "matchedBy", "partOf", "note", "notes", "selector", "selectorCount", "unmeasured", "textFrom", "textFromMixed", "fillSource",
 ]);
 const KNOWN_STYLE_KEYS = new Set([
   // every key a probe is told to send (verify-shared.ts STYLE_KEYS), and the optional ones it may add:
@@ -59,6 +59,8 @@ const KNOWN_STYLE_KEYS = new Set([
   "fades",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
   "fontDrawn",
+  // a captured text's characters by style (an optional key)
+  "parts",
   // free text, never read for a judgement — tolerated on either level
   "note", "notes",
 ]);
@@ -517,7 +519,7 @@ const MEASURED_TOP_KEYS = {
   measuredAt: true, renderer: true, viewport: true, theme: true, artifacts: true, expectationSha256: true, mode: true, reason: true,
   nodes: true, components: true, interactions: true, consoleErrors: true, notMeasured: true, componentsMissing: true, probe: true,
   frame: true, frames: true, navigation: true, matchedByCensus: true, notes: true, runId: true, build: true, code: true,
-  tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true, wrappers: true, controls: true,
+  tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true, wrappers: true, controls: true, walk: true,
 } as const satisfies Record<keyof VerifyMeasured, true>;
 // (a hand-written probe's top-level `navEvents` object is its page-wide navigation log — the canonical key is
 // `navigation`; the per-interaction count lives on each interactions[] row, never up here)
@@ -858,6 +860,8 @@ function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
   const n = readNode(cx, spec, hit.m, hit.matchedBy);
   if (!n) return;
   checkProperties(cx, n);
+  comparePaintless(cx, n);
+  compareTop(cx, n);
   checkPlacement(cx, n);
   const { own, sizeRow } = checkMatchSize(cx, n);
   capSeverity(cx, n, own, sizeRow);
@@ -961,13 +965,15 @@ function readNode(cx: CompareCtx, spec: VerifySpec, m: MeasuredNode, matchedBy: 
   if (isText && tagLc && (CONTAINER_TAGS.has(tagLc) || tagLc === "div") && m.textFrom === undefined) typographyOn.set(String(spec.nodeId), tagLc);
   const table = got.tag && TABLE_TAGS.has(String(got.tag).toLowerCase());
   // (in a capture check the control is the element the frame was made from: its box, paint and border are the frame's)
-  const onLeaf = !!(CONTAINER_TYPES.has(spec.type) && got.tag && LEAF_TAGS.has(String(got.tag).toLowerCase())) && !cx.controls.has(String(spec.nodeId));
+  // (as is a picture, and an inline element with a box of its own: the frame has the very box the page gives it)
+  const captured = cx.expectation.capture === true && rawMatch === "tag";
+  const onLeaf = !!(CONTAINER_TYPES.has(spec.type) && got.tag && LEAF_TAGS.has(String(got.tag).toLowerCase())) && !captured && !cx.controls.has(String(spec.nodeId));
   // an exported asset built as the <img>/<svg> it was exported to: that leaf IS the node (its box is measured)
   const assetLeaf = onLeaf && spec.asset === true && (tagLc === "img" || tagLc === "svg");
   const leafWhy = assetLeaf ? `this ${spec.type} is an exported asset built as an <${String(got.tag).toLowerCase()}>: only its box is measured — the rest is drawn inside the asset file`
     : onLeaf ? `this ${spec.type}'s id sits on a leaf <${String(got.tag).toLowerCase()}> inside the element that implements it (a ...rest spread?) — tag and measure the container` : "";
   const rowTag = ROW_TAGS.has(tagLc);
-  const inline = CONTAINER_TYPES.has(spec.type) && typeof got.display === "string" && got.display.trim() === "inline";
+  const inline = CONTAINER_TYPES.has(spec.type) && typeof got.display === "string" && got.display.trim() === "inline" && !captured;
   // copy that differs renders a different width (and a centred/right-aligned start) — judge the copy first
   // (the RENDERED strings — the same rule as the copy compare below)
   const textDiffers = isText && spec.text !== undefined && typeof got.text === "string" && !renderedText(spec.text, spec.textCase, got.text, got.textTransform, normText).same;
@@ -1350,6 +1356,10 @@ function sharedLine(cx: CompareCtx, n: NodeCtx, i: number, want: number, have: n
   }
   return unknown ? "unknown" : "ok";
 }
+/** A captured row's line, where a cell that spans two rows covers a part of it: right when it is drawn as designed elsewhere
+ *  along the row. */
+const spannedLine = (cx: CompareCtx, n: NodeCtx, i: number, want: number, tol: number): boolean =>
+  cx.expectation.capture === true && n.tagLc === "tr" && isSharedEdges(n.got.sharedEdges) && (n.got.sharedEdges[i] ?? []).some((e) => e.line !== null && Math.abs(e.line - want) <= tol) && (n.got.sharedEdges[i] ?? []).some((e) => e.line === 0);
 /** The stack names the design's family first: is the text drawn with it? A web font that did not load is a delta (every
  *  visitor sees the fallback); one the page does not declare and this machine lacks may be a system font of another
  *  platform, so it is unverifiable — one row per family, however many texts use it. */
@@ -1423,6 +1433,13 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
       cx.fieldsChecked--;
       return;
     }
+    // an emoji or a sign is drawn with whichever font has it, and Figma's is not the browser's: another width for each
+    const signs = bad && n.isText && s.read === "textBox" && cx.expectation.capture === true ? (String(spec.text ?? "").match(/\p{Extended_Pictographic}|\p{So}|\p{Sm}/gu) ?? []).length : 0;
+    if (signs && num(want) && num(have) && Math.abs(want - have) <= signs * 0.7 * (spec.fontSize ?? 16) + (s.tol ?? 0)) {
+      cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${r2(have)}px: the ${signs} sign(s) in it are drawn with another font in Figma than in the browser \u2014 check it by eye` });
+      cx.fieldsChecked--;
+      return;
+    }
     if (!bad) { if (s.spec === "fontFamily") fontAsDrawn(cx, n, s, want); return; }
     const axis = s.spec === "width" ? "w" : s.spec === "height" ? "h" : null;
     // a hug box whose design stroke takes layout space, built with a ring (no layout space): short by the stroke on both sides
@@ -1436,12 +1453,13 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     // a size whose design content overflows its fixed, unclipped box: still a delta (either size may be the intent), named
     const over = axis ? spec.nominalOverflow?.[axis] : undefined;
     const overNote = over ? `the design's content overflows its fixed box; ${s.spec}:${over.nominal} with visible overflow reproduces it (the design shows ${over.content}px)` : undefined;
+    const inside = s.spec === "width" && n.isText ? n.tb?.room : undefined, roomNote = num(inside) ? `the page gives words inside this text ${inside}px of padding, border or margin of their own, which a text in Figma cannot have` : undefined;
     const oneStep = p.colour === true && oneStepColour(bad.want, bad.got);
     cx.push(spec, s.label, oneStep ? "low" : p.high ? "high" : "medium", bad, {
       ...ifDefined("unit", p.unit), ...ifDefined("token", tokenFor(spec, s.spec)), ...(measuredIn !== "rest" ? { measuredIn } : {}), ...matchedByOf(n),
       ...(s.spec === "borderRadius" && spec.borderRadius !== want ? { note: `design radius ${spec.borderRadius} on a ${spec.width}×${spec.height} box draws ${String(want)}` } : {}),
       ...(over ? { cause: "nominal-overflow" as const } : {}),
-      ...ifDefined("note", [oneStep ? ONE_STEP_NOTE : undefined, strokeNote, paintNote, layoutNote, s.spec === "lineHeight" ? cx.lineBoxWhyOf.get(spec.nodeId) : undefined, overNote].filter((x): x is string => x !== undefined).join("; ") || undefined),
+      ...ifDefined("note", [oneStep ? ONE_STEP_NOTE : undefined, strokeNote, paintNote, layoutNote, s.spec === "lineHeight" ? cx.lineBoxWhyOf.get(spec.nodeId) : undefined, overNote, roomNote].filter((x): x is string => x !== undefined).join("; ") || undefined),
     });
   },
   /** a fixed-width TEXT's box in a parent that hugs its width (spec.boxWidth): the box sizes the parent, so the width of the
@@ -1475,7 +1493,7 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
       const { want, note } = drawnStroke(ws[i] ?? 0, ring), h = four[i] ?? 0;
       const d = Math.abs(want - h);
       const shared = ring ? null : sharedLine(cx, n, i, ws[i] ?? 0, h, s.tol ?? 0);
-      if (shared === "ok" || (shared === null && d <= (s.tol ?? 0))) return;
+      if (shared === "ok" || (shared !== null && spannedLine(cx, n, i, want, s.tol ?? 0)) || (shared === null && d <= (s.tol ?? 0))) return;
       if (shared === "unknown") {
         cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: `${s.label} (${side})`, expected: want,
           why: "a collapsed table draws one line between this cell and its neighbour, and whose it is cannot be told (the neighbour is no node of this design, the table is not a plain one, or a column has a border): check it by eye" });
@@ -1600,12 +1618,16 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
       : realData ? `repeated placeholder copy: the design shows '${w}' in every sibling row; the build shows ${distinct} different values across them (real data?) — check the copy is the data the design means`
       : undefined;
     const note = [why, renderNote].filter((x): x is string => x !== undefined).join(" — ");
-    push(spec, "text", wsOnly || spaceKind || caseOnly || extraGlyphs || realData ? "low" : "high",
+    // (a captured text is the page's own: another case, or more after it, is a change)
+    const small = wsOnly || spaceKind || (cx.expectation.capture !== true && (caseOnly || extraGlyphs || realData));
+    push(spec, "text", small ? "low" : "high",
       { want: spec.textCase ? rt.want : designText, got: caseShown && rt.transform !== null ? rt.have : got.text, delta: null }, {
       ...(note ? { note } : {}),
     });
   }
-  if (/\u00a0/.test(String(spec.text))) {
+  if (spec.parts) compareParts(cx, n, spec.parts, same);
+  // (a captured text has the page's own non-breaking spaces)
+  if (!(spec.parts && same) && /\u00a0/.test(String(spec.text))) {
     // Show the escape, not the character. Printed raw, this row reads as two identical strings
     // flagged as a mismatch — the whole point is that the difference is INVISIBLE.
     const show = (t: unknown): string => String(t).replace(/\u00a0/g, "\\u00a0");
@@ -1620,6 +1642,94 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
           "which is fine unless the non-breaking space was meant to keep the words on one line.",
     });
   }
+}
+/** What the page paints where a captured layer paints nothing: a fill, a border, rounded corners or a picture the file lost, or
+ *  the page was given since. */
+function comparePaintless(cx: CompareCtx, n: NodeCtx): void {
+  const { spec, got } = n, bare = spec.bare;
+  if (!bare || cx.expectation.capture !== true || n.rawMatch !== "tag" || (n.isText && n.m.partOf === true)) return;
+  const root = spec.nodeId === cx.frameOf(spec).nodeId, seen = normColor(root && isPaintedBy(got.paintedBy) ? got.paintedBy.backgroundColor : got.backgroundColor);
+  const add = (field: string, severity: DeltaSeverity, have: JsonValue, note: string): number => cx.push(spec, field, severity, { want: null, got: have, delta: null }, { note, ...matchedByOf(n) });
+  cx.fieldsChecked++;
+  if (bare.picture && (PICTURE_TAGS.has(n.tagLc) || cx.controls.get(spec.nodeId)?.picture)) return void add("picture", "high", `<${n.tagLc}>`, "the page shows a picture here, the layer has none");
+  if (bare.background && seen !== null && seen !== "transparent") add("background", "high", seen, "the page paints this, the layer has no fill");
+  const widths = Array.isArray(got.borderWidths) ? got.borderWidths.map((w) => cssPx(w) ?? 0) : [cssPx(got.borderWidth) ?? 0], line = Math.max(...widths);
+  if (bare.border && line > TOLERANCE.stroke && normColor(got.borderColor) !== null && normColor(got.borderColor) !== "transparent") {
+    // (a picture made of the element has its border in it)
+    if (!bare.picture && !n.isText) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "border", expected: null, why: "the page draws a border here and the layer has none, but its picture may show it \u2014 check it by eye" });
+    else add("border-width", "medium", line, "the page draws a border, the layer has none");
+  }
+  const round = Math.max(...(Array.isArray(got.borderRadius) ? got.borderRadius : [got.borderRadius]).map((r) => cssPx(r) ?? 0));
+  if (bare.radius && round > TOLERANCE.radius) add("border-radius", "medium", round, "the page rounds these corners, the layer does not");
+}
+/** Where a captured text's first line starts: its layer's box, placed in its frame, against the line on the page. (Seen live on 172 texts:
+ *  at most 1 px apart.) */
+function compareTop(cx: CompareCtx, n: NodeCtx): void {
+  const want = n.spec.textTop, have = n.tb?.y;
+  if (!num(want) || n.rawMatch !== "tag" || !n.tb || n.tb.slack) return;
+  if (!num(have)) {
+    cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "y (frame-relative)", expected: want, why: `${n.m.partOf && n.m.textFrom && /^(input|textarea|select)$/.test(n.m.textFrom) ? `a <${n.m.textFrom}> draws its words itself` : "its words are not all as high, or not on one line"}: where its first line starts is not read \u2014 check it by eye` });
+    return;
+  }
+  cx.fieldsChecked++;
+  const off = Math.abs(want - have);
+  if (off > TOLERANCE.position) cx.push(n.spec, "y (frame-relative)", "medium", { want, got: have, delta: r2(off) }, { unit: "px", ...matchedByOf(n) });
+}
+/** the elements the capture writes as a picture */
+const PICTURE_TAGS = new Set(["img", "svg", "canvas", "video", "iframe", "meter", "progress"]);
+/** A captured text's characters, each in the style the page draws it in: one difference per part of the design and field. The
+ *  two sides are laid on each other letter by letter, white space and case left out (compareCopy's). */
+function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sameWords: boolean): void {
+  const { spec, got } = n, have = got.parts;
+  const notSeen = (why: string): void => { if (want.length > 1 || want.some((p) => p.italic || p.decoration)) cx.gap(spec, "text styles", why); };
+  if (!Array.isArray(have)) return notSeen("the styles of this text's parts were not read on the page \u2014 check them by eye");
+  const letters = (parts: readonly TextPart[]): Array<{ ch: string; i: number }> => parts.flatMap((p, i) => Array.from(p.text.replace(/\s+/g, "").toLowerCase()).map((ch) => ({ ch, i })));
+  const a = letters(want), b = letters(have);
+  if (a.length !== b.length || a.some((x, i) => x.ch !== b[i]?.ch)) {
+    if (sameWords) notSeen("this text's words could not be laid on the page's, so the styles of its parts are not compared \u2014 check them by eye");
+    return; // (other words: that is the difference)
+  }
+  const told = new Set<string>();
+  a.forEach((x, k) => {
+    const w = want[x.i], h = have[b[k]?.i ?? -1];
+    if (!w || !h || told.has(`${x.i}>${b[k]?.i}`)) return;
+    told.add(`${x.i}>${b[k]?.i}`);
+    // (a sign or an emoji is drawn with whichever font has it: its family, weight and slant are not the text's)
+    const signs = !/[\p{L}\p{N}]/u.test(w.text) || !/[\p{L}\p{N}]/u.test(h.text), named = want.length > 1 ? w : have.length > 1 ? h : null, of = named ? ` of '${named.text.trim().replace(/\s+/g, " ").slice(0, 40)}'` : "";
+    const one = (field: string, wanted: JsonValue | undefined, seen: JsonValue | undefined, ok: boolean, severity: DeltaSeverity, delta: number | null = null): void => {
+      if (wanted === undefined || told.has(`${x.i} ${field}`)) return;
+      cx.fieldsChecked++;
+      if (ok) return;
+      told.add(`${x.i} ${field}`);
+      cx.push(spec, field + of, severity, { want: wanted, got: seen ?? null, delta }, matchedByOf(n));
+    };
+    // (the font and colour of the characters both sides start with are the node's own rows)
+    const first = x.i === 0 && b[k]?.i === 0, colour = normColor(h.color);
+    // (a design that states no colour paints no letters; null: more than one colour, listed to check by eye)
+    if (w.color === undefined && colour !== null && colour !== "transparent") one("color", null, colour, false, "high");
+    if (first) {
+      // (0 and "as the font has it" are left out of an export, so the node's own rows do not ask)
+      if (spec.letterSpacing === undefined) one("letter-spacing", 0, h.letterSpacing ?? 0, Math.abs(h.letterSpacing ?? 0) <= TOLERANCE.letterSpacing, "medium");
+      if (spec.textCase === undefined) one("text case", "", h.case ?? "", (h.case ?? "") === "", "medium");
+    }
+    if (w.lineHeight === undefined && h.lineHeight !== undefined && !told.has("line-height unstated")) {
+      told.add("line-height unstated");
+      cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "line-height", expected: null, why: `the page's is ${h.lineHeight}px, the file leaves it to the font \u2014 check it by eye` });
+    }
+    if (!first) {
+      if (typeof w.color === "string") one("color", w.color, colour, w.color === colour, oneStepColour(w.color, colour) ? "low" : "high");
+      if (w.size !== undefined) one("font-size", w.size, h.size, Math.abs(w.size - (h.size ?? 0)) <= TOLERANCE.fontSize, "medium");
+    }
+    if (!signs && (!first || want.length > 1)) one("font-weight", w.weight, h.weight, w.weight === h.weight, "medium");
+    if (!first) {
+      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs((w.letterSpacing ?? 0) - (h.letterSpacing ?? 0)) <= TOLERANCE.letterSpacing, "medium");
+      if (h.lineHeight !== undefined) one("line-height", w.lineHeight, h.lineHeight, Math.abs((w.lineHeight ?? 0) - h.lineHeight) <= TOLERANCE.lineHeight, "medium");
+      one("text case", w.case ?? "", h.case ?? "", (w.case ?? "") === (h.case ?? ""), "medium");
+    }
+    if (!signs && !first) one("font-family", w.family, h.family, normFamily(w.family) === normFamily(h.family), "medium");
+    if (!signs) one("italic", w.italic === true, h.italic === true, (w.italic === true) === (h.italic === true), "medium");
+    one("text decoration", w.decoration ?? "", h.decoration ?? "", (w.decoration ?? "") === (h.decoration ?? ""), "medium");
+  });
 }
 /** the measured viewport's size: the page block's, else measured.viewport "WxH"; null when neither says */
 function viewportOf(measured: VerifyMeasured): { w: number; h: number } | null {

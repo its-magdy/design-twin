@@ -703,6 +703,13 @@ export interface VerifySpec {
   color?: string | null;
   /** a text in several colours: `color` is its first part's, these words — the probe reads it where they are */
   colorOf?: string;
+  /** a capture check: the text's characters by style, in order (one part when it has one), each compared where the page draws it */
+  parts?: TextPart[];
+  /** a capture check: what this frame does not paint, so that what the page paints there is a difference (`radius`: it is
+   *  painted, with square corners; `picture`: it holds none) */
+  /** …and where this text's first line starts, frame-relative (its layer's box, placed at its top) */
+  textTop?: number;
+  bare?: { background?: true; border?: true; radius?: true; picture?: true };
   backgroundColor?: string | null;
   /** an SVG's paint */
   fill?: string | null;
@@ -833,6 +840,9 @@ export interface VerifyExpectation {
   nodes: VerifySpec[];
   /** the visible layers without a row (absent on an older expectation: then no opacity but a row's own is compared) */
   wrappers?: VerifyWrapper[];
+  /** the design is a screen written from the page (verify-screen --expect --capture): each layer's element is known, and the
+   *  words, paints and boxes are the page's own */
+  capture?: true;
   /** --capture: the pictures of the arrows the browser draws on selects, each `in` its select's layer; no spec row */
   arrows?: Array<{ nodeId: string; name: string; path: string; in: string }>;
   instances?: VerifyInstance[];
@@ -935,10 +945,16 @@ export interface MeasuredStyles {
   /** `ink`: the same for the glyphs' ink, by the first and last character's side bearings in the font drawn; `unwrapped`: the page
    *  draws each line on one line, with the spaces it starts with (absent: it does not, or that is not known) */
   textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number }; unwrapped?: boolean;
+    /** a capture check: px of padding, border and margin its inline elements have, which a text in Figma cannot */
+    room?: number;
+    /** a capture check: where its first line's box starts, frame-relative */
+    y?: number;
     /** a form control's own words (probe-control.ts): how far x and w can be off, and why */
     slack?: { x?: number; w?: number; why: string } } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
   fontDrawn?: FontDrawn | null;
+  /** a capture check: the text's characters by the element that styles them (`path`), as the page draws them */
+  parts?: Array<TextPart & { path?: string }>;
   /** getComputedStyle(el).display */
   display?: string | null;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
@@ -950,6 +966,11 @@ export interface MeasuredStyles {
   visible?: boolean | null;
   [key: string]: unknown;
 }
+/** Some of a text's characters and the style they are drawn in: the design's (verify-expect.ts, only what the export states)
+ *  or the page's (probe-page.ts). `color` null: no one colour (a gradient, a picture). */
+export interface TextPart { text: string; color?: string | null; family?: string; size?: number; weight?: number; italic?: boolean; decoration?: string;
+  /** px; and how its letters are cased when drawn ("upper", "lower", "title", "" as written) */
+  letterSpacing?: number; lineHeight?: number; case?: string }
 /** nodes[] of measured.json: `{nodeId, styles}` (canonical) or the styles flat on the row (older probes). */
 export interface MeasuredNode extends MeasuredStyles {
   nodeId: string;
@@ -969,6 +990,8 @@ export interface MeasuredNode extends MeasuredStyles {
   textFrom?: string;
   /** the text is split over several runs; the first run's owner was read */
   textFromMixed?: boolean;
+  /** a capture check: the text is a part of what its element says, whose box and paint are another layer's */
+  partOf?: true;
   /** where `fill` was read from */
   fillSource?: "svg" | "background" | "img" | "css";
 }
@@ -1195,7 +1218,12 @@ export interface MeasuredControl {
   /** the expectation's TEXT layers inside its layer */
   texts: string[];
 }
+/** What the capture's walk counts on a page, before anything is written: its elements, and by kind what it draws that a spec
+ *  cannot say. A page that has more of either than at the capture draws what the screen lacks. */
+export interface WalkCount { elements: number; texts?: number; draws: Record<string, number> }
 export interface VerifyMeasured {
+  /** a capture check: counted on the page as it is now */
+  walk?: WalkCount;
   measuredAt?: string;
   renderer?: string;
   viewport?: string | JsonObject;

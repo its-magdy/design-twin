@@ -13,7 +13,7 @@ var sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex")
 // design-to-code/verify-probe.ts
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { parseArgs as parseArgs2 } from "node:util";
-import { setTimeout as sleep7 } from "node:timers/promises";
+import { setTimeout as sleep8 } from "node:timers/promises";
 
 // bridge/src/hex-color.ts
 function formatHex(c) {
@@ -363,6 +363,66 @@ async function renderedFamilies(context, page, paths) {
   for (const [p, fonts] of await platformFonts(context, page, paths)) {
     const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
     if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+  }
+  return out;
+}
+function faceStyle(face) {
+  const i = face.lastIndexOf("-");
+  const tail = (i < 0 ? "" : face.slice(i + 1)).replace(/(MT|PS)$/, "").toLowerCase();
+  const italic = /italic|oblique/.test(tail);
+  const w = tail.replace(/italic|oblique/g, "");
+  const table = [
+    [/^(thin|hairline)$/, 100],
+    [/^(extra|ultra)light$/, 200],
+    [/^light$/, 300],
+    [/^(regular|roman|book|normal|)$/, 400],
+    [/^medium$/, 500],
+    [/^(semi|demi)bold$/, 600],
+    [/^bold$/, 700],
+    [/^(extra|ultra)bold$/, 800],
+    [/^(black|heavy)$/, 900]
+  ];
+  const hit = i < 0 ? void 0 : table.find(([re]) => re.test(w));
+  return { weight: hit ? hit[1] : null, italic };
+}
+var drawnWeight = (face, asked) => face !== null && face >= Math.round(asked / 100) * 100 ? face : asked;
+async function ownFamilies(context, page, groups) {
+  const out = /* @__PURE__ */ new Map();
+  if (!groups.size) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    const { root } = await s.send("DOM.getDocument", { depth: 0 });
+    const textsOf = async (p) => {
+      const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+      if (!nodeId) return [];
+      const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+      const texts = (node.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 8);
+      if (!texts.length) return [];
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
+      return nodeIds.map((id, i) => ({ nodeId: id, text: texts[i]?.nodeValue ?? "" }));
+    };
+    const known = /* @__PURE__ */ new Map();
+    await Promise.all([...groups].map(async ([key, { paths, words }]) => {
+      const all = (await Promise.all([...new Set(paths)].map(async (p) => {
+        const had = known.get(p) ?? textsOf(p).catch(() => []);
+        known.set(p, had);
+        return await had;
+      }))).flat(), worded = words ? all.filter((t) => /[\p{L}\p{N}]/u.test(t.text)) : [];
+      const texts = (worded.length ? worded : all).slice(0, 12);
+      const by = /* @__PURE__ */ new Map();
+      for (const fonts of await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])))) for (const f of fonts) {
+        const had = by.get(f.postScriptName);
+        if (had) had.glyphs += f.glyphCount;
+        else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
+      }
+      const faces = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs);
+      const best = words ? faces.find((f) => !/emoji/i.test(f.family)) : faces[0];
+      if (best) out.set(key, { family: best.family, face: best.face });
+    }));
+  } finally {
+    await s.detach().catch(() => void 0);
   }
   return out;
 }
@@ -764,6 +824,34 @@ function measureElements(input) {
     const first = owners[0];
     return first ? { owner: first, mixed } : null;
   };
+  const piecesOf = (el) => {
+    const out = [];
+    const walk = (e) => {
+      let k = 0;
+      for (const n of Array.from(e.childNodes)) {
+        if (n.nodeType === 3) {
+          if (n.nodeValue) out.push({ n, by: e });
+          continue;
+        }
+        if (n.nodeType !== 1) continue;
+        const c = e.children[k++];
+        if (!c) continue;
+        const tag = c.tagName.toLowerCase();
+        if (tag === "br") {
+          if (dt.visible(c) || c.getClientRects().length > 0) out.push({ n: null, by: e });
+          continue;
+        }
+        if (/^(svg|script|style|template|noscript|title)$/.test(tag) || controlText(c) !== null) continue;
+        const contents = getComputedStyle(c).getPropertyValue("display").trim() === "contents";
+        if (!contents && (c.getClientRects().length === 0 || Number(getComputedStyle(c).getPropertyValue("opacity")) === 0)) continue;
+        walk(c);
+      }
+    };
+    walk(el);
+    return out.filter((p) => p.n === null || /^(visible)?$/.test(getComputedStyle(p.by).getPropertyValue("visibility").trim()));
+  };
+  const wordsOf = (pieces, el) => dt.showSpaces(pieces.map((p) => p.n === null ? "\uFDD0" : dt.markSpaces(p.n.nodeValue || "", getComputedStyle(p.by))).join(""), getComputedStyle(el));
+  const flatWords = (t) => t.replace(/\s+/g, " ").trim().toLowerCase();
   const holderOf2 = (el, words) => {
     const flat = (t) => t.replace(/\s+/g, " ").trim().toLowerCase();
     const want = flat(words), kids = Array.from(el.children);
@@ -833,6 +921,10 @@ function measureElements(input) {
     }
     return grid;
   };
+  const mappedIds = input.mapped ? new Map(input.mapped.flatMap((t) => {
+    const e = dt.find(t.path);
+    return e ? [[e, t.nodeId]] : [];
+  })) : null;
   return input.items.map((item) => {
     const styles = {};
     const unmeasured = {};
@@ -854,28 +946,74 @@ function measureElements(input) {
     const rect = pageRect(el.getBoundingClientRect());
     const fr = input.frameRect;
     let typo = el, typoCs = cs;
+    let shownWords = null;
     let textBox = null, textBoxWhy = item.isPlaceholder ? "an input placeholder: its characters are not in the DOM (see placeholderText)" : "not a TEXT node";
-    if (item.isText && !item.isPlaceholder && controlText(el) !== null) textBoxWhy = `a form control (<${tag}>) draws its value itself: no Range reaches its characters`;
+    const partOf = (by, text) => {
+      const s = getComputedStyle(by), lines = /* @__PURE__ */ new Set();
+      for (let a = by; a; a = a.parentElement) {
+        const v = getComputedStyle(a), get = (k) => v.getPropertyValue(k).trim();
+        for (const l of get("text-decoration-line").split(" ")) if (l === "underline" || l === "line-through") lines.add(l);
+        if (a === el || /^inline-/.test(get("display"))) break;
+      }
+      const high = (e) => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(by), high(el));
+      return {
+        text,
+        path: dt.path(by),
+        letterSpacing: px(s.getPropertyValue("letter-spacing")) ?? 0,
+        ...Number.isFinite(line) ? { lineHeight: r2(line) } : {},
+        case: { uppercase: "upper", lowercase: "lower", capitalize: "title" }[s.getPropertyValue("text-transform").trim()] ?? "",
+        color: rgba(s.getPropertyValue("color")),
+        size: px(s.getPropertyValue("font-size")),
+        weight: parseFloat(s.getPropertyValue("font-weight")) || 400,
+        italic: /italic|oblique/.test(s.getPropertyValue("font-style")),
+        decoration: ["underline", "line-through"].filter((l) => lines.has(l)).join(" "),
+        family: s.getPropertyValue("font-family")
+      };
+    };
+    if (item.element) {
+      textBoxWhy = "one run of its element's text, read by the capture's walk";
+      styles.parts = [partOf(el, "")];
+    } else if (item.isText && !item.isPlaceholder && controlText(el) !== null) textBoxWhy = `a form control (<${tag}>) draws its value itself: no Range reaches its characters`;
     else if (item.isText && !item.isPlaceholder) {
       const own = textOwner(el);
       if (own) {
         typo = own.owner;
+        const shownFirst = item.whole ? piecesOf(el).find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
+        if (shownFirst) typo = shownFirst.by;
+        if (item.ownStyle) typo = el;
         typoCs = getComputedStyle(typo);
         res.textFrom = typo.tagName.toLowerCase();
         if (own.mixed) res.textFromMixed = true;
         if (controlText(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
-        let left = Infinity, right = -Infinity, words = "";
-        const collapse = (typoCs.getPropertyValue("white-space-collapse").trim() || typoCs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
-        const kept = /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
-        const letters = item.indentSpec === "ink" || item.indentSpec === void 0 && kept;
-        let decorated = false;
-        for (let e = typo; e && !decorated; e = e.parentElement) {
-          const s = getComputedStyle(e), get = (k) => s.getPropertyValue(k).trim();
-          decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
-          if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
+        const all = item.whole || item.words !== void 0 ? piecesOf(el) : [];
+        const whole = item.whole === true || own.mixed && item.words !== void 0 && flatWords(wordsOf(all, el)) === flatWords(item.words);
+        const pieces = controlText(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).filter((n) => n.nodeType === 3).map((n) => ({ n, by: typo }));
+        if (item.whole) {
+          shownWords = wordsOf(all, el);
+          styles.parts = all.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [partOf(p.by, p.n.nodeValue || "")] : []);
         }
-        const tails = (kept || item.indentSpec === "ink") && !decorated;
-        const lineOf = letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
+        let left = Infinity, right = -Infinity, words = "";
+        let first = null, last = null;
+        const styleOf = /* @__PURE__ */ new Map();
+        const readStyle = (by) => {
+          const known = styleOf.get(by);
+          if (known) return known;
+          const bs = getComputedStyle(by);
+          const collapse = (bs.getPropertyValue("white-space-collapse").trim() || bs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
+          const kept = /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
+          const letters = item.indentSpec === "ink" || item.indentSpec === void 0 && kept;
+          let decorated = false;
+          for (let e = by; e && !decorated; e = e.parentElement) {
+            const s = getComputedStyle(e), get = (k) => s.getPropertyValue(k).trim();
+            decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
+            if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
+          }
+          const tails = (kept || item.indentSpec === "ink") && !decorated;
+          const lineOf = letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
+          const read2 = { kept, letters, tails, lineOf };
+          styleOf.set(by, read2);
+          return read2;
+        };
         const starts = [];
         let unwrapped = !own.mixed, lineEnd = true;
         for (const n of Array.from(typo.childNodes)) {
@@ -887,17 +1025,19 @@ function measureElements(input) {
             else unwrapped = false;
           }
         }
-        for (const n of controlText(typo) === null ? Array.from(typo.childNodes) : []) {
+        for (const { n, by } of pieces) {
+          if (n === null) continue;
           const v = n.nodeValue || "";
-          if (n.nodeType !== 3 || !v.trim()) continue;
+          if (!v.trim()) continue;
+          const { letters, tails, lineOf } = readStyle(by);
           const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
           if (!indented) unwrapped = false;
-          const whole = document.createRange();
-          whole.selectNodeContents(n);
+          const whole2 = document.createRange();
+          whole2.selectNodeContents(n);
           const rowsOf = (r) => new Set(Array.from(r.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size;
-          const trim = indented || tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole) > v.split(/\r\n?|\n/).filter((l) => /[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(l)).length);
+          const trim = indented || tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole2) > v.split(/\r\n?|\n/).filter((l) => /[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(l)).length);
           for (const line of trim ? v.matchAll(lineOf) : [null]) {
-            const range = line ? document.createRange() : whole;
+            const range = line ? document.createRange() : whole2;
             const to = (from, end) => {
               range.setStart(n, from);
               range.setEnd(n, end);
@@ -922,8 +1062,14 @@ function measureElements(input) {
                 if (letters) x0 = l;
               }
             }
-            left = Math.min(left, x0);
-            right = Math.max(right, x1);
+            if (x0 < left) {
+              left = x0;
+              first = { by, text: v };
+            }
+            if (x1 > right) {
+              right = x1;
+              last = { by, text: v };
+            }
             if (line && indented) {
               const rest = item.indentSpec === "ink" ? 0 : /^[^\S\r\n]*/.exec(v.slice(line.index + line[0].length))?.[0].length ?? 0;
               to(Math.max(v.lastIndexOf("\n", line.index), v.lastIndexOf("\r", line.index)) + 1, line.index + line[0].length + rest);
@@ -933,19 +1079,63 @@ function measureElements(input) {
           }
           words += v;
         }
+        let top = null;
+        const heights = new Set(item.whole ? pieces.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : []).map((e) => {
+          const s = getComputedStyle(e), get = (k) => s.getPropertyValue(k).trim();
+          return [get("font-size"), get("font-family"), get("line-height"), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle(e, "::first-letter").getPropertyValue("font-size")].join();
+        }) : []);
+        const lead = heights.size === 1 && (!item.whole || getComputedStyle(el, "::first-letter").getPropertyValue("font-size") === cs.getPropertyValue("font-size")) ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
+        if (lead?.n) {
+          const range = document.createRange(), v = lead.n.nodeValue || "", at = v.search(/\S/);
+          range.setStart(lead.n, at);
+          range.setEnd(lead.n, at + 1);
+          const r = Array.from(range.getClientRects()).find((q) => q.width > 0), high = (e) => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(lead.by), high(el));
+          if (r) top = r.top + scrollY - (Number.isFinite(line) ? (line - r.height) / 2 : 0);
+        }
+        let cut = false;
+        if (item.whole && cs.getPropertyValue("text-overflow").trim().endsWith("ellipsis") && cs.getPropertyValue("overflow-x").trim() !== "visible" && el.scrollWidth > el.clientWidth && cs.getPropertyValue("direction").trim() !== "rtl") {
+          const edge = rect.x + el.clientLeft + el.clientWidth - (px(cs.getPropertyValue("padding-right")) ?? 0);
+          if (right > edge + 1 && left < edge) {
+            right = edge;
+            cut = true;
+          }
+        }
+        let room = 0;
+        if (item.whole) {
+          const inner = /* @__PURE__ */ new Set();
+          for (const p of pieces) for (let e = p.by; e && e !== el; e = e.parentElement) inner.add(e);
+          for (const e of inner) for (const k of ["margin-left", "border-left-width", "padding-left", "padding-right", "border-right-width", "margin-right"]) room += px(getComputedStyle(e).getPropertyValue(k)) ?? 0;
+        }
         if (Number.isFinite(left)) {
-          const tt = typoCs.getPropertyValue("text-transform").trim(), cased = (t) => tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t, chars = Array.from(cased(words.trim()));
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
           let ink;
           if (pen) {
-            pen.font = typoCs.getPropertyValue("font");
-            const bearing = (ch) => -(pen.measureText(ch).actualBoundingBoxLeft ?? 0);
-            const z = pen.measureText(chars[chars.length - 1] ?? ""), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            const bearings = (by, text) => {
+              const bs = getComputedStyle(by), tt = bs.getPropertyValue("text-transform").trim(), cased = (t) => tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t;
+              const inFont = (ch) => {
+                pen.font = bs.getPropertyValue("font");
+                return pen.measureText(ch);
+              };
+              return { chars: Array.from(cased(text.trim())), start: (ch) => -(inFont(Array.from(cased(ch))[0] ?? "").actualBoundingBoxLeft ?? 0), stop: (ch) => {
+                const z = inFont(ch);
+                return z.width - (z.actualBoundingBoxRight ?? z.width);
+              } };
+            };
+            const from = bearings(whole && first ? first.by : typo, whole && first ? first.text : words), to = whole && last ? bearings(last.by, last.text) : from;
+            const stop = to.stop(to.chars[to.chars.length - 1] ?? "");
             const edge = starts.filter((l) => l.x - left < 0.5).map((l) => l.ch);
-            const start = edge.length ? Math.min(...[...new Set(edge)].map((ch) => bearing(Array.from(cased(ch))[0] ?? ""))) : bearing(chars[0] ?? "");
+            const start = edge.length ? Math.min(...[...new Set(edge)].map(from.start)) : from.start(from.chars[0] ?? "");
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop) };
           }
-          textBox = { x: r2(left - fr.x), w: r2(right - left), ...ink ? { ink } : {}, ...unwrapped ? { unwrapped } : {} };
+          textBox = {
+            x: r2(left - fr.x),
+            w: r2(right - left),
+            ...ink ? { ink } : {},
+            ...unwrapped ? { unwrapped } : {},
+            ...room > 0 ? { room: r2(room) } : {},
+            ...top !== null ? { y: r2(top - fr.y) } : {},
+            ...cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}
+          };
         } else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
     }
@@ -1031,14 +1221,46 @@ function measureElements(input) {
       const dt2 = e.getAttribute("data-dt-node");
       return { backgroundColor: color, via, tag: e.tagName.toLowerCase(), depth, ...dt2 !== null ? { dt: dt2 } : {} };
     };
+    const shownBehind = () => {
+      const root = document.documentElement, body = document.body, colours = [];
+      const contained = (e) => /\b(paint|layout|strict|content)\b/.test(getComputedStyle(e).getPropertyValue("contain"));
+      const alpha = (c2) => {
+        const m = /^rgba\(([^)]*)\)$/.exec(c2);
+        return m ? Number((m[1] || "").split(/[\s,/]+/).filter(Boolean)[3] ?? 1) : 1;
+      };
+      const canvasBy = !transparentColour(paintOf(root).color) || paintOf(root).image || !body || contained(root) || contained(body) ? root : body;
+      let by = null, depth = 0, a = el === root ? el : dt.parent(el);
+      for (; a; a = dt.parent(a)) {
+        depth++;
+        const e = a === root ? canvasBy : a;
+        if (a === body && canvasBy === body) continue;
+        const p = paintOf(e);
+        if (p.image) return null;
+        if (transparentColour(p.color) || p.color === null) continue;
+        const r = pageRect(e.getBoundingClientRect());
+        if (a !== root && !(rect.x >= r.x - 1 && rect.y >= r.y - 1 && rect.x + rect.w <= r.x + r.w + 1 && rect.y + rect.h <= r.y + r.h + 1)) return null;
+        by ??= { e, depth };
+        colours.push(p.color);
+        if (alpha(p.color) === 1) break;
+      }
+      const set = getComputedStyle(root).getPropertyValue("color-scheme").trim(), scheme = set !== "" && set !== "normal" ? set : document.querySelector("meta[name=color-scheme]")?.getAttribute("content") ?? "";
+      const base = /\bdark\b/.test(scheme) && !/\blight\b/.test(scheme) ? "rgb(18, 18, 18)" : "rgb(255, 255, 255)";
+      if (!by) return { backgroundColor: base, via: "ancestor", tag: "html", depth: Math.max(1, depth) };
+      const lowest = colours[colours.length - 1];
+      if (colours.length === 1 && lowest !== void 0 && alpha(lowest) === 1) return painter(by.e, el === root ? "child" : "ancestor", by.depth, lowest);
+      const c = document.createElement("canvas"), pen = c.getContext("2d", { willReadFrequently: true });
+      if (!pen) return null;
+      c.width = 1;
+      c.height = 1;
+      for (const colour of [base, ...colours.reverse()]) {
+        pen.fillStyle = colour;
+        pen.fillRect(0, 0, 1, 1);
+      }
+      const d = pen.getImageData(0, 0, 1, 1).data;
+      return painter(by.e, el === root ? "child" : "ancestor", by.depth, `rgb(${d[0] ?? 0}, ${d[1] ?? 0}, ${d[2] ?? 0})`);
+    };
     const paintedBy = () => {
       const near = (a, b) => Math.abs(a - b) <= 1;
-      const contained = (e) => /\b(paint|layout|strict|content)\b/.test(getComputedStyle(e).getPropertyValue("contain"));
-      if (input.canvas && el === document.documentElement && document.body && !paintOf(el).image && !contained(el) && !contained(document.body)) {
-        const p = paintOf(document.body);
-        if (p.image) return null;
-        if (!transparentColour(p.color) && p.color !== null) return painter(document.body, "child", 1, p.color);
-      }
       let cur = el, depth = 0;
       for (; ; ) {
         const kids2 = Array.from(cur.children);
@@ -1118,7 +1340,7 @@ function measureElements(input) {
       const at = tag === "tr" ? y >= 0 ? { row: y, col: 0, rows: 1, cols: w } : void 0 : grid?.spans.get(el);
       if (!grid || !at || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb" || collapse && Array.from(table.querySelectorAll("col, colgroup")).some((c) => c.closest("table") === table && NAMES.some((n) => getComputedStyle(c).getPropertyValue(`border-${n}-style`).trim() !== "none")))
         return collapse || tag === "tr" ? NAMES.map(() => [{ dt: null, line: null }]) : none;
-      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e) => e.getAttribute("data-dt-node");
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e) => mappedIds ? mappedIds.get(e) ?? null : e.getAttribute("data-dt-node");
       const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
       const border = (e, side) => {
         const s = getComputedStyle(e), v = (k) => s.getPropertyValue(`border-${NAMES[side] ?? ""}-${k}`).trim();
@@ -1269,7 +1491,8 @@ function measureElements(input) {
           break;
         }
         case "lineHeight": {
-          const v = typoCs.getPropertyValue("line-height");
+          const own = typoCs.getPropertyValue("line-height"), around = cs.getPropertyValue("line-height");
+          const v = item.whole && typo !== el && own !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own) ? around : own;
           put(k, v === "normal" ? null : px(v), "line-height: normal \u2014 its pixel value depends on the font's metrics");
           break;
         }
@@ -1286,7 +1509,11 @@ function measureElements(input) {
         case "backgroundColor": {
           const bg = rgba(cs.getPropertyValue("background-color"));
           put(k, bg, "no computed background-color");
-          if (item.backgroundSpec && bg !== null && transparentColour(bg)) {
+          if (item.backgroundSpec && bg !== null && transparentColour(bg) && (input.canvas && el === document.documentElement || input.behind && item.path === input.framePath)) {
+            const behind = paintOf(el).image ? null : shownBehind();
+            if (behind !== null) styles.paintedBy = behind;
+            else put(k, null, "it paints no colour of its own, and what the page shows there is no one colour (a gradient, a picture, or a part of it only)");
+          } else if (item.backgroundSpec && bg !== null && transparentColour(bg)) {
             const pb = paintedBy();
             if (pb !== null) styles.paintedBy = pb;
           }
@@ -1409,7 +1636,7 @@ function measureElements(input) {
             put(k, null, item.isPlaceholder ? "an input placeholder: see placeholderText" : "not a TEXT node");
             break;
           }
-          const st = specText2(el);
+          const st = shownWords !== null ? { text: shownWords } : specText2(el);
           put(k, "text" in st ? st.text : null, "why" in st ? st.why : "");
           break;
         }
@@ -2577,6 +2804,1816 @@ async function registerPathEngine(selectors) {
 var byPath = (page, path18) => page.locator(pathEngine ? `${PATH_ENGINE}=${path18}` : path18);
 
 // design-to-code/probe-capture.ts
+function walkCapture(input) {
+  const dt = window.__dt;
+  const masks = dt.maskedText();
+  const pathOf = dt.paths();
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const pageRect = (r) => ({ x: r2(r.x + scrollX), y: r2(r.y + scrollY), w: r2(r.width), h: r2(r.height) });
+  const pxOrNull = (v) => {
+    const t = v.trim();
+    if (t === "normal" || t === "") return 0;
+    if (!/^-?[\d.]+px$/.test(t)) return null;
+    return r2(parseFloat(t));
+  };
+  const skipped = {};
+  const skip = (why) => {
+    skipped[why] = (skipped[why] || 0) + 1;
+  };
+  let count = 0;
+  const NO_BOX = /^(script|style|template|head|meta|link|title|noscript|base)$/;
+  const REPLACED = /^(img|svg|video|canvas|iframe|embed|object|input|select|textarea|button|picture|audio|math|meter|progress)$/;
+  const TEXT_FIELD = /^(text|search|email|url|tel|number|password)$/;
+  const assignedOf = (e) => e.tagName.toLowerCase() === "slot" && e.assignedNodes ? e.assignedNodes() : [];
+  const flatElsewhere = (e) => !!e.shadowRoot || assignedOf(e).length > 0;
+  const everything = (root2) => Array.from(root2.querySelectorAll("*")).flatMap((e) => e.shadowRoot ? [e, ...everything(e.shadowRoot)] : [e]);
+  const boxAround = (e) => {
+    let up = dt.parent(e);
+    while (up && getComputedStyle(up).getPropertyValue("display").trim() === "contents") up = dt.parent(up);
+    return up;
+  };
+  const floats = new Set(everything(document).filter((f) => {
+    const s = getComputedStyle(f), v = s.getPropertyValue("float").trim();
+    if (v === "" || v === "none" || s.getPropertyValue("display").trim() === "none") return false;
+    const up = boxAround(f);
+    return !up || !/(flex|grid)$/.test(getComputedStyle(up).getPropertyValue("display").trim());
+  }));
+  const inner = (n) => {
+    const all = Array.from(n.childNodes);
+    return floats.size ? all.filter((c) => c.nodeType !== 1 || !floats.has(c)) : all;
+  };
+  const floatsIn = (e) => floats.size ? Array.from(e.children).flatMap((c) => floats.has(c) ? [c] : floatsIn(c)) : [];
+  const inlineMemo = /* @__PURE__ */ new Map();
+  const isInline = (e) => {
+    const known2 = inlineMemo.get(e);
+    if (known2 !== void 0) return known2;
+    const tag = e.tagName.toLowerCase();
+    let ok2 = tag === "br" || tag === "wbr";
+    if (!ok2 && !REPLACED.test(tag) && !NO_BOX.test(tag) && !mapped(e) && !flatElsewhere(e)) {
+      const d = getComputedStyle(e).getPropertyValue("display").trim();
+      ok2 = (d === "inline" || d === "contents") && Array.from(e.children).every((c) => isInline(c));
+    }
+    inlineMemo.set(e, ok2);
+    return ok2;
+  };
+  const flows = (e) => {
+    if (isInline(e)) return true;
+    if (!floats.size || floats.has(e) || !e.children.length || REPLACED.test(e.tagName.toLowerCase()) || mapped(e) || flatElsewhere(e)) return false;
+    const s = getComputedStyle(e), d = s.getPropertyValue("display").trim();
+    if (d !== "contents" && (d !== "inline" || !transparent(s.getPropertyValue("background-color").trim()) || s.getPropertyValue("background-image").trim() !== "none" || s.getPropertyValue("border-top-style").trim() !== "none" || s.getPropertyValue("position").trim() !== "static")) return false;
+    return Array.from(e.children).every((c) => floats.has(c) || flows(c));
+  };
+  const linesOf = (rects) => {
+    const tops = [];
+    for (const r of Array.from(rects)) {
+      if (!(r.width > 0 && r.height > 0)) continue;
+      if (!tops.some((t) => Math.abs(t - r.top) < Math.max(2, r.height / 2))) tops.push(r.top);
+    }
+    return Math.max(1, tops.length);
+  };
+  const fades = (s) => s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0;
+  const startOf = (nodes, style, from, bare = false) => {
+    let on = !from, start = null;
+    const read2 = (n, shown, s) => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "";
+        let i = 0;
+        if (!on) {
+          if (!from || n !== from.node) return false;
+          on = true;
+          i = from.offset;
+        }
+        if (!shown) {
+          if (v.slice(i).trim()) start = null;
+          return false;
+        }
+        const { breaks, spaces } = dt.whiteSpace(s);
+        for (; i < v.length; i++) {
+          const c = v[i] || "", ink = c.trim() !== "";
+          if (ink || spaces && !bare && SPACE.test(c)) start = start || { node: n, offset: i };
+          else if (breaks && c === "\n") start = null;
+          if (ink) return true;
+        }
+        return false;
+      }
+      if (n.nodeType !== 1) return false;
+      const e = n, own = getComputedStyle(e);
+      if (e.tagName.toLowerCase() === "br") {
+        start = null;
+        return false;
+      }
+      if (own.getPropertyValue("display").trim() === "none") return false;
+      const shows2 = shown && !fades(own);
+      return inner(e).some((c) => read2(c, shows2 && (c.nodeType !== 3 || visible(own)), own));
+    };
+    return nodes.some((n) => read2(n, n.nodeType !== 3 || visible(style), style)) ? start : null;
+  };
+  const SPACE = /[ \t\u00a0]/;
+  const emptyLines = (nodes, style, range) => {
+    let on = false, done = false, ended = false, open = 0, empty = 0, last = null;
+    const ink = () => {
+      empty += open;
+      open = 0;
+      ended = false;
+    };
+    const lineBreak = () => {
+      if (ended) open++;
+      ended = true;
+    };
+    const walk = (n, s) => {
+      if (done) return;
+      if (n.nodeType === 3) {
+        const starts = n === range.startContainer, ends = n === range.endContainer, v = n.nodeValue || "";
+        if (starts) on = true;
+        if (on) {
+          const { breaks, spaces } = dt.whiteSpace(s);
+          const from = starts ? range.startOffset : 0, to = ends ? range.endOffset : v.length;
+          for (let i = to - 1; i >= from; i--) if (/[^\s\p{Default_Ignorable_Code_Point}]/u.test(v[i] || "")) {
+            last = { node: n, offset: i };
+            break;
+          }
+          const text = v.slice(from, to).replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+          (breaks ? text.split("\n") : [text]).forEach((line, i) => {
+            if (i > 0) lineBreak();
+            if (spaces ? line !== "" : /[^ \t\n\r\f]/.test(line)) ink();
+          });
+        }
+        if (ends) done = true;
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const e = n, own = getComputedStyle(e);
+      if (own.getPropertyValue("display").trim() === "none") return;
+      if (e.tagName.toLowerCase() === "br") {
+        if (on) lineBreak();
+        return;
+      }
+      for (const c of inner(e)) walk(c, own);
+    };
+    for (const n of nodes) walk(n, style);
+    return { empty, last };
+  };
+  const linesIn = (nodes, style, range, hyphened) => {
+    const lines = linesOf(rectsOf(nodes, range, hyphened));
+    if (/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim())) return lines;
+    const { empty, last } = emptyLines(nodes, style, range);
+    if (!empty || !last) return lines;
+    const letter = document.createRange();
+    const at = (node, offset) => {
+      letter.setStart(node, offset);
+      letter.setEnd(node, offset + 1);
+      return letter.getClientRects()[0];
+    };
+    const a = at(range.startContainer, range.startOffset), z = at(last.node, last.offset);
+    if (!a || !z) return lines;
+    const pitch = parseFloat(style.getPropertyValue("line-height")) || z.height;
+    return lines + Math.min(empty, Math.max(0, Math.round((z.top - a.top) / pitch) + 1 - lines));
+  };
+  const rectsOf = (nodes, range, hyphened = false) => {
+    if (hyphened) {
+      const letter = document.createRange();
+      letter.setStart(range.startContainer, range.startOffset);
+      letter.setEnd(range.startContainer, range.startOffset + 1);
+      const own = Array.from(letter.getClientRects()).pop();
+      return rectsOf(nodes, range).filter((r) => !own || r.bottom > (own.top + own.bottom) / 2);
+    }
+    const all = Array.from(range.getClientRects());
+    if (!nodes.some((n, i) => n.nodeType === 1 && floatsIn(n).length > 0 || i > 0 && floats.has(n.previousSibling))) return all;
+    const part = document.createRange(), out = [];
+    let on = false, done = false;
+    const read2 = (n) => {
+      if (done) return;
+      if (n.nodeType === 3) {
+        const starts = n === range.startContainer, ends = n === range.endContainer;
+        if (starts) on = true;
+        if (on) {
+          part.setStart(n, starts ? range.startOffset : 0);
+          part.setEnd(n, ends ? range.endOffset : (n.nodeValue || "").length);
+          out.push(...Array.from(part.getClientRects()));
+        }
+        if (ends) done = true;
+      } else if (n.nodeType === 1) for (const c of inner(n)) read2(c);
+    };
+    for (const n of nodes) read2(n);
+    return out.length ? out : all;
+  };
+  const endOf = (nodes, style, at) => {
+    let end = null;
+    const read2 = (n, shown) => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", length = (at && n === at.node ? v.slice(0, at.offset) : v).trimEnd().length;
+        if (shown && length) end = { node: n, offset: length };
+        return at !== null && n === at.node;
+      }
+      if (n.nodeType !== 1) return false;
+      const s = getComputedStyle(n);
+      if (s.getPropertyValue("display").trim() === "none") return false;
+      const own = shown && !fades(s);
+      return inner(n).some((c) => read2(c, own && (c.nodeType !== 3 || visible(s))));
+    };
+    nodes.some((n) => read2(n, n.nodeType !== 3 || visible(style)));
+    return end;
+  };
+  const rangeBox = (nodes, style, start, to = null, hyphened = false) => {
+    const first = nodes[0], last = nodes[nodes.length - 1];
+    if (!first || !last) return null;
+    const range = document.createRange();
+    range.setStartBefore(first);
+    range.setEndAfter(last);
+    if (start) range.setStart(start.node, start.offset);
+    const end = endOf(nodes, style, to) || to;
+    if (end) range.setEnd(end.node, end.offset);
+    let r = range.getBoundingClientRect();
+    if (floats.size) {
+      const own = rectsOf(nodes, range, hyphened).filter((b) => b.width > 0 && b.height > 0), x = Math.min(...own.map((b) => b.left)), y = Math.min(...own.map((b) => b.top));
+      const right = Math.max(...own.map((b) => b.right)), bottom = Math.max(...own.map((b) => b.bottom));
+      if (own.length) r = { x, y, left: x, top: y, right, bottom, width: right - x, height: bottom - y };
+    }
+    if (!(r.width > 0 && r.height > 0)) return null;
+    return { rect: pageRect(r), lines: linesIn(nodes, style, range, hyphened) };
+  };
+  const softWraps = (nodes, style, start) => {
+    const all = nodes.map((n) => n.textContent || "").join("");
+    if (all.length > 2e3) {
+      const canWrap = (s) => !/^pre$|nowrap/.test(s.getPropertyValue("white-space").trim());
+      const inside = nodes.flatMap((n) => n.nodeType === 1 ? [n, ...Array.from(n.querySelectorAll("*"))] : []);
+      return canWrap(style) || inside.some((e) => e.tagName.toLowerCase() === "slot" || canWrap(getComputedStyle(e)));
+    }
+    const bidi = style.getPropertyValue("direction").trim() === "rtl" || /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(all);
+    const range = document.createRange();
+    const end = endOf(nodes, style, null);
+    let last = null, seen = false, inText = !start;
+    const wraps = (n, s) => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", { breaks, spaces } = dt.whiteSpace(s);
+        for (let i = 0; i < v.length; i++) {
+          if (breaks && v[i] === "\n") last = null;
+          if (start && n === start.node && i >= start.offset) inText = true;
+          if (end && n === end.node && i >= end.offset) inText = false;
+          if (!(v[i] || "").trim() && !(inText && spaces && SPACE.test(v[i] || ""))) continue;
+          range.setStart(n, i);
+          range.setEnd(n, i + 1);
+          const r = range.getClientRects()[0];
+          if (!r || !(r.width > 0)) continue;
+          seen = true;
+          const p = last;
+          last = r;
+          if (!p || Math.abs(r.top - p.top) <= 0.5 && Math.abs(r.bottom - p.bottom) <= 0.5) continue;
+          if (bidi || r.bottom <= p.top || p.right - r.left > Math.min(r.width, p.width) / 2) return true;
+        }
+        return false;
+      }
+      if (n.nodeType !== 1) return false;
+      const e = n, tag = e.tagName.toLowerCase(), own = getComputedStyle(e);
+      if (own.getPropertyValue("display").trim() === "none") return false;
+      if (tag === "br") {
+        last = null;
+        return false;
+      }
+      if (tag === "slot") return true;
+      return inner(e).some((c) => wraps(c, own));
+    };
+    return nodes.some((n) => wraps(n, style)) || !seen;
+  };
+  const collapse = (s) => s.replace(/\s+/g, " ");
+  const visible = (s) => {
+    const v = s.getPropertyValue("visibility").trim();
+    return v !== "hidden" && v !== "collapse";
+  };
+  const drawnText = (nodes, style, start, to, measured = false) => {
+    let on = false, done = false;
+    const range = measured ? document.createRange() : null;
+    const tabs = (n, from, end, s) => {
+      const v = (n.nodeValue || "").slice(from, end), ctx = range && v.includes("	") && dt.whiteSpace(s).spaces ? document.createElement("canvas").getContext("2d") : null;
+      if (!range || !ctx) return dt.markSpaces(v, s);
+      ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => s.getPropertyValue(p)).join(" ");
+      const space = ctx.measureText(" ").width + px(s, "letter-spacing") + px(s, "word-spacing");
+      return dt.markSpaces(v.replace(/\t/g, (_tab, at) => {
+        range.setStart(n, from + at);
+        range.setEnd(n, from + at + 1);
+        const r = range.getClientRects()[0];
+        return r && space > 0 ? " ".repeat(Math.max(1, Math.round(r.width / space))) : "	";
+      }), s);
+    };
+    const chars = (n, shown, s) => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", from = n === start.node ? start.offset : 0;
+        if (n === start.node) on = true;
+        const live = on && !done;
+        if (to && n === to.node) done = true;
+        return live && shown ? tabs(n, from, to && n === to.node ? to.offset : v.length, s) : "";
+      }
+      if (n.nodeType !== 1) return "";
+      const el = n, own = getComputedStyle(el);
+      const shows2 = shown && !fades(own);
+      if (el.tagName.toLowerCase() === "br") return shows2 && visible(own) && on && !done ? "\uFDD0" : "";
+      return inner(el).map((c) => chars(c, shows2 && (c.nodeType !== 3 || visible(own)), own)).join("");
+    };
+    return dt.showSpaces(collapse(nodes.map((n) => chars(n, n.nodeType !== 3 || visible(style), style)).join("")), style);
+  };
+  const hidesSome = (e) => Array.from(e.querySelectorAll("*")).some((c) => {
+    const s = getComputedStyle(c);
+    return s.getPropertyValue("display").trim() === "none" || parseFloat(s.getPropertyValue("opacity")) === 0 || !visible(s);
+  });
+  const transparent = (c) => c === "transparent" || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(c) || /\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
+  const drawsShadow = (v) => {
+    const t = v.trim();
+    if (!t || t === "none") return false;
+    return listOf(t).some((p) => !/rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(p) && !/transparent/.test(p));
+  };
+  const pseudoContent = (e, which) => {
+    const c = getComputedStyle(e, which).getPropertyValue("content").trim();
+    return c !== "" && c !== "none" && c !== "normal";
+  };
+  const listOf = (v) => {
+    const parts = [];
+    let depth = 0, quote = "", cur = "";
+    for (const ch of v) {
+      if (quote) {
+        if (ch === quote) quote = "";
+      } else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "(") depth++;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+      if (ch === "," && depth === 0 && !quote) {
+        parts.push(cur.trim());
+        cur = "";
+      } else cur += ch;
+    }
+    parts.push(cur.trim());
+    return parts;
+  };
+  const backgroundsOf = (image, size, repeat) => {
+    const sizes = listOf(size), repeats = listOf(repeat);
+    return listOf(image).flatMap((layer, i) => {
+      const m = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)$/.exec(layer);
+      const url = m ? m[1] || m[2] || m[3] || "" : "";
+      return url ? [{ url, size: sizes[i % sizes.length] || "auto", repeat: repeats[i % repeats.length] || "repeat" }] : [];
+    });
+  };
+  const tracks = (v) => {
+    const t = v.replace(/\[[^\]]*\]/g, " ").trim();
+    if (!t || t === "none") return [];
+    return t.split(/\s+/).map((x) => /^-?[\d.]+px$/.test(x) ? r2(parseFloat(x)) : NaN).filter((n) => Number.isFinite(n));
+  };
+  const stylesOf = (owner, nodes, style, start, to, text) => {
+    if (!nodes.some((n) => n.nodeType === 1 && !/^w?br$/i.test(n.tagName))) return {};
+    const get = (s, p) => s.getPropertyValue(p).trim();
+    const height = (s) => pxOrNull(get(s, "line-height") === "normal" ? "" : get(s, "line-height")) || null;
+    const strut = height(style), size = parseFloat(get(style, "font-size"));
+    const lines = (s, around) => ["underline", "line-through"].filter((l) => around.includes(l) || get(s, "text-decoration-line").split(" ").includes(l));
+    const none = lines(style, []);
+    const fontOf = (s, deco) => {
+      const own = height(s);
+      return {
+        paths: [],
+        face: ["font-family", "font-weight", "font-style"].some((p) => get(s, p) !== get(style, p)),
+        family: get(s, "font-family"),
+        size: parseFloat(get(s, "font-size")),
+        weight: parseFloat(get(s, "font-weight")),
+        style: get(s, "font-style"),
+        lineHeight: strut === null ? null : Math.max(strut, own || 0),
+        letterSpacing: parseFloat(get(s, "letter-spacing")) || 0,
+        color: get(s, "color"),
+        transform: get(s, "text-transform"),
+        decoration: deco.join(" ")
+      };
+    };
+    const fonts = [], ownPaths = [], known2 = /* @__PURE__ */ new Map([[JSON.stringify(fontOf(style, none)), -1]]);
+    let all = "", on = !start, done = false, lost = false;
+    const stretches = [];
+    const offset = (s, sameSize) => {
+      const v = get(s, "vertical-align"), shift = (p) => Math.abs(parseFloat(get(s, p)) || 0) > 0;
+      return /^(sub|super|middle)$/.test(v) || /^(text-)?(top|bottom)$/.test(v) && !sameSize || /^-?[\d.]/.test(v) && parseFloat(v) !== 0 || get(s, "position") === "relative" && ["top", "right", "bottom", "left"].some(shift);
+    };
+    const read2 = (n, d, shown) => {
+      if (done) return;
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", from = start && n === start.node ? start.offset : 0;
+        if (start && n === start.node) on = true;
+        if (!on) return;
+        if (to && n === to.node) done = true;
+        if (!shown) return;
+        all += v.slice(from, to && n === to.node ? to.offset : v.length);
+        stretches.push({ ...d, end: all.length, node: n, from });
+        if (v.trim() && (d.moved || d.odd)) lost = true;
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const c = n, own = getComputedStyle(c);
+      if (c.tagName.toLowerCase() === "br") {
+        if (on) {
+          all += "\n";
+          stretches.push({ ...d, end: all.length, node: null, from: 0 });
+        }
+        return;
+      }
+      const under = lines(own, d.deco), f = fontOf(own, under), key = JSON.stringify(f);
+      let at = known2.get(key);
+      if (at === void 0) {
+        at = fonts.length;
+        fonts.push(f);
+        known2.set(key, at);
+      }
+      const shows2 = shown && !fades(own);
+      const now = {
+        font: at,
+        e: c,
+        deco: under,
+        moved: d.moved || offset(own, f.size === parseFloat(get(getComputedStyle(d.e), "font-size")) && own.getPropertyValue("line-height") === getComputedStyle(d.e).getPropertyValue("line-height")),
+        odd: d.odd || /overline/.test(get(own, "text-decoration-line")) || /text/.test(get(own, "background-clip") + get(own, "-webkit-background-clip"))
+      };
+      for (const k2 of inner(c)) read2(k2, now, shows2 && (k2.nodeType !== 3 || visible(own)));
+    };
+    for (const n of nodes) read2(n, { font: -1, e: owner, deco: none, moved: false, odd: false }, n.nodeType !== 3 || visible(style));
+    if (!fonts.length) return lost ? { mixed: true } : {};
+    const parts = [];
+    const blank = (c) => c !== void 0 && c.trim() === "";
+    let j = 0, k = 0, font = -1, seen = null;
+    const next = () => {
+      while ((stretches[k] || { end: Infinity }).end <= j) k++;
+      const st = stretches[k], f = st && fonts[st.font], paths = f ? f.paths : ownPaths;
+      if (st && st.node && st !== seen && !blank(all[j])) {
+        seen = st;
+        if (paths.length < 8) {
+          const p = pathOf(st.e);
+          if (!paths.includes(p)) paths.push(p);
+        }
+      }
+      j++;
+      return st ? st.font : -1;
+    };
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i] || "";
+      if (!blank(c)) {
+        while (blank(all[j])) j++;
+        if (all[j] !== c) return { mixed: true };
+        font = next();
+      } else if (c === "\n") {
+        let b = j;
+        while (blank(all[b]) && all[b] !== "\n") b++;
+        if (all[b] === "\n") {
+          j = b;
+          font = next();
+        }
+      } else if (blank(all[j])) font = next();
+      const last = parts[parts.length - 1];
+      if (last && last.font === font) last.text += c;
+      else parts.push({ text: c, font });
+    }
+    if (all.slice(j).trim()) return { mixed: true };
+    const drawn = (f) => f >= 0 && (fonts[f] || { paths: [] }).paths.length > 0;
+    lost = lost || parts.some((p) => p.font >= 0 && !drawn(p.font) && (fonts[p.font] || { decoration: "" }).decoration !== none.join(" "));
+    const used = fonts.filter((f) => f.paths.length > 0);
+    const mixed = lost ? { mixed: true } : {};
+    if (!used.length) return mixed;
+    const out = { parts: [], fonts: used, own: ownPaths };
+    for (const p of parts) {
+      const f = fonts[p.font], own = f && drawn(p.font) ? { font: used.indexOf(f) } : {}, last = out.parts[out.parts.length - 1];
+      if (last && last.font === own.font) last.text += p.text;
+      else out.parts.push({ text: p.text, ...own });
+    }
+    if (used.some((f) => f.size !== size || f.lineHeight !== strut)) {
+      const range = document.createRange();
+      const boxes = [];
+      let begin = 0;
+      for (const st of stretches) {
+        const v = all.slice(begin, st.end), ink = v.trimEnd();
+        begin = st.end;
+        if (!st.node || !ink) continue;
+        range.setStart(st.node, st.from + v.length - v.trimStart().length);
+        range.setEnd(st.node, st.from + ink.length);
+        const f = fonts[st.font];
+        for (const r of Array.from(range.getClientRects())) if (r.width > 0 && r.height > 0) boxes.push({ r, lh: f ? f.lineHeight : strut, moved: st.moved });
+      }
+      const still = boxes.filter((b) => !b.moved), baseline = (r) => r.top + 0.8 * r.height;
+      let top = Infinity, bottom = -Infinity;
+      for (const { r, lh, moved } of boxes) {
+        const on2 = moved ? still.filter((b) => b.r.top < r.bottom && b.r.bottom > r.top).sort((a, b) => Math.abs(baseline(a.r) - baseline(r)) - Math.abs(baseline(b.r) - baseline(r)))[0] : void 0;
+        if (moved && !on2 && still.length) continue;
+        const start2 = on2 ? baseline(on2.r) - 0.8 * r.height : r.top, more = lh === null ? 0 : (lh - r.height) / 2;
+        top = Math.min(top, start2 - more);
+        bottom = Math.max(bottom, start2 + r.height + more);
+      }
+      if (bottom > top) out.box = { y: r2(top + scrollY), h: r2(bottom - top) };
+    }
+    return { styles: out, ...mixed };
+  };
+  const paintsInline = (e) => Array.from(e.querySelectorAll("*")).some((c) => {
+    const s = getComputedStyle(c);
+    const bg = s.getPropertyValue("background-color").trim();
+    return bg !== "" && !transparent(bg) || s.getPropertyValue("border-top-style").trim() !== "none" && parseFloat(s.getPropertyValue("border-top-width")) > 0;
+  });
+  const known = new Set(input.components || []);
+  const getK = (o, k) => typeof o === "object" && o !== null || typeof o === "function" ? Reflect.get(o, k) : void 0;
+  const nameOf = (t, depth) => {
+    if (depth > 4 || !t || typeof t !== "object" && typeof t !== "function") return null;
+    const d = getK(t, "displayName");
+    if (typeof d === "string" && d) return d;
+    if (typeof t === "function") {
+      const n = getK(t, "name");
+      return typeof n === "string" && n ? n : null;
+    }
+    return nameOf(getK(t, "render"), depth + 1) || nameOf(getK(t, "type"), depth + 1);
+  };
+  const plainProps = (o) => {
+    const out = [];
+    if (!o || typeof o !== "object" || Array.isArray(o)) return out;
+    for (const k of Object.keys(o)) {
+      const v = getK(o, k);
+      if (typeof v === "string" || typeof v === "number" && Number.isFinite(v) || typeof v === "boolean") out.push([k, v]);
+    }
+    return out;
+  };
+  const slotProps = (o) => {
+    const out = [];
+    if (!o || typeof o !== "object" || Array.isArray(o)) return out;
+    for (const k of Object.keys(o)) {
+      const v = getK(o, k);
+      if (!v || typeof v !== "object" || Array.isArray(v) || getK(v, "$$typeof") === void 0) continue;
+      const n = nameOf(getK(v, "type"), 0);
+      if (n) out.push([k, n]);
+    }
+    return out;
+  };
+  const identityMemo = /* @__PURE__ */ new Map();
+  const identityOf = (e) => {
+    const seen = identityMemo.get(e);
+    if (seen !== void 0) return seen;
+    const id = readIdentity(e);
+    identityMemo.set(e, id);
+    return id;
+  };
+  const mapped = (e) => input.identity === true && identityOf(e).hit !== null;
+  const readIdentity = (e) => {
+    const dc = (e.getAttribute("data-component") || "").trim();
+    if (dc) {
+      let props = [];
+      const raw = e.getAttribute("data-props");
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          props = plainProps(parsed);
+        } catch {
+          props = [];
+        }
+      }
+      return known.has(dc) ? { hit: { name: dc, props, slots: props.filter((p) => typeof p[1] === "string") }, codeName: null } : { hit: null, codeName: dc };
+    }
+    const fk = Object.keys(e).find((k) => k.indexOf("__reactFiber$") === 0);
+    if (!fk) return { hit: null, codeName: null };
+    const composites = [];
+    let cur = getK(e, fk);
+    for (let p = getK(cur, "return"), n = 0; p && getK(p, "child") === cur && !getK(cur, "sibling") && n < 50; cur = p, p = getK(p, "return"), n++) {
+      const tag = getK(p, "tag");
+      if (tag === 3 || tag === 5 || tag === 6 || tag === 26 || tag === 27) break;
+      if (tag === 0 || tag === 1 || tag === 11 || tag === 14 || tag === 15) composites.push(p);
+    }
+    let outer = null;
+    for (const f of composites.reverse()) {
+      const name = nameOf(getK(f, "type"), 0);
+      if (!name) continue;
+      if (outer === null) outer = name;
+      if (known.has(name)) {
+        const mp = getK(f, "memoizedProps");
+        return { hit: { name, props: plainProps(mp), slots: slotProps(mp) }, codeName: null };
+      }
+    }
+    return { hit: null, codeName: outer };
+  };
+  let hiddenHere = null;
+  const hiddenFields = () => {
+    if (hiddenHere) return hiddenHere;
+    const out = [];
+    const look = (root2) => {
+      for (const f of Array.from(root2.querySelectorAll("*"))) {
+        if (f.shadowRoot) look(f.shadowRoot);
+        if (!/^(input|textarea)$/i.test(f.tagName) || !f.value) continue;
+        const drawn = dt.asDrawn(f, f.value, getComputedStyle(f));
+        if (drawn !== f.value) out.push({ field: f, secret: f.value, drawn });
+      }
+    };
+    look(document);
+    const whole = /* @__PURE__ */ new Map();
+    for (const m of masks) {
+      out.push({ field: m.of, secret: m.secret.trim(), drawn: Array.from(m.drawn).slice(0, Array.from(m.secret.trim()).length).join("") });
+      for (let e = m.of; e && !/^(none|)$/.test(getComputedStyle(e).getPropertyValue("-webkit-text-security").trim()); e = e.parentElement) {
+        const w = whole.get(e) || { field: e, secret: "", drawn: "" };
+        whole.set(e, { field: e, secret: w.secret + m.secret, drawn: w.drawn + m.drawn });
+      }
+    }
+    for (const w of whole.values()) if (w.secret.length <= 500) out.push(w);
+    return hiddenHere = out.sort((x, y) => y.secret.length - x.secret.length);
+  };
+  const unhide = (e) => {
+    const inside = (h) => dt.within(h.field, e);
+    const hidden = hiddenFields().filter((h) => h.secret.length > 3 || inside(h));
+    if (!hidden.length) return (v) => v;
+    const own = hidden.filter(inside), types = new Set(hidden.map((h) => h.field.type || ""));
+    const shows2 = own.some((h) => h.field.tagName.toLowerCase() === "textarea") ? "" : collapse(dt.shownText(e));
+    return (v, name) => {
+      if (name === "type" && types.has(v)) return v;
+      const whole = hidden.find((h) => h.secret === v);
+      if (whole) return whole.drawn;
+      if (v.trim() && shows2.includes(collapse(v).trim())) return v;
+      return hidden.reduce((s, h) => h.secret.length <= 3 ? s : own.includes(h) ? s.split(h.secret).join(h.drawn) : s.split(h.secret).reduce((left, right) => left + (/[\p{L}\p{N}]$/u.test(left) || /^[\p{L}\p{N}]/u.test(right) ? h.secret : h.drawn) + right), v);
+    };
+  };
+  const shownHit = (e, hit) => {
+    const clean = unhide(e);
+    return {
+      name: hit.name,
+      props: hit.props.map(([k, v]) => {
+        const s = String(v), c = typeof v === "boolean" ? s : clean(s, k);
+        return [k, c === s ? v : c];
+      }),
+      text: clean(childrenText(e)),
+      slots: hit.slots.map(([k, v]) => [k, clean(v)])
+    };
+  };
+  const childrenText = (e) => collapse(dt.shownText(e)).trim();
+  const rootEl = input.root ? document.querySelector(input.root) : document.body;
+  const htmlPath = pathOf(document.documentElement);
+  const bodyPath = document.body ? pathOf(document.body) : null;
+  const de = document.documentElement;
+  const doc = { w: r2(Math.max(de.scrollWidth, de.clientWidth)), h: r2(Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight)) };
+  if (!rootEl) return { root: null, missing: input.root ? "no element matches " + input.root : "the document has no <body>", doc, elements: 0, skipped, htmlPath, bodyPath };
+  if (input.root && !dt.visible(rootEl, { sized: true })) return { root: null, missing: input.root + " matches an element that is not visible (no box, display none, or visibility hidden)", doc, elements: 0, skipped, htmlPath, bodyPath };
+  const rootBox = input.root ? pageRect(rootEl.getBoundingClientRect()) : { x: 0, y: 0, w: doc.w, h: doc.h };
+  const listBox = (e) => e.tagName.toLowerCase() === "select" && (e.multiple === true || (e.size ?? 0) > 1);
+  const listBoxOf = (e) => {
+    const s = e.closest("select");
+    return s && listBox(s) ? s : null;
+  };
+  const groupLabel = (e, cs, into) => {
+    const text = dt.asDrawn(e, (e.getAttribute("label") || "").replace(/\s+/g, " ").trim(), cs);
+    if (!text) return;
+    const r = e.getBoundingClientRect(), first = Array.from(e.children).find((c) => c.getClientRects().length > 0);
+    const side = (p) => (parseFloat(cs.getPropertyValue(`border-${p}-width`)) || 0) + (parseFloat(cs.getPropertyValue("padding-" + p)) || 0);
+    const top = r.top + side("top"), left = r.left + side("left") + 2, right = r.right - side("right") - 2;
+    const h = (first ? first.getBoundingClientRect().top : r.bottom - side("bottom")) - top - 1, ctx = document.createElement("canvas").getContext("2d");
+    if (!(h > 1) || !ctx) return;
+    ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
+    const w = ctx.measureText(text).width, align = cs.getPropertyValue("text-align").trim(), rtl = cs.getPropertyValue("direction").trim() === "rtl";
+    const x = w >= right - left ? rtl ? right - w : left : /center/.test(align) ? (left + right - w) / 2 : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? right - w : left;
+    count++;
+    if (count > input.maxElements) return;
+    into.push({ kind: "run", text, rect: { x: r2(x + scrollX), y: r2(top + scrollY), w: r2(w), h: r2(h) }, lines: 1, unwrapped: true });
+  };
+  const element = (e, cs) => {
+    const tag = e.tagName.toLowerCase();
+    const get = (p) => cs.getPropertyValue(p).trim();
+    const alignment = (p) => get(p).replace(/\bflow-(start|end)$/, "flex-$1");
+    const display = get("display");
+    const ov = get("overflow-x") + " " + get("overflow-y");
+    let media = null;
+    if (tag === "img" || tag === "svg" || tag === "canvas" || tag === "video" || tag === "iframe") media = tag;
+    else if (tag === "embed" || tag === "object") media = "iframe";
+    else if (tag === "input" && !TEXT_FIELD.test((e.type || "text").toLowerCase()) && !/^(button|submit|reset)$/.test((e.type || "").toLowerCase())) media = "control";
+    else if (tag === "meter" || tag === "progress") media = "control";
+    let control = null, ownLabel = false, arrow = "";
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      const c = dt.controlText(e), type = tag === "input" ? (e.type || "text").toLowerCase() : "";
+      const own = type === "password" ? e.value ?? "" : c !== null && "text" in c ? c.text : "";
+      const shows2 = dt.asDrawn(e, own, cs);
+      ownLabel = /^(submit|reset)$/.test(type) && !e.hasAttribute("value") && own === "";
+      const lines = tag === "textarea", hint = getComputedStyle(e, "::placeholder"), of = (p) => hint.getPropertyValue(p).trim();
+      const unwrapped = lines && (/^(pre|nowrap)$/.test(get("white-space")) || get("text-wrap-mode") === "nowrap" || (e.getAttribute("wrap") ?? "").toLowerCase() === "off") ? { unwrapped: true } : {};
+      if (shows2.trim()) {
+        if (!transparent(get("color"))) control = { text: /^(button|submit|reset)$/.test(type) && !dt.whiteSpace(cs).spaces ? collapse(shows2) : shows2, placeholder: false, multiline: lines, ...unwrapped };
+      } else if (own === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0 && of("visibility") !== "hidden") {
+        const faded = parseFloat(of("opacity"));
+        control = {
+          text: dt.asDrawn(e, lines ? e.getAttribute("placeholder") || "" : (e.getAttribute("placeholder") || "").replace(/[\r\n]+/g, ""), hint),
+          placeholder: true,
+          multiline: lines,
+          ...unwrapped,
+          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1 }
+        };
+      }
+      if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
+        const r = e.getBoundingClientRect(), sides = ["top", "right", "bottom", "left"];
+        arrow = [r2(r.width), r2(r.height), e.currentCSSZoom || 1, ...["appearance", "direction", "writing-mode", "font-size", "background-color", "background-image", "transform"].map(get), ...sides.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`, `padding-${s}`].map(get))].join("|");
+      }
+      if (tag === "textarea" && get("resize") !== "none") {
+        const r = e.getBoundingClientRect();
+        arrow = ["resize", r2(r.width % 1), r2(r.height % 1), Math.min(60, Math.floor(r.width)), Math.min(60, Math.floor(r.height)), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
+      }
+    } else if (tag === "option" && listBoxOf(e)) {
+      const label = dt.asDrawn(e, e.label ?? e.text ?? "", cs);
+      if (label.trim()) control = { text: label, placeholder: false, multiline: false };
+    }
+    const dropped = [];
+    if (drawsShadow(get("box-shadow"))) dropped.push("shadow");
+    const bgImage = get("background-image");
+    if (/gradient\(/.test(bgImage)) dropped.push("gradient");
+    if (!media && (pseudoContent(e, "::before") || pseudoContent(e, "::after"))) dropped.push("pseudo-element");
+    if (get("transform") !== "none" && get("transform") !== "") dropped.push("transform");
+    if (get("filter") !== "none" && get("filter") !== "" || get("backdrop-filter") !== "none" && get("backdrop-filter") !== "") dropped.push("filter");
+    const above = e.parentElement ? getComputedStyle(e.parentElement) : null, starts = (p) => !above || above.getPropertyValue(p).trim() !== get(p);
+    if (!/^(none|)$/.test(get("text-shadow")) && starts("text-shadow")) dropped.push("text-shadow");
+    if (parseFloat(get("-webkit-text-stroke-width")) > 0 && starts("-webkit-text-stroke-width")) dropped.push("text-stroke");
+    if (!/^(none|)$/.test(get("clip-path")) || !/^(none|)$/.test(get("mask-image"))) dropped.push("clip-path");
+    if (!/^(normal|)$/.test(get("mix-blend-mode"))) dropped.push("blend-mode");
+    if (!/^(none|)$/.test(get("border-image-source"))) dropped.push("border-image");
+    if (/overline/.test(get("text-decoration-line"))) dropped.push("overline");
+    const edges = ["top", "right", "bottom", "left"].filter((s) => parseFloat(get(`border-${s}-width`)) > 0 && !/^(none|hidden)$/.test(get(`border-${s}-style`)) && !transparent(get(`border-${s}-color`)));
+    const approximated = [
+      .../^(input|textarea|select)$/.test(tag) && !media && /^(vertical|sideways)/.test(get("writing-mode")) ? ["writing-mode"] : [],
+      ...edges.some((s) => get(`border-${s}-style`) !== "solid") ? ["border-style"] : [],
+      ...new Set(edges.map((s) => get(`border-${s}-color`))).size > 1 ? ["border-colors"] : [],
+      ...tag === "textarea" && parseFloat(get("text-indent")) !== 0 ? ["text-indent"] : [],
+      ...tag === "fieldset" && edges.length && Array.from(e.children).some((c) => c.tagName.toLowerCase() === "legend" && c.getClientRects().length > 0) ? ["fieldset-legend"] : []
+    ];
+    const z = parseInt(get("z-index"), 10);
+    const lifted = parseFloat(get("opacity")) < 1 || get("isolation") === "isolate" || ["transform", "translate", "scale", "rotate", "filter", "backdrop-filter", "perspective", "clip-path", "mask-image"].some((p) => !/^(none|)$/.test(get(p))) || !/^(normal|)$/.test(get("mix-blend-mode")) || /transform|opacity|filter|perspective/.test(get("will-change")) || /paint|layout|strict|content/.test(get("contain"));
+    const alt = tag === "img" ? (e.getAttribute("alt") || "").trim() : "";
+    return {
+      kind: "el",
+      path: pathOf(e),
+      tag,
+      name: alt ? alt.slice(0, 60) : e.id ? tag + "#" + e.id.slice(0, 40) : tag,
+      rect: pageRect(e.getBoundingClientRect()),
+      display,
+      position: get("position"),
+      zIndex: Number.isFinite(z) ? z : 0,
+      ...floats.has(e) ? { float: true } : {},
+      ...lifted ? { lifted: true } : {},
+      flexDirection: get("flex-direction"),
+      flexWrap: get("flex-wrap"),
+      justifyContent: alignment("justify-content"),
+      alignItems: alignment("align-items"),
+      alignSelf: alignment("align-self"),
+      flexGrow: parseFloat(get("flex-grow")) || 0,
+      order: parseInt(get("order"), 10) || 0,
+      gridColumns: /grid/.test(display) ? tracks(get("grid-template-columns")) : [],
+      gridRows: /grid/.test(display) ? tracks(get("grid-template-rows")) : [],
+      gridPlaced: !/^auto( \/ auto)?$/.test(get("grid-column")) || !/^auto( \/ auto)?$/.test(get("grid-row")),
+      rowGap: pxOrNull(get("row-gap")),
+      columnGap: pxOrNull(get("column-gap")),
+      clip: /hidden|clip|auto|scroll/.test(ov) && tag !== "html" && tag !== "body",
+      objectFit: get("object-fit"),
+      backgroundImages: backgroundsOf(bgImage, get("background-size"), get("background-repeat")),
+      fontStyle: get("font-style"),
+      textAlign: get("text-align"),
+      textDecoration: get("text-decoration-line"),
+      direction: get("direction"),
+      text: null,
+      control,
+      ...ownLabel ? { ownLabel: true } : {},
+      ...arrow ? { arrow } : {},
+      media,
+      src: tag === "img" ? e.currentSrc || e.src || null : tag === "video" ? e.getAttribute("poster") : null,
+      dropped,
+      ...approximated.length ? { approximated } : {},
+      children: []
+    };
+  };
+  const skipsContent = (e) => {
+    const s = getComputedStyle(e);
+    return s.getPropertyValue("content-visibility").trim() === "hidden" && s.getPropertyValue("display").trim() !== "inline";
+  };
+  const closed = (e) => e.tagName.toLowerCase() === "details" && e.open === false;
+  const escaping = (box, from) => Array.from(from.children).flatMap((c) => {
+    const s = getComputedStyle(c);
+    const d = s.getPropertyValue("display").trim();
+    if (d === "none" || d !== "contents" && parseFloat(s.getPropertyValue("opacity")) === 0) return [];
+    const pos = s.getPropertyValue("position").trim();
+    let out = false;
+    if (pos === "absolute") out = !!c.offsetParent && c.offsetParent !== box && !box.contains(c.offsetParent);
+    else if (pos === "fixed") {
+      out = true;
+      for (let p = c.parentElement; p; p = p === box ? null : p.parentElement) if (getComputedStyle(p).getPropertyValue("transform").trim() !== "none") out = false;
+    }
+    if (!out && skipsContent(c)) return [];
+    if (!out && closed(c)) return escaping(box, { children: Array.from(c.children).filter((x) => x.tagName.toLowerCase() === "summary").slice(0, 1) });
+    return out ? [c] : [...escaping(box, c), ...c.shadowRoot ? escaping(box, c.shadowRoot) : []];
+  });
+  const cutAfter = (e) => {
+    const s = getComputedStyle(e);
+    const clamp2 = parseInt(s.getPropertyValue("-webkit-line-clamp"), 10);
+    if (clamp2 > 0 && s.getPropertyValue("overflow-y").trim() !== "visible" && e.scrollHeight > e.clientHeight + 1) return clamp2;
+    return s.getPropertyValue("text-overflow").trim() === "ellipsis" && s.getPropertyValue("overflow-x").trim() !== "visible" && e.scrollWidth > e.clientWidth ? 1 : null;
+  };
+  const px = (s, p) => parseFloat(s.getPropertyValue(p)) || 0;
+  const SYMBOLS = { disc: "\u2022", circle: "\u25E6", square: "\u25AA", "disclosure-closed": "\u25B8", "disclosure-open": "\u25BE" };
+  const ordinal = (e) => {
+    const list = e.parentElement;
+    if (!list) return 1;
+    const items = Array.from(list.children).filter((c) => getComputedStyle(c).getPropertyValue("display").trim().indexOf("list-item") >= 0);
+    const whole = (v) => {
+      const n2 = parseInt(v || "", 10);
+      return Number.isFinite(n2) ? n2 : null;
+    };
+    const down = list.hasAttribute("reversed");
+    let n = whole(list.getAttribute("start")) ?? (down ? items.length : 1);
+    for (const it of items) {
+      n = whole(it.getAttribute("value")) ?? n;
+      if (it === e) return n;
+      n += down ? -1 : 1;
+    }
+    return n;
+  };
+  const letters = (n) => {
+    let out = "";
+    for (let k = n; k > 0; k = Math.floor((k - 1) / 26)) out = String.fromCharCode(97 + (k - 1) % 26) + out;
+    return out;
+  };
+  const roman = (n) => {
+    const table = [[1e3, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"], [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]];
+    let out = "", k = n;
+    for (const [v, r] of table) while (k >= v) {
+      out += r;
+      k -= v;
+    }
+    return out;
+  };
+  const markerOf = (e, cs) => {
+    if (cs.getPropertyValue("display").trim().indexOf("list-item") < 0) return null;
+    const content = getComputedStyle(e, "::marker").getPropertyValue("content").trim();
+    if (content === "none") return null;
+    const quoted = (v) => {
+      const m = /^"((?:[^"\\]|\\.)*)"$/.exec(v);
+      return m ? (m[1] || "").replace(/\\(.)/g, "$1") : null;
+    };
+    if (content !== "" && content !== "normal") {
+      const t2 = quoted(content);
+      return t2 === null ? "unknown" : t2.trim() ? { text: t2, symbol: false } : null;
+    }
+    if (cs.getPropertyValue("list-style-image").trim() !== "none") return "unknown";
+    const type = cs.getPropertyValue("list-style-type").trim();
+    if (type === "none") return null;
+    const own = quoted(type);
+    if (own !== null) return own.trim() ? { text: own, symbol: false } : null;
+    const symbol = SYMBOLS[type];
+    if (symbol) return { text: symbol, symbol: true };
+    const n = ordinal(e);
+    const t = type === "decimal" ? String(n) : type === "decimal-leading-zero" ? (n < 0 ? "-" : "") + (Math.abs(n) < 10 ? "0" : "") + Math.abs(n) : /^(lower|upper)-(alpha|latin)$/.test(type) ? n > 0 ? letters(n) : String(n) : /^(lower|upper)-roman$/.test(type) ? n > 0 && n < 4e3 ? roman(n) : String(n) : null;
+    return t === null ? "unknown" : { text: (type.indexOf("upper") === 0 ? t.toUpperCase() : t) + ". ", symbol: false };
+  };
+  const firstLine2 = (n) => {
+    if (n.nodeType === 3) {
+      if (!(n.nodeValue || "").trim()) return null;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      return Array.from(range.getClientRects()).find((r) => r.width > 0 && r.height > 0) || null;
+    }
+    for (const c of Array.from(n.childNodes)) {
+      const r = firstLine2(c);
+      if (r) return r;
+    }
+    return null;
+  };
+  const marker = (e, cs, el, into) => {
+    const m = markerOf(e, cs);
+    if (m === null) return;
+    const ctx = m === "unknown" ? null : document.createElement("canvas").getContext("2d");
+    if (m === "unknown" || !ctx) {
+      el.dropped.push("list-marker");
+      return;
+    }
+    const ms = getComputedStyle(e, "::marker");
+    if (["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p))) el.dropped.push("marker-style");
+    const size = px(cs, "font-size");
+    ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
+    const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
+    const r = e.getBoundingClientRect();
+    const beside = takingAll(), cap = Array.from(caps.values()).find((c) => dt.within(c.from.node, e) && c.taking.holder === holderOf2(e)), after = document.createRange();
+    let past = false;
+    const lineAfter = (n) => {
+      if (!cap) return null;
+      if (n === cap.to.node) {
+        past = true;
+        after.setStart(n, cap.to.offset);
+        after.setEnd(n, (n.nodeValue || "").length);
+        return Array.from(after.getClientRects()).find((r3) => r3.width > 0 && r3.height > 0) ?? null;
+      }
+      if (n.nodeType === 3) return past ? firstLine2(n) : null;
+      for (const c of inner(n)) {
+        const r3 = lineAfter(c);
+        if (r3) return r3;
+      }
+      return null;
+    };
+    const first = firstLine2(e), next = lineAfter(e);
+    if (cap) {
+      after.setStart(cap.from.node, cap.from.offset);
+      after.setEnd(cap.from.node, cap.from.offset + 1);
+    }
+    const letter = cap ? after.getClientRects()[0] : void 0;
+    const high = size * 1.15, top = r.top + px(cs, "border-top-width") + px(cs, "padding-top") + ((parseFloat(cs.getPropertyValue("line-height")) || high) - high) / 2;
+    const line = first && letter && Math.abs(first.top - letter.top) < 0.5 && Math.abs(first.left - letter.left) < 0.5 ? next ?? { ...first, left: letter.left, right: letter.right, top, height: high, bottom: top + high } : first;
+    let left = r.left + px(cs, "border-left-width") + px(cs, "padding-left"), right = r.right - px(cs, "border-right-width") - px(cs, "padding-right");
+    if (line) for (const f of beside) {
+      if (f.top >= line.bottom + scrollY || f.bottom <= line.top + scrollY || f.shape || !f.known || f.holder !== holderOf2(e) || dt.within(f.of, e)) continue;
+      if (f.side === "left" && f.right - scrollX <= line.left + 1) left = Math.max(left, f.right - scrollX);
+      else if (f.side === "right" && f.left - scrollX >= line.right - 1) right = Math.min(right, f.left - scrollX);
+    }
+    const rtl = cs.getPropertyValue("direction").trim() === "rtl";
+    const inside = cs.getPropertyValue("list-style-position").trim() === "inside";
+    const off = m.symbol ? size * 0.45 + 7.75 + glyphs / 2 : w;
+    const x = rtl ? inside ? right - glyphs : right + off - glyphs : inside ? left : left - off;
+    const h = line ? line.height : size * 1.15;
+    const y = line ? line.top : r.top + px(cs, "border-top-width") + px(cs, "padding-top");
+    count++;
+    if (count > input.maxElements) return;
+    into.push({ kind: "run", text: m.text.trim(), rect: { x: r2(x + scrollX), y: r2(y + scrollY), w: r2(Math.max(1, glyphs)), h: r2(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim() } });
+  };
+  const visit = (e, into) => {
+    const tag = e.tagName.toLowerCase();
+    if (NO_BOX.test(tag)) return;
+    const cs = getComputedStyle(e);
+    const display = cs.getPropertyValue("display").trim();
+    if (display === "none") {
+      skip("display none");
+      return;
+    }
+    if (display === "contents") {
+      kids(e, into);
+      return;
+    }
+    if (e.getClientRects().length === 0) {
+      skip("no box");
+      return;
+    }
+    const vis = cs.getPropertyValue("visibility").trim();
+    if (vis === "hidden" || vis === "collapse") {
+      skip("visibility hidden");
+      return;
+    }
+    if (parseFloat(cs.getPropertyValue("opacity")) === 0) {
+      skip("opacity 0");
+      return;
+    }
+    const r = pageRect(e.getBoundingClientRect());
+    if (r.x >= rootBox.x + rootBox.w || r.y >= rootBox.y + rootBox.h || r.x + r.w <= rootBox.x || r.y + r.h <= rootBox.y) {
+      if (r.w > 0 && r.h > 0) {
+        skip("outside the captured area");
+        return;
+      }
+    }
+    const list = tag === "option" || tag === "optgroup" ? listBoxOf(e) : null;
+    if (list) {
+      const b = pageRect(list.getBoundingClientRect()), top = b.y + list.clientTop, left = b.x + list.clientLeft;
+      if (r.y + r.h <= top + 0.5 || r.y >= top + list.clientHeight - 0.5 || r.x + r.w <= left || r.x >= left + list.clientWidth) {
+        skip("scrolled out of a list box");
+        return;
+      }
+    }
+    const cutsOff = (axis) => display !== "inline" && tag !== "body" && cs.getPropertyValue("overflow-" + axis).trim() !== "visible";
+    if (e.childNodes.length > 0 && (r.h <= 0.5 && cutsOff("y") || r.w <= 0.5 && cutsOff("x"))) {
+      skip("collapsed");
+      for (const c of [...escaping(e, e), ...e.shadowRoot ? escaping(e, e.shadowRoot) : []]) visit(c, into);
+      return;
+    }
+    count++;
+    if (count > input.maxElements) return;
+    const el = element(e, cs);
+    if (input.identity) {
+      const id = identityOf(e);
+      if (id.hit) {
+        el.component = shownHit(e, id.hit);
+        takingAll();
+        const letters2 = Array.from(caps.values()).flatMap((c) => c.taking.drawn && dt.within(c.taking.of, e) ? [{ of: c.taking.of, ...c.taking.drawn }] : []);
+        const inside = Array.from(floats).filter((f) => f !== e && dt.within(f, e)).map((f) => {
+          const q = pageRect(f.getBoundingClientRect());
+          return { of: f, left: q.x, top: q.y, right: q.x + q.w, bottom: q.y + q.h };
+        });
+        const out = [...letters2, ...inside].map((q) => {
+          let { left, top, right, bottom } = q;
+          for (let b = q.of; b; b = b === e ? null : dt.parent(b)) {
+            const bs = getComputedStyle(b), cuts = (axis) => bs.getPropertyValue("overflow-" + axis).trim() !== "visible", at = b.getBoundingClientRect();
+            if (cuts("x")) {
+              left = Math.max(left, at.left + scrollX);
+              right = Math.min(right, at.right + scrollX);
+            }
+            if (cuts("y")) {
+              top = Math.max(top, at.top + scrollY);
+              bottom = Math.min(bottom, at.bottom + scrollY);
+            }
+          }
+          return { x: r2(left), y: r2(top), w: r2(right - left), h: r2(bottom - top) };
+        }).filter((q) => q.w > 0 && q.h > 0).filter((q) => q.y + q.h > r.y + r.h + 0.5 || q.x < r.x - 0.5 || q.x + q.w > r.x + r.w + 0.5);
+        if (out.length) el.sticking = out;
+      } else if (id.codeName) el.codeName = id.codeName;
+    }
+    if (list && tag === "optgroup" && !el.component) groupLabel(e, cs, el.children);
+    if (!el.media && !el.component && (flatElsewhere(e) || closed(e) || skipsContent(e))) {
+      if (!el.control) kids(e, el.children);
+    } else if (!el.media && !el.component) {
+      const nodes = Array.from(e.childNodes);
+      const inlineOnly = Array.from(e.children).every(isInline);
+      const start = !el.control && inlineOnly ? startOf(nodes, cs, null) : null;
+      const drawn = !el.control && inlineOnly && hidesSome(e) ? start ? drawnText(nodes, cs, start, null) : "" : null;
+      const shown = el.control ? "" : drawn ?? dt.shownText(e);
+      if (!el.control && shown && inlineOnly) {
+        const box = rangeBox(nodes, cs, start), cutAt = cutAfter(e);
+        const beside = box && start && cutAt === null ? besideFloats(e, nodes, cs, start, null) : null, only = beside && beside.parts.length === 1 ? beside.parts[0] : void 0;
+        if (box && beside && (beside.parts.length > 1 || only?.letter)) {
+          for (const part of beside.parts) addRun(e, cs, nodes, part, false, el.children, 0, true);
+          if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
+        } else if (box) {
+          const tabbed = beside && start && (e.textContent || "").includes("	") ? drawnText(nodes, cs, start, null, true) : null;
+          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null, only?.room) : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(cs, box.rect, only?.room) : null };
+          el.text = { rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown), ...drawn !== null || tabbed !== null && tabbed !== shown ? { drawn: tabbed ?? shown } : {}, ...cutAt !== null ? { cut: cutAt } : {}, ...beside?.unsure ? { unsure: true } : {}, ...beside?.over || only?.over ? { over: true } : {} };
+          if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
+        }
+      } else if (!el.control) kids(e, el.children);
+    }
+    if (!(r.w > 0.5 && r.h > 0.5) && !el.children.length && !el.text) {
+      skip("zero size");
+      count--;
+      return;
+    }
+    if (!el.media && !el.component) marker(e, cs, el, into);
+    into.push(el);
+  };
+  const wrapsUnder = (nodes, style, beside, rtl) => {
+    if (!beside) return { starts: false, back: null };
+    const range = document.createRange();
+    let first = null, line = null, back = null, starts = false;
+    const read2 = (n, s) => {
+      if (n.nodeType === 1) {
+        const own = getComputedStyle(n);
+        return inner(n).some((c2) => read2(c2, own));
+      }
+      if (n.nodeType !== 3) return false;
+      range.selectNodeContents(n);
+      const boxes = Array.from(range.getClientRects());
+      if (!boxes.length) return false;
+      const v = n.nodeValue || "", { spaces } = dt.whiteSpace(s), ink = [];
+      for (let i = 0; i < v.length; i++) if ((v[i] || "").trim() || spaces && SPACE.test(v[i] || "")) ink.push(i);
+      const drawn = (k) => {
+        for (let j = k; j < ink.length; j++) {
+          const offset = ink[j] || 0;
+          range.setStart(n, offset);
+          range.setEnd(n, offset + 1);
+          const r = range.getClientRects()[0];
+          if (r && r.width > 0) return { k: j, offset, r };
+        }
+        return null;
+      };
+      let c = drawn(0);
+      if (!c) return false;
+      if (!first) {
+        first = line = c.r;
+        if (first.bottom <= beside.top || first.top >= beside.bottom || (rtl ? beside.left < first.right - 1 : beside.right > first.left + 1)) return true;
+        starts = true;
+      }
+      const edge = first;
+      const below = (r) => !line || r.top >= line.top + line.height / 2;
+      const tall = c.r.height + 0.5;
+      const level = boxes.every((r, i) => r.height <= tall && r.top >= (boxes[i - 1] || r).top);
+      let start = c.k, length = 1;
+      while (c) {
+        if (below(c.r)) {
+          line = c.r;
+          if (rtl ? c.r.right > edge.right + 2 : c.r.left < edge.left - 2) {
+            back = { node: n, offset: c.offset };
+            return true;
+          }
+          length = Math.max(1, c.k - start);
+          start = c.k;
+        }
+        if (!level) {
+          c = drawn(c.k + 1);
+          continue;
+        }
+        const isPast = (k) => {
+          const d = drawn(k);
+          return !d || below(d.r);
+        };
+        let on = c.k, past = Math.min(ink.length, Math.max(c.k + 1, start + length));
+        if (isPast(past)) for (let step = 1; past - step > on; step *= 2) {
+          if (!isPast(past - step)) {
+            on = past - step;
+            break;
+          }
+          past -= step;
+        }
+        else {
+          on = past;
+          let step = 1;
+          while (!isPast(on + step)) {
+            on += step;
+            step *= 2;
+          }
+          past = Math.min(ink.length, on + step);
+        }
+        while (past - on > 1) {
+          const mid = on + past >> 1;
+          if (isPast(mid)) past = mid;
+          else on = mid;
+        }
+        c = drawn(past);
+      }
+      return false;
+    };
+    nodes.some((n) => read2(n, style));
+    return { starts, back };
+  };
+  const filled = (nodes, style, start, to, partly) => {
+    const range = document.createRange(), rtl = style.getPropertyValue("direction").trim() === "rtl";
+    let on = !start, words = 0, spaced = true, ended = false, less = Infinity, right = -Infinity;
+    let line = null;
+    let before = null, pad = 0;
+    let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3, gap = 1;
+    const wordEnds = () => {
+      if (before !== null && line) less = Math.min(less, before + line.r - line.l + pad);
+      before = null;
+    };
+    const lineEnds = () => {
+      wordEnds();
+      line = null;
+      ended = true;
+      spaced = true;
+      pad = 0;
+    };
+    const read2 = (n, s) => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", { breaks, spaces } = dt.whiteSpace(s), parts = !/^pre$|nowrap/.test(s.getPropertyValue("white-space").trim());
+        const from = start && n === start.node ? start.offset : 0, end = to && n === to.node ? to.offset : v.length;
+        if (start && n === start.node) on = true;
+        if (!on) return false;
+        for (const m of v.slice(from, end).matchAll(/[ \t\n\r\f]+|[^ \t\n\r\f]+/g)) {
+          const at = from + (m.index || 0);
+          if (/^[ \t\n\r\f]/.test(m[0])) {
+            if (breaks && m[0].includes("\n")) lineEnds();
+            else if (parts) {
+              wordEnds();
+              spaced = true;
+              gap = spaces ? m[0].length : 1;
+            }
+            continue;
+          }
+          if (++words > 400) return true;
+          range.setStart(n, at);
+          range.setEnd(n, at + m[0].length);
+          const rects = Array.from(range.getClientRects()).filter((r3) => r3.width > 0), r = rects[0], last = rects[rects.length - 1];
+          if (!r || !last) continue;
+          for (const k of rects) right = Math.max(right, k.right);
+          const next = line !== null && r.top >= (line.top + line.bottom) / 2 && (rtl ? r.right > line.l + 0.5 : r.left < line.r - 0.5);
+          if (line && !next) {
+            const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
+            if (spaced && between > 0) space = between / gap;
+            if (spaced) pad = 0;
+            line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
+          } else {
+            before = line && spaced && (ended || !partly) ? line.r - line.l + pad + space * gap : null;
+            if (line) ended = true;
+            if (spaced) pad = 0;
+            line = { l: r.left, r: r.right, top: r.top, bottom: r.bottom };
+          }
+          if (rects.length > 1) {
+            before = null;
+            ended = true;
+            line = { l: last.left, r: last.right, top: last.top, bottom: last.bottom };
+          }
+          spaced = false;
+        }
+        return to !== null && n === to.node;
+      }
+      if (n.nodeType !== 1) return false;
+      const e = n, own = getComputedStyle(e);
+      if (own.getPropertyValue("display").trim() === "none") return false;
+      if (e.tagName.toLowerCase() === "br") {
+        if (on) lineEnds();
+        return false;
+      }
+      const done2 = inner(e).some((c) => read2(c, own));
+      for (const side of ["left", "right"]) pad += px(own, "padding-" + side) + px(own, "margin-" + side) + px(own, "border-" + side + "-width");
+      return done2;
+    };
+    const done = nodes.some((n) => read2(n, style));
+    if (!done || words <= 400) wordEnds();
+    return { less, right, all: words <= 400 };
+  };
+  const roomed = (e, nodes, style, start, to, rect, before, given) => {
+    const lines = filled(nodes, style, start, to, before !== null);
+    const w = r2(lines.right + scrollX - rect.x);
+    const drawn = dt.whiteSpace(style).spaces && lines.all && w > 0 && w < rect.w ? { ...rect, w } : rect;
+    if (given) return { rect: drawn, room: given };
+    const room = roomOf(e, nodes, drawn, before);
+    return room && lines.less > room.w - 0.5 ? { rect: drawn, room } : { rect };
+  };
+  const sideOf = (s) => {
+    const a = s.getPropertyValue("text-align").trim(), rtl = s.getPropertyValue("direction").trim() === "rtl";
+    if (/center/.test(a)) return { align: "center", justify: false };
+    return { align: /right/.test(a) || (a === "end" ? !rtl : !/left/.test(a) && rtl) ? "right" : "left", justify: a === "justify" };
+  };
+  const besideFloat = (style, rect, room) => {
+    const { align } = sideOf(style);
+    if (!room?.float || align === "left") return null;
+    const before = rect.x - room.x, after = room.x + room.w - rect.x - rect.w;
+    return Math.abs(align === "center" ? before - after : after) <= 1.5 ? room : null;
+  };
+  const taken = /* @__PURE__ */ new Map();
+  const marginBox = (el) => {
+    const seen = taken.get(el);
+    if (seen !== void 0) return seen;
+    const o = el.getBoundingClientRect(), m = getComputedStyle(el), at = (p) => m.getPropertyValue(p).trim();
+    const moved = ["transform", "translate", "scale", "rotate"].some((p) => !/^(none|)$/.test(at(p))) || at("position") === "relative" && ["left", "right"].some((p) => px(m, p) !== 0);
+    const box = el.getClientRects().length ? {
+      left: o.left + scrollX - px(m, "margin-left"),
+      right: o.right + scrollX + px(m, "margin-right"),
+      top: o.top + scrollY - px(m, "margin-top"),
+      bottom: o.bottom + scrollY + px(m, "margin-bottom"),
+      moved
+    } : null;
+    taken.set(el, box);
+    return box;
+  };
+  const blockOf = (e) => {
+    let b = e, s = getComputedStyle(e);
+    while (/^(inline|contents)$/.test(s.getPropertyValue("display").trim())) {
+      const up = dt.parent(b);
+      if (!up) return null;
+      b = up;
+      s = getComputedStyle(b);
+    }
+    const get = (p) => s.getPropertyValue(p).trim();
+    const rtl = get("direction") === "rtl", r = b.getBoundingClientRect(), bl = px(s, "border-left-width"), br = px(s, "border-right-width");
+    const rest = r.width - bl - br - b.clientWidth, bar = rest > 1 ? rest : 0;
+    const known2 = !/^(vertical|sideways)/.test(get("writing-mode")) && /^(auto|)$/.test(get("column-count")) && /^(auto|)$/.test(get("column-width")) && b.getClientRects().length === 1 && rest >= -1 && !(bar && !/auto|scroll/.test(get("overflow-y")));
+    return { b, s, r, rtl, known: known2, left: r.left + scrollX + bl + px(s, "padding-left") + (rtl ? bar : 0), right: r.right + scrollX - br - px(s, "padding-right") - (rtl ? 0 : bar) };
+  };
+  const holders = /* @__PURE__ */ new Map();
+  const holderOf2 = (e) => {
+    if (!e) return null;
+    const seen = holders.get(e);
+    if (seen !== void 0) return seen;
+    const s = getComputedStyle(e), get = (p) => s.getPropertyValue(p).trim(), up = boxAround(e);
+    const holds = floats.has(e) || /absolute|fixed/.test(get("position")) || /^(flow-root|inline-|table|flex|grid)/.test(get("display")) || e !== document.body && [get("overflow-x"), get("overflow-y")].some((o) => !/^(visible|clip|)$/.test(o)) || /paint|layout|strict|content/.test(get("contain")) || !/^(auto|)$/.test(get("column-count")) || !/^(auto|)$/.test(get("column-width")) || !/^(normal|)$/.test(get("align-content")) || /^(fieldset|button|input)$/.test(e.tagName.toLowerCase()) || up !== null && (/(flex|grid)$/.test(getComputedStyle(up).getPropertyValue("display").trim()) || getComputedStyle(up).getPropertyValue("writing-mode") !== s.getPropertyValue("writing-mode"));
+    const out = get("display") !== "contents" && holds ? e : up ? holderOf2(up) : e;
+    holders.set(e, out);
+    return out;
+  };
+  const sideOfFloat = (v, around) => {
+    const rtl = around !== null && getComputedStyle(around).getPropertyValue("direction").trim() === "rtl";
+    return v === "right" || v === (rtl ? "inline-start" : "inline-end") ? "right" : "left";
+  };
+  const takingOf = (f) => {
+    if (!f.getClientRects().length) return null;
+    const s = getComputedStyle(f), get = (p) => s.getPropertyValue(p).trim(), r = f.getBoundingClientRect(), up = boxAround(f);
+    let x = r.left, y = r.top, w = r.width, h = r.height, known2 = /^(none|)$/.test(get("scale")) && /^(none|)$/.test(get("rotate"));
+    const t = get("transform"), m = /^matrix\(([^)]*)\)$/.exec(t);
+    if (m) {
+      const [a = 1, b = 0, c = 0, d = 1, e = 0, g = 0] = (m[1] || "").split(",").map(parseFloat), [ox = 0, oy = 0] = get("transform-origin").split(" ").map(parseFloat);
+      const more = (p) => get("box-sizing") === "border-box" ? 0 : p.reduce((n, k) => n + px(s, "padding-" + k) + px(s, `border-${k}-width`), 0);
+      if (a !== 1 || b !== 0 || c !== 0 || d !== 1) {
+        w = px(s, "width") + more(["left", "right"]);
+        h = px(s, "height") + more(["top", "bottom"]);
+      }
+      const dx = w / 2 - ox, dy = h / 2 - oy;
+      x = r.left + r.width / 2 - ox - (a * dx + c * dy) - e;
+      y = r.top + r.height / 2 - oy - (b * dx + d * dy) - g;
+    } else if (t !== "none" && t !== "") known2 = false;
+    const by = get("translate");
+    if (!/^(none|)$/.test(by)) {
+      const [dx = "0px", dy = "0px"] = by.split(" "), of = (v, size) => /%$/.test(v) ? parseFloat(v) / 100 * size : parseFloat(v) || 0;
+      x -= of(dx, w);
+      y -= of(dy, h);
+    }
+    if (get("position") === "relative") {
+      const off = (a, b) => get(a) !== "auto" && get(a) !== "" ? px(s, a) : -px(s, b);
+      x -= off("left", "right");
+      y -= off("top", "bottom");
+    }
+    return {
+      left: x + scrollX - px(s, "margin-left"),
+      right: x + w + scrollX + px(s, "margin-right"),
+      top: y + scrollY - px(s, "margin-top"),
+      bottom: y + h + scrollY + px(s, "margin-bottom"),
+      side: sideOfFloat(get("float"), up),
+      shape: !/^(none|)$/.test(get("shape-outside")),
+      known: known2,
+      holder: holderOf2(up),
+      of: f,
+      drawn: { left: r.left + scrollX, right: r.right + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY }
+    };
+  };
+  const caps = /* @__PURE__ */ new Map();
+  const capOf = (e) => {
+    const s = getComputedStyle(e, "::first-letter"), v = s.getPropertyValue("float").trim(), own = getComputedStyle(e), FLOW = /^(block|list-item|flow-root)$/;
+    if (/^(none|)$/.test(v) || !/^(block|list-item|flow-root|inline-block|table-cell|table-caption)$/.test(own.getPropertyValue("display").trim())) return null;
+    const firstIn = (n) => {
+      if (n.nodeType === 3) {
+        const at = (n.nodeValue || "").search(/\S/);
+        return at < 0 ? null : { node: n, offset: at };
+      }
+      if (n.nodeType !== 1) return null;
+      const c = n, cs = getComputedStyle(c), assigned = assignedOf(c);
+      if (c !== e && (cs.getPropertyValue("display").trim() === "none" || /absolute|fixed/.test(cs.getPropertyValue("position")))) return null;
+      for (const k of c.shadowRoot ? Array.from(c.shadowRoot.childNodes) : assigned.length ? assigned : inner(c)) {
+        const p = firstIn(k);
+        if (p) return p;
+      }
+      return null;
+    };
+    const from = firstIn(e), around = from ? dt.parent(from.node) : null, block = around ? blockOf(around) : null;
+    if (!from || !block) return null;
+    for (let b = block.b; b !== e; b = boxAround(b)) if (!b || !FLOW.test(getComputedStyle(b).getPropertyValue("display").trim())) return null;
+    const text = from.node.nodeValue || "", range = document.createRange();
+    const boxes = (at, to) => {
+      range.setStart(from.node, at);
+      range.setEnd(from.node, to);
+      return Array.from(range.getClientRects()).filter((q) => q.width > 0 && q.height > 0);
+    };
+    const [r] = boxes(from.offset, text.length);
+    if (!r) return null;
+    const sized = s.getPropertyValue("font-size") !== (around ? getComputedStyle(around) : own).getPropertyValue("font-size");
+    let left = r.left, right = r.right;
+    let end = from.offset;
+    for (const { segment } of new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(text.slice(from.offset, from.offset + 80))) {
+      const [q] = boxes(end, end + segment.length);
+      if (q && (q.top !== r.top || q.height !== r.height || !sized && (q.right > r.right + 0.5 || q.left < r.left - 0.5))) break;
+      if (q) {
+        left = Math.min(left, q.left);
+        right = Math.max(right, q.right);
+      }
+      end += segment.length;
+    }
+    const letters2 = text.slice(from.offset, end).trimEnd();
+    end = from.offset + letters2.length;
+    if (Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(letters2.replace(/[\p{P}\s]/gu, ""))).length > 1) return null;
+    const pen = document.createElement("canvas").getContext("2d");
+    if (!pen) return null;
+    pen.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => s.getPropertyValue(p)).join(" ");
+    const m = pen.measureText(text.slice(from.offset, end));
+    if (Math.abs(Math.round(m.fontBoundingBoxAscent ?? 0) + Math.round(m.fontBoundingBoxDescent ?? 0) - r.height) > 2) return null;
+    const edge = (side) => px(s, "padding-" + side) + px(s, `border-${side}-width`);
+    const high = parseFloat(s.getPropertyValue("line-height")) || r.height, y = r.top + scrollY - Math.floor((high - r.height) / 2);
+    const box = { left: left + scrollX - edge("left"), right: right + scrollX + edge("right"), top: y - edge("top"), bottom: y + high + edge("bottom") };
+    return {
+      from,
+      to: { node: from.node, offset: end },
+      rule: e,
+      taking: { left: box.left - px(s, "margin-left"), right: box.right + px(s, "margin-right"), top: box.top - px(s, "margin-top"), bottom: box.bottom + px(s, "margin-bottom"), side: sideOfFloat(v, block.b), shape: false, known: true, holder: holderOf2(block.b), of: block.b, drawn: box }
+    };
+  };
+  let takings = null;
+  const takingAll = () => {
+    if (takings) return takings;
+    const out = [];
+    for (const e of everything(document)) {
+      const t = floats.has(e) ? takingOf(e) : null;
+      if (t) out.push(t);
+      const cap = capOf(e);
+      if (cap) caps.set(cap.from.node, cap);
+      const p = getComputedStyle(e, "::before"), get = (k) => p.getPropertyValue(k).trim();
+      if (/^(none|)$/.test(get("float")) || /^(none|normal|)$/.test(get("content")) || get("display") === "none" || /absolute|fixed/.test(get("position")) || !e.getClientRects().length) continue;
+      const s = getComputedStyle(e);
+      if (/(flex|grid)$/.test(s.getPropertyValue("display").trim())) continue;
+      const all = (kind, a, z) => [a, z].reduce((n, k) => n + px(p, "margin-" + k) + (get("box-sizing") === "border-box" ? 0 : px(p, "padding-" + k) + px(p, "border-" + k + "-width")), px(p, kind));
+      const w = all("width", "left", "right"), h = all("height", "top", "bottom"), side = sideOfFloat(get("float"), e), holder = holderOf2(e), r = e.getBoundingClientRect();
+      if (w <= 0.5 || h <= 0.5) continue;
+      const top = r.top + scrollY + px(s, "border-top-width") + px(s, "padding-top");
+      let left = r.left + scrollX + px(s, "border-left-width") + px(s, "padding-left"), right = r.right + scrollX - px(s, "border-right-width") - px(s, "padding-right");
+      for (const o of out) if (o.holder === holder && o.top <= top && o.bottom > top + 0.5 && o.right > left && o.left < right) {
+        if (o.side === "left") left = o.right;
+        else right = o.left;
+      }
+      out.push({ ...side === "left" ? { left, right: left + w } : { left: right - w, right }, top, bottom: top + h, side, shape: !/^(none|)$/.test(get("shape-outside")), known: true, holder, of: e, drawn: null });
+    }
+    for (const cap of caps.values()) out.push(cap.taking);
+    return takings = out;
+  };
+  const besideFloats = (e, nodes, style, start, to, gap = false) => {
+    const block = blockOf(e);
+    if (!block || /(flex|grid)$|^(inline-)?table$|^table-(row|column|header|footer)/.test(block.s.getPropertyValue("display").trim())) return null;
+    const all = takingAll(), cap = caps.get(start.node), letter = cap && startOf(nodes, style, start, true)?.offset === cap.from.offset ? cap : void 0;
+    if (!all.length) return null;
+    const range = document.createRange(), holder = holderOf2(block.b);
+    const box = rangeBox(nodes, style, start, to);
+    if (!box) return null;
+    const lh = Math.max(parseFloat(style.getPropertyValue("line-height")) || 0, parseFloat(block.s.getPropertyValue("line-height")) || 0);
+    const near = all.filter((f) => f.holder === holder && f.right > f.left + 0.25 && f.right > block.left + 0.25 && f.left < block.right - 0.25 && f.top < box.rect.y + box.rect.h + lh && f.bottom > box.rect.y - lh);
+    const laid = all.flatMap((f) => f.holder === holder && f.drawn && f.drawn.right > box.rect.x + 1 && f.drawn.left < box.rect.x + box.rect.w - 1 && f.drawn.bottom > box.rect.y + 1 && f.drawn.top < box.rect.y + box.rect.h - 1 ? [f.drawn] : []);
+    if (!near.length && !laid.length) return null;
+    if (!block.known || near.some((f) => !f.known)) return near.some((f) => f.top < box.rect.y + box.rect.h && f.bottom > box.rect.y) ? { parts: [], unsure: true } : { parts: [] };
+    const chars = [], rects = [];
+    let on = false, done = false, blank = true, breaks = 0;
+    const read2 = (n, s) => {
+      if (done) return;
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", ws = dt.whiteSpace(s), from = n === start.node ? letter ? letter.to.offset : start.offset : 0, end = to && n === to.node ? to.offset : v.length;
+        if (n === start.node) on = true;
+        if (!on) return;
+        for (let i = from; i < end; i++) {
+          const c = v[i] || "";
+          if (ws.breaks && c === "\n") {
+            breaks++;
+            blank = true;
+            continue;
+          }
+          const space = /[ \t\n\r\f]/.test(c);
+          if (!space || ws.spaces) {
+            chars.push({ place: { node: n, offset: i }, c, gap: blank, breaks });
+            breaks = 0;
+          }
+          blank = space;
+        }
+        range.setStart(n, from);
+        range.setEnd(n, end);
+        rects.push(...Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0));
+        if (to && n === to.node) done = true;
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const own = getComputedStyle(n);
+      if (own.getPropertyValue("display").trim() === "none") return;
+      if (n.tagName.toLowerCase() === "br") {
+        if (on) {
+          breaks++;
+          blank = true;
+        }
+        return;
+      }
+      for (const c of inner(n)) read2(c, own);
+    };
+    for (const n of nodes) read2(n, style);
+    const known2 = /* @__PURE__ */ new Map();
+    const hyphens = /* @__PURE__ */ new Set();
+    const rectAt = (k) => {
+      const seen = known2.get(k), at = chars[k];
+      if (seen !== void 0 || !at) return seen ?? null;
+      range.setStart(at.place.node, at.place.offset);
+      range.setEnd(at.place.node, at.place.offset + 1);
+      const own = Array.from(range.getClientRects()).filter((q) => q.width > 0 && q.height > 0), r = own[own.length - 1] ?? null;
+      if (r && own[0] && own[0].bottom <= (r.top + r.bottom) / 2) hyphens.add(k);
+      known2.set(k, r);
+      return r;
+    };
+    const parts = letter ? [{ from: start, to: letter.to, letter }] : [];
+    const lines = [];
+    for (const q of rects) {
+      const last = lines[lines.length - 1], mid = (q.top + q.bottom) / 2;
+      if (last && mid < last.top + last.h && mid > last.top) {
+        last.l = Math.min(last.l, q.left);
+        last.r = Math.max(last.r, q.right);
+        if (q.height > last.h) {
+          last.top = q.top;
+          last.h = q.height;
+          last.mid = mid;
+        }
+      } else lines.push({ l: q.left, r: q.right, top: q.top, h: q.height, mid });
+    }
+    const [line0] = lines;
+    if (!line0 || !chars.length) return parts.length ? { parts } : null;
+    const usual = Math.min(...lines.map((q) => q.h));
+    const boxOf = (q) => {
+      const high = lh && q.h < usual + 1 ? lh : Math.max(lh, q.h), top = q.top + scrollY - Math.floor((high - q.h) / 2);
+      return { top, bottom: top + high };
+    };
+    const spaces = dt.whiteSpace(style).spaces, { align, justify } = sideOf(style), LAST = lines.length - 1;
+    const startAt = (i) => {
+      const a = lines[i - 1], z = lines[i];
+      if (!a || !z) return 0;
+      const edge = (a.mid + z.mid) / 2;
+      let lo = 0, hi = chars.length;
+      while (lo < hi) {
+        const m = lo + hi >> 1;
+        let k = m, q = rectAt(k);
+        while (!q && k < hi - 1) q = rectAt(++k);
+        if (q && (q.top + q.bottom) / 2 < edge) lo = k + 1;
+        else hi = m;
+      }
+      return Math.min(lo, chars.length - 1);
+    };
+    let touched = false;
+    const rooms = lines.map((q) => {
+      const down = boxOf(q), l = q.l + scrollX, r = q.r + scrollX, room = { lo: block.left, hi: block.right, shape: false };
+      for (const f of near) {
+        if (f.top >= down.bottom - 0.25 || f.bottom <= down.top + 0.25) continue;
+        if (f.shape) {
+          room.shape = touched = true;
+        } else if (f.side === "left" && f.right <= l + 1) {
+          room.lo = Math.max(room.lo, f.right);
+          touched = true;
+        } else if (f.side === "right" && (f.left >= r - 1 || spaces && f.left > l)) {
+          room.hi = Math.min(room.hi, f.left);
+          touched = true;
+        }
+      }
+      return room;
+    });
+    if (gap) for (const room of rooms) {
+      if (align === "right") room.hi = Math.min(room.hi, Math.max(...lines.map((q) => q.r)) + scrollX);
+      else room.lo = Math.max(room.lo, Math.min(...lines.map((q) => q.l)) + scrollX);
+    }
+    const pushed = lines.map((q, i) => {
+      const a = lines[i - 1];
+      if (!a) return false;
+      const from = boxOf(a).bottom, down = boxOf(q).top;
+      if (down - from <= 1.5 || !near.some((f) => f.top < down - 0.25 && f.bottom > from + 0.25)) return false;
+      return down - from - Math.max(0, (chars[startAt(i)]?.breaks ?? 0) - 1) * (lh || q.h) > 1.5;
+    });
+    const over = lines.map((q) => laid.some((f) => Math.min(f.right, q.r + scrollX) - Math.max(f.left, q.l + scrollX) > 1 && Math.min(f.bottom, q.top + q.h + scrollY, boxOf(q).bottom) - Math.max(f.top, q.top + scrollY, boxOf(q).top) > 1));
+    const crossed = (from, end) => over.slice(from, end).includes(true) ? { over: true } : {};
+    if (!touched && !pushed.includes(true)) return parts.length ? { parts: [...parts, { from: chars[0].place, to, ...crossed(0, lines.length) }] } : { parts: [], ...crossed(0, lines.length) };
+    const reach = (i) => {
+      const q = lines[i], room = rooms[i];
+      return !q || !room ? 0 : align === "center" ? q.r - q.l : align === "right" ? room.hi - q.l - scrollX : q.r + scrollX - room.lo;
+    };
+    const less = (i) => {
+      const k = startAt(i + 1), at = chars[k], q = rectAt(k);
+      if (i >= LAST || !at || at.breaks) return Infinity;
+      if (!q) return reach(i);
+      let j = k;
+      if (at.gap) while (j + 1 < chars.length && !chars[j + 1]?.gap && !chars[j + 1]?.breaks && !/[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]/.test(chars[j]?.c ?? "")) j++;
+      const z = rectAt(j) ?? q, whole = Math.abs(z.top - q.top) <= q.height / 2 ? Math.max(z.right, q.right) - Math.min(z.left, q.left) : lines[i + 1] ? lines[i + 1].r - lines[i + 1].l : q.width;
+      return reach(i) + whole + (at.gap ? 0.2 * (parseFloat(style.getPropertyValue("font-size")) || 16) : 0);
+    };
+    const parted = (i) => {
+      const k = startAt(i);
+      rectAt(k);
+      return hyphens.has(k);
+    };
+    const groups = [];
+    const wide = (g) => g.hi - g.lo;
+    for (const [i, room] of rooms.entries()) {
+      const g = groups[groups.length - 1];
+      const same = g && !g.shape && !room.shape && !pushed[i] && Math.abs(g.lo - room.lo) < 0.5 && Math.abs(g.hi - room.hi) < 0.5;
+      if (g && same) g.end = i + 1;
+      else groups.push({ from: i, end: i + 1, ...room });
+    }
+    const joined = [];
+    for (const g of groups) {
+      const a = joined[joined.length - 1];
+      const one = () => {
+        if (!a || a.shape || g.shape || pushed[g.from]) return false;
+        const big = wide(a) >= wide(g) ? a : g, small = big === a ? g : a;
+        if (small.end - small.from > 60) return false;
+        if (Math.abs(align === "center" ? a.lo + a.hi - g.lo - g.hi : align === "right" ? a.hi - g.hi : a.lo - g.lo) >= 0.5) return false;
+        for (let i = small.from; i < small.end; i++) if (!(justify ? less(i) === Infinity : less(i) > wide(big) + 2)) return false;
+        return true;
+      };
+      if (a && one()) {
+        if (wide(g) > wide(a)) {
+          a.lo = g.lo;
+          a.hi = g.hi;
+        }
+        a.end = g.end;
+      } else joined.push({ ...g });
+    }
+    const out = joined.flatMap((g) => {
+      if (g.shape || g.end - g.from < 2 || g.end - g.from > 60) return [g];
+      const need = Array.from({ length: g.end - g.from - 1 }, (_, i) => less(g.from + i)), least = Math.min(...need);
+      if (least >= wide(g) - 0.5) return [g];
+      const most = Math.max(...Array.from({ length: g.end - g.from }, (_, i) => reach(g.from + i)));
+      if (least - most < 1.5) return Array.from({ length: g.end - g.from }, (_, i) => ({ ...g, from: g.from + i, end: g.from + i + 1 }));
+      const w = (least + most) / 2, mid = (g.lo + g.hi) / 2;
+      return [{ ...g, ...align === "center" ? { lo: mid - w / 2, hi: mid + w / 2 } : align === "right" ? { lo: g.hi - w } : { hi: g.lo + w } }];
+    });
+    if (out.length > 1 || letter) for (let k = 0; k < out.length; k++) {
+      const g = out[k];
+      for (let i = g.from + 1; i < g.end; i++) if (parted(i)) {
+        out.splice(k, 1, { ...g, end: i }, { ...g, from: i });
+        break;
+      }
+    }
+    const places = out.map((g) => chars[startAt(g.from)].place);
+    for (const [i, g] of out.entries()) {
+      const room = { x: r2(g.lo), w: r2(wide(g)), ...g.lo > block.left + 0.5 || g.hi < block.right - 0.5 ? { float: true } : {} };
+      parts.push({ from: places[i], to: places[i + 1] ?? to, ...g.shape ? {} : { room }, ...justify && i < out.length - 1 && less(g.end - 1) !== Infinity ? { spread: true } : {}, ...i < out.length - 1 && parted(g.end) ? { hyphen: true } : {}, ...i > 0 && parted(g.from) ? { hyphened: true } : {}, ...crossed(g.from, g.end) });
+    }
+    return { parts };
+  };
+  const roomOf = (e, text, rect, before) => {
+    const block = blockOf(e);
+    if (!block || !block.known) return null;
+    const { b, s, rtl } = block, get = (p) => s.getPropertyValue(p).trim(), display = get("display");
+    const even = /balance|pretty/.test(get("text-wrap-style") + " " + get("text-wrap"));
+    if (even) return null;
+    let { left, right } = block;
+    const end = rect.x + rect.w;
+    let known2 = true;
+    const beside = (el, gap, everyLine) => {
+      const o = marginBox(el);
+      if (!o || !everyLine && (o.top >= rect.y + rect.h - 0.5 || o.bottom <= rect.y + 0.5)) return;
+      if (o.moved) {
+        known2 = false;
+        return;
+      }
+      const from = o.left - gap, to = o.right + gap;
+      if (to <= left || from >= right) return;
+      if (to <= rect.x + 1) left = to;
+      else if (from >= end - 1) right = from;
+      else known2 = false;
+    };
+    if (/^(inline-)?table$|^table-(row|column|header|footer)/.test(display)) return null;
+    const flex = /flex$/.test(display), grid = /grid$/.test(display), across = flex && /^row/.test(get("flex-direction"));
+    if (flex && !across && get("flex-wrap") !== "nowrap") return null;
+    if (across) {
+      if (flatElsewhere(b) || Array.from(b.children).some((c) => c.tagName.toLowerCase() === "slot")) return null;
+      const wraps = get("flex-wrap") !== "nowrap";
+      const items = (p) => {
+        for (const c of Array.from(p.children)) {
+          const cs = getComputedStyle(c);
+          if (cs.getPropertyValue("display").trim() === "contents") items(c);
+          else if (c !== e && !c.contains(e) && !/absolute|fixed/.test(cs.getPropertyValue("position"))) beside(c, px(s, "column-gap"), !wraps);
+        }
+      };
+      items(b);
+      const range = document.createRange();
+      for (const n of Array.from(b.childNodes)) {
+        if (n.nodeType !== 3 || !(n.nodeValue || "").trim() || text.includes(n)) continue;
+        range.selectNodeContents(n);
+        const o = range.getBoundingClientRect();
+        if (o.width > 0 && o.right + scrollX > left + 0.5 && o.left + scrollX < right - 0.5) return null;
+      }
+    } else if (grid) {
+      const tracks2 = get("grid-template-columns").split(/\s+/).map((t) => /^[\d.]+px$/.test(t) ? parseFloat(t) : NaN), gap = px(s, "column-gap");
+      const total = tracks2.reduce((a, t) => a + t, 0) + gap * (tracks2.length - 1);
+      if (!(Math.abs(total - (right - left)) <= 1 || /^(normal|start|flex-start|stretch)$/.test(get("justify-content")))) return null;
+      let at = rtl ? right : left, column = null;
+      for (const t of tracks2) {
+        const x = rtl ? at - t : at;
+        if (rect.x >= x - 1 && end <= x + t + 1) column = { x, w: t };
+        at += rtl ? -t - gap : t + gap;
+      }
+      if (!column) return null;
+      left = column.x;
+      right = column.x + column.w;
+    }
+    for (const pseudo of ["::before", "::after"]) {
+      const p = getComputedStyle(b, pseudo), side = p.getPropertyValue("float").trim();
+      if (/^(none|normal|)$/.test(p.getPropertyValue("content").trim()) || p.getPropertyValue("display").trim() === "none" || /absolute|fixed/.test(p.getPropertyValue("position"))) continue;
+      if (!flex && !grid && pseudo === "::before" && /left|right|inline/.test(side)) continue;
+      const first = pseudo === "::before" !== rtl !== (across && /reverse/.test(get("flex-direction")));
+      if (across || grid ? first : /left|inline-start/.test(side)) left = Math.max(left, rect.x);
+      else if (across || grid || side !== "none") right = Math.min(right, end);
+    }
+    if (before) {
+      const line = before.map((o) => o.rect).filter((o) => o.y + o.h > rect.y + 1);
+      if (rtl) right = Math.min(right, end + Math.max(0, right - Math.max(end, ...line.map((o) => o.x + o.w))));
+      else left = Math.max(left, rect.x - Math.max(0, Math.min(rect.x, ...line.map((o) => o.x)) - left));
+    }
+    if (!known2 || rect.x < left - 1 || end > right + 1) return null;
+    return { x: r2(left), w: r2(right - left) };
+  };
+  const addRun = (e, own, nodes, part, gap, into, had, measured, by = {}) => {
+    const { to } = part;
+    let start = startOf(nodes, own, part.from);
+    if (!start) return;
+    let text = drawnText(nodes, own, start, to, measured);
+    if (!text) return;
+    let box = rangeBox(nodes, own, start, to, part.hyphened === true);
+    if (gap && box && box.lines === 1 && /^\s/.test(text) && !text.includes("\n")) {
+      text = text.trimStart();
+      start = startOf(nodes, own, part.from, true);
+      box = rangeBox(nodes, own, start, to);
+    }
+    if (!box || !start) return;
+    if (part.letter) {
+      count++;
+      if (count <= input.maxElements) into.push(letterRun(e, part.letter, text, box.rect));
+      return;
+    }
+    const line = gap ? into.slice(had).filter((o) => o.kind === "run" || !o.float) : null;
+    const wrapped = softWraps(nodes, own, start), { rect, room } = wrapped && box.lines > 1 ? roomed(e, nodes, own, start, to, box.rect, line, part.room) : { rect: box.rect, room: void 0 };
+    const out = {
+      kind: "run",
+      text,
+      rect,
+      lines: box.lines,
+      ...wrapped ? {} : { unwrapped: true },
+      ...room ? { room } : {},
+      ...stylesOf(e, nodes, own, start, to, text),
+      ...part.spread ? { spread: true } : {},
+      ...part.hyphen ? { hyphen: true } : {},
+      ...by.unsure ? { unsure: true } : {},
+      ...part.over || by.over ? { over: true } : {}
+    };
+    if (cutAfter(e) === 1 && box.lines === 1) {
+      const r = e.getBoundingClientRect();
+      const edge = r2(r.left + e.clientLeft + e.clientWidth - px(own, "padding-right") + scrollX);
+      if (box.rect.x + box.rect.w > edge + 1 && edge - box.rect.x > 1) {
+        out.rect = { ...box.rect, w: r2(edge - box.rect.x) };
+        out.cut = 1;
+      }
+    }
+    count++;
+    if (count > input.maxElements) return;
+    into.push(out);
+  };
+  const letterRun = (e, cap, text, rect) => {
+    const s = getComputedStyle(cap.rule, "::first-letter"), own = getComputedStyle(e), get = (p) => s.getPropertyValue(p).trim();
+    const high = parseFloat(get("line-height")) || null, lines = get("text-decoration-line").split(" ").filter((l2) => l2 === "underline" || l2 === "line-through").join(" ");
+    const face = ["font-family", "font-weight", "font-style"].some((p) => get(p) !== own.getPropertyValue(p).trim());
+    const box = cap.taking.drawn ?? { left: rect.x, right: rect.x + rect.w, top: rect.y, bottom: rect.y + rect.h }, back = get("background-color");
+    const [t = 0, r = 0, b = 0, l = 0] = ["top", "right", "bottom", "left"].map((k) => get(`border-${k}-style`) === "none" ? 0 : px(s, `border-${k}-width`));
+    return {
+      kind: "run",
+      text,
+      rect,
+      lines: 1,
+      unwrapped: true,
+      letter: {
+        rect: { x: r2(box.left), y: r2(box.top), w: r2(box.right - box.left), h: r2(box.bottom - box.top) },
+        background: transparent(back) || back === "" ? null : back,
+        border: t + r + b + l > 0 ? { widths: [t, r, b, l], color: get(`border-${t ? "top" : r ? "right" : b ? "bottom" : "left"}-color`) } : null,
+        radius: px(s, "border-top-left-radius")
+      },
+      styles: {
+        parts: [{ text, font: 0 }],
+        own: [],
+        box: { y: r2(rect.y - (high === null ? 0 : Math.floor((high - rect.h) / 2))), h: high ?? rect.h },
+        fonts: [{ paths: [], face, family: get("font-family"), size: parseFloat(get("font-size")), weight: parseFloat(get("font-weight")), style: get("font-style"), lineHeight: high, letterSpacing: parseFloat(get("letter-spacing")) || 0, color: get("color"), transform: get("text-transform"), decoration: lines }]
+      }
+    };
+  };
+  const kids = (e, into) => {
+    let run = [];
+    const had = into.length;
+    let beside = null;
+    const own = getComputedStyle(e), spaced = dt.whiteSpace(own).spaces;
+    const blank = (n) => n !== void 0 && n.nodeType === 3 && !(n.nodeValue || "").trim();
+    const add = (nodes, from, to, gap) => {
+      const start = startOf(nodes, own, from);
+      const by = start ? besideFloats(e, nodes, own, start, to, gap) : null;
+      if (by && by.parts.length) for (const [i, part] of by.parts.entries()) addRun(e, own, nodes, part, gap && i === 0, into, had, by.parts.length > 1 || part.room !== void 0);
+      else addRun(e, own, nodes, { from, to }, gap, into, had, gap, by ?? {});
+    };
+    const waiting = [];
+    const flush = () => {
+      runs();
+      for (const f of waiting.splice(0)) visit(f, into);
+    };
+    const runs = () => {
+      const nodes = run;
+      run = [];
+      while (!spaced && blank(nodes[0])) nodes.shift();
+      while (blank(nodes[nodes.length - 1])) nodes.pop();
+      if (!nodes.length) return;
+      const { starts, back } = wrapsUnder(nodes, own, beside, own.getPropertyValue("direction").trim() === "rtl");
+      add(nodes, null, back, starts);
+      if (back) add(nodes, back, null, false);
+      beside = null;
+    };
+    const boxed = (c) => {
+      flush();
+      const size = into.length;
+      visit(c, into);
+      beside = into.length > size ? c.getBoundingClientRect() : null;
+    };
+    if (skipsContent(e)) {
+      if (dt.shownText(e) || e.children.length) skip("closed or hidden content");
+      return;
+    }
+    if (closed(e)) {
+      const summary = Array.from(e.children).find((c) => c.tagName.toLowerCase() === "summary");
+      if (Array.from(e.childNodes).some((n) => n !== summary && (n.nodeType === 1 || n.nodeType === 3 && (n.nodeValue || "").trim() !== ""))) skip("closed or hidden content");
+      if (summary) visit(summary, into);
+      return;
+    }
+    const assigned = assignedOf(e);
+    const shown = e.shadowRoot ? e.shadowRoot.childNodes : assigned.length ? assigned : e.childNodes;
+    for (const n of Array.from(shown)) {
+      if (n.nodeType !== 1 && n.nodeType !== 3) continue;
+      const last = run[run.length - 1];
+      let next = last ? last.nextSibling : null;
+      while (next && next !== n && (next.nodeType === 8 || floats.has(next))) next = next.nextSibling;
+      if (last && next !== n) flush();
+      if (n.nodeType === 3) {
+        if (spaced || (n.nodeValue || "").trim() || run.length) run.push(n);
+        continue;
+      }
+      const c = n;
+      const out = floats.has(c) ? [c] : flows(c) ? floatsIn(c) : [];
+      if (run.some((r) => (r.textContent || "").trim() !== "")) waiting.push(...out);
+      else for (const f of out) visit(f, into);
+      if (floats.has(c)) continue;
+      if (flows(c)) {
+        if (c.tagName.toLowerCase() !== "br" || run.length) run.push(c);
+        continue;
+      }
+      boxed(c);
+    }
+    flush();
+  };
+  const rootCs = getComputedStyle(rootEl);
+  count++;
+  const root = element(rootEl, rootCs);
+  if (!input.root) {
+    root.rect = rootBox;
+    root.clip = true;
+  }
+  if (input.identity) {
+    const id = identityOf(rootEl);
+    if (id.hit) root.component = shownHit(rootEl, id.hit);
+    else if (id.codeName) root.codeName = id.codeName;
+  }
+  if (!root.component) kids(rootEl, root.children);
+  return { root, doc, elements: count, skipped, htmlPath, bodyPath };
+}
+function eagerImages() {
+  let loading = 0;
+  for (const img of Array.from(document.querySelectorAll("img"))) {
+    if (img.getAttribute("loading") === "lazy") img.setAttribute("loading", "eager");
+    if (img.complete === false) loading++;
+  }
+  return loading;
+}
 async function scrollThrough(arg) {
   const de = document.documentElement;
   const body = document.body;
@@ -2931,8 +4968,8 @@ function chooseMatch(spec, pool, opts) {
 function claimOnce(results) {
   const byPath2 = /* @__PURE__ */ new Map();
   const sharers = /* @__PURE__ */ new Map();
-  for (const r of results) if (isMatch(r) && r.sharesWith !== void 0) sharers.set(r.path, (sharers.get(r.path) || 0) + 1);
-  const exempt = (m) => m.placeholder === true || m.sharesWith !== void 0 && sharers.get(m.path) === 1;
+  for (const r of results) if (isMatch(r) && r.sharesWith !== void 0 && !r.textOf) sharers.set(r.path, (sharers.get(r.path) || 0) + 1);
+  const exempt = (m) => m.placeholder === true || m.textOf === true || m.sharesWith !== void 0 && sharers.get(m.path) === 1;
   for (const r of results) if (isMatch(r) && !exempt(r)) byPath2.set(r.path, [...byPath2.get(r.path) || [], r]);
   const owner = /* @__PURE__ */ new Map();
   for (const [p, ms] of byPath2) {
@@ -3032,6 +5069,8 @@ function shapeNode(spec, match, raw, keys) {
   if (typeof tt === "string" && tt !== "") styles.textTransform = tt;
   const edges = raw.styles.sharedEdges;
   if (isSharedEdges(edges)) styles.sharedEdges = edges;
+  const parts = raw.styles.parts;
+  if (isTextParts(parts)) styles.parts = parts;
   if (typeof raw.styles.layersOver === "boolean") styles.layersOver = raw.styles.layersOver;
   return {
     nodeId: spec.nodeId,
@@ -3040,11 +5079,15 @@ function shapeNode(spec, match, raw, keys) {
     ...match.selectorCount !== void 0 ? { selectorCount: match.selectorCount } : {},
     ...raw.textFrom !== void 0 ? { textFrom: raw.textFrom } : {},
     ...raw.textFromMixed ? { textFromMixed: true } : {},
+    ...match.textOf ? { partOf: true } : {},
     ...raw.fillSource !== void 0 ? { fillSource: raw.fillSource } : {},
     styles,
     ...Object.keys(unmeasured).length ? { unmeasured } : {},
     ...match.matchedBy === "position" ? { note: "matched by position (\xB12px) \u2014 low confidence; tag it with data-dt-node" } : match.matchedBy === "tag-alias" ? { note: `matched by another screen's id for this node (${match.selector}) \u2014 tag it with data-dt-node="${spec.nodeId}" to make it certain` } : {}
   };
+}
+function isTextParts(x) {
+  return Array.isArray(x) && x.every((p) => isJsonObject(p) && typeof p.text === "string");
 }
 function isPaintedBy(x) {
   return typeof x === "object" && x !== null && "backgroundColor" in x && typeof x.backgroundColor === "string" && "via" in x && (x.via === "ancestor" || x.via === "child") && "tag" in x && typeof x.tag === "string" && "depth" in x && typeof x.depth === "number" && (!("dt" in x) || typeof x.dt === "string");
@@ -3065,6 +5108,160 @@ function census(nodes, notMeasured) {
   const isMatchedBy = (v) => v !== void 0 && Object.hasOwn(KEY, v);
   for (const n of nodes) if (isMatchedBy(n.matchedBy)) c[KEY[n.matchedBy]]++;
   return c;
+}
+
+// design-to-code/probe-runs.ts
+function runsByPath(root) {
+  const out = /* @__PURE__ */ new Map();
+  const walk = (e) => {
+    const runs = e.children.filter((c) => c.kind === "run");
+    if (runs.length) out.set(e.path, runs);
+    for (const c of e.children) if (c.kind === "el") walk(c);
+  };
+  if (root) walk(root);
+  return out;
+}
+function mixedTops(root) {
+  const out = /* @__PURE__ */ new Map();
+  const walk = (e) => {
+    if (e.text?.styles?.box) out.set(e.path, e.text.styles.box.y);
+    for (const c of e.children) if (c.kind === "el") walk(c);
+  };
+  if (root) walk(root);
+  return out;
+}
+function walkCount(w) {
+  const draws = {}, add = (k) => {
+    draws[k] = (draws[k] ?? 0) + 1;
+  };
+  let texts = 0;
+  const walk = (e) => {
+    e.dropped.forEach(add);
+    e.approximated?.forEach(add);
+    if (e.backgroundImages.length) add("background-picture");
+    texts += (e.text ? 1 : 0) + e.children.filter((c) => c.kind === "run").length;
+    if (e.text?.mixed) add("mixed-inline");
+    for (const c of e.children) if (c.kind === "el") walk(c);
+    else if (c.mixed) add("mixed-inline");
+  };
+  if (w.root) walk(w.root);
+  return { elements: w.elements, texts, draws };
+}
+var runOwner = (of, run) => run.marker?.of ?? of.path;
+function sideBearings(letters) {
+  const pen = document.createElement("canvas").getContext("2d");
+  return letters.map(({ ch, font }) => {
+    if (!pen) return { start: 0, end: 0 };
+    pen.font = font;
+    const m = pen.measureText(ch);
+    return { start: -(m.actualBoundingBoxLeft ?? 0), end: m.width - (m.actualBoundingBoxRight ?? m.width) };
+  });
+}
+var caseOf = (transform) => ({ uppercase: "upper", lowercase: "lower", capitalize: "title" })[transform] ?? "";
+function partsOf(run, own) {
+  if (run.marker) return [{ ...own, text: run.text, color: run.marker.color || own.color || null, decoration: "", case: "" }];
+  const st = run.styles;
+  if (!st) return [{ ...own, text: run.text }];
+  return st.parts.filter((p) => p.text.trim() !== "").map((p) => {
+    const f = p.font === void 0 ? void 0 : st.fonts[p.font];
+    if (!f) return { ...own, text: p.text };
+    const at = f.paths[0] ?? (f.face ? void 0 : own.path);
+    return { text: p.text, color: f.color, size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, letterSpacing: f.letterSpacing, ...f.lineHeight !== null ? { lineHeight: f.lineHeight } : {}, case: caseOf(f.transform), ...at !== void 0 ? { path: at } : {} };
+  });
+}
+function edgeLetters(run, parts) {
+  const first = parts[0], last = parts[parts.length - 1];
+  if (!first || !last) return null;
+  const cased = (p, ch) => {
+    const t = run.styles?.fonts.find((f) => f.size === p.size && f.color === p.color)?.transform;
+    return t === "uppercase" ? ch.toUpperCase() : t === "lowercase" ? ch.toLowerCase() : ch;
+  };
+  const fontOf = (p) => `${p.italic ? "italic " : ""}${p.weight ?? 400} ${p.size ?? 16}px ${p.family ?? "sans-serif"}`;
+  const a = Array.from(first.text.trim()), z = Array.from(last.text.trim());
+  return [{ ch: cased(first, a[0] ?? ""), font: fontOf(first) }, { ch: cased(last, z[z.length - 1] ?? ""), font: fontOf(last) }];
+}
+function asRun(node, run, parts, bearings, frame) {
+  const s = node.styles;
+  if (!s) return;
+  const um = node.unmeasured ?? {}, first = parts[0], r2 = (v) => Math.round(v * 100) / 100;
+  const set = (key, v) => {
+    if (v === void 0 || v === null) return;
+    Object.assign(s, { [key]: v });
+    delete um[key];
+  };
+  set("text", /\n/.test(run.text) ? run.text : normText(run.text));
+  const x = run.rect.x - frame.x, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end) } : void 0;
+  const line = first?.lineHeight, high = line === void 0 ? 0 : (line - (run.rect.h - (run.lines - 1) * line)) / 2;
+  const top = (run.styles?.box?.y ?? run.rect.y - high) - frame.y;
+  set("textBox", {
+    x: r2(x),
+    w: r2(run.rect.w),
+    ...top !== void 0 ? { y: r2(top) } : {},
+    ...ink ? { ink } : {},
+    ...run.unwrapped ? { unwrapped: true } : {},
+    ...run.cut !== void 0 ? { slack: { w: 2 * (first?.size ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}
+  });
+  if (first) {
+    set("color", first.color);
+    set("fontSize", first.size);
+    set("fontWeight", first.weight);
+    set("fontFamily", first.family);
+  }
+  const f = run.styles?.parts.find((p) => p.text.trim() !== "")?.font, font = f === void 0 ? void 0 : run.styles?.fonts[f];
+  if (font) {
+    set("lineHeight", font.lineHeight);
+    set("letterSpacing", font.letterSpacing);
+    if (font.transform) s.textTransform = font.transform;
+  }
+  if (run.marker) s.textTransform = "none";
+  s.parts = parts;
+  if (Object.keys(um).length) node.unmeasured = um;
+  else delete node.unmeasured;
+}
+function asLetterBox(node, letter, frame) {
+  const s = node.styles, r2 = (v) => Math.round(v * 100) / 100, b = letter.border;
+  if (!s) return;
+  const widths = b?.widths ?? [0, 0, 0, 0], one = widths.every((w) => w === widths[0]) ? widths[0] ?? 0 : null;
+  const read2 = {
+    width: letter.rect.w,
+    height: letter.rect.h,
+    x: r2(letter.rect.x - frame.x),
+    y: r2(letter.rect.y - frame.y),
+    backgroundColor: letter.background ?? "rgba(0, 0, 0, 0)",
+    borderWidths: widths,
+    borderWidth: one,
+    borderColor: b?.color ?? null,
+    borderRadius: letter.radius,
+    tag: "::first-letter",
+    display: "block",
+    opacity: 1
+  };
+  Object.assign(s, read2, { strokeFrom: "border" });
+  delete s.paintedBy;
+  for (const k of Object.keys(read2)) if (s[k] !== null) delete node.unmeasured?.[k];
+}
+function pathsFound(paths) {
+  return paths.filter((p) => window.__dt.find(p) !== null);
+}
+
+// design-to-code/reveal-page.ts
+import { setTimeout as sleep } from "node:timers/promises";
+var QUIET_MS = 500;
+var QUIET_CAP_MS = 1e4;
+async function revealPage(page, o) {
+  const scrolled = await o.run(page.evaluate(scrollThrough, { capMs: o.scrollMs }).catch(() => null), "scrolling through the page");
+  const end = Date.now() + o.imageMs();
+  const eager = async () => await o.run(page.evaluate(eagerImages), "making the page's images load");
+  for (let loading = await eager(); loading > 0 && Date.now() < end; loading = await eager()) await sleep(100);
+  await o.run(page.evaluate(`new Promise((done) => {
+    let last = Date.now();
+    const o = new MutationObserver(() => { last = Date.now(); });
+    o.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+    const start = Date.now();
+    const tick = () => { if (Date.now() - last >= ${QUIET_MS} || Date.now() - start >= ${QUIET_CAP_MS}) { o.disconnect(); done(true); } else setTimeout(tick, 50); };
+    tick();
+  })`).catch(() => void 0), "waiting for a quiet DOM");
+  return scrolled;
 }
 
 // design-to-code/doc-guards.ts
@@ -3711,7 +5908,7 @@ function stepsSha256(steps) {
 }
 
 // design-to-code/probe-drive.ts
-import { setTimeout as sleep } from "node:timers/promises";
+import { setTimeout as sleep2 } from "node:timers/promises";
 
 // design-to-code/pw-errors.ts
 var pwFirstLine = (e) => firstLine(e).trimEnd();
@@ -4601,7 +6798,7 @@ async function detectOpen(page, destId, contract) {
     if (read2.opened !== null && (destId === null || read2.dest !== null && read2.dest.inside)) return read2;
     if (detectedAt !== null && Date.now() - detectedAt >= OPEN_GRACE_MS) return read2;
     if (Date.now() - t0 >= OPEN_POLL_MS) return read2;
-    await sleep(100);
+    await sleep2(100);
   }
 }
 async function openOverlay(page, row, o) {
@@ -4800,15 +6997,15 @@ async function driveInteractions(session, o, hooks) {
 }
 
 // design-to-code/probe-behaviour.ts
-import { setTimeout as sleep4 } from "node:timers/promises";
+import { setTimeout as sleep5 } from "node:timers/promises";
 
 // design-to-code/probe-session.ts
-import { setTimeout as sleep3 } from "node:timers/promises";
+import { setTimeout as sleep4 } from "node:timers/promises";
 
 // design-to-code/kill-tree.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
 import fs4 from "node:fs";
-import { setTimeout as sleep2 } from "node:timers/promises";
+import { setTimeout as sleep3 } from "node:timers/promises";
 var taskkillCapped = (capMs) => (args) => spawnSync2("taskkill", args, { stdio: "ignore", windowsHide: true, timeout: capMs });
 var KILL_HOST = {
   platform: process.platform,
@@ -4899,7 +7096,7 @@ async function killChildTree(pid, host = PROC_HOST, { capMs = 3e3, graceMs = 0, 
   if (host.platform === "win32" && (known === void 0 || exited)) return;
   const targets = known !== void 0 ? [known] : childPids(host, capMs) ?? [];
   const until = Date.now() + graceMs;
-  while (targets.some((t) => host.exists(t)) && Date.now() < until) await sleep2(POLL_MS);
+  while (targets.some((t) => host.exists(t)) && Date.now() < until) await sleep3(POLL_MS);
   if (host.platform === "win32") {
     if (known !== void 0 && host.exists(known)) killPidTree(known, host);
     return;
@@ -4967,7 +7164,7 @@ async function raceBudget(work, ms, held, onCut) {
     if (ctx) await ctx.close().catch(() => void 0);
     await work;
   })();
-  const s = await Promise.race([wound, sleep3(CUT_SETTLE_MS, UNSETTLED, { ref: false })]);
+  const s = await Promise.race([wound, sleep4(CUT_SETTLE_MS, UNSETTLED, { ref: false })]);
   return { cut: true, settled: s !== UNSETTLED };
 }
 function openSession(browser, o) {
@@ -5040,10 +7237,10 @@ async function launchPid(b, capMs = LAUNCH_PID_CAP_MS, host = PROBE_HOST) {
       cdp.detach().catch(() => void 0);
     }
   })().catch(() => void 0);
-  return Promise.race([ask, sleep3(capMs, void 0, { ref: false })]);
+  return Promise.race([ask, sleep4(capMs, void 0, { ref: false })]);
 }
 async function closeCapped(b, capMs = CLOSE_STEP_CAP_MS, pid = launchPids.get(b), host = PROBE_HOST) {
-  const cap = () => sleep3(capMs, false, { ref: false });
+  const cap = () => sleep4(capMs, false, { ref: false });
   await Promise.race([b.newBrowserCDPSession().then((cdp) => cdp.send("Browser.close")).catch(() => void 0), cap()]);
   const closed = await Promise.race([b.close().then(() => true, () => false), cap()]);
   await killBrowser(pid, host, KILL_GRACE_MS, closed || !b.isConnected());
@@ -5054,7 +7251,7 @@ async function endBrowser(b, o) {
     return;
   }
   await killBrowser(launchPids.get(b), PROBE_HOST, 0);
-  await Promise.race([b.close().catch(() => void 0), sleep3(1e3, void 0, { ref: false })]);
+  await Promise.race([b.close().catch(() => void 0), sleep4(1e3, void 0, { ref: false })]);
 }
 async function killBrowser(pid, host = PROBE_HOST, graceMs = KILL_GRACE_MS, exited = false) {
   await killChildTree(pid, host, { capMs: KILL_CMD_CAP_MS, graceMs, exited }).catch(() => void 0);
@@ -6149,7 +8346,7 @@ async function runBehaviour(session, o) {
   const t0 = Date.now();
   const opening = openWriteBlock(session.browser);
   const late = /* @__PURE__ */ Symbol("no answer");
-  const block = await Promise.race([opening, sleep4(Math.min(WRITE_BLOCK_SETUP_MS, o.budgetMs), late, { ref: false })]);
+  const block = await Promise.race([opening, sleep5(Math.min(WRITE_BLOCK_SETUP_MS, o.budgetMs), late, { ref: false })]);
   if (block === late) {
     opening.then((b) => {
       b.close();
@@ -6269,7 +8466,7 @@ async function runUnitInner(ctx, unit) {
     beforeClose: async () => {
       const last = trace.actions.at(-1);
       const wait = last ? Math.min(WRITE_SETTLE_MS - (Date.now() - last.at), unitEnd - Date.now()) : 0;
-      if (wait > 0) await sleep4(wait, void 0, { ref: false });
+      if (wait > 0) await sleep5(wait, void 0, { ref: false });
     },
     unreached: (f) => f.why,
     failed: unitEndWhy,
@@ -6321,7 +8518,7 @@ function a11yUnit(ctx) {
           const axeCap = Math.max(1e3, Math.min(AXE_CAP_MS, end - Date.now()));
           const res = await Promise.race([
             page.evaluate(`(async () => { const r = await axe.run(document, { resultTypes: ["violations"], iframes: false }); return { version: axe.version, violations: r.violations.map((v) => ({ id: v.id, impact: v.impact == null ? null : String(v.impact), nodes: v.nodes.length, help: v.help, targets: v.nodes.slice(0, 3).map((n) => Array.isArray(n.target) ? n.target.map(String).join(" ") : String(n.target)) })) }; })()`),
-            sleep4(axeCap, AXE_TIMED_OUT, { ref: false })
+            sleep5(axeCap, AXE_TIMED_OUT, { ref: false })
           ]);
           if (res === AXE_TIMED_OUT) throw new AxeTimeout(`axe timed out after ${Math.round(axeCap / 1e3)} s`);
           const parsed = readAxeResult(res, o.axe.version);
@@ -6638,7 +8835,7 @@ function renderUnit(ctx) {
         const t = Date.now();
         let last = "", stable = 0;
         for (; ; ) {
-          await sleep4(100);
+          await sleep5(100);
           const s = await page.evaluate(docSize, null);
           const sig = `${s.sw}x${s.sh}`;
           stable = sig === last ? stable + 1 : 0;
@@ -6782,7 +8979,7 @@ function keyUnit(ctx, b) {
       await park(page);
       let f0 = await page.evaluate(focusVsDialog, { destId });
       for (const until = Date.now() + 1e3; !f0.inside && Date.now() < until; ) {
-        await sleep4(50);
+        await sleep5(50);
         f0 = await page.evaluate(focusVsDialog, { destId });
       }
       add(f0.inside ? { id: "dialog.focus-on-open", status: "pass", detail: `focus moved into the dialog (initial target ${f0.desc}; recorded, not graded)`, evidence: { initial: f0.desc } } : { id: "dialog.focus-on-open", status: "fail", detail: `focus stayed ${f0.body ? "on <body>" : `on ${f0.desc}, outside the dialog`} when it opened \u2014 move focus into the dialog (its first control or its heading)`, evidence: { active: f0.desc } });
@@ -6814,7 +9011,7 @@ function keyUnit(ctx, b) {
           await raf2(page);
           if (!await page.evaluate(dialogOpenNow, null)) return true;
           if (Date.now() - t >= 1e3) return false;
-          await sleep4(100);
+          await sleep5(100);
         }
       };
       let escClosed = await closedAfter(), tipFirst = false;
@@ -6871,7 +9068,7 @@ function keyUnit(ctx, b) {
           const t = Date.now();
           while (Date.now() - t < 1e3) {
             if (await page.evaluate(expanderState, null) === "true") return true;
-            await sleep4(100);
+            await sleep5(100);
           }
           return false;
         };
@@ -6902,7 +9099,7 @@ function keyUnit(ctx, b) {
               u.act();
               await page.keyboard.press("Escape");
               await raf2(page);
-              await sleep4(150);
+              await sleep5(150);
               await raf2(page);
               return { dlgOpen: await page.evaluate(dialogOpenNow, null), ctl: await page.evaluate(expanderState, null) };
             };
@@ -6974,7 +9171,7 @@ function scrollUnit(ctx, b) {
           await raf2(page);
           if (!await page.evaluate(dialogOpenNow, null)) return true;
           if (Date.now() - t >= 1e3) return false;
-          await sleep4(100);
+          await sleep5(100);
         }
       };
       const closeAny = async () => (await safeCloseOn(page, closedAfter, u.act)).closed;
@@ -7097,7 +9294,7 @@ function readAxeResult(x, fallbackVersion) {
 // design-to-code/probe-visual.ts
 import fs10 from "node:fs";
 import path10 from "node:path";
-import { setTimeout as sleep5 } from "node:timers/promises";
+import { setTimeout as sleep6 } from "node:timers/promises";
 
 // design-to-code/visual-diff.ts
 var rgb2y = (r, g, b) => r * 0.29889531 + g * 0.58662247 + b * 0.11448223;
@@ -8015,7 +10212,7 @@ async function captureVisual(session, o) {
     dsf: o.ref.scale,
     act: async ({ page, loads }) => {
       const loads0 = loads();
-      await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep5(FONTS_CAP_MS, void 0, { ref: false })]);
+      await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep6(FONTS_CAP_MS, void 0, { ref: false })]);
       await raf2(page);
       const notes = [];
       const fr = o.frame;
@@ -8809,7 +11006,7 @@ function joinRun(base, o) {
 }
 
 // design-to-code/screen-gate.ts
-import { setTimeout as sleep6 } from "node:timers/promises";
+import { setTimeout as sleep7 } from "node:timers/promises";
 var POLL_MS3 = 100;
 var SCREEN_LOOK_CAP_MS = 2e3;
 var READY_NONE = "none";
@@ -8861,7 +11058,7 @@ async function screenTagsNow(page, own, capMs) {
     }
   })();
   look.catch(() => void 0);
-  return Promise.race([look, sleep6(Math.max(1, capMs), null, { ref: false })]);
+  return Promise.race([look, sleep7(Math.max(1, capMs), null, { ref: false })]);
 }
 var WaitTimeoutError = class extends Error {
   constructor(what, ms) {
@@ -8876,7 +11073,7 @@ async function waitForScreenTags(page, own, timeout) {
     if (look !== null && screenTagsMet(look, own.ids.length)) return;
     const left = end - Date.now();
     if (left <= 0) throw new WaitTimeoutError("waiting for at least half of the expectation's own tags", timeout);
-    await sleep6(Math.min(POLL_MS3, left));
+    await sleep7(Math.min(POLL_MS3, left));
   }
 }
 function screenTagsWhy(s, total) {
@@ -9149,12 +11346,14 @@ function gitState(dir, git = systemGit) {
   const head = git.head(dir);
   return head ? { gitHead: head, gitDirty: git.dirty(dir) } : { gitHead: null, gitDirty: null };
 }
-var QUIET_MS = 500;
-var QUIET_CAP_MS = 1e4;
+var QUIET_MS2 = 500;
+var QUIET_CAP_MS2 = 1e4;
 var POLL_MS4 = 100;
 var APPEAR_MS = 2e3;
 var APPEAR_POLL_MS = 250;
 var SCROLL_CAP_MS = 5e3;
+var REVEAL_SCROLL_MS = 1e4;
+var REVEAL_IMAGE_MS = 5e3;
 function errorKind(e, page) {
   const kind = pwErrorKind(e, page);
   return kind === "timeout" ? "other" : kind;
@@ -9196,10 +11395,10 @@ async function docTokenOrNull(page) {
 async function docTokenWithin(page, capMs) {
   const read2 = docTokenOrNull(page);
   read2.catch(() => void 0);
-  return Promise.race([read2, sleep7(Math.max(1, capMs), void 0, { ref: false })]);
+  return Promise.race([read2, sleep8(Math.max(1, capMs), void 0, { ref: false })]);
 }
 async function settle(page, log, gate, timeout) {
-  const cap = Math.min(QUIET_CAP_MS, timeout);
+  const cap = Math.min(QUIET_CAP_MS2, timeout);
   const deadline = Date.now() + cap;
   let docDeadline = deadline;
   const started = Date.now();
@@ -9279,7 +11478,7 @@ async function settle(page, log, gate, timeout) {
       if (token === null && !unanswered && now !== null) token = now;
       const next = settleMiss({ readyWait, navigated: errorKind(e) === "navigated", sameDocument, moved: moved(), pastDocDeadline: Date.now() >= docDeadline });
       if (next === "retry") {
-        await sleep7(POLL_MS4);
+        await sleep8(POLL_MS4);
         continue;
       }
       if (next === "kept") throw kept();
@@ -9297,7 +11496,7 @@ async function settle(page, log, gate, timeout) {
     let mark = log.docLoads;
     let last = "", since = Date.now();
     for (; ; ) {
-      await sleep7(POLL_MS4);
+      await sleep8(POLL_MS4);
       let tok, sig;
       try {
         const v = await page.evaluate("[window.__dtProbeDoc || '', document.getElementsByTagName('*').length + ':' + (document.body && document.body.textContent || '').length]");
@@ -9321,7 +11520,7 @@ async function settle(page, log, gate, timeout) {
         last = sig;
         since = Date.now();
       }
-      if (Date.now() - since >= QUIET_MS) return { note: await noteNow(tok), token: tok };
+      if (Date.now() - since >= QUIET_MS2) return { note: await noteNow(tok), token: tok };
       if (Date.now() >= docDeadline) {
         if (moved() && newDocs === 0) throw kept();
         return { note: await noteNow(tok) ?? `the DOM was still changing after ${Math.round(cap / 1e3)}s${newDocs ? " on the document a navigation loaded" : " (no navigation)"} \u2014 measured anyway`, token: tok };
@@ -9330,6 +11529,8 @@ async function settle(page, log, gate, timeout) {
   }
 }
 var STEP_WAIT_CAP_MS = 5e3;
+var MAX_WALK = 5e3;
+var isTextTag = (t) => isJsonObject(t) && typeof t.nodeId === "string" && typeof t.path === "string" && (t.run === void 0 || typeof t.run === "number");
 async function oneVisible(page, sel, wait, name, atLeastOne = false) {
   const deadline = Date.now() + wait;
   let last = { visible: 0, all: 0 };
@@ -9350,7 +11551,7 @@ async function oneVisible(page, sel, wait, name, atLeastOne = false) {
     if (Date.now() >= deadline) {
       throw new StepError(`${name} matched ${last.visible} visible element(s)${last.all !== last.visible ? ` (${last.all} in the document)` : ""} after ${Math.round(wait / 1e3)}s \u2014 ${atLeastOne ? "a waitFor needs at least one" : "a click needs exactly one"}`);
     }
-    await sleep7(POLL_MS4);
+    await sleep8(POLL_MS4);
   }
 }
 function linkHref(el) {
@@ -9479,6 +11680,19 @@ async function runSteps(page, log, o) {
   }
 }
 async function reachPage(page, log, o) {
+  const reached = await reachUrl(page, log, o);
+  if (!o.tags) return reached;
+  try {
+    await revealPage(page, { scrollMs: Math.min(REVEAL_SCROLL_MS, o.timeout / 2), imageMs: () => REVEAL_IMAGE_MS, run: (step) => step });
+    await page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true");
+  } catch (e) {
+    if (errorKind(e, page) === "gone") throw gone(e);
+    if (errorKind(e) === "navigated") throw new NavigatedError(firstLine(e));
+    throw e;
+  }
+  return reached;
+}
+async function reachUrl(page, log, o) {
   log.owner = null;
   log.pendingOwned = false;
   log.live = null;
@@ -9638,7 +11852,7 @@ async function pass(page, log, o) {
       let left = unshown;
       const appear = async () => {
         for (const until = Date.now() + APPEAR_MS; left && Date.now() < until; ) {
-          await sleep7(APPEAR_POLL_MS);
+          await sleep8(APPEAR_POLL_MS);
           collected = await collect();
           left = notShowing(waited, collected.tagged).length;
         }
@@ -9649,7 +11863,7 @@ async function pass(page, log, o) {
         await appear();
       }
       if (left < unshown) {
-        await sleep7(QUIET_MS);
+        await sleep8(QUIET_MS2);
         collected = await collect();
       }
     }
@@ -9691,9 +11905,35 @@ async function pass(page, log, o) {
         if (!own) {
           const path18 = o.tags?.list.find((t) => t.nodeId === layer)?.path, cand = pool.byTag.get(layer)?.find((c) => c.path === path18);
           if (path18 === void 0 || !cand || !cand.flags.box || !cand.flags.visible || cand.flags.inClosedDialog) continue;
-          x.m = { nodeId: x.spec.nodeId, matchedBy: "tag", selector: path18, selectorCount: 1, path: path18, cand, sharesWith: layer };
+          x.m = { nodeId: x.spec.nodeId, matchedBy: "tag", selector: path18, selectorCount: 1, path: path18, cand, sharesWith: layer, textOf: true };
         }
         if (isMatch(x.m)) controlOf.set(x.spec.nodeId, of);
+      }
+    }
+    const walked = o.tags ? await page.evaluate(walkCapture, { root: o.tags.root ?? null, maxElements: MAX_WALK, identity: !!o.tags.components, components: o.tags.components ?? [] }) : null;
+    const texted = new Map((o.tags?.texts ?? []).map((t) => [t.nodeId, t])), runOf = /* @__PURE__ */ new Map();
+    if (texted.size) {
+      const runs = runsByPath(walked?.root ?? null);
+      const there = new Set(await page.evaluate(pathsFound, [...new Set([...texted.values()].map((t) => t.path))]));
+      for (const x of matches) {
+        const t = texted.get(x.spec.nodeId);
+        if (!t || controlOf.has(x.spec.nodeId)) continue;
+        const run = t.run === void 0 ? void 0 : runs.get(t.path)?.[t.run];
+        if (!there.has(t.path)) {
+          x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with the words of ${t.path}, which names no element on the page now \u2014 capture the page again` };
+          continue;
+        }
+        if (t.run !== void 0 && !run) {
+          x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with text ${t.run + 1} of ${t.path}, which has only ${runs.get(t.path)?.length ?? 0} beside its boxes now \u2014 capture the page again` };
+          continue;
+        }
+        if (x.spec.type !== "TEXT" && x.spec.type !== "INSTANCE" && !run?.letter) {
+          x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with the box of a first letter of ${t.path}, which floats in none now \u2014 capture the page again` };
+          continue;
+        }
+        const at = run ? runOwner(t, run) : t.path, cand = [...pool.byTag.values()].flat().find((c) => c.path === at) ?? null;
+        x.m = { nodeId: t.nodeId, matchedBy: "tag", selector: at, selectorCount: 1, path: at, cand, textOf: true, ...cand && cand.dt !== null && cand.dt !== t.nodeId ? { sharesWith: cand.dt } : {} };
+        if (run) runOf.set(t.nodeId, run);
       }
     }
     const claimed = claimOnce(matches.map(({ m }) => m));
@@ -9715,12 +11955,15 @@ async function pass(page, log, o) {
       isPaint: isPaintSpec(spec),
       isPlaceholder: controlOf.has(spec.nodeId) ? controlOf.get(spec.nodeId)?.placeholder !== void 0 : spec.placeholder === true,
       sharesWith: m.sharesWith ?? null,
-      ...typeof spec.backgroundColor === "string" ? { backgroundSpec: true } : {},
+      ...typeof spec.backgroundColor === "string" || spec.bare?.background ? { backgroundSpec: true } : {},
       ...spec.colorOf !== void 0 ? { colourOf: spec.colorOf } : {},
       ...spec.assetIdentity ? { assetSpec: true } : {},
       ...spec.borderWidths ? { sidesSpec: spec.borderWidths } : {},
       ...spec.paintUnder !== void 0 ? { layersSpec: true } : {},
       ...spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {},
+      ...spec.type === "TEXT" && typeof spec.text === "string" ? { words: spec.text } : {},
+      ...o.tags && spec.type !== "TEXT" && spec.type !== "INSTANCE" && m.textOf ? { element: true } : {},
+      ...o.tags && spec.type === "TEXT" && m.matchedBy === "tag" && !controlOf.has(spec.nodeId) && (m.textOf || m.cand?.dt === spec.nodeId) ? runOf.has(spec.nodeId) ? { element: true } : { whole: true } : {},
       ...indentOf(spec),
       ...tailOf(spec)
     });
@@ -9729,9 +11972,10 @@ async function pass(page, log, o) {
       const f = frameOf(spec);
       return f ? f.rect : { x: 0, y: 0, w: o.viewport.w, h: o.viewport.h };
     };
-    const measureIn = (spec, items) => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...o.tags && o.tags.document ? { canvas: true } : {} });
+    const measureIn = (spec, items) => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...o.tags ? o.tags.document ? { canvas: true } : { behind: true } : {}, ...o.tags ? { mapped: o.tags.list } : {} });
     const nodes = /* @__PURE__ */ new Map();
     const found = matches.flatMap(({ m }) => isMatch(m) ? [m] : []);
+    const runParts = [];
     const byFrame = /* @__PURE__ */ new Map();
     for (const { spec, m } of matches) if (isMatch(m)) {
       const k = spec.frameId ?? "";
@@ -9746,10 +11990,27 @@ async function pass(page, log, o) {
         if (!r) return;
         const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId);
         if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true);
+        const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0];
+        if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec));
+        else if (run && own) {
+          const parts = partsOf(run, own);
+          runParts.push({ node, run, parts, frame: frameRectOf(spec) });
+        }
         if (node.styles) nameEdges(node.styles, found);
         nodes.set(spec.nodeId, node);
       });
     }
+    const tops = mixedTops(walked?.root ?? null);
+    for (const { spec, m } of matches) {
+      const tb = nodes.get(spec.nodeId)?.styles?.textBox, y = isMatch(m) && !runOf.has(spec.nodeId) ? tops.get(m.path) : void 0;
+      if (tb && y !== void 0 && spec.type === "TEXT") tb.y = Math.round((y - frameRectOf(spec).y) * 100) / 100;
+    }
+    const edges = runParts.map((r) => edgeLetters(r.run, r.parts)), bearings = edges.length ? await page.evaluate(sideBearings, edges.flatMap((e) => e ?? [])) : [];
+    let letter = 0;
+    runParts.forEach((r, i) => {
+      const a = edges[i] ? bearings[letter++] : void 0, z = edges[i] ? bearings[letter++] : void 0;
+      asRun(r.node, r.run, r.parts, a && z ? { start: a.start, end: z.end } : void 0, r.frame);
+    });
     const wrapperItems = bare.flatMap((w) => {
       const hits = collected.tagged.filter((c) => c.dt === w.nodeId && c.flags.box && c.flags.visible && !c.flags.inClosedDialog);
       const p = hits.length ? hits.length === 1 ? hits[0]?.path : void 0 : frames.get(w.nodeId)?.path;
@@ -9820,7 +12081,7 @@ async function pass(page, log, o) {
           const [f] = await fadesOf([fadeItem(spec, m)], stateMarks);
           if (shaped.styles && f) shaped.styles.fades = f.fades;
           if (shaped.styles && !o.tags && spec.type === "TEXT") {
-            await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep7(APPEAR_MS, void 0, { ref: false })]);
+            await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep8(APPEAR_MS, void 0, { ref: false })]);
             await readFontsDrawn(page, [{ spec, path: m.path, styles: shaped.styles }]);
           }
           node.states = { [state]: { styles: shaped.styles || {}, ...shaped.unmeasured ? { unmeasured: shaped.unmeasured } : {} } };
@@ -9839,9 +12100,24 @@ async function pass(page, log, o) {
         const node = nodes.get(spec.nodeId);
         return spec.type === "TEXT" && isMatch(m) && node && node.styles && typeof node.styles.fontFamily === "string" ? [{ node, path: m.path }] : [];
       });
-      const drawn = await renderedFamilies(page.context(), page, [...new Set(texts2.map((t) => t.path))]);
+      const partsOf2 = texts2.flatMap((t) => t.node.styles?.parts ?? []), own = await ownFamilies(page.context(), page, new Map(partsOf2.flatMap((p) => p.path !== void 0 ? [[p.path, { paths: [p.path], words: true }]] : [])));
+      const around = await renderedFamilies(page.context(), page, [...new Set(partsOf2.flatMap((p) => p.path !== void 0 && !own.has(p.path) ? [p.path] : []))]);
+      for (const p of partsOf2) {
+        const d = p.path !== void 0 ? own.get(p.path) ?? around.get(p.path) : void 0, face = d && faceStyle(d.face);
+        if (d && face) Object.assign(p, { family: d.family, weight: drawnWeight(face.weight, p.weight ?? 400), italic: p.italic === true || face.italic });
+      }
+      const drawn = await renderedFamilies(page.context(), page, [...new Set(texts2.filter((t) => !t.node.styles?.parts).map((t) => t.path))]);
       let swapped = 0;
       for (const t of texts2) {
+        const first = t.node.styles?.parts?.[0];
+        if (first && t.node.styles) {
+          if (normFamily(first.family) !== normFamily(t.node.styles.fontFamily)) {
+            t.node.styles.fontFamily = first.family ?? null;
+            swapped++;
+          }
+          if (first.weight !== void 0) t.node.styles.fontWeight = first.weight;
+          continue;
+        }
         const d = controlOf.get(t.node.nodeId)?.drawnWith ?? drawn.get(t.path)?.family;
         if (d && t.node.styles && normFamily(d) !== normFamily(t.node.styles.fontFamily)) {
           t.node.styles.fontFamily = d;
@@ -9873,6 +12149,7 @@ async function pass(page, log, o) {
       nodes: specs.map((s) => nodes.get(s.nodeId)).filter((n) => n !== void 0),
       hidden,
       ...controls.length ? { controls } : {},
+      ...walked ? { walk: walkCount(walked) } : {},
       notMeasured: matches.flatMap(({ m }) => isMatch(m) ? [] : [{ nodeId: m.nodeId, why: m.why }]),
       frames: [...frames.values()].filter((f) => f !== null),
       components,
@@ -9958,7 +12235,7 @@ function hoverTarget(c, byTag) {
 var BODY_WAIT_MS = 2e3;
 var isRedirect = (status) => status >= 300 && status < 400;
 async function bodiesRead(reads, served) {
-  await Promise.race([Promise.allSettled(reads.map((r) => r.done)), sleep7(BODY_WAIT_MS, void 0, { ref: false })]);
+  await Promise.race([Promise.allSettled(reads.map((r) => r.done)), sleep8(BODY_WAIT_MS, void 0, { ref: false })]);
   const missed = /* @__PURE__ */ new Map();
   for (const r of reads) {
     if (served.has(r.path) || r.state === "hashed" || r.state === "no body") continue;
@@ -10301,7 +12578,10 @@ ${USAGE}`);
     }
     tags = {
       list: list.map((t) => isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path) } : { nodeId: "", path: "" }),
-      document: isJsonObject(r2.doc) && r2.doc.document === true
+      document: isJsonObject(r2.doc) && r2.doc.document === true,
+      root: isJsonObject(r2.doc) && typeof r2.doc.root === "string" ? r2.doc.root : null,
+      components: isJsonObject(r2.doc) && Array.isArray(r2.doc.components) ? r2.doc.components.filter((c2) => typeof c2 === "string") : null,
+      texts: isJsonObject(r2.doc) && Array.isArray(r2.doc.texts) ? r2.doc.texts.flatMap((t) => isTextTag(t) ? [t] : []) : []
     };
   }
   let expectation = null, expBytes = null;
@@ -10572,6 +12852,7 @@ ${USAGE}`);
     components: r.components,
     ...r.wrappers.length ? { wrappers: r.wrappers } : {},
     ...r.controls ? { controls: r.controls } : {},
+    ...r.walk ? { walk: r.walk } : {},
     tagsNotInExpectation: r.tagsNotInExpectation,
     ...run.consoleErrors.length ? { consoleErrors: run.consoleErrors } : {},
     runId: participant.runId,

@@ -16,12 +16,12 @@ import { pngInfo } from "../bridge/src/png.ts";
 import { isLayerFile, screenExportOf, screenRoots } from "./export-shape.ts";
 import { PAINT_TYPES, idSuffix } from "./probe-match.ts";
 import type {
-  Action, Box, DrawnState, ExportInput, IndexRow, IrNode, JsonValue, LayoutSpec, NotComparable, Paint, Plan, Reaction, ScreenDoc, ScreenExport, SolidPaint, VerifyExpectation,
+  Action, Box, DrawnState, ExportInput, FontSpec, IndexRow, IrNode, JsonValue, LayoutSpec, NotComparable, Paint, Plan, Reaction, ScreenDoc, ScreenExport, SolidPaint, TextPart, TextRun, VerifyExpectation,
   VerifyInstance, VerifyInteraction, VerifyFrame, VerifyReferenceImage, VerifyReferenceUnusable, VerifyRootFrame, VerifySpec,
   VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { formatHex, parseCssColor } from "./color.ts";
-import { colouredRuns, firstColour } from "./text-runs.ts";
+import { colouredRuns, drawnRuns, firstColour } from "./text-runs.ts";
 import type { DrawnRun } from "./text-runs.ts";
 import { getOrInit } from "./map-util.ts";
 import { EXPORT_DIR } from "../bridge/src/project-layout.ts";
@@ -277,8 +277,6 @@ export interface InheritedState { state: DrawnState; why: string; from: string; 
 export interface ExpectContext { path?: string; frame?: Partial<VerifyFrame> | null; inheritedState?: InheritedState; frameId?: string;
   /** the plan declares this node a placeholder (deviations[] field "placeholder") */
   planPlaceholder?: boolean;
-  /** --capture: the text inside a form control's layer (named by its tag: probe-capture.ts) */
-  controlText?: boolean;
   /** how the parent sizes its width (absent = fixed, or no parent) — a fixed-width TEXT in a hug parent sizes it */
   parentWidthMode?: IrNode["widthMode"];
   /** ExpectOptions.capture */
@@ -291,11 +289,13 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   const spec: VerifySpec = { nodeId: n.id, name: n.name, type: n.type, ...ifDefined("path", ctx.path) };
   const notComparable: NotComparable[] = [];
   const skip = (field: string, value: JsonValue, why: string): number => notComparable.push({ nodeId: n.id, name: n.name, field, value, why });
-  // (a text captured in a form control is named by its words, which may say "placeholder": the page's control says what it is)
-  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || (!ctx.controlText && isPlaceholder(n)));
+  // (a captured text is named by its words, and its colour bound by its value: that either says "placeholder" says nothing.
+  // The page's control says what it shows)
+  const placeholder = n.type === "TEXT" && (ctx.planPlaceholder === true || (!ctx.capture && isPlaceholder(n)));
   const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(ctx.capture ? { capture: true } : {}), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
   expectText(x);
   expectFont(x);
+  if (ctx.capture) { expectParts(x); expectBare(x, ctx.frame); }
   expectPaint(x);
   expectPlaceholder(x);
   expectStroke(x);
@@ -304,7 +304,8 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   if (n.box) expectSize(x, n.box);
   expectPosition(x, ctx.frame);
   expectOpacity(x);
-  expectDrawnState(x, ctx.inheritedState);
+  // (a page is captured at rest: a colour bound to a variable named "hover" was bound by its value)
+  if (!ctx.capture) expectDrawnState(x, ctx.inheritedState);
   expectUncompared(x);
 
   // The token NAME, carried through for the report. A mismatch whose spec value is bound to a token is
@@ -335,8 +336,16 @@ function expectText({ n, spec, skip }: NodeSpecCtx): void {
   else if (n.text != null && (fcase === "small_caps" || fcase === "small_caps_forced"))
     skip("text case", fcase, "small caps (font-variant) not compared — Figma draws the stored characters as small capitals; the build's font-variant is not measured");
 }
+/** A font's letter spacing, px. Figma's percent is a share of the font size; the producer writes "percent" (an older export
+ *  "PERCENT") — read as px, -2% on 20px text would be expected as -2px, not -0.4px. */
+function spacingPx(f: Pick<Partial<FontSpec>, "letterSpacing" | "size">): number | undefined {
+  const ls: { value?: number; unit?: string } | undefined = f.letterSpacing;
+  if (!ls || typeof ls.value !== "number") return undefined;
+  if (String(ls.unit).toLowerCase() !== "percent") return ls.value;
+  return typeof f.size === "number" ? r2((ls.value / 100) * f.size) : undefined;
+}
 /** the typography: family, size, weight, line height, letter spacing and the font colour */
-function expectFont({ n, spec, skip }: NodeSpecCtx): void {
+function expectFont({ n, spec, skip, capture }: NodeSpecCtx): void {
   if (!n.font) return;
   if (n.font.family !== undefined) spec.fontFamily = n.font.family;
   if (typeof n.font.size === "number") spec.fontSize = n.font.size;
@@ -344,17 +353,13 @@ function expectFont({ n, spec, skip }: NodeSpecCtx): void {
   // for the node's element — which run the build's element carries is not the export's to say.
   const runWeights = [...new Set((Array.isArray(n.runs) ? n.runs : []).map((r) => (r && r.font ? fontWeightOf(r.font) : null)).filter((w) => w != null))];
   const w = fontWeightOf(n.font);
-  if (runWeights.length > 1) skip("font-weight", runWeights, `mixed text: its runs are ${runWeights.join(" / ")} — no single weight for the node's element (the build sets each run on its own inline element)`);
+  if (runWeights.length > 1 && capture) { /* each part's own is compared (expectParts) */ }
+  else if (runWeights.length > 1) skip("font-weight", runWeights, `mixed text: its runs are ${runWeights.join(" / ")} — no single weight for the node's element (the build sets each run on its own inline element)`);
   else if (w != null) spec.fontWeight = w;
   const lh = lineHeightPx(n.font.lineHeight, n.font.size);
   if (lh != null) spec.lineHeight = lh;
-  const ls: { value?: number; unit?: string } | undefined = n.font.letterSpacing;
-  // Figma's percent letter-spacing is a share of the font size; the producer writes "percent" (an older
-  // export "PERCENT") — read as px, -2% on 20px text would be expected as -2px, not -0.4px.
-  if (ls && typeof ls.value === "number") {
-    if (String(ls.unit).toLowerCase() !== "percent") spec.letterSpacing = ls.value;
-    else if (typeof n.font.size === "number") spec.letterSpacing = r2((ls.value / 100) * n.font.size);
-  }
+  const ls = spacingPx(n.font);
+  if (ls !== undefined) spec.letterSpacing = ls;
   const runs = colouredRuns(n), colour = firstColour(n);
   if (!runs) { if (colour) spec.color = normColor(colour); return; }
   // in several colours: the element's one colour is compared with the first part that shows, the others' are listed (a
@@ -364,7 +369,35 @@ function expectFont({ n, spec, skip }: NodeSpecCtx): void {
   const first = shows(runs[0]);
   if (first !== null) { spec.color = first; spec.colorOf = runs[0]?.text ?? ""; }
   const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c): c is string => typeof c === "string" && c !== first);
-  if (later.length) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} — ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
+  if (later.length && !capture) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} — ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
+}
+/** what a captured frame does not paint (an instance paints as its component does) */
+function expectBare({ n, spec, paints }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
+  // (a text's element: one of its own, which would be written as a frame if it painted)
+  if (n.type === "TEXT" && num(n.box?.y) && num(frame?.y) && n.font?.valign === undefined) spec.textTop = r2(n.box.y - frame.y);
+  if (n.type === "TEXT") { spec.bare = { background: true, border: true }; return; }
+  if (n.type !== "FRAME") return;
+  const shown = paintsShown(paints), st = n.strokes, line = !!st && ((st.colors ?? []).length > 0 || (st.paints ?? []).length > 0);
+  const square = n.radius === undefined || n.radius === 0;
+  // (the frame around an instance that is the --root element: the paint is the instance's)
+  if (n.id === frame?.nodeId && n.children?.length === 1 && n.children[0]?.type === "INSTANCE") return;
+  const bare = { ...(shown.length ? {} : { background: true as const }), ...(line ? {} : { border: true as const }), ...(square && (shown.length || line) ? { radius: true as const } : {}), ...(shown.some((p) => p.type === "image") || n.asset ? {} : { picture: true as const }) };
+  if (Object.keys(bare).length) spec.bare = bare;
+}
+/** a captured text's characters by style: what its export states of each part's font and colour */
+function expectParts({ n, spec }: NodeSpecCtx): void {
+  if (n.type !== "TEXT" || typeof n.text !== "string") return;
+  const runs: Array<Partial<TextRun>> = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ text: n.text, ...ifDefined("font", n.font) }];
+  const drawn = drawnRuns(n);
+  spec.parts = runs.flatMap((r): TextPart[] => {
+    if (typeof r?.text !== "string" || !r.text.trim()) return [];
+    const f = r.font ?? {}, w = fontWeightOf(f), paint = drawn.find((d) => d.text === r.text && d.font === r.font);
+    const one = paint && !paint.byEye && paint.solids.length === 1 ? paint.solids[0] : undefined;
+    const color = paint ? (one ? normColor(formatHex(one)) : paint.byEye || paint.solids.length ? null : undefined) : normColor(f.color);
+    return [{ text: r.text, ...ifDefined("color", color ?? (color === null && paint ? null : undefined)), ...ifDefined("family", f.family), ...(typeof f.size === "number" ? { size: f.size } : {}), ...ifDefined("weight", w ?? undefined),
+      italic: f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""), decoration: f.decoration === "strikethrough" ? "line-through" : f.decoration ?? "",
+      ...ifDefined("letterSpacing", spacingPx(f)), ...ifDefined("lineHeight", lineHeightPx(f.lineHeight, f.size) ?? undefined), case: /^(upper|lower|title)$/.test(f.case ?? "") ? f.case ?? "" : "" }];
+  });
 }
 /** the solid fill that shows (a vector's fill, a box's background, a TEXT's colour) and whether other paint decorates it */
 function expectPaint({ n, spec, paints }: NodeSpecCtx): void {
@@ -595,7 +628,7 @@ function expectOpacity({ n, spec }: NodeSpecCtx): void {
 /** what the design draws and no check looks at — effects, any paint but a layer's first solid, a dashed stroke, italics, a
  *  text decoration — listed, so a build without it never reads as checked. An exported asset's file already holds its own.
  *  (Field names share no first word with a compared field: a delta on that one is never read as excluded — excludedNow.) */
-function expectUncompared({ n, skip, paints }: NodeSpecCtx): void {
+function expectUncompared({ n, skip, paints, capture }: NodeSpecCtx): void {
   if (n.asset) return;
   const byEye = (what: string): string => `${what} not compared — check it by eye against the design`;
   for (const e of Array.isArray(n.effects) ? n.effects : []) {
@@ -625,6 +658,7 @@ function expectUncompared({ n, skip, paints }: NodeSpecCtx): void {
     const key = JSON.stringify(p);
     if (!onRuns.has(key) && !paints.some((q) => JSON.stringify(q) === key)) { onRuns.add(key); listPaint(p, "fill", i > 0); }
   }
+  if (capture) return; // (the slant and the lines: expectParts)
   // the node's font is its first run's: a run in the middle may carry the slant or the line on its own
   const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
   if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));
@@ -645,6 +679,7 @@ function expectDrawnState({ n, spec }: NodeSpecCtx, inheritedState: InheritedSta
 // it would bury the rows that matter. A stated position counts: the pagination bar that rendered 130px
 // below the frame carries nothing else.
 function checkable(spec: VerifySpec): boolean {
+  if (spec.bare) return true;
   return (["text", "placeholderText", "fontSize", "color", "backgroundColor", "fill", "borderRadius", "radiusCorners", "gap", "padding", "borderColor", "x"] as const).some((k) => spec[k] !== undefined);
 }
 
@@ -801,7 +836,8 @@ export function buildExpectation(docs: ExpectInput[], opts?: ExpectOptions | nul
   const plan = planRows(bx);
   // repeated placeholder copy in sibling rows
   const specById = new Map(bx.nodes.map((s) => [s.nodeId, s]));
-  for (const r of bx.roots) markRepeatedText(r, specById);
+  // (a captured page's words are its own, however often it repeats them)
+  if (!bx.capture) for (const r of bx.roots) markRepeatedText(r, specById);
   markUndesigned(bx);
   if (bx.index && bx.readSibling) addAliases(bx, specById);
   addOverlays(bx);
@@ -973,6 +1009,12 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
     return;
   }
+  // a layer inside an instance is its component's: the page has the instance's element, not one for each of its layers. Its
+  // words are looked for there, the rest is not compared
+  if (bx.capture && n.type !== "TEXT" && n.id?.includes(";")) {
+    bx.notComparable.push({ nodeId: n.id, name: n.name, field: "layer inside an instance", value: null, why: "its component's own layer, no element of the page: not compared \u2014 check it by eye" });
+    return;
+  }
   // A stub (Figma could not read the layer), or a table with such cells: a row that states nothing, which --compare never
   // counts as measured.
   // …or an instance with neither its props nor its component's variant name: the state it is drawn in (drawnStateOf) is
@@ -985,7 +1027,7 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   }
   const planPlaceholder = !!n.id && bx.plan.isPlaceholder(n.id);
   const { spec, notComparable: gaps } = expectNode(n, { path: c.path, frame: w.frame, ...ifDefined("inheritedState", inherited), ...ifDefined("frameId", w.frameId),
-    ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode), ...(bx.capture ? { capture: true, controlText: /^(input|select|textarea|option|optgroup)(#|$)/.test(c.parent?.name ?? "") } : {}) });
+    ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode), ...(bx.capture ? { capture: true } : {}) });
   spec.ancestorIds = ancestorIds;
   if (n.absolute) spec.absolute = true;
   const par = c.parent;
@@ -1256,6 +1298,7 @@ function expectationOf(bx: ExpectBuild, docs: ExpectInput[], plan: Pick<VerifyEx
     },
     nodes,
     wrappers: bx.wrappers,
+    ...(bx.capture ? { capture: true as const } : {}),
     ...(bx.arrows.length ? { arrows: bx.arrows } : {}),
     instances,
     interactions,

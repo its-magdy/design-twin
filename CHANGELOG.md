@@ -274,6 +274,25 @@ list of merged PRs.
   was always incomplete. A control that differs is now a difference on its layer. The text of a turned or
   skewed control, whose place cannot be worked out, is no pass, and the report says so. The arrow of a `<select>` and the picture of a check box, slider or
   date field are listed as not checked. A design→code verify gives the same results as before.
+- `capture-page --verify` passes a page that matches. These were reported as different or incomplete though nothing was
+  wrong: a text that starts or ends with styled words, was drawn bolder than asked, or starts in another size (#515); a
+  paragraph whose words say "placeholder" (#529); a page, or a `--root` screen, without a background (#520); content the page
+  shows, loads or changes only when it is scrolled to (#324); text beside a block or an icon, the words in a painted
+  box, a paragraph a float divides, a drop cap, and every list, for its markers (#539); a text cut off by an ellipsis or with emoji; pictures, drawings, and an inline element with a background or a padding.
+  Capture the page again first: the page map now says which part of an element's words such a text is.
+- `capture-page --verify` compares more. In a text with several styles, each part's colour, size, weight, slant, font,
+  spacing, case and underline are compared; before, only the first part's colour was. A fill, a border, rounded corners or a
+  picture the file has lost is a difference, as are a text moved up or down, a hidden or a turned layer, and so is one the page was given since; a page that shows more elements,
+  shadows or gradients than when it was captured is no pass. A change of case is a difference. What it cannot compare
+  is said beside the verdict, also on a pass (`NOT COMPARED — look at these by eye`): shadows, gradients, transforms and
+  other things the capture could not write, and pictures.
+- A captured `--root` element with no background gets the colour the page shows behind it, also when a section around it or
+  a see-through colour gives it; before, it was the page's. A page with a background on both `<html>` and `<body>` gets
+  `<html>`'s, as in the browser, and a page that is dark by its `color-scheme` alone is no longer white.
+- A captured text whose words are all in inline elements, as a price in `<span>$12</span> <span>/month</span>`, keeps each
+  part's own size and weight. Before, all of it was written in the first part's.
+- A design→code verify measures a text with styled words whole when they are all the element says, instead of only the
+  words outside its `<b>`, `<span>` or link (#515).
 - `capture-page` writes what the browser draws in a form control and no text of the page holds: the dots of a password
   field, the options a list box (`<select multiple>`, or `size` over 1) shows with their groups' labels, the browser's own
   word on a submit or reset button without a value, and the arrow of a `<select>`, as a small picture that the select's words

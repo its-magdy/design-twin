@@ -54,7 +54,7 @@ const CASES: Record<string, Case> = {
   linesPushed: { text: "aaaaaaaaaa\nbb", at: 0, fixed: 120, left: 0, css: "white-space:pre-wrap;width:120px", html: "aaaaaaaaaa\nbb", wrong: { html: "  aaaaaaaaaa\n  bb", rows: ["text"] } },
   linesHug: { text: "aaaa bbbb cc\ndddddddddd", at: 0, left: 0, css: "white-space:pre-wrap;width:144px", html: "aaaa bbbb cc\ndddddddddd", wrong: { html: "  aaaa bbbb cc\n  dddddddddd", rows: ["text"] } },
   // …the second line is in an element of its own, further in
-  linesSplit: { text: "one\ntwo", at: 24, left: 0, css: "white-space:pre", html: "  one\n  two", wrong: { html: "<span>  one\n</span><span style='margin-left:40px'>  two</span>", rows: ["text"] } },
+  linesSplit: { text: "one\ntwo", at: 24, left: 0, css: "white-space:pre", html: "  one\n  two", wrong: { html: "<span>  one\n</span><span style='margin-left:40px'>  two</span>", rows: ["width 36→76", "text"] } },
   // …the design is indented, and wraps a line itself
   designWraps: { text: "  aaaa bbbbb\n  aaaaaaaa", at: 0, fixed: 120, more: { box: { x: FRAME.x, y: 0, w: 120, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 118, h: 54 } }, left: 0, css: "white-space:pre-wrap;width:120px", html: "  aaaa bbbbb\n  aaaaaaaa", wrong: { html: "aaaa bbbbb\naaaaaaaa", rows: ["text"] } },
   // the design holds the spaces too, in a box that hugs them or not

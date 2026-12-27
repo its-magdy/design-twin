@@ -5,7 +5,6 @@
 import fs9 from "node:fs";
 import path7 from "node:path";
 import { parseArgs as parseArgs2 } from "node:util";
-import { setTimeout as sleep } from "node:timers/promises";
 
 // design-to-code/probe-browser.ts
 import fs from "node:fs";
@@ -805,6 +804,9 @@ var INIT_SCRIPT = `try { ${PAGE_RUNTIME} } catch (e) {}
   requestAnimationFrame(rest);
 })();`;
 
+// design-to-code/reveal-page.ts
+import { setTimeout as sleep } from "node:timers/promises";
+
 // design-to-code/probe-capture.ts
 function walkCapture(input) {
   const dt = window.__dt;
@@ -1511,6 +1513,13 @@ function walkCapture(input) {
     if (!media && (pseudoContent(e, "::before") || pseudoContent(e, "::after"))) dropped.push("pseudo-element");
     if (get("transform") !== "none" && get("transform") !== "") dropped.push("transform");
     if (get("filter") !== "none" && get("filter") !== "" || get("backdrop-filter") !== "none" && get("backdrop-filter") !== "") dropped.push("filter");
+    const above = e.parentElement ? getComputedStyle(e.parentElement) : null, starts = (p) => !above || above.getPropertyValue(p).trim() !== get(p);
+    if (!/^(none|)$/.test(get("text-shadow")) && starts("text-shadow")) dropped.push("text-shadow");
+    if (parseFloat(get("-webkit-text-stroke-width")) > 0 && starts("-webkit-text-stroke-width")) dropped.push("text-stroke");
+    if (!/^(none|)$/.test(get("clip-path")) || !/^(none|)$/.test(get("mask-image"))) dropped.push("clip-path");
+    if (!/^(normal|)$/.test(get("mix-blend-mode"))) dropped.push("blend-mode");
+    if (!/^(none|)$/.test(get("border-image-source"))) dropped.push("border-image");
+    if (/overline/.test(get("text-decoration-line"))) dropped.push("overline");
     const edges = ["top", "right", "bottom", "left"].filter((s) => parseFloat(get(`border-${s}-width`)) > 0 && !/^(none|hidden)$/.test(get(`border-${s}-style`)) && !transparent(get(`border-${s}-color`)));
     const approximated = [
       .../^(input|textarea|select)$/.test(tag) && !media && /^(vertical|sideways)/.test(get("writing-mode")) ? ["writing-mode"] : [],
@@ -1667,6 +1676,7 @@ function walkCapture(input) {
       return;
     }
     const ms = getComputedStyle(e, "::marker");
+    if (["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p))) el.dropped.push("marker-style");
     const size2 = px(cs, "font-size");
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
     const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
@@ -2844,6 +2854,174 @@ function drawnControls(paths) {
   }
 }
 
+// design-to-code/reveal-page.ts
+var QUIET_MS = 500;
+var QUIET_CAP_MS = 1e4;
+async function revealPage(page, o) {
+  const scrolled = await o.run(page.evaluate(scrollThrough, { capMs: o.scrollMs }).catch(() => null), "scrolling through the page");
+  const end = Date.now() + o.imageMs();
+  const eager = async () => await o.run(page.evaluate(eagerImages), "making the page's images load");
+  for (let loading = await eager(); loading > 0 && Date.now() < end; loading = await eager()) await sleep(100);
+  await o.run(page.evaluate(`new Promise((done) => {
+    let last = Date.now();
+    const o = new MutationObserver(() => { last = Date.now(); });
+    o.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+    const start = Date.now();
+    const tick = () => { if (Date.now() - last >= ${QUIET_MS} || Date.now() - start >= ${QUIET_CAP_MS}) { o.disconnect(); done(true); } else setTimeout(tick, 50); };
+    tick();
+  })`).catch(() => void 0), "waiting for a quiet DOM");
+  return scrolled;
+}
+
+// bridge/src/hex-color.ts
+var HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+var HEX_COLOR_HINT = "a hex colour like #1A2B3C (#rgb, #rgba, #rrggbb or #rrggbbaa)";
+function parseHexColor(value) {
+  if (typeof value !== "string" || !HEX_COLOR_RE.test(value)) return null;
+  let h = value.slice(1);
+  if (h.length <= 4) h = h.split("").map((c2) => c2 + c2).join("");
+  const chan = (i) => parseInt(h.slice(i, i + 2), 16) / 255;
+  const c = { r: chan(0), g: chan(2), b: chan(4) };
+  if (h.length === 8) c.a = chan(6);
+  return c;
+}
+function formatHex(c) {
+  const to = (x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, "0");
+  const a = Math.round(c.a * 255);
+  return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
+}
+function hslRgb(h, s, l) {
+  const hue = (h % 360 + 360) % 360;
+  const f = (n) => {
+    const k = (n + hue / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 1e12) / 1e12;
+  };
+  return [f(0), f(8), f(4)];
+}
+
+// design-to-code/color.ts
+var HEX = /^#?([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+function normHex(v) {
+  if (typeof v !== "string") return null;
+  const g = HEX.exec(v.trim())?.[1];
+  if (g === void 0) return null;
+  const h = g.toLowerCase();
+  return "#" + (h.length <= 4 ? h.split("").map((c) => c + c).join("") : h);
+}
+function colorKey(v) {
+  const h = normHex(v);
+  return h === null ? null : h.length === 7 ? h + "ff" : h;
+}
+function parseHex(v) {
+  const k = colorKey(v);
+  if (k === null) return null;
+  const n = (i) => parseInt(k.slice(i, i + 2), 16);
+  return { r: n(1), g: n(3), b: n(5), a: n(7) / 255 };
+}
+var NUM = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?";
+var PCT = `${NUM}%`;
+var CH = `${NUM}%?`;
+var CH_OR_NONE = `(?:${CH}|none)`;
+var legacy = (ch) => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
+var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
+var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
+var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
+var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var ok = (name, third) => new RegExp(`^${name}\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${third})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var OKLAB = ok("oklab", CH_OR_NONE);
+var OKLCH = ok("oklch", `${HUE}|none`);
+var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
+var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
+var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
+var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
+var DEGREES = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]];
+var degreesOf = (x) => {
+  const unit2 = DEGREES.find(([u]) => x?.endsWith(u));
+  return x !== void 0 && unit2 ? Number(x.slice(0, -unit2[0].length)) * unit2[1] : comp(x, 1);
+};
+function parseCssColor(v) {
+  if (typeof v !== "string") return null;
+  const t = v.trim().toLowerCase();
+  if (t === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+  if (t.startsWith("#")) return parseHex(t);
+  const leg = RGB_LEGACY.exec(t);
+  const rgb = leg ? leg[1] !== void 0 ? leg.slice(1, 5) : leg.slice(5, 9) : RGB_MODERN.exec(t)?.slice(1, 5);
+  if (rgb) {
+    const ch = (x) => clamp(comp(x, 255), 255);
+    const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const hsl = HSL_LEGACY.exec(t) ?? HSL_MODERN.exec(t);
+  if (hsl) {
+    const sl = (x) => clamp(comp(x, 100), 100) / 100;
+    const [r, g, b] = hslRgb(degreesOf(hsl[1]), sl(hsl[2]), sl(hsl[3]));
+    const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const lab = OKLAB.exec(t), okv = lab ?? OKLCH.exec(t);
+  if (okv) {
+    const L = clamp(comp(okv[1], 1), 1);
+    let a, b;
+    if (lab) {
+      a = comp(okv[2], 0.4);
+      b = comp(okv[3], 0.4);
+    } else {
+      const C = Math.max(0, comp(okv[2], 0.4)), h = degreesOf(okv[3]) * Math.PI / 180;
+      a = C * Math.cos(h);
+      b = C * Math.sin(h);
+    }
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const enc = (c2) => Math.round(255 * clamp(c2 <= 31308e-7 ? 12.92 * c2 : 1.055 * c2 ** (1 / 2.4) - 0.055, 1));
+    const c = {
+      r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
+      g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
+      b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
+      a: alphaOf(okv[4])
+    };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  const srgb = SRGB.exec(t);
+  if (srgb) {
+    const ch = (x) => Math.round(clamp(comp(x, 1) * 255, 255));
+    const c = { r: ch(srgb[1]), g: ch(srgb[2]), b: ch(srgb[3]), a: alphaOf(srgb[4]) };
+    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
+  }
+  return null;
+}
+
+// bridge/src/hash.ts
+import crypto from "node:crypto";
+var sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
+
+// bridge/src/json-util.ts
+function nullProto() {
+  return /* @__PURE__ */ Object.create(null);
+}
+function isRecord(x) {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+// design-to-code/probe-runs.ts
+function walkCount(w) {
+  const draws = {}, add = (k) => {
+    draws[k] = (draws[k] ?? 0) + 1;
+  };
+  let texts = 0;
+  const walk = (e) => {
+    e.dropped.forEach(add);
+    e.approximated?.forEach(add);
+    if (e.backgroundImages.length) add("background-picture");
+    texts += (e.text ? 1 : 0) + e.children.filter((c) => c.kind === "run").length;
+    if (e.text?.mixed) add("mixed-inline");
+    for (const c of e.children) if (c.kind === "el") walk(c);
+    else if (c.mixed) add("mixed-inline");
+  };
+  if (w.root) walk(w.root);
+  return { elements: w.elements, texts, draws };
+}
+
 // design-to-code/probe-page.ts
 function measureElements(input) {
   const dt = window.__dt;
@@ -2910,6 +3088,34 @@ function measureElements(input) {
     const first = owners[0];
     return first ? { owner: first, mixed } : null;
   };
+  const piecesOf = (el) => {
+    const out = [];
+    const walk = (e) => {
+      let k = 0;
+      for (const n of Array.from(e.childNodes)) {
+        if (n.nodeType === 3) {
+          if (n.nodeValue) out.push({ n, by: e });
+          continue;
+        }
+        if (n.nodeType !== 1) continue;
+        const c = e.children[k++];
+        if (!c) continue;
+        const tag = c.tagName.toLowerCase();
+        if (tag === "br") {
+          if (dt.visible(c) || c.getClientRects().length > 0) out.push({ n: null, by: e });
+          continue;
+        }
+        if (/^(svg|script|style|template|noscript|title)$/.test(tag) || controlText2(c) !== null) continue;
+        const contents = getComputedStyle(c).getPropertyValue("display").trim() === "contents";
+        if (!contents && (c.getClientRects().length === 0 || Number(getComputedStyle(c).getPropertyValue("opacity")) === 0)) continue;
+        walk(c);
+      }
+    };
+    walk(el);
+    return out.filter((p) => p.n === null || /^(visible)?$/.test(getComputedStyle(p.by).getPropertyValue("visibility").trim()));
+  };
+  const wordsOf = (pieces, el) => dt.showSpaces(pieces.map((p) => p.n === null ? "\uFDD0" : dt.markSpaces(p.n.nodeValue || "", getComputedStyle(p.by))).join(""), getComputedStyle(el));
+  const flatWords = (t) => t.replace(/\s+/g, " ").trim().toLowerCase();
   const holderOf = (el, words) => {
     const flat = (t) => t.replace(/\s+/g, " ").trim().toLowerCase();
     const want = flat(words), kids = Array.from(el.children);
@@ -2979,6 +3185,10 @@ function measureElements(input) {
     }
     return grid;
   };
+  const mappedIds = input.mapped ? new Map(input.mapped.flatMap((t) => {
+    const e = dt.find(t.path);
+    return e ? [[e, t.nodeId]] : [];
+  })) : null;
   return input.items.map((item) => {
     const styles = {};
     const unmeasured = {};
@@ -3000,28 +3210,74 @@ function measureElements(input) {
     const rect = pageRect(el.getBoundingClientRect());
     const fr = input.frameRect;
     let typo = el, typoCs = cs;
+    let shownWords = null;
     let textBox = null, textBoxWhy = item.isPlaceholder ? "an input placeholder: its characters are not in the DOM (see placeholderText)" : "not a TEXT node";
-    if (item.isText && !item.isPlaceholder && controlText2(el) !== null) textBoxWhy = `a form control (<${tag}>) draws its value itself: no Range reaches its characters`;
+    const partOf = (by, text) => {
+      const s = getComputedStyle(by), lines = /* @__PURE__ */ new Set();
+      for (let a = by; a; a = a.parentElement) {
+        const v = getComputedStyle(a), get = (k) => v.getPropertyValue(k).trim();
+        for (const l of get("text-decoration-line").split(" ")) if (l === "underline" || l === "line-through") lines.add(l);
+        if (a === el || /^inline-/.test(get("display"))) break;
+      }
+      const high = (e) => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(by), high(el));
+      return {
+        text,
+        path: dt.path(by),
+        letterSpacing: px(s.getPropertyValue("letter-spacing")) ?? 0,
+        ...Number.isFinite(line) ? { lineHeight: r22(line) } : {},
+        case: { uppercase: "upper", lowercase: "lower", capitalize: "title" }[s.getPropertyValue("text-transform").trim()] ?? "",
+        color: rgba(s.getPropertyValue("color")),
+        size: px(s.getPropertyValue("font-size")),
+        weight: parseFloat(s.getPropertyValue("font-weight")) || 400,
+        italic: /italic|oblique/.test(s.getPropertyValue("font-style")),
+        decoration: ["underline", "line-through"].filter((l) => lines.has(l)).join(" "),
+        family: s.getPropertyValue("font-family")
+      };
+    };
+    if (item.element) {
+      textBoxWhy = "one run of its element's text, read by the capture's walk";
+      styles.parts = [partOf(el, "")];
+    } else if (item.isText && !item.isPlaceholder && controlText2(el) !== null) textBoxWhy = `a form control (<${tag}>) draws its value itself: no Range reaches its characters`;
     else if (item.isText && !item.isPlaceholder) {
       const own2 = textOwner(el);
       if (own2) {
         typo = own2.owner;
+        const shownFirst = item.whole ? piecesOf(el).find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
+        if (shownFirst) typo = shownFirst.by;
+        if (item.ownStyle) typo = el;
         typoCs = getComputedStyle(typo);
         res.textFrom = typo.tagName.toLowerCase();
         if (own2.mixed) res.textFromMixed = true;
         if (controlText2(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
-        let left = Infinity, right = -Infinity, words = "";
-        const collapse = (typoCs.getPropertyValue("white-space-collapse").trim() || typoCs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
-        const kept = /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
-        const letters = item.indentSpec === "ink" || item.indentSpec === void 0 && kept;
-        let decorated = false;
-        for (let e = typo; e && !decorated; e = e.parentElement) {
-          const s = getComputedStyle(e), get = (k) => s.getPropertyValue(k).trim();
-          decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
-          if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
+        const all = item.whole || item.words !== void 0 ? piecesOf(el) : [];
+        const whole = item.whole === true || own2.mixed && item.words !== void 0 && flatWords(wordsOf(all, el)) === flatWords(item.words);
+        const pieces = controlText2(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).filter((n) => n.nodeType === 3).map((n) => ({ n, by: typo }));
+        if (item.whole) {
+          shownWords = wordsOf(all, el);
+          styles.parts = all.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [partOf(p.by, p.n.nodeValue || "")] : []);
         }
-        const tails = (kept || item.indentSpec === "ink") && !decorated;
-        const lineOf = letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
+        let left = Infinity, right = -Infinity, words = "";
+        let first = null, last = null;
+        const styleOf = /* @__PURE__ */ new Map();
+        const readStyle = (by) => {
+          const known = styleOf.get(by);
+          if (known) return known;
+          const bs = getComputedStyle(by);
+          const collapse = (bs.getPropertyValue("white-space-collapse").trim() || bs.getPropertyValue("white-space").trim()).split(" ")[0] || "";
+          const kept = /^(preserve|break-spaces|pre|pre-wrap)$/.test(collapse);
+          const letters = item.indentSpec === "ink" || item.indentSpec === void 0 && kept;
+          let decorated = false;
+          for (let e = by; e && !decorated; e = e.parentElement) {
+            const s = getComputedStyle(e), get = (k) => s.getPropertyValue(k).trim();
+            decorated = !/^(none)?$/.test(get("text-decoration-line")) && !/^rgba\([^)]*,\s*0\)$|\/\s*0\)$/.test(get("text-decoration-color"));
+            if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
+          }
+          const tails = (kept || item.indentSpec === "ink") && !decorated;
+          const lineOf = letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
+          const read = { kept, letters, tails, lineOf };
+          styleOf.set(by, read);
+          return read;
+        };
         const starts = [];
         let unwrapped = !own2.mixed, lineEnd = true;
         for (const n of Array.from(typo.childNodes)) {
@@ -3033,17 +3289,19 @@ function measureElements(input) {
             else unwrapped = false;
           }
         }
-        for (const n of controlText2(typo) === null ? Array.from(typo.childNodes) : []) {
+        for (const { n, by } of pieces) {
+          if (n === null) continue;
           const v = n.nodeValue || "";
-          if (n.nodeType !== 3 || !v.trim()) continue;
+          if (!v.trim()) continue;
+          const { letters, tails, lineOf } = readStyle(by);
           const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
           if (!indented) unwrapped = false;
-          const whole = document.createRange();
-          whole.selectNodeContents(n);
+          const whole2 = document.createRange();
+          whole2.selectNodeContents(n);
           const rowsOf = (r) => new Set(Array.from(r.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size;
-          const trim = indented || tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole) > v.split(/\r\n?|\n/).filter((l) => /[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(l)).length);
+          const trim = indented || tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole2) > v.split(/\r\n?|\n/).filter((l) => /[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(l)).length);
           for (const line of trim ? v.matchAll(lineOf) : [null]) {
-            const range = line ? document.createRange() : whole;
+            const range = line ? document.createRange() : whole2;
             const to = (from, end) => {
               range.setStart(n, from);
               range.setEnd(n, end);
@@ -3068,8 +3326,14 @@ function measureElements(input) {
                 if (letters) x0 = l;
               }
             }
-            left = Math.min(left, x0);
-            right = Math.max(right, x1);
+            if (x0 < left) {
+              left = x0;
+              first = { by, text: v };
+            }
+            if (x1 > right) {
+              right = x1;
+              last = { by, text: v };
+            }
             if (line && indented) {
               const rest = item.indentSpec === "ink" ? 0 : /^[^\S\r\n]*/.exec(v.slice(line.index + line[0].length))?.[0].length ?? 0;
               to(Math.max(v.lastIndexOf("\n", line.index), v.lastIndexOf("\r", line.index)) + 1, line.index + line[0].length + rest);
@@ -3079,19 +3343,63 @@ function measureElements(input) {
           }
           words += v;
         }
+        let top = null;
+        const heights = new Set(item.whole ? pieces.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : []).map((e) => {
+          const s = getComputedStyle(e), get = (k) => s.getPropertyValue(k).trim();
+          return [get("font-size"), get("font-family"), get("line-height"), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle(e, "::first-letter").getPropertyValue("font-size")].join();
+        }) : []);
+        const lead = heights.size === 1 && (!item.whole || getComputedStyle(el, "::first-letter").getPropertyValue("font-size") === cs.getPropertyValue("font-size")) ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
+        if (lead?.n) {
+          const range = document.createRange(), v = lead.n.nodeValue || "", at2 = v.search(/\S/);
+          range.setStart(lead.n, at2);
+          range.setEnd(lead.n, at2 + 1);
+          const r = Array.from(range.getClientRects()).find((q) => q.width > 0), high = (e) => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(lead.by), high(el));
+          if (r) top = r.top + scrollY - (Number.isFinite(line) ? (line - r.height) / 2 : 0);
+        }
+        let cut = false;
+        if (item.whole && cs.getPropertyValue("text-overflow").trim().endsWith("ellipsis") && cs.getPropertyValue("overflow-x").trim() !== "visible" && el.scrollWidth > el.clientWidth && cs.getPropertyValue("direction").trim() !== "rtl") {
+          const edge = rect.x + el.clientLeft + el.clientWidth - (px(cs.getPropertyValue("padding-right")) ?? 0);
+          if (right > edge + 1 && left < edge) {
+            right = edge;
+            cut = true;
+          }
+        }
+        let room = 0;
+        if (item.whole) {
+          const inner = /* @__PURE__ */ new Set();
+          for (const p of pieces) for (let e = p.by; e && e !== el; e = e.parentElement) inner.add(e);
+          for (const e of inner) for (const k of ["margin-left", "border-left-width", "padding-left", "padding-right", "border-right-width", "margin-right"]) room += px(getComputedStyle(e).getPropertyValue(k)) ?? 0;
+        }
         if (Number.isFinite(left)) {
-          const tt = typoCs.getPropertyValue("text-transform").trim(), cased = (t) => tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t, chars = Array.from(cased(words.trim()));
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
           let ink;
           if (pen) {
-            pen.font = typoCs.getPropertyValue("font");
-            const bearing = (ch) => -(pen.measureText(ch).actualBoundingBoxLeft ?? 0);
-            const z = pen.measureText(chars[chars.length - 1] ?? ""), stop = z.width - (z.actualBoundingBoxRight ?? z.width);
+            const bearings = (by, text) => {
+              const bs = getComputedStyle(by), tt = bs.getPropertyValue("text-transform").trim(), cased = (t) => tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t;
+              const inFont = (ch) => {
+                pen.font = bs.getPropertyValue("font");
+                return pen.measureText(ch);
+              };
+              return { chars: Array.from(cased(text.trim())), start: (ch) => -(inFont(Array.from(cased(ch))[0] ?? "").actualBoundingBoxLeft ?? 0), stop: (ch) => {
+                const z = inFont(ch);
+                return z.width - (z.actualBoundingBoxRight ?? z.width);
+              } };
+            };
+            const from = bearings(whole && first ? first.by : typo, whole && first ? first.text : words), to = whole && last ? bearings(last.by, last.text) : from;
+            const stop = to.stop(to.chars[to.chars.length - 1] ?? "");
             const edge = starts.filter((l) => l.x - left < 0.5).map((l) => l.ch);
-            const start = edge.length ? Math.min(...[...new Set(edge)].map((ch) => bearing(Array.from(cased(ch))[0] ?? ""))) : bearing(chars[0] ?? "");
+            const start = edge.length ? Math.min(...[...new Set(edge)].map(from.start)) : from.start(from.chars[0] ?? "");
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r22(left + start - fr.x), w: r22(right - left - start - stop) };
           }
-          textBox = { x: r22(left - fr.x), w: r22(right - left), ...ink ? { ink } : {}, ...unwrapped ? { unwrapped } : {} };
+          textBox = {
+            x: r22(left - fr.x),
+            w: r22(right - left),
+            ...ink ? { ink } : {},
+            ...unwrapped ? { unwrapped } : {},
+            ...room > 0 ? { room: r22(room) } : {},
+            ...top !== null ? { y: r22(top - fr.y) } : {},
+            ...cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}
+          };
         } else if (controlText2(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
     }
@@ -3177,14 +3485,46 @@ function measureElements(input) {
       const dt2 = e.getAttribute("data-dt-node");
       return { backgroundColor: color, via, tag: e.tagName.toLowerCase(), depth, ...dt2 !== null ? { dt: dt2 } : {} };
     };
+    const shownBehind = () => {
+      const root = document.documentElement, body = document.body, colours = [];
+      const contained = (e) => /\b(paint|layout|strict|content)\b/.test(getComputedStyle(e).getPropertyValue("contain"));
+      const alpha = (c2) => {
+        const m = /^rgba\(([^)]*)\)$/.exec(c2);
+        return m ? Number((m[1] || "").split(/[\s,/]+/).filter(Boolean)[3] ?? 1) : 1;
+      };
+      const canvasBy = !transparentColour(paintOf(root).color) || paintOf(root).image || !body || contained(root) || contained(body) ? root : body;
+      let by = null, depth = 0, a = el === root ? el : dt.parent(el);
+      for (; a; a = dt.parent(a)) {
+        depth++;
+        const e = a === root ? canvasBy : a;
+        if (a === body && canvasBy === body) continue;
+        const p = paintOf(e);
+        if (p.image) return null;
+        if (transparentColour(p.color) || p.color === null) continue;
+        const r = pageRect(e.getBoundingClientRect());
+        if (a !== root && !(rect.x >= r.x - 1 && rect.y >= r.y - 1 && rect.x + rect.w <= r.x + r.w + 1 && rect.y + rect.h <= r.y + r.h + 1)) return null;
+        by ??= { e, depth };
+        colours.push(p.color);
+        if (alpha(p.color) === 1) break;
+      }
+      const set = getComputedStyle(root).getPropertyValue("color-scheme").trim(), scheme = set !== "" && set !== "normal" ? set : document.querySelector("meta[name=color-scheme]")?.getAttribute("content") ?? "";
+      const base = /\bdark\b/.test(scheme) && !/\blight\b/.test(scheme) ? "rgb(18, 18, 18)" : "rgb(255, 255, 255)";
+      if (!by) return { backgroundColor: base, via: "ancestor", tag: "html", depth: Math.max(1, depth) };
+      const lowest = colours[colours.length - 1];
+      if (colours.length === 1 && lowest !== void 0 && alpha(lowest) === 1) return painter(by.e, el === root ? "child" : "ancestor", by.depth, lowest);
+      const c = document.createElement("canvas"), pen = c.getContext("2d", { willReadFrequently: true });
+      if (!pen) return null;
+      c.width = 1;
+      c.height = 1;
+      for (const colour of [base, ...colours.reverse()]) {
+        pen.fillStyle = colour;
+        pen.fillRect(0, 0, 1, 1);
+      }
+      const d = pen.getImageData(0, 0, 1, 1).data;
+      return painter(by.e, el === root ? "child" : "ancestor", by.depth, `rgb(${d[0] ?? 0}, ${d[1] ?? 0}, ${d[2] ?? 0})`);
+    };
     const paintedBy = () => {
       const near2 = (a, b) => Math.abs(a - b) <= 1;
-      const contained = (e) => /\b(paint|layout|strict|content)\b/.test(getComputedStyle(e).getPropertyValue("contain"));
-      if (input.canvas && el === document.documentElement && document.body && !paintOf(el).image && !contained(el) && !contained(document.body)) {
-        const p = paintOf(document.body);
-        if (p.image) return null;
-        if (!transparentColour(p.color) && p.color !== null) return painter(document.body, "child", 1, p.color);
-      }
       let cur = el, depth = 0;
       for (; ; ) {
         const kids2 = Array.from(cur.children);
@@ -3264,7 +3604,7 @@ function measureElements(input) {
       const at2 = tag === "tr" ? y >= 0 ? { row: y, col: 0, rows: 1, cols: w } : void 0 : grid?.spans.get(el);
       if (!grid || !at2 || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb" || collapse && Array.from(table.querySelectorAll("col, colgroup")).some((c) => c.closest("table") === table && NAMES.some((n) => getComputedStyle(c).getPropertyValue(`border-${n}-style`).trim() !== "none")))
         return collapse || tag === "tr" ? NAMES.map(() => [{ dt: null, line: null }]) : none;
-      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e) => e.getAttribute("data-dt-node");
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e) => mappedIds ? mappedIds.get(e) ?? null : e.getAttribute("data-dt-node");
       const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
       const border = (e, side) => {
         const s = getComputedStyle(e), v = (k) => s.getPropertyValue(`border-${NAMES[side] ?? ""}-${k}`).trim();
@@ -3415,7 +3755,8 @@ function measureElements(input) {
           break;
         }
         case "lineHeight": {
-          const v = typoCs.getPropertyValue("line-height");
+          const own2 = typoCs.getPropertyValue("line-height"), around = cs.getPropertyValue("line-height");
+          const v = item.whole && typo !== el && own2 !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own2) ? around : own2;
           put2(k, v === "normal" ? null : px(v), "line-height: normal \u2014 its pixel value depends on the font's metrics");
           break;
         }
@@ -3432,7 +3773,11 @@ function measureElements(input) {
         case "backgroundColor": {
           const bg = rgba(cs.getPropertyValue("background-color"));
           put2(k, bg, "no computed background-color");
-          if (item.backgroundSpec && bg !== null && transparentColour(bg)) {
+          if (item.backgroundSpec && bg !== null && transparentColour(bg) && (input.canvas && el === document.documentElement || input.behind && item.path === input.framePath)) {
+            const behind = paintOf(el).image ? null : shownBehind();
+            if (behind !== null) styles.paintedBy = behind;
+            else put2(k, null, "it paints no colour of its own, and what the page shows there is no one colour (a gradient, a picture, or a part of it only)");
+          } else if (item.backgroundSpec && bg !== null && transparentColour(bg)) {
             const pb = paintedBy();
             if (pb !== null) styles.paintedBy = pb;
           }
@@ -3555,7 +3900,7 @@ function measureElements(input) {
             put2(k, null, item.isPlaceholder ? "an input placeholder: see placeholderText" : "not a TEXT node");
             break;
           }
-          const st = specText(el);
+          const st = shownWords !== null ? { text: shownWords } : specText(el);
           put2(k, "text" in st ? st.text : null, "why" in st ? st.why : "");
           break;
         }
@@ -3867,124 +4212,6 @@ function contextOptions(viewport, dsf = 1) {
 var KILL_GRACE_MS = 1e3;
 var KILL_CMD_CAP_MS = KILL_STEP_CAP_MS - KILL_GRACE_MS;
 var PROBE_HOST = { ...PROC_HOST, taskkill: taskkillCapped(KILL_CMD_CAP_MS) };
-
-// bridge/src/hex-color.ts
-var HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-var HEX_COLOR_HINT = "a hex colour like #1A2B3C (#rgb, #rgba, #rrggbb or #rrggbbaa)";
-function parseHexColor(value) {
-  if (typeof value !== "string" || !HEX_COLOR_RE.test(value)) return null;
-  let h = value.slice(1);
-  if (h.length <= 4) h = h.split("").map((c2) => c2 + c2).join("");
-  const chan = (i) => parseInt(h.slice(i, i + 2), 16) / 255;
-  const c = { r: chan(0), g: chan(2), b: chan(4) };
-  if (h.length === 8) c.a = chan(6);
-  return c;
-}
-function formatHex(c) {
-  const to = (x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, "0");
-  const a = Math.round(c.a * 255);
-  return "#" + to(c.r) + to(c.g) + to(c.b) + (a < 255 ? to(a) : "");
-}
-function hslRgb(h, s, l) {
-  const hue = (h % 360 + 360) % 360;
-  const f = (n) => {
-    const k = (n + hue / 30) % 12;
-    const a = s * Math.min(l, 1 - l);
-    return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 1e12) / 1e12;
-  };
-  return [f(0), f(8), f(4)];
-}
-
-// design-to-code/color.ts
-var HEX = /^#?([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-function normHex(v) {
-  if (typeof v !== "string") return null;
-  const g = HEX.exec(v.trim())?.[1];
-  if (g === void 0) return null;
-  const h = g.toLowerCase();
-  return "#" + (h.length <= 4 ? h.split("").map((c) => c + c).join("") : h);
-}
-function colorKey(v) {
-  const h = normHex(v);
-  return h === null ? null : h.length === 7 ? h + "ff" : h;
-}
-function parseHex(v) {
-  const k = colorKey(v);
-  if (k === null) return null;
-  const n = (i) => parseInt(k.slice(i, i + 2), 16);
-  return { r: n(1), g: n(3), b: n(5), a: n(7) / 255 };
-}
-var NUM = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?";
-var PCT = `${NUM}%`;
-var CH = `${NUM}%?`;
-var CH_OR_NONE = `(?:${CH}|none)`;
-var legacy = (ch) => `\\(\\s*(${ch})\\s*,\\s*(${ch})\\s*,\\s*(${ch})\\s*(?:,\\s*(${CH})\\s*)?\\)`;
-var RGB_LEGACY = new RegExp(`^rgba?(?:${legacy(PCT)}|${legacy(NUM)})$`);
-var RGB_MODERN = new RegExp(`^rgba?\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var HUE = `${NUM}(?:deg|grad|rad|turn)?`;
-var HSL_LEGACY = new RegExp(`^hsla?\\(\\s*(${HUE})\\s*,\\s*(${PCT})\\s*,\\s*(${PCT})\\s*(?:,\\s*(${CH})\\s*)?\\)$`);
-var HSL_MODERN = new RegExp(`^hsla?\\(\\s*(${HUE}|none)\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var ok = (name, third) => new RegExp(`^${name}\\(\\s*(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${third})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var OKLAB = ok("oklab", CH_OR_NONE);
-var OKLCH = ok("oklch", `${HUE}|none`);
-var SRGB = new RegExp(`^color\\(\\s*srgb\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s+(${CH_OR_NONE})\\s*(?:/\\s*(${CH_OR_NONE})\\s*)?\\)$`);
-var comp = (x, pct) => x === void 0 || x === "none" ? 0 : x.endsWith("%") ? Number(x.slice(0, -1)) / 100 * pct : Number(x);
-var clamp = (n, hi) => Math.min(hi, Math.max(0, n));
-var alphaOf = (x) => x === void 0 ? 1 : clamp(comp(x, 1), 1);
-var DEGREES = [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]];
-var degreesOf = (x) => {
-  const unit2 = DEGREES.find(([u]) => x?.endsWith(u));
-  return x !== void 0 && unit2 ? Number(x.slice(0, -unit2[0].length)) * unit2[1] : comp(x, 1);
-};
-function parseCssColor(v) {
-  if (typeof v !== "string") return null;
-  const t = v.trim().toLowerCase();
-  if (t === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
-  if (t.startsWith("#")) return parseHex(t);
-  const leg = RGB_LEGACY.exec(t);
-  const rgb = leg ? leg[1] !== void 0 ? leg.slice(1, 5) : leg.slice(5, 9) : RGB_MODERN.exec(t)?.slice(1, 5);
-  if (rgb) {
-    const ch = (x) => clamp(comp(x, 255), 255);
-    const c = { r: ch(rgb[0]), g: ch(rgb[1]), b: ch(rgb[2]), a: alphaOf(rgb[3]) };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
-  }
-  const hsl = HSL_LEGACY.exec(t) ?? HSL_MODERN.exec(t);
-  if (hsl) {
-    const sl = (x) => clamp(comp(x, 100), 100) / 100;
-    const [r, g, b] = hslRgb(degreesOf(hsl[1]), sl(hsl[2]), sl(hsl[3]));
-    const c = { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255), a: alphaOf(hsl[4]) };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
-  }
-  const lab = OKLAB.exec(t), okv = lab ?? OKLCH.exec(t);
-  if (okv) {
-    const L = clamp(comp(okv[1], 1), 1);
-    let a, b;
-    if (lab) {
-      a = comp(okv[2], 0.4);
-      b = comp(okv[3], 0.4);
-    } else {
-      const C = Math.max(0, comp(okv[2], 0.4)), h = degreesOf(okv[3]) * Math.PI / 180;
-      a = C * Math.cos(h);
-      b = C * Math.sin(h);
-    }
-    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-    const enc = (c2) => Math.round(255 * clamp(c2 <= 31308e-7 ? 12.92 * c2 : 1.055 * c2 ** (1 / 2.4) - 0.055, 1));
-    const c = {
-      r: enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
-      g: enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
-      b: enc(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
-      a: alphaOf(okv[4])
-    };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
-  }
-  const srgb = SRGB.exec(t);
-  if (srgb) {
-    const ch = (x) => Math.round(clamp(comp(x, 1) * 255, 255));
-    const c = { r: ch(srgb[1]), g: ch(srgb[2]), b: ch(srgb[3]), a: alphaOf(srgb[4]) };
-    return Number.isFinite(c.r + c.g + c.b + c.a) ? c : null;
-  }
-  return null;
-}
 
 // design-to-code/verify-shared.ts
 var TOLERANCE = {
@@ -7034,6 +7261,7 @@ function captureSpec(doc) {
   const approx = (kind, at2) => tally(stats.approximated, kind, at2);
   const fontSeen = /* @__PURE__ */ new Set();
   const pagePaths = /* @__PURE__ */ new Map();
+  const texts = /* @__PURE__ */ new Map();
   const contentBox = (el) => {
     const [pt, pr, pb, pl] = el.padding;
     const b = el.border && el.border.from === "border" ? el.border.widths : [0, 0, 0, 0];
@@ -7580,6 +7808,7 @@ function captureSpec(doc) {
         place(n2, outer, parent, false);
         return n2;
       }
+      texts.set(n2, { path: at2 });
       n2.x = 0;
       n2.y = 0;
       stats.frames++;
@@ -7650,6 +7879,7 @@ function captureSpec(doc) {
     if (el.text) {
       const cb = contentBox(el);
       const t = textNode(words ? words.t : el.text, words ? words.box : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at2, row);
+      if (el.text.of) texts.set(t, el.text.of);
       kids.push(t);
     } else if (!el.media) {
       for (const c of list) {
@@ -7659,10 +7889,11 @@ function captureSpec(doc) {
         } else {
           const box = runBox(c), on = c.letter && (c.letter.background !== null || c.letter.border !== null) ? c.letter : null;
           const k = textNode({ ...c, rect: lineBox(c) }, box, on ? on.rect : self.flex ? null : el.rect, self.flex !== null && !on, false, at2);
+          if (c.of) texts.set(k, c.of);
           if (on) {
             const fill = hexOf(on.background), line = hexOf(on.border?.color ?? null), [top, right, bottom, left] = on.border?.widths ?? [0, 0, 0, 0];
             stats.frames++;
-            kids.push({
+            const boxed = {
               name: "first-letter",
               box: { w: r2(on.rect.w), h: r2(on.rect.h) },
               x: r2(on.rect.x - el.rect.x),
@@ -7671,7 +7902,9 @@ function captureSpec(doc) {
               ...line ? { strokes: { colors: [line], align: "inside", weights: { top: r2(top), right: r2(right), bottom: r2(bottom), left: r2(left) } } } : {},
               ...on.radius > 0 ? { radius: r2(Math.min(on.radius, on.rect.w / 2, on.rect.h / 2)) } : {},
               children: [k]
-            });
+            };
+            if (c.of) texts.set(boxed, c.of);
+            kids.push(boxed);
             continue;
           }
           place(k, { ...c, rect: box }, self, true);
@@ -7706,15 +7939,16 @@ function captureSpec(doc) {
   stats.nodes = countNodes(root);
   if (stats.nodes > MAX_TREE_NODES) return { ok: false, error: `the capture at ${doc.width} px is ${stats.nodes} nodes, more than the ${MAX_TREE_NODES} one spec may hold`, stats };
   if (stats.depth > MAX_TREE_DEPTH) return { ok: false, error: `the capture at ${doc.width} px nests ${stats.depth} levels deep, more than the ${MAX_TREE_DEPTH} one spec may`, stats };
-  const paths = [];
+  const paths = [], textOf = [];
   const seen = /* @__PURE__ */ new Set();
   const pre = (n, p) => {
     paths.push(p !== void 0 && !seen.has(p) ? p : null);
+    textOf.push(texts.get(n) ?? null);
     if (p !== void 0) seen.add(p);
     for (const c of n.children || []) pre(c, pagePaths.get(c));
   };
   pre(root, doc.root.path);
-  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths };
+  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths, textOf };
 }
 var MAX_CANDIDATES2 = 20;
 function signatureOf(n, memo) {
@@ -7815,14 +8049,6 @@ function checkCaptured(spec, idOf) {
     return id ? { ...p, image: id } : null;
   });
   return checkTree(filled).problems;
-}
-
-// bridge/src/json-util.ts
-function nullProto() {
-  return /* @__PURE__ */ Object.create(null);
-}
-function isRecord(x) {
-  return typeof x === "object" && x !== null && !Array.isArray(x);
 }
 
 // design-to-code/map-props.ts
@@ -8182,10 +8408,6 @@ function findMapFile(cwd) {
   return { file: modern, rel: MAP_FILE, legacy: false, missing: true };
 }
 
-// bridge/src/hash.ts
-import crypto from "node:crypto";
-var sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
-
 // bridge/src/project-file.ts
 import fs6 from "node:fs";
 var OPEN_FLAGS = fs6.constants.O_RDONLY | (fs6.constants.O_NOFOLLOW ?? 0) | (fs6.constants.O_NONBLOCK ?? 0);
@@ -8534,6 +8756,26 @@ async function renderedFamilies(context, page, paths) {
   }
   return out;
 }
+function faceStyle(face) {
+  const i = face.lastIndexOf("-");
+  const tail = (i < 0 ? "" : face.slice(i + 1)).replace(/(MT|PS)$/, "").toLowerCase();
+  const italic = /italic|oblique/.test(tail);
+  const w = tail.replace(/italic|oblique/g, "");
+  const table = [
+    [/^(thin|hairline)$/, 100],
+    [/^(extra|ultra)light$/, 200],
+    [/^light$/, 300],
+    [/^(regular|roman|book|normal|)$/, 400],
+    [/^medium$/, 500],
+    [/^(semi|demi)bold$/, 600],
+    [/^bold$/, 700],
+    [/^(extra|ultra)bold$/, 800],
+    [/^(black|heavy)$/, 900]
+  ];
+  const hit = i < 0 ? void 0 : table.find(([re]) => re.test(w));
+  return { weight: hit ? hit[1] : null, italic };
+}
+var drawnWeight = (face, asked) => face !== null && face >= Math.round(asked / 100) * 100 ? face : asked;
 async function ownFamilies(context, page, groups) {
   const out = /* @__PURE__ */ new Map();
   if (!groups.size) return out;
@@ -8599,11 +8841,59 @@ async function platformFonts(context, page, paths) {
 
 // design-to-code/capture-verify.ts
 var PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
-function pageMapTree(spec, paths, drawn) {
+function drawnSince(then, now) {
+  if (!then || !now) return [];
+  const more = Object.entries(now.draws).flatMap(([k, n]) => n > (then.draws[k] ?? 0) ? [`${LOST_WORDS[k] ?? k} \xD7${n - (then.draws[k] ?? 0)}`] : []);
+  const words = (now.texts ?? 0) - (then.texts ?? now.texts ?? 0);
+  return [...now.elements > then.elements ? [`${now.elements - then.elements} element(s)`] : [], ...words > 0 ? [`${words} text(s)`] : [], ...more];
+}
+var isWalkCount = (v) => isJsonObject(v) && typeof v.elements === "number" && isJsonObject(v.draws) && Object.values(v.draws).every((n) => typeof n === "number");
+var lostOf = (s) => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
+var KEPT_APPROX = /* @__PURE__ */ new Set(["image-fit", "mixed-inline", "hyphen", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow"]);
+var LOST_WORDS = {
+  shadow: "shadow",
+  gradient: "gradient",
+  "pseudo-element": "::before/::after content",
+  transform: "transform (turned, moved or scaled by CSS)",
+  filter: "filter",
+  "list-marker": "list marker",
+  "text-shadow": "text shadow",
+  "clip-path": "clip path or mask",
+  "blend-mode": "blend mode",
+  "text-stroke": "text outline",
+  "border-image": "border image",
+  overline: "overline",
+  "background-picture": "background picture",
+  "inline-paint": "background, border or padding of words inside a text",
+  "button-label": "button label",
+  "select-arrow": "select arrow",
+  image: "picture",
+  "marker-style": "list marker's own font",
+  hyphen: "hyphen the page draws",
+  "justified-line": "line spread to both edges",
+  "image-fit": "picture's fit in its box",
+  "mixed-inline": "style of words inside a text",
+  "resize-handle": "text area's resize handle",
+  "border-style": "border's style (dashed, dotted, double or shaded)",
+  "border-colors": "border sides in several colours",
+  "fieldset-legend": "gap in a fieldset's border for its legend",
+  "text-indent": "first line's indent",
+  "writing-mode": "vertical writing",
+  "control-overflow": "where a field cuts off its long words"
+};
+function notCompared(lost, rows) {
+  const seen = /* @__PURE__ */ new Map();
+  for (const r of rows) if (/by eye/.test(r.why ?? "")) seen.set(r.field, (seen.get(r.field) ?? /* @__PURE__ */ new Set()).add(r.nodeId));
+  return [...Object.entries(lost ?? {}).map(([k, t]) => `${LOST_WORDS[k] ?? k} \xD7${t.count} (on the page, not in the capture)`), ...[...seen].map(([field2, ids]) => `${field2} \xD7${ids.size}`)];
+}
+function pageMapTree(spec, paths, drawn, textOf) {
   let i = 0;
   const node = (n) => {
     const k = nodeKind(n);
-    const out = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i++] ?? null };
+    const out = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i] ?? null };
+    const of = textOf?.[i] ?? null;
+    i++;
+    if (of && out.path === null) out.text = of;
     if (n.name !== void 0) out.name = n.name;
     const look = out.path !== null && out.kind === "frame" ? drawn?.get(out.path) : void 0;
     if (look) out.drawn = look;
@@ -8641,7 +8931,7 @@ var KIND_TYPES = { frame: ["FRAME"], text: ["TEXT"], instance: ["INSTANCE"] };
 var countIr = (n) => 1 + (n.children || []).reduce((s, c) => s + countIr(c), 0);
 var countMap = (n) => 1 + (n.children || []).reduce((s, c) => s + countMap(c), 0);
 function tagsFor(root, tree) {
-  const out = { tags: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
+  const out = { tags: [], texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
   const part = (at2, why) => {
     if (out.partings.length < 10) out.partings.push(`${at2}: ${why}`);
   };
@@ -8652,13 +8942,17 @@ function tagsFor(root, tree) {
       out.missing += countMap(s);
       part(at2, why);
     };
+    if (e.hidden) return away("it is hidden in the file");
+    const turned = e.sourceTransform;
+    if (turned && (turned.rotation || turned.flipped || turned.skew || turned.transform3d)) return away("it is turned, flipped or skewed in the file");
     if (!KIND_TYPES[s.kind].includes(e.type)) return away(`the spec has a ${s.kind} here, the file a ${e.type}`);
     if (!isRoot && s.kind !== "text" && s.name !== void 0 && e.name !== s.name) return away(`the spec's '${s.name}' is '${e.name}' in the file`);
     if (s.path !== null && typeof e.id === "string" && !seen.has(s.path)) {
       seen.add(s.path);
       out.tags.push({ nodeId: e.id, path: s.path });
       out.tagged++;
-    } else if (s.kind !== "frame" || s.name !== ARROW && s.name !== HANDLE) out.noElement++;
+    } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
+    else if (s.kind !== "frame" || s.name !== ARROW && s.name !== HANDLE) out.noElement++;
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
     if (ek.length !== sk.length) {
@@ -8678,13 +8972,14 @@ function tagsFor(root, tree) {
 function isPageMap(v) {
   if (!isJsonObject(v) || v.schema !== PAGE_MAP_SCHEMA) return false;
   const vp = v.viewport;
-  return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" && (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") && isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
+  return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" && (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") && (v.walk === void 0 || isWalkCount(v.walk) && isJsonObject(v.walk) && (v.walk.components === null || Array.isArray(v.walk.components))) && (v.lost === void 0 || isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples))) && isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
 }
 function isPageMapNode(v) {
   if (!isJsonObject(v) || v.kind !== "frame" && v.kind !== "text" && v.kind !== "instance") return false;
   if (v.path !== null && typeof v.path !== "string") return false;
   if (v.name !== void 0 && typeof v.name !== "string") return false;
   if (v.drawn !== void 0 && !isDrawnButton(v.drawn)) return false;
+  if (v.text !== void 0 && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === void 0 || typeof v.text.run === "number"))) return false;
   return v.children === void 0 || Array.isArray(v.children) && v.children.every(isPageMapNode);
 }
 function isDrawnButton(v) {
@@ -8715,6 +9010,7 @@ function screenRoots(doc) {
 }
 
 // design-to-code/capture-verify-run.ts
+var BEHAVIOUR_OFF_ENV = "DESIGNTWIN_TEST_BEHAVIOUR_OFF";
 var PROBE_MS = 3e5;
 var SCRIPT_MS = 12e4;
 async function verifyCapture(o) {
@@ -8763,7 +9059,7 @@ async function verifyCapture(o) {
     return key !== void 0 && (r3.key === void 0 || r3.key === key);
   });
   if (captured.length && !now) console.error(`note  could not read which controls the browser draws itself: ${captured.length} compared with their computed border`);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, tags: tagging.tags, ...drawn.length ? { drawn } : {} }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...map.walk?.components ? { components: map.walk.components } : {}, ...drawn.length ? { drawn } : {} }, null, 1) + "\n");
   const bun = (script, args, timeoutMs) => runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
   const stopped = (step, p) => {
     const out = (p.stdout + (p.stderr ? (p.stdout ? "\n" : "") + p.stderr : "")).trim();
@@ -8789,7 +9085,9 @@ ${out}` : ""}`);
     o.project,
     "--timeout",
     String(o.timeout),
-    ...o.browserPath !== void 0 ? ["--browser-path", o.browserPath] : []
+    ...o.browserPath !== void 0 ? ["--browser-path", o.browserPath] : [],
+    // (tests only, as for the probe itself: the behaviour checks are most of a run's time)
+    ...process.env[BEHAVIOUR_OFF_ENV] === "1" ? ["--behaviour", "off"] : []
   ], PROBE_MS);
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
@@ -8803,8 +9101,14 @@ ${out}` : ""}`);
   const rDoc = readJson(path6.join(o.project, ...reportRel.split("/")), anyJson);
   const compareVerdict = "doc" in rDoc && isJsonObject(rDoc.doc) && typeof rDoc.doc.verdict === "string" ? rDoc.doc.verdict : null;
   const parted = tagging.partings.length > 0;
-  const passes = compare.status === 0 && !parted && lostN === 0;
-  const verdict = parted ? "fail (the file and the capture part)" : lostN ? "fail (the page changed since the capture)" : compare.status === 0 ? "pass" : "fail";
+  const walk = "doc" in mDoc && isJsonObject(mDoc.doc) ? mDoc.doc.walk : void 0, since = drawnSince(map.walk, isWalkCount(walk) ? walk : void 0);
+  const passes = compare.status === 0 && !parted && lostN === 0 && since.length === 0;
+  const verdict = parted ? "fail (the file and the capture part)" : lostN || since.length ? "fail (the page changed since the capture)" : compare.status === 0 ? "pass" : "fail";
+  const rowsOf = (key) => {
+    const rows = "doc" in rDoc && isJsonObject(rDoc.doc) ? rDoc.doc[key] : void 0;
+    return (Array.isArray(rows) ? rows : []).flatMap((r3) => isJsonObject(r3) && typeof r3.nodeId === "string" && typeof r3.field === "string" ? [{ nodeId: r3.nodeId, field: r3.field, ...typeof r3.why === "string" ? { why: r3.why } : {} }] : []);
+  };
+  const unchecked = notCompared(map.lost, [...rowsOf("notComparable"), ...rowsOf("unverifiable")]);
   const verdictRel = `${o.outRel}/${name}@${width}.verify.json`;
   writeFileAtomic(path6.join(o.project, ...verdictRel.split("/")), JSON.stringify({
     screen: root.id,
@@ -8813,10 +9117,14 @@ ${out}` : ""}`);
     compare: { verdict: compareVerdict, report: reportRel },
     paired: tagging.tagged - lostN,
     elementGone: lostN,
+    textsOfElements: tagging.texts.length,
     noElement: tagging.noElement,
-    notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings }
+    notPaired: { file: tagging.unmapped, capture: tagging.missing, partings: tagging.partings },
+    ...since.length ? { drawnSince: since } : {},
+    ...unchecked.length ? { notCompared: unchecked } : {}
   }, null, 1) + "\n");
-  console.log(`${passes ? "PASS" : "NOT A PASS"} \u2014 '${root.name}' (${root.id}) against ${url}: ${tagging.tagged - lostN} layer(s) paired with their element by the capture's page map, ${tagging.noElement} with no element of their own (matched by the probe's text rule)` + (lostN ? `; ${lostN} layer(s) whose element the page no longer has where it was captured (not measured \u2014 capture again)` : "") + (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) \u2014 compare those by hand, or capture and write again` : "") + ` \xB7 ${verdictRel}`);
+  console.log(`${passes ? "PASS" : "NOT A PASS"} \u2014 '${root.name}' (${root.id}) against ${url}: ${tagging.tagged - lostN} layer(s) paired with their element by the capture's page map, ${tagging.texts.length} text(s) with the part of an element's words they are` + (tagging.noElement ? `, ${tagging.noElement} with neither (matched by the probe's text rule)` : "") + (lostN ? `; ${lostN} layer(s) whose element the page no longer has where it was captured (not measured \u2014 capture again)` : "") + (since.length ? `; the page draws what it did not at the capture: ${since.join(", ")} (no layer of the file is compared with it \u2014 capture again)` : "") + (parted ? `; not paired: ${tagging.unmapped} layer(s) of the file, ${tagging.missing} of the capture (they part at ${tagging.partings.join("; ")}) \u2014 compare those by hand, or capture and write again` : "") + ` \xB7 ${verdictRel}`);
+  if (unchecked.length) console.log(`NOT COMPARED \u2014 look at these by eye: ${unchecked.join("; ")}`);
   if (measuredLine) console.log(measuredLine);
   for (const line of (compare.stderr + "\n" + compare.stdout).split("\n")) if (line.trim() !== "" && !line.startsWith("note ")) console.log(/^(PASS|FAIL|INCOMPLETE)\b/.test(line) ? "compare: " + line : line);
   return passes ? 0 : 1;
@@ -8878,8 +9186,6 @@ exit: 0 wrote \xB7 2 usage \xB7 3 renderer unavailable (ask the user to install;
       then reading what it rendered (its elements, fonts drawn and image bytes) together.`;
 var MAX_WALK = 5e3;
 var SCROLL_CAP_MS = 1e4;
-var QUIET_MS = 500;
-var QUIET_CAP_MS = 1e4;
 var IMAGE_WAIT_MS = 5e3;
 var CLOSE_MS = 5e3;
 var CaptureError = class extends Error {
@@ -9004,20 +9310,9 @@ async function settle(page, url, ready, timeout) {
     }
   }
   const capMs = Math.min(SCROLL_CAP_MS, left() / 2);
-  const s = await within(page.evaluate(scrollThrough, { capMs }).catch(() => null), deadline, `scrolling through the page (${timeout} ms)`);
+  const s = await revealPage(page, { scrollMs: capMs, imageMs: () => Math.min(IMAGE_WAIT_MS, left() / 2), run: (step, what) => within(step, deadline, `${what} (${timeout} ms)`) });
   if (s && s.reached < s.height) notes.push(`the page is ${s.height} px high and could only be scrolled through to ${s.reached} px (at most ${Math.round(capMs / 1e3)} s): content it only shows when scrolled to may be missing below that (a longer --timeout, or --root on a part)`);
   if (s && s.grew > 1) notes.push(`the page grew by ${Math.round(s.grew)} px when it was scrolled: content it only shows when scrolled to may be missing from what was added`);
-  const end = Date.now() + Math.min(IMAGE_WAIT_MS, left() / 2);
-  const eager = async () => await within(page.evaluate(eagerImages), deadline, `making the page's images load (${timeout} ms)`);
-  for (let loading = await eager(); loading > 0 && Date.now() < end; loading = await eager()) await sleep(100);
-  await within(page.evaluate(`new Promise((done) => {
-    let last = Date.now();
-    const o = new MutationObserver(() => { last = Date.now(); });
-    o.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
-    const start = Date.now();
-    const tick = () => { if (Date.now() - last >= ${QUIET_MS} || Date.now() - start >= ${QUIET_CAP_MS}) { o.disconnect(); done(true); } else setTimeout(tick, 50); };
-    tick();
-  })`).catch(() => void 0), deadline, `waiting for a quiet DOM (${timeout} ms)`);
   await fonts();
   return notes;
 }
@@ -9032,25 +9327,6 @@ var paint = (v) => {
   const c = str2(v).trim();
   return c && !TRANSPARENT.test(c) ? c : null;
 };
-function faceStyle(face) {
-  const i = face.lastIndexOf("-");
-  const tail = (i < 0 ? "" : face.slice(i + 1)).replace(/(MT|PS)$/, "").toLowerCase();
-  const italic = /italic|oblique/.test(tail);
-  const w = tail.replace(/italic|oblique/g, "");
-  const table = [
-    [/^(thin|hairline)$/, 100],
-    [/^(extra|ultra)light$/, 200],
-    [/^light$/, 300],
-    [/^(regular|roman|book|normal|)$/, 400],
-    [/^medium$/, 500],
-    [/^(semi|demi)bold$/, 600],
-    [/^bold$/, 700],
-    [/^(extra|ultra)bold$/, 800],
-    [/^(black|heavy)$/, 900]
-  ];
-  const hit = i < 0 ? void 0 : table.find(([re]) => re.test(w));
-  return { weight: hit ? hit[1] : null, italic };
-}
 var EXT = { PNG: "png", JPEG: "jpg", GIF: "gif" };
 function dataUrlBytes(u) {
   const m = /^data:([^,]*),(.*)$/s.exec(u);
@@ -9187,6 +9463,7 @@ async function captureWidth(browser, width, o) {
     const walked = await within(page.evaluate(walkCapture, { root: o.root, maxElements: MAX_WALK, identity: o.map !== null, components: o.map ? o.map.names : [] }), deadline, `reading the page's elements (${o.timeout} ms)`);
     if (!walked.root) throw new CaptureError(walked.missing ?? "nothing to capture", 4);
     if (walked.elements > MAX_WALK) throw new CaptureError(`the page at ${width} px shows more than ${MAX_WALK} elements (${walked.elements}); one spec holds ${MAX_TREE_NODES} nodes \u2014 capture part of it with --root <selector>`, 5);
+    const walk = { ...walkCount(walked), components: o.map ? o.map.names : null };
     const els = [];
     const collect = (e) => {
       els.push(e);
@@ -9202,10 +9479,10 @@ async function captureWidth(browser, width, o) {
         else if (text.trim()) e.control = { text, placeholder: false, multiline: false };
       }
     }
-    const items = els.map((e) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img" }));
-    for (const p of [walked.htmlPath, walked.bodyPath]) if (p) items.push({ nodeId: "page:" + p, path: p, isText: false, isPaint: false, isPlaceholder: false, sharesWith: null });
+    const items = els.map((e, i) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img", ...i === 0 ? { backgroundSpec: true } : {}, ...e.text?.styles ? { ownStyle: true } : {} }));
+    for (const p of [walked.htmlPath, walked.bodyPath]) if (p) items.push({ nodeId: "page:" + p, path: p, isText: false, isPaint: false, isPlaceholder: false, sharesWith: null, ...p === walked.htmlPath ? { backgroundSpec: true } : {} });
     const rootRect = walked.root.rect;
-    const measured = await within(page.evaluate(measureElements, { frameRect: rootRect, framePath: walked.root.path, keys: STYLE_KEYS, items, capture: true }), deadline, `measuring the page's elements (${o.timeout} ms)`);
+    const measured = await within(page.evaluate(measureElements, { frameRect: rootRect, framePath: walked.root.path, keys: STYLE_KEYS, items, capture: true, ...o.root === null ? { canvas: true } : { behind: true } }), deadline, `measuring the page's elements (${o.timeout} ms)`);
     const byPathM = new Map(measured.map((m) => [m.nodeId, m]));
     const gone = measured.filter((m) => !m.found).length;
     if (gone) notes.push(`${gone} element(s) were gone by the time they were measured (the page changed while it was read)`);
@@ -9245,7 +9522,7 @@ async function captureWidth(browser, width, o) {
       const face = drawn2 ? faceStyle(drawn2.face) : { weight: null, italic: false };
       return {
         family: drawn2 ? drawn2.family : firstFamily(stack),
-        weight: face.weight !== null && face.weight >= Math.round(asked / 100) * 100 ? face.weight : asked,
+        weight: drawnWeight(face.weight, asked),
         italic: face.italic || slanted
       };
     };
@@ -9410,7 +9687,7 @@ async function captureWidth(browser, width, o) {
       }
       if (e.text) {
         const text = e.text.drawn ?? str2(s.text);
-        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...e.text.unwrapped ? { unwrapped: true } : {}, ...e.text.room ? { room: e.text.room } : {}, font: fontOf2(e), ...styled(e.text, e, text), ...e.text.unsure ? { unsure: true } : {}, ...e.text.over ? { over: true } : {}, ...e.text.cut !== void 0 ? { cut: e.text.cut } : {} };
+        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...e.text.unwrapped ? { unwrapped: true } : {}, ...e.text.room ? { room: e.text.room } : {}, font: fontOf2(e), ...styled(e.text, e, text), ...e.text.unsure ? { unsure: true } : {}, ...e.text.over ? { over: true } : {}, ...e.text.cut !== void 0 ? { cut: e.text.cut } : {}, of: { path: e.path } };
         if (!el.text.text) el.text = null;
       }
       const words = wordsOf.get(e.path);
@@ -9452,7 +9729,8 @@ async function captureWidth(browser, width, o) {
           } else el.dropped.push("image");
         }
       }
-      for (const c of e.children) el.children.push(c.kind === "el" ? await convert(c, false) : runText(c, e));
+      let run = 0;
+      for (const c of e.children) el.children.push(c.kind === "el" ? await convert(c, false) : { ...runText(c, e), of: { path: e.path, run: run++ } });
       return el;
     };
     const root = await convert(walked.root, true);
@@ -9461,7 +9739,27 @@ async function captureWidth(browser, width, o) {
     if (late) throw late;
     const htmlBg = paint(byPathM.get("page:" + walked.htmlPath)?.styles.backgroundColor);
     const bodyBg = walked.bodyPath ? paint(byPathM.get("page:" + walked.bodyPath)?.styles.backgroundColor) : null;
-    const doc = { name: o.name, width, url: o.url, document: o.root === null, background: bodyBg ?? htmlBg, root };
+    const behind = byPathM.get(o.root === null ? "page:" + walked.htmlPath : walked.root.path)?.styles.paintedBy;
+    const shownBg = behind !== null && typeof behind === "object" && !Array.isArray(behind) ? paint(behind.backgroundColor) : null;
+    const box = byPathM.get("page:" + (walked.bodyPath ?? ""))?.styles, at2 = box ? { x: num2(box.x) + rootRect.x, y: num2(box.y) + rootRect.y, w: num2(box.width), h: num2(box.height) } : null;
+    const onHtml = o.root === null && (htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg || root.border !== null) && at2 && at2.w > 0 && at2.h > 0 && !root.instance ? {
+      ...root,
+      path: walked.htmlPath,
+      tag: "html",
+      name: "html",
+      display: "block",
+      padding: [0, 0, 0, 0],
+      background: null,
+      border: null,
+      radius: null,
+      opacity: 1,
+      image: null,
+      backgroundImage: null,
+      text: null,
+      dropped: [],
+      children: [{ ...root, rect: at2, background: bodyBg, clip: false }]
+    } : null;
+    const doc = { name: o.name, width, url: o.url, document: o.root === null, background: shownBg ?? htmlBg ?? bodyBg, root: onHtml ?? root };
     const r = captureSpec(doc);
     if (!r.ok) throw new CaptureError(`${r.error} \u2014 capture part of the page with --root <selector> (a section, the main column)`, 5);
     const ids = new Map([...images.kept.values()].map((k) => [images.fileOf(k), k.sha]));
@@ -9474,7 +9772,7 @@ ${problems.slice(0, 10).join("\n")}`);
 ${bad.slice(0, 10).join("\n")}`);
     }
     const paths = o.root === null ? [walked.htmlPath, ...r.paths.slice(1)] : r.paths;
-    return { doc, spec: r.spec, paths, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
+    return { doc, spec: r.spec, paths, textOf: r.textOf, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
   } finally {
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => void 0);
   }
@@ -9664,7 +9962,9 @@ ${USAGE}`);
       root: f.root ?? null,
       ready: readySel,
       viewport: { w: r.doc.width, h: height },
-      tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root))
+      ...Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {},
+      walk: r.walk,
+      tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf)
     };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
   });
@@ -9717,7 +10017,6 @@ export {
   CaptureError,
   ImageBudget,
   captureWidth,
-  faceStyle,
   keptShot,
   main,
   nameFromUrl,

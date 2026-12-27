@@ -26,10 +26,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page } from "playwright";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlaywright } from "./probe-browser.ts";
-import { drawnControls, eagerImages, hideChildren, scrollThrough, showAlone, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
+import { revealPage } from "./reveal-page.ts";
+import { walkCount, type TextOf } from "./probe-runs.ts";
+import type { WalkCount } from "./types.ts";
+import { drawnControls, hideChildren, showAlone, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
@@ -52,8 +54,8 @@ import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
 import { controlWords, nativeLabels, type ControlWords } from "./probe-control.ts";
-import { ownFamilies, renderedFamilies, type FontGroup, type Rendered } from "./probe-fonts.ts";
-import { PAGE_MAP_SCHEMA, drawnButtons, pageMapTree, type PageMap } from "./capture-verify.ts";
+import { drawnWeight, faceStyle, ownFamilies, renderedFamilies, type FontGroup, type Rendered } from "./probe-fonts.ts";
+import { PAGE_MAP_SCHEMA, drawnButtons, lostOf, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
 
 const TOOL = "capture-page";
@@ -113,7 +115,7 @@ const USAGE =
 
 /** The most elements the walk keeps: far past a spec's node cap, so a refused capture still says how big the page is. */
 const MAX_WALK = 5000;
-const SCROLL_CAP_MS = 10_000, QUIET_MS = 500, QUIET_CAP_MS = 10_000, IMAGE_WAIT_MS = 5_000, CLOSE_MS = 5_000;
+const SCROLL_CAP_MS = 10_000, IMAGE_WAIT_MS = 5_000, CLOSE_MS = 5_000;
 
 /** Why a capture stopped (exit 4 or 5), with nothing written. */
 export class CaptureError extends Error {
@@ -229,22 +231,10 @@ async function settle(page: Page, url: string, ready: string | null, timeout: nu
   // the whole height is captured, not the first screen: what the page shows once it is scrolled to is there first (at most
   // half of what is left of --timeout), and lazy images load now
   const capMs = Math.min(SCROLL_CAP_MS, left() / 2);
-  const s = await within(page.evaluate(scrollThrough, { capMs }).catch(() => null), deadline, `scrolling through the page (${timeout} ms)`);
+  // (an image that never ends takes at most half of what is left: the quiet DOM and the fonts still get their turn)
+  const s = await revealPage(page, { scrollMs: capMs, imageMs: () => Math.min(IMAGE_WAIT_MS, left() / 2), run: (step, what) => within(step, deadline, `${what} (${timeout} ms)`) });
   if (s && s.reached < s.height) notes.push(`the page is ${s.height} px high and could only be scrolled through to ${s.reached} px (at most ${Math.round(capMs / 1000)} s): content it only shows when scrolled to may be missing below that (a longer --timeout, or --root on a part)`);
   if (s && s.grew > 1) notes.push(`the page grew by ${Math.round(s.grew)} px when it was scrolled: content it only shows when scrolled to may be missing from what was added`);
-  // (an image that never ends takes at most half of what is left: the quiet DOM and the fonts still get their turn)
-  const end = Date.now() + Math.min(IMAGE_WAIT_MS, left() / 2);
-  const eager = async (): Promise<number> => await within(page.evaluate(eagerImages), deadline, `making the page's images load (${timeout} ms)`);
-  for (let loading = await eager(); loading > 0 && Date.now() < end; loading = await eager()) await sleep(100);
-  // a quiet DOM: no mutation for QUIET_MS (at most QUIET_CAP_MS)
-  await within(page.evaluate(`new Promise((done) => {
-    let last = Date.now();
-    const o = new MutationObserver(() => { last = Date.now(); });
-    o.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
-    const start = Date.now();
-    const tick = () => { if (Date.now() - last >= ${QUIET_MS} || Date.now() - start >= ${QUIET_CAP_MS}) { o.disconnect(); done(true); } else setTimeout(tick, 50); };
-    tick();
-  })`).catch(() => undefined), deadline, `waiting for a quiet DOM (${timeout} ms)`);
   await fonts();
   return notes;
 }
@@ -259,18 +249,6 @@ const sides = (v: PValue | undefined): [number, number, number, number] => {
 const TRANSPARENT = /^(transparent|rgba\([^)]*,\s*0(?:\.0+)?\s*\))$/;
 const paint = (v: PValue | undefined): string | null => { const c = str(v).trim(); return c && !TRANSPARENT.test(c) ? c : null; };
 
-/** The weight and italic a face's PostScript name says (`Arial-BoldMT`, `Inter-SemiBoldItalic`), or null when it names
- *  none it knows. */
-export function faceStyle(face: string): { weight: number | null; italic: boolean } {
-  const i = face.lastIndexOf("-");
-  const tail = (i < 0 ? "" : face.slice(i + 1)).replace(/(MT|PS)$/, "").toLowerCase();
-  const italic = /italic|oblique/.test(tail);
-  const w = tail.replace(/italic|oblique/g, "");
-  const table: Array<[RegExp, number]> = [[/^(thin|hairline)$/, 100], [/^(extra|ultra)light$/, 200], [/^light$/, 300], [/^(regular|roman|book|normal|)$/, 400],
-    [/^medium$/, 500], [/^(semi|demi)bold$/, 600], [/^bold$/, 700], [/^(extra|ultra)bold$/, 800], [/^(black|heavy)$/, 900]];
-  const hit = i < 0 ? undefined : table.find(([re]) => re.test(w));
-  return { weight: hit ? hit[1] : null, italic };
-}
 // ---------------------------------------------------------------- images
 export interface Kept { bytes: Buffer; ext: "png" | "jpg" | "gif"; sha: string; w: number; h: number }
 const EXT = { PNG: "png", JPEG: "jpg", GIF: "gif" } as const;
@@ -383,7 +361,7 @@ function bgFitOf(size: string, repeat: string, img: Kept, box: { w: number; h: n
 /** What one width's instances say: how many by component, and what their props could not say (the first few). */
 export interface InstanceReport { count: number; byComponent: Record<string, number>; warnings: string[]; moreWarnings: number }
 export interface WidthResult {
-  doc: CaptureDoc; spec: TreeNodeSpec; paths: Array<string | null>; stats: CaptureStats; images: Kept[]; skipped: Record<string, number>; notes: string[]; outRel: string;
+  doc: CaptureDoc; spec: TreeNodeSpec; paths: Array<string | null>; stats: CaptureStats; textOf: Array<TextOf | null>; walk: WalkCount & { components: string[] | null }; images: Kept[]; skipped: Record<string, number>; notes: string[]; outRel: string;
   instances: InstanceReport; namedUnmapped: Record<string, number>; candidates: Candidate[];
 }
 export interface CaptureOptions {
@@ -424,6 +402,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     if (!walked.root) throw new CaptureError(walked.missing ?? "nothing to capture", 4);
     if (walked.elements > MAX_WALK) throw new CaptureError(`the page at ${width} px shows more than ${MAX_WALK} elements (${walked.elements}); one spec holds ${MAX_TREE_NODES} nodes — capture part of it with --root <selector>`, 5);
 
+    const walk: WalkCount & { components: string[] | null } = { ...walkCount(walked), components: o.map ? o.map.names : null };
     // every element, and the page's background (body, else html)
     const els: WalkEl[] = [];
     const collect = (e: WalkEl): void => { els.push(e); for (const c of e.children) if (c.kind === "el") collect(c); };
@@ -434,10 +413,10 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const labels = await within(nativeLabels(context, page, unnamed.map((e) => e.path)), deadline, `reading the browser's own button labels (${o.timeout} ms)`);
       for (const e of unnamed) { const text = labels.get(e.path); if (text === undefined) e.dropped.push("button-label"); else if (text.trim()) e.control = { text, placeholder: false, multiline: false }; }
     }
-    const items: MeasureItem[] = els.map((e) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img" }));
-    for (const p of [walked.htmlPath, walked.bodyPath]) if (p) items.push({ nodeId: "page:" + p, path: p, isText: false, isPaint: false, isPlaceholder: false, sharesWith: null });
+    const items: MeasureItem[] = els.map((e, i) => ({ nodeId: e.path, path: e.path, isText: e.text !== null, isPaint: false, isPlaceholder: e.control !== null && e.control.placeholder, sharesWith: null, assetSpec: e.media === "img", ...(i === 0 ? { backgroundSpec: true } : {}), ...(e.text?.styles ? { ownStyle: true as const } : {}) }));
+    for (const p of [walked.htmlPath, walked.bodyPath]) if (p) items.push({ nodeId: "page:" + p, path: p, isText: false, isPaint: false, isPlaceholder: false, sharesWith: null, ...(p === walked.htmlPath ? { backgroundSpec: true } : {}) });
     const rootRect = walked.root.rect;
-    const measured: MeasureResult[] = await within(page.evaluate(measureElements, { frameRect: rootRect, framePath: walked.root.path, keys: STYLE_KEYS, items, capture: true }), deadline, `measuring the page's elements (${o.timeout} ms)`);
+    const measured: MeasureResult[] = await within(page.evaluate(measureElements, { frameRect: rootRect, framePath: walked.root.path, keys: STYLE_KEYS, items, capture: true, ...(o.root === null ? { canvas: true } : { behind: true }) }), deadline, `measuring the page's elements (${o.timeout} ms)`);
     const byPathM = new Map<string, MeasureResult>(measured.map((m) => [m.nodeId, m]));
     const gone = measured.filter((m) => !m.found).length;
     if (gone) notes.push(`${gone} element(s) were gone by the time they were measured (the page changed while it was read)`);
@@ -489,7 +468,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const face = drawn ? faceStyle(drawn.face) : { weight: null, italic: false };
       return {
         family: drawn ? drawn.family : firstFamily(stack),
-        weight: face.weight !== null && face.weight >= Math.round(asked / 100) * 100 ? face.weight : asked,
+        weight: drawnWeight(face.weight, asked),
         italic: face.italic || slanted,
       };
     };
@@ -621,7 +600,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (e.text) {
         // the walk's drawn characters when part of the content is not drawn (the measured text counts it), else the measured text
         const text = e.text.drawn ?? str(s.text);
-        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}) };
+        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), of: { path: e.path } };
         if (!el.text.text) el.text = null;
       }
       const words = wordsOf.get(e.path);
@@ -659,7 +638,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
           } else el.dropped.push("image");
         }
       }
-      for (const c of e.children) el.children.push(c.kind === "el" ? await convert(c, false) : runText(c, e));
+      let run = 0;
+      for (const c of e.children) el.children.push(c.kind === "el" ? await convert(c, false) : { ...runText(c, e), of: { path: e.path, run: run++ } });
       return el;
     };
     const root = await convert(walked.root, true);
@@ -669,7 +649,16 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     if (late) throw late;
     const htmlBg = paint(byPathM.get("page:" + walked.htmlPath)?.styles.backgroundColor);
     const bodyBg = walked.bodyPath ? paint(byPathM.get("page:" + walked.bodyPath)?.styles.backgroundColor) : null;
-    const doc: CaptureDoc = { name: o.name, width, url: o.url, document: o.root === null, background: bodyBg ?? htmlBg, root };
+    // under a root that paints none of its own: what the page shows there, as the check of the written screen reads it
+    const behind = byPathM.get(o.root === null ? "page:" + walked.htmlPath : walked.root.path)?.styles.paintedBy;
+    const shownBg = behind !== null && typeof behind === "object" && !Array.isArray(behind) ? paint(behind.backgroundColor) : null;
+    // <html> and <body> each with a background (<html>'s is the page's, and <body> a box on it), or a <body> with a border: a
+    // layer for each
+    const box = byPathM.get("page:" + (walked.bodyPath ?? ""))?.styles, at = box ? { x: num(box.x) + rootRect.x, y: num(box.y) + rootRect.y, w: num(box.width), h: num(box.height) } : null;
+    const onHtml: CapEl | null = o.root === null && ((htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg) || root.border !== null) && at && at.w > 0 && at.h > 0 && !root.instance
+      ? { ...root, path: walked.htmlPath, tag: "html", name: "html", display: "block", padding: [0, 0, 0, 0], background: null, border: null, radius: null, opacity: 1, image: null, backgroundImage: null, text: null, dropped: [],
+        children: [{ ...root, rect: at, background: bodyBg, clip: false }] } : null;
+    const doc: CaptureDoc = { name: o.name, width, url: o.url, document: o.root === null, background: shownBg ?? htmlBg ?? bodyBg, root: onHtml ?? root };
     const r = captureSpec(doc);
     if (!r.ok) throw new CaptureError(`${r.error} — capture part of the page with --root <selector> (a section, the main column)`, 5);
     const ids = new Map<string, string>([...images.kept.values()].map((k) => [images.fileOf(k), k.sha]));
@@ -682,7 +671,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     // the whole document's root is the document: <html>, at the page's origin and (the verify probe measures it so) the
     // canvas, at least the viewport — not the <body> it was walked from
     const paths = o.root === null ? [walked.htmlPath, ...r.paths.slice(1)] : r.paths;
-    return { doc, spec: r.spec, paths, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
+    return { doc, spec: r.spec, paths, textOf: r.textOf, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
   } finally {
     // bounded too: a page stuck in a script must not keep the capture from returning
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => undefined);
@@ -834,7 +823,7 @@ export async function main(argv: string[]): Promise<number> {
   const readySel = f.ready === undefined || f.ready === "none" ? null : f.ready;
   results.forEach((r, i) => {
     const pm: PageMap = { schema: PAGE_MAP_SCHEMA, name, width: r.doc.width, spec: ops[i]?.treeFile ?? "", url, root: f.root ?? null, ready: readySel,
-      viewport: { w: r.doc.width, h: height }, tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root)) };
+      viewport: { w: r.doc.width, h: height }, ...(Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {}), walk: r.walk, tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf) };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
   });
   // each width's candidate components, in a directory of their own: one an earlier capture wrote is not left beside them

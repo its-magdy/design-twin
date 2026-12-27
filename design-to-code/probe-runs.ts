@@ -1,0 +1,147 @@
+// probe-runs.ts — a capture check only (verify-probe --tags; capture-verify.ts): the texts of a captured screen that are no
+// element of their own on the page.
+//
+// Text beside a block, an icon or a float is drawn by the element around it, which the capture writes as a frame with a TEXT
+// for each run of it (a float beside only some of its lines divides it further; a list item's marker, a letter that floats
+// are runs too). The page map names such a TEXT by its element and which of that element's runs it is, and the walk that
+// found the runs for the capture (probe-capture.ts walkCapture) finds them again here: the characters, the box of their
+// Range and the style of each part, as the page draws them now. Never looked for by their words.
+import { normText } from "./probe-match.ts";
+import type { WalkEl, WalkOutput, WalkRun } from "./probe-capture.ts";
+import type { PageDocument, PageWindow } from "./page-dom.ts";
+import type { MeasuredNode, TextPart, WalkCount } from "./types.ts";
+
+declare const document: PageDocument;
+declare const window: PageWindow;
+
+/** A TEXT that is part of what an element says: its `run`-th run of text, or (absent) all of it, in a frame that is the
+ *  element's too. */
+export interface TextOf { path: string; run?: number }
+/** …of one layer of the written screen. */
+export interface TextTag extends TextOf { nodeId: string }
+
+/** The runs of text the capture's walk found, by their element's path, in order. */
+export function runsByPath(root: WalkEl | null): Map<string, WalkRun[]> {
+  const out = new Map<string, WalkRun[]>();
+  const walk = (e: WalkEl): void => {
+    const runs = e.children.filter((c): c is WalkRun => c.kind === "run");
+    if (runs.length) out.set(e.path, runs);
+    for (const c of e.children) if (c.kind === "el") walk(c);
+  };
+  if (root) walk(root);
+  return out;
+}
+
+/** Where the first line of each element that is one text starts, page coordinates, when its words are not all as high (the walk
+ *  works that out for the capture). */
+export function mixedTops(root: WalkEl | null): Map<string, number> {
+  const out = new Map<string, number>();
+  const walk = (e: WalkEl): void => { if (e.text?.styles?.box) out.set(e.path, e.text.styles.box.y); for (const c of e.children) if (c.kind === "el") walk(c); };
+  if (root) walk(root);
+  return out;
+}
+/** What a walk counted (the capture's page map keeps it, and its check counts again). */
+export function walkCount(w: WalkOutput): WalkCount {
+  const draws: Record<string, number> = {}, add = (k: string): void => { draws[k] = (draws[k] ?? 0) + 1; };
+  let texts = 0;
+  const walk = (e: WalkEl): void => {
+    e.dropped.forEach(add);
+    e.approximated?.forEach(add);
+    if (e.backgroundImages.length) add("background-picture");
+    texts += (e.text ? 1 : 0) + e.children.filter((c) => c.kind === "run").length;
+    if (e.text?.mixed) add("mixed-inline");
+    for (const c of e.children) if (c.kind === "el") walk(c); else if (c.mixed) add("mixed-inline");
+  };
+  if (w.root) walk(w.root);
+  return { elements: w.elements, texts, draws };
+}
+
+/** Whose style a run's characters have when no inline element of it says otherwise: a marker's is its item's. */
+export const runOwner = (of: TextOf, run: WalkRun): string => run.marker?.of ?? of.path;
+
+/** A letter and the font it is drawn in (the CSS `font` shorthand). */
+export interface EdgeLetter { ch: string; font: string }
+/** In the page: how far into its advance each letter's ink starts, and how far before its end it stops. SELF-CONTAINED. */
+export function sideBearings(letters: EdgeLetter[]): Array<{ start: number; end: number }> {
+  const pen = document.createElement("canvas").getContext("2d");
+  return letters.map(({ ch, font }) => {
+    if (!pen) return { start: 0, end: 0 };
+    pen.font = font;
+    const m = pen.measureText(ch);
+    return { start: -(m.actualBoundingBoxLeft ?? 0), end: m.width - (m.actualBoundingBoxRight ?? m.width) };
+  });
+}
+
+/** A text-transform as Figma's text case. */
+export const caseOf = (transform: string): string => ({ uppercase: "upper", lowercase: "lower", capitalize: "title" })[transform] ?? "";
+
+/** A run's characters by style. `own`: the style of the element it is a run of (its row's one part, measured with
+ *  MeasureItem.element). */
+export function partsOf(run: WalkRun, own: TextPart & { path?: string }): Array<TextPart & { path?: string }> {
+  if (run.marker) return [{ ...own, text: run.text, color: run.marker.color || own.color || null, decoration: "", case: "" }];
+  const st = run.styles;
+  if (!st) return [{ ...own, text: run.text }];
+  return st.parts.filter((p) => p.text.trim() !== "").map((p) => {
+    const f = p.font === undefined ? undefined : st.fonts[p.font];
+    if (!f) return { ...own, text: p.text };
+    // (a floating first letter is styled by a rule, no element: `paths` is empty. In its element's font it is drawn as that is;
+    // in one of its own, by the font it asks for, as the capture writes it)
+    const at = f.paths[0] ?? (f.face ? undefined : own.path);
+    return { text: p.text, color: f.color, size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, letterSpacing: f.letterSpacing, ...(f.lineHeight !== null ? { lineHeight: f.lineHeight } : {}), case: caseOf(f.transform), ...(at !== undefined ? { path: at } : {}) };
+  });
+}
+
+/** The letters a run's box starts and ends with, each in the font it is drawn in. */
+export function edgeLetters(run: WalkRun, parts: readonly TextPart[]): [EdgeLetter, EdgeLetter] | null {
+  const first = parts[0], last = parts[parts.length - 1];
+  if (!first || !last) return null;
+  const cased = (p: TextPart, ch: string): string => { const t = run.styles?.fonts.find((f) => f.size === p.size && f.color === p.color)?.transform; return t === "uppercase" ? ch.toUpperCase() : t === "lowercase" ? ch.toLowerCase() : ch; };
+  const fontOf = (p: TextPart): string => `${p.italic ? "italic " : ""}${p.weight ?? 400} ${p.size ?? 16}px ${p.family ?? "sans-serif"}`;
+  const a = Array.from(first.text.trim()), z = Array.from(last.text.trim());
+  return [{ ch: cased(first, a[0] ?? ""), font: fontOf(first) }, { ch: cased(last, z[z.length - 1] ?? ""), font: fontOf(last) }];
+}
+
+/** A row measured on the element around a run (MeasureItem.element), as that run: its words, their box and its parts' style. */
+export function asRun(node: MeasuredNode, run: WalkRun, parts: Array<TextPart & { path?: string }>, bearings: { start: number; end: number } | undefined, frame: { x: number; y: number }): void {
+  const s = node.styles;
+  if (!s) return;
+  const um = node.unmeasured ?? {}, first = parts[0], r2 = (v: number): number => Math.round(v * 100) / 100;
+  const set = (key: "text" | "textBox" | "color" | "fontSize" | "fontWeight" | "fontFamily" | "lineHeight" | "letterSpacing", v: string | number | object | null | undefined): void => {
+    if (v === undefined || v === null) return;
+    Object.assign(s, { [key]: v });
+    delete um[key];
+  };
+  set("text", /\n/.test(run.text) ? run.text : normText(run.text));
+  // (cut off by an ellipsis: the box of what shows, which the design's own box is)
+  const x = run.rect.x - frame.x, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end) } : undefined;
+  // (its first line's box: the characters' own height is centred in it)
+  const line = first?.lineHeight, high = line === undefined ? 0 : (line - (run.rect.h - (run.lines - 1) * line)) / 2;
+  const top = (run.styles?.box?.y ?? run.rect.y - high) - frame.y;
+  set("textBox", { x: r2(x), w: r2(run.rect.w), ...(top !== undefined ? { y: r2(top) } : {}), ...(ink ? { ink } : {}), ...(run.unwrapped ? { unwrapped: true } : {}),
+    ...(run.cut !== undefined ? { slack: { w: 2 * (first?.size ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) });
+  if (first) { set("color", first.color); set("fontSize", first.size); set("fontWeight", first.weight); set("fontFamily", first.family); }
+  const f = run.styles?.parts.find((p) => p.text.trim() !== "")?.font, font = f === undefined ? undefined : run.styles?.fonts[f];
+  if (font) { set("lineHeight", font.lineHeight); set("letterSpacing", font.letterSpacing); if (font.transform) s.textTransform = font.transform; }
+  if (run.marker) s.textTransform = "none";
+  s.parts = parts;
+  if (Object.keys(um).length) node.unmeasured = um;
+  else delete node.unmeasured;
+}
+
+/** A row measured on the element a floating first letter is of, as the box that letter is drawn on (its rule's background,
+ *  border and corners). */
+export function asLetterBox(node: MeasuredNode, letter: NonNullable<WalkRun["letter"]>, frame: { x: number; y: number }): void {
+  const s = node.styles, r2 = (v: number): number => Math.round(v * 100) / 100, b = letter.border;
+  if (!s) return;
+  const widths = b?.widths ?? [0, 0, 0, 0], one = widths.every((w) => w === widths[0]) ? widths[0] ?? 0 : null;
+  const read = { width: letter.rect.w, height: letter.rect.h, x: r2(letter.rect.x - frame.x), y: r2(letter.rect.y - frame.y), backgroundColor: letter.background ?? "rgba(0, 0, 0, 0)",
+    borderWidths: widths, borderWidth: one, borderColor: b?.color ?? null, borderRadius: letter.radius, tag: "::first-letter", display: "block", opacity: 1 };
+  Object.assign(s, read, { strokeFrom: "border" });
+  delete s.paintedBy;
+  for (const k of Object.keys(read)) if (s[k] !== null) delete node.unmeasured?.[k];
+}
+
+/** In the page: which of these paths name an element now. SELF-CONTAINED but for window.__dt. */
+export function pathsFound(paths: string[]): string[] {
+  return paths.filter((p) => window.__dt.find(p) !== null);
+}

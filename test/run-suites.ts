@@ -119,6 +119,8 @@ const SUITE_FILES: readonly string[] = [
   "capture-verify.test.ts",
   // …a page with form controls (#522)
   "capture-verify-controls.test.ts",
+  // …the ordinary pages a user checks, right and wrong (#515, #520, #529, #324, #539)
+  "capture-verify-pages.test.ts",
   // a captured page bound to the file: the binder and the map's write direction (pure), the plugin on a fake file
   "write-bind.test.ts",
   // PROTOTYPE (#174): when a write waits for the designer (pure)

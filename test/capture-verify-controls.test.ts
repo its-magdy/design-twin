@@ -80,7 +80,7 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
   const node = (s: TreeNodeSpec, at: { x: number; y: number } | null): IrNode => {
     const out: IrNode = { id: prefix + ++n, type: nodeKind(s) === "TEXT" ? "TEXT" : "FRAME", name: s.name ?? s.text ?? "Frame" };
     if (s.box) out.box = { w: s.box.w, h: s.box.h, ...(at ?? {}) };
-    if (s.fills) out.fills = s.fills.flatMap((p) => (p.type === "solid" && typeof p.color === "string" ? [{ type: "solid" as const, color: p.color }] : []));
+    if (s.fills) out.fills = s.fills.flatMap((p): NonNullable<IrNode["fills"]> => (p.type === "solid" && typeof p.color === "string" ? [{ type: "solid", color: p.color }] : p.type === "image" ? [{ type: "image" }] : []));
     if (s.radius !== undefined) out.radius = s.radius;
     if (s.strokes) out.strokes = { colors: (s.strokes.colors ?? []).flatMap((c) => (typeof c === "string" ? [c] : [])), align: "inside", weight: s.strokes.weight ?? 1 };
     if (s.strokesInLayout) out.strokesInLayout = true;
@@ -91,7 +91,7 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
       out.autoResize = "truncate";
       if (ink && out.box) out.renderBox = { x: x + (ink[0] ?? 0), y: at?.y ?? 0, w: ink[1] ?? 0, h: 10 };
       out.font = { ...(s.font?.family ? { family: s.font.family } : {}), ...(s.font?.weight ? { weight: s.font.weight } : {}), ...(typeof s.font?.size === "number" ? { size: s.font.size } : {}),
-        ...(s.font?.align ? { align: s.font.align } : {}), ...(typeof colour === "string" ? { color: colour } : {}) };
+        ...(s.font?.align ? { align: s.font.align } : {}), ...(s.font?.valign ? { valign: s.font.valign } : {}), ...(typeof colour === "string" ? { color: colour } : {}) };
       if (typeof colour === "string") out.fills = [{ type: "solid", color: colour }];
     }
     // (main's children are placed by its auto-layout: 24 px in; a control's text by its own x and y)
@@ -181,8 +181,8 @@ async function e2e(): Promise<void> {
     ok.run.status === 0 && /^PASS — /m.test(ok.run.stdout) && ok.report?.verdict === "pass" && ok.report.fieldsNotMeasured.length === 0 && ok.report.notMeasured.length === 0);
   // (the browser keeps room of its own before a select's words: read off its own box for them, so their place is checked)
   const select = nodes.find((x) => x.children?.some((c) => c.text === "Second choice"));
-  check(`…only a <select>'s arrow and a <textarea>'s resize handle are listed as not checked (${show(ok.report?.unverifiable)})`,
-    same((ok.report?.unverifiable ?? []).map((u) => [u.nodeId, u.field]).sort(), [[select?.id, "arrow"], [nodes.find((x) => x.name === "textarea")?.id, "arrow"]].sort()));
+  check(`…only a <select>'s arrow, a <textarea>'s resize handle and how high a textarea's words start are listed as not checked (${show(ok.report?.unverifiable)})`,
+    same((ok.report?.unverifiable ?? []).map((u) => [u.nodeId, u.field]).sort(), [[select?.id, "arrow"], [nodes.find((x) => x.name === "textarea")?.id, "arrow"], [nodes.find((x) => x.text?.startsWith("First line"))?.id, "y (frame-relative)"]].sort()));
   check(`the edited screen is no pass (exit ${bad.run.status})`, bad.run.status === 1 && bad.report !== null);
   for (const [what, id, field] of expected) check(`…${what}: a difference on that layer (${id}: ${show(bad.report?.deltas.filter((d) => d.nodeId === id))})`, id !== undefined && (bad.report?.deltas ?? []).some((d) => d.nodeId === id && field.test(d.field)));
   check(`…and on no other (${show(bad.report?.deltas.filter((d) => !expected.some(([, id]) => id === d.nodeId)))})`, (bad.report?.deltas ?? []).every((d) => expected.some(([, id]) => id === d.nodeId)));
@@ -274,7 +274,7 @@ async function e2e(): Promise<void> {
   check(`a text drawn as dots is captured and compared as dots, not as its words (${show(rowsOf("\u2022".repeat(12)).deltas)}${show(rowsOf("\u2022".repeat(12)).gaps)})`, !walk(edgeRoot).some((n) => n.text === "Hidden words") && rowsOf("\u2022".repeat(12)).deltas.length === 0 && rowsOf("\u2022".repeat(12)).gaps.length === 0);
   check(`a placeholder in a font of its own, captured in the font it is drawn in: no difference (${show(rowsOf("Other font").deltas)}${show(rowsOf("Other font").gaps)})`,
     edge.report !== null && walk(edgeRoot).some((n) => n.text === "Other font" && n.font?.family !== "Arial") && rowsOf("Other font").deltas.length === 0 && rowsOf("Other font").gaps.length === 0);
-  check(`a page without a control is judged as before: a paragraph whose words say "placeholder" (${show(words.report?.fieldsNotMeasured)})`, words.report?.verdict === "incomplete" && words.report.deltas.length === 0 && words.report.fieldsNotMeasured.length > 0);
+  check(`a paragraph whose words say "placeholder" is a paragraph: compared as one, and it passes (#529; ${show(words.report?.deltas)}${show(words.report?.fieldsNotMeasured)})`, words.run.status === 0 && words.report?.verdict === "pass");
 
   // a design→code verify of a field that hides its value by CSS: the TEXT tagged on it is measured as its dots
   const plainText = await bun("verify-probe", ["--expected", "design/check-odd/verify/odd__1280__24_1.expected.json", "--url", base + "/tagged", "--ready", "none", "--project", project, "--out", "tagged/"]);
@@ -285,8 +285,14 @@ async function e2e(): Promise<void> {
   const set = "design/check-good/verify/good__1280__21_1", m = readJson(set + ".measured.json") as { controls?: unknown };
   check("the measured file of a capture check names the controls", Array.isArray(m.controls) && m.controls.length === 11);
   delete m.controls;
-  fs.writeFileSync(path.join(project, "plain.measured.json"), JSON.stringify(m));
-  const plain = await bun("verify-screen", ["--compare", set + ".expected.json", "plain.measured.json", "--out", "plain/"]);
+  // (…nor does its expectation say it is a capture's)
+  const e2 = readJson(set + ".expected.json") as { capture?: unknown }, plainSet = "design/plain/good__1280__21_1.expected.json";
+  check("the expectation of a capture check says so", e2.capture === true);
+  delete e2.capture;
+  fs.mkdirSync(path.join(project, "design", "plain"), { recursive: true });
+  fs.writeFileSync(path.join(project, plainSet), JSON.stringify(e2));
+  fs.writeFileSync(path.join(project, "plain.measured.json"), JSON.stringify({ ...m, expectationSha256: new Bun.CryptoHasher("sha256").update(JSON.stringify(e2)).digest("hex") }));
+  const plain = await bun("verify-screen", ["--compare", plainSet, "plain.measured.json", "--out", "plain/"]);
   const plainFile = path.join(project, "plain", "good__1280__21_1.report.json"), p = fs.existsSync(plainFile) ? JSON.parse(fs.readFileSync(plainFile, "utf8")) as Report : null;
   check(`without them (a design→code verify), a frame's id on an <input> is not graded, as before (exit ${plain.status}; ${plain.stderr.slice(0, 200)})`,
     plain.status === 1 && (p?.fieldsNotMeasured ?? []).filter((g) => /sits on a leaf <(input|select|textarea)>/.test(g.why ?? "")).length >= 11);

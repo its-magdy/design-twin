@@ -21,7 +21,8 @@ import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import type { DrawnLook } from "./capture-button.ts";
 import { ARROW, HANDLE } from "./verify-shared.ts";
 import type { CapEl } from "./capture-spec.ts";
-import { isJsonObject, type MeasuredNode } from "./types.ts";
+import type { TextOf, TextTag } from "./probe-runs.ts";
+import { isJsonObject, type MeasuredNode, type WalkCount } from "./types.ts";
 
 export const PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
 
@@ -33,6 +34,9 @@ export interface PageMapNode {
   path: string | null;
   /** a button the browser draws itself: the border and corners the spec has, and the ones the page's computed style says */
   drawn?: DrawnButton;
+  /** a text that is no element of its own: whose words it is part of, and which part (probe-runs.ts). A frame: the box a
+   *  floating first letter is drawn on */
+  text?: TextOf;
   children?: PageMapNode[];
 }
 /** What a button is drawn with (capture-button.ts), and `computed`, what its style says instead: the border's four sides, px,
@@ -55,16 +59,52 @@ export interface PageMap {
   ready: string | null;
   /** the browser viewport the capture used */
   viewport: { w: number; h: number };
+  /** what the page draws and the spec could not say, by kind (the capture report's `dropped`, and the approximations that
+   *  show): how often, and where (page paths). The check compares none of it (absent: a map from before) */
+  lost?: Lost;
+  /** what the capture's walk counted, and the component names it left whole (null: it read none) */
+  walk?: WalkCount & { components: string[] | null };
   tree: PageMapNode;
+}
+/** What the page draws now that it did not at the capture, by the two walks' counts: more elements, or more of what no spec
+ *  can say. ([] when nothing, or for a map from before.) */
+export function drawnSince(then: WalkCount | undefined, now: WalkCount | undefined): string[] {
+  if (!then || !now) return [];
+  const more = Object.entries(now.draws).flatMap(([k, n]) => (n > (then.draws[k] ?? 0) ? [`${LOST_WORDS[k] ?? k} \u00d7${n - (then.draws[k] ?? 0)}`] : []));
+  const words = (now.texts ?? 0) - (then.texts ?? now.texts ?? 0);
+  return [...(now.elements > then.elements ? [`${now.elements - then.elements} element(s)`] : []), ...(words > 0 ? [`${words} text(s)`] : []), ...more];
+}
+export const isWalkCount = (v: unknown): v is WalkCount => isJsonObject(v) && typeof v.elements === "number" && isJsonObject(v.draws) && Object.values(v.draws).every((n) => typeof n === "number");
+export type Lost = Record<string, { count: number; samples: string[] }>;
+/** What of a capture's stats the check of the written screen cannot see is missing. (An approximated layout, `flex` or `grid`,
+ *  is no loss: the places of what is in it are compared.) */
+export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
+const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "hyphen", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow"]);
+const LOST_WORDS: Record<string, string> = {
+  shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
+  "text-shadow": "text shadow", "clip-path": "clip path or mask", "blend-mode": "blend mode", "text-stroke": "text outline", "border-image": "border image", overline: "overline", "background-picture": "background picture",
+  "inline-paint": "background, border or padding of words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", hyphen: "hyphen the page draws", "justified-line": "line spread to both edges", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
+  "resize-handle": "text area's resize handle", "border-style": "border's style (dashed, dotted, double or shaded)", "border-colors": "border sides in several colours", "fieldset-legend": "gap in a fieldset's border for its legend",
+  "text-indent": "first line's indent", "writing-mode": "vertical writing", "control-overflow": "where a field cuts off its long words",
+};
+/** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
+ *  compare lists to look at by eye (`rows`: its notComparable and unverifiable). */
+export function notCompared(lost: Lost | undefined, rows: ReadonlyArray<{ nodeId: string; field: string; why?: string }>): string[] {
+  const seen = new Map<string, Set<string>>();
+  for (const r of rows) if (/by eye/.test(r.why ?? "")) seen.set(r.field, (seen.get(r.field) ?? new Set()).add(r.nodeId));
+  return [...Object.entries(lost ?? {}).map(([k, t]) => `${LOST_WORDS[k] ?? k} \u00d7${t.count} (on the page, not in the capture)`), ...[...seen].map(([field, ids]) => `${field} \u00d7${ids.size}`)];
 }
 
 /** The page map's tree for a spec and its pre-order paths (capture-spec.ts CaptureResult.paths); `drawn`: the buttons the
- *  browser draws itself, by path. */
-export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | null>, drawn?: ReadonlyMap<string, DrawnButton>): PageMapNode {
+ *  browser draws itself, by path; `textOf`: its texts that are part of what an element says (CaptureResult.textOf). */
+export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | null>, drawn?: ReadonlyMap<string, DrawnButton>, textOf?: ReadonlyArray<TextOf | null>): PageMapNode {
   let i = 0;
   const node = (n: TreeNodeSpec): PageMapNode => {
     const k = nodeKind(n);
-    const out: PageMapNode = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i++] ?? null };
+    const out: PageMapNode = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i] ?? null };
+    const of = textOf?.[i] ?? null;
+    i++;
+    if (of && out.path === null) out.text = of;
     if (n.name !== undefined) out.name = n.name;
     const look = out.path !== null && out.kind === "frame" ? drawn?.get(out.path) : undefined;
     if (look) out.drawn = look;
@@ -125,9 +165,11 @@ export function captureOfRoot(name: string): { name: string; width: number } | n
 export interface Tag { nodeId: string; path: string }
 export interface Tagging {
   tags: Tag[];
+  /** texts that are part of what an element says: a text beside a block, the words in a painted box */
+  texts: TextTag[];
   /** layers paired with an element */
   tagged: number;
-  /** layers of the spec that are no element of their own (a text beside other children): matched by the probe's own rules */
+  /** layers of the spec the page map pairs with nothing (a map from before `text`): matched by the probe's own rules */
   noElement: number;
   /** layers of the export where its shape and the spec's part, and their subtrees: not tagged */
   unmapped: number;
@@ -143,11 +185,14 @@ const countMap = (n: PageMapNode): number => 1 + (n.children || []).reduce((s, c
 
 /** Pair each layer of the written screen (`root`, its export) with the element of the page its spec node was made from. */
 export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
-  const out: Tagging = { tags: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
+  const out: Tagging = { tags: [], texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
   const part = (at: string, why: string): void => { if (out.partings.length < 10) out.partings.push(`${at}: ${why}`); };
   const seen = new Set<string>();
   const walk = (e: IrNode, s: PageMapNode, at: string, isRoot: boolean): void => {
     const away = (why: string): void => { out.unmapped += countIr(e); out.missing += countMap(s); part(at, why); };
+    if (e.hidden) return away("it is hidden in the file");
+    const turned = e.sourceTransform;
+    if (turned && (turned.rotation || turned.flipped || turned.skew || turned.transform3d)) return away("it is turned, flipped or skewed in the file");
     if (!KIND_TYPES[s.kind].includes(e.type)) return away(`the spec has a ${s.kind} here, the file a ${e.type}`);
     // a frame's or instance's name is the capture's (a text's is Figma's, from its characters); the root's may be renamed
     if (!isRoot && s.kind !== "text" && s.name !== undefined && e.name !== s.name) return away(`the spec's '${s.name}' is '${e.name}' in the file`);
@@ -155,7 +200,8 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
       seen.add(s.path);
       out.tags.push({ nodeId: e.id, path: s.path });
       out.tagged++;
-    } else if (s.kind !== "frame" || (s.name !== ARROW && s.name !== HANDLE)) out.noElement++; // (a select's arrow is asked of its select)
+    } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
+    else if (s.kind !== "frame" || (s.name !== ARROW && s.name !== HANDLE)) out.noElement++; // (a select's arrow, a textarea's handle, is asked of its control)
     // an instance's layers are its component's: the page has none of them
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
@@ -177,6 +223,8 @@ export function isPageMap(v: unknown): v is PageMap {
   const vp = v.viewport;
   return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" &&
     (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") &&
+ (v.walk === undefined || (isWalkCount(v.walk) && isJsonObject(v.walk) && (v.walk.components === null || Array.isArray(v.walk.components)))) &&
+    (v.lost === undefined || (isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples)))) &&
     isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
 }
 function isPageMapNode(v: unknown): v is PageMapNode {
@@ -184,6 +232,7 @@ function isPageMapNode(v: unknown): v is PageMapNode {
   if (v.path !== null && typeof v.path !== "string") return false;
   if (v.name !== undefined && typeof v.name !== "string") return false;
   if (v.drawn !== undefined && !isDrawnButton(v.drawn)) return false;
+  if (v.text !== undefined && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === undefined || typeof v.text.run === "number"))) return false;
   return v.children === undefined || (Array.isArray(v.children) && v.children.every(isPageMapNode));
 }
 function isDrawnButton(v: unknown): v is DrawnButton {

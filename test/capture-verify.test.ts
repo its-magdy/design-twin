@@ -233,6 +233,8 @@ function writtenExport(spec: TreeNodeSpec, at = { x: 3000, y: 0 }, idPrefix = "9
     if (s.clip) out.clip = true;
     if (s.text !== undefined) {
       out.text = s.text;
+      // (the spec states a text's colour in its font; Figma as its fill too)
+      if (typeof s.font?.color === "string") out.fills = [{ type: "solid", color: s.font.color }];
       const c = out.fills?.[0];
       out.font = { ...(s.font?.family ? { family: s.font.family } : {}), ...(s.font?.weight ? { weight: s.font.weight } : {}), ...(typeof s.font?.size === "number" ? { size: s.font.size } : {}),
         ...(s.font?.lineHeight ? { lineHeight: s.font.lineHeight } : {}), ...(c && c.type === "solid" ? { color: c.color } : {}) };
