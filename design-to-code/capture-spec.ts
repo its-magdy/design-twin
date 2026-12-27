@@ -831,6 +831,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       pagePaths.set(n, at);
       if (parent) { place(n, outer, parent, false); return n; }
       // the --root element is one: the keyed screen frame (named and filled below) holds its instance, at its corner
+      texts.set(n, { path: at });
       n.x = 0;
       n.y = 0;
       stats.frames++;

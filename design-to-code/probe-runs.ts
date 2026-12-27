@@ -35,13 +35,16 @@ export function runsByPath(root: WalkEl | null): Map<string, WalkRun[]> {
 /** What a walk counted (the capture's page map keeps it, and its check counts again). */
 export function walkCount(w: WalkOutput): WalkCount {
   const draws: Record<string, number> = {}, add = (k: string): void => { draws[k] = (draws[k] ?? 0) + 1; };
+  let texts = 0;
   const walk = (e: WalkEl): void => {
     e.dropped.forEach(add);
+    if (e.backgroundImages.length) add("background-picture");
+    texts += (e.text ? 1 : 0) + e.children.filter((c) => c.kind === "run").length;
     if (e.text?.mixed) add("mixed-inline");
     for (const c of e.children) if (c.kind === "el") walk(c); else if (c.mixed) add("mixed-inline");
   };
   if (w.root) walk(w.root);
-  return { elements: w.elements, draws };
+  return { elements: w.elements, texts, draws };
 }
 
 /** Whose style a run's characters have when no inline element of it says otherwise: a marker's is its item's. */
@@ -89,7 +92,7 @@ export function edgeLetters(run: WalkRun, parts: readonly TextPart[]): [EdgeLett
 }
 
 /** A row measured on the element around a run (MeasureItem.element), as that run: its words, their box and its parts' style. */
-export function asRun(node: MeasuredNode, run: WalkRun, parts: Array<TextPart & { path?: string }>, bearings: { start: number; end: number } | undefined, frameX: number): void {
+export function asRun(node: MeasuredNode, run: WalkRun, parts: Array<TextPart & { path?: string }>, bearings: { start: number; end: number } | undefined, frame: { x: number; y: number }): void {
   const s = node.styles;
   if (!s) return;
   const um = node.unmeasured ?? {}, first = parts[0], r2 = (v: number): number => Math.round(v * 100) / 100;
@@ -100,8 +103,11 @@ export function asRun(node: MeasuredNode, run: WalkRun, parts: Array<TextPart & 
   };
   set("text", /\n/.test(run.text) ? run.text : normText(run.text));
   // (cut off by an ellipsis: the box of what shows, which the design's own box is)
-  const x = run.rect.x - frameX, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end) } : undefined;
-  set("textBox", { x: r2(x), w: r2(run.rect.w), ...(ink ? { ink } : {}), ...(run.unwrapped ? { unwrapped: true } : {}),
+  const x = run.rect.x - frame.x, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end) } : undefined;
+  // (its first line's box: the characters' own height is centred in it)
+  const line = first?.lineHeight, high = line === undefined ? 0 : (line - (run.rect.h - (run.lines - 1) * line)) / 2;
+  const top = run.marker || run.letter ? undefined : (run.styles?.box?.y ?? run.rect.y - high) - frame.y;
+  set("textBox", { x: r2(x), w: r2(run.rect.w), ...(top !== undefined ? { y: r2(top) } : {}), ...(ink ? { ink } : {}), ...(run.unwrapped ? { unwrapped: true } : {}),
     ...(run.cut !== undefined ? { slack: { w: 2 * (first?.size ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) });
   if (first) { set("color", first.color); set("fontSize", first.size); set("fontWeight", first.weight); set("fontFamily", first.family); }
   const f = run.styles?.parts.find((p) => p.text.trim() !== "")?.font, font = f === undefined ? undefined : run.styles?.fonts[f];

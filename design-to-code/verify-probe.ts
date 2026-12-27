@@ -859,7 +859,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
         const run = t.run === undefined ? undefined : runs.get(t.path)?.[t.run];
         if (!there.has(t.path)) { x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with the words of ${t.path}, which names no element on the page now — capture the page again` }; continue; }
         if (t.run !== undefined && !run) { x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with text ${t.run + 1} of ${t.path}, which has only ${runs.get(t.path)?.length ?? 0} beside its boxes now — capture the page again` }; continue; }
-        if (x.spec.type !== "TEXT" && !run?.letter) { x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with the box of a first letter of ${t.path}, which floats in none now — capture the page again` }; continue; }
+        if (x.spec.type !== "TEXT" && x.spec.type !== "INSTANCE" && !run?.letter) { x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with the box of a first letter of ${t.path}, which floats in none now — capture the page again` }; continue; }
         const at = run ? runOwner(t, run) : t.path, cand = [...pool.byTag.values()].flat().find((c) => c.path === at) ?? null;
         x.m = { nodeId: t.nodeId, matchedBy: "tag", selector: at, selectorCount: 1, path: at, cand, textOf: true, ...(cand && cand.dt !== null && cand.dt !== t.nodeId ? { sharesWith: cand.dt } : {}) };
         if (run) runOf.set(t.nodeId, run);
@@ -882,29 +882,29 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const item = (spec: VerifySpec, m: Match): MeasureItem =>
       ({ nodeId: spec.nodeId, path: m.path, isText: spec.type === "TEXT", isPaint: isPaintSpec(spec), isPlaceholder: controlOf.has(spec.nodeId) ? controlOf.get(spec.nodeId)?.placeholder !== undefined : spec.placeholder === true, sharesWith: m.sharesWith ?? null,
       ...(typeof spec.backgroundColor === "string" || spec.bare?.background ? { backgroundSpec: true } : {}), ...(spec.colorOf !== undefined ? { colourOf: spec.colorOf } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: spec.borderWidths } : {}), ...(spec.paintUnder !== undefined ? { layersSpec: true } : {}), ...(spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}),
-      ...(spec.type === "TEXT" && typeof spec.text === "string" ? { words: spec.text } : {}), ...(o.tags && spec.type !== "TEXT" && m.textOf ? { element: true as const } : {}), ...(o.tags && spec.type === "TEXT" && m.matchedBy === "tag" && !controlOf.has(spec.nodeId) && (m.textOf || m.cand?.dt === spec.nodeId) ? (runOf.has(spec.nodeId) ? { element: true as const } : { whole: true as const }) : {}),
+      ...(spec.type === "TEXT" && typeof spec.text === "string" ? { words: spec.text } : {}), ...(o.tags && spec.type !== "TEXT" && spec.type !== "INSTANCE" && m.textOf ? { element: true as const } : {}), ...(o.tags && spec.type === "TEXT" && m.matchedBy === "tag" && !controlOf.has(spec.nodeId) && (m.textOf || m.cand?.dt === spec.nodeId) ? (runOf.has(spec.nodeId) ? { element: true as const } : { whole: true as const }) : {}),
       ...indentOf(spec), ...tailOf(spec) });
     const frameOf = (spec: VerifySpec): ResolvedFrame | null | undefined => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
     const frameRectOf = (spec: VerifySpec): Rect => { const f = frameOf(spec); return f ? f.rect : { x: 0, y: 0, w: o.viewport.w, h: o.viewport.h }; };
-    const measureIn = (spec: VerifySpec, items: MeasureItem[]): MeasureInput => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...(o.tags ? (o.tags.document ? { canvas: true } : { behind: true }) : {}) });
+    const measureIn = (spec: VerifySpec, items: MeasureItem[]): MeasureInput => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...(o.tags ? (o.tags.document ? { canvas: true } : { behind: true }) : {}), ...(o.tags ? { mapped: o.tags.list } : {}) });
 
     // measure, one evaluate per frame (x/y/textBox are relative to that frame's root)
     const nodes = new Map<string, MeasuredNode>();
     const found = matches.flatMap(({ m }) => (isMatch(m) ? [m] : []));
-    const runParts: Array<{ node: MeasuredNode; run: WalkRun; parts: NonNullable<MeasuredStyles["parts"]>; frameX: number }> = [];
+    const runParts: Array<{ node: MeasuredNode; run: WalkRun; parts: NonNullable<MeasuredStyles["parts"]>; frame: Rect }> = [];
     const byFrame = new Map<string, Array<{ spec: VerifySpec; m: Match }>>();
     for (const { spec, m } of matches) if (isMatch(m)) { const k = spec.frameId ?? ""; byFrame.set(k, [...(byFrame.get(k) || []), { spec, m }]); }
     for (const group of byFrame.values()) {
       const first = group[0];
       if (!first) continue;
       const raw = await page.evaluate(measureElements, measureIn(first.spec, group.map(({ spec, m }) => item(spec, m))));
-      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0]; if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec)); else if (run && own) { const parts = partsOf(run, own); runParts.push({ node, run, parts, frameX: frameRectOf(spec).x }); } if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
+      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0]; if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec)); else if (run && own) { const parts = partsOf(run, own); runParts.push({ node, run, parts, frame: frameRectOf(spec) }); } if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
     }
 
     // the runs of text, as the page draws each (the letters at its edges in the fonts the page asks for)
     const edges = runParts.map((r) => edgeLetters(r.run, r.parts)), bearings = edges.length ? await page.evaluate(sideBearings, edges.flatMap((e) => e ?? [])) : [];
     let letter = 0;
-    runParts.forEach((r, i) => { const a = edges[i] ? bearings[letter++] : undefined, z = edges[i] ? bearings[letter++] : undefined; asRun(r.node, r.run, r.parts, a && z ? { start: a.start, end: z.end } : undefined, r.frameX); });
+    runParts.forEach((r, i) => { const a = edges[i] ? bearings[letter++] : undefined, z = edges[i] ? bearings[letter++] : undefined; asRun(r.node, r.run, r.parts, a && z ? { start: a.start, end: z.end } : undefined, r.frame); });
 
     // how see-through each measured layer is made by what is around it, and the layers without a row themselves (one element each)
     const wrapperItems: FadeItem[] = bare.flatMap((w) => {

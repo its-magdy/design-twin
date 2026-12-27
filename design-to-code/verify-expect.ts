@@ -294,7 +294,7 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(ctx.capture ? { capture: true } : {}), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
   expectText(x);
   expectFont(x);
-  if (ctx.capture) { expectParts(x); expectBare(x); }
+  if (ctx.capture) { expectParts(x); expectBare(x, ctx.frame); }
   expectPaint(x);
   expectPlaceholder(x);
   expectStroke(x);
@@ -371,12 +371,15 @@ function expectFont({ n, spec, skip, capture }: NodeSpecCtx): void {
   if (later.length && !capture) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} — ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
 /** what a captured frame does not paint (an instance paints as its component does) */
-function expectBare({ n, spec, paints }: NodeSpecCtx): void {
+function expectBare({ n, spec, paints }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
   // (a text's element: one of its own, which would be written as a frame if it painted)
+  if (n.type === "TEXT" && num(n.box?.y) && num(frame?.y) && n.font?.valign === undefined) spec.textTop = r2(n.box.y - frame.y);
   if (n.type === "TEXT") { spec.bare = { background: true, border: true }; return; }
   if (n.type !== "FRAME") return;
   const shown = paintsShown(paints), st = n.strokes, line = !!st && ((st.colors ?? []).length > 0 || (st.paints ?? []).length > 0);
   const square = n.radius === undefined || n.radius === 0;
+  // (the frame around an instance that is the --root element: the paint is the instance's)
+  if (n.id === frame?.nodeId && n.children?.length === 1 && n.children[0]?.type === "INSTANCE") return;
   const bare = { ...(shown.length ? {} : { background: true as const }), ...(line ? {} : { border: true as const }), ...(square && (shown.length || line) ? { radius: true as const } : {}), ...(shown.some((p) => p.type === "image") || n.asset ? {} : { picture: true as const }) };
   if (Object.keys(bare).length) spec.bare = bare;
 }

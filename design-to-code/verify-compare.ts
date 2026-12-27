@@ -861,6 +861,7 @@ function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
   if (!n) return;
   checkProperties(cx, n);
   comparePaintless(cx, n);
+  compareTop(cx, n);
   checkPlacement(cx, n);
   const { own, sizeRow } = checkMatchSize(cx, n);
   capSeverity(cx, n, own, sizeRow);
@@ -1655,7 +1656,16 @@ function comparePaintless(cx: CompareCtx, n: NodeCtx): void {
     else add("border-width", "medium", line, "the page draws a border, the layer has none");
   }
   const round = Math.max(...(Array.isArray(got.borderRadius) ? got.borderRadius : [got.borderRadius]).map((r) => cssPx(r) ?? 0));
-  if (bare.radius && bare.picture && round > TOLERANCE.radius) add("border-radius", "medium", round, "the page rounds these corners, the layer does not");
+  if (bare.radius && round > TOLERANCE.radius) add("border-radius", "medium", round, "the page rounds these corners, the layer does not");
+}
+/** Where a captured text's first line starts: its layer's box, placed in its frame, against the line on the page. (Seen live on 172 texts:
+ *  at most 1 px apart.) */
+function compareTop(cx: CompareCtx, n: NodeCtx): void {
+  const want = n.spec.textTop, have = n.tb?.y;
+  if (!num(want) || !num(have) || n.rawMatch !== "tag") return;
+  cx.fieldsChecked++;
+  const off = Math.abs(want - have);
+  if (off > TOLERANCE.position) cx.push(n.spec, "y (frame-relative)", "medium", { want, got: have, delta: r2(off) }, { unit: "px", ...matchedByOf(n) });
 }
 /** the elements the capture writes as a picture */
 const PICTURE_TAGS = new Set(["img", "svg", "canvas", "video", "iframe"]);
@@ -1687,6 +1697,17 @@ function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sam
     };
     // (the font and colour of the characters both sides start with are the node's own rows)
     const first = x.i === 0 && b[k]?.i === 0, colour = normColor(h.color);
+    // (a design that states no colour paints no letters; null: more than one colour, listed to check by eye)
+    if (w.color === undefined && colour !== null && colour !== "transparent") one("color", null, colour, false, "high");
+    if (first) {
+      // (0 and "as the font has it" are left out of an export, so the node's own rows do not ask)
+      if (spec.letterSpacing === undefined) one("letter-spacing", 0, h.letterSpacing ?? 0, Math.abs(h.letterSpacing ?? 0) <= TOLERANCE.letterSpacing, "medium");
+      if (spec.textCase === undefined) one("text case", "", h.case ?? "", (h.case ?? "") === "", "medium");
+    }
+    if (w.lineHeight === undefined && h.lineHeight !== undefined && !told.has("line-height unstated")) {
+      told.add("line-height unstated");
+      cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "line-height", expected: null, why: `the page's is ${h.lineHeight}px, the file leaves it to the font \u2014 check it by eye` });
+    }
     if (!first) {
       if (typeof w.color === "string") one("color", w.color, colour, w.color === colour, oneStepColour(w.color, colour) ? "low" : "high");
       if (w.size !== undefined) one("font-size", w.size, h.size, Math.abs(w.size - (h.size ?? 0)) <= TOLERANCE.fontSize, "medium");

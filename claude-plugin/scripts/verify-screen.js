@@ -6448,7 +6448,7 @@ function expectNode(n, ctx = {}) {
   expectFont(x);
   if (ctx.capture) {
     expectParts(x);
-    expectBare(x);
+    expectBare(x, ctx.frame);
   }
   expectPaint(x);
   expectPlaceholder(x);
@@ -6507,7 +6507,8 @@ function expectFont({ n, spec, skip, capture }) {
   const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c) => typeof c === "string" && c !== first);
   if (later.length && !capture) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} \u2014 ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
-function expectBare({ n, spec, paints }) {
+function expectBare({ n, spec, paints }, frame) {
+  if (n.type === "TEXT" && num(n.box?.y) && num(frame?.y) && n.font?.valign === void 0) spec.textTop = r2(n.box.y - frame.y);
   if (n.type === "TEXT") {
     spec.bare = { background: true, border: true };
     return;
@@ -6515,6 +6516,7 @@ function expectBare({ n, spec, paints }) {
   if (n.type !== "FRAME") return;
   const shown = paintsShown(paints), st = n.strokes, line = !!st && ((st.colors ?? []).length > 0 || (st.paints ?? []).length > 0);
   const square = n.radius === void 0 || n.radius === 0;
+  if (n.id === frame?.nodeId && n.children?.length === 1 && n.children[0]?.type === "INSTANCE") return;
   const bare = { ...shown.length ? {} : { background: true }, ...line ? {} : { border: true }, ...square && (shown.length || line) ? { radius: true } : {}, ...shown.some((p) => p.type === "image") || n.asset ? {} : { picture: true } };
   if (Object.keys(bare).length) spec.bare = bare;
 }
@@ -8126,6 +8128,7 @@ function compareSpec(cx, spec) {
   if (!n) return;
   checkProperties(cx, n);
   comparePaintless(cx, n);
+  compareTop(cx, n);
   checkPlacement(cx, n);
   const { own, sizeRow } = checkMatchSize(cx, n);
   capSeverity(cx, n, own, sizeRow);
@@ -8832,7 +8835,14 @@ function comparePaintless(cx, n) {
     else add("border-width", "medium", line, "the page draws a border, the layer has none");
   }
   const round = Math.max(...(Array.isArray(got.borderRadius) ? got.borderRadius : [got.borderRadius]).map((r) => cssPx(r) ?? 0));
-  if (bare.radius && bare.picture && round > TOLERANCE.radius) add("border-radius", "medium", round, "the page rounds these corners, the layer does not");
+  if (bare.radius && round > TOLERANCE.radius) add("border-radius", "medium", round, "the page rounds these corners, the layer does not");
+}
+function compareTop(cx, n) {
+  const want = n.spec.textTop, have = n.tb?.y;
+  if (!num(want) || !num(have) || n.rawMatch !== "tag") return;
+  cx.fieldsChecked++;
+  const off = Math.abs(want - have);
+  if (off > TOLERANCE.position) cx.push(n.spec, "y (frame-relative)", "medium", { want, got: have, delta: r2(off) }, { unit: "px", ...matchedByOf(n) });
 }
 var PICTURE_TAGS = /* @__PURE__ */ new Set(["img", "svg", "canvas", "video", "iframe"]);
 function compareParts(cx, n, want, sameWords) {
@@ -8861,6 +8871,15 @@ function compareParts(cx, n, want, sameWords) {
       cx.push(spec, field2 + of, severity, { want: wanted, got: seen ?? null, delta }, matchedByOf(n));
     };
     const first = x.i === 0 && b[k]?.i === 0, colour = normColor(h.color);
+    if (w.color === void 0 && colour !== null && colour !== "transparent") one("color", null, colour, false, "high");
+    if (first) {
+      if (spec.letterSpacing === void 0) one("letter-spacing", 0, h.letterSpacing ?? 0, Math.abs(h.letterSpacing ?? 0) <= TOLERANCE.letterSpacing, "medium");
+      if (spec.textCase === void 0) one("text case", "", h.case ?? "", (h.case ?? "") === "", "medium");
+    }
+    if (w.lineHeight === void 0 && h.lineHeight !== void 0 && !told.has("line-height unstated")) {
+      told.add("line-height unstated");
+      cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "line-height", expected: null, why: `the page's is ${h.lineHeight}px, the file leaves it to the font \u2014 check it by eye` });
+    }
     if (!first) {
       if (typeof w.color === "string") one("color", w.color, colour, w.color === colour, oneStepColour(w.color, colour) ? "low" : "high");
       if (w.size !== void 0) one("font-size", w.size, h.size, Math.abs(w.size - (h.size ?? 0)) <= TOLERANCE.fontSize, "medium");

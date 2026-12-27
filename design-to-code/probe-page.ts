@@ -394,6 +394,8 @@ export interface MeasureInput {
    *  at least the viewport, as capture-page sizes a whole-page capture — painted by <body>'s background when it
    *  propagates there (CSS backgrounds, "the canvas background") */
   canvas?: boolean;
+  /** verify-probe --tags: the elements the layers were made from, for what one of them shares with another (a table's lines) */
+  mapped?: Array<{ nodeId: string; path: string }>;
   /** the frame root is an element of the page (a capture's --root, and its check): one that paints nothing is written with what
    *  the page shows behind it, so that is its background (`canvas` too: the document on the browser's own white) */
   behind?: boolean;
@@ -580,6 +582,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     return grid;
   };
 
+  const mappedIds = input.mapped ? new Map(input.mapped.flatMap((t) => { const e = dt.find(t.path); return e ? [[e, t.nodeId] as const] : []; })) : null;
   return input.items.map((item): MeasureResult => {
     const styles: Record<string, PValue> = {};
     const unmeasured: Record<string, string> = {};
@@ -715,6 +718,15 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           }
           words += v;
         }
+        // where the first line's box starts: its characters' own height is centred in it
+        let top: number | null = null;
+        const lead = item.whole ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : undefined;
+        if (lead?.n) {
+          const range = document.createRange(), v = lead.n.nodeValue || "", at = v.search(/\S/);
+          range.setStart(lead.n, at); range.setEnd(lead.n, at + 1);
+          const r = Array.from(range.getClientRects()).find((q) => q.width > 0), high = (e: PageElement): number => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(lead.by), high(el));
+          if (r) top = r.top + scrollY - (Number.isFinite(line) ? (line - r.height) / 2 : 0);
+        }
         // cut off by the element's own ellipsis: what shows ends where its content box does, or up to a letter before
         let cut = false;
         if (item.whole && cs.getPropertyValue("text-overflow").trim().endsWith("ellipsis") && cs.getPropertyValue("overflow-x").trim() !== "visible" && el.scrollWidth > el.clientWidth && cs.getPropertyValue("direction").trim() !== "rtl") {
@@ -746,7 +758,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
             const start = edge.length ? Math.min(...[...new Set(edge)].map(from.start)) : from.start(from.chars[0] ?? "");
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop) };
           }
-          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}), ...(room > 0 ? { room: r2(room) } : {}),
+          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}), ...(room > 0 ? { room: r2(room) } : {}), ...(top !== null ? { y: r2(top - fr.y) } : {}),
             ...(cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) };
         }
         else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
@@ -972,7 +984,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       if (!grid || !at || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb"
         || (collapse && Array.from(table.querySelectorAll("col, colgroup")).some((c) => c.closest("table") === table && NAMES.some((n) => getComputedStyle(c).getPropertyValue(`border-${n}-style`).trim() !== "none"))))
         return collapse || tag === "tr" ? NAMES.map((): Edge[] => [{ dt: null, line: null }]) : none;
-      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e: PageElement): string | null => e.getAttribute("data-dt-node");
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e: PageElement): string | null => (mappedIds ? mappedIds.get(e) ?? null : e.getAttribute("data-dt-node"));
       const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
       const border = (e: PageElement, side: number): Line => {
         const s = getComputedStyle(e), v = (k: string): string => s.getPropertyValue(`border-${NAMES[side] ?? ""}-${k}`).trim();

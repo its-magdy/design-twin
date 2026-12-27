@@ -282,7 +282,7 @@ list of merged PRs.
   Capture the page again first: the page map now says which part of an element's words such a text is.
 - `capture-page --verify` compares more. In a text with several styles, each part's colour, size, weight, slant, font,
   spacing, case and underline are compared; before, only the first part's colour was. A fill, a border, rounded corners or a
-  picture the file has lost is a difference, and so is one the page was given since; a page that shows more elements,
+  picture the file has lost is a difference, as are a text moved up or down, a hidden or a turned layer, and so is one the page was given since; a page that shows more elements,
   shadows or gradients than when it was captured is no pass. A change of case is a difference. What it cannot compare
   is said beside the verdict, also on a pass (`NOT COMPARED — look at these by eye`): shadows, gradients, transforms and
   other things the capture could not write, and pictures.

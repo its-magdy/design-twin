@@ -63,6 +63,9 @@ const cases: Record<string, Case> = {
   // what Figma draws in another width than the browser: a text it cuts off, an emoji
   cut: { body: `<p style="width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${LONG}</p><p>Emoji \u{1f600} in words \u{1f389}</p>` },
   padded: { body: `<p>Run <code style="background:#f3f4f6;padding:2px 4px;font:14px/20px 'Courier New'">bun install</code> first</p>` },
+  table: { css: "table{border-collapse:collapse}tr{border-bottom:1px solid #d1d5db}thead tr{border-bottom:2px solid #111827}td,th{padding:8px;text-align:left}", body: `<table><thead><tr><th>Name</th><th>Total</th></tr></thead><tbody><tr><td>Ada</td><td>12</td></tr><tr><td>Bob <b>Jr</b></td><td>1,204</td></tr></tbody></table>` },
+  bodyborder: { css: "body{border-top:4px solid #2563eb}", body: "<p>Under a line</p>" },
+  effects: { body: `<p style="text-shadow:1px 1px 2px #888888">Shadowed <b>words</b></p><div style="clip-path:inset(0 10px 0 0);background:#dbeafe">Clipped</div><div style="mix-blend-mode:multiply;background:#fee2e2">Blended</div><img src="${PNG}" width="40" height="40" style="border-radius:8px" alt=""><div style="height:20px"></div><div style="height:20px;background:#eeeeee"></div>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
@@ -85,6 +88,10 @@ added("shadow", "<div>Plain", '<div style="box-shadow:0 2px 4px #000">Plain');
 added("fill", "<div>Plain", '<div style="background:#fde68a">Plain');
 added("badge", "<div>Plain", '<div style="position:absolute;top:0;right:0;background:#ff0000">New</div><div>Plain');
 added("mark", "Plain words", 'Plain <mark style="color:inherit">words</mark>');
+pages["effects-words"] = now("effects", '<div style="height:20px"></div>', '<div style="height:20px">Required field</div>');
+pages["effects-panel"] = now("effects", 'background:#eeeeee"></div>', 'background:#eeeeee">Now said</div>');
+pages["effects-picture"] = now("effects", "height:20px;background:#eeeeee", `height:20px;background:#eeeeee url(${PNG})`);
+pages["effects-shadow"] = now("effects", "mix-blend-mode:multiply;", "mix-blend-mode:multiply;text-shadow:0 0 3px #000000;");
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(pages[new URL(req.url).pathname.slice(1)] ?? "", { headers: { "content-type": "text/html" } }) });
 const base = `http://127.0.0.1:${server.port}/`;
 
@@ -192,6 +199,12 @@ async function e2e(): Promise<void> {
     ["a text the page cuts off, whole in the file", "cut", "cut", (a) => { const n = a.find((x) => x.text === LONG); if (n?.renderBox && n.box) { n.renderBox.w = 860; n.box.w = 900; } }, /^width/],
     ["a text with an emoji, much too narrow", "cut", "cut", (a) => { const n = a.find((x) => x.text?.startsWith("Emoji")); if (n?.renderBox) n.renderBox.w = 60; }, /^width/],
     ["words that lost the padding the page gives them", "padded", "padded", undefined, /^width/, "Run bun install first"],
+    ["a picture that lost its round corners", "effects", "effects", (a) => { const n = a.find((x) => x.name === "img"); if (n) delete n.radius; }, /^border-radius$/],
+    ["a text moved down in the file", "divided", "divided", (a) => { const n = text(a, "Words beside a block"); if (n.box) n.box.y = (n.box.y ?? 0) + 6; }, /^y /, "Words beside a block"],
+    ["a text without a colour", "words", "words", (a) => { const n = text(a, "Placeholder copy"); delete n.fills; if (n.font) delete n.font.color; }, /^color$/, "Placeholder copy"],
+    ["a table row that lost its line", "table", "table", (a) => { const n = a.filter((x) => x.name === "tr")[1]; if (n) delete n.strokes; }, /^border-width/],
+    ["…with a thicker one", "table", "table", (a) => { const n = a.filter((x) => x.name === "tr")[1]; if (n) n.strokes = { colors: ["#d1d5db"], align: "inside", weights: { top: 0, right: 0, bottom: 4, left: 0 } }; }, /^border-width/],
+    ["a page's line of another colour", "bodyborder", "bodyborder", (a) => { const n = a.find((x) => x.strokes); if (n?.strokes) n.strokes.colors = ["#ff0000"]; }, /^border-color$/],
     ["a text whose styles are lost, all in its first part's", "styled", "styled", (a) => { delete text(a, "49 per month").runs; }, /^color of 'per month'/, "49 per month"],
     ["…a bold part's too", "styled", "styled", (a) => { delete text(a, "This one ends bold").runs; }, /^font-weight of 'bold'/, "This one ends bold"],
     ["a part of one text given a colour on the page", "boxes", "boxes-part", undefined, /^color of 'in one'/, "All in one style"],
@@ -230,7 +243,14 @@ async function e2e(): Promise<void> {
   ];
   const since = ["shadow", "fill", "badge", "mark"];
   const right = names.filter((n) => n !== "gradient" && n !== "padded");
-  const results = await pool(6, [...right.map((n) => async () => await verify(n)), ...wrong.map(([, cap, at, edit]) => async () => await verify(cap, at, edit)), async () => await verify("gradient"), async () => await verify("reveal", "reveal-never"), async () => await verify("divided", "divided-less"), ...since.map((w) => async () => await verify("boxes", "boxes-" + w))]);
+  const results = await pool(6, [...right.map((n) => async () => await verify(n)), ...wrong.map(([, cap, at, edit]) => async () => await verify(cap, at, edit)), async () => await verify("gradient"), async () => await verify("reveal", "reveal-never"), async () => await verify("divided", "divided-less"), 
+    ...["words", "panel", "picture", "shadow"].map((w) => async () => await verify("effects", "effects-" + w)), async () => await verify("words", "words", (a) => { text(a, "Placeholder copy").hidden = true; }), async () => await verify("words", "words", (a) => { const n = a.find((x) => x.name === "button"); if (n) n.sourceTransform = { rotation: 10 }; }),
+    ...since.map((w) => async () => await verify("boxes", "boxes-" + w))]);
+  const extra = results.slice(-since.length - 6, -since.length);
+  extra.slice(0, 4).forEach((c, i) => check(`the page was given ${["words in an empty box", "words in an empty panel", "a background picture", "a text shadow"][i]}: no pass, and said so (${told(c)}; ${c.run.stdout.split("\n")[0]?.slice(-200)})`, c.run.status === 1 && /draws what it did not at the capture/.test(c.run.stdout)));
+  extra.slice(4).forEach((c, i) => check(`a layer ${["hidden", "turned"][i]} in the file is no pass, and said so (${c.run.stdout.split("\n")[0]?.slice(-300)})`, c.run.status === 1 && new RegExp(i ? "turned, flipped or skewed in the file" : "hidden in the file").test(c.run.stdout)));
+  const effects = results[right.indexOf("effects")]?.verdict.notCompared ?? [];
+  check(`effects no spec can say are named (${JSON.stringify(effects)})`, ["text shadow \u00d71", "clip path or mask \u00d71", "blend mode \u00d71"].every((w) => effects.some((s) => s.startsWith(w))));
   right.forEach((n, i) => { const c = results[i]; if (c) check(`${n}: written as captured, it passes (${told(c)})`, c.run.status === 0 && c.report?.verdict === "pass" && /^PASS /m.test(c.run.stdout)); });
   wrong.forEach(([what, , , , field, words], i) => {
     const c = results[right.length + i];
@@ -239,7 +259,7 @@ async function e2e(): Promise<void> {
     check(`wrong: ${what} (${told(c)})`, c.run.status === 1 && c.report !== null && c.report.verdict !== "pass" && hits.length > 0);
   });
   results.slice(-since.length).forEach((c, i) => { check(`the page was given something no layer of the file is there for, a ${since[i]}: no pass, and said so (${told(c)}; ${c.run.stdout.split("\n")[0]?.slice(-220)})`, c.run.status === 1 && /^NOT A PASS /m.test(c.run.stdout) && (since[i] === "fill" || /draws what it did not at the capture/.test(c.run.stdout))); });
-  const [gradient, never, less] = results.slice(-3 - since.length);
+  const [gradient, never, less] = results.slice(-9 - since.length);
   check(`a page on a gradient is no pass, and it says why (${gradient ? told(gradient) : ""})`, gradient?.run.status === 1 && gradient.report?.deltas.length === 0 && gradient.report.fieldsNotMeasured.some((g) => g.field === "background" && /no one colour/.test(g.why ?? "")));
   check(`what never shows, though it is scrolled to, is no pass (${never ? told(never) : ""})`, never?.run.status === 1);
   check(`text the page no longer has beside its boxes is not measured, and is no pass (${less ? told(less) : ""})`, less?.run.status === 1 && less.report?.notMeasured.length === 1 && /capture the page again/.test(less.report.notMeasured[0]?.why ?? ""));

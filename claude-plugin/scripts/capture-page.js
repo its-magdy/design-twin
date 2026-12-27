@@ -1423,6 +1423,13 @@ function walkCapture(input) {
     if (!media && (pseudoContent(e, "::before") || pseudoContent(e, "::after"))) dropped.push("pseudo-element");
     if (get("transform") !== "none" && get("transform") !== "") dropped.push("transform");
     if (get("filter") !== "none" && get("filter") !== "" || get("backdrop-filter") !== "none" && get("backdrop-filter") !== "") dropped.push("filter");
+    const above = e.parentElement ? getComputedStyle(e.parentElement) : null, starts = (p) => !above || above.getPropertyValue(p).trim() !== get(p);
+    if (!/^(none|)$/.test(get("text-shadow")) && starts("text-shadow")) dropped.push("text-shadow");
+    if (parseFloat(get("-webkit-text-stroke-width")) > 0 && starts("-webkit-text-stroke-width")) dropped.push("text-stroke");
+    if (!/^(none|)$/.test(get("clip-path")) || !/^(none|)$/.test(get("mask-image"))) dropped.push("clip-path");
+    if (!/^(normal|)$/.test(get("mix-blend-mode"))) dropped.push("blend-mode");
+    if (!/^(none|)$/.test(get("border-image-source"))) dropped.push("border-image");
+    if (/overline/.test(get("text-decoration-line"))) dropped.push("overline");
     const z = parseInt(get("z-index"), 10);
     const lifted = parseFloat(get("opacity")) < 1 || get("isolation") === "isolate" || ["transform", "translate", "scale", "rotate", "filter", "backdrop-filter", "perspective", "clip-path", "mask-image"].some((p) => !/^(none|)$/.test(get(p))) || !/^(normal|)$/.test(get("mix-blend-mode")) || /transform|opacity|filter|perspective/.test(get("will-change")) || /paint|layout|strict|content/.test(get("contain"));
     const alt = tag === "img" ? (e.getAttribute("alt") || "").trim() : "";
@@ -2902,14 +2909,17 @@ function walkCount(w) {
   const draws = {}, add = (k) => {
     draws[k] = (draws[k] ?? 0) + 1;
   };
+  let texts = 0;
   const walk = (e) => {
     e.dropped.forEach(add);
+    if (e.backgroundImages.length) add("background-picture");
+    texts += (e.text ? 1 : 0) + e.children.filter((c) => c.kind === "run").length;
     if (e.text?.mixed) add("mixed-inline");
     for (const c of e.children) if (c.kind === "el") walk(c);
     else if (c.mixed) add("mixed-inline");
   };
   if (w.root) walk(w.root);
-  return { elements: w.elements, draws };
+  return { elements: w.elements, texts, draws };
 }
 
 // design-to-code/probe-page.ts
@@ -3074,6 +3084,10 @@ function measureElements(input) {
     }
     return grid;
   };
+  const mappedIds = input.mapped ? new Map(input.mapped.flatMap((t) => {
+    const e = dt.find(t.path);
+    return e ? [[e, t.nodeId]] : [];
+  })) : null;
   return input.items.map((item) => {
     const styles = {};
     const unmeasured = {};
@@ -3227,6 +3241,15 @@ function measureElements(input) {
           }
           words += v;
         }
+        let top = null;
+        const lead = item.whole ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
+        if (lead?.n) {
+          const range = document.createRange(), v = lead.n.nodeValue || "", at2 = v.search(/\S/);
+          range.setStart(lead.n, at2);
+          range.setEnd(lead.n, at2 + 1);
+          const r = Array.from(range.getClientRects()).find((q) => q.width > 0), high = (e) => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(lead.by), high(el));
+          if (r) top = r.top + scrollY - (Number.isFinite(line) ? (line - r.height) / 2 : 0);
+        }
         let cut = false;
         if (item.whole && cs.getPropertyValue("text-overflow").trim().endsWith("ellipsis") && cs.getPropertyValue("overflow-x").trim() !== "visible" && el.scrollWidth > el.clientWidth && cs.getPropertyValue("direction").trim() !== "rtl") {
           const edge = rect.x + el.clientLeft + el.clientWidth - (px(cs.getPropertyValue("padding-right")) ?? 0);
@@ -3268,6 +3291,7 @@ function measureElements(input) {
             ...ink ? { ink } : {},
             ...unwrapped ? { unwrapped } : {},
             ...room > 0 ? { room: r22(room) } : {},
+            ...top !== null ? { y: r22(top - fr.y) } : {},
             ...cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}
           };
         } else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
@@ -3474,7 +3498,7 @@ function measureElements(input) {
       const at2 = tag === "tr" ? y >= 0 ? { row: y, col: 0, rows: 1, cols: w } : void 0 : grid?.spans.get(el);
       if (!grid || !at2 || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb" || collapse && Array.from(table.querySelectorAll("col, colgroup")).some((c) => c.closest("table") === table && NAMES.some((n) => getComputedStyle(c).getPropertyValue(`border-${n}-style`).trim() !== "none")))
         return collapse || tag === "tr" ? NAMES.map(() => [{ dt: null, line: null }]) : none;
-      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e) => e.getAttribute("data-dt-node");
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e) => mappedIds ? mappedIds.get(e) ?? null : e.getAttribute("data-dt-node");
       const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
       const border = (e, side) => {
         const s = getComputedStyle(e), v = (k) => s.getPropertyValue(`border-${NAMES[side] ?? ""}-${k}`).trim();
@@ -7583,6 +7607,7 @@ function captureSpec(doc) {
         place(n2, outer, parent, false);
         return n2;
       }
+      texts.set(n2, { path: at2 });
       n2.x = 0;
       n2.y = 0;
       stats.frames++;
@@ -8555,7 +8580,8 @@ var PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
 function drawnSince(then, now) {
   if (!then || !now) return [];
   const more = Object.entries(now.draws).flatMap(([k, n]) => n > (then.draws[k] ?? 0) ? [`${LOST_WORDS[k] ?? k} \xD7${n - (then.draws[k] ?? 0)}`] : []);
-  return [...now.elements > then.elements ? [`${now.elements - then.elements} element(s)`] : [], ...more];
+  const words = (now.texts ?? 0) - (then.texts ?? now.texts ?? 0);
+  return [...now.elements > then.elements ? [`${now.elements - then.elements} element(s)`] : [], ...words > 0 ? [`${words} text(s)`] : [], ...more];
 }
 var isWalkCount = (v) => isJsonObject(v) && typeof v.elements === "number" && isJsonObject(v.draws) && Object.values(v.draws).every((n) => typeof n === "number");
 var lostOf = (s) => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
@@ -8567,6 +8593,13 @@ var LOST_WORDS = {
   transform: "transform (turned, moved or scaled by CSS)",
   filter: "filter",
   "list-marker": "list marker",
+  "text-shadow": "text shadow",
+  "clip-path": "clip path or mask",
+  "blend-mode": "blend mode",
+  "text-stroke": "text outline",
+  "border-image": "border image",
+  overline: "overline",
+  "background-picture": "background picture",
   "inline-paint": "background, border or padding of words inside a text",
   "button-label": "button label",
   "select-arrow": "select arrow",
@@ -8589,7 +8622,7 @@ function pageMapTree(spec, paths, drawn, textOf) {
     const out = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i] ?? null };
     const of = textOf?.[i] ?? null;
     i++;
-    if (of && out.path === null && out.kind !== "instance") out.text = of;
+    if (of && out.path === null) out.text = of;
     if (n.name !== void 0) out.name = n.name;
     const look = out.path !== null && out.kind === "frame" ? drawn?.get(out.path) : void 0;
     if (look) out.drawn = look;
@@ -8638,6 +8671,9 @@ function tagsFor(root, tree) {
       out.missing += countMap(s);
       part(at2, why);
     };
+    if (e.hidden) return away("it is hidden in the file");
+    const turned = e.sourceTransform;
+    if (turned && (turned.rotation || turned.flipped || turned.skew || turned.transform3d)) return away("it is turned, flipped or skewed in the file");
     if (!KIND_TYPES[s.kind].includes(e.type)) return away(`the spec has a ${s.kind} here, the file a ${e.type}`);
     if (!isRoot && s.kind !== "text" && s.name !== void 0 && e.name !== s.name) return away(`the spec's '${s.name}' is '${e.name}' in the file`);
     if (s.path !== null && typeof e.id === "string" && !seen.has(s.path)) {
@@ -9419,7 +9455,7 @@ async function captureWidth(browser, width, o) {
     const behind = byPathM.get(o.root === null ? "page:" + walked.htmlPath : walked.root.path)?.styles.paintedBy;
     const shownBg = behind !== null && typeof behind === "object" && !Array.isArray(behind) ? paint(behind.backgroundColor) : null;
     const box = byPathM.get("page:" + (walked.bodyPath ?? ""))?.styles, at2 = box ? { x: num2(box.x) + rootRect.x, y: num2(box.y) + rootRect.y, w: num2(box.width), h: num2(box.height) } : null;
-    const onHtml = o.root === null && htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg && at2 && at2.w > 0 && at2.h > 0 && !root.instance ? {
+    const onHtml = o.root === null && (htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg || root.border !== null) && at2 && at2.w > 0 && at2.h > 0 && !root.instance ? {
       ...root,
       path: walked.htmlPath,
       tag: "html",

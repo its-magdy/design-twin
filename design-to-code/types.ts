@@ -707,6 +707,8 @@ export interface VerifySpec {
   parts?: TextPart[];
   /** a capture check: what this frame does not paint, so that what the page paints there is a difference (`radius`: it is
    *  painted, with square corners; `picture`: it holds none) */
+  /** …and where this text's first line starts, frame-relative (its layer's box, placed at its top) */
+  textTop?: number;
   bare?: { background?: true; border?: true; radius?: true; picture?: true };
   backgroundColor?: string | null;
   /** an SVG's paint */
@@ -945,6 +947,8 @@ export interface MeasuredStyles {
   textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number }; unwrapped?: boolean;
     /** a capture check: px of padding, border and margin its inline elements have, which a text in Figma cannot */
     room?: number;
+    /** a capture check: where its first line's box starts, frame-relative */
+    y?: number;
     /** a form control's own words (probe-control.ts): how far x and w can be off, and why */
     slack?: { x?: number; w?: number; why: string } } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
@@ -1216,7 +1220,7 @@ export interface MeasuredControl {
 }
 /** What the capture's walk counts on a page, before anything is written: its elements, and by kind what it draws that a spec
  *  cannot say. A page that has more of either than at the capture draws what the screen lacks. */
-export interface WalkCount { elements: number; draws: Record<string, number> }
+export interface WalkCount { elements: number; texts?: number; draws: Record<string, number> }
 export interface VerifyMeasured {
   /** a capture check: counted on the page as it is now */
   walk?: WalkCount;

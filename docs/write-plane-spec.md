@@ -879,7 +879,8 @@ screens.
       counts, also where the page repeats them.
     - **What the file does not have is compared too.** The expectation says what a captured layer paints nothing of (`bare`: no
       fill, no border, square corners, no picture), so a fill, a border or a picture the file lost, or the page was given
-      since, is a difference. And the page map keeps what the capture's walk counted (`walk`: the elements, and by kind what
+      since, is a difference. So is a text without a colour, and one whose first line starts elsewhere (its layer's `y`, stated when the
+      frame places it: `textTop`; seen live within 1 px on 172 texts). A layer hidden or turned in the file is not paired. And the page map keeps what the capture's walk counted (`walk`: the elements, the texts, and by kind what
       no spec can say); the check walks the page again, and more of either (a badge, a shadow, a highlight added since) is no
       pass: `the page draws what it did not at the capture`. An instance's own layers are its component's, and listed as not
       compared; its words are looked for in its element.

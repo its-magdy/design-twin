@@ -919,6 +919,10 @@ function measureElements(input) {
     }
     return grid;
   };
+  const mappedIds = input.mapped ? new Map(input.mapped.flatMap((t) => {
+    const e = dt.find(t.path);
+    return e ? [[e, t.nodeId]] : [];
+  })) : null;
   return input.items.map((item) => {
     const styles = {};
     const unmeasured = {};
@@ -1072,6 +1076,15 @@ function measureElements(input) {
           }
           words += v;
         }
+        let top = null;
+        const lead = item.whole ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
+        if (lead?.n) {
+          const range = document.createRange(), v = lead.n.nodeValue || "", at = v.search(/\S/);
+          range.setStart(lead.n, at);
+          range.setEnd(lead.n, at + 1);
+          const r = Array.from(range.getClientRects()).find((q) => q.width > 0), high = (e) => parseFloat(getComputedStyle(e).getPropertyValue("line-height")), line = Math.max(high(lead.by), high(el));
+          if (r) top = r.top + scrollY - (Number.isFinite(line) ? (line - r.height) / 2 : 0);
+        }
         let cut = false;
         if (item.whole && cs.getPropertyValue("text-overflow").trim().endsWith("ellipsis") && cs.getPropertyValue("overflow-x").trim() !== "visible" && el.scrollWidth > el.clientWidth && cs.getPropertyValue("direction").trim() !== "rtl") {
           const edge = rect.x + el.clientLeft + el.clientWidth - (px(cs.getPropertyValue("padding-right")) ?? 0);
@@ -1113,6 +1126,7 @@ function measureElements(input) {
             ...ink ? { ink } : {},
             ...unwrapped ? { unwrapped } : {},
             ...room > 0 ? { room: r2(room) } : {},
+            ...top !== null ? { y: r2(top - fr.y) } : {},
             ...cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}
           };
         } else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
@@ -1319,7 +1333,7 @@ function measureElements(input) {
       const at = tag === "tr" ? y >= 0 ? { row: y, col: 0, rows: 1, cols: w } : void 0 : grid?.spans.get(el);
       if (!grid || !at || ts.getPropertyValue("writing-mode").trim() !== "horizontal-tb" || collapse && Array.from(table.querySelectorAll("col, colgroup")).some((c) => c.closest("table") === table && NAMES.some((n) => getComputedStyle(c).getPropertyValue(`border-${n}-style`).trim() !== "none")))
         return collapse || tag === "tr" ? NAMES.map(() => [{ dt: null, line: null }]) : none;
-      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e) => e.getAttribute("data-dt-node");
+      const ltr = ts.getPropertyValue("direction").trim() !== "rtl", idOf = (e) => mappedIds ? mappedIds.get(e) ?? null : e.getAttribute("data-dt-node");
       const STYLES = ["none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid", "double"];
       const border = (e, side) => {
         const s = getComputedStyle(e), v = (k) => s.getPropertyValue(`border-${NAMES[side] ?? ""}-${k}`).trim();
@@ -3299,6 +3313,13 @@ function walkCapture(input) {
     if (!media && (pseudoContent(e, "::before") || pseudoContent(e, "::after"))) dropped.push("pseudo-element");
     if (get("transform") !== "none" && get("transform") !== "") dropped.push("transform");
     if (get("filter") !== "none" && get("filter") !== "" || get("backdrop-filter") !== "none" && get("backdrop-filter") !== "") dropped.push("filter");
+    const above = e.parentElement ? getComputedStyle(e.parentElement) : null, starts = (p) => !above || above.getPropertyValue(p).trim() !== get(p);
+    if (!/^(none|)$/.test(get("text-shadow")) && starts("text-shadow")) dropped.push("text-shadow");
+    if (parseFloat(get("-webkit-text-stroke-width")) > 0 && starts("-webkit-text-stroke-width")) dropped.push("text-stroke");
+    if (!/^(none|)$/.test(get("clip-path")) || !/^(none|)$/.test(get("mask-image"))) dropped.push("clip-path");
+    if (!/^(normal|)$/.test(get("mix-blend-mode"))) dropped.push("blend-mode");
+    if (!/^(none|)$/.test(get("border-image-source"))) dropped.push("border-image");
+    if (/overline/.test(get("text-decoration-line"))) dropped.push("overline");
     const z = parseInt(get("z-index"), 10);
     const lifted = parseFloat(get("opacity")) < 1 || get("isolation") === "isolate" || ["transform", "translate", "scale", "rotate", "filter", "backdrop-filter", "perspective", "clip-path", "mask-image"].some((p) => !/^(none|)$/.test(get(p))) || !/^(normal|)$/.test(get("mix-blend-mode")) || /transform|opacity|filter|perspective/.test(get("will-change")) || /paint|layout|strict|content/.test(get("contain"));
     const alt = tag === "img" ? (e.getAttribute("alt") || "").trim() : "";
@@ -4899,14 +4920,17 @@ function walkCount(w) {
   const draws = {}, add = (k) => {
     draws[k] = (draws[k] ?? 0) + 1;
   };
+  let texts = 0;
   const walk = (e) => {
     e.dropped.forEach(add);
+    if (e.backgroundImages.length) add("background-picture");
+    texts += (e.text ? 1 : 0) + e.children.filter((c) => c.kind === "run").length;
     if (e.text?.mixed) add("mixed-inline");
     for (const c of e.children) if (c.kind === "el") walk(c);
     else if (c.mixed) add("mixed-inline");
   };
   if (w.root) walk(w.root);
-  return { elements: w.elements, draws };
+  return { elements: w.elements, texts, draws };
 }
 var runOwner = (of, run) => run.marker?.of ?? of.path;
 function sideBearings(letters) {
@@ -4941,7 +4965,7 @@ function edgeLetters(run, parts) {
   const a = Array.from(first.text.trim()), z = Array.from(last.text.trim());
   return [{ ch: cased(first, a[0] ?? ""), font: fontOf(first) }, { ch: cased(last, z[z.length - 1] ?? ""), font: fontOf(last) }];
 }
-function asRun(node, run, parts, bearings, frameX) {
+function asRun(node, run, parts, bearings, frame) {
   const s = node.styles;
   if (!s) return;
   const um = node.unmeasured ?? {}, first = parts[0], r2 = (v) => Math.round(v * 100) / 100;
@@ -4951,10 +4975,13 @@ function asRun(node, run, parts, bearings, frameX) {
     delete um[key];
   };
   set("text", /\n/.test(run.text) ? run.text : normText(run.text));
-  const x = run.rect.x - frameX, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end) } : void 0;
+  const x = run.rect.x - frame.x, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end) } : void 0;
+  const line = first?.lineHeight, high = line === void 0 ? 0 : (line - (run.rect.h - (run.lines - 1) * line)) / 2;
+  const top = run.marker || run.letter ? void 0 : (run.styles?.box?.y ?? run.rect.y - high) - frame.y;
   set("textBox", {
     x: r2(x),
     w: r2(run.rect.w),
+    ...top !== void 0 ? { y: r2(top) } : {},
     ...ink ? { ink } : {},
     ...run.unwrapped ? { unwrapped: true } : {},
     ...run.cut !== void 0 ? { slack: { w: 2 * (first?.size ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}
@@ -11672,7 +11699,7 @@ async function pass(page, log, o) {
           x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with text ${t.run + 1} of ${t.path}, which has only ${runs.get(t.path)?.length ?? 0} beside its boxes now \u2014 capture the page again` };
           continue;
         }
-        if (x.spec.type !== "TEXT" && !run?.letter) {
+        if (x.spec.type !== "TEXT" && x.spec.type !== "INSTANCE" && !run?.letter) {
           x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with the box of a first letter of ${t.path}, which floats in none now \u2014 capture the page again` };
           continue;
         }
@@ -11707,7 +11734,7 @@ async function pass(page, log, o) {
       ...spec.paintUnder !== void 0 ? { layersSpec: true } : {},
       ...spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {},
       ...spec.type === "TEXT" && typeof spec.text === "string" ? { words: spec.text } : {},
-      ...o.tags && spec.type !== "TEXT" && m.textOf ? { element: true } : {},
+      ...o.tags && spec.type !== "TEXT" && spec.type !== "INSTANCE" && m.textOf ? { element: true } : {},
       ...o.tags && spec.type === "TEXT" && m.matchedBy === "tag" && !controlOf.has(spec.nodeId) && (m.textOf || m.cand?.dt === spec.nodeId) ? runOf.has(spec.nodeId) ? { element: true } : { whole: true } : {},
       ...indentOf(spec),
       ...tailOf(spec)
@@ -11717,7 +11744,7 @@ async function pass(page, log, o) {
       const f = frameOf(spec);
       return f ? f.rect : { x: 0, y: 0, w: o.viewport.w, h: o.viewport.h };
     };
-    const measureIn = (spec, items) => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...o.tags ? o.tags.document ? { canvas: true } : { behind: true } : {} });
+    const measureIn = (spec, items) => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...o.tags ? o.tags.document ? { canvas: true } : { behind: true } : {}, ...o.tags ? { mapped: o.tags.list } : {} });
     const nodes = /* @__PURE__ */ new Map();
     const found = matches.flatMap(({ m }) => isMatch(m) ? [m] : []);
     const runParts = [];
@@ -11739,7 +11766,7 @@ async function pass(page, log, o) {
         if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec));
         else if (run && own) {
           const parts = partsOf(run, own);
-          runParts.push({ node, run, parts, frameX: frameRectOf(spec).x });
+          runParts.push({ node, run, parts, frame: frameRectOf(spec) });
         }
         if (node.styles) nameEdges(node.styles, found);
         nodes.set(spec.nodeId, node);
@@ -11749,7 +11776,7 @@ async function pass(page, log, o) {
     let letter = 0;
     runParts.forEach((r, i) => {
       const a = edges[i] ? bearings[letter++] : void 0, z = edges[i] ? bearings[letter++] : void 0;
-      asRun(r.node, r.run, r.parts, a && z ? { start: a.start, end: z.end } : void 0, r.frameX);
+      asRun(r.node, r.run, r.parts, a && z ? { start: a.start, end: z.end } : void 0, r.frame);
     });
     const wrapperItems = bare.flatMap((w) => {
       const hits = collected.tagged.filter((c) => c.dt === w.nodeId && c.flags.box && c.flags.visible && !c.flags.inClosedDialog);

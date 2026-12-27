@@ -879,6 +879,14 @@ export function walkCapture(input: WalkInput): WalkOutput {
     if (!media && (pseudoContent(e, "::before") || pseudoContent(e, "::after"))) dropped.push("pseudo-element");
     if (get("transform") !== "none" && get("transform") !== "") dropped.push("transform");
     if ((get("filter") !== "none" && get("filter") !== "") || (get("backdrop-filter") !== "none" && get("backdrop-filter") !== "")) dropped.push("filter");
+    // (these two are inherited: said where they start)
+    const above = e.parentElement ? getComputedStyle(e.parentElement) : null, starts = (p: string): boolean => !above || above.getPropertyValue(p).trim() !== get(p);
+    if (!/^(none|)$/.test(get("text-shadow")) && starts("text-shadow")) dropped.push("text-shadow");
+    if (parseFloat(get("-webkit-text-stroke-width")) > 0 && starts("-webkit-text-stroke-width")) dropped.push("text-stroke");
+    if (!/^(none|)$/.test(get("clip-path")) || !/^(none|)$/.test(get("mask-image"))) dropped.push("clip-path");
+    if (!/^(normal|)$/.test(get("mix-blend-mode"))) dropped.push("blend-mode");
+    if (!/^(none|)$/.test(get("border-image-source"))) dropped.push("border-image");
+    if (/overline/.test(get("text-decoration-line"))) dropped.push("overline");
     const z = parseInt(get("z-index"), 10);
     const lifted = parseFloat(get("opacity")) < 1 || get("isolation") === "isolate" || ["transform", "translate", "scale", "rotate", "filter", "backdrop-filter", "perspective", "clip-path", "mask-image"].some((p) => !/^(none|)$/.test(get(p))) ||
       !/^(normal|)$/.test(get("mix-blend-mode")) || /transform|opacity|filter|perspective/.test(get("will-change")) || /paint|layout|strict|content/.test(get("contain"));

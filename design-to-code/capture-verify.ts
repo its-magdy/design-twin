@@ -71,7 +71,8 @@ export interface PageMap {
 export function drawnSince(then: WalkCount | undefined, now: WalkCount | undefined): string[] {
   if (!then || !now) return [];
   const more = Object.entries(now.draws).flatMap(([k, n]) => (n > (then.draws[k] ?? 0) ? [`${LOST_WORDS[k] ?? k} \u00d7${n - (then.draws[k] ?? 0)}`] : []));
-  return [...(now.elements > then.elements ? [`${now.elements - then.elements} element(s)`] : []), ...more];
+  const words = (now.texts ?? 0) - (then.texts ?? now.texts ?? 0);
+  return [...(now.elements > then.elements ? [`${now.elements - then.elements} element(s)`] : []), ...(words > 0 ? [`${words} text(s)`] : []), ...more];
 }
 export const isWalkCount = (v: unknown): v is WalkCount => isJsonObject(v) && typeof v.elements === "number" && isJsonObject(v.draws) && Object.values(v.draws).every((n) => typeof n === "number");
 export type Lost = Record<string, { count: number; samples: string[] }>;
@@ -81,6 +82,7 @@ export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...
 const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "hyphen", "justified-line"]);
 const LOST_WORDS: Record<string, string> = {
   shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
+  "text-shadow": "text shadow", "clip-path": "clip path or mask", "blend-mode": "blend mode", "text-stroke": "text outline", "border-image": "border image", overline: "overline", "background-picture": "background picture",
   "inline-paint": "background, border or padding of words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", hyphen: "hyphen the page draws", "justified-line": "line spread to both edges", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
 };
 /** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
@@ -100,7 +102,7 @@ export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | nu
     const out: PageMapNode = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i] ?? null };
     const of = textOf?.[i] ?? null;
     i++;
-    if (of && out.path === null && out.kind !== "instance") out.text = of;
+    if (of && out.path === null) out.text = of;
     if (n.name !== undefined) out.name = n.name;
     const look = out.path !== null && out.kind === "frame" ? drawn?.get(out.path) : undefined;
     if (look) out.drawn = look;
@@ -183,6 +185,9 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
   const seen = new Set<string>();
   const walk = (e: IrNode, s: PageMapNode, at: string, isRoot: boolean): void => {
     const away = (why: string): void => { out.unmapped += countIr(e); out.missing += countMap(s); part(at, why); };
+    if (e.hidden) return away("it is hidden in the file");
+    const turned = e.sourceTransform;
+    if (turned && (turned.rotation || turned.flipped || turned.skew || turned.transform3d)) return away("it is turned, flipped or skewed in the file");
     if (!KIND_TYPES[s.kind].includes(e.type)) return away(`the spec has a ${s.kind} here, the file a ${e.type}`);
     // a frame's or instance's name is the capture's (a text's is Figma's, from its characters); the root's may be renamed
     if (!isRoot && s.kind !== "text" && s.name !== undefined && e.name !== s.name) return away(`the spec's '${s.name}' is '${e.name}' in the file`);

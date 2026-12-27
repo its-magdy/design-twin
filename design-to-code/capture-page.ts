@@ -630,9 +630,10 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     // under a root that paints none of its own: what the page shows there, as the check of the written screen reads it
     const behind = byPathM.get(o.root === null ? "page:" + walked.htmlPath : walked.root.path)?.styles.paintedBy;
     const shownBg = behind !== null && typeof behind === "object" && !Array.isArray(behind) ? paint(behind.backgroundColor) : null;
-    // <html> and <body> each with a background: <html>'s is the page's, and <body> is a box on it
+    // <html> and <body> each with a background (<html>'s is the page's, and <body> a box on it), or a <body> with a border: a
+    // layer for each
     const box = byPathM.get("page:" + (walked.bodyPath ?? ""))?.styles, at = box ? { x: num(box.x) + rootRect.x, y: num(box.y) + rootRect.y, w: num(box.width), h: num(box.height) } : null;
-    const onHtml: CapEl | null = o.root === null && htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg && at && at.w > 0 && at.h > 0 && !root.instance
+    const onHtml: CapEl | null = o.root === null && ((htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg) || root.border !== null) && at && at.w > 0 && at.h > 0 && !root.instance
       ? { ...root, path: walked.htmlPath, tag: "html", name: "html", display: "block", padding: [0, 0, 0, 0], background: null, border: null, radius: null, opacity: 1, image: null, backgroundImage: null, text: null, dropped: [],
         children: [{ ...root, rect: at, background: bodyBg, clip: false }] } : null;
     const doc: CaptureDoc = { name: o.name, width, url: o.url, document: o.root === null, background: shownBg ?? htmlBg ?? bodyBg, root: onHtml ?? root };
