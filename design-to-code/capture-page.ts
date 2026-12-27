@@ -516,13 +516,17 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     };
     // the arrows the browser draws on selects: one is read for each kind of select (its size, border, zoom…), in any colour
     const arrows = new Map<string, ArrowShape>(), missed = new Map<string, number>();
+    // (two pictures each: at most a third of the time left goes to them, so that a page with many still lands)
+    const arrowsEnd = Date.now() + Math.max(0, deadline - Date.now()) / 3;
+    let unreadArrows = 0;
     const arrowOf = async (e: WalkEl, color: string): Promise<CapEl["arrow"] | null> => {
       const kind = e.arrow ?? "";
       let shape = arrows.get(kind);
       // (one may be out of view in a scrolled box, where another of its kind is not; not tried for ever)
-      if (!shape && (missed.get(kind) ?? 0) < 3) {
+      if (!shape && Date.now() >= arrowsEnd) unreadArrows++;
+      else if (!shape && (missed.get(kind) ?? 0) < 3) {
         const read = await readArrow(context, page, e.path, async (p) => await within(p, deadline, `reading the arrow of a <select> (${o.timeout} ms)`)).catch((err: unknown) => { if (err instanceof CaptureError) throw err; return null; });
-        if (read) { arrows.set(kind, read); shape = read; } else missed.set(kind, (missed.get(kind) ?? 0) + 1);
+        if (read) { if (!read.cut) arrows.set(kind, read); shape = read; } else missed.set(kind, (missed.get(kind) ?? 0) + 1);
       }
       const png = shape && arrowPng(shape, color), k = png && images.made(png);
       if (!shape || !k) return null;
@@ -634,6 +638,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       return el;
     };
     const root = await convert(walked.root, true);
+    if (unreadArrows) notes.push(`${unreadArrows} <select> arrow(s) were not read, to keep within --timeout: counted as dropped (a longer --timeout reads them)`);
     // a read that ran past --timeout is refused, whatever it collected on the way
     const late = pastDeadline(deadline, `reading the page at ${width} px (${o.timeout} ms)`);
     if (late) throw late;

@@ -670,14 +670,16 @@ export function walkCapture(input: WalkInput): WalkOutput {
   };
   /** What fields in `e` hide (a password's value) taken out of its component's props: such a value may be passed as one. */
   const unhide = (e: PageElement): ((v: string) => string) => {
-    const hidden: Array<[string, string]> = [];
+    const hidden: Array<[string, string]> = [], types = new Set<string>();
     for (const f of [e, ...Array.from(e.querySelectorAll("input, textarea"))]) {
       if (!/^(input|textarea)$/i.test(f.tagName) || !f.value) continue;
       const drawn = dt.asDrawn(f, f.value, getComputedStyle(f));
       if (drawn !== f.value) hidden.push([f.value, drawn]);
+      types.add(f.type || "");
     }
-    // (inside a longer string too, unless it is so short that it would be found in any word)
-    return (v) => hidden.reduce((s, [secret, drawn]) => (s === secret ? drawn : secret.length > 3 ? s.split(secret).join(drawn) : s), v);
+    // (inside a longer string too, unless it is a plain word or so short that any text can have it; and `type="password"`
+    // says what the field is, whatever is typed in it)
+    return (v) => (types.has(v) ? v : hidden.reduce((s, [secret, drawn]) => (s === secret ? drawn : secret.length > 3 && !/^\p{L}+$/u.test(secret) ? s.split(secret).join(drawn) : s), v));
   };
   /** A component's match as the capture may keep it. */
   const shownHit = (e: PageElement, hit: NonNullable<Identity["hit"]>): NonNullable<WalkEl["component"]> => {
@@ -701,18 +703,22 @@ export function walkCapture(input: WalkInput): WalkOutput {
   const listBox = (e: PageElement): boolean => e.tagName.toLowerCase() === "select" && (e.multiple === true || (e.size ?? 0) > 1);
   /** The list box an <option> or <optgroup> is shown in, or null. */
   const listBoxOf = (e: PageElement): PageElement | null => { const s = e.closest("select"); return s && listBox(s) ? s : null; };
-  /** An <optgroup>'s label, drawn above its options (2 px in, as Chromium's own sheet has it) in the group's font. */
+  /** An <optgroup>'s label, drawn above its options in the group's font (2 px in from its content box, as Chromium's own
+   *  sheet has it), where its text-align puts it. */
   const groupLabel = (e: PageElement, cs: PageStyle, into: Array<WalkEl | WalkRun>): void => {
     const text = dt.asDrawn(e, (e.getAttribute("label") || "").replace(/\s+/g, " ").trim(), cs);
     if (!text) return;
     const r = e.getBoundingClientRect(), first = Array.from(e.children).find((c) => c.getClientRects().length > 0);
-    const h = (first ? first.getBoundingClientRect().top : r.bottom) - r.top - 1, ctx = document.createElement("canvas").getContext("2d");
+    const side = (p: string): number => (parseFloat(cs.getPropertyValue(`border-${p}-width`)) || 0) + (parseFloat(cs.getPropertyValue("padding-" + p)) || 0);
+    const top = r.top + side("top"), left = r.left + side("left") + 2, right = r.right - side("right") - 2;
+    const h = (first ? first.getBoundingClientRect().top : r.bottom - side("bottom")) - top - 1, ctx = document.createElement("canvas").getContext("2d");
     if (!(h > 1) || !ctx) return;
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
-    const w = ctx.measureText(text).width, x = cs.getPropertyValue("direction").trim() === "rtl" ? r.right - 2 - w : r.left + 2;
+    const w = ctx.measureText(text).width, align = cs.getPropertyValue("text-align").trim(), rtl = cs.getPropertyValue("direction").trim() === "rtl";
+    const x = w >= right - left ? (rtl ? right - w : left) : /center/.test(align) ? (left + right - w) / 2 : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? right - w : left;
     count++;
     if (count > input.maxElements) return;
-    into.push({ kind: "run", text, rect: { x: r2(x + scrollX), y: r2(r.top + scrollY), w: r2(w), h: r2(h) }, lines: 1, unwrapped: true });
+    into.push({ kind: "run", text, rect: { x: r2(x + scrollX), y: r2(top + scrollY), w: r2(w), h: r2(h) }, lines: 1, unwrapped: true });
   };
 
   const element = (e: PageElement, cs: PageStyle): WalkEl => {
@@ -1503,7 +1509,7 @@ export function lookKey(_: null): string | null {
 /** In the page: paint a <select>'s own words in nothing and its arrow in `color` (null: put its style back), for the two
  *  pictures its arrow is read from (capture-control.ts). Its box on the page and the zoom it is drawn at; null when it is
  *  gone. SELF-CONTAINED. */
-export function paintArrow(arg: { path: string; color: string | null }): { x: number; y: number; w: number; h: number; borders: number[]; zoom: number } | null {
+export function paintArrow(arg: { path: string; color: string | null }): { x: number; y: number; w: number; h: number; borders: number[]; zoom: number; cut: boolean } | null {
   const el = window.__dt.find(arg.path);
   if (!el) return null;
   const kept = window.__dtArrow || (window.__dtArrow = new WeakMap());
@@ -1518,7 +1524,13 @@ export function paintArrow(arg: { path: string; color: string | null }): { x: nu
   for (const [k, v] of Object.entries(set)) el.style.setProperty(k, v, "important");
   el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   const r = el.getBoundingClientRect(), s = getComputedStyle(el), zoom = el.currentCSSZoom || 1;
-  return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
+  // something around it can cut its arrow off
+  let cut = s.getPropertyValue("clip-path").trim() !== "none";
+  for (let p = window.__dt.parent(el); p && !cut && p !== document.documentElement && p !== document.body; p = window.__dt.parent(p)) {
+    const ps = getComputedStyle(p), b = p.getBoundingClientRect(), clips = (axis: string): boolean => ps.getPropertyValue("overflow-" + axis).trim() !== "visible";
+    cut = ps.getPropertyValue("clip-path").trim() !== "none" || (clips("x") && (b.left > r.left + 0.5 || b.right < r.right - 0.5)) || (clips("y") && (b.top > r.top + 0.5 || b.bottom < r.bottom - 0.5));
+  }
+  return { cut, x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
 }
 
 /** In the page: which of these elements are buttons the browser draws itself — `appearance` on, and no border, background

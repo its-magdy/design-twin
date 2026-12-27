@@ -1686,10 +1686,10 @@ function hiddenValues() {
 function withoutHidden(doc, values) {
   if (!values.length) return doc;
   const HIDDEN = "\u2022\u2022\u2022", plain2 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))].filter((v) => v !== "").sort((a, b) => b.length - a.length), any = forms.map(plain2).join("|");
+  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), encodeURIComponent(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))].filter((v) => v !== "").sort((a, b) => b.length - a.length), any = forms.map(plain2).join("|");
   const quoted = new RegExp(`(=\\s*(["']?))(?:${any})(?=\\2(?:[\\]\\s/>]|$))`, "g"), read2 = new RegExp(`(: (["']?))(?:${any})(?=\\2[ \\t]*$)`, "gm");
   const loose = forms.filter((v) => v.length > 3), said = loose.length ? new RegExp(loose.map(plain2).join("|"), "g") : null;
-  const clean = (v, log) => typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x, log || k === "consoleErrors")])) : v;
+  const clean = (v, log) => typeof v === "string" ? log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read2, `$1${HIDDEN}`) : Array.isArray(v) ? v.map((x) => clean(x, log)) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors")])) : v;
   return clean(doc, false);
 }
 async function controlsOf(context, page, items) {

@@ -271,8 +271,10 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   /** The part of a select's content box its arrow leaves: its words are cut off there. */
   const besideArrow = (el: CapEl, b: CapRect): CapRect => {
     const a = el.arrow?.rect;
-    if (!a) return b;
-    if (a.x + a.w / 2 > el.rect.x + el.rect.w / 2) return a.x > b.x + 1 ? { ...b, w: Math.min(b.w, a.x - b.x) } : b;
+    // (at the bottom of a vertical or turned one, it is beside no words)
+    const at = a ? (a.x + a.w / 2 - el.rect.x) / el.rect.w : 0.5;
+    if (!a || (at > 0.25 && at < 0.75)) return b;
+    if (at > 0.5) return a.x > b.x + 1 ? { ...b, w: Math.min(b.w, a.x - b.x) } : b;
     const x = Math.max(b.x, a.x + a.w);
     return b.x + b.w > x + 1 ? { ...b, x, w: b.x + b.w - x } : b;
   };

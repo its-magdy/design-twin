@@ -88,19 +88,20 @@ export function hiddenValues(): string[] {
 }
 /** What the probe is about to write, without the values its page's fields hide: a behaviour check names an element by its
  *  attributes (`input[value="…"]`), and an accessibility snapshot reads a field's value out. Only where a value stands as one
- *  (a password can be a word any selector or note has); in a console message, anywhere. */
+ *  (a password can be a word any selector or note has); in a console message, anywhere. The layers' own values (`nodes`,
+ *  `controls`) are what the page shows, compared as they are: a hidden one is dots there already. */
 export function withoutHidden<T>(doc: T, values: readonly string[]): T {
   if (!values.length) return doc;
   const HIDDEN = "\u2022\u2022\u2022", plain = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // as written, and as a CSS string, an HTML attribute or a quoted YAML or JSON string escapes it; the longest first
-  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))]
+  const forms = [...new Set(values.flatMap((v) => [v, v.trim(), v.replace(/["\\]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&"), v.replace(/[^\w\u0080-\uffff]/g, "\\$&").replace(/^\d/, (d) => `\\3${d} `), encodeURIComponent(v), JSON.stringify(v).slice(1, -1), v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")]))]
     .filter((v) => v !== "").sort((a, b) => b.length - a.length), any = forms.map(plain).join("|");
   const quoted = new RegExp(`(=\\s*(["']?))(?:${any})(?=\\2(?:[\\]\\s/>]|$))`, "g"), read = new RegExp(`(: (["']?))(?:${any})(?=\\2[ \\t]*$)`, "gm");
   const loose = forms.filter((v) => v.length > 3), said = loose.length ? new RegExp(loose.map(plain).join("|"), "g") : null;
   const clean = (v: unknown, log: boolean): unknown =>
     typeof v === "string" ? (log && said ? v.replace(said, HIDDEN) : v.replace(quoted, `$1${HIDDEN}`).replace(read, `$1${HIDDEN}`))
       : Array.isArray(v) ? v.map((x) => clean(x, log))
-        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x, log || k === "consoleErrors")])) : v;
+        : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, v === doc && (k === "nodes" || k === "controls") ? x : clean(x, log || k === "consoleErrors")])) : v;
   return clean(doc, false) as T;
 }
 

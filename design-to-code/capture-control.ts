@@ -14,8 +14,9 @@ const SCALE = 4;
 /** The largest arrow read, px at zoom 1: more than that differing is not the arrow alone. */
 const MAX_ARROW = 24;
 
-/** An arrow's shape: how opaque each pixel is (0 to 255), and where it is in the select's box, px. */
-export interface ArrowShape { alpha: Uint8Array; w: number; h: number; x: number; y: number }
+/** An arrow's shape: how opaque each pixel is (0 to 255), and where it is in the select's box, px. `cut`: something around the
+ *  select may cut it off, so it is no other select's. */
+export interface ArrowShape { alpha: Uint8Array; w: number; h: number; x: number; y: number; cut?: boolean }
 
 /** The arrow in two pictures of a select, one with it black and one with it white. `inner`: the part of them inside the
  *  select's border, px of the picture; `max`: the most it may measure. Null when nothing differs, or too much. */
@@ -67,7 +68,7 @@ export async function readArrow(context: BrowserContext, page: Page, path: strin
     const [t = 0, r = 0, b = 0, l = 0] = box.borders, dx = box.x - clip.x, dy = box.y - clip.y;
     const inner = { x0: Math.ceil((dx + l) * SCALE), y0: Math.ceil((dy + t) * SCALE), x1: Math.floor((dx + box.w - r) * SCALE), y1: Math.floor((dy + box.h - b) * SCALE) };
     const a = arrowIn(black, white, inner, MAX_ARROW * SCALE * box.zoom);
-    return a && { alpha: a.alpha, w: a.w, h: a.h, x: a.x / SCALE - dx, y: a.y / SCALE - dy };
+    return a && { ...(box.cut ? { cut: true } : {}), alpha: a.alpha, w: a.w, h: a.h, x: a.x / SCALE - dx, y: a.y / SCALE - dy };
   } finally {
     await bounded(page.evaluate(paintArrow, { path, color: null })).catch(() => undefined);
     await bounded(page.evaluate(showAlone, { path, alone: false })).catch(() => undefined);

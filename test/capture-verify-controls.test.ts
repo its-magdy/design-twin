@@ -45,6 +45,10 @@ const pages: Record<string, string> = {
   // …since the capture: another value, a value in the empty field, a placeholder of its own colour
   "/changed": page(good.replace("Ada Lovelace", "Grace Hopper").replace('<input class="f"><select', '<input class="f" value="Typed"><select'), " ::placeholder { color: #ff0000; }"),
   "/odd": page(ODD),
+  "/review": page(`<p>Password: admin</p><input type="password" value="admin"><select size="4" style="width:200px;font:14px Arial"><optgroup label="Padded" style="padding:14px 0 0 30px"><option>In it</option></optgroup><optgroup label="Mid" style="text-align:center"></optgroup></select>
+<div style="overflow:clip;height:10px"><select style="width:150px"><option>Cut off</option></select></div><select style="width:150px"><option>Whole</option></select><select style="writing-mode:vertical-rl"><option>Down</option></select>`),
+  "/plain-word": page(`<div data-component="Secret" data-props='{"value":"password","hint":"Your password"}'><input type="password" value="password"></div>`),
+  "/many": page(Array.from({ length: 120 }, (_, i) => `<select style="width:${80 + i}px"><option>One</option></select>`).join("")),
   "/unread": page(`<select class="f" style="clip-path:inset(0 60px 0 0)"><option>No arrow in view</option></select>`),
   "/mapped": page(`<div data-component="Secret" data-props='{"value":"${SECRET}","hint":"was ${SECRET}"}'><input type="password" value="${SECRET}"></div>`),
   "/odd-changed": page(ODD.replace(SECRET, SECRET + "9").replace("Second row", "Other row").replace('type="submit"', 'type="reset"').replace('class="f arrow"', 'class="f" style="appearance:none"')),
@@ -118,6 +122,8 @@ const show = (rows: Row[] | undefined): string => JSON.stringify((rows ?? []).ma
   const doc = { a: 'input[value="p@ss\\"w"] > b', b: '- textbox "Name": p@ss"w\n- textbox: "p@ss\\"w"', c: "#password > p", d: ["[value=password]", "- textbox: password"], consoleErrors: ["login password failed"], n: 3, z: null };
   const got = withoutHidden(doc, ['p@ss"w', "password"]), h = "\u2022".repeat(3);
   check(`a hidden value is taken out where it stands as one, also escaped (${JSON.stringify(got)})`, same(got, { a: `input[value="${h}"] > b`, b: `- textbox "Name": ${h}\n- textbox: "${h}"`, c: "#password > p", d: [`[value=${h}]`, `- textbox: ${h}`], consoleErrors: [`login ${h} failed`], n: 3, z: null }));
+  const page = { nodes: [{ text: "Password: admin" }], behaviour: { snapshot: "- textbox: admin", target: ['[value="\\\\31 a"]'.replace("\\\\", "\\")] }, consoleErrors: ["bad a%26b%3D1"] }, left = withoutHidden(page, ["admin", "1a", "a&b=1"]);
+  check(`the words the page shows are left as they are; a URL's and a selector's escapes are known (${JSON.stringify(left)})`, same(left, { nodes: page.nodes, behaviour: { snapshot: `- textbox: ${h}`, target: [`[value="${h}"]`] }, consoleErrors: [`bad ${h}`] }));
   check("…and nothing is touched on a page that hides none", withoutHidden(doc, []) === doc);
 }
 
@@ -141,8 +147,8 @@ async function e2e(): Promise<void> {
     check(`chromium is usable (CI must run this): ${why}`, false);
     return;
   }
-  const [cap, capOdd, capEdge, capWords, capMapped, capUnread] = await Promise.all([bun("capture-page", ["--url", base + "/good", "--name", "good", "--no-bind"]), bun("capture-page", ["--url", base + "/odd", "--name", "odd", "--no-bind"]), bun("capture-page", ["--url", base + "/edge", "--name", "edge", "--no-bind"]), bun("capture-page", ["--url", base + "/words", "--name", "words", "--no-bind"]), bun("capture-page", ["--url", base + "/mapped", "--name", "mapped", "--no-bind", "--map", "map.json"]), bun("capture-page", ["--url", base + "/unread", "--name", "unread", "--no-bind"])]);
-  check(`the captures: exit 0 (${cap.stderr.slice(0, 200)}${capOdd.stderr.slice(0, 200)})`, [cap, capOdd, capEdge, capWords, capMapped, capUnread].every((c) => c.status === 0));
+  const [cap, capOdd, capEdge, capWords, capMapped, capUnread, capReview, capWord] = await Promise.all([bun("capture-page", ["--url", base + "/good", "--name", "good", "--no-bind"]), bun("capture-page", ["--url", base + "/odd", "--name", "odd", "--no-bind"]), bun("capture-page", ["--url", base + "/edge", "--name", "edge", "--no-bind"]), bun("capture-page", ["--url", base + "/words", "--name", "words", "--no-bind"]), bun("capture-page", ["--url", base + "/mapped", "--name", "mapped", "--no-bind", "--map", "map.json"]), bun("capture-page", ["--url", base + "/unread", "--name", "unread", "--no-bind"]), bun("capture-page", ["--url", base + "/review", "--name", "review", "--no-bind"]), bun("capture-page", ["--url", base + "/plain-word", "--name", "word", "--no-bind", "--map", "map.json"])]);
+  check(`the captures: exit 0 (${cap.stderr.slice(0, 200)}${capOdd.stderr.slice(0, 200)})`, [cap, capOdd, capEdge, capWords, capMapped, capUnread, capReview, capWord].every((c) => c.status === 0));
   const spec = readJson("design/capture/good@1280.json") as TreeNodeSpec, odd = readJson("design/capture/odd@1280.json") as TreeNodeSpec;
 
   // the same screen with a difference on one control each (`edited`), every one of them to be found on its own layer
@@ -198,6 +204,19 @@ async function e2e(): Promise<void> {
   check(`nothing is counted as dropped (${JSON.stringify(report528.widths[0]?.dropped)})`, Object.keys(report528.widths[0]?.dropped ?? { none: 1 }).length === 0);
   const unread = readJson("design/capture/unread.capture.json") as typeof report528;
   check(`an arrow that cannot be read is counted as dropped (${JSON.stringify(unread.widths[0]?.dropped)})`, same(unread.widths[0]?.dropped["select-arrow"], { count: 1, samples: ["html > body:nth-child(2) > main:nth-child(1) > select:nth-child(1)"] }));
+  const reviewSpec = readJson("design/capture/review@1280.json") as TreeNodeSpec, rev = nodesOf(reviewSpec), arrowIn_ = (t: string): TreeNodeSpec | undefined => rev.find((n) => n.children?.some((c) => c.text === t))?.children?.find((c) => c.name === "arrow");
+  const padded = rev.find((n) => n.text === "Padded"), mid = rev.find((n) => n.text === "Mid");
+  check(`a group's label is where its padding and text-align put it (${JSON.stringify([padded, mid])})`, padded?.x === 32 && padded.y === 14 && Math.abs((mid?.x ?? 0) + (mid?.box?.w ?? 0) / 2 - 99) < 1);
+  check(`an arrow something cuts off is not taken for another select's (${JSON.stringify([arrowIn_("Cut off"), arrowIn_("Whole")])})`, (arrowIn_("Cut off")?.box?.h ?? 0) < 5 && (arrowIn_("Whole")?.box?.h ?? 0) > 5.5);
+  check("the words of a vertical select keep their box", (rev.find((n) => n.text === "Down")?.box?.w ?? 0) > 12);
+  const revised = await verify("review", written(reviewSpec, "29:"), "/review", "review");
+  check(`a password that is also a word on the page: no difference in its words (${show(revised.report?.deltas)})`, revised.report !== null && !revised.report.deltas.some((d) => /^(text|x )/.test(d.field)));
+  const word = nodesOf(readJson("design/capture/word@1280.json") as TreeNodeSpec).find((n) => n.component === "c3".repeat(20));
+  check(`a property that only has the same word is kept (${JSON.stringify(word?.props)})`, word?.props?.Hint === "Your password" && word.props.Value !== undefined);
+  const many = await bun("capture-page", ["--url", base + "/many", "--name", "many", "--no-bind", "--timeout", "6000"]);
+  const manyReport = many.status === 0 ? readJson("design/capture/many.capture.json") as { widths: Array<{ dropped: Record<string, { count: number }>; notes: string[] }> } : null;
+  const unreadN = manyReport?.widths[0]?.dropped["select-arrow"]?.count ?? 0;
+  check(`many different selects and little time: captured, the arrows not read counted (exit ${many.status}, ${unreadN}; ${many.stderr.slice(0, 200)})`, many.status === 0 && (unreadN === 0 || (manyReport?.widths[0]?.notes ?? []).some((n) => n.startsWith(`${unreadN} <select> arrow(s) were not read`))));
   const instance = nodesOf(readJson("design/capture/mapped@1280.json") as TreeNodeSpec).find((n) => n.component === "c3".repeat(20));
   check(`a password passed to a mapped component is dots in its properties too (${JSON.stringify(instance?.props)})`, instance?.props?.Value === dots && instance.props.Hint === `was ${dots}`);
 

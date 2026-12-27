@@ -1249,13 +1249,14 @@ function walkCapture(input) {
     return { hit: null, codeName: outer };
   };
   const unhide = (e) => {
-    const hidden = [];
+    const hidden = [], types = /* @__PURE__ */ new Set();
     for (const f of [e, ...Array.from(e.querySelectorAll("input, textarea"))]) {
       if (!/^(input|textarea)$/i.test(f.tagName) || !f.value) continue;
       const drawn = dt.asDrawn(f, f.value, getComputedStyle(f));
       if (drawn !== f.value) hidden.push([f.value, drawn]);
+      types.add(f.type || "");
     }
-    return (v) => hidden.reduce((s, [secret, drawn]) => s === secret ? drawn : secret.length > 3 ? s.split(secret).join(drawn) : s, v);
+    return (v) => types.has(v) ? v : hidden.reduce((s, [secret, drawn]) => s === secret ? drawn : secret.length > 3 && !/^\p{L}+$/u.test(secret) ? s.split(secret).join(drawn) : s, v);
   };
   const shownHit = (e, hit) => {
     const clean = unhide(e);
@@ -1287,13 +1288,16 @@ function walkCapture(input) {
     const text = dt.asDrawn(e, (e.getAttribute("label") || "").replace(/\s+/g, " ").trim(), cs);
     if (!text) return;
     const r = e.getBoundingClientRect(), first = Array.from(e.children).find((c) => c.getClientRects().length > 0);
-    const h = (first ? first.getBoundingClientRect().top : r.bottom) - r.top - 1, ctx = document.createElement("canvas").getContext("2d");
+    const side = (p) => (parseFloat(cs.getPropertyValue(`border-${p}-width`)) || 0) + (parseFloat(cs.getPropertyValue("padding-" + p)) || 0);
+    const top = r.top + side("top"), left = r.left + side("left") + 2, right = r.right - side("right") - 2;
+    const h = (first ? first.getBoundingClientRect().top : r.bottom - side("bottom")) - top - 1, ctx = document.createElement("canvas").getContext("2d");
     if (!(h > 1) || !ctx) return;
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
-    const w = ctx.measureText(text).width, x = cs.getPropertyValue("direction").trim() === "rtl" ? r.right - 2 - w : r.left + 2;
+    const w = ctx.measureText(text).width, align = cs.getPropertyValue("text-align").trim(), rtl = cs.getPropertyValue("direction").trim() === "rtl";
+    const x = w >= right - left ? rtl ? right - w : left : /center/.test(align) ? (left + right - w) / 2 : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? right - w : left;
     count2++;
     if (count2 > input.maxElements) return;
-    into.push({ kind: "run", text, rect: { x: r22(x + scrollX), y: r22(r.top + scrollY), w: r22(w), h: r22(h) }, lines: 1, unwrapped: true });
+    into.push({ kind: "run", text, rect: { x: r22(x + scrollX), y: r22(top + scrollY), w: r22(w), h: r22(h) }, lines: 1, unwrapped: true });
   };
   const element = (e, cs) => {
     const tag = e.tagName.toLowerCase();
@@ -2118,7 +2122,12 @@ function paintArrow(arg) {
   for (const [k, v] of Object.entries(set)) el.style.setProperty(k, v, "important");
   el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   const r = el.getBoundingClientRect(), s = getComputedStyle(el), zoom = el.currentCSSZoom || 1;
-  return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
+  let cut = s.getPropertyValue("clip-path").trim() !== "none";
+  for (let p = window.__dt.parent(el); p && !cut && p !== document.documentElement && p !== document.body; p = window.__dt.parent(p)) {
+    const ps = getComputedStyle(p), b = p.getBoundingClientRect(), clips = (axis) => ps.getPropertyValue("overflow-" + axis).trim() !== "visible";
+    cut = ps.getPropertyValue("clip-path").trim() !== "none" || clips("x") && (b.left > r.left + 0.5 || b.right < r.right - 0.5) || clips("y") && (b.top > r.top + 0.5 || b.bottom < r.bottom - 0.5);
+  }
+  return { cut, x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
 }
 function untouchedButtons(paths) {
   const edges = ["top", "right", "bottom", "left"].flatMap((s) => ["color", "style", "width"].map((p) => `border-${s}-${p}`));
@@ -3763,7 +3772,7 @@ async function readArrow(context, page, path8, bounded) {
     const [t = 0, r = 0, b = 0, l = 0] = box.borders, dx = box.x - clip.x, dy = box.y - clip.y;
     const inner = { x0: Math.ceil((dx + l) * SCALE2), y0: Math.ceil((dy + t) * SCALE2), x1: Math.floor((dx + box.w - r) * SCALE2), y1: Math.floor((dy + box.h - b) * SCALE2) };
     const a = arrowIn(black, white, inner, MAX_ARROW * SCALE2 * box.zoom);
-    return a && { alpha: a.alpha, w: a.w, h: a.h, x: a.x / SCALE2 - dx, y: a.y / SCALE2 - dy };
+    return a && { ...box.cut ? { cut: true } : {}, alpha: a.alpha, w: a.w, h: a.h, x: a.x / SCALE2 - dx, y: a.y / SCALE2 - dy };
   } finally {
     await bounded(page.evaluate(paintArrow, { path: path8, color: null })).catch(() => void 0);
     await bounded(page.evaluate(showAlone, { path: path8, alone: false })).catch(() => void 0);
@@ -6345,8 +6354,9 @@ function captureSpec(doc) {
   };
   const besideArrow = (el, b) => {
     const a = el.arrow?.rect;
-    if (!a) return b;
-    if (a.x + a.w / 2 > el.rect.x + el.rect.w / 2) return a.x > b.x + 1 ? { ...b, w: Math.min(b.w, a.x - b.x) } : b;
+    const at2 = a ? (a.x + a.w / 2 - el.rect.x) / el.rect.w : 0.5;
+    if (!a || at2 > 0.25 && at2 < 0.75) return b;
+    if (at2 > 0.5) return a.x > b.x + 1 ? { ...b, w: Math.min(b.w, a.x - b.x) } : b;
     const x = Math.max(b.x, a.x + a.w);
     return b.x + b.w > x + 1 ? { ...b, x, w: b.x + b.w - x } : b;
   };
@@ -8380,16 +8390,19 @@ async function captureWidth(browser, width, o) {
       return { font: own2, runs, ...st.box ? { box: st.box } : {}, ...t.mixed || flat ? { mixed: true } : {} };
     };
     const arrows = /* @__PURE__ */ new Map(), missed = /* @__PURE__ */ new Map();
+    const arrowsEnd = Date.now() + Math.max(0, deadline - Date.now()) / 3;
+    let unreadArrows = 0;
     const arrowOf = async (e, color) => {
       const kind = e.arrow ?? "";
       let shape = arrows.get(kind);
-      if (!shape && (missed.get(kind) ?? 0) < 3) {
+      if (!shape && Date.now() >= arrowsEnd) unreadArrows++;
+      else if (!shape && (missed.get(kind) ?? 0) < 3) {
         const read = await readArrow(context, page, e.path, async (p) => await within(p, deadline, `reading the arrow of a <select> (${o.timeout} ms)`)).catch((err) => {
           if (err instanceof CaptureError) throw err;
           return null;
         });
         if (read) {
-          arrows.set(kind, read);
+          if (!read.cut) arrows.set(kind, read);
           shape = read;
         } else missed.set(kind, (missed.get(kind) ?? 0) + 1);
       }
@@ -8527,6 +8540,7 @@ async function captureWidth(browser, width, o) {
       return el;
     };
     const root = await convert(walked.root, true);
+    if (unreadArrows) notes.push(`${unreadArrows} <select> arrow(s) were not read, to keep within --timeout: counted as dropped (a longer --timeout reads them)`);
     const late = pastDeadline(deadline, `reading the page at ${width} px (${o.timeout} ms)`);
     if (late) throw late;
     const htmlBg = paint(byPathM.get("page:" + walked.htmlPath)?.styles.backgroundColor);
