@@ -121,6 +121,8 @@ export function installPageRuntime(): void {
   // itself, so nothing moves. A white space is a letter here, as it is to the browser: it masks a text before it collapses
   // its spaces. The characters are back before any script of the page runs: the microtask is queued before the first change.
   let masked: PageMasked[] | null = null, maskedAll = false;
+  // (emptied first: Chromium gives no box for a range over a text whose capitals are more letters than it has, once it changes)
+  const put = (n: PageNode, v: string): void => { n.nodeValue = ""; n.nodeValue = v; };
   const maskedText = (root: PageElement | null = null): PageMasked[] => {
     const top = root ?? document.documentElement, found = masked ?? [], had = new Set(found.map((m) => m.node));
     if (maskedAll || !top) return found;
@@ -142,8 +144,8 @@ export function installPageRuntime(): void {
     };
     look(top, top);
     if (top.shadowRoot) look(top.shadowRoot, top);
-    if (!masked) { masked = found; queueMicrotask(() => { for (const m of found) m.node.nodeValue = m.secret; masked = null; maskedAll = false; }); }
-    for (const m of fresh) { found.push(m); m.node.nodeValue = m.drawn; }
+    if (!masked) { masked = found; queueMicrotask(() => { for (const m of found) put(m.node, m.secret); masked = null; maskedAll = false; }); }
+    for (const m of fresh) { found.push(m); put(m.node, m.drawn); }
     if (!root) maskedAll = true;
     return found;
   };

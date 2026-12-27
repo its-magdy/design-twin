@@ -1,0 +1,167 @@
+// Form controls and masked text as the browser draws them (#518, #519, #534, #536): each page captured by the real thing
+// (capture-page.ts captureWidth, in chromium), its spec's texts and borders compared with the browser's own pixels.
+// What --verify makes of them is in test/capture-verify-controls.test.ts.
+// Locally this prints SKIPPED when chromium is not installed; in CI (CI=true) that is a failure.
+//   bun test/capture-controls.test.ts
+import path from "node:path";
+import type { Browser } from "playwright";
+import { check, report } from "./assert.ts";
+import { decodePng, type Rgba } from "../bridge/src/png.ts";
+import { mapEntriesByCode } from "../design-to-code/code-usage.ts";
+import type { TreeNodeSpec } from "../bridge/src/tree-spec.ts";
+import { shadeOf } from "../design-to-code/capture-button.ts";
+import { arrowPng, handleIn } from "../design-to-code/capture-control.ts";
+import { ImageBudget, captureWidth, type WidthResult } from "../design-to-code/capture-page.ts";
+import { launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
+import { withoutHidden } from "../design-to-code/probe-control.ts";
+
+const ROOT = path.join(import.meta.dirname, "..");
+const CSS = "body { margin: 0; font: 16px/24px Arial, Helvetica, sans-serif; color: #18181b; background: #fff; } .c { position: absolute; left: 20px; }";
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const all = (n: TreeNodeSpec): TreeNodeSpec[] => [n, ...(n.children ?? []).flatMap(all)];
+const textsOf = (r: WidthResult): string[] => all(r.spec).flatMap((n) => (n.text !== undefined ? [n.text] : []));
+
+// ---- without a browser
+{
+  // a white page with a grey diagonal over it, half see-through at one end
+  const pic = (under: number): Rgba => { const data = new Uint8Array(20 * 20 * 4).fill(255); for (let i = 0; i < 400; i++) data.set([under, under, under], i * 4); for (let i = 0; i < 6; i++) { const a = i === 0 ? 0.5 : 1; data.set([0, 1, 2].map(() => Math.round(100 * a + under * (1 - a))), ((12 + i) * 20 + 12 + i) * 4); } return { w: 20, h: 20, data }; };
+  const h = handleIn(pic(0), pic(255), { x0: 0, y0: 0, x1: 20, y1: 20 }, 10);
+  check(`a handle is what covers black and white alike, in its own colour (${h?.x},${h?.y} ${h?.w}x${h?.h})`, h !== null && h.x === 12 && h.y === 12 && h.w === 6 && same([...h.rgba.slice(-4)], [100, 100, 100, 255]) && Math.abs((h.rgba[3] ?? 0) - 128) <= 1 && Math.abs((h.rgba[0] ?? 0) - 100) <= 1);
+  check("…and is written in it, not in the text's", h !== null && same([...decodePng(arrowPng({ ...h, w: h.w, h: h.h }, "rgb(255, 0, 0)") ?? new Uint8Array()).data.slice(-4)], [100, 100, 100, 255]));
+  check("nothing on it, or a picture that differs all over: no handle", handleIn(pic(0), pic(0), { x0: 0, y0: 0, x1: 20, y1: 20 }, 10) === null);
+  const clear: Rgba = { w: 320, h: 192, data: new Uint8Array(320 * 192 * 4) };
+  check("a border that draws nothing has no shade", shadeOf(clear) === null);
+  const hidden = { values: [], texts: ["1234 5678", "987"] };
+  check("a masked text is taken out of a sentence and a name; a short one only where it stands alone in quotes", same(withoutHidden({ a: "- paragraph: Card 1234 5678 ends", b: '- button "987"', c: "9876 rows", nodes: ["1234 5678"] }, hidden),
+    { a: "- paragraph: Card \u2022\u2022\u2022 ends", b: '- button "\u2022\u2022\u2022"', c: "9876 rows", nodes: ["1234 5678"] }));
+}
+
+async function cases(browser: Browser): Promise<void> {
+  let served = "";
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(served, { headers: { "content-type": "text/html; charset=utf-8" } }) });
+  const html = (rows: string[], css: string): string => `<!doctype html><html><head><style>${CSS}${css}</style></head><body style="height:${rows.length * 80}px">${rows.map((h, i) => `<div class="c" id="c${i}" style="top:${i * 80 + 20}px">${h}</div>`).join("")}</body></html>`;
+  const capture = async (rows: string[], css = "", map: Parameters<typeof captureWidth>[2]["map"] = null): Promise<WidthResult> => {
+    served = html(rows, css);
+    return await captureWidth(browser, 800, { url: `http://127.0.0.1:${server.port}/`, name: "t", root: null, height: 600, ready: null, timeout: 30_000, outRel: "out", budget: new ImageBudget(), map });
+  };
+  const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  const shoot = async (content: string): Promise<Rgba> => { const p = await context.newPage(); try { await p.setContent(content); return decodePng(await p.screenshot({ fullPage: true })); } finally { await p.close(); } };
+  /** the ink in a row's strip: its box, px; only pixels nearer to `ink` than to anything else drawn there (the words are red) */
+  const red = (img: Rgba, i: number): number[] | null => {
+    let b: number[] | null = null;
+    for (let y = i * 80; y < i * 80 + 80; y++) for (let x = 0; x < img.w; x++) {
+      const at = (y * img.w + x) * 4, [r = 0, g = 0, l = 0] = img.data.slice(at, at + 3);
+      if (r - Math.max(g, l) > 90) b = b ? [Math.min(b[0] ?? 0, x), Math.min(b[1] ?? 0, y), Math.max(b[2] ?? 0, x), Math.max(b[3] ?? 0, y)] : [x, y, x, y];
+    }
+    return b;
+  };
+  /** the spec's texts alone, drawn where it puts them */
+  const redrawn = (r: WidthResult): string => {
+    const out: string[] = [];
+    const go = (n: TreeNodeSpec, x: number, y: number): void => {
+      const X = x + (n.x ?? 0), Y = y + (n.y ?? 0), f = n.font;
+      if (n.text !== undefined) out.push(`<div style="position:absolute;left:${X}px;top:${Y}px;width:${n.box?.w}px;height:${n.box?.h}px;color:#f00;font:${f?.weight === "Bold" ? 700 : 400} ${String(f?.size)}px '${f?.family}';line-height:${f?.lineHeight && typeof f.lineHeight === "object" && "value" in f.lineHeight ? String(f.lineHeight.value) + "px" : "normal"};text-align:${f?.align ?? "left"};display:flex;flex-direction:column;justify-content:${f?.valign === "center" ? "center" : "flex-start"}"><div style="white-space:${n.truncate ? "nowrap" : "pre-wrap"};overflow:hidden">${n.text}</div></div>`);
+      for (const c of n.children ?? []) go(c, X, Y);
+    };
+    go(r.spec, 0, 0);
+    return `<!doctype html><body style="margin:0;height:${r.doc.root.rect.h}px">${out.join("")}`;
+  };
+  try {
+    console.log("the words of a control stand where the browser draws them:");
+    {
+      const styled = "border:1px solid #ccc;border-radius:6px;padding:6px 10px;font:14px Arial";
+      const rows: Array<[string, string]> = [
+        ["a select", "<select><option>Second item</select>"], ["…centred", '<select style="width:180px;text-align:center"><option>Second item</select>'], ["…right-aligned", '<select style="width:180px;text-align:right"><option>Second item</select>'],
+        ["…with the page's own style", `<select style="width:180px;${styled}"><option>Second item</select>`], ["…right to left", '<select dir="rtl" style="width:180px"><option>Second item</select>'], ["…without its look", `<select style="appearance:none;${styled}"><option>Second item</select>`],
+        ["…indented", '<select style="width:180px;text-indent:12px"><option>Second item</select>'],
+        ...["text", "email", "number", "search", "tel", "url", "password"].flatMap((t): Array<[string, string]> => ["left", "center", "right"].map((a) => [`a ${t} field, ${a}`, `<input type="${t}" value="${t === "number" ? "1250" : "Sample"}" style="text-align:${a}">`])),
+        ["a styled number field, right", `<input type="number" value="1250" style="${styled};text-align:right">`], ["a number field's placeholder, right", '<input type="number" placeholder="Amount" style="text-align:right">'],
+        ["an indented field", '<input value="Sample" style="text-indent:14px">'], ["a high field", '<input value="Sample" style="height:44px">'], ["a disabled field", '<input value="Sample" disabled>'],
+        ["a submit button", '<input type="submit" value="Send it">'], ["a button's own words", '<input type="reset">'],
+        ["a list box", '<select size="2"><option>Second item</select>'], ["a textarea", "<textarea>One line\nand two</textarea>"], ["…right-aligned", '<textarea style="text-align:right;font:14px Arial">One line\nand two</textarea>'],
+      ];
+      const css = "input, select, textarea, option { color: #f00 !important; } ::placeholder { color: #f00; } input, select, textarea { resize: none; }", bodies = rows.map(([, h]) => h);
+      const r = await capture(bodies, css), page = await shoot(html(bodies, css)), spec = await shoot(redrawn(r));
+      rows.forEach(([what], i) => {
+        const a = red(page, i), b = red(spec, i);
+        // (a select's arrow is in the text's colour too, at one end: it is a picture, so only the page has it here)
+        const arrow = /^a select$|^…(centred|right-aligned|with the page|right to left|indented)/.test(what) && i < 7, ends = what === "…right to left" ? [1, 2, 3] : arrow ? [0, 1, 3] : [0, 1, 2, 3];
+        check(`${what} (${JSON.stringify([a, b])})`, a !== null && b !== null && ends.filter((k) => !(arrow && (k === 1 || k === 3))).every((k) => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) <= 1));
+      });
+      const generic = all(r.spec).filter((n) => /^(monospace|serif|sans-serif|system-ui)$/.test(String(n.font?.family)));
+      check(`no text asks the file for a font called monospace: a textarea's is the one it is drawn with (${generic.length})`, generic.length === 0);
+      const long = await capture(["<input value='A long value that does not fit in it' style='text-align:right'>"]);
+      const words = all(long.spec).find((n) => n.text !== undefined);
+      check(`words longer than their field start at its edge, and the report says they are cut otherwise (${words?.font?.align})`, words?.font?.align === undefined && long.stats.approximated["control-overflow"]?.count === 1);
+    }
+
+    console.log("a control has the border the browser draws:");
+    {
+      const plain = [...["text", "password", "number", "search", "email", "url", "tel"].map((t) => `<input type="${t}">`), "<textarea></textarea>", "<select><option>A</select>", '<select size="3"><option>A</select>'];
+      const odd = ['<input style="background:#eef">', '<input style="border-radius:6px">', '<input style="appearance:none">', '<button style="background:#2563eb">Go</button>', '<input style="border:3px groove #f00">'];
+      const own = ['<input style="border:2px solid #767676">', '<input style="border:0">', '<textarea style="border:1px solid #f00;border-radius:4px"></textarea>', '<div style="border:2px inset #767676;height:20px;width:20px"></div>', '<div style="border:2px dashed #767676;height:20px;width:20px"></div>', '<div style="border:2px solid;border-color:#f00 #00f;height:20px;width:20px"></div>'];
+      const rows = [...plain, ...odd, ...own], r = await capture(rows), page = await shoot(html(rows, ""));
+      const look = (i: number): { weight?: unknown; color?: unknown; radius?: unknown } => { const n = all(r.spec).filter((x) => /^(input|textarea|select|button|div)$/.test(x.name ?? "") && x.strokes)[i]; return { weight: n?.strokes?.weight, color: n?.strokes?.colors?.[0], radius: n?.radius }; };
+      const px = (x: number, y: number): number[] => [...page.data.slice((y * page.w + x) * 4, (y * page.w + x) * 4 + 3)];
+      plain.forEach((h, i) => {
+        // the page's own pixels: the border's colour on its first one, the fill on the next
+        const mid = i * 80 + 20 + 9, one = px(20, mid), two = px(21, mid);
+        check(`${h}: 1 px and round corners, as drawn (${JSON.stringify([look(i), one, two])})`, look(i).weight === 1 && look(i).color === "#" + one.map((v) => v.toString(16).padStart(2, "0")).join("") && typeof look(i).radius === "number" && Math.min(...two) > 240);
+      });
+      const at = plain.length;
+      for (const [k, h] of odd.entries()) check(`${h}: its width and corners as its style says, in the mean of its shades (${JSON.stringify(look(at + k))})`, look(at + k).weight === (k === 4 ? 3 : 2) && look(at + k).radius === (k === 1 ? 6 : undefined) && (k < 3 ? /^#7[4-8]7[4-8]7[4-8]$/ : k === 3 ? /^#7e7e7e$/ : /^#[a-f][0-9a-f]([0-5][0-9a-f]){2}$/).test(String(look(at + k).color)));
+      check(`…a border of the page's own is as before (${JSON.stringify([look(at + 5), look(at + 6), look(at + 7)])})`, same([look(at + 5), look(at + 6), look(at + 7)], [{ weight: 2, color: "#767676" }, { weight: 1, color: "#ff0000", radius: 4 }, { weight: 2, color: "#767676" }]));
+      check(`a border no single stroke can show is in the report, on any element; a control's own even one is not (${JSON.stringify([r.stats.approximated["border-style"]?.count, r.stats.approximated["border-colors"]?.count])})`, r.stats.approximated["border-style"]?.count === odd.length + 2 && r.stats.approximated["border-colors"]?.count === 1);
+      const dark = await capture(['<input style="color-scheme:dark">', "<input disabled>", '<input style="zoom:2">']), seen = all(dark.spec).filter((n) => n.name === "input").map((n) => [n.strokes?.weight, n.strokes?.colors?.[0]]);
+      check(`a dark, a disabled and a zoomed field too (${JSON.stringify(seen)})`, seen[0]?.[0] === 1 && seen[1]?.[0] === 1 && seen[1]?.[1] !== "#767676" && seen[2]?.[0] === 2);
+    }
+
+    console.log("what the browser draws for a control beside its words:");
+    {
+      const r = await capture(["<textarea></textarea>", '<textarea style="resize:none"></textarea>', "<meter value='.6'></meter>", "<progress value='.4'>40 percent</progress>", "<fieldset><legend>Title</legend>Body</fieldset>", "<fieldset>Body</fieldset>", '<textarea style="text-indent:20px">Two\nlines</textarea>']);
+      const areas = all(r.spec).filter((n) => n.name === "textarea"), handle = areas[0]?.children?.find((n) => n.name === "resize handle");
+      check(`a textarea has its resize handle in its lower right corner, one that cannot be resized has none (${JSON.stringify([handle?.x, handle?.y, areas[0]?.box])})`, handle !== undefined && (handle.x ?? 0) > (areas[0]?.box?.w ?? 0) - 16 && (handle.y ?? 0) > (areas[0]?.box?.h ?? 0) - 16 && !areas[1]?.children?.length);
+      const bars = ["meter", "progress"].map((t) => all(r.spec).find((n) => n.name === t));
+      check("a meter and a progress bar are pictures, without the text meant for a browser that has none", bars.every((n) => n?.fills?.some((f) => f.type === "image") && !n.children) && !textsOf(r).some((t) => /percent/.test(t)));
+      check(`a fieldset whose border makes room for its legend, and a textarea's indented first line, are in the report (${JSON.stringify(Object.keys(r.stats.approximated))})`, r.stats.approximated["fieldset-legend"]?.count === 1 && r.stats.approximated["text-indent"]?.count === 1);
+    }
+
+    console.log("a text CSS masks is its dots, and its characters reach nothing:");
+    {
+      const m = "-webkit-text-security:disc", dot = (n: number): string => "\u2022".repeat(n);
+      const rows: Array<[string, string, string[]]> = [
+        ["a paragraph, its space a dot too", `<p style="${m}">4417 5678</p>`, [dot(9)]], ["a part of a text", `<p>Card <span style="${m}">4417</span> ends</p>`, [`Card ${dot(4)} ends`]],
+        ["in several styles", `<div style="${m}">44<b>17</b><i>56</i></div>`, [dot(6)]], ["between boxes", `<div style="${m}">4417<div>5678</div>90</div>`, [dot(4), dot(4), dot(2)]],
+        ["as circles, as squares", `<p style="-webkit-text-security:circle">4417</p><p style="-webkit-text-security:square">4417</p>`, ["\u25e6".repeat(4), "\u25a0".repeat(4)]],
+        ["on a button and in a list", `<button style="${m}">4417</button><ul style="${m}"><li>4417</ul>`, [dot(4), "\u2022", dot(4)]], ["a part that shows inside one that does not", `<div style="${m}">44<span style="-webkit-text-security:none">Shown</span></div>`, [`${dot(2)}Shown`]],
+        ["one sign a letter, whatever its code points", `<p style="${m}">e\u0301\ud83d\udc69\u200d\ud83d\udcbb1</p>`, [dot(3)]], ["preformatted: its line break is a dot", `<pre style="${m}">44\n 17</pre>`, [dot(6)]],
+        ["in an open shadow root", `<x-card></x-card>`, [dot(4)]], ["in capitals, as many as show", `<p style="${m};text-transform:uppercase">stra\u00dfe</p>`, [dot(7)]],
+        ["in a component", `<div data-component="Secret" data-props='{"value":"4417 5678","hint":"ends 4417 5678"}'><p style="${m}">4417 5678</p></div>`, []],
+        ["text no CSS masks, as it is", "<p>9021 stays <b>as it</b> is</p>", ["9021 stays as it is"]],
+      ];
+      // what the page's own scripts see of it: nothing
+      const script = `<script>class C extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = "<p style='${m}'>4417</p>"; } } customElements.define("x-card", C);
+        window.seen = []; new MutationObserver((l) => { for (const r of l) if (r.type === "characterData") window.seen.push(r.target.nodeValue); if (window.seen.some((v) => /\\u2022/.test(v))) document.title = "changed"; }).observe(document, { subtree: true, characterData: true });</script>`;
+      const map = mapEntriesByCode({ version: 1, components: { s: { figma: { name: "Secret", key: "c3".repeat(20) }, code: { module: "@/ui/secret", export: "Secret" }, props: {} } } } as unknown as Parameters<typeof mapEntriesByCode>[0]);
+      const r = await capture([...rows.map(([, h]) => h), script], "p, pre, ul { margin: 0; }", map), got = textsOf(r);
+      let from = 0;
+      for (const [what, , want] of rows) { check(`${what} (${JSON.stringify(got.slice(from, from + want.length))})`, same(got.slice(from, from + want.length), want)); from += want.length; }
+      check(`…and no other text (${got.length})`, from === got.length);
+      const said = JSON.stringify([r.spec, r.stats, r.notes, r.instances, r.candidates, r.skipped, r.doc]);
+      check(`its characters are in nothing the capture gives (${["4417", "5678"].filter((s) => said.includes(s)).join()})`, !said.includes("4417") && !said.includes("5678"));
+    }
+  } finally {
+    await context.close();
+    await server.stop(true);
+  }
+}
+
+const res = resolvePlaywright(ROOT);
+const launched = res.ok ? await launch(res, ROOT) : { error: res.reason, hint: "" };
+if ("error" in launched) {
+  if (process.env.CI === "true") check(`chromium is usable (CI must run this): ${launched.error}`, false);
+  else console.log(`SKIPPED (no playwright: ${launched.error.slice(0, 200)})`);
+} else {
+  try { await cases(launched.browser); } finally { await launched.browser.close(); }
+}
+report();

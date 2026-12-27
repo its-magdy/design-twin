@@ -95,6 +95,10 @@ function installPageRuntime() {
     return Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(text), ({ segment }) => /[\r\n]/.test(segment) ? "\n" : DOTS[how] || "\u2022").join("");
   };
   let masked = null, maskedAll = false;
+  const put2 = (n, v) => {
+    n.nodeValue = "";
+    n.nodeValue = v;
+  };
   const maskedText = (root = null) => {
     const top = root ?? document.documentElement, found = masked ?? [], had = new Set(found.map((m) => m.node));
     if (maskedAll || !top) return found;
@@ -131,14 +135,14 @@ function installPageRuntime() {
     if (!masked) {
       masked = found;
       queueMicrotask(() => {
-        for (const m of found) m.node.nodeValue = m.secret;
+        for (const m of found) put2(m.node, m.secret);
         masked = null;
         maskedAll = false;
       });
     }
     for (const m of fresh) {
       found.push(m);
-      m.node.nodeValue = m.drawn;
+      put2(m.node, m.drawn);
     }
     if (!root) maskedAll = true;
     return found;
@@ -1425,6 +1429,7 @@ function walkCapture(input) {
     const approximated = [
       ...edges.some((s) => get(`border-${s}-style`) !== "solid") ? ["border-style"] : [],
       ...new Set(edges.map((s) => get(`border-${s}-color`))).size > 1 ? ["border-colors"] : [],
+      ...tag === "textarea" && parseFloat(get("text-indent")) !== 0 ? ["text-indent"] : [],
       ...tag === "fieldset" && edges.length && Array.from(e.children).some((c) => c.tagName.toLowerCase() === "legend" && c.getClientRects().length > 0) ? ["fieldset-legend"] : []
     ];
     const z = parseInt(get("z-index"), 10);
@@ -6673,7 +6678,6 @@ function captureSpec(doc) {
     if (el.image) fills.push(imagePaint(el.image, at2));
     if (fills.length) n.fills = fills;
     if (el.border && !shot) {
-      for (const a of el.approximated ?? []) approx(a, at2);
       const w = el.drawn?.width;
       const [t, r, b, l] = w === void 0 ? el.border.widths : [w, w, w, w];
       const color = hexOf(el.drawn ? el.drawn.color : el.border.color);
@@ -6693,6 +6697,7 @@ function captureSpec(doc) {
     if (el.opacity < 1) n.opacity = r2(Math.max(0, el.opacity));
     if (el.clip) n.clip = true;
     for (const d of el.dropped) drop(d, at2);
+    for (const a of el.approximated ?? []) approx(a, at2);
   };
   const layoutOf = (el, at2, notes) => {
     const flex = /^(inline-)?flex$/.test(el.display);
@@ -8691,7 +8696,7 @@ async function captureWidth(browser, width, o) {
       const border = borderOf(s);
       const look = border ? drawn.get(e.path) : void 0;
       const dropped = e.dropped.filter((d) => !(d === "shadow" && border !== null && border.from === "box-shadow"));
-      const approximated = (e.approximated ?? []).filter((a) => border !== null && border.from === "border" && !(look?.width !== void 0 && a !== "fieldset-legend"));
+      const approximated = (e.approximated ?? []).filter((a) => /^border-/.test(a) ? border !== null && border.from === "border" && look?.width === void 0 : a !== "fieldset-legend" || border !== null);
       const el = {
         kind: "el",
         path: e.path,

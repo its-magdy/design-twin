@@ -570,7 +570,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const look = border ? drawn.get(e.path) : undefined;
       const dropped = e.dropped.filter((d) => !(d === "shadow" && border !== null && border.from === "box-shadow"));
       // (an untouched control's border is even, whatever its style says)
-      const approximated = (e.approximated ?? []).filter((a) => border !== null && border.from === "border" && !(look?.width !== undefined && a !== "fieldset-legend"));
+      const approximated = (e.approximated ?? []).filter((a) => (/^border-/.test(a) ? border !== null && border.from === "border" && look?.width === undefined : a !== "fieldset-legend" || border !== null));
       const el: CapEl = {
         kind: "el", path: e.path, tag: e.tag, name: e.name, rect: e.rect,
         display: e.display, position: e.position, zIndex: e.zIndex,

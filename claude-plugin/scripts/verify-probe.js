@@ -2000,6 +2000,10 @@ function installPageRuntime() {
     return Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(text), ({ segment }) => /[\r\n]/.test(segment) ? "\n" : DOTS[how] || "\u2022").join("");
   };
   let masked = null, maskedAll = false;
+  const put = (n, v) => {
+    n.nodeValue = "";
+    n.nodeValue = v;
+  };
   const maskedText = (root = null) => {
     const top = root ?? document.documentElement, found = masked ?? [], had = new Set(found.map((m) => m.node));
     if (maskedAll || !top) return found;
@@ -2036,14 +2040,14 @@ function installPageRuntime() {
     if (!masked) {
       masked = found;
       queueMicrotask(() => {
-        for (const m of found) m.node.nodeValue = m.secret;
+        for (const m of found) put(m.node, m.secret);
         masked = null;
         maskedAll = false;
       });
     }
     for (const m of fresh) {
       found.push(m);
-      m.node.nodeValue = m.drawn;
+      put(m.node, m.drawn);
     }
     if (!root) maskedAll = true;
     return found;

@@ -162,7 +162,7 @@ export interface CapEl {
   /** what cannot be written on it (`shadow`, `gradient`, `pseudo-element`, `transform`, `filter`, `inline-paint`, `image`,
    *  `list-marker`, `button-label`, `select-arrow`, `resize-handle`) */
   dropped: string[];
-  /** what is written otherwise than it is drawn (`border-style`, `border-colors`, `fieldset-legend`) */
+  /** what is written otherwise than it is drawn (`border-style`, `border-colors`, `fieldset-legend`, `text-indent`) */
   approximated?: string[];
   /** the Figma component it renders as (the component map read in the write direction: code-usage.ts figmaUsageOf): an
    *  instance at its place, with these property values; its children are not captured */
@@ -459,7 +459,6 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.image) fills.push(imagePaint(el.image, at));
     if (fills.length) n.fills = fills;
     if (el.border && !shot) {
-      for (const a of el.approximated ?? []) approx(a, at);
       const w = el.drawn?.width;
       const [t, r, b, l] = w === undefined ? el.border.widths : [w, w, w, w];
       const color = hexOf(el.drawn ? el.drawn.color : el.border.color);
@@ -479,6 +478,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (el.opacity < 1) n.opacity = r2(Math.max(0, el.opacity));
     if (el.clip) n.clip = true;
     for (const d of el.dropped) drop(d, at);
+    for (const a of el.approximated ?? []) approx(a, at);
   };
 
   /** The auto-layout an element gets (null: none), its children in the order Figma lays them out, and any note. */

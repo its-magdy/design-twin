@@ -125,7 +125,7 @@ export interface WalkEl {
    *  the paint of an inline child in the text, a list marker that is a picture or a counter style unknown here) */
   dropped: string[];
   /** what is written otherwise than it is drawn: a border of another style than solid (`border-style`), sides in several colours
-   *  (`border-colors`), a <fieldset> whose border makes room for its <legend> (`fieldset-legend`) */
+   *  (`border-colors`), a <fieldset> whose border makes room for its <legend> (`fieldset-legend`), a <textarea> whose first line is indented (`text-indent`) */
   approximated?: string[];
   /** the code component this element renders, when the component map names it (WalkInput.components): its name as it
    *  matched ("Export" or "module#Export"), its props as rendered (strings, numbers, booleans; a string `children`), and
@@ -804,6 +804,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const edges = ["top", "right", "bottom", "left"].filter((s) => parseFloat(get(`border-${s}-width`)) > 0 && !/^(none|hidden)$/.test(get(`border-${s}-style`)) && !transparent(get(`border-${s}-color`)));
     const approximated = [
       ...(edges.some((s) => get(`border-${s}-style`) !== "solid") ? ["border-style"] : []), ...(new Set(edges.map((s) => get(`border-${s}-color`))).size > 1 ? ["border-colors"] : []),
+      ...(tag === "textarea" && parseFloat(get("text-indent")) !== 0 ? ["text-indent"] : []),
       ...(tag === "fieldset" && edges.length && Array.from(e.children).some((c) => c.tagName.toLowerCase() === "legend" && c.getClientRects().length > 0) ? ["fieldset-legend"] : []),
     ];
     const z = parseInt(get("z-index"), 10);
