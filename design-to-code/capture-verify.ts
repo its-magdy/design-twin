@@ -179,13 +179,15 @@ export function placedAsWritten(specs: readonly VerifySpec[], nodes: readonly Me
 }
 
 /** …with the x of the texts Figma's rounding moves (`rows`) as it would be with the widths the page has: less what each of the others is wider in the file, up to
- *  the px that rounding adds. `specs` is not changed. */
+ *  the px that rounding adds. One the page has where the file has it stays there: no text is off because of it. `specs` is not changed. */
 export function unrounded(specs: readonly VerifySpec[], nodes: readonly MeasuredNode[], rows: readonly RoundedRow[]): VerifySpec[] {
   const wide = new Map(nodes.map((n) => [n.nodeId, n.styles?.textBox?.w])), by = new Map(rows.map((r) => [r.nodeId, r.by]));
+  const at = new Map(nodes.map((n) => { const t = n.styles?.textBox; return [n.nodeId, [t?.x, t?.ink?.x].filter((x) => typeof x === "number")]; }));
   const more = (nodeId: string, w: number): number => { const own = wide.get(nodeId); return typeof own === "number" && w > own && w - own < 2 ? Math.min(1, w - own) : 0; };
   return specs.map((s) => {
     const off = (by.get(s.nodeId) ?? []).reduce((sum, b) => sum + more(b.nodeId, b.w) * b.part, 0);
-    return off && typeof s.x === "number" ? { ...s, x: Math.round((s.x - off) * 100) / 100 } : s;
+    const x = s.x;
+    return !off || typeof x !== "number" || at.get(s.nodeId)?.some((have) => Math.abs(have - x) <= 0.5) ? s : { ...s, x: Math.round((x - off) * 100) / 100 };
   });
 }
 
@@ -225,11 +227,12 @@ const KIND_TYPES: Record<PageMapNode["kind"], readonly string[]> = { frame: ["FR
 const countIr = (n: IrNode): number => 1 + (n.children || []).reduce((s, c) => s + countIr(c), 0);
 const countMap = (n: PageMapNode): number => 1 + (n.children || []).reduce((s, c) => s + countMap(c), 0);
 
-/** The texts of the written screen that the rounding of others moves. (Not in a row that wraps: which texts are on one line is not in the file.) */
+/** The texts of the written screen that the rounding of others moves. (Not in a row that wraps: which texts are on one line is not in the file; nor
+ *  in a frame whose layout Figma only infers: nothing in it moves with what is before it.) */
 function roundedRows(root: IrNode): RoundedRow[] {
   type By = RoundedRow["by"];
   const out: RoundedRow[] = [], flow = (n: IrNode): IrNode[] => (n.children ?? []).filter((c) => !c.hidden && !c.absolute);
-  const across = (n: IrNode): boolean => n.layout?.flexDirection !== "column", fixed = (n: IrNode): boolean => n.layout?.display !== "flex" || n.layout.flexWrap === "wrap";
+  const across = (n: IrNode): boolean => n.layout?.flexDirection !== "column", fixed = (n: IrNode): boolean => n.layout?.display !== "flex" || n.layout.flexWrap === "wrap" || n.layout.inferred === true;
   /** the texts whose rounding `n` is wider by */
   const wider = (n: IrNode): By => {
     if (n.type === "TEXT") return n.autoResize === "width_and_height" && n.box && n.id ? [{ nodeId: n.id, w: n.box.w, part: 1 }] : [];

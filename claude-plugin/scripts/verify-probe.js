@@ -3464,7 +3464,7 @@ function walkCapture(input) {
       down += l.high;
       big ||= l.big;
       if (at === void 0) continue;
-      if (from === null || big || Math.abs(at - from - plain2) > strut) {
+      if (from === null || big || Math.abs(at - from - down) > strut) {
         from = at;
         plain2 = down = 0;
         big = l.big;

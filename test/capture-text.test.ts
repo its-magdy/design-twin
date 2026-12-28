@@ -203,6 +203,14 @@ async function run(browser: Browser): Promise<void> {
         }
         check(`a text that fills its column wraps again in a narrower or wider one, no word divided that fits (${bad.join("; ")})`, bad.length === 0);
       }
+      // each line that a font of the text's own size makes higher is as high in Figma, however many there are
+      {
+        const words = "run the build and then start the server so that every page is served again from the folder you made before".split(" "), code = (t: string): string => `<code style="font-family:'Courier New',monospace;font-size:1em">${t}</code>`;
+        const para = Array.from({ length: 150 }, (_, i) => (i % 4 === 2 ? code(["install", "build", "start", "config"][i % 4] ?? "") : words[i % words.length])).join(" ");
+        const page = `<!doctype html><meta charset="utf-8"><style>*{margin:0}p{position:absolute;top:20px;width:330px}</style>` + (["Verdana", "Georgia", "Times New Roman"].map((f, i) => `<p style="left:${20 + i * 360}px;font:16px/${i ? 1.6 : 1.5} '${f}'">${para}</p>`).join(""));
+        const got = await capture(page), want = await at<Letter[]>(page, LETTERS), have = await at<Letter[]>(drawn(got.spec), LETTERS), off = want.filter((l) => !have.some((o) => o.ch === l.ch && Math.abs(o.x - l.x) <= 1 && Math.abs(o.y - l.y) <= 1.5));
+        check(`a long paragraph with code of its own size keeps its lines' places to the last (${off.length} of ${want.length} off: ${off.slice(0, 3).map((l) => `'${l.ch}' at ${l.x.toFixed(1)},${l.y.toFixed(1)}`).join("; ")})`, want.length > 1500 && off.length === 0);
+      }
       // the longer the line and the bigger its letters, the more Figma can need
       {
         const page = `<!doctype html><meta charset="utf-8"><style>*{margin:0}body{font:16px/20px Arial}.b{font:64px/70px Arial}div{display:flex;flex-direction:column}</style>` +

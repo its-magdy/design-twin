@@ -1461,7 +1461,7 @@ function walkCapture(input) {
       down += l.high;
       big ||= l.big;
       if (at2 === void 0) continue;
-      if (from === null || big || Math.abs(at2 - from - plain) > strut) {
+      if (from === null || big || Math.abs(at2 - from - down) > strut) {
         from = at2;
         plain = down = 0;
         big = l.big;
@@ -10175,7 +10175,7 @@ var countIr = (n) => 1 + (n.children || []).reduce((s, c) => s + countIr(c), 0);
 var countMap = (n) => 1 + (n.children || []).reduce((s, c) => s + countMap(c), 0);
 function roundedRows(root) {
   const out = [], flow = (n) => (n.children ?? []).filter((c) => !c.hidden && !c.absolute);
-  const across = (n) => n.layout?.flexDirection !== "column", fixed = (n) => n.layout?.display !== "flex" || n.layout.flexWrap === "wrap";
+  const across = (n) => n.layout?.flexDirection !== "column", fixed = (n) => n.layout?.display !== "flex" || n.layout.flexWrap === "wrap" || n.layout.inferred === true;
   const wider = (n) => {
     if (n.type === "TEXT") return n.autoResize === "width_and_height" && n.box && n.id ? [{ nodeId: n.id, w: n.box.w, part: 1 }] : [];
     if (n.widthMode !== "hug" || fixed(n)) return [];

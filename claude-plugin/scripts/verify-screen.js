@@ -5942,13 +5942,18 @@ function placedAsWritten(specs, nodes, rows) {
 }
 function unrounded(specs, nodes, rows) {
   const wide = new Map(nodes.map((n) => [n.nodeId, n.styles?.textBox?.w])), by = new Map(rows.map((r) => [r.nodeId, r.by]));
+  const at = new Map(nodes.map((n) => {
+    const t = n.styles?.textBox;
+    return [n.nodeId, [t?.x, t?.ink?.x].filter((x) => typeof x === "number")];
+  }));
   const more = (nodeId, w) => {
     const own = wide.get(nodeId);
     return typeof own === "number" && w > own && w - own < 2 ? Math.min(1, w - own) : 0;
   };
   return specs.map((s) => {
     const off = (by.get(s.nodeId) ?? []).reduce((sum, b) => sum + more(b.nodeId, b.w) * b.part, 0);
-    return off && typeof s.x === "number" ? { ...s, x: Math.round((s.x - off) * 100) / 100 } : s;
+    const x = s.x;
+    return !off || typeof x !== "number" || at.get(s.nodeId)?.some((have) => Math.abs(have - x) <= 0.5) ? s : { ...s, x: Math.round((x - off) * 100) / 100 };
   });
 }
 function isDrawnButton(v) {
@@ -9011,6 +9016,12 @@ function compareParts(cx, n, want, sameWords) {
     if (sameWords) notSeen("this text's words could not be laid on the page's, so the styles of its parts are not compared \u2014 check them by eye");
     return;
   }
+  const ends = /* @__PURE__ */ new Set(), words = unjoined(String(spec.text ?? "")).trim().split(/\s+/);
+  let upTo = 0;
+  words.forEach((word, i) => {
+    upTo += Array.from(word.toLowerCase()).length;
+    if (i === words.length - 1 || got.spaces?.length === words.length - 1 && got.spaces[i] === null && upTo + i < 2e3) ends.add(upTo - 1);
+  });
   const told = /* @__PURE__ */ new Set();
   a.forEach((x, k) => {
     const w = want[x.i], h = have[b[k]?.i ?? -1];
@@ -9041,7 +9052,7 @@ function compareParts(cx, n, want, sameWords) {
     if (!signs && (!first || want.length > 1)) one("font-weight", w.weight, h.weight, w.weight === h.weight, "medium");
     if (!first) {
       const spacing = (w.letterSpacing ?? 0) - (h.letterSpacing ?? 0);
-      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs(spacing) <= TOLERANCE.letterSpacing || /^[-\u2010\u2013/]$/.test(w.text) && spacing < 0 && spacing >= -1.05, "medium");
+      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs(spacing) <= TOLERANCE.letterSpacing || spacing > 0 && ends.has(k) && a[k + 1]?.i !== x.i || /^[-\u2010\u2013/]$/.test(w.text) && spacing < 0 && spacing >= -1.05, "medium");
       if (h.lineHeight !== void 0) one("line-height", w.lineHeight, h.lineHeight, Math.abs((w.lineHeight ?? 0) - h.lineHeight) <= TOLERANCE.lineHeight, "medium");
       one("text case", w.case ?? "", h.case ?? "", (w.case ?? "") === (h.case ?? ""), "medium");
     }

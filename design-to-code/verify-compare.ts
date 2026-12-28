@@ -1692,6 +1692,11 @@ function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sam
     if (sameWords) notSeen("this text's words could not be laid on the page's, so the styles of its parts are not compared \u2014 check them by eye");
     return; // (other words: that is the difference)
   }
+  // (the last letter of a line on the page: Figma draws no room after it, and the capture may keep the word off the line above with it.
+  // The page's spaces are measured in the first 2000 characters only)
+  const ends = new Set<number>(), words = unjoined(String(spec.text ?? "")).trim().split(/\s+/);
+  let upTo = 0;
+  words.forEach((word, i) => { upTo += Array.from(word.toLowerCase()).length; if (i === words.length - 1 || (got.spaces?.length === words.length - 1 && got.spaces[i] === null && upTo + i < 2000)) ends.add(upTo - 1); });
   const told = new Set<string>();
   a.forEach((x, k) => {
     const w = want[x.i], h = have[b[k]?.i ?? -1];
@@ -1727,7 +1732,7 @@ function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sam
     if (!first) {
       // (a line that fills its box is up to a pixel narrower at the - or / before it)
       const spacing = (w.letterSpacing ?? 0) - (h.letterSpacing ?? 0);
-      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs(spacing) <= TOLERANCE.letterSpacing || (/^[-\u2010\u2013/]$/.test(w.text) && spacing < 0 && spacing >= -1.05), "medium");
+      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs(spacing) <= TOLERANCE.letterSpacing || (spacing > 0 && ends.has(k) && a[k + 1]?.i !== x.i) || (/^[-\u2010\u2013/]$/.test(w.text) && spacing < 0 && spacing >= -1.05), "medium");
       if (h.lineHeight !== undefined) one("line-height", w.lineHeight, h.lineHeight, Math.abs((w.lineHeight ?? 0) - h.lineHeight) <= TOLERANCE.lineHeight, "medium");
       one("text case", w.case ?? "", h.case ?? "", (w.case ?? "") === (h.case ?? ""), "medium");
     }

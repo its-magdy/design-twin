@@ -844,7 +844,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       big ||= l.big;
       if (at === undefined) continue;
       // (nor a line that turns up elsewhere, in the next column)
-      if (from === null || big || Math.abs(at - from - plain) > strut) { from = at; plain = down = 0; big = l.big; continue; }
+      if (from === null || big || Math.abs(at - from - down) > strut) { from = at; plain = down = 0; big = l.big; continue; }
       most = Math.max(most, Math.abs(at - from - plain));
       const by = at - from - down;
       if (by >= 0.75) { l.needs = r2(l.high + by); down += by; }

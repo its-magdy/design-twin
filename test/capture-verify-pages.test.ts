@@ -41,7 +41,7 @@ const SECRET = "Quokka Zanzibar", MASK = "-webkit-text-security:disc", DOTS = "\
 /** the width of the ink Figma gave these (read live; Arial, 16 px), by how they start */
 const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75, "Run bun install": 155.19,
   // (the page's own widths, less a px or two of side bearings: several lines)
-  "Words set far apart": 571, "An indented line": 591, "Some words before it": 181.5, "First letters are": 200.5, "Lines that start": 165, "etters this big": 142, "Zoomed words": 278.5, "New plan": 65.5, "Name\nset in": 63.5, "Columned words": 119, "one of the two": 129.5, "Marked words": 145.5, "One line\n": 131.5, "Covered words": 182, [`${DOTS} and`]: 174.5, [`${HEB} ${DOTS}`]: 168.5, [HEB]: 33.5,
+  "Words set far apart": 571, "An indented line": 591, "Some words before it": 181.5, "First letters are": 200.5, "Lines that start": 165, "etters this big": 142, "Zoomed words": 278.5, "New plan": 65.5, "Name\nset in": 63.5, "Columned words": 119, "one of the two": 129.5, "Marked words": 145.5, "Words that a marker": 144.77, "One line\n": 131.5, "Covered words": 182, [`${DOTS} and`]: 174.5, [`${HEB} ${DOTS}`]: 168.5, [HEB]: 33.5,
   // (wrapped by a float: the widest line, less its side bearings)
   "Words that go on over": 215, "then below it": 293, "$12 /month": 111,
   "Then run install": 297,
@@ -53,6 +53,8 @@ const cases: Record<string, Case> = {
   links: { body: `<nav style="display:flex;gap:16px"><a href="#a">Home</a><a href="#b">About us</a></nav><p>Read <a href="#d">the full guide</a> before you start, or <a href="#e">ask us</a></p><h2>Heading <em>two</em></h2>` },
   words: { body: `<h2>Placeholder</h2><p>Placeholder copy</p><p>Set a <b>placeholder</b> here</p><button style="border:0;background:#eeeeee;font:14px/20px Arial">Clear placeholder</button>` },
   lists: { body: `<ul><li>First item</li><li>Second <b>bold</b> item</li><li>Fruit<ul><li>Apple</li></ul></li></ul><ol><li>One</li><li>Two</li></ol>` },
+  bullets: { body: `<ul style="margin:0;padding-left:24px;width:200px">${["A short line", "With <b>bold</b> in it", "Another of them", "And one more", "The last but one", "This is the last"].map((t) => `<li>${t}</li>`).join("")}</ul>` },
+  cloned: { css: "p{font:16px/20px Arial;width:160px}mark{padding:0 6px;-webkit-box-decoration-break:clone;box-decoration-break:clone}", body: `<p><mark>Words that a marker goes over, line by line</mark></p>` },
   divided: { body: `<div>Words beside a block<div style="background:#f3f4f6;padding:8px">The block</div>and <b>words</b> after it</div><p>${ICON} Icon in the line</p><p>Words with <span style="display:inline-block;background:#fee2e2;padding:0 6px">a badge</span> inside</p><button style="padding:8px 16px;background:#e5e7eb;border:0;font:14px/20px Arial">Save <b>all</b></button>` },
   images: { body: `<img src="${PNG}" width="120" height="120" alt=""><p>Below a picture</p>${ICON}<a href="#" style="background:#111827;color:#ffffff;padding:4px 8px"><img src="${PNG}" width="16" height="16" alt=""> Boxed link</a><div style="box-shadow:0 4px 12px rgba(0,0,0,.3);background:#ffffff">Shadowed</div><div style="transform:rotate(3deg);background:#fee2e2;width:100px">Turned</div>` },
   hidden: { css: ".sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}", body: `<p>Read more<span class="sr"> about the plan</span></p><p>Shown <span style="display:none">not shown</span> words</p>` },
@@ -183,6 +185,11 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
     return out;
   };
   const root = node(spec, { x: 0, y: 0 });
+  // (Figma infers a layout for a frame that has none, and a text that hugs is a whole number of px wide)
+  for (const list of walk(root).filter((r) => /^(ul|ol|p)$/.test(r.name) && r.type === "FRAME" && !r.layout && (r.children?.length ?? 0) > 1)) {
+    list.layout = { display: "flex", flexDirection: "row", inferred: true };
+    for (const c of list.children ?? []) if (c.autoResize === "width_and_height" && c.box) c.box.w = Math.ceil(c.box.w);
+  }
   // (a row of texts, each a whole number of px wide, and where their ink is)
   for (const row of walk(root).filter((r) => r.name === "nav")) {
     const kids = row.children ?? [], gap = Number(row.layout?.gap ?? 0), by = row.layout?.justifyContent;
@@ -306,6 +313,10 @@ async function e2e(): Promise<void> {
     ["a paragraph about a placeholder with other words", "words", "words", (a) => { text(a, "Placeholder copy").text = "Placeholder text"; }, /^text$/, "Placeholder text"],
     ["…in another colour", "words", "words", (a) => { const n = text(a, "Placeholder copy"); n.fills = [{ type: "solid", color: "#ff0000" }]; if (n.font) n.font.color = "#ff0000"; }, /^color$/, "Placeholder copy"],
     ["another list marker", "lists", "lists", (a) => { text(a, "\u2022").text = "\u2013"; }, /^text$/, "\u2013"],
+    ["an item of a list moved right in the file", "bullets", "bullets", (a) => { const n = text(a, "This is the last"); if (n.box) n.box.x = (n.box.x ?? 0) + 3; }, /^x /, "This is the last"],
+    ["…left, no more than the widths of those before it add up to", "bullets", "bullets", (a) => { const n = text(a, "This is the last"); if (n.box) n.box.x = (n.box.x ?? 0) - 3; }, /^x /, "This is the last"],
+    ["a space in padded words that the page has not", "cloned", "cloned", (a) => { const n = starts(a, "Words that a marker"), at = n.runs?.[0]; if (!at?.font) throw new Error("no parts"); n.runs?.splice(0, 1, { text: "Words", font: { ...at.font } }, { text: " ", font: { ...at.font, letterSpacing: { unit: "px", value: 6 } } }, { text: at.text.slice(6), font: { ...at.font } }); }, /^space after 'Words'$/],
+    ["…after a letter in the middle of a line", "cloned", "cloned", (a) => { const n = starts(a, "Words that a marker"), at = n.runs?.[0]; if (!at?.font) throw new Error("no parts"); n.runs?.splice(0, 1, { text: "Word", font: { ...at.font } }, { text: "s", font: { ...at.font, letterSpacing: { unit: "px", value: 6 } } }, { text: at.text.slice(5), font: { ...at.font } }); }, /^letter-spacing of 's'$/],
     ["another number in a list", "lists", "lists", (a) => { text(a, "2.").text = "3."; }, /^text$/, "3."],
     ["text beside a block with other words", "divided", "divided", (a) => { text(a, "Words beside a block").text = "Words beside a wall"; }, /^text$/, "Words beside a wall"],
     ["…of another colour", "divided", "divided", (a) => { const n = text(a, "Words beside a block"); n.fills = [{ type: "solid", color: "#ff0000" }]; if (n.font) n.font.color = "#ff0000"; }, /^color$/, "Words beside a block"],
@@ -375,6 +386,8 @@ async function e2e(): Promise<void> {
   const leaked = new RegExp(SECRET.split(" ").join("|"), "i"), files = fs.readdirSync(path.join(project, "design"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name));
   const leaks = [...files.filter((f) => leaked.test(f) || leaked.test(fs.readFileSync(f, "utf8"))), ...[...caps, ...results.map((c) => c.run)].flatMap((r) => (leaked.test(r.stdout + r.stderr) ? ["(printed)"] : []))];
   check(`a text the page masks is written and compared as its dots, and its words are in none of ${files.length} files (${leaks.slice(0, 5).join(", ")})`, leaks.length === 0 && files.some((f) => f.endsWith("masked@1280.json") && fs.readFileSync(f, "utf8").includes(DOTS)));
+  const cloned = results[right.indexOf("cloned")], kept = (cloned ? walk(cloned.root) : []).find((x) => x.text?.startsWith("Words that a marker"));
+  check(`the word a marker's padding keeps off a line has that room after it, at the end of the text (${JSON.stringify(kept?.runs?.slice(-1))})`, kept?.runs?.at(-1)?.text === "e\u2060" && kept.runs.at(-1)?.font?.letterSpacing?.value === 6);
   right.forEach((n, i) => { const c = results[i]; if (c) check(`${n}: written as captured, it passes (${told(c)})`, c.run.status === 0 && c.report?.verdict === "pass" && /^PASS /m.test(c.run.stdout)); });
   wrong.forEach(([what, , , , field, words], i) => {
     const c = results[right.length + i];

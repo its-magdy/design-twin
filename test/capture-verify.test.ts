@@ -60,6 +60,10 @@ console.log("what Figma's whole-px widths move along a row:");
   };
   const want = { start: "0 0.6 1.2 0", end: "-1.8 -1.2 -0.6 0", centre: "-0.9 -0.3 0.3 0", spread: "0 -0.3 -0.6 0", hug: "0 0.6 1.2 0", fill: "0 0.6 -0.6 0", framed: "0 0.6 1.2 0", wraps: "0 0 0 0", column: "0 0 0 0", other: "0 0 0 0" };
   check(`a text is expected where the page's own widths put it, by what the row does with its room, and no other difference is taken off (${JSON.stringify(got)})`, same(got, want));
+  const bullets = three().flatMap((t, i): IrNode[] => [{ ...text(`${t.id}0`, 7), x: 6, y: i * 20 }, { ...t, x: 24, y: i * 20 }]);
+  check("a frame whose layout Figma only infers (a list) moves no text", tagsFor(row({ inferred: true }, bullets), { kind: "frame", path: null }).rounded.length === 0 && tagsFor(row({}, bullets), { kind: "frame", path: null }).rounded.length > 0);
+  const [there] = unrounded([{ nodeId: "c", name: "c", type: "TEXT", x: 124 }], [...nodes.slice(0, 2), { nodeId: "c", styles: { textBox: { x: 124.3, w: 60 } } }], tagsFor(row({}, three()), { kind: "frame", path: null }).rounded);
+  check(`a text where the file has it is not expected elsewhere (${there?.x})`, there?.x === 124);
 }
 
 console.log("the converter's page paths:");
