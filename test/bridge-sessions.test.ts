@@ -3,92 +3,24 @@
 // open file is reachable from every session, no command fails because another one is running, and nothing goes to a file
 // nobody named (#489, #314).
 //   bun test/bridge-sessions.test.ts
-// Real bridges (server-core), real daemon sockets and the real plugin handshake, in process: each "process" is a bridge
-// holder of its own. Nothing here comes near ports 8787-8789 or a real session's socket: the three ports are mapped to
-// free ones, and TMPDIR and the config folder are private. The last part drives real dtwin and MCP processes.
+// The rig is bridge-procs.ts: real bridges, sockets and handshakes, each "process" a bridge holder, off the real ports.
+// The last part drives real dtwin and MCP processes, whose bridges bind free ports. Which file a request reaches when
+// bridges are lost or silent is bridge-files.test.ts's.
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { check, report } from "./assert.ts";
+import { at, BASE, errOf, fileOf, files, fresh, open, plugins, posix, proc, servers, setTmp, TOKEN, until } from "./bridge-procs.ts";
 import { bridgeEnv, dtwin, DTWIN, startChild, startMcp } from "./children.ts";
-import { HANG, fakePlugin, type FakePlugin, type Handlers } from "./fake-plugin.ts";
+import { HANG, fakePlugin, type FakePlugin } from "./fake-plugin.ts";
 import { malformed } from "./fixtures.ts";
 import { settingsAt } from "./bridge-settings.ts";
-import { bridgeHolder, daemonSide, type Holder, type Lifetime } from "../bridge/src/bridge-holder.ts";
-import type { BridgeSettings } from "../bridge/src/settings.ts";
+import { daemonSide } from "../bridge/src/bridge-holder.ts";
 import type { WriteReply } from "../bridge/src/commands.ts";
 import * as daemon from "../bridge/src/daemon.ts";
-import { createBridge } from "../bridge/src/server-core.ts";
-import { createRoute, servedBridge, type Route } from "../bridge/src/route.ts";
-import { portHolder } from "../bridge/src/port-probe.ts";
 import { SETTLE_MS } from "../bridge/src/timeouts.ts";
 import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
-
-const posix = process.platform !== "win32";
-const TOKEN = "bridge-sessions-test-token";
-const BASE = fs.mkdtempSync(path.join(posix ? "/tmp" : os.tmpdir(), "dt-bs-")); // short: a socket path has a limit
-const setTmp = (dir: string): void => { fs.mkdirSync(dir, { recursive: true }); for (const k of ["TMPDIR", "TEMP", "TMP"]) process.env[k] = dir; };
-setTmp(path.join(BASE, "t"));
-delete process.env.XDG_RUNTIME_DIR;
-delete process.env.FIGMA_BRIDGE_TOKEN_FILE;
-process.env.DESIGNTWIN_CONFIG_DIR = path.join(BASE, "config");
-process.env.FIGMA_BRIDGE_TOKEN = TOKEN;
-process.env.DT_TEST_PEERS = "1";
-
-const freePort = (): Promise<number> => new Promise((r) => {
-  const s = net.createServer().listen(0, "127.0.0.1", () => { const a = s.address(); s.close(() => r(typeof a === "object" && a ? a.port : 0)); });
-});
-let real = new Map<number, number>();
-const at = (port: number): number => real.get(port) ?? 0;
-const all: Holder[] = [];
-const plugins: FakePlugin[] = [];
-const servers: Array<{ stop(): unknown }> = [];
-/** Everything of the last case let go, and three ports nobody has used. */
-async function fresh(): Promise<void> {
-  for (const p of plugins.splice(0)) p.stop();
-  for (const h of all.splice(0)) h.release();
-  for (const s of servers.splice(0)) s.stop();
-  await sleep(30);
-  real = new Map([[8787, await freePort()], [8788, await freePort()], [8789, await freePort()]]);
-}
-
-interface Proc { h: Holder; logs: string[]; route: Route }
-/** One "process": a holder with the real factory and socket. `socketMs`: how long after its port its socket comes up. */
-function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; settings?: Partial<BridgeSettings>; settleMs?: number; shareWaitMs?: number } = {}): Proc {
-  const logs: string[] = [];
-  const base = settingsAt(port);
-  const h = bridgeHolder(lifetime, {
-    settings: { ...base, peers: [8787, 8788, 8789].filter((p) => p !== port), ...o.settings },
-    createBridge: (s, opts) => createBridge(s, { ...opts, bindPort: at(s.port), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}) }),
-    daemon(s, look) {
-      const d = daemonSide(s, look);
-      return { ...d, async serve(b, so) { await sleep(o.socketMs ?? 0); return d.serve(b, { ...so, signals: false }); } };
-    },
-    portHolder: (p, ms) => portHolder(at(p), ms),
-    ...(o.shareWaitMs !== undefined ? { shareWaitMs: o.shareWaitMs } : {}),
-    log: (m) => logs.push(m),
-  });
-  all.push(h);
-  const oneShot = lifetime === "one-shot";
-  let up: ReturnType<Holder["upstream"]> | null = null;
-  return { h, logs, route: createRoute(() => (oneShot ? (up ??= h.upstream()) : h.upstream()), { connectWaitMs: oneShot ? 8000 : 0, oneShot, namedWaitMs: 4000 }) };
-}
-function open(port: number, file: string, o: { on?: Handlers; token?: string; redialMs?: number; key?: string } = {}): FakePlugin {
-  const p = fakePlugin(at(port), {
-    token: o.token ?? TOKEN, hello: { instanceId: "i-" + file, file, page: "Home", pluginVersion: BRIDGE_VERSION, ...(o.key ? { fileKey: o.key } : {}) },
-    on: { ping: () => ({ pong: true, page: "Home", file }), ...o.on },
-    ...(o.redialMs ? { redial: { everyMs: o.redialMs } } : {}),
-  });
-  plugins.push(p);
-  return p;
-}
-const errOf = async (p: Promise<unknown>): Promise<string> => { try { await p; return ""; } catch (e) { return e instanceof Error ? e.message : String(e); } };
-/** The file that answers a ping, or the error: a check then fails by name instead of ending the suite. */
-const fileOf = (p: Proc, target?: string): Promise<string | null> => p.route.request("ping", {}, target === undefined ? {} : { target }).then((r) => r.reply.file, (e: unknown) => String(e));
-const files = async (p: Proc): Promise<string> => (await p.route.listClients()).map((r) => r.file).sort().join(",");
-const until = async (fn: () => boolean, ms = 5000): Promise<boolean> => { for (const t0 = performance.now(); performance.now() - t0 < ms; await sleep(10)) if (fn()) return true; return fn(); };
 
 // The suite reports its own failures; nothing awaits the IIFE.
 void (async () => {
@@ -177,7 +109,7 @@ void (async () => {
     const rows = await a.route.listClients();
     const idOf = (f: string): string => rows.find((r) => r.file === f)?.connId ?? "?";
     check("…each under an id of its own, which reaches that file from either session",
-      idOf("Alpha") === "c1" && idOf("Alpha") !== idOf("Beta") && await fileOf(b, idOf("Alpha")) === "Alpha" && await fileOf(a, idOf("Beta")) === "Beta");
+      idOf("Alpha") !== idOf("Beta") && await fileOf(b, idOf("Alpha")) === "Alpha" && await fileOf(a, idOf("Beta")) === "Beta");
     const info = await a.route.connectionInfo(idOf("Beta"));
     check("whoami describes the connection of the file that answered", info.connection?.connId === idOf("Beta") && info.owner.kind === "daemon" && info.connection.clientsConnected === 2);
     check("a name nobody has is refused with every file listed", /no connected Figma file matches 'Gamma'[\s\S]*"Alpha"[\s\S]*"Beta"/.test(await errOf(a.route.request("ping", {}, { target: "Gamma" }))));
@@ -222,25 +154,6 @@ void (async () => {
     check("a command joins the bridge that has the files, whatever its own port, and opens none", await fileOf(c) === "Beta" && c.h.held().kind === "daemon");
     const other = proc("session", 8789, { settings: { token: { ok: true, resolved: { token: "another-token", source: "env", path: null, created: false } } } });
     check("…but not one that lets another token in: its own files could not connect there", (await other.h.upstream()).kind === "own");
-  }
-
-  console.log("\nan older bridge beside a newer one:");
-  {
-    await fresh();
-    // What 0.3.x answers: no holder, token or settle in the status, and ids that start at c1 on every port.
-    const s = { ...settingsAt(8790), port: 8790 };
-    const old = createBridge(s, { bindPort: at(8788), settleMs: 0 });
-    const shared = servedBridge(old);
-    const h = await daemonSide(settingsAt(8788)).serve({ port: 8788, request: shared.request, isConnected: shared.isConnected, close: shared.close, listClients: () => old.listClients(), connectionInfo: () => old.connectionInfo() }, { idleMs: 0, signals: false, log: () => {} });
-    const a = proc("session", 8787, { settleMs: 300 });
-    await a.h.upstream();
-    await open(8787, "Alpha").opened;
-    await open(8788, "Beta", { key: "KEYB" }).opened;
-    check("its files are listed and reached", await files(a) === "Alpha,Beta" && await fileOf(a, "Beta") === "Beta" && await fileOf(a, "KEYB") === "Beta");
-    check("a request that names no file is refused", /2 Figma files/.test(await errOf(a.route.request("ping", {}))));
-    check("an id both bridges gave out is refused, not guessed", /'c1' names a file on each of two bridges/.test(await errOf(a.route.request("ping", {}, { target: "c1" }))));
-    check("…and it is still running", (await daemonSide(settingsAt(8788)).status())?.daemon === true);
-    h.shutdown();
   }
 
   console.log("\na bridge that ends while others use it:");
@@ -367,8 +280,6 @@ void (async () => {
     check("dtwin serve with a session's bridge up: exit 0, saying there is nothing to start", serve.status === 0 && /Nothing to start/.test(serve.stderr) && /MCP session/.test(serve.stderr));
     const stop = await dtwin(["stop"], { cwd, env: env(8789), timeoutMs: 40_000 });
     check("dtwin stop on a port with no bridge names the ones that are up", /no daemon is running on port 8789/.test(stop.stderr) && /FIGMA_BRIDGE_PORT=8787 dtwin stop/.test(stop.stderr) && /FIGMA_BRIDGE_PORT=8788 dtwin stop/.test(stop.stderr));
-    const doctor = await dtwin(["doctor"], { cwd, env: env(8789), timeoutMs: 40_000 });
-    check("dtwin doctor on that port reports the files that are open", /Figma plugin: connected \(through the daemon\).*Alpha/.test(doctor.stdout) && /Beta/.test(doctor.stdout));
     owner.kill("SIGKILL");
     await owner.done;
     const call = second.call("figma_list_clients", {}, 20_000);

@@ -89,11 +89,23 @@ server re-resolves the owner per call, so it takes the bridge over when the owni
 A one-shot command shares its bridge for as long as it runs. When it ends, reads that other processes had in flight
 are sent again on the next bridge, and a change to a file is waited for. A process that finds the port held and no
 socket yet looks again for 3 seconds (`SHARE_WAIT_MS`), so two that start together end up on one bridge.
-**Several bridges are used as one.** Two can still run, on two of the three ports: different `FIGMA_BRIDGE_PORT` values, an
-older version. Each file is connected to one of them, so `bridge/src/all-bridges.ts` puts the files of all of them behind
-one `Upstream`, on the asking side only (it asks the other sockets for their status, which any version answers). A request
-goes to the bridge its file is on, one that names no file is refused when there are several, and the settle counts over
-all bridges. Connection ids start at another number on each port, so an id names one file.
+**Several bridges are used as one.** Two can still run, on two of the three ports: different `FIGMA_BRIDGE_PORT` values. Each file is connected to one of them, so `bridge/src/all-bridges.ts` puts the files of all of them behind
+one `Upstream`, on the asking side only (it asks the other sockets for their status). A bridge on another port is used
+only when it proves that it has the same token (`__prove` on its socket, `daemon-auth.ts` `peerProof`: an HMAC over a
+nonce, the asker's half first); the settings' own port is shared as before. A request goes to the bridge its file is on,
+one that names no file is refused when there are several, and the settle counts over all bridges.
+
+**A request goes to the file it was meant for, or is refused.** Four things hold that up:
+- Connection ids are drawn anew for every bridge (`server-core.ts` `newConnIds`), so an id never names another file.
+- `bridge/src/bridge-memory.ts` keeps what a process has seen of each bridge. The files of one that ended count as
+  missing until the same plugin instance is back, or for `LOST_FILE_MS`. An id whose connection ended is followed to the
+  same plugin instance and to nothing else.
+- While a file is missing, or a bridge is silent, has another token or is too old to prove its own, a request that could
+  mean one of those files is refused (`all-bridges.ts`). What is resolved is sent by connection id, with what the caller
+  asked for beside it (`asked`).
+- The process that holds a bridge checks requests from others against its own memory (`guardServed`), so an older command,
+  or one that has just started, is refused too.
+
 A bridge's socket is also written down beside the saved token (`bridge/src/bridge-record.ts`), for a process whose
 `TMPDIR` or `XDG_RUNTIME_DIR` differs. `writeToDisk` remains the in-session way to get files.
 Those rules live in one module, `bridge/src/bridge-holder.ts`: each front-end picks a lifetime (one-shot CLI

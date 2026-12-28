@@ -70,7 +70,7 @@ import type { PlanOf, ReadCmd, ReadPlan, ReadRefusal, ReadScope } from "./read-p
 // holder (bridge-holder.ts), which asks it for a connection FIRST and falls back to opening its own bridge — so the
 // one-shot behaviour is unchanged when no daemon is running, and no command needs to know which mode it is in.
 import * as daemon from "./daemon.ts";
-import { bridgeHolder, daemonSide, bridgesElsewhere } from "./bridge-holder.ts";
+import { bridgeHolder, daemonSide, bridgesElsewhere, elsewhereNote } from "./bridge-holder.ts";
 import { daemonAddressOf, humanMs, readSettings, tokenOverridden } from "./settings.ts";
 import type { BridgeSettings } from "./settings.ts";
 import { createRoute } from "./route.ts";
@@ -273,11 +273,11 @@ function printHygiene(r: { designSystem: { hygiene?: string[] } }): void {
   plog(`hygiene (${hygiene.length}):`);
   for (const l of firstLines(hygiene, "  - ", "the pull's hygiene.json")) console.error(l);
 }
-/** The lines that print `list` on stderr: at most 50, then how many more there are and `where` they all are (what the
+const MAX_LINES = 50;
+/** The lines that print `list` on stderr: at most MAX_LINES, then how many more there are and `where` they all are (what the
  *  command wrote, or prints as JSON). */
 function firstLines(list: readonly string[], prefix: string, where: string): string[] {
-  const max = 50;
-  return [...list.slice(0, max), ...(list.length > max ? [`… and ${list.length - max} more: all of them are in ${where}`] : [])].map((l) => prefix + l);
+  return [...list.slice(0, MAX_LINES), ...(list.length > MAX_LINES ? [`… and ${list.length - MAX_LINES} more: all of them are in ${where}`] : [])].map((l) => prefix + l);
 }
 
 // Argument parsing is plain functions the test suite drives directly: readArgs reads the flags and
@@ -410,9 +410,9 @@ function readArgs(args: string[]) {
   // scope or a read option — it is the ADDRESS, and it composes with all of them. Omit it and the
   // bridge uses the only connected file; with several connected it refuses and lists them rather than
   // guessing, so an export can never silently come from the wrong file. Accepts a connId (from
-  // --list-clients), a fileKey, or part of the file's name. The connId (c1, c2, …) is a reconnect-order
-  // LABEL for the current bridge lifetime, not a stable id across restarts — prefer the
-  // file name or fileKey in a script; connId is fine for a human picking between two files open right now.
+  // --list-clients), a fileKey, or part of the file's name. A connId is one connection's: it never means another
+  // file, but every bridge gives new ones — prefer the file name or fileKey in a script; connId is fine for a human
+  // picking between two files open right now, with `dtwin serve` up.
   const client = modifier.get("--client") || null;
   // --token-file <path>: read the bridge token from somewhere other than the stored default. A
   // MODIFIER (it changes which token every other command uses), not a command.
@@ -665,7 +665,7 @@ function formatClients(rows: unknown): string {
     const mins = Math.round((c.uptimeMs || 0) / 60000);
     // An unidentified row is a real state, not a bug: the socket is up but the plugin has not sent its
     // `hello` yet (or is an older build that never does), so say what it IS addressable by.
-    lines.push("  " + (c.connId || "?").padEnd(5) + " " + (c.file ? JSON.stringify(c.file) : "(unidentified — address it by connId)"));
+    lines.push("  " + (c.connId || "?").padEnd(11) + " " + (c.file ? JSON.stringify(c.file) : "(unidentified — address it by connId)"));
     const bits = [];
     if (c.page) bits.push("page " + JSON.stringify(c.page));
     bits.push(c.fileKey ? "fileKey " + c.fileKey : "no fileKey (private-plugin API not in effect)");
@@ -684,9 +684,8 @@ function formatClients(rows: unknown): string {
   lines.push("");
   lines.push("Address one with --client <connId | fileKey | part of the file name>, e.g. --client " +
     (first.file ? JSON.stringify(first.file.split(/\s+/)[0]) : first.connId) + ".");
-  lines.push("Note: c1/c2 are reconnect-order LABELS for this bridge's current lifetime, not stable ids —" +
-    " a restart without `dtwin serve` can hand a different file the same label next time. Prefer the" +
-    " file name or fileKey when you script this.");
+  lines.push("Note: a connId lasts as long as its connection: without `dtwin serve` every command gives new ones." +
+    " Use the file name or fileKey in the next command.");
   return lines.join("\n");
 }
 
@@ -876,7 +875,9 @@ async function stopDaemon(settings: BridgeSettings): Promise<void> {
 // A bridge on another port is not what was asked about, but may be the one that was meant.
 async function nameOthers(settings: BridgeSettings): Promise<void> {
   for (const o of await bridgesElsewhere(settings)) {
-    if (o.holder !== "one-shot") console.error(`[dtwin] another bridge is up on port ${o.port ?? "?"} (pid ${o.pid ?? "?"}) — to stop that one: FIGMA_BRIDGE_PORT=${o.port ?? "<port>"} dtwin stop`);
+    if (o.status && o.status.holder !== "one-shot") console.error(`[dtwin] another bridge is up on port ${o.port} (pid ${o.status.pid ?? "?"}) — to stop that one: FIGMA_BRIDGE_PORT=${o.port} dtwin stop`);
+    const note = elsewhereNote(o);
+    if (note) console.error("[dtwin] " + note);
   }
 }
 
@@ -1028,8 +1029,9 @@ async function openSession(parsed: ParsedArgs, settings: BridgeSettings): Promis
 // the plugin at all — the answer lives entirely in the bridge, so this works even while every
 // connected file is busy with a long export.
 async function listClientsCmd({ route, finish }: Session, json: boolean): Promise<void> {
-  const rows = await route.listClients();
-  console.log(json ? JSON.stringify({ clients: rows }, null, 2) : formatClients(rows));
+  const { clients: rows, notes } = await route.listing();
+  console.log(json ? JSON.stringify({ clients: rows, ...(notes.length ? { notes } : {}) }, null, 2) : formatClients(rows));
+  for (const n of notes) console.error("[dtwin] " + n);
   if (presence(rows).kind === "ambiguous") {
     console.error("[dtwin] " + rows.length + " files connected — commands that need a target refuse rather than guess: " + pickClient + ".");
   }
@@ -1102,7 +1104,7 @@ async function listLibrariesCmd({ send, finish }: Session, json: boolean, listTi
   const { reply: r } = await send("listLibraries", {}, listTimeoutMs);
   // Plugin-side warnings first, on stderr, so they survive a `| less` of stdout and can never be
   // mistaken for part of the table.
-  for (const w of r.warnings) console.error("[dtwin] warn  " + w);
+  for (const l of firstLines(r.warnings, "[dtwin] warn  ", "`warnings` of " + (json ? "the JSON" : "`dtwin list libraries --json`"))) console.error(l);
   console.log(json ? JSON.stringify(r, null, 2) : formatLibraries(r));
   console.error("[dtwin] next: dtwin --list   then   --page <id>   (pull only the pages you need)");
   finish(); // see the close()-not-exit note below
@@ -1154,7 +1156,8 @@ async function screenshotCmd({ read, doneLine, finish }: Session, plan: PlanOf<"
   console.error("[dtwin] plugin connected — rendering a reference screenshot…");
   const run = await read(plan);
   const r = run.reply;
-  for (const w of r.manifest.warnings) console.error("[dtwin] warn  " + w);
+  const { warnings } = r.manifest;
+  for (const l of firstLines(warnings, "[dtwin] warn  ", "`warnings` of the JSON")) console.error(l);
   // Print the path writeScreenshot actually wrote, not the plugin's own relative `reference`
   // string: those can disagree, and a printed path that
   // finds nothing is worse than no path at all.
@@ -1168,6 +1171,8 @@ async function screenshotCmd({ read, doneLine, finish }: Session, plan: PlanOf<"
     id: r.id, name: r.name, type: r.type,
     ...ifDefined("w", r.w), ...ifDefined("h", r.h), ...ifDefined("scale", r.scale), ...ifDefined("png", shot.png),
     reference: ref,
+    // Nothing on disk has them.
+    ...(warnings.length > MAX_LINES ? { warnings } : {}),
   }, null, 2));
   console.error(`[dtwin] wrote ${path.join(outDir, ref)} — ${r.name} (${r.type}).`);
   for (const l of doneLine()) console.error("[dtwin] " + l);

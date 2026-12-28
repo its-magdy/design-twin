@@ -659,7 +659,7 @@ let nextPort = 8797;
 // `clock`: the clock the bridge's pending requests run on (a fake one steps their budgets and stall checks by hand).
 async function connectedBridge(on: Handlers = {}, clock?: Clock) {
   const port = nextPort++;
-  const bridge = core.createBridge(settingsAt(port), { settleMs: 0, ...ifDefined("clock", clock) });
+  const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0, ...ifDefined("clock", clock) });
   const client = fakePlugin(port, { token: TOKEN, hello: false, on, unhandled: HANG });
   await client.opened;
   return { bridge, client };
@@ -819,7 +819,7 @@ void (async () => {
   // make that safe are what is tested: it is never a client, and everyone else still gets the 401.
   {
     const port = nextPort++;
-    const bridge = core.createBridge(settingsAt(port), { settleMs: 0 });
+    const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0 });
     // The plugin case is a fake plugin (Bun's WebSocket, as the iframe would dial) that says hello as an intruder
     // the moment it opens; the two refused ones are the raw client (ws-client.ts), the only one that can read the
     // refusal's HTTP status.
@@ -863,7 +863,7 @@ void (async () => {
   {
     console.log("\nserver-core — first-frame auth:");
     const port = nextPort++;
-    const bridge = core.createBridge(settingsAt(port), { settleMs: 0, authTimeoutMs: 400 });
+    const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0, authTimeoutMs: 400 });
     await bridge.listening;
     const url = `ws://127.0.0.1:${port}/`;
     type Seen = { opened: boolean; http?: number; code?: number; reason?: string; frames: string[] };
@@ -945,7 +945,7 @@ void (async () => {
   // bridge.close() also ends a socket still waiting to authenticate, so the process can exit.
   {
     const port = nextPort++;
-    const bridge = core.createBridge(settingsAt(port), { settleMs: 0 });
+    const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0 });
     await bridge.listening;
     const c = new WsClient(`ws://127.0.0.1:${port}/`, { origin: "null" });
     let closedCode = -1;
@@ -959,7 +959,7 @@ void (async () => {
   // takes the place of the OLDEST, so sockets that say nothing cannot keep a plugin out.
   {
     const port = nextPort++;
-    const bridge = core.createBridge(settingsAt(port), { settleMs: 0, maxPendingAuth: 2 });
+    const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0, maxPendingAuth: 2 });
     await bridge.listening;
     const dial = () => {
       const c = new WsClient(`ws://127.0.0.1:${port}/`, { origin: "null" });
@@ -990,7 +990,7 @@ void (async () => {
   {
     const port = nextPort++;
     const longToken = "k".repeat(5000);
-    const bridge = core.createBridge(settingsAt(port, { token: { ok: true, resolved: { token: longToken, source: "env", path: null, created: false } } }), { settleMs: 0 });
+    const bridge = core.createBridge(settingsAt(port, { token: { ok: true, resolved: { token: longToken, source: "env", path: null, created: false } } }), { firstConnId: 1, settleMs: 0 });
     await bridge.listening;
     const plugin = fakePlugin(port, { token: longToken, sendsToken: true, hello: { file: "Long" } });
     ok("[auth-frame] a 5000-character configured token authenticates in the first frame (not refused for its length)",
@@ -1013,7 +1013,7 @@ void (async () => {
   // that — and a bad Host is still a 403 at the HTTP layer.
   {
     const port = nextPort++;
-    const bridge = core.createBridge(settingsAt(port), { settleMs: 0 });
+    const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0 });
     await bridge.listening;
     const plain = await new Promise<number | undefined>((res) => {
       http.get({ host: "127.0.0.1", port, path: "/" }, (r) => { r.resume(); res(r.statusCode); }).on("error", () => res(undefined));
@@ -1034,7 +1034,7 @@ void (async () => {
     // off, and two bridges then both "bound" 8787 (server-core states reusePort:false for that).
     let listenErr: Error | null = null;
     let returnedFirst = false;
-    const second = core.createBridge(settingsAt(port), { settleMs: 0, onListenError: (e) => { listenErr = e; } });
+    const second = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0, onListenError: (e) => { listenErr = e; } });
     returnedFirst = listenErr === null;
     await until(() => listenErr !== null, 2000);
     ok("[bind] a second bridge on a held port reports it through onListenError (after createBridge returned), with the port-in-use text",
@@ -1061,7 +1061,7 @@ void (async () => {
   // before the alive client's pong was read, and terminated it.
   {
     const port = nextPort++;
-    const bridge = core.createBridge(settingsAt(port), { heartbeatMs: 0, settleMs: 0 });
+    const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, heartbeatMs: 0, settleMs: 0 });
     // The alive client is a fake plugin (no hello) that answers ping and nothing else. Its reply is written after
     // its pong on the same socket, so a round trip that resolves proves the bridge has READ the pong — the fence
     // before each tick. The dead one is the raw client: the point of it is a socket that never pongs.
@@ -1112,7 +1112,7 @@ void (async () => {
   // bound — a loaded machine may run it late, which is not the bug this guards).
   {
     const port = nextPort++;
-    const bridge = core.createBridge(settingsAt(port), { heartbeatMs: 50, settleMs: 0 });
+    const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, heartbeatMs: 50, settleMs: 0 });
     const dead = new WsClient(`ws://127.0.0.1:${port}/?token=${TOKEN}`, { origin: "null", raw: true });
     let deadClosed = false;
     dead.on("close", () => { deadClosed = true; });
@@ -1157,7 +1157,7 @@ void (async () => {
   // no single-socket test could reach.
   {
     const port = nextPort++;
-    const bridge = core.createBridge(settingsAt(port), { settleMs: 0 });
+    const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0 });
     // A fake plugin that connects without identifying; given a `result`, it answers whatever it is asked with
     // `{ ...result, cmd }`, and with none it never answers. It identifies itself the way the plugin UI does: a
     // hello once it is open.
@@ -2098,7 +2098,7 @@ void (async () => {
   })());
   ok("[mcp-multi] it reads the bridge registry, never the plugin (answers during a long export)", (() => {
     const b = libMcpSrc.slice(libMcpSrc.indexOf('"figma_list_clients"'), libMcpSrc.indexOf('"figma_whoami"'));
-    return /route\.listClients\(\)/.test(b) && !/route\.request|ask\(/.test(b);
+    return /route\.listing\(\)/.test(b) && !/route\.request|ask\(/.test(b);
   })());
   ok("[mcp-multi] every plugin-reaching tool accepts a client target", (() => {
     // One clientShape spread per tool that sends a named command through the route, plus the ones that only list.
@@ -4071,7 +4071,7 @@ void (async () => {
   console.log("\nserver-core — awaitClient waits for the hello (--client name race):");
   {
     const port = nextPort++;
-    const b = core.createBridge(settingsAt(port), { settleMs: 0 });
+    const b = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0 });
     const t0 = Date.now();
     await b.awaitClient(null, 200); // no clients at all: resolves at its window, never hangs
     const waited = Date.now() - t0;
@@ -4099,7 +4099,7 @@ void (async () => {
     // runs to the end of the settle, so the second file is seen and the request is refused, not sent to
     // the first.
     const port = nextPort++;
-    const b = core.createBridge(settingsAt(port), { settleMs: 700 });
+    const b = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 700 });
     const dial = async (file: string, afterMs: number) => {
       await sleep(afterMs);
       const ws = fakePlugin(port, { token: TOKEN, hello: { instanceId: "i-" + file, file }, unhandled: HANG });
@@ -4417,7 +4417,7 @@ void (async () => {
     if (process.platform === "win32") console.log("  (skipped on Windows: drives the POSIX daemon socket at a fixed name — the pipe is daemon-sock.test.ts's)");
     else {
       const port = nextPort++;
-      const b = core.createBridge(settingsAt(port), { settleMs: 0 });
+      const b = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0 });
       const fullReply = malformed<FullExportReply>({ designSystem: {}, layersDoc: {}, assets: [] });
       let releaseA: (() => void) | undefined;
       const two = (instanceId: string, file: string, fileKey: string, on: Handlers): FakePlugin =>

@@ -71,8 +71,8 @@ list of merged PRs.
   missing, and names a file in `design/export/replies/` with the whole answer. `design_get_component` names the
   component's own file. Exports were written to disk already, and what the CLI prints on stdout is still whole.
 - An unknown or ambiguous page name lists at most 40 pages, the likeliest first, and says how to list them all. The note
-  about many layers of one name gives the first 20 ids. `dtwin` prints the first 50 hygiene lines or listing warnings and
-  says where the rest are. Update the Figma plugin for the first two.
+  about many layers of one name gives the first 20 ids. `dtwin` prints the first 50 hygiene lines or warnings of a listing,
+  a screenshot or a pull and says where all of them are. Update the Figma plugin for the first two.
 - The log of `dtwin serve` and of the MCP server no longer repeats itself. Opening another page wrote the same
   "identified" line again, with the update note of an out-of-date plugin, and a window with a wrong token was named every
   30 seconds for as long as it was open. A line is written again only when what it says has changed, or when that window
@@ -694,9 +694,16 @@ list of merged PRs.
   - `dtwin stop` leaves a running `dtwin` command alone, and names a connection on another port.
   - A terminal and an MCP server with different `TMPDIR` or `XDG_RUNTIME_DIR` values find each other when both use the
     saved token.
-- With two connections on two ports (`FIGMA_BRIDGE_PORT`, or an older dtwin beside this one), every open file is found from
-  every command and session. Before, each saw only the files on its own port, and a command without `--client` went to the
-  one it saw. It is now refused with the full list when several files are open (#314).
+- With two connections on two ports (`FIGMA_BRIDGE_PORT`), every open file is found from every command and session that
+  uses the same bridge token. Before, each saw only the files on its own port, and a command without `--client` went to
+  the one it saw. It is now refused with the full list when several files are open (#314).
+  - A command goes to the file it was meant for or is refused, also when a connection ends, is replaced or stops answering.
+    While a file may be open that the list cannot show, a command that does not name its file is refused, and the message
+    and the listing say why.
+  - The ids in a listing (`c482136001`, before `c1`) are new for every connection, so an old one is refused and never
+    reaches another file. In scripts use the file name or the fileKey.
+  - The files of a connection with another token, or of an older dtwin on another port, are not used. The listing,
+    `dtwin doctor` and `dtwin status` name that connection and say what to do.
 - When another program holds port 8787, the error says so at once and names the ports to use instead. If dtwin is already
   connected on another port, commands use that connection.
 

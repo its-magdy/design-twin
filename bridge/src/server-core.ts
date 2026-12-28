@@ -438,15 +438,14 @@ type Hello = Extract<PluginFrame, { type: "hello" }>;
 /** createRegistry options. `settleMs` is timeouts.ts SETTLE_MS (the test suites shorten it, or pass 0). */
 interface RegistryOptions {
   settleMs?: number;
-  /** the number in the first connection's id (firstConnIdAt); 1 when absent */
+  /** the number in the first connection's id (newConnIds); 1 when absent */
   firstConnId?: number;
 }
 
-/** The number of a bridge's first connection id, by its port: c1 on the default port, c8800001 on 8788. Bridges on two
- *  ports can run at once and a command sees the files of both (all-bridges.ts), so an id must name one of them. */
-function firstConnIdAt(port: number): number {
-  return ALLOWED_PORTS.indexOf(port) > 0 ? (port % 100) * 100_000 + 1 : 1;
-}
+/** The number of a bridge's first connection id: drawn for each bridge, so that no two of them give the same id. One that
+ *  was listed earlier, or by a bridge on another port (all-bridges.ts), then names that connection or none, never the
+ *  file another bridge has given it to. */
+const newConnIds = (): number => crypto.randomInt(100_000, 1_000_000) * 1000 + 1;
 
 /**
  * The client registry, kept apart from the sockets so the test suite can drive it with plain objects. Every
@@ -464,12 +463,13 @@ function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryO
   changes.setMaxListeners(64);
   let connSeq = 0;
   let closed = false;
-  // Since when windows are expected here with nothing connected: the start, until the first one is; then only after
-  // resettle().
+  // Since when windows are expected here with nothing connected: the start, until the first one is.
   let expectedSince: number | null = performance.now();
   // When the settle window started (monotonic): the registry went from no live client to one, or a client
   // left while others stayed. The window counts from it.
   let liveSince: number | null = null;
+  // When the last client left, with none staying.
+  let emptiedAt: number | null = null;
   const changed = (): void => { changes.emit("change"); };
 
   function add(ws: S): ClientEntry<S> {
@@ -503,6 +503,7 @@ function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryO
     // A window that leaves usually comes back a redial later (a reload, a Figma restart). Until then the
     // clients that remain are not the whole picture, so an unaddressed request waits the settle again.
     if (live().length) liveSince = performance.now();
+    else emptiedAt = performance.now();
     changed();
   }
 
@@ -678,15 +679,14 @@ function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryO
     });
   }
 
-  // Windows may be on their way here again: another bridge has ended, and the files on it redial (bridge-holder.ts).
-  function resettle(): void {
-    if (live().length) liveSince = performance.now();
-    else expectedSince = performance.now();
-    changed();
+  // How much is left of the settle window of a last client that left. Not part of settleLeft: here there is nothing to
+  // route to; for a command that uses several bridges it may be about to come up on another (all-bridges.ts).
+  function backLeft(): number {
+    return emptiedAt === null || live().length ? 0 : Math.max(0, emptiedAt + settleMs - performance.now());
   }
 
   return {
-    clients, add, identify, remove, clear, live, describe, resolveClient, awaitClient, settleLeft, resettle,
+    clients, add, identify, remove, clear, live, describe, resolveClient, awaitClient, settleLeft, backLeft,
     /** connections registered so far (bad-token sockets are never registered) */
     connections: (): number => connSeq,
     /** test seam: how many waits are listening for registry changes right now */
@@ -704,6 +704,8 @@ interface BridgeOptions {
   heartbeatMs?: number;
   /** the registry's settle window (timeouts.ts SETTLE_MS); the test suite passes 0 where it is not under test */
   settleMs?: number;
+  /** the number in the first connection's id, for a suite that expects c1; drawn when absent (newConnIds) */
+  firstConnId?: number;
   /** a port to listen on in place of the settings' (a suite's own, off the three real ones) */
   bindPort?: number;
   /** the clock the pending requests' budgets and stall checks run on (clock.ts; systemClock when absent) */
@@ -742,7 +744,8 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   // Chrome DevTools Protocol shape — discover targets, then address a server-assigned id — rather than
   // the user-typed "channel name" other Figma bridges use, which has no uniqueness guarantee and
   // misroutes silently on a typo or a duplicate.
-  const registry = createRegistry({ ...ifDefined("settleMs", opts.settleMs), firstConnId: firstConnIdAt(port) });
+  const firstConnId = opts.firstConnId ?? newConnIds();
+  const registry = createRegistry({ ...ifDefined("settleMs", opts.settleMs), firstConnId });
   const clients = registry.clients;
   // Every command sent and not yet settled, and the rules for how each settles (pending-requests.ts): the handlers
   // below feed it what each socket says, request() opens an entry as it sends, and a request given up on is cancelled
@@ -1302,7 +1305,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   const boundPort = (): number | null => server?.port ?? null;
 
   return {
-    request, isConnected, awaitClient, settleLeft: registry.settleLeft, resettle: registry.resettle, connectionInfo, listClients, resolveClient, close, port, listening, boundPort,
+    request, isConnected, awaitClient, settleLeft: registry.settleLeft, backLeft: registry.backLeft, run: String(firstConnId), connectionInfo, listClients, resolveClient, close, port, listening, boundPort,
     /** the failed-handshake record, and the fingerprint of the token this bridge checks against (doctor reads both) */
     authStats: () => authStatsFor(token),
     /** test seam: one heartbeat round, run by hand — with `heartbeatMs: 0` it is the only one. */

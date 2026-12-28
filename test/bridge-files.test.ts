@@ -1,0 +1,322 @@
+// The file a request reaches when the bridges change under it: one ends, stops answering, uses another token, is older.
+// The guarantee: a request goes to the file it was meant for, or is refused with what to do. Never a guess.
+//   bun test/bridge-files.test.ts            (DT_FUZZ_SEED=<n> repeats the random part's run)
+// The rig is bridge-procs.ts: real bridges, sockets and handshakes, off the real ports.
+import fs from "node:fs";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { check, report } from "./assert.ts";
+import { at, BASE, errOf, fileOf, files, fresh, frozen, freePort, open, plugins, posix, proc, shared, TOKEN, until, win, type Proc } from "./bridge-procs.ts";
+import { bridgeEnv, DTWIN, startChild } from "./children.ts";
+import { HANG, fakePlugin, type FakePlugin } from "./fake-plugin.ts";
+import { clientRow, malformed } from "./fixtures.ts";
+import { fakeClock } from "./fake-clock.ts";
+import { settingsAt, tokenOf } from "./bridge-settings.ts";
+import { bridgeObserver } from "../bridge/src/bridge-observer.ts";
+import { bridgeMemory } from "../bridge/src/bridge-memory.ts";
+import { daemonSide } from "../bridge/src/bridge-holder.ts";
+import { macEqual, ipcKey, peerProof } from "../bridge/src/daemon-auth.ts";
+import type { WriteReply } from "../bridge/src/commands.ts";
+import { createBridge } from "../bridge/src/server-core.ts";
+import { servedBridge } from "../bridge/src/route.ts";
+import { LOST_FILE_MS, SETTLE_MS } from "../bridge/src/timeouts.ts";
+import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
+
+const wrote = malformed<WriteReply>({ ok: true, applied: [], failed: [] });
+/** A file whose writes are noted in `landed`. */
+let landed: string[] = [];
+const file = (port: number, name: string, o: Parameters<typeof open>[2] = {}): FakePlugin => open(port, name, { ...o, on: { write: () => { landed.push(name); return wrote; }, ...o.on } });
+const write = (p: Proc, target?: string): Promise<string> => errOf(p.route.request("write", malformed({ ops: [] }), target === undefined ? {} : { target }));
+const idOf = async (p: Proc, name: string): Promise<string> => (await p.route.listClients()).find((r) => r.file === name)?.connId ?? "?";
+const start = async (): Promise<void> => { await fresh(); landed = []; };
+/** Alpha and Beta on one session's bridge, with a second session that uses it. */
+async function pair(firstConnId?: number): Promise<{ a: Proc; b: Proc; alpha: FakePlugin; beta: FakePlugin }> {
+  await start();
+  const quick = { settleMs: 200, ...(firstConnId !== undefined ? { firstConnId } : {}) };
+  const a = proc("session", 8787, quick), b = proc("session", 8787, quick);
+  await a.h.upstream();
+  await shared(a);
+  const alpha = file(8787, "Alpha");
+  await alpha.opened;
+  const beta = file(8787, "Beta");
+  await beta.opened;
+  return { a, b, alpha, beta };
+}
+
+// The suite reports its own failures; nothing awaits the IIFE.
+void (async () => {
+  console.log("\na connection id, after its bridge has ended:");
+  {
+    const { a, b } = await pair();
+    const alpha = await idOf(b, "Alpha");
+    a.h.release();
+    // Beta is the first to come back: with ids that start again, it would have Alpha's.
+    setTimeout(() => { void file(8787, "Beta"); }, 200);
+    setTimeout(() => { void file(8787, "Alpha"); }, 500);
+    const err = await write(b, alpha);
+    check(`a change for Alpha's id reaches Alpha on the next bridge (landed on ${landed.join()}; ${err})`, err === "" && landed.join() === "Alpha");
+    check("…and so does a later call with that id", await fileOf(b, alpha) === "Alpha");
+  }
+  {
+    const { a, b, alpha } = await pair();
+    await until(() => false, 250);
+    let hang = true;
+    const slow = file(8787, "Slow", { redialMs: 700, on: { ping: () => (hang ? HANG : { pong: true, page: "Home", file: "Slow" }) } });
+    await slow.opened;
+    const id = await idOf(b, "Slow");
+    const asked = fileOf(b, id);
+    await until(() => slow.commands("ping").length === 1);
+    hang = false;
+    alpha.stop();
+    a.h.release();
+    setTimeout(() => { void file(8787, "Beta"); }, 100);
+    check("a read under way for an id is asked again on the next bridge, of the same file", await asked === "Slow");
+  }
+  for (const [what, firstConnId] of [["", undefined], [" (a bridge whose ids start at c1 again)", 1]] as const) {
+    const { a, b } = await pair(firstConnId);
+    const id = await idOf(b, "Alpha");
+    a.h.release();
+    const other = file(8787, "Gamma", { redialMs: 50 });
+    await until(() => b.h.held().kind === "own" || other.commands().length > 0, 100);
+    const err = await write(b, id);
+    check(`the id of a file that does not come back is refused, saying to list again${what}`, landed.length === 0 && err.includes(`no connected Figma file matches '${id}'`) && /has ended/.test(err) && /list the files again/i.test(err));
+  }
+  {
+    // Another process listed it: this one has never seen that id.
+    const { a, b, alpha, beta } = await pair();
+    const id = await idOf(b, "Alpha");
+    a.h.release(); b.h.release(); alpha.stop(); beta.stop();
+    const c = proc("one-shot", 8787, { settleMs: 200 });
+    file(8787, "Beta", { redialMs: 50 });
+    const err = await write(c, id);
+    check("…also in a command that never saw the bridge it is from", landed.length === 0 && err.includes(`matches '${id}'`));
+  }
+  {
+    await start();
+    const a = proc("session", 8787, { settleMs: 0 });
+    await a.h.upstream();
+    await file(8787, "Doc1 c17").opened;
+    check("an id is never read as part of a file name", /no connected Figma file matches 'c17'/.test(await write(a, "c17")) && landed.length === 0);
+  }
+
+  console.log("\na bridge that ends right after it was seen:");
+  {
+    await start();
+    const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8788, { settleMs: 0 });
+    await a.h.upstream(); await b.h.upstream(); await shared(b);
+    await file(8787, "Alpha").opened;
+    const beta = file(8788, "Beta");
+    await beta.opened;
+    check("(the listing has both files)", await files(a) === "Alpha,Beta");
+    b.h.release();
+    beta.stop();
+    const t0 = performance.now();
+    const err = await write(a);
+    check("a change that names no file, sent at once, does not take the one that is left", landed.length === 0 && /not certain which Figma file/.test(err) && /"Beta" was open/.test(err) && /"Alpha"/.test(err));
+    check("…after waiting the time a window that redials needs", performance.now() - t0 >= SETTLE_MS - 200);
+    check("…nor does a read, however much later", /not certain/.test(await fileOf(a) ?? "") && landed.length === 0);
+    check("the file that is there is reached by its name and its id", await write(a, "Alpha") === "" && await write(a, await idOf(a, "Alpha")) === "" && landed.join() === "Alpha,Alpha");
+    const seen = await a.route.listing();
+    check("the listing says which file has not come back", !seen.sure && seen.notes.some((n) => /"Beta" was open.*has not connected again/.test(n)));
+    await file(8787, "Beta").opened;
+    check("once it is back, both are listed and nothing is said to be missing", await files(a) === "Alpha,Beta" && (await a.route.listing()).notes.length === 0);
+  }
+  {
+    // Nobody asked while the other bridge was up: only the holder's own look every 2 s saw it.
+    await start();
+    const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8788, { settleMs: 0 });
+    await a.h.upstream(); await b.h.upstream(); await shared(a); await shared(b);
+    await file(8787, "Alpha").opened;
+    await file(8788, "Beta").opened;
+    await sleep(2300);
+    // An older dtwin asks the bridge itself, with no idea of the others.
+    const old = await daemonSide(settingsAt(8787)).connect();
+    const ask = (): Promise<string> => errOf(old?.request({ cmd: "write", args: malformed({ ops: [] }) }) ?? Promise.reject(new Error("no bridge")));
+    const beside = await ask();
+    check("an older command that names no file is refused by the bridge while another bridge has one", landed.length === 0 && /not certain/.test(beside) && /port 8788/.test(beside) && !/Beta/.test(beside));
+    b.h.release();
+    const after = await ask();
+    check("…and after that bridge has ended", landed.length === 0 && /has not connected again/.test(after) && !/Beta/.test(after));
+    // A command that starts only now: it never saw the bridge that ended, the one it joins did.
+    const c = proc("one-shot", 8787);
+    check("…and so is a new command, which joins the one that knows", /not certain/.test(await write(c)) && landed.length === 0);
+    check("a file that is named is still reached", await write(c, "Alpha") === "" && landed.join() === "Alpha");
+  }
+  {
+    // As above, and the first request ever comes only after the other bridge has ended.
+    await start();
+    const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8788, { settleMs: 0 });
+    await a.h.upstream(); await b.h.upstream(); await shared(b);
+    await file(8787, "Alpha").opened;
+    await file(8788, "Beta").opened;
+    await sleep(2500);
+    b.h.release();
+    check("a bridge that only the holder's own look saw counts too", /"Beta" was open/.test(await write(a)) && landed.length === 0);
+  }
+  {
+    const clock = fakeClock();
+    const m = bridgeMemory(clock);
+    const alpha = clientRow({ connId: "c1", file: "Alpha", instanceId: "i-a" }), beta = clientRow({ connId: "c2", file: "Beta", instanceId: "i-b" });
+    m.saw(8788, "1", 1, [alpha, beta]);
+    m.ended(8788);
+    check("the files of a bridge that ended are missing until they are back", m.missing([]).length === 2 && m.missing([clientRow({ connId: "c9", file: "Alpha", instanceId: "i-a" })]).length === 1);
+    check("…a file of the same name in another window is not taken for one", m.missing([clientRow({ connId: "c9", file: "Beta", instanceId: "i-x" })]).length === 1);
+    clock.advance(LOST_FILE_MS - 1);
+    const before = m.missing([]).length;
+    clock.advance(1);
+    check("…or as long as a hidden window needs for three ports, a minute each", LOST_FILE_MS > 180_000 && before === 1 && m.missing([]).length === 0);
+    m.saw(8787, "1", 1, [alpha]);
+    m.saw(8787, "2", 1, [beta]);
+    check("a new bridge on a port means the one before it has ended", m.missing([beta]).length === 1);
+  }
+
+  console.log("\na bridge that does not answer:");
+  {
+    await start();
+    const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8788, { settleMs: 0 });
+    await a.h.upstream(); await b.h.upstream(); await shared(b);
+    await file(8787, "Alpha").opened;
+    await file(8788, "Beta").opened;
+    await files(a);
+    frozen.add(8788);
+    const err = await write(a);
+    check("a change that names no file is refused, saying which bridge is silent", landed.length === 0 && /not certain/.test(err) && /port 8788.*is not answering/.test(err));
+    check("…a read too", /not certain/.test(await fileOf(a) ?? ""));
+    const seen = await a.route.listing();
+    check("the listing says so, with the files it had", seen.clients.length === 1 && !seen.sure && seen.notes.some((n) => /not answering/.test(n) && /"Beta"/.test(n)));
+    check("a file that is here is reached by name", await write(a, "Alpha") === "" && landed.join() === "Alpha");
+    check("one that is there is refused with the reason", /no connected Figma file matches 'Beta'[\s\S]*not answering/.test(await write(a, "Beta")));
+    frozen.delete(8788);
+    check("it is used again as soon as it answers", await files(a) === "Alpha,Beta" && await write(a, "Beta") === "" && landed.join() === "Alpha,Beta");
+  }
+  if (posix) {
+    // The same with a real process that is stopped.
+    await start();
+    const a = proc("session", 8787, { settleMs: 0 });
+    await a.h.upstream();
+    await file(8787, "Alpha").opened;
+    const cwd = path.join(BASE, "cwd2");
+    fs.mkdirSync(cwd, { recursive: true });
+    const s = startChild([DTWIN, "serve"], { cwd, env: bridgeEnv({ port: 8788, token: TOKEN, set: { DT_TEST_EPHEMERAL_PORT: "1" } }) });
+    await s.waitFor(/daemon listening/, 20_000);
+    const port = Number([...s.stderr().matchAll(/DT_TEST_EPHEMERAL_PORT: \d+ -> (\d+)/g)].at(-1)?.[1]);
+    const beta = fakePlugin(port, { token: TOKEN, hello: { instanceId: "i-Beta", file: "Beta", pluginVersion: BRIDGE_VERSION }, on: { write: () => { landed.push("Beta"); return wrote; } } });
+    plugins.push(beta);
+    await beta.opened;
+    check("(both files are listed)", await files(a) === "Alpha,Beta");
+    s.kill("SIGSTOP");
+    check("a stopped process: a change that names no file is refused", /not answering/.test(await write(a)) && landed.length === 0);
+    const t0 = performance.now();
+    check("…and so is the next, without the long wait", /not answering/.test(await write(a)) && landed.length === 0 && performance.now() - t0 < 5000);
+    s.kill("SIGCONT");
+    await sleep(300);
+    check("it goes on: its file is there again", await files(a) === "Alpha,Beta" && /2 Figma files/.test(await write(a)));
+    s.kill("SIGTERM");
+    await s.done;
+  }
+
+  console.log("\nanother token, or a bridge that cannot show which it uses:");
+  {
+    await start();
+    const a = proc("session", 8787, { settleMs: 0 });
+    await a.h.upstream(); await shared(a);
+    await file(8787, "Alpha").opened;
+    const other = proc("session", 8788, { settleMs: 0, settings: { token: tokenOf("another-token") } });
+    await other.h.upstream(); await shared(other);
+    const mine = await other.route.listing();
+    check("a session with another token sees no file of the other port's bridge, and is told of that bridge", mine.clients.length === 0 && mine.notes.some((n) => /port 8787.*different bridge token/.test(n) && !/Alpha/.test(n)));
+    check("…and reaches none, by name or by id", /not connected|no connected/.test(await write(other, "Alpha")) && /no connected/.test(await write(other, await idOf(a, "Alpha"))) && landed.length === 0);
+    await open(8788, "Beta", { token: "another-token", on: { write: () => { landed.push("Beta"); return wrote; } } }).opened;
+    const err = await write(other);
+    check("a request that names no file is refused while that bridge has one", landed.length === 0 && /not certain/.test(err) && /different bridge token/.test(err) && /same token/.test(err));
+    check("its own file is reached by name", await write(other, "Beta") === "" && landed.join() === "Beta");
+
+    const right = daemonSide(settingsAt(8787), true);
+    check("a bridge proves its token to one that has it, and to nobody else", await right.sameToken(TOKEN) === true && await right.sameToken("another-token") === false);
+    const status = JSON.stringify(await right.status());
+    check("its status says nothing about the token", !/oken|ingerprint/.test(status));
+    const key = ipcKey(TOKEN), nc = "a".repeat(64);
+    check("the two halves of the proof differ, and hold for one port", !macEqual(peerProof(key, "asker", 8787, nc), peerProof(key, "bridge", 8787, nc)) && !macEqual(peerProof(key, "bridge", 8788, nc), peerProof(key, "bridge", 8787, nc)));
+
+    // doctor's look, on a port of its own.
+    const seen = await bridgeObserver({ ...settingsAt(await freePort()), peers: [8787, 8788] }).holder();
+    check("dtwin doctor sees the files of the bridge with its token, and names the other bridge", "via" in seen && seen.via === "daemon" && (seen.status.clients ?? []).map((c) => c.file).join() === "Alpha" && (seen.beside ?? []).some((n) => /port 8788/.test(n)));
+  }
+  {
+    await start();
+    // What 0.3.x answers: no run, no proof, and ids that start at c1.
+    const old = createBridge(settingsAt(8788), { bindPort: at(8788), settleMs: 0, firstConnId: 1 });
+    const { request, isConnected, close } = servedBridge(old);
+    const h = await daemonSide(settingsAt(8788)).serve({ port: 8788, request, isConnected, close, listClients: () => old.listClients(), connectionInfo: () => old.connectionInfo() }, { idleMs: 0, signals: false, log: () => {} });
+    const a = proc("session", 8787, { settleMs: 0 });
+    await a.h.upstream();
+    await file(8787, "Alpha").opened;
+    check("an older bridge with no file on it does not get in the way", await write(a) === "" && landed.join() === "Alpha");
+    await file(8788, "Beta").opened;
+    const err = await write(a);
+    check("with one, a request that names no file is refused, saying how to use that bridge (#314)", landed.join() === "Alpha" && /not certain/.test(err) && /older version/.test(err) && /FIGMA_BRIDGE_PORT=8788/.test(err));
+    check("the file that is here is reached by name; the other is not used", await write(a, "Alpha") === "" && /older version/.test(await write(a, "Beta")) && landed.join() === "Alpha,Alpha");
+    const b = proc("session", 8788);
+    check("a session on that bridge's own port uses it, as before", await write(b, "Beta") === "" && landed.join() === "Alpha,Alpha,Beta");
+    check("…and it is still running", (await daemonSide(settingsAt(8788)).status())?.daemon === true);
+    h.shutdown();
+  }
+
+  console.log("\nat random:");
+  {
+    // Three windows walking the ports, sessions on all three; bridges start, end and stop answering in any order. Every
+    // command says which file it is meant for (or none), and the files note what reached them.
+    const seed = Number(process.env.DT_FUZZ_SEED) || (Date.now() % 1_000_000);
+    let state = seed;
+    const rnd = (n: number): number => { state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff; return Math.floor((state / 0x80000000) * n); };
+    const pick = <T>(xs: readonly T[]): T | undefined => xs[rnd(xs.length)];
+    await start();
+    const got = new Map<number, string[]>();
+    const names = ["Alpha", "Beta", "Gamma"];
+    // Gamma is slow, as a hidden window is: its walk of the ports outlasts every settle.
+    names.forEach((n, i) => win(n, [60, 200, 1500][i] ?? 60, (_cmd, args) => { const k = (args as { ops?: Array<{ k: number }> }).ops?.[0]?.k ?? -1; got.set(k, [...(got.get(k) ?? []), n]); return wrote; }, 8787 + i));
+    interface Live { p: Proc; knows: boolean; ids: Map<string, string> }
+    const live: Live[] = [];
+    const add = (): void => { live.push({ p: proc("session", 8787 + rnd(3), { settleMs: 300, shareWaitMs: 200 }), knows: false, ids: new Map() }); };
+    add(); add();
+    const wrong: string[] = [];
+    let served = 0, refused = 0, k = 0;
+    const jobs: Promise<void>[] = [];
+    const end = performance.now() + 25_000;
+    while (performance.now() < end) {
+      const act = rnd(20);
+      if (act === 0 && live.length < 4) add();
+      else if (act === 1 && live.length > 1) live.splice(rnd(live.length), 1)[0]?.p.h.release();
+      else if (act === 2) { const port = 8787 + rnd(3); frozen.add(port); setTimeout(() => frozen.delete(port), 200 + rnd(1200)); }
+      else if (act < 6) {
+        const l = pick(live);
+        if (l) jobs.push(l.p.route.listing().then(({ clients }) => {
+          for (const c of clients) if (c.file) l.ids.set(c.connId, c.file);
+          if (clients.length === names.length) l.knows = true;
+        }, () => { /* no bridge right now */ }));
+      } else {
+        const l = pick(live);
+        if (l) {
+          const n = ++k, how = rnd(3), id = pick([...l.ids]), name = pick(names) ?? "";
+          const [target, meant] = how === 0 ? [undefined, null] : how === 1 || !id ? [name, name] : id;
+          const knew = l.knows;
+          jobs.push(errOf(l.p.route.request("write", malformed({ ops: [{ k: n }] }), target === undefined ? {} : { target })).then((err) => {
+            const on = got.get(n) ?? [];
+            if (err === "") served++; else refused++;
+            // A session that has seen all three can never take one of them for the only one.
+            const good = on.length === 0 || (on.length === 1 && (meant === null ? !knew : on[0] === meant));
+            if (!good) wrong.push(`#${n} for ${meant ?? "no file"} (${target ?? "-"}) reached ${on.join()}`);
+          }));
+        }
+      }
+      await sleep(rnd(120));
+    }
+    frozen.clear();
+    await Promise.race([Promise.all(jobs), sleep(60_000)]);
+    check(`every change reached the file it was meant for, once, or none (seed ${seed}: ${served} served, ${refused} refused${wrong.length ? "; WRONG " + wrong.slice(0, 5).join("; ") : ""})`, wrong.length === 0 && served > 20 && refused > 0);
+  }
+
+  await fresh();
+  fs.rmSync(BASE, { recursive: true, force: true });
+  report();
+})();

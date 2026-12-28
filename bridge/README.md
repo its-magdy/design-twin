@@ -196,7 +196,7 @@ design/
                                               as the top of ir-fields.md; rewritten only when its text
                                               changes, a SCHEMA.md of your own is never touched)
     variables.json                            the union of every screen's tokens (merged, never replaced)
-    replies/                                  MCP answers too long to show whole (the newest 20)
+    replies/                                  MCP answers too long to show whole, and a pull's warnings past 50 (the newest 20)
     assets/                                   named after the Figma layer, deduped by content
   README.md                what dtwin owns vs what you own
   target.json              the stack (profile: null when nothing was detected — build-screen fills it in)
@@ -682,22 +682,20 @@ and the page that is open now:
 ```
 2 Figma files connected:
 
-  c1    "App — Base"
+  c482136001  "App — Base"
         page "Home" · fileKey KEYBASE · up 12m
-  c2    "Acme UI Library"
+  c482136002  "Acme UI Library"
         page "Tokens" · no fileKey (private-plugin API not in effect) · up 3m
 
 Address one with --client <connId | fileKey | part of the file name>, e.g. --client "App".
 ```
 
-**`c1`/`c2` are display labels, not stable ids.** They are assigned in *reconnect order* for the
-current bridge's lifetime — whichever plugin's WebSocket lands first becomes `c1`. Two runs of the
-same `--client c1` can select **different Figma files** if the bridge restarted (no `dtwin serve`
-daemon) and the reconnect race went the other way between runs. Prefer the **file name**
-(a substring match, e.g. `--client "App"`) or the **fileKey** when one is available — both are stable
-across restarts; `c1`/`c2` are only for telling two *currently open* files apart in one sitting, exactly
-like `--list-clients`' own listing does. Under a running `dtwin serve` daemon, connIds are assigned
-once per plugin connection and stay stable until that plugin's window disconnects/reconnects.
+**A connId belongs to one connection.** Every bridge starts its ids at a number of its own, so an id from an earlier
+listing names that connection or nothing: it is refused when the connection has ended, and never reaches another file.
+Without `dtwin serve` every command opens a new bridge and gives new ids, so in the next command use the **file name**
+(a substring match, e.g. `--client "App"`) or the **fileKey** when one is available. Both stay the same across restarts.
+Under a running `dtwin serve` daemon an id holds until that plugin's window disconnects. An MCP session that listed a
+file also knows the same plugin window again when it has moved to another bridge.
 
 A named target (file name or fileKey) is **waited for**: each open plugin window redials on its own
 clock (every second, one of the three allowed ports at a time), so right after a bridge starts only one of two open files may be connected yet. Once a
@@ -726,8 +724,23 @@ longer of the settle and its window (the window capped at 15 s), counted from wh
 a window that keeps connecting and dropping without saying which file it is cannot hold a command.
 `--list-clients` on its own bridge waits the same 3.5 s, so it lists every window that redialled in
 that time; a settled MCP session or `dtwin serve` daemon reads its list directly, with no wait. A window
-that redials more slowly (Figma throttles a background window's timers) can still land after that;
-with two files open, address the one you mean.
+that redials more slowly (a hidden page's timers are throttled) can still land after that. A command that starts a bridge
+of its own cannot know of it, so with two files open, address the one you mean.
+
+**When a file may be missing from the list, nothing is guessed.** A request goes to the file it was meant for, or it is
+refused with what to do. Besides several connected files, a command with no `--client`, or with a file name that the
+missing file could have too, is refused in these cases:
+
+- Another bridge has files and does not answer (it is stopped, or busy for more than 10 s). It is used again as soon as it
+  answers.
+- Another bridge ended and one of its files has not connected again. The request first waits 3.5 s for it. After that it
+  is refused until the file is back, or for 3 minutes 10 seconds: a plugin window that has been hidden for 5 minutes gets
+  one timer a minute, so it needs up to 3 minutes for the three ports.
+- Another bridge has files and uses a different token, or is an older version that cannot show which one it uses (see
+  "Two bridges" below).
+
+The refusal names the reason, and so do `--list-clients` and `figma_list_clients` (`notes` in the JSON). A connId or
+fileKey that is listed always works.
 
 `--client` is an **address**, not a scope — it composes with every other flag:
 ```
@@ -741,8 +754,8 @@ omitting it is an error** that lists your choices:
 
 ```
 2 Figma files are connected to the bridge — say which one to use.
-  c1  "App — Base"  fileKey KEYBASE
-  c2  "Acme UI Library"
+  c482136001  "App — Base"  fileKey KEYBASE
+  c482136002  "Acme UI Library"
 Pass the connId, the fileKey, or part of the file name (CLI: --client <id|name>; MCP: client: "<id|name>").
 ```
 
@@ -1904,12 +1917,12 @@ error included, comes back as the same JSON with its lists cut to their first en
 `leftOut` counts what each list is missing, and `file` holds the whole answer, one value to a line, so it can be read with an
 offset and a limit, or searched. Inner lists are cut first (every page keeps its row), and warnings and errors last. An
 answer that is a bare list comes back as `items`. An error that is plain text keeps its beginning and its last line, and
-names a `.txt` file. The newest 20 of these files are kept in `design/export/replies/`, which git ignores; when that folder cannot be written
+names a `.txt` file. The newest 20 of these files are kept in `design/export/replies/`, which git ignores; when that folder cannot be written, or is a link,
 they go to a private folder in the system's temp directory. `design_get_component` names the component's own file under
 `design-system/components/` instead (`detail.shortened.file`), since that already has the node trees whole.
 `figma_get_changes` answers with its summary instead of its records (see `--changes` above).
 The CLI is not limited: what it prints on stdout is always whole, so it can be piped. On stderr it names the first 50
-hygiene lines or listing warnings, and says where all of them are.
+hygiene lines or warnings (of a listing, a screenshot or a pull), and says where all of them are.
 
 `outDir` resolves against **the directory the MCP server was started in** — i.e. the project you're
 building, not this repo. Default `FIGMA_EXPORT_DIR` or `design/export/`, the same var `figma_status` reads. The `design_*` tools'
@@ -1933,10 +1946,14 @@ lexically or by real path), so a refused path never costs a read; a server start
 > left, a file's name when it is first known or changes, a refused connection, a port that is held. A line that would say
 > the same again is left out, so opening another page writes nothing, and a window that keeps dialling with a wrong token,
 > or an out-of-date plugin's update note, is one line until it changes or was away.
-> **Two bridges.** Sessions with different `FIGMA_BRIDGE_PORT` values, or an older dtwin beside this one, can each hold a
-> bridge. Every command still sees the files of all of them, goes to the one that has the file, and refuses to guess when
-> several files are open. A `dtwin` command or MCP session joins a bridge on another port when it uses the same token and
-> has files connected, instead of opening a second one. `writeToDisk` is still the simplest way
+> **Two bridges.** Sessions with different `FIGMA_BRIDGE_PORT` values can each hold a bridge. Every command still sees the
+> files of all of them, goes to the one that has the file, and refuses to guess when several files are open. A `dtwin`
+> command or MCP session joins a bridge on another port when that one has files connected, instead of opening a second one.
+> This is only for bridges with the **same token**: the two prove it to each other with a random challenge, and neither the
+> token nor its fingerprint is sent, stored or logged. The files of a bridge with another token are not used and not
+> named. An older dtwin cannot give that proof, so its files are not used either: update it and restart that session, or
+> set `FIGMA_BRIDGE_PORT` to its port to use that one. Both are said in the listings, and by `dtwin doctor` and
+> `dtwin status`. `writeToDisk` is still the simplest way
 > to get files from inside an MCP session. On Windows the shared socket is a named pipe guarded by a
 > token handshake (see the `--serve` section); sharing otherwise works the same.
 

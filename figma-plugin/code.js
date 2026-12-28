@@ -9005,6 +9005,7 @@
   var TIMEOUTS = { command: 12e4, selection: 12e4, list: 3e5, export: 3e5, exportAll: 9e5, write: REVIEW_HOLD_MAX_MS + 7e4 };
   var PLUGIN_REDIAL_MS = 1e3;
   var SETTLE_MS = ALLOWED_PORTS.length * PLUGIN_REDIAL_MS + 500;
+  var LOST_FILE_MS = ALLOWED_PORTS.length * 6e4 + 1e4;
 
   // src/batch-plan.ts
   var current2 = null;

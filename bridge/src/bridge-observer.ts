@@ -24,11 +24,12 @@
 // doctor.run takes an observer as a dependency (a suite passes a fake) and only words what it says.
 import type { DaemonStatusView, ServeHandle } from "./daemon.ts";
 import type { BridgeSettings } from "./settings.ts";
-import { daemonSide, openBridge, bridgesElsewhere } from "./bridge-holder.ts";
+import { daemonSide, openBridge, bridgesElsewhere, elsewhereNote } from "./bridge-holder.ts";
+import type { Elsewhere } from "./bridge-holder.ts";
 import { serve, SilentHolderError } from "./daemon.ts";
 import { servedBridge } from "./route.ts";
 import { daemonAddressOf } from "./settings.ts";
-import { fingerprint } from "./token-store.ts";
+import { ipcKey } from "./daemon-auth.ts";
 import { errMsg } from "./errmsg.ts";
 import { probePort } from "./port-probe.ts";
 import type { PortProbe } from "./port-probe.ts";
@@ -42,7 +43,11 @@ export type { PortProbe } from "./port-probe.ts";
 /** Who holds the bridge. `port` is the probe of the settings' port; `refused` is why the daemon socket's location
  *  cannot be used (daemon.sockProblem) — then no daemon was looked up there. `silent`: something holds the daemon
  *  socket but did not answer (daemon.SilentHolderError's message), so whether a daemon runs is not known. */
-export type Holding =
+export type Holding = HeldBy & {
+  /** what to know of the bridges on the other ports whose files are not used (bridge-holder.ts elsewhereNote) */
+  beside?: string[];
+};
+type HeldBy =
   | { via: "daemon"; status: DaemonStatusView; port: PortProbe; refused: null }
   | { via: "free"; port: PortProbe; refused: string | null; silent?: string }
   | { heldBy: "websocket" | "http" | "unknown"; detail?: string; port: PortProbe; refused: string | null; silent?: string };
@@ -79,27 +84,30 @@ export function bridgeObserver(settings: BridgeSettings): BridgeObserver {
       const side = daemonSide(settings);
       const refused = side.refused();
       let silent: { silent?: string } = {};
-      const status = await allStatus(settings, refused ? async () => null : () => side.status().catch((e: unknown) => {
+      const others = await bridgesElsewhere(settings);
+      const status = await allStatus(others, refused ? async () => null : () => side.status().catch((e: unknown) => {
         if (e instanceof SilentHolderError) silent = { silent: e.message };
         return null;
       }));
+      const notes = others.map(elsewhereNote).filter((n) => n !== null), beside = notes.length ? { beside: notes } : {};
       const port = await probePort(settings.port);
-      if (status) return { via: "daemon", status, port, refused: null };
-      if (port.free) return { via: "free", port, refused, ...silent };
-      return { heldBy: port.holder ?? "unknown", ...(port.detail !== undefined ? { detail: port.detail } : {}), port, refused, ...silent };
+      if (status) return { via: "daemon", status, port, refused: null, ...beside };
+      if (port.free) return { via: "free", port, refused, ...silent, ...beside };
+      return { heldBy: port.holder ?? "unknown", ...(port.detail !== undefined ? { detail: port.detail } : {}), port, refused, ...silent, ...beside };
     },
     watch: (waitMs) => probePlugin(settings, waitMs),
     awaitDaemon(waitMs) {
       const side = daemonSide(settings);
-      return awaitDaemonPlugin({ status: (ms) => allStatus(settings, () => side.status(ms)), port: () => probePort(settings.port) }, waitMs);
+      return awaitDaemonPlugin({ status: async (ms) => allStatus(await bridgesElsewhere(settings), () => side.status(ms)), port: () => probePort(settings.port) }, waitMs);
     },
   };
 }
 
-// The settings' own daemon as `own` reads it, else the first on another port, with the files of all of them.
-async function allStatus(settings: BridgeSettings, own: () => Promise<DaemonStatusView | null>): Promise<DaemonStatusView | null> {
-  const [mine, others] = await Promise.all([own(), bridgesElsewhere(settings)]);
-  const all = [...(mine ? [mine] : []), ...others];
+// The settings' own daemon as `own` reads it, else the first on another port, with the files of all of them that use the
+// same token.
+async function allStatus(others: readonly Elsewhere[], own: () => Promise<DaemonStatusView | null>): Promise<DaemonStatusView | null> {
+  const mine = await own();
+  const all = [mine, ...others.map((o) => (o.same === true ? o.status : null))].filter((s) => s !== null);
   const [first] = all;
   if (!first || all.length === 1) return first ?? null;
   return { ...first, pluginConnected: all.some((s) => s.pluginConnected), clients: all.flatMap((s) => s.clients ?? []) };
@@ -167,8 +175,8 @@ export async function probePlugin(settings: BridgeSettings, waitMs: number): Pro
     const core = await import("./server-core.ts");
     const b = await openBridge(core.createBridge, settings, true);
     bridge = b;
-    const tokenFingerprint = settings.token.ok ? fingerprint(settings.token.resolved.token) : null;
-    shared = await serve(servedBridge(b, () => { b.close(); closed(); }), daemonAddressOf(settings), { idleMs: 0, signals: false, about: { holder: "one-shot", tokenFingerprint } }).catch(() => null);
+    const proofKey = settings.token.ok ? { proofKey: ipcKey(settings.token.resolved.token) } : {};
+    shared = await serve(servedBridge(b, () => { b.close(); closed(); }), daemonAddressOf(settings), { idleMs: 0, signals: false, about: { holder: "one-shot" }, ...proofKey }).catch(() => null);
     const start = Date.now();
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     // Only a refusal from THIS probe counts — the last bad token is kept process-wide.

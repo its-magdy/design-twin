@@ -51,8 +51,10 @@ or MCP once someone's pulling repeatedly or wants Claude to query Figma live.
   `0` = never). SIGINT/SIGTERM cancel in-flight reads, free the socket and exit 0.
 - When the owner ends, whoever needs the bridge next opens it, and reads that were running are sent again. A
   `figma_write` that was running is not: its error says to look at the file first.
-- Two bridges (a different `FIGMA_BRIDGE_PORT`, `8788` or `8789`, or an older dtwin) work as one: every
-  command sees the files of both.
+- Two bridges (a different `FIGMA_BRIDGE_PORT`, `8788` or `8789`) with the same token work as one: every command sees the
+  files of both. One with another token, or an older dtwin, is named in the listing and its files are not used.
+- "It is not certain which Figma file this is for" means that another file may be open where it cannot be seen. The
+  message says why. Name the file with `--client` / `client`; do not repeat the call without it.
 - When another program holds the port, a `dtwin` command exits with an error that says what to do. An MCP server
   stays up and only that tool call errors: free the port and retry.
 - **Windows:** the shared socket is a named pipe named from the bridge token, and both ends prove they

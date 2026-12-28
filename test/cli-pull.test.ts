@@ -302,7 +302,7 @@ try {
       const j = json(r.stdout);
       const conn = j && j.connection && typeof j.connection === "object" ? Object.fromEntries(Object.entries(j.connection)) : null;
       // The connection comes from the daemon's status, narrowed to the addressed file; the timing line says it went via the daemon.
-      check("through the daemon, `--client Bravo` → connection.connId is the second one's on this port", r.code === 0 && !!conn && conn.connId === "c8900002" && /the daemon/.test(String(j?.connectionFrom)));
+      check("through the daemon, `--client Bravo` → connection.connId is that file's", r.code === 0 && !!conn && typeof conn.connId === "string" && (conn.clients as Array<{ connId: string; file: string }>).find((c) => c.file === "App Bravo")?.connId === conn.connId && /the daemon/.test(String(j?.connectionFrom)));
       const p = await dtwin(dir, ["pull", "out", "--node", "1:2", "--client", "Alpha", "--timeout", "30"]);
       // the daemon waits for a not-yet-connected plugin inside the request, so the line claims no
       // "no reconnect" and labels the export figure as including any such wait.

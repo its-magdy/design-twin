@@ -122,6 +122,13 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   `--client`, or one that is a file name (whole or partial — names repeat and match as substrings), it
   waits one plugin walk of the three ports for a second open file before routing, so it refuses to guess instead of picking
   whichever file landed first; a shorter `--timeout` does not cut it short. A connId or fileKey skips it.
+- **"it is not certain which Figma file this is for, so nothing was sent"** → a file that is not in the list may be the one
+  that was meant, and the message says which case it is. A bridge **is not answering**: wait, or end that process. A file
+  **has not connected again** after its bridge ended: bring its plugin window to the front (a hidden one needs up to
+  3 minutes), or wait 3 minutes if it is closed. A bridge uses **a different bridge token**: give both sessions the same
+  one. A bridge is **an older version**: update dtwin there and restart that session. Or name the file that is listed with
+  `--client` (MCP: `client`), which works in every case.
+- **"no connected Figma file matches 'c…'"** → a connId ends with its connection. List the files again, or use the file name.
   A running `dtwin serve` daemon or MCP session pays nothing once its plugins have been connected for
   3.5 s, but waits again when one window leaves while others stay (it is probably redialling). A window
   redialling slowly (a background window) can still land later — with two files open, always pass `--client`.

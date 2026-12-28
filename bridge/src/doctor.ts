@@ -222,7 +222,7 @@ function daemonState(st: DaemonStatusView | null | undefined, port: number, refu
   if (!st) {
     return warn(
       "daemon", "Daemon",
-      `none running on port ${port} — every pull will start its own bridge and wait out the plugin's reconnect window (this is what turns a normal export into a 300s+ timeout, and makes --client c1 unstable across runs)`,
+      `none running on port ${port} — every pull will start its own bridge and wait out the plugin's reconnect window (this is what turns a normal export into a 300s+ timeout, and gives every open file a new connId for each command)`,
       "run `dtwin serve` in a background terminal before pulling — it keeps one bridge alive so plugins stay connected between commands"
     );
   }
@@ -529,6 +529,9 @@ async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, ob
       : elsewhere !== null && !seen.port.free
         ? warn("port", "Port", `${s.port} is held by another program (${seen.port.detail ?? "it answers as a WebSocket server"}) — commands use dtwin's bridge on port ${elsewhere} while that one is up`, `set FIGMA_BRIDGE_PORT=${elsewhere} here too, or stop that program`)
         : checkPort(s.port, seen.port, elsewhere === null ? st : null, env.FIGMA_BRIDGE_PORT));
+
+    // Not one of the two lines above, which a wait may replace.
+    add(...(seen.beside ?? []).map((note) => warn("daemon", "Another bridge", note)));
 
     if (st) {
       viaDaemon = true;

@@ -437,20 +437,23 @@ registerTool(
     const snapshot = statusSnapshot(verdict);
     const ledger = { lastScreenExport: verdict.lastScreen, lastWrite };
     if (!(a && a.client)) {
-      const clients = await route.listClients();
+      const { clients, notes, sure } = await route.listing();
       const p = pluginPresence(clients);
+      const missing = notes.length ? { notes } : {};
       // Nothing connected may mean the plugin was never imported — a one-time click only the user can make, so
       // the agent gets the steps to walk them through (pluginSetup has no side effects: no clipboard, no app).
-      if (p.kind === "none") return textResult({ connected: false, hint: sentence(runPlugin), setup: pluginSetup(), snapshot, ...ledger });
+      if (p.kind === "none") return textResult({ connected: false, hint: sentence(runPlugin), ...missing, setup: pluginSetup(), snapshot, ...ledger });
       // With several connected, an unaddressed ping would be REFUSED — so report the roster instead of
       // failing. "Which files can I talk to?" is exactly what this tool is for.
-      if (p.kind === "ambiguous") {
+      // The same with one listed and another that may be open where it cannot be seen (`notes`).
+      if (p.kind === "ambiguous" || !sure) {
         return textResult({
           connected: true,
           clients,
+          ...missing,
           snapshot,
           ...ledger,
-          note: `Several Figma files are connected: on every tool call, ${pickClient}, or it will be refused rather than guess which file you meant.`,
+          note: `${p.kind === "ambiguous" ? "Several Figma files are connected" : "Another Figma file may be open than the one listed (see notes)"}: on every tool call, ${pickClient}, or it will be refused rather than guess which file you meant.`,
         });
       }
     }
@@ -462,7 +465,8 @@ registerTool(
     // roster shows the window the ping reached, identified. A bare connId never waits (resolveClient's
     // own refusal, as for every other tool).
     const pong = await ask("ping", {}, { timeoutMs: TIMEOUTS.command, target: a && a.client, signal: callSignal(extra) });
-    return textResult({ connected: true, clients: await route.listClients(), ...pong, snapshot, ...ledger });
+    const { clients, notes } = await route.listing();
+    return textResult({ connected: true, clients, ...(notes.length ? { notes } : {}), ...pong, snapshot, ...ledger });
   })
 );
 
@@ -484,10 +488,12 @@ registerTool(
     annotations: READ_ONLY,
   },
   guarded(async () => {
-    const clients = await route.listClients();
+    const { clients, notes } = await route.listing();
     return textResult({
       clients,
       count: clients.length,
+      // What the list cannot show: a bridge that does not answer or has another token, a file that is not back yet.
+      ...(notes.length ? { notes } : {}),
       // The EMPTY case has to explain itself: nothing connected is the normal state before the plugin
       // is opened, not a broken bridge.
       ...(clients.length ? {} : {

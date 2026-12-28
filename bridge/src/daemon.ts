@@ -25,7 +25,7 @@
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { AUTH_TIMEOUT_MS, clientHandshake, ipcKey, pipeName, serverHandshake } from "./daemon-auth.ts";
+import { AUTH_TIMEOUT_MS, clientHandshake, ipcKey, macEqual, nonce, peerProof, pipeName, serverHandshake } from "./daemon-auth.ts";
 import type { IpcAuth } from "./daemon-auth.ts";
 import { errMsg, errCode } from "./errmsg.ts";
 import { onceLog } from "./once-log.ts";
@@ -93,6 +93,8 @@ export interface ServeOptions {
   crashHandlers?: boolean;
   /** what holds the bridge (served-session.ts) */
   about?: About;
+  /** what `__prove` answers with (served-session.ts) */
+  proofKey?: Buffer;
   /** What the session's idle clock runs on (clock.ts; systemClock when absent) — a suite's fake one steps it. */
   clock?: Clock;
 }
@@ -559,7 +561,7 @@ export interface ServeHandle {
 // serve() is the socket adapter around the served session (served-session.ts): the net.Server, the listen race and
 // takeover of a stale socket file, the handshake, and the process's signals and crash hooks. What a frame is, what the
 // daemon answers, the idle decision and cancel-on-leave are the session's.
-export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: idleWindow, signals = true, crashHandlers = signals, clock, about }: ServeOptions): Promise<ServeHandle> {
+export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: idleWindow, signals = true, crashHandlers = signals, clock, about, proofKey }: ServeOptions): Promise<ServeHandle> {
   return unclaimed(at).then(({ sock, pipe, auth }) => {
     // A pipe (win32) has no file: nothing stale to remove before listening, or after. `auth`: every client proves
     // the token before its first frame is read (null: the directory is the check).
@@ -574,6 +576,7 @@ export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: id
       ...ifDefined("clock", clock),
       ...ifDefined("log", log),
       ...ifDefined("about", about),
+      ...ifDefined("proofKey", proofKey),
       release: () => {
         try { server.close(); } catch { /* already closed */ }
         if (!pipe) { try { fs.unlinkSync(sock); } catch { /* already gone */ } }
@@ -694,7 +697,7 @@ const ANSWER_NOTICE_MS = 1500;
 const holders = onceLog((line) => { console.error("[dtwin] " + line); });
 
 // ask(), which says on stderr that it is waiting once that takes a while.
-async function askPatiently(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", waitMs: number, look = false): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
+async function askPatiently(sock: string, auth: IpcAuth | null, cmd: Asked, waitMs: number, look = false): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
   const notice = setTimeout(() => {
     holders.say("wait " + sock, `the process that holds ${sock} has not answered yet (a daemon may be busy) — waiting up to ${Math.round(waitMs / 1000)}s for it.`);
   }, ANSWER_NOTICE_MS);
@@ -721,7 +724,8 @@ export function probe(sock: string, timeoutMs = ANSWER_WAIT_MS, auth: IpcAuth | 
 
 // One control frame (`__ping`, `__status`) on ONE connection, with the probe's reading of what holds the socket: the
 // daemon's reply when it is "live". A status is its own probe — no second connection after a __ping.
-function ask(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", timeoutMs: number, look = false): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
+type Asked = "__ping" | "__status" | "__prove";
+function ask(sock: string, auth: IpcAuth | null, cmd: Asked, timeoutMs: number, look = false, more: Partial<DaemonControlRequest> = {}): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
   return new Promise<{ held: ProbeResult; reply: DaemonReply | null }>((resolve) => {
     let done = false;
     let connected = false;
@@ -746,7 +750,7 @@ function ask(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", tim
     // Hung up without an answer (a daemon killed while it was being waited for): nothing more will come.
     conn.on("close", () => finish(failed()));
     conn.setEncoding("utf8");
-    const ping = (): void => { try { conn.write(JSON.stringify({ cmd, ...(look ? { look } : {}) }) + "\n"); } catch { finish(failed()); } };
+    const ping = (): void => { try { conn.write(JSON.stringify({ ...more, cmd, ...(look ? { look } : {}) }) + "\n"); } catch { finish(failed()); } };
     // Only a daemon REPLY is a daemon: a handshaking daemon's hello reaching a client that does not handshake
     // (it wrote its __ping first) is not one, and neither is anything else that happens to write a line.
     const onFrame = framer((line) => {
@@ -935,18 +939,33 @@ export async function stopLegacy(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Pr
   return sock && await shutDown(sock, null, waitMs) ? sock : null;
 }
 
-/** Does a process listen at `at`? Only connects, and sends nothing: for a check made again and again, which must not
- *  count as use there. */
-export function listening(at: DaemonAddress): Promise<boolean> {
+/** What a bare connect finds at `at`: "yes", something takes it; "refused", the socket is there and nobody does (a crash
+ *  left it, or its owner is stopped and has more connections waiting than fit); "no", there is no socket. Sends nothing:
+ *  for a check made again and again, which must not count as use there. */
+export type Listening = "yes" | "refused" | "no";
+export function listening(at: DaemonAddress): Promise<Listening> {
   const a = at.ok ? at : null;
-  try { if (!a || checkedSock(a, false) === null) return Promise.resolve(false); } catch { return Promise.resolve(false); }
-  return new Promise<boolean>((resolve) => {
+  try { if (!a || checkedSock(a, false) === null) return Promise.resolve("no"); } catch { return Promise.resolve("no"); }
+  return new Promise<Listening>((resolve) => {
     const c = net.createConnection(a.sock);
-    const done = (v: boolean): void => { clearTimeout(t); c.destroy(); resolve(v); };
-    const t = setTimeout(() => done(false), ANSWER_NOTICE_MS);
-    c.on("connect", () => done(true));
-    c.on("error", () => done(false));
+    const done = (v: Listening): void => { clearTimeout(t); c.destroy(); resolve(v); };
+    const t = setTimeout(() => done("refused"), ANSWER_NOTICE_MS);
+    c.on("connect", () => done("yes"));
+    c.on("error", (e) => done(errCode(e) === "ENOENT" ? "no" : "refused"));
   });
+}
+
+/** Does the bridge at `at` let plugins in with `token`? Each side proves it to the other (daemon-auth.ts peerProof); null
+ *  when that cannot be told: it did not answer, or is too old to be asked. */
+export async function sameToken(at: DaemonAddress, token: string, waitMs = ANSWER_WAIT_MS): Promise<boolean | null> {
+  const a = lookup(at);
+  if (!a) return null;
+  // Where a connection starts with the handshake (Windows), whatever answers has proved this very token, old or new.
+  if (a.auth) return await probe(a.sock, waitMs, a.auth) ? true : null;
+  const key = ipcKey(token), nc = nonce();
+  const { held, reply } = await ask(a.sock, a.auth, "__prove", waitMs, true, { nc, mac: peerProof(key, "asker", a.port, nc) });
+  if (held !== "live" || !reply?.ok || !isRecord(reply.result)) return null;
+  return reply.result.same === true && macEqual(reply.result.mac, peerProof(key, "bridge", a.port, nc));
 }
 
 /** The live daemon's own __status, or null when none is running at `at` — one connection: the __status is the probe.

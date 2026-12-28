@@ -60,7 +60,7 @@ interface Rig { name: string; port: number; route(policy: RoutePolicy): Route; s
 let sockPort = 19797; // a socket NAME per daemon rig (the bridge's own TCP port is ephemeral)
 
 async function bridge() {
-  const b = core.createBridge(settingsAt(0), { settleMs: 0, heartbeatMs: 0 });
+  const b = core.createBridge(settingsAt(0), { firstConnId: 1, settleMs: 0, heartbeatMs: 0 });
   await b.listening;
   const port = b.boundPort();
   if (port === null) throw new Error("the bridge did not bind");

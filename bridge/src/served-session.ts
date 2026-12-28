@@ -9,7 +9,7 @@
 //   FRAMES    every line from a client is activity, and counted (`activity().frames`: a host reads it to decide whether
 //             OTHER processes use the socket — bridge-holder.ts). A line that is not a well-formed request frame is
 //             answered "bad request frame: …", never forwarded.
-//   CONTROL   `__ping` / `__status` / `__shutdown` are answered here, never forwarded.
+//   CONTROL   `__ping` / `__status` / `__shutdown` / `__prove` are answered here, never forwarded.
 //   FORWARD   every other request goes to the bridge AS IT ARRIVES (the note above createServedSession), with progress
 //             frames ahead of the reply for a client that asked.
 //   IDLE      a daemon outlives the terminal that started it, so a quiet one shuts itself down (see armIdle).
@@ -26,7 +26,8 @@ import { humanMs } from "./human-ms.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
 import type { ClientRow, ConnectionInfo, ProgressTick } from "./server-core.ts";
-import type { Sent, UpstreamRequest } from "./route.ts";
+import type { BridgeView, Sent, UpstreamRequest } from "./route.ts";
+import { macEqual, peerProof } from "./daemon-auth.ts";
 
 // ---- the daemon socket protocol (newline-delimited JSON, one request -> one reply per connection)
 //
@@ -50,6 +51,8 @@ export type DaemonCommandRequest<C extends Cmd = Cmd> = {
     timeoutMs?: number;
     /** routing target, forwarded verbatim to the bridge (connId / fileKey / file-name substring) */
     client?: string | null;
+    /** what the caller asked for, when `client` is the connection the asking side chose (route.ts UpstreamRequest) */
+    asked?: string | null;
     /** ms to wait for a plugin to connect before sending */
     waitForConnection?: number;
     /** opt in to progress frames before the reply (the protocol note above). Set by the client when
@@ -61,7 +64,10 @@ export type DaemonCommandRequest<C extends Cmd = Cmd> = {
 /** One of the daemon's own commands — answered here, never forwarded. */
 export interface DaemonControlRequest {
   id?: string;
-  cmd: "__ping" | "__status" | "__shutdown";
+  cmd: "__ping" | "__status" | "__shutdown" | "__prove";
+  /** `__prove`: the asker's nonce and its half of the proof that both hold the same token (daemon-auth.ts peerProof) */
+  nc?: string;
+  mac?: string;
   /** a look from a command that uses another bridge (all-bridges.ts): answered, and not counted as use of this one, or
    *  two sessions would keep each other's bridge up for ever. An older daemon counts it. */
   look?: boolean;
@@ -71,7 +77,7 @@ export interface DaemonControlRequest {
 export type DaemonRequest = DaemonCommandRequest | DaemonControlRequest;
 
 /** The daemon's own command names (a client sends them without `progress`). */
-export const CONTROL: ReadonlySet<string> = new Set<string>(["__ping", "__status", "__shutdown"]);
+export const CONTROL: ReadonlySet<string> = new Set<string>(["__ping", "__status", "__shutdown", "__prove"]);
 const isControl = (m: DaemonRequest): m is DaemonControlRequest => CONTROL.has(m.cmd);
 
 /** Why `x` is not a well-formed request frame, or null when it is one. A `{}` frame would be forwarded
@@ -85,6 +91,7 @@ export function daemonRequestError(x: unknown): string | null {
   if (x.args !== undefined && !isRecord(x.args)) return "`args` is not an object";
   if (x.timeoutMs !== undefined && !(typeof x.timeoutMs === "number" && Number.isFinite(x.timeoutMs) && x.timeoutMs > 0)) return "`timeoutMs` is not a positive number";
   if (x.client !== undefined && x.client !== null && typeof x.client !== "string") return "`client` is not a string";
+  if (x.asked !== undefined && x.asked !== null && typeof x.asked !== "string") return "`asked` is not a string";
   if (x.waitForConnection !== undefined && !(typeof x.waitForConnection === "number" && Number.isFinite(x.waitForConnection) && x.waitForConnection >= 0)) return "`waitForConnection` is not a number";
   if (x.progress !== undefined && typeof x.progress !== "boolean") return "`progress` is not a boolean";
   return null;
@@ -106,8 +113,8 @@ export type BridgeGone = "before" | "during";
 
 /** What holds the served bridge: a dtwin command, for as long as it runs; `dtwin serve`; an MCP session. */
 export type HolderKind = "one-shot" | "serve" | "session";
-/** What a holder says of itself in `__status`: its kind, and the fingerprint of the token it lets plugins in with. */
-export interface About { holder: HolderKind; tokenFingerprint: string | null }
+/** What a holder says of itself in `__status`. Not which token it uses: that is only ever proved (`__prove`). */
+export interface About { holder: HolderKind }
 
 /** A progress frame: one plugin tick, relayed while request `id` is in flight (opt-in, see above). */
 export type DaemonProgressFrame = { id?: string; progress: ProgressTick };
@@ -128,6 +135,10 @@ export interface DaemonStatus extends Partial<About> {
   /** how long another open file may still be on its way to this bridge (server-core settleLeft); like About's fields,
    *  absent from an older daemon */
   settleLeftMs?: number;
+  /** its last window left a moment ago, and may be back that much longer (route.ts BridgeView) */
+  backLeftMs?: number;
+  /** what tells this bridge from the next one on its port (route.ts BridgeView) */
+  run?: string;
 }
 
 /** What a session serves: a bridge this process holds (route.ts servedBridge builds one from server-core's
@@ -147,7 +158,7 @@ export interface DaemonBridge {
   close(): void;
   listClients?: () => ClientRow[];
   connectionInfo?: () => ConnectionInfo;
-  settleLeft?: () => number;
+  view?: () => BridgeView;
 }
 
 /** What the session has seen so far — read by a host that has to decide whether OTHER processes use it
@@ -174,6 +185,8 @@ export interface ServedSessionOptions {
   /** what holds the bridge, for `__status`. A "one-shot" one refuses `__shutdown`: it is a command at work, which ends
    *  by itself. */
   about?: About;
+  /** the key made from the token the bridge admits with (daemon-auth.ts ipcKey), for `__prove` */
+  proofKey?: Buffer;
   /** the transport letting go, run FIRST by shutdown(): stop listening, remove the socket file, drop the process hooks */
   release?: () => void;
 }
@@ -241,6 +254,7 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
   /** `__status`, as of now. Guarded because `bridge` is any object with the bridge shape (the test suites pass
    *  minimal fakes): a status call must never be the thing that kills the daemon. */
   function status(): DaemonStatus {
+    const view = typeof bridge.view === "function" ? bridge.view() : null;
     return {
       daemon: true, pid, port: bridge.port, pluginConnected: bridge.isConnected(),
       // The daemon owns the bridge, so it is the only side that can see WHICH files are
@@ -256,7 +270,7 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       idleMs: idleMs || null,
       idleForMs: clock.now() - lastActivity,
       ...o.about,
-      ...(typeof bridge.settleLeft === "function" ? { settleLeftMs: Math.ceil(bridge.settleLeft()) } : {}),
+      ...(view ? { settleLeftMs: Math.ceil(view.settleLeftMs), backLeftMs: Math.ceil(view.backLeftMs ?? 0), ...ifDefined("run", view.run) } : {}),
     };
   }
 
@@ -269,10 +283,16 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       mine.clear();
     };
 
-    // The daemon's own three commands — answered here, never forwarded to the bridge.
+    // The daemon's own commands — answered here, never forwarded to the bridge.
     function control(msg: DaemonControlRequest): void {
       if (msg.cmd === "__ping") return write({ ok: true, ...ifDefined("id", msg.id), result: { daemon: true, pid, port: bridge.port } });
       if (msg.cmd === "__status") return write({ ok: true, ...ifDefined("id", msg.id), result: status() });
+      // The asker proves the token first, so a wrong one is told nothing it could test guesses against.
+      if (msg.cmd === "__prove") {
+        const { nc, mac } = msg;
+        const same = !!o.proofKey && typeof nc === "string" && macEqual(mac, peerProof(o.proofKey, "asker", bridge.port, nc));
+        return write({ ok: true, ...ifDefined("id", msg.id), result: { same, ...(same && o.proofKey ? { mac: peerProof(o.proofKey, "bridge", bridge.port, nc) } : {}) } });
+      }
       // "__shutdown"
       if (o.about?.holder === "one-shot") return write({ ok: false, ...ifDefined("id", msg.id), error: `a dtwin command is using the bridge (pid ${pid}); it closes it when it is done, so there is nothing to stop` });
       write({ ok: true, ...ifDefined("id", msg.id), result: { stopped: true } });
@@ -310,7 +330,7 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
           const onProgress = msg.progress === true
             ? (tick: ProgressTick) => { write(id === undefined ? { progress: tick } : { id, progress: tick }); }
             : undefined;
-          const r = await bridge.request(msg.cmd, msg.args, { timeoutMs: msg.timeoutMs, target: msg.client, onProgress, signal: ac.signal, waitMs: msg.waitForConnection });
+          const r = await bridge.request(msg.cmd, msg.args, { timeoutMs: msg.timeoutMs, target: msg.client, asked: msg.asked, onProgress, signal: ac.signal, waitMs: msg.waitForConnection });
           write({ ok: true, ...ifDefined("id", msg.id), result: r.reply, ...(r.client ? { client: r.client } : {}) });
         } catch (e) {
           write({ ok: false, ...ifDefined("id", msg.id), error: errMsg(e), ...(stopped ? { gone: "during" as const } : {}) });
@@ -332,7 +352,7 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       };
       let parsed: unknown;
       try { parsed = JSON.parse(text) as unknown; } catch (e) { used(); return write({ ok: false, error: "bad request frame: " + errMsg(e) }); }
-      if (!(isRecord(parsed) && parsed.look === true && (parsed.cmd === "__ping" || parsed.cmd === "__status"))) used();
+      if (!(isRecord(parsed) && parsed.look === true && (parsed.cmd === "__ping" || parsed.cmd === "__status" || parsed.cmd === "__prove"))) used();
       // The frame is checked BEFORE anything reads it: a `{}` would forward `cmd: undefined` to
       // the bridge, and a `timeoutMs: "x"` would reach setTimeout as NaN.
       const bad = daemonRequestError(parsed);
