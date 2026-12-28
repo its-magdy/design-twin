@@ -142,8 +142,8 @@ platform (web 24px / iOS 44pt / Android 48dp targets differ).
 ### `bridge/` — handshake auth + seed CLI
 
 `test/bridge.test.ts` covers the bridge files the plugin harness can't reach: `server-core.ts`'s
-`verifyClientWith` (the handshake check its Bun.serve upgrade runs — the bridge's **only** real access
-control: token, Origin, loopback Host),
+access control (`admission()` checks Origin and the loopback Host of every upgrade and refuses the old login with the
+token in the URL; the handshake in frames after it proves the token, and only that lets a plugin in),
 `token-store.ts` (where that token lives between runs — precedence, `0600` permissions, the
 lifecycle commands), the
 `seed-components.ts` CLI driven as a subprocess against a temp directory, `write-out.ts` (the one
@@ -248,11 +248,11 @@ bun test/version-sync.test.ts  # expect: all checks pass, exit 0 — one version
 bun build --no-bundle --outdir "$(mktemp -d)" bridge/src/server-core.ts bridge/src/route.ts bridge/src/read-plan.ts bridge/src/delivery.ts bridge/src/seed-components.ts bridge/src/code-connect-batch.ts bridge/src/figma-pull.ts bridge/src/write-out.ts bridge/src/daemon.ts bridge/src/served-session.ts bridge/src/pending-requests.ts bridge/src/clock.ts bridge/src/token-store.ts bridge/src/verbs.ts bridge/src/cli-commands.ts bridge/src/doctor.ts
 ```
 
-`verifyClientWith` deserves direct coverage because the interesting cases are negative ones — a sandboxed
+`admission()` and the handshake deserve direct coverage because the interesting cases are negative ones — a sandboxed
 attacker iframe sends `Origin: null` exactly like the real plugin does, so the suite asserts that
-`Origin: null` **without** a valid token is still rejected (the CSWSH case), alongside DNS-rebinding
-(non-loopback `Host`) and tokens of a different length — which must compare `false` rather than throw,
-since the compare hashes both sides to a fixed width precisely so length cannot leak.
+`Origin: null` alone logs nobody in (the CSWSH case): such a socket is only admitted to prove the token, and is closed
+when it does not. Beside it are DNS-rebinding (non-loopback `Host`) and tokens of a different
+length — which must compare `false` rather than throw, since the compare hashes both sides to a fixed width precisely so length cannot leak.
 
 In the design-to-code suite, assertions pin actual VALUES (RGB channels, not just `components.length`),
 drift warnings are asserted to *fire*, and every fixed bug has a tagged regression test. The validator is

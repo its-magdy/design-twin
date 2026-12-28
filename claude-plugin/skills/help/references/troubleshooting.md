@@ -129,7 +129,9 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   that was meant, and the message says which case it is. A bridge **is not answering**: wait, or end that process. A file
   **has not connected again** after its bridge ended: bring its plugin window to the front (a hidden one needs up to
   3 minutes), or wait 3 minutes if it is closed. A plugin that you opened again counts as back by itself, unless two files
-  have the same name. A bridge is **an older version**: update dtwin there and restart that session. Or say which listed
+  have the same name or the session had been idle for more than 5 seconds when it found the bridge gone: then use its
+  connId, which works at once. If another file with the same name is opened while one is missing, it can be taken for the
+  missing one, so use the connId or fileKey for files that share a name. A bridge is **an older version**: update dtwin there and restart that session. Or say which listed
   file you mean with `--client` (MCP: `client`): its connId or fileKey works in every case, its name unless the missing
   file could have that name too.
 - **"no connected Figma file matches 'c…'"** → a connId ends with its connection. List the files again, or use the file name.

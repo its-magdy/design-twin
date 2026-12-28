@@ -85,12 +85,13 @@ const listed = (rows: readonly (ClientRow | null)[] | null): string => (rows ?? 
 export function acrossBridges({ primary, port, around, memory, clock = systemClock }: Bridges, serving = false): Upstream {
   // Every bridge as it is now. The first one gone: nothing here can be answered without it.
   async function look(): Promise<Look> {
+    const asked = clock.now();
     const [view, { beside, hidden }] = await Promise.all([primary.view(), around()]);
     if (!view) {
       memory.ended(port);
       throw new BridgeGoneError("before", "it no longer answers");
     }
-    memory.saw(port, runOf(view), view.pid ?? null, view.clients);
+    memory.saw(port, runOf(view), view.pid ?? null, view.clients, asked);
     const seen = [{ up: primary, view }, ...(serving ? [] : beside)];
     // For an older asker, the files next door are there and out of reach.
     const next = serving ? beside.map((b): Hidden => ({ port: b.port, pid: b.view.pid ?? null, why: "other", rows: b.view.clients })) : [];

@@ -3,17 +3,28 @@
 //
 //   - a bridge that has ended leaves its files on their way to another one. Until one has connected again (told by the
 //     plugin's own instance id, or its fileKey; a plugin that was opened again has a new id and often no fileKey, so then
-//     by its name, when that can mean only one: back() below) or LOST_FILE_MS are over, it may be the file a request means;
+//     by its name, when that can mean only one and the bridge was looked at just before it was found gone: back() below) or
+//     LOST_FILE_MS are over, it may be the file a request means;
 //   - a connection id lives as long as its connection. The file behind one listed earlier is found again by the plugin's
 //     instance id and nothing else: a file name is no proof, two files can share one.
+//
+// What the name rule cannot tell: another file with the lost one's name, whose plugin this process sees for the first time
+// after its last look at the ended bridge and before the lost window is back (or LOST_FILE_MS are over), is taken for it.
 //
 // Kept for the process's life, in memory only.
 import type { Clock } from "./clock.ts";
 import type { ClientRow } from "./server-core.ts";
 import { LOST_FILE_MS } from "./timeouts.ts";
 
-/** A file that was on a bridge that has ended. `row` null: that bridge was there, but its files were never known. */
-export interface Lost { port: number; row: ClientRow | null; at: number }
+/** A file that was on a bridge that has ended. `row` null: that bridge was there, but its files were never known.
+ *  `fresh`: that bridge was looked at within LOOKED_MS before it was found gone, so a file opened on it since can hardly
+ *  have been missed. */
+export interface Lost { port: number; row: ClientRow | null; at: number; fresh: boolean }
+
+/** How long before a bridge is found gone the last look at it may lie for a name to tell which file is back (back() below).
+ *  A process that holds a bridge looks every 2 s (TOKEN_RECHECK_MS): one look may be late. One that only uses a bridge
+ *  looks when it is asked something, which can be hours apart, and another file with the name can be opened in between. */
+export const LOOKED_MS = 5000;
 
 // How many connection ids are remembered: far more than one conversation lists.
 const MAX_IDS = 2000;
@@ -25,7 +36,7 @@ export const sameFile = (a: ClientRow, b: ClientRow): boolean =>
 export type BridgeMemory = ReturnType<typeof bridgeMemory>;
 
 export function bridgeMemory(clock: Clock, lostMs = LOST_FILE_MS) {
-  const last = new Map<number, { run: string; pid: number | null; rows: readonly ClientRow[] }>();
+  const last = new Map<number, { run: string; pid: number | null; rows: readonly ClientRow[]; asked: number }>();
   let lost: Lost[] = [];
   const ids = new Map<string, ClientRow>();
   // Every plugin window by its instance id: when it was first connected, and whether it already stands for a lost file.
@@ -51,7 +62,7 @@ export function bridgeMemory(clock: Clock, lostMs = LOST_FILE_MS) {
       lost = lost.filter((x) => x !== l);
     };
     for (const l of lost) {
-      if (!l.row?.file) continue;
+      if (!l.row?.file || !l.fresh) continue;
       const name = l.row.file;
       const [now, ...more] = newer(l.row).filter((p) => p.file === name);
       // Two of one name on either side could be either file; a fileKey on only one side is a sign of another file.
@@ -59,20 +70,22 @@ export function bridgeMemory(clock: Clock, lostMs = LOST_FILE_MS) {
     }
     // One lost before it said its file has nothing to be known by: the next new window that says its own stands for it.
     for (const l of lost) {
-      const [now] = l.row && !l.row.file ? newer(l.row) : [];
+      const [now] = l.row && !l.row.file && l.fresh ? newer(l.row) : [];
       if (now) take(l, now);
     }
   }
-  function gone(port: number, rows: readonly ClientRow[]): void {
+  function gone(port: number, { rows, asked }: { rows: readonly ClientRow[]; asked: number }): void {
     // What was back until now is not lost twice.
     back([...last.values()].flatMap((b) => b.rows));
-    for (const row of rows) lost.push({ port, row, at: clock.now() });
+    const at = clock.now();
+    for (const row of rows) lost.push({ port, row, at, fresh: at - asked <= LOOKED_MS });
   }
-  /** The bridge on `port` answered: `run` tells it from the next one there. Another run than before: that one ended. */
-  function saw(port: number, run: string, pid: number | null, rows: readonly ClientRow[]): void {
+  /** The bridge on `port` answered: `run` tells it from the next one there. Another run than before: that one ended.
+   *  `asked`: when it was asked (this memory's clock). The answer may be used seconds later, and says nothing of those. */
+  function saw(port: number, run: string, pid: number | null, rows: readonly ClientRow[], asked = clock.now()): void {
     const was = last.get(port);
-    if (was && was.run !== run) gone(port, was.rows);
-    last.set(port, { run, pid, rows });
+    if (was && was.run !== run) gone(port, was);
+    last.set(port, { run, pid, rows, asked });
     meet(rows);
     for (const r of rows) if (!ids.has(r.connId)) remember(r);
   }
@@ -84,8 +97,8 @@ export function bridgeMemory(clock: Clock, lostMs = LOST_FILE_MS) {
   /** Nothing answers on `port` any more. `unknown`: something was there whose files were never known. */
   function ended(port: number, unknown = false): void {
     const was = last.get(port);
-    if (was) gone(port, was.rows);
-    else if (unknown) lost.push({ port, row: null, at: clock.now() });
+    if (was) gone(port, was);
+    else if (unknown) lost.push({ port, row: null, at: clock.now(), fresh: false });
     last.delete(port);
   }
   return {

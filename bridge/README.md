@@ -742,7 +742,11 @@ missing file could have too, is refused in these cases:
 - Another bridge ended and one of its files has not connected again. The request first waits 3.5 s for it. After that it
   is refused until the file is back, or for 3 minutes 10 seconds: a plugin window that has been hidden for 5 minutes gets
   one timer a minute, so it needs up to 3 minutes for the three ports. A plugin that was closed and opened again counts as
-  that file when its name can mean only one: one missing file and one new window have it.
+  that file when its name can mean only one: one missing file and one new window have it, and this command or session
+  looked at that bridge within the 5 seconds before it found it gone. A session that was idle for longer cannot know
+  what was opened in between, so it refuses the name for those 3 minutes 10 seconds; the connId works at once. One case
+  cannot be told apart: while a file is missing, a different file with the same name whose plugin is opened then
+  (or was, in those last seconds) is taken for it. With files that share a name, use the connId or fileKey.
 - Another bridge has files and is an older version that cannot show which token it uses (see "Two bridges" below). One that
   is known to use a different token is listed in the notes and refuses nothing: its files can never be on this bridge.
 

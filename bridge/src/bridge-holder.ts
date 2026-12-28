@@ -362,6 +362,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     const d = peerSide(port);
     const was = memory.lastOf(port);
     const quiet = (): Hidden => { silent.add(port); return { port, pid: was?.pid ?? null, why: "silent", rows: was?.rows ?? null }; };
+    const asked = systemClock.now();
     const status = await d.status(waitMs ?? (silent.has(port) ? SILENT_ASK_MS : undefined)).catch(() => "silent" as const);
     if (status === "silent") return quiet();
     if (!status) {
@@ -375,7 +376,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     // The settings' own port is shared by everybody who names it, as it always was; the others by the same token only.
     const same = port === settings.port || await sameTokenAt(d, port, view.run);
     // The files behind another token never were within reach, so they are not missed when that bridge ends.
-    memory.saw(port, runOf(view), view.pid ?? null, same === false ? [] : view.clients);
+    memory.saw(port, runOf(view), view.pid ?? null, same === false ? [] : view.clients, asked);
     if (same !== true) return { port, pid: view.pid ?? null, why: same === false ? "token" : view.run === undefined ? "older" : "silent", rows: view.clients };
     return { port, up: peerUpstream(d, port), view };
   }

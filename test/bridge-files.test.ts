@@ -14,7 +14,7 @@ import { fakeClock } from "./fake-clock.ts";
 import { settingsAt, tokenOf } from "./bridge-settings.ts";
 import { bridgeObserver } from "../bridge/src/bridge-observer.ts";
 import { oldPluginNote } from "../bridge/src/hints.ts";
-import { bridgeMemory } from "../bridge/src/bridge-memory.ts";
+import { bridgeMemory, LOOKED_MS } from "../bridge/src/bridge-memory.ts";
 import { daemonSide } from "../bridge/src/bridge-holder.ts";
 import { macEqual, ipcKey, peerProof } from "../bridge/src/daemon-auth.ts";
 import type { WriteReply } from "../bridge/src/commands.ts";
@@ -225,6 +225,22 @@ void (async () => {
       m.ended(8788);
       check("opened again and lost again before anyone asked: one file, not two", m.missing([]).length === 1 && m.missing([row("c10", "Beta", "i-10", 5000)]).length === 0);
     }
+    {
+      // Nobody looked for a while before the end: a second Beta can have been opened in that time, and be the one that connects.
+      const late = (ms: number, ...rows: Array<ReturnType<typeof row>>) => { const clock = fakeClock(), m = bridgeMemory(clock); m.saw(8788, "1", 1, rows); clock.advance(ms); return { m, clock }; };
+      const ended = (ms: number, r = one): number => { const { m } = late(ms, r); m.ended(8788); return m.missing([again]).length; };
+      check("the name counts when the bridge was looked at in the last seconds before it was found gone, and not after a longer time", ended(LOOKED_MS) === 0 && ended(LOOKED_MS + 1) === 1);
+      check("…the same for a window lost before it said its file", ended(LOOKED_MS, row("c2", null, null, 990)) === 0 && ended(LOOKED_MS + 1, row("c2", null, null, 990)) === 1);
+      const { m, clock } = late(LOOKED_MS + 1, one);
+      m.saw(8788, "2", 1, [again]);
+      check("…and when the next bridge on that port is what shows the end", m.missing([again]).length === 1);
+      clock.advance(1000);
+      check("…asking again soon does not make it sure", m.missing([again]).length === 1 && m.missing([row("c9", "Beta", "i-1", 2000)]).length === 0);
+      const slow = late(LOOKED_MS + 1);
+      slow.m.saw(8788, "1", 1, [one], 0);
+      slow.m.ended(8788);
+      check("…a look counts from when it was asked for, not from when its answer was used", slow.m.missing([again]).length === 1);
+    }
     const nameless = row("c2", null, null, 990);
     check("a window lost before it said its file: missing until a newer window has said its own", lost(nameless).missing([]).length === 1 && lost(nameless).missing([row("c9", null, null, 2000)]).length === 1 && lost(nameless).missing([again]).length === 0);
     check("…not when the file beside it comes back", lost(one, nameless).missing([row("c9", "Beta", "i-1", 2000)]).length === 1);
@@ -241,6 +257,24 @@ void (async () => {
     d.h.release(); gone.stop();
     const err = await write(c, "Alpha");
     check("a second file with the same name is still in doubt, and the message says so", landed.length === 0 && /not certain/.test(err) && /same name/.test(err) && /connId/.test(err) && await write(c, await idOf(c, "Alpha")) === "" && landed.join() === "Alpha again");
+  }
+  {
+    // A session that was idle: a second file with the name was opened after its last look, and is the one that connects.
+    await start();
+    const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8787, { settleMs: 0 });
+    await a.h.upstream(); await shared(a);
+    const first = file(8787, "Alpha");
+    await first.opened;
+    await files(b);
+    await sleep(LOOKED_MS + 300);
+    const second = (): FakePlugin => { const p = fakePlugin(at(8787), { token: TOKEN, hello: { instanceId: "i-second", file: "Alpha", pluginVersion: BRIDGE_VERSION }, on: { write: () => { landed.push("second Alpha"); return wrote; } } }); plugins.push(p); return p; };
+    await second().opened;
+    a.h.release(); first.stop();
+    await b.h.upstream();
+    await second().opened;
+    const err = await write(b, "Alpha"), bare = await write(b);
+    check("after an idle time, another file with the lost one's name does not get its change", landed.length === 0 && /not certain/.test(err) && /same name/.test(err) && /give its connId/.test(err) && /not certain/.test(bare));
+    check("…its connId works at once", await write(b, await idOf(b, "Alpha")) === "" && landed.join() === "second Alpha");
   }
   {
     await start();

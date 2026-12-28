@@ -708,7 +708,11 @@ list of merged PRs.
   the one it saw. It is now refused with the full list when several files are open (#314).
   - A command goes to the file it was meant for or is refused, also when a connection ends, is replaced or stops answering.
     While a file may be open that the list cannot show, a command that does not name its file is refused, and the message
-    and the listing say why. Opening the plugin again is enough to go on, unless two files have the same name.
+    and the listing say why. Opening the plugin again is enough to go on, unless two files have the same name or the
+    session had been idle for more than 5 seconds when it found the connection gone. Then use the id from the listing, or
+    wait 3 minutes 10 seconds.
+  - One case is not noticed: a different file with the same name as the missing one, whose plugin is opened while that one
+    is missing or in the 5 seconds before, is taken for it. With files that share a name, use the id or the fileKey.
   - The ids in a listing (`c482136001`, before `c1`) are new for every connection, so an old one is refused and never
     reaches another file. In scripts use the file name or the fileKey.
   - The files of a connection with another token, or of an older dtwin on another port, are not used. The listing,
