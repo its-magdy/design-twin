@@ -396,34 +396,40 @@ list of merged PRs.
   Figma plugin and the CLI together: an older plugin refuses a captured text with an indent.
   - `word-spacing`, and the padding, margin and border of inline elements (`<code>`, `<kbd>`, a link), take their room in
     Figma. So does a word that does not show, and words that run the other way (a name in Hebrew text). A centred line with
-    a padded word in it stands where the page has it, and a line that starts with one after a `<br>` starts as far in. A
-    padded word that starts a line the page wrapped starts at the line's edge, and the report counts it (`inline-gap`).
+    a padded word in it stands where the page has it, and a line that starts with one starts as far in. Where nothing else
+    can hold that room (before a padded word that starts a line the page wrapped, after one that ends a centred text of
+    several lines), the text gets one character without width, U+2060. `verify-screen` compares without it.
   - The background, border and corners of words inside a text (a `<code>` chip, a `<mark>` highlight) are drawn, as a layer
     behind the words for each line they are on. They were left out. The text stays one text; when its words or width change
     later, those layers stay where they are. A gradient, picture or shadow there is still only counted (`inline-paint`).
     A page with too many layers for one spec gets as many of these as fit, and the report counts the rest (`inline-box`).
   - Words in an inline element with `opacity` are as faint as on the page.
   - Text in CSS columns is a text for each column, where the page has it. It was one text over the whole width.
-  - The first line of a list item whose bullet is inside it starts after the bullet.
+  - The first line of a list item whose bullet is inside it starts after the bullet, also when it is centred or right to left.
   - `text-indent` is kept. A hanging indent, or one in centred or right-aligned text, makes the first line a text of its own.
   - `::first-letter`, `::first-line` and `initial-letter` are written in their own style.
   - Text under CSS `zoom`, or an even `scale`, has the size the page draws. So do its line height, spacing, padding and
     borders. The report counts an uneven scale, a turn and a skew (`transform`), also when they are set by the `scale` or
     `rotate` property.
   - Plain text beside a longer bold block no longer turns bold.
-  - Text with `text-wrap: balance` or `pretty`, and text the page hyphenates, breaks where the page breaks it.
+  - Text with `text-wrap: balance` or `pretty`, and text the page hyphenates, breaks where the page breaks it. The hyphen
+    the page draws there is written too.
+  - Centred or right-aligned text with letter spacing is no longer half that spacing, or all of it, off.
   - Text that just fills its box no longer breaks inside a word, also in a row or column and when it is centred, at the
-    right or justified. Figma can need up to a pixel more for a line than the browser: the text gets that room, and stays
-    where it is, as does what is beside it. In an auto-layout it is in a frame of its item's size, with an empty `spare`
-    layer. (#492)
+    right or justified. Figma can need up to a pixel more for a line than the browser, more for a very long one: the text gets that room, and stays
+    where it is, as does what is beside it. In an auto-layout the space before such a line gets that much less letter
+    spacing, which Figma does not draw: no layer more, and the text still wraps with its frame. (#492)
   - The last item of a full wrapping row, or of a grid, no longer drops to the next line because a text before it is a
     little wider in Figma, or because the rounded widths added up to more than the row. Such a text is in a frame of its
     item's size. (#395)
   - Text in a see-through colour is left out. It came out black.
   - `capture-page --verify` compares the space between words (measured on the page), the lines' indents, and the style of a first letter and line.
+    It no longer fails a right screen for a see-through element that holds all of a text, or for a word that does not show
+    before the text.
 - `figma_write` takes `paragraphIndent` on a text's `runs`: how far a paragraph's first line starts in. Update the Figma plugin.
 - `figma_write` with `bind: true` no longer binds a text to a text style when some of its words (`runs`) are in another
-  family, size, line height, spacing or case. Over the style those words lost it. Update the Figma plugin.
+  family, size, line height, spacing or case. Over the style those words lost it. Where only spaces have another spacing, the
+  words get the style and those spaces keep theirs. Update the Figma plugin.
 - `figma_write` puts a new centred or right-aligned text that sizes to its content exactly where its spec says when it has
   a text style or styled words (`runs`). They change its width after it is placed, which moved it. Update the Figma plugin.
 - `figma_write` keeps a centred or right-aligned text that sizes to its content where its spec says when the design is sent
