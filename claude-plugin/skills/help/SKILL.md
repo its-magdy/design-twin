@@ -52,7 +52,8 @@ or MCP once someone's pulling repeatedly or wants Claude to query Figma live.
 - When the owner ends, whoever needs the bridge next opens it, and reads that were running are sent again. A
   `figma_write` that was running is not: its error says to look at the file first.
 - Two bridges (a different `FIGMA_BRIDGE_PORT`, `8788` or `8789`) with the same token work as one: every command sees the
-  files of both. One with another token, or an older dtwin, is named in the listing and its files are not used.
+  files of both. One with another token, or an older dtwin, is named in the listing and its files are not used. (On
+  Windows one with another token cannot be found, so it is not named; an older dtwin's files are used.)
 - "It is not certain which Figma file this is for" means that another file may be open where it cannot be seen. The
   message says why. Name the file with `--client` / `client` (its connId or fileKey always works); do not repeat the call
   without it.

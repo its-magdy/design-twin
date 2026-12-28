@@ -960,9 +960,10 @@ export function listening(at: DaemonAddress): Promise<Listening> {
 export async function sameToken(at: DaemonAddress, token: string, waitMs = ANSWER_WAIT_MS): Promise<boolean | null> {
   const a = lookup(at);
   if (!a) return null;
-  // Where a connection starts with the handshake (Windows), whatever answers has proved this very token, old or new.
-  if (a.auth) return await probe(a.sock, waitMs, a.auth) ? true : null;
   const key = ipcKey(token), nc = nonce();
+  // Where a connection starts with the handshake (Windows), whatever answers has proved the token the address is keyed on,
+  // old or new. Asked as a look: it must not count as use there.
+  if (a.auth) return (await ask(a.sock, a.auth, "__ping", waitMs, true)).held === "live" ? a.auth.key.equals(key) : null;
   const { held, reply } = await ask(a.sock, a.auth, "__prove", waitMs, true, { nc, mac: peerProof(key, "asker", a.port, nc) });
   if (held !== "live" || !reply?.ok || !isRecord(reply.result)) return null;
   return reply.result.same === true && macEqual(reply.result.mac, peerProof(key, "bridge", a.port, nc));

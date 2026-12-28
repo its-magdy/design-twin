@@ -749,6 +749,7 @@ missing file could have too, is refused in these cases:
   (or was, in those last seconds) is taken for it. With files that share a name, use the connId or fileKey.
 - Another bridge has files and is an older version that cannot show which token it uses (see "Two bridges" below). One that
   is known to use a different token is listed in the notes and refuses nothing: its files can never be on this bridge.
+  On Windows neither is so: see "Two bridges" below.
 
 The refusal names the reason, and so do `--list-clients` and `figma_list_clients` (`notes` in the JSON). A connId or
 fileKey that is listed always works.
@@ -1964,9 +1965,11 @@ lexically or by real path), so a refused path never costs a read; a server start
 > token nor its fingerprint is sent, stored or logged. The files of a bridge with another token are not used and not
 > named. An older dtwin cannot give that proof, so its files are not used either: update it and restart that session, or
 > set `FIGMA_BRIDGE_PORT` to its port to use that one. Both are said in the listings, and by `dtwin doctor` and
-> `dtwin status`. `writeToDisk` is still the simplest way
-> to get files from inside an MCP session. On Windows the shared socket is a named pipe guarded by a
-> token handshake (see the `--serve` section); sharing otherwise works the same.
+> `dtwin status`. **On Windows** both are different, because the shared socket is a named pipe that is named from the token
+> and proves it on every connection (see the `--serve` section). A bridge with another token cannot be found there, so
+> nothing names it; its files are not used, as elsewhere. An older dtwin with the same token has proved it, so its files
+> are used. Sharing otherwise works the same. `writeToDisk` is still the simplest way to get files from inside an MCP
+> session.
 
 **Look before you pull.** `figma_list_pages` (and `figma_list_children` to drill into one frame) return
 a cheap structural index — ids, names, types, sizes; no recursion, no assets, no node properties. Every

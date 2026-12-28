@@ -106,6 +106,8 @@ one that names no file is refused when there are several, and the settle counts 
   An id whose connection ended is followed to the same plugin instance and to nothing else.
 - While a file is missing, or a bridge is silent or too old to prove its token, a request that could mean one of those
   files is refused (`all-bridges.ts`). A bridge known to have another token is only named: no window can log in to both.
+  On Windows the token names the pipe, so such a bridge is not found at all, and one that is too old for the proof has
+  already given it in the handshake.
   What is resolved is sent by connection id, with what the caller
   asked for beside it (`asked`).
 - The process that holds a bridge checks requests from others against its own memory (`guardServed`), so an older command,

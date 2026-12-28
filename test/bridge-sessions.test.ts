@@ -248,7 +248,7 @@ part("ending", async () => {
     await shared(b);
     await a.route.listClients();
     b.h.clientLeft("stdin closed");
-    check("a listing from the other bridge does not keep a session's bridge up after its client left", b.h.held().kind === "none");
+    check(`a listing from the other bridge does not keep a session's bridge up after its client left (${b.logs.at(-1)})`, b.h.held().kind === "none");
     const c = proc("one-shot", 8789);
     await c.h.upstream();
     await shared(c);

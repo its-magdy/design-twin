@@ -374,15 +374,19 @@ part("token", async () => {
     const other = proc("session", 8788, { settleMs: 0, settings: { token: tokenOf("another-token") } });
     await other.h.upstream(); await shared(other);
     const mine = await other.route.listing();
-    check("a session with another token sees no file of the other port's bridge, and is told of that bridge", mine.clients.length === 0 && mine.notes.some((n) => /port 8787.*different bridge token/.test(n) && !/Alpha/.test(n)));
+    // On Windows the token names the pipe, so a bridge with another one cannot be found: nothing is said of it there.
+    const told = (notes: readonly string[]): boolean => (posix ? notes.some((n) => /port 8787.*different bridge token/.test(n) && !/Alpha/.test(n)) : notes.length === 0);
+    check(`a session with another token sees no file of the other port's bridge, and ${posix ? "is told of that bridge" : "nothing tells it of that bridge (Windows)"}`, mine.clients.length === 0 && mine.sure && told(mine.notes));
     check("…and reaches none, by name or by id", /not connected|no connected/.test(await write(other, "Alpha")) && /no connected/.test(await write(other, await idOf(a, "Alpha"))) && landed.length === 0);
     await open(8788, "Beta", { token: "another-token", on: { write: () => { landed.push("Beta"); return wrote; } } }).opened;
     check("a request that names no file goes to its own file: no window can be on both", await write(other) === "" && landed.join() === "Beta");
     check("…from the other session too", await write(a) === "" && landed.join() === "Beta,Alpha");
     check("its own file is reached by name", await write(other, "Beta") === "" && landed.join() === "Beta,Alpha,Beta");
     const both = await other.route.listing();
-    check("the listing still names that bridge, as something that leaves no doubt", both.sure && both.notes.some((n) => /port 8787.*different bridge token/.test(n)));
-    check("…and so does the refusal of a file that is not here", /no connected Figma file matches 'Alpha'[\s\S]*different bridge token/.test(await write(other, "Alpha")));
+    check(posix ? "the listing still names that bridge, as something that leaves no doubt" : "the listing has its own file and leaves no doubt (Windows)", both.sure && both.clients.map((c) => c.file).join() === "Beta" && told(both.notes));
+    const absent = await write(other, "Alpha");
+    check(posix ? "…and so does the refusal of a file that is not here" : "…a file that is not here is refused, without a word of that bridge (Windows)",
+      /no connected Figma file matches 'Alpha'/.test(absent) && /different bridge token/.test(absent) === posix && landed.join() === "Beta,Alpha,Beta");
 
     const right = daemonSide(settingsAt(8787), true);
     check("a bridge proves its token to one that has it, and to nobody else", await right.sameToken(TOKEN) === true && await right.sameToken("another-token") === false);
@@ -393,7 +397,7 @@ part("token", async () => {
 
     // doctor's look, on a port of its own.
     const seen = await bridgeObserver({ ...settingsAt(await freePort()), peers: [8787, 8788] }).holder();
-    check("dtwin doctor sees the files of the bridge with its token, and names the other bridge", "via" in seen && seen.via === "daemon" && (seen.status.clients ?? []).map((c) => c.file).join() === "Alpha" && (seen.beside ?? []).some((n) => /port 8788/.test(n)));
+    check(`dtwin doctor sees the files of the bridge with its token, and ${posix ? "names the other bridge" : "cannot name the other bridge (Windows)"}`, "via" in seen && seen.via === "daemon" && (seen.status.clients ?? []).map((c) => c.file).join() === "Alpha" && (posix ? (seen.beside ?? []).some((n) => /port 8788/.test(n)) : !seen.beside));
 
     other.h.release();
     check("once that bridge has ended, its files are not missed", await write(a) === "" && landed.join() === "Beta,Alpha,Beta,Alpha" && (await a.route.listing()).sure);
@@ -410,10 +414,17 @@ part("token", async () => {
     check("an older bridge with no file on it does not get in the way", await write(a) === "" && landed.join() === "Alpha");
     await file(8788, "Beta").opened;
     const err = await write(a);
-    check("with one, a request that names no file is refused, saying how to use that bridge (#314)", landed.join() === "Alpha" && /not certain/.test(err) && /older version/.test(err) && /FIGMA_BRIDGE_PORT=8788/.test(err));
-    check("the file that is here is reached by name; the other is not used", await write(a, "Alpha") === "" && /older version/.test(await write(a, "Beta")) && landed.join() === "Alpha,Alpha");
+    if (posix) {
+      check("with one, a request that names no file is refused, saying how to use that bridge (#314)", landed.join() === "Alpha" && /not certain/.test(err) && /older version/.test(err) && /FIGMA_BRIDGE_PORT=8788/.test(err));
+      check("the file that is here is reached by name; the other is not used", await write(a, "Alpha") === "" && /older version/.test(await write(a, "Beta")) && landed.join() === "Alpha,Alpha");
+    } else {
+      // An older bridge proves the token there too, before it answers anything: its files are used like any other's.
+      check("with one, a request that names no file is refused and lists both (Windows)", landed.join() === "Alpha" && /2 Figma files are connected/.test(err) && /"Alpha"/.test(err) && /"Beta"/.test(err));
+      check("each file is reached by its name and its id (Windows)", await write(a, "Alpha") === "" && await write(a, await idOf(a, "Beta")) === "" && landed.join() === "Alpha,Alpha,Beta" && await write(a, "Beta") === "" && landed.length === 4);
+    }
+    landed = [];
     const b = proc("session", 8788);
-    check("a session on that bridge's own port uses it, as before", await write(b, "Beta") === "" && landed.join() === "Alpha,Alpha,Beta");
+    check("a session on that bridge's own port uses it, as before", await write(b, "Beta") === "" && landed.join() === "Beta");
     check("…and it is still running", (await daemonSide(settingsAt(8788)).status())?.daemon === true);
     h.shutdown();
   }

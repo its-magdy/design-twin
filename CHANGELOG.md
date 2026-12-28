@@ -717,7 +717,8 @@ list of merged PRs.
     reaches another file. In scripts use the file name or the fileKey.
   - The files of a connection with another token, or of an older dtwin on another port, are not used. The listing,
     `dtwin doctor` and `dtwin status` name that connection and say what to do. Two sessions with different tokens each
-    keep working with their own file.
+    keep working with their own file. On Windows a connection with another token cannot be found, so it is not named, and
+    the files of an older dtwin with the same token are used.
 - When another program holds port 8787, the error says so at once and names the ports to use instead. If dtwin is already
   connected on another port, commands use that connection.
 
