@@ -96,6 +96,10 @@ console.log("the binder (bind-values.ts):");
     check("…one with a run in another size, family, line height, spacing or case keeps its own font: over the style that run would lose it",
       [{ size: 28 }, { family: "Roboto Mono" }, { lineHeight: { unit: "px" as const, value: 42 } }, { letterSpacing: { unit: "px" as const, value: 1 } }, { case: "upper" as const }].every((f) => { const n = bound(f); return n?.styles === undefined && n?.font?.size === 16 && same(n.runs?.[1]?.font, f); }));
   }
+  {
+    const n = bindSpec({ children: [{ text: "a b", font: { family: "Inter", weight: "Regular", size: 16, letterSpacing: { unit: "px", value: 1.6 } }, runs: [{ text: "a b", paragraphIndent: 20 }] }] }, table({ textStyles: [st("S1", 1.6)] })).spec.children?.[0];
+    check("a text with a first line's indent keeps its own font: the indent would take it out of the style", n?.styles === undefined && n?.font?.size === 16 && n.runs?.[0]?.paragraphIndent === 20);
+  }
   check("two equal text styles: ambiguous, the text left with its own font", twoStyles.spec.children?.[0]?.styles === undefined && twoStyles.outcome.ambiguous.count === 1 && twoStyles.outcome.ambiguous.samples[0]?.field === "styles.text");
   const many: TreeNodeSpec = { name: "R", children: Array.from({ length: 9 }, () => ({ name: "F", fills: [{ type: "solid", color: "#ffffff" }] } satisfies TreeNodeSpec)) };
   const lots = bindSpec(many, table({ colors: [v("A", "white", "#ffffff"), v("B", "snow", "#ffffff")] }));

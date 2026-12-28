@@ -218,6 +218,8 @@ const RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"] as 
  *  size, line height, spacing or case. (A run's font says its spacing and case whole: left out, they are the default.) */
 function runsFit(runs: readonly TreeRun[], font: TreeFont): boolean {
   const base = textFont({ ...font });
+  // (a paragraph's indent is a style's too: set over one, it takes the paragraph out of it)
+  if (runs.some((r) => r.paragraphIndent)) return false;
   return runs.every((r) => {
     if (!r.font || r.textStyle !== undefined) return true;
     const own: Record<string, unknown> = { ...font, ...r.font };

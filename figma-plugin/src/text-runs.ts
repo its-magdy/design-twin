@@ -5,7 +5,7 @@
 // with the rest of the batch's names.
 //
 // Order: each run's own text style first (setRangeTextStyleIdAsync replaces the range's formatting), then each run's
-// fields over it, then each paragraph's list and nesting (a paragraph-wide setting in Figma: runParagraphs says which
+// fields over it, then each paragraph's list, nesting and first line's indent (a paragraph-wide setting in Figma: runParagraphs says which
 // run gives it). Over a text style a run sets its decoration, link and paint, which Figma keeps the style through (seen
 // live, #186: TEXT_DECORATION and HYPERLINK overrides; a paint is no style's), and its weight (a font of the style's
 // family), which takes the range out of its style (seen live: a plugin's range font is no SEMANTIC_WEIGHT override);
@@ -14,7 +14,7 @@
 //
 // Plugin API facts this leans on (@figma/plugin-typings):
 //   * Every setRange* needs the fonts of its range loaded; setRangeFontName needs the new font loaded too.
-//   * setRangeListOptions / setRangeIndentation apply to the whole paragraph holding the range.
+//   * setRangeListOptions / setRangeIndentation / setRangeParagraphIndent apply to the whole paragraph holding the range.
 //   * A text's `hyperlink` set on the node itself is not an override of its style; set through setRangeHyperlink on a
 //     styled range it is (seen live), which is what a link on part of a styled text is.
 //   * A list item's nesting starts at 1 (seen live: no indent, 0 and 1 render alike); 2 nests it one level.
@@ -101,6 +101,7 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
     if (t.hyperlink !== null) t.hyperlink = null;
     t.setRangeListOptions(0, len, { type: "NONE" });
     t.setRangeIndentation(0, len, 0);
+    t.setRangeParagraphIndent(0, len, 0);
   }
   // Each run's own text style, before anything is set over it.
   for (const { run, start, end } of placed) {
@@ -180,5 +181,6 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
   for (const p of runParagraphs(runs)) {
     if (p.list !== undefined) t.setRangeListOptions(p.start, p.end, { type: p.list === "ordered" ? "ORDERED" : "UNORDERED" });
     if (p.indent !== undefined) t.setRangeIndentation(p.start, p.end, p.indent);
+    if (p.paragraphIndent !== undefined) t.setRangeParagraphIndent(p.start, p.end, p.paragraphIndent);
   }
 }
