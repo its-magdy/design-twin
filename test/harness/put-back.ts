@@ -38,8 +38,14 @@ export function stateOf(w: World, roots: readonly FakeNode[]): Map<string, strin
   roots.forEach((r, i) => { walk(r, "root", i); });
   return out;
 }
+/** The same but for Figma's single precision, in a matrix too. */
+const alike = (a: string, b: string | undefined): boolean => {
+  if (a === b || b === undefined) return a === b;
+  const numbers = (s: string): number[] => s.replace(/[[\]]/g, "").split(",").map(Number), x = numbers(a), y = numbers(b);
+  return x.length === y.length && x.every((v, i) => Math.abs(v - (y[i] ?? NaN)) < 0.001);
+};
 export const diff = (a: Map<string, string>, b: Map<string, string>): string[] => [
-  ...[...a].filter(([k, v]) => b.get(k) !== v && !(Math.abs(Number(v) - Number(b.get(k))) < 0.001)).map(([k, v]) => k + ": " + v + " -> " + String(b.get(k))),
+  ...[...a].filter(([k, v]) => !alike(v, b.get(k))).map(([k, v]) => k + ": " + v + " -> " + String(b.get(k))),
   ...[...b].filter(([k]) => !a.has(k)).map(([k, v]) => k + ": new " + v),
 ];
 

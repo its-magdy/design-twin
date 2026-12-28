@@ -513,6 +513,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         if (fields[k] !== "FIXED" && isNode(fields.boundVariables) && side in fields.boundVariables) { const b = { ...fields.boundVariables }; delete b[side]; fields.boundVariables = b; }
       }
       if (key === "layoutPositioning" && v === "ABSOLUTE") for (const k of ["layoutSizingHorizontal", "layoutSizingVertical"]) if (fields[k] === "FILL") fields[k] = "FIXED";
+      if (key === "layoutMode") for (const c of kids(n)) lay?.changed(c); // a side it filled, or hugs again now
       if (key === "layoutMode" && v !== "GRID" && typeof fields.dropGrid === "function") (fields.dropGrid as () => void)();
       if (!["name", "boundVariables", "fills", "effects", "strokes", "children", "parent", "removed"].includes(key)) lay?.changed(n);
     };
