@@ -219,7 +219,8 @@ export const sizingTo = (w: Watch, k: AxisKey): unknown => (w.to(k) as Axis).siz
 export const sizingField = (k: AxisKey): "layoutSizingHorizontal" | "layoutSizingVertical" => SIZING_OF[k];
 
 /** Whether `n` is where its layers are, and as large as they are. */
-export const isGroup = (n: BaseNode | null): boolean => !!n && (n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP");
+export const isGroup = (n: BaseNode | null): boolean => !!n && GROUPS.indexOf(n.type) >= 0; // its type read once: a call into Figma
+const GROUPS: readonly string[] = ["GROUP", "BOOLEAN_OPERATION", "TRANSFORM_GROUP"];
 
 /** `n`'s x or y: in its parent's auto-layout flow the layout sets it, so only outside one is it anyone's change. */
 interface Coord { v: number; flows: boolean }

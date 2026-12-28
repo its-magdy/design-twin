@@ -38,15 +38,15 @@ export function stateOf(w: World, roots: readonly FakeNode[]): Map<string, strin
   roots.forEach((r, i) => { walk(r, "root", i); });
   return out;
 }
-/** The same but for Figma's single precision, in a matrix too. */
+/** The same but for Figma's single precision, in a matrix too (stateOf leaves a 0 out). */
 const alike = (a: string, b: string | undefined): boolean => {
   if (a === b || b === undefined) return a === b;
   const numbers = (s: string): number[] => s.replace(/[[\]]/g, "").split(",").map(Number), x = numbers(a), y = numbers(b);
   return x.length === y.length && x.every((v, i) => Math.abs(v - (y[i] ?? NaN)) < 0.001);
 };
 export const diff = (a: Map<string, string>, b: Map<string, string>): string[] => [
-  ...[...a].filter(([k, v]) => !alike(v, b.get(k))).map(([k, v]) => k + ": " + v + " -> " + String(b.get(k))),
-  ...[...b].filter(([k]) => !a.has(k)).map(([k, v]) => k + ": new " + v),
+  ...[...a].filter(([k, v]) => !alike(v, b.get(k) ?? "0")).map(([k, v]) => k + ": " + v + " -> " + String(b.get(k))),
+  ...[...b].filter(([k, v]) => !a.has(k) && !alike(v, "0")).map(([k, v]) => k + ": new " + v),
 ];
 
 export interface Scene extends World { screen: FakeNode; bad: WriteOp }
@@ -72,7 +72,7 @@ async function allBack(name: string, runs: ReadonlyArray<readonly [string, () =>
     const { r, off } = await run();
     if (off.length || r.ok || !/cannot set cornerRadius to 13/.test(r.error ?? "") || /could not/.test(r.error ?? "")) wrong.push(what + ": " + JSON.stringify([r.error?.slice(0, 260), off.slice(0, 6)]));
   }
-  ok(`[PUTBACK] ${name}: ${runs.length} batches, ${wrong.length} not back${wrong.length ? " — " + wrong.slice(0, 4).join("\n      ") : ""}`, wrong.length === 0);
+  ok(`[PUTBACK] ${name}: ${runs.length} batches, ${wrong.length} not back${wrong.length ? " — " + wrong.slice(0, process.env.PUTBACK_SHOW ? 40 : 4).join("\n      ") : ""}`, wrong.length === 0);
 }
 
 export const H = ["LEFT", "CENTER", "RIGHT", "JUSTIFIED"] as const, V = ["TOP", "CENTER", "BOTTOM"] as const;
@@ -936,5 +936,51 @@ export const cases: Case[] = [{
       await reply;
       ok(`[PUTBACK] words typed in a row during a preview, then Put back${more ? ", another op after the row's" : ""}: the card waits again (${JSON.stringify([card.state, card.note, row.width])})`, card.state === "waiting" && card.note === "Put back. It still waits for your answer." && row.width === 56);
     }
+  },
+}, {
+  name: "what Figma changes by itself on the layers around the one an op names",
+  async run() {
+    const patch = (n: FakeNode, set: Set_) => ({ op: "patch", nodeId: id(n), set });
+    const fixed = (n: FakeNode, w: number, h: number): void => { n.layoutSizingHorizontal = "FIXED"; n.layoutSizingVertical = "FIXED"; (n.resize as (w: number, h: number) => void)(w, h); };
+    /** An instance (100×50) in `into`, with a layer in it that is held at both its sides. */
+    const instance = (w: Scene, into: FakeNode): FakeNode => {
+      const main = w.layer("COMPONENT", "Item", { size: [100, 50], x: 900 }, w.pages.current), i = (main.createInstance as () => FakeNode)();
+      (i.resize as (w: number, h: number) => void)(100, 50);
+      (into.appendChild as (n: FakeNode) => void)(i);
+      w.inInstance(w.layer("FRAME", "Mark", { size: [30, 20], x: 60, y: 5, constraints: { horizontal: "STRETCH", vertical: "MIN" } }), i, main);
+      return i;
+    };
+    const runs: Array<readonly [string, () => Promise<{ r: WriteResult; off: string[] }>]> = [];
+    for (const [mode, side] of [["HORIZONTAL", "layoutSizingHorizontal"], ["VERTICAL", "layoutSizingHorizontal"]] as const) runs.push([`an instance that fills a ${mode} frame made too small for a layer in it`, async () => {
+      const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: mode }, w.screen), i = instance(w, f);
+      fixed(f, 300, 100); i[side] = "FILL";
+      return failed(w, [patch(f, { box: { w: 5 } })]);
+    }]);
+    runs.push(["…with the instance deep in a frame that fills", async () => {
+      const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), g = w.layer("FRAME", "In", { layoutMode: "VERTICAL" }, f), i = instance(w, g);
+      fixed(f, 300, 100); fixed(g, 100, 60); g.layoutSizingHorizontal = "FILL"; i.layoutSizingHorizontal = "FILL";
+      return failed(w, [patch(f, { box: { w: 5 } })]);
+    }]);
+    runs.push(["…held at both sides of a frame", async () => { const w = await scene(), f = w.layer("FRAME", "Bar", { size: [300, 100] }, w.screen), i = instance(w, f); i.constraints = { horizontal: "STRETCH", vertical: "MIN" }; return failed(w, [patch(f, { box: { w: 1, h: 1 } })]); }]);
+    runs.push(["a text that grows with its column, as high as its words are", async () => {
+      const w = await scene(), t = text(w, w.screen, { size: [80, 20] }), column = w.layer("FRAME", "Column", { layoutMode: "VERTICAL", itemSpacing: 5 }, w.screen, [w.layer("FRAME", "Box", { size: [44, 104] }), t]);
+      fixed(column, 163, 109 + Number(t.height)); t.layoutGrow = 1;
+      if (t.textAutoResize !== "HEIGHT") throw new Error("the text does not follow its words to begin with");
+      return failed(w, [patch(column, { box: { h: 200 } })]);
+    }]);
+    for (const along of [true, false]) runs.push([`a row that hugs and ${along ? "grows in another, a layer moved out of it" : "stretches in a column, a wider layer moved in beside it"}`, async () => {
+      const w = await scene(), box = (n: string, width = 100): FakeNode => w.layer("FRAME", n, { size: [width, 50] }), b = box("B"), wide = box("Wide", 300);
+      const sub = w.layer("FRAME", "Sub", { layoutMode: "HORIZONTAL" }, null, [box("A"), b]), row = w.layer("FRAME", "Row", { layoutMode: along ? "HORIZONTAL" : "VERTICAL", itemSpacing: 4 }, w.screen, [box("First", 200), sub]);
+      if (along) sub.layoutGrow = 1; else sub.layoutAlign = "STRETCH";
+      if (sub.primaryAxisSizingMode !== "AUTO") throw new Error("the row does not hug to begin with");
+      return failed(w, [{ op: "move", nodeId: id(along ? b : wide), parentId: id(row) }]);
+    }]);
+    for (const type of ["GROUP", "BOOLEAN_OPERATION"] as const) for (const h of [217, 195, 300]) runs.push([`a ${type} stretched in a row ${h} high, one of its layers moved into the row`, async () => {
+      const w = await scene(), ks = [0, 1, 2].map((j) => w.layer("VECTOR", "b" + j, { size: [30, 30], x: j * 30, y: j * 20 }));
+      const g = w.layer(type, "G", {}, null, ks), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL", itemSpacing: 5 }, w.screen, [g]);
+      fixed(row, 400, h); g.layoutAlign = "STRETCH";
+      return failed(w, [{ op: "move", nodeId: id(ks[2] as FakeNode), parentId: id(row) }]);
+    }]);
+    await allBack("fields Figma sets beside the ones an op sets", runs);
   },
 }];

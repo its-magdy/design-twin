@@ -222,6 +222,17 @@ async function make(seed: number, keep: readonly number[] | null, hand: boolean)
     return card(JSON.parse(JSON.stringify(next)) as Set_[], chance(0.4) ? { box: { w: int(100, 400), h: int(100, 400) } } : flex && chance(0.3) ? { layout: { display: "flex", flexDirection: "row", gap: int(0, 20) } } : {});
   };
 
+  // What Figma lets a file hold and changes by itself: layers that grow or stretch while they hug or follow their words, groups
+  // too, and layers in an instance held at the edges of its component. No such group with a designer: how it scales its layers
+  // follows from each size it had on the way, so where an edit in it ends is anyone's guess.
+  if (!PLAIN.includes(seed)) {
+    const odd = random(seed + 49979687);
+    for (const f of w.alive()) if (ROWS.includes(f.layoutMode) && f.type === "FRAME") for (const c of kids(f)) if (c.layoutPositioning !== "ABSOLUTE" && !(hand && (c.type === "GROUP" || c.type === "BOOLEAN_OPERATION"))) { if (odd.chance(0.15)) c.layoutGrow = 1; if (odd.chance(0.15)) c.layoutAlign = "STRETCH"; }
+    for (const i of all.filter((n) => n.type === "INSTANCE")) if (odd.chance(0.5)) {
+      const main = w.raw(i).mainComponent as FakeNode, wide = num(main.width), high = num(main.height), at = [odd.int(0, 40), odd.int(0, 10)] as const;
+      w.inInstance(w.layer("FRAME", "K" + ++k, { size: [Math.max(1, wide - at[0] - odd.int(0, 30)), Math.max(1, high - at[1] - odd.int(0, 10))], x: at[0], y: at[1], constraints: { horizontal: odd.pick(HOLDS), vertical: odd.pick(HOLDS) }, ...(main.layoutMode === "NONE" ? {} : { layoutPositioning: "ABSOLUTE" }) }), i, main);
+    }
+  }
   // How long a frame that hugs is while a layer in it fills is as it once was: after an edit in it, that is anyone's guess.
   if (hand) for (const f of w.alive()) for (const [side, way] of [["layoutSizingHorizontal", "HORIZONTAL"], ["layoutSizingVertical", "VERTICAL"]] as const) {
     const fill = kids(f).filter((c) => c[side] === "FILL");
@@ -280,7 +291,7 @@ async function make(seed: number, keep: readonly number[] | null, hand: boolean)
   const edits: Edit[][] = ops.map(() => []);
   if (hand && !w.trap.has("opacity=0.13")) designer(w, seed, ops, edits, all.filter((n) => !inInstance.has(n) && n !== w.screen && !grids.has(n.parent as FakeNode) && !grids.has(n)));
   const used = keep ? ops.filter((_o, i) => keep.includes(i)) : ops;
-  const show = (n: FakeNode, d: number): string => "\n" + " ".repeat(8 + d) + ["name", "type", "id", "layoutMode", "layoutWrap", "layoutPositioning", "x", "y", "width", "height", "layoutSizingHorizontal", "layoutSizingVertical", "textAutoResize", "textAlignHorizontal", "textAlignVertical", "constraints", "boundVariables"].map((f) => (n[f] === undefined ? "" : isNode(n[f]) ? JSON.stringify(n[f]) : String(n[f]))).join(" ") + kids(n).map((c) => show(c, d + 1)).join("");
+  const show = (n: FakeNode, d: number): string => "\n" + " ".repeat(8 + d) + ["name", "type", "id", "layoutMode", "layoutWrap", "layoutPositioning", "x", "y", "width", "height", "layoutSizingHorizontal", "layoutSizingVertical", "layoutGrow", "layoutAlign", "primaryAxisSizingMode", "counterAxisSizingMode", "textAutoResize", "textAlignHorizontal", "textAlignVertical", "constraints", "boundVariables"].map((f) => (n[f] === undefined ? "" : isNode(n[f]) ? JSON.stringify(n[f]) : String(n[f]))).join(" ") + kids(n).map((c) => show(c, d + 1)).join("");
   const tree = show(w.pages.current, 0);
   return { w, used, edits: keep ? edits.filter((_e, i) => keep.includes(i)) : edits, tree, settle: () => { layOut(w.pages.current); }, done: () => { (style.remove as () => void)(); } };
 }
@@ -488,7 +499,13 @@ function wrong({ r, off, within, did, afresh, theirs, ops }: Run): string[] {
 const FOUND = [175, 277, 435, 870, 1332, 1355, 2593, 2738, 2769, 5950, 12874, 20433, 24336, 45849, 46280, 47028, 110182];
 
 /** …and with a designer. */
-const FOUND_HAND = [9, 22, 37, 40, 57, 60, 75, 137, 143, 175, 487, 503, 1711, 1967, 2731, 3133, 3593, 3605, 3924, 4062, 4232, 4240, 4272, 4512, 5909, 6155, 6799, 7889, 8065, 8329, 11117, 12749, 13515, 19339];
+const FOUND_HAND: readonly number[] = [9, 22, 37, 40, 57, 60, 75, 137, 143, 175, 487, 503, 1711, 1967, 2731, 3133, 3593, 3605, 3924, 4062, 4232, 4240, 4272, 4512, 5909, 6155, 6799, 7889, 8065, 8329, 11117, 12749, 13515, 19339];
+
+/** The screens of these stay as they were when they were found. */
+const PLAIN: readonly number[] = [...FOUND, ...FOUND_HAND];
+
+/** …and ones found with those shapes. */
+const ODD = [2000151, 2000248, 2000417, 2002937, 2005194, 2006789, 3000523, 3004269], ODD_HAND = [2300505, 2301249, 2302798, 3101222];
 
 /** Every one of `seeds`, and what is wrong with it. */
 async function search(label: string, seeds: readonly number[], hand: boolean): Promise<void> {
@@ -515,6 +532,6 @@ async function search(label: string, seeds: readonly number[], hand: boolean): P
 const from = process.env.PUTBACK_FROM, some = (count: number, found: readonly number[]): number[] => [...Array.from({ length: Number(process.env.PUTBACK_COUNT ?? count) }, (_x, i) => Number(from ?? 1) + i), ...(from === undefined ? found : [])];
 
 export const cases: Case[] = [
-  ...(process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches", run: () => search("nobody else", some(200, FOUND), false) }]),
-  ...(from !== undefined && !process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches, and a designer who edits meanwhile", run: () => search("with a designer", some(60, FOUND_HAND), true) }]),
+  ...(process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches", run: () => search("nobody else", some(200, [...FOUND, ...ODD]), false) }]),
+  ...(from !== undefined && !process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches, and a designer who edits meanwhile", run: () => search("with a designer", some(60, [...FOUND_HAND, ...ODD_HAND]), true) }]),
 ];

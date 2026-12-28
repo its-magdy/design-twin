@@ -481,6 +481,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         }
         // Figma takes these two on an auto-layout only.
         if (lay && (key === "strokesIncludedInLayout" || key === "itemReverseZIndex") && t.layoutMode === "NONE") throw new Error("in set_" + key + ": Can only set " + key + " on nodes with layoutMode !== NONE");
+        if (lay && type !== "TEXT" && String(t.id).startsWith("I") && ["x", "y", "relativeTransform", "constraints"].includes(key)) throw new Error("in set_" + key + ": This property cannot be overriden in an instance");
         const mode0 = t.layoutMode;
         // A freshly bound paint takes the variable's colour and opacity 1 when assigned, as in Figma.
         const by = lay && group && (key === "x" || key === "y") ? Number(v) - num(t, key) : 0;
@@ -519,6 +520,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     };
     fields.resize = (w: number, h: number) => {
       if (trap.has("resize")) throw new Error("in Figma: cannot resize to " + w + "×" + h);
+      if (lay && type !== "TEXT" && String(fields.id).startsWith("I")) throw new Error("in resize: This property cannot be overriden in an instance");
       if (opts.grows && type === "TEXT") fields.textAutoResize = "NONE"; // a resize fixes the box, as in Figma
       if (lay) {
         if (!group) { fields.layoutSizingHorizontal = "FIXED"; fields.layoutSizingVertical = "FIXED"; }
@@ -717,6 +719,17 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     },
     /** `n` is given a size, how its sides are decided staying as it is (`layout`). */
     sizeAlone: (n: FakeNode, w: number, h: number): void => { lay?.resize(n, w, h); },
+    /** The layer `n` is one of the instance `i`, whose component is as large as `main` and has it where it is (`layout`). */
+    inInstance: (n: FakeNode, i: FakeNode, main: FakeNode): void => {
+      const f = raw.get(n) ?? n, p = parentOf(n);
+      if (p) (raw.get(p) ?? p).children = kids(p).filter((c) => c !== n);
+      if (reg.nodes) delete reg.nodes[String(f.id)];
+      f.id = `I${String(i.id)};9:${++seq}`;
+      f.parent = i; (raw.get(i) ?? i).children = [...kids(i), n];
+      register(n);
+      lay?.inside(n, { width: num(main, "width"), height: num(main, "height") });
+      lay?.resize(i, num(i, "width"), num(i, "height"));
+    },
     rangeCalls: (n: FakeNode): Array<[string, number, number, unknown]> => { const f = raw.get(n); return (f && rangeLog.get(f)) ?? []; } };
 }
 /** The fields a copy does not take from its source: its identity and its place. */

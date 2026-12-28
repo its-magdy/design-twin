@@ -6,7 +6,10 @@
 //
 // What it does that a kinder fake hides, each measured in Figma: a layer that stretches past its other edge is mirrored, and
 // stays so once its frame is back; a text whose height its frame changes no longer follows its words; a resize fixes both
-// sides, and a text's box; auto-layout turned on hugs.
+// sides, and a text's box; auto-layout turned on hugs; a layer that fills while its own side still says it hugs (set through
+// the API) says so until its auto-layout gives it another size; a group or a boolean group fills too, and scales its layers.
+// The layers in an instance follow a size its auto-layout gives it step by step, as those of a frame do, mirrored ones too, and are
+// worked out from the component again when it is resized itself (assumed: a resize alone was never seen to leave one mirrored).
 import type { FakeNode } from "./fake-figma.ts";
 
 const MIN_SIDE = 1;
@@ -25,6 +28,8 @@ export interface FakeLayout {
   resize(n: FakeNode, w: number, h: number): void;
   /** `n` left `from` */
   left(from: FakeNode): void;
+  /** `n`, in an instance, is where it is now in a component as large as `main` */
+  inside(n: FakeNode, main: { width: number; height: number }): void;
 }
 /** `raw`: a node's own fields, behind the proxy a write goes through; `grow`: a text's box follows its words again. */
 export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) => void): FakeLayout {
@@ -37,6 +42,33 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
   const edge = (n: FakeNode, k: Axis): number => num(n, k) - (turned(n, k) < 0 ? num(n, SIDE[k].size) : 0);
   const inFlow = (n: FakeNode): boolean => flex(parentOf(n)) && n.layoutPositioning !== "ABSOLUTE";
   const flows = (n: FakeNode): boolean => inFlow(n) && n.visible !== false; // one that is hidden takes no room, and nothing moves it
+
+  /** How `c` is sized along `k` in its auto-layout. */
+  const sizing = (c: FakeNode, k: Axis): unknown => {
+    if (!isGroup(c)) return c[SIDE[k].sizing];
+    const p = parentOf(c);
+    return p?.layoutMode !== "GRID" && ((p?.layoutMode === "VERTICAL") === (k === "y") ? c.layoutGrow === 1 : c.layoutAlign === "STRETCH") ? "FILL" : "FIXED";
+  };
+  /** The auto-layout gives `c`, which fills along the axes `on`, the size `to`. */
+  const fill = (c: FakeNode, to: Record<Axis, number>, on: readonly Axis[]): void => {
+    const other = (k: Axis): boolean => Math.abs(num(c, SIDE[k].size) - to[k]) > 0.001;
+    const own = c.layoutMode === "VERTICAL" ? { x: "counterAxisSizingMode", y: "primaryAxisSizingMode" } : { x: "primaryAxisSizingMode", y: "counterAxisSizingMode" };
+    for (const k of on) if (other(k) && (c.layoutMode === "HORIZONTAL" || c.layoutMode === "VERTICAL") && c[own[k]] === "AUTO") raw(c)[own[k]] = "FIXED";
+    if (c.type === "TEXT" && on.includes("y") && on.includes("x")) size(c, to.x, num(c, "height")); // its words wrap first
+    if (on.includes("y") && other("y")) unfollow(c);
+    size(c, to.x, to.y);
+  };
+  const born = new Map<FakeNode, { at: Record<string, number>; main: Record<Axis, number> }>();
+  /** The layers of an instance as its component has them, at the size of the instance. */
+  const again = (n: FakeNode): void => {
+    for (const c of kids(n)) {
+      const b = born.get(raw(c));
+      if (!b) continue;
+      for (const k of ["x", "y"] as const) if (turned(c, k) < 0) mirror(c, k);
+      for (const [k, v] of Object.entries(b.at)) put(c, k, v);
+      pull(n, [c], b.main, { x: num(n, "width"), y: num(n, "height") });
+    }
+  };
 
   const regroup = (g: FakeNode): void => {
     const all = kids(g);
@@ -94,13 +126,13 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     }
   };
   /** Place the layers of an auto-layout, and size it when it hugs. */
-  const arrange = (f: FakeNode, again = 3): void => {
+  const arrange = (f: FakeNode, more = 3): void => {
     if (f.layoutMode === "GRID") { cells(f); return; }
     if (f.layoutMode === "HORIZONTAL" && f.layoutWrap === "WRAP" && f.layoutSizingHorizontal !== "HUG") { lines(f); return; }
     const main: Axis = f.layoutMode === "VERTICAL" ? "y" : "x", cross: Axis = main === "x" ? "y" : "x";
     const pads = { x: [num(f, "paddingLeft"), num(f, "paddingRight")] as const, y: [num(f, "paddingTop"), num(f, "paddingBottom")] as const };
     const all = kids(f).filter(flows);
-    const side = (c: FakeNode, k: Axis): number => num(c, SIDE[k].size), sizing = (c: FakeNode, k: Axis): unknown => c[SIDE[k].sizing];
+    const side = (c: FakeNode, k: Axis): number => num(c, SIDE[k].size);
     const gaps = num(f, "itemSpacing") * Math.max(0, all.length - 1);
     const hug = { x: sizing(f, "x") === "HUG", y: sizing(f, "y") === "HUG" };
     const fixed = all.filter((c) => sizing(c, main) !== "FILL").reduce((s, c) => s + side(c, main), 0);
@@ -120,10 +152,12 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
       const to = { x: num(c, "width"), y: num(c, "height") };
       if (sizing(c, main) === "FILL") to[main] = Math.max(MIN_SIDE, (inner[main] - gaps - fixed) / filling);
       if (sizing(c, cross) === "FILL") to[cross] = Math.max(MIN_SIDE, inner[cross]);
-      size(c, to.x, to.y);
+      fill(c, to, (["x", "y"] as const).filter((k) => sizing(c, k) === "FILL"));
     }
     // One that fills can be another height at its new width: what hugs it is laid out again.
-    if (hug[cross] && again && all.some((c) => sizing(c, cross) !== "FILL") && Math.abs(Math.max(MIN_SIDE, pads[cross][0] + pads[cross][1] + Math.max(0, ...all.filter((c) => sizing(c, cross) !== "FILL").map((c) => side(c, cross)))) - want[cross]) > 0.001) { arrange(f, again - 1); return; }
+    if (hug[cross] && more && all.some((c) => sizing(c, cross) !== "FILL") && Math.abs(Math.max(MIN_SIDE, pads[cross][0] + pads[cross][1] + Math.max(0, ...all.filter((c) => sizing(c, cross) !== "FILL").map((c) => side(c, cross)))) - want[cross]) > 0.001) { arrange(f, more - 1); return; }
+    if (more && filling && Math.abs(all.filter((c) => sizing(c, main) !== "FILL").reduce((s, c) => s + side(c, main), 0) - fixed) > 0.001) { arrange(f, more - 1); return; }
+    if (hug[main] && more && !all.some((c) => sizing(c, main) === "FILL") && Math.abs(Math.max(MIN_SIDE, pads[main][0] + pads[main][1] + gaps + all.reduce((s, c) => s + side(c, main), 0)) - want[main]) > 0.001) { arrange(f, more - 1); return; }
     const used = all.reduce((s, c) => s + side(c, main), 0) + gaps, spare = inner[main] - used;
     let at = pads[main][0] + (f.primaryAxisAlignItems === "CENTER" ? spare / 2 : f.primaryAxisAlignItems === "MAX" ? spare : 0);
     for (const c of all) {
@@ -139,16 +173,16 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     const rows: FakeNode[][] = [];
     let used = 0;
     for (const c of all) {
-      if (c.layoutSizingHorizontal === "FILL") size(c, Math.max(MIN_SIDE, room), num(c, "height"));
+      if (sizing(c, "x") === "FILL") fill(c, { x: Math.max(MIN_SIDE, room), y: num(c, "height") }, ["x"]);
       const last = rows.at(-1), w = num(c, "width");
       if (last && used + gap + w <= room) { last.push(c); used += gap + w; } else { rows.push([c]); used = w; }
     }
     let at = num(f, "paddingTop");
     for (const row of rows) {
-      const own = row.filter((c) => c.layoutSizingVertical !== "FILL"), tall = Math.max(MIN_SIDE, ...own.map((c) => num(c, "height")));
+      const own = row.filter((c) => sizing(c, "y") !== "FILL"), tall = Math.max(MIN_SIDE, ...own.map((c) => num(c, "height")));
       let x = left;
       for (const c of row) {
-        if (c.layoutSizingVertical === "FILL") size(c, num(c, "width"), tall);
+        if (sizing(c, "y") === "FILL") fill(c, { x: num(c, "width"), y: tall }, ["y"]);
         shift(c, "x", x - edge(c, "x"));
         shift(c, "y", at + (f.counterAxisAlignItems === "CENTER" ? (tall - num(c, "height")) / 2 : f.counterAxisAlignItems === "MAX" ? tall - num(c, "height") : 0) - edge(c, "y"));
         x += num(c, "width") + gap;
@@ -167,10 +201,10 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
       const cell = (c: FakeNode): number => (typeof c[track] === "number" ? num(c, track) : 0), last = Math.max(0, ...all.map(cell));
       let at = 0;
       for (let i = 0; i <= last; i++) {
-        const mine = all.filter((c) => cell(c) === i), fixed = mine.filter((c) => c[SIDE[k].sizing] !== "FILL");
+        const mine = all.filter((c) => cell(c) === i), fixed = mine.filter((c) => sizing(c, k) !== "FILL");
         const of = Math.max(MIN_SIDE, ...(fixed.length ? fixed : mine).map((c) => num(c, SIDE[k].size)));
         for (const c of mine) {
-          if (c[SIDE[k].sizing] === "FILL") size(c, k === "x" ? of : num(c, "width"), k === "y" ? of : num(c, "height"));
+          if (sizing(c, k) === "FILL") fill(c, { x: k === "x" ? of : num(c, "width"), y: k === "y" ? of : num(c, "height") }, [k]);
           shift(c, k, at - edge(c, k));
         }
         at += of;
@@ -183,7 +217,8 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
   };
   return {
     changed(n) { if (flex(n)) arrange(n); climb(n); },
-    resize(n, w, h) { size(n, w, h); climb(n); },
+    resize(n, w, h) { size(n, w, h); again(n); climb(n); },
+    inside(n, main) { born.set(raw(n), { at: { x: num(n, "x"), y: num(n, "y"), width: num(n, "width"), height: num(n, "height") }, main: { x: main.width, y: main.height } }); },
     left(from) { if (isGroup(from)) regroup(from); else if (flex(from)) arrange(from); climb(from); },
   };
 }
