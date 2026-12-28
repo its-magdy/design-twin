@@ -392,6 +392,21 @@ list of merged PRs.
     past `--timeout`, which exported nothing. An 8,500-line log that took over 30 seconds is read in about one. One that stays
     beside an icon through CSS columns is still slow.
   - The summary line says how much was skipped, dropped and approximated at each width.
+- `capture-page` keeps the spacing, indents and sizes of a page's text, and its lines break at the same words. Update the
+  Figma plugin and the CLI together: an older plugin refuses a captured text with an indent.
+  - `word-spacing`, and the padding, margin and border of inline elements (`<code>`, `<kbd>`, a link), take their room in
+    Figma. So does a word that does not show. A padded word that starts a line starts at the line's edge, and the report
+    counts it (`inline-gap`). The background and border of such a word are still not drawn (`inline-paint`).
+  - `text-indent` is kept. A hanging indent, or one in centred or right-aligned text, makes the first line a text of its own.
+  - `::first-letter`, `::first-line` and `initial-letter` are written in their own style.
+  - Text under CSS `zoom`, or an even `scale`, has the size the page draws. So do its line height, spacing, padding and
+    borders. The report counts an uneven scale, a turn and a skew (`transform`), also when they are set by the `scale` or
+    `rotate` property.
+  - Plain text beside a longer bold block no longer turns bold.
+  - Text with `text-wrap: balance` or `pretty`, and text the page hyphenates, breaks where the page breaks it.
+  - Text in a see-through colour is left out. It came out black.
+  - `capture-page --verify` compares the space between words, the first line's indent, and the style of a first letter and line.
+- `figma_write` takes `paragraphIndent` on a text's `runs`: how far a paragraph's first line starts in. Update the Figma plugin.
 - `figma_write` with `bind: true` no longer binds a text to a text style when some of its words (`runs`) are in another
   family, size, line height, spacing or case. Over the style those words lost it. Update the Figma plugin.
 - `figma_write` puts a new centred or right-aligned text that sizes to its content exactly where its spec says when it has

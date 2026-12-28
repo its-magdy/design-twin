@@ -120,8 +120,7 @@ grown), several lines to their box's width (text beside blocks or an icon: the w
 flex or grid neighbour beside it, not that of its widest line; a paragraph beside a float the same, on one line too when
 text-align places it; a quarter of a pixel more where a line comes
 within a pixel of filling it, half where one fills it exactly, as Figma can need a little more than the browser for the
-same line; its widest line's where the page does not fill its lines, `text-wrap:
-balance` or columns), except that lines which come only from line breaks hug a box they fill (Figma
+same line; its widest line's where the page does not fill its lines, as in columns), except that lines which come only from line breaks hug a box they fill (Figma
 can need a fraction more than the browser, and would wrap inside a word; in a wrapping row the box is kept).
 A text that a float leaves lines of several widths (one that goes on below it, beside floats of other heights, or that a float
 stands in the middle of) becomes a TEXT for each width, in a frame for its element, as a Figma text has one width; it stays one where one box breaks
@@ -133,6 +132,16 @@ What Figma cannot show is counted: `justified-line` (the page spreads the last l
 `hyphen` (the page parts a word with a hyphen of its own where such a text ends; Figma puts none in), `float-order` (layers no one order can show: words
 over a float in a paragraph whose background is under it, a painted block whose float sticks out over a sibling the block itself covers), `float-text` (the room a float takes
 is not known: in columns, in vertical text, turned or scaled by `rotate` or `scale`, under a 3D transform). A tab in a text beside a float or an icon is as many spaces as fit in it on the page, to the nearest one.
+What CSS puts between and before the letters is written where a text in Figma can have it (#538). `word-spacing` is letter spacing on the spaces; the padding,
+margin and border of an inline element (`<code>`, `<kbd>`, a link), and the room of a word that does not show, are letter spacing on the character before
+(`design-to-code/text-spacing.ts`; read as the distance between the two letters on the page). Before a word that starts a line no character stands: that room goes after
+the word, so the rest of the line and its end stay the page's, counted as `inline-gap`. `text-indent` is the paragraph's indent (`runs[].paragraphIndent`), on the first line of the
+block only; a hanging one (negative), and one in centred, right-aligned or right-to-left text, makes the first line a TEXT of its own. A `::first-letter` that does not float and a `::first-line`
+are runs in the style their rule gives them (`initial-letter`: a TEXT of its own, at the size its lines make it, the lines beside it a TEXT as beside a float). Lines the page does not
+fill (`text-wrap: balance`, `pretty`) are as wide as breaks them alike, or a TEXT each; a word parted by the page's own hyphen ends a TEXT (`hyphen`). Text in a see-through colour with
+nothing else to show it counts as hidden. A text beside a block is written in the font of its own characters, never of the block's (#511). Under CSS `zoom`, and under a `scale` or `transform: scale()` that is even on both axes,
+every size is as drawn: computed lengths come before both (#541; `window.__dt.sizes`, for the capture and its check alike). An uneven scale, a turn or a skew is counted as `transform`. A text of more than 500 runs with its word
+spacing keeps its styles and loses that spacing (`word-spacing`).
 A list marker maps
 to a TEXT beside its item, a textarea to its lines, text cut off with an ellipsis to a truncated TEXT; text its box does
 not draw from the top (a button, a table cell, a grid's `place-items`) to a frame of the box with the TEXT at its line's
@@ -704,7 +713,7 @@ screens.
       live: a list item's level starts at 1 (none, 0 and 1 render alike; 2 nests it), an `indent` with no list is kept
       but shows no offset, and a line break ending a text inside a list makes an empty last item.
       `textStyle` names a text style for the run; `tokens.fills` binds its colour to one
-      variable. Refused by name: `linkNode`, `fillStyle`, other `tokens`, a run's paragraph spacing, indent and wrap.
+      variable. Refused by name: `linkNode`, `fillStyle`, other `tokens`, a run's paragraph spacing and wrap. `paragraphIndent` (px, 0 or more) is a paragraph's too: how far its first line starts in.
       `weightValue`, `fontStyle: "italic"` and `textStyleOverrides` are accepted and set nothing (they follow the run's
       font; italic is in the style name `weight` gives). Every bad field of every run is listed at once. A text wired to a
       component property (`propRefs.characters`) cannot have runs.
