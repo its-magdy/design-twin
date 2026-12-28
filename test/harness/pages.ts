@@ -271,6 +271,18 @@ export const cases: Case[] = [{
     ok("[PAGE] an unknown page errors", !!missErr && /no page matches/.test(missErr.message));
     ok("[PAGE] the not-found error lists the valid choices", !!missErr && /Available pages/.test(missErr.message) && /"Archive"/.test(missErr.message));
 
+    {
+      // A file with hundreds of pages: the error names the likeliest 40 and says how to see the rest.
+      const twin = (id: string, name: string) => ({ type: "PAGE", id, name, children: [], loadAsync: () => Promise.resolve() });
+      const big = world(() => ({ pages: [...Array.from({ length: 300 }, (_, i) => twin(`b:${i}`, `Board ${i}`)), twin("z:1", "Checkout"), twin("z:2", "Checkout")] })).api;
+      const err = async (page: string): Promise<string> => { try { await big.collectFull({ page, css: false }); return ""; } catch (e) { return thrown(e).message; } };
+      const [miss, dup] = [await err("Chekout"), await err("Checkout")];
+      const listed = (m: string): number => (m.match(/^ {2}[bz]:\d+ /gm) ?? []).length;
+      ok("[PAGE] over 40 pages: an unknown name lists the nearest ones first, 40 in all, counts the rest and says how to list them",
+        listed(miss) === 40 && /Available pages:\n {2}z:1 "Checkout"/.test(miss) && /and 262 more: `dtwin list pages`/.test(miss));
+      ok("[PAGE] …and an ambiguous one always lists the pages that share it", listed(dup) === 40 && /\n {2}z:1 "Checkout"\n {2}z:2 "Checkout"/.test(dup));
+    }
+
     // Repeatable, and de-duplicated if the same page is named twice.
     const multi = await api.collectFull({ page: ["p:A", "p:C"], css: false });
     ok("[PAGE] accepts MULTIPLE pages", Array.isArray(multi.layersDoc.pages) && multi.layersDoc.pages.length === 2);

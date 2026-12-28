@@ -13,6 +13,7 @@ import { safe, errMsg, exportedAt, nonEmpty, isList, readOr, round, solidHex } f
 // percent-encoding, no nested-instance paths). toNodeId is its LENIENT entry point: a shape node-id.ts
 // doesn't recognise passes through and keeps working rather than becoming a new hard failure
 // — the caller's own "node not found" error is the better message either way.
+import { nearestNames } from "../../bridge/src/name-match.ts";
 import { toNodeId } from "../../bridge/src/node-id.ts";
 import { ifDefined } from "../../bridge/src/json-util.ts";
 // NodeSummary is the bridge's own row type (commands.ts), not a copy: a field added there reaches summarize() here.
@@ -196,12 +197,15 @@ function collisionGroups(rows: ReadonlyArray<NodeSummary>): NodeSummary[][] {
   }
   return Array.from(by.values()).filter((g) => g.length > 1);
 }
+/** How many rows of one name a note gives the ids of: the listing has them all. */
+const MAX_NAMED_IDS = 20;
 function collisionNote(g: ReadonlyArray<NodeSummary>, what: string, tellBy: string): string {
   const first = g[0];
   const name = first ? first.name : "";
   const size = first ? first.w + "×" + first.h : "";
   return g.length + " " + what + " share name '" + name + "' and size " + size + " — told apart by " + tellBy +
-    "; when those match too, `dtwin screenshot <id> --scale 0.25` each (" + g.map((r) => r.id).join(", ") + ")";
+    "; when those match too, `dtwin screenshot <id> --scale 0.25` each (" + g.slice(0, MAX_NAMED_IDS).map((r) => r.id).join(", ") +
+    (g.length > MAX_NAMED_IDS ? ", … and " + (g.length - MAX_NAMED_IDS) + " more rows with that name and size in this listing" : "") + ")";
 }
 
 // The title preview for a colliding row: the SAME rule the pages/ index uses (pages-layout deriveTitle —
@@ -449,11 +453,18 @@ async function findNodeById(nodeId: string, sink: (msg: string) => void): Promis
 // case-insensitive one — it was pick-first, which is the more likely collision AND the one with no
 // safety net. Never guess: this tool is agent-driven, with no tty to prompt. One `pick` so the two
 // passes cannot disagree on the policy or on the wording of the error.
+const MAX_PAGES_LISTED = 40;
 function resolvePages(wanted: ReadonlyArray<string>, all: ReadonlyArray<PageNode>): PageNode[] {
-  const avail = () => all.map((p) => `${p.id} ${JSON.stringify(p.name)}`).join("\n  ");
+  // At most MAX_PAGES_LISTED, the likeliest first when there are more: the whole list is one cheap call away.
+  const avail = (likely: ReadonlyArray<PageNode>): string => {
+    const over = all.length > MAX_PAGES_LISTED;
+    const listed = over ? [...likely, ...all.filter((p) => !likely.includes(p))].slice(0, MAX_PAGES_LISTED) : all;
+    return listed.map((p) => `${p.id} ${JSON.stringify(p.name)}`).join("\n  ") +
+      (over ? `\n  … and ${all.length - MAX_PAGES_LISTED} more: \`dtwin list pages\` (MCP: figma_list_pages with depth 1) lists them all` : "");
+  };
   const pick = (sel: string, matches: PageNode[], how: string): PageNode | null => {
     if (matches.length > 1) {
-      throw new Error(`page name ${JSON.stringify(sel)} is ambiguous (${matches.length} pages ${how}) — use its id. Available pages:\n  ${avail()}`);
+      throw new Error(`page name ${JSON.stringify(sel)} is ambiguous (${matches.length} pages ${how}) — use its id. Available pages:\n  ${avail(matches)}`);
     }
     const only = matches[0];
     return only === undefined ? null : only; // exactly one match -> it; none -> null
@@ -465,7 +476,8 @@ function resolvePages(wanted: ReadonlyArray<string>, all: ReadonlyArray<PageNode
     if (exact) return exact;
     const ci = pick(sel, all.filter((p) => p.name.trim().toLowerCase() === sel.toLowerCase()), "match ignoring case");
     if (ci) return ci;
-    throw new Error(`no page matches ${JSON.stringify(sel)}. Available pages:\n  ${avail()}`);
+    const near = nearestNames(sel, all.map((p) => p.name));
+    throw new Error(`no page matches ${JSON.stringify(sel)}. Available pages:\n  ${avail(near.flatMap((n) => all.filter((p) => p.name === n)))}`);
   };
   const picked: PageNode[] = [];
   for (const sel of wanted) {

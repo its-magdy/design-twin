@@ -271,7 +271,13 @@ function printHygiene(r: { designSystem: { hygiene?: string[] } }): void {
   const hygiene = Array.isArray(r.designSystem.hygiene) ? r.designSystem.hygiene : [];
   if (!hygiene.length) return;
   plog(`hygiene (${hygiene.length}):`);
-  for (const h of hygiene) console.error("  - " + h);
+  for (const l of firstLines(hygiene, "  - ", "the pull's hygiene.json")) console.error(l);
+}
+/** The lines that print `list` on stderr: at most 50, then how many more there are and `where` they all are (what the
+ *  command wrote, or prints as JSON). */
+function firstLines(list: readonly string[], prefix: string, where: string): string[] {
+  const max = 50;
+  return [...list.slice(0, max), ...(list.length > max ? [`… and ${list.length - max} more: all of them are in ${where}`] : [])].map((l) => prefix + l);
 }
 
 // Argument parsing is plain functions the test suite drives directly: readArgs reads the flags and
@@ -1111,7 +1117,7 @@ async function listIndexCmd({ send, finish }: Session, childrenId: string | null
   const r: ListPagesReply | ListChildrenReply = childrenId
     ? (await send("listChildren", { nodeId: childrenId }, listTimeoutMs)).reply
     : (await send("listPages", { depth: listDepth }, listTimeoutMs)).reply;
-  for (const w of r.manifest.warnings) console.error("[dtwin] warn  " + w);
+  for (const l of firstLines(r.manifest.warnings, "[dtwin] warn  ", "`manifest.warnings` of the JSON")) console.error(l);
   console.log(JSON.stringify(r, null, 2));
   // "top-level frame(s)" was a lie on every real file: the array holds SECTION, GROUP, INSTANCE,
   // TEXT and RECTANGLE too, and on a sectioned file the actual screens are one level deeper.
@@ -1396,4 +1402,4 @@ if (import.meta.main) runCli(async (argv) => { await cli(argv); return Number(pr
 // formatLibraries is exported for the same reason parseArgs is: the case that MUST NOT look like a
 // failure (zero libraries — free plan, or none enabled in the UI) is unreachable from a test that
 // needs a live plugin, so the renderer is driven directly.
-export { parseArgs, readArgs, validateArgs, cliReadPlan, writeJson, formatLibraries, formatClients, formatDone, UsageError };
+export { firstLines, parseArgs, readArgs, validateArgs, cliReadPlan, writeJson, formatLibraries, formatClients, formatDone, UsageError };

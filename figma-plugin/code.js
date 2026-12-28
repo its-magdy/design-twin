@@ -937,41 +937,6 @@
     }
   }
 
-  // ../bridge/src/node-id.ts
-  var ID = "[A-Za-z0-9%:;_-]+";
-  var NODE_ID_RE = new RegExp("node-id=(" + ID + ")");
-  function decode(s) {
-    try {
-      return decodeURIComponent(s);
-    } catch (e) {
-      return s;
-    }
-  }
-  var COLON_ID_RE = /^I?\d+:\d+(?:[;:]\d+:\d+)*$/;
-  function isNodeId(s) {
-    return COLON_ID_RE.test(s);
-  }
-  function normalizeNodeId(raw) {
-    if (!raw) return void 0;
-    const s = decode(String(raw).trim()).replace(/-/g, ":");
-    return COLON_ID_RE.test(s) || /^\d+$/.test(s) ? s : void 0;
-  }
-  function parseNodeId(input) {
-    if (!input) return void 0;
-    const s = String(input).trim();
-    try {
-      const nid = new URL(s).searchParams.get("node-id");
-      if (nid) return normalizeNodeId(nid);
-    } catch (e) {
-    }
-    const m = s.match(NODE_ID_RE);
-    if (m) return normalizeNodeId(m[1]);
-    return normalizeNodeId(s);
-  }
-  function toNodeId(raw) {
-    return parseNodeId(raw) || (raw == null ? "" : String(raw));
-  }
-
   // ../bridge/src/name-match.ts
   function distance(a, b) {
     let row = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -1011,6 +976,41 @@
   }
   function quoteList(names) {
     return names.map((n) => "'" + n + "'").join(", ");
+  }
+
+  // ../bridge/src/node-id.ts
+  var ID = "[A-Za-z0-9%:;_-]+";
+  var NODE_ID_RE = new RegExp("node-id=(" + ID + ")");
+  function decode(s) {
+    try {
+      return decodeURIComponent(s);
+    } catch (e) {
+      return s;
+    }
+  }
+  var COLON_ID_RE = /^I?\d+:\d+(?:[;:]\d+:\d+)*$/;
+  function isNodeId(s) {
+    return COLON_ID_RE.test(s);
+  }
+  function normalizeNodeId(raw) {
+    if (!raw) return void 0;
+    const s = decode(String(raw).trim()).replace(/-/g, ":");
+    return COLON_ID_RE.test(s) || /^\d+$/.test(s) ? s : void 0;
+  }
+  function parseNodeId(input) {
+    if (!input) return void 0;
+    const s = String(input).trim();
+    try {
+      const nid = new URL(s).searchParams.get("node-id");
+      if (nid) return normalizeNodeId(nid);
+    } catch (e) {
+    }
+    const m = s.match(NODE_ID_RE);
+    if (m) return normalizeNodeId(m[1]);
+    return normalizeNodeId(s);
+  }
+  function toNodeId(raw) {
+    return parseNodeId(raw) || (raw == null ? "" : String(raw));
   }
 
   // ../bridge/src/component-spec.ts
@@ -7874,11 +7874,12 @@
     }
     return Array.from(by.values()).filter((g) => g.length > 1);
   }
+  var MAX_NAMED_IDS = 20;
   function collisionNote(g, what, tellBy) {
     const first2 = g[0];
     const name = first2 ? first2.name : "";
     const size2 = first2 ? first2.w + "\xD7" + first2.h : "";
-    return g.length + " " + what + " share name '" + name + "' and size " + size2 + " \u2014 told apart by " + tellBy + "; when those match too, `dtwin screenshot <id> --scale 0.25` each (" + g.map((r) => r.id).join(", ") + ")";
+    return g.length + " " + what + " share name '" + name + "' and size " + size2 + " \u2014 told apart by " + tellBy + "; when those match too, `dtwin screenshot <id> --scale 0.25` each (" + g.slice(0, MAX_NAMED_IDS).map((r) => r.id).join(", ") + (g.length > MAX_NAMED_IDS ? ", \u2026 and " + (g.length - MAX_NAMED_IDS) + " more rows with that name and size in this listing" : "") + ")";
   }
   var TITLE_VISIT_CAP = 5e3;
   var TitleCapReached = class extends Error {
@@ -8056,12 +8057,18 @@
     if (!node) throw new Error("Node " + nodeId + " is not in the open file \u2014 open the Figma file this link points to, then retry.");
     return node;
   }
+  var MAX_PAGES_LISTED = 40;
   function resolvePages(wanted2, all) {
-    const avail = () => all.map((p) => `${p.id} ${JSON.stringify(p.name)}`).join("\n  ");
+    const avail = (likely) => {
+      const over = all.length > MAX_PAGES_LISTED;
+      const listed3 = over ? [...likely, ...all.filter((p) => !likely.includes(p))].slice(0, MAX_PAGES_LISTED) : all;
+      return listed3.map((p) => `${p.id} ${JSON.stringify(p.name)}`).join("\n  ") + (over ? `
+  \u2026 and ${all.length - MAX_PAGES_LISTED} more: \`dtwin list pages\` (MCP: figma_list_pages with depth 1) lists them all` : "");
+    };
     const pick = (sel, matches, how) => {
       if (matches.length > 1) {
         throw new Error(`page name ${JSON.stringify(sel)} is ambiguous (${matches.length} pages ${how}) \u2014 use its id. Available pages:
-  ${avail()}`);
+  ${avail(matches)}`);
       }
       const only2 = matches[0];
       return only2 === void 0 ? null : only2;
@@ -8073,8 +8080,9 @@
       if (exact) return exact;
       const ci = pick(sel, all.filter((p) => p.name.trim().toLowerCase() === sel.toLowerCase()), "match ignoring case");
       if (ci) return ci;
+      const near6 = nearestNames(sel, all.map((p) => p.name));
       throw new Error(`no page matches ${JSON.stringify(sel)}. Available pages:
-  ${avail()}`);
+  ${avail(near6.flatMap((n) => all.filter((p) => p.name === n)))}`);
     };
     const picked = [];
     for (const sel of wanted2) {
