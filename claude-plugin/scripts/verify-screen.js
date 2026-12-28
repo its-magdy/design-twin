@@ -6304,7 +6304,7 @@ function splitEnds(t) {
 var bareLines = (t) => t.split("\n").map((l) => l.trim()).join("\n");
 var lettered = (t) => t.split("\n").flatMap((l, i) => l.trim() === "" ? [] : [i]);
 function fitBlocks(design, lines, text) {
-  const want = lettered(design), cuts = new Set(lines.blocks?.map((b) => b.line));
+  const want = lettered(design), cuts = new Set(lines.blocks);
   if (!cuts.size || lettered(lines.shown).length !== want.length) return { lines, text };
   const fit = (t) => {
     const has = lettered(t);
@@ -6332,14 +6332,37 @@ function fitBlocks(design, lines, text) {
   };
   return { lines: { ...lines, ...Object.fromEntries(Object.entries(moved).filter(([, v]) => v !== void 0)), shown: put(lines.shown) }, text: put(text) };
 }
-function gapsOff(spec, design, lines, tolerance) {
+function stepsOff(spec, design, lines, built, tolerance) {
   const want = lettered(design), off = [], unknown = [];
   if (lettered(lines.shown).length !== want.length) return { off, unknown };
-  for (const b of lines.blocks ?? []) {
-    const g = spec.lineGaps ? spec.lineGaps[b.line - 1] : [0, (want[b.line] ?? 0) - (want[b.line - 1] ?? 0) - 1];
-    const room = g ? r22(g[0] + g[1] * b.high) : b.gap < -tolerance ? 0 : null;
-    if (room === null) unknown.push(b.line);
-    else if (Math.abs(b.gap - room) > tolerance) off.push({ line: b.line, want: room, got: b.gap });
+  const highOf = (i, size2, strut) => {
+    const own = spec.lineHigh?.[i] && size2 !== void 0 ? spec.sizeHigh?.[String(size2)] : void 0;
+    return own ? [own[0], strut ? own[1] : own[0]] : spec.lineHigh ? spec.lineHigh[i] ?? null : spec.lineHeight === void 0 ? null : [spec.lineHeight, spec.lineHeight];
+  };
+  for (const s of lines.steps ?? []) {
+    const a = highOf(s.within ? s.line : s.line - 1, s.sizes?.[0], s.strut), b = highOf(s.line, s.sizes?.[1], s.strut), of = { line: s.line, ...s.within ? { within: true } : {} }, tol = (s.mixed ? 2 * tolerance : tolerance) + 0.01;
+    const empty = s.within ? 0 : (want[s.line] ?? 0) - (want[s.line - 1] ?? 0) - 1, gap = s.within ? [0, 0] : spec.lineGaps ? spec.lineGaps[s.line - 1] ?? null : [0, empty];
+    const fits = ([lo, hi], room2, by = s.step) => by >= lo + room2 - tol && by <= hi + room2 + tol;
+    const byFont = s.natural === void 0 ? null : [s.natural, s.natural], auto = !s.set || built === null ? byFont : spec.lineAuto !== void 0 && !s.grown ? [Math.min(spec.lineAuto, s.natural ?? spec.lineAuto), Math.max(spec.lineAuto, s.natural ?? spec.lineAuto)] : null;
+    const known = a && b ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] : !a && !b ? auto : null, base = known ?? byFont;
+    if (!base) {
+      unknown.push({ ...of, why: "height" });
+      continue;
+    }
+    const row = spec.lineHeight ?? (s.set ? spec.lineAuto : void 0) ?? s.high ?? base[0], room = gap ? gap[0] + gap[1] * row : 0;
+    if (!gap) {
+      if (s.step < base[0] - tol && known) off.push({ ...of, want: r22(base[0]), got: s.step });
+      else unknown.push({ ...of, why: "spacing" });
+      continue;
+    }
+    if (fits(base, room)) continue;
+    if (!known) {
+      unknown.push({ ...of, why: "height" });
+      continue;
+    }
+    const more = built !== null && spec.lineHeight !== void 0 && Math.abs(built - spec.lineHeight) > tolerance && !spec.lineHigh ? built - spec.lineHeight : 0;
+    if (more && (fits(base, room, s.step - more) || fits(base, room, s.step - more * (1 + empty)))) continue;
+    off.push({ ...of, want: r22((s.step < base[0] + room ? base[0] : base[1]) + room), got: s.step });
   }
   return { off, unknown };
 }
@@ -6619,6 +6642,7 @@ function expectLineGaps({ n, spec, placeholder }) {
   const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
   if (n.type !== "TEXT" || text === void 0 || placeholder || !font) return;
   const own = runs.flatMap((r) => Array.from({ length: r?.text?.length ?? 0 }, () => r)), gaps = [];
+  const highOf = (r) => lineHeightPx(r?.font?.lineHeight ?? font.lineHeight, r?.font?.size ?? font.size), lines = [];
   let at = 0, sum = [0, 0], began = false;
   for (const [i, part] of text.split(/([\n\u2028\u2029])/).entries()) {
     const r = own[at], next = own[at + 1];
@@ -6630,8 +6654,10 @@ function expectLineGaps({ n, spec, placeholder }) {
       if (began) gaps.push(sum && [r2(sum[0]), sum[1]]);
       began = true;
       sum = [0, 0];
+      const highs = (own.length ? [...new Set(own.slice(at, at + part.length))] : [void 0]).map(highOf), known = highs.filter(num), most = Math.max(...known);
+      lines.push(known.length < highs.length ? null : [n.autoResize === "width_and_height" ? most : Math.min(...known), most]);
     } else if (sum) {
-      const high = lineHeightPx(r?.font?.lineHeight ?? font.lineHeight, r?.font?.size ?? font.size);
+      const high = highOf(r);
       if (high == null) sum[1]++;
       else sum[0] += high;
     }
@@ -6639,6 +6665,18 @@ function expectLineGaps({ n, spec, placeholder }) {
   }
   if ([n, ...runs].some((r) => r?.list)) spec.list = true;
   if (gaps.some((g) => g === null || g[0] !== 0 || g[1] !== 0)) spec.lineGaps = gaps;
+  if (lines.some((l) => l === null ? spec.lineHeight !== void 0 : l[0] !== spec.lineHeight || l[1] !== spec.lineHeight)) {
+    spec.lineHigh = lines;
+    const by = Map.groupBy(runs.filter((q) => q?.text?.trim()), (q) => q.font?.size ?? font.size);
+    const known = [...by].flatMap(([size2, of]) => {
+      const highs = [...new Set(of.map(highOf))];
+      return num(size2) && highs.length === 1 && num(highs[0]) ? [{ size: String(size2), high: highs[0], letters: of.reduce((s, q) => s + (q.text ?? "").length, 0) }] : [];
+    });
+    const block = Math.max(spec.lineHeight ?? 0, known.toSorted((a, b) => b.letters - a.letters)[0]?.high ?? 0);
+    if (known.length) spec.sizeHigh = Object.fromEntries(known.map((k) => [k.size, [k.high, Math.max(k.high, block)]]));
+  }
+  const spaced = (font.paragraphSpacing ?? 0) !== 0 || (font.listSpacing ?? 0) !== 0;
+  if (spec.lineHeight === void 0 && n.autoResize === "width_and_height" && num(n.box?.h) && !runs.length && !spaced && !font.leadingTrim) spec.lineAuto = r2(n.box.h / text.split(/[\n\u2028\u2029]/).length);
 }
 function expectLines({ n, spec, placeholder }, frame) {
   const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
@@ -6692,6 +6730,11 @@ function expectFont({ n, spec, skip, capture }) {
   if (!n.font) return;
   if (n.font.family !== void 0) spec.fontFamily = n.font.family;
   if (typeof n.font.size === "number") spec.fontSize = n.font.size;
+  const parts = Array.isArray(n.runs) ? n.runs.filter((r) => typeof r?.text === "string" && r.text.trim() !== "") : [], partSizes = [...new Set(parts.map((r) => r.font?.size ?? n.font?.size))];
+  if (n.type === "TEXT" && !capture && (partSizes.length > 1 || [n.font, ...parts.map((r) => r.font)].some((f) => f?.openType?.some((t) => /^(sups|subs|sinf|ordn)$/i.test(t))))) {
+    spec.sizes = true;
+    if (partSizes.length > 1) skip("font sizes", partSizes.map((s) => s ?? null), `mixed text: its parts are ${partSizes.join(" / ")}px \u2014 only the first part's size is compared, check the others by eye against the design`);
+  }
   const runWeights = [...new Set((Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font ? fontWeightOf(r.font) : null).filter((w2) => w2 != null))];
   const w = fontWeightOf(n.font);
   if (runWeights.length > 1 && capture) {
@@ -7616,6 +7659,9 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   "textLines",
   // the CSS word-spacing between its words (an optional key)
   "wordSpacing",
+  // the gaps between them that something else makes, and the parts of it in another style (optional keys)
+  "wordGaps",
+  "styledParts",
   // free text, never read for a judgement — tolerated on either level
   "note",
   "notes"
@@ -7832,7 +7878,9 @@ var LIMITS = [
   'Numbers are read as px: a number or a px string ("20px"). A percentage, another unit or a keyword (other than letter-spacing: normal = 0) is listed as not measured; so is a value CSS cannot produce (a negative gap, padding or size).',
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A fixed- or fill-width text is compared at its ink width within 3px \u2014 an empirical bound (field runs: \u22120.6\u2026+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
-  "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list (its lines and the room between them are), a text with hanging punctuation, a text turned, skewed or written vertically, one in blocks beside words that are not the design's, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A text in blocks of its own (<p>, <div>, list items) is read as the lines they are drawn on, and the room between them is compared; it is listed under unverifiable when it is turned, written vertically or longer than that. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
+  "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list (its lines and the room between them are), a text with hanging punctuation, a text turned, skewed or written vertically, one in blocks beside words that are not the design's, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A text in blocks of its own (<p>, <div>, list items) is read as the lines they are drawn on; it is listed under unverifiable when it is turned, written vertically or longer than that. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
+  "How far each line and row of a text is below the one before it is compared with the design's line height, empty lines and paragraph or list spacing, within 2px, or 4px where the letters of the two are of several sizes. Not compared: a text that is turned, skewed or written vertically (also one without blocks), a form control's, the lines a line clamp leaves out, and how high the first line is. A line height of its own on part of a text that is one row moves no other line, and gets no row. Where the design leaves the line height to the font and the page sets one, it is listed under unverifiable unless the design's box tells how high a line is.",
+  "Of the parts of a text, only a colour, a size or a weight that the design gives all of it is compared: not another family, slant, letter spacing, case or underline on one part. A text the design itself has in several colours, sizes or weights is compared in its first part's, and the others are listed under not comparable. A gap between two words that something else than white space makes is compared with the design's spaces, within half a space or 2px: not on a line that is read in both directions, a line stretched to its box, a text cut off with an ellipsis, a turned one, a form control's, or across an icon.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned overlay painting over it is not seen \u2014 when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no painter (compared as transparent).",
   "Border widths are compared as CSS draws them: Chromium floors a computed border width to whole px, at least 1 (a 1.5px stroke is a 1px border). A ring (box-shadow spread, outline) is compared with the design's own width.",
   "Severity follows the match: a node matched by position or a non-canonical rule is at most low, by text-ordinal or another screen's id (tag-alias) at most medium; a matched element far from the design's size gets one 'match (size)' row and its other deltas are capped at low (cappedFrom keeps the original, cappedBy says which cap). An open capped delta blocks a plain pass (verdict incomplete, never fail on its own); a waiver on 'match (size)' lifts only the size cap \u2014 a match-confidence cap stays."
@@ -9092,16 +9140,48 @@ function textEnds(cx, n, designText) {
     endRows();
   } };
 }
-var isTextLines = (x) => isJsonObject(x) && typeof x.shown === "string" && (x.at === void 0 || Array.isArray(x.at) && x.at.every((v) => v === null || typeof v === "number")) && (x.last === void 0 || Array.isArray(x.last) && x.last.every((v) => v === null || num(v))) && [x.lead, x.tail, x.spaces, x.tailSpaces].every((l) => l === void 0 || Array.isArray(l) && l.every(num)) && (x.blocks === void 0 || Array.isArray(x.blocks) && x.blocks.every((b) => isJsonObject(b) && [b.line, b.gap, b.high].every(num)));
-function compareGaps(cx, n, designText) {
+var isTextLines = (x) => isJsonObject(x) && typeof x.shown === "string" && (x.at === void 0 || Array.isArray(x.at) && x.at.every((v) => v === null || typeof v === "number")) && (x.last === void 0 || Array.isArray(x.last) && x.last.every((v) => v === null || num(v))) && [x.lead, x.tail, x.spaces, x.tailSpaces].every((l) => l === void 0 || Array.isArray(l) && l.every(num)) && (x.blocks === void 0 || Array.isArray(x.blocks) && x.blocks.every(num)) && (x.steps === void 0 || Array.isArray(x.steps) && x.steps.every((b) => isJsonObject(b) && num(b.line) && num(b.step) && [b.natural, b.high].every((v) => v === void 0 || num(v))));
+function compareSteps(cx, n, designText) {
   const lines = n.got.textLines;
-  if (cx.expectation.capture === true || !isTextLines(lines) || !lines.blocks?.length || normText(lines.shown) !== normText(String(n.got.text))) return false;
-  const { off, unknown } = gapsOff(n.spec, designText, lines, lines.mixed ? 2 * TOLERANCE.position : TOLERANCE.position), nth = (i) => `lines ${i} and ${i + 1}`;
+  if (cx.expectation.capture === true || !isTextLines(lines) || !lines.steps?.length || normText(lines.shown) !== normText(String(n.got.text))) return false;
+  const { off, unknown } = stepsOff(n.spec, designText, lines, n.got.lineHeight == null ? null : cssPx(n.got.lineHeight), TOLERANCE.position);
+  const nth = (o) => o.within ? `rows of line ${o.line + 1}` : `lines ${o.line} and ${o.line + 1}`;
+  const byEye = (field2, which, why) => {
+    if (which.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: field2, expected: null, why: `${why} between ${[...new Set(which.map(nth))].slice(0, 5).join(", ")}${which.length > 5 ? " and more" : ""} \u2014 check that by eye` });
+  };
   cx.fieldsChecked++;
-  if (unknown.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "text (room between lines)", expected: null, why: `these list items have a paragraph spacing in Figma and another list spacing, and the export does not say which is drawn between ${unknown.map(nth).join(", ")} \u2014 check that room by eye` });
+  byEye("text (room between lines)", unknown.filter((u) => u.why === "spacing"), "these list items have a paragraph spacing in Figma and another list spacing, and the export does not say which is drawn");
+  byEye("text (line height)", unknown.filter((u) => u.why === "height"), "the design leaves the height of a line to the font, the page sets another, and the export does not say how far apart Figma draws the lines");
   if (!off.length) return false;
-  cx.push(n.spec, "text", "low", { want: designText, got: lines.shown, delta: null }, { note: `the words are the same, in blocks with other room between them (empty lines, paragraph spacing, margins): ${off.slice(0, 5).map((o) => `${nth(o.line)} are ${o.got}px apart on the page and ${o.want}px in the design`).join("; ")}${off.length > 5 ? `; and ${off.length - 5} more` : ""} (lines counted without the empty ones)` });
+  cx.push(n.spec, "text", "low", { want: designText, got: lines.shown, delta: null }, { note: `the words are the same, but a line is higher or lower than in the design (by a line height of its own, an empty line, a margin, the paragraph spacing, a word raised or lowered${lines.inline ? ", an icon in it" : ""}): from middle to middle, ${off.slice(0, 5).map((o) => `${nth(o)} are ${o.got}px apart on the page and ${o.want}px in the design`).join("; ")}${off.length > 5 ? `; and ${off.length - 5} more` : ""} (lines counted without the empty ones)` });
   return true;
+}
+var isWordGaps = (x) => Array.isArray(x) && x.every((g) => isJsonObject(g) && typeof g.words === "string" && num(g.off));
+var isStyledParts = (x) => Array.isArray(x) && x.every((p) => isJsonObject(p) && typeof p.text === "string" && (p.color === null || typeof p.color === "string") && num(p.size) && num(p.weight));
+function compareWordGaps(cx, n) {
+  const gaps = n.got.wordGaps;
+  if (cx.expectation.capture === true || !isWordGaps(gaps) || !gaps.length) return false;
+  cx.push(n.spec, "text", "low", { want: String(n.spec.text), got: String(n.got.text), delta: null }, { note: `the words are the same, with another gap between some of them (a padding, a margin, a flex gap): ${gaps.map((g) => `'${g.words}' is ${Math.abs(g.off)}px ${g.off > 0 ? "further apart" : "closer"} than the design's spaces`).join("; ")}` });
+  return true;
+}
+function compareStyled(cx, n) {
+  const { spec, got } = n, parts = got.styledParts;
+  if (cx.expectation.capture === true || !isStyledParts(parts)) return;
+  const told = /* @__PURE__ */ new Set(), own = normColor(got.color), size2 = cssPx(got.fontSize), weight = Number(got.fontWeight);
+  const row = (field2, p, severity, want, have) => {
+    const key = `${field2} ${String(have)}`;
+    if (told.has(key)) return;
+    told.add(key);
+    const more = parts.filter((q) => q !== p && (field2 === "color" ? normColor(q.color) : field2 === "font-size" ? q.size : q.weight) === have).length;
+    cx.push(spec, `${field2} of '${p.text.slice(0, 40)}'`, severity, { want, got: have, delta: null }, { ...matchedByOf(n), note: `the design has one ${field2} for all of this text${more ? `; ${more} more part(s) of it are drawn so` : ""}` });
+  };
+  cx.fieldsChecked++;
+  for (const p of parts) {
+    const colour = normColor(p.color), signs = !/[\p{L}\p{N}]/u.test(p.text);
+    if (typeof spec.color === "string" && spec.colorOf === void 0 && colour !== null && colour !== spec.color && colour !== own && /[^\p{Extended_Pictographic}\p{M}\u200d]/u.test(p.text)) row("color", p, oneStepColour(spec.color, colour) ? "low" : "high", spec.color, colour);
+    if (spec.fontSize !== void 0 && !spec.sizes && Math.abs(p.size - spec.fontSize) > TOLERANCE.fontSize && !(num(size2) && Math.abs(p.size - size2) <= TOLERANCE.fontSize)) row("font-size", p, "medium", spec.fontSize, p.size);
+    if (num(spec.fontWeight) && !signs && p.weight !== spec.fontWeight && p.weight !== weight) row("font-weight", p, "medium", spec.fontWeight, p.weight);
+  }
 }
 function compareWordSpacing(cx, n) {
   const { got } = n;
@@ -9156,9 +9236,10 @@ function compareCopy(cx, n) {
     );
   }
   if (same || wsOnly || spaceKind || noWidth) {
-    const apart = same && compareGaps(cx, n, designText);
-    ends.rows(!same || apart);
+    const line = same && compareSteps(cx, n, designText), apart = same && compareWordGaps(cx, n);
+    ends.rows(!same || line || apart);
   }
+  if (same || wsOnly || spaceKind || noWidth) compareStyled(cx, n);
   if (spec.parts) compareParts(cx, n, spec.parts, same);
   const built = ends.shownAll ?? String(got.text), spaced = (t) => t.replace(/[ \t\r\n\f]+/g, " ").replace(/^ | $/g, "").toLowerCase();
   if (!(spec.parts && same) && /\u00a0/.test(String(spec.text)) && !(cx.expectation.capture !== true && spaced(designText) === spaced(built))) {

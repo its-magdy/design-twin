@@ -342,11 +342,12 @@ function expectText({ n, spec, skip }: NodeSpecCtx): void {
   else if (n.text != null && (fcase === "small_caps" || fcase === "small_caps_forced"))
     skip("text case", fcase, "small caps (font-variant) not compared — Figma draws the stored characters as small capitals; the build's font-variant is not measured");
 }
-/** the room between a text's lines: its paragraphs' spacing, its list items', and its empty lines */
+/** how high a text's lines are, and the room between them: its paragraphs' spacing, its list items', and its empty lines */
 function expectLineGaps({ n, spec, placeholder }: NodeSpecCtx): void {
   const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
   if (n.type !== "TEXT" || text === undefined || placeholder || !font) return;
   const own = runs.flatMap((r) => Array.from({ length: r?.text?.length ?? 0 }, () => r)), gaps: Array<[number, number] | null> = [];
+  const highOf = (r: Partial<TextRun> | undefined): number | null => lineHeightPx(r?.font?.lineHeight ?? font.lineHeight, r?.font?.size ?? font.size), lines: Array<[number, number] | null> = [];
   let at = 0, sum: [number, number] | null = [0, 0], began = false;
   for (const [i, part] of text.split(/([\n\u2028\u2029])/).entries()) {
     const r = own[at], next = own[at + 1];
@@ -359,14 +360,27 @@ function expectLineGaps({ n, spec, placeholder }: NodeSpecCtx): void {
       if (began) gaps.push(sum && [r2(sum[0]), sum[1]]);
       began = true;
       sum = [0, 0];
+      // (a line that cannot wrap is as high as its highest part; else a row is as high as those on it)
+      const highs = (own.length ? [...new Set(own.slice(at, at + part.length))] : [undefined]).map(highOf), known = highs.filter(num), most = Math.max(...known);
+      lines.push(known.length < highs.length ? null : [n.autoResize === "width_and_height" ? most : Math.min(...known), most]);
     } else if (sum) {
-      const high = lineHeightPx(r?.font?.lineHeight ?? font.lineHeight, r?.font?.size ?? font.size);
+      const high = highOf(r);
       if (high == null) sum[1]++; else sum[0] += high;
     }
     at += part.length;
   }
   if ([n, ...runs].some((r) => r?.list)) spec.list = true;
   if (gaps.some((g) => g === null || g[0] !== 0 || g[1] !== 0)) spec.lineGaps = gaps;
+  if (lines.some((l) => (l === null ? spec.lineHeight !== undefined : l[0] !== spec.lineHeight || l[1] !== spec.lineHeight))) {
+    spec.lineHigh = lines;
+    const by = Map.groupBy(runs.filter((q) => q?.text?.trim()), (q) => q.font?.size ?? font.size);
+    const known = [...by].flatMap(([size, of]) => { const highs = [...new Set(of.map(highOf))]; return num(size) && highs.length === 1 && num(highs[0]) ? [{ size: String(size), high: highs[0], letters: of.reduce((s, q) => s + (q.text ?? "").length, 0) }] : []; });
+    // (the block's font is the first part's, or the one most of the text has)
+    const block = Math.max(spec.lineHeight ?? 0, known.toSorted((a, b) => b.letters - a.letters)[0]?.high ?? 0);
+    if (known.length) spec.sizeHigh = Object.fromEntries(known.map((k) => [k.size, [k.high, Math.max(k.high, block)]]));
+  }
+  const spaced = (font.paragraphSpacing ?? 0) !== 0 || (font.listSpacing ?? 0) !== 0;
+  if (spec.lineHeight === undefined && n.autoResize === "width_and_height" && num(n.box?.h) && !runs.length && !spaced && !font.leadingTrim) spec.lineAuto = r2(n.box.h / text.split(/[\n\u2028\u2029]/).length);
 }
 /** how the text's lines start: its alignment, its paragraphs' indents, and empty lines at its ends (text-lines.ts). A list's
  *  lines start further in than their characters say */
@@ -426,6 +440,11 @@ function expectFont({ n, spec, skip, capture }: NodeSpecCtx): void {
   if (!n.font) return;
   if (n.font.family !== undefined) spec.fontFamily = n.font.family;
   if (typeof n.font.size === "number") spec.fontSize = n.font.size;
+  const parts = Array.isArray(n.runs) ? n.runs.filter((r) => typeof r?.text === "string" && r.text.trim() !== "") : [], partSizes = [...new Set(parts.map((r) => r.font?.size ?? n.font?.size))];
+  if (n.type === "TEXT" && !capture && (partSizes.length > 1 || [n.font, ...parts.map((r) => r.font)].some((f) => f?.openType?.some((t) => /^(sups|subs|sinf|ordn)$/i.test(t))))) {
+    spec.sizes = true;
+    if (partSizes.length > 1) skip("font sizes", partSizes.map((s) => s ?? null), `mixed text: its parts are ${partSizes.join(" / ")}px \u2014 only the first part's size is compared, check the others by eye against the design`);
+  }
   // Mixed text's node `font` is its FIRST run's (text.ts serializeText); runs of different weights state no one weight
   // for the node's element — which run the build's element carries is not the export's to say.
   const runWeights = [...new Set((Array.isArray(n.runs) ? n.runs : []).map((r) => (r && r.font ? fontWeightOf(r.font) : null)).filter((w) => w != null))];

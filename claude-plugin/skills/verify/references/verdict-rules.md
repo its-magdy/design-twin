@@ -172,8 +172,18 @@ its alignment:
 - A line break is right however the page makes it: a `<br>`, a kept `\n`, or a block (`<p>`, `<div>`, a list item) drawn below the
   one before it. Blocks side by side are one line, so a break the design has there is missing. A break or a block too many is a `text` row,
   also where the design's line only wraps.
-- The room between two blocks is compared with the design's empty lines and its paragraph or list spacing, whatever makes it (a
-  margin, a `gap`, an empty block): another room is a low `text` row that names both. In a text without blocks only the empty lines are compared.
+- How far down each line is from the one before (from middle to middle) is compared with the design's line height, its empty lines and its
+  paragraph or list spacing, whatever makes the room (a line height, a margin, a `gap`, an empty block, a `<br>`): another distance is
+  a low `text` row that names both. So a later line with a line height of its own has a row, and so has a paragraph spacing the page
+  leaves out or adds. The rows of a line that wraps are compared the same way. A page whose line height is wrong everywhere has only the `line-height` row.
+  A `<sup>` or `<sub>` that makes its line higher moves the lines after it, which Figma does not do: `line-height: 0` on it keeps them in place.
+- Where the design leaves the line height to the font and the page does too, the lines are where the browser puts them, also those
+  with an emoji or letters of another font. Where the page sets one, the design's place is known only from a box that hugs the text and has no such
+  letters; else `text (line height)` is `unverifiable`.
+- A part of the text in another colour, size or weight than the design gives all of it has a row that names the part (`color of 'two'`:
+  high; `font-size of …`, `font-weight of …`: medium). Where the design has several, only the first part is compared, and the others are listed as not comparable.
+- A gap between two words that a padding, a margin or a flex `gap` makes is right when it is as wide as the design's spaces, within half
+  a space (at least 2px). Another is a low `text` row, also on a line that is not the widest.
 - A text in blocks that is turned, written vertically or over 50,000 characters is `unverifiable` as `text (line breaks)`. So is the room
   between list items with both a list spacing and another paragraph spacing, as `text (room between lines)`.
 - A list's box and ink in Figma hold its markers. Its `x` and `width` pass when the page's element has the design's box; read from

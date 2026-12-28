@@ -2,11 +2,12 @@
 // `text` is its words: it has no spaces and no empty lines at the ends, and a tab in it is spaces. Its textBox is the box
 // of all its lines, so one line out of place inside it does not show there. measureTextLines reads both, for the texts of a
 // design (never for a captured page's), into the optional styles key `textLines`; text-lines.ts judges them. And the CSS word-spacing
-// that widens the gaps between its words, which a line shorter than the widest does not show in the box either (`wordSpacing`).
+// that widens the gaps between its words, which a line shorter than the widest does not show in the box either (`wordSpacing`),
+// the gaps that something else makes (`gaps`), and the parts of it in another style (`styled`).
 //
 // measureTextLines runs in the page: SELF-CONTAINED but for window.__dt (page-runtime.ts), as probe-page.ts explains.
-import type { PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
-import type { TextAlign, TextLines } from "./types.ts";
+import type { PageCanvasContext, PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
+import type { StyledPart, TextAlign, TextLines, WordGap } from "./types.ts";
 
 declare const document: PageDocument;
 declare const window: PageWindow;
@@ -14,11 +15,14 @@ declare const scrollX: number;
 declare const scrollY: number;
 declare function getComputedStyle(el: PageElement, pseudo?: string | null): PageStyle;
 
-export interface LinesItem { path: string; words: string; /** absent: where its lines start is not read */ align?: TextAlign; /** the words are a field's placeholder */ hint?: true }
+export interface LinesItem { path: string; words: string; /** absent: where its lines start is not read */ align?: TextAlign; /** the words are a field's placeholder */ hint?: true;
+  /** the design leaves the height of a line of it to the font */ auto?: true }
 /** `wordSpacing`, px: of the gaps between its words that show it, the largest; absent when there is none */
 export interface LinesRead { lines: TextLines | null; wordSpacing?: number;
-  /** a text in blocks: its words with a line break where one block is drawn below another */
-  text?: string }
+  /** a text in blocks: its words with a line break where one block is drawn below another. Also one whose words something else than
+   *  white space keeps apart (a padding, a margin, a `gap`), about as far as the design's spaces: with those */
+  text?: string;
+  gaps?: WordGap[]; styled?: StyledPart[] }
 
 /** In the page: each text's lines, or null when they are not read (a form control's, a turned text's, one whose words are not
  *  the design's), or have nothing to say: one line without white space at its ends, whose place textBox.x is. */
@@ -122,11 +126,18 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
   const FONT = ["font-family", "font-size", "font-style", "font-weight", "font-stretch", "font-size-adjust", "font-kerning", "font-optical-sizing", "font-feature-settings", "font-variation-settings", "font-variant-ligatures", "font-variant-caps",
     "font-variant-numeric", "font-variant-east-asian", "font-variant-alternates", "font-variant-position", "text-rendering", "letter-spacing"];
   const widths = new Map<string, number>();
+  const fontOf = (e: PageElement): Array<readonly [string, string]> => { const s = getComputedStyle(e); return FONT.map((k) => [k, s.getPropertyValue(k).trim()] as const).filter(([, v]) => v !== ""); };
+  /** an element of the probe's own, with none of the page's style */
+  const plainOf = (tag: string, style: ReadonlyArray<readonly [string, string]>): PageElement => {
+    const e = document.createElement(tag);
+    for (const [k, v] of [["all", "initial"], ...style] as const) e.style.setProperty(k, v, "important");
+    return e;
+  };
+  const HIDDEN = [["display", "block"], ["position", "absolute"], ["visibility", "hidden"], ["white-space", "pre"], ["width", "max-content"]] as const;
   const spaceIn = (e: PageElement): number => {
-    const s = getComputedStyle(e), font = FONT.map((k) => [k, s.getPropertyValue(k).trim()] as const).filter(([, v]) => v !== ""), key = JSON.stringify(font), known = widths.get(key);
+    const font = fontOf(e), key = JSON.stringify(font), known = widths.get(key);
     if (known !== undefined) return known;
-    const line = document.createElement("dt-spaces");
-    for (const [k, v] of [["all", "initial"], ["display", "block"], ["position", "absolute"], ["visibility", "hidden"], ["white-space", "pre"], ["width", "max-content"], ...font] as const) line.style.setProperty(k, v, "important");
+    const line = plainOf("dt-spaces", [...HIDDEN, ...font]);
     line.textContent = " ".repeat(50);
     document.documentElement.prepend(line);
     const wide = (parseFloat(getComputedStyle(line).getPropertyValue("width")) || 0) / 50;
@@ -147,6 +158,79 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
   };
 
   const isLetter = (c: Shown | undefined): boolean => c !== undefined && c.ch !== OBJECT && !/\s/.test(c.ch);
+  /** The box that cuts the lines of `e` off after some (a line clamp) or at its edge (an ellipsis); null: none does. What it cuts off is laid out
+   *  elsewhere than it is drawn, or not drawn */
+  const cutBy = new Map<PageElement, "clamp" | "edge" | null>();
+  const cutOff = (e: PageElement): "clamp" | "edge" | null => {
+    const known = cutBy.get(e);
+    if (known !== undefined) return known;
+    let cut: "clamp" | "edge" | null = null;
+    for (let x: PageElement | null = e; x && !cut; x = dt.parent(x)) {
+      cut = !/^(none)?$/.test(css(x, "-webkit-line-clamp")) && x.scrollHeight > x.clientHeight ? "clamp" : !/^(clip)?$/.test(css(x, "text-overflow")) && x.scrollWidth > x.clientWidth ? "edge" : null;
+      if (x === document.body) break;
+    }
+    cutBy.set(e, cut);
+    return cut;
+  };
+  const NO_WIDTH = /[\u200b-\u200f\u2060\ufeff\u00ad]/;
+  /** Each two neighbouring words, and each two parts of one: the design's white space between them, the page's, and how much further
+   *  apart they are drawn than the design's spaces are wide (0: where a space of either's font is), as px and in spaces. None when the
+   *  letters are not the design's. Not told (left out): of a line that is read in both directions, of a text cut off with an ellipsis, words on two rows, an icon between them. */
+  const apartOf = (chars: readonly Shown[], words: string): Array<{ at: number; want: string; have: string; off: number; space: number; text: string }> => {
+    const design: Array<{ ch: string; gap: string }> = [];
+    let gap = "";
+    for (const ch of words) { if (/\s/.test(ch)) gap += ch; else if (!NO_WIDTH.test(ch)) { design.push({ ch, gap }); gap = ""; } }
+    /** the letters of one text node in a row */
+    interface Word { list: Shown[]; at: number; nth: number; have: string; text: string }
+    const list: Word[] = [];
+    let have = "", nth = 0, text = "";
+    for (const [i, c] of chars.entries()) {
+      if (c.ch === OBJECT || /\s/.test(c.ch)) { have += c.ch; continue; }
+      if (NO_WIDTH.test(c.ch)) continue;
+      const last = list[list.length - 1];
+      if (last && have === "" && last.list[last.list.length - 1]?.n === c.n) last.list.push(c); else list.push({ list: [c], at: i, nth, have, text: "" });
+      text += c.ch; have = ""; nth += /[\udc00-\udfff]/.test(c.ch) ? 0 : 1;
+    }
+    if (nth !== design.length || text.toLowerCase() !== design.map((d) => d.ch).join("").toLowerCase()) return [];
+    const scale = list[0] ? scaleOf(list[0].list[0]?.by as PageElement) : null, out: ReturnType<typeof apartOf> = [];
+    if (scale === null) return [];
+    for (const w of list) w.text = w.list.map((c) => c.ch).join("");
+    const drawn = new Map<Word, PageRect[]>(), boxOf = (w: Word): PageRect[] => { const known = drawn.get(w) ?? boxes(w.list); drawn.set(w, known); return known; };
+    // (each line's words, for its direction and, of a stretched one, its last row)
+    const lineOf = new Map<Word, Word[]>();
+    let line: Word[] = [];
+    for (const w of list) { if (w.have.includes("\n") || /[\n\u2028\u2029]/.test(design[w.nth]?.gap ?? "")) line = []; line.push(w); lineOf.set(w, line); }
+    const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/, level = (a: PageRect, b: PageRect): boolean => { const x = (a.top + a.bottom) / 2, y = (b.top + b.bottom) / 2; return (x > b.top && x < b.bottom) || (y > a.top && y < a.bottom); };
+    const readsOf = new Map<Word[], { rtl: boolean; both: boolean }>(), reads = (words: Word[]): { rtl: boolean; both: boolean } => {
+      const known = readsOf.get(words), all = known ? "" : words.map((x) => x.text).join(""), read = known ?? { rtl: RTL.test(all), both: RTL.test(all) && Array.from(all).some((c) => !RTL.test(c) && /[\p{L}\p{N}]/u.test(c)) };
+      readsOf.set(words, read);
+      return read;
+    };
+    for (const [i, w] of list.entries()) {
+      const prev = list[i - 1], want = design[w.nth]?.gap ?? "", mine = lineOf.get(w) ?? [];
+      if (!prev || lineOf.get(prev) !== mine || !/^[ \u00a0]*$/.test(want) || w.have.includes(OBJECT)) continue;
+      const a = boxOf(prev).at(-1), b = boxOf(w)[0], A = prev.list[prev.list.length - 1]?.by, B = w.list[0]?.by;
+      if (!a || !b || !A || !B || !level(a, b)) continue;
+      const { rtl, both } = reads(mine);
+      if (both || cutOff(B) || rtl !== (css(B, "direction") === "rtl")) continue;
+      if (css(B, "text-align") === "justify") {
+        const z = boxOf(mine[mine.length - 1] ?? w).at(-1);
+        if (css(B, "text-align-last") === "justify" || (z && !level(b, z))) continue;
+      }
+      const between = chars.slice(w.at - w.have.length, w.at), own = between.reduce((s, c) => s + (c.n ? spacingIn(c.by) : 0), 0);
+      const spaces = [A, B, ...between.map((c) => c.by)].map(spaceIn), space = Math.min(...spaces);
+      const d = (rtl ? a.left - b.right : b.left - a.right) / scale - own, least = want.length * space, most = want.length * Math.max(...spaces);
+      out.push({ at: w.at, want, have: w.have, off: d < least ? d - least : d > most ? d - most : 0, space, text: `${prev.text.slice(-20)}${want}${w.text.slice(0, 20)}` });
+    }
+    return out;
+  };
+  /** as far from its place as nobody sees, or a design would call the same */
+  const near = (g: { off: number; space: number }): boolean => Math.abs(g.off) <= Math.max(2, g.space / 2);
+  /** The characters with the design's spaces between two words that have none, where something else keeps them as far apart; null: nowhere */
+  const withSpaces = (chars: readonly Shown[], words: string): Shown[] | null => {
+    const at = new Map(apartOf(chars, words).filter((g) => g.want !== "" && g.have === "" && near(g)).map((g) => [g.at, g.want]));
+    return at.size ? chars.flatMap((c, i) => [...Array.from(at.get(i) ?? "").map((ch): Shown => ({ ch, n: null, at: 0, by: c.by })), c]) : null;
+  };
   /** the words of `el`: its inline children's too when they are the design's; else those of the first element down whose own words are */
   const wordsFrom = (el: PageElement, want: string): { of: PageElement; all: Shown[] } | null => {
     const all = read(el, false);
@@ -159,11 +243,12 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
   };
   /** A text whose words are in blocks: a block drawn below the one before it starts a line, as a <br> does; one beside it goes on in the
    *  same line. `cuts`: those line breaks. The empty blocks between two are room, those at its ends empty lines. "turned": it has blocks, on
-   *  no level lines. null: no block starts a line, or part of the text is not read (then its `text` is as it was). */
-  const blockLines = (el: PageElement): { chars: Shown[]; cuts: Set<Shown> } | "turned" | null => {
+   *  no level lines. null: no block starts a line and no space is made another way (withSpaces), or part of the text is not read (then its
+   *  `text` is as it was). */
+  const blockLines = (el: PageElement, words: string): { chars: Shown[]; cuts: Set<Shown> } | "turned" | null => {
     if (dt.controlText(el) !== null) return null;
     const all = read(el, false, true), bare = (t: string): string => t.replace(/\s+/g, "");
-    if (all === null || !all.some((c) => c.ch === EDGE) || bare(wordsOf(all.filter((c) => c.ch !== EDGE))) !== bare(dt.shownText(el, false))) return null;
+    if (all === null || (!all.some((c) => c.ch === EDGE) && bare(words) === words) || bare(wordsOf(all.filter((c) => c.ch !== EDGE))) !== bare(dt.shownText(el, false))) return null;
     const parts: Shown[][] = [[]];
     for (const c of all) { if (c.ch === EDGE) parts.push([]); else parts[parts.length - 1]?.push(c); }
     const worded = parts.filter((p) => p.some(isLetter)), scale = scaleOf(el);
@@ -199,7 +284,9 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
         // (an empty line at the end of a block, or at the start of the next, is in the room between them)
         const from = own.findIndex(isLetter), kept = own.slice(0, from).findLastIndex((c) => c.ch === "\n");
         own = own.slice(kept + 1);
-        if (a && b && apart(a, b)) {
+        // (what a line clamp leaves out is laid out over the lines before it)
+        const holder = p[0] && inlineOf(p[0].by, el).at(-1), under = holder && /^(block|list-item|flow-root)$/.test(css(holder, "display")) && /^(none)?$/.test(css(holder, "float")) && cutOff(holder) === "clamp";
+        if (a && b && (under || apart(a, b))) {
           const end = chars.findLastIndex(isLetter), rest = chars.slice(end + 1).findIndex((c) => c.ch === "\n");
           if (rest >= 0) chars.length = end + 1 + rest;
           const cut = { ch: "\n", n: null, at: 0, by: el };
@@ -212,7 +299,9 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       space = false;
     }
     const ends = parts.slice(last + 1).flatMap((p) => empty(p, word(parts[last] ?? [], true), false));
-    return cuts.size || ends.length || chars[0]?.ch === "\n" ? { chars: [...chars, ...ends], cuts } : null;
+    const spaced = withSpaces(chars, words);
+    if (!spaced && parts.length === 1) return null;
+    return spaced || cuts.size || ends.length || chars[0]?.ch === "\n" ? { chars: [...(spaced ?? chars), ...ends], cuts } : null;
   };
   /** every run of words in `el`, those of its blocks one by one */
   const blocksOf = (el: PageElement): Shown[][] => {
@@ -267,11 +356,84 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     return r2(most);
   };
 
-  /** the lines of `el`; of a text in blocks whose places are not compared (`item.align` absent), only the blocks' */
+  /** A row of a line: the box of its letters, the middle of the highest of them (not of a word that is only smaller, raised or lowered), and its words */
+  interface Row { l: number; r: number; top: number; bottom: number; high: number; mid: number; by: PageElement; words: Shown[] }
+  /** the elements of a line that `e` is in, itself first, its block last */
+  const inlineOf = (e: PageElement, of: PageElement): PageElement[] => {
+    const out = [e];
+    for (let x = e; x !== of && /^(inline|contents)$/.test(css(x, "display")); ) { const up = dt.parent(x); if (!up) break; out.push(x = up); }
+    return out;
+  };
+  /** How far apart the browser itself draws the middles of these rows with `line-height: normal` and nothing between them, whichever fonts
+   *  have their letters; and one row of `of`. `grown`: a letter from another font makes the row higher */
+  const naturally = (rows: readonly Row[], of: PageElement, scale: number): { mids: number[]; high: number; grown: boolean[] } => {
+    const all = plainOf("dt-rows", HIDDEN), tall: PageElement[][] = [], blocks: PageElement[] = [], twins: PageElement[] = [];
+    const put = (block: PageElement, words: ReadonlyArray<{ by: PageElement; text: string }>): { row: PageElement; parts: PageElement[] } => {
+      const row = plainOf("dt-row", [["display", "block"], ...fontOf(block)]), parts = words.map(({ by, text }) => {
+        const part = plainOf("dt-part", [...fontOf(by), ["vertical-align", by === block ? "baseline" : css(by, "vertical-align")]]);
+        part.textContent = text;
+        return part;
+      });
+      for (const p of parts.toReversed()) row.prepend(p);
+      return { row, parts };
+    };
+    for (const r of rows) {
+      const block = inlineOf(r.by, of).at(-1) ?? of, words: Array<{ by: PageElement; text: string }> = [];
+      for (const c of r.words) {
+        // (a smaller word with a line height of its own, as a footnote's sign has not to move the row)
+        const last = words[words.length - 1];
+        if (last?.by === c.by) last.text += c.ch;
+        else if (c.by === r.by || c.by === block || parseFloat(css(c.by, "font-size")) >= parseFloat(css(r.by, "font-size")) || inlineOf(c.by, block).slice(0, -1).every((e) => css(e, "line-height") === "normal")) words.push({ by: c.by, text: c.ch });
+      }
+      const real = put(block, words), twin = put(block, words.map((w) => ({ by: w.by, text: "x" })));
+      tall.push(real.parts); blocks.push(real.row); twins.push(twin.row);
+    }
+    const one = put(of, [{ by: of, text: "x" }]).row;
+    for (const e of [...blocks, one, ...twins].toReversed()) all.prepend(e);
+    document.documentElement.prepend(all);
+    const height = (e: PageElement): number => e.getBoundingClientRect().height;
+    const mids = tall.map((parts) => { let best: PageRect | null = null; for (const p of parts) { const b = p.getBoundingClientRect(); if (!best || b.bottom - b.top > best.bottom - best.top + 0.5) best = b; } return best ? ((best.top + best.bottom) / 2) * scale : 0; });
+    const read = { mids, high: height(one) * scale, grown: blocks.map((b, i) => height(b) > height(twins[i] ?? b) + 0.5) };
+    all.remove();
+    return read;
+  };
+  /** how far each line's first row is below the last one of the line before it, and the rows of one line that wraps from each other: the
+   *  least and the most (types.ts TextLines.steps) */
+  const stepsOf = (lines: readonly Row[][], item: LinesItem, of: PageElement, scale: number): NonNullable<TextLines["steps"]> => {
+    const rows = lines.flat(), free = item.auto && rows.length > 1 ? naturally(rows, of, scale) : null, out: NonNullable<TextLines["steps"]> = [];
+    const isSet = (r: Row): boolean => inlineOf(r.by, of).some((e) => css(e, "line-height") !== "normal"), sizes = (r: Row): string[] => [...new Set(r.words.map((c) => c.by))].map((e) => css(e, "font-size"));
+    const sizeOf = (r: Row): number => parseFloat(css(r.by, "font-size")) || 0, several = new Set(rows.map(sizeOf)).size > 1;
+    // (the rows after the last one of a line clamp are not drawn, and are laid out over others)
+    const shown = new Map<PageElement, number>(), hidden = new Set<Row>();
+    for (const r of rows) for (let x: PageElement | null = r.by; x; x = dt.parent(x)) {
+      const most = parseInt(css(x, "-webkit-line-clamp"), 10);
+      if (!(most > 0)) continue;
+      const nth = (shown.get(x) ?? 0) + 1;
+      shown.set(x, nth);
+      if (nth > most) hidden.add(r);
+      break;
+    }
+    let i = 0;
+    for (const [line, own] of lines.entries()) {
+      const within: NonNullable<TextLines["steps"]> = [];
+      for (const [k, b] of own.entries()) {
+        const a = rows[i - 1], at = i++;
+        if (!a || hidden.has(a) || hidden.has(b)) continue;
+        const step = { line, ...(k ? { within: true as const } : {}), step: r2(b.mid - a.mid), ...(new Set([...sizes(a), ...sizes(b)]).size > 1 ? { mixed: true as const } : {}), ...(several ? { sizes: [sizeOf(a), sizeOf(b)] as [number, number], ...([a, b].some((r) => parseFloat(css(inlineOf(r.by, of).at(-1) ?? of, "font-size")) > sizeOf(r)) ? { strut: true as const } : {}) } : {}),
+          ...(free ? { natural: r2((free.mids[at] ?? 0) - (free.mids[at - 1] ?? 0)), high: r2(free.high), ...(isSet(a) || isSet(b) ? { set: true as const } : {}), ...(free.grown[at] || free.grown[at - 1] ? { grown: true as const } : {}) } : {}) };
+        (k ? within : out).push(step);
+      }
+      const by = (s: { step: number; natural?: number }): number => s.step - (s.natural ?? 0);
+      if (within.length) { const sorted = within.toSorted((a, b) => by(a) - by(b)), [least] = sorted, most = sorted.at(-1); if (least) out.push(least); if (most && least && by(most) > by(least)) out.push(most); }
+    }
+    return out;
+  };
+
+  /** the lines of `el`; of a text whose places are not compared (`item.align` absent), only how far apart they are */
   const linesOf = (item: LinesItem, el: PageElement, inBlocks: ReturnType<typeof blockLines>): TextLines | null => {
     if (inBlocks === "turned") return { shown: "", unread: "turned", blocks: [] };
     const blocks = inBlocks && flat(wordsOf(inBlocks.chars)) === flat(item.words) ? inBlocks : null;
-    if ((item.align === undefined && !blocks) || dt.controlText(el) !== null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return null;
+    if (dt.controlText(el) !== null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return null;
     const found = blocks ? { of: el, all: blocks.chars } : wordsFrom(el, flat(item.words));
     if (!found) return null;
     const { of, all } = found;
@@ -282,17 +444,9 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     if (!shown.trim()) return null;
 
     // each line of the text, and the rows the page draws it in: the letters' own boxes, word by word
-    interface Row { l: number; r: number; top: number; bottom: number }
     const lines: Shown[][] = [[]], cut = new Set<Shown[]>();
     for (const c of chars) { if (c.ch === "\n") { const next: Shown[] = []; lines.push(next); if (blocks?.cuts.has(c)) cut.add(next); } else lines[lines.length - 1]?.push(c); }
-    const between: NonNullable<TextLines["blocks"]> = [];
-    // how high the line is that a row's words are on: their own line height or their block's, else as high as they are
-    const highOf = (w: Row, e: PageElement): number => {
-      let high = 0;
-      for (let x: PageElement | null = e; x; x = dt.parent(x)) { high = Math.max(high, (parseFloat(css(x, "line-height")) || 0) * scale); if (x === of || !/^(inline|contents)$/.test(css(x, "display"))) break; }
-      return high || w.bottom - w.top;
-    };
-    let before: { mid: number; high: number } | null = null, nth = 0;
+    const between: number[] = [], drawn: Row[][] = [];
     const place = (w: Row): number => (item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2);
     const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [], last: Array<number | null> = [], spaces: number[] = [], tailSpaces: number[] = [], reach: Array<[number, number | null, number] | null> = [], leadAbove: number[] = [], tailBelow: number[] = [];
     const space = r2(spaceIn(of) * scale);
@@ -322,18 +476,14 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
             const high = Math.max(...[(line[i] as Shown).by, of].map((e) => parseFloat(css(e, "line-height")) * scale).filter(Number.isFinite), 0);
             over = Math.min(over, b.top - (high ? (high - (b.bottom - b.top)) / 2 : 0));
           }
-          if (next) rows.push({ l: b.left, r: b.right, top: b.top, bottom: b.bottom });
-          else { row.l = Math.min(row.l, b.left); row.r = Math.max(row.r, b.right); row.top = Math.min(row.top, b.top); row.bottom = Math.max(row.bottom, b.bottom); }
+          const high = b.bottom - b.top, own = line.slice(i, j), by = (line[i] as Shown).by;
+          if (next) rows.push({ l: b.left, r: b.right, top: b.top, bottom: b.bottom, high, mid, by, words: own });
+          else { if (high > row.high + 0.5) { row.high = high; row.mid = mid; row.by = by; } if (row.words[row.words.length - 1] !== own[own.length - 1]) row.words = [...row.words, ...own]; row.l = Math.min(row.l, b.left); row.r = Math.max(row.r, b.right); row.top = Math.min(row.top, b.top); row.bottom = Math.max(row.bottom, b.bottom); }
         }
         i = j;
       }
-      const [a, ...more] = rows, z = rows[rows.length - 1], A = line[from], Z = line[to];
-      if (blocks && a && z && A && Z) {
-        const high = highOf(a, A.by), y = (a.top + a.bottom) / 2;
-        if (before && cut.has(line)) between.push({ line: nth, gap: r2(y - before.mid - (high + before.high) / 2), high: r2(before.high) });
-        before = { mid: (z.top + z.bottom) / 2, high: highOf(z, Z.by) };
-        nth++;
-      }
+      const [a, ...more] = rows;
+      if (a) { if (cut.has(line)) between.push(drawn.length); drawn.push(rows); }
       reach.push(a ? [r2(a.r - a.l), after === null ? null : r2(a.r - a.l + space + after), words] : null);
       const ahead = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
       if (a && ahead && ahead.bottom <= (a.top + a.bottom) / 2 && ahead.top < a.top) leadAbove.push(first.length);
@@ -347,12 +497,13 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       first.push(place(a));
       others.push(...more.map(place));
     }
-    if (item.align === undefined) return { shown, blocks: between };
+    const steps = stepsOf(drawn, item, of, scale), apart = { ...(blocks ? { blocks: between } : {}), ...(steps.length ? { steps } : {}) };
+    if (item.align === undefined) return blocks || steps.length ? { shown, ...apart } : null;
     const at = first.filter((x): x is number => x !== null), ends = last.filter((x): x is number => x !== null), least = Math.min(...at, ...others, ...ends);
     // (the hyphen the browser draws where it breaks a word is no character: it moves a centred or right-aligned row by an unknown amount)
-    const hyphens = item.align !== "left" && ends.length > 0 && (css(of, "hyphens") === "auto" || shown.includes("\u00ad"));
-    const several = at.length + ends.length > 1 && !hyphens;
-    if (!several && !/^\s|\s$|\t/.test(shown) && item.words === item.words.trim()) return null;
+    const hyphens = item.align !== "left" && ends.length > 0 && (css(of, "hyphens") === "auto" || shown.includes("\u00ad")), cutLines = item.align !== "left" && drawn.some((rows) => rows.some((w) => cutOff(w.by) !== null));
+    const several = at.length + ends.length > 1 && !hyphens && !cutLines;
+    if (!several && !steps.length && !/^\s|\s$|\t/.test(shown) && item.words === item.words.trim()) return null;
     const indent = r2((parseFloat(css(of, "text-indent")) || 0) * scale);
     // (what the element holds, with the spaces and the padding of its inline elements)
     let held: [number, number] | null = null;
@@ -363,18 +514,51 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     }
     const open = /^\s*\n|\n\s*$/.test(shown) || /^\s*[\n\u2028]|[\n\u2028]\s*$/.test(item.words), box = el.getBoundingClientRect(), margin = (k: string): number => r2((parseFloat(css(el, k)) || 0) * scale);
     return {
-      shown, space, ...(blocks ? { blocks: between } : {}), ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true as const } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
+      shown, space, ...apart, ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true as const } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
       ...(open && top !== null ? { above: { inner: r2(top + input.frame.y - scrollY - box.top), margin: margin("margin-top"), gap: gapTo(el, true) }, below: { margin: margin("margin-bottom"), gap: gapTo(el, false) } } : {}),
       ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(leadAbove.length ? { leadAbove } : {}), ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { last: last.map((x) => (x === null ? null : r2(x - least))), ...(indent ? { indent } : {}) } : {}), ...(others.length ? { wraps: r2(Math.max(...others) - least) } : {}), } : {}), ...(rtl ? { rtl: true as const } : {}), ...(tailBelow.length ? { tailBelow } : {}), ...(held ? { held } : {}),
       ...(top !== null ? { top: r2(top), x: r2(left + scrollX - input.frame.x) } : {}),
     };
   };
+  let pen: PageCanvasContext | null = null;
+  /** a colour as rgb(): one the compare does not read (color(), lab()) as a canvas paints it */
+  const rgba = (c: string): string | null => {
+    if (/^rgba?\(/.test(c) || c === "transparent") return c;
+    if (!pen) { const canvas = document.createElement("canvas"); canvas.width = 1; canvas.height = 1; pen = canvas.getContext("2d", { willReadFrequently: true }); }
+    if (!pen) return null;
+    pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1);
+    const [r = 0, g = 0, b = 0, a = 255] = Array.from(pen.getImageData(0, 0, 1, 1).data);
+    return `rgba(${r}, ${g}, ${b}, ${Math.round((a / 255) * 1000) / 1000})`;
+  };
+  /** the parts of a text drawn in other colours, sizes or weights, when it has more than one of them */
+  const styledOf = (chars: readonly Shown[]): StyledPart[] | undefined => {
+    const looks = new Map<PageElement, Omit<StyledPart, "text">>(), out: StyledPart[] = [], seen = new Set<string>();
+    for (const c of chars) {
+      if (!isLetter(c)) continue;
+      let look = looks.get(c.by);
+      if (!look) {
+        const s = getComputedStyle(c.by), get = (k: string): string => s.getPropertyValue(k).trim();
+        // (a letter that is a hole for its background, or is filled by another property, has no one colour to read here)
+        const plain = !/text/.test(get("-webkit-background-clip") + get("background-clip")) && [get("color"), "", "currentcolor"].includes(get("-webkit-text-fill-color"));
+        look = { color: plain ? rgba(get("color")) : null, size: parseFloat(get("font-size")) || 0, weight: parseFloat(get("font-weight")) || 400 };
+        looks.set(c.by, look);
+      }
+      const last = out[out.length - 1];
+      if (last && last.color === look.color && last.size === look.size && last.weight === look.weight) last.text += c.ch; else out.push({ text: c.ch, ...look });
+      seen.add(JSON.stringify(look));
+    }
+    return seen.size > 1 ? out : undefined;
+  };
   return input.items.map((item): LinesRead => {
     const el = dt.find(item.path);
     if (!el) return { lines: null };
-    const inBlocks = blockLines(el), lines = linesOf(item, el, inBlocks), wordSpacing = wordSpacingOf(el, item);
+    const inBlocks = blockLines(el, item.words), lines = linesOf(item, el, inBlocks), wordSpacing = wordSpacingOf(el, item);
+    // the characters, when the letters are the design's and not too many
+    const all = dt.controlText(el) !== null || lines?.unread || inBlocks === "turned" ? null : inBlocks ? inBlocks.chars : wordsFrom(el, flat(item.words))?.all, chars = !all || all.length > LONGEST ? null : inBlocks ? all : collapsed(all);
+    const gaps = !chars || !/^(horizontal-tb)?$/.test(css(el, "writing-mode")) ? [] : apartOf(chars, item.words).filter((g) => g.want.length === g.have.length && !near(g)).toSorted((a, b) => Math.abs(b.off) - Math.abs(a.off)).slice(0, 5).map((g): WordGap => ({ words: g.text, off: r2(g.off) }));
+    const styled = chars ? styledOf(chars) : undefined;
     // (marked as dt.shownText marks it)
     const text = inBlocks === null || inBlocks === "turned" || lines?.unread ? undefined : dt.showSpaces(inBlocks.chars.map((c) => (c.ch === OBJECT ? "" : c.ch === "\n" ? "\uFDD0" : c.ch === "\t" ? "\uFDD2" : c.ch === " " ? "\uFDD1" : c.ch)).join(""), getComputedStyle(el));
-    return { lines, ...(text !== undefined ? { text } : {}), ...(wordSpacing ? { wordSpacing } : {}) };
+    return { lines, ...(text !== undefined ? { text } : {}), ...(gaps.length ? { gaps } : {}), ...(styled ? { styled } : {}), ...(wordSpacing ? { wordSpacing } : {}) };
   });
 }

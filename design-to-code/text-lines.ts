@@ -25,9 +25,9 @@ export const bareLines = (t: string): string => t.split("\n").map((l) => l.trim(
 
 const lettered = (t: string): number[] => t.split("\n").flatMap((l, i) => (l.trim() === "" ? [] : [i]));
 /** The page's lines (and `text`, its words) with the design's empty lines between its blocks, where the page has room instead, whatever makes
- *  it: `gapsOff` says whether that is as high. As they are when the page has other lines than the design. */
+ *  it: `stepsOff` says whether that is as high. As they are when the page has other lines than the design. */
 export function fitBlocks(design: string, lines: TextLines, text: string): { lines: TextLines; text: string } {
-  const want = lettered(design), cuts = new Set(lines.blocks?.map((b) => b.line));
+  const want = lettered(design), cuts = new Set(lines.blocks);
   if (!cuts.size || lettered(lines.shown).length !== want.length) return { lines, text };
   const fit = (t: string): Array<number | null> => {
     const has = lettered(t);
@@ -40,15 +40,38 @@ export function fitBlocks(design: string, lines: TextLines, text: string): { lin
     leadAbove: leadAbove?.map((i) => order.indexOf(i)), tailBelow: tailBelow?.map((i) => order.indexOf(i)) };
   return { lines: { ...lines, ...Object.fromEntries(Object.entries(moved).filter(([, v]) => v !== undefined)), shown: put(lines.shown) }, text: put(text) };
 }
-/** Where the room between two of the page's blocks is not the design's; `unknown`: the lines whose room in the design is not known. */
-export function gapsOff(spec: VerifySpec, design: string, lines: TextLines, tolerance: number): { off: Array<{ line: number; want: number; got: number }>; unknown: number[] } {
-  const want = lettered(design), off: Array<{ line: number; want: number; got: number }> = [], unknown: number[] = [];
+/** a line, how far from the row before it the page has it and the design, px (a design's may be a range) */
+export interface StepOff { line: number; within?: true; want: number; got: number }
+/** Which of the page's lines are not as far below the one before them as the design's: by the design's own line heights, its empty lines and
+ *  its paragraph or list spacing, whatever the page makes that room with. A line whose height the font says is as high as the browser draws
+ *  it by itself. `unknown`: the lines whose place in the design is not known, and why: its "spacing", or the "height" of a line.
+ *  `built`: the page's own line height, which has a row of its own: what follows from that alone is not told again. */
+export function stepsOff(spec: VerifySpec, design: string, lines: TextLines, built: number | null, tolerance: number): { off: StepOff[]; unknown: Array<{ line: number; within?: true; why: "spacing" | "height" }> } {
+  const want = lettered(design), off: StepOff[] = [], unknown: Array<{ line: number; within?: true; why: "spacing" | "height" }> = [];
   if (lettered(lines.shown).length !== want.length) return { off, unknown };
-  for (const b of lines.blocks ?? []) {
-    const g = spec.lineGaps ? spec.lineGaps[b.line - 1] : [0, (want[b.line] ?? 0) - (want[b.line - 1] ?? 0) - 1] as const;
-    // (a line above the one before it is wrong whatever the design's room)
-    const room = g ? r2(g[0] + g[1] * b.high) : b.gap < -tolerance ? 0 : null;
-    if (room === null) unknown.push(b.line); else if (Math.abs(b.gap - room) > tolerance) off.push({ line: b.line, want: room, got: b.gap });
+  const highOf = (i: number, size?: number, strut?: true): [number, number] | null => {
+    const own = spec.lineHigh?.[i] && size !== undefined ? spec.sizeHigh?.[String(size)] : undefined;
+    return own ? [own[0], strut ? own[1] : own[0]] : spec.lineHigh ? spec.lineHigh[i] ?? null : spec.lineHeight === undefined ? null : [spec.lineHeight, spec.lineHeight];
+  };
+  for (const s of lines.steps ?? []) {
+    const a = highOf(s.within ? s.line : s.line - 1, s.sizes?.[0], s.strut), b = highOf(s.line, s.sizes?.[1], s.strut), of = { line: s.line, ...(s.within ? { within: true as const } : {}) }, tol = (s.mixed ? 2 * tolerance : tolerance) + 0.01;
+    const empty = s.within ? 0 : (want[s.line] ?? 0) - (want[s.line - 1] ?? 0) - 1, gap = s.within ? [0, 0] as const : spec.lineGaps ? spec.lineGaps[s.line - 1] ?? null : [0, empty] as const;
+    const fits = ([lo, hi]: readonly [number, number], room: number, by = s.step): boolean => by >= lo + room - tol && by <= hi + room + tol;
+    // where the page leaves the height to the font too (but for a part of the text), a browser's is right; else the design's box tells it, unless other letters are in a row
+    const byFont = s.natural === undefined ? null : [s.natural, s.natural] as const, auto = !s.set || built === null ? byFont : spec.lineAuto !== undefined && !s.grown ? [Math.min(spec.lineAuto, s.natural ?? spec.lineAuto), Math.max(spec.lineAuto, s.natural ?? spec.lineAuto)] as const : null;
+    const known = a && b ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as const : !a && !b ? auto : null, base = known ?? byFont;
+    if (!base) { unknown.push({ ...of, why: "height" }); continue; }
+    const row = spec.lineHeight ?? (s.set ? spec.lineAuto : undefined) ?? s.high ?? base[0], room = gap ? gap[0] + gap[1] * row : 0;
+    if (!gap) {
+      // (above where it is without any room, a line is wrong whatever the design's is)
+      if (s.step < base[0] - tol && known) off.push({ ...of, want: r2(base[0]), got: s.step }); else unknown.push({ ...of, why: "spacing" });
+      continue;
+    }
+    if (fits(base, room)) continue;
+    if (!known) { unknown.push({ ...of, why: "height" }); continue; }
+    const more = built !== null && spec.lineHeight !== undefined && Math.abs(built - spec.lineHeight) > tolerance && !spec.lineHigh ? built - spec.lineHeight : 0;
+    if (more && (fits(base, room, s.step - more) || fits(base, room, s.step - more * (1 + empty)))) continue;
+    off.push({ ...of, want: r2((s.step < base[0] + room ? base[0] : base[1]) + room), got: s.step });
   }
   return { off, unknown };
 }

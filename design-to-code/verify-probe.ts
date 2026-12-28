@@ -1081,16 +1081,16 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
   }
 }
 
-/** Where each text's lines start on the page (probe-lines.ts), as its styles' textLines, and its wordSpacing; its `text` with the line breaks its blocks make. */
+/** Where each text's lines start on the page (probe-lines.ts), as its styles' textLines, its wordSpacing and wordGaps, its styledParts; its `text` with the line breaks its blocks make. */
 async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; path: string; styles: MeasuredStyles | undefined; frame: Rect }>): Promise<void> {
   const frames = new Map<Rect, Array<{ item: LinesItem; styles: MeasuredStyles }>>();
   for (const { spec, path: p, styles, frame } of items) {
     const words = spec.text ?? spec.placeholderText;
-    if (styles && words !== undefined) frames.set(frame, [...(frames.get(frame) ?? []), { item: { path: p, words, ...(spec.align !== undefined && styles.textBox ? { align: spec.align } : {}), ...(spec.placeholder === true ? { hint: true as const } : {}) }, styles }]);
+    if (styles && words !== undefined) frames.set(frame, [...(frames.get(frame) ?? []), { item: { path: p, words, ...(spec.align !== undefined && styles.textBox ? { align: spec.align } : {}), ...(spec.placeholder === true ? { hint: true as const } : {}), ...(spec.lineHigh ? (spec.lineHigh.includes(null) ? { auto: true as const } : {}) : spec.lineHeight === undefined ? { auto: true as const } : {}) }, styles }]);
   }
   for (const [frame, list] of frames) {
     const read = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });
-    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.text !== undefined) l.styles.text = r.text; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; }
+    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.text !== undefined) l.styles.text = r.text; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; if (r?.gaps) l.styles.wordGaps = r.gaps; if (r?.styled) l.styles.styledParts = r.styled; }
   }
 }
 

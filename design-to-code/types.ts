@@ -740,6 +740,16 @@ export interface VerifySpec {
   /** what is between each line of `text` with letters and the one before it: px (its paragraph spacing, empty lines of a known height),
    *  and how many more empty lines; null, not known. Absent: nothing but its empty lines */
   lineGaps?: Array<[number, number] | null>;
+  /** how high each line of `text` with letters is, px, the least and the most (which of its parts is on which row is not told); null: the
+   *  font says. Absent: `lineHeight`, all of them */
+  lineHigh?: Array<[number, number] | null>;
+  /** …and how high a line is whose largest letters are of this size, when that is the same everywhere in it: in Figma as they say, on a page at
+   *  least as high as the font of the block they are in */
+  sizeHigh?: Record<string, [number, number]>;
+  /** the font says how high a line is, and its box how high that is */
+  lineAuto?: number;
+  /** its parts have several sizes, or one is a superscript or a subscript: `fontSize` is the first part's only */
+  sizes?: true;
   /** `text` starts or ends with empty lines: the room the design leaves to the layer before it and after it, when its parent stacks them */
   gapAbove?: number; gapBelow?: number;
   /** what the plain spaces each line starts and ends with are worth in spaces of the letter beside them, when a part of
@@ -983,6 +993,10 @@ export interface MeasuredStyles {
   parts?: Array<TextPart & { path?: string }>;
   /** getComputedStyle(el).display */
   display?: string | null;
+  /** a text's words that something else than white space keeps apart, or draws closer (probe-lines.ts) */
+  wordGaps?: WordGap[];
+  /** the parts of a text, when it has more than one colour, size or weight (probe-lines.ts) */
+  styledParts?: StyledPart[];
   /** where a text's lines start, and the white space at its ends (probe-lines.ts) */
   textLines?: TextLines;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
@@ -995,6 +1009,10 @@ export interface MeasuredStyles {
   [key: string]: unknown;
 }
 export type TextAlign = "left" | "center" | "right";
+/** two neighbouring words of a text, and how much further apart they are than the design's spaces between them, px */
+export interface WordGap { words: string; off: number }
+/** a part of a text in one style, without its white space; `color` null: no one colour */
+export interface StyledPart { text: string; color: string | null; size: number; weight: number }
 /** A text's lines on the page (probe-lines.ts). px; one entry a line (between line breaks), empty ones too. */
 export interface TextLines {
   /** the text as the page shows it, with the spaces and empty lines at its ends, a tab as a tab */
@@ -1028,10 +1046,15 @@ export interface TextLines {
   inline?: true;
   /** not read, `shown` is empty: it is longer than the probe reads, or (one in blocks) turned or written vertically */
   unread?: "long" | "turned";
-  /** its words are in blocks of their own (<p>, <div>, list items). One entry a line with letters that starts below another block's:
-   *  which of those lines it is (0, the first), px between it and the one before, and how high that one is. The empty lines
-   *  between blocks are in that room, not in `shown` */
-  blocks?: Array<{ line: number; gap: number; high: number }>;
+  /** its words are in blocks of their own (<p>, <div>, list items): which of the lines with letters (0, the first) start below another
+   *  block's. The empty lines between blocks are in the room between them (`steps`), not in `shown` */
+  blocks?: number[];
+  /** How far the middle of the row that line `line` (of those with letters) starts with is below that of the last row of the line before it;
+   *  `within`, of two rows of that line, where it wraps: the least and the most. `mixed`, their letters have several sizes; `sizes`, the
+   *  largest of each, when not all rows have the same, and `strut`, the block of one has a larger font than all its letters, which makes it higher. For a design that
+   *  leaves the height to the font: `natural`, how far a browser puts these rows apart by itself, `high`, one row, `set`, the page
+   *  has a line-height, `grown`, letters from another font make a row higher */
+  steps?: Array<{ line: number; step: number; within?: true; mixed?: true; sizes?: [number, number]; strut?: true; natural?: number; high?: number; set?: true; grown?: true }>;
   /** a text with empty lines at its ends: from its element's top to its first line, the element's top margin, and the room to the
    *  element before it; below it, its bottom margin and the room to the one after it. null: none is there */
   above?: { inner: number; margin: number; gap: number | null }; below?: { margin: number; gap: number | null };
