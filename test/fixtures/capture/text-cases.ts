@@ -219,6 +219,7 @@ export const MORE_CASES: ReadonlyArray<readonly [string, string]> = [
   ["right-to-left words at the right of a page that is not", p("text-align:right", `${HEB}<br>${pill(HEB1)}`)],
   ["right-to-left text, padding at a line's start", p(`${W}direction:rtl`, `${HEB.repeat(2)}<b style="padding:0 12px">${HEB}</b>${HEB}`)],
   ["two padded names in right-to-left text", p("direction:rtl", `${HEB}<b style="padding:0 8px">Google</b> <b style="padding:0 3px">Docs</b> ${HEB}`)],
+  ["two padded links in right-to-left text", p("direction:rtl", `<a href="#a" style="padding:0 6px">One</a><a href="#b" style="padding:0 6px">Two</a>`)],
   ["a list with its bullets inside, centred", `<ul style="list-style-position:inside;margin:0;padding:0;${W}text-align:center"><li>${LONG.slice(0, 60)}</li><li>${SHORT}</li></ul>`],
   ["a list with its bullets inside, right to left", `<ul style="direction:rtl;list-style-position:inside;margin:0;padding:0;${W}"><li>${HEB.repeat(2)}</li><li>${HEB1}</li></ul>`],
   ["items with their bullets inside, in a row", `<ul style="display:flex;gap:10px;list-style-position:inside;margin:0;padding:0"><li>Two words</li><li>Home</li></ul>`],
@@ -227,6 +228,9 @@ export const MORE_CASES: ReadonlyArray<readonly [string, string]> = [
   ["letter spacing, labels in a row", `<div style="display:flex;gap:8px;letter-spacing:3px"><span>One</span><span>Two</span></div>`],
   ["code whose end keeps it off the line above", p("width:120px", `See ${code("a very long code here")} ok`)],
   ["a margin to the left at a line's start", `<div style="padding-left:20px">${p("", `Name<br><b style="margin-left:-10px">two</b> b`)}</div>`],
+  ["a word longer than its box, in a column", `<div style="display:flex;flex-direction:column;width:60px">${p("", "An incomprehensible word")}<b>Below</b></div>`],
+  ["a word longer than its box, in a row", `<div style="display:flex;gap:4px;width:60px">${p("flex:1;min-width:0", "An incomprehensible word")}<b>x</b></div>`],
+  ["full: spaces that are kept, in a column", `<div style="display:flex;flex-direction:column;width:min-content">${p("white-space:pre-wrap", "Words  so incomprehensible that")}<b>x</b></div>`],
 ];
 
 export const COLUMNS = 4, CELL_W = 360, CELL_H = 230, SHEET_W = 1500;

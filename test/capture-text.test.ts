@@ -57,7 +57,7 @@ const LETTERS = `(() => {
 
 /** The cases whose text gets a character that does not show. */
 const JOINED = ["mark that starts a line", "full: code with padding", "padding that keeps a word off the line above", "padding that keeps a word off the line above, in a column", "two links, centred", "padding at both ends, centred, wrapped", "padding after a break, centred", "padding after a break, at the right",
-  "padding on every line, in a text", "columns, a paragraph over both", "right-to-left lines with padding, centred", "letter spacing, centred and at the right", "a margin to the left at a line's start"];
+  "padding on every line, in a text", "columns, a paragraph over both", "right-to-left lines with padding, centred", "two padded links in right-to-left text", "letter spacing, centred and at the right", "a margin to the left at a line's start"];
 
 async function run(browser: Browser): Promise<void> {
   const only = process.argv[2];
@@ -158,8 +158,10 @@ async function run(browser: Browser): Promise<void> {
       check("…and in the text as in its runs", all.every((n) => !n.runs || n.runs.map((q) => q.text).join("") === n.text) && unjoined(`a${JOINER}b`) === "ab");
     }
     {
-      const links = more.r.spec.children?.flatMap(textsIn).find((n) => n.text?.startsWith("Terms")), room = links?.runs?.find((q) => q.text.includes(JOINER)), own = links?.font?.decoration ?? "none";
-      check(`the room between two links has no line under it (${JSON.stringify([own, links?.runs])})`, room?.text === JOINER && room.font?.letterSpacing?.value === 24 && room.font.decoration === "none" && links?.runs?.filter((q) => q !== room).every((q) => (q.font ? q.font.decoration : own) === "underline") === true);
+      for (const [first, by] of [["Terms", 24], ["One\u2060", 12]] as const) {
+        const links = more.r.spec.children?.flatMap(textsIn).find((n) => n.text?.startsWith(first)), room = links?.runs?.find((q) => q.text.includes(JOINER)), own = links?.font?.decoration ?? "none";
+        check(`the room between two links has no line under it (${JSON.stringify([own, links?.runs])})`, room?.text === JOINER && room.font?.letterSpacing?.value === by && room.font.decoration === "none" && links?.runs?.filter((q) => q !== room).every((q) => (q.font ? q.font.decoration : own) === "underline") === true);
+      }
     }
     const { dropped, approximated } = r.stats;
     check(`the report counts what no spec can say, and nothing else (${JSON.stringify([dropped, approximated])})`, dropped.transform === undefined && approximated["inline-gap"] === undefined && (approximated.hyphen?.count ?? 0) === textsIn(r.spec).filter((n) => n.text?.endsWith("-")).length && (approximated.hyphen?.count ?? 0) >= 2 && approximated["word-spacing"] === undefined && approximated["mixed-inline"] === undefined);
@@ -179,6 +181,10 @@ async function run(browser: Browser): Promise<void> {
       check(`a line that is cut off keeps its indent (${JSON.stringify([cut.n?.runs, cut.n?.truncate])})`, cut.n?.truncate === true && cut.n.runs?.[0]?.paragraphIndent === 20);
       const aside = (await capture(`<!doctype html><meta charset="utf-8"><style>*{margin:0}body{font:16px/20px Arial}</style><div style='display:flex;flex-direction:column;width:200px;text-align:center'><p><b style='padding-left:20px'>New</b></p><b>x</b></div>`)).spec.children?.[0]?.children?.[0];
       check(`room before a centred line in a column is its frame's padding, and no character (${JSON.stringify(aside)})`, JSON.stringify(aside?.layout?.padding) === "[0,0,0,20]" && aside?.alignSelf === "stretch" && aside.children?.length === 1 && aside.children[0]?.grow === 1 && aside.children[0].text === "New");
+      const parted = await one("<div style='display:flex;flex-direction:column;width:93px'><p style='word-break:break-all'>Incomprehensibilities of it</p><b>x</b></div>");
+      check(`words the page parts anywhere are said (${JSON.stringify(parted.stats.approximated)})`, parted.stats.approximated["tight-text"]?.count === 1);
+      const turnedRound = await one("<p dir='rtl'>Google \u05de\u05d9\u05dc\u05d9\u05dd</p>");
+      check(`…and a text Figma reads the other way (${JSON.stringify(turnedRound.stats.approximated)})`, turnedRound.stats.approximated["text-direction"]?.count === 1);
       const beside = await one("<div style='columns:2;width:300px'><div style='float:left;width:20px;height:20px'></div>Words that go on over several lines beside a float, in columns, and on from there to the next one of them</div>");
       check(`columns with a float in them are said (${JSON.stringify(beside.stats.approximated)})`, beside.stats.approximated["float-text"]?.count === 1);
     }

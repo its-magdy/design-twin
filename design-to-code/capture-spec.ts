@@ -673,10 +673,11 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     // lines the page wrapped, the longest one filling the box: the box gets a little more. The lines stay where text-align puts
     // them: the box grows on the side they leave open, on both when they are centred. In a flow the box keeps its width (fitted
     // gives the lines their room there), but for a word longer than it, which goes over its edge
-    const spare = inFlex || hug ? 0 : spareIn(t, box.w), long = inFlex && !hug && free && !t.unwrapped && Math.max(t.fit?.w ?? 0, t.lines > 1 ? 0 : t.rect.w) > box.w + 1;
+    const spare = inFlex || hug ? 0 : spareIn(t, box.w), long = inFlex && !hug && free && (single || !t.unwrapped) && Math.max(t.fit?.w ?? 0, t.lines > 1 ? 0 : t.rect.w) > box.w + 1;
     const w = hug ? t.rect.w + (side === "left" && indents.length ? Math.max(0, t.rect.x - x0) : 0) : long ? Math.max(t.fit?.w ?? 0, t.rect.w) + extra(t.rect.w) : box.w + spare;
     const fit = hug || !free ? { tuned: undefined } : fitted(t, w - (inFlex ? before + after : 0), indents, side === "left" && !rtl && t.lines > 1 ? Math.max(0, off) : 0);
-    if ("said" in fit && fit.said && inFlex) approx("tight-text", at);
+    // (lines beside a word longer than their box are not aligned to that box any more; nor is a word the page parts anywhere)
+    if (("said" in fit && fit.said && inFlex) || (long && !single && side !== "left") || (free && t.fit?.parted)) approx("tight-text", at);
     // (what a line has at its start is measured from there too)
     const joins = off > 0 && side === "left" && !rtl ? t.space?.joins?.flatMap(([i, by]): Array<[number, number]> => (by - off > 0.1 ? [[i, by - off]] : [])) : undefined;
     const { text, ...styled } = fontsOf(joins ? { ...t, space: { ...t.space, joins } } : t, at, indents, fit.tuned), n: TreeNodeSpec = { text, ...styled };
@@ -1182,7 +1183,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
       // (out of a flow, words with a box behind them are in their element's frame, as painted ones are)
       const from = { x: parent.el.rect.x + (t.x ?? 0), y: parent.el.rect.y + (t.y ?? 0) }, full = inFlex || (t.autoResize !== "width_and_height" && near(t.box?.w ?? 0, el.rect.w, extra(el.rect.w) + 0.1));
       const behind = behindOf(el.text, inFlex || !full ? el.rect : from, at);
-      const n = held ? heldIn(t, el.name, el.rect, el.text.rect.x - el.rect.x, 0, behind) : !(ends[0] + ends[1]) && !behind.length ? t
+      const n = held || (pf?.dir === "row" && wide.has(t)) ? heldIn(t, el.name, el.rect, held ? el.text.rect.x - el.rect.x : 0, 0, behind) : !(ends[0] + ends[1]) && !behind.length ? t
         : full ? framed(t, el.name, inFlex ? el.rect : { w: t.box?.w ?? el.rect.w, h: el.rect.h }, ends, behind) : heldIn(t, el.name, el.rect, from.x - el.rect.x, from.y - el.rect.y, behind);
       if (n !== t && el.text.of) texts.set((n.children ?? []).find((c) => c.text !== undefined) ?? n, el.text.of);
       pagePaths.set(n, at);

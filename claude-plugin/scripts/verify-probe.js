@@ -3523,7 +3523,9 @@ function walkCapture(input) {
         row.sort((a, b) => a.r.left - b.r.left || a.r.right - b.r.right);
         for (const [n, z] of row.entries()) {
           const a = row[n - 1], gap = a ? r22(z.r.left - a.r.right) : 0;
-          if (a && Math.abs(gap) > 0.1) put(blank(a.i) || !blank(z.i) ? a.i : z.i, gap);
+          if (!a || Math.abs(gap) <= 0.1) continue;
+          if (!blank(a.i) && !blank(z.i) && Math.abs(a.i - z.i) === 1 && spacing(stretches[stretchAt(spots[a.i] ?? 0)]?.font ?? -1).lined) join(Math.max(a.i, z.i), gap);
+          else put(blank(a.i) || !blank(z.i) ? a.i : z.i, gap);
         }
         row.length = 0;
       };
@@ -4371,6 +4373,8 @@ function walkCapture(input) {
     };
     const { align } = sideOf(style), whole = nodes.map((n) => n.textContent || "").join("").trim();
     const widthOf = (q) => q.r - q.l - loose + (ended ? 0 : indent) + front;
+    const flat = sure;
+    let parts0 = 0;
     let chars = 0;
     const list = [];
     let row = null, above = null;
@@ -4463,6 +4467,7 @@ function walkCapture(input) {
           }
           if (rects.length > 1 && last.top >= (r.top + r.bottom) / 2) {
             upTo = null;
+            if (!/[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef\u00ad]|\p{Extended_Pictographic}/u.test(m[0]) && style.getPropertyValue("hyphens").trim() !== "auto") parts0 = parts0 > 0 ? Math.min(parts0, rects.reduce((w, k) => w + k.width, 0)) : rects.reduce((w, k) => w + k.width, 0);
             let top = r;
             if (m[0].length > 60) sure = false;
             else for (let i = 1, wide = 0; i < m[0].length; i++) {
@@ -4515,7 +4520,7 @@ function walkCapture(input) {
     };
     const done = nodes.some((n) => read2(n, style, true));
     if (!done || words <= 400) lineEnds();
-    return { less, right, all: words <= 400, ...sure && words <= 400 && most > 0 ? { fit: { w: r22(most), ...least < Infinity ? { next: r22(least) } : {}, lines: list.map(([at, w, next, over]) => [at, r22(w), r22(next), r22(over)]), chars } } : {} };
+    return { less, right, all: words <= 400, ...flat && words <= 400 && most > 0 ? { fit: { w: r22(most), ...sure && least < Infinity ? { next: r22(least) } : {}, ...parts0 > 0 && parts0 < most - 0.5 ? { parted: true } : {}, lines: list.map(([at, w, next, over]) => [at, r22(w), r22(next), r22(over)]), chars } } : {} };
   };
   const roomed = (e, nodes, style, start, to, rect, before, given, indent = 0) => {
     const lines = filled(nodes, style, start, to, before !== null, indent);

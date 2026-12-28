@@ -1521,7 +1521,9 @@ function walkCapture(input) {
         row.sort((a, b) => a.r.left - b.r.left || a.r.right - b.r.right);
         for (const [n, z] of row.entries()) {
           const a = row[n - 1], gap = a ? r23(z.r.left - a.r.right) : 0;
-          if (a && Math.abs(gap) > 0.1) put2(blank(a.i) || !blank(z.i) ? a.i : z.i, gap);
+          if (!a || Math.abs(gap) <= 0.1) continue;
+          if (!blank(a.i) && !blank(z.i) && Math.abs(a.i - z.i) === 1 && spacing(stretches[stretchAt(spots[a.i] ?? 0)]?.font ?? -1).lined) join(Math.max(a.i, z.i), gap);
+          else put2(blank(a.i) || !blank(z.i) ? a.i : z.i, gap);
         }
         row.length = 0;
       };
@@ -2369,6 +2371,8 @@ function walkCapture(input) {
     };
     const { align } = sideOf(style), whole = nodes.map((n) => n.textContent || "").join("").trim();
     const widthOf = (q) => q.r - q.l - loose + (ended ? 0 : indent2) + front;
+    const flat = sure;
+    let parts0 = 0;
     let chars = 0;
     const list = [];
     let row = null, above = null;
@@ -2461,6 +2465,7 @@ function walkCapture(input) {
           }
           if (rects.length > 1 && last.top >= (r.top + r.bottom) / 2) {
             upTo = null;
+            if (!/[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef\u00ad]|\p{Extended_Pictographic}/u.test(m[0]) && style.getPropertyValue("hyphens").trim() !== "auto") parts0 = parts0 > 0 ? Math.min(parts0, rects.reduce((w, k) => w + k.width, 0)) : rects.reduce((w, k) => w + k.width, 0);
             let top = r;
             if (m[0].length > 60) sure = false;
             else for (let i = 1, wide = 0; i < m[0].length; i++) {
@@ -2513,7 +2518,7 @@ function walkCapture(input) {
     };
     const done = nodes.some((n) => read(n, style, true));
     if (!done || words <= 400) lineEnds();
-    return { less, right, all: words <= 400, ...sure && words <= 400 && most > 0 ? { fit: { w: r23(most), ...least < Infinity ? { next: r23(least) } : {}, lines: list.map(([at2, w, next, over]) => [at2, r23(w), r23(next), r23(over)]), chars } } : {} };
+    return { less, right, all: words <= 400, ...flat && words <= 400 && most > 0 ? { fit: { w: r23(most), ...sure && least < Infinity ? { next: r23(least) } : {}, ...parts0 > 0 && parts0 < most - 0.5 ? { parted: true } : {}, lines: list.map(([at2, w, next, over]) => [at2, r23(w), r23(next), r23(over)]), chars } } : {} };
   };
   const roomed = (e, nodes, style, start, to, rect, before, given, indent2 = 0) => {
     const lines = filled(nodes, style, start, to, before !== null, indent2);
@@ -8424,10 +8429,10 @@ function specOf(doc, extras) {
     const free = t.cut === void 0 && !t.control, hug = free && (tight || single && !fill && (own2 || placed || !aligned(t.font) || box.w <= t.rect.w + Math.max(1, extra(t.rect.w))));
     const x0 = hug && !inFlex ? t.rect.x : box.x, from = t.space?.from ?? (hug && !inFlex && single ? t.rect.x - (t.space?.indent ?? 0) : x0), rtl = t.font.direction === "rtl", off = side === "center" || rtl ? 0 : x0 - from;
     const indents = t.control ? [] : [...t.space?.indent ? [[0, t.space.indent]] : [], ...t.space?.indents ?? []].flatMap(([i, by]) => by - off > 0.1 ? [[i, by - off]] : []);
-    const spare = inFlex || hug ? 0 : spareIn(t, box.w), long = inFlex && !hug && free && !t.unwrapped && Math.max(t.fit?.w ?? 0, t.lines > 1 ? 0 : t.rect.w) > box.w + 1;
+    const spare = inFlex || hug ? 0 : spareIn(t, box.w), long = inFlex && !hug && free && (single || !t.unwrapped) && Math.max(t.fit?.w ?? 0, t.lines > 1 ? 0 : t.rect.w) > box.w + 1;
     const w = hug ? t.rect.w + (side === "left" && indents.length ? Math.max(0, t.rect.x - x0) : 0) : long ? Math.max(t.fit?.w ?? 0, t.rect.w) + extra(t.rect.w) : box.w + spare;
     const fit = hug || !free ? { tuned: void 0 } : fitted(t, w - (inFlex ? before + after : 0), indents, side === "left" && !rtl && t.lines > 1 ? Math.max(0, off) : 0);
-    if ("said" in fit && fit.said && inFlex) approx("tight-text", at2);
+    if ("said" in fit && fit.said && inFlex || long && !single && side !== "left" || free && t.fit?.parted) approx("tight-text", at2);
     const joins = off > 0 && side === "left" && !rtl ? t.space?.joins?.flatMap(([i, by]) => by - off > 0.1 ? [[i, by - off]] : []) : void 0;
     const { text, ...styled } = fontsOf(joins ? { ...t, space: { ...t.space, joins } } : t, at2, indents, fit.tuned), n = { text, ...styled };
     if (long) wide.add(n);
@@ -8903,7 +8908,7 @@ function specOf(doc, extras) {
       const held = inFlex && pf?.held === true && t.autoResize === "width_and_height", ends = inFlex && !held ? endsGiven(el.text, t.autoResize === "width_and_height", pf?.dir === "row", at2) : [0, 0];
       const from = { x: parent.el.rect.x + (t.x ?? 0), y: parent.el.rect.y + (t.y ?? 0) }, full = inFlex || t.autoResize !== "width_and_height" && near(t.box?.w ?? 0, el.rect.w, extra(el.rect.w) + 0.1);
       const behind = behindOf(el.text, inFlex || !full ? el.rect : from, at2);
-      const n2 = held ? heldIn(t, el.name, el.rect, el.text.rect.x - el.rect.x, 0, behind) : !(ends[0] + ends[1]) && !behind.length ? t : full ? framed(t, el.name, inFlex ? el.rect : { w: t.box?.w ?? el.rect.w, h: el.rect.h }, ends, behind) : heldIn(t, el.name, el.rect, from.x - el.rect.x, from.y - el.rect.y, behind);
+      const n2 = held || pf?.dir === "row" && wide.has(t) ? heldIn(t, el.name, el.rect, held ? el.text.rect.x - el.rect.x : 0, 0, behind) : !(ends[0] + ends[1]) && !behind.length ? t : full ? framed(t, el.name, inFlex ? el.rect : { w: t.box?.w ?? el.rect.w, h: el.rect.h }, ends, behind) : heldIn(t, el.name, el.rect, from.x - el.rect.x, from.y - el.rect.y, behind);
       if (n2 !== t && el.text.of) texts.set((n2.children ?? []).find((c) => c.text !== void 0) ?? n2, el.text.of);
       pagePaths.set(n2, at2);
       if (el.opacity < 1) n2.opacity = r22(el.opacity);

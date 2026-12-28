@@ -89,7 +89,9 @@ export interface LineFit { w: number; next?: number;
    *  would be with its first letter on it (0: it starts a paragraph, or a part of a word)] */
   lines?: Array<[number, number, number, number]>;
   /** how many such characters there are */
-  chars?: number }
+  chars?: number;
+  /** the page parts a word that would fit on a line of its own (word-break): Figma parts no such word */
+  parted?: true }
 /** What an inline element of a text draws behind its words on one line: its background, border and corners there. */
 export interface InlineBox {
   /** the element, its tag, and which of its boxes (one a line) */
@@ -895,7 +897,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
         for (const [n, z] of row.entries()) {
           const a = row[n - 1], gap = a ? r2(z.r.left - a.r.right) : 0;
           // (at a space, whichever side of it: that is not seen)
-          if (a && Math.abs(gap) > 0.1) put(blank(a.i) || !blank(z.i) ? a.i : z.i, gap);
+          if (!a || Math.abs(gap) <= 0.1) continue;
+          // (nor is it under a line that is under the letters: as below)
+          if (!blank(a.i) && !blank(z.i) && Math.abs(a.i - z.i) === 1 && spacing(stretches[stretchAt(spots[a.i] ?? 0)]?.font ?? -1).lined) join(Math.max(a.i, z.i), gap);
+          else put(blank(a.i) || !blank(z.i) ? a.i : z.i, gap);
         }
         row.length = 0;
       };
@@ -1662,6 +1667,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     };
     const { align } = sideOf(style), whole = nodes.map((n) => n.textContent || "").join("").trim();
     const widthOf = (q: { l: number; r: number }): number => q.r - q.l - loose + (ended ? 0 : indent) + front;
+    const flat = sure;
+    // the narrowest word the page parts, though it need not
+    let parts0 = 0;
     // the characters read that show, and the lines they are in; `above`: the one before this
     let chars = 0;
     type Row = [number, number, number, number];
@@ -1732,6 +1740,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
           if (rects.length > 1 && last.top >= (r.top + r.bottom) / 2) {
             // the page parts the word itself: what is after the break, up to where it can be parted again, stays below
             upTo = null;
+            if (!/[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef\u00ad]|\p{Extended_Pictographic}/u.test(m[0]) && style.getPropertyValue("hyphens").trim() !== "auto") parts0 = parts0 > 0 ? Math.min(parts0, rects.reduce((w, k) => w + k.width, 0)) : rects.reduce((w, k) => w + k.width, 0);
             let top = r;
             if (m[0].length > 60) sure = false; else for (let i = 1, wide = 0; i < m[0].length; i++) {
               range.setStart(n, at + i);
@@ -1777,7 +1786,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     };
     const done = nodes.some((n) => read(n, style, true));
     if (!done || words <= 400) lineEnds();
-    return { less, right, all: words <= 400, ...(sure && words <= 400 && most > 0 ? { fit: { w: r2(most), ...(least < Infinity ? { next: r2(least) } : {}), lines: list.map(([at, w, next, over]): Row => [at, r2(w), r2(next), r2(over)]), chars } } : {}) };
+    return { less, right, all: words <= 400, ...(flat && words <= 400 && most > 0 ? { fit: { w: r2(most), ...(sure && least < Infinity ? { next: r2(least) } : {}), ...(parts0 > 0 && parts0 < most - 0.5 ? { parted: true as const } : {}), lines: list.map(([at, w, next, over]): Row => [at, r2(w), r2(next), r2(over)]), chars } } : {}) };
   };
   /** A wrapped text's box and its room, when it is known and the page filled its lines to it (else its box as it is). `given`:
    *  the room it has beside a float (besideFloats). */
