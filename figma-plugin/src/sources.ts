@@ -661,16 +661,17 @@ function boundIds(node: SceneNode, out: Set<string>, text: TextPaint | null = nu
     if (!text) walk(bound, 0);
     else if (bound && typeof bound === "object") for (const k of Object.keys(bound)) if (k !== "fills" && k !== "textRangeFills") walk(getF(bound, k), 1);
   } catch { /* a node without bindings */ }
-  if (text) for (const p of text.all) if ("gradientStops" in p) walk(p.gradientStops, 0);
   for (const k of ["fills", "strokes", "effects"]) {
     let list: unknown = null;
     try { list = k !== "fills" ? getF(node, k) : text ? text.all : own !== undefined ? own : getF(node, k); } catch { list = null; }
-    if (Array.isArray(list)) for (const p of list as unknown[]) if (p && typeof p === "object") walk(getF(p, "boundVariables"), 0);
+    if (Array.isArray(list)) for (const p of list as unknown[]) if (p && typeof p === "object") { walk(getF(p, "boundVariables"), 0); if (k !== "effects") walk(getF(p, "gradientStops"), 0); }
   }
 }
 /** Every variable id `node` (or one of its paints or effects) is bound to, a text by the paint it shows: a
  *  rule's `variable` kind (rules.ts). */
-export function boundVariableIds(node: SceneNode): Set<string> {
+export const boundVariableIds = (node: SceneNode): Set<string> => shownBindings(node).ids;
+/** …and, for a text whose own paint is left over, what its parts show (text-paint.ts). */
+function shownBindings(node: SceneNode): { ids: Set<string>; left: TextPaint | null } {
   const out = new Set<string>();
   let fills: unknown, left: TextPaint | null = null;
   try {
@@ -678,7 +679,7 @@ export function boundVariableIds(node: SceneNode): Set<string> {
     left = leftoverPaint(node, { fills });
   } catch { /* deleted since it was found: no fields to read, and the rule says it is gone */ }
   boundIds(node, out, left, fills);
-  return out;
+  return { ids: out, left };
 }
 /** Every variable id a style's fields or paints/effects are bound to. */
 function styleBoundIds(st: BaseStyle): Set<string> {
@@ -690,15 +691,23 @@ function styleBoundIds(st: BaseStyle): Set<string> {
     for (const k of Object.keys(v)) scan(getF(v, k));
   };
   scan(getF(st, "boundVariables"));
-  for (const k of ["paints", "effects", "layoutGrids"]) { const list = getF(st, k); if (Array.isArray(list)) for (const p of list as unknown[]) if (p && typeof p === "object") scan(getF(p, "boundVariables")); }
+  for (const k of ["paints", "effects", "layoutGrids"]) { const list = getF(st, k); if (Array.isArray(list)) for (const p of list as unknown[]) if (p && typeof p === "object") { scan(getF(p, "boundVariables")); scan(getF(p, "gradientStops")); } }
   return out;
 }
 
-/** The layers that use `style`; a lookup Figma refuses is said through `warn` (the count is then low), never a quiet 0. */
+/** The layers that use `style`; a lookup Figma refuses is said through `warn` (the count is then low), never a quiet 0. A text
+ *  whose parts were all given other colours can still name its old paint style, which it no longer shows: left out. */
 async function consumersOf(style: BaseStyle, nodes: Set<string>, warn: (m: string) => void): Promise<void> {
-  try { for (const c of await style.getStyleConsumersAsync()) nodes.add(c.node.id); } catch (e) {
+  try { for (const c of await style.getStyleConsumersAsync()) if (style.type !== "PAINT" || showsStyle(c, style.id)) nodes.add(c.node.id); } catch (e) {
     warn("the layers using the style '" + style.name + "' could not be read (" + errMsg(e) + "), so they are not counted");
   }
+}
+
+function showsStyle(c: StyleConsumers, id: string): boolean {
+  if (c.node.type !== "TEXT" || !c.fields || c.fields.some((f) => f !== "fillStyleId")) return true;
+  let left: TextPaint | null = null;
+  try { left = leftoverPaint(c.node); } catch { left = null; }
+  return !left || left.styleIds.indexOf(id) >= 0;
 }
 
 /** What follows a change of each variable of `vars`: the variables that alias it (through any chain), the local styles
@@ -723,16 +732,27 @@ async function variablesImpact(vars: readonly Variable[], lookups: Lookups, grap
   // Which changed variables each variable id carries.
   const carriers = new Map<string, Follow[]>();
   for (const f of follows) for (const id of f.ids) { const at = carriers.get(id); if (at) at.push(f); else carriers.set(id, [f]); }
+  const byStyle = new Map<string, Follow[]>();
   const local: BaseStyle[] = [...(await figma.getLocalPaintStylesAsync()), ...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalGridStylesAsync())];
   for (const st of local) {
     const hit = new Set<Follow>();
     for (const id of styleBoundIds(st)) for (const f of carriers.get(id) || []) hit.add(f);
     for (const f of hit) f.styles.push(st);
+    if (hit.size) byStyle.set(st.id, [...hit]);
   }
+  // A text is counted by the colours it shows, which can be other than its own fields say (#504). Its parts are read for a
+  // colour variable alone: no other kind of value paints, and the read is one more of every text of the file.
+  const colours = vars.some((v) => v.resolvedType === "COLOR");
   for (const page of figma.root.children) {
     try {
       await page.loadAsync();
       page.findAll((n) => {
+        if (colours && (n.type === "TEXT" || n.type === "TEXT_PATH")) {
+          const { ids, left } = shownBindings(n);
+          for (const id of ids) for (const f of carriers.get(id) || []) f.nodes.add(n.id);
+          for (const id of left ? left.styleIds : []) for (const f of byStyle.get(id) || []) f.nodes.add(n.id);
+          return false;
+        }
         const b = new Set<string>();
         boundIds(n, b);
         for (const id of b) for (const f of carriers.get(id) || []) f.nodes.add(n.id);

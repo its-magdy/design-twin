@@ -1537,7 +1537,7 @@ and the batch is put back as far as it can be.
 
 With a plugin connected, the dry run asks it what each source edit carries to (`writeImpact`, a read that needs no
 "Allow edits"): `affects.nodes` counts the layers that use the variable or style (directly, through an alias, or
-through a style bound to the variable), `affects.styles` and `affects.variables` the styles and aliases bound to a
+through a style bound to the variable; a text by the colours it shows, which can be other than its layer's own), `affects.styles` and `affects.variables` the styles and aliases bound to a
 variable, and `affects.instances` a main component's instances. A source edit the file refuses as it is now shows
 `refusedByFile` with the reason. With no plugin connected the preview says the counts are missing, rather than
 guessing. If a later op of the batch fails, a source edit is put back with the rest, as far as the batch can be (a

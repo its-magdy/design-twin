@@ -3,7 +3,7 @@
 // The dry run's file-side half (writeImpact) counts what follows.
 import { argsShapeError, writeOpPreview, type WriteImpactReply, type WriteOp, type WriteResult } from "../../bridge/src/commands.ts";
 import { ok } from "../assert.ts";
-import { assignedPaints, paintBound, textRuns, variableColor, type FakeCollection, type FakeNode, type FakeVariable } from "../fake-figma.ts";
+import { assignedPaints, charText, keepsOldPaint, paintBound, textRuns, variableColor, type FakeCollection, type FakeNode, type FakeVariable } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
@@ -441,6 +441,67 @@ export const cases: Case[] = [{
     const failed = await impact(w, [{ op: "setStyle", style: "Brand/Primary", set: { paints: [] } }]);
     ok("[SOURCE] a consumer lookup Figma refuses is a warning, not a quiet zero", (failed?.warnings ?? []).some((m) => /layers using the style 'Brand\/Primary' could not be read/.test(m)));
     ok("[SOURCE] nothing changed (and Allow edits was never needed)", same(val(w.primary, "50:0"), rgba(1, 0, 0)) && val(w.gap, "51:0") === 8);
+  },
+}, {
+  name: "the count of a variable or style edit goes by what each layer shows, in every place a variable is bound (#504)",
+  async run() {
+    const w = sourceWorld();
+    await w.allowEdits();
+    const by = (v: FakeVariable) => ({ type: "SOLID", color: rgba(1, 0, 0), boundVariables: { color: alias(v.id) } });
+    const plainPaint = { type: "SOLID", color: rgba(0, 1, 0) };
+    const reads = { n: 0 };
+    const page = w.figma.root.children[0] as FakeNode & { children: FakeNode[] };
+    const add = (id: string, extra: FakeNode): FakeNode => { const x: FakeNode = { id, type: "RECTANGLE", name: id, fills: [], boundVariables: {}, parent: page, ...extra }; page.children.push(x); w.scene.nodes[id] = x; return x; };
+    /** A text drawn in `drawn`, then recoloured part by part: its own fields go on naming the old paint. */
+    const recoloured = (id: string, drawn: unknown[], parts: ReadonlyArray<unknown[]>, style?: string): FakeNode => {
+      const t = add(id, { type: "TEXT", characters: "abcd", fills: drawn, ...(style !== undefined ? { fillStyleId: style } : {}) });
+      charText(t, { fontLoaded: () => true, style: () => undefined });
+      if (style !== undefined) t.fillStyleId = style;
+      keepsOldPaint(t);
+      parts.forEach((p, i) => { (t.setRangeFills as (s: number, e: number, v: unknown) => void)((i * 4) / parts.length, ((i + 1) * 4) / parts.length, p); });
+      const segments = t.getStyledTextSegments as (f: readonly string[]) => unknown;
+      t.getStyledTextSegments = (f: readonly string[]) => { reads.n++; return segments(f); };
+      return t;
+    };
+    const count = async (op: WriteOp): Promise<number | undefined> => { const a = (await impact(w, [op]))?.steps[0]?.affects; return a?.nodes; };
+    const colour: WriteOp = { op: "setVariable", variable: "brand/primary", value: "#ffffff" }, number: WriteOp = { op: "setVariable", variable: "space/gap", value: 4 };
+    const start = await count(colour), startGap = await count(number), startStyle = await count({ op: "setStyle", style: "Brand/Primary", set: { paints: [{ type: "solid", color: "#ffffff" }] } });
+
+    recoloured("8:1", [by(w.primary)], [[plainPaint], [plainPaint]]);
+    ok("[SOURCE-SHOWN] a text recoloured part by part to something else no longer counts for its old variable", (await count(colour)) === start);
+    recoloured("8:2", [plainPaint], [[by(w.primary)], [by(w.primary)]]);
+    ok("[SOURCE-SHOWN] …and one whose parts were all given the variable does, though its own paint names none", (await count(colour)) === Number(start) + 1);
+    recoloured("8:3", [plainPaint], [[plainPaint], [by(w.accent)]]);
+    ok("[SOURCE-SHOWN] …one part of it is enough, through an alias too", (await count(colour)) === Number(start) + 2);
+    reads.n = 0;
+    ok("[SOURCE-SHOWN] a number's edit reads no text run by run (it paints nothing)", (await count(number)) === startGap && reads.n === 0);
+
+    // Every other place a variable is bound.
+    const stops = { type: "GRADIENT_LINEAR", gradientStops: [{ position: 0, color: rgba(1, 0, 0), boundVariables: { color: alias(w.primary.id) } }, { position: 1, color: rgba(0, 0, 0) }] };
+    add("8:4", { fills: [stops] });
+    add("8:5", { strokes: [by(w.primary)] });
+    add("8:6", { effects: [{ type: "DROP_SHADOW", boundVariables: { color: alias(w.primary.id) } }] });
+    add("8:7", { type: "INSTANCE", boundVariables: { componentProperties: { "Label#1:0": alias(w.primary.id) } } });
+    ok(`[SOURCE-SHOWN] a gradient's stop, a stroke, a shadow and a component property each count (${await count(colour)})`, (await count(colour)) === Number(start) + 6);
+    add("8:8", { type: "TEXT", characters: "ab", boundVariables: { fontSize: [alias(w.gap.id)] }, getStyledTextSegments: () => [] });
+    add("8:9", { type: "FRAME", boundVariables: { paddingLeft: alias(w.gap.id), minWidth: alias(w.gap.id) } });
+    ok("[SOURCE-SHOWN] a part's font size and a frame's padding count for a number, each layer once", (await count(number)) === Number(startGap) + 2);
+
+    // A paint style: its users as they show it, for its own edit and for its variable's.
+    const old = recoloured("8:10", [plainPaint], [[plainPaint], [by(w.spare)]], "S:primary,");
+    const users = w.paintStyle.getStyleConsumersAsync as () => Promise<unknown[]>;
+    w.paintStyle.getStyleConsumersAsync = async () => [...(await users()), { node: old, fields: ["fillStyleId"] }];
+    ok("[SOURCE-SHOWN] a text that no longer shows a paint style is not counted for it", (await count({ op: "setStyle", style: "Brand/Primary", set: { paints: [{ type: "solid", color: "#ffffff" }] } })) === startStyle);
+    const before = Number(await count(colour));
+    w.paintStyle.paints = [stops];
+    ok("[SOURCE-SHOWN] …nor for a variable the style is bound to, by a gradient's stop too, while its users are", (await count(colour)) === before + Number(startStyle));
+
+    // The card counts the same layers, and its Show me names them.
+    const from = w.posted.length;
+    const r = await write(w, [{ op: "setVariable", variable: "brand/primary", values: { Light: "#ffffff" } }]);
+    const card = w.posted.slice(from).find((m) => m.type === "review");
+    const said = JSON.stringify(card?.lines ?? []);
+    ok(`[SOURCE-SHOWN] the review card's count is the dry run's (${said} ${String(r.error)} ${before + Number(startStyle)})`, r.ok && said.includes(String(before + Number(startStyle)) + " layers"));
   },
 }, {
   name: "the dry run's own sentence for a source edit, and the review card shows it",

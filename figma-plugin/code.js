@@ -6331,7 +6331,7 @@
     if (isList(own4) && oneLook && oneStyle && look(first2.fills) === look(own4) && first2.styleId === idOf(has3.styleId !== void 0 ? has3.styleId : node.fillStyleId)) return null;
     const all = [];
     for (const p of parts) all.push(...p.fills);
-    return { fills: oneLook ? first2.fills : figma.mixed, styleId: oneStyle ? first2.styleId : figma.mixed, drawn: visible(all), all };
+    return { fills: oneLook ? first2.fills : figma.mixed, styleId: oneStyle ? first2.styleId : figma.mixed, drawn: visible(all), all, styleIds: parts.map((p) => p.styleId) };
   }
   function shownFills(node) {
     const fills = "fills" in node ? node.fills : void 0;
@@ -16805,9 +16805,6 @@
       }
     } catch {
     }
-    if (text) {
-      for (const p of text.all) if ("gradientStops" in p) walk2(p.gradientStops, 0);
-    }
     for (const k of ["fills", "strokes", "effects"]) {
       let list = null;
       try {
@@ -16816,11 +16813,15 @@
         list = null;
       }
       if (Array.isArray(list)) {
-        for (const p of list) if (p && typeof p === "object") walk2(getF3(p, "boundVariables"), 0);
+        for (const p of list) if (p && typeof p === "object") {
+          walk2(getF3(p, "boundVariables"), 0);
+          if (k !== "effects") walk2(getF3(p, "gradientStops"), 0);
+        }
       }
     }
   }
-  function boundVariableIds(node) {
+  var boundVariableIds = (node) => shownBindings(node).ids;
+  function shownBindings(node) {
     const out = /* @__PURE__ */ new Set();
     let fills, left = null;
     try {
@@ -16829,7 +16830,7 @@
     } catch {
     }
     boundIds(node, out, left, fills);
-    return out;
+    return { ids: out, left };
   }
   function styleBoundIds(st) {
     const out = /* @__PURE__ */ new Set();
@@ -16850,17 +16851,30 @@
     for (const k of ["paints", "effects", "layoutGrids"]) {
       const list = getF3(st, k);
       if (Array.isArray(list)) {
-        for (const p of list) if (p && typeof p === "object") scan(getF3(p, "boundVariables"));
+        for (const p of list) if (p && typeof p === "object") {
+          scan(getF3(p, "boundVariables"));
+          scan(getF3(p, "gradientStops"));
+        }
       }
     }
     return out;
   }
   async function consumersOf(style, nodes, warn) {
     try {
-      for (const c of await style.getStyleConsumersAsync()) nodes.add(c.node.id);
+      for (const c of await style.getStyleConsumersAsync()) if (style.type !== "PAINT" || showsStyle(c, style.id)) nodes.add(c.node.id);
     } catch (e) {
       warn("the layers using the style '" + style.name + "' could not be read (" + errMsg(e) + "), so they are not counted");
     }
+  }
+  function showsStyle(c, id) {
+    if (c.node.type !== "TEXT" || !c.fields || c.fields.some((f) => f !== "fillStyleId")) return true;
+    let left = null;
+    try {
+      left = leftoverPaint(c.node);
+    } catch {
+      left = null;
+    }
+    return !left || left.styleIds.indexOf(id) >= 0;
   }
   async function variablesImpact(vars, lookups, graph, warn, keeps) {
     if (!vars.length) return [];
@@ -16886,16 +16900,25 @@
       if (at3) at3.push(f);
       else carriers.set(id, [f]);
     }
+    const byStyle = /* @__PURE__ */ new Map();
     const local = [...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync(), ...await figma.getLocalGridStylesAsync()];
     for (const st of local) {
       const hit = /* @__PURE__ */ new Set();
       for (const id of styleBoundIds(st)) for (const f of carriers.get(id) || []) hit.add(f);
       for (const f of hit) f.styles.push(st);
+      if (hit.size) byStyle.set(st.id, [...hit]);
     }
+    const colours = vars.some((v) => v.resolvedType === "COLOR");
     for (const page of figma.root.children) {
       try {
         await page.loadAsync();
         page.findAll((n) => {
+          if (colours && (n.type === "TEXT" || n.type === "TEXT_PATH")) {
+            const { ids, left } = shownBindings(n);
+            for (const id of ids) for (const f of carriers.get(id) || []) f.nodes.add(n.id);
+            for (const id of left ? left.styleIds : []) for (const f of byStyle.get(id) || []) f.nodes.add(n.id);
+            return false;
+          }
           const b = /* @__PURE__ */ new Set();
           boundIds(n, b);
           for (const id of b) for (const f of carriers.get(id) || []) f.nodes.add(n.id);

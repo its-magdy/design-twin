@@ -7,7 +7,7 @@ import { isList } from "./util";
 
 /** `fills` / `styleId` are figma.mixed when the parts differ, as Figma answers for a text it knows is mixed. `drawn`: every
  *  visible paint of every part; `all`: the hidden ones too. */
-export interface TextPaint { fills: ReadonlyArray<Paint> | PluginAPI["mixed"]; styleId: string | PluginAPI["mixed"]; drawn: ReadonlyArray<Paint>; all: ReadonlyArray<Paint> }
+export interface TextPaint { fills: ReadonlyArray<Paint> | PluginAPI["mixed"]; styleId: string | PluginAPI["mixed"]; drawn: ReadonlyArray<Paint>; all: ReadonlyArray<Paint>; /** the paint style of every part */ styleIds: ReadonlyArray<string> }
 
 const visible = (paints: ReadonlyArray<Paint>): Paint[] => paints.filter((p) => p.visible !== false);
 const idOf = (id: unknown): string => (typeof id === "string" ? id : "");
@@ -36,7 +36,7 @@ export function leftoverPaint(node: SceneNode, has: { fills?: unknown; styleId?:
   if (isList(own) && oneLook && oneStyle && look(first.fills) === look(own) && first.styleId === idOf(has.styleId !== undefined ? has.styleId : node.fillStyleId)) return null;
   const all: Paint[] = [];
   for (const p of parts) all.push(...p.fills);
-  return { fills: oneLook ? first.fills : figma.mixed, styleId: oneStyle ? first.styleId : figma.mixed, drawn: visible(all), all };
+  return { fills: oneLook ? first.fills : figma.mixed, styleId: oneStyle ? first.styleId : figma.mixed, drawn: visible(all), all, styleIds: parts.map((p) => p.styleId) };
 }
 
 /** The node's fills as they show: its own, or for a text whose own are left over, its parts'. Undefined: it has none. */
