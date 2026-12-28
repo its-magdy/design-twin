@@ -822,15 +822,16 @@ export class Around {
     let list: readonly Held[] = this.op, saying: ReadonlyArray<readonly [SceneNode, Given]> = this.saying;
     if (this.reads < FULL_READS) this.reads++;
     else { const h = this.held.get(on as SceneNode); list = h ? [h] : []; saying = saying.filter(([n]) => n === on); }
-    this.says(saying, across === "await");
+    this.says(saying, across === "await", this.setting && !removedWith(on as SceneNode) && (on as SceneNode).type === "TEXT" ? on : null);
     together(() => { for (const h of list) this.look(h, across); });
     this.fold();
   }
-  /** What layers that fill say of themselves, read again. Figma takes it off only with another size: else, across an await, they did. */
-  private says(list: ReadonlyArray<readonly [SceneNode, Given]>, hand: boolean): void {
+  /** What layers that fill say of themselves, read again. Figma takes it off only with another size: else, across an await, they
+   *  did, on any but the text `styled` that the await itself gave its look. */
+  private says(list: ReadonlyArray<readonly [SceneNode, Given]>, hand: boolean, styled: object | null = null): void {
     for (const [n, g] of list) if (g.own.length && !removedWith(n)) this.guard(n, () => { for (const o of g.own) {
       const v = getF(n, o.k), at = n[o.side];
-      if (hand && v !== o.after && near(at, o.at) && !(this.setting && takenOff(o.after, v))) {
+      if (hand && v !== o.after && near(at, o.at) && !(this.setting && (!styled || styled === n) && takenOff(o.after, v))) {
         o.v = v;
         o.theirs = true;
         const l = this.layouts.get(n), i = l ? l.keys.indexOf(o.k) : -1;
@@ -1117,13 +1118,17 @@ export class Around {
       const other = main && (main.width !== width || main.height !== height) ? main : null, filled = modes.map(([, v]) => v === "FILL");
       any = true;
       i.tries++;
-      if (i.tries > 2 && (!other || !filled.some((v) => v))) continue;
+      // Locked proportions become its component's on that last way, and nothing sets them back.
+      if (i.tries > 2 && (!other || !filled.some((v) => v) || ("targetAspectRatio" in n && n.targetAspectRatio))) continue;
       try {
         n.resize(...(other ? [other.width, other.height] as const : [width + 1, height + 1] as const));
         // The last way: from its component's size, it is its auto-layout that gives it its own, which places a text otherwise.
         if (i.tries < 3 || !other) n.resize(width, height); else if (!filled.every((v) => v)) n.resize(filled[0] ? other.width : width, filled[1] ? other.height : height);
       } catch { /* tried once more, by way of its component's size, then said */ }
-      for (const [k, v] of modes) try { if ((v === "FILL" || v === "HUG") && getF(n, k) !== v) Reflect.set(n, k, v); } catch { /* said below */ }
+      const again = (): void => { for (const [k, v] of modes) try { if ((v === "FILL" || v === "HUG") && getF(n, k) !== v) Reflect.set(n, k, v); } catch { /* said below */ } };
+      again();
+      // It does not fill again: no way is left after this one, so it is at least as large as it was.
+      if (i.tries > 2 && modes.some(([k, v]) => v === "FILL" && getF(n, k) !== v)) { try { n.resize(width, height); } catch { /* said below */ } again(); }
       if (!sameSize(n, to) || modes.some(([k, v]) => getF(n, k) !== v)) this.stuck.set(n, to); else this.stuck.delete(n);
     }
     return any;

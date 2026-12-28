@@ -23402,18 +23402,19 @@
         list = h ? [h] : [];
         saying = saying.filter(([n]) => n === on);
       }
-      this.says(saying, across === "await");
+      this.says(saying, across === "await", this.setting && !removedWith(on) && on.type === "TEXT" ? on : null);
       together(() => {
         for (const h of list) this.look(h, across);
       });
       this.fold();
     }
-    /** What layers that fill say of themselves, read again. Figma takes it off only with another size: else, across an await, they did. */
-    says(list, hand) {
+    /** What layers that fill say of themselves, read again. Figma takes it off only with another size: else, across an await, they
+     *  did, on any but the text `styled` that the await itself gave its look. */
+    says(list, hand, styled2 = null) {
       for (const [n, g] of list) if (g.own.length && !removedWith(n)) this.guard(n, () => {
         for (const o of g.own) {
           const v = getF7(n, o.k), at3 = n[o.side];
-          if (hand && v !== o.after && near6(at3, o.at) && !(this.setting && takenOff(o.after, v))) {
+          if (hand && v !== o.after && near6(at3, o.at) && !(this.setting && (!styled2 || styled2 === n) && takenOff(o.after, v))) {
             o.v = v;
             o.theirs = true;
             const l = this.layouts.get(n), i = l ? l.keys.indexOf(o.k) : -1;
@@ -23757,16 +23758,26 @@
         const other = main && (main.width !== width || main.height !== height) ? main : null, filled = modes.map(([, v]) => v === "FILL");
         any = true;
         i.tries++;
-        if (i.tries > 2 && (!other || !filled.some((v) => v))) continue;
+        if (i.tries > 2 && (!other || !filled.some((v) => v) || "targetAspectRatio" in n && n.targetAspectRatio)) continue;
         try {
           n.resize(...other ? [other.width, other.height] : [width + 1, height + 1]);
           if (i.tries < 3 || !other) n.resize(width, height);
           else if (!filled.every((v) => v)) n.resize(filled[0] ? other.width : width, filled[1] ? other.height : height);
         } catch {
         }
-        for (const [k, v] of modes) try {
-          if ((v === "FILL" || v === "HUG") && getF7(n, k) !== v) Reflect.set(n, k, v);
-        } catch {
+        const again = () => {
+          for (const [k, v] of modes) try {
+            if ((v === "FILL" || v === "HUG") && getF7(n, k) !== v) Reflect.set(n, k, v);
+          } catch {
+          }
+        };
+        again();
+        if (i.tries > 2 && modes.some(([k, v]) => v === "FILL" && getF7(n, k) !== v)) {
+          try {
+            n.resize(width, height);
+          } catch {
+          }
+          again();
         }
         if (!sameSize(n, to) || modes.some(([k, v]) => getF7(n, k) !== v)) this.stuck.set(n, to);
         else this.stuck.delete(n);

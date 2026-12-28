@@ -1038,6 +1038,19 @@ export const cases: Case[] = [{
       ok(`[PUTBACK] a filling text (${grows ? "grows" : "stretches"}) they made ${to} while its style was set stays so and is named (${JSON.stringify([error, t.textAutoResize])})`, t.textAutoResize === to && error.includes(`'Title' (${id(t)}) keeps its resizing, changed since`) && !/could not/.test(error));
     }
 
+    // …and on another layer beside that text, or the one that holds it, the same change is theirs: a style does not make it there.
+    for (const kind of ["TEXT", "ROW", "ROW with the text"]) for (const first of ["", "column", "it"]) {
+      const w = await scene(), a = text(w, w.screen, { size: [80, 20] }, "A"), b = kind === "TEXT" ? text(w, w.screen, { size: [80, 20] }, "B") : w.layer("FRAME", "B", { layoutMode: "VERTICAL" }, null, [kind === "ROW" ? w.layer("FRAME", "In", { size: [40, 20] }) : a]);
+      a.textAutoResize = "NONE";
+      const column = w.layer("FRAME", "Column", { layoutMode: "VERTICAL", itemSpacing: 5 }, w.screen, kind === "ROW with the text" ? [b] : [a, b]), high = b.height;
+      fixed(column, 300, (kind === "ROW with the text" ? 0 : 25) + Number(high)); b.layoutGrow = 1;
+      const [k, was, to, word] = kind === "TEXT" ? ["textAutoResize", "HEIGHT", "NONE", "resizing"] as const : ["primaryAxisSizingMode", "AUTO", "FIXED", "auto-layout"] as const;
+      if (b[k] !== was) throw new Error("the layer does not say so to begin with");
+      w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; b[k] = to; };
+      const r = await w.api.applyWrites([...(first ? [first === "column" ? patch(column, { box: { w: 250 } }) : patch(b, kind === "TEXT" ? { text: "other" } : { layout: { gap: 9 } })] : []), patch(a, H1), w.bad] as WriteOp[]), error = String(r.error);
+      ok(`[PUTBACK] a filling ${kind} they made ${to} while another text's style was set${first ? ", after the batch had changed " + first : ""}, stays so and is named (${JSON.stringify([error, b[k], b.height])})`, b[k] === to && b.height === high && error.includes(`'B' (${id(b)}) keeps its ${word}, changed since`) && !/could not/.test(error));
+    }
+
     // What the designer changes among them while the batch waits (its last op but one) stays, is named, and nothing else is.
     const waits = (w: Scene, edit: () => void): Op => { const t = text(w, w.screen, { x: 200, y: 300 }, "Wait"); w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; edit(); }; return patch(t, { styles: { text: "Heading/H1" } }); };
     const names = (r: WriteResult): string => String(r.error).replace(/^in Figma: cannot set cornerRadius to 13(; )?/, "");
@@ -1096,6 +1109,23 @@ export const cases: Case[] = [{
       const r = await w.api.applyWrites([patch(f, { box }), w.bad] as WriteOp[]), want = [5, y + (lost ? 15 : 0), 260, 15];
       ok(`[PUTBACK] a text held ${vertical} at the bottom of its box, in an instance whose row was too small for it, ${lost ? "that stays a line lower: the instance is named" : "is back"} (${JSON.stringify([was, at(), names(r)])})`,
         was.join() === [5, y, 260, 15].join() && at().join() === want.join() && names(r) === (lost ? `the layers in 'Item' (${id(i)}) could not all be put back in their place` : ""));
+    }
+    // …with locked proportions, which its component's size would change for good: a line lower then, and named. Where Figma does not
+    // let it fill again from there, it is named, and as large as it was.
+    for (const across of [true, false]) for (const what of ["locked", "layoutSizingHorizontal", "layoutSizingVertical"] as const) for (const from of what === "locked" ? [1] : [1, 3]) {
+      if (across && what === "layoutSizingVertical") continue;
+      const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), main = w.layer("COMPONENT", "Item", { size: [100, 50], x: 900 }, w.pages.current), i = (main.createInstance as () => FakeNode)();
+      (i.resize as (w: number, h: number) => void)(100, 50);
+      (f.appendChild as (n: FakeNode) => void)(i);
+      w.inInstance(text(w, w.screen, { characters: "alpha beta gamma", lineHeight: { unit: "PIXELS", value: 15 }, size: [60, 30], textAlignVertical: "BOTTOM", x: 5, y: 20, constraints: { horizontal: "STRETCH", vertical: "MIN" } }), i, main);
+      fixed(f, 300, 120); i.layoutSizingHorizontal = "FILL"; if (!across) i.layoutSizingVertical = "FILL";
+      const raw = w.raw(i), high = across ? 50 : 120;
+      let times = 0;
+      if (what === "locked") raw.targetAspectRatio = { x: 300, y: high };
+      else { const d = must(Object.getOwnPropertyDescriptor(raw, what), what); Object.defineProperty(raw, what, { ...d, set(v: unknown) { if (v === "FILL" && ++times >= from) throw new Error("no"); d.set?.call(raw, v); } }); }
+      const r = await w.api.applyWrites([patch(f, { box: { w: 5 } }), w.bad] as WriteOp[]), want = `the layers in 'Item' (${id(i)}) could not all be put back in their place`;
+      ok(`[PUTBACK] such an instance that fills ${across ? "across" : "both ways"}, ${what === "locked" ? "its proportions locked: they stay" : what + " refused from the " + from + ". time on: it is as large as before"}, and it is named (${JSON.stringify([names(r), i.width, i.height, raw.targetAspectRatio, times])})`,
+        i.width === 300 && i.height === high && names(r) === want && (what === "locked" ? JSON.stringify(raw.targetAspectRatio) === JSON.stringify({ x: 300, y: high }) : times >= from));
     }
     // One held at both edges both ways, higher or lower than its component would have it now: that nobody changed, so it is no edit.
     for (const [box, typed] of [[{ w: 5, h: 7 }, false], [{ w: 5, h: 7 }, true]] as const) {

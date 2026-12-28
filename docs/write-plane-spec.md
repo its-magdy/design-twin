@@ -526,7 +526,7 @@ screens.
     (`node-lookup.ts` putAt); a frame that hugs keeps its size while a layer in it fills (that layer gets its old size first, then
     fills again); a layer that fills while it still says that it hugs, or follows its words, no longer says so once its auto-layout
     gave it another size (`textAutoResize`, both sizing modes: set again once the size is back; read as something else at the same size, it was changed by hand, and stays, but for exactly that across an await that itself
-    set the text's look, a style: Figma's own doing); a group that fills scales its
+    set that text's look, a style: Figma's own doing; on another layer it is by hand); a group that fills scales its
     layers each time it is laid out (it does not fill while they go back; a layer in it more than 0.6 px from where the scaling has it was dragged, and stays). In an instance that its auto-layout made too small a
     layer is mirrored too, and nothing can be set on that layer: the instance is resized by a pixel and back, so that Figma works it out from the
     component again, by way of its component's size where a maximum width stops that (both measured: they work, and no override is
@@ -534,7 +534,8 @@ screens.
     named: a stretched layer in an instance whose maximum width is its component's width, or whose height a variable gives. A text in
     an instance keeps its top as its auto-layout sizes the instance, and the edge its words are aligned on as the instance is resized, so one with
     another number of lines than in the component ended a line lower: the instance then goes to its component's size, and from there its
-    auto-layout gives it its own (not measured in Figma yet). A layer in it that is still not where it was, whatever holds it, or no
+    auto-layout gives it its own (not measured in Figma yet); not one with locked proportions, which would end as its component's, and one that cannot fill again gets its
+    old size. A layer in it that is still not where it was, whatever holds it, or no
     longer follows its words, has the instance named, unless the component or a hand edit says so now. Last, the layout fields, the order of the layers and the sizes read before the batch are
     compared with the file, and what is not back is named. A size Figma works out is compared only where everything it follows
     from (a frame's layers and gaps, a text's words) is as it was: another one follows from what somebody did there. Order and
