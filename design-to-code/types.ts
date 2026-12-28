@@ -960,6 +960,8 @@ export interface MeasuredStyles {
   fontDrawn?: FontDrawn | null;
   /** a capture check: the text's characters by the element that styles them (`path`), as the page draws them */
   parts?: Array<TextPart & { path?: string }>;
+  /** the element's own style, when none of its text's words are its own (they are all in inline elements): asDrawnText takes it, no report has it */
+  ownPart?: TextPart & { path?: string };
   /** how much more than its white space a captured text has between each word and the next, px: letter and word spacing, and the padding,
    *  margin and border the page has there (null: on two lines, or not compared) */
   spaces?: Array<number | null>;

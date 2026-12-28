@@ -46,13 +46,14 @@ export const layout = (extra: number): string => `<script>(() => {
     const hug = hugs(el), align = el.dataset.align, box = hug ? Infinity : el.getBoundingClientRect().width, out = [];
     for (const p of [...el.children]) {
       const rtl = RTL.test((p.textContent.match(STRONG) || [""])[0]), chars = [];
-      for (const s of p.querySelectorAll("span")) { const all = [...cut.segment(s.textContent)].map((q) => q.segment).flatMap((c) => (c.length > 1 && c.includes("\\u2060") ? c.split(/(\\u2060)/).filter(Boolean) : [c])); s.textContent = ""; for (const c of all) { const q = s.cloneNode(); q.textContent = c; s.before(q); chars.push({ c, el: q, ls: Number(s.dataset.ls) }); } s.remove(); }
-      if (!chars.length) { out.push({ p }); continue; }
-      const measure = document.createElement("div");
+      const measure = document.createElement("div"), spans = [...p.querySelectorAll("span")], range = document.createRange();
       measure.style.cssText = "position:absolute;width:max-content;direction:" + (rtl ? "rtl" : "ltr");
       el.append(measure);
-      measure.append(...chars.map((q) => q.el));
-      for (const q of chars) q.w = /[\\u00ad\\u2060]/.test(q.c) ? 0 : q.el.getBoundingClientRect().width;
+      // (each letter's width in its run's own text, from its start: a letter by itself is rounded, and a line of them all is half a px off)
+      measure.append(...spans);
+      const wide = new Map(spans.map((s) => { let at = 0, had = 0; const both = RTL.test(s.textContent) && /[A-Za-z\\d]/.test(s.textContent); return [s, [...cut.segment(s.textContent)].map((q) => { range.setStart(s.firstChild, both ? at : 0); range.setEnd(s.firstChild, at += q.segment.length); const w = range.getBoundingClientRect().width, by = w - had; had = both ? 0 : w; return by; })]; }));
+      for (const s of spans) { const each = wide.get(s), parts = [...cut.segment(s.textContent)].map((q) => q.segment); const all = parts.flatMap((c, i) => (c.length > 1 && c.includes("\\u2060") ? c.split(/(\\u2060)/).filter(Boolean).map((d) => [d, d === "\\u2060" ? 0 : each[i]]) : [[c, each[i]]])); s.textContent = ""; for (const [c, w] of all) { const q = s.cloneNode(); q.textContent = c; s.before(q); chars.push({ c, el: q, ls: Number(s.dataset.ls), w: /[\\u00ad\\u2060]/.test(c) ? 0 : w }); } s.remove(); }
+      if (!chars.length) { measure.remove(); out.push({ p }); continue; }
       const indent = Number(p.dataset.indent), n = chars.length;
       /** the room the characters a..z (without the spaces after them) need, the last one's spacing left out */
       const need = (a, z, carry, free = false) => { while (z > a && chars[z - 1].c === " ") z--; let w = carry + (a === 0 ? indent : 0); for (let i = a, first = true; i < z; i++) { if (chars[i].c !== "\\u2060") first = false; w += chars[i].w + (i < z - 1 && !(free && first) ? chars[i].ls : 0); } return wider(w); };
@@ -103,7 +104,7 @@ export const layout = (extra: number): string => `<script>(() => {
         // (a line of letters no bigger than the text's is as high as the highest line height on it, whatever fonts share its baseline)
         const highs = mine.map((q) => parseFloat(getComputedStyle(q.el).lineHeight)).filter((v) => v > 0), high = highs.length ? Math.max(...highs) : 0;
         const own = getComputedStyle(el), size = (e) => parseFloat(getComputedStyle(e).fontSize);
-        if (high && mine.every((q) => size(q.el) <= parseFloat(own.fontSize)) && mine.some((q) => getComputedStyle(q.el).fontFamily !== own.fontFamily || size(q.el) !== parseFloat(own.fontSize))) { const base = parseFloat(own.lineHeight) || high; row.style.height = row.style.lineHeight = base + "px"; if (t.p.previousElementSibling || row.previousElementSibling) row.style.marginTop = high - base + "px"; for (const q of mine) q.el.style.lineHeight = base + "px"; }
+        if (high && mine.every((q) => size(q.el) <= parseFloat(own.fontSize)) && mine.some((q) => getComputedStyle(q.el).fontFamily !== own.fontFamily || size(q.el) !== parseFloat(own.fontSize) || (parseFloat(getComputedStyle(q.el).lineHeight) || high) !== (parseFloat(own.lineHeight) || high))) { const base = parseFloat(own.lineHeight) || high; row.style.height = row.style.lineHeight = base + "px"; if (t.p.previousElementSibling || row.previousElementSibling) row.style.marginTop = high - base + "px"; for (const q of mine) q.el.style.lineHeight = base + "px"; }
         const last = k === t.lines.length - 1, spread = align === "justified" && !last, side = align === "justified" ? (t.rtl ? "right" : "left") : align;
         // (scaled to what it needs)
         const scale = w > 0 ? wider(w) / w : 1, blanks = mine.filter((q) => q.c === " ").length, more = spread && blanks ? (width - w * scale) / blanks : 0;
@@ -117,3 +118,41 @@ export const layout = (extra: number): string => `<script>(() => {
     }
   }
 })()</script>`;
+
+/** A spec as Figma draws it, in HTML (its texts: test/figma-text.ts). `extra`: how much of what Figma can need more for a line than the browser, 0 to 1.
+ *  (Its auto-layout aligns all its children alike: `alignSelf` does nothing but for "stretch".) */
+export function drawn(spec: TreeNodeSpec, extra = 0): string {
+  const draw = (n: TreeNodeSpec, inFlow: boolean): string => {
+    const hug = n.autoResize === "width_and_height", l = n.layout?.display === "flex" ? n.layout : undefined;
+    let s = (inFlow && !n.absolute ? `position:relative;flex:${n.grow ? "1 1 0;min-width:0" : "none"};${n.alignSelf === "stretch" ? "align-self:stretch;" : ""}` : `position:absolute;left:${n.x ?? 0}px;top:${n.y ?? 0}px;`) + (n.text !== undefined && hug ? "" : `width:${n.widthMode === "hug" ? "max-content" : `${n.box?.w}px`};height:${n.heightMode === "hug" || n.autoResize === "height" ? "auto" : `${n.box?.h}px`};`) + (n.opacity !== undefined ? `opacity:${n.opacity};` : "");
+    const fill = n.fills?.find((f) => f.type === "solid"), k = n.strokes, r = n.radius;
+    if (n.text !== undefined) return textHtml(n, s);
+    if (fill?.type === "solid") s += `background:${fill.color};`;
+    // (Figma draws a stroke over the frame's own edge: what is in it is placed from there)
+    const line = !k ? "" : `<div style="position:absolute;inset:0;border-radius:inherit;border:0 solid ${k.colors?.[0]};border-width:${k.weights ? [k.weights.top, k.weights.right, k.weights.bottom, k.weights.left].map((v) => `${v ?? 0}px`).join(" ") : `${k.weight ?? 1}px`}"></div>`;
+    if (r !== undefined) s += `border-radius:${typeof r === "number" ? `${r}px` : [r.tl, r.tr, r.br, r.bl].map((v) => `${v ?? 0}px`).join(" ")};`;
+    if (l) s += `display:flex;flex-direction:${l.flexDirection ?? "row"};flex-wrap:${l.flexWrap ?? "nowrap"};gap:${l.rowGap ?? l.gap ?? 0}px ${l.columnGap ?? l.gap ?? 0}px;justify-content:${l.justifyContent ?? "flex-start"};align-items:${l.alignItems ?? "flex-start"};${Array.isArray(l.padding) ? `padding:${l.padding.map((v) => `${v}px`).join(" ")};` : ""}`;
+    return `<div style="${s.replace(/"/g, "'")}">${line}${(n.children ?? []).map((c) => draw(c, l !== undefined)).join("")}</div>`;
+  };
+  return `<!doctype html><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0}</style>${draw({ ...spec, x: 0, y: 0 }, false)}${layout(extra)}`;
+}
+
+export interface Letter { ch: string; x: number; y: number; h: number; look: string; bold: boolean; xs: number[]; ruled: boolean }
+/** In the page: every letter it shows, where, how high and in what look. */
+export const LETTERS = `(() => {
+  const out = [], walk = document.createTreeWalker(document.body, 4), r = document.createRange(), cut = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  // (a colour with every opacity around it)
+  const seen = (e) => { let a = 1; for (let p = e; p; p = p.parentElement) a *= Number(getComputedStyle(p).opacity); const c = getComputedStyle(e).color.match(/[\\d.]+/g).map(Number); return c.slice(0, 3).join() + "/" + ((c[3] ?? 1) * a).toFixed(2); };
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const e = n.parentElement; if (/^(STYLE|SCRIPT)$/.test(e.tagName) || !(getComputedStyle(e).display === "contents" ? e.parentElement : e).checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const s = getComputedStyle(e); if (/^rgba.*, 0\\)$/.test(s.color)) continue;
+    for (const { segment: ch, index: i } of cut.segment(n.data)) {
+      if (!ch.trim() || ch === "\\u00ad") continue;
+      r.setStart(n, i); r.setEnd(n, i + ch.length);
+      // (a letter beside a hyphen the page puts in has the hyphen's box too)
+      const all = [...r.getClientRects()].filter((b) => b.width > 0), q = all[all.length - 1]; if (!q) continue;
+      out.push({ ch: ch.toLowerCase(), x: /[\\u0590-\\u08ff]/.test(ch) ? q.right : q.left, y: (q.top + q.bottom) / 2, h: q.height, look: s.fontStyle + seen(e), bold: Number(s.fontWeight) >= 600, xs: all.map((b) => b.left), ruled: !!e.closest(".fl,.fs,.fn,.fu,.il,.i2,.pad") });
+    }
+  }
+  return out;
+})()`;

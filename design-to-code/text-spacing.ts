@@ -4,7 +4,7 @@
 // Pure.
 import type { WalkSpace } from "./probe-capture.ts";
 
-interface Spaced { letterSpacing?: number; wordSpacing?: number; textDecoration?: string }
+interface Spaced { letterSpacing?: number; lineHeight?: number | null; wordSpacing?: number; textDecoration?: string }
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 /** A space CSS word-spacing widens. */
 const SPACE = /[ \u00a0]/;
@@ -26,9 +26,9 @@ export const withHyphen = (text: string): string => text.replace(/\u00ad?$/, "-"
 
 /** `parts` (a text's characters in order, `font` absent: `own`) cut so that each character's letter spacing is all the room after
  *  it: its font's, more after a space (`space.words` in the text's own font), and the text's gaps; with the characters that do not
- *  show (`space.joins`). `plain`: no word spacing. `tuned`: [character, px more], for the lines that fill their box. */
+ *  show (`space.joins`), and the ones that stand for their line's height (`space.highs`). `plain`: no word spacing. `tuned`: [character, px more], for the lines that fill their box. */
 export function spacedParts<F extends Spaced>(parts: ReadonlyArray<{ text: string; font?: F }>, space: WalkSpace | undefined, own: F, plain = false, tuned?: ReadonlyMap<number, number>): Array<{ text: string; font?: F }> {
-  const gaps = new Map(space?.gaps ?? []), joins = new Map(space?.joins ?? []), out: Array<{ text: string; font?: F }> = [];
+  const highs = new Map(space?.highs ?? []), gaps = new Map(space?.gaps ?? []), joins = new Map(space?.joins ?? []), out: Array<{ text: string; font?: F }> = [];
   let at = 0, k = 0, until = parts[0]?.text.length ?? 0, last: number | null = null;
   const add = (ch: string, font: F | undefined, more: number): void => {
     const had = out[out.length - 1], f = font ?? own;
@@ -55,7 +55,13 @@ export function spacedParts<F extends Spaced>(parts: ReadonlyArray<{ text: strin
     if (by !== undefined && ch !== "\n") joined(by, font);
     let gap = 0;
     for (const end = at + ch.length; at < end; at++) gap += (gaps.get(at) ?? 0) + (tuned?.get(at) ?? 0);
-    add(by === 0 && ch !== "\n" ? JOINER + ch : ch, font, r2(gap + (words && SPACE.test(ch) ? words : 0)));
+    // (the character that stands for its line's height)
+    const high = highs.get(at - ch.length);
+    if (high !== undefined) {
+      const f = { ...(font ?? own), lineHeight: high }, more = r2(gap + (words && SPACE.test(ch) ? words : 0));
+      out.push({ text: by === 0 && ch !== "\n" ? JOINER + ch : ch, font: more ? { ...f, letterSpacing: r2((f.letterSpacing ?? 0) + more) } : f });
+      last = null;
+    } else add(by === 0 && ch !== "\n" ? JOINER + ch : ch, font, r2(gap + (words && SPACE.test(ch) ? words : 0)));
   }
   const end = joins.get(at), final = out[out.length - 1];
   if (end !== undefined) { if (end) joined(end, parts[k]?.font); else if (final) final.text += JOINER; }

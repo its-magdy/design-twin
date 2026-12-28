@@ -86,7 +86,7 @@ export async function verifyCapture(o: VerifyCaptureOptions): Promise<number> {
   const now = captured.length ? await o.stillDrawn({ url, map }, captured.map((r) => pathOf.get(r.nodeId) ?? "")) : null;
   const drawn = captured.filter((r) => { const key = now?.get(pathOf.get(r.nodeId) ?? ""); return key !== undefined && (r.key === undefined || r.key === key); });
   if (captured.length && !now) console.error(`note  could not read which controls the browser draws itself: ${captured.length} compared with their computed border`);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...(map.walk?.components ? { components: map.walk.components } : {}), ...(drawn.length ? { drawn } : {}) }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...(map.walk?.components ? { components: map.walk.components } : {}), ...(drawn.length ? { drawn } : {}), ...(tagging.placed.length ? { placed: tagging.placed } : {}) }, null, 1) + "\n");
 
   const bun = (script: string, args: string[], timeoutMs: number): ProcResult =>
     runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
@@ -107,7 +107,7 @@ export async function verifyCapture(o: VerifyCaptureOptions): Promise<number> {
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
-  const compare = bun("verify-screen", ["--compare", expected, measured, ...(drawn.length ? ["--drawn", tagsRel] : [])], SCRIPT_MS);
+  const compare = bun("verify-screen", ["--compare", expected, measured, ...(drawn.length || tagging.placed.length ? ["--drawn", tagsRel] : [])], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
 
   // paths of the page map that name no element on the page now (the page changed since the capture): those layers

@@ -996,6 +996,7 @@ function measureElements(input) {
         if (item.whole) {
           shownWords = wordsOf(all, el);
           styles.parts = all.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [partOf(p.by, p.n.nodeValue || "")] : []);
+          if (!all.some((p) => p.by === el && p.n !== null && (p.n.nodeValue || "").trim())) styles.ownPart = partOf(el, "");
         }
         let left = Infinity, right = -Infinity, words = "";
         let first = null, last = null;
@@ -3383,11 +3384,11 @@ function walkCapture(input) {
       else parts.push({ text: c, font });
     }
     if (all.slice(j).trim()) return { mixed: true, ...spaced };
-    const room = gapsIn(owner, written, stretches, spots, text, given, (f) => {
+    const highs = highsOf(stretches, fonts, spots, all, text, strut, size), room = gapsIn(owner, written, stretches, spots, text, given, (f) => {
       const own = fonts[f];
       return own ? { letters: own.letterSpacing, words: own.wordSpacing ?? 0, lined: own.decoration !== "" } : { letters: px(written, "letter-spacing"), words, lined: none.length > 0 };
     });
-    const between = words || Object.keys(room).length ? { space: { ...words ? { words } : {}, ...room } } : {};
+    const between = words || highs.length || Object.keys(room).length ? { space: { ...words ? { words } : {}, ...room, ...highs.length ? { highs } : {} } } : {};
     const drawn = (f) => {
       const own = fonts[f];
       return own !== void 0 && shownIn.has(own);
@@ -3402,7 +3403,6 @@ function walkCapture(input) {
       if (last && last.font === own.font) last.text += p.text;
       else out.parts.push({ text: p.text, ...own });
     }
-    raise(stretches, fonts, all, strut, size);
     if (used.some((f) => f.size !== size || f.lineHeight !== strut)) {
       const range = document.createRange();
       const boxes = [];
@@ -3429,34 +3429,74 @@ function walkCapture(input) {
     }
     return { styles: out, ...mixed, ...between };
   };
-  const raise = (stretches, fonts, all, strut, size) => {
-    if (strut === null || !fonts.some((f) => !f.rule && f.lineHeight !== null) || stretches.length > 200) return;
-    const range = document.createRange(), lines = [];
+  const highsOf = (stretches, fonts, spots, all, text, strut, size) => {
+    if (strut === null || !fonts.some((f) => f.lineHeight !== null)) return [];
+    const range = document.createRange(), lines = [], lineOf = (mid) => lines.slice(-3).reverse().find((l) => Math.abs(mid - l.mid) < strut / 2);
     let begin = 0;
     for (const st of stretches) {
-      const v = all.slice(begin, st.end), ink = v.trimEnd(), f = fonts[st.font], lh = f ? f.lineHeight : strut;
+      const v = all.slice(begin, st.end), ink = v.trimEnd(), f = fonts[st.font];
       begin = st.end;
-      if (!st.node || !ink || st.moved || lh === null) continue;
+      if (!st.node || !ink || st.moved) continue;
       range.setStart(st.node, st.from + v.length - v.trimStart().length);
       range.setEnd(st.node, st.from + ink.length);
       for (const r of Array.from(range.getClientRects())) {
         if (!(r.width > 0 && r.height > 0)) continue;
-        const top = r.top - Math.floor((lh - r.height) / 2), mid = (r.top + r.bottom) / 2, on = lines.find((l) => mid > l.top && mid < l.bottom && Math.abs(mid - l.mid) < strut / 2);
-        if (on) {
-          on.top = Math.min(on.top, top);
-          on.bottom = Math.max(on.bottom, top + lh);
-          on.fonts.add(st.font);
-        } else lines.push({ mid, top, bottom: top + lh, fonts: /* @__PURE__ */ new Set([st.font]) });
+        const mid = (r.top + r.bottom) / 2;
+        let on2 = lineOf(mid);
+        if (!on2) lines.push(on2 = { mid, others: /* @__PURE__ */ new Map(), high: strut, big: false });
+        on2.high = Math.max(on2.high, f?.lineHeight ?? 0);
+        if (f && f.size > size) on2.big = true;
+        if (!f) on2.own ??= mid;
+        else if (!on2.others.has(st.font)) on2.others.set(st.font, mid);
       }
     }
-    for (const [i, f] of fonts.entries()) {
-      const mine = lines.filter((l) => l.fonts.has(i)), high = Math.max(0, ...mine.filter((l) => l.fonts.size > 1).map((l) => l.bottom - l.top)), lh = Math.max(strut, f.lineHeight ?? 0);
-      if (!lines.some((l) => mine.filter((o) => o.mid < l.mid - 1).length >= 2)) continue;
-      if (!f.rule && f.size <= size && f.lineHeight !== null && high > lh + 0.4 && high < lh * 1.3) {
-        f.lineHeight = r22(high);
-        f.raised = true;
+    const beside = /* @__PURE__ */ new Map();
+    for (const l of lines) if (l.own !== void 0) {
+      for (const [f, mid] of l.others) if (!beside.has(f)) beside.set(f, l.own - mid);
+    }
+    let from = null, big = false, plain2 = 0, down = 0, most = 0;
+    for (const l of lines) {
+      const at = l.own ?? [...l.others].flatMap(([f, mid]) => {
+        const by2 = beside.get(f);
+        return by2 === void 0 ? [] : [mid + by2];
+      })[0];
+      plain2 += l.high;
+      down += l.high;
+      big ||= l.big;
+      if (at === void 0) continue;
+      if (from === null || big || Math.abs(at - from - plain2) > strut) {
+        from = at;
+        plain2 = down = 0;
+        big = l.big;
+        continue;
+      }
+      most = Math.max(most, Math.abs(at - from - plain2));
+      const by = at - from - down;
+      if (by >= 0.75) {
+        l.needs = r22(l.high + by);
+        down += by;
       }
     }
+    if (most <= 1.5 || !lines.some((l) => l.needs !== void 0)) return [];
+    const on = /* @__PURE__ */ new Map();
+    let k = 0, line = 0;
+    for (let i = 0; i < text.length; i++) {
+      const j = spots[i] ?? -1;
+      if (j < 0) continue;
+      while ((stretches[k]?.end ?? Infinity) <= j) k++;
+      const st = stretches[k], offset = st ? st.from + j - (stretches[k - 1]?.end ?? 0) : 0;
+      if (!st?.node || st.moved) continue;
+      range.setStart(st.node, offset);
+      range.setEnd(st.node, offset + 1);
+      const r = range.getClientRects()[0];
+      if (!r || !(r.width > 0)) continue;
+      const mid = (r.top + r.bottom) / 2;
+      while (line < lines.length - 1 && Math.abs(mid - (lines[line]?.mid ?? 0)) >= strut / 2) line++;
+      const l = lines[line], had = l && on.get(l);
+      if (l?.needs === void 0 || had !== void 0 && !(text[had] ?? "").trim()) continue;
+      on.set(l, i);
+    }
+    return [...on].flatMap(([l, i]) => l.needs === void 0 ? [] : [[i, l.needs]]);
   };
   const sidesOf = (s, side) => px(s, "margin-" + side) + px(s, "padding-" + side) + px(s, `border-${side}-width`);
   const gapsIn = (owner, style, stretches, spots, text, given, spacing) => {
@@ -4357,6 +4397,7 @@ function walkCapture(input) {
     nodes.some((n) => read2(n, style));
     return { starts, back };
   };
+  const MAX_WORDS = 2e4;
   const filled = (nodes, style, start, to, partly, indent = 0) => {
     const range = document.createRange(), rtl = style.getPropertyValue("direction").trim() === "rtl";
     let on = !start, words = 0, spaced = true, ended = false, less = Infinity, right = -Infinity;
@@ -4365,6 +4406,7 @@ function walkCapture(input) {
     let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3, gap = 1;
     const spread = sideOf(style).justify, dash = /[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]/;
     let most = 0, least = Infinity, before0 = 0, sure = !/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim()), loose = 0, tail = 0, opens = 0, again = 0, rows = 0, front = 0, starts = 0, upTo = null;
+    let blankIn = style;
     const pen = spread ? document.createElement("canvas").getContext("2d") : null;
     const plain2 = (s) => {
       if (!pen) return space;
@@ -4380,7 +4422,11 @@ function walkCapture(input) {
     let row = null, above = null;
     const takes = (q, w, sides = 0) => {
       least = Math.min(least, w + sides);
-      if (q) q[2] = q[2] ? Math.min(q[2], w) : w;
+      if (q && (!q[2] || w < q[2])) {
+        q[2] = w;
+        if (sides > 0.1) q[4] = r22(sides);
+        else if (q.length > 4) q.length = 4;
+      }
     };
     const begins = (at, over = 0) => {
       above = row;
@@ -4419,10 +4465,11 @@ function walkCapture(input) {
               wordEnds();
               spaced = true;
               gap = spaces ? m[0].length : 1;
+              blankIn = s;
             }
             continue;
           }
-          if (++words > 400) return true;
+          if (++words > MAX_WORDS) return true;
           const first = chars;
           if (inked) chars += m[0].length;
           range.setStart(n, at);
@@ -4434,7 +4481,7 @@ function walkCapture(input) {
           if (line && !next) {
             const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
             if (spaced && between > 0) space = between / gap;
-            if (spaced && spread) loose += Math.max(0, between - tail - opens - plain2(s) * gap);
+            if (spaced && spread) loose += Math.max(0, between - tail - opens - plain2(blankIn) * gap);
             if (spaced) pad = 0;
             line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
           } else {
@@ -4443,9 +4490,9 @@ function walkCapture(input) {
               const wide = widthOf(line) + tail;
               ends(wide - tail);
               range.setEnd(n, at + ((m[0].codePointAt(0) ?? 0) > 65535 ? 2 : 1));
-              begins(first, spaced ? wide + (spread ? plain2(s) : space) * gap + (range.getClientRects()[0]?.width ?? 0) : 0);
+              begins(first, spaced ? wide + (spread ? plain2(blankIn) : space) * gap + (range.getClientRects()[0]?.width ?? 0) : 0);
               const cut = m[0].slice(0, -1).search(dash) + 1;
-              upTo = spaced ? wide + (spread ? plain2(s) : space) * gap : null;
+              upTo = spaced ? wide + (spread ? plain2(blankIn) : space) * gap : null;
               if (upTo !== null && cut > 0) {
                 range.setEnd(n, at + cut);
                 const w = upTo + (range.getClientRects()[0]?.width ?? 0);
@@ -4519,8 +4566,8 @@ function walkCapture(input) {
       return done2;
     };
     const done = nodes.some((n) => read2(n, style, true));
-    if (!done || words <= 400) lineEnds();
-    return { less, right, all: words <= 400, ...flat && words <= 400 && most > 0 ? { fit: { w: r22(most), ...sure && least < Infinity ? { next: r22(least) } : {}, ...parts0 > 0 && parts0 < most - 0.5 ? { parted: true } : {}, lines: list.map(([at, w, next, over]) => [at, r22(w), r22(next), r22(over)]), chars } } : {} };
+    if (!done || words <= MAX_WORDS) lineEnds();
+    return { less, right, all: words <= MAX_WORDS, ...flat && words <= MAX_WORDS && most > 0 ? { fit: { w: r22(most), ...sure && least < Infinity ? { next: r22(least) } : {}, ...parts0 > 0 && parts0 < most - 0.5 ? { parted: true } : {}, lines: list.map(([at, w, next, over, sides]) => [at, r22(w), r22(next), r22(over), ...sides ? [sides] : []]), chars } } : {} };
   };
   const roomed = (e, nodes, style, start, to, rect, before, given, indent = 0) => {
     const lines = filled(nodes, style, start, to, before !== null, indent);
@@ -5872,7 +5919,7 @@ var JOINER = "\u2060";
 var unjoined = (text) => text.includes(JOINER) ? text.replaceAll(JOINER, "") : text;
 var withHyphen = (text) => text.replace(/\u00ad?$/, "-");
 function spacedParts(parts, space, own, plain2 = false, tuned) {
-  const gaps = new Map(space?.gaps ?? []), joins = new Map(space?.joins ?? []), out = [];
+  const highs = new Map(space?.highs ?? []), gaps = new Map(space?.gaps ?? []), joins = new Map(space?.joins ?? []), out = [];
   let at = 0, k = 0, until = parts[0]?.text.length ?? 0, last = null;
   const add = (ch, font, more) => {
     const had = out[out.length - 1], f = font ?? own;
@@ -5901,7 +5948,12 @@ function spacedParts(parts, space, own, plain2 = false, tuned) {
     if (by !== void 0 && ch !== "\n") joined(by, font);
     let gap = 0;
     for (const end2 = at + ch.length; at < end2; at++) gap += (gaps.get(at) ?? 0) + (tuned?.get(at) ?? 0);
-    add(by === 0 && ch !== "\n" ? JOINER + ch : ch, font, r2(gap + (words && SPACE.test(ch) ? words : 0)));
+    const high = highs.get(at - ch.length);
+    if (high !== void 0) {
+      const f = { ...font ?? own, lineHeight: high }, more = r2(gap + (words && SPACE.test(ch) ? words : 0));
+      out.push({ text: by === 0 && ch !== "\n" ? JOINER + ch : ch, font: more ? { ...f, letterSpacing: r2((f.letterSpacing ?? 0) + more) } : f });
+      last = null;
+    } else add(by === 0 && ch !== "\n" ? JOINER + ch : ch, font, r2(gap + (words && SPACE.test(ch) ? words : 0)));
   }
   const end = joins.get(at), final = out[out.length - 1];
   if (end !== void 0) {
@@ -6029,7 +6081,7 @@ function lastSpacing(run, parts) {
   const last = parts[parts.length - 1]?.letterSpacing ?? 0, gap = run.space?.gaps?.find(([i]) => i === run.text.trimEnd().length - 1)?.[1] ?? 0;
   return last - gap;
 }
-function asDrawnText(node, text, path18, frame) {
+function asDrawnText(node, text, path18, frame, mine) {
   const tb = node.styles?.textBox;
   if (tb && text.drawn !== void 0 && typeof tb.x === "number" && typeof tb.w === "number") {
     const r22 = (v) => Math.round(v * 100) / 100, by = text.rect.x - frame.x - tb.x, less = tb.w - text.rect.w;
@@ -6040,11 +6092,11 @@ function asDrawnText(node, text, path18, frame) {
     }
   }
   if (tb && text.space?.outer && typeof tb.x === "number") tb.x = Math.round((text.space.outer.x - frame.x) * 100) / 100;
-  const s = node.styles, own = s?.parts?.find((p) => p.path === path18) ?? s?.parts?.[0];
+  const s = node.styles, own = s?.parts?.find((p) => p.path === path18) ?? mine ?? s?.parts?.[0];
   if (!s || !own) return;
   const words = text.styles ? text.styles.parts.map((p) => p.text).join("") : text.drawn ?? (typeof s.text === "string" ? s.text : s.parts?.map((p) => p.text).join("") ?? ""), run = { ...text, text: words };
   Object.assign(s, spacingOf(run, own));
-  if (!text.styles?.fonts.some((f) => f.rule || f.raised || f.wordSpacing || f.opacity !== void 0) && !text.space?.gaps && !text.space?.words && !text.space?.indents) return;
+  if (!text.styles?.fonts.some((f) => f.rule || f.wordSpacing || f.opacity !== void 0) && !text.space?.gaps && !text.space?.words && !text.space?.indents && !text.space?.highs) return;
   s.parts = partsOf(run, own);
   const first = s.parts[0], um = node.unmeasured ?? {};
   if (!first) return;
@@ -12900,6 +12952,7 @@ async function pass(page, log, o) {
     const measureIn = (spec, items) => ({ frameRect: frameRectOf(spec), framePath: frameOf(spec)?.path ?? null, keys: STYLE_KEYS, items, ...o.tags ? o.tags.document ? { canvas: true } : { behind: true } : {}, ...o.tags ? { mapped: o.tags.list } : {} });
     const nodes = /* @__PURE__ */ new Map();
     const found = matches.flatMap(({ m }) => isMatch(m) ? [m] : []);
+    const ownParts = /* @__PURE__ */ new Map();
     const runParts = [];
     const byFrame = /* @__PURE__ */ new Map();
     for (const { spec, m } of matches) if (isMatch(m)) {
@@ -12913,7 +12966,12 @@ async function pass(page, log, o) {
       group.forEach(({ spec, m }, i) => {
         const r = raw[i];
         if (!r) return;
-        const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId);
+        const node = shapeNode(spec, m, r, STYLE_KEYS), mine = node.styles?.ownPart;
+        if (mine) {
+          ownParts.set(spec.nodeId, mine);
+          delete node.styles?.ownPart;
+        }
+        const control = controlOf.get(spec.nodeId);
         if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true);
         const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0];
         const box = boxOf.get(spec.nodeId);
@@ -12940,7 +12998,7 @@ async function pass(page, log, o) {
       const tb = nodes.get(spec.nodeId)?.styles?.textBox, y = isMatch(m) && !runOf.has(spec.nodeId) ? tops.get(m.path) : void 0;
       if (tb && y !== void 0 && spec.type === "TEXT") tb.y = Math.round((y - frameRectOf(spec).y) * 100) / 100;
       const node = nodes.get(spec.nodeId), whole = node && isMatch(m) && spec.type === "TEXT" && !runOf.has(spec.nodeId) && !controlOf.has(spec.nodeId) ? drawnTexts.get(m.path) : void 0;
-      if (node && whole && isMatch(m)) asDrawnText(node, whole, m.path, frameRectOf(spec));
+      if (node && whole && isMatch(m)) asDrawnText(node, whole, m.path, frameRectOf(spec), ownParts.get(spec.nodeId));
     }
     const edges = runParts.map((r) => edgeLetters(r.run, r.parts)), bearings = edges.length ? await page.evaluate(sideBearings, edges.flatMap((e) => e ?? [])) : [];
     let letter = 0;

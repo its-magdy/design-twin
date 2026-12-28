@@ -49,7 +49,7 @@ import { cliParse, scriptCmd } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { planKey } from "./measured-code.ts";
 import { isJsonObject, isPassingVerdict } from "./types.ts";
-import { isDrawnFile, measuredAsDrawn } from "./capture-verify.ts";
+import { isDrawnFile, measuredAsDrawn, placedAsWritten } from "./capture-verify.ts";
 import { isScreenDoc, screenRoots } from "./export-shape.ts";
 import type { IrNode, JsonValue, Plan, ScreenDoc } from "./types.ts";
 import { errMsg } from "../bridge/src/errmsg.ts";
@@ -452,17 +452,18 @@ function compareMain(files: string[], flags: { out?: string | undefined; interac
   const run = gatherCompareRun(expFile, measuredFile, { out: flags.out, interactions: flags.interactions, against: flags.against, plan: flags.plan, recordPlan: !!flags["record-plan"] }, process.cwd());
   for (const n of run.notes) console.error(`note  ${n}`);
   if (!run.ok) { console.error(run.message); return 2; }
-  let measured = run.measured;
+  let measured = run.measured, expectation = run.expectation;
   if (flags.drawn !== undefined) {
     const d = readJson(flags.drawn, isDrawnFile);
     if (!("doc" in d)) { console.error(`--drawn '${flags.drawn}' ${d.error}`); return 2; }
-    const as = measuredAsDrawn(measured.nodes ?? [], d.doc.drawn);
+    const as = measuredAsDrawn(measured.nodes ?? [], d.doc.drawn ?? []);
+    if (d.doc.placed?.length) expectation = { ...expectation, nodes: placedAsWritten(expectation.nodes ?? [], measured.nodes ?? [], d.doc.placed) };
     if (as.count) {
       measured = { ...measured, nodes: as.nodes };
       run.options.inputNotes = [...(run.options.inputNotes ?? []), `${as.count} button(s) the browser draws itself: compared with the border and corners it draws, not with the computed ones in the measured file`];
     }
   }
-  const rep = compare(run.expectation, measured, run.options);
+  const rep = compare(expectation, measured, run.options);
   write(false, run.set.outBase, rep, reportToMarkdown(rep));
   console.error(rep.headline);
   console.error(probeLine(rep));

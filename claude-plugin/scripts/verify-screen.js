@@ -2494,6 +2494,7 @@ var toleranceOf = (label) => SHAPES.find(({ s }) => labelsOf(s).includes(label))
 var ARROW = "arrow";
 var HANDLE = "resize handle";
 var WORDS = "words";
+var ALIGNED = "aligned";
 var wrappersOf = (e) => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w) => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
 var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
@@ -5927,11 +5928,23 @@ function measuredAsDrawn(nodes, rows) {
   });
   return { nodes: out, count: count2 };
 }
+function placedAsWritten(specs, nodes, rows) {
+  const at = new Map(nodes.map((n) => [n.nodeId, n.styles])), by = new Map(rows.map((r) => [r.nodeId, r]));
+  return specs.map((s) => {
+    const r = by.get(s.nodeId), of = r && at.get(r.of), out = { ...s };
+    if (!of) return s;
+    for (const k of ["x", "y"]) {
+      const v = r[k], from = of[k];
+      if (v !== void 0 && typeof from === "number" && out[k] === void 0) out[k] = Math.round((from + v) * 100) / 100;
+    }
+    return out;
+  });
+}
 function isDrawnButton(v) {
   return isJsonObject(v) && (v.width === void 0 || typeof v.width === "number") && typeof v.color === "string" && (v.radius === void 0 || typeof v.radius === "number") && (v.key === void 0 || typeof v.key === "string") && isJsonObject(v.computed) && typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
 }
 function isDrawnFile(v) {
-  return isJsonObject(v) && Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r));
+  return isJsonObject(v) && (v.drawn === void 0 || Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r))) && (v.placed === void 0 || Array.isArray(v.placed) && v.placed.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && typeof r.of === "string" && [r.x, r.y].every((n) => n === void 0 || typeof n === "number")));
 }
 
 // design-to-code/compare-run.ts
@@ -7153,7 +7166,7 @@ function visibleNode(bx, w, read2, c) {
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
     return;
   }
-  if (bx.capture && n.type === "FRAME" && !n.fills?.length && !n.strokes && !n.clip && n.name === WORDS) return;
+  if (bx.capture && n.type === "FRAME" && !n.fills?.length && !n.strokes && !n.clip && (n.name === WORDS || n.name === ALIGNED)) return;
   if (bx.capture && n.type !== "TEXT" && n.id?.includes(";")) {
     bx.notComparable.push({ nodeId: n.id, name: n.name, field: "layer inside an instance", value: null, why: "its component's own layer, no element of the page: not compared \u2014 check it by eye" });
     return;
@@ -12034,20 +12047,21 @@ function compareMain(files, flags, USAGE) {
     console.error(run.message);
     return 2;
   }
-  let measured = run.measured;
+  let measured = run.measured, expectation = run.expectation;
   if (flags.drawn !== void 0) {
     const d = readJson(flags.drawn, isDrawnFile);
     if (!("doc" in d)) {
       console.error(`--drawn '${flags.drawn}' ${d.error}`);
       return 2;
     }
-    const as = measuredAsDrawn(measured.nodes ?? [], d.doc.drawn);
+    const as = measuredAsDrawn(measured.nodes ?? [], d.doc.drawn ?? []);
+    if (d.doc.placed?.length) expectation = { ...expectation, nodes: placedAsWritten(expectation.nodes ?? [], measured.nodes ?? [], d.doc.placed) };
     if (as.count) {
       measured = { ...measured, nodes: as.nodes };
       run.options.inputNotes = [...run.options.inputNotes ?? [], `${as.count} button(s) the browser draws itself: compared with the border and corners it draws, not with the computed ones in the measured file`];
     }
   }
-  const rep = compare(run.expectation, measured, run.options);
+  const rep = compare(expectation, measured, run.options);
   write(false, run.set.outBase, rep, reportToMarkdown(rep));
   console.error(rep.headline);
   console.error(probeLine(rep));

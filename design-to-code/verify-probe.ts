@@ -74,7 +74,7 @@ import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { isJsonObject } from "./types.ts";
 import type { WalkCount, BuildIdentity, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, MeasuredStyles, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
-  VerifySpec, JsonValue, MeasuredControl, MeasuredWrapper } from "./types.ts";
+  VerifySpec, JsonValue, MeasuredControl, MeasuredWrapper, TextPart } from "./types.ts";
 import { describeStep, parseSteps, stepsSha256 } from "./probe-steps.ts";
 import { drivable, driveInteractions, raf2, readPageOverflow, submitGuard } from "./probe-drive.ts";
 import type { DriveResult } from "./probe-drive.ts";
@@ -901,6 +901,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     // measure, one evaluate per frame (x/y/textBox are relative to that frame's root)
     const nodes = new Map<string, MeasuredNode>();
     const found = matches.flatMap(({ m }) => (isMatch(m) ? [m] : []));
+    const ownParts = new Map<string, TextPart & { path?: string }>();
     const runParts: Array<{ node: MeasuredNode; run: WalkRun; parts: NonNullable<MeasuredStyles["parts"]>; frame: Rect }> = [];
     const byFrame = new Map<string, Array<{ spec: VerifySpec; m: Match }>>();
     for (const { spec, m } of matches) if (isMatch(m)) { const k = spec.frameId ?? ""; byFrame.set(k, [...(byFrame.get(k) || []), { spec, m }]); }
@@ -908,7 +909,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const first = group[0];
       if (!first) continue;
       const raw = await page.evaluate(measureElements, measureIn(first.spec, group.map(({ spec, m }) => item(spec, m))));
-      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0]; const box = boxOf.get(spec.nodeId); if (box) asInlineBox(node, box, frameRectOf(spec)); else if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec)); else if (run && own) { const parts = partsOf(run, own); if (node.styles && !run.marker) Object.assign(node.styles, spacingOf(run, own)); runParts.push({ node, run, parts, frame: frameRectOf(spec) }); } if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
+      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), mine = node.styles?.ownPart; if (mine) { ownParts.set(spec.nodeId, mine); delete node.styles?.ownPart; } const control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0]; const box = boxOf.get(spec.nodeId); if (box) asInlineBox(node, box, frameRectOf(spec)); else if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec)); else if (run && own) { const parts = partsOf(run, own); if (node.styles && !run.marker) Object.assign(node.styles, spacingOf(run, own)); runParts.push({ node, run, parts, frame: frameRectOf(spec) }); } if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
     }
 
     // (a frame with the room beside its text's one line as its padding, which is an inline element's on the page: where the words are is compared)
@@ -922,7 +923,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const tb = nodes.get(spec.nodeId)?.styles?.textBox, y = isMatch(m) && !runOf.has(spec.nodeId) ? tops.get(m.path) : undefined;
       if (tb && y !== undefined && spec.type === "TEXT") tb.y = Math.round((y - frameRectOf(spec).y) * 100) / 100;
       const node = nodes.get(spec.nodeId), whole = node && isMatch(m) && spec.type === "TEXT" && !runOf.has(spec.nodeId) && !controlOf.has(spec.nodeId) ? drawnTexts.get(m.path) : undefined;
-      if (node && whole && isMatch(m)) asDrawnText(node, whole, m.path, frameRectOf(spec));
+      if (node && whole && isMatch(m)) asDrawnText(node, whole, m.path, frameRectOf(spec), ownParts.get(spec.nodeId));
     }
     // the runs of text, as the page draws each (the letters at its edges in the fonts the page asks for)
     const edges = runParts.map((r) => edgeLetters(r.run, r.parts)), bearings = edges.length ? await page.evaluate(sideBearings, edges.flatMap((e) => e ?? [])) : [];

@@ -669,14 +669,14 @@ async function cases(browser: Browser): Promise<void> {
         ["justify-content:start;align-items:start", "", "-/-", false],
         ["flex-direction:row-reverse;justify-content:end;align-items:self-end", "", "flex-end/flex-end", true],
         ["flex-direction:row-reverse;justify-content:start;align-items:start", "", "-/-", true],
-        // a child's own alignment
-        ["align-items:flex-end", "flex-start", "-/flex-end", false, "min"],
+        // the children's own alignment, one for them all: the layout's (Figma has no other)
+        ["align-items:flex-end", "flex-start", "-/-", false],
         ["align-items:flex-end", "flex-end", "-/flex-end", false],
-        ["align-items:flex-start", "flex-end", "-/-", false, "max"],
+        ["align-items:flex-start", "flex-end", "-/flex-end", false],
         // right to left, flex-end is the left edge: no auto-layout says that with the children in this order
         ["direction:rtl;justify-content:flex-end;align-items:flex-start", "", null, false],
       ];
-      const want = rows.map(([, , layout, rev, self]) => [layout, rev ? "Two,One" : "One,Two", self ?? "-"]);
+      const want = rows.map(([, , layout, rev]) => [layout, rev ? "Two,One" : "One,Two", "-"]);
       const body = rows.map(([style, self]) => ["One", "Two"].map((t) => `<i style="${self ? `align-self:${self}` : ""}">${t}</i>`).join("").replace(/^/, `<div class="c" style="${style}">`) + "</div>").join("");
       // both names a browser may compute, whichever this one does: flow-* (Chromium 159) and flex-* (before it)
       for (const [name, other] of [["flow", "flex"], ["flex", "flow"]] as const) {

@@ -9,7 +9,7 @@ import type { Browser } from "playwright";
 import { check, report } from "./assert.ts";
 import { CELL_H, CELL_W, COLUMNS, LONG, MORE_CASES, SHEET_W, TEXT_CASES, sheet } from "./fixtures/capture/text-cases.ts";
 import { decodePng } from "../bridge/src/png.ts";
-import { layout, textHtml } from "./figma-text.ts";
+import { LETTERS, drawn, type Letter } from "./figma-text.ts";
 import type { TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { ImageBudget, captureWidth, type WidthResult } from "../design-to-code/capture-page.ts";
 import { INIT_SCRIPT, launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
@@ -18,46 +18,9 @@ import { JOINER, spacedParts, spacesOf, unjoined } from "../design-to-code/text-
 
 const ROOT = path.join(import.meta.dirname, "..");
 
-/** A spec as Figma draws it, in HTML (its texts: test/figma-text.ts). `extra`: how much of what Figma can need more for a line than the browser, 0 to 1. */
-function drawn(spec: TreeNodeSpec, extra = 0): string {
-  const draw = (n: TreeNodeSpec, inFlow: boolean): string => {
-    const hug = n.autoResize === "width_and_height", l = n.layout?.display === "flex" ? n.layout : undefined;
-    let s = (inFlow && !n.absolute ? `position:relative;flex:${n.grow ? "1 1 0;min-width:0" : "none"};${n.alignSelf === "center" ? "align-self:center;" : n.alignSelf === "max" ? "align-self:flex-end;" : ""}` : `position:absolute;left:${n.x ?? 0}px;top:${n.y ?? 0}px;`) + (n.text !== undefined && hug ? "" : `width:${n.widthMode === "hug" ? "max-content" : `${n.box?.w}px`};height:${n.heightMode === "hug" || n.autoResize === "height" ? "auto" : `${n.box?.h}px`};`) + (n.opacity !== undefined ? `opacity:${n.opacity};` : "");
-    const fill = n.fills?.find((f) => f.type === "solid"), k = n.strokes, r = n.radius;
-    if (n.text !== undefined) return textHtml(n, s);
-    if (fill?.type === "solid") s += `background:${fill.color};`;
-    // (Figma draws a stroke over the frame's own edge: what is in it is placed from there)
-    const line = !k ? "" : `<div style="position:absolute;inset:0;border-radius:inherit;border:0 solid ${k.colors?.[0]};border-width:${k.weights ? [k.weights.top, k.weights.right, k.weights.bottom, k.weights.left].map((v) => `${v ?? 0}px`).join(" ") : `${k.weight ?? 1}px`}"></div>`;
-    if (r !== undefined) s += `border-radius:${typeof r === "number" ? `${r}px` : [r.tl, r.tr, r.br, r.bl].map((v) => `${v ?? 0}px`).join(" ")};`;
-    if (l) s += `display:flex;flex-direction:${l.flexDirection ?? "row"};flex-wrap:${l.flexWrap ?? "nowrap"};gap:${l.rowGap ?? l.gap ?? 0}px ${l.columnGap ?? l.gap ?? 0}px;justify-content:${l.justifyContent ?? "flex-start"};align-items:${l.alignItems ?? "flex-start"};${Array.isArray(l.padding) ? `padding:${l.padding.map((v) => `${v}px`).join(" ")};` : ""}`;
-    return `<div style="${s.replace(/"/g, "'")}">${line}${(n.children ?? []).map((c) => draw(c, l !== undefined)).join("")}</div>`;
-  };
-  return `<!doctype html><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0}</style>${draw({ ...spec, x: 0, y: 0 }, false)}${layout(extra)}`;
-}
-
-interface Letter { ch: string; x: number; y: number; h: number; look: string; bold: boolean; xs: number[]; ruled: boolean }
-/** In the page: every letter it shows, where, how high and in what look. */
-const LETTERS = `(() => {
-  const out = [], walk = document.createTreeWalker(document.body, 4), r = document.createRange(), cut = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  // (a colour with every opacity around it)
-  const seen = (e) => { let a = 1; for (let p = e; p; p = p.parentElement) a *= Number(getComputedStyle(p).opacity); const c = getComputedStyle(e).color.match(/[\\d.]+/g).map(Number); return c.slice(0, 3).join() + "/" + ((c[3] ?? 1) * a).toFixed(2); };
-  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-    const e = n.parentElement; if (/^(STYLE|SCRIPT)$/.test(e.tagName) || !(getComputedStyle(e).display === "contents" ? e.parentElement : e).checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-    const s = getComputedStyle(e); if (/^rgba.*, 0\\)$/.test(s.color)) continue;
-    for (const { segment: ch, index: i } of cut.segment(n.data)) {
-      if (!ch.trim() || ch === "\\u00ad") continue;
-      r.setStart(n, i); r.setEnd(n, i + ch.length);
-      // (a letter beside a hyphen the page puts in has the hyphen's box too)
-      const all = [...r.getClientRects()].filter((b) => b.width > 0), q = all[all.length - 1]; if (!q) continue;
-      out.push({ ch: ch.toLowerCase(), x: /[\\u0590-\\u08ff]/.test(ch) ? q.right : q.left, y: (q.top + q.bottom) / 2, h: q.height, look: s.fontStyle + seen(e), bold: Number(s.fontWeight) >= 600, xs: all.map((b) => b.left), ruled: !!e.closest(".fl,.fs,.fn,.fu,.il,.i2,.pad") });
-    }
-  }
-  return out;
-})()`;
-
 /** The cases whose text gets a character that does not show. */
 const JOINED = ["mark that starts a line", "full: code with padding", "padding that keeps a word off the line above", "padding that keeps a word off the line above, in a column", "two links, centred", "padding at both ends, centred, wrapped", "padding after a break, centred", "padding after a break, at the right",
-  "padding on every line, in a text", "columns, a paragraph over both", "right-to-left lines with padding, centred", "two padded links in right-to-left text", "letter spacing, centred and at the right", "a margin to the left at a line's start"];
+  "padding on every line", "padding on every line, in a text", "columns, a paragraph over both", "right-to-left lines with padding, centred", "two padded links in right-to-left text", "letter spacing, centred and at the right", "code whose end keeps it off the line above", "a margin to the left at a line's start"];
 
 async function run(browser: Browser): Promise<void> {
   const only = process.argv[2];

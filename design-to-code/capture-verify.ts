@@ -19,10 +19,10 @@
 import type { IrNode } from "../bridge/src/doc-types.ts";
 import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import type { DrawnLook } from "./capture-button.ts";
-import { ARROW, HANDLE, WORDS } from "./verify-shared.ts";
-import { endsWritten, type CapEl } from "./capture-spec.ts";
+import { ALIGNED, ARROW, HANDLE, WORDS } from "./verify-shared.ts";
+import { alignedAt, endsWritten, type CapEl } from "./capture-spec.ts";
 import type { TextOf, TextTag } from "./probe-runs.ts";
-import { isJsonObject, type MeasuredNode, type WalkCount } from "./types.ts";
+import { isJsonObject, type MeasuredNode, type VerifySpec, type WalkCount } from "./types.ts";
 
 export const PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
 
@@ -39,6 +39,8 @@ export interface PageMapNode {
   text?: TextOf;
   /** the room an inline element has beside the one line of its text, which this frame has as padding and its element has not: [left, right], px */
   ends?: [number, number];
+  /** a frame that only aligns what is in it (capture-spec.ts place): where across it starts in the element it is in, px (one of the two) */
+  aligns?: { x?: number; y?: number };
   children?: PageMapNode[];
 }
 /** What a button is drawn with (capture-button.ts), and `computed`, what its style says instead: the border's four sides, px,
@@ -82,14 +84,14 @@ export type Lost = Record<string, { count: number; samples: string[] }>;
 /** What of a capture's stats the check of the written screen cannot see is missing. (An approximated layout, `flex` or `grid`,
  *  is no loss: the places of what is in it are compared.) */
 export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
-const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction"]);
+const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self"]);
 const LOST_WORDS: Record<string, string> = {
   shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
   "text-shadow": "text shadow", "clip-path": "clip path or mask", "blend-mode": "blend mode", "text-stroke": "text outline", "border-image": "border image", overline: "overline", "background-picture": "background picture",
   "inline-paint": "gradient, picture or shadow behind words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", "justified-line": "line spread to both edges", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
   "resize-handle": "text area's resize handle", "border-style": "border's style (dashed, dotted, double or shaded)", "border-colors": "border sides in several colours", "fieldset-legend": "gap in a fieldset's border for its legend",
   "inline-box": "box behind words inside a text", "tight-text": "room for text that just fills its box or row", "text-direction": "reading direction of a text whose first word runs the other way",
-  "text-indent": "first line's indent", "writing-mode": "vertical writing", "inline-gap": "room beside words that do not show", "word-spacing": "word spacing of a text with too many words", "control-overflow": "where a field cuts off its long words",
+  "align-self": "place of an item aligned otherwise than those beside it", "text-indent": "first line's indent", "writing-mode": "vertical writing", "inline-gap": "room beside words that do not show", "word-spacing": "word spacing of a text with too many words", "control-overflow": "where a field cuts off its long words",
 };
 /** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
  *  compare lists to look at by eye (`rows`: its notComparable and unverifiable). */
@@ -114,6 +116,8 @@ export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | nu
     if (look) out.drawn = look;
     const ends = out.path !== null ? endsWritten(n) : undefined;
     if (ends) out.ends = ends;
+    const aligns = alignedAt(n);
+    if (aligns) out.aligns = aligns;
     if (n.children && n.children.length) out.children = n.children.map(node);
     return out;
   };
@@ -162,6 +166,18 @@ export function measuredAsDrawn(nodes: readonly MeasuredNode[], rows: readonly D
   return { nodes: out, count };
 }
 
+/** The expectation's rows of layers their own frame aligns (`rows`) with the place that gives them, from where the page now has the layer it is in. A place
+ *  the export states stays. `specs` is not changed. */
+export function placedAsWritten(specs: readonly VerifySpec[], nodes: readonly MeasuredNode[], rows: readonly PlacedRow[]): VerifySpec[] {
+  const at = new Map(nodes.map((n) => [n.nodeId, n.styles])), by = new Map(rows.map((r) => [r.nodeId, r]));
+  return specs.map((s) => {
+    const r = by.get(s.nodeId), of = r && at.get(r.of), out = { ...s };
+    if (!of) return s;
+    for (const k of ["x", "y"] as const) { const v = r[k], from = of[k]; if (v !== undefined && typeof from === "number" && out[k] === undefined) out[k] = Math.round((from + v) * 100) / 100; }
+    return out;
+  });
+}
+
 /** The capture a written root came from, by the name the capture gave it (`<name> @<width>`); null for any other name. */
 export function captureOfRoot(name: string): { name: string; width: number } | null {
   const m = /^([a-z0-9][a-z0-9._-]{0,79}) @(\d{3,4})$/i.exec(name);
@@ -169,8 +185,12 @@ export function captureOfRoot(name: string): { name: string; width: number } | n
 }
 
 export interface Tag { nodeId: string; path: string; ends?: [number, number] }
+/** A layer that its own frame aligns, in an auto-layout: where across it stands in the layer `of` that holds that frame, as the file has it, px (an
+ *  export states no place in an auto-layout). */
+export interface PlacedRow { nodeId: string; of: string; x?: number; y?: number }
 export interface Tagging {
   tags: Tag[];
+  placed: PlacedRow[];
   /** texts that are part of what an element says: a text beside a block, the words in a painted box */
   texts: TextTag[];
   /** layers paired with an element */
@@ -191,7 +211,7 @@ const countMap = (n: PageMapNode): number => 1 + (n.children || []).reduce((s, c
 
 /** Pair each layer of the written screen (`root`, its export) with the element of the page its spec node was made from. */
 export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
-  const out: Tagging = { tags: [], texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
+  const out: Tagging = { tags: [], placed: [], texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
   const part = (at: string, why: string): void => { if (out.partings.length < 10) out.partings.push(`${at}: ${why}`); };
   const seen = new Set<string>();
   const walk = (e: IrNode, s: PageMapNode, at: string, isRoot: boolean): void => {
@@ -207,7 +227,7 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
       out.tags.push({ nodeId: e.id, path: s.path, ...(s.ends ? { ends: s.ends } : {}) });
       out.tagged++;
     } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
-    else if (s.kind !== "frame" || (s.name !== ARROW && s.name !== HANDLE && s.name !== WORDS)) out.noElement++; // (a select's arrow, a textarea's handle, is asked of its control; the frame round a text is not the page's)
+    else if (s.kind !== "frame" || (s.name !== ARROW && s.name !== HANDLE && s.name !== WORDS && s.name !== ALIGNED)) out.noElement++; // (a select's arrow, a textarea's handle, is asked of its control; the frame round a text is not the page's)
     // an instance's layers are its component's: the page has none of them
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
@@ -216,6 +236,10 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
       out.missing += sk.reduce((n, c) => n + countMap(c), 0);
       part(at, `the spec has ${sk.length} layer${sk.length === 1 ? "" : "s"} inside, the file ${ek.length}`);
       return;
+    }
+    for (const [i, c] of ek.entries()) {
+      const [item] = c.children ?? [], at = sk[i]?.aligns, on = at?.y !== undefined ? "y" : "x", side = on === "y" ? "h" : "w", room = c.box?.[side], has = item?.box?.[side], align = c.layout?.alignItems;
+      if (at?.[on] !== undefined && item?.id && e.id && typeof room === "number" && typeof has === "number") out.placed.push({ nodeId: item.id, of: e.id, [on]: Math.round((at[on] + (align === "center" ? (room - has) / 2 : align === "flex-end" ? room - has : 0)) * 100) / 100 });
     }
     ek.forEach((c, i) => { const sc = sk[i]; if (sc) walk(c, sc, at + "/" + (c.name || c.type), false); });
   };
@@ -239,6 +263,7 @@ function isPageMapNode(v: unknown): v is PageMapNode {
   if (v.name !== undefined && typeof v.name !== "string") return false;
   if (v.drawn !== undefined && !isDrawnButton(v.drawn)) return false;
   if (v.ends !== undefined && !(Array.isArray(v.ends) && v.ends.length === 2 && v.ends.every((n) => typeof n === "number"))) return false;
+  if (v.aligns !== undefined && !(isJsonObject(v.aligns) && Object.values(v.aligns).every((n) => typeof n === "number"))) return false;
   if (v.text !== undefined && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === undefined || typeof v.text.run === "number") && (v.text.box === undefined || typeof v.text.box === "number"))) return false;
   return v.children === undefined || (Array.isArray(v.children) && v.children.every(isPageMapNode));
 }
@@ -247,6 +272,7 @@ function isDrawnButton(v: unknown): v is DrawnButton {
     typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
 }
 /** The tags file of a capture check (capture-verify-run.ts), as `verify-screen --compare --drawn` reads it. */
-export function isDrawnFile(v: unknown): v is { drawn: DrawnRow[] } {
-  return isJsonObject(v) && Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r));
+export function isDrawnFile(v: unknown): v is { drawn?: DrawnRow[]; placed?: PlacedRow[] } {
+  return isJsonObject(v) && (v.drawn === undefined || (Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r)))) &&
+    (v.placed === undefined || (Array.isArray(v.placed) && v.placed.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && typeof r.of === "string" && [r.x, r.y].every((n) => n === undefined || typeof n === "number"))));
 }

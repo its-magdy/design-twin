@@ -122,8 +122,9 @@ function lastSpacing(run: Styled, parts: readonly Part[]): number {
   return last - gap;
 }
 /** A row measured on an element that is one text, where the page draws some of it in a way its own elements do not say: a first
- *  letter or line by a rule, room between its words. The walk's parts are what the capture wrote. */
-export function asDrawnText(node: MeasuredNode, text: NonNullable<WalkEl["text"]>, path: string, frame: { x: number; y: number }): void {
+ *  letter or line by a rule, room between its words. The walk's parts are what the capture wrote. `mine`: the element's own style, when all
+ *  its words are in inline elements (what stands in it unstyled, a word in one of its own look, is not in the first one's). */
+export function asDrawnText(node: MeasuredNode, text: NonNullable<WalkEl["text"]>, path: string, frame: { x: number; y: number }, mine?: Part): void {
   const tb = node.styles?.textBox;
   if (tb && text.drawn !== undefined && typeof tb.x === "number" && typeof tb.w === "number") {
     // (words that do not show stood before or after these: the white space beside them is not theirs)
@@ -132,11 +133,11 @@ export function asDrawnText(node: MeasuredNode, text: NonNullable<WalkEl["text"]
   }
   // (a line that starts before the others: the layer is where those are)
   if (tb && text.space?.outer && typeof tb.x === "number") tb.x = Math.round((text.space.outer.x - frame.x) * 100) / 100;
-  const s = node.styles, own = s?.parts?.find((p) => p.path === path) ?? s?.parts?.[0];
+  const s = node.styles, own = s?.parts?.find((p) => p.path === path) ?? mine ?? s?.parts?.[0];
   if (!s || !own) return;
   const words = text.styles ? text.styles.parts.map((p) => p.text).join("") : text.drawn ?? (typeof s.text === "string" ? s.text : s.parts?.map((p) => p.text).join("") ?? ""), run: Styled = { ...text, text: words };
   Object.assign(s, spacingOf(run, own));
-  if (!text.styles?.fonts.some((f) => f.rule || f.raised || f.wordSpacing || f.opacity !== undefined) && !text.space?.gaps && !text.space?.words && !text.space?.indents) return;
+  if (!text.styles?.fonts.some((f) => f.rule || f.wordSpacing || f.opacity !== undefined) && !text.space?.gaps && !text.space?.words && !text.space?.indents && !text.space?.highs) return;
   s.parts = partsOf(run, own);
   const first = s.parts[0], um = node.unmeasured ?? {};
   if (!first) return;

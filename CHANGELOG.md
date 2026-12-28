@@ -418,18 +418,24 @@ list of merged PRs.
   - Text that just fills its box no longer breaks inside a word, also in a row or column and when it is centred, at the
     right or justified. Figma can need up to a pixel more for a line than the browser, more for a very long one: the text gets that room, and stays
     where it is, as does what is beside it. In an auto-layout the space before such a line gets that much less letter
-    spacing, which Figma does not draw: no layer more, and the text still wraps with its frame. (#492)
+    spacing, which Figma does not draw: no layer more, and the text still wraps with its frame. That is never more than a
+    pixel or two. A line that would need more, as with a path or an address that Figma parts after a `/` and the browser does not, is left as it is
+    and counted (`tight-text`). Texts of up to 20,000 words get it. (#492)
+  - Lines with inline `<code>` on them no longer drift from the page's, nor from the boxes behind their words.
+  - An item with an `align-self` of its own is where the page has it. Figma aligns all children of an auto-layout alike, so
+    a text or a box in the middle or at the end of its column or row stood at the start. It is now in a frame, `aligned`, that places it.
   - The last item of a full wrapping row, or of a grid, no longer drops to the next line because a text before it is a
     little wider in Figma, or because the rounded widths added up to more than the row. Such a text is in a frame of its
     item's size. (#395)
   - Text in a see-through colour is left out. It came out black.
   - `capture-page --verify` compares the space between words (measured on the page), the lines' indents, and the style of a first letter and line.
     It no longer fails a right screen for a see-through element that holds all of a text, or for a word that does not show
-    before the text.
+    before the text, nor for `<b>Total</b> <span>$20</span>` and other texts whose words are all in inline elements. It
+    compares the place of an item that aligns itself.
 - `figma_write` takes `paragraphIndent` on a text's `runs`: how far a paragraph's first line starts in. Update the Figma plugin.
 - `figma_write` with `bind: true` no longer binds a text to a text style when some of its words (`runs`) are in another
-  family, size, line height, spacing or case. Over the style those words lost it. Where only spaces have another spacing, the
-  words get the style and those spaces keep theirs. Update the Figma plugin.
+  family, size, line height, spacing or case. Over the style those words lost it. Where some characters differ only in their
+  spacing or line height, the other words get the style and those keep theirs. Update the Figma plugin.
 - `figma_write` puts a new centred or right-aligned text that sizes to its content exactly where its spec says when it has
   a text style or styled words (`runs`). They change its width after it is placed, which moved it. Update the Figma plugin.
 - `figma_write` keeps a centred or right-aligned text that sizes to its content where its spec says when the design is sent

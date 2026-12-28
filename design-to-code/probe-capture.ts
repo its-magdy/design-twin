@@ -45,8 +45,6 @@ export interface WalkFont {
   transform: string;
   /** a first letter's or a first line's (::first-letter, ::first-line): a rule's, no element's */
   rule?: true;
-  /** its line height is that of the lines it is on, which are higher than any of their words' */
-  raised?: true;
   /** how much of its colour shows, 0 to 1, by the opacity of the inline elements around it (absent: all) */
   opacity?: number;
   /** the lines drawn on it: its own and those of the inline elements around it, which do not inherit */
@@ -71,6 +69,8 @@ export interface WalkSpace {
   joins?: Array<[number, number]>;
   /** px beside the one line of a text that is centred or not at the left, at each end: an inline element's sides there */
   ends?: { l: number; r: number };
+  /** [character, line height px]: one on each line the page has further below the last one than any of its characters is high: a word of another font hangs lower */
+  highs?: Array<[number, number]>;
   /** from where to where its lines reach with the room at their ends, page coordinates, when that is more than their letters do: each of them is centred, or ends at the edge, with it */
   outer?: { x: number; w: number };
   /** how much more than its white space is between each word and the next on its line, px, measured between the boxes on the page and not read
@@ -86,8 +86,8 @@ export interface WalkSpace {
 export interface LineFit { w: number; next?: number;
   /** its lines: [which of the text's characters that are no white space it starts with, its width, the width at which it takes the next one's first
    *  word (0: never, or not known), without the end sides after that: Figma counts none after a line's last letter; how wide the line before it
-   *  would be with its first letter on it (0: it starts a paragraph, or a part of a word)] */
-  lines?: Array<[number, number, number, number]>;
+   *  would be with its first letter on it (0: it starts a paragraph, or a part of a word); those end sides, when there are any] */
+  lines?: Array<[number, number, number, number, number?]>;
   /** how many such characters there are */
   chars?: number;
   /** the page parts a word that would fit on a line of its own (word-break): Figma parts no such word */
@@ -763,8 +763,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     }
     if (all.slice(j).trim()) return { mixed: true, ...spaced };
 
-    const room = gapsIn(owner, written, stretches, spots, text, given, (f) => { const own = fonts[f]; return own ? { letters: own.letterSpacing, words: own.wordSpacing ?? 0, lined: own.decoration !== "" } : { letters: px(written, "letter-spacing"), words, lined: none.length > 0 }; });
-    const between = words || Object.keys(room).length ? { space: { ...(words ? { words } : {}), ...room } } : {};
+    const highs = highsOf(stretches, fonts, spots, all, text, strut, size), room = gapsIn(owner, written, stretches, spots, text, given, (f) => { const own = fonts[f]; return own ? { letters: own.letterSpacing, words: own.wordSpacing ?? 0, lined: own.decoration !== "" } : { letters: px(written, "letter-spacing"), words, lined: none.length > 0 }; });
+    const between = words || highs.length || Object.keys(room).length ? { space: { ...(words ? { words } : {}), ...room, ...(highs.length ? { highs } : {}) } } : {};
     // a font that draws only white space is the element's own: nothing of it shows but a line under it
     const drawn = (f: number): boolean => { const own = fonts[f]; return own !== undefined && shownIn.has(own); };
     lost = lost || parts.some((p) => p.font >= 0 && !drawn(p.font) && (fonts[p.font] || { decoration: "" }).decoration !== none.join(" "));
@@ -776,7 +776,6 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const f = fonts[p.font], own = f && drawn(p.font) ? { font: used.indexOf(f) } : {}, last = out.parts[out.parts.length - 1];
       if (last && last.font === own.font) last.text += p.text; else out.parts.push({ text: p.text, ...own });
     }
-    raise(stretches, fonts, all, strut, size);
     if (used.some((f) => f.size !== size || f.lineHeight !== strut)) {
       // Figma sets every part on its line's baseline, each as high as its line height, its characters in the middle: the
       // lines' box holds them all. A part moved off its line counts where it would stand on it (a font's baseline is about
@@ -807,32 +806,69 @@ export function walkCapture(input: WalkInput): WalkOutput {
     }
     return { styles: out, ...mixed, ...between };
   };
-  /** The page's lines with words of another font on them can be higher than the text's own (their middles are not at one height): Figma has a line as
-   *  high as its highest line height, so those words get the line's (but for a bigger letter, which Figma makes room for as the page does). Else what follows, and
-   *  the boxes behind the words, would be ever further off. Where no line comes after two of them nothing is 2 px off, and Figma, which puts the room over the
-   *  words and not under them, would not be nearer. */
-  const raise = (stretches: ReadonlyArray<{ end: number; node: PageNode | null; from: number; font: number; moved: boolean }>, fonts: WalkFont[], all: string, strut: number | null, size: number): void => {
-    if (strut === null || !fonts.some((f) => !f.rule && f.lineHeight !== null) || stretches.length > 200) return;
-    const range = document.createRange(), lines: Array<{ mid: number; top: number; bottom: number; fonts: Set<number> }> = [];
+  /** WalkSpace.highs. The page adds up what is over and under each line's words, whose middles are not at one height when their fonts are not one; Figma puts each
+   *  line's words as far below the last one's as the highest line height on it says (measured live). So what follows, and the boxes behind the words, would be ever
+   *  further off: a space of such a line (or a letter, where it has none) gets the page's height, and no other word moves. Only in a text with a line more
+   *  than a px and a half off without. (What a bigger letter needs is the page's own height in Figma too.) */
+  const highsOf = (stretches: ReadonlyArray<{ end: number; node: PageNode | null; from: number; font: number; moved: boolean }>, fonts: readonly WalkFont[], spots: ReadonlyArray<number>, all: string, text: string, strut: number | null, size: number): Array<[number, number]> => {
+    if (strut === null || !fonts.some((f) => f.lineHeight !== null)) return [];
+    /** `own`: the middle of the text's own letters on it; `others`: of each other font's */
+    interface Line { mid: number; own?: number; others: Map<number, number>; high: number; big: boolean; needs?: number }
+    const range = document.createRange(), lines: Line[] = [], lineOf = (mid: number): Line | undefined => lines.slice(-3).reverse().find((l) => Math.abs(mid - l.mid) < strut / 2);
     let begin = 0;
     for (const st of stretches) {
-      const v = all.slice(begin, st.end), ink = v.trimEnd(), f = fonts[st.font], lh = f ? f.lineHeight : strut;
+      const v = all.slice(begin, st.end), ink = v.trimEnd(), f = fonts[st.font];
       begin = st.end;
-      if (!st.node || !ink || st.moved || lh === null) continue;
+      if (!st.node || !ink || st.moved) continue;
       range.setStart(st.node, st.from + v.length - v.trimStart().length);
       range.setEnd(st.node, st.from + ink.length);
       for (const r of Array.from(range.getClientRects())) {
         if (!(r.width > 0 && r.height > 0)) continue;
-        // (the room over the letters is a whole number of px)
-        const top = r.top - Math.floor((lh - r.height) / 2), mid = (r.top + r.bottom) / 2, on = lines.find((l) => mid > l.top && mid < l.bottom && Math.abs(mid - l.mid) < strut / 2);
-        if (on) { on.top = Math.min(on.top, top); on.bottom = Math.max(on.bottom, top + lh); on.fonts.add(st.font); } else lines.push({ mid, top, bottom: top + lh, fonts: new Set([st.font]) });
+        const mid = (r.top + r.bottom) / 2;
+        let on = lineOf(mid);
+        if (!on) lines.push(on = { mid, others: new Map(), high: strut, big: false });
+        on.high = Math.max(on.high, f?.lineHeight ?? 0);
+        if (f && f.size > size) on.big = true;
+        if (!f) on.own ??= mid; else if (!on.others.has(st.font)) on.others.set(st.font, mid);
       }
     }
-    for (const [i, f] of fonts.entries()) {
-      const mine = lines.filter((l) => l.fonts.has(i)), high = Math.max(0, ...mine.filter((l) => l.fonts.size > 1).map((l) => l.bottom - l.top)), lh = Math.max(strut, f.lineHeight ?? 0);
-      if (!lines.some((l) => mine.filter((o) => o.mid < l.mid - 1).length >= 2)) continue;
-      if (!f.rule && f.size <= size && f.lineHeight !== null && high > lh + 0.4 && high < lh * 1.3) { f.lineHeight = r2(high); f.raised = true; }
+    // (a line of other fonts only is where the text's own letters would stand, as on a line with both)
+    const beside = new Map<number, number>();
+    for (const l of lines) if (l.own !== undefined) for (const [f, mid] of l.others) if (!beside.has(f)) beside.set(f, l.own - mid);
+    let from: number | null = null, big = false, plain = 0, down = 0, most = 0;
+    for (const l of lines) {
+      const at = l.own ?? [...l.others].flatMap(([f, mid]) => { const by = beside.get(f); return by === undefined ? [] : [mid + by]; })[0];
+      plain += l.high;
+      down += l.high;
+      big ||= l.big;
+      if (at === undefined) continue;
+      // (nor a line that turns up elsewhere, in the next column)
+      if (from === null || big || Math.abs(at - from - plain) > strut) { from = at; plain = down = 0; big = l.big; continue; }
+      most = Math.max(most, Math.abs(at - from - plain));
+      const by = at - from - down;
+      if (by >= 0.75) { l.needs = r2(l.high + by); down += by; }
     }
+    if (most <= 1.5 || !lines.some((l) => l.needs !== undefined)) return [];
+    // which character of each stands for it: a space between two words, else the last letter
+    const on = new Map<Line, number>();
+    let k = 0, line = 0;
+    for (let i = 0; i < text.length; i++) {
+      const j = spots[i] ?? -1;
+      if (j < 0) continue;
+      while ((stretches[k]?.end ?? Infinity) <= j) k++;
+      const st = stretches[k], offset = st ? st.from + j - (stretches[k - 1]?.end ?? 0) : 0;
+      if (!st?.node || st.moved) continue;
+      range.setStart(st.node, offset);
+      range.setEnd(st.node, offset + 1);
+      const r = range.getClientRects()[0];
+      if (!r || !(r.width > 0)) continue;
+      const mid = (r.top + r.bottom) / 2;
+      while (line < lines.length - 1 && Math.abs(mid - (lines[line]?.mid ?? 0)) >= strut / 2) line++;
+      const l = lines[line], had = l && on.get(l);
+      if (l?.needs === undefined || (had !== undefined && !(text[had] ?? "").trim())) continue;
+      on.set(l, i);
+    }
+    return [...on].flatMap(([l, i]): Array<[number, number]> => (l.needs === undefined ? [] : [[i, l.needs]]));
   };
   /** How wide the sides of an inline element are, on one side of its words. */
   const sidesOf = (s: PageStyle, side: "left" | "right"): number => px(s, "margin-" + side) + px(s, "padding-" + side) + px(s, `border-${side}-width`);
@@ -1642,10 +1678,12 @@ export function walkCapture(input: WalkInput): WalkOutput {
   };
   /** How the page filled the lines of `nodes` (from `start`, before `to`). `less`: each line was too narrow for this much, the
    *  words on it and the one the next line begins with; were the lines wider, that word would be on the one before. `right`:
-   *  where the last letter to the right ends (viewport): a space that hangs past the edge is not counted. Its first 400 words
-   *  are read, a layout query each (`all`: there are no more). `partly`: something else is on the first line. A line that ends
+   *  where the last letter to the right ends (viewport): a space that hangs past the edge is not counted. Its first MAX_WORDS words
+   *  are read, a layout query or two each (`all`: there are no more). `partly`: something else is on the first line. A line that ends
    *  at a break of its own, or inside a word, says nothing. `fit`: LineFit, for the lines' own widths (justified ones as wide as their
    *  words need); undefined when they are not all read. */
+  /** …of one text (a hundred thousand of them take half a second in all). A longer one gets no room line by line, which is said. */
+  const MAX_WORDS = 20000;
   const filled = (nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, partly: boolean, indent = 0): { less: number; right: number; all: boolean; fit?: LineFit } => {
     const range = document.createRange(), rtl = style.getPropertyValue("direction").trim() === "rtl";
     let on = !start, words = 0, spaced = true, ended = false, less = Infinity, right = -Infinity;
@@ -1659,6 +1697,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     // `tail`: the end sides of the inline elements that closed after its last word, `opens`: the start sides of those that opened since; `again`: the sides an element around it has on every line (`rows`: when this one started; `starts`, `front`: those before its words); `upTo`: as `before`, for these
     const spread = sideOf(style).justify, dash = /[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]/;
     let most = 0, least = Infinity, before0 = 0, sure = !/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim()), loose = 0, tail = 0, opens = 0, again = 0, rows = 0, front = 0, starts = 0, upTo: number | null = null;
+    /** what the last white space is in: a word beside it can be in another font */
+    let blankIn = style;
     const pen = spread ? document.createElement("canvas").getContext("2d") : null;
     const plain = (s: PageStyle): number => {
       if (!pen) return space;
@@ -1672,10 +1712,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
     let parts0 = 0;
     // the characters read that show, and the lines they are in; `above`: the one before this
     let chars = 0;
-    type Row = [number, number, number, number];
+    type Row = [number, number, number, number, number?];
     const list: Row[] = [];
     let row: Row | null = null, above: Row | null = null;
-    const takes = (q: Row | null, w: number, sides = 0): void => { least = Math.min(least, w + sides); if (q) q[2] = q[2] ? Math.min(q[2], w) : w; };
+    const takes = (q: Row | null, w: number, sides = 0): void => { least = Math.min(least, w + sides); if (q && (!q[2] || w < q[2])) { q[2] = w; if (sides > 0.1) q[4] = r2(sides); else if (q.length > 4) q.length = 4; } };
     const begins = (at: number, over = 0): void => { above = row; row = [at, 0, 0, over]; list.push(row); };
     const ends = (w: number): void => { most = Math.max(most, w); if (row) row[1] = Math.max(row[1], w); };
     const wordEnds = (): void => {
@@ -1696,10 +1736,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
           const at = from + (m.index || 0);
           if (/^[ \t\n\r\f]/.test(m[0])) {
             if (breaks && m[0].includes("\n")) lineEnds();
-            else if (parts) { wordEnds(); spaced = true; gap = spaces ? m[0].length : 1; }
+            else if (parts) { wordEnds(); spaced = true; gap = spaces ? m[0].length : 1; blankIn = s; }
             continue;
           }
-          if (++words > 400) return true;
+          if (++words > MAX_WORDS) return true;
           const first = chars;
           if (inked) chars += m[0].length;
           range.setStart(n, at);
@@ -1712,7 +1752,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
           if (line && !next) {
             const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
             if (spaced && between > 0) space = between / gap;
-            if (spaced && spread) loose += Math.max(0, between - tail - opens - plain(s) * gap);
+            if (spaced && spread) loose += Math.max(0, between - tail - opens - plain(blankIn) * gap);
             if (spaced) pad = 0;
             line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
           } else {
@@ -1722,10 +1762,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
               ends(wide - tail);
               // (its first letter, after the line before and the space there)
               range.setEnd(n, at + ((m[0].codePointAt(0) ?? 0) > 0xffff ? 2 : 1));
-              begins(first, spaced ? wide + (spread ? plain(s) : space) * gap + (range.getClientRects()[0]?.width ?? 0) : 0);
+              begins(first, spaced ? wide + (spread ? plain(blankIn) : space) * gap + (range.getClientRects()[0]?.width ?? 0) : 0);
               // (a word that can be parted: its first part could come up alone)
               const cut = m[0].slice(0, -1).search(dash) + 1;
-              upTo = spaced ? wide + (spread ? plain(s) : space) * gap : null;
+              upTo = spaced ? wide + (spread ? plain(blankIn) : space) * gap : null;
               if (upTo !== null && cut > 0) { range.setEnd(n, at + cut); const w = upTo + (range.getClientRects()[0]?.width ?? 0); takes(above, w + opens); upTo = null; }
               // (the start sides of what starts the line are part of it)
               loose = -opens;
@@ -1785,8 +1825,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
       return done;
     };
     const done = nodes.some((n) => read(n, style, true));
-    if (!done || words <= 400) lineEnds();
-    return { less, right, all: words <= 400, ...(flat && words <= 400 && most > 0 ? { fit: { w: r2(most), ...(sure && least < Infinity ? { next: r2(least) } : {}), ...(parts0 > 0 && parts0 < most - 0.5 ? { parted: true as const } : {}), lines: list.map(([at, w, next, over]): Row => [at, r2(w), r2(next), r2(over)]), chars } } : {}) };
+    if (!done || words <= MAX_WORDS) lineEnds();
+    return { less, right, all: words <= MAX_WORDS, ...(flat && words <= MAX_WORDS && most > 0 ? { fit: { w: r2(most), ...(sure && least < Infinity ? { next: r2(least) } : {}), ...(parts0 > 0 && parts0 < most - 0.5 ? { parted: true as const } : {}), lines: list.map(([at, w, next, over, sides]): Row => [at, r2(w), r2(next), r2(over), ...(sides ? [sides] : [])] as Row), chars } } : {}) };
   };
   /** A wrapped text's box and its room, when it is known and the page filled its lines to it (else its box as it is). `given`:
    *  the room it has beside a float (besideFloats). */

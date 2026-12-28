@@ -343,6 +343,8 @@ export const ARROW = "arrow";
 export const HANDLE = "resize handle";
 /** …the frame a capture puts round words that are no element of their own, in an auto-layout, so that they stand as on the page */
 export const WORDS = "words";
+/** …and round an item that its auto-layout does not align like the others (align-self) */
+export const ALIGNED = "aligned";
 /** expectation.wrappers, leaving out what a damaged file holds in it */
 export const wrappersOf = (e: { wrappers?: unknown }): VerifyWrapper[] => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w: unknown): w is VerifyWrapper => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 /** The spec fields compared one-to-one against a measured style of the same name. */

@@ -643,6 +643,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         if (item.whole) {
           shownWords = wordsOf(all, el);
           styles.parts = all.flatMap((p) => (p.n !== null && (p.n.nodeValue || "").trim() ? [partOf(p.by, p.n.nodeValue || "")] : []));
+          if (!all.some((p) => p.by === el && p.n !== null && (p.n.nodeValue || "").trim())) styles.ownPart = partOf(el, "");
         }
         let left = Infinity, right = -Infinity, words = "";
         /** the pieces the text's left and right edges are in: whose font its side bearings are read in */

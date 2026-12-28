@@ -92,6 +92,9 @@ const cases: Record<string, Case> = {
     `<p><span style="opacity:.6">All of it is faded</span></p><p><span style="visibility:hidden">Not</span> shown at first</p><p style="width:120px;hyphens:manual">Some extra&shy;ordinary words</p><p style="text-align:center"><a href="#a" style="padding:0 12px">Terms</a><a href="#b" style="padding:0 12px">Privacy</a></p>` },
   // text that just fills its box, its row or its cell: in a frame of its item's size
   tight: { css: "p{margin:0}.t{width:min-content}.r{display:flex;flex-wrap:wrap;gap:8px;width:max-content}", body: `<div class="t" style="display:flex;flex-direction:column;gap:8px"><p>Paragraphs so incomprehensible that go on</p><p style="text-align:center">Centred so incomprehensible that go on</p></div><div class="r"><span>First one</span><span>Second one</span><b>Last one</b></div><div style="display:grid;grid-template-columns:repeat(2,max-content);gap:8px;width:max-content"><span>Cell<br>lines</span><span>Wider cell</span><span>Other</span><span>More</span></div><div class="t" style="display:flex;gap:8px;text-align:right">${ICON}Anonymous words</div>` },
+  // words all in inline elements, one of them styled as the text itself is; items their row or column does not align like the others
+  labels: { body: `<p><b>Total</b> <span style="margin-left:8px">$20</span></p><p><a href="#a">Home</a><span style="margin:0 8px">/</span><a href="#b">Docs</a></p><p><s style="color:#6b7280">$30</s> <span style="padding-left:6px">$20</span></p>` },
+  aligned: { css: ".a{display:flex;gap:8px}.a>*{margin:0}.w{padding:4px 8px;background:#dbeafe}", body: `<div class="a" style="flex-direction:column;align-items:flex-start"><span>First of them</span><span style="align-self:center">Centred one</span><p class="w" style="align-self:flex-end">In a box</p></div><div class="a" style="height:80px;align-items:flex-start"><span>First</span><span style="align-self:center">Middle one</span><p class="w" style="align-self:flex-end">Low one</p></div>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
@@ -102,6 +105,11 @@ const pages: Record<string, string> = Object.fromEntries(Object.entries(cases).m
 const now = (name: string, a: string, b: string): string => { const t = pages[name] ?? ""; if (!t.includes(a)) throw new Error(`no '${a}' in ${name}`); return t.replace(a, b); };
 pages["divided-now"] = now("divided", "Words beside a block", "Other words <i>here</i>");
 pages["chips-now"] = now("chips", "background:#f3f4f6;padding:2px", "background:#bbf7d0;padding:2px");
+pages["labels-now"] = now("labels", "<b>Total</b>", "<i>Total</i>");
+pages["labels-sep"] = now("labels", '<span style="margin:0 8px">/', '<span style="margin:0 8px;color:#1d4ed8">/');
+pages["aligned-right"] = now("aligned", 'center">Centred one', 'flex-end">Centred one');
+pages["aligned-top"] = now("aligned", 'center">Middle one', 'flex-start">Middle one');
+pages["aligned-box"] = now("aligned", 'flex-end">Low one', 'center">Low one');
 pages["sides-now"] = now("sides", "opacity:.6", "opacity:.9");
 pages["sides-less"] = now("sides", 'class="k">Newest', 'style="background:#dbeafe">Newest');
 pages["divided-less"] = now("divided", "and <b>words</b> after it", "");
@@ -129,7 +137,7 @@ type RunFont = NonNullable<NonNullable<TreeNodeSpec["runs"]>[number]["font"]>;
 /** a font as the export states one */
 function fontOf(f: TreeNodeSpec["font"] | RunFont): NonNullable<IrNode["font"]> {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(f ?? {})) if (/^(family|weight|size|color|align|case|decoration|lineHeight|letterSpacing)$/.test(k) && v !== undefined) out[k] = v;
+  for (const [k, v] of Object.entries(f ?? {})) if (/^(family|weight|size|color|align|case|decoration|lineHeight|letterSpacing)$/.test(k) && v !== undefined && v !== "none") out[k] = v;
   return out;
 }
 /** the export Figma gives of the written screen: ids in order, a placed layer's box in page space */
@@ -311,6 +319,12 @@ async function e2e(): Promise<void> {
     ["words the page makes more see-through round all of a text", "sides", "sides-now", undefined, /^color/, "All of it is faded"],
     ["the padding that keeps a word off the edge, gone from the page", "sides", "sides-less", undefined, /^(x |padding|width|x$)/],
     ["a character that does not show, its room gone", "sides", "sides", (a) => { const n = starts(a, "Some words before"); if (n.runs) n.runs = n.runs.filter((r) => r.text !== "\u2060"); n.text = (n.text ?? "").replace("\u2060", ""); if (n.renderBox) n.renderBox.w -= 12; }, /^width/],
+    ["the first word's own look, changed", "labels", "labels-now", undefined, /^(font-weight|italic)/, "Total $20"],
+    ["a word between two links that is the text's own, in their colour now", "labels", "labels-sep", undefined, /^color/],
+    ["an item in the middle of its column, at its end now", "aligned", "aligned-right", undefined, /^x /, "Centred one"],
+    ["an item in the middle of its row, at its top now", "aligned", "aligned-top", undefined, /^y /, "Middle one"],
+    ["a box at the end of its row, in the middle now", "aligned", "aligned-box", undefined, /^y /],
+    ["a frame that aligns its item, aligned otherwise in the file", "aligned", "aligned", (a) => { const n = a.find((x) => x.name === "aligned"); if (n?.layout) n.layout.alignItems = "flex-end"; }, /^x /, "Centred one"],
     ["a hyphen the page draws, gone", "sides", "sides", (a) => { const n = a.find((x) => x.text?.endsWith("-")); if (n) n.text = (n.text ?? "").slice(0, -1); }, /^text$/],
     ["a text that fills its item, of other words", "tight", "tight", (a) => { text(a, "Second one").text = "Second two"; }, /^text$/, "Second two"],
     ["…its item too wide", "tight", "tight", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "Second one")); if (n?.box) n.box.w += 12; }, /^width$/],

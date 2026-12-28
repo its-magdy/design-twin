@@ -1381,11 +1381,11 @@ function walkCapture(input) {
       else parts.push({ text: c, font });
     }
     if (all.slice(j).trim()) return { mixed: true, ...spaced };
-    const room = gapsIn(owner, written, stretches, spots, text, given, (f) => {
+    const highs = highsOf(stretches, fonts, spots, all, text, strut, size2), room = gapsIn(owner, written, stretches, spots, text, given, (f) => {
       const own2 = fonts[f];
       return own2 ? { letters: own2.letterSpacing, words: own2.wordSpacing ?? 0, lined: own2.decoration !== "" } : { letters: px(written, "letter-spacing"), words, lined: none.length > 0 };
     });
-    const between = words || Object.keys(room).length ? { space: { ...words ? { words } : {}, ...room } } : {};
+    const between = words || highs.length || Object.keys(room).length ? { space: { ...words ? { words } : {}, ...room, ...highs.length ? { highs } : {} } } : {};
     const drawn = (f) => {
       const own2 = fonts[f];
       return own2 !== void 0 && shownIn2.has(own2);
@@ -1400,7 +1400,6 @@ function walkCapture(input) {
       if (last && last.font === own2.font) last.text += p.text;
       else out.parts.push({ text: p.text, ...own2 });
     }
-    raise(stretches, fonts, all, strut, size2);
     if (used.some((f) => f.size !== size2 || f.lineHeight !== strut)) {
       const range = document.createRange();
       const boxes = [];
@@ -1427,34 +1426,74 @@ function walkCapture(input) {
     }
     return { styles: out, ...mixed, ...between };
   };
-  const raise = (stretches, fonts, all, strut, size2) => {
-    if (strut === null || !fonts.some((f) => !f.rule && f.lineHeight !== null) || stretches.length > 200) return;
-    const range = document.createRange(), lines = [];
+  const highsOf = (stretches, fonts, spots, all, text, strut, size2) => {
+    if (strut === null || !fonts.some((f) => f.lineHeight !== null)) return [];
+    const range = document.createRange(), lines = [], lineOf = (mid) => lines.slice(-3).reverse().find((l) => Math.abs(mid - l.mid) < strut / 2);
     let begin = 0;
     for (const st of stretches) {
-      const v = all.slice(begin, st.end), ink = v.trimEnd(), f = fonts[st.font], lh = f ? f.lineHeight : strut;
+      const v = all.slice(begin, st.end), ink = v.trimEnd(), f = fonts[st.font];
       begin = st.end;
-      if (!st.node || !ink || st.moved || lh === null) continue;
+      if (!st.node || !ink || st.moved) continue;
       range.setStart(st.node, st.from + v.length - v.trimStart().length);
       range.setEnd(st.node, st.from + ink.length);
       for (const r of Array.from(range.getClientRects())) {
         if (!(r.width > 0 && r.height > 0)) continue;
-        const top = r.top - Math.floor((lh - r.height) / 2), mid = (r.top + r.bottom) / 2, on = lines.find((l) => mid > l.top && mid < l.bottom && Math.abs(mid - l.mid) < strut / 2);
-        if (on) {
-          on.top = Math.min(on.top, top);
-          on.bottom = Math.max(on.bottom, top + lh);
-          on.fonts.add(st.font);
-        } else lines.push({ mid, top, bottom: top + lh, fonts: /* @__PURE__ */ new Set([st.font]) });
+        const mid = (r.top + r.bottom) / 2;
+        let on2 = lineOf(mid);
+        if (!on2) lines.push(on2 = { mid, others: /* @__PURE__ */ new Map(), high: strut, big: false });
+        on2.high = Math.max(on2.high, f?.lineHeight ?? 0);
+        if (f && f.size > size2) on2.big = true;
+        if (!f) on2.own ??= mid;
+        else if (!on2.others.has(st.font)) on2.others.set(st.font, mid);
       }
     }
-    for (const [i, f] of fonts.entries()) {
-      const mine = lines.filter((l) => l.fonts.has(i)), high = Math.max(0, ...mine.filter((l) => l.fonts.size > 1).map((l) => l.bottom - l.top)), lh = Math.max(strut, f.lineHeight ?? 0);
-      if (!lines.some((l) => mine.filter((o) => o.mid < l.mid - 1).length >= 2)) continue;
-      if (!f.rule && f.size <= size2 && f.lineHeight !== null && high > lh + 0.4 && high < lh * 1.3) {
-        f.lineHeight = r23(high);
-        f.raised = true;
+    const beside = /* @__PURE__ */ new Map();
+    for (const l of lines) if (l.own !== void 0) {
+      for (const [f, mid] of l.others) if (!beside.has(f)) beside.set(f, l.own - mid);
+    }
+    let from = null, big = false, plain = 0, down = 0, most = 0;
+    for (const l of lines) {
+      const at2 = l.own ?? [...l.others].flatMap(([f, mid]) => {
+        const by2 = beside.get(f);
+        return by2 === void 0 ? [] : [mid + by2];
+      })[0];
+      plain += l.high;
+      down += l.high;
+      big ||= l.big;
+      if (at2 === void 0) continue;
+      if (from === null || big || Math.abs(at2 - from - plain) > strut) {
+        from = at2;
+        plain = down = 0;
+        big = l.big;
+        continue;
+      }
+      most = Math.max(most, Math.abs(at2 - from - plain));
+      const by = at2 - from - down;
+      if (by >= 0.75) {
+        l.needs = r23(l.high + by);
+        down += by;
       }
     }
+    if (most <= 1.5 || !lines.some((l) => l.needs !== void 0)) return [];
+    const on = /* @__PURE__ */ new Map();
+    let k = 0, line = 0;
+    for (let i = 0; i < text.length; i++) {
+      const j = spots[i] ?? -1;
+      if (j < 0) continue;
+      while ((stretches[k]?.end ?? Infinity) <= j) k++;
+      const st = stretches[k], offset = st ? st.from + j - (stretches[k - 1]?.end ?? 0) : 0;
+      if (!st?.node || st.moved) continue;
+      range.setStart(st.node, offset);
+      range.setEnd(st.node, offset + 1);
+      const r = range.getClientRects()[0];
+      if (!r || !(r.width > 0)) continue;
+      const mid = (r.top + r.bottom) / 2;
+      while (line < lines.length - 1 && Math.abs(mid - (lines[line]?.mid ?? 0)) >= strut / 2) line++;
+      const l = lines[line], had = l && on.get(l);
+      if (l?.needs === void 0 || had !== void 0 && !(text[had] ?? "").trim()) continue;
+      on.set(l, i);
+    }
+    return [...on].flatMap(([l, i]) => l.needs === void 0 ? [] : [[i, l.needs]]);
   };
   const sidesOf = (s, side) => px(s, "margin-" + side) + px(s, "padding-" + side) + px(s, `border-${side}-width`);
   const gapsIn = (owner, style, stretches, spots, text, given, spacing) => {
@@ -2355,6 +2394,7 @@ function walkCapture(input) {
     nodes.some((n) => read(n, style));
     return { starts, back };
   };
+  const MAX_WORDS = 2e4;
   const filled = (nodes, style, start, to, partly, indent2 = 0) => {
     const range = document.createRange(), rtl = style.getPropertyValue("direction").trim() === "rtl";
     let on = !start, words = 0, spaced = true, ended = false, less = Infinity, right = -Infinity;
@@ -2363,6 +2403,7 @@ function walkCapture(input) {
     let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3, gap = 1;
     const spread = sideOf(style).justify, dash = /[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]/;
     let most = 0, least = Infinity, before0 = 0, sure = !/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim()), loose = 0, tail = 0, opens = 0, again = 0, rows = 0, front = 0, starts = 0, upTo = null;
+    let blankIn = style;
     const pen = spread ? document.createElement("canvas").getContext("2d") : null;
     const plain = (s) => {
       if (!pen) return space;
@@ -2378,7 +2419,11 @@ function walkCapture(input) {
     let row = null, above = null;
     const takes = (q, w, sides2 = 0) => {
       least = Math.min(least, w + sides2);
-      if (q) q[2] = q[2] ? Math.min(q[2], w) : w;
+      if (q && (!q[2] || w < q[2])) {
+        q[2] = w;
+        if (sides2 > 0.1) q[4] = r23(sides2);
+        else if (q.length > 4) q.length = 4;
+      }
     };
     const begins = (at2, over = 0) => {
       above = row;
@@ -2417,10 +2462,11 @@ function walkCapture(input) {
               wordEnds();
               spaced = true;
               gap = spaces ? m[0].length : 1;
+              blankIn = s;
             }
             continue;
           }
-          if (++words > 400) return true;
+          if (++words > MAX_WORDS) return true;
           const first = chars;
           if (inked) chars += m[0].length;
           range.setStart(n, at2);
@@ -2432,7 +2478,7 @@ function walkCapture(input) {
           if (line && !next) {
             const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
             if (spaced && between > 0) space = between / gap;
-            if (spaced && spread) loose += Math.max(0, between - tail - opens - plain(s) * gap);
+            if (spaced && spread) loose += Math.max(0, between - tail - opens - plain(blankIn) * gap);
             if (spaced) pad = 0;
             line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
           } else {
@@ -2441,9 +2487,9 @@ function walkCapture(input) {
               const wide = widthOf(line) + tail;
               ends(wide - tail);
               range.setEnd(n, at2 + ((m[0].codePointAt(0) ?? 0) > 65535 ? 2 : 1));
-              begins(first, spaced ? wide + (spread ? plain(s) : space) * gap + (range.getClientRects()[0]?.width ?? 0) : 0);
+              begins(first, spaced ? wide + (spread ? plain(blankIn) : space) * gap + (range.getClientRects()[0]?.width ?? 0) : 0);
               const cut = m[0].slice(0, -1).search(dash) + 1;
-              upTo = spaced ? wide + (spread ? plain(s) : space) * gap : null;
+              upTo = spaced ? wide + (spread ? plain(blankIn) : space) * gap : null;
               if (upTo !== null && cut > 0) {
                 range.setEnd(n, at2 + cut);
                 const w = upTo + (range.getClientRects()[0]?.width ?? 0);
@@ -2517,8 +2563,8 @@ function walkCapture(input) {
       return done2;
     };
     const done = nodes.some((n) => read(n, style, true));
-    if (!done || words <= 400) lineEnds();
-    return { less, right, all: words <= 400, ...flat && words <= 400 && most > 0 ? { fit: { w: r23(most), ...sure && least < Infinity ? { next: r23(least) } : {}, ...parts0 > 0 && parts0 < most - 0.5 ? { parted: true } : {}, lines: list.map(([at2, w, next, over]) => [at2, r23(w), r23(next), r23(over)]), chars } } : {} };
+    if (!done || words <= MAX_WORDS) lineEnds();
+    return { less, right, all: words <= MAX_WORDS, ...flat && words <= MAX_WORDS && most > 0 ? { fit: { w: r23(most), ...sure && least < Infinity ? { next: r23(least) } : {}, ...parts0 > 0 && parts0 < most - 0.5 ? { parted: true } : {}, lines: list.map(([at2, w, next, over, sides2]) => [at2, r23(w), r23(next), r23(over), ...sides2 ? [sides2] : []]), chars } } : {} };
   };
   const roomed = (e, nodes, style, start, to, rect, before, given, indent2 = 0) => {
     const lines = filled(nodes, style, start, to, before !== null, indent2);
@@ -3763,7 +3809,7 @@ var JOINER = "\u2060";
 var unjoined = (text) => text.includes(JOINER) ? text.replaceAll(JOINER, "") : text;
 var withHyphen = (text) => text.replace(/\u00ad?$/, "-");
 function spacedParts(parts, space, own2, plain = false, tuned) {
-  const gaps = new Map(space?.gaps ?? []), joins = new Map(space?.joins ?? []), out = [];
+  const highs = new Map(space?.highs ?? []), gaps = new Map(space?.gaps ?? []), joins = new Map(space?.joins ?? []), out = [];
   let at2 = 0, k = 0, until = parts[0]?.text.length ?? 0, last = null;
   const add = (ch, font, more) => {
     const had = out[out.length - 1], f = font ?? own2;
@@ -3792,7 +3838,12 @@ function spacedParts(parts, space, own2, plain = false, tuned) {
     if (by !== void 0 && ch !== "\n") joined(by, font);
     let gap = 0;
     for (const end2 = at2 + ch.length; at2 < end2; at2++) gap += (gaps.get(at2) ?? 0) + (tuned?.get(at2) ?? 0);
-    add(by === 0 && ch !== "\n" ? JOINER + ch : ch, font, r2(gap + (words && SPACE.test(ch) ? words : 0)));
+    const high = highs.get(at2 - ch.length);
+    if (high !== void 0) {
+      const f = { ...font ?? own2, lineHeight: high }, more = r2(gap + (words && SPACE.test(ch) ? words : 0));
+      out.push({ text: by === 0 && ch !== "\n" ? JOINER + ch : ch, font: more ? { ...f, letterSpacing: r2((f.letterSpacing ?? 0) + more) } : f });
+      last = null;
+    } else add(by === 0 && ch !== "\n" ? JOINER + ch : ch, font, r2(gap + (words && SPACE.test(ch) ? words : 0)));
   }
   const end = joins.get(at2), final = out[out.length - 1];
   if (end !== void 0) {
@@ -4066,6 +4117,7 @@ function measureElements(input) {
         if (item.whole) {
           shownWords = wordsOf(all, el);
           styles.parts = all.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [partOf(p.by, p.n.nodeValue || "")] : []);
+          if (!all.some((p) => p.by === el && p.n !== null && (p.n.nodeValue || "").trim())) styles.ownPart = partOf(el, "");
         }
         let left = Infinity, right = -Infinity, words = "";
         let first = null, last = null;
@@ -5231,6 +5283,7 @@ var SHAPES = PROPERTIES.flatMap((p) => p.shapes.map((s) => ({ p, s })));
 var ARROW = "arrow";
 var HANDLE = "resize handle";
 var WORDS = "words";
+var ALIGNED = "aligned";
 var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
 var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
   key: s.spec,
@@ -8040,10 +8093,12 @@ var SAMPLES = 3;
 var r22 = (n) => Math.round(n * 100) / 100;
 var extra = (w) => 0.4 + 15e-4 * w;
 var SHORT = 0.3;
+var LEEWAY = (w) => 1 + extra(w);
 var SPARE = 0.25;
 var SPARE_TIGHT = 0.5;
 var RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 var CARRIES = /[ \u00a0\-\u2010\u2013/]/;
+var PARTS = /^[\s\u00ad\u200b\-\u2010-\u2014]|[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\uffef]|\p{Extended_Pictographic}/u;
 var LEAST = 0.01;
 var near = (a, b, tol = 1) => Math.abs(a - b) <= tol;
 var sameBox = (a, b) => near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
@@ -8197,6 +8252,11 @@ function specOf(doc, extras) {
   const fontsOf = (t, at2, indents = [], tuned) => {
     const styled = t.runs && t.runs.length <= MAX_TEXT_RUNS ? t.runs : [{ text: t.text }];
     let parts = spacedParts(styled, t.space, t.font, false, tuned);
+    if (tuned?.size && parts.length + 2 * indents.length > MAX_TEXT_RUNS) {
+      const bare = spacedParts(styled, t.space, t.font).length + 2 * indents.length, some = new Map([...tuned].sort((a, b) => a[0] - b[0]).slice(0, Math.max(0, Math.floor((MAX_TEXT_RUNS - bare) / 2))));
+      approx("tight-text", at2);
+      parts = spacedParts(styled, t.space, t.font, false, some);
+    }
     if (parts.length + 2 * indents.length > MAX_TEXT_RUNS) {
       approx("word-spacing", at2);
       parts = spacedParts(styled, t.space?.gaps && styled.length + 2 * (t.space.gaps.length + indents.length) < MAX_TEXT_RUNS ? { gaps: t.space.gaps } : void 0, { ...t.font, wordSpacing: 0 }, true);
@@ -8251,10 +8311,11 @@ function specOf(doc, extras) {
     if (t.lines < 2 || t.unwrapped || t.cut !== void 0 || t.control) return 0;
     const most = (t.fit && alignOf(t.font) === "justified" ? t.fit.w : Math.max(t.fit?.w ?? 0, t.rect.w)) + Math.max(0, -t.font.letterSpacing), next = t.fit?.next;
     if (next !== void 0) return next <= most || w > next + 0.5 ? 0 : Math.max(0, Math.min(most + extra(most), (most + next) / 2) - w);
-    return near(w, t.rect.w) ? Math.max(0, t.rect.w - w) + (w - t.rect.w > 0.02 ? SPARE : SPARE_TIGHT) : 0;
+    return spareFor(t, w);
   };
+  const spareFor = (t, w) => t.lines > 1 && !t.unwrapped && near(w, t.rect.w) ? Math.max(0, t.rect.w - w) + (w - t.rect.w > 0.02 ? SPARE : SPARE_TIGHT) : 0;
   const fitted = (t, w, indents, off) => {
-    const tuned = /* @__PURE__ */ new Map(), ink = [];
+    const tuned = /* @__PURE__ */ new Map(), ends = [], ink = [];
     if (t.cut !== void 0 || t.control || t.unwrapped && t.lines > 1) return { tuned };
     for (let i = 0; i < t.text.length; i++) if (!/[ \t\n\r\f]/.test(t.text[i] ?? "")) ink.push(i);
     const known = t.lines > 1 ? t.fit?.lines : [[0, t.rect.w + (indents[0]?.[0] === 0 ? indents[0][1] : 0), 0, 0]];
@@ -8266,39 +8327,62 @@ function specOf(doc, extras) {
       const f = own2.find((o) => o.end > i)?.font;
       return letters(i) + (gaps.get(i) ?? 0) + (/[ \u00a0]/.test(t.text[i] ?? "") ? (f ? f.wordSpacing : t.space?.words ?? t.font.wordSpacing) ?? 0 : 0);
     };
-    known.forEach(([n, wide2, takes, over], k) => {
+    const lead = t.lines > 1 && !t.space?.indent ? t.space?.indents?.find(([i]) => i === 0)?.[1] ?? 0 : 0;
+    let low = -Infinity;
+    known.forEach(([n, wide0, takes0, over, sides2 = 0], k) => {
+      if (said) return;
+      const wide2 = wide0 + (k ? 0 : lead), takes = takes0 && takes0 + (k ? 0 : lead);
       const begin = ink[n], z = known[k + 1], last = ink[(z ? z[0] : ink.length) - 1];
       if (begin === void 0 || last === void 0) return;
+      const start = begin > 0 && !PARTS.test((t.text[begin - 1] ?? "") + (t.text[begin] ?? "")) ? t.text.slice(0, begin).search(/[^\s\u00ad\u200b\-\u2010-\u2014]*$/) : begin;
+      if (start < begin) {
+        const first2 = known.find(([i]) => ink[i] === start);
+        if (t.text.slice(start, begin).includes("/") || first2 && first2[3] > 0 && first2[3] - off <= w) said = true;
+      }
       const need = wide2 - off - letters(last), next = takes ? takes - off - letters(last) : 0, before = begin > 0 ? t.text[begin - 1] ?? "" : "";
-      if (need > w + 1) return;
+      if (need > w + 1) {
+        said = true;
+        return;
+      }
       const more = next > need ? Math.min(extra(need), (next - need) / 2) : extra(need);
       const join = joins.get(begin) ?? 0, room = CARRIES.test(before) && over > 0 ? w - (over - off) - join : null, had = tuned.get(begin - 1) ?? 0;
       const tried = (by) => {
         const count2 = room === null ? 0 : by <= room ? after(begin - 1) + by - letters(begin) : -join;
         return { much: need + count2 + more - w, less: next > need ? w + SHORT - next - count2 : 0 };
       };
+      const floor = low, leaves = (by, inner = 0) => {
+        low = next > need ? tried(by).less + inner : -Infinity;
+      };
+      leaves(had);
       const right = (by) => {
         const q = tried(by);
         return q.much <= 0.01 && q.less <= 0.01;
       };
-      if (right(had) && (room === null || Math.abs(had - room) > 0.3)) return;
+      if (right(had) && (room === null || had > room + 0.3 || had < room - extra(need))) return;
       if (room !== null) {
         const zero = tried(Math.min(had, room)), most = Math.min(had, room) - Math.max(0, zero.much), least = Math.min(had, room) + Math.max(0, zero.less), by = zero.less > 0.01 ? least : most;
-        for (const one of [r22(Math.min(by, room - 0.3)), r22(room + 0.3)]) if (right(one) && one > -1.5 - 4e-3 * need - Math.max(0, after(begin - 1) - letters(begin)) && one < 12) {
+        for (const one of [r22(Math.min(by, room - extra(need))), r22(room + 0.3)]) if (right(one) && one >= floor - 0.01 && one >= -LEEWAY(need) - Math.max(0, after(begin - 1) - letters(begin)) && one <= LEEWAY(need)) {
           if (Math.abs(one) > 0.01) tuned.set(begin - 1, one);
+          leaves(one);
           return;
         }
       }
       const { much, less } = tried(had);
       if (less > 0.01) {
-        const after0 = z ? (ink[z[0]] ?? 0) - 1 : -1;
-        if (after0 > last && CARRIES.test(t.text[after0] ?? "")) tuned.set(after0, r22(less));
+        const after0 = z ? (ink[z[0]] ?? 0) - 1 : -1, word = /^[^ \t\n\r\f]+/.exec(t.text.slice(after0 + 1))?.[0] ?? "", end = after0 + word.length;
+        const counts = z && sides2 > 0.1 && !CARRIES.test(word.slice(0, -1)) ? sides2 : 0, rest = less - counts;
+        low -= counts;
+        if (counts && !gaps.has(end)) tuned.set(end, r22(counts));
+        if (counts && !joins.has(end + 1)) ends.push(end + 1);
+        if (rest <= 0.01) {
+        } else if (rest <= LEEWAY(need) && after0 > last && CARRIES.test(t.text[after0] ?? "")) tuned.set(after0, r22(rest));
         else said = true;
       }
       if (much <= 0.01) return;
       const chars = charsOf(t.text.slice(begin, last + 1)), space = t.text.slice(begin, last).search(/[ \u00a0]/);
-      if (much > 1 + extra(need)) said = true;
-      if (space >= 0 && much <= 1) tuned.set(begin + space, r22(-much));
+      low += much;
+      if (much > LEEWAY(need)) said = true;
+      else if (space >= 0 && much <= 1) tuned.set(begin + space, r22(-much));
       else if (chars.length > 1) {
         const each = -Math.ceil(much / (chars.length - 1) * 100) / 100;
         let i = begin;
@@ -8308,7 +8392,7 @@ function specOf(doc, extras) {
         }
       } else said = true;
     });
-    return { tuned, ...said ? { said: true } : {} };
+    return { tuned, ...said ? { said } : {}, ...ends.length ? { ends } : {} };
   };
   const fills = (t, w) => spareIn(t, w) > 0;
   const lastSpacing = (t, always = false) => {
@@ -8419,21 +8503,25 @@ function specOf(doc, extras) {
     if (t.hyphen) approx("hyphen", at2);
     if (t.space?.lost) approx("inline-gap", at2);
     if (!t.control && t.text.split("\n").some((q) => {
-      const first2 = /\p{L}/u.exec(q)?.[0];
-      return first2 !== void 0 && RTL.test(first2) !== (t.font.direction === "rtl") && RTL.test(q) && /[A-Za-z\u00c0-\u024f\u0370-\u052f]/.test(q);
+      const first3 = /\p{L}/u.exec(q)?.[0];
+      return first3 !== void 0 && RTL.test(first3) !== (t.font.direction === "rtl") && RTL.test(q) && /[A-Za-z\u00c0-\u024f\u0370-\u052f]/.test(q);
     })) approx("text-direction", at2);
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0, side = alignOf(t.font);
     const tight = t.unwrapped === true && near(box.w, t.rect.w, Math.max(1, extra(t.rect.w)));
     const [before, after] = single ? endsOf(t, false) : [0, 0];
     const placed = !inFlex && single && !fill && (/^\s/.test(t.text) || before + after > 0.1);
-    const free = t.cut === void 0 && !t.control, hug = free && (tight || single && !fill && (own2 || placed || !aligned(t.font) || box.w <= t.rect.w + Math.max(1, extra(t.rect.w))));
+    const word = inFlex && fill && single && !/[\s\u00ad\u200b\-\u2010-\u2014/\u2e80-\uffef]/.test(t.text) && box.w <= t.rect.w + extra(t.rect.w) && box.w >= t.rect.w - 1;
+    const free = t.cut === void 0 && !t.control, hug = free && (tight || word || single && !fill && (own2 || placed || !aligned(t.font) || box.w <= t.rect.w + Math.max(1, extra(t.rect.w))));
     const x0 = hug && !inFlex ? t.rect.x : box.x, from = t.space?.from ?? (hug && !inFlex && single ? t.rect.x - (t.space?.indent ?? 0) : x0), rtl = t.font.direction === "rtl", off = side === "center" || rtl ? 0 : x0 - from;
     const indents = t.control ? [] : [...t.space?.indent ? [[0, t.space.indent]] : [], ...t.space?.indents ?? []].flatMap(([i, by]) => by - off > 0.1 ? [[i, by - off]] : []);
-    const spare = inFlex || hug ? 0 : spareIn(t, box.w), long = inFlex && !hug && free && (single || !t.unwrapped) && Math.max(t.fit?.w ?? 0, t.lines > 1 ? 0 : t.rect.w) > box.w + 1;
-    const w = hug ? t.rect.w + (side === "left" && indents.length ? Math.max(0, t.rect.x - x0) : 0) : long ? Math.max(t.fit?.w ?? 0, t.rect.w) + extra(t.rect.w) : box.w + spare;
-    const fit = hug || !free ? { tuned: void 0 } : fitted(t, w - (inFlex ? before + after : 0), indents, side === "left" && !rtl && t.lines > 1 ? Math.max(0, off) : 0);
-    if ("said" in fit && fit.said && inFlex || long && !single && side !== "left" || free && t.fit?.parted) approx("tight-text", at2);
-    const joins = off > 0 && side === "left" && !rtl ? t.space?.joins?.flatMap(([i, by]) => by - off > 0.1 ? [[i, by - off]] : []) : void 0;
+    const over = (inFlex || side === "left") && !hug && free && (single || !t.unwrapped) && Math.max(t.fit?.w ?? 0, t.lines > 1 ? 0 : t.rect.w) > box.w + 1;
+    const as0 = hug ? t.rect.w + (side === "left" && indents.length ? Math.max(0, t.rect.x - x0) : 0) : over ? Math.max(t.fit?.w ?? 0, t.rect.w) + extra(t.rect.w) : box.w + (inFlex ? 0 : spareIn(t, box.w));
+    const fitIn = (w2) => hug || !free ? {} : fitted(t, w2 - (inFlex ? before + after : 0), indents, side === "left" && !rtl && t.lines > 1 ? Math.max(0, off) : 0);
+    const first2 = fitIn(as0), w = first2.said ? box.w + (inFlex ? 0 : spareFor(t, box.w)) : as0, fit = first2.said && w !== as0 ? { ...fitIn(w), said: true } : first2;
+    const spare = inFlex || hug ? 0 : w - box.w, long = over && !fit.said;
+    if (fit.said || long && !single && side !== "left" || free && t.fit?.parted) approx("tight-text", at2);
+    const from0 = off > 0 && side === "left" && !rtl ? t.space?.joins?.flatMap(([i, by]) => by - off > 0.1 ? [[i, by - off]] : []) : void 0;
+    const joins = fit.ends ? [...from0 ?? t.space?.joins ?? [], ...fit.ends.map((i) => [i, 0])] : from0;
     const { text, ...styled } = fontsOf(joins ? { ...t, space: { ...t.space, joins } } : t, at2, indents, fit.tuned), n = { text, ...styled };
     if (long) wide.add(n);
     if (t.control) {
@@ -8690,25 +8778,43 @@ function specOf(doc, extras) {
     const want = map(self), base = map(flex.align);
     if (want === "stretch") {
       const full = row ? near(src.rect.h, cb.h) : near(src.rect.w, cb.w);
-      return full && !(isText && row) ? "stretch" : void 0;
+      return full && !(isText && row) ? "stretch" : base === "min" || base === "stretch" ? void 0 : "min";
     }
     return want !== base && !(base === "stretch" && want === "min") ? want : void 0;
   };
+  const across = /* @__PURE__ */ new Map();
   const place = (n, src, parent, isText) => {
     const abs = outOfFlow(src);
     if (!parent.flex || abs) {
       if (parent.flex && abs) n.absolute = true;
       if (n.x === void 0) n.x = r22(src.rect.x - parent.el.rect.x);
       if (n.y === void 0) n.y = r22(src.rect.y - parent.el.rect.y);
-      return;
+      return n;
     }
     delete n.x;
     delete n.y;
-    if (!isEl(src)) return;
+    if (!isEl(src)) return n;
     const hugs = isText && (n.autoResize === "width_and_height" || n.widthMode === "hug" || wide.has(n));
     if (src.flexGrow > 0 && parent.flex.grow && !(hugs && parent.flex.dir === "row")) n.grow = 1;
     const a = selfAlign(src, parent.flex, contentBox(parent.el), isText);
-    if (a && !(hugs && a === "stretch")) n.alignSelf = a;
+    if (a === "stretch" && !hugs) n.alignSelf = a;
+    if (!a || a === "stretch") return n;
+    if (!given(true, "align " + src.path, 1)) {
+      approx("align-self", src.path);
+      return n;
+    }
+    const row = parent.flex.dir === "row", line = across.get(src) ?? (row ? { at: src.rect.y, size: src.rect.h } : { at: src.rect.x, size: src.rect.w }), box = n.box ?? { w: src.rect.w, h: src.rect.h };
+    stats.frames++;
+    const out = {
+      name: ALIGNED,
+      box: row ? { w: box.w, h: r22(Math.max(LEAST, line.size)) } : { w: r22(Math.max(LEAST, line.size)), h: box.h },
+      layout: { display: "flex", flexDirection: parent.flex.dir, ...a === "min" ? {} : { alignItems: a === "center" ? "center" : "flex-end" } },
+      ...n.grow ? { grow: 1 } : row ? { widthMode: "hug" } : { heightMode: "hug" },
+      alignSelf: "stretch",
+      children: [n]
+    };
+    ALIGNED_AT.set(out, row ? { y: r22(line.at - parent.el.rect.y) } : { x: r22(line.at - parent.el.rect.x) });
+    return out;
   };
   const collapsed = (outer) => {
     let el = outer;
@@ -8743,10 +8849,10 @@ function specOf(doc, extras) {
     const align = t.lines > 1 && t.cut === void 0 ? alignOf(t.font) : null;
     const off = align === null ? 0 : align === "center" ? lines.x + lines.w / 2 - box.x - box.w / 2 : align === "right" ? lines.x + lines.w - box.x - box.w : lines.x - box.x;
     const floated = t.room?.float !== void 0 && t.cut === void 0 && (t.room.x > box.x + 0.5 || t.room.x + t.room.w < box.x + box.w - 0.5);
-    const across = floated || Math.abs(off) > 1.5 + (align === "left" ? 0 : endRoom(t)) && lines.w < box.w - 1.5;
-    if (!down && !across) return box;
-    const wide2 = across ? roomy(t, lines) : box;
-    return { x: wide2.x, y: down ? lines.y : box.y, w: across ? Math.max(Math.ceil(lines.w), wide2.w) : box.w, h: down ? lines.h : box.h };
+    const across2 = floated || Math.abs(off) > 1.5 + (align === "left" ? 0 : endRoom(t)) && lines.w < box.w - 1.5;
+    if (!down && !across2) return box;
+    const wide2 = across2 ? roomy(t, lines) : box;
+    return { x: wide2.x, y: down ? lines.y : box.y, w: across2 ? Math.max(Math.ceil(lines.w), wide2.w) : box.w, h: down ? lines.h : box.h };
   };
   const textBox = (el, inFlex) => {
     if (el.text === null || hasLook(el) || padded(el) || el.media || el.arrow) return null;
@@ -8781,7 +8887,7 @@ function specOf(doc, extras) {
     const items = flow.map((c) => {
       const rect = isEl(c) ? c.rect : runBox(c);
       const align = isEl(c) ? selfAlign(c, flex, cb, asText(collapsed(c))) ?? layoutAlign : layoutAlign;
-      return { main: row ? rect.x : rect.y, size: row ? rect.w : rect.h, cross: row ? rect.y : rect.x, csize: row ? rect.h : rect.w, align };
+      return { main: row ? rect.x : rect.y, size: row ? rect.w : rect.h, cross: row ? rect.y : rect.x, csize: row ? rect.h : rect.w, align, el: isEl(c) ? c : null };
     });
     const start = row ? inner.x : inner.y, avail = row ? inner.w : inner.h;
     const cStart = row ? inner.y : inner.x, cAvail = row ? inner.h : inner.w;
@@ -8821,6 +8927,7 @@ function specOf(doc, extras) {
         at2 += it.size + step;
         const want = it.align === "center" ? lineStart + (lineSize - it.csize) / 2 : it.align === "max" ? lineStart + lineSize - it.csize : lineStart;
         if (!near(it.cross, want)) return false;
+        if (it.el) across.set(it.el, { at: lineStart, size: lineSize });
       }
       lineStart += lineSize + crossGap;
     }
@@ -8855,7 +8962,11 @@ function specOf(doc, extras) {
       }
       return false;
     }
-    const full = (c) => !c.instance && (c.text !== null && fills(c.text, linesBox(c.text, contentBox(c)).w) || c.children.some((k) => isEl(k) ? full(k) : fills(k, runBox(k).w)));
+    const less = flow.reduce((a, c) => {
+      const own2 = isEl(c) ? c.flexGrow > 0 ? null : asText(collapsed(c)) ? collapsed(c).text : null : c, w = own2 ? own2.rect.w + beside(own2) : 0;
+      return own2 && (isEl(c) ? c.rect.w : w) <= w + 1 ? a + Math.ceil(w + extra(w)) - w : a;
+    }, 0);
+    const full = (c) => !c.instance && (c.text !== null && fills(c.text, linesBox(c.text, contentBox(c)).w - less) || c.children.some((k) => isEl(k) ? full(k) : fills(k, runBox(k).w - less)));
     return grows && flow.some((c) => isEl(c) && c.flexGrow > 0 && full(c));
   };
   const fitRow = (n, kids) => {
@@ -8891,10 +9002,7 @@ function specOf(doc, extras) {
       if (Object.keys(el.instance.props).length) n2.props = { ...el.instance.props };
       if (el.opacity < 1) n2.opacity = r22(Math.max(0, el.opacity));
       pagePaths.set(n2, at2);
-      if (parent) {
-        place(n2, outer, parent, false);
-        return n2;
-      }
+      if (parent) return place(n2, outer, parent, false);
       texts.set(n2, { path: at2 });
       n2.x = 0;
       n2.y = 0;
@@ -8915,8 +9023,7 @@ function specOf(doc, extras) {
       for (const d of el.dropped) drop(d, at2);
       const lh = Math.max(el.text.font.lineHeight ?? 0, ...(el.text.runs ?? []).map((q) => q.font?.lineHeight ?? 0)), tall = n2.heightMode === "hug" && el.rect.h > (lh > 0 ? lh * Math.max(1, el.text.lines) : lineBox(el.text).h) + 1;
       if (tall) delete n2.heightMode;
-      place(n2, outer, parent, !held && !(tall && n2.widthMode === void 0));
-      return n2;
+      return place(n2, outer, parent, !held && !(tall && n2.widthMode === void 0));
     }
     const n = { name: el.name, box: { w: r22(Math.max(0.01, el.rect.w)), h: r22(Math.max(0.01, el.rect.h)) } };
     stats.frames++;
@@ -8934,6 +9041,12 @@ function specOf(doc, extras) {
     let list = el.text || el.media ? [] : childList(el, self.flex !== null, lay.reverse, at2, notes);
     if (lay.layout && self.flex && !el.text && !el.media) {
       const flow = list.filter((c) => !outOfFlow(c));
+      const flex = self.flex, own2 = flow.map((c) => isEl(c) ? selfAlign(c, flex, contentBox(el), asText(collapsed(c))) : void 0), one = own2[0];
+      if (one !== void 0 && one !== "stretch" && own2.every((a) => a === one)) {
+        delete lay.layout.alignItems;
+        if (one !== "min") lay.layout.alignItems = one === "center" ? "center" : "flex-end";
+        self.flex = { ...flex, align: one === "min" ? "flex-start" : one === "center" ? "center" : "flex-end" };
+      }
       const why = lay.reverse && lay.layout.flexWrap === "wrap" && manyLines(flow, self.flex.dir === "row") ? "reverse-wrap" : !reproduces(el, lay.layout, flow, self.flex, strokesIn) ? lay.grid ? "grid" : "flex" : null;
       if (why) {
         approx(why, at2);
@@ -9028,8 +9141,7 @@ function specOf(doc, extras) {
       stats.frames--;
       return null;
     }
-    if (parent) place(n, outer, parent, false);
-    return n;
+    return parent ? place(n, outer, parent, false) : n;
   };
   const root = nodeOf(doc.root, null) || { box: { w: 1, h: 1 } };
   root.name = doc.name + " @" + doc.width;
@@ -9055,6 +9167,8 @@ function specOf(doc, extras) {
 }
 var MAX_CANDIDATES2 = 20;
 var ENDS = /* @__PURE__ */ new WeakMap();
+var ALIGNED_AT = /* @__PURE__ */ new WeakMap();
+var alignedAt = (n) => ALIGNED_AT.get(n);
 var endsWritten = (n) => ENDS.get(n);
 var BEHIND = /* @__PURE__ */ new WeakSet();
 var shownIn = (n) => (n.children || []).filter((c) => !BEHIND.has(c));
@@ -9961,7 +10075,7 @@ function drawnSince(then, now) {
 }
 var isWalkCount = (v) => isJsonObject(v) && typeof v.elements === "number" && isJsonObject(v.draws) && Object.values(v.draws).every((n) => typeof n === "number");
 var lostOf = (s) => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
-var KEPT_APPROX = /* @__PURE__ */ new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction"]);
+var KEPT_APPROX = /* @__PURE__ */ new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self"]);
 var LOST_WORDS = {
   shadow: "shadow",
   gradient: "gradient",
@@ -9991,6 +10105,7 @@ var LOST_WORDS = {
   "inline-box": "box behind words inside a text",
   "tight-text": "room for text that just fills its box or row",
   "text-direction": "reading direction of a text whose first word runs the other way",
+  "align-self": "place of an item aligned otherwise than those beside it",
   "text-indent": "first line's indent",
   "writing-mode": "vertical writing",
   "inline-gap": "room beside words that do not show",
@@ -10015,6 +10130,8 @@ function pageMapTree(spec, paths, drawn, textOf) {
     if (look) out.drawn = look;
     const ends = out.path !== null ? endsWritten(n) : void 0;
     if (ends) out.ends = ends;
+    const aligns = alignedAt(n);
+    if (aligns) out.aligns = aligns;
     if (n.children && n.children.length) out.children = n.children.map(node);
     return out;
   };
@@ -10049,7 +10166,7 @@ var KIND_TYPES = { frame: ["FRAME"], text: ["TEXT"], instance: ["INSTANCE"] };
 var countIr = (n) => 1 + (n.children || []).reduce((s, c) => s + countIr(c), 0);
 var countMap = (n) => 1 + (n.children || []).reduce((s, c) => s + countMap(c), 0);
 function tagsFor(root, tree) {
-  const out = { tags: [], texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
+  const out = { tags: [], placed: [], texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
   const part = (at2, why) => {
     if (out.partings.length < 10) out.partings.push(`${at2}: ${why}`);
   };
@@ -10070,7 +10187,7 @@ function tagsFor(root, tree) {
       out.tags.push({ nodeId: e.id, path: s.path, ...s.ends ? { ends: s.ends } : {} });
       out.tagged++;
     } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
-    else if (s.kind !== "frame" || s.name !== ARROW && s.name !== HANDLE && s.name !== WORDS) out.noElement++;
+    else if (s.kind !== "frame" || s.name !== ARROW && s.name !== HANDLE && s.name !== WORDS && s.name !== ALIGNED) out.noElement++;
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
     if (ek.length !== sk.length) {
@@ -10078,6 +10195,10 @@ function tagsFor(root, tree) {
       out.missing += sk.reduce((n, c) => n + countMap(c), 0);
       part(at2, `the spec has ${sk.length} layer${sk.length === 1 ? "" : "s"} inside, the file ${ek.length}`);
       return;
+    }
+    for (const [i, c] of ek.entries()) {
+      const [item] = c.children ?? [], at3 = sk[i]?.aligns, on = at3?.y !== void 0 ? "y" : "x", side = on === "y" ? "h" : "w", room = c.box?.[side], has = item?.box?.[side], align = c.layout?.alignItems;
+      if (at3?.[on] !== void 0 && item?.id && e.id && typeof room === "number" && typeof has === "number") out.placed.push({ nodeId: item.id, of: e.id, [on]: Math.round((at3[on] + (align === "center" ? (room - has) / 2 : align === "flex-end" ? room - has : 0)) * 100) / 100 });
     }
     ek.forEach((c, i) => {
       const sc = sk[i];
@@ -10098,6 +10219,7 @@ function isPageMapNode(v) {
   if (v.name !== void 0 && typeof v.name !== "string") return false;
   if (v.drawn !== void 0 && !isDrawnButton(v.drawn)) return false;
   if (v.ends !== void 0 && !(Array.isArray(v.ends) && v.ends.length === 2 && v.ends.every((n) => typeof n === "number"))) return false;
+  if (v.aligns !== void 0 && !(isJsonObject(v.aligns) && Object.values(v.aligns).every((n) => typeof n === "number"))) return false;
   if (v.text !== void 0 && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === void 0 || typeof v.text.run === "number") && (v.text.box === void 0 || typeof v.text.box === "number"))) return false;
   return v.children === void 0 || Array.isArray(v.children) && v.children.every(isPageMapNode);
 }
@@ -10178,7 +10300,7 @@ async function verifyCapture(o) {
     return key !== void 0 && (r3.key === void 0 || r3.key === key);
   });
   if (captured.length && !now) console.error(`note  could not read which controls the browser draws itself: ${captured.length} compared with their computed border`);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...map.walk?.components ? { components: map.walk.components } : {}, ...drawn.length ? { drawn } : {} }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...map.walk?.components ? { components: map.walk.components } : {}, ...drawn.length ? { drawn } : {}, ...tagging.placed.length ? { placed: tagging.placed } : {} }, null, 1) + "\n");
   const bun = (script, args, timeoutMs) => runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
   const stopped = (step, p) => {
     const out = (p.stdout + (p.stderr ? (p.stdout ? "\n" : "") + p.stderr : "")).trim();
@@ -10211,7 +10333,7 @@ ${out}` : ""}`);
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
-  const compare = bun("verify-screen", ["--compare", expected, measured, ...drawn.length ? ["--drawn", tagsRel] : []], SCRIPT_MS);
+  const compare = bun("verify-screen", ["--compare", expected, measured, ...drawn.length || tagging.placed.length ? ["--drawn", tagsRel] : []], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
   const mDoc = readJson(path6.join(o.project, ...measured.split("/")), anyJson);
   const mNotes = "doc" in mDoc && isJsonObject(mDoc.doc) && Array.isArray(mDoc.doc.notes) ? mDoc.doc.notes.filter((n) => typeof n === "string") : [];
