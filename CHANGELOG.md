@@ -395,11 +395,16 @@ list of merged PRs.
 - `capture-page` keeps the spacing, indents and sizes of a page's text, and its lines break at the same words. Update the
   Figma plugin and the CLI together: an older plugin refuses a captured text with an indent.
   - `word-spacing`, and the padding, margin and border of inline elements (`<code>`, `<kbd>`, a link), take their room in
-    Figma. So does a word that does not show. A padded word that starts a line starts at the line's edge, and the report
-    counts it (`inline-gap`).
+    Figma. So does a word that does not show, and words that run the other way (a name in Hebrew text). A centred line with
+    a padded word in it stands where the page has it, and a line that starts with one after a `<br>` starts as far in. A
+    padded word that starts a line the page wrapped starts at the line's edge, and the report counts it (`inline-gap`).
   - The background, border and corners of words inside a text (a `<code>` chip, a `<mark>` highlight) are drawn, as a layer
     behind the words for each line they are on. They were left out. The text stays one text; when its words or width change
     later, those layers stay where they are. A gradient, picture or shadow there is still only counted (`inline-paint`).
+    A page with too many layers for one spec gets as many of these as fit, and the report counts the rest (`inline-box`).
+  - Words in an inline element with `opacity` are as faint as on the page.
+  - Text in CSS columns is a text for each column, where the page has it. It was one text over the whole width.
+  - The first line of a list item whose bullet is inside it starts after the bullet.
   - `text-indent` is kept. A hanging indent, or one in centred or right-aligned text, makes the first line a text of its own.
   - `::first-letter`, `::first-line` and `initial-letter` are written in their own style.
   - Text under CSS `zoom`, or an even `scale`, has the size the page draws. So do its line height, spacing, padding and
@@ -412,9 +417,10 @@ list of merged PRs.
     where it is, as does what is beside it. In an auto-layout it is in a frame of its item's size, with an empty `spare`
     layer. (#492)
   - The last item of a full wrapping row, or of a grid, no longer drops to the next line because a text before it is a
-    little wider in Figma. Such a text is in a frame of its item's size. (#395)
+    little wider in Figma, or because the rounded widths added up to more than the row. Such a text is in a frame of its
+    item's size. (#395)
   - Text in a see-through colour is left out. It came out black.
-  - `capture-page --verify` compares the space between words, the first line's indent, and the style of a first letter and line.
+  - `capture-page --verify` compares the space between words (measured on the page), the lines' indents, and the style of a first letter and line.
 - `figma_write` takes `paragraphIndent` on a text's `runs`: how far a paragraph's first line starts in. Update the Figma plugin.
 - `figma_write` with `bind: true` no longer binds a text to a text style when some of its words (`runs`) are in another
   family, size, line height, spacing or case. Over the style those words lost it. Update the Figma plugin.
