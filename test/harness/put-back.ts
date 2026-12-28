@@ -658,7 +658,7 @@ export const cases: Case[] = [{
     const stretch = many.layer("FRAME", "Bar", { size: [60, 10] });
     many.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, many.screen, [...texts, stretch]);
     stretch.layoutPositioning = "ABSOLUTE"; stretch.constraints = { horizontal: "STRETCH", vertical: "MIN" }; stretch.x = 1; stretch.y = 1;
-    const all: WriteResult = await many.api.applyWrites([...texts.map((t) => ({ op: "patch", nodeId: id(t), set: { text: "a" } } as WriteOp)), many.bad]);
+    const all: WriteResult = await many.api.applyWrites([...texts.map((t) => ({ op: "patch", nodeId: id(t), set: { text: "a" } })), many.bad]);
     ok(`[PUTBACK] forty ops on one row: the bar beside them is back (${JSON.stringify([all.error, stretch.width])})`, stretch.width === 60 && all.error === "in Figma: cannot set cornerRadius to 13");
 
     // One op on many layers reads all it moves only so many times (each of its changes would read every one): what it cannot
@@ -672,7 +672,7 @@ export const cases: Case[] = [{
       Object.assign(wide, { x: 1, y: 1 }); Object.assign(pinned, { x: 50, y: 1 });
       let n = 0;
       if (drag) w.hooks.onStyle = async () => { if (++n === 25) wide.y = 90; };
-      return { r: await w.api.applyWrites([spec("Heading/H1"), w.bad]) as WriteResult, wide, pinned, first };
+      return { r: await w.api.applyWrites([spec("Heading/H1"), w.bad]), wide, pinned, first };
     };
     const calm = await kept(false);
     ok(`[PUTBACK] one op on thirty texts: the layers beside them are back, with nothing to say of them (${JSON.stringify([calm.r.error, calm.wide.width, calm.pinned.x])})`, calm.first.ok && calm.r.error === "in Figma: cannot set cornerRadius to 13" && calm.wide.width === 60 && calm.pinned.x === 50);
@@ -686,7 +686,7 @@ export const cases: Case[] = [{
     const edits = Array.from({ length: 20 }, (_x, i) => {
       const one = { ...gap, id: "VariableID:77:" + i, name: "size/" + i, key: "size-" + i, valuesByMode: { "30:0": 12 } as Record<string, unknown>, setValueForMode(m: string, x: unknown) { one.valuesByMode = { ...one.valuesByMode, [m]: x }; } };
       v.scene.variables[one.id] = one;
-      return { op: "setVariable", variable: one.id, value: 20 } as WriteOp;
+      return { op: "setVariable", variable: one.id, value: 20 };
     });
     let walks = 0;
     const find = v.pages.current.findAll as (f: unknown) => unknown;
