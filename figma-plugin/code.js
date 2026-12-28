@@ -22579,6 +22579,7 @@
       return { k, was: v, v, side: side2, after: v, at: "width" in n ? n[side2] : 0 };
     }).filter((o) => o.v === "AUTO");
   }
+  var takenOff = (was, now) => was === "HEIGHT" && now === "NONE" || was === "AUTO" && now === "FIXED";
   var lies = (n) => {
     const m = "relativeTransform" in n ? n.relativeTransform : null;
     return [...m ? [...m[0], ...m[1]] : [n.x, n.y], n.width, n.height];
@@ -23363,7 +23364,7 @@
       for (const [n, g] of list) if (g.own.length && !removedWith(n)) this.guard(n, () => {
         for (const o of g.own) {
           const v = getF7(n, o.k), at3 = n[o.side];
-          if (hand && v !== o.after && near6(at3, o.at)) {
+          if (hand && v !== o.after && near6(at3, o.at) && !(this.setting && takenOff(o.after, v))) {
             o.v = v;
             o.theirs = true;
             const l = this.layouts.get(n), i = l ? l.keys.indexOf(o.k) : -1;
@@ -23408,7 +23409,8 @@
       const still = KEYS.every((k) => sameBox(now, h.after, k)) && sameSize(now.size, h.after.size);
       const stopped = (!theirs || now.frame !== h.base.frame || now.flows !== h.base.flows) && now.auto === "NONE" && h.after.auto === "HEIGHT" && (resized || this.begun) && pulled(h.n, "vertical");
       const by = "constraints" in h.n && !now.flows ? h.n.constraints.vertical : "MIN", led = theirs && !stopped && !elsewhere && resized && now.auto === "NONE" && h.after.auto === "HEIGHT" && (by === "STRETCH" || by === "SCALE");
-      const refit = now.auto !== h.after.auto && hand && !stopped && !led;
+      const taken = this.setting && takenOff(h.after.auto, now.auto) && (now.modes.layoutSizingVertical === "FILL" || scales(h.n));
+      const refit = now.auto !== h.after.auto && hand && !stopped && !led && !taken;
       const main = this.following.has(h.n) ? this.mains.get(h.n) : void 0;
       const strayed = hand && !elsewhere && !!h.after.from && (!!now.from || now.flows) && (now.from && now.from.n) !== h.after.from.n;
       for (const k of AXES2) {

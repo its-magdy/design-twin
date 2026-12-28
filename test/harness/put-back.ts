@@ -983,6 +983,61 @@ export const cases: Case[] = [{
     }]);
     await allBack("fields Figma sets beside the ones an op sets", runs);
 
+    // A text that fills, exactly as high as its words, given other words or another look: Figma takes its resizing off as it is as
+    // high as before again, also while the batch waits for the style. Nobody else changed it.
+    const TALL = { runs: [{ text: "four words are " }, { text: "bold", font: { weight: "Bold", size: 40 } }] }, H1 = { styles: { text: "Heading/H1" } };
+    const filling = async (grows: boolean, auto = "HEIGHT"): Promise<{ w: Scene; t: FakeNode; into: FakeNode }> => {
+      const w = await scene(), t = text(w, w.screen, { size: [80, 20] }), into = w.layer("FRAME", "Column", { layoutMode: grows ? "VERTICAL" : "HORIZONTAL", itemSpacing: 5 }, w.screen, [w.layer("FRAME", "Box", { size: [44, 104] }), t]);
+      t.textAutoResize = auto;
+      fixed(into, 163, (grows ? 109 : 0) + Number(t.height));
+      if (grows) t.layoutGrow = 1; else t.layoutAlign = "STRETCH";
+      if (t.textAutoResize !== auto) throw new Error("the text does not say so to begin with");
+      return { w, t, into };
+    };
+    /** The variable, or the shared style, that says how large the words of `t` are. */
+    const sizeOf = (w: Scene, t: FakeNode, by: "variable" | "style"): Op => {
+      if (by === "variable") {
+        const v = { ...must(w.scene.variables["VariableID:30:2"], "space/md"), id: "VariableID:77:1", name: "type/size", key: "type-size", valuesByMode: { "30:0": 12 } as Record<string, unknown>, setValueForMode(m: string, x: unknown) { v.valuesByMode = { ...v.valuesByMode, [m]: x }; t.fontSize = x; } };
+        w.scene.variables[v.id] = v;
+        w.scene.collections["VariableCollectionId:30:1"] = { id: "VariableCollectionId:30:1", name: "Sizes", modes: [{ modeId: "30:0", name: "Base" }], defaultModeId: "30:0" };
+        w.raw(t).boundVariables = { fontSize: [{ type: "VARIABLE_ALIAS", id: v.id }] };
+        return { op: "setVariable", variable: v.id, value: 25 };
+      }
+      const st = must(w.figma.createTextStyle, "createTextStyle")();
+      st.name = "Type/Odd";
+      for (const k of ["fontSize", "fontName"]) { let v = st[k]; Object.defineProperty(st, k, { enumerable: true, configurable: true, get: () => v, set: (to: unknown) => { v = to; if (t.textStyleId === st.id) t[k] = to; } }); }
+      st.getStyleConsumersAsync = async () => [{ node: t, fields: ["textStyleId"] }];
+      w.raw(t).textStyleId = st.id;
+      return { op: "setStyle", style: String(st.id), set: { size: 25, weight: "Bold" } };
+    };
+    const ways: ReadonlyArray<readonly [string, (w: Scene, t: FakeNode, into: FakeNode) => Op[]]> = [
+      ["a text style", (_w, t) => [patch(t, H1)]], ["…twice", (_w, t) => [patch(t, H1), patch(t, H1)]], ["…and words", (_w, t) => [patch(t, { ...H1, text: FOUR })]], ["…and another resizing", (_w, t) => [patch(t, { ...H1, autoResize: "none" })]],
+      ["…then its frame sized", (_w, t, into) => [patch(t, H1), patch(into, { box: { h: 200 } })]], ["…after its frame was", (_w, t, into) => [patch(into, { box: { w: 50 } }), patch(t, H1)]],
+      ["words", (_w, t) => [patch(t, { text: FOUR }), { op: "setText", nodeId: id(t), text: "x" }]], ["parts of another font and size", (_w, t) => [patch(t, TALL)]], ["…one of a text style", (_w, t) => [patch(t, { runs: [{ text: "four words " }, { text: "styled", textStyle: "Heading/H1" }] })]],
+      ["a variable's new value", (w, t) => [sizeOf(w, t, "variable")]], ["its style's new size and font", (w, t) => [sizeOf(w, t, "style")]], ["its style's, then another style", (w, t) => [sizeOf(w, t, "style"), patch(t, H1)]],
+    ];
+    const looks: typeof runs = [];
+    for (const grows of [true, false]) for (const auto of ["HEIGHT", "TRUNCATE", "WIDTH_AND_HEIGHT"]) for (const [what, ops] of ways) looks.push([`${auto}, ${grows ? "grows" : "stretches"}, ${what}`, async () => {
+      const { w, t, into } = await filling(grows, auto), out = await failed(w, ops(w, t, into));
+      if (/ keeps /.test(String(out.r.error))) out.off.push("called the designer's");
+      for (const s of Object.values(w.scene.styles)) if (s.name === "Type/Odd") (s as unknown as { remove(): void }).remove();
+      return out;
+    }]);
+    looks.push(["one of a tree sent again with another font", async () => {
+      const w = await scene(), card = (font: Set_): Op => ({ op: "createTree", tree: { key: "card", name: "Card", box: { w: 163, h: 129 }, layout: { display: "flex", flexDirection: "column", gap: 5 }, children: [{ name: "Box", box: { w: 44, h: 104 } }, { name: "Words", text: "one line", autoResize: "height", box: { w: 80 }, grow: 1, font }] } });
+      const built = await w.api.applyWrites([card({ size: 12 })] as WriteOp[]), t = must(w.alive().find((n) => n.name === "Words"), "the text " + String(built.error));
+      if (t.textAutoResize !== "HEIGHT" || t.layoutSizingVertical !== "FILL") throw new Error("the text does not follow its words, or fill, to begin with");
+      return failed(w, [card({ size: 30, weight: "Bold" })]);
+    }]);
+    await allBack("a text that fills, given another look or other words", looks);
+    // …and a resizing the designer gives it while the very style is set stays, but for the one Figma leaves it with itself.
+    for (const grows of [true, false]) for (const [auto, to] of [["HEIGHT", "TRUNCATE"], ["TRUNCATE", "NONE"], ["HEIGHT", "WIDTH_AND_HEIGHT"]] as const) {
+      const { w, t } = await filling(grows, auto);
+      w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; t.textAutoResize = to; };
+      const r = await w.api.applyWrites([patch(t, H1), w.bad] as WriteOp[]), error = String(r.error);
+      ok(`[PUTBACK] a filling text (${grows ? "grows" : "stretches"}) they made ${to} while its style was set stays so and is named (${JSON.stringify([error, t.textAutoResize])})`, t.textAutoResize === to && error.includes(`'Title' (${id(t)}) keeps its resizing, changed since`) && !/could not/.test(error));
+    }
+
     // What the designer changes among them while the batch waits (its last op but one) stays, is named, and nothing else is.
     const waits = (w: Scene, edit: () => void): Op => { const t = text(w, w.screen, { x: 200, y: 300 }, "Wait"); w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; edit(); }; return patch(t, { styles: { text: "Heading/H1" } }); };
     const names = (r: WriteResult): string => String(r.error).replace(/^in Figma: cannot set cornerRadius to 13(; )?/, "");

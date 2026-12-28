@@ -123,6 +123,9 @@ function ownOf(n: SceneNode, fills: Given["fills"]): Own[] {
   if (way !== "HORIZONTAL" && way !== "VERTICAL") return [];
   return fills.map((side): Own => { const k = (way === "VERTICAL") === (side === "height") ? "primaryAxisSizingMode" : "counterAxisSizingMode", v = mode(n, k); return { k, was: v, v, side, after: v, at: "width" in n ? n[side] : 0 }; }).filter((o) => o.v === "AUTO");
 }
+/** What Figma takes off so. An await that itself sets something (a text style) can do that and have the old size back: then it is
+ *  taken for that, and not for the designer's. */
+const takenOff = (was: unknown, now: unknown): boolean => (was === "HEIGHT" && now === "NONE") || (was === "AUTO" && now === "FIXED");
 /** The layers in an instance that its size moves and Figma does not always bring back with it (mirrored ones, #527), as they
  *  were. Nothing can be set on them: only the instance itself. */
 interface Inside { size: Size; layers: ReadonlyArray<readonly [SceneNode, readonly number[]]>; /** the ways to bring them back that were tried */ tries: number }
@@ -784,7 +787,7 @@ export class Around {
   private says(list: ReadonlyArray<readonly [SceneNode, Given]>, hand: boolean): void {
     for (const [n, g] of list) if (g.own.length && !removedWith(n)) this.guard(n, () => { for (const o of g.own) {
       const v = getF(n, o.k), at = n[o.side];
-      if (hand && v !== o.after && near(at, o.at)) {
+      if (hand && v !== o.after && near(at, o.at) && !(this.setting && takenOff(o.after, v))) {
         o.v = v;
         o.theirs = true;
         const l = this.layouts.get(n), i = l ? l.keys.indexOf(o.k) : -1;
@@ -816,7 +819,9 @@ export class Around {
     const stopped = (!theirs || now.frame !== h.base.frame || now.flows !== h.base.flows) && now.auto === "NONE" && h.after.auto === "HEIGHT" && (resized || this.begun) && pulled(h.n, "vertical");
     // The same in a frame the designer had made another height: only the frame is theirs.
     const by = "constraints" in h.n && !now.flows ? h.n.constraints.vertical : "MIN", led = theirs && !stopped && !elsewhere && resized && now.auto === "NONE" && h.after.auto === "HEIGHT" && (by === "STRETCH" || by === "SCALE");
-    const refit = now.auto !== h.after.auto && hand && !stopped && !led;
+    // …and across an await that itself set its words' look (a style): as high again as what holds it has it.
+    const taken = this.setting && takenOff(h.after.auto, now.auto) && (now.modes.layoutSizingVertical === "FILL" || scales(h.n));
+    const refit = now.auto !== h.after.auto && hand && !stopped && !led && !taken;
     const main = this.following.has(h.n) ? this.mains.get(h.n) : undefined;
     // The layer it was measured from was put elsewhere: that says nothing of its own place (remeasured).
     const strayed = hand && !elsewhere && !!h.after.from && (!!now.from || now.flows) && (now.from && now.from.n) !== h.after.from.n;

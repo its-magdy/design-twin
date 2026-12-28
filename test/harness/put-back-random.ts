@@ -232,8 +232,10 @@ async function make(seed: number, keep: readonly number[] | null, hand: boolean)
       w.inInstance(w.layer("FRAME", "K" + ++k, { size: [Math.max(1, wide - at[0] - odd.int(0, 30)), Math.max(1, high - at[1] - odd.int(0, 10))], x: at[0], y: at[1], constraints: { horizontal: odd.pick(HOLDS), vertical: odd.pick(HOLDS) }, ...(main.layoutMode === "NONE" ? {} : { layoutPositioning: "ABSOLUTE" }) }), i, main);
     }
   }
-  // …and ones that still say so, as their auto-layout is just as long as what is in it: for the designer to change that (follows).
-  if (hand && !PLAIN.includes(seed)) for (const f of w.alive()) if (ROWS.includes(f.layoutMode) && f.type === "FRAME" && f.layoutWrap !== "WRAP") {
+  // …and ones that still say so, as their auto-layout is just as long as what is in it: for the designer (follows), or the batch
+  // (looks), to change that.
+  const looks = !PLAIN.includes(seed) && !ODD.includes(seed) && !ODD_HAND.includes(seed);
+  if ((hand || looks) && !PLAIN.includes(seed)) for (const f of w.alive()) if (ROWS.includes(f.layoutMode) && f.type === "FRAME" && f.layoutWrap !== "WRAP") {
     const grown = kids(f).filter((c) => c.layoutGrow === 1 && c.layoutPositioning !== "ABSOLUTE"), c = grown[0], tall = f.layoutMode === "VERTICAL", side = tall ? "layoutSizingVertical" : "layoutSizingHorizontal";
     if (!c || grown.length > 1 || !(c.type === "TEXT" ? tall : ROWS.includes(c.layoutMode) && c.type === "FRAME")) continue;
     c.layoutGrow = 0;
@@ -287,6 +289,17 @@ async function make(seed: number, keep: readonly number[] | null, hand: boolean)
     () => { const n = copies.find((x) => w.raw(x).mainComponent === variants[0]); return n ? patch(n, { props: { Size: "M" } }) : null; },
   ];
   for (let left = int(1, 7), tries = 0; left > 0 && tries < 60; tries++) { const op = pick(kinds)(); if (op) { ops.push(op); left--; } }
+
+  // In half of them a text or a row that fills is given other words, another look or another way of sizing too.
+  const more = random(seed + 86028121), filling = !looks || more.chance(0.5) ? [] : sizable.filter((n) => { const p = parentOf(n); return !!p && ROWS.includes(p.layoutMode) && n.layoutPositioning !== "ABSOLUTE" && (n.type === "TEXT" || (n.type === "FRAME" && ROWS.includes(n.layoutMode))) && (n.layoutSizingHorizontal === "FILL" || n.layoutSizingVertical === "FILL"); });
+  if (filling.length) for (let i = more.int(1, 4); i > 0; i--) {
+    const n = more.pick(filling), p = parentOf(n) as FakeNode, sides = { w: num(n.width), h: num(n.height) }, words = kids(n).filter((c) => c.type === "TEXT"), other = (): Set_ => ({ text: more.pick(WORDS) }), look = (): Set_ => ({ styles: { text: more.pick(["Heading/H1", "Type/Odd"]) } });
+    const parts = (): Set_ => ({ runs: [{ text: "four words are " }, more.pick([{ text: "bold", font: { weight: "Bold", size: 40 } }, { text: "styled", textStyle: "Heading/H1" }])] });
+    const sizedBy = (): Set_ => ({ [more.pick(["widthMode", "heightMode"])]: more.pick(["fill", "hug", "fixed"]) }), around = (): Op => patch(p, { box: more.pick([{ h: more.int(1, 300) }, { w: more.int(1, 300) }]) });
+    const op = n.type === "TEXT" ? more.pick([() => patch(n, other()), () => patch(n, look()), () => patch(n, { ...look(), ...other() }), () => patch(n, parts()), () => patch(n, { autoResize: more.pick(["none", "height", "width_and_height", "truncate"]) }), () => patch(n, { ...other(), autoResize: more.pick(["none", "height"]) }), () => patch(n, sizedBy()), () => patch(n, { box: more.pick([{ w: sides.w }, { h: sides.h }]) }), around])()
+      : more.pick([() => patch(n, sizedBy()), () => patch(n, { box: sides }), () => patch(n, { layout: { display: "flex", flexDirection: more.pick(["row", "column"]) } }), () => patch(n, { layout: { mode: "absolute" } }), () => patch(n, { layout: { gap: more.int(0, 30) } }), () => (words.length ? patch(more.pick(words), more.pick([other, look, parts])()) : around()), around])();
+    ops.splice(more.int(0, ops.length), 0, op);
+  }
 
   // Layers swapped for an instance are a batch of their own, whose last one fails: Figma refuses the opacity it had.
   const swaps = sizable.filter((n) => n !== w.screen && n.type === "FRAME" && !kids(n).length && !grids.has(n.parent as FakeNode) && !mains.some((m) => within(m, n)));
@@ -533,6 +546,8 @@ const PLAIN: readonly number[] = [...FOUND, ...FOUND_HAND];
 
 /** …and ones found with those shapes. */
 const ODD = [2000151, 2000248, 2000417, 2002937, 2005194, 2006789, 3000523, 3004269, 6100400, 6101322], ODD_HAND = [2300505, 2301249, 2302798, 3101222];
+/** …and ones found by giving a text that fills another look. */
+const LOOKS = [9001125, 9001302, 9001629];
 
 /** Every one of `seeds`, and what is wrong with it. */
 async function search(label: string, seeds: readonly number[], hand: boolean): Promise<void> {
@@ -559,6 +574,6 @@ async function search(label: string, seeds: readonly number[], hand: boolean): P
 const from = process.env.PUTBACK_FROM, some = (count: number, found: readonly number[]): number[] => [...Array.from({ length: Number(process.env.PUTBACK_COUNT ?? count) }, (_x, i) => Number(from ?? 1) + i), ...(from === undefined ? found : [])];
 
 export const cases: Case[] = [
-  ...(process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches", run: () => search("nobody else", some(200, [...FOUND, ...ODD]), false) }]),
+  ...(process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches", run: () => search("nobody else", some(200, [...FOUND, ...ODD, ...LOOKS]), false) }]),
   ...(from !== undefined && !process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches, and a designer who edits meanwhile", run: () => search("with a designer", some(60, [...FOUND_HAND, ...ODD_HAND]), true) }]),
 ];

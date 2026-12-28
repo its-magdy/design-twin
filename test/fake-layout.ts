@@ -9,7 +9,7 @@
 // sides, and a text's box; auto-layout turned on hugs; a layer that fills while its own side still says it hugs (set through
 // the API) says so until its auto-layout gives it another size; a group or a boolean group fills too, and scales its layers.
 // The layers in an instance follow a size its auto-layout gives it step by step, as those of a frame do, mirrored ones too, and are
-// worked out from the component again when it is resized itself (assumed: a resize alone was never seen to leave one mirrored).
+// worked out from the component again when it is resized itself (a pixel more and back does it, measured in Figma).
 import type { FakeNode } from "./fake-figma.ts";
 
 const MIN_SIDE = 1;

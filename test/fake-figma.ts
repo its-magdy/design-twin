@@ -900,10 +900,12 @@ export function textRuns<T extends FakeNode>(node: T): T {
       if (f === "LetterSpacing" && typeof v === "object" && v !== null && typeof (v as { value?: unknown }).value === "number") return { ...v, value: (v as { value: number }).value + 1e-7 };
       return v;
     }])),
-    // Setting a property on styled text makes it an override of the style, even to the value it had (as in Figma).
+    // On styled text a decoration or a link is an override of the style, even set to the value it had; a font, a size, a height,
+    // a spacing or a case takes the text out of its style; a list or a paint is none of the style's (as charText's below).
     ...Object.fromEntries(RANGE.map((f) => ["setRange" + f, (_s: number, _e: number, v: unknown) => {
       n[field(f)] = f === "Fills" ? rangePaints(v) : v;
-      if (n.textStyleId) n.textStyleOverrides = [...new Set([...(Array.isArray(n.textStyleOverrides) ? n.textStyleOverrides as string[] : []), field(f)])];
+      if (n.textStyleId && CHAR_OVERRIDE[field(f)]) n.textStyleOverrides = [...new Set([...(Array.isArray(n.textStyleOverrides) ? n.textStyleOverrides as string[] : []), CHAR_OVERRIDE[field(f)]])];
+      if (n.textStyleId && CHAR_DETACHES.includes(field(f))) { n.textStyleId = ""; n.textStyleOverrides = []; }
     }])),
   });
   if (n.textStyleId === undefined) n.textStyleId = "";
