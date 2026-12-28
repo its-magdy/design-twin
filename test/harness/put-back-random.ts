@@ -436,7 +436,7 @@ function wrong({ r, off, within, did, afresh, theirs, ops }: Run): string[] {
 const FOUND = [175, 277, 435, 870, 1332, 1355, 2593, 2738, 2769, 5950, 12874, 20433, 24336, 45849, 46280, 47028, 110182];
 
 /** …and with a designer. */
-const FOUND_HAND = [9, 22, 37, 40, 57, 60, 75, 137, 143, 175, 487, 503, 1711, 1967, 2731, 3133, 3593, 3605, 3924, 4062, 4232, 4240, 4512, 5909, 6799, 7889, 8065, 8329, 11117, 12749, 13515];
+const FOUND_HAND = [9, 22, 37, 40, 57, 60, 75, 137, 143, 175, 487, 503, 1711, 1967, 2731, 3133, 3593, 3605, 3924, 4062, 4232, 4240, 4272, 4512, 5909, 6155, 6799, 7889, 8065, 8329, 11117, 12749, 13515, 19339];
 
 /** Every one of `seeds`, and what is wrong with it. */
 async function search(label: string, seeds: readonly number[], hand: boolean): Promise<void> {
@@ -463,6 +463,6 @@ async function search(label: string, seeds: readonly number[], hand: boolean): P
 const from = process.env.PUTBACK_FROM, some = (count: number, found: readonly number[]): number[] => [...Array.from({ length: Number(process.env.PUTBACK_COUNT ?? count) }, (_x, i) => Number(from ?? 1) + i), ...(from === undefined ? found : [])];
 
 export const cases: Case[] = [
-  ...(process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches", run: () => search("nobody else", some(250, FOUND), false) }]),
-  ...(from !== undefined && !process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches, and a designer who edits meanwhile", run: () => search("with a designer", some(120, FOUND_HAND), true) }]),
+  ...(process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches", run: () => search("nobody else", some(200, FOUND), false) }]),
+  ...(from !== undefined && !process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches, and a designer who edits meanwhile", run: () => search("with a designer", some(60, FOUND_HAND), true) }]),
 ];

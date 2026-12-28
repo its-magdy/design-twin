@@ -103,7 +103,7 @@ interface Held {
   doubted: Set<Key>;
 }
 /** What the designer did to a layer, seen across an await: not in `base` yet. */
-interface Edit { h: Held; now: Box; keys: readonly Key[]; /** what it reads is what it goes back to: put in another parent, or not changed by the batch yet */ whole: boolean; /** a text's resizing */ refit: boolean; /** a size of it that Figma gives was `from` before */ from: Size | null }
+interface Edit { h: Held; now: Box; keys: readonly Key[]; /** what it reads is what it goes back to: put in another parent, or not changed by the batch yet */ whole: boolean; /** a text's resizing */ refit: boolean; /** a size of it that Figma gives was `from` before */ from: Size | null; /** its frame is another size since the last reading */ moved: boolean }
 /** A size only Figma gives, before the batch, and all it follows from: another size with the same around it is not back. */
 interface Given { size: Size; basis: string }
 
@@ -718,7 +718,7 @@ export class Around {
     for (const k of keys) h.theirs.add(k);
     if (refit) h.refitted = true;
     const fresh = theirs && !still && !this.following.has(h.n) && KEYS.every((k) => sameBox(h.after, h.base, k)) && sameSize(was, h.base.size) && h.after.auto === h.base.auto && h.after.parent === h.base.parent && h.after.frame === h.base.frame;
-    if (keys.length || refit || given || fresh) this.edits.push({ h, now, keys, whole: elsewhere || fresh, refit, from: given ? was : null });
+    if (keys.length || refit || given || fresh) this.edits.push({ h, now, keys, whole: elsewhere || fresh, refit, from: given ? was : null, moved: !!room && !!now.room && !sameSize(room, now.room) });
     h.after = now;
     h.at = this.ran;
   }
@@ -728,13 +728,13 @@ export class Around {
     if (!this.edits.length) return;
     const edits = this.edits.map((e) => [depth(e.h.n), e] as const).sort((a, b) => a[0] - b[0]);
     this.edits = [];
-    for (const [, { h, now, keys, whole, refit, from }] of edits) {
+    for (const [, { h, now, keys, whole, refit, from, moved }] of edits) {
       for (const k of keys) if (k === "width" || k === "height") this.sizedBy(h, k, now.modes[sizingField(k)]);
       if (whole) { h.base = now; continue; }
       const frame = h.base.frame as SceneNode, f = this.held.get(frame), g = this.given.get(frame);
       let b = h.base;
       if (from && h.n.type === "TEXT" && now.at.height === null && now.auto === b.auto) b = grown(h.n, b, now.size);
-      const room = !b.room ? null : f ? f.base.size : g ? g.size : now.frame === frame ? now.room : b.room;
+      const room = !b.room ? null : f ? f.base.size : g ? g.size : moved && now.frame === frame ? now.room : b.room;
       b = { ...((room && b.room && !sameSize(room, b.room) && followed(h.n, b, room)) || b) };
       b.at = { ...b.at };
       // Both its x and its y are measured from the same.
@@ -866,7 +866,7 @@ export class Around {
     for (const h of here) if (h.judge.size) for (const k of off(h)) {
       const now = h.judge.get(k);
       if (!now) continue;
-      if (h.pulled.has(k)) h.unsure.add(k); else { h.theirs.add(k); this.edits.push({ h, now, keys: [k], whole: false, refit: false, from: null }); }
+      if (h.pulled.has(k)) h.unsure.add(k); else { h.theirs.add(k); this.edits.push({ h, now, keys: [k], whole: false, refit: false, from: null, moved: false }); }
     }
     this.fold();
     const doubt = here.map((h) => { const away = off(h); return [h, wordsOf(KEYS.filter((k) => h.doubted.has(k) || (h.unsure.has(k) && away.indexOf(k) >= 0)))] as const; }).filter(([, w]) => w.length);

@@ -23248,7 +23248,7 @@
       for (const k of keys2) h.theirs.add(k);
       if (refit) h.refitted = true;
       const fresh = theirs && !still && !this.following.has(h.n) && KEYS.every((k) => sameBox(h.after, h.base, k)) && sameSize(was, h.base.size) && h.after.auto === h.base.auto && h.after.parent === h.base.parent && h.after.frame === h.base.frame;
-      if (keys2.length || refit || given || fresh) this.edits.push({ h, now, keys: keys2, whole: elsewhere || fresh, refit, from: given ? was : null });
+      if (keys2.length || refit || given || fresh) this.edits.push({ h, now, keys: keys2, whole: elsewhere || fresh, refit, from: given ? was : null, moved: !!room && !!now.room && !sameSize(room, now.room) });
       h.after = now;
       h.at = this.ran;
     }
@@ -23258,7 +23258,7 @@
       if (!this.edits.length) return;
       const edits = this.edits.map((e) => [depth(e.h.n), e]).sort((a, b) => a[0] - b[0]);
       this.edits = [];
-      for (const [, { h, now, keys: keys2, whole: whole3, refit, from }] of edits) {
+      for (const [, { h, now, keys: keys2, whole: whole3, refit, from, moved }] of edits) {
         for (const k of keys2) if (k === "width" || k === "height") this.sizedBy(h, k, now.modes[sizingField(k)]);
         if (whole3) {
           h.base = now;
@@ -23267,7 +23267,7 @@
         const frame = h.base.frame, f = this.held.get(frame), g = this.given.get(frame);
         let b = h.base;
         if (from && h.n.type === "TEXT" && now.at.height === null && now.auto === b.auto) b = grown(h.n, b, now.size);
-        const room = !b.room ? null : f ? f.base.size : g ? g.size : now.frame === frame ? now.room : b.room;
+        const room = !b.room ? null : f ? f.base.size : g ? g.size : moved && now.frame === frame ? now.room : b.room;
         b = { ...room && b.room && !sameSize(room, b.room) && followed(h.n, b, room) || b };
         b.at = { ...b.at };
         if (keys2.some((k) => k === "x" || k === "y") && (b.from && b.from.n) !== (now.from && now.from.n)) {
@@ -23420,7 +23420,7 @@
         if (h.pulled.has(k)) h.unsure.add(k);
         else {
           h.theirs.add(k);
-          this.edits.push({ h, now, keys: [k], whole: false, refit: false, from: null });
+          this.edits.push({ h, now, keys: [k], whole: false, refit: false, from: null, moved: false });
         }
       }
       this.fold();
