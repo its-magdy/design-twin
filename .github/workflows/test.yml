@@ -30,12 +30,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The suites alone take over 18 min on Linux and the whole job up to 20, so the two Linux fast legs get 25, not the usual 20.
           - leg: fast
+            timeout: 25
             suites: --fast
           # the same quick suites on the oldest Bun package.json's engines allows (>=1.4.2); every other leg runs the
           # version packageManager pins
           - leg: fast-bun-1.4.2
             bun: 1.4.2
+            timeout: 25
             suites: --fast
           # the same quick suites on macOS (Apple silicon) — where Bun's child-process bugs show (see spawn-stress.yml).
           # The whole job takes just under 20 min there, so this leg gets 25 too.

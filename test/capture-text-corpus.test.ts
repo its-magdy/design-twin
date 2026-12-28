@@ -37,6 +37,10 @@ ALIGNED.push(plain("one in the middle of a line of a row that wraps", `<div styl
 const KNOWN = new Set([...Object.entries({ path: [140, 200, 240, 280, 300], address: [140, 200, 240, 280, 300], roles: [140, 200, 240], "long address": [140, 200, 240, 280], "padded path": [140, 240, 280, 300] }).flatMap(([n, widths]) => widths.flatMap((w) => [`${n}, ${w} px`, `${n}, ${w} px, in a column`])),
   "3.19 path Times New Roman 16/1.6", "3.51 path Georgia 13/20px", "11.35 path Georgia 13/1.5", "3.2 long Trebuchet MS 16/1.4", "3.3 long Helvetica 16/24px", "3.5 long Georgia 14/22px", "3.7 long Helvetica 13/20px", "11.1 long Tahoma 14/22px"]);
 
+interface Row { c: CorpusCase; x: number; y: number; texts: TreeNodeSpec[] }
+/** One capture of `cases`, drawn as often as asked: what Figma can need more for a line changes the drawing, not the capture. */
+interface Sheet { cases: readonly CorpusCase[]; h: number; r: WidthResult; want: Array<Map<string, Letter[]>>; /** the texts it counts as not held */ said: number; /** …and those with words of several sizes */ mixed: number }
+
 async function run(browser: Browser): Promise<void> {
   const lettersOf = async (html: string): Promise<Letter[]> => {
     const pg = await browser.newPage({ viewport: { width: CORPUS_COLUMNS * CORPUS_W + 60, height: 800 } });
@@ -47,30 +51,51 @@ async function run(browser: Browser): Promise<void> {
     return v;
   };
   const textsIn = (n: TreeNodeSpec): TreeNodeSpec[] => (n.text !== undefined ? [n] : (n.children ?? []).flatMap(textsIn));
-  /** `cases` captured: how far each one's letters are from the page's (px, across and down), its texts, and how many texts are counted as not held */
-  const seen = async (cases: readonly CorpusCase[], h: number, extra: number): Promise<{ r: WidthResult; rows: Array<{ c: CorpusCase; x: number; y: number; texts: TreeNodeSpec[] }>; said: number }> => {
+  const cell = (x: number, y: number, h: number): number => Math.floor((y - 5) / h) * CORPUS_COLUMNS + Math.floor(x / CORPUS_W);
+  /** the letters of each of `n` cells, by character, in their order; `skip`: those left out */
+  const byCell = (all: readonly Letter[], n: number, h: number, skip: (l: Letter, before: string) => boolean = () => false): Array<Map<string, Letter[]>> => {
+    const out = Array.from({ length: n }, () => new Map<string, Letter[]>()), last = Array.from({ length: n }, () => "");
+    for (const l of all) {
+      const i = cell(l.x, l.y, h), of = out[i];
+      if (!of) continue;
+      if (!skip(l, last[i] ?? "")) { const same = of.get(l.ch); if (same) same.push(l); else of.set(l.ch, [l]); }
+      last[i] = l.ch;
+    }
+    return out;
+  };
+  const captured = async (cases: readonly CorpusCase[], h: number): Promise<WidthResult> => {
     const page = corpusSheet(cases, h), server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } }) });
-    let r: WidthResult;
     try {
-      r = await captureWidth(browser, CORPUS_COLUMNS * CORPUS_W + 60, { url: `http://127.0.0.1:${server.port}/`, name: "corpus", root: null, height: 800, ready: null, timeout: 60000, outRel: "out", budget: new ImageBudget(), map: null });
+      return await captureWidth(browser, CORPUS_COLUMNS * CORPUS_W + 60, { url: `http://127.0.0.1:${server.port}/`, name: "corpus", root: null, height: 800, ready: null, timeout: 60000, outRel: "out", budget: new ImageBudget(), map: null });
     } finally {
       void server.stop(true);
     }
-    const want = await lettersOf(page), have = await lettersOf(drawn(r.spec, extra));
-    const cell = (x: number, y: number): number => Math.floor((y - 5) / h) * CORPUS_COLUMNS + Math.floor(x / CORPUS_W), by = new Map<number, Letter[]>();
-    for (const l of have) by.set(cell(l.x, l.y), [...(by.get(cell(l.x, l.y)) ?? []), l]);
-    const far = (a: Letter, b: Letter): number => Math.max(Math.min(...b.xs.map((x) => Math.abs(a.x - x)), Math.abs(a.x - b.x)), Math.abs(a.y - b.y));
-    const rows = cases.map((c, i) => {
-      let x = 0, y = 0, before = "";
-      for (const l of want.filter((q) => cell(q.x, q.y) === i)) {
-        const best = (by.get(i) ?? []).filter((o) => o.ch === l.ch).sort((a, b) => far(a, l) - far(b, l))[0];
-        // (an i after an f can be one letter with it on the page)
-        if (!(l.ch === "i" && before === "f")) { x = Math.max(x, best ? Math.min(...l.xs.map((v) => Math.abs(v - best.x)), Math.abs(l.x - best.x)) : Infinity); y = Math.max(y, best ? Math.abs(best.y - l.y) : Infinity); }
-        before = l.ch;
+  };
+  const counted = (r: WidthResult, kind: string): number => r.stats.approximated[kind]?.count ?? 0;
+  const sheetOf = async (cases: readonly CorpusCase[], h: number): Promise<Sheet> => {
+    const [r, letters] = await Promise.all([captured(cases, h), lettersOf(corpusSheet(cases, h))]);
+    // (an i after an f can be one letter with it on the page)
+    return { cases, h, r, want: byCell(letters, cases.length, h, (l, before) => l.ch === "i" && before === "f"), said: counted(r, "tight-text"), mixed: counted(r, "mixed-size-lines") };
+  };
+  /** how far each case's letters are from the page's (px, across and down) with `extra` of what Figma can need more for a line, and its texts */
+  const rowsOf = async ({ cases, h, r, want }: Sheet, extra: number): Promise<Row[]> => {
+    const have = byCell(await lettersOf(drawn(r.spec, extra)), cases.length, h), texts = cases.map((): TreeNodeSpec[] => []);
+    for (const n of r.spec.children ?? []) texts[cell((n.x ?? 0) + 2, n.y ?? 0, h)]?.push(...textsIn(n));
+    return cases.map((c, i) => {
+      let x = 0, y = 0;
+      for (const [ch, letters] of want[i] ?? []) for (const l of letters) {
+        let best: Letter | null = null, d = Infinity, over = Infinity;
+        for (const o of have[i]?.get(ch) ?? []) {
+          let by = Math.abs(l.x - o.x);
+          for (const v of l.xs) by = Math.min(by, Math.abs(v - o.x));
+          const e = Math.max(by, Math.abs(o.y - l.y));
+          if (e < d) { d = e; best = o; over = by; }
+        }
+        x = Math.max(x, over);
+        y = Math.max(y, best ? Math.abs(best.y - l.y) : Infinity);
       }
-      return { c, x, y, texts: (r.spec.children ?? []).filter((n) => cell((n.x ?? 0) + 2, n.y ?? 0) === i).flatMap(textsIn) };
+      return { c, x, y, texts: texts[i] ?? [] };
     });
-    return { r, rows, said: r.stats.approximated["tight-text"]?.count ?? 0 };
   };
   /** the letter spacings that are neither the page's nor within what a full line gets of it */
   const beyond = (rows: ReadonlyArray<{ c: CorpusCase; texts: TreeNodeSpec[] }>): string[] => rows.flatMap(({ c, texts }) => {
@@ -80,10 +105,17 @@ async function run(browser: Browser): Promise<void> {
   const WRONG = 3;
   const off = (rows: ReadonlyArray<{ c: CorpusCase; x: number; y: number }>, by: number): string[] => rows.flatMap((q) => (q.x > by || q.y > by ? [`${q.c.name}: ${q.x.toFixed(1)}, ${q.y.toFixed(1)}`] : []));
 
+  /** how many texts the report counts for a case captured by itself, each case once; several pages at a time: most of a small one's time is waiting */
+  const alone = new Map<CorpusCase, number>(), AT_ONCE = 6;
+  const aloneOf = async (cases: readonly CorpusCase[], h: number): Promise<void> => {
+    const left = cases.filter((c) => !alone.has(c));
+    await Promise.all(Array.from({ length: AT_ONCE }, async () => { for (let c = left.shift(); c; c = left.shift()) { const r = await captured([c], h); alone.set(c, counted(r, "tight-text") + counted(r, "mixed-size-lines")); } }));
+  };
   /** what of `wrong` the report says nothing about, each captured by itself; and what was right before */
-  const checked = async (what: string, rows: ReadonlyArray<{ c: CorpusCase; x: number; y: number }>, h: number): Promise<void> => {
-    const wrong = rows.filter((q) => q.x > WRONG || q.y > WRONG).map((q) => q.c), unsaid: string[] = [];
-    for (const c of wrong) { const v = await seen([c], h, 0); if (v.said + (v.r.stats.approximated["mixed-size-lines"]?.count ?? 0) === 0) unsaid.push(c.name); }
+  const checked = async (what: string, rows: readonly Row[], h: number): Promise<void> => {
+    const wrong = rows.filter((q) => q.x > WRONG || q.y > WRONG).map((q) => q.c);
+    await aloneOf(wrong, h);
+    const unsaid = wrong.filter((c) => !alone.get(c)).map((c) => c.name);
     check(`${what}: each of the ${wrong.length} that are not as on the page is counted (not: ${unsaid.join(" | ")})`, unsaid.length === 0);
     // (elsewhere other fonts are drawn for the same names)
     const turned = wrong.map((c) => c.name).filter((n) => !KNOWN.has(n));
@@ -91,28 +123,28 @@ async function run(browser: Browser): Promise<void> {
   };
 
   if (only === undefined) {
+    const paths = await sheetOf(PATHS, 200);
     for (const extra of [0, 1]) {
-      const v = await seen(PATHS, 200, extra), wrong = off(v.rows, WRONG);
-      check(`paths, addresses and words with hyphens: no spacing beyond what a full line gets (${beyond(v.rows).join(" | ")})`, beyond(v.rows).length === 0);
-      check(`…and not each is counted (${wrong.length} are not as on the page, ${v.said} counted)`, wrong.length <= v.said && v.said < PATHS.length);
-      await checked("paths, addresses and words with hyphens", v.rows, 200);
+      const rows = await rowsOf(paths, extra), wrong = off(rows, WRONG);
+      check(`paths, addresses and words with hyphens: no spacing beyond what a full line gets (${beyond(rows).join(" | ")})`, beyond(rows).length === 0);
+      check(`…and not each is counted (${wrong.length} are not as on the page, ${paths.said} counted)`, wrong.length <= paths.said && paths.said < PATHS.length);
+      await checked("paths, addresses and words with hyphens", rows, 200);
     }
-    const lines = await seen(CODE, 700, 0), items = await seen(ALIGNED, 140, 0);
-    check(`with code on every line the words stay on the page's lines, from the first to the last (${off(lines.rows, 1.6).join(" | ")})`, off(lines.rows, 1.6).length === 0 && lines.rows.every((q) => q.texts.length === 1));
+    const lines = await rowsOf(await sheetOf(CODE, 700), 0), sheet = await sheetOf(ALIGNED, 140), items = await rowsOf(sheet, 0);
+    check(`with code on every line the words stay on the page's lines, from the first to the last (${off(lines, 1.6).join(" | ")})`, off(lines, 1.6).length === 0 && lines.every((q) => q.texts.length === 1));
     // (a text that hugs is a whole number of px wide in Figma)
-    check(`an item that is aligned by itself is where the page has it, and so are those beside it (${off(items.rows, 2.1).join(" | ")})`, off(items.rows, 2.1).length === 0);
-    const alone = (n: TreeNodeSpec): TreeNodeSpec[] => [...(n.name === "aligned" ? [n] : []), ...(n.children ?? []).flatMap(alone)], frames = alone(items.r.spec);
-    check(`…by a frame round it that stretches (${frames.length}); no layer has an alignSelf that Figma ignores`, frames.length > 20 && frames.every((n) => n.alignSelf === "stretch" && n.children?.length === 1) && !/"alignSelf":"(min|center|max)"/.test(JSON.stringify(items.r.spec)));
+    check(`an item that is aligned by itself is where the page has it, and so are those beside it (${off(items, 2.1).join(" | ")})`, off(items, 2.1).length === 0);
+    const framesIn = (n: TreeNodeSpec): TreeNodeSpec[] => [...(n.name === "aligned" ? [n] : []), ...(n.children ?? []).flatMap(framesIn)], frames = framesIn(sheet.r.spec);
+    check(`…by a frame round it that stretches (${frames.length}); no layer has an alignSelf that Figma ignores`, frames.length > 20 && frames.every((n) => n.alignSelf === "stretch" && n.children?.length === 1) && !/"alignSelf":"(min|center|max)"/.test(JSON.stringify(sheet.r.spec)));
   }
   for (const seed of only === undefined ? [3, 11] : [Number(only)]) for (const long of [false, true]) {
-    const cases = textCorpus(long ? 8 : 54, seed, long);
+    const cases = textCorpus(long ? 8 : 54, seed, long), h = long ? 9000 : 700, sheet = await sheetOf(cases, h), said = sheet.said + sheet.mixed;
     for (const extra of [0, 1]) {
-      const v = await seen(cases, long ? 9000 : 700, extra), more = v.r.stats.approximated["mixed-size-lines"]?.count ?? 0;
-      const wrong = off(v.rows, WRONG);
+      const rows = await rowsOf(sheet, extra), wrong = off(rows, WRONG);
       const what = `${cases.length} ${long ? "long texts" : "texts"} of seed ${seed}${extra ? ", with all that Figma can need more for a line" : ""}`;
-      check(`${what}: no more of them are wrong than are counted (${wrong.length}: ${wrong.join(" | ")}; counted: ${v.said + more})`, wrong.length <= v.said + more && wrong.length <= cases.length / 2);
-      await checked(what, v.rows, long ? 9000 : 700);
-      if (!extra) check(`…and no spacing is beyond the page's and what a full line gets (${beyond(v.rows).join(" | ")})`, beyond(v.rows).length === 0);
+      check(`${what}: no more of them are wrong than are counted (${wrong.length}: ${wrong.join(" | ")}; counted: ${said})`, wrong.length <= said && wrong.length <= cases.length / 2);
+      await checked(what, rows, h);
+      if (!extra) check(`…and no spacing is beyond the page's and what a full line gets (${beyond(rows).join(" | ")})`, beyond(rows).length === 0);
     }
   }
 }
