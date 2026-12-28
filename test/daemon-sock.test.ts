@@ -161,6 +161,8 @@ const A = (port: number, p: Place = {}): daemon.DaemonAddress => daemon.daemonAd
   check("…and a request round-trips through it", conn !== null && (await conn.request({ cmd: "ping", timeoutMs: 5000 }, { guardMs: 5000 })).reply.pong === true && calls.join() === "ping");
   check("…so does __status", (await daemon.status(A(PORT, P)))?.daemon === true);
   const framesBefore = h.activity().frames;
+  check("…a look at which token it uses says so, false for one it was not reached with, and is not counted as use",
+    await daemon.sameToken(A(PORT, P), T) === true && await daemon.sameToken(A(PORT, P), OTHER) === false && h.activity().frames === framesBefore);
   check("a client with a DIFFERENT token finds no daemon there", (await daemon.connect(A(PORT, { handshake: true, token: OTHER }))) === null);
   check("a client that does not handshake (it sends __ping first) finds none either", (await daemon.connect(A(PORT, { handshake: false, token: T }))) === null);
   check("…neither reached the bridge, and no frame of theirs was read (nor counted as activity)",
