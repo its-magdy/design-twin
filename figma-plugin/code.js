@@ -20535,18 +20535,18 @@
       let source = false;
       let spot;
       let counted;
-      const followed = /* @__PURE__ */ new Set();
+      const followed2 = /* @__PURE__ */ new Set();
       const lockedFollowers = /* @__PURE__ */ new Set();
       const add = (f) => {
         source = true;
         for (const id of f) {
-          if (followed.has(id)) continue;
-          followed.add(id);
+          if (followed2.has(id)) continue;
+          followed2.add(id);
           ids.push(id);
           if (counted) counted.push(id);
         }
-        read.follows = followed.size;
-        const locks = [...lockedFollowers].filter((id) => followed.has(id)).length;
+        read.follows = followed2.size;
+        const locks = [...lockedFollowers].filter((id) => followed2.has(id)).length;
         if (locks) read.followsLocked = locks;
       };
       const unread = (m) => {
@@ -22460,11 +22460,15 @@
 
   // src/around.ts
   var AXES2 = ["x", "y", "width", "height"];
+  var KEYS = [...AXES2, "turn"];
+  var UNTURNED = [1, 0, 0, 1];
   var getF7 = (n, k) => Reflect.get(n, k);
   var layersOf3 = (n) => n.type !== "INSTANCE" && n.type !== "DOCUMENT" && "children" in n ? n.children : [];
   var mode = (n, k) => k in n ? getF7(n, k) : void 0;
   var flexes = (n) => "layoutMode" in n && n.layoutMode !== "NONE";
   var near6 = (a, b) => a === b || a !== null && b !== null && Math.abs(a - b) < 1e-3;
+  var sameTurn = (a, b) => !a || !b || a.every((v, i) => near6(v, b[i]));
+  var mirrored = (t, side2) => !!t && t[side2 === "width" ? 0 : 3] < 0;
   function placed2(n) {
     let top = n;
     while (top.parent && isGroup(top.parent)) top = top.parent;
@@ -22482,7 +22486,7 @@
     let grouped2 = false;
     for (let p = parent; p; p = p.parent) {
       const type = p.type;
-      if (type === "INSTANCE") return "flow";
+      if (type === "INSTANCE") return "part";
       if (p === parent) grouped2 = isGroup(p);
     }
     if (!grouped2) return parent && flexes(parent) && !("layoutPositioning" in n && n.layoutPositioning === "ABSOLUTE") ? "flow" : null;
@@ -22497,28 +22501,31 @@
   function readBox(n) {
     const parent = n.parent;
     const from = beside2(n, parent);
+    const m = "relativeTransform" in n ? n.relativeTransform : null;
+    const own4 = { x: m ? m[0][2] : n.x, y: m ? m[1][2] : n.y };
     const auto = n.type === "TEXT" ? n.textAutoResize : void 0;
     const width = n.width, height = n.height;
     const modes = { layoutSizingHorizontal: mode(n, "layoutSizingHorizontal"), layoutSizingVertical: mode(n, "layoutSizingVertical") };
     const bound = "boundVariables" in n ? n.boundVariables : void 0;
     const size2 = (k, v) => {
-      const m = modes[sizingField(k)];
-      return m === "FILL" || m === "HUG" || auto === "WIDTH_AND_HEIGHT" || auto === "HEIGHT" && k === "height" || typeof bound === "object" && bound !== null && getF7(bound, k) ? null : v;
+      const m2 = modes[sizingField(k)];
+      return m2 === "FILL" || m2 === "HUG" || auto === "WIDTH_AND_HEIGHT" || auto === "HEIGHT" && k === "height" || typeof bound === "object" && bound !== null && getF7(bound, k) ? null : v;
     };
-    const spot = (k) => from === "flow" ? null : from ? n[k] - from[k] : n[k];
+    const spot = (k) => from === "flow" || from === "part" ? null : from ? own4[k] - from[k] : own4[k];
     let holder2 = parent;
     while (holder2 && isGroup(holder2)) holder2 = holder2.parent;
     return {
       at: { x: spot("x"), y: spot("y"), width: size2("width", width), height: size2("height", height) },
+      turn: m && from !== "part" ? [m[0][0], m[0][1], m[1][0], m[1][1]] : null,
       size: { width, height },
       modes,
       auto,
       parent,
       room: holder2 && "width" in holder2 ? { width: holder2.width, height: holder2.height } : null,
-      from: from && from !== "flow" ? { n: from, size: { width: from.width, height: from.height } } : null
+      from: from && from !== "flow" && from !== "part" ? { n: from, size: { width: from.width, height: from.height } } : null
     };
   }
-  var sameBox = (a, b, k) => near6(a.at[k], b.at[k]) && (k === "x" || k === "y" || a.modes[sizingField(k)] === b.modes[sizingField(k)]);
+  var sameBox = (a, b, k) => k === "turn" ? sameTurn(a.turn, b.turn) : near6(a.at[k], b.at[k]) && (k === "x" || k === "y" || a.modes[sizingField(k)] === b.modes[sizingField(k)]);
   function put2(n, b, keys2) {
     const to = (k) => {
       const v = b.at[k];
@@ -22530,33 +22537,39 @@
       if (keys2.indexOf(k) >= 0 && b.modes[f] !== void 0 && getF7(n, f) !== b.modes[f] && (b.modes[f] !== "FILL" || inFlow(n))) Reflect.set(n, f, b.modes[f]);
     }
     if (n.type === "TEXT" && n.textAutoResize !== b.auto && keys2.some((k) => k === "width" || k === "height")) n.textAutoResize = b.auto;
+    if (keys2.indexOf("turn") >= 0 && b.turn && "relativeTransform" in n) n.relativeTransform = [[b.turn[0], b.turn[1], n.x], [b.turn[2], b.turn[3], n.y]];
     const from = beside2(n);
-    if (from !== "flow") for (const k of ["x", "y"]) {
+    if (from !== "flow" && from !== "part") for (const k of ["x", "y"]) {
       const v = b.at[k];
       if (keys2.indexOf(k) >= 0 && v !== null) n[k] = from ? from[k] + v : v;
     }
   }
-  var wordsOf3 = (keys2) => keys2.map((k) => k === "x" || k === "y" ? "position" : k).filter((w, i, all) => all.indexOf(w) === i);
+  var wordsOf3 = (keys2) => keys2.map((k) => k === "x" || k === "y" ? "position" : k === "turn" ? "rotation" : k).filter((w, i, all) => all.indexOf(w) === i);
   function pulled(n, axis) {
     const c = "constraints" in n ? n.constraints : null;
     if (!c) return false;
     return axis ? c[axis] !== "MIN" : c.horizontal !== "MIN" || c.vertical !== "MIN";
   }
   var drifts = (n) => n.type === "TEXT" && (n.textAutoResize === "WIDTH_AND_HEIGHT" || n.textAutoResize === "HEIGHT") && (n.textAlignHorizontal === "CENTER" || n.textAlignHorizontal === "RIGHT" || n.textAlignVertical === "CENTER" || n.textAlignVertical === "BOTTOM");
-  function growth(n, dw, dh) {
+  function growth(n, dw, dh, t) {
     const lx = -dw * (n.textAlignHorizontal === "CENTER" ? 0.5 : n.textAlignHorizontal === "RIGHT" ? 1 : 0);
     const ly = -dh * (n.textAlignVertical === "CENTER" ? 0.5 : n.textAlignVertical === "BOTTOM" ? 1 : 0);
-    const a = (n.rotation || 0) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
-    return { x: cos * lx + sin * ly, y: -sin * lx + cos * ly };
+    const [a, b, c, d] = t || UNTURNED;
+    return { x: a * lx + b * ly, y: c * lx + d * ly };
   }
-  function shifts(n, was, now, k) {
+  function shifts(n, was, now, k, t) {
     const dw = now.width - was.width, dh = now.height - was.height;
     if (near6(dw, 0) && near6(dh, 0)) return [0];
-    if (n.type === "TEXT") return [0, growth(n, dw, dh)[k], growth(n, 0, dh)[k], growth(n, dw, 0)[k]];
+    if (n.type === "TEXT") return [0, growth(n, dw, dh, t)[k], growth(n, 0, dh, t)[k], growth(n, dw, 0, t)[k]];
     const d = k === "x" ? dw : dh;
     return [0, -d / 2, -d];
   }
   function laidOut(n, was, now, k) {
+    if (k === "turn") return !was.from && !!was.turn && !!now.turn && [["width", "horizontal", 0], ["height", "vertical", 1]].every(([side3, axis, i]) => {
+      const a2 = [was.turn[i], was.turn[i + 2]], b2 = [now.turn[i], now.turn[i + 2]];
+      if (near6(a2[0], b2[0]) && near6(a2[1], b2[1])) return true;
+      return near6(a2[0], -b2[0]) && near6(a2[1], -b2[1]) && "constraints" in n && n.constraints[axis] === "STRETCH" && !!was.room && !!now.room && !near6(was.room[side3], now.room[side3]);
+    });
     const a = was.at[k], b = now.at[k];
     if (a === null || b === null) return false;
     const side2 = k === "x" || k === "width" ? "width" : "height";
@@ -22566,20 +22579,32 @@
     const is = (to) => !near6(to, a) && Math.abs(b - to) <= 1;
     if (k === "width" || k === "height") {
       if (near6(by, 0) || held2 !== "STRETCH" && held2 !== "SCALE") return false;
-      const to = a + (held2 === "STRETCH" ? by : scaled);
+      const to = Math.abs(a + (held2 === "STRETCH" ? by : scaled));
       const least = mode(n, k === "width" ? "minWidth" : "minHeight"), most = mode(n, k === "width" ? "maxWidth" : "maxHeight");
       return is(to) || to < b && (b <= 1 || b === least) || to > b && b === most;
     }
     if ((was.from && was.from.n) !== (now.from && now.from.n)) return false;
     if (drifts(n) && Math.abs(b - a) < 1) return true;
-    const pull = held2 === "MAX" ? by : held2 === "CENTER" ? by / 2 : held2 === "SCALE" ? scaled : 0;
-    const others = was.from && now.from ? shifts(was.from.n, was.from.size, now.from.size, k) : [0];
-    return shifts(n, was.size, now.size, k).some((own4) => others.some((other) => is(a + pull + own4 - other)));
+    const pull = held2 === "MAX" ? by : held2 === "CENTER" ? by / 2 : held2 === "SCALE" ? scaled : held2 === "STRETCH" && mirrored(was.turn, side2) ? by : 0;
+    const others = was.from && now.from ? shifts(was.from.n, was.from.size, now.from.size, k, null) : [0];
+    return shifts(n, was.size, now.size, k, was.turn).some((own4) => others.some((other) => is(a + pull + own4 - other)));
+  }
+  function followed(n, was, room) {
+    const at3 = { ...was.at }, had = was.room;
+    if (!had || was.from || !("constraints" in n)) return null;
+    for (const [k, side2, axis] of [["x", "width", "horizontal"], ["y", "height", "vertical"]]) {
+      const by = room[side2] - had[side2], held2 = n.constraints[axis], place3 = at3[k], size2 = at3[side2];
+      if (held2 === "STRETCH" && was.size[side2] + by < 0.01) return null;
+      if (size2 !== null) at3[side2] = held2 === "STRETCH" ? size2 + by : held2 === "SCALE" ? size2 * room[side2] / had[side2] : size2;
+      if (place3 !== null) at3[k] = held2 === "MAX" || held2 === "STRETCH" && mirrored(was.turn, side2) ? place3 + by : held2 === "CENTER" ? place3 + by / 2 : held2 === "SCALE" ? place3 * room[side2] / had[side2] : place3;
+    }
+    return { ...was, at: at3, room };
   }
   function goal(h, now) {
     const n = h.n;
+    if (now.room && h.was.room && !(near6(now.room.width, h.was.room.width) && near6(now.room.height, h.was.room.height)) && !h.theirs.size && !sameTurn(now.turn, h.was.turn) && !inFlow(placed2(n))) return followed(n, h.was, now.room) || h.was;
     if (n.type !== "TEXT" || now.auto !== "WIDTH_AND_HEIGHT" && now.auto !== "HEIGHT" || now.auto !== h.was.auto) return h.was;
-    const g = growth(n, now.auto === "HEIGHT" ? 0 : now.size.width - h.was.size.width, now.size.height - h.was.size.height);
+    const g = growth(n, now.auto === "HEIGHT" ? 0 : now.size.width - h.was.size.width, now.size.height - h.was.size.height, h.was.turn);
     const { x, y } = h.was.at;
     return near6(g.x, 0) && near6(g.y, 0) ? h.was : { ...h.was, at: { ...h.was.at, x: x === null ? null : x + g.x, y: y === null ? null : y + g.y } };
   }
@@ -22939,7 +22964,14 @@
     /** `h` reads `now`: whose doing the difference is, across a change of the op's own, an await, or a whole op. */
     across(h, now, across) {
       const elsewhere = across === "await" && now.parent !== h.after.parent;
-      const room = h.after.room, main = this.following.has(h.n) ? this.mains.get(h.n) : void 0;
+      if (!sameBox(now, h.after, "turn")) {
+        if (across !== "change" && !laidOut(h.n, h.after, now, "turn")) (across === "await" ? h.theirs : h.unsure).add("turn");
+        if (!h.theirs.has("turn")) h.moved.add("turn");
+      }
+      const room = h.after.room, resized = !!room && !!now.room && !near6(room.height, now.room.height);
+      const stopped = now.auto === "NONE" && h.after.auto === "HEIGHT" && resized && pulled(h.n, "vertical");
+      if (now.auto !== h.after.auto && across === "await" && !stopped) h.refitted = true;
+      const main = this.following.has(h.n) ? this.mains.get(h.n) : void 0;
       for (const k of AXES2) {
         const wide = k === "x" || k === "width", axis = wide ? "horizontal" : "vertical", side2 = wide ? "width" : "height";
         if (k === side2 && room && now.room && !near6(room[k], now.room[k]) && "constraints" in h.n && (h.n.constraints[axis] === "STRETCH" || h.n.constraints[axis] === "SCALE")) h.pulled.add(k);
@@ -22948,7 +22980,7 @@
           h.moved.add(k);
           continue;
         }
-        if (across === "change" || !elsewhere && laidOut(h.n, h.after, now, k)) {
+        if (across === "change" || stopped && k === "height" || !elsewhere && laidOut(h.n, h.after, now, k)) {
           h.moved.add(k);
           continue;
         }
@@ -22979,6 +23011,10 @@
     /** Whether the designer left `on`'s place or side `key` alone, for a change that puts it back (kept.ts decide). Where it
      *  cannot be told, it goes back as everywhere else, and is said (putBack). */
     owns(on, key) {
+      if (key === "textAutoResize") {
+        const h2 = this.held.get(on);
+        return !!h2 && !h2.refitted;
+      }
       const k = AXES2.filter((x) => x === key)[0];
       if (k === void 0) return false;
       if (isGroup(on) && !removedWith(on)) return leavesOf(on).every((n) => {
@@ -23004,13 +23040,14 @@
       const here = [...this.held.values()].filter((h) => inDocument(h.n) && h.n.parent === h.was.parent).map((h) => [depth(h.n), h]).sort((a, b) => a[0] - b[0]).map(([, h]) => h);
       const strayed = (h) => {
         const now = readBox(h.n), said2 = pass.kept.get(h.n);
-        return h.now.parent === h.n.parent ? AXES2.filter((k) => h.theirs.has(k) && !(said2 && said2.has(k)) && !sameBox(now, h.now, k)) : [];
+        return h.now.parent === h.n.parent ? KEYS.filter((k) => h.theirs.has(k) && !(said2 && said2.has(k)) && !sameBox(now, h.now, k)) : [];
       };
       const off = (h) => {
         const now = readBox(h.n), said2 = pass.kept.get(h.n), to = goal(h, now);
-        const room = now.room, had = h.was.room;
-        return AXES2.filter((k) => {
+        const room = now.room, had = to.room;
+        return KEYS.filter((k) => {
           if (h.theirs.has(k) || said2 && said2.has(k) || sameBox(now, to, k)) return false;
+          if (k === "turn") return inFlow(placed2(h.n)) || !room || !had || near6(room.width, had.width) && near6(room.height, had.height) || !laidOut(h.n, h.was, now, k);
           const a = now.at[k], b = to.at[k];
           if ((k === "x" || k === "y") && (a === null || b === null)) return false;
           if (to !== h.was && a !== null && b !== null && (k === "x" || k === "y") && Math.abs(a - b) <= 1) return false;
@@ -23023,7 +23060,7 @@
       }
       const doubt = here.map((h) => {
         const away = off(h);
-        return [h, wordsOf3(AXES2.filter((k) => h.doubted.has(k) || h.unsure.has(k) && away.indexOf(k) >= 0))];
+        return [h, wordsOf3(KEYS.filter((k) => h.doubted.has(k) || h.unsure.has(k) && away.indexOf(k) >= 0))];
       }).filter(([, w]) => w.length);
       const failed = /* @__PURE__ */ new Map();
       for (let round2 = 0; round2 < 4; round2++) {
@@ -23049,7 +23086,7 @@
         const words3 = wordsOf3(off(h));
         if (words3.length) lost.push("the " + words3.join(" and ") + " of " + who + " could not be put back" + (why !== void 0 ? " (" + why + ")" : ""));
         const said2 = pass.kept.get(h.n), now = readBox(h.n);
-        const theirs = wordsOf3(AXES2.filter((k) => h.theirs.has(k) && h.moved.has(k) && !(said2 && said2.has(k)) && !sameBox(now, h.was, k)));
+        const theirs = wordsOf3(KEYS.filter((k) => h.theirs.has(k) && h.moved.has(k) && !(said2 && said2.has(k)) && !sameBox(now, h.was, k)));
         if (theirs.length) kept.push(keptSentence(who, theirs));
       }
       for (const [h, words3] of doubt) if (!failed.has(h)) lost.push("'" + h.n.name + "' (" + h.n.id + ") has its old " + words3.join(" and ") + " again; if that was changed by hand while the batch ran, it is undone too, as it could not be told from the batch's own change");

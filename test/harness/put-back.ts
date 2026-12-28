@@ -168,6 +168,13 @@ export const cases: Case[] = [{
         return failed(w, [set(words, { text: "a line that leaves the other no room" })]);
       }]);
     }
+    // Past its other edge a layer that stretches is mirrored, on one axis or both, and Figma leaves it so.
+    for (const [bw, bh] of [[10, 10], [700, 90], [10, 700]] as const) for (const where of ["", " in a group"]) runs.push([`a frame ${bw}×${bh}, its layers held STRETCH${where}`, async () => {
+      const w = await scene(), held = { horizontal: "STRETCH", vertical: "STRETCH" };
+      const f = w.layer("FRAME", "F", { size: [300, 200] }, w.screen), k = w.layer("FRAME", "K", { size: [100, 80], x: 40, y: 30, constraints: held }), t = text(w, w.screen, { x: 200, y: 100, constraints: held });
+      if (where) w.layer("GROUP", "G", {}, f, [k, t]); else for (const n of [k, t]) (f.appendChild as (n: FakeNode) => void)(n);
+      return failed(w, [set(f, { box: { w: bw, h: bh } })]);
+    }]);
     const row = (w: Scene, more: Set_ = {}): { row: FakeNode; a: FakeNode; b: FakeNode; abs: FakeNode } => {
       const a = w.layer("FRAME", "A", { size: [50, 40] }), b = w.layer("FRAME", "B", { size: [30, 20] }), abs = w.layer("FRAME", "Abs", { size: [10, 10] });
       const r = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL", itemSpacing: 7, paddingLeft: 5, ...more }, w.screen, [a, b, abs]);

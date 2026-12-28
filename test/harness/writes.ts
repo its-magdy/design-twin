@@ -248,9 +248,21 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       ...(type !== "SECTION" ? { effects: [] } : {}),
       fills: type === "FRAME" || type === "COMPONENT" ? [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }] : type === "TEXT" ? [{ type: "SOLID", color: { r: 0, g: 0, b: 0 } }] : [],
       boundVariables: {}, componentPropertyReferences: null,
-      ...(lay && !group ? { constraints: { horizontal: "MIN", vertical: "MIN" }, rotation: 0 } : {}), ...(lay && type === "TEXT" ? { textAlignHorizontal: "LEFT", textAlignVertical: "TOP", textTruncation: "DISABLED", maxLines: null, autoRename: true } : {}),
+      ...(lay && !group ? { constraints: { horizontal: "MIN", vertical: "MIN" }} : {}), ...(lay && type === "TEXT" ? { textAlignHorizontal: "LEFT", textAlignVertical: "TOP", textTruncation: "DISABLED", maxLines: null, autoRename: true } : {}),
     };
     if (lay && group) for (const k of ["layoutMode", "itemSpacing", "layoutSizingHorizontal", "layoutSizingVertical", "strokes", "fills"]) delete fields[k];
+    if (lay && !group) {
+      // Its turn, as Figma keeps it: a matrix, whose last column is its x and y; `rotation` is read from it.
+      let turn = [[1, 0], [0, 1]];
+      Object.defineProperty(fields, "relativeTransform", { enumerable: true, configurable: true, get: () => turn.map((row, i) => [...row, num(fields, i ? "y" : "x")]), set: (m: number[][]) => {
+        turn = m.map((row) => row.slice(0, 2));
+        const p = parentOf(fields);
+        if (p && p.layoutMode !== undefined && p.layoutMode !== "NONE" && fields.layoutPositioning !== "ABSOLUTE") return; // the auto-layout's to place
+        fields.x = m[0]?.[2]; fields.y = m[1]?.[2];
+      } });
+      const deg = Math.PI / 180;
+      Object.defineProperty(fields, "rotation", { enumerable: true, configurable: true, get: () => Math.atan2(-(turn[1]?.[0] ?? 0), turn[0]?.[0] ?? 1) / deg, set: (a: number) => { const c = Math.cos(a * deg), s = Math.sin(a * deg); turn = [[c, s], [-s, c]]; } });
+    }
     // This plugin's own data on the node (a keyed spec stamps every node it builds); "" when unset, as in Figma.
     const data = new Map<string, string>();
     fields.getPluginData = (k: string) => data.get(k) ?? "";
@@ -410,7 +422,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       fields[k] = (...a: unknown[]): unknown => { const r: unknown = (was as (...x: unknown[]) => unknown)(...a); if (r instanceof Promise) return r.then(() => { grow(); lay?.changed(n); }); grow(); lay?.changed(n); return r; };
     }
     growers.set(fields, grow);
-    const quiet = new Set(["autoRename", "constraints", "textTruncation", "parent", "removed", "x", "y", "visible", "name", "children", "boundVariables"]);
+    const quiet = new Set(["relativeTransform", "rotation", "autoRename", "constraints", "textTruncation", "parent", "removed", "x", "y", "visible", "name", "children", "boundVariables"]);
     const numberFields: readonly string[] = NUMBER_TOKEN_FIELDS;
     const n = new Proxy<FakeNode>(fields, {
       set(t, k, v) {

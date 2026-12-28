@@ -4,8 +4,9 @@
 //
 // A row that wraps is packed from its top left corner. A grid is only its rows and columns, each as large as the largest layer in it that has a size of its own.
 //
-// What it does that a kinder fake hides: a layer that stretches never gets smaller than MIN_SIDE, so a frame made too small
-// for it and back leaves it wider than it was; a resize fixes both sides, and a text's box; auto-layout turned on hugs.
+// What it does that a kinder fake hides, each measured in Figma: a layer that stretches past its other edge is mirrored, and
+// stays so once its frame is back; a text whose height its frame changes no longer follows its words; a resize fixes both
+// sides, and a text's box; auto-layout turned on hugs.
 import type { FakeNode } from "./fake-figma.ts";
 
 const MIN_SIDE = 1;
@@ -29,17 +30,24 @@ export interface FakeLayout {
 export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) => void): FakeLayout {
   const put = (n: FakeNode, k: string, v: number): void => { raw(n)[k] = v; };
   const shift = (n: FakeNode, k: Axis, by: number): void => { put(n, k, num(n, k) + by); if (isGroup(n)) for (const c of kids(n)) shift(c, k, by); };
+  /** The turn of `n`'s axis `k` (its matrix's own column), below 0 when it is mirrored along it: it then starts at its far edge. */
+  const turned = (n: FakeNode, k: Axis): number => { const m = raw(n).relativeTransform; return Array.isArray(m) ? (m as number[][])[k === "x" ? 0 : 1]?.[k === "x" ? 0 : 1] ?? 1 : 1; };
+  const mirror = (n: FakeNode, k: Axis): void => { const m = raw(n).relativeTransform as number[][], i = k === "x" ? 0 : 1; raw(n).relativeTransform = m.map((row) => row.map((v, j) => (j === i ? -v : v))); };
+  /** Where `n` starts along `k`, mirrored or not. */
+  const edge = (n: FakeNode, k: Axis): number => num(n, k) - (turned(n, k) < 0 ? num(n, SIDE[k].size) : 0);
   const inFlow = (n: FakeNode): boolean => flex(parentOf(n)) && n.layoutPositioning !== "ABSOLUTE";
   const flows = (n: FakeNode): boolean => inFlow(n) && n.visible !== false; // one that is hidden takes no room, and nothing moves it
 
   const regroup = (g: FakeNode): void => {
     const all = kids(g);
     if (!all.length) return;
-    const x = Math.min(...all.map((c) => num(c, "x"))), y = Math.min(...all.map((c) => num(c, "y")));
+    const x = Math.min(...all.map((c) => edge(c, "x"))), y = Math.min(...all.map((c) => edge(c, "y")));
     put(g, "x", x); put(g, "y", y);
-    put(g, "width", Math.max(...all.map((c) => num(c, "x") + num(c, "width"))) - x);
-    put(g, "height", Math.max(...all.map((c) => num(c, "y") + num(c, "height"))) - y);
+    put(g, "width", Math.max(...all.map((c) => edge(c, "x") + num(c, "width"))) - x);
+    put(g, "height", Math.max(...all.map((c) => edge(c, "y") + num(c, "height"))) - y);
   };
+  /** A text whose height is set from around it does not follow its words any more. */
+  const unfollow = (n: FakeNode): void => { if (n.type === "TEXT" && n.textAutoResize === "HEIGHT") raw(n).textAutoResize = "NONE"; };
   /** Give `n` a size, and what is in it the place and size that go with it. */
   const size = (n: FakeNode, w: number, h: number): void => {
     if (n.type === "TEXT" && n.textAutoResize === "WIDTH_AND_HEIGHT") return; // follows its words, whatever holds it
@@ -49,6 +57,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     if (isGroup(n)) {
       for (const c of kids(n)) {
         const at = { x: num(c, "x"), y: num(c, "y") };
+        if (was.y !== h) unfollow(c);
         size(c, was.x ? (num(c, "width") * w) / was.x : num(c, "width"), was.y ? (num(c, "height") * h) / was.y : num(c, "height"));
         for (const k of ["x", "y"] as const) if (was[k]) shift(c, k, num(n, k) + ((at[k] - num(n, k)) * to[k]) / was[k] - num(c, k));
       }
@@ -71,7 +80,14 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
         if (!by) continue;
         if (v === "MAX") put(c, k, num(c, k) + by);
         if (v === "CENTER") put(c, k, num(c, k) + by / 2);
-        if (v === "STRETCH") next[k] = Math.max(MIN_SIDE, next[k] + by);
+        if ((v === "STRETCH" || v === "SCALE") && c.type === "TEXT") { if (c.textAutoResize === "WIDTH_AND_HEIGHT" && v === "STRETCH") continue; if (k === "y") unfollow(c); }
+        if (v === "STRETCH") {
+          // Its two edges keep their distance to the frame's, even past each other: it is then mirrored.
+          const far = turned(c, k) < 0, start = edge(c, k), end = start + next[k] + by;
+          if (far) put(c, k, end);
+          if (end < start) mirror(c, k);
+          next[k] = Math.max(0.01, Math.abs(end - start));
+        }
         if (v === "SCALE" && was[k]) { put(c, k, (num(c, k) * to[k]) / was[k]); next[k] = Math.max(MIN_SIDE, (next[k] * to[k]) / was[k]); }
       }
       size(c, next.x, next.y);
@@ -109,8 +125,8 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     let at = pads[main][0] + (f.primaryAxisAlignItems === "CENTER" ? spare / 2 : f.primaryAxisAlignItems === "MAX" ? spare : 0);
     for (const c of all) {
       const over = inner[cross] - side(c, cross);
-      shift(c, main, at - num(c, main));
-      shift(c, cross, pads[cross][0] + (f.counterAxisAlignItems === "CENTER" ? over / 2 : f.counterAxisAlignItems === "MAX" ? over : 0) - num(c, cross));
+      shift(c, main, at - edge(c, main));
+      shift(c, cross, pads[cross][0] + (f.counterAxisAlignItems === "CENTER" ? over / 2 : f.counterAxisAlignItems === "MAX" ? over : 0) - edge(c, cross));
       at += side(c, main) + num(f, "itemSpacing");
     }
   };
@@ -130,8 +146,8 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
       let x = left;
       for (const c of row) {
         if (c.layoutSizingVertical === "FILL") size(c, num(c, "width"), tall);
-        shift(c, "x", x - num(c, "x"));
-        shift(c, "y", at + (f.counterAxisAlignItems === "CENTER" ? (tall - num(c, "height")) / 2 : f.counterAxisAlignItems === "MAX" ? tall - num(c, "height") : 0) - num(c, "y"));
+        shift(c, "x", x - edge(c, "x"));
+        shift(c, "y", at + (f.counterAxisAlignItems === "CENTER" ? (tall - num(c, "height")) / 2 : f.counterAxisAlignItems === "MAX" ? tall - num(c, "height") : 0) - edge(c, "y"));
         x += num(c, "width") + gap;
       }
       at += tall + num(f, "counterAxisSpacing");
@@ -152,7 +168,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
         const of = Math.max(MIN_SIDE, ...(fixed.length ? fixed : mine).map((c) => num(c, SIDE[k].size)));
         for (const c of mine) {
           if (c[SIDE[k].sizing] === "FILL") size(c, k === "x" ? of : num(c, "width"), k === "y" ? of : num(c, "height"));
-          shift(c, k, at - num(c, k));
+          shift(c, k, at - edge(c, k));
         }
         at += of;
       }

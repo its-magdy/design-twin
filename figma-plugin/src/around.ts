@@ -3,8 +3,8 @@
 // resized moves and sizes its layers by their constraints, a frame that hugs its content grows with it and moves the
 // absolutely placed layers in it. Most of that comes back by itself once the fields are back, and some does not: a text
 // that grew while it was fixed and shrinks while it hugs ends somewhere else, one aligned in the middle is rounded to a
-// whole pixel each time it grows, and a layer that stretches is lost once its frame was too small for it. So the place and
-// size of every layer a batch can move so are read before the op that can move it, and put back last, once every change
+// whole pixel each time it grows, and a layer that stretches is mirrored once its frame was too small for it, and stays so.
+// So the place, turn and size of every layer a batch can move so are read before the op that can move it, and put back last, once every change
 // of the batch is back and the file is laid out as it was (write-batch.ts restoreChanges). The same for what a designer
 // set by hand inside an instance, which can go when the instance is given other properties.
 //
@@ -47,10 +47,15 @@ export interface Reach {
 }
 
 const AXES = ["x", "y", "width", "height"] as const;
-type Key = (typeof AXES)[number];
+type Side = (typeof AXES)[number];
+/** Beside them, `turn`: the four numbers of a layer's matrix that turn, mirror and skew it. */
+const KEYS = [...AXES, "turn"] as const;
+type Key = (typeof KEYS)[number];
+type Turn = readonly [number, number, number, number];
+const UNTURNED: Turn = [1, 0, 0, 1];
 type Mode = "layoutSizingHorizontal" | "layoutSizingVertical";
 /** Where a layer is and how big: a number, or null where Figma decides it. */
-interface Box { at: Record<Key, number | null>; size: Size; modes: Record<Mode, unknown>; auto: unknown; parent: BaseNode | null; /** its frame's size */ room: Size | null; /** the layer its place is measured from, else its frame */ from: { n: SceneNode; size: Size } | null }
+interface Box { at: Record<Side, number | null>; /** null in an instance, where it is its component's */ turn: Turn | null; size: Size; modes: Record<Mode, unknown>; auto: unknown; parent: BaseNode | null; /** its frame's size */ room: Size | null; /** the layer its place is measured from, else its frame */ from: { n: SceneNode; size: Size } | null }
 interface Size { width: number; height: number }
 /** One layer a batch can move: as it was before the batch and as it last read, what the batch moved of it, and what the
  *  designer did since. */
@@ -65,6 +70,8 @@ interface Held {
   judge: Set<Key>;
   /** a side its frame's own new size changed on the way (held STRETCH or SCALE) */
   pulled: Set<Key>;
+  /** a text's resizing is the designer's */
+  refitted?: boolean;
   /** put back by a change, whose doing it was not told (owns): said */
   doubted: Set<Key>;
   /** as the put-back found it */
@@ -77,6 +84,9 @@ const mode = (n: BaseNode, k: string): unknown => (k in n ? getF(n, k) : undefin
 const flexes = (n: BaseNode): boolean => "layoutMode" in n && n.layoutMode !== "NONE";
 /** Two numbers the same but for Figma's single precision. */
 const near = (a: number | null, b: number | null): boolean => a === b || (a !== null && b !== null && Math.abs(a - b) < 0.001);
+const sameTurn = (a: Turn | null, b: Turn | null): boolean => !a || !b || a.every((v, i) => near(v, b[i] as number));
+/** Whether `t` mirrors its layer along `side`: its place is then where its far edge is. */
+const mirrored = (t: Turn | null, side: "width" | "height"): boolean => !!t && t[side === "width" ? 0 : 3] < 0;
 
 /** The outermost of the groups `n` is in, or `n`: what an auto-layout places. */
 function placed(n: SceneNode): SceneNode {
@@ -91,11 +101,11 @@ function leavesOf(g: BaseNode, not: BaseNode | null = null): SceneNode[] {
   return out;
 }
 /** What `n`'s place is measured from: a layer in a group that an auto-layout places moves with the group, so only where it
- *  is beside another layer of it is its own. Null: from its frame. "flow": it is not its own at all (its component's, in an
- *  instance). */
-function beside(n: SceneNode, parent: BaseNode | null = n.parent): SceneNode | "flow" | null {
+ *  is beside another layer of it is its own. Null: from its frame. "flow": its layout's to give; "part": its component's, in
+ *  an instance. */
+function beside(n: SceneNode, parent: BaseNode | null = n.parent): SceneNode | "flow" | "part" | null {
   let grouped = false; // most layers are straight in a frame: nothing around that says more
-  for (let p = parent; p; p = p.parent) { const type = p.type; if (type === "INSTANCE") return "flow"; if (p === parent) grouped = isGroup(p); }
+  for (let p = parent; p; p = p.parent) { const type = p.type; if (type === "INSTANCE") return "part"; if (p === parent) grouped = isGroup(p); }
   if (!grouped) return parent && flexes(parent) && !("layoutPositioning" in n && n.layoutPositioning === "ABSOLUTE") ? "flow" : null;
   const top = placed(n);
   if (!inFlow(top)) return null;
@@ -110,6 +120,8 @@ function beside(n: SceneNode, parent: BaseNode | null = n.parent): SceneNode | "
 function readBox(n: SceneNode): Box {
   const parent = n.parent;
   const from = beside(n, parent);
+  const m = "relativeTransform" in n ? n.relativeTransform : null; // its x and y too
+  const own = { x: m ? m[0][2] : n.x, y: m ? m[1][2] : n.y };
   const auto = n.type === "TEXT" ? n.textAutoResize : undefined;
   const width = n.width, height = n.height;
   const modes = { layoutSizingHorizontal: mode(n, "layoutSizingHorizontal"), layoutSizingVertical: mode(n, "layoutSizingVertical") };
@@ -118,16 +130,16 @@ function readBox(n: SceneNode): Box {
     const m = modes[sizingField(k)];
     return m === "FILL" || m === "HUG" || auto === "WIDTH_AND_HEIGHT" || (auto === "HEIGHT" && k === "height") || (typeof bound === "object" && bound !== null && getF(bound, k)) ? null : v;
   };
-  const spot = (k: "x" | "y"): number | null => (from === "flow" ? null : from ? n[k] - from[k] : n[k]);
+  const spot = (k: "x" | "y"): number | null => (from === "flow" || from === "part" ? null : from ? own[k] - from[k] : own[k]);
   let holder: BaseNode | null = parent;
   while (holder && isGroup(holder)) holder = holder.parent;
   return {
-    at: { x: spot("x"), y: spot("y"), width: size("width", width), height: size("height", height) }, size: { width, height }, modes, auto, parent,
+    at: { x: spot("x"), y: spot("y"), width: size("width", width), height: size("height", height) }, turn: m && from !== "part" ? [m[0][0], m[0][1], m[1][0], m[1][1]] : null, size: { width, height }, modes, auto, parent,
     room: holder && "width" in holder ? { width: holder.width, height: holder.height } : null,
-    from: from && from !== "flow" ? { n: from, size: { width: from.width, height: from.height } } : null,
+    from: from && from !== "flow" && from !== "part" ? { n: from, size: { width: from.width, height: from.height } } : null,
   };
 }
-const sameBox = (a: Box, b: Box, k: Key): boolean => near(a.at[k], b.at[k]) && (k === "x" || k === "y" || a.modes[sizingField(k)] === b.modes[sizingField(k)]);
+const sameBox = (a: Box, b: Box, k: Key): boolean => k === "turn" ? sameTurn(a.turn, b.turn) : near(a.at[k], b.at[k]) && (k === "x" || k === "y" || a.modes[sizingField(k)] === b.modes[sizingField(k)]);
 
 /** Set the parts `keys` of `n` to what `b` has. */
 function put(n: SceneNode, b: Box, keys: readonly Key[]): void {
@@ -138,10 +150,11 @@ function put(n: SceneNode, b: Box, keys: readonly Key[]): void {
     if (keys.indexOf(k) >= 0 && b.modes[f] !== undefined && getF(n, f) !== b.modes[f] && (b.modes[f] !== "FILL" || inFlow(n))) Reflect.set(n, f, b.modes[f]);
   }
   if (n.type === "TEXT" && n.textAutoResize !== b.auto && keys.some((k) => k === "width" || k === "height")) n.textAutoResize = b.auto as TextNode["textAutoResize"];
+  if (keys.indexOf("turn") >= 0 && b.turn && "relativeTransform" in n) n.relativeTransform = [[b.turn[0], b.turn[1], n.x], [b.turn[2], b.turn[3], n.y]];
   const from = beside(n);
-  if (from !== "flow") for (const k of ["x", "y"] as const) { const v = b.at[k]; if (keys.indexOf(k) >= 0 && v !== null) n[k] = from ? from[k] + v : v; }
+  if (from !== "flow" && from !== "part") for (const k of ["x", "y"] as const) { const v = b.at[k]; if (keys.indexOf(k) >= 0 && v !== null) n[k] = from ? from[k] + v : v; }
 }
-const wordsOf = (keys: readonly Key[]): string[] => keys.map((k) => (k === "x" || k === "y" ? "position" : k)).filter((w, i, all) => all.indexOf(w) === i);
+const wordsOf = (keys: readonly Key[]): string[] => keys.map((k) => (k === "x" || k === "y" ? "position" : k === "turn" ? "rotation" : k)).filter((w, i, all) => all.indexOf(w) === i);
 
 /** `n`'s constraints move or size it when its frame is resized. */
 function pulled(n: SceneNode, axis?: "horizontal" | "vertical"): boolean {
@@ -152,24 +165,29 @@ function pulled(n: SceneNode, axis?: "horizontal" | "vertical"): boolean {
 /** A text whose box follows its words from another corner than its top left one. */
 const drifts = (n: SceneNode): boolean => n.type === "TEXT" && (n.textAutoResize === "WIDTH_AND_HEIGHT" || n.textAutoResize === "HEIGHT") &&
   (n.textAlignHorizontal === "CENTER" || n.textAlignHorizontal === "RIGHT" || n.textAlignVertical === "CENTER" || n.textAlignVertical === "BOTTOM");
-/** How a text whose box grew by `dw`, `dh` moves: from the edge or middle it is aligned on, turned as it is. */
-function growth(n: TextNode, dw: number, dh: number): { x: number; y: number } {
+/** How a text whose box grew by `dw`, `dh` moves: from the edge or middle it is aligned on, turned as `t` has it. */
+function growth(n: TextNode, dw: number, dh: number, t: Turn | null): { x: number; y: number } {
   const lx = -dw * (n.textAlignHorizontal === "CENTER" ? 0.5 : n.textAlignHorizontal === "RIGHT" ? 1 : 0);
   const ly = -dh * (n.textAlignVertical === "CENTER" ? 0.5 : n.textAlignVertical === "BOTTOM" ? 1 : 0);
-  const a = ((n.rotation || 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
-  return { x: cos * lx + sin * ly, y: -sin * lx + cos * ly };
+  const [a, b, c, d] = t || UNTURNED;
+  return { x: a * lx + b * ly, y: c * lx + d * ly };
 }
-/** The ways `n`'s place can follow its own size from `was` to `now`, none first. */
-function shifts(n: SceneNode, was: Size, now: Size, k: "x" | "y"): number[] {
+/** The ways the place of `n`, turned as `t` has it, can follow its own size from `was` to `now`, none first. */
+function shifts(n: SceneNode, was: Size, now: Size, k: "x" | "y", t: Turn | null): number[] {
   const dw = now.width - was.width, dh = now.height - was.height;
   if (near(dw, 0) && near(dh, 0)) return [0];
-  if (n.type === "TEXT") return [0, growth(n, dw, dh)[k], growth(n, 0, dh)[k], growth(n, dw, 0)[k]];
+  if (n.type === "TEXT") return [0, growth(n, dw, dh, t)[k], growth(n, 0, dh, t)[k], growth(n, dw, 0, t)[k]];
   const d = k === "x" ? dw : dh; // a frame that hugs, or an instance: from the edge or middle its content is aligned on
   return [0, -d / 2, -d];
 }
 /** Whether Figma's layout alone takes `n`'s `k` from `was` to `now`: its constraints with a new size of its frame, and
  *  its own size with its content. To the pixel Figma rounds by; exactly the same where nothing around it changed. */
 function laidOut(n: SceneNode, was: Box, now: Box, k: Key): boolean {
+  if (k === "turn") return !was.from && !!was.turn && !!now.turn && ([["width", "horizontal", 0], ["height", "vertical", 1]] as const).every(([side, axis, i]) => {
+    const a = [was.turn![i], was.turn![i + 2]] as const, b = [now.turn![i], now.turn![i + 2]] as const;
+    if (near(a[0]!, b[0]!) && near(a[1]!, b[1]!)) return true;
+    return near(a[0]!, -b[0]!) && near(a[1]!, -b[1]!) && "constraints" in n && n.constraints[axis] === "STRETCH" && !!was.room && !!now.room && !near(was.room[side], now.room[side]);
+  });
   const a = was.at[k], b = now.at[k];
   if (a === null || b === null) return false;
   const side = k === "x" || k === "width" ? "width" : "height";
@@ -179,22 +197,35 @@ function laidOut(n: SceneNode, was: Box, now: Box, k: Key): boolean {
   const is = (to: number): boolean => !near(to, a) && Math.abs(b - to) <= 1;
   if (k === "width" || k === "height") {
     if (near(by, 0) || (held !== "STRETCH" && held !== "SCALE")) return false;
-    const to = a + (held === "STRETCH" ? by : scaled);
+    const to = Math.abs(a + (held === "STRETCH" ? by : scaled)); // past its other edge, it is mirrored
     const least = mode(n, k === "width" ? "minWidth" : "minHeight"), most = mode(n, k === "width" ? "maxWidth" : "maxHeight");
     return is(to) || (to < b && (b <= 1 || b === least)) || (to > b && b === most); // …or as far as it goes
   }
   if ((was.from && was.from.n) !== (now.from && now.from.n)) return false;
   if (drifts(n) && Math.abs(b - a) < 1) return true; // grown and back: rounded to the pixel on the way
-  const pull = held === "MAX" ? by : held === "CENTER" ? by / 2 : held === "SCALE" ? scaled : 0;
-  const others = was.from && now.from ? shifts(was.from.n, was.from.size, now.from.size, k) : [0];
-  return shifts(n, was.size, now.size, k).some((own) => others.some((other) => is(a + pull + own - other)));
+  const pull = held === "MAX" ? by : held === "CENTER" ? by / 2 : held === "SCALE" ? scaled : held === "STRETCH" && mirrored(was.turn, side) ? by : 0;
+  const others = was.from && now.from ? shifts(was.from.n, was.from.size, now.from.size, k, null) : [0];
+  return shifts(n, was.size, now.size, k, was.turn).some((own) => others.some((other) => is(a + pull + own - other)));
+}
+/** Where the constraints of `n` have it from `was`, now that its frame is another size; null when that mirrors it. */
+function followed(n: SceneNode, was: Box, room: Size): Box | null {
+  const at = { ...was.at }, had = was.room;
+  if (!had || was.from || !("constraints" in n)) return null;
+  for (const [k, side, axis] of [["x", "width", "horizontal"], ["y", "height", "vertical"]] as const) {
+    const by = room[side] - had[side], held = n.constraints[axis], place = at[k], size = at[side];
+    if (held === "STRETCH" && was.size[side] + by < 0.01) return null;
+    if (size !== null) at[side] = held === "STRETCH" ? size + by : held === "SCALE" ? (size * room[side]) / had[side] : size;
+    if (place !== null) at[k] = held === "MAX" || (held === "STRETCH" && mirrored(was.turn, side)) ? place + by : held === "CENTER" ? place + by / 2 : held === "SCALE" ? (place * room[side]) / had[side] : place;
+  }
+  return { ...was, at, room };
 }
 /** Where `h` goes back to, as it is `now`: where it was, but for a text the designer has given other words since, which
- *  grew from there. */
+ *  grew from there, and a layer the batch left mirrored in a frame that is another size now, the designer's. */
 function goal(h: Held, now: Box): Box {
   const n = h.n;
+  if (now.room && h.was.room && !(near(now.room.width, h.was.room.width) && near(now.room.height, h.was.room.height)) && !h.theirs.size && !sameTurn(now.turn, h.was.turn) && !inFlow(placed(n))) return followed(n, h.was, now.room) || h.was;
   if (n.type !== "TEXT" || (now.auto !== "WIDTH_AND_HEIGHT" && now.auto !== "HEIGHT") || now.auto !== h.was.auto) return h.was;
-  const g = growth(n, now.auto === "HEIGHT" ? 0 : now.size.width - h.was.size.width, now.size.height - h.was.size.height);
+  const g = growth(n, now.auto === "HEIGHT" ? 0 : now.size.width - h.was.size.width, now.size.height - h.was.size.height, h.was.turn);
   const { x, y } = h.was.at;
   return near(g.x, 0) && near(g.y, 0) ? h.was : { ...h.was, at: { ...h.was.at, x: x === null ? null : x + g.x, y: y === null ? null : y + g.y } };
 }
@@ -481,14 +512,22 @@ export class Around {
   /** `h` reads `now`: whose doing the difference is, across a change of the op's own, an await, or a whole op. */
   private across(h: Held, now: Box, across: "change" | "await" | "op"): void {
     const elsewhere = across === "await" && now.parent !== h.after.parent;
-    const room = h.after.room, main = this.following.has(h.n) ? this.mains.get(h.n) : undefined;
+    if (!sameBox(now, h.after, "turn")) {
+      if (across !== "change" && !laidOut(h.n, h.after, now, "turn")) (across === "await" ? h.theirs : h.unsure).add("turn");
+      if (!h.theirs.has("turn")) h.moved.add("turn");
+    }
+    const room = h.after.room, resized = !!room && !!now.room && !near(room.height, now.room.height);
+    // Its frame gave a text another height: it no longer follows its words.
+    const stopped = now.auto === "NONE" && h.after.auto === "HEIGHT" && resized && pulled(h.n, "vertical");
+    if (now.auto !== h.after.auto && across === "await" && !stopped) h.refitted = true;
+    const main = this.following.has(h.n) ? this.mains.get(h.n) : undefined;
     for (const k of AXES) {
       const wide = k === "x" || k === "width", axis = wide ? "horizontal" : "vertical", side = wide ? "width" : "height";
       if (k === side && room && now.room && !near(room[k], now.room[k]) && "constraints" in h.n && (h.n.constraints[axis] === "STRETCH" || h.n.constraints[axis] === "SCALE")) h.pulled.add(k);
       if (!elsewhere && sameBox(now, h.after, k)) continue;
       // As large as its component, which the op changed: it followed it.
       if (k === side && !elsewhere && main && inDocument(main) && near(now.size[k], main[k])) { h.moved.add(k); continue; }
-      if (across === "change" || (!elsewhere && laidOut(h.n, h.after, now, k))) { h.moved.add(k); continue; }
+      if (across === "change" || (stopped && k === "height") || (!elsewhere && laidOut(h.n, h.after, now, k))) { h.moved.add(k); continue; }
       if (across === "await" && !elsewhere && (k === "width" || k === "height") && this.following.has(outermost(h.n))) { h.moved.add(k); h.judge.add(k); continue; }
       if (across === "await") {
         h.theirs.add(k);
@@ -514,6 +553,7 @@ export class Around {
   /** Whether the designer left `on`'s place or side `key` alone, for a change that puts it back (kept.ts decide). Where it
    *  cannot be told, it goes back as everywhere else, and is said (putBack). */
   owns(on: object, key: string): boolean {
+    if (key === "textAutoResize") { const h = this.held.get(on as SceneNode); return !!h && !h.refitted; }
     const k = AXES.filter((x) => x === key)[0];
     if (k === undefined) return false;
     // A group is where its layers are, and as large.
@@ -532,12 +572,13 @@ export class Around {
     const depth = (n: SceneNode): number => { let d = 0; for (let p = n.parent; p; p = p.parent) d++; return d; };
     const here = [...this.held.values()].filter((h) => inDocument(h.n) && h.n.parent === h.was.parent).map((h) => [depth(h.n), h] as const).sort((a, b) => a[0] - b[0]).map(([, h]) => h);
     // …and one they dragged is where they left it, when what went back around it moved it.
-    const strayed = (h: Held): Key[] => { const now = readBox(h.n), said = pass.kept.get(h.n); return h.now.parent === h.n.parent ? AXES.filter((k) => h.theirs.has(k) && !(said && said.has(k)) && !sameBox(now, h.now, k)) : []; };
+    const strayed = (h: Held): Key[] => { const now = readBox(h.n), said = pass.kept.get(h.n); return h.now.parent === h.n.parent ? KEYS.filter((k) => h.theirs.has(k) && !(said && said.has(k)) && !sameBox(now, h.now, k)) : []; };
     const off = (h: Held): Key[] => {
       const now = readBox(h.n), said = pass.kept.get(h.n), to = goal(h, now);
-      const room = now.room, had = h.was.room;
-      return AXES.filter((k) => {
+      const room = now.room, had = to.room;
+      return KEYS.filter((k) => {
         if (h.theirs.has(k) || (said && said.has(k)) || sameBox(now, to, k)) return false;
+        if (k === "turn") return inFlow(placed(h.n)) || !room || !had || (near(room.width, had.width) && near(room.height, had.height)) || !laidOut(h.n, h.was, now, k);
         const a = now.at[k], b = to.at[k];
         if ((k === "x" || k === "y") && (a === null || b === null)) return false; // an auto-layout's to give, then or now
         if (to !== h.was && a !== null && b !== null && (k === "x" || k === "y") && Math.abs(a - b) <= 1) return false;
@@ -550,7 +591,7 @@ export class Around {
     // Its component is back, and a side of the instance that follows it is not: the designer sized it, but where its frame
     // sized it too, which can leave it so as well.
     for (const h of here) if (h.judge.size) for (const k of off(h)) if (h.judge.has(k)) (h.pulled.has(k) ? h.unsure : h.theirs).add(k);
-    const doubt = here.map((h) => { const away = off(h); return [h, wordsOf(AXES.filter((k) => h.doubted.has(k) || (h.unsure.has(k) && away.indexOf(k) >= 0)))] as const; }).filter(([, w]) => w.length);
+    const doubt = here.map((h) => { const away = off(h); return [h, wordsOf(KEYS.filter((k) => h.doubted.has(k) || (h.unsure.has(k) && away.indexOf(k) >= 0)))] as const; }).filter(([, w]) => w.length);
     // The outer ones first, as a frame's size moves what is in it; again while one put back moved another.
     const failed = new Map<Held, string>();
     for (let round = 0; round < 4; round++) {
@@ -571,7 +612,7 @@ export class Around {
       if (words.length) lost.push("the " + words.join(" and ") + " of " + who + " could not be put back" + (why !== undefined ? " (" + why + ")" : ""));
       // What the designer moved, of what the batch had moved: said, unless the change that set it says it already.
       const said = pass.kept.get(h.n), now = readBox(h.n);
-      const theirs = wordsOf(AXES.filter((k) => h.theirs.has(k) && h.moved.has(k) && !(said && said.has(k)) && !sameBox(now, h.was, k)));
+      const theirs = wordsOf(KEYS.filter((k) => h.theirs.has(k) && h.moved.has(k) && !(said && said.has(k)) && !sameBox(now, h.was, k)));
       if (theirs.length) kept.push(keptSentence(who, theirs));
     }
     for (const [h, words] of doubt) if (!failed.has(h)) lost.push("'" + h.n.name + "' (" + h.n.id + ") has its old " + words.join(" and ") + " again; if that was changed by hand while the batch ran, it is undone too, as it could not be told from the batch's own change");
