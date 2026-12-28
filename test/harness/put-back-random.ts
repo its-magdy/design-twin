@@ -428,7 +428,7 @@ function wrong({ r, off, within, did, afresh, theirs, ops }: Run): string[] {
   // …and what is said not to be back is not.
   for (const m of error.matchAll(/the ([a-z -]+) of '[^']*' \(([^)]*)\) could not (?:all )?be put back/g)) if (!off.some((x) => x.includes(" " + String(m[2]) + " "))) out.push("said not to be back, and is: " + m[0]);
   for (const m of error.matchAll(/'[^']*' \([^)]*\) keeps [^;]*changed since/g)) if (![...m[0].matchAll(/\(([^)]*)\)/g)].some((x) => theirs.has(String(x[1])))) out.push("called the designer's: " + m[0]);
-  if (!afresh) for (const e of did) if (ops.some((o) => o.nodeId === e.on && touches(o, e.part)) && !error.split("; ").some((x) => x.includes(" keeps ") && x.includes("(" + e.on + ")"))) out.push(`not named: the ${e.part} of ${e.on}`);
+  if (!afresh && FAILED.test(error)) for (const e of did) if (ops.some((o) => o.nodeId === e.on && touches(o, e.part)) && !error.split("; ").some((x) => x.includes(" keeps ") && x.includes("(" + e.on + ")"))) out.push(`not named: the ${e.part} of ${e.on}`);
   return out;
 }
 

@@ -298,7 +298,7 @@ function basisOf(n: SceneNode, known: Map<BaseNode, string>): string {
   const p = n.parent, fills = mode(n, "layoutSizingHorizontal") === "FILL" || mode(n, "layoutSizingVertical") === "FILL";
   const around = fills && p ? laysOut(p, known) + ("width" in p ? [p.width, p.height].map(fine).join() : "") : "";
   if (n.type === "TEXT") return around + "\n" + canonical([n.textAutoResize === "HEIGHT" ? fine(n.width) : null, n.textAutoResize, n.characters, n.fontSize, n.fontName, n.lineHeight, n.letterSpacing]);
-  return around + "\n" + laysOut(n, known);
+  return around + (mode(n, "layoutWrap") === "WRAP" ? fine(n.width) : "") + "\n" + laysOut(n, known); // its rows are as wide as it is
 }
 function laysOut(f: BaseNode, known: Map<BaseNode, string>): string {
   const had = known.get(f);
@@ -691,7 +691,7 @@ export class Around {
     const theirs = hand && h.at >= this.loose && !this.begun;
     const still = KEYS.every((k) => sameBox(now, h.after, k)) && sameSize(now.size, h.after.size);
     // The batch's new size of its frame gave a text another height: it no longer follows its words.
-    const stopped = (!theirs || now.frame !== h.base.frame) && now.auto === "NONE" && h.after.auto === "HEIGHT" && (resized || this.begun) && pulled(h.n, "vertical");
+    const stopped = (!theirs || now.frame !== h.base.frame || now.flows !== h.base.flows) && now.auto === "NONE" && h.after.auto === "HEIGHT" && (resized || this.begun) && pulled(h.n, "vertical");
     const refit = now.auto !== h.after.auto && hand && !stopped;
     const main = this.following.has(h.n) ? this.mains.get(h.n) : undefined;
     for (const k of AXES) {

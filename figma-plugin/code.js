@@ -22702,7 +22702,7 @@
     const p = n.parent, fills = mode(n, "layoutSizingHorizontal") === "FILL" || mode(n, "layoutSizingVertical") === "FILL";
     const around2 = fills && p ? laysOut(p, known) + ("width" in p ? [p.width, p.height].map(fine2).join() : "") : "";
     if (n.type === "TEXT") return around2 + "\n" + canonical3([n.textAutoResize === "HEIGHT" ? fine2(n.width) : null, n.textAutoResize, n.characters, n.fontSize, n.fontName, n.lineHeight, n.letterSpacing]);
-    return around2 + "\n" + laysOut(n, known);
+    return around2 + (mode(n, "layoutWrap") === "WRAP" ? fine2(n.width) : "") + "\n" + laysOut(n, known);
   }
   function laysOut(f, known) {
     const had = known.get(f);
@@ -23215,7 +23215,7 @@
       const room = h.after.room, resized = !!room && !!now.room && !near6(room.height, now.room.height);
       const theirs = hand && h.at >= this.loose && !this.begun;
       const still = KEYS.every((k) => sameBox(now, h.after, k)) && sameSize(now.size, h.after.size);
-      const stopped = (!theirs || now.frame !== h.base.frame) && now.auto === "NONE" && h.after.auto === "HEIGHT" && (resized || this.begun) && pulled(h.n, "vertical");
+      const stopped = (!theirs || now.frame !== h.base.frame || now.flows !== h.base.flows) && now.auto === "NONE" && h.after.auto === "HEIGHT" && (resized || this.begun) && pulled(h.n, "vertical");
       const refit = now.auto !== h.after.auto && hand && !stopped;
       const main = this.following.has(h.n) ? this.mains.get(h.n) : void 0;
       for (const k of AXES2) {
