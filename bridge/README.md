@@ -1168,7 +1168,8 @@ it, changed size. A layer the designer moves meanwhile keeps its place and is na
 very many layers cannot always be told from the op's own changes, nor can an instance resized by hand while the batch
 changed its component and stretched it with its frame: it goes back, and the error says so. What Figma gives a plugin no way to put back
 is named in the error after the op that failed: OpenType features on a part of a text, the opacity of a part's
-variable colour, locked proportions other than the layer's size, a change made by hand inside an instance that Figma
+variable colour, locked proportions other than the layer's size, a lock that an instance no longer takes from its component,
+an auto-layout in an instance that no longer hugs after a layer beside it was hidden, a change made by hand inside an instance that Figma
 dropped with a property's new value and does not take again, a group or boolean group that takes no stand-in (its last
 layer then stays where the move put it), layers Figma does not let be read, and any place or size Figma refuses. Not all of it always comes back: once the
 designer turns "Allow edits" off the plugin changes nothing more, not even to undo its own work (so putting back can

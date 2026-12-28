@@ -81,7 +81,8 @@ list of merged PRs.
   (a row that hugs the text you typed in) is no longer reported as one that could not be put back. A layer you put in another frame or a group stays there
   and is named, with the size it had before the batch. If you reorder layers the batch had moved some of, your order stays and is
   named. What Figma lets no plugin put back
-  (for example OpenType features on a part of a text) is now named in the error. Update the Figma plugin.
+  (for example OpenType features on a part of a text, or that an instance's locked proportions follow its component) is now
+  named in the error. Update the Figma plugin.
 - `figma_write` `move` with an `index` higher than the layer's own, in the same parent, now puts it there. It ended
   one place too low. Update the Figma plugin.
 - Re-sending a design by key with its auto-layout and `strokesInLayout` left out no longer fails: Figma takes that

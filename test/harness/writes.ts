@@ -161,8 +161,8 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     return KIT_STYLES.find((x) => x.id === id) ?? imported.find((x) => x.id === id) ?? (isNode(m) ? m : undefined);
   };
 
-  const growers = new Map<FakeNode, () => void>();
-  const lay = opts.layout ? fakeLayout((n) => raw.get(n) ?? n, (n) => { growers.get(n)?.(); }) : null;
+  const growers = new Map<FakeNode, () => void>(), tallers = new WeakMap<FakeNode, () => number>();
+  const lay = opts.layout ? fakeLayout((n) => raw.get(n) ?? n, (n) => { growers.get(n)?.(); }, (n) => tallers.get(raw.get(n) ?? n)?.() ?? 0) : null;
   const inGroup = (n: FakeNode): boolean => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION";
   /** A layer went from `old` (which goes with its last layer when it is a group) into `n`. */
   const relaid = (old: FakeNode | null, n: FakeNode, c: FakeNode): void => {
@@ -421,15 +421,19 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         if (hooks.onStyle) await hooks.onStyle();
       };
     }
+    const parts = (): FakeNode[] => (opts.rich ? (n.getStyledTextSegments as (f: readonly string[]) => FakeNode[])(["fontName", "fontSize"]) : [fields]);
+    const wide = (segs: readonly FakeNode[]): number => segs.reduce((sum, r) => sum + String(r.characters).length * num(r, "fontSize") * (isNode(r.fontName) && r.fontName.style === "Bold" ? 0.6 : 0.5), 0);
+    const lineOf = (segs: readonly FakeNode[]): number => (isNode(fields.lineHeight) && fields.lineHeight.unit === "PIXELS" ? num(fields.lineHeight, "value") : lay ? Math.max(12, ...segs.map((r) => num(r, "fontSize"))) * 1.5 + 2 : 20);
+    /** How high its words are, on as many lines as they take at its width. */
+    const tall = (segs: readonly FakeNode[] = parts()): number => lineOf(segs) * Math.max(1, Math.ceil(wide(segs) / Math.max(1, num(fields, "width"))));
+    if (type === "TEXT") tallers.set(fields, () => tall());
     /** `grows`: the text's box follows its words as they are now, keeping the edge or middle it is aligned on. */
     const grow = (): void => {
       if (!opts.grows || type !== "TEXT" || (fields.textAutoResize !== "WIDTH_AND_HEIGHT" && fields.textAutoResize !== "HEIGHT")) return;
-      const segs = opts.rich ? (n.getStyledTextSegments as (f: readonly string[]) => FakeNode[])(["fontName", "fontSize"]) : [fields];
-      const width = segs.reduce((sum, r) => sum + String(r.characters).length * num(r, "fontSize") * (isNode(r.fontName) && r.fontName.style === "Bold" ? 0.6 : 0.5), 0);
+      const segs = parts(), width = wide(segs);
       // Laid out (`layout`), a line is as tall as its largest font asks, and a text that sizes to its content is one line tall.
       if (fields.textAutoResize === "HEIGHT" || lay) {
-        const line = isNode(fields.lineHeight) && fields.lineHeight.unit === "PIXELS" ? num(fields.lineHeight, "value") : lay ? Math.max(12, ...segs.map((r) => num(r, "fontSize"))) * 1.5 + 2 : 20;
-        const height = line * (fields.textAutoResize === "HEIGHT" ? Math.max(1, Math.ceil(width / Math.max(1, num(fields, "width")))) : 1), up = height - num(fields, "height");
+        const height = fields.textAutoResize === "HEIGHT" ? tall(segs) : lineOf(segs), up = height - num(fields, "height");
         if (fields.textAlignVertical === "CENTER") fields.y = Math.floor(num(fields, "y") - up / 2);
         if (fields.textAlignVertical === "BOTTOM") fields.y = num(fields, "y") - up;
         fields.height = height;
@@ -482,7 +486,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         // Figma takes these two on an auto-layout only.
         if (lay && (key === "strokesIncludedInLayout" || key === "itemReverseZIndex") && t.layoutMode === "NONE") throw new Error("in set_" + key + ": Can only set " + key + " on nodes with layoutMode !== NONE");
         if (lay && type !== "TEXT" && String(t.id).startsWith("I") && ["x", "y", "relativeTransform", "constraints"].includes(key)) throw new Error("in set_" + key + ": This property cannot be overriden in an instance");
-        const mode0 = t.layoutMode;
+        const mode0 = t.layoutMode, words = t.characters;
         // A freshly bound paint takes the variable's colour and opacity 1 when assigned, as in Figma.
         const by = lay && group && (key === "x" || key === "y") ? Number(v) - num(t, key) : 0;
         t[key] = key === "fills" || key === "strokes" ? assignedPaints(v, varColor) : v;
@@ -491,6 +495,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : key === "effects" ? "effectStyleId" : null;
         if (link && Object.getOwnPropertyDescriptor(t, link)?.writable) t[link] = "";
         if (["characters", "fontName", "fontSize", "lineHeight", "textAutoResize"].includes(key)) grow();
+        if (lay && key === "characters" && v !== words) lay.worded(n);
         if (lay) laidOut(key, v, mode0);
         return true;
       },

@@ -1165,13 +1165,13 @@ export const cases: Case[] = [{
         if (f.width !== wide) throw new Error("the preview does not show the write");
         await press("reject");
       }
-      const error = String((await reply).error), own = wide === 5 && ratio?.x === 100, lower = `the layers in 'Item' (${id(i)}) could not all be put back in their place`;
-      const said = `'Item' (${id(i)}) is not quite as it was: it is locked to the proportions of its size (300:150), not to the ones it had (100:50), so its lock is now its own and no longer follows its component`;
+      const error = String((await reply).error), alike = what === "its own size's", own = wide === 5 && !!ratio, lower = `the layers in 'Item' (${id(i)}) could not all be put back in their place`;
+      const said = `'Item' (${id(i)}) is not quite as it was: ${alike ? "" : "it is locked to the proportions of its size (300:150), not to the ones it had (100:50), so "}its lock is now its own and no longer follows its component`; // the same numbers: only its overrides tell
       const now = held();
       w.raw(main).targetAspectRatio = { x: 100, y: 25 };
       const follows = held() === JSON.stringify({ x: 100, y: 25 });
       ok(`[PUTBACK] ${how === "preview" ? "a preview put back: " : ""}an instance that fills a row made ${wide} wide, ${what}: its layers are as before, and it is ${own ? "named once for the lock it has now" : "not named for its lock"} (${JSON.stringify([error, now, box(), was])})`,
-        JSON.stringify(box()) === was && now === JSON.stringify(own ? { x: 300, y: 150 } : ratio) && error.split(said).length === (own ? 2 : 1) && error.includes("its lock is") === own && error.includes(lower) === (what === "a text a line lower") && (what === "its own size's" || follows === !own));
+        JSON.stringify(box()) === was && now === JSON.stringify(own ? { x: 300, y: 150 } : ratio) && error.split(said).length === (own ? 2 : 1) && error.includes("its lock is") === own && error.includes(lower) === (what === "a text a line lower") && follows === !own);
     }
     // The same where an op sizes the instance itself, by a patch or a tree sent again. Its lock was its own already: nothing is lost.
     for (const [what, own, by] of [["by a patch", null, "patch"], ["by a patch that fails itself", null, "itself"], ["by two, and its row", null, "twice"], ["by a tree sent again", null, "tree"], ["locked to its size itself", { x: 300, y: 150 }, "patch"], ["locked to the same proportions itself", { x: 600, y: 300 }, "patch"], ["locked to others itself", { x: 3, y: 1 }, "patch"], ["not locked", undefined, "patch"]] as const) {
@@ -1213,6 +1213,74 @@ export const cases: Case[] = [{
       raw.resize = (a: number, b: number) => { if (!first && left > 0) { left--; throw new Error("no"); } first = false; resize(a, b); };
       const r = await w.api.applyWrites([patch(f, { box: { w: 5 } }), w.bad] as WriteOp[]), back = i.width === 300 && i.height === 50 && i.layoutSizingHorizontal === "FILL";
       ok(`[PUTBACK] an instance Figma does not size back ${times === 1 ? "at once is sized once more" : "is named"} (${JSON.stringify([names(r), i.width, i.height, i.layoutSizingHorizontal])})`, times === 1 ? back && names(r) === "" : !back && names(r).includes(`the size of 'Item' (${id(i)}) could not be put back`));
+    }
+  },
+}, {
+  name: "what a failed batch leaves other than it was with every size back, each measured in Figma",
+  async run() {
+    const patch = (n: FakeNode, set: Set_): Op => ({ op: "patch", nodeId: id(n), set });
+    const fixed = (n: FakeNode, w: number, h: number): void => { n.layoutSizingHorizontal = "FIXED"; n.layoutSizingVertical = "FIXED"; (n.resize as (w: number, h: number) => void)(w, h); };
+    const waits = (w: Scene, edit: () => void): Op => { const t = text(w, w.screen, { x: 200, y: 300 }, "Wait"); w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; edit(); }; return patch(t, { styles: { text: "Heading/H1" } }); };
+    const names = (r: WriteResult): string => String(r.error).replace(/^in Figma: cannot set cornerRadius to 13(; )?/, "");
+    const page = (w: Scene): FakeNode[] => w.figma.root.children;
+
+    // An instance with its component's locked proportions, no auto-layout around it: a resize and back makes the lock its own.
+    for (const what of ["sized", "sized twice", "its frame sized", "hidden", "its lock its own", "not locked", "locked again by hand", "its component locked otherwise by hand"]) {
+      const w = await scene(), main = w.layer("COMPONENT", "Item", { size: [100, 50], x: 900 }, w.pages.current), i = (main.createInstance as () => FakeNode)(), raw = w.raw(i);
+      const f = w.layer("FRAME", "Free", { size: [300, 120] }, w.screen);
+      Object.assign(raw, { width: 100, height: 50 });
+      (f.appendChild as (n: FakeNode) => void)(i);
+      if (what !== "not locked") w.raw(main).targetAspectRatio = { x: 100, y: 50 };
+      if (what === "its lock its own") raw.targetAspectRatio = { x: 100, y: 50 };
+      if (what === "its frame sized") i.constraints = { horizontal: "STRETCH", vertical: "MIN" };
+      const owns = (): boolean => (raw.overrides as Array<{ overriddenFields: string[] }>).some((o) => o.overriddenFields.includes("targetAspectRatio")), was = JSON.stringify([i.width, i.height, i.targetAspectRatio]);
+      if (owns() !== (what === "its lock its own")) throw new Error("not so to begin with");
+      const op = what === "its frame sized" ? [patch(f, { box: { w: 20 } })] : what === "hidden" || what === "locked again by hand" ? [patch(i, { hidden: true })] : what === "sized twice" ? [patch(i, { box: { w: 80 } }), patch(i, { box: { h: 70 } })] : what === "its component locked otherwise by hand" ? [patch(i, { hidden: true })] : [patch(i, { box: { w: 80 } })];
+      const edit = what === "locked again by hand" ? [waits(w, () => { raw.targetAspectRatio = { x: 100, y: 50 }; })] : what === "its component locked otherwise by hand" ? [waits(w, () => { w.raw(main).targetAspectRatio = { x: 100, y: 25 }; })] : [];
+      const r = await w.api.applyWrites([...op, ...edit, w.bad] as WriteOp[]), named = ["sized", "sized twice", "its frame sized"].includes(what);
+      ok(`[PUTBACK] an instance with locked proportions in a free frame, ${what}: ${named ? "named for the lock that is its own now" : "nothing is said"} (${JSON.stringify([r.error, was, i.width, i.height, i.targetAspectRatio, owns()])})`,
+        !r.ok && names(r) === (named ? `'Item' (${id(i)}) is not quite as it was: its lock is now its own and no longer follows its component` : "") && (what === "its component locked otherwise by hand" || JSON.stringify([i.width, i.height, i.targetAspectRatio]) === was) && (what === "its lock its own" || owns() === (named || what === "locked again by hand")));
+    }
+
+    // A text of a fixed size, as high as the row that hugs what is beside it: words set back while its text style is still the
+    // batch's leave the row as high as they were in that. A row that fills across is one whose own height is what is not back.
+    for (const across of ["FIXED", "FILL"]) for (const [what, ops] of [["its style, then its words", (t: FakeNode) => [patch(t, { styles: { text: "Heading/H1" } }), { op: "setText", nodeId: id(t), text: "x" }]], ["its style", (t: FakeNode) => [patch(t, { styles: { text: "Heading/H1" } })]], ["its words", (t: FakeNode) => [{ op: "setText", nodeId: id(t), text: FOUR }]], ["its words, then its style", (t: FakeNode) => [{ op: "setText", nodeId: id(t), text: FOUR }, patch(t, { styles: { text: "Heading/H1" } })]]] as const) for (const typed of what === "its style, then its words" ? [false, true] : [false]) {
+      const w = await scene(), column = w.layer("FRAME", "Column", { layoutMode: "VERTICAL" }, w.screen), t = text(w, w.screen, { auto: "NONE" }), beside = w.layer("FRAME", "Beside", { size: [30, 20] }), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, column, [t, beside]);
+      fixed(column, 200, 200); row.layoutSizingHorizontal = across; row.layoutSizingVertical = "HUG"; t.layoutAlign = "STRETCH";
+      if (row.height !== 20 || t.height !== 20) throw new Error("not so to begin with: " + JSON.stringify([row.height, t.height]));
+      const before = stateOf(w, page(w)), r = await w.api.applyWrites([...ops(t), ...(typed ? [waits(w, () => { (beside.resize as (w: number, h: number) => void)(30, 90); })] : []), w.bad] as WriteOp[]), off = diff(before, stateOf(w, page(w))), tall = Number(row.height), high = what === "its style, then its words" && !typed;
+      ok(`[PUTBACK] a row (${across} across) that hugs beside a text that fills it, given ${what}${typed ? ", the other layer in it made higher by hand" : ""}: ${high ? "its height is named" : "nothing is said"} (${JSON.stringify([names(r), row.height, t.height, off.length])})`,
+        names(r) === (high ? `the height of 'Row' (${id(row)}) could not be put back` : "") && (high ? tall > 20 : typed ? tall === 90 : off.length === 0));
+    }
+
+    {
+      const w = await scene(), t = text(w, w.screen, { auto: "NONE" }), beside = w.layer("FRAME", "Beside", { size: [30, 20] }), inner = w.layer("FRAME", "Inner", { layoutMode: "HORIZONTAL" }, null, [t, beside]), outer = w.layer("FRAME", "Outer", { layoutMode: "HORIZONTAL" }, w.screen, [inner]);
+      t.layoutAlign = "STRETCH";
+      const r = await w.api.applyWrites([patch(t, { styles: { text: "Heading/H1" } }), { op: "setText", nodeId: id(t), text: "x" }, w.bad] as WriteOp[]);
+      ok(`[PUTBACK] …and so is the height of a row that hugs that one (${JSON.stringify([names(r), inner.height, outer.height])})`, Number(outer.height) > 20 && names(r).split("; ").sort().join("; ") === ["Inner", "Outer"].map((x, i) => `the height of '${x}' (${id(i ? outer : inner)}) could not be put back`).join("; "));
+    }
+
+    // A layer hidden in an instance and shown again: an auto-layout beside it that fills was another size meanwhile, and no longer
+    // says that it hugs, with every size as before.
+    for (const [how, what] of [["free", ""], ["in a row", ""], ["free", "it hugged no more by hand"], ["free", "…before the batch hid anything"], ["free", "its component made fixed by hand"], ["free", "the instance sized"], ["free", "nothing hidden"]] as const) for (const which of ["Shape", "Deep"]) {
+      const w = await scene(), main = w.layer("COMPONENT", "Item", { size: [200, 100], x: 900 }, w.pages.current), i = (main.createInstance as () => FakeNode)(), host = w.layer("FRAME", "Host", how === "free" ? { size: [380, 200] } : { layoutMode: "HORIZONTAL" }, w.screen);
+      (i.resize as (w: number, h: number) => void)(200, 100);
+      (host.appendChild as (n: FakeNode) => void)(i);
+      const make = (): { shape: FakeNode; sub: FakeNode; deep: FakeNode } => { const deep = w.layer("FRAME", "Deep", { size: [30, 20] }), sub = w.layer("FRAME", "Sub", { layoutMode: "VERTICAL" }, null, [deep, w.layer("FRAME", "Other", { size: [20, 10] })]); return { shape: w.layer("FRAME", "Shape", { size: [50, 40] }), sub, deep }; };
+      const its = make(), of = make();
+      for (const x of [main, i]) { w.raw(x).layoutMode = "HORIZONTAL"; Object.assign(w.raw(x), { primaryAxisSizingMode: "FIXED", counterAxisSizingMode: "FIXED" }); }
+      w.inInstance(its.shape, i, main); w.inInstance(its.sub, i, main);
+      for (const n of [its.sub, of.sub]) Object.assign(w.raw(n), { width: 150, layoutGrow: 1, primaryAxisSizingMode: "FIXED", counterAxisSizingMode: "AUTO" });
+      w.raw(of.sub).id = id(its.sub).replace(/^.*;/, ""); w.scene.nodes[id(of.sub)] = of.sub;
+      const hide = its[which === "Shape" ? "shape" : "deep"], sizes = (): string => JSON.stringify([i, its.shape, its.sub, its.deep].map((n) => [n.x, n.y, n.width, n.height])), was = sizes();
+      if (its.sub.counterAxisSizingMode !== "AUTO" || its.sub.width !== 150) throw new Error("not so to begin with: " + JSON.stringify([its.sub.counterAxisSizingMode, was]));
+      if (which === "Deep") { const f = w.raw(its.deep); let v = f.visible; Object.defineProperty(f, "visible", { enumerable: true, configurable: true, get: () => v, set: (x: unknown) => { v = x as boolean; w.raw(its.sub).counterAxisSizingMode = "FIXED"; } }); } // measured so, though it is as wide all along
+      const by = (): void => { w.raw(its.sub).counterAxisSizingMode = "FIXED"; };
+      const hidden = patch(hide, { hidden: true }), name = patch(hide, { name: "Else", opacity: 0.5 });
+      const ops = what === "it hugged no more by hand" ? [name, waits(w, by)] : what === "…before the batch hid anything" ? [waits(w, by), hidden] : what === "its component made fixed by hand" ? [hidden, waits(w, () => { w.raw(of.sub).counterAxisSizingMode = "FIXED"; })] : what === "the instance sized" ? [hidden, patch(i, { box: { w: 120, h: 80 } })] : what === "nothing hidden" ? [name] : [hidden];
+      const r = await w.api.applyWrites([...ops, w.bad] as WriteOp[]), says = !what || what === "the instance sized";
+      ok(`[PUTBACK] ${which} hidden in an instance ${how}${what ? ", " + what : ""}: ${says ? "what no longer hugs beside it is named" : "nothing is said"} (${JSON.stringify([r.error, was, sizes(), its.sub.counterAxisSizingMode])})`,
+        sizes() === was && (its.sub.counterAxisSizingMode === "AUTO" ? what === "nothing hidden" && names(r) === "" : !says ? names(r) === "" : names(r).includes(`'Sub' (${id(its.sub)})`) || names(r) === `the layers in 'Item' (${id(i)}) could not all be put back in their place`));
     }
   },
 }];

@@ -536,10 +536,14 @@ screens.
     another number of lines than in the component ended a line lower: the instance then goes to its component's size, and from there its
     auto-layout gives it its own (not measured in Figma yet); not one with locked proportions, which would end as its component's, and one that cannot fill again gets its
     old size. A resize also locks an instance with locked proportions to its own size, so that it no longer follows its component's lock (measured;
-    a plugin cannot take that override off alone): the instance is named. A layer in it that is still not where it was, whatever holds it, or no
+    a plugin cannot take that override off alone): the instance is named, by its `overrides` where the numbers are the same. A layer hidden in an instance
+    and shown again can leave an auto-layout there no longer hugging, at the same size (measured, by hand too): it is named, as setting it back
+    would be an override. A layer in it that is still not where it was, whatever holds it, or no
     longer follows its words, has the instance named, unless the component or a hand edit says so now. Last, the layout fields, the order of the layers and the sizes read before the batch are
     compared with the file, and what is not back is named. A size Figma works out is compared only where everything it follows
-    from (a frame's layers and gaps, a text's words) is as it was: another one follows from what somebody did there. Order and
+    from (a frame's layers and gaps, a text's words, not the layer's own size) is as it was: another one follows from what somebody did there. So
+    a row is named that hugs beside a fixed-size text filling it, given a text style and then words: Figma works its height out as words are set, not
+    as a style is, so the old words leave it as high as they were in the new style (measured). Order and
     layout fields are compared only on the layers and parents the ops name.
     A text's fonts are loaded before it is changed. One already loaded is waited for again only once 100 ms have gone by
     (#433, #457, #466, `figma-plugin/src/fonts.ts`): each wait costs about 20 ms, but Figma takes a designer's edit, or "Allow edits"

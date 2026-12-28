@@ -13,7 +13,11 @@
 // text there that wraps otherwise keeps its top; worked out again, it grows from the edge or middle it is aligned on (measured: one
 // aligned on the bottom, two lines high in the component and one in the instance, then ends a line lower).
 // Locked proportions: one that fills along one side has the other by them, and a resize locks a layer to its new size. An instance
-// has its component's until then; from then on they are its own, and what its component is locked to does not reach it (measured).
+// has its component's until then; from then on they are its own, and what its component is locked to does not reach it (measured), also
+// where the numbers are the same: only its overrides tell.
+// A frame that hugs is also as high as the words of a text of a fixed size that fills it, beside a layer that does not fill, ask. How
+// high that is Figma works out as the words are set, not as a style is: words set back before their style is leave the old words as high
+// as they were in the other style (measured).
 import type { FakeNode } from "./fake-figma.ts";
 
 const MIN_SIDE = 1;
@@ -34,11 +38,13 @@ export interface FakeLayout {
   left(from: FakeNode): void;
   /** `n`, in an instance, is where it is now in a component as large as `main` */
   inside(n: FakeNode, main: { width: number; height: number }): void;
+  /** the words of `n` were set */
+  worded(n: FakeNode): void;
   /** `n`, an instance of `main`, is locked to the proportions that one is locked to, until it has its own */
   locks(n: FakeNode, main: FakeNode): void;
 }
-/** `raw`: a node's own fields, behind the proxy a write goes through; `grow`: a text's box follows its words again. */
-export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) => void): FakeLayout {
+/** `raw`: a node's own fields, behind the proxy a write goes through; `grow`: a text's box follows its words again; `tall`: how high its words are at its width. */
+export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) => void, tall: (n: FakeNode) => number): FakeLayout {
   const put = (n: FakeNode, k: string, v: number): void => { raw(n)[k] = v; };
   const shift = (n: FakeNode, k: Axis, by: number): void => { put(n, k, num(n, k) + by); if (isGroup(n)) for (const c of kids(n)) shift(c, k, by); };
   /** The turn of `n`'s axis `k` (its matrix's own column), below 0 when it is mirrored along it: it then starts at its far edge. */
@@ -146,6 +152,9 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
       size(c, next.x, next.y);
     }
   };
+  /** How high the words of a text of a fixed size are, as they were last set. */
+  const asked = new Map<FakeNode, number>();
+  const asks = (c: FakeNode): number => { const f = raw(c), had = asked.get(f); if (had !== undefined) return had; const v = tall(c); asked.set(f, v); return v; };
   /** Place the layers of an auto-layout, and size it when it hugs. */
   const arrange = (f: FakeNode, more = 3): void => {
     if (f.layoutMode === "GRID") { cells(f); return; }
@@ -161,6 +170,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     // One that hugs does not while a layer in it fills: it stays as long as it is, and that layer takes what is left.
     if (hug[main] && !all.some((c) => sizing(c, main) === "FILL")) want[main] = pads[main][0] + pads[main][1] + gaps + all.reduce((s, c) => s + side(c, main), 0);
     if (hug[cross]) want[cross] = pads[cross][0] + pads[cross][1] + Math.max(0, ...(all.some((c) => sizing(c, cross) !== "FILL") ? all.filter((c) => sizing(c, cross) !== "FILL") : all).map((c) => side(c, cross)));
+    if (hug.y && cross === "y" && all.some((c) => sizing(c, "y") !== "FILL")) for (const c of all) if (c.type === "TEXT" && c.textAutoResize === "NONE" && sizing(c, "y") === "FILL") want.y = Math.max(want.y, pads.y[0] + pads.y[1] + asks(c));
     for (const k of ["x", "y"] as const) want[k] = Math.max(MIN_SIDE, want[k]);
     if (want.x !== num(f, "width") || want.y !== num(f, "height")) {
       const was = { x: num(f, "width"), y: num(f, "height") };
@@ -176,7 +186,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
       fill(c, to, (["x", "y"] as const).filter((k) => sizing(c, k) === "FILL"));
     }
     // One that fills can be another height at its new width: what hugs it is laid out again.
-    if (hug[cross] && more && all.some((c) => sizing(c, cross) !== "FILL") && Math.abs(Math.max(MIN_SIDE, pads[cross][0] + pads[cross][1] + Math.max(0, ...all.filter((c) => sizing(c, cross) !== "FILL").map((c) => side(c, cross)))) - want[cross]) > 0.001) { arrange(f, more - 1); return; }
+    if (hug[cross] && more && all.some((c) => sizing(c, cross) !== "FILL") && Math.abs(Math.max(MIN_SIDE, pads[cross][0] + pads[cross][1] + Math.max(0, ...all.filter((c) => sizing(c, cross) !== "FILL" || (cross === "y" && c.type === "TEXT" && c.textAutoResize === "NONE")).map((c) => (sizing(c, cross) === "FILL" ? asks(c) : side(c, cross))))) - want[cross]) > 0.001) { arrange(f, more - 1); return; }
     if (more && filling && Math.abs(all.filter((c) => sizing(c, main) !== "FILL").reduce((s, c) => s + side(c, main), 0) - fixed) > 0.001) { arrange(f, more - 1); return; }
     if (hug[main] && more && !all.some((c) => sizing(c, main) === "FILL") && Math.abs(Math.max(MIN_SIDE, pads[main][0] + pads[main][1] + gaps + all.reduce((s, c) => s + side(c, main), 0)) - want[main]) > 0.001) { arrange(f, more - 1); return; }
     const used = all.reduce((s, c) => s + side(c, main), 0) + gaps, spare = inner[main] - used;
@@ -239,8 +249,10 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
   return {
     changed(n) { if (flex(n)) arrange(n); climb(n); },
     resize(n, w, h) { if (isNode(raw(n).targetAspectRatio)) raw(n).targetAspectRatio = { x: w, y: h }; size(n, w, h); again(n); climb(n); },
+    worded(n) { asked.set(raw(n), tall(n)); },
     locks(n, main) {
       let own: unknown;
+      Object.defineProperty(raw(n), "overrides", { enumerable: false, configurable: true, get: () => (own === undefined ? [] : [{ id: n.id, overriddenFields: ["height", "targetAspectRatio", "width"] }]), set: (v: unknown) => { Object.defineProperty(raw(n), "overrides", { enumerable: true, configurable: true, writable: true, value: v }); } });
       Object.defineProperty(raw(n), "targetAspectRatio", { enumerable: true, configurable: true, get: () => own ?? raw(main).targetAspectRatio ?? null, set: (v: unknown) => { own = v; } });
     },
     inside(n, main) { born.set(raw(n), { at: { x: num(n, "x"), y: num(n, "y"), width: num(n, "width"), height: num(n, "height") }, main: { x: main.width, y: main.height } }); },
