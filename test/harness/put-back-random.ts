@@ -4,9 +4,9 @@
 // nothing may be called the designer's change, as nobody else touched the file.
 //
 // The same with a designer (`hand`): the batch then waits now and again, at the first op, between two or after the last, and
-// meanwhile they move, size, type in, reorder or recolour a layer or two. What is there in the end has to be the screen as it
-// was with only their edits made to it, which the same screen made a second time shows. What they did to a layer the batch
-// changed too is named, and nothing that follows from it is called not back.
+// meanwhile they move, size, type in, reorder or recolour a layer or two, or put one in another frame or in a group. What is
+// there in the end has to be the screen as it was with only their edits made to it, which the same screen made a second time
+// shows. What they did to a layer the batch changed too is named, and nothing that follows from it is called not back.
 //
 // A seed always makes the same screen and ops. One that fails is printed with the fewest of its ops that still fail; run it
 // again with `PUTBACK_FROM=<seed> PUTBACK_COUNT=1 bun test/harness.ts put-back-random` (PUTBACK_COUNT=5000 for a longer search).
@@ -112,7 +112,7 @@ const FAILED = /cannot set (cornerRadius to 13|opacity to 0\.13)|^The designer r
 /** One in so many batches with a designer is previewed, and put back once they have made their edits. */
 const PREVIEWS = 8;
 /** One thing the designer does: `part` of the layer `on`. False: it makes no sense as the file is then. */
-interface Edit { on: string; part: "place" | "size" | "words" | "order" | "colour"; to: unknown; make(n: FakeNode): boolean }
+interface Edit { on: string; part: "place" | "size" | "words" | "order" | "colour" | "home"; to: unknown; make(n: FakeNode, w: Scene): boolean }
 interface Made { w: Scene; used: Op[]; edits: Edit[][]; tree: string; /** the fake lays a frame out again once what is in it has settled */ settle(): void; done(): void }
 interface Run { r: WriteResult; off: string[]; ops: Op[]; tree: string; /** the designer's, in turn */ did: Edit[]; /** …and the batch then ran again */ afresh: boolean; /** the layers that are other than before the batch by their doing, by id */ theirs: Set<string>; /** the layer each layer is in, by id */ within: Map<string, string>; /** its last op is the one that fails */ whole: boolean }
 /** The screen and the batch of `seed` (only the ops `keep`). Null: the fake lays the screen out differently each time it is
@@ -303,7 +303,7 @@ function designer(w: Scene, seed: number, ops: Op[], edits: Edit[][], some: read
   const one = (alone: boolean): Edit | null => { const e = any(alone); if (!e) return null; const n = layers.find((x) => id(x) === e.on); if (n?.type !== "TEXT" || e.part === "order" || e.part === "colour") return e; const had = texts.get(e.on); texts.set(e.on, had ?? e.part); return (had ?? e.part) === e.part ? e : null; };
   // One text is only dragged, only typed in or only sized: where a dragged one then grows to depends on its words at the time.
   const any = (alone: boolean): Edit | null => {
-    const n = pick(named.length && chance(0.6) ? named : layers), home = parentOf(n), group = n.type === "GROUP" || n.type === "BOOLEAN_OPERATION", auto = n.textAutoResize, on = id(n);
+    const n = pick(named.length && chance(0.6) ? named : layers), home = parentOf(n), group = n.type === "GROUP" || n.type === "BOOLEAN_OPERATION", resizing = n.textAutoResize, on = id(n);
     const at = [int(0, 300), int(0, 300)] as const, size = [int(5, 200), int(5, 200)] as const, words = pick(["typed", "a", "typed by hand, and long"]), last = chance(0.5);
     const chain = (x: FakeNode): string => { let s = ""; for (let p = parentOf(x); p; p = parentOf(p)) s += " " + id(p); return s; }, there = chain(n);
     const kind = pick(["place", "place", "size", "size", "words", "words", "order", "colour"] as const);
@@ -316,10 +316,9 @@ function designer(w: Scene, seed: number, ops: Op[], edits: Edit[][], some: read
       if (kind === "size") sizedOnes.add(on);
     }
     if (kind === "place" && !group) return { on, part: kind, to: at, make: (x) => { if (!free(x) || chain(x) !== there) return false; x.x = at[0]; x.y = at[1]; return true; } };
-    if (kind === "size" && !group) return { on, part: kind, to: size, make: (x) => { if (x.textAutoResize !== auto || auto === "WIDTH_AND_HEIGHT") return false; if (auto === "HEIGHT") { w.sizeAlone(x, size[0], num(x.height)); x.textAutoResize = auto; } else { (x.resize as Resize)(...size); if (auto) x.textAutoResize = auto; } return true; } };
+    if (kind === "size" && !group) return { on, part: kind, to: size, make: (x) => { const auto = x.textAutoResize; if ((auto !== resizing && !(resizing === "TRUNCATE" && auto === "NONE")) || auto === "WIDTH_AND_HEIGHT") return false; if (auto === "HEIGHT") { w.sizeAlone(x, size[0], num(x.height)); x.textAutoResize = auto; } else { (x.resize as Resize)(...size); if (auto) x.textAutoResize = auto; } return true; } };
     if (kind === "words" && n.type === "TEXT") return { on, part: kind, to: words, make: (x) => { x.characters = words; return true; } };
-    // Among layers the batch moves in or out, which of two it was that passed the other nobody can say.
-    if (kind === "order" && home && kids(home).length > 1 && !ops.some((o) => o.op === "move" && (o.parentId === home.id || kids(home).some((c) => c.id === o.nodeId)))) return { on, part: kind, to: last, make: (x) => { const p = parentOf(x) as FakeNode; if (p.id !== home.id) return false; (p.insertChild as (i: number, n: FakeNode) => void)(last ? kids(p).length : 0, x); return true; } };
+    if (kind === "order" && home && kids(home).length > 1) return { on, part: kind, to: last, make: (x) => { const p = parentOf(x) as FakeNode; if (p.id !== home.id) return false; (p.insertChild as (i: number, n: FakeNode) => void)(last ? kids(p).length : 0, x); return true; } };
     if (kind === "colour" && !group) return { on, part: kind, to: at, make: (x) => { x.fills = [{ type: "SOLID", color: { r: 0, g: at[0] / 300, b: 1 } }]; return true; } };
     return null;
   };
@@ -331,6 +330,48 @@ function designer(w: Scene, seed: number, ops: Op[], edits: Edit[][], some: read
     edits.splice(where, 0, list);
   }
   while (edits.length < ops.length) edits.push([]);
+  // One in three puts a layer in another frame, or in a group: nothing else, or beside what they do to other layers.
+  const other = random(seed + 15485863), inIt = (n: FakeNode, p: FakeNode): boolean => { for (let a: FakeNode | null = p; a; a = parentOf(a)) if (a === n) return true; return false; };
+  if (!other.chance(1 / 3)) return;
+  const only = other.chance(0.5), at = [other.int(0, 300), other.int(0, 300)] as const, waiting = edits.flatMap((l, i) => (l.length ? [i] : [])), outer = layers.filter((n) => !inMain(n)), those = outer.filter((n) => named.includes(n));
+  if (!outer.length || !waiting.length) return;
+  const n = other.pick(those.length && other.chance(0.7) ? those : outer), home = parentOf(n), group = other.chance(0.3), to = other.pick([w.screen, ...outer].filter((f) => f.type === "FRAME" && f !== home && !inIt(n, f)));
+  if (!home || (!group && !to)) return;
+  if (!only && (edits.flat().some((e) => { const x = layers.find((l) => id(l) === e.on); return !!x && (inIt(x, n) || inIt(n, x) || (!group && inIt(x, to))); }) || hugs(n) || (!group && (hugs(to) || to.layoutSizingHorizontal === "HUG" || to.layoutSizingVertical === "HUG")))) return;
+  const beside = group && free(n) ? kids(home).filter((c) => c !== n && layers.includes(c) && free(c))[0] : undefined;
+  const list = edits[other.pick(waiting)] as Edit[], dropped = new Set<boolean>();
+  if (only) for (const l of edits) l.length = 0;
+  list.push({ on: id(n), part: "home", to: [group ? "a group" : id(to), n.type], make: (x, there) => {
+    const p = parentOf(x);
+    if (!p) return false;
+    if (group) {
+      if (p.id !== home.id) return false;
+      const others = beside ? kids(p).filter((c) => c.id === beside.id) : [], under = kids(p).slice(0, kids(p).indexOf(x)).filter((c) => !others.includes(c)).at(-1);
+      if (beside && !others.length) return false;
+      if (kids(p).length === others.length + 1 && p.type !== "FRAME") return false; // a group would go with the last of its layers
+      if (beside) dropped.add(free(x)); // …and two that it has in a row for now are not beside each other as they were
+      const g = there.layer("GROUP", "Grouped", {}, null, []), f = there.raw(g);
+      delete there.scene.nodes[id(g)];
+      f.id = "by:1"; there.scene.nodes["by:1"] = g;
+      if (x.layoutPositioning === "ABSOLUTE") f.layoutPositioning = "ABSOLUTE";
+      // All at once, as Figma does: nothing is laid out while a layer is out of its old parent and not in the group yet.
+      const members = kids(p).filter((c) => c === x || others.includes(c)), rest = kids(p).filter((c) => !members.includes(c));
+      for (const c of members) there.raw(c).parent = g;
+      Object.assign(f, { parent: p, children: members });
+      there.raw(p).children = rest.toSpliced(under ? rest.indexOf(under) + 1 : 0, 0, g);
+      g.visible = true;
+      return dropped.size < 2;
+    }
+    const f = there.alive().find((c) => c.id === to.id);
+    if (!f || f === p || inIt(x, f)) return false;
+    (f.appendChild as (n: FakeNode) => void)(x);
+    // Dropped in a frame the batch has with an auto-layout, or without one, for now: where it is then in the other, nobody can say.
+    dropped.add(free(x));
+    // A group is where its layers are.
+    const by = [at[0] - num(x.x), at[1] - num(x.y)] as const, put = (c: FakeNode): void => { if (c.type === "GROUP" || c.type === "BOOLEAN_OPERATION") kids(c).forEach(put); else { c.x = num(c.x) + by[0]; c.y = num(c.y) + by[1]; } };
+    if (free(x)) put(x);
+    return dropped.size === 1;
+  } });
 }
 /** `ops` previewed, `edit` done while it shows, and put back. What the card, or the reply it ended with, says. */
 async function previewed(w: Scene, ops: readonly Op[], edit: () => void): Promise<WriteResult> {
@@ -354,12 +395,12 @@ async function previewed(w: Scene, ops: readonly Op[], edit: () => void): Promis
 async function run(seed: number, keep: readonly number[] | null = null, hand = false): Promise<Run | null> {
   const made = await make(seed, keep, hand);
   if (!made) return null;
-  const { w, used, tree } = made, did: Edit[] = [];
+  const { w, used, tree } = made, did: Edit[] = [], known = new Set(w.alive()); // the layers the batch makes go again
   let afresh = false;
   const nodeOf = (x: Scene, on: string): FakeNode | undefined => x.alive().find((n) => id(n) === on);
   // What is as they want it already, as the batch left it so, they do not touch.
-  const idle = (e: Edit, n: FakeNode): boolean => (e.part === "words" ? n.characters === e.to : e.part === "size" || e.part === "place" ? (e.to as number[]).some((v, i) => Math.abs(num(n[(e.part === "size" ? SIDES : ["x", "y"] as const)[i] as string]) - v) < 0.01) : false);
-  const doing = (e: Edit): void => { const n = nodeOf(w, e.on); if (n && !idle(e, n) && e.make(n)) did.push(e); };
+  const idle = (e: Edit, n: FakeNode): boolean => (e.part === "words" ? n.characters === e.to : e.part === "size" || e.part === "place" ? (e.to as number[]).some((v, i) => Math.abs(num(n[(e.part === "size" ? SIDES : ["x", "y"] as const)[i] as string]) - v) < 0.01) : e.part === "order" ? kids(n.parent as FakeNode).filter((c) => known.has(c)).at(e.to === true ? -1 : 0) === n : false);
+  const doing = (e: Edit): void => { const n = nodeOf(w, e.on); if (n && !idle(e, n) && e.make(n, w)) did.push(e); };
   const preview = hand && seed % PREVIEWS === 0;
   if (!preview) used.forEach((o, i) => {
     const list = made.edits[i], t = list?.length ? nodeOf(w, String(o.nodeId)) : undefined;
@@ -385,25 +426,34 @@ async function run(seed: number, keep: readonly number[] | null = null, hand = f
     const before = stateOf(twin.w, twin.w.figma.root.children);
     // One mirrored on the way stays so, whoever made its frame too small, and what is in it is where that left it.
     const turned = new Set<string>(), look = (x: Scene): void => { for (const n of x.alive()) { const m = x.raw(n).relativeTransform; if (Array.isArray(m) && /^\[\[-1|,-1,/.test(JSON.stringify(m))) turned.add(id(n)); } };
-    const all = did.every((e) => { const n = nodeOf(twin.w, e.on), made0 = !!n && e.make(n); look(twin.w); return made0; });
+    const all = did.every((e) => { const n = nodeOf(twin.w, e.on), made0 = !!n && e.make(n, twin.w); look(twin.w); return made0; });
     look(w);
     twin.settle();
     twin.done();
     if (!all) return null;
     const want = stateOf(twin.w, twin.w.figma.root.children), have = stateOf(w, w.figma.root.children);
     for (const x of diff(before, want)) theirs.add(idIn(x));
-    off = diff(want, have).filter((x) => !rounded(x) && !(/ textTruncation: /.test(x) && did.some((e) => e.part === "size" && e.on === idIn(x)))); // sized by hand, it stays cut off as the batch had it
+    // One they put back to where it was is still their doing, and so is the order of the layers around it.
+    for (const e of did) if (e.part === "home") { const all = (n: FakeNode): void => { theirs.add(id(n)); kids(n).forEach(all); }, n = nodeOf(w, e.on); if (n) all(n); }
+    for (const e of did) if (e.part === "order") { theirs.add(e.on); const p = nodeOf(w, e.on)?.parent; if (isNode(p)) for (const n of [p, ...kids(p)]) theirs.add(id(n)); }
+    off = diff(want, have).filter((x) => !rounded(x));
     // A text no longer follows its words once its frame is another size, unless the batch had stopped it already.
     const stopped = new Set(off.filter((x) => / textAutoResize: "NONE" -> "HEIGHT"$/.test(x)).map(idIn));
     for (const x of w.alive()) for (let p: FakeNode | null = x; p; p = parentOf(p)) if (turned.has(id(p))) stopped.add(id(x));
     for (const one of [...stopped]) for (let p = nodeOf(w, one); p && (p = parentOf(p) ?? undefined) && (p.type === "GROUP" || p.type === "BOOLEAN_OPERATION");) stopped.add(id(p));
     off = off.filter((x) => !stopped.has(idIn(x)));
-    // Where a layer they put first or last belongs among ones the batch moved, nobody can say.
-    if (did.some((e) => e.part === "order") && used.some((o) => o.op === "move" || o.op === "createTree")) off = off.filter((x) => !/ place: (\S+)@\d+ -> \1@/.test(x));
+    // Where a layer the batch moved belongs among ones they reordered can be anyone's guess: the order is then said to be theirs.
+    const named = off.flatMap((x) => { const p = / place: (\S+)@\d+ -> \1@/.exec(x)?.[1]; return p !== undefined && String(out.r.error).includes(`(${p}) keeps its layer order`) ? [p] : []; });
+    if (named.length) guessed.add(seed);
+    // A move that is said not to be undone leaves the layers beside it one place off.
+    if (/could not undo the move/.test(String(out.r.error))) off = off.filter((x) => !/ place: (\S+)@\d+ -> \1@/.test(x));
+    off = off.filter((x) => { for (let n = nodeOf(w, idIn(x)) ?? null; n; n = parentOf(n)) if (named.includes(id(n))) return false; return true; }); // what is laid out in that order too
   }
   return { r: out.r, off, ops: used, tree, did, afresh, theirs, within: new Map(w.alive().map((n) => [id(n), isNode(n.parent) ? id(n.parent) : ""])), whole };
 }
 
+/** The seeds where only the order was other than theirs, and said. */
+const guessed = new Set<number>();
 /** What follows from an edit made while the batch had things elsewhere, to the pixel Figma rounds by. */
 const rounded = (x: string): boolean => {
   const [a, b] = (/ (?:x|y|width|height|relativeTransform): (.*) -> (.*)$/.exec(x) ?? []).slice(1).map((v) => v.replace(/[[\]]/g, "").split(",").map(Number));
@@ -416,6 +466,8 @@ function touches(o: Op, part: Edit["part"]): boolean {
   const set = (isNode(o.set) ? o.set : {}) as Set_;
   return part === "words" ? o.op === "setText" || set.text !== undefined : part === "size" ? set.box !== undefined : part === "colour" ? set.fills !== undefined : false;
 }
+/** Whether `o` moves or sizes the layer itself. */
+const moves = (o: Op): boolean => o.op === "move" || (isNode(o.set) && (o.set as Set_).box !== undefined);
 /** What is wrong with a run: what is not back and not said, or said to be the designer's. */
 function wrong({ r, off, within, did, afresh, theirs, ops }: Run): string[] {
   const error = r.error ?? "", out: string[] = [];
@@ -428,7 +480,7 @@ function wrong({ r, off, within, did, afresh, theirs, ops }: Run): string[] {
   // …and what is said not to be back is not.
   for (const m of error.matchAll(/the ([a-z -]+) of '[^']*' \(([^)]*)\) could not (?:all )?be put back/g)) if (!off.some((x) => x.includes(" " + String(m[2]) + " "))) out.push("said not to be back, and is: " + m[0]);
   for (const m of error.matchAll(/'[^']*' \([^)]*\) keeps [^;]*changed since/g)) if (![...m[0].matchAll(/\(([^)]*)\)/g)].some((x) => theirs.has(String(x[1])))) out.push("called the designer's: " + m[0]);
-  if (!afresh && FAILED.test(error)) for (const e of did) if (ops.some((o) => o.nodeId === e.on && touches(o, e.part)) && !error.split("; ").some((x) => x.includes(" keeps ") && x.includes("(" + e.on + ")"))) out.push(`not named: the ${e.part} of ${e.on}`);
+  if (!afresh && FAILED.test(error)) for (const e of did) if (ops.some((o) => o.nodeId === e.on && (e.part === "home" ? moves(o) && !/GROUP|BOOLEAN/.test(String((e.to as string[])[1])) : touches(o, e.part))) && !error.split("; ").some((x) => x.includes(" keeps ") && x.includes("(" + e.on + ")"))) out.push(`not named: the ${e.part} of ${e.on}`);
   return out;
 }
 
@@ -458,7 +510,7 @@ async function search(label: string, seeds: readonly number[], hand: boolean): P
     }
     bad.push(`seed ${seed}: ${problems.join("; ")}\n        ops ${JSON.stringify(one.ops)}${one.did.length ? "\n        by hand " + JSON.stringify(one.did) : ""}\n        ${one.r.error}${process.env.PUTBACK_SHOW ? one.tree : ""}`);
   }
-  ok(`[PUTBACK-RANDOM] ${label}, ${seeds.length} seeds from ${seeds[0]}: ${ran} batches failed at their last op or were previewed, ${refused} were refused or failed earlier, ${unstable} skipped, ${said} said something of their own; ${bad.length} not back${bad.length ? "\n      " + bad.slice(0, 20).join("\n      ") : ""}`, bad.length === 0 && ran > seeds.length / 2);
+  ok(`[PUTBACK-RANDOM] ${label}, ${seeds.length} seeds from ${seeds[0]}: ${ran} batches failed at their last op or were previewed, ${refused} were refused or failed earlier, ${unstable} skipped, ${said} said something of their own, ${seeds.filter((x) => guessed.has(x)).length} with an order said to be theirs; ${bad.length} not back${bad.length ? "\n      " + bad.slice(0, 20).join("\n      ") : ""}`, bad.length === 0 && ran > seeds.length / 2);
 }
 const from = process.env.PUTBACK_FROM, some = (count: number, found: readonly number[]): number[] => [...Array.from({ length: Number(process.env.PUTBACK_COUNT ?? count) }, (_x, i) => Number(from ?? 1) + i), ...(from === undefined ? found : [])];
 

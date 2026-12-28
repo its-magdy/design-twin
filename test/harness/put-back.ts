@@ -858,9 +858,9 @@ export const cases: Case[] = [{
     const held = (horizontal: string): Set_ => ({ constraints: { horizontal, vertical: "MIN" }, x: 40 });
     const red = { fills: [{ type: "solid", color: "#ff0000" }] }, blue = { fills: [{ type: "solid", color: "#0000ff" }] }, green = [{ type: "SOLID", color: { r: 0, g: 1, b: 0 } }];
     const into = (f: FakeNode, n: FakeNode, at?: number): void => { if (at === undefined) (f.appendChild as (n: FakeNode) => void)(n); else (f.insertChild as (i: number, n: FakeNode) => void)(at, n); };
-    const other = (w: Scene): FakeNode => w.layer("FRAME", "G", { size: [300, 300] }, w.screen);
+    const other = (w: Scene): FakeNode => w.layer("FRAME", "G", { size: [300, 300] }, w.screen), wide = { size: [100, 20] };
     const row = (w: Scene, names: string): { f: FakeNode; all: FakeNode[]; order: () => string } => { const all = [...names].map((n) => w.layer("FRAME", n, { size: [20, 20] })), f = w.layer("FRAME", "F", {}, w.screen, all); return { f, all, order: () => kids(f).map((n) => n.name).join("") }; };
-    const move = (n: FakeNode, to: FakeNode): Op => ({ op: "move", nodeId: id(n), parentId: id(to) });
+    const move = (n: FakeNode, to: FakeNode): Op => ({ op: "move", nodeId: id(n), parentId: id(to) }), where = (n: FakeNode): unknown => (n.parent as FakeNode).name;
     interface Then { ops: Op[]; read: () => unknown; want: unknown; /** named */ on?: FakeNode }
     const cases: ReadonlyArray<readonly [string, (w: Scene) => Then]> = [
       ["a layer they sized, then the batch did", (w) => { const k = layer(w); return { ops: [waits(w, () => { size(k, 60, 20); }), patch(k, { box: { w: 100 } })], read: () => k.width, want: 60, on: k }; }],
@@ -877,11 +877,24 @@ export const cases: Case[] = [{
       ["a layer that filled its row, sized by them once the batch had fixed it", (w) => { const k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [k]); size(row, 300, 90); k.layoutGrow = 1; return { ops: [patch(k, { box: { w: 30 } }), waits(w, () => { size(k, 60, 20); }), patch(k, { opacity: 0.5 })], read: () => [k.width, k.layoutGrow, row.width], want: [60, 0, 300], on: k }; }],
       ["a layer they put above another, once the batch had put one more in that frame", (w) => { const [a, b, c] = ["a", "b", "c"].map((n) => w.layer("FRAME", n)) as [FakeNode, FakeNode, FakeNode], from = w.layer("FRAME", "From", {}, w.screen, [a]), to = w.layer("FRAME", "To", {}, w.screen, [b, c]); return { ops: [{ op: "move", nodeId: id(a), parentId: id(to), index: 1 }, waits(w, () => { (to.insertChild as (i: number, n: FakeNode) => void)(0, c); })], read: () => [kids(from).map((n) => n.name), kids(to).map((n) => n.name)], want: [["a"], ["c", "b"]] }; }],
       ["a component they sized, whose words the batch had changed: its instance is as large", (w) => { const t = text(w, w.screen, { auto: "NONE" }), main = w.layer("COMPONENT", "Main", { layoutMode: "HORIZONTAL", x: 700 }, w.pages.current, [t]), i = (main.createInstance as () => FakeNode)(); (w.screen.appendChild as (n: FakeNode) => void)(i); i.layoutSizingHorizontal = "FIXED"; const follow = (): void => { w.sizeAlone(i, main.width as number, i.height as number); }; follow(); return { ops: [patch(t, { box: { w: 100 } }), waits(w, () => { size(t, 60, 20); follow(); }), patch(t, { opacity: 0.5 })], read: () => [t.width, main.width, i.width], want: [60, 60, 60], on: t }; }],
+      // Put in another frame, or in a group: that stays, and is named; the size the batch had given it does not.
+      ["a layer the batch had sized, dragged into another frame", (w) => { const k = layer(w, wide), g = other(w); return { ops: [patch(k, { box: { w: 200 } }), waits(w, () => { into(g, k); k.x = 7; })], read: () => [where(k), k.width, k.x], want: ["G", 100, 7], on: k }; }],
+      ["…and sized again there", (w) => { const k = layer(w, wide), g = other(w); return { ops: [patch(k, { box: { w: 200 } }), waits(w, () => { into(g, k); }), patch(k, { box: { w: 70 } })], read: () => [where(k), k.width], want: ["G", 100], on: k }; }],
+      ["…grouped with another", (w) => { const k = layer(w, wide), d = w.layer("FRAME", "D", { size: [10, 10] }, w.screen); return { ops: [patch(k, { box: { w: 200 } }), waits(w, () => { w.layer("GROUP", "Grouped", {}, w.screen, [d, k]); })], read: () => [where(k), k.width, k.x, k.y], want: ["Grouped", 100, 5, 5], on: k }; }],
+      ["…which the batch had moved too", (w) => { const k = layer(w, wide), f = w.layer("FRAME", "F", {}, w.screen), g = other(w); return { ops: [patch(k, { box: { w: 200 } }), move(k, f), waits(w, () => { into(g, k); })], read: () => [where(k), k.width], want: ["G", 100], on: k }; }],
+      ["…a text", (w) => { const t = text(w, w.screen), g = other(w); return { ops: [patch(t, { box: { w: 200, h: 90 } }), waits(w, () => { into(g, t); })], read: () => [where(t), t.width, t.height, t.textAutoResize], want: ["G", 80, 20, "HEIGHT"], on: t }; }],
+      ["…that the batch had filling its row", (w) => { const k = layer(w, wide), f = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [k]), g = other(w); size(f, 300, 50); return { ops: [patch(k, { widthMode: "fill" }), waits(w, () => { into(g, k); })], read: () => [where(k), k.width, k.layoutGrow], want: ["G", 100, 0], on: k }; }],
+      ["…that is as wide as its frame, which the batch had made narrow", (w) => { const f = w.layer("FRAME", "F", { size: [300, 200] }, w.screen), k = layer(w, { ...wide, ...held("STRETCH") }, f), g = other(w); return { ops: [patch(f, { box: { w: 250 } }), waits(w, () => { into(g, k); })], read: () => [where(k), k.width, f.width], want: ["G", 100, 300], on: k }; }],
+      ["a layer dropped in a frame the batch had sized", (w) => { const f = w.layer("FRAME", "F", { size: [300, 200] }, w.screen), k = layer(w, held("MAX")); return { ops: [patch(f, { box: { w: 200 } }), waits(w, () => { into(f, k); k.x = 30; })], read: () => [where(k), k.x, f.width], want: ["F", 30, 300] }; }],
+      ["a layer dragged out of a group in a row, one of whose others the batch had moved out", (w) => { const [p, q, r3] = [0, 30, 70].map((x, i) => w.layer("FRAME", "V" + i, { size: [20, 20], x })) as [FakeNode, FakeNode, FakeNode], n = w.layer("GROUP", "Three", {}, null, [p, q, r3]); w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [n]); const g = other(w); return { ops: [move(q, g), waits(w, () => { into(g, p); }), patch(r3, { opacity: 0.5 })], read: () => [where(p), where(q), Number(r3.x) - Number(q.x)], want: ["G", "Three", 40], on: p }; }],
       // Among layers they reordered.
       ["a layer the batch brought to the front, and another then brought there by hand", (w) => { const { f, all, order } = row(w, "abc"); return { ops: [move(all[1] as FakeNode, f), waits(w, () => { into(f, all[0] as FakeNode, 3); })], read: order, want: "bca", on: f }; }],
       ["…moved out by the batch", (w) => { const { f, all, order } = row(w, "abcd"), g = other(w); return { ops: [move(all[1] as FakeNode, g), waits(w, () => { into(f, all[0] as FakeNode, 3); })], read: order, want: "bcda", on: f }; }],
       ["…and one sent to the back", (w) => { const { f, all, order } = row(w, "abcd"), g = other(w); return { ops: [move(all[1] as FakeNode, g), waits(w, () => { into(f, all[3] as FakeNode, 0); })], read: order, want: "dabc", on: f }; }],
       ["a layer sent behind the one the batch had put in its frame: that one is back all the same", (w) => { const { all, order } = row(w, "ab"), g = w.layer("FRAME", "G", {}, w.screen, [w.layer("FRAME", "n")]); return { ops: [{ ...move(all[1] as FakeNode, g), index: 0 }, waits(w, () => { into(g, kids(g)[1] as FakeNode, 0); })], read: () => [order(), kids(g).length], want: ["ab", 1], on: g }; }],
+      // Texts.
+      ["a text that is cut off, sized by the batch and then by them", (w) => { const t = text(w, w.screen, { auto: "TRUNCATE" }); return { ops: [patch(t, { box: { w: 100, h: 50 } }), waits(w, () => { size(t, 150, 60); })], read: () => [t.textAutoResize, t.textTruncation, t.width, t.height], want: ["TRUNCATE", "ENDING", 150, 60], on: t }; }],
+      ["a text that scales with its frame, which they sized while the batch had other words in it", (w) => { const f = w.layer("FRAME", "F", { size: [300, 200] }, w.screen), t = text(w, f, { constraints: { horizontal: "MIN", vertical: "SCALE" } }); return { ops: [patch(t, { text: FOUR }), waits(w, () => { size(f, 300, 100); })], read: () => [t.characters, t.height, f.height], want: ["one line", 10, 100] }; }],
       // Not of the batch's: what follows from it is no failure.
       ["words typed in a row that hugs, of which the batch changed another layer", (w) => { const t = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "ab" }), k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [t, k]); return { ops: [patch(k, { box: { w: 40 } }), waits(w, () => { t.characters = "abcdef"; })], read: () => [k.width, row.width], want: [20, 56] }; }],
       ["…while the batch had the row fixed", (w) => { const t = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "ab" }), k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [t, k]); return { ops: [patch(row, { widthMode: "fixed", box: { w: 300 } }), waits(w, () => { t.characters = "abcdef"; }), patch(k, { opacity: 0.5 })], read: () => [k.width, row.width], want: [20, 56] }; }],
@@ -894,7 +907,7 @@ export const cases: Case[] = [{
       const named = on ? error.includes(`(${id(on)}) keeps its `) : !error.includes(";");
       ok(`[PUTBACK] ${what} (${JSON.stringify([got, error])})`, got === JSON.stringify(want) && named && /^in Figma: cannot set cornerRadius to 13/.test(error) && !/could not/.test(error));
     }
-    for (const more of [false, true]) {
+    for (const more of [false, true, "dragged"]) {
       const w = await scene({ extra: { reviewer: "real", clientStorage: { reviewWrites: false } } });
       const t = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "ab" }), k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [t, k]);
       const dot = w.layer("FRAME", "Dot", { size: [5, 5] });
@@ -907,6 +920,14 @@ export const cases: Case[] = [{
       await until(() => w.posted.some((m) => m.type === "review"));
       await press("preview");
       await until(() => isNode(state()) && (state() as FakeNode).state === "previewing");
+      if (more === "dragged") {
+        const g = other(w);
+        into(g, k);
+        await press("put-back");
+        const error = (await reply).error ?? "";
+        ok(`[PUTBACK] a layer dragged into another frame during a preview, then Put back: there, as large as before the write, and named (${JSON.stringify([where(k), k.width, error])})`, where(k) === "G" && k.width === 20 && error.includes(`(${id(k)}) keeps its place, changed since`));
+        continue;
+      }
       t.characters = "abcdef";
       await press("put-back");
       await until(() => isNode(state()) && (state() as FakeNode).state === "waiting");

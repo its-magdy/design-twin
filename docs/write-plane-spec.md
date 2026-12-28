@@ -505,7 +505,10 @@ screens.
     change and each await. A difference Figma's layout explains (the frame's new size and the layer's constraints, a text's
     own growth) is never an edit of the designer's, nor is one across the op's own change; one across an await that the
     layout does not explain is, stays, and is named: what a layer goes back to is how it was before the batch with each such
-    edit folded in as it is seen, whatever a later op then does to that layer. An op reads all it can move at most 12 times; what it then cannot tell
+    edit folded in as it is seen, whatever a later op then does to that layer.
+    A layer they put in another parent stays there and is named; its size is an edit only where it is not the one the batch, or
+    Figma's layout, had given it. A layer the batch moved goes back beside the nearest layer that nobody moved since
+    (`figma-plugin/src/structure.ts` unmoved); where the designer reordered the rest, that order is said to be theirs. An op reads all it can move at most 12 times; what it then cannot tell
     goes back, and is said when it was not back by itself. Only what is not
     Figma's to work out: a layer in an auto-layout flow, a side that hugs or fills and a layer in an instance are left
     to it (but for the size of one in an instance that an op of the batch sets itself). An instance as large as its

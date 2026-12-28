@@ -80,7 +80,7 @@ type Turn = readonly [number, number, number, number];
 const UNTURNED: Turn = [1, 0, 0, 1];
 type Mode = "layoutSizingHorizontal" | "layoutSizingVertical";
 /** Where a layer is and how big: a number, or null where Figma decides it. */
-interface Box { at: Record<Side, number | null>; /** null in an instance, where it is its component's */ turn: Turn | null; size: Size; modes: Record<Mode, unknown>; auto: unknown; parent: BaseNode | null; /** its auto-layout places it */ flows: boolean; /** the frame it is in, through its groups, and that one's size */ frame: BaseNode | null; room: Size | null; /** the layer its place is measured from, else its frame */ from: { n: SceneNode; size: Size; auto: unknown } | null }
+interface Box { at: Record<Side, number | null>; /** its x and y in its frame, whatever they are measured from */ x: number; y: number; /** null in an instance, where it is its component's */ turn: Turn | null; size: Size; modes: Record<Mode, unknown>; auto: unknown; parent: BaseNode | null; /** its auto-layout places it */ flows: boolean; /** the frame it is in, through its groups, and that one's size */ frame: BaseNode | null; room: Size | null; /** the layer its place is measured from, else its frame */ from: { n: SceneNode; size: Size; auto: unknown } | null }
 interface Size { width: number; height: number }
 /** One layer a batch can move: as it was before the batch, what it goes back to (that, with the designer's edits since) and
  *  as it last read; what the batch moved of it, and what the designer did. */
@@ -101,11 +101,14 @@ interface Held {
   at: number;
   /** put back by a change, whose doing it was not told (owns): said */
   doubted: Set<Key>;
+  /** put by hand in a frame the batch had sized: it is to be where it is now, whatever size that frame ends with */
+  dropped?: boolean;
 }
+const blank = (n: SceneNode, now: Box, base: Box, at: number): Held => ({ n, was: now, base, after: now, moved: new Set<Key>(), theirs: new Set<Key>(), unsure: new Set<Key>(), judge: new Map<Key, Box>(), pulled: new Set<Key>(), doubted: new Set<Key>(), at });
 /** What the designer did to a layer, seen across an await: not in `base` yet. */
-interface Edit { h: Held; now: Box; keys: readonly Key[]; /** what it reads is what it goes back to: put in another parent, or not changed by the batch yet */ whole: boolean; /** a text's resizing */ refit: boolean; /** a size of it that Figma gives was `from` before */ from: Size | null; /** its frame is another size since the last reading */ moved: boolean }
+interface Edit { h: Held; now: Box; /** …and as it read before */ then: Box; keys: readonly Key[]; /** put in another parent */ elsewhere: boolean; /** what it reads is what it goes back to: not changed by the batch yet */ whole: boolean; /** a text's resizing */ refit: boolean; /** a text no longer follows its words, as its frame is another height */ led: boolean; /** a size of it that Figma gives was `from` before */ from: Size | null; /** its frame is another size since the last reading */ moved: boolean }
 /** A size only Figma gives, before the batch, and all it follows from: another size with the same around it is not back. */
-interface Given { size: Size; basis: string }
+interface Given { size: Size; basis: string; parent: BaseNode | null; /** its sides that fill */ fills: ReadonlyArray<"width" | "height"> }
 
 const getF = (n: object, k: string): unknown => Reflect.get(n, k);
 const layersOf = (n: BaseNode): readonly SceneNode[] => (n.type !== "INSTANCE" && n.type !== "DOCUMENT" && "children" in n ? n.children : []);
@@ -184,7 +187,7 @@ function readBox(n: SceneNode, last: Box | null = null): Box {
   };
   const spot = (k: "x" | "y"): number | null => (from === "flow" || from === "part" ? null : from ? own[k] - from[k] : own[k]);
   return {
-    at: { x: spot("x"), y: spot("y"), width: size("width", width), height: size("height", height) }, turn: m && from !== "part" ? [m[0][0], m[0][1], m[1][0], m[1][1]] : null, size: { width, height }, modes, auto, parent, flows: from === "flow",
+    ...own, at: { x: spot("x"), y: spot("y"), width: size("width", width), height: size("height", height) }, turn: m && from !== "part" ? [m[0][0], m[0][1], m[1][0], m[1][1]] : null, size: { width, height }, modes, auto, parent, flows: from === "flow",
     frame: parent && aboutOf(parent).frame, room: parent && aboutOf(parent).room,
     from: from && from !== "flow" && from !== "part" ? { n: from, size: { width: from.width, height: from.height }, auto: mode(from, "textAutoResize") } : null,
   };
@@ -602,16 +605,21 @@ export class Around {
     together(() => { for (const n of new Set<SceneNode>([...[...f.found].filter((x) => outermost(x) === x), ...[...f.filling].filter((x) => this.held.has(x)), ...own])) {
       let h = this.held.get(n);
       if (h) this.look(h, "await");
-      else this.guard(n, () => { const now = readBox(n); h = { n, was: now, base: now, after: now, moved: new Set<Key>(), theirs: new Set<Key>(), unsure: new Set<Key>(), judge: new Map<Key, Box>(), pulled: new Set<Key>(), doubted: new Set<Key>(), at: this.ran }; this.held.set(n, h); });
+      else this.guard(n, () => { const now = readBox(n); h = blank(n, now, this.ran && outermost(n) === n ? { ...now, room: this.roomOf(now) } : now, this.ran); this.held.set(n, h); });
       if (h) this.op.push(h);
     } });
     this.fold();
     const known = new Map<BaseNode, string>();
     for (const n of new Set([...f.filling, ...this.op.filter((h) => h.after.at.width === null || h.after.at.height === null).map((h) => h.n)])) if (!this.given.has(n) && outermost(n) === n) this.guard(n, () => {
       const h = this.held.get(n);
-      this.given.set(n, { size: h ? h.was.size : { width: n.width, height: n.height }, basis: basisOf(n, known) });
+      this.given.set(n, { size: h ? h.was.size : { width: n.width, height: n.height }, basis: basisOf(n, known), parent: n.parent, fills: (["width", "height"] as const).filter((k) => mode(n, sizingField(k)) === "FILL") });
     });
     watchSides({ still: (on) => { this.read(on, "await"); }, left: (on) => { this.read(on, "change"); }, back: (on, sets) => { this.setting = sets; this.read(on, "await"); this.setting = false; } });
+  }
+  /** The size the frame of a layer that reads `now` goes back to. */
+  private roomOf(now: Box): Size | null {
+    const f = this.held.get(now.frame as SceneNode), g = this.given.get(now.frame as SceneNode);
+    return now.room && (f ? (sameSize(f.after.size, now.room) ? f.base.size : now.room) : g ? g.size : now.room);
   }
   /** Before the first op: what any of them is known to move, so that each layer is read as it was before the batch, not as an
    *  earlier op left it. What only an op itself can tell is read before that one. */
@@ -679,7 +687,7 @@ export class Around {
   }
   /** `h` reads `now`: whose doing the difference is, across a change of the op's own, an await, or a whole op. */
   private across(h: Held, now: Box, across: "change" | "await" | "op"): void {
-    const hand = across === "await", elsewhere = hand && now.parent !== h.after.parent, keys: Key[] = [];
+    const hand = across === "await", elsewhere = hand && (now.parent !== h.after.parent || now.frame !== h.after.frame), keys: Key[] = [];
     // The op's own change can have its frame small and large again, and leaves it mirrored then.
     const passed = this.begun && !sameTurn(h.after.turn, now.turn) && mirroredBy(h.n, h.after, now, true);
     if (!sameBox(now, h.after, "turn")) {
@@ -692,16 +700,23 @@ export class Around {
     const still = KEYS.every((k) => sameBox(now, h.after, k)) && sameSize(now.size, h.after.size);
     // The batch's new size of its frame gave a text another height: it no longer follows its words.
     const stopped = (!theirs || now.frame !== h.base.frame || now.flows !== h.base.flows) && now.auto === "NONE" && h.after.auto === "HEIGHT" && (resized || this.begun) && pulled(h.n, "vertical");
-    const refit = now.auto !== h.after.auto && hand && !stopped;
+    // The same in a frame the designer had made another height: only the frame is theirs.
+    const by = "constraints" in h.n && !now.flows ? h.n.constraints.vertical : "MIN", led = theirs && !stopped && !elsewhere && resized && now.auto === "NONE" && h.after.auto === "HEIGHT" && (by === "STRETCH" || by === "SCALE");
+    const refit = now.auto !== h.after.auto && hand && !stopped && !led;
     const main = this.following.has(h.n) ? this.mains.get(h.n) : undefined;
+    // The layer it was measured from was put elsewhere: that says nothing of its own place (remeasured).
+    const strayed = hand && !elsewhere && !!h.after.from && (!!now.from || now.flows) && (now.from && now.from.n) !== h.after.from.n;
     for (const k of AXES) {
+      if (strayed && k !== "width" && k !== "height") continue;
       const wide = k === "x" || k === "width", axis = wide ? "horizontal" : "vertical", side = wide ? "width" : "height";
       if (k === side && room && now.room && !near(room[k], now.room[k]) && "constraints" in h.n && (h.n.constraints[axis] === "STRETCH" || h.n.constraints[axis] === "SCALE")) h.pulled.add(k);
-      if (!elsewhere && sameBox(now, h.after, k)) continue;
+      // Put in another parent, as large as the batch had it or as Figma has it there (one that filled is fixed then) or, grouped,
+      // where it was: not theirs.
+      if (elsewhere ? (k === "width" || k === "height" ? near(now.size[k], h.after.size[k]) || h.after.modes[sizingField(k)] === "FILL" || (now.at[k] === null && h.after.at[k] === null) : now.frame === h.after.frame && (near(now[k], h.after[k]) || (now.at[k] === null && h.after.at[k] === null))) : sameBox(now, h.after, k)) continue;
       const kept = k !== "width" && k !== "height" ? true : now.modes[sizingField(k)] === h.after.modes[sizingField(k)];
       // As large as its component, which the op changed: it followed it.
       if (k === side && !elsewhere && kept && main && inDocument(main) && near(now.size[k], main[k])) { h.moved.add(k); continue; }
-      if (across === "change" || passed || (stopped && k === "height") || (!elsewhere && laidOut(h.n, h.after, now, k, this.setting ? 2 : 1, !hand || now.at[side] === null || (!theirs && this.following.has(outermost(h.n)))))) { h.moved.add(k); continue; }
+      if (across === "change" || passed || ((stopped || led) && k === "height") || (!elsewhere && laidOut(h.n, h.after, now, k, this.setting ? 2 : 1, !hand || now.at[side] === null || (!theirs && this.following.has(outermost(h.n)))))) { h.moved.add(k); continue; }
       if (hand && !theirs && !elsewhere && k === side && kept && this.following.has(outermost(h.n))) { h.moved.add(k); h.judge.set(k, now); continue; }
       if (hand) {
         keys.push(k);
@@ -714,11 +729,11 @@ export class Around {
     }
     // A size Figma gives is another after an await that set nothing: it follows from something they did (words typed), as it
     // does where they moved the text too.
-    const was = h.after.size, given = hand && !elsewhere && !refit && (theirs || (h.n.type === "TEXT" && keys.length > 0)) && !sameSize(now.size, was);
+    const was = h.after.size, given = hand && !elsewhere && !refit && !led && (theirs || (h.n.type === "TEXT" && keys.length > 0)) && !sameSize(now.size, was);
     for (const k of keys) h.theirs.add(k);
     if (refit) h.refitted = true;
-    const fresh = theirs && !still && !this.following.has(h.n) && KEYS.every((k) => sameBox(h.after, h.base, k)) && sameSize(was, h.base.size) && h.after.auto === h.base.auto && h.after.parent === h.base.parent && h.after.frame === h.base.frame;
-    if (keys.length || refit || given || fresh) this.edits.push({ h, now, keys, whole: elsewhere || fresh, refit, from: given ? was : null, moved: !!room && !!now.room && !sameSize(room, now.room) });
+    const fresh = theirs && !still && !strayed && !this.following.has(h.n) && KEYS.every((k) => sameBox(h.after, h.base, k)) && sameSize(was, h.base.size) && h.after.auto === h.base.auto && h.after.parent === h.base.parent && h.after.frame === h.base.frame;
+    if (keys.length || refit || given || fresh || elsewhere || led) this.edits.push({ h, now, then: h.after, keys, elsewhere, whole: fresh, refit, led, from: given ? was : null, moved: !!room && !!now.room && !sameSize(room, now.room) });
     h.after = now;
     h.at = this.ran;
   }
@@ -728,13 +743,18 @@ export class Around {
     if (!this.edits.length) return;
     const edits = this.edits.map((e) => [depth(e.h.n), e] as const).sort((a, b) => a[0] - b[0]);
     this.edits = [];
-    for (const [, { h, now, keys, whole, refit, from, moved }] of edits) {
-      for (const k of keys) if (k === "width" || k === "height") this.sizedBy(h, k, now.modes[sizingField(k)]);
-      if (whole) { h.base = now; continue; }
+    for (const [, { h, now, then, keys, elsewhere, whole, refit, led, from, moved }] of edits) {
+      if (!elsewhere) for (const k of keys) if (k === "width" || k === "height") this.sizedBy(h, k, now.modes[sizingField(k)]);
+      if (whole) { h.base = elsewhere ? { ...now, room: this.roomOf(now) } : now; continue; }
+      // Out of the frame it goes back to, that is; else it was only put in a group, or taken out of one.
+      const away = elsewhere && (now.frame !== then.frame || (now.frame === now.parent && now.frame !== h.base.frame));
+      if (elsewhere) h.base = this.rehomed(h, now, then, keys, away);
       const frame = h.base.frame as SceneNode, f = this.held.get(frame), g = this.given.get(frame);
       let b = h.base;
       if (from && h.n.type === "TEXT" && now.at.height === null && now.auto === b.auto) b = grown(h.n, b, now.size);
       const room = !b.room ? null : f ? f.base.size : g ? g.size : moved && now.frame === frame ? now.room : b.room;
+      // It follows its words still where its own frame, as that goes back, is as high as it was, or does not hold it.
+      if (led && room && b.room && !near(room.height, b.room.height) && !b.flows && !b.from && b.auto === "HEIGHT") b = { ...b, auto: "NONE", at: { ...b.at, height: b.size.height } };
       b = { ...((room && b.room && !sameSize(room, b.room) && followed(h.n, b, room)) || b) };
       b.at = { ...b.at };
       // Both its x and its y are measured from the same.
@@ -744,6 +764,7 @@ export class Around {
       if (from && now.auto === b.auto) for (const k of ["width", "height"] as const) if (now.at[k] === null && b.at[k] === null) b.size[k] = h.n.type === "TEXT" ? now.size[k] : b.size[k] + now.size[k] - from[k];
       for (const k of keys) {
         if (k === "turn") { b.turn = now.turn; continue; }
+        if (away && (k === "x" || k === "y")) continue; // rehomed
         b.at[k] = now.at[k];
         if (k !== "width" && k !== "height") continue;
         b.size[k] = now.size[k];
@@ -754,6 +775,38 @@ export class Around {
     }
   }
 
+  /** What the place of each of `here` is measured from once all is back: another layer than before, where the designer took that
+   *  one out of the group. Both were measured from it, or it from the layer itself. */
+  private remeasured(here: readonly Held[]): void {
+    const all: Array<readonly [Held, Box]> = [];
+    for (const h of here) {
+      const b = h.base, now = b.from ? readBox(h.n, b).from : null;
+      if (!b.from || !now || now.n === b.from.n) continue;
+      const other = this.held.get(now.n), to = other && other.base, at = { ...b.at };
+      if (!to || !to.from || (to.from.n !== b.from.n && to.from.n !== h.n)) continue;
+      for (const k of ["x", "y"] as const) { const own = b.at[k], its = to.at[k]; at[k] = own === null || its === null ? null : to.from.n === h.n ? -its : own - its; }
+      all.push([h, { ...b, at, from: { n: now.n, size: to.size, auto: to.auto } }]);
+    }
+    for (const [h, b] of all) h.base = b;
+  }
+  /** What `h`, `then` before, goes back to once the designer has put it in another parent: there, where they put it, as large as it was. */
+  private rehomed(h: Held, now: Box, then: Box, keys: readonly Key[], away: boolean): Box {
+    const b = h.base, out: Box = { ...b, at: { ...b.at }, size: { ...b.size }, modes: { ...b.modes }, parent: now.parent };
+    if (away) {
+      Object.assign(out, { flows: now.flows, frame: now.frame, from: now.from, room: this.roomOf(now) });
+      // One that went with its group is where it was in that.
+      for (const k of ["x", "y"] as const) { const a = now.at[k], own = b.at[k]; out.at[k] = a !== null && own !== null && now.parent === then.parent && b.frame === then.frame && !b.from && !then.from && !now.from ? own + a - then[k] : a; }
+    } else if (keys.indexOf("x") >= 0 || keys.indexOf("y") >= 0) out.flows = now.flows;
+    // One that filled is as large as it was then, but where it fills again.
+    const l = this.layouts.get(h.n), p = now.parent;
+    for (const side of ["width", "height"] as const) {
+      const m = sizingField(side), along = p && mode(p, "layoutMode") === (side === "width" ? "HORIZONTAL" : "VERTICAL");
+      if (b.modes[m] !== "FILL" || now.modes[m] === "FILL" || (inFlow(h.n) && then.modes[m] !== "FILL" && l && l.base[l.keys.indexOf(along ? "layoutGrow" : "layoutAlign")] === (along ? 1 : "STRETCH"))) continue;
+      out.modes[m] = then.modes[m] === "FILL" && now.modes[m] !== "HUG" ? now.modes[m] : "FIXED";
+      out.at[side] = b.size[side];
+    }
+    return out;
+  }
   /** How a side is decided is said in two more places: whether it fills, in its place in the auto-layout it goes back to, and
    *  whether it hugs, in its own auto-layout. */
   private sizedBy(h: Held, side: "width" | "height", by: unknown): void {
@@ -769,6 +822,14 @@ export class Around {
   begin(): void {
     together(() => { for (const h of this.held.values()) this.look(h, "await"); });
     this.fold();
+    // A layer they put in a frame that goes back to another size goes with it: it is to be where they put it.
+    for (const f of [...this.held.values()]) if (inDocument(f.n) && !isGroup(f.n) && !sameSize(f.n, f.base.size)) this.guard(f.n, () => { for (const n of leavesOf(f.n)) if (!this.held.has(n) && pulled(n) && !inFlow(placed(n))) { const now = readBox(n); this.held.set(n, { ...blank(n, now, now, this.ran), dropped: true }); } });
+    // One that filled, put elsewhere, is fixed at the size the batch's layout gave it then.
+    for (const [n, g] of [...this.given]) if (!this.held.has(n) && inDocument(n) && n.parent !== g.parent) this.guard(n, () => {
+      const now = readBox(n), at = { ...now.at };
+      for (const k of g.fills) if (at[k] !== null) at[k] = g.size[k];
+      this.held.set(n, { ...blank(n, now, { ...now, at }, this.ran), dropped: true });
+    });
     for (const [n, l] of this.layouts) if (inDocument(n)) this.guard(n, () => { this.byHand(n, l); });
     for (const [p, o] of this.orders) if (inDocument(p)) this.guard(p, () => { this.reordered(o, idsIn(p)); });
     for (const h of this.hands.values()) if (inDocument(h.instance)) {
@@ -796,6 +857,7 @@ export class Around {
   private sized(n: SceneNode, side: "width" | "height"): boolean { const h = this.held.get(n); return !!h && h.theirs.has(side); }
   /** Where `h` goes back to, as it is `now`. An instance that was as large as its component still is, whatever became of that. */
   private goal(h: Held, now: Box): Box {
+    if (h.dropped) return { ...h.base, room: now.room };
     const to = goal(h, now), main = this.mains.get(h.n), m = main && inDocument(main) ? this.held.get(main) : undefined;
     const at = { ...to.at }, led = m ? (["width", "height"] as const).filter((k) => at[k] !== null && !h.theirs.has(k) && near(h.was.size[k], m.was.size[k]) && !near(m.was.size[k], (main as ComponentNode)[k])) : [];
     if (!m || !led.length) return to;
@@ -805,8 +867,9 @@ export class Around {
   /** The fields of `n`'s layout that are not as they were, or as the designer has them. */
   private unlaid(n: SceneNode, l: Layout, pass: RestorePass): string[] {
     const said = pass.kept.get(n);
-    if (!inDocument(n) || n.parent !== l.parent || (said && said.has("layoutMode"))) return [];
-    return l.keys.filter((k, i) => !(said && said.has(k)) && !same(getF(n, k), l.base[i]));
+    if (!inDocument(n) || (said && said.has("layoutMode"))) return [];
+    // Whether it is out of its auto-layout's flow does not go with it to another parent.
+    return l.keys.filter((k, i) => (n.parent === l.parent || k !== "layoutPositioning") && !(said && said.has(k)) && !same(getF(n, k), l.base[i]));
   }
   /** A layer that fills a frame that hugs takes what the frame has left, and the frame stays as it is while it does: one that
    *  came back to a frame grown smaller without it leaves both too small. The same across, where every layer fills. So such
@@ -845,6 +908,7 @@ export class Around {
     const kept: string[] = [], lost: string[] = [];
     for (const h of this.hands.values()) await handsBack(h, allowed, pass, kept, lost);
     const here = [...this.held.values()].filter((h) => inDocument(h.n) && h.n.parent === h.base.parent).map((h) => [depth(h.n), h] as const).sort((a, b) => a[0] - b[0]).map(([, h]) => h);
+    this.remeasured(here);
     const off = (h: Held): Key[] => {
       const now = readBox(h.n, h.base), said = pass.kept.get(h.n), to = this.goal(h, now);
       const room = now.room, had = to.room;
@@ -866,7 +930,7 @@ export class Around {
     for (const h of here) if (h.judge.size) for (const k of off(h)) {
       const now = h.judge.get(k);
       if (!now) continue;
-      if (h.pulled.has(k)) h.unsure.add(k); else { h.theirs.add(k); this.edits.push({ h, now, keys: [k], whole: false, refit: false, from: null, moved: false }); }
+      if (h.pulled.has(k)) h.unsure.add(k); else { h.theirs.add(k); this.edits.push({ h, now, then: h.after, keys: [k], elsewhere: false, whole: false, refit: false, led: false, from: null, moved: false }); }
     }
     this.fold();
     const doubt = here.map((h) => { const away = off(h); return [h, wordsOf(KEYS.filter((k) => h.doubted.has(k) || (h.unsure.has(k) && away.indexOf(k) >= 0)))] as const; }).filter(([, w]) => w.length);
@@ -888,6 +952,11 @@ export class Around {
         try { put(h.n, this.goal(h, readBox(h.n, h.base)), keys); failed.delete(h); } catch (e) { failed.set(h, errMsg(e)); }
       }
       if (!any) break;
+    }
+    // A text the batch had fixed as it sized it, and the designer sized then, is cut off again as it was: that changes no side.
+    for (const h of here) if (h.n.type === "TEXT" && !h.refitted && h.base.auto === "TRUNCATE" && h.n.textAutoResize === "NONE") {
+      if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
+      try { h.n.textAutoResize = "TRUNCATE"; } catch (e) { failed.set(h, errMsg(e)); }
     }
     // Last of all, everything read before the batch is compared with what is there: what is not as it was is said.
     const label = (n: BaseNode): string => "'" + ("name" in n ? n.name : "") + "' (" + n.id + ")";
@@ -911,7 +980,8 @@ export class Around {
       const said = pass.kept.get(h.n), words = wordsOf(off(h).filter((k) => !(said && said.has(k))));
       if (words.length) lost.push("the " + words.join(" and ") + " of " + label(h.n) + " could not be put back" + (why !== undefined ? " (" + why + ")" : ""));
       const now = readBox(h.n, h.was);
-      theirs.set(h.n, wordsOf(KEYS.filter((k) => h.theirs.has(k) && (h.moved.has(k) || this.own.has(h.n)) && !(said && said.has(k)) && !sameBox(now, h.was, k))));
+      const away = h.base.parent !== h.was.parent && (h.moved.size > 0 || this.own.has(h.n)), own = wordsOf(KEYS.filter((k) => h.theirs.has(k) && (h.moved.has(k) || this.own.has(h.n)) && !(said && said.has(k)) && !sameBox(now, h.was, k)));
+      theirs.set(h.n, away ? [...(said && said.has("place") ? [] : ["place"]), ...own.filter((w) => w !== "position")] : own);
     }
     for (const [n, l] of this.looks) if (l.theirs.length && inDocument(n)) {
       const said = pass.kept.get(n), words = l.theirs.filter((k) => !(said && ["", "text:"].some((x) => said.has(x + k) && !said.has(x + unsaid(k)))) && !same(meaning(getF(n, k)), l.was.get(k)));
