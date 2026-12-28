@@ -5,9 +5,10 @@
 import type { TextLines, VerifySpec } from "./types.ts";
 
 /** What a text's lines say: `same`, every line starts where the design's does; `off`: `want` and `got`, px, in the design's own
- *  alignment from the line furthest back; `unknown`: the width of the design's spaces is not known (a tab, a wide space). */
-export type LinesJudged = { kind: "same" } | { kind: "off"; want: number[]; got: number[] } | { kind: "unknown"; why: string };
+ *  alignment from the line furthest back; `breaks`: it wraps at other words, as its spaces leave another room (of `same`: it may); `above`: the page's spaces before a line fill a row of their own; `unknown`: the width of the design's spaces is not known (a tab, a wide space). */
+export type LinesJudged = { kind: "same"; breaks?: true } | { kind: "breaks" } | { kind: "above" } | { kind: "off"; want: number[]; got: number[] } | { kind: "unknown"; why: string };
 
+const num = (x: unknown): x is number => typeof x === "number";
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 /** the white space a line starts with, and the one it ends with */
 export const leadOf = (l: string): string => /^\s*/.exec(l)?.[0] ?? "";
@@ -26,34 +27,61 @@ export const bareLines = (t: string): string => t.split("\n").map((l) => l.trim(
 export function judgeLines(spec: VerifySpec, { body, before }: { body: string; before: number }, lines: TextLines, tolerance: number): LinesJudged | null {
   const page = splitEnds(lines.shown), D = body.split("\n"), H = page.body.split("\n"), at = lines.at?.slice(page.before, page.before + H.length);
   if (!at || !lines.lead || !lines.tail || D.length !== H.length || D.some((l, i) => (l.trim() === "") !== (at[i] === null || at[i] === undefined))) return null;
-  const space = lines.space ?? 0, align = spec.align ?? "left";
-  // px of the design's white space: as wide as the page's when that is the same, else a space for each space
-  const wide = (want: string, have: string, drawn: number): number | null => (plain(want) === plain(have) ? drawn : /^ *$/.test(plain(want)) ? plain(want).length * space : null);
-  const leads = D.map((l, i) => wide(leadOf(l), leadOf(H[i] ?? ""), lines.lead?.[page.before + i] ?? 0));
+  const align = spec.align ?? "left";
+  // px of the design's white space: a space for each plain one, in the font of the letter beside it (`worth`: how many of those
+  // they are, when they are in another size); else as wide as the page's when that is the same
+  const wide = (want: string, have: string, drawn: number, space: number | undefined, worth: number | null | undefined): number | null =>
+    (want === "" ? 0 : space && worth !== null && /^ *$/.test(plain(want)) ? (worth ?? want.length) * space : plain(want) === plain(have) ? drawn : null);
+  const leads = D.map((l, i) => wide(leadOf(l), leadOf(H[i] ?? ""), lines.lead?.[page.before + i] ?? 0, lines.spaces?.[page.before + i] ?? lines.space, spec.lineSpaces?.[before + i]?.[0]));
   // Spaces at the end of a line are not in Figma's box or ink: they move a centred or right-aligned line only where they are no
   // plain ones (`hang`), as far as known. Both readings are taken as right, so none is called wrong that may not be.
   const tails = (hang: boolean): Array<number | null> => D.map((l, i) => {
     const t = tailOf(l), kept = hang ? t.replace(/ +$/, "") : t;
-    return kept === "" ? 0 : wide(kept, tailOf(H[i] ?? ""), lines.tail?.[page.before + i] ?? 0);
+    const all = spec.lineSpaces?.[before + i]?.[1];
+    return wide(kept, tailOf(H[i] ?? ""), lines.tail?.[page.before + i] ?? 0, lines.tailSpaces?.[page.before + i] ?? lines.space, all && all * (kept.length / t.length));
   });
   const text = D.map((l) => l.trim() !== ""), got = at.filter((x): x is number => typeof x === "number");
   const indent = (i: number): number => spec.lineIndents?.[i + before] ?? 0;
   const shift = (l: number, t: number): number => (align === "left" ? (lines.rtl ? t : l) : align === "right" ? -(lines.rtl ? l : t) : ((lines.rtl ? -1 : 1) * (l - t)) / 2);
-  // (spaces all lines start with move them alike, however wide they are, unless one wraps: it goes on at the edge)
-  const wraps = lines.wraps !== undefined, edge = wraps || spec.linesWrap === true, alike = !edge && new Set(D.filter((_l, i) => text[i]).map((l) => plain(leadOf(l)))).size === 1;
-  const usesLead = align !== "right" || lines.rtl === true, usesTail = align !== "left" || lines.rtl === true;
+  // (a first row too wide for its box starts at the box's edge, whatever its alignment)
+  const firstShift = (i: number, l: number, t: number): number => {
+    const w = lines.reach?.[page.before + i]?.[0], room = spec.lineRoom;
+    if (w === undefined || !num(room) || l + w + t <= room) return shift(l, t);
+    return align === "center" ? (rtl ? -1 : 1) * (l + w / 2 - room / 2) : usesLead ? shift(l, t) : (align === "right" ? 1 : -1) * (l + w - room);
+  };
+  // (spaces all lines start with move them alike, however wide they are, unless one wraps, as it goes on at the edge, or they are of several sizes)
+  const known = leads.filter((x, i): x is number => text[i] === true && x !== null), sized = known.length > 0 && Math.max(...known) - Math.min(...known) > 0.5;
+  const last = lines.last?.slice(page.before, page.before + H.length), wraps = lines.wraps !== undefined || (last?.some((x) => x !== null) ?? false), edge = wraps || spec.linesWrap === true, alike = !edge && !sized && new Set(D.filter((_l, i) => text[i]).map((l) => plain(leadOf(l)))).size === 1;
+  const rtl = lines.rtl === true, usesLead = align === "center" || (align === "left") !== rtl, usesTail = align === "center" || (align === "left") === rtl;
   if (usesLead && !alike && leads.some((x, i) => text[i] && x === null)) {
     const flat = got.every((x) => Math.abs(x) <= tolerance);
     return flat && !edge ? { kind: "off", want: [], got } : { kind: "unknown", why: "its lines start with a tab or another space than the page's, whose width in Figma is not known" };
+  }
+  const other = (i: number): boolean => plain(leadOf(D[i] ?? "")) !== plain(leadOf(H[i] ?? ""));
+  if (lines.leadAbove?.some((i) => other(i - page.before))) return { kind: "above" };
+  // On the side a line is not aligned to, its spaces move no letter: they only leave less room before the first break. So does the
+  // line of the design end its first row at the same word?
+  let breaks = false;
+  if (!usesLead && num(spec.lineRoom)) for (const [i] of D.entries()) {
+    const at = lines.reach?.[page.before + i], lead = leads[i];
+    if (!text[i] || !other(i)) continue;
+    if (!at || !num(lead)) { breaks ||= num(last?.[i]); continue; }
+    // (no-break spaces after the line's last word go with it)
+    const from = lead + indent(i), room = spec.lineRoom, after = tails(true)[i];
+    if (from + at[0] + (at[1] === null ? after ?? 0 : 0) > room + 1 || (at[1] !== null && from + at[1] + (after ?? 0) < room - 1)) return { kind: "breaks" };
+    breaks ||= after === null || (at[1] !== null && from + at[1] < room - 1);
   }
   let off: LinesJudged | null = null;
   for (const hang of usesTail ? [true, false] : [true]) {
     const t = tails(hang);
     if (usesTail && t.some((x, i) => text[i] && x === null)) return { kind: "unknown", why: "its lines end with a tab or another space than the page's, whose width in Figma is not known" };
-    const wants = D.flatMap((_l, i) => (text[i] ? [shift((alike ? 0 : leads[i] ?? 0) + indent(i), t[i] ?? 0)] : []));
-    const base = Math.min(...wants, ...(edge ? [0] : [])), rest = wraps ? Math.abs((lines.wraps ?? 0) + base) : 0;
-    if (wants.every((w, i) => Math.abs(w - base - (got[i] ?? 0)) <= tolerance) && rest <= tolerance) return { kind: "same" };
-    off ??= { kind: "off", want: [...wants.map((w) => r2(w - base)), ...(wraps ? [r2(-base)] : [])], got: [...got, ...(wraps ? [lines.wraps ?? 0] : [])] };
+    // (of a line that wraps, the spaces before it are in its first row, and those after it in its last)
+    const wants = D.flatMap((_l, i) => (text[i] ? [firstShift(i, (alike ? 0 : leads[i] ?? 0) + indent(i), num(last?.[i]) ? 0 : t[i] ?? 0)] : []));
+    const ends = D.flatMap((_l, i) => (num(last?.[i]) ? [{ want: shift(0, t[i] ?? 0), got: last[i] }] : []));
+    const middle = lines.wraps === undefined ? [] : [{ want: 0, got: lines.wraps }];
+    const rows = [...wants.map((want, i) => ({ want, got: got[i] ?? 0 })), ...ends, ...middle], base = Math.min(...rows.map((x) => x.want), ...(edge && !ends.length ? [0] : []));
+    if (rows.every((x) => Math.abs(x.want - base - (x.got ?? 0)) <= tolerance)) return { kind: "same", ...(breaks ? { breaks: true as const } : {}) };
+    off ??= { kind: "off", want: rows.map((x) => r2(x.want - base)), got: rows.map((x) => x.got ?? 0) };
   }
   return off;
 }
@@ -71,8 +99,10 @@ export function sharedPlace(spec: VerifySpec, body: string, lines: TextLines, in
   const want = sharedLead(body), have = sharedLead(splitEnds(lines.shown).body);
   if (want === have) return true;
   if (spec.x === undefined || lines.x === undefined) return null;
+  // (without white space at its ends, a hugging box starts at the leftmost letter)
+  if (spec.positionFrom === "box" && want === "" && !/^\s|[^\S \n] *$/m.test(body)) return Math.abs(spec.x - lines.x) <= tolerance;
   if (spec.positionFrom === "renderBox") return spec.x >= lines.x - tolerance && spec.x <= lines.x + Math.max(0, ink) + tolerance;
-  return (spec.align ?? "left") !== "left" || !/^ *$/.test(want) || lines.space === undefined ? null : Math.abs(spec.x + want.length * lines.space - lines.x) <= tolerance;
+  return (spec.align ?? "left") !== "left" || !/^ *$/.test(want) || lines.space === undefined || spec.lineSpaces || lines.spaces?.some((w) => w !== lines.spaces?.[0]) ? null : Math.abs(spec.x + want.length * (lines.spaces?.[0] ?? lines.space) - lines.x) <= tolerance;
 }
 
 /** Characters without a width: a soft hyphen, zero-width spaces, direction marks, a word joiner; a joiner only at an end or beside white

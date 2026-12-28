@@ -2171,6 +2171,7 @@ function measureTextLines(input) {
   const css = (e, k) => getComputedStyle(e).getPropertyValue(k).trim();
   const flat = (t) => t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, " ").trim().toLowerCase();
   const OBJECT = "\uFFFC";
+  const LONGEST = 5e4;
   const scaleOf = (el) => {
     let k = el.currentCSSZoom || 1;
     for (let e = el; e; e = dt.parent(e)) {
@@ -2266,7 +2267,52 @@ function measureTextLines(input) {
     }
     return out;
   };
-  const pen = document.createElement("canvas").getContext("2d");
+  const FONT = [
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "font-stretch",
+    "font-size-adjust",
+    "font-kerning",
+    "font-optical-sizing",
+    "font-feature-settings",
+    "font-variation-settings",
+    "font-variant-ligatures",
+    "font-variant-caps",
+    "font-variant-numeric",
+    "font-variant-east-asian",
+    "font-variant-alternates",
+    "font-variant-position",
+    "text-rendering",
+    "letter-spacing"
+  ];
+  const widths = /* @__PURE__ */ new Map();
+  const spaceIn = (e) => {
+    const s = getComputedStyle(e), font = FONT.map((k) => [k, s.getPropertyValue(k).trim()]).filter(([, v]) => v !== ""), key = JSON.stringify(font), known = widths.get(key);
+    if (known !== void 0) return known;
+    const line = document.createElement("dt-spaces");
+    for (const [k, v] of [["all", "initial"], ["display", "block"], ["position", "absolute"], ["visibility", "hidden"], ["white-space", "pre"], ["width", "max-content"], ...font]) line.style.setProperty(k, v, "important");
+    line.textContent = " ".repeat(50);
+    document.documentElement.prepend(line);
+    const wide = (parseFloat(getComputedStyle(line).getPropertyValue("width")) || 0) / 50;
+    line.remove();
+    widths.set(key, wide);
+    return wide;
+  };
+  const gapTo = (el, before) => {
+    const box = el.getBoundingClientRect();
+    for (let e = el, up = dt.parent(e); up; e = up, up = dt.parent(e)) {
+      const all = Array.from(up.children), at = all.indexOf(e), rest = before ? all.slice(0, Math.max(0, at)).reverse() : all.slice(at + 1);
+      const next = rest.find((c) => {
+        const r = c.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && !/^(absolute|fixed)$/.test(css(c, "position")) && css(c, "visibility") === "visible";
+      })?.getBoundingClientRect();
+      if (next) return r2(before ? box.top - next.bottom : next.top - box.bottom);
+      if (/^(absolute|fixed)$/.test(css(e, "position"))) return null;
+    }
+    return null;
+  };
   return input.items.map((item) => {
     const el = dt.find(item.path);
     if (!el || dt.controlText(el) !== null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return null;
@@ -2280,7 +2326,8 @@ function measureTextLines(input) {
       if (!e) return null;
     }
     const scale = scaleOf(of);
-    if (all === null || scale === null || all.length > 2e4) return null;
+    if (all === null || scale === null) return null;
+    if (all.length > LONGEST) return { shown: "", unread: "long" };
     const chars = collapsed(all), shown = wordsOf(chars), rtl = css(of, "direction") === "rtl";
     if (!shown.trim()) return null;
     const lines = [[]];
@@ -2290,7 +2337,8 @@ function measureTextLines(input) {
     }
     const place = (w) => item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2;
     const isLetter = (c) => c.ch !== OBJECT && !/\s/.test(c.ch);
-    const first = [], lead = [], tail = [], others = [];
+    const first = [], lead = [], tail = [], others = [], last = [], spaces = [], tailSpaces = [], reach = [], leadAbove = [];
+    const space = r2(spaceIn(of) * scale);
     let top = null, left = Infinity;
     for (const line of lines) {
       const from = line.findIndex(isLetter), to = line.findLastIndex(isLetter);
@@ -2298,12 +2346,18 @@ function measureTextLines(input) {
         first.push(null);
         lead.push(0);
         tail.push(0);
+        spaces.push(space);
+        tailSpaces.push(space);
+        last.push(null);
+        reach.push(null);
         continue;
       }
+      for (const [list, c] of [[spaces, line[from]], [tailSpaces, line[to]]]) list.push(c && c.by !== of ? r2(spaceIn(c.by) * scale) : space);
       const width = (list) => boxes(list.filter((c) => c.ch !== OBJECT)).reduce((w, r) => w + r.width, 0);
       lead.push(r2(width(line.slice(0, from))));
       tail.push(r2(width(line.slice(to + 1))));
       const rows = [];
+      let after = null;
       for (let i = from; i <= to; ) {
         if (!isLetter(line[i])) {
           i++;
@@ -2314,6 +2368,7 @@ function measureTextLines(input) {
         for (const b of boxes(line.slice(i, j))) {
           const row = rows[rows.length - 1], mid = (b.top + b.bottom) / 2, rowMid = row ? (row.top + row.bottom) / 2 : 0;
           const next = !row || mid > row.bottom && rowMid < b.top || mid > rowMid + (row.bottom - row.top) / 4 && (rtl ? b.right > row.l + 1 : b.left < row.r - 1);
+          if (next && rows.length === 1) after = b.width;
           if (next) rows.push({ l: b.left, r: b.right, top: b.top, bottom: b.bottom });
           else {
             row.l = Math.min(row.l, b.left);
@@ -2325,6 +2380,11 @@ function measureTextLines(input) {
         i = j;
       }
       const [a, ...more] = rows;
+      reach.push(a ? [r2(a.r - a.l), after === null ? null : r2(a.r - a.l + space + after)] : null);
+      const before = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
+      if (a && before && before.bottom <= (a.top + a.bottom) / 2 && before.top < a.top) leadAbove.push(first.length);
+      const end = more.pop();
+      last.push(end ? place(end) : null);
       if (!a) {
         first.push(null);
         continue;
@@ -2337,19 +2397,18 @@ function measureTextLines(input) {
       first.push(place(a));
       others.push(...more.map(place));
     }
-    const at = first.filter((x) => x !== null), least = Math.min(...at, ...others);
-    const hyphens = item.align !== "left" && others.length > 0 && (css(of, "hyphens") === "auto" || shown.includes("\xAD"));
-    const several2 = at.length + others.length > 1 && !hyphens;
+    const at = first.filter((x) => x !== null), ends = last.filter((x) => x !== null), least = Math.min(...at, ...others, ...ends);
+    const hyphens = item.align !== "left" && ends.length > 0 && (css(of, "hyphens") === "auto" || shown.includes("\xAD"));
+    const several2 = at.length + ends.length > 1 && !hyphens;
     if (!several2 && !/^\s|\s$|\t/.test(shown) && item.words === item.words.trim()) return null;
-    let space = 0;
-    if (pen) {
-      pen.font = css(of, "font");
-      space = (pen.measureText(" ").width + (parseFloat(css(of, "letter-spacing")) || 0)) * scale;
-    }
+    const open = /^\s*\n|\n\s*$/.test(shown) || /^\s*[\n\u2028]|[\n\u2028]\s*$/.test(item.words), box = el.getBoundingClientRect(), margin = (k) => r2((parseFloat(css(el, k)) || 0) * scale);
     return {
       shown,
-      space: r2(space),
-      ...several2 ? { at: first.map((x) => x === null ? null : r2(x - least)), lead, tail, ...others.length ? { wraps: r2(Math.max(...others) - least) } : {}, ...rtl ? { rtl: true } : {} } : {},
+      space,
+      ...[...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {},
+      ...chars.some((c) => c.ch === OBJECT) ? { inline: true } : {},
+      ...open && top !== null ? { above: { inner: r2(top + input.frame.y - scrollY - box.top), margin: margin("margin-top"), gap: gapTo(el, true) }, below: { margin: margin("margin-bottom"), gap: gapTo(el, false) } } : {},
+      ...several2 ? { at: first.map((x) => x === null ? null : r2(x - least)), lead, tail, ...item.align !== (rtl ? "right" : "left") ? { reach } : {}, ...ends.length ? { last: last.map((x) => x === null ? null : r2(x - least)), ...leadAbove.length ? { leadAbove } : {} } : {}, ...others.length ? { wraps: r2(Math.max(...others) - least) } : {}, ...rtl ? { rtl: true } : {} } : {},
       ...top !== null ? { top: r2(top), x: r2(left + scrollX - input.frame.x) } : {}
     };
   });
@@ -12142,7 +12201,7 @@ async function pass(page, log, o) {
       if (spec.type !== "TEXT" || typeof spec.text !== "string" || !/^[^\S\r\n]+\S/m.test(spec.text)) return {};
       const first = /^\s/.test(spec.text);
       if (first && spec.positionFrom === "box" || spec.width !== void 0 && !spec.widthFrom) return { indentSpec: "box" };
-      return first ? { indentSpec: "ink" } : {};
+      return first || spec.align !== void 0 && spec.align !== "left" && spec.positionFrom === "renderBox" && spec.widthFrom === "renderBox" ? { indentSpec: "ink" } : {};
     };
     const tailOf = (spec) => spec.type === "TEXT" && typeof spec.text === "string" && spec.width !== void 0 && !spec.widthFrom && /[^\S \r\n] *$/m.test(spec.text) ? { tailSpec: "box" } : {};
     const item = (spec, m) => ({

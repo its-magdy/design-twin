@@ -27,6 +27,8 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
   /** a character as it shows, and where it is; `gone`: nothing of the page's (a line break of a <br>, a picture between words) */
   interface Shown { ch: string; n: PageNode | null; at: number; by: PageElement }
   const OBJECT = "\ufffc";
+  /** the longest text that is read, in characters (verify-compare.ts LIMITS names it) */
+  const LONGEST = 50000;
   /** how much the page enlarges the element evenly; null when it is turned, skewed or stretched, so that no line of it is level */
   const scaleOf = (el: PageElement): number | null => {
     let k = el.currentCSSZoom || 1;
@@ -107,7 +109,34 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     }
     return out;
   };
-  const pen = document.createElement("canvas").getContext("2d");
+  // How wide a space is in the font of an element: a line of them, drawn and measured. (The one `font` value is empty with
+  // tabular figures, a font feature or no kerning, so a canvas cannot be given it.)
+  const FONT = ["font-family", "font-size", "font-style", "font-weight", "font-stretch", "font-size-adjust", "font-kerning", "font-optical-sizing", "font-feature-settings", "font-variation-settings", "font-variant-ligatures", "font-variant-caps",
+    "font-variant-numeric", "font-variant-east-asian", "font-variant-alternates", "font-variant-position", "text-rendering", "letter-spacing"];
+  const widths = new Map<string, number>();
+  const spaceIn = (e: PageElement): number => {
+    const s = getComputedStyle(e), font = FONT.map((k) => [k, s.getPropertyValue(k).trim()] as const).filter(([, v]) => v !== ""), key = JSON.stringify(font), known = widths.get(key);
+    if (known !== undefined) return known;
+    const line = document.createElement("dt-spaces");
+    for (const [k, v] of [["all", "initial"], ["display", "block"], ["position", "absolute"], ["visibility", "hidden"], ["white-space", "pre"], ["width", "max-content"], ...font] as const) line.style.setProperty(k, v, "important");
+    line.textContent = " ".repeat(50);
+    document.documentElement.prepend(line);
+    const wide = (parseFloat(getComputedStyle(line).getPropertyValue("width")) || 0) / 50;
+    line.remove();
+    widths.set(key, wide);
+    return wide;
+  };
+  /** the room from `el` to the element before (or after) it that takes part in the page's flow, its parents' too */
+  const gapTo = (el: PageElement, before: boolean): number | null => {
+    const box = el.getBoundingClientRect();
+    for (let e: PageElement = el, up = dt.parent(e); up; e = up, up = dt.parent(e)) {
+      const all = Array.from(up.children), at = all.indexOf(e), rest = before ? all.slice(0, Math.max(0, at)).reverse() : all.slice(at + 1);
+      const next = rest.find((c) => { const r = c.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !/^(absolute|fixed)$/.test(css(c, "position")) && css(c, "visibility") === "visible"; })?.getBoundingClientRect();
+      if (next) return r2(before ? box.top - next.bottom : next.top - box.bottom);
+      if (/^(absolute|fixed)$/.test(css(e, "position"))) return null;
+    }
+    return null;
+  };
 
   return input.items.map((item): TextLines | null => {
     const el = dt.find(item.path);
@@ -123,7 +152,8 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       if (!e) return null;
     }
     const scale = scaleOf(of);
-    if (all === null || scale === null || all.length > 20000) return null;
+    if (all === null || scale === null) return null;
+    if (all.length > LONGEST) return { shown: "", unread: "long" };
     const chars = collapsed(all), shown = wordsOf(chars), rtl = css(of, "direction") === "rtl";
     if (!shown.trim()) return null;
 
@@ -133,15 +163,18 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     for (const c of chars) { if (c.ch === "\n") lines.push([]); else lines[lines.length - 1]?.push(c); }
     const place = (w: Row): number => (item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2);
     const isLetter = (c: Shown): boolean => c.ch !== OBJECT && !/\s/.test(c.ch);
-    const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [];
+    const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [], last: Array<number | null> = [], spaces: number[] = [], tailSpaces: number[] = [], reach: Array<[number, number | null] | null> = [], leadAbove: number[] = [];
+    const space = r2(spaceIn(of) * scale);
     let top: number | null = null, left = Infinity;
     for (const line of lines) {
       const from = line.findIndex(isLetter), to = line.findLastIndex(isLetter);
-      if (from < 0) { first.push(null); lead.push(0); tail.push(0); continue; }
+      if (from < 0) { first.push(null); lead.push(0); tail.push(0); spaces.push(space); tailSpaces.push(space); last.push(null); reach.push(null); continue; }
+      for (const [list, c] of [[spaces, line[from]], [tailSpaces, line[to]]] as const) list.push(c && c.by !== of ? r2(spaceIn(c.by) * scale) : space);
       const width = (list: readonly Shown[]): number => boxes(list.filter((c) => c.ch !== OBJECT)).reduce((w, r) => w + r.width, 0);
       lead.push(r2(width(line.slice(0, from))));
       tail.push(r2(width(line.slice(to + 1))));
       const rows: Row[] = [];
+      let after: number | null = null; // the first word of the second row
       for (let i = from; i <= to; ) {
         if (!isLetter(line[i] as Shown)) { i++; continue; }
         let j = i + 1;
@@ -151,12 +184,18 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
           // larger, raised or lowered.)
           const row = rows[rows.length - 1], mid = (b.top + b.bottom) / 2, rowMid = row ? (row.top + row.bottom) / 2 : 0;
           const next = !row || (mid > row.bottom && rowMid < b.top) || (mid > rowMid + (row.bottom - row.top) / 4 && (rtl ? b.right > row.l + 1 : b.left < row.r - 1));
+          if (next && rows.length === 1) after = b.width;
           if (next) rows.push({ l: b.left, r: b.right, top: b.top, bottom: b.bottom });
           else { row.l = Math.min(row.l, b.left); row.r = Math.max(row.r, b.right); row.top = Math.min(row.top, b.top); row.bottom = Math.max(row.bottom, b.bottom); }
         }
         i = j;
       }
       const [a, ...more] = rows;
+      reach.push(a ? [r2(a.r - a.l), after === null ? null : r2(a.r - a.l + space + after)] : null);
+      const before = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
+      if (a && before && before.bottom <= (a.top + a.bottom) / 2 && before.top < a.top) leadAbove.push(first.length);
+      const end = more.pop();
+      last.push(end ? place(end) : null);
       if (!a) { first.push(null); continue; }
       if (top === null) {
         const by = (line[from] as Shown).by, high = Math.max(...[by, of].map((e) => parseFloat(css(e, "line-height")) * scale).filter(Number.isFinite), 0);
@@ -166,15 +205,16 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       first.push(place(a));
       others.push(...more.map(place));
     }
-    const at = first.filter((x): x is number => x !== null), least = Math.min(...at, ...others);
+    const at = first.filter((x): x is number => x !== null), ends = last.filter((x): x is number => x !== null), least = Math.min(...at, ...others, ...ends);
     // (the hyphen the browser draws where it breaks a word is no character: it moves a centred or right-aligned row by an unknown amount)
-    const hyphens = item.align !== "left" && others.length > 0 && (css(of, "hyphens") === "auto" || shown.includes("\u00ad"));
-    const several = at.length + others.length > 1 && !hyphens;
+    const hyphens = item.align !== "left" && ends.length > 0 && (css(of, "hyphens") === "auto" || shown.includes("\u00ad"));
+    const several = at.length + ends.length > 1 && !hyphens;
     if (!several && !/^\s|\s$|\t/.test(shown) && item.words === item.words.trim()) return null;
-    let space = 0;
-    if (pen) { pen.font = css(of, "font"); space = (pen.measureText(" ").width + (parseFloat(css(of, "letter-spacing")) || 0)) * scale; }
+    const open = /^\s*\n|\n\s*$/.test(shown) || /^\s*[\n\u2028]|[\n\u2028]\s*$/.test(item.words), box = el.getBoundingClientRect(), margin = (k: string): number => r2((parseFloat(css(el, k)) || 0) * scale);
     return {
-      shown, space: r2(space), ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(others.length ? { wraps: r2(Math.max(...others) - least) } : {}), ...(rtl ? { rtl: true as const } : {}) } : {}),
+      shown, space, ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
+      ...(open && top !== null ? { above: { inner: r2(top + input.frame.y - scrollY - box.top), margin: margin("margin-top"), gap: gapTo(el, true) }, below: { margin: margin("margin-bottom"), gap: gapTo(el, false) } } : {}),
+      ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { last: last.map((x) => (x === null ? null : r2(x - least))), ...(leadAbove.length ? { leadAbove } : {}) } : {}), ...(others.length ? { wraps: r2(Math.max(...others) - least) } : {}), ...(rtl ? { rtl: true as const } : {}) } : {}),
       ...(top !== null ? { top: r2(top), x: r2(left + scrollX - input.frame.x) } : {}),
     };
   });

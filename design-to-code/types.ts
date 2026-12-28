@@ -727,10 +727,19 @@ export interface VerifySpec {
   lineIndents?: number[];
   /** Figma wraps a line of `text`: it goes on at the box's edge */
   linesWrap?: true;
+  /** how wide the box is that `text` wraps in, when it does not hug it */
+  lineRoom?: number;
   /** `text` starts with empty lines: where its first words' line is, frame-relative, when the export tells */
   firstLineTop?: number;
-  /** `text` ends with empty lines: the height of its box with them; null, a box of a fixed height, where they change nothing */
+  /** …and how far from its box's top. Both also when it ends with empty lines that raise the words of a box of a fixed height */
+  firstLineIn?: number;
+  /** `text` ends with empty lines: the height of its box with them; null, a box of a fixed height, which they do not change */
   linesHeight?: number | null;
+  /** `text` starts or ends with empty lines: the room the design leaves to the layer before it and after it, when its parent stacks them */
+  gapAbove?: number; gapBelow?: number;
+  /** what the plain spaces each line starts and ends with are worth in spaces of the letter beside them, when a part of
+   *  another size has them; null: not known, its font or its letter spacing is another too */
+  lineSpaces?: Array<[number | null, number | null]>;
   /** the node whose drawn state this spec inherits (the owner — hover the owner, not this node); absent = itself */
   drawnStateFrom?: string;
   borderColor?: string | null;
@@ -988,10 +997,25 @@ export interface TextLines {
   at?: Array<number | null>;
   /** how wide the white space is that each line starts and ends with, as drawn */
   lead?: number[]; tail?: number[];
-  /** a line wraps: the furthest place of a row that goes on */
+  /** a line wraps: the furthest place of a row that goes on (with `last`: of one between a line's first and last) */
   wraps?: number;
-  /** how wide one space is */
+  /** a line wraps: where the last row of each is, which holds the white space the line ends with; null, a line of one row */
+  last?: Array<number | null>;
+  /** how wide each line's first row is, and would be with the next row's first word too (null: there is none) */
+  reach?: Array<[number, number | null] | null>;
+  /** the lines whose leading white space is on a row of its own, above their first letter: there was no room beside it */
+  leadAbove?: number[];
+  /** how wide one space is, in the text's own font */
   space?: number;
+  /** …in the font of each line's first letter, and of its last, when one of them is another */
+  spaces?: number[]; tailSpaces?: number[];
+  /** an icon, a picture or another element is inside the text */
+  inline?: true;
+  /** not read, as it is longer than the probe reads: `shown` is empty */
+  unread?: "long";
+  /** a text with empty lines at its ends: from its element's top to its first line, the element's top margin, and the room to the
+   *  element before it; below it, its bottom margin and the room to the one after it. null: none is there */
+  above?: { inner: number; margin: number; gap: number | null }; below?: { margin: number; gap: number | null };
   /** it is read right to left */
   rtl?: true;
   /** where the first line with letters starts, and the leftmost letter of all, frame-relative */

@@ -878,7 +878,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       if (spec.type !== "TEXT" || typeof spec.text !== "string" || !/^[^\S\r\n]+\S/m.test(spec.text)) return {};
       const first = /^\s/.test(spec.text);
       if ((first && spec.positionFrom === "box") || (spec.width !== undefined && !spec.widthFrom)) return { indentSpec: "box" };
-      return first ? { indentSpec: "ink" } : {};
+      return first || (spec.align !== undefined && spec.align !== "left" && spec.positionFrom === "renderBox" && spec.widthFrom === "renderBox") ? { indentSpec: "ink" } : {};
     };
     // …and one whose width is its box's, with a no-break space or a tab at the end of a line, with that: Figma's box has it
     const tailOf = (spec: VerifySpec): Pick<MeasureItem, "tailSpec"> =>

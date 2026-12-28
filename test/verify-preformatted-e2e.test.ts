@@ -75,8 +75,8 @@ const CASES: Record<string, Case> = {
   bothEnds: { text: "  one  ", at: 10, left: 10, css: "white-space:pre", html: "  one  ", wrong: { html: "    one  ", rows: ["x 35→58"] } },
   nbsp: { text: "\u00a0one\u00a0", at: 10, left: 10, css: "", html: "&nbsp;one&nbsp;", wrong: { html: "one", rows: ["x 23→10", "nbsp"] } },
   // only a later line is indented: its box, spaces and all, wherever the lines are aligned
-  centred: { text: "one\n    ab", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96", "text"] } },
-  toRight: { text: "one\n    ab", at: 0, align: "right", left: 0, css: "white-space:pre;text-align:right", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96"] } },
+  centred: { text: "one\n    ab", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["x 19→30", "width 52→66", "text"] } },
+  toRight: { text: "one\n    ab", at: 0, align: "right", left: 0, css: "white-space:pre;text-align:right", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["x 37→60"] } },
   trailing: { text: "one", at: 0, fixed: 300, left: 0, css: "", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
   // right to left: the spaces are on the right of the letters
   rtl: { text: "one", at: 164, left: 0, css: "white-space:pre;direction:rtl;width:248px", html: "    one", wrong: { html: "      one", rows: ["x 164→140"] } },
@@ -159,7 +159,7 @@ Object.assign(CASES, {
   rightTailWrap: { text: "one\ntwelve", at: 0, align: "right", left: 0, css: "white-space:pre-wrap;text-align:right;width:72px", html: "one\ntwelve  ", wrong: { html: "one  \ntwelve", rows: ["text"] } },
   rightTailNbsp: { text: "one\u00a0\ntwelve", at: 0, align: "right", left: 0, css: "text-align:right", html: "one&nbsp;<br>twelve", wrong: { html: "one<br>twelve", rows: ["nbsp", "text"] } },
   centredFlow: { text: "sun planet moon", at: 0, fixed: 90, align: "center", more: { box: { x: FRAME.x, y: 0, w: 90, h: 60 }, renderBox: { x: FRAME.x + 10, y: 0, w: 70, h: 54 } }, left: 0, css: "width:90px;text-align:center", html: "sun planet moon", wrong: { css: "width:90px", rows: ["lines", "x 10→0"] } },
-  centredLead: { text: "one\n  twelve", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n  twelve", wrong: { html: "one\ntwelve", rows: ["text", "width 96→72"] } },
+  centredLead: { text: "one\n  twelve", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n  twelve", wrong: { html: "one\ntwelve", rows: ["text", "x 25→0"] } },
   // ---- no-break and other spaces at the ends (#517): the page has the design's own, or not
   ends: { text: "\u2003one\u2009", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x + 21, y: 0, w: 34, h: 14 } }, left: 0, css: "", html: "&#x2003;one&#x2009;", wrong: { html: "one", rows: ["x 21→0"] } },
   tailWide: { text: "one\u3000", at: 0, fixed: 300, left: 0, css: "", html: "one&#x3000;" },
@@ -199,7 +199,9 @@ const solid = (color: string): Record<string, unknown> => ({ type: "solid", colo
 const node = (name: string, c: Case): Record<string, unknown> => {
   const { indent, ...more } = c.more ?? {};
   const lines = c.text.split("\n"), widest = Math.max(...lines.map((l) => l.replace(/ +$/, "").length)) * CH;
-  const inkLeft = Math.min(...lines.map((l) => l.length - l.trimStart().length)) * CH + 1, inkRight = Math.max(...lines.map((l) => l.trimEnd().length)) * CH - 1;
+  // where the letters of each line are in its box: a centred or right-aligned line is moved by the spaces before it, and by the no-break ones after it
+  const letters = lines.filter((l) => l.trim()).map((l) => { const room = (c.fixed ?? widest) - l.replace(/ +$/, "").length * CH, left = c.align === "right" ? room : c.align === "center" ? room / 2 : 0; return [left + (l.length - l.trimStart().length) * CH, left + l.trimEnd().length * CH] as const; });
+  const inkLeft = Math.min(...letters.map(([l]) => l)) + 1, inkRight = Math.max(...letters.map(([, r]) => r)) - 1;
   return { type: "TEXT", id: idOf(name), name, text: c.text, font: { family: FAMILY, size: 20, weight: "Regular", weightValue: 400, letterSpacing: { value: 0, unit: "px" }, lineHeight: { value: 20, unit: "px" }, color: "#112233", align: c.align ?? "left", ...(typeof indent === "number" ? { paragraphIndent: indent } : {}), ...(name === "underlined" ? { decoration: "underline" } : {}) }, fills: [solid("#112233")],
     autoResize: c.fixed === undefined ? "width_and_height" : "height", box: { x: FRAME.x + c.at, y: FRAME.y + names.indexOf(name) * H, w: c.fixed ?? widest, h: lines.length * 20 },
     renderBox: { x: FRAME.x + c.at + inkLeft, y: FRAME.y, w: inkRight - inkLeft, h: 14 }, ...more };
