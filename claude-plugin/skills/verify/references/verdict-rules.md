@@ -169,6 +169,15 @@ its alignment:
 - A tab, or a wide space the page has not, has a width in Figma that is not known: `line starts` is `unverifiable` then.
 - An empty line before or after the words is a low `text` row when the page has it not, unless the place or the height shows that
   something else makes the room: a padding, or a margin beyond the design's own gap. Where the export does not say how high that line is, it is `unverifiable`. A browser draws no line for the last line break of a text.
+- A line break is right however the page makes it: a `<br>`, a kept `\n`, or a block (`<p>`, `<div>`, a list item) drawn below the
+  one before it. Blocks side by side are one line, so a break the design has there is missing. A break or a block too many is a `text` row,
+  also where the design's line only wraps.
+- The room between two blocks is compared with the design's empty lines and its paragraph or list spacing, whatever makes it (a
+  margin, a `gap`, an empty block): another room is a low `text` row that names both. In a text without blocks only the empty lines are compared.
+- A text in blocks that is turned, written vertically or over 50,000 characters is `unverifiable` as `text (line breaks)`. So is the room
+  between list items with both a list spacing and another paragraph spacing, as `text (room between lines)`.
+- A list's box and ink in Figma hold its markers. Its `x` and `width` pass when the page's element has the design's box; read from
+  the ink they are `unverifiable` when they differ. Where its lines start is not compared.
 - Spaces are as wide as in the font of the words beside them, also when these are of another size than the rest.
 - Where a line wraps, the spaces before it are in its first row and those after it in its last. On a right-aligned line they move no
   letter, but leave less room before the first break: another break is a low `text` row, and `line breaks` is `unverifiable` when

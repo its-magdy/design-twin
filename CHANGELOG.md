@@ -122,6 +122,11 @@ list of merged PRs.
     fill a row of their own, or leave other room so that a right-aligned line wraps at other words, gets a low `text` row.
   - An empty line at the start or the end of a text that the page leaves out, or adds, is a low `text` row. Before, nothing said so.
     A padding or a margin as high makes up for it.
+  - A text with line breaks that the page builds with blocks (`<p>`, `<div>`, list items) no longer gets a false `text` row. A block drawn
+    below another is a line break like a `<br>`, and an empty line or a paragraph spacing can be a margin, a `gap` or an empty block as high.
+    Blocks side by side, a break or block too many, and room that is not the design's get a row. What is not read, such as a turned text
+    in blocks, is listed under `unverifiable`.
+  - The width of such a text is that of all its blocks, not of the first. A list gets no false `x` or `width` row for its markers.
   - A text of more than 50,000 characters is not read line by line, and is listed under `unverifiable`.
   - A character without a width (U+200B, a soft hyphen) on one side only is a low row. It was a high one, a change of the copy.
   - A CSS `word-spacing` on the page is a low `word-spacing` row, as Figma has none. On a line that is not the widest, nothing said so.

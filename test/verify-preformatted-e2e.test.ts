@@ -35,6 +35,9 @@ interface Case {
 }
 const SVG = '<svg width="20" height="20" style="vertical-align:top"></svg>';
 const HINT = (css: string): string => `<style>input::placeholder{color:#123}</style><input placeholder="ab cd" style="font:inherit;border:0;padding:0;width:300px;${css}">`;
+const LINE = { family: FAMILY, size: 20, weightValue: 400, lineHeight: { value: 20, unit: "px" }, color: "#112233", align: "left" };
+const SPACED = (paragraphSpacing: number, more: Record<string, unknown> = {}): Record<string, unknown> => ({ font: { ...LINE, paragraphSpacing }, ...more });
+const LISTED = (font: Record<string, unknown>): Record<string, unknown> => ({ font: { ...LINE, ...font }, list: "unordered", renderBox: { x: FRAME.x + 9, y: 0, w: 56, h: 34 } });
 const CASES: Record<string, Case> = {
   // the design holds the letters only, where the page draws them
   pre: { text: "one", at: 48, left: 0, css: "white-space:pre", html: "    one", wrong: { left: 20, rows: ["x 48→68"] } },
@@ -217,7 +220,7 @@ Object.assign(CASES, {
   wordsCloser: { text: "abcdefghij\nab cd", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "abcdefghij\nab cd", wrong: { css: "white-space:pre;word-spacing:-12px", rows: ["word-spacing"] } },
   wordsPart: { text: "abcdefghij\nab cd", at: 0, fixed: 300, left: 0, css: "", html: "abcdefghij<br><b>ab</b> cd", wrong: { html: 'abcdefghij<br><b>ab</b><span style="word-spacing:10px"> cd</span>', rows: ["word-spacing"] } },
   wordsNbsp: { text: "abcdefghij\nab\u00a0cd", at: 0, fixed: 300, left: 0, css: "", html: "abcdefghij<br>ab&nbsp;cd", wrong: { css: "word-spacing:10px", rows: ["word-spacing"] } },
-  wordsBlocks: { text: "abcdefghij ab cd", at: 0, fixed: 130, more: { box: { x: FRAME.x, y: 0, w: 130, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 118, h: 34 } }, left: 0, css: "", html: "<div>abcdefghij</div>\n<div>ab cd</div>", wrong: { css: "word-spacing:10px", rows: ["word-spacing"] } },
+  wordsBlocks: { text: "abcdefghij\nab cd", at: 0, fixed: 130, more: { box: { x: FRAME.x, y: 0, w: 130, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 118, h: 34 } }, left: 0, css: "", html: "<div>abcdefghij</div>\n<div>ab cd</div>", wrong: { css: "word-spacing:10px", rows: ["word-spacing"] } },
   // …the widest: beside its width, as with a letter-spacing
   wordsWide: { text: "ab cd", at: 0, fixed: 300, left: 0, css: "word-spacing:0.1px", html: "ab cd", wrong: { css: "word-spacing:10px", rows: ["width 58→70", "word-spacing"] } },
   // …a field's placeholder
@@ -228,6 +231,54 @@ Object.assign(CASES, {
   wordsWrapKept: { text: "abcdef ghijkl", at: 0, fixed: 90, more: { box: { x: FRAME.x, y: 0, w: 90, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 70, h: 34 } }, left: 0, css: "width:90px;white-space:pre-wrap;word-spacing:10px", html: "abcdef ghijkl" },
   wordsStretched: { text: "abc de fghijkl", at: 0, fixed: 90, align: "justified", more: { box: { x: FRAME.x, y: 0, w: 90, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 88, h: 34 } }, left: 0, css: "width:90px;text-align:justify;word-spacing:5px", html: "abc de fghijkl" },
   wordsLastRow: { text: "abc de fg ijkl", at: 0, fixed: 90, align: "justified", more: { box: { x: FRAME.x, y: 0, w: 90, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 88, h: 34 } }, left: 0, css: "width:90px;text-align:justify", html: "abc de fg ijkl", wrong: { css: "width:90px;text-align:justify;word-spacing:5px", rows: ["word-spacing"] } },
+  // ---- a line break made with blocks: the words are on lines of their own, as with a <br> or a kept "\n"
+  blocks: { text: "one\ntwo", at: 0, left: 0, css: "", html: "<div>one</div><div>two</div>", wrong: { css: "display:flex", rows: ["text"] } },
+  blocksSpaced: { text: "one\ntwo", at: 0, left: 0, css: "", html: "\n<p style='margin:0'>one</p>\n<p style='margin:0'>two</p>\n", wrong: { html: "<p style='margin:0;display:inline'>one</p> <p style='margin:0;display:inline'>two</p>", rows: ["text", "width 36→84"] } },
+  blocksFlex: { text: "one\ntwo", at: 0, left: 0, css: "display:flex;flex-direction:column", html: "<span>one</span> <span>two</span>", wrong: { css: "display:flex;gap:12px", rows: ["text", "width 36→84"] } },
+  blocksFloat: { text: "one\ntwo", at: 0, left: 0, css: "", html: "<div>one</div> <div>two</div>", wrong: { css: "width:90px", html: "<div style='float:left'>one</div> <div style='float:left'>two</div>", rows: ["text", "width 36→72"] } },
+  blocksReversed: { text: "one\ntwo", at: 0, left: 0, css: "display:flex;flex-direction:column", html: "<p style='margin:0'>one</p><p style='margin:0'>two</p>", wrong: { css: "display:flex;flex-direction:column-reverse", rows: ["text"] } },
+  blocksPlaced: { text: "one\ntwo", at: 0, left: 0, css: "", html: "one<div style='position:absolute;left:0;top:20px'>two</div>", wrong: { html: "one<div style='position:absolute;left:48px;top:0'>two</div>", rows: ["text"] } },
+  blocksNested: { text: "one\ntwo\nsix", at: 0, left: 0, css: "", html: "<div><div>one</div><div>two</div></div><b>six</b>", wrong: { html: "<div><div>one</div><div>two</div></div><div>six</div><div>one</div>", rows: ["text"] } },
+  // …a break that is missing, one too many, another word
+  blocksMissing: { text: "one\ntwo", at: 0, left: 0, css: "", html: "<div>one</div><div>two</div>", wrong: { html: "<div>onetwo</div>", rows: ["text"] } },
+  blocksOneLine: { text: "one\ntwo\nsix", at: 0, left: 0, css: "", html: "<div>one</div><div>two</div><div>six</div>", wrong: { html: "<div>one two</div><div>six</div>", rows: ["text", "width 36→84"] } },
+  blocksExtra: { text: "one two", at: 0, left: 0, css: "", html: "<div>one two</div>", wrong: { html: "<div>one</div> <div>two</div>", rows: ["text", "width 84→36"] } },
+  blocksExtraBreak: { text: "one\ntwo six", at: 0, left: 0, css: "", html: "<div>one</div><div>two six</div>", wrong: { html: "<div>one</div><div>two<br>six</div>", rows: ["text", "width 84→36"] } },
+  blocksWord: { text: "one\ntwo", at: 0, left: 0, css: "", html: "<div>one</div><div>two</div>", wrong: { html: "<div>one</div><div>twx</div>", rows: ["text"] } },
+  // …an empty line: an empty block, a margin, a gap, a <br>, all as high as the design's
+  blocksEmpty: { text: "one\n\ntwo", at: 0, left: 0, css: "", html: "<div>one</div><div><br></div><div>two</div>", wrong: { html: "<div>one</div><div>two</div>", rows: ["text"] } },
+  blocksEmptyNbsp: { text: "one\n\ntwo", at: 0, left: 0, css: "", html: "<div>one</div><div>&nbsp;</div><div>two</div>", wrong: { html: "<div>one</div><div>&nbsp;</div><div>&nbsp;</div><div>two</div>", rows: ["text"] } },
+  blocksEmptyMargin: { text: "one\n\ntwo", at: 0, left: 0, css: "", html: "<div>one</div><div style='margin-top:20px'>two</div>", wrong: { html: "<div>one</div><div style='margin-top:8px'>two</div>", rows: ["text"] } },
+  blocksEmptyGap: { text: "one\n\ntwo", at: 0, left: 0, css: "display:grid;gap:20px", html: "<div>one</div><div>two</div>", wrong: { css: "display:grid;gap:40px", rows: ["text"] } },
+  blocksEmptyBr: { text: "one\n\ntwo", at: 0, left: 0, css: "", html: "<div>one<br><br></div><div>two</div>", wrong: { html: "<div>one<br></div><div>two</div>", rows: ["text"] } },
+  blocksEmptyExtra: { text: "one\ntwo", at: 0, left: 0, css: "", html: "<div>one</div><div>two</div>", wrong: { html: "<div>one</div><div><br></div><div>two</div>", rows: ["text"] } },
+  blocksMargin: { text: "one\ntwo", at: 0, left: 0, css: "", html: "<div>one</div><div style='margin-top:1px'>two</div>", wrong: { html: "<p style='margin:0 0 20px'>one</p><p style='margin:0'>two</p>", rows: ["text"] } },
+  blocksEmptyBefore: { text: "\none\ntwo", at: 0, left: 0, css: "", html: "<div><br></div><div>one</div><div>two</div>", wrong: { html: "<div>one</div><div>two</div>", rows: ["text"] } },
+  blocksEmptyAfter: { text: "one\ntwo", at: 0, left: 0, css: "", html: "<div>one</div><div>two</div>", wrong: { html: "<div>one</div><div>two</div><div>&nbsp;</div>", rows: ["text"] } },
+  blocksEmptyLast: { text: "one", at: 0, left: 0, css: "", html: "<div>one</div>", wrong: { html: "<div>one</div><div><br></div>", rows: ["text"] } },
+  // …the paragraphs' own spacing, and an empty line beside it
+  blocksSpacing: { text: "one\ntwo", at: 0, more: SPACED(12), left: 0, css: "", html: "<p style='margin:0 0 12px'>one</p><p style='margin:0'>two</p>", wrong: { html: "<p style='margin:0'>one</p><p style='margin:0'>two</p>", rows: ["text"] } },
+  blocksSpacingEmpty: { text: "one\n\ntwo", at: 0, more: SPACED(5), left: 0, css: "", html: "<div>one</div><div style='margin-top:30px'>two</div>", wrong: { html: "<div>one</div><div style='margin-top:20px'>two</div>", rows: ["text"] } },
+  blocksSoft: { text: "one\u2028two\nsix", at: 0, more: SPACED(12, { box: { x: FRAME.x, y: 0, w: 36, h: 72 }, renderBox: { x: FRAME.x + 1, y: 0, w: 34, h: 66 } }), left: 0, css: "", html: "<div>one<br>two</div><div style='margin-top:12px'>six</div>", wrong: { html: "<div>one</div><div style='margin-top:12px'>two</div><div style='margin-top:12px'>six</div>", rows: ["text"] } },
+  // …a list, whose own indent is not compared
+  blocksList: { text: "one\ntwo", at: 0, fixed: 300, more: LISTED({ listSpacing: 8 }), left: 0, css: "", html: "<ul style='margin:0;padding:0 0 0 30px'><li style='margin-bottom:8px'>one</li><li>two</li></ul>", wrong: { html: "<ul style='margin:0;padding:0 0 0 30px'><li style='margin-bottom:28px'>one</li><li>two</li></ul>", rows: ["text"] } },
+  blocksListRow: { text: "one\ntwo", at: 0, fixed: 300, more: LISTED({}), left: 0, css: "", html: "<ul style='margin:0;padding:0 0 0 30px'><li>one</li><li>two</li></ul>", wrong: { html: "<ul style='margin:0;padding:0 0 0 30px;display:flex;gap:12px'><li>one</li><li>two</li></ul>", rows: ["text"] } },
+  blocksListLeft: { text: "one\ntwo", at: 0, fixed: 300, more: LISTED({}), left: 0, css: "", html: "<ul style='margin:0;padding:0 0 0 30px'><li>one</li><li>two</li></ul>", wrong: { left: 7, rows: ["x 0→37"] } },
+  // …where each line starts, and its spaces
+  blocksIn: { text: "one\ntwo", at: 0, left: 0, css: "", html: "<div>one</div><div>two</div>", wrong: { html: "<div>one</div><div style='padding-left:24px'>two</div>", rows: ["lines", "width 36→60"] } },
+  blocksLead: { text: "one\n\n  two", at: 0, left: 0, css: "", html: "<div>one</div><div style='margin:20px 0 0 24px'>two</div>", wrong: { html: "<div>one</div><div style='margin-top:20px'>two</div>", rows: ["text", "width 60→36"] } },
+  blocksCentred: { text: "one\ntwelve", at: 0, align: "center", left: 0, css: "text-align:center", html: "<div>one</div><div>twelve</div>", wrong: { html: "<div style='text-align:left'>one</div><div>twelve</div>", rows: ["lines"] } },
+  blocksWrap: { text: "aaaa bbbb\ncccc dddd", at: 0, fixed: 90, more: { box: { x: FRAME.x, y: 0, w: 90, h: 80 }, renderBox: { x: FRAME.x + 1, y: 0, w: 46, h: 74 } }, left: 0, css: "width:90px", html: "<p style='margin:0'>aaaa bbbb</p><p style='margin:0'>cccc dddd</p>", wrong: { html: "<p style='margin:0'>aaaa bbbb</p><p style='margin:20px 0 0'>cccc dddd</p>", rows: ["text"] } },
+  // …lines of two sizes, and lines as high as the font says
+  blocksSizes: { text: "su\nplanet", at: 0, more: { font: { ...LINE, size: 40, lineHeight: { value: 40, unit: "px" } }, box: { x: FRAME.x, y: 0, w: 72, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 70, h: 54 }, runs: [{ text: "su\n", font: { family: FAMILY, size: 40, lineHeight: { value: 40, unit: "px" } } }, { text: "planet", font: { family: FAMILY, size: 20, lineHeight: { value: 20, unit: "px" } } }] }, left: 0, css: "", html: "<div style='font-size:40px;line-height:40px'>su</div><div>planet</div>", wrong: { html: "<div style='font-size:40px;line-height:40px'>su</div><div style='margin-top:10px'>planet</div>", rows: ["text"] } },
+  blocksAuto: { text: "one\n\ntwo", at: 0, more: { font: { ...LINE, lineHeight: { value: 0, unit: "auto" } } }, left: 0, css: "line-height:normal", html: "<div>one</div><div><br></div><div>two</div>", wrong: { html: "<div>one</div><div>two</div>", rows: ["text"] } },
+  // …kept white space round the blocks, and inline parts in them
+  blocksKept: { text: "one\ntwo six", at: 0, left: 0, css: "", html: "<div style='white-space:pre-wrap'>one</div>\n<div> <b>two</b> <i style='font-style:normal'>six</i> </div>", wrong: { html: "<div style='white-space:pre-wrap'>  one</div>\n<div><b>two</b> six</div>", rows: ["text"] } },
+  // …side by side it is one line, as before
+  blocksPrice: { text: "$49", at: 0, left: 0, css: "display:flex", html: "<div>$</div><div>49</div>", wrong: { css: "", rows: ["text"] } },
+  // …what is not read says so (`byEye` below): a turned text, and list items with two spacings
+  blocksTurned: { text: "one\ntwo", at: 0, left: 0, css: "transform:rotate(180deg)", html: "<div>one</div><div>two</div>", wrong: { html: "<div>one</div><div>twx</div>", rows: ["text"] } },
+  blocksListBoth: { text: "one\ntwo", at: 0, fixed: 300, more: LISTED({ listSpacing: 8, paragraphSpacing: 12 }), left: 0, css: "", html: "<ul style='margin:0;padding:0 0 0 30px'><li style='margin-bottom:8px'>one</li><li>two</li></ul>" },
   // (longer than the 20,000 characters it once stopped at)
   longText: { text: `  sun\n${"ab ".repeat(7000)}ab`, at: 0, fixed: 300, more: { autoResize: undefined, box: { x: FRAME.x, y: 0, w: 300, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 274, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:300px;height:40px;overflow:hidden", html: `  sun\n${"ab ".repeat(7000)}ab`, wrong: { html: `sun\n${"ab ".repeat(7000)}ab`, rows: ["text"] } },
 } satisfies Record<string, Case>);
@@ -276,7 +327,9 @@ const ex = runSync(process.execPath, [VS, "--expect", screen, "--out", verifyDir
 if (ex.status !== 0) console.log(ex.stderr);
 const expected = path.join(verifyDir, "Marsh_Log__80_1.expected.json");
 const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter(isJsonObject) : []);
-interface Judged { rows: Map<string, string[]>; unread: string[]; textBox: Map<string, unknown> }
+/** the wrong pages with other words than the design, or none between two: their place and width are not measured */
+const OTHER_WORDS = ["tailNarrow", "zeroWidth", "partOut", "blocks", "blocksReversed", "blocksPlaced", "blocksNested", "blocksMissing", "blocksWord", "blocksListRow", "blocksPrice", "blocksTurned"];
+interface Judged { byEye: string[]; rows: Map<string, string[]>; unread: string[]; textBox: Map<string, unknown> }
 const judge = async (v: string): Promise<Judged | number> => {
   const dir = path.join(verifyDir, v), exp = path.join(dir, path.basename(expected));
   fs.mkdirSync(dir, { recursive: true });
@@ -292,7 +345,7 @@ const judge = async (v: string): Promise<Judged | number> => {
     if ((id === idOf("stroked") && field.startsWith("border"))) continue;
     rows.set(id, [...(rows.get(id) ?? []), field === "x" || field === "width" ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
   }
-  return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => ![idOf("tailNarrow"), idOf("zeroWidth"), idOf("partOut")].includes(String(n.nodeId))).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
+  return { byEye: list(r?.unverifiable).map((n) => `${String(n.nodeId)} ${String(n.field)}`), rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => !OTHER_WORDS.map(idOf).includes(String(n.nodeId))).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
     textBox: new Map(list(m?.nodes).map((n) => [String(n.nodeId), isJsonObject(n.styles) ? n.styles.textBox : undefined])) };
 };
 const right = await judge("right"), wrong = right === 3 ? 3 : await judge("wrong");
@@ -303,6 +356,9 @@ if (right === 3) {
 check("both pages were measured and compared, every field read", typeof right !== "number" && typeof wrong !== "number" && right.unread.length + wrong.unread.length === 0);
 if (typeof right !== "number" && typeof wrong !== "number") {
   if (right.unread.length + wrong.unread.length) console.log([...right.unread, ...wrong.unread].join(", "));
+  for (const [name, field] of [["blocksTurned", "text (line breaks)"], ["blocksListBoth", "text (room between lines)"], ["blocksList", "width (text ink)"]] as const)
+    check(`${name}: ${field} is listed to check by eye`, right.byEye.includes(`${idOf(name)} ${field}`));
+  check("no other text in blocks is left to check by eye", right.byEye.filter((x) => names.some((n) => /^blocks(?!Turned|List)/.test(n) && x.startsWith(`${idOf(n)} `))).length === 0);
   for (const [name, c] of Object.entries(CASES)) {
     const ok = right.rows.get(idOf(name)) ?? [], bad = wrong.rows.get(idOf(name)) ?? [];
     check(`${name}: built right, no row (got ${ok.join(", ") || "none"}; ${JSON.stringify(right.textBox.get(idOf(name)))})`, ok.length === 0);

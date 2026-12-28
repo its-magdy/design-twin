@@ -6302,6 +6302,47 @@ function splitEnds(t) {
   return first < 0 ? { before: 0, after: 0, body: "" } : { before: first, after: lines.length - 1 - last, body: lines.slice(first, last + 1).join("\n") };
 }
 var bareLines = (t) => t.split("\n").map((l) => l.trim()).join("\n");
+var lettered = (t) => t.split("\n").flatMap((l, i) => l.trim() === "" ? [] : [i]);
+function fitBlocks(design, lines, text) {
+  const want = lettered(design), cuts = new Set(lines.blocks?.map((b) => b.line));
+  if (!cuts.size || lettered(lines.shown).length !== want.length) return { lines, text };
+  const fit = (t) => {
+    const has = lettered(t);
+    return t.split("\n").flatMap((_l, i) => {
+      const k = has.indexOf(i);
+      return [...k > 0 && cuts.has(k) ? Array.from({ length: (want[k] ?? 0) - (want[k - 1] ?? 0) - 1 }, () => null) : [], i];
+    });
+  };
+  const order = fit(lines.shown), put = (t) => {
+    const l = t.split("\n");
+    return fit(t).map((i) => i === null ? "" : l[i] ?? "").join("\n");
+  };
+  const move = (list, none) => list && order.map((i) => i === null ? none : list[i] ?? none);
+  const { at, lead, tail, spaces, tailSpaces, last, reach, leadAbove, tailBelow } = lines, space = lines.space ?? 0;
+  const moved = {
+    at: move(at, null),
+    lead: move(lead, 0),
+    tail: move(tail, 0),
+    spaces: move(spaces, space),
+    tailSpaces: move(tailSpaces, space),
+    last: move(last, null),
+    reach: move(reach, null),
+    leadAbove: leadAbove?.map((i) => order.indexOf(i)),
+    tailBelow: tailBelow?.map((i) => order.indexOf(i))
+  };
+  return { lines: { ...lines, ...Object.fromEntries(Object.entries(moved).filter(([, v]) => v !== void 0)), shown: put(lines.shown) }, text: put(text) };
+}
+function gapsOff(spec, design, lines, tolerance) {
+  const want = lettered(design), off = [], unknown = [];
+  if (lettered(lines.shown).length !== want.length) return { off, unknown };
+  for (const b of lines.blocks ?? []) {
+    const g = spec.lineGaps ? spec.lineGaps[b.line - 1] : [0, (want[b.line] ?? 0) - (want[b.line - 1] ?? 0) - 1];
+    const room = g ? r22(g[0] + g[1] * b.high) : b.gap < -tolerance ? 0 : null;
+    if (room === null) unknown.push(b.line);
+    else if (Math.abs(b.gap - room) > tolerance) off.push({ line: b.line, want: room, got: b.gap });
+  }
+  return { off, unknown };
+}
 function judgeLines(spec, { body, before }, lines, tolerance) {
   const page = splitEnds(lines.shown), D = body.split("\n"), H = page.body.split("\n"), at = lines.at?.slice(page.before, page.before + H.length);
   if (!at || !lines.lead || !lines.tail || D.length !== H.length || D.some((l, i) => l.trim() === "" !== (at[i] === null || at[i] === void 0))) return null;
@@ -6549,7 +6590,10 @@ function expectNode(n, ctx = {}) {
   if (ctx.capture) {
     expectParts(x);
     expectBare(x, ctx.frame);
-  } else expectLines(x, ctx.frame);
+  } else {
+    expectLines(x, ctx.frame);
+    expectLineGaps(x);
+  }
   expectPaint(x);
   expectPlaceholder(x);
   expectStroke(x);
@@ -6570,6 +6614,31 @@ function expectText({ n, spec, skip }) {
   if (n.text != null && (fcase === "upper" || fcase === "lower" || fcase === "title")) spec.textCase = fcase;
   else if (n.text != null && (fcase === "small_caps" || fcase === "small_caps_forced"))
     skip("text case", fcase, "small caps (font-variant) not compared \u2014 Figma draws the stored characters as small capitals; the build's font-variant is not measured");
+}
+function expectLineGaps({ n, spec, placeholder }) {
+  const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
+  if (n.type !== "TEXT" || text === void 0 || placeholder || !font) return;
+  const own = runs.flatMap((r) => Array.from({ length: r?.text?.length ?? 0 }, () => r)), gaps = [];
+  let at = 0, sum = [0, 0], began = false;
+  for (const [i, part] of text.split(/([\n\u2028\u2029])/).entries()) {
+    const r = own[at], next = own[at + 1];
+    if (i % 2 === 1) {
+      const apart = r?.paragraphSpacing ?? font.paragraphSpacing ?? 0, items = font.listSpacing ?? 0, listed4 = runs.length ? !!r?.list && !!(next ?? r).list : !!n.list;
+      if (part === "\n" && listed4 && apart !== 0 && apart !== items) sum = null;
+      else if (part === "\n" && sum) sum[0] += listed4 ? items : apart;
+    } else if (part.trim() !== "") {
+      if (began) gaps.push(sum && [r2(sum[0]), sum[1]]);
+      began = true;
+      sum = [0, 0];
+    } else if (sum) {
+      const high = lineHeightPx(r?.font?.lineHeight ?? font.lineHeight, r?.font?.size ?? font.size);
+      if (high == null) sum[1]++;
+      else sum[0] += high;
+    }
+    at += part.length;
+  }
+  if ([n, ...runs].some((r) => r?.list)) spec.list = true;
+  if (gaps.some((g) => g === null || g[0] !== 0 || g[1] !== 0)) spec.lineGaps = gaps;
 }
 function expectLines({ n, spec, placeholder }, frame) {
   const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
@@ -7763,7 +7832,7 @@ var LIMITS = [
   'Numbers are read as px: a number or a px string ("20px"). A percentage, another unit or a keyword (other than letter-spacing: normal = 0) is listed as not measured; so is a value CSS cannot produce (a negative gap, padding or size).',
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A fixed- or fill-width text is compared at its ink width within 3px \u2014 an empirical bound (field runs: \u22120.6\u2026+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
-  "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list, a text with hanging punctuation, a text turned, skewed or written vertically, one whose words are in blocks of their own, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
+  "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list (its lines and the room between them are), a text with hanging punctuation, a text turned, skewed or written vertically, one in blocks beside words that are not the design's, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A text in blocks of its own (<p>, <div>, list items) is read as the lines they are drawn on, and the room between them is compared; it is listed under unverifiable when it is turned, written vertically or longer than that. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned overlay painting over it is not seen \u2014 when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no painter (compared as transparent).",
   "Border widths are compared as CSS draws them: Chromium floors a computed border width to whole px, at least 1 (a 1.5px stroke is a 1px border). A ring (box-shadow spread, outline) is compared with the design's own width.",
   "Severity follows the match: a node matched by position or a non-canonical rule is at most low, by text-ordinal or another screen's id (tag-alias) at most medium; a matched element far from the design's size gets one 'match (size)' row and its other deltas are capped at low (cappedFrom keeps the original, cappedBy says which cap). An open capped delta blocks a plain pass (verdict incomplete, never fail on its own); a waiver on 'match (size)' lifts only the size cap \u2014 a match-confidence cap stays."
@@ -8777,7 +8846,16 @@ var COMPARE = {
     if (bad && (s.spec === "backgroundColor" || s.spec === "fill") && spec.paintUnder !== void 0 && normColor(have) === normColor(spec.paintUnder) && got.layersOver !== false) bad = null;
     const ink = n.isText ? n.tb?.ink : void 0, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : void 0;
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
-    if (bad && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && isTextLines(got.textLines) && boxHolds(spec, designBreaks(String(spec.text)), got.textLines, { x: got.x, w: got.width }, TOLERANCE.position, s.spec)) bad = null;
+    if (bad && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && isTextLines(got.textLines) && boxHolds(spec, designBreaks(String(spec.text)), fitBlocks(designBreaks(String(spec.text)), got.textLines, "").lines, { x: got.x, w: got.width }, TOLERANCE.position, s.spec)) bad = null;
+    if (bad && spec.list && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && num(want)) {
+      const ink2 = s.spec === "x" ? spec.positionFrom === "renderBox" : spec.widthFrom === "renderBox", box = s.spec === "x" ? got.x : got.width;
+      if (ink2) {
+        cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${String(have)}px from its letters: the design's is of the list with its markers, which the probe does not measure \u2014 check it by eye` });
+        cx.fieldsChecked--;
+        return;
+      }
+      if (num(box) && Math.abs(box - want) <= (s.tol ?? 0)) bad = null;
+    }
     const loose = n.isText && s.read === "textBox" ? n.tb?.slack : void 0, by = s.spec === "x" ? loose?.x : loose?.w;
     if (loose && num(by) && num(want) && num(have) && Math.abs(want - have) <= by + (s.tol ?? 0)) {
       cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `${loose.why} (worked out as about ${r2(have)}px, up to ${r2(by)}px off) \u2014 check it by eye` });
@@ -8925,11 +9003,11 @@ var COMPARE = {
   }
 };
 function textEnds(cx, n, designText) {
-  const { spec, got, tb } = n, lines = got.textLines, have = String(got.text);
-  if (cx.expectation.capture !== true && isTextLines(lines) && lines.unread) return { want: designText, have, rows: () => {
+  const { spec, got, tb } = n, fitted = isTextLines(got.textLines) ? fitBlocks(designText, got.textLines, String(got.text)) : null, lines = fitted?.lines, have = fitted?.text ?? String(got.text);
+  if (cx.expectation.capture !== true && lines?.unread) return { want: designText, have, rows: () => {
     cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "line starts", expected: null, why: "the text is longer than the probe reads line by line \u2014 check by eye the spaces and empty lines at its ends, and where each line starts" });
   } };
-  if (cx.expectation.capture === true || !isTextLines(lines) || n.base.text !== got.text || normText(lines.shown) !== normText(have)) return { want: designText, have, rows: () => void 0 };
+  if (cx.expectation.capture === true || !lines || n.base.text !== got.text || normText(lines.shown) !== normText(have)) return { want: designText, have, rows: () => void 0 };
   const D = splitEnds(designText), P = splitEnds(lines.shown), tol = TOLERANCE.position, ink = num(tb?.ink?.x) && num(tb?.x) ? tb.ink.x - tb.x : 0;
   const one = !D.body.includes("\n") && lines.at === void 0, judged = one ? { kind: "same" } : judgeLines(spec, D, lines, tol);
   const starts = lines.wraps !== void 0 || lines.last !== void 0 || judged?.kind === "off" ? true : sharedPlace(spec, D.body, lines, ink, tol);
@@ -9014,7 +9092,17 @@ function textEnds(cx, n, designText) {
     endRows();
   } };
 }
-var isTextLines = (x) => isJsonObject(x) && typeof x.shown === "string" && (x.at === void 0 || Array.isArray(x.at) && x.at.every((v) => v === null || typeof v === "number")) && (x.last === void 0 || Array.isArray(x.last) && x.last.every((v) => v === null || num(v))) && [x.lead, x.tail, x.spaces, x.tailSpaces].every((l) => l === void 0 || Array.isArray(l) && l.every(num));
+var isTextLines = (x) => isJsonObject(x) && typeof x.shown === "string" && (x.at === void 0 || Array.isArray(x.at) && x.at.every((v) => v === null || typeof v === "number")) && (x.last === void 0 || Array.isArray(x.last) && x.last.every((v) => v === null || num(v))) && [x.lead, x.tail, x.spaces, x.tailSpaces].every((l) => l === void 0 || Array.isArray(l) && l.every(num)) && (x.blocks === void 0 || Array.isArray(x.blocks) && x.blocks.every((b) => isJsonObject(b) && [b.line, b.gap, b.high].every(num)));
+function compareGaps(cx, n, designText) {
+  const lines = n.got.textLines;
+  if (cx.expectation.capture === true || !isTextLines(lines) || !lines.blocks?.length || normText(lines.shown) !== normText(String(n.got.text))) return false;
+  const { off, unknown } = gapsOff(n.spec, designText, lines, lines.mixed ? 2 * TOLERANCE.position : TOLERANCE.position), nth = (i) => `lines ${i} and ${i + 1}`;
+  cx.fieldsChecked++;
+  if (unknown.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "text (room between lines)", expected: null, why: `these list items have a paragraph spacing in Figma and another list spacing, and the export does not say which is drawn between ${unknown.map(nth).join(", ")} \u2014 check that room by eye` });
+  if (!off.length) return false;
+  cx.push(n.spec, "text", "low", { want: designText, got: lines.shown, delta: null }, { note: `the words are the same, in blocks with other room between them (empty lines, paragraph spacing, margins): ${off.slice(0, 5).map((o) => `${nth(o.line)} are ${o.got}px apart on the page and ${o.want}px in the design`).join("; ")}${off.length > 5 ? `; and ${off.length - 5} more` : ""} (lines counted without the empty ones)` });
+  return true;
+}
 function compareWordSpacing(cx, n) {
   const { got } = n;
   const apart = cx.expectation.capture === true || got.wordSpacing === void 0 ? null : cssPx(got.wordSpacing);
@@ -9026,7 +9114,12 @@ function compareCopy(cx, n) {
   compareWordSpacing(cx, n);
   if (got.text === void 0 || got.text === null) return;
   cx.fieldsChecked++;
-  const designText = designBreaks(String(spec.text)), ends = textEnds(cx, n, designText);
+  const designText = designBreaks(String(spec.text)), unread = cx.expectation.capture !== true && isTextLines(got.textLines) && got.textLines.blocks ? got.textLines.unread : void 0;
+  if (unread && renderedText(designText, spec.textCase, String(got.text), got.textTransform, (t) => t.replace(/\s+/g, "")).same) {
+    cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "text (line breaks)", expected: designText, why: `the words are the design's, in blocks of their own, and the probe does not read which are on one line ${unread === "long" ? "in a text this long" : "in a text that is turned, skewed or written vertically"} \u2014 check its line breaks and empty lines by eye` });
+    return;
+  }
+  const ends = textEnds(cx, n, designText);
   const judge = (built2) => renderedText(ends.want, spec.textCase, built2, got.textTransform, nbspTrim);
   const asShown = ends.shown === void 0 ? null : judge(ends.shown), rt = asShown?.same ? asShown : judge(ends.have);
   const w = nbspTrim(rt.want);
@@ -9062,7 +9155,10 @@ function compareCopy(cx, n) {
       }
     );
   }
-  if (same || wsOnly || spaceKind || noWidth) ends.rows(!same);
+  if (same || wsOnly || spaceKind || noWidth) {
+    const apart = same && compareGaps(cx, n, designText);
+    ends.rows(!same || apart);
+  }
   if (spec.parts) compareParts(cx, n, spec.parts, same);
   const built = ends.shownAll ?? String(got.text), spaced = (t) => t.replace(/[ \t\r\n\f]+/g, " ").replace(/^ | $/g, "").toLowerCase();
   if (!(spec.parts && same) && /\u00a0/.test(String(spec.text)) && !(cx.expectation.capture !== true && spaced(designText) === spaced(built))) {

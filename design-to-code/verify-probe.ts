@@ -988,6 +988,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
             // (a font only this state asks for starts to load now)
             await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep(APPEAR_MS, undefined, { ref: false })]);
             await readFontsDrawn(page, [{ spec, path: m.path, styles: shaped.styles }]);
+            await readLines(page, [{ spec, path: m.path, styles: shaped.styles, frame: frameRectOf(spec) }]);
           }
           node.states = { [state]: { styles: shaped.styles || {}, ...(shaped.unmeasured ? { unmeasured: shaped.unmeasured } : {}) } };
         }
@@ -1080,7 +1081,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
   }
 }
 
-/** Where each text's lines start on the page (probe-lines.ts), as its styles' textLines, and its wordSpacing. */
+/** Where each text's lines start on the page (probe-lines.ts), as its styles' textLines, and its wordSpacing; its `text` with the line breaks its blocks make. */
 async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; path: string; styles: MeasuredStyles | undefined; frame: Rect }>): Promise<void> {
   const frames = new Map<Rect, Array<{ item: LinesItem; styles: MeasuredStyles }>>();
   for (const { spec, path: p, styles, frame } of items) {
@@ -1089,7 +1090,7 @@ async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; pa
   }
   for (const [frame, list] of frames) {
     const read = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });
-    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; }
+    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.text !== undefined) l.styles.text = r.text; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; }
   }
 }
 

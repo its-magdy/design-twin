@@ -636,7 +636,9 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         // The text's own words only — a Range over the whole element spans its icon children too (<button><svg/>Filter</button>
         // read 50.9 wide for a 28.9 label): the owner's text nodes, and its inline children's when they are part of this text.
         const all = item.whole || item.words !== undefined ? piecesOf(el) : [];
-        const whole = item.whole === true || (own.mixed && item.words !== undefined && flatWords(wordsOf(all, el)) === flatWords(item.words));
+        // (words in blocks of their own have no white space between them; which lines they are on is probe-lines.ts's to read)
+        const packed = (t: string): string => (input.capture || input.mapped ? flatWords(t) : t.replace(/\s+/g, "").toLowerCase());
+        const whole = item.whole === true || (own.mixed && item.words !== undefined && packed(wordsOf(all, el)) === packed(item.words));
         const pieces: Piece[] = controlText(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).filter((n) => n.nodeType === 3).map((n) => ({ n, by: typo }));
         if (item.whole) {
           shownWords = wordsOf(all, el);

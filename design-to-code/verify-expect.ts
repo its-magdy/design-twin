@@ -301,7 +301,7 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(ctx.capture ? { capture: true } : {}), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
   expectText(x);
   expectFont(x);
-  if (ctx.capture) { expectParts(x); expectBare(x, ctx.frame); } else expectLines(x, ctx.frame);
+  if (ctx.capture) { expectParts(x); expectBare(x, ctx.frame); } else { expectLines(x, ctx.frame); expectLineGaps(x); }
   expectPaint(x);
   expectPlaceholder(x);
   expectStroke(x);
@@ -341,6 +341,32 @@ function expectText({ n, spec, skip }: NodeSpecCtx): void {
   if (n.text != null && (fcase === "upper" || fcase === "lower" || fcase === "title")) spec.textCase = fcase;
   else if (n.text != null && (fcase === "small_caps" || fcase === "small_caps_forced"))
     skip("text case", fcase, "small caps (font-variant) not compared — Figma draws the stored characters as small capitals; the build's font-variant is not measured");
+}
+/** the room between a text's lines: its paragraphs' spacing, its list items', and its empty lines */
+function expectLineGaps({ n, spec, placeholder }: NodeSpecCtx): void {
+  const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
+  if (n.type !== "TEXT" || text === undefined || placeholder || !font) return;
+  const own = runs.flatMap((r) => Array.from({ length: r?.text?.length ?? 0 }, () => r)), gaps: Array<[number, number] | null> = [];
+  let at = 0, sum: [number, number] | null = [0, 0], began = false;
+  for (const [i, part] of text.split(/([\n\u2028\u2029])/).entries()) {
+    const r = own[at], next = own[at + 1];
+    if (i % 2 === 1) {
+      // (a soft break stays in its paragraph; list items have a spacing of their own, and which one Figma uses when both are set is not told)
+      const apart = r?.paragraphSpacing ?? font.paragraphSpacing ?? 0, items = font.listSpacing ?? 0, listed = runs.length ? !!r?.list && !!(next ?? r).list : !!n.list;
+      if (part === "\n" && listed && apart !== 0 && apart !== items) sum = null;
+      else if (part === "\n" && sum) sum[0] += listed ? items : apart;
+    } else if (part.trim() !== "") {
+      if (began) gaps.push(sum && [r2(sum[0]), sum[1]]);
+      began = true;
+      sum = [0, 0];
+    } else if (sum) {
+      const high = lineHeightPx(r?.font?.lineHeight ?? font.lineHeight, r?.font?.size ?? font.size);
+      if (high == null) sum[1]++; else sum[0] += high;
+    }
+    at += part.length;
+  }
+  if ([n, ...runs].some((r) => r?.list)) spec.list = true;
+  if (gaps.some((g) => g === null || g[0] !== 0 || g[1] !== 0)) spec.lineGaps = gaps;
 }
 /** how the text's lines start: its alignment, its paragraphs' indents, and empty lines at its ends (text-lines.ts). A list's
  *  lines start further in than their characters say */

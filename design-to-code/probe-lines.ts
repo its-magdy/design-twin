@@ -16,10 +16,12 @@ declare function getComputedStyle(el: PageElement, pseudo?: string | null): Page
 
 export interface LinesItem { path: string; words: string; /** absent: where its lines start is not read */ align?: TextAlign; /** the words are a field's placeholder */ hint?: true }
 /** `wordSpacing`, px: of the gaps between its words that show it, the largest; absent when there is none */
-export interface LinesRead { lines: TextLines | null; wordSpacing?: number }
+export interface LinesRead { lines: TextLines | null; wordSpacing?: number;
+  /** a text in blocks: its words with a line break where one block is drawn below another */
+  text?: string }
 
 /** In the page: each text's lines, or null when they are not read (a form control's, a turned text's, one whose words are not
- *  the design's, one in blocks of its own), or have nothing to say: one line without white space at its ends, whose place textBox.x is. */
+ *  the design's), or have nothing to say: one line without white space at its ends, whose place textBox.x is. */
 export function measureTextLines(input: { items: LinesItem[]; frame: { x: number; y: number } }): LinesRead[] {
   const dt = window.__dt;
   dt.calm(true);
@@ -47,9 +49,11 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     }
     return k;
   };
+  /** where a block starts and ends */
+  const EDGE = "\ufdd4";
   /** what `el` shows, its inline children too, the white space that collapses not yet left out (a "\f" each); null when part of it is in
-   *  a block of its own, or drawn by a form control. `own`: its own words only */
-  const read = (el: PageElement, own: boolean): Shown[] | null => {
+   *  a block of its own, or drawn by a form control. `own`: its own words only; `split`: those of its blocks too, each between two EDGEs */
+  const read = (el: PageElement, own: boolean, split = false): Shown[] | null => {
     const out: Shown[] = [];
     let blocks = false;
     const walk = (e: PageElement): void => {
@@ -71,9 +75,10 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
         if (!c) continue;
         const tag = c.tagName.toLowerCase(), d = css(c, "display");
         if (tag === "br") { if (d !== "none") out.push({ ch: "\n", n: null, at: 0, by: e }); continue; }
-        if (d === "none" || /^(script|style|template|noscript)$/.test(tag) || /^(absolute|fixed)$/.test(css(c, "position"))) continue;
+        if (d === "none" || /^(script|style|template|noscript)$/.test(tag) || (!split && /^(absolute|fixed)$/.test(css(c, "position")))) continue;
         if (d !== "contents" && Number(css(c, "opacity")) === 0) continue;
         if (/^(svg|img|canvas|video|picture)$/.test(tag) || own) { if (c.getBoundingClientRect().width > 0) out.push({ ch: OBJECT, n: null, at: 0, by: e }); continue; }
+        if (split && dt.controlText(c) === null && (!/^(inline|contents)/.test(d) || !/^(none)?$/.test(css(c, "float")))) { out.push({ ch: EDGE, n: null, at: 0, by: c }); walk(c); out.push({ ch: EDGE, n: null, at: 0, by: e }); continue; }
         if (dt.controlText(c) !== null || (!/^(inline|contents)/.test(d) || !/^(none)?$/.test(css(c, "float"))) && flat(c.textContent || "")) { blocks = true; continue; }
         const from = out.length;
         walk(c);
@@ -152,6 +157,63 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     }
     return null;
   };
+  /** A text whose words are in blocks: a block drawn below the one before it starts a line, as a <br> does; one beside it goes on in the
+   *  same line. `cuts`: those line breaks. The empty blocks between two are room, those at its ends empty lines. "turned": it has blocks, on
+   *  no level lines. null: no block starts a line, or part of the text is not read (then its `text` is as it was). */
+  const blockLines = (el: PageElement): { chars: Shown[]; cuts: Set<Shown> } | "turned" | null => {
+    if (dt.controlText(el) !== null) return null;
+    const all = read(el, false, true), bare = (t: string): string => t.replace(/\s+/g, "");
+    if (all === null || !all.some((c) => c.ch === EDGE) || bare(wordsOf(all.filter((c) => c.ch !== EDGE))) !== bare(dt.shownText(el, false))) return null;
+    const parts: Shown[][] = [[]];
+    for (const c of all) { if (c.ch === EDGE) parts.push([]); else parts[parts.length - 1]?.push(c); }
+    const worded = parts.filter((p) => p.some(isLetter)), scale = scaleOf(el);
+    if (!worded.length) return null;
+    const turned = (e: PageElement): boolean => scaleOf(e) !== scale || !/^(horizontal-tb)?$/.test(css(e, "writing-mode"));
+    if (scale === null || turned(el) || [...new Set(worded.flat().map((c) => c.by))].some(turned)) return worded.length > 1 ? "turned" : null;
+    const chars: Shown[] = [], cuts = new Set<Shown>(), rtl = css(el, "direction") === "rtl";
+    const word = (p: readonly Shown[], last: boolean): PageRect | undefined => {
+      const at = last ? p.findLastIndex(isLetter) : p.findIndex(isLetter), step = last ? -1 : 1;
+      let to = at;
+      while (isLetter(p[to])) to += step;
+      const b = boxes(last ? p.slice(to + 1, at + 1) : p.slice(at, to));
+      return last ? b.at(-1) : b[0];
+    };
+    const mid = (r: PageRect): number => (r.top + r.bottom) / 2;
+    const apart = (a: PageRect, b: PageRect): boolean => (mid(b) > a.bottom && mid(a) < b.top) || (mid(b) < a.top && mid(a) > b.bottom)
+      || (mid(b) > mid(a) + (a.bottom - a.top) / 4 && (rtl ? b.right > a.left + 1 : b.left < a.right - 1));
+    /** how many empty lines a block without letters draws before (after) the words beside it */
+    const empty = (p: readonly Shown[], beside: PageRect | undefined, before: boolean): Shown[] => {
+      const lines = wordsOf(p.filter((c) => c.ch !== "\f")).split("\n"), r = p[0]?.by.getBoundingClientRect();
+      if (lines[lines.length - 1] === "") lines.pop();
+      return !r || !beside || p[0]?.by === el || !(before ? r.bottom <= mid(beside) : r.top >= mid(beside)) ? [] : lines.map(() => ({ ch: "\n", n: null, at: 0, by: el }));
+    };
+    const first = parts.findIndex((p) => p.some(isLetter)), last = parts.findLastIndex((p) => p.some(isLetter));
+    for (const p of parts.slice(0, first)) chars.push(...empty(p, word(parts[first] ?? [], false), true));
+    let prev: Shown[] | null = null, space = false;
+    for (const [i, p] of parts.entries()) {
+      if (i < first || i > last) continue;
+      let own = collapsed(p);
+      if (!own.some(isLetter)) { space ||= p.some((c) => c.ch !== OBJECT); continue; }
+      const a = prev && word(prev, true), b = word(p, false);
+      if (prev) {
+        // (an empty line at the end of a block, or at the start of the next, is in the room between them)
+        const from = own.findIndex(isLetter), kept = own.slice(0, from).findLastIndex((c) => c.ch === "\n");
+        own = own.slice(kept + 1);
+        if (a && b && apart(a, b)) {
+          const end = chars.findLastIndex(isLetter), rest = chars.slice(end + 1).findIndex((c) => c.ch === "\n");
+          if (rest >= 0) chars.length = end + 1 + rest;
+          const cut = { ch: "\n", n: null, at: 0, by: el };
+          cuts.add(cut);
+          chars.push(cut);
+        } else if (space || prev[prev.length - 1]?.ch === "\f" || p[0]?.ch === "\f") chars.push({ ch: " ", n: null, at: 0, by: el });
+      }
+      chars.push(...own);
+      prev = p;
+      space = false;
+    }
+    const ends = parts.slice(last + 1).flatMap((p) => empty(p, word(parts[last] ?? [], true), false));
+    return cuts.size || ends.length || chars[0]?.ch === "\n" ? { chars: [...chars, ...ends], cuts } : null;
+  };
   /** every run of words in `el`, those of its blocks one by one */
   const blocksOf = (el: PageElement): Shown[][] => {
     const all = read(el, false);
@@ -205,21 +267,32 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     return r2(most);
   };
 
-  const linesOf = (item: LinesItem, el: PageElement): TextLines | null => {
-    if (item.align === undefined || dt.controlText(el) !== null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return null;
-    const found = wordsFrom(el, flat(item.words));
+  /** the lines of `el`; of a text in blocks whose places are not compared (`item.align` absent), only the blocks' */
+  const linesOf = (item: LinesItem, el: PageElement, inBlocks: ReturnType<typeof blockLines>): TextLines | null => {
+    if (inBlocks === "turned") return { shown: "", unread: "turned", blocks: [] };
+    const blocks = inBlocks && flat(wordsOf(inBlocks.chars)) === flat(item.words) ? inBlocks : null;
+    if ((item.align === undefined && !blocks) || dt.controlText(el) !== null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return null;
+    const found = blocks ? { of: el, all: blocks.chars } : wordsFrom(el, flat(item.words));
     if (!found) return null;
     const { of, all } = found;
     const scale = scaleOf(of);
     if (scale === null) return null;
-    if (all.length > LONGEST) return { shown: "", unread: "long" };
-    const chars = collapsed(all), shown = wordsOf(chars), rtl = css(of, "direction") === "rtl";
+    if (all.length > LONGEST) return { shown: "", unread: "long", ...(blocks ? { blocks: [] } : {}) };
+    const chars = blocks ? all : collapsed(all), shown = wordsOf(chars), rtl = css(of, "direction") === "rtl";
     if (!shown.trim()) return null;
 
     // each line of the text, and the rows the page draws it in: the letters' own boxes, word by word
     interface Row { l: number; r: number; top: number; bottom: number }
-    const lines: Shown[][] = [[]];
-    for (const c of chars) { if (c.ch === "\n") lines.push([]); else lines[lines.length - 1]?.push(c); }
+    const lines: Shown[][] = [[]], cut = new Set<Shown[]>();
+    for (const c of chars) { if (c.ch === "\n") { const next: Shown[] = []; lines.push(next); if (blocks?.cuts.has(c)) cut.add(next); } else lines[lines.length - 1]?.push(c); }
+    const between: NonNullable<TextLines["blocks"]> = [];
+    // how high the line is that a row's words are on: their own line height or their block's, else as high as they are
+    const highOf = (w: Row, e: PageElement): number => {
+      let high = 0;
+      for (let x: PageElement | null = e; x; x = dt.parent(x)) { high = Math.max(high, (parseFloat(css(x, "line-height")) || 0) * scale); if (x === of || !/^(inline|contents)$/.test(css(x, "display"))) break; }
+      return high || w.bottom - w.top;
+    };
+    let before: { mid: number; high: number } | null = null, nth = 0;
     const place = (w: Row): number => (item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2);
     const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [], last: Array<number | null> = [], spaces: number[] = [], tailSpaces: number[] = [], reach: Array<[number, number | null, number] | null> = [], leadAbove: number[] = [], tailBelow: number[] = [];
     const space = r2(spaceIn(of) * scale);
@@ -254,10 +327,16 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
         }
         i = j;
       }
-      const [a, ...more] = rows;
+      const [a, ...more] = rows, z = rows[rows.length - 1], A = line[from], Z = line[to];
+      if (blocks && a && z && A && Z) {
+        const high = highOf(a, A.by), y = (a.top + a.bottom) / 2;
+        if (before && cut.has(line)) between.push({ line: nth, gap: r2(y - before.mid - (high + before.high) / 2), high: r2(before.high) });
+        before = { mid: (z.top + z.bottom) / 2, high: highOf(z, Z.by) };
+        nth++;
+      }
       reach.push(a ? [r2(a.r - a.l), after === null ? null : r2(a.r - a.l + space + after), words] : null);
-      const before = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
-      if (a && before && before.bottom <= (a.top + a.bottom) / 2 && before.top < a.top) leadAbove.push(first.length);
+      const ahead = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
+      if (a && ahead && ahead.bottom <= (a.top + a.bottom) / 2 && ahead.top < a.top) leadAbove.push(first.length);
       const behind = boxes(line.slice(to + 1).filter((c) => c.ch !== OBJECT)).at(-1), lowest = rows.at(-1);
       if (lowest && behind && behind.top >= (lowest.top + lowest.bottom) / 2 && behind.bottom > lowest.bottom) tailBelow.push(first.length);
       const end = more.pop();
@@ -268,6 +347,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       first.push(place(a));
       others.push(...more.map(place));
     }
+    if (item.align === undefined) return { shown, blocks: between };
     const at = first.filter((x): x is number => x !== null), ends = last.filter((x): x is number => x !== null), least = Math.min(...at, ...others, ...ends);
     // (the hyphen the browser draws where it breaks a word is no character: it moves a centred or right-aligned row by an unknown amount)
     const hyphens = item.align !== "left" && ends.length > 0 && (css(of, "hyphens") === "auto" || shown.includes("\u00ad"));
@@ -283,7 +363,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     }
     const open = /^\s*\n|\n\s*$/.test(shown) || /^\s*[\n\u2028]|[\n\u2028]\s*$/.test(item.words), box = el.getBoundingClientRect(), margin = (k: string): number => r2((parseFloat(css(el, k)) || 0) * scale);
     return {
-      shown, space, ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true as const } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
+      shown, space, ...(blocks ? { blocks: between } : {}), ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true as const } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
       ...(open && top !== null ? { above: { inner: r2(top + input.frame.y - scrollY - box.top), margin: margin("margin-top"), gap: gapTo(el, true) }, below: { margin: margin("margin-bottom"), gap: gapTo(el, false) } } : {}),
       ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(leadAbove.length ? { leadAbove } : {}), ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { last: last.map((x) => (x === null ? null : r2(x - least))), ...(indent ? { indent } : {}) } : {}), ...(others.length ? { wraps: r2(Math.max(...others) - least) } : {}), } : {}), ...(rtl ? { rtl: true as const } : {}), ...(tailBelow.length ? { tailBelow } : {}), ...(held ? { held } : {}),
       ...(top !== null ? { top: r2(top), x: r2(left + scrollX - input.frame.x) } : {}),
@@ -292,7 +372,9 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
   return input.items.map((item): LinesRead => {
     const el = dt.find(item.path);
     if (!el) return { lines: null };
-    const lines = linesOf(item, el), wordSpacing = wordSpacingOf(el, item);
-    return { lines, ...(wordSpacing ? { wordSpacing } : {}) };
+    const inBlocks = blockLines(el), lines = linesOf(item, el, inBlocks), wordSpacing = wordSpacingOf(el, item);
+    // (marked as dt.shownText marks it)
+    const text = inBlocks === null || inBlocks === "turned" || lines?.unread ? undefined : dt.showSpaces(inBlocks.chars.map((c) => (c.ch === OBJECT ? "" : c.ch === "\n" ? "\uFDD0" : c.ch === "\t" ? "\uFDD2" : c.ch === " " ? "\uFDD1" : c.ch)).join(""), getComputedStyle(el));
+    return { lines, ...(text !== undefined ? { text } : {}), ...(wordSpacing ? { wordSpacing } : {}) };
   });
 }

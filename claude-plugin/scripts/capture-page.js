@@ -3250,7 +3250,8 @@ function measureElements(input) {
         if (own2.mixed) res.textFromMixed = true;
         if (controlText2(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
         const all = item.whole || item.words !== void 0 ? piecesOf(el) : [];
-        const whole = item.whole === true || own2.mixed && item.words !== void 0 && flatWords(wordsOf(all, el)) === flatWords(item.words);
+        const packed = (t) => input.capture || input.mapped ? flatWords(t) : t.replace(/\s+/g, "").toLowerCase();
+        const whole = item.whole === true || own2.mixed && item.words !== void 0 && packed(wordsOf(all, el)) === packed(item.words);
         const pieces = controlText2(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).filter((n) => n.nodeType === 3).map((n) => ({ n, by: typo }));
         if (item.whole) {
           shownWords = wordsOf(all, el);

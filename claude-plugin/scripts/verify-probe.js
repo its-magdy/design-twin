@@ -986,7 +986,8 @@ function measureElements(input) {
         if (own.mixed) res.textFromMixed = true;
         if (controlText(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
         const all = item.whole || item.words !== void 0 ? piecesOf(el) : [];
-        const whole = item.whole === true || own.mixed && item.words !== void 0 && flatWords(wordsOf(all, el)) === flatWords(item.words);
+        const packed = (t) => input.capture || input.mapped ? flatWords(t) : t.replace(/\s+/g, "").toLowerCase();
+        const whole = item.whole === true || own.mixed && item.words !== void 0 && packed(wordsOf(all, el)) === packed(item.words);
         const pieces = controlText(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).filter((n) => n.nodeType === 3).map((n) => ({ n, by: typo }));
         if (item.whole) {
           shownWords = wordsOf(all, el);
@@ -2191,7 +2192,8 @@ function measureTextLines(input) {
     }
     return k;
   };
-  const read2 = (el, own) => {
+  const EDGE = "\uFDD4";
+  const read2 = (el, own, split = false) => {
     const out = [];
     let blocks = false;
     const walk = (e) => {
@@ -2218,10 +2220,16 @@ function measureTextLines(input) {
           if (d !== "none") out.push({ ch: "\n", n: null, at: 0, by: e });
           continue;
         }
-        if (d === "none" || /^(script|style|template|noscript)$/.test(tag) || /^(absolute|fixed)$/.test(css(c, "position"))) continue;
+        if (d === "none" || /^(script|style|template|noscript)$/.test(tag) || !split && /^(absolute|fixed)$/.test(css(c, "position"))) continue;
         if (d !== "contents" && Number(css(c, "opacity")) === 0) continue;
         if (/^(svg|img|canvas|video|picture)$/.test(tag) || own) {
           if (c.getBoundingClientRect().width > 0) out.push({ ch: OBJECT, n: null, at: 0, by: e });
+          continue;
+        }
+        if (split && dt.controlText(c) === null && (!/^(inline|contents)/.test(d) || !/^(none)?$/.test(css(c, "float")))) {
+          out.push({ ch: EDGE, n: null, at: 0, by: c });
+          walk(c);
+          out.push({ ch: EDGE, n: null, at: 0, by: e });
           continue;
         }
         if (dt.controlText(c) !== null || (!/^(inline|contents)/.test(d) || !/^(none)?$/.test(css(c, "float"))) && flat(c.textContent || "")) {
@@ -2324,6 +2332,63 @@ function measureTextLines(input) {
     }
     return null;
   };
+  const blockLines = (el) => {
+    if (dt.controlText(el) !== null) return null;
+    const all = read2(el, false, true), bare = (t) => t.replace(/\s+/g, "");
+    if (all === null || !all.some((c) => c.ch === EDGE) || bare(wordsOf(all.filter((c) => c.ch !== EDGE))) !== bare(dt.shownText(el, false))) return null;
+    const parts = [[]];
+    for (const c of all) {
+      if (c.ch === EDGE) parts.push([]);
+      else parts[parts.length - 1]?.push(c);
+    }
+    const worded = parts.filter((p) => p.some(isLetter)), scale = scaleOf(el);
+    if (!worded.length) return null;
+    const turned = (e) => scaleOf(e) !== scale || !/^(horizontal-tb)?$/.test(css(e, "writing-mode"));
+    if (scale === null || turned(el) || [...new Set(worded.flat().map((c) => c.by))].some(turned)) return worded.length > 1 ? "turned" : null;
+    const chars = [], cuts = /* @__PURE__ */ new Set(), rtl = css(el, "direction") === "rtl";
+    const word = (p, last2) => {
+      const at = last2 ? p.findLastIndex(isLetter) : p.findIndex(isLetter), step = last2 ? -1 : 1;
+      let to = at;
+      while (isLetter(p[to])) to += step;
+      const b = boxes(last2 ? p.slice(to + 1, at + 1) : p.slice(at, to));
+      return last2 ? b.at(-1) : b[0];
+    };
+    const mid = (r) => (r.top + r.bottom) / 2;
+    const apart = (a, b) => mid(b) > a.bottom && mid(a) < b.top || mid(b) < a.top && mid(a) > b.bottom || mid(b) > mid(a) + (a.bottom - a.top) / 4 && (rtl ? b.right > a.left + 1 : b.left < a.right - 1);
+    const empty = (p, beside, before) => {
+      const lines = wordsOf(p.filter((c) => c.ch !== "\f")).split("\n"), r = p[0]?.by.getBoundingClientRect();
+      if (lines[lines.length - 1] === "") lines.pop();
+      return !r || !beside || p[0]?.by === el || !(before ? r.bottom <= mid(beside) : r.top >= mid(beside)) ? [] : lines.map(() => ({ ch: "\n", n: null, at: 0, by: el }));
+    };
+    const first = parts.findIndex((p) => p.some(isLetter)), last = parts.findLastIndex((p) => p.some(isLetter));
+    for (const p of parts.slice(0, first)) chars.push(...empty(p, word(parts[first] ?? [], false), true));
+    let prev = null, space = false;
+    for (const [i, p] of parts.entries()) {
+      if (i < first || i > last) continue;
+      let own = collapsed(p);
+      if (!own.some(isLetter)) {
+        space ||= p.some((c) => c.ch !== OBJECT);
+        continue;
+      }
+      const a = prev && word(prev, true), b = word(p, false);
+      if (prev) {
+        const from = own.findIndex(isLetter), kept = own.slice(0, from).findLastIndex((c) => c.ch === "\n");
+        own = own.slice(kept + 1);
+        if (a && b && apart(a, b)) {
+          const end = chars.findLastIndex(isLetter), rest = chars.slice(end + 1).findIndex((c) => c.ch === "\n");
+          if (rest >= 0) chars.length = end + 1 + rest;
+          const cut = { ch: "\n", n: null, at: 0, by: el };
+          cuts.add(cut);
+          chars.push(cut);
+        } else if (space || prev[prev.length - 1]?.ch === "\f" || p[0]?.ch === "\f") chars.push({ ch: " ", n: null, at: 0, by: el });
+      }
+      chars.push(...own);
+      prev = p;
+      space = false;
+    }
+    const ends = parts.slice(last + 1).flatMap((p) => empty(p, word(parts[last] ?? [], true), false));
+    return cuts.size || ends.length || chars[0]?.ch === "\n" ? { chars: [...chars, ...ends], cuts } : null;
+  };
   const blocksOf = (el) => {
     const all = read2(el, false);
     return all !== null ? [all] : [read2(el, true) ?? [], ...Array.from(el.children).flatMap((c) => dt.controlText(c) !== null || Number(css(c, "opacity")) === 0 ? [] : blocksOf(c))];
@@ -2375,21 +2440,36 @@ function measureTextLines(input) {
     }
     return r2(most);
   };
-  const linesOf = (item, el) => {
-    if (item.align === void 0 || dt.controlText(el) !== null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return null;
-    const found = wordsFrom(el, flat(item.words));
+  const linesOf = (item, el, inBlocks) => {
+    if (inBlocks === "turned") return { shown: "", unread: "turned", blocks: [] };
+    const blocks = inBlocks && flat(wordsOf(inBlocks.chars)) === flat(item.words) ? inBlocks : null;
+    if (item.align === void 0 && !blocks || dt.controlText(el) !== null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return null;
+    const found = blocks ? { of: el, all: blocks.chars } : wordsFrom(el, flat(item.words));
     if (!found) return null;
     const { of, all } = found;
     const scale = scaleOf(of);
     if (scale === null) return null;
-    if (all.length > LONGEST) return { shown: "", unread: "long" };
-    const chars = collapsed(all), shown = wordsOf(chars), rtl = css(of, "direction") === "rtl";
+    if (all.length > LONGEST) return { shown: "", unread: "long", ...blocks ? { blocks: [] } : {} };
+    const chars = blocks ? all : collapsed(all), shown = wordsOf(chars), rtl = css(of, "direction") === "rtl";
     if (!shown.trim()) return null;
-    const lines = [[]];
+    const lines = [[]], cut = /* @__PURE__ */ new Set();
     for (const c of chars) {
-      if (c.ch === "\n") lines.push([]);
-      else lines[lines.length - 1]?.push(c);
+      if (c.ch === "\n") {
+        const next = [];
+        lines.push(next);
+        if (blocks?.cuts.has(c)) cut.add(next);
+      } else lines[lines.length - 1]?.push(c);
     }
+    const between = [];
+    const highOf = (w, e) => {
+      let high = 0;
+      for (let x = e; x; x = dt.parent(x)) {
+        high = Math.max(high, (parseFloat(css(x, "line-height")) || 0) * scale);
+        if (x === of || !/^(inline|contents)$/.test(css(x, "display"))) break;
+      }
+      return high || w.bottom - w.top;
+    };
+    let before = null, nth = 0;
     const place = (w) => item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2;
     const first = [], lead = [], tail = [], others = [], last = [], spaces = [], tailSpaces = [], reach = [], leadAbove = [], tailBelow = [];
     const space = r2(spaceIn(of) * scale);
@@ -2439,10 +2519,16 @@ function measureTextLines(input) {
         }
         i = j;
       }
-      const [a, ...more] = rows;
+      const [a, ...more] = rows, z = rows[rows.length - 1], A = line[from], Z = line[to];
+      if (blocks && a && z && A && Z) {
+        const high = highOf(a, A.by), y = (a.top + a.bottom) / 2;
+        if (before && cut.has(line)) between.push({ line: nth, gap: r2(y - before.mid - (high + before.high) / 2), high: r2(before.high) });
+        before = { mid: (z.top + z.bottom) / 2, high: highOf(z, Z.by) };
+        nth++;
+      }
       reach.push(a ? [r2(a.r - a.l), after === null ? null : r2(a.r - a.l + space + after), words] : null);
-      const before = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
-      if (a && before && before.bottom <= (a.top + a.bottom) / 2 && before.top < a.top) leadAbove.push(first.length);
+      const ahead = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
+      if (a && ahead && ahead.bottom <= (a.top + a.bottom) / 2 && ahead.top < a.top) leadAbove.push(first.length);
       const behind = boxes(line.slice(to + 1).filter((c) => c.ch !== OBJECT)).at(-1), lowest = rows.at(-1);
       if (lowest && behind && behind.top >= (lowest.top + lowest.bottom) / 2 && behind.bottom > lowest.bottom) tailBelow.push(first.length);
       const end = more.pop();
@@ -2456,6 +2542,7 @@ function measureTextLines(input) {
       first.push(place(a));
       others.push(...more.map(place));
     }
+    if (item.align === void 0) return { shown, blocks: between };
     const at = first.filter((x) => x !== null), ends = last.filter((x) => x !== null), least = Math.min(...at, ...others, ...ends);
     const hyphens = item.align !== "left" && ends.length > 0 && (css(of, "hyphens") === "auto" || shown.includes("\xAD"));
     const several2 = at.length + ends.length > 1 && !hyphens;
@@ -2471,6 +2558,7 @@ function measureTextLines(input) {
     return {
       shown,
       space,
+      ...blocks ? { blocks: between } : {},
       ...[...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {},
       ...new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true } : {},
       ...chars.some((c) => c.ch === OBJECT) ? { inline: true } : {},
@@ -2485,8 +2573,9 @@ function measureTextLines(input) {
   return input.items.map((item) => {
     const el = dt.find(item.path);
     if (!el) return { lines: null };
-    const lines = linesOf(item, el), wordSpacing = wordSpacingOf(el, item);
-    return { lines, ...wordSpacing ? { wordSpacing } : {} };
+    const inBlocks = blockLines(el), lines = linesOf(item, el, inBlocks), wordSpacing = wordSpacingOf(el, item);
+    const text = inBlocks === null || inBlocks === "turned" || lines?.unread ? void 0 : dt.showSpaces(inBlocks.chars.map((c) => c.ch === OBJECT ? "" : c.ch === "\n" ? "\uFDD0" : c.ch === "	" ? "\uFDD2" : c.ch === " " ? "\uFDD1" : c.ch).join(""), getComputedStyle(el));
+    return { lines, ...text !== void 0 ? { text } : {}, ...wordSpacing ? { wordSpacing } : {} };
   });
 }
 
@@ -12416,6 +12505,7 @@ async function pass(page, log, o) {
           if (shaped.styles && !o.tags && spec.type === "TEXT") {
             await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep8(APPEAR_MS, void 0, { ref: false })]);
             await readFontsDrawn(page, [{ spec, path: m.path, styles: shaped.styles }]);
+            await readLines(page, [{ spec, path: m.path, styles: shaped.styles, frame: frameRectOf(spec) }]);
           }
           node.states = { [state]: { styles: shaped.styles || {}, ...shaped.unmeasured ? { unmeasured: shaped.unmeasured } : {} } };
         }
@@ -12513,6 +12603,7 @@ async function readLines(page, items) {
     for (const [i, l] of list.entries()) {
       const r = read2[i];
       if (r?.lines) l.styles.textLines = r.lines;
+      if (r?.text !== void 0) l.styles.text = r.text;
       if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing;
     }
   }

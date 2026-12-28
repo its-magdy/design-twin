@@ -18,7 +18,7 @@ import { shellArg } from "./cli-args.ts";
 import { bindMeasured, codeChanged, codeText, measuredText, stampEvidence } from "./report-freshness.ts";
 import type { CodeReason, MeasuredReason } from "./report-freshness.ts";
 import { isJsonObject } from "./types.ts";
-import { bareLines, boxHolds, dropNoWidth, judgeLines, leadOf, noWidthIn, sharedPlace, splitEnds, tailOf } from "./text-lines.ts";
+import { bareLines, boxHolds, dropNoWidth, fitBlocks, gapsOff, judgeLines, leadOf, noWidthIn, sharedPlace, splitEnds, tailOf } from "./text-lines.ts";
 import type { LinesJudged } from "./text-lines.ts";
 import { CANONICAL_MATCHED_BY, idSuffix, isSharedEdges, normText } from "./probe-match.ts";
 import type { MatchedBy } from "./probe-match.ts";
@@ -354,8 +354,8 @@ const LIMITS = [
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A " +
     "fixed- or fill-width text is compared at its ink width within 3px — an empirical bound (field runs: −0.6…+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
-  "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list, a text with hanging punctuation, a text turned, skewed or " +
-    "written vertically, one whose words are in blocks of their own, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
+  "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list (its lines and the room between them are), a text with hanging punctuation, a text turned, skewed or " +
+    "written vertically, one in blocks beside words that are not the design's, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A text in blocks of its own (<p>, <div>, list items) is read as the lines they are drawn on, and the room between them is compared; it is listed under unverifiable when it is turned, written vertically or longer than that. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned " +
     "overlay painting over it is not seen — when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no " +
     "painter (compared as transparent).",
@@ -1434,7 +1434,17 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     const ink = n.isText ? n.tb?.ink : undefined, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : undefined;
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
     // its box holds the spaces at the ends of its lines, which the page may make another way
-    if (bad && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && isTextLines(got.textLines) && boxHolds(spec, designBreaks(String(spec.text)), got.textLines, { x: got.x, w: got.width }, TOLERANCE.position, s.spec)) bad = null;
+    if (bad && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && isTextLines(got.textLines) && boxHolds(spec, designBreaks(String(spec.text)), fitBlocks(designBreaks(String(spec.text)), got.textLines, "").lines, { x: got.x, w: got.width }, TOLERANCE.position, s.spec)) bad = null;
+    // a list's box and ink hold its markers, which are no part of the page's text: its element's box is as wide, or nobody can say
+    if (bad && spec.list && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && num(want)) {
+      const ink = s.spec === "x" ? spec.positionFrom === "renderBox" : spec.widthFrom === "renderBox", box = s.spec === "x" ? got.x : got.width;
+      if (ink) {
+        cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${String(have)}px from its letters: the design's is of the list with its markers, which the probe does not measure \u2014 check it by eye` });
+        cx.fieldsChecked--;
+        return;
+      }
+      if (num(box) && Math.abs(box - want) <= (s.tol ?? 0)) bad = null;
+    }
     // a form control's own words, whose place or width is known only so closely: never checked within that (also when
     // the two agree: the capture took the same place for them), a difference beyond it
     const loose = n.isText && s.read === "textBox" ? n.tb?.slack : undefined, by = s.spec === "x" ? loose?.x : loose?.w;
@@ -1573,10 +1583,10 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
  *  for its white space already). */
 interface TextEnds { want: string; have: string; shown?: string; shownAll?: string; rows: (told: boolean) => void }
 function textEnds(cx: CompareCtx, n: NodeCtx, designText: string): TextEnds {
-  const { spec, got, tb } = n, lines = got.textLines, have = String(got.text);
-  if (cx.expectation.capture !== true && isTextLines(lines) && lines.unread) return { want: designText, have, rows: () => { cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "line starts", expected: null, why: "the text is longer than the probe reads line by line \u2014 check by eye the spaces and empty lines at its ends, and where each line starts" }); } };
+  const { spec, got, tb } = n, fitted = isTextLines(got.textLines) ? fitBlocks(designText, got.textLines, String(got.text)) : null, lines = fitted?.lines, have = fitted?.text ?? String(got.text);
+  if (cx.expectation.capture !== true && lines?.unread) return { want: designText, have, rows: () => { cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "line starts", expected: null, why: "the text is longer than the probe reads line by line \u2014 check by eye the spaces and empty lines at its ends, and where each line starts" }); } };
   // (a hand-written probe reports none; a state's text is not the one these are of)
-  if (cx.expectation.capture === true || !isTextLines(lines) || n.base.text !== got.text || normText(lines.shown) !== normText(have)) return { want: designText, have, rows: () => undefined };
+  if (cx.expectation.capture === true || !lines || n.base.text !== got.text || normText(lines.shown) !== normText(have)) return { want: designText, have, rows: () => undefined };
   const D = splitEnds(designText), P = splitEnds(lines.shown), tol = TOLERANCE.position, ink = num(tb?.ink?.x) && num(tb?.x) ? tb.ink.x - tb.x : 0;
   const one = !D.body.includes("\n") && lines.at === undefined, judged: LinesJudged | null = one ? { kind: "same" } : judgeLines(spec, D, lines, tol);
   const starts = lines.wraps !== undefined || lines.last !== undefined || judged?.kind === "off" ? true : sharedPlace(spec, D.body, lines, ink, tol);
@@ -1631,7 +1641,19 @@ function textEnds(cx: CompareCtx, n: NodeCtx, designText: string): TextEnds {
 }
 /** the probe's textLines block (a hand-written one's free-form value is ignored) */
 const isTextLines = (x: unknown): x is NonNullable<MeasuredStyles["textLines"]> => isJsonObject(x) && typeof x.shown === "string"
-  && (x.at === undefined || (Array.isArray(x.at) && x.at.every((v) => v === null || typeof v === "number"))) && (x.last === undefined || (Array.isArray(x.last) && x.last.every((v) => v === null || num(v)))) && [x.lead, x.tail, x.spaces, x.tailSpaces].every((l) => l === undefined || (Array.isArray(l) && l.every(num)));
+  && (x.at === undefined || (Array.isArray(x.at) && x.at.every((v) => v === null || typeof v === "number"))) && (x.last === undefined || (Array.isArray(x.last) && x.last.every((v) => v === null || num(v)))) && [x.lead, x.tail, x.spaces, x.tailSpaces].every((l) => l === undefined || (Array.isArray(l) && l.every(num)))
+  && (x.blocks === undefined || (Array.isArray(x.blocks) && x.blocks.every((b) => isJsonObject(b) && [b.line, b.gap, b.high].every(num))));
+/** The room between the blocks a page puts a text's lines in: its empty lines and paragraph spacing, whatever makes them. True: it has a row. */
+function compareGaps(cx: CompareCtx, n: NodeCtx, designText: string): boolean {
+  const lines = n.got.textLines;
+  if (cx.expectation.capture === true || !isTextLines(lines) || !lines.blocks?.length || normText(lines.shown) !== normText(String(n.got.text))) return false;
+  const { off, unknown } = gapsOff(n.spec, designText, lines, lines.mixed ? 2 * TOLERANCE.position : TOLERANCE.position), nth = (i: number): string => `lines ${i} and ${i + 1}`;
+  cx.fieldsChecked++;
+  if (unknown.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "text (room between lines)", expected: null, why: `these list items have a paragraph spacing in Figma and another list spacing, and the export does not say which is drawn between ${unknown.map(nth).join(", ")} \u2014 check that room by eye` });
+  if (!off.length) return false;
+  cx.push(n.spec, "text", "low", { want: designText, got: lines.shown, delta: null }, { note: `the words are the same, in blocks with other room between them (empty lines, paragraph spacing, margins): ${off.slice(0, 5).map((o) => `${nth(o.line)} are ${o.got}px apart on the page and ${o.want}px in the design`).join("; ")}${off.length > 5 ? `; and ${off.length - 5} more` : ""} (lines counted without the empty ones)` });
+  return true;
+}
 /** Figma has no word spacing, so any is a difference; a line that is not the widest does not show it in the width. */
 function compareWordSpacing(cx: CompareCtx, n: NodeCtx): void {
   const { got } = n;
@@ -1648,7 +1670,13 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
   // compare the RENDERED strings — the stored string with the design's text case against the build's
   // string with its computed text-transform (renderedText). Without a reported transform either design form passes.
   // A soft line break the design stores as U+2028 is a line break (designBreaks).
-  const designText = designBreaks(String(spec.text)), ends = textEnds(cx, n, designText);
+  const designText = designBreaks(String(spec.text)), unread = cx.expectation.capture !== true && isTextLines(got.textLines) && got.textLines.blocks ? got.textLines.unread : undefined;
+  // (the text of blocks that were not read has no break between them)
+  if (unread && renderedText(designText, spec.textCase, String(got.text), got.textTransform, (t) => t.replace(/\s+/g, "")).same) {
+    cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "text (line breaks)", expected: designText, why: `the words are the design's, in blocks of their own, and the probe does not read which are on one line ${unread === "long" ? "in a text this long" : "in a text that is turned, skewed or written vertically"} \u2014 check its line breaks and empty lines by eye` });
+    return;
+  }
+  const ends = textEnds(cx, n, designText);
   const judge = (built: string): ReturnType<typeof renderedText> => renderedText(ends.want, spec.textCase, built, got.textTransform, nbspTrim);
   // (a tab the page shows is a tab in what it shows, spaces in its text: a design's may be either)
   const asShown = ends.shown === undefined ? null : judge(ends.shown), rt = asShown?.same ? asShown : judge(ends.have);
@@ -1713,7 +1741,7 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
       ...(note ? { note } : {}),
     });
   }
-  if (same || wsOnly || spaceKind || noWidth) ends.rows(!same);
+  if (same || wsOnly || spaceKind || noWidth) { const apart = same && compareGaps(cx, n, designText); ends.rows(!same || apart); }
   if (spec.parts) compareParts(cx, n, spec.parts, same);
   // (a captured text has the page's own non-breaking spaces)
   // The same characters are no difference (#517); its `text` has none at its ends, what the page shows does.

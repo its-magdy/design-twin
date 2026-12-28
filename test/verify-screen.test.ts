@@ -513,6 +513,12 @@ console.log("verify-screen — text:");
       ["an empty line whose height the export does not say, made with a padding", "\none", { font: { lineHeight: { value: 0, unit: "auto" } }, box: { w: 300, h: 40 } }, { shown: "one", top: 30, above: { inner: 20, margin: 0, gap: null }, below: { margin: 0, gap: null } }, "not checked text (empty lines)"],
       ["…and not made at all", "\none", { font: { lineHeight: { value: 0, unit: "auto" } }, box: { w: 300, h: 40 } }, { shown: "one", top: 10, above: { inner: 0, margin: 0, gap: null }, below: { margin: 0, gap: null } }, "low text"],
       ["an empty line on the page only, before right-aligned lines that are not where the design has them", "   one\n two", { font: { align: "right" }, renderBox: { x: 40, y: 12, w: 40, h: 34 } }, at("\none\n two", [null, 0, 0], [0, 0, 5]), "low text"],
+      ["blocks with an empty line's room between them, whose height the export does not say", "one\n\ntwo", { font: { lineHeight: { value: 0, unit: "auto" } } }, at("one\ntwo", [0, 0], [0, 0], [0, 0], { blocks: [{ line: 1, gap: 24, high: 24 }] }), "none"],
+      ["…with less", "one\n\ntwo", { font: { lineHeight: { value: 0, unit: "auto" } } }, at("one\ntwo", [0, 0], [0, 0], [0, 0], { blocks: [{ line: 1, gap: 10, high: 24 }] }), "low text"],
+      ["blocks as far apart as the first paragraph's own spacing", "one\ntwo", { runs: [{ text: "one\n", font: f12, paragraphSpacing: 9 }, { text: "two", font: f12 }] }, at("one\ntwo", [0, 0], [0, 0], [0, 0], { blocks: [{ line: 1, gap: 9, high: 20 }] }), "none"],
+      ["…with no room", "one\ntwo", { runs: [{ text: "one\n", font: f12, paragraphSpacing: 9 }, { text: "two", font: f12 }] }, at("one\ntwo", [0, 0], [0, 0], [0, 0], { blocks: [{ line: 1, gap: 0, high: 20 }] }), "low text"],
+      ["a later line's indent, after blocks an empty line apart", "one\n\n  two", {}, at("one\ntwo", [0, 10], [0, 0], [0, 0], { blocks: [{ line: 1, gap: 20, high: 20 }] }), "none"],
+      ["list items in blocks", "one\ntwo", { list: "unordered", font: { listSpacing: 6 } }, { shown: "one\ntwo", blocks: [{ line: 1, gap: 6, high: 20 }] }, "none"],
       ["spaces after the words, on a row of their own", "one  ", {}, { shown: "one  ", tailBelow: [0] }, "low text"],
     );
     for (const [what, text, more, lines, want] of cases) { const got = go(text, more, lines); ok(`[lines] ${what}: ${want} (got ${got})`, got === want); }

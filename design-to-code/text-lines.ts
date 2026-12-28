@@ -23,6 +23,36 @@ export function splitEnds(t: string): { before: number; after: number; body: str
 /** …its lines without the white space at their ends. */
 export const bareLines = (t: string): string => t.split("\n").map((l) => l.trim()).join("\n");
 
+const lettered = (t: string): number[] => t.split("\n").flatMap((l, i) => (l.trim() === "" ? [] : [i]));
+/** The page's lines (and `text`, its words) with the design's empty lines between its blocks, where the page has room instead, whatever makes
+ *  it: `gapsOff` says whether that is as high. As they are when the page has other lines than the design. */
+export function fitBlocks(design: string, lines: TextLines, text: string): { lines: TextLines; text: string } {
+  const want = lettered(design), cuts = new Set(lines.blocks?.map((b) => b.line));
+  if (!cuts.size || lettered(lines.shown).length !== want.length) return { lines, text };
+  const fit = (t: string): Array<number | null> => {
+    const has = lettered(t);
+    return t.split("\n").flatMap((_l, i) => { const k = has.indexOf(i); return [...(k > 0 && cuts.has(k) ? Array.from({ length: (want[k] ?? 0) - (want[k - 1] ?? 0) - 1 }, () => null) : []), i]; });
+  };
+  const order = fit(lines.shown), put = (t: string): string => { const l = t.split("\n"); return fit(t).map((i) => (i === null ? "" : l[i] ?? "")).join("\n"); };
+  const move = <T>(list: T[] | undefined, none: T): T[] | undefined => list && order.map((i) => (i === null ? none : list[i] ?? none));
+  const { at, lead, tail, spaces, tailSpaces, last, reach, leadAbove, tailBelow } = lines, space = lines.space ?? 0;
+  const moved = { at: move(at, null), lead: move(lead, 0), tail: move(tail, 0), spaces: move(spaces, space), tailSpaces: move(tailSpaces, space), last: move(last, null), reach: move(reach, null),
+    leadAbove: leadAbove?.map((i) => order.indexOf(i)), tailBelow: tailBelow?.map((i) => order.indexOf(i)) };
+  return { lines: { ...lines, ...Object.fromEntries(Object.entries(moved).filter(([, v]) => v !== undefined)), shown: put(lines.shown) }, text: put(text) };
+}
+/** Where the room between two of the page's blocks is not the design's; `unknown`: the lines whose room in the design is not known. */
+export function gapsOff(spec: VerifySpec, design: string, lines: TextLines, tolerance: number): { off: Array<{ line: number; want: number; got: number }>; unknown: number[] } {
+  const want = lettered(design), off: Array<{ line: number; want: number; got: number }> = [], unknown: number[] = [];
+  if (lettered(lines.shown).length !== want.length) return { off, unknown };
+  for (const b of lines.blocks ?? []) {
+    const g = spec.lineGaps ? spec.lineGaps[b.line - 1] : [0, (want[b.line] ?? 0) - (want[b.line - 1] ?? 0) - 1] as const;
+    // (a line above the one before it is wrong whatever the design's room)
+    const room = g ? r2(g[0] + g[1] * b.high) : b.gap < -tolerance ? 0 : null;
+    if (room === null) unknown.push(b.line); else if (Math.abs(b.gap - room) > tolerance) off.push({ line: b.line, want: room, got: b.gap });
+  }
+  return { off, unknown };
+}
+
 /** The design's `body` against the page's `shown`, line by line; null when the page's lines were not read, or are other lines. */
 export function judgeLines(spec: VerifySpec, { body, before }: { body: string; before: number }, lines: TextLines, tolerance: number): LinesJudged | null {
   const page = splitEnds(lines.shown), D = body.split("\n"), H = page.body.split("\n"), at = lines.at?.slice(page.before, page.before + H.length);

@@ -735,6 +735,11 @@ export interface VerifySpec {
   firstLineIn?: number;
   /** `text` ends with empty lines: the height of its box with them; null, a box of a fixed height, which they do not change */
   linesHeight?: number | null;
+  /** it is a list, or has one: Figma draws its markers inside its box, so its box and ink start further out than its letters */
+  list?: true;
+  /** what is between each line of `text` with letters and the one before it: px (its paragraph spacing, empty lines of a known height),
+   *  and how many more empty lines; null, not known. Absent: nothing but its empty lines */
+  lineGaps?: Array<[number, number] | null>;
   /** `text` starts or ends with empty lines: the room the design leaves to the layer before it and after it, when its parent stacks them */
   gapAbove?: number; gapBelow?: number;
   /** what the plain spaces each line starts and ends with are worth in spaces of the letter beside them, when a part of
@@ -1021,8 +1026,12 @@ export interface TextLines {
   mixed?: true;
   /** an icon, a picture or another element is inside the text */
   inline?: true;
-  /** not read, as it is longer than the probe reads: `shown` is empty */
-  unread?: "long";
+  /** not read, `shown` is empty: it is longer than the probe reads, or (one in blocks) turned or written vertically */
+  unread?: "long" | "turned";
+  /** its words are in blocks of their own (<p>, <div>, list items). One entry a line with letters that starts below another block's:
+   *  which of those lines it is (0, the first), px between it and the one before, and how high that one is. The empty lines
+   *  between blocks are in that room, not in `shown` */
+  blocks?: Array<{ line: number; gap: number; high: number }>;
   /** a text with empty lines at its ends: from its element's top to its first line, the element's top margin, and the room to the
    *  element before it; below it, its bottom margin and the room to the one after it. null: none is there */
   above?: { inner: number; margin: number; gap: number | null }; below?: { margin: number; gap: number | null };
