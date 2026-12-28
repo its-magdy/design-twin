@@ -33,7 +33,7 @@ const ALIGNED = ["center", "flex-end", "flex-start", "stretch"].flatMap((a) => [
   plain(`${a} in a row of ${all}${look && ", a box"}`, `<div style="display:flex;gap:6px;height:90px;align-items:${all}"><span>First</span>${item(`align-self:${a};${look}`)}<b>Last</b></div>`)])));
 ALIGNED.push(plain("one in the middle of a line of a row that wraps", `<div style="display:flex;flex-wrap:wrap;gap:6px;width:200px"><div style="width:40px;height:50px;background:#dbeafe"></div>${item("align-self:center")}<span>Another one here</span><b>Last</b></div>`));
 
-/** The texts Figma does not lay out as the page does, with the fonts of macOS: any other that is not right was right before. (Take out what a change gets right.) */
+/** The texts Figma does not lay out as the page does, with the fonts of macOS. Another one that is not right was right before. (Take out what a change gets right.) */
 const KNOWN = new Set([...Object.entries({ path: [140, 200, 240, 280, 300], address: [140, 200, 240, 280, 300], roles: [140, 200, 240], "long address": [140, 200, 240, 280], "padded path": [140, 240, 280, 300] }).flatMap(([n, widths]) => widths.flatMap((w) => [`${n}, ${w} px`, `${n}, ${w} px, in a column`])),
   "3.19 path Times New Roman 16/1.6", "3.51 path Georgia 13/20px", "11.35 path Georgia 13/1.5", "3.2 long Trebuchet MS 16/1.4", "3.3 long Helvetica 16/24px", "3.5 long Georgia 14/22px", "3.7 long Helvetica 13/20px", "11.1 long Tahoma 14/22px"]);
 
