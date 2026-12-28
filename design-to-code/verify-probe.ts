@@ -390,7 +390,7 @@ export interface ProbeOptions {
   /** --tags: the element each path names carries that id in the collect pass (capture-verify.ts) — nothing is set on the
    *  page; `document`: the capture was the whole page, whose root is the canvas (MeasureInput.canvas); `result` what the
    *  measured pass found */
-  tags?: { list: Array<{ nodeId: string; path: string }>; document: boolean; texts?: TextTag[]; root?: string | null; components?: string[] | null; result?: { found: number; missing: Array<{ nodeId: string; path: string }> } };
+  tags?: { list: Array<{ nodeId: string; path: string; ends?: [number, number] }>; document: boolean; texts?: TextTag[]; root?: string | null; components?: string[] | null; result?: { found: number; missing: Array<{ nodeId: string; path: string }> } };
 }
 
 // ---------------------------------------------------------------- reaching the screen (goto, --steps, --ready)
@@ -911,13 +911,18 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0]; const box = boxOf.get(spec.nodeId); if (box) asInlineBox(node, box, frameRectOf(spec)); else if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec)); else if (run && own) { const parts = partsOf(run, own); if (node.styles && !run.marker) Object.assign(node.styles, spacingOf(run, own)); runParts.push({ node, run, parts, frame: frameRectOf(spec) }); } if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
     }
 
+    // (a frame with the room beside its text's one line as its padding, which is an inline element's on the page: where the words are is compared)
+    for (const { nodeId, ends } of o.tags?.list ?? []) {
+      const pad = ends ? nodes.get(nodeId)?.styles?.padding : undefined;
+      if (ends && Array.isArray(pad) && typeof pad[1] === "number" && typeof pad[3] === "number") { pad[1] = Math.round((pad[1] + ends[1]) * 100) / 100; pad[3] = Math.round((pad[3] + ends[0]) * 100) / 100; }
+    }
     // (a text whose words are of several heights starts where the walk says)
     const tops = mixedTops(walked?.root ?? null), drawnTexts = textsByPath(walked?.root ?? null);
     for (const { spec, m } of matches) {
       const tb = nodes.get(spec.nodeId)?.styles?.textBox, y = isMatch(m) && !runOf.has(spec.nodeId) ? tops.get(m.path) : undefined;
       if (tb && y !== undefined && spec.type === "TEXT") tb.y = Math.round((y - frameRectOf(spec).y) * 100) / 100;
       const node = nodes.get(spec.nodeId), whole = node && isMatch(m) && spec.type === "TEXT" && !runOf.has(spec.nodeId) && !controlOf.has(spec.nodeId) ? drawnTexts.get(m.path) : undefined;
-      if (node && whole && isMatch(m)) asDrawnText(node, whole, m.path);
+      if (node && whole && isMatch(m)) asDrawnText(node, whole, m.path, frameRectOf(spec));
     }
     // the runs of text, as the page draws each (the letters at its edges in the fonts the page asks for)
     const edges = runParts.map((r) => edgeLetters(r.run, r.parts)), bearings = edges.length ? await page.evaluate(sideBearings, edges.flatMap((e) => e ?? [])) : [];
@@ -930,7 +935,8 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const p = hits.length ? (hits.length === 1 ? hits[0]?.path : undefined) : frames.get(w.nodeId)?.path;
       return p === undefined ? [] : [{ nodeId: w.nodeId, path: p }];
     });
-    const fadeItem = (spec: VerifySpec, m: Match): FadeItem => ({ nodeId: spec.nodeId, path: m.path, ...(spec.type === "TEXT" && spec.placeholder !== true ? { inner: true as const } : {}), ...(m.sharesWith !== undefined ? { sharesWith: m.sharesWith } : {}) });
+    // (a captured text's letters have the opacity of the elements inside it in their colour, which is compared)
+    const fadeItem = (spec: VerifySpec, m: Match): FadeItem => ({ nodeId: spec.nodeId, path: m.path, ...(spec.type === "TEXT" && spec.placeholder !== true && !o.tags ? { inner: true as const } : {}), ...(m.sharesWith !== undefined ? { sharesWith: m.sharesWith } : {}) });
     const matched = matches.flatMap(({ spec, m }) => (isMatch(m) ? [{ spec, m }] : []));
     // (a text written into another layer's element comes after that layer: the element is the layer's)
     const marks = [...matched.filter(({ m }) => m.sharesWith === undefined).map(({ m }) => ({ nodeId: m.nodeId, path: m.path })), ...wrapperItems];
@@ -1468,7 +1474,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     }
   }
   // --tags: the elements a captured screen was made from, by its layers' ids (capture-page --verify writes it)
-  let tags: { list: Array<{ nodeId: string; path: string }>; document: boolean; texts: TextTag[]; root: string | null; components: string[] | null } | null = null;
+  let tags: { list: Array<{ nodeId: string; path: string; ends?: [number, number] }>; document: boolean; texts: TextTag[]; root: string | null; components: string[] | null } | null = null;
   if (f.tags !== undefined) {
     if (f.check) { console.error(`verify-probe: --tags does not apply to --check\n${USAGE}`); return 2; }
     const r = readJson(f.tags, anyJson);
@@ -1476,7 +1482,7 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     const list = isJsonObject(r.doc) && Array.isArray(r.doc.tags) ? r.doc.tags : null;
     const ok = list !== null && list.every((t: unknown) => isJsonObject(t) && typeof t.nodeId === "string" && t.nodeId !== "" && typeof t.path === "string" && t.path !== "");
     if (!ok || list === null) { console.error(`verify-probe: --tags '${f.tags}' is not {"tags": [{"nodeId", "path"}, …]}\n${USAGE}`); return 2; }
-    tags = { list: list.map((t: unknown) => (isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path) } : { nodeId: "", path: "" })),
+    tags = { list: list.map((t: unknown) => (isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path), ...(Array.isArray(t.ends) && typeof t.ends[0] === "number" && typeof t.ends[1] === "number" ? { ends: [t.ends[0], t.ends[1]] as [number, number] } : {}) } : { nodeId: "", path: "" })),
       document: isJsonObject(r.doc) && r.doc.document === true, root: isJsonObject(r.doc) && typeof r.doc.root === "string" ? r.doc.root : null,
       components: isJsonObject(r.doc) && Array.isArray(r.doc.components) ? r.doc.components.filter((c): c is string => typeof c === "string") : null,
       texts: isJsonObject(r.doc) && Array.isArray(r.doc.texts) ? r.doc.texts.flatMap((t: unknown) => (isTextTag(t) ? [t] : [])) : [] };

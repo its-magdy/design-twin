@@ -24,9 +24,9 @@
 //     between two others counts as one of them;
 //   - an element whose content is text and inline elements → one TEXT (what inline elements style otherwise as its
 //     `runs`; what no run says is counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width, the
-//     one the page wrapped it in (not its widest line's, nor its element's where a float takes part of that), and up to a pixel more where a line fills it (in an
-//     auto-layout inside a frame of its item's size: roomFor); lines that come only from line breaks hug where they fill their box (Figma may
-//     need up to a pixel more than the browser, and would wrap inside a word), and keep the box where it has room; a hugging text in a full
+//     one the page wrapped it in (not its widest line's, nor its element's where a float takes part of that), and a little more where a line fills it (in an
+//     auto-layout the line gets that room from letter spacing: fitted); lines that come only from line breaks hug where they fill their box (Figma may
+//     need more than the browser, and would wrap inside a word), and keep the box where it has room; a hugging text in a full
 //     wrapping row or a grid is in a frame of its item's size (heldIn);
 //   - what inline elements draw behind their words → a frame behind the TEXT for each line they are on (behindOf);
 //   - text beside floats → a TEXT for each width they leave its lines (the walk divides it: probe-capture.ts besideFloats); what
@@ -41,7 +41,7 @@
 // Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet):
 // they are counted under `dropped`.
 import type { TextOf } from "./probe-runs.ts";
-import { ARROW, HANDLE, SPARE_LAYER, WORDS } from "./verify-shared.ts";
+import { ARROW, HANDLE, WORDS } from "./verify-shared.ts";
 import type { DrawnLook } from "./capture-button.ts";
 import type { ControlWords } from "./probe-control.ts";
 import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeRun, TreeRunFont, TreeStrokes } from "../bridge/src/tree-spec.ts";
@@ -51,7 +51,7 @@ import { mapImagePaints } from "../bridge/src/image-spec.ts";
 import { formatHex } from "../bridge/src/hex-color.ts";
 import { parseCssColor } from "./color.ts";
 import type { InlineBox, LineFit, WalkMedia, WalkSpace } from "./probe-capture.ts";
-import { spacedParts } from "./text-spacing.ts";
+import { charsOf, spacedParts, unjoined, withHyphen } from "./text-spacing.ts";
 
 // ---------------------------------------------------------------- what capture-page.ts hands over
 /** Page coordinates, px. */
@@ -243,17 +243,20 @@ export type CaptureResult = { ok: true; spec: TreeNodeSpec; stats: CaptureStats;
 /** How many sample paths a tally keeps. */
 const SAMPLES = 3;
 const r2 = (n: number): number => Math.round(n * 100) / 100;
-/** How much more than the browser Figma can need for a line, px: the one allowance every text that just fills its box, its row or
- *  its column gets (half was enough for the left-aligned lines tried live in #472, up to one was seen on a button's word). */
-const EXTRA = 1;
-/** …and how much less: a box just too narrow for a line to take the next word is that much narrower still. */
-const SHORT = 0.5;
+/** How much more than the browser Figma can need for a line `w` wide, px: the one allowance every text that just fills its box, its row or its
+ *  column gets. (Measured live on 1100 widths, 11 to 64 px in six fonts: never more than 0.25 px and a thousandth of the line, never less than the browser.) */
+const extra = (w: number): number => 0.4 + 0.0015 * w;
+/** …and how far a line that took the next one's first word would be over its box, at least, px. */
+const SHORT = 0.3;
 /** …where the width at which a line would take the next word is not known: Figma measures a line a little wider or narrower than
  *  the browser, so with none a full line is broken too early, with more another takes the next word. Measured live on 20 long
  *  texts (5 fonts, 4 widths): 5 broke elsewhere with none, 1 with this, 3 with 0.5. */
 const SPARE = 0.25;
 /** …and when the box is exactly its widest line, so that the page's own room is not known: that line must fit at least. */
 const SPARE_TIGHT = 0.5;
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+/** What a line can end with whose spacing Figma counts with the next line's width. */
+const CARRIES = /[ \u00a0\-\u2010\u2013/]/;
 /** The smallest side a layer can have, px. */
 const LEAST = 0.01;
 const near = (a: number, b: number, tol = 1): boolean => Math.abs(a - b) <= tol;
@@ -433,23 +436,24 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
   /** A text's font and, when its characters are in several, its runs over it. The font is the text's own, or the first run's
    *  when the text's own draws no character: a font nothing shows must not be one the file needs. */
   /** (`indents`: [where a paragraph starts, how far its first line starts in]) */
-  const fontsOf = (t: CapText, at: string, indents: ReadonlyArray<[number, number]> = []): { font: TreeFont; runs?: TreeRun[] } => {
+  /** (`tuned`: what fitted gives) */
+  const fontsOf = (t: CapText, at: string, indents: ReadonlyArray<[number, number]> = [], tuned?: ReadonlyMap<number, number>): { font: TreeFont; runs?: TreeRun[]; text: string } => {
     const styled = t.runs && t.runs.length <= MAX_TEXT_RUNS ? t.runs : [{ text: t.text }];
     // (what stands between two characters is spacing after the first; a text with too many words for that keeps its styles)
-    let parts = spacedParts(styled, t.space, t.font);
+    let parts = spacedParts(styled, t.space, t.font, false, tuned);
     if (parts.length + 2 * indents.length > MAX_TEXT_RUNS) { approx("word-spacing", at); parts = spacedParts(styled, t.space?.gaps && styled.length + 2 * (t.space.gaps.length + indents.length) < MAX_TEXT_RUNS ? { gaps: t.space.gaps } : undefined, { ...t.font, wordSpacing: 0 }, true); }
-    const out = runsOver(parts, t, at);
+    const text = parts.map((p) => p.text).join(""), out = { ...runsOver(parts, t, at), text };
     if (!indents.length) return out;
     // each paragraph's, up to its line break
     const by = new Map(indents);
     let here = 0, indent = by.get(0) ?? 0;
-    const runs = (out.runs ?? [{ text: t.text }]).flatMap((r): TreeRun[] => {
+    const runs = (out.runs ?? [{ text }]).flatMap((r): TreeRun[] => {
       const cut: TreeRun[] = [];
       let text = "";
       const close = (): void => { if (text) cut.push({ ...r, text, ...(indent > 0 ? { paragraphIndent: r2(indent) } : {}) }); text = ""; };
       for (const line of r.text.split(/(?<=\n)/)) {
         text += line;
-        here += line.length;
+        here += unjoined(line).length;
         if (!line.endsWith("\n")) continue;
         const next = by.get(here) ?? 0;
         if (next !== indent) { close(); indent = next; }
@@ -457,7 +461,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
       close();
       return cut;
     });
-    return { font: out.font, runs };
+    return { font: out.font, runs, text };
   };
   const runsOver = (parts: NonNullable<CapText["runs"]>, t: CapText, at: string): { font: TreeFont; runs?: TreeRun[] } => {
     if (parts.length < 2 && !parts.some((r) => r.font)) return { font: fontOf(t.font, at) };
@@ -481,52 +485,124 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
   };
 
   /** What a box `w` wide needs more for the lines the page wrapped in it to break alike in Figma, px: room for the widest and what
-   *  Figma can need more for it, but no more than halfway to where a line would take the next one's first word. Less than none: a line is about to. */
+   *  Figma can need more for it, but no more than halfway to where a line would take the next one's first word. */
   const spareIn = (t: CapText, w: number): number => {
     if (t.lines < 2 || t.unwrapped || t.cut !== undefined || t.control) return 0;
     // (justified lines are as wide as the box, whatever their words need)
-    const most = t.fit && alignOf(t.font) === "justified" ? t.fit.w : Math.max(t.fit?.w ?? 0, t.rect.w);
-    const said = t.fit?.next, next = t.fit?.up ?? said;
-    if (said !== undefined && next !== undefined) {
-      const mid = (most + next) / 2, least = Math.min(most + EXTRA, mid), top = Math.max(mid, next - SHORT);
-      // (a box wider than that is not what the page wrapped it in)
-      return next <= most || w > said + 0.5 || (w - top > SHORT && alignOf(t.font) === "justified") ? 0 : w < least ? least - w : Math.min(0, top - w);
-    }
+    const most = (t.fit && alignOf(t.font) === "justified" ? t.fit.w : Math.max(t.fit?.w ?? 0, t.rect.w)) + Math.max(0, -t.font.letterSpacing), next = t.fit?.next;
+    // (a box wider than that is not what the page wrapped it in)
+    if (next !== undefined) return next <= most || w > next + 0.5 ? 0 : Math.max(0, Math.min(most + extra(most), (most + next) / 2) - w);
     return near(w, t.rect.w) ? Math.max(0, t.rect.w - w) + (w - t.rect.w > 0.02 ? SPARE : SPARE_TIGHT) : 0;
   };
-  /** …in an auto-layout, where it takes a frame of its own: not for a line that is only close to taking the next word. */
-  const roomIn = (t: CapText, w: number): number => { const by = r2(spareIn(t, w)); return by > 0 || by < -SHORT ? by : 0; };
+  /** The lines of `t` a box `w` wide breaks as the page does, by the letter spacing of a character here and there: [which, px more]. A box
+   *  that follows its frame's width can be no wider than it, so a line that fills it gets its room from the space before it: Figma counts the spacing
+   *  of the space it wraps at with the line after it, and draws none of it, as long as that line's first letter would still fit on the one before
+   *  (measured live; the room before the letter, a joiner's spacing, the same). Else, and in the first line of a paragraph, it comes from a space of
+   *  the line's own, or its letters: that is what Figma draws it wider by.
+   *  `off`: how far in the box starts from where the lines are measured from. `said`: a line has no such place, or its lines are not known. */
+  const fitted = (t: CapText, w: number, indents: ReadonlyArray<[number, number]>, off: number): { tuned: Map<number, number>; said?: true } => {
+    const tuned = new Map<number, number>(), ink: number[] = [];
+    if (t.cut !== undefined || t.control || t.unwrapped && t.lines > 1) return { tuned };
+    for (let i = 0; i < t.text.length; i++) if (!/[ \t\n\r\f]/.test(t.text[i] ?? "")) ink.push(i);
+    const known: NonNullable<LineFit["lines"]> | undefined = t.lines > 1 ? t.fit?.lines : [[0, t.rect.w + (indents[0]?.[0] === 0 ? indents[0][1] : 0), 0, 0]];
+    if (!known || (t.lines > 1 && t.fit?.chars !== ink.length)) return { tuned, ...(spareIn(t, w) > 0 ? { said: true as const } : {}) };
+    let at = 0, said = false;
+    const own = (t.runs ?? [{ text: t.text, font: undefined }]).map((r) => ({ end: (at += r.text.length), font: r.font })), gaps = new Map(t.space?.gaps ?? []), joins = new Map(t.space?.joins ?? []);
+    const letters = (i: number): number => (own.find((o) => o.end > i)?.font ?? t.font).letterSpacing;
+    // what the page has after a character: its own spacing, a gap, word spacing
+    const after = (i: number): number => { const f = own.find((o) => o.end > i)?.font; return letters(i) + (gaps.get(i) ?? 0) + (/[ \u00a0]/.test(t.text[i] ?? "") ? (f ? f.wordSpacing : t.space?.words ?? t.font.wordSpacing) ?? 0 : 0); };
+    known.forEach(([n, wide, takes, over], k) => {
+      const begin = ink[n], z = known[k + 1], last = ink[(z ? z[0] : ink.length) - 1];
+      if (begin === undefined || last === undefined) return;
+      // (the spacing after a line's last letter is part of it on the page, and not in Figma)
+      const need = wide - off - letters(last), next = takes ? takes - off - letters(last) : 0, before = begin > 0 ? t.text[begin - 1] ?? "" : "";
+      if (need > w + 1) return;
+      const more = next > need ? Math.min(extra(need), (next - need) / 2) : extra(need);
+      /** the lines by `by` px more on the space before: whether that is counted, and what is wrong then: how much too wide it is, how much more would keep the next word off */
+      const join = joins.get(begin) ?? 0, room = CARRIES.test(before) && over > 0 ? w - (over - off) - join : null, had = tuned.get(begin - 1) ?? 0;
+      const tried = (by: number): { much: number; less: number } => {
+        const count = room === null ? 0 : by <= room ? after(begin - 1) + by - letters(begin) : -join;
+        return { much: need + count + more - w, less: next > need ? w + SHORT - next - count : 0 };
+      };
+      const right = (by: number): boolean => { const q = tried(by); return q.much <= 0.01 && q.less <= 0.01; };
+      if (right(had) && (room === null || Math.abs(had - room) > 0.3)) return;
+      if (room !== null) {
+        const zero = tried(Math.min(had, room)), most = Math.min(had, room) - Math.max(0, zero.much), least = Math.min(had, room) + Math.max(0, zero.less), by = zero.less > 0.01 ? least : most;
+        // (a space much narrower or wider than the page's would be seen, once the text wraps otherwise)
+        for (const one of [r2(Math.min(by, room - 0.3)), r2(room + 0.3)]) if (right(one) && one > -1.5 - 0.004 * need - Math.max(0, after(begin - 1) - letters(begin)) && one < 12) { if (Math.abs(one) > 0.01) tuned.set(begin - 1, one); return; }
+      }
+      const { much, less } = tried(had);
+      if (less > 0.01) {
+        // (the space the next word would come up after)
+        const after0 = z ? (ink[z[0]] ?? 0) - 1 : -1;
+        if (after0 > last && CARRIES.test(t.text[after0] ?? "")) tuned.set(after0, r2(less)); else said = true;
+      }
+      if (much <= 0.01) return;
+      const chars = charsOf(t.text.slice(begin, last + 1)), space = t.text.slice(begin, last).search(/[ \u00a0]/);
+      if (much > 1 + extra(need)) said = true;
+      if (space >= 0 && much <= 1) tuned.set(begin + space, r2(-much));
+      else if (chars.length > 1) { const each = -Math.ceil((much / (chars.length - 1)) * 100) / 100; let i = begin; for (const ch of chars.slice(0, -1)) { tuned.set(i, each); i += ch.length; } }
+      else said = true;
+    });
+    return { tuned, ...(said ? { said: true as const } : {}) };
+  };
+  /** Whether a line of `t` fills a box `w` wide. */
+  const fills = (t: CapText, w: number): boolean => spareIn(t, w) > 0;
+  /** The letter spacing after a text's last letter, where that moves its line: the page centres it, or sets it at the right, with that, and Figma
+   *  without (measured live). Less than what can be seen is none. */
+  const lastSpacing = (t: CapText, always = false): number => {
+    const align = always ? "right" : alignOf(t.font), by = (t.runs?.[t.runs.length - 1]?.font ?? t.font).letterSpacing;
+    return t.font.direction !== "rtl" && (align === "center" ? Math.abs(by) / 2 : align === "right" ? Math.abs(by) : 0) > 0.75 ? by : 0;
+  };
+  /** …of a text of several lines: a character that does not show after the last of them. */
+  const ended = (t: CapText): CapText => {
+    if (t.lines <= 1 || t.cut !== undefined || t.control || !lastSpacing(t)) return t;
+    const joins = new Map(t.space?.joins ?? []);
+    for (let i = t.text.indexOf("\n"); ; i = t.text.indexOf("\n", i + 1)) { const at = i < 0 ? t.text.length : i; if (!joins.has(at) && at > 0 && t.text[at - 1] !== "\n") joins.set(at, 0); if (i < 0) break; }
+    return { ...t, space: { ...t.space, joins: [...joins] } };
+  };
+  /** What the one line of a text in an auto-layout has beside its letters at each end, as its frame's padding ([left, right], px): all of it where the text
+   *  hugs (in a `row` the spacing after its last letter too, which moves what is after it), else what moves it from where text-align puts it. */
+  const endsOf = (t: CapText, hug: boolean, row = false): [number, number] => {
+    const one = t.lines <= 1 && !t.text.includes("\n") && t.cut === undefined && !t.control, align = alignOf(t.font), last = one ? (hug ? (row ? lastSpacing(t, true) : 0) : lastSpacing(t)) : 0;
+    const e = !one || (!t.space?.ends && !last) ? undefined : { l: t.space?.ends?.l ?? 0, r: (t.space?.ends?.r ?? 0) + last };
+    const [l, r] = !e ? [0, 0] : hug ? [e.l, e.r] : align === "center" ? [e.l - e.r, e.r - e.l] : align === "left" ? [e.l, 0] : [0, e.r];
+    return [r2(Math.max(0, l)), r2(Math.max(0, r))];
+  };
   /** …out of the flow of an auto-layout. (The same nodes: what they are of is kept by node.) */
   const aside = (list: TreeNodeSpec[]): TreeNodeSpec[] => { for (const n of list) n.absolute = true; return list; };
-  /** The TEXT `t` in a frame of its item's place and size in an auto-layout, there or where a box is drawn behind its words. The text
-   *  fills the frame, and `spare` px more: a gap of less than none against an empty layer (or less, and a gap of that much), so that it still follows the frame's width
-   *  and the frame its height. One that hugs is hugged. `behind`: the boxes, in the frame's coordinates. */
-  const roomFor = (t: TreeNodeSpec, name: string, size: { w: number; h: number }, spare: number, behind: TreeNodeSpec[]): TreeNodeSpec => {
-    const hug = t.autoResize === "width_and_height", align = t.font?.align, gap = r2(align === "center" ? spare / 2 : spare);
-    const empty = (): TreeNodeSpec[] => (gap !== 0 ? [{ name: SPARE_LAYER, box: { w: LEAST, h: LEAST } }] : []);
-    const { x, y, ...text } = t, before = align === "center" || align === "right" ? empty() : [], after = align === "right" ? [] : empty();
-    if (!hug) { text.grow = 1; if (text.box) text.box = { ...text.box, w: r2(Math.max(1, size.w + spare)) }; }
-    stats.frames += 1 + before.length + after.length;
-    return {
-      name, ...(x !== undefined ? { x } : {}), ...(y !== undefined ? { y } : {}), box: { w: r2(size.w), h: r2(size.h) }, layout: { display: "flex", flexDirection: "row", ...(gap !== 0 ? { gap: -gap } : {}) },
-      ...(hug ? { widthMode: "hug" as const } : {}), heightMode: "hug", children: [...aside(behind), ...before, text, ...after],
+  /** The TEXT `t` in a frame of its item's place and size, for the room beside its one line (`ends`: endsOf) or the boxes drawn behind its words
+   *  (`behind`, in the frame's coordinates). The text fills the frame, and follows its width as the frame its height. One that hugs is hugged. */
+  const framed = (t: TreeNodeSpec, name: string, size: { w: number; h: number }, ends: [number, number], behind: TreeNodeSpec[]): TreeNodeSpec => {
+    const hug = t.autoResize === "width_and_height", { x, y, ...text } = t, [l, r] = ends;
+    if (!hug) { text.grow = 1; if (text.box) text.box = { ...text.box, w: r2(Math.max(1, size.w - l - r)) }; }
+    stats.frames++;
+    const out: TreeNodeSpec = {
+      name, ...(x !== undefined ? { x } : {}), ...(y !== undefined ? { y } : {}), box: { w: r2(size.w), h: r2(size.h) }, layout: { display: "flex", flexDirection: "row", ...(l || r ? { padding: [0, r, 0, l] } : {}) },
+      ...(hug ? { widthMode: "hug" as const } : {}), heightMode: "hug", children: [...aside(behind), text],
     };
+    if (l || r) ENDS.set(out, ends);
+    return out;
   };
   /** The TEXT `t` in a frame of the size of its element or item (`item`, on the page), at `x`, `y` in it: a little wider than on the page,
    *  it moves nothing beside the frame. */
-  const heldIn = (t: TreeNodeSpec, name: string, item: CapRect, x: number, y: number, behind: TreeNodeSpec[]): TreeNodeSpec => {
+  const heldIn = (t0: TreeNodeSpec, name: string, item: CapRect, x: number, y: number, behind: TreeNodeSpec[]): TreeNodeSpec => {
     stats.frames++;
+    // (one line stands where its letters do: its place says its indent)
+    const by = t0.text?.includes("\n") === false && t0.autoResize === "width_and_height" ? t0.runs?.[0]?.paragraphIndent ?? 0 : 0, runs = by ? t0.runs?.map(({ paragraphIndent: _by, ...r }) => r) : t0.runs, { runs: _runs, ...rest } = t0;
+    const t: TreeNodeSpec = by ? { ...rest, ...(runs && (runs.length > 1 || runs[0]?.font) ? { runs } : {}), ...(t0.box ? { box: { ...t0.box, w: r2(Math.max(1, t0.box.w - by)) } } : {}) } : t0;
     return { name, box: { w: r2(Math.max(1, item.w)), h: r2(Math.max(1, item.h, y + (t.box?.h ?? 0))) }, children: [...behind, { ...t, x: r2(x), y: r2(y) }] };
   };
   /** Whether `layers` more for the text or row `key` are written (Extras). */
   const given = (tight: boolean, key: string, layers: number): boolean => { extras.asked.set(key, { tight, layers }); return extras.allowed === null || extras.allowed.has(key); };
   const keyOf = (t: CapText, at: string): string => `${at} ${t.rect.x} ${t.rect.y}`;
-  /** roomIn, when its layers are written; said when they are not. */
-  const roomGiven = (t: CapText, w: number, at: string): number => {
-    const by = roomIn(t, w);
-    if (!by || given(true, "room " + keyOf(t, at), alignOf(t.font) === "center" ? 3 : 2)) return by;
-    approx("tight-text", at);
-    return 0;
+  /** endsOf, when its frame is written; said when it is not. */
+  const endsGiven = (t: CapText, hug: boolean, row: boolean, at: string): [number, number] => {
+    const e = endsOf(t, hug, row);
+    if (e[0] + e[1] < 0.5) return [0, 0];
+    if (given(true, "ends " + keyOf(t, at), 1)) return e;
+    approx("inline-gap", at);
+    return [0, 0];
   };
   /** What the inline elements of `t` draw behind its words, a frame each, placed from `origin`. */
   const behindOf = (t: CapText, origin: { x: number; y: number }, at: string): TreeNodeSpec[] => {
@@ -551,13 +627,22 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     return [n];
   });
 
+  /** The texts wider than their item in an auto-layout: they keep that width there. */
+  const wide = new WeakSet<TreeNodeSpec>();
+  /** `t` with the hyphen the page draws where it ends inside a word, which no character of the page is: it is a text of one line then. */
+  const hyphened = (t: CapText): CapText => {
+    if (!t.hyphen) return t;
+    const last = t.runs?.[t.runs.length - 1];
+    return { ...t, text: withHyphen(t.text), ...(t.runs && last ? { runs: [...t.runs.slice(0, -1), { ...last, text: withHyphen(last.text) }] } : {}) };
+  };
+
   /**
    * A TEXT node for `t`. `box` is the box it fills (the element it replaces, or its frame's content box); `inFlex`: it is
    * an auto-layout child (no x/y); `fill`: its width follows the parent (stretched or grown), so it wraps there; `own`: it
    * is an item of a flex row by itself, as wide as its text, which text-align does not move.
    */
   const textNode = (as: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string, own = false): TreeNodeSpec => {
-    const t = as.space?.outer ? { ...as, rect: { ...as.rect, ...as.space.outer } } : as;
+    const t = ended(hyphened(as.space?.outer ? { ...as, rect: { ...as.rect, ...as.space.outer } } : as));
     stats.texts++;
     // (a colour the spec cannot say, or none, leaves the word in the text's own)
     if (t.mixed || (t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null)))) approx("mixed-inline", at);
@@ -570,22 +655,32 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     if (t.unsure) approx("float-text", at);
     if (t.hyphen) approx("hyphen", at);
     if (t.space?.lost) approx("inline-gap", at);
+    // Figma reads a paragraph the way its first letters run
+    if (!t.control && t.text.split("\n").some((q) => { const first = /\p{L}/u.exec(q)?.[0]; return first !== undefined && RTL.test(first) !== (t.font.direction === "rtl") && RTL.test(q) && /[A-Za-z\u00c0-\u024f\u0370-\u052f]/.test(q); })) approx("text-direction", at);
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0, side = alignOf(t.font);
     // in a box with no room to spare, lines the page did not wrap must not wrap in Figma either (a text wider than its box
     // overflows it: hugging would move what is aligned to the box, or beside it)
-    const tight = t.unwrapped === true && near(box.w, t.rect.w);
+    const tight = t.unwrapped === true && near(box.w, t.rect.w, Math.max(1, extra(t.rect.w)));
     // one line with spaces before it (preformatted), or with more room (an inline element's padding) before its first letter than after its last, is
-    // not where text-align puts what is left of it: the page's place is
-    const last = t.space?.gaps?.find(([i]) => i === t.text.length - 1)?.[1] ?? 0, right = t.rect.x + t.rect.w + last;
-    const off = side === "center" ? (t.rect.x + right) / 2 - box.x - box.w / 2 : side === "right" ? right - box.x - box.w : 0;
-    const placed = !inFlex && single && !fill && (/^\s/.test(t.text) || (t.space?.shift !== undefined && Math.abs(off) > 0.1));
-    const free = t.cut === undefined && !t.control, hug = free && (tight || (single && !fill && (own || placed || !aligned(t.font) || box.w <= t.rect.w + last + 1)));
-    // (…in an auto-layout, or beside words that fill their box, it has no place of its own)
-    if (free && !placed && t.space?.shift !== undefined && !t.space.lost && !(hug && !inFlex) && Math.abs(t.space.shift) > 0.5) approx("inline-gap", at);
-    // a text that hugs stands where its first letters are, any other where its lines start: its indents are what is left from there
-    const x0 = hug && !inFlex ? t.rect.x : box.x, from = t.space?.from ?? (hug && !inFlex && single ? t.rect.x - (t.space?.indent ?? 0) : x0);
-    const indents = t.control || side === "center" || side === "right" ? [] : [...(t.space?.indent ? [[0, t.space.indent] as [number, number]] : []), ...(t.space?.indents ?? [])].flatMap(([i, by]): Array<[number, number]> => (by - (x0 - from) > 0.1 ? [[i, by - (x0 - from)]] : []));
-    const n: TreeNodeSpec = { text: t.text, ...fontsOf(t, at, indents) };
+    // not where text-align puts what is left of it: the page's place is (in an auto-layout its frame's padding says it: endsOf)
+    const [before, after] = single ? endsOf(t, false) : [0, 0];
+    const placed = !inFlex && single && !fill && (/^\s/.test(t.text) || before + after > 0.1);
+    const free = t.cut === undefined && !t.control, hug = free && (tight || (single && !fill && (own || placed || !aligned(t.font) || box.w <= t.rect.w + Math.max(1, extra(t.rect.w)))));
+    // a text that hugs stands where its first letters are, any other where its lines start: its indents are what is left from there. (Centred, or read from
+    // the right, they are all of it)
+    const x0 = hug && !inFlex ? t.rect.x : box.x, from = t.space?.from ?? (hug && !inFlex && single ? t.rect.x - (t.space?.indent ?? 0) : x0), rtl = t.font.direction === "rtl", off = side === "center" || rtl ? 0 : x0 - from;
+    const indents = t.control ? [] : [...(t.space?.indent ? [[0, t.space.indent] as [number, number]] : []), ...(t.space?.indents ?? [])].flatMap(([i, by]): Array<[number, number]> => (by - off > 0.1 ? [[i, by - off]] : []));
+    // lines the page wrapped, the longest one filling the box: the box gets a little more. The lines stay where text-align puts
+    // them: the box grows on the side they leave open, on both when they are centred. In a flow the box keeps its width (fitted
+    // gives the lines their room there), but for a word longer than it, which goes over its edge
+    const spare = inFlex || hug ? 0 : spareIn(t, box.w), long = inFlex && !hug && free && !t.unwrapped && Math.max(t.fit?.w ?? 0, t.lines > 1 ? 0 : t.rect.w) > box.w + 1;
+    const w = hug ? t.rect.w + (side === "left" && indents.length ? Math.max(0, t.rect.x - x0) : 0) : long ? Math.max(t.fit?.w ?? 0, t.rect.w) + extra(t.rect.w) : box.w + spare;
+    const fit = hug || !free ? { tuned: undefined } : fitted(t, w - (inFlex ? before + after : 0), indents, side === "left" && !rtl && t.lines > 1 ? Math.max(0, off) : 0);
+    if ("said" in fit && fit.said && inFlex) approx("tight-text", at);
+    // (what a line has at its start is measured from there too)
+    const joins = off > 0 && side === "left" && !rtl ? t.space?.joins?.flatMap(([i, by]): Array<[number, number]> => (by - off > 0.1 ? [[i, by - off]] : [])) : undefined;
+    const { text, ...styled } = fontsOf(joins ? { ...t, space: { ...t.space, joins } } : t, at, indents, fit.tuned), n: TreeNodeSpec = { text, ...styled };
+    if (long) wide.add(n);
     if (t.control) {
       // a control's string: its content box, centred, cut off at the end
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, box.h)) };
@@ -618,15 +713,10 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
       if (!inFlex && origin) { n.x = r2(box.x - origin.x); n.y = r2(box.y - origin.y); }
       return n;
     }
-    // lines the page wrapped, the longest one filling the box: the box gets a little more. The lines stay where text-align puts
-    // them: the box grows on the side they leave open, on both when they are centred. In a flow the box keeps its width (roomFor
-    // gives the text its room there).
-    const spare = inFlex || hug ? 0 : spareIn(t, box.w), align = side;
-    const w = hug ? t.rect.w + (indents.length ? Math.max(0, t.rect.x - x0) : 0) : box.w + spare;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
     if (!inFlex && origin) {
-      n.x = r2((hug ? t.rect.x : box.x - (align === "right" ? spare : align === "center" ? spare / 2 : 0)) - origin.x);
+      n.x = r2((hug ? t.rect.x : box.x - (side === "right" ? spare : side === "center" ? spare / 2 : 0)) - origin.x);
       n.y = r2(box.y - origin.y);
     }
     return n;
@@ -861,7 +951,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     delete n.x; delete n.y;
     if (!isEl(src)) return;
     // a hugging text that grew or stretched across would be given the parent's width again, and wrap in it
-    const hugs = isText && (n.autoResize === "width_and_height" || n.widthMode === "hug");
+    const hugs = isText && (n.autoResize === "width_and_height" || n.widthMode === "hug" || wide.has(n));
     if (src.flexGrow > 0 && parent.flex.grow && !(hugs && parent.flex.dir === "row")) n.grow = 1;
     const a = selfAlign(src, parent.flex, contentBox(parent.el), isText);
     if (a && !(hugs && a === "stretch")) n.alignSelf = a;
@@ -884,7 +974,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     return lh !== null && lh > 0 ? { x: c.rect.x, y: c.rect.y - (lh * lines - c.rect.h) / 2, w: c.rect.w, h: lh * lines } : c.rect;
   };
   /** The most an inline element has at an end of the text's lines, px (it can be there): how far their letters can stand off where text-align puts them. */
-  const endRoom = (t: CapText): number => (t.lines > 1 && t.space?.outer === undefined ? Math.max(0, ...(t.space?.gaps ?? []).map(([, by]) => by)) : 0);
+  const endRoom = (t: CapText): number => (t.lines > 1 && t.space?.outer === undefined ? Math.max(0, t.space?.indent ?? 0, ...[t.space?.gaps, t.space?.joins, t.space?.indents].flatMap((l) => (l ?? []).map(([, by]) => by))) : 0);
   /** `r`, the box of a text the page wrapped, as wide as the page let its lines run: a box as wide as its widest line has no
    *  room to spare, and Figma, which can need a fraction more, breaks other lines. Every line stays where it is: the box grows
    *  on the side text-align leaves open, centred lines on both sides by the same. */
@@ -892,7 +982,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     if (!t.room || t.cut !== undefined || (!t.room.float && (t.lines < 2 || t.unwrapped))) return r;
     const left = Math.max(0, r.x - t.room.x), right = Math.max(0, t.room.x + t.room.w - r.x - r.w), align = alignOf(t.font);
     // (the room at a line's ends is not in its letters' box)
-    if (align !== "left" && Math.abs(align === "center" ? left - right : right) <= endRoom(t)) return { ...r, x: t.room.x, w: t.room.w };
+    if (align !== "left" && Math.abs(align === "center" ? left - right : right) <= endRoom(t) + 0.5) return { ...r, x: t.room.x, w: t.room.w };
     if (align === "center") { const side = Math.min(left, right); return { ...r, x: r.x - side, w: r.w + 2 * side }; }
     return align === "right" ? { ...r, x: r.x - left, w: r.w + left } : { ...r, w: r.w + right };
   };
@@ -1009,6 +1099,8 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     return Math.max(...starts) >= Math.min(...ends) - 0.5;
   };
 
+  /** What a text of one line has beside its letters, px. */
+  const beside = (t: CapText): number => { const [l, r] = endsOf(t, true); return l + r + (t.lines <= 1 && alignOf(t.font) === "left" ? t.space?.indent ?? 0 : 0); };
   /** Whether a text in the row `flow` that is a little wider in Figma moves something: a line of a wrapping row it fills, a grid's
    *  columns, or lines that fill an item that grows (which gets that much less). */
   const crowded = (el: CapEl, l: TreeLayout, flow: Array<CapEl | CapText>, grid: boolean, grows: boolean): boolean => {
@@ -1016,18 +1108,19 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     if (grid) return true;
     if (l.flexWrap === "wrap") {
       const avail = contentBox(el).w, gap = l.gap ?? 0;
-      let used = 0, texts = 0, n = 0;
+      let used = 0, texts = 0, n = 0, more = 0;
       for (const c of flow) {
         const w = isEl(c) ? c.rect.w : runBox(c).w;
-        if (n && used + gap + w > avail + 0.5) used = texts = n = 0;
+        if (n && used + gap + w > avail + 0.5) used = texts = n = more = 0;
         used += (n++ ? gap : 0) + w;
         const own = isEl(c) ? (asText(collapsed(c)) ? collapsed(c).text : null) : c;
-        if (own && near(w, own.rect.w)) texts++;
-        if (n > 1 && texts && used + texts * EXTRA > avail) return true;
+        // (a text that hugs is a whole number of px wide in Figma, rounded up)
+        if (own && w <= own.rect.w + beside(own) + 1) { texts++; more += Math.max(1, extra(w)); }
+        if (n > 1 && texts && used + more > avail) return true;
       }
       return false;
     }
-    const full = (c: CapEl): boolean => !c.instance && ((c.text !== null && spareIn(c.text, linesBox(c.text, contentBox(c)).w) > 0) || c.children.some((k) => (isEl(k) ? full(k) : spareIn(k, runBox(k).w) > 0)));
+    const full = (c: CapEl): boolean => !c.instance && ((c.text !== null && fills(c.text, linesBox(c.text, contentBox(c)).w)) || c.children.some((k) => (isEl(k) ? full(k) : fills(k, runBox(k).w))));
     return grows && flow.some((c) => isEl(c) && c.flexGrow > 0 && full(c));
   };
 
@@ -1083,20 +1176,20 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     const alone = parent ? textBox(el, inFlex) : null;
     if (parent && alone && el.text) {
       // a flex item wider than its text keeps its width: the flow after it depends on it
-      const wider = inFlex && el.rect.w > el.text.rect.w + 1;
+      const wider = inFlex && el.rect.w > el.text.rect.w + beside(el.text) + 1;
       const t = textNode(el.text, alone, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at);
-      const held = inFlex && pf?.held === true && t.autoResize === "width_and_height", spare = inFlex && !held ? roomGiven(el.text, alone.w, at) : 0;
+      const held = inFlex && pf?.held === true && t.autoResize === "width_and_height", ends: [number, number] = inFlex && !held ? endsGiven(el.text, t.autoResize === "width_and_height", pf?.dir === "row", at) : [0, 0];
       // (out of a flow, words with a box behind them are in their element's frame, as painted ones are)
-      const from = { x: parent.el.rect.x + (t.x ?? 0), y: parent.el.rect.y + (t.y ?? 0) }, fills = inFlex || (t.autoResize !== "width_and_height" && near(t.box?.w ?? 0, el.rect.w, EXTRA));
-      const behind = behindOf(el.text, inFlex || !fills ? el.rect : from, at);
-      const n = held ? heldIn(t, el.name, el.rect, el.text.rect.x - el.rect.x, 0, behind) : !spare && !behind.length ? t
-        : fills ? roomFor(t, el.name, inFlex ? el.rect : t.box ?? el.rect, spare, behind) : heldIn(t, el.name, el.rect, from.x - el.rect.x, from.y - el.rect.y, behind);
+      const from = { x: parent.el.rect.x + (t.x ?? 0), y: parent.el.rect.y + (t.y ?? 0) }, full = inFlex || (t.autoResize !== "width_and_height" && near(t.box?.w ?? 0, el.rect.w, extra(el.rect.w) + 0.1));
+      const behind = behindOf(el.text, inFlex || !full ? el.rect : from, at);
+      const n = held ? heldIn(t, el.name, el.rect, el.text.rect.x - el.rect.x, 0, behind) : !(ends[0] + ends[1]) && !behind.length ? t
+        : full ? framed(t, el.name, inFlex ? el.rect : { w: t.box?.w ?? el.rect.w, h: el.rect.h }, ends, behind) : heldIn(t, el.name, el.rect, from.x - el.rect.x, from.y - el.rect.y, behind);
       if (n !== t && el.text.of) texts.set((n.children ?? []).find((c) => c.text !== undefined) ?? n, el.text.of);
       pagePaths.set(n, at);
       if (el.opacity < 1) n.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at);
       // (an item higher than its words, stretched beside a higher one say, keeps the height the page gives it)
-      const tall = n.heightMode === "hug" && inFlex && el.rect.h > lineBox(el.text).h + 1.5;
+      const lh = Math.max(el.text.font.lineHeight ?? 0, ...(el.text.runs ?? []).map((q) => q.font?.lineHeight ?? 0)), tall = n.heightMode === "hug" && el.rect.h > (lh > 0 ? lh * Math.max(1, el.text.lines) : lineBox(el.text).h) + 1;
       if (tall) delete n.heightMode;
       place(n, outer, parent, !held && !(tall && n.widthMode === undefined));
       return n;
@@ -1168,7 +1261,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
       // a painted or padded text: its frame, the TEXT inside its content box
       const cb = contentBox(el);
       const t = textNode(words ? words.t : el.text, words ? words.box : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at, row);
-      const spare = self.flex ? roomGiven(el.text, linesBox(el.text, cb).w, at) : 0, behind = behindOf(el.text, el.rect, at), room = spare ? roomFor(t, WORDS, linesBox(el.text, cb), spare, []) : t;
+      const ends: [number, number] = self.flex ? endsGiven(el.text, t.autoResize === "width_and_height", false, at) : [0, 0], behind = behindOf(el.text, el.rect, at), room = ends[0] + ends[1] ? framed(t, WORDS, linesBox(el.text, cb), ends, []) : t;
       if (el.text.of) texts.set((room.children ?? []).find((c) => c.text !== undefined) ?? room, el.text.of);
       kids.push(...(self.flex ? aside(behind) : behind), room);
     } else if (!el.media) {
@@ -1192,8 +1285,8 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
             kids.push(boxed);
             continue;
           }
-          const inFlow = self.flex !== null && !c.marker, held = inFlow && self.flex?.held === true && k.autoResize === "width_and_height", spare = inFlow && !held ? roomGiven(t, box.w, at) : 0, behind = behindOf(c, el.rect, at);
-          const item = held ? heldIn(k, WORDS, box, t.rect.x - box.x, 0, []) : spare ? roomFor(k, WORDS, box, spare, []) : k;
+          const inFlow = self.flex !== null && !c.marker, held = inFlow && self.flex?.held === true && k.autoResize === "width_and_height", ends: [number, number] = inFlow && !held ? endsGiven(t, k.autoResize === "width_and_height", self.flex?.dir === "row", at) : [0, 0], behind = behindOf(c, el.rect, at);
+          const item = held ? heldIn(k, WORDS, box, t.rect.x - box.x, 0, []) : ends[0] + ends[1] ? framed(k, WORDS, box, ends, []) : k;
           if (item !== k && c.of) { texts.delete(k); texts.set((item.children ?? []).find((x) => x.text !== undefined) ?? item, c.of); }
           place(item, { ...c, rect: box }, self, true);
           kids.push(...(self.flex ? aside(behind) : behind), item);
@@ -1260,6 +1353,9 @@ export interface Candidate {
 /** The most candidates a capture offers. */
 export const MAX_CANDIDATES = 20;
 
+/** The frames that hold the room beside a text's one line as their padding, which their element has not itself: [left, right], px. */
+const ENDS = new WeakMap<TreeNodeSpec, [number, number]>();
+export const endsWritten = (n: TreeNodeSpec): [number, number] | undefined => ENDS.get(n);
 /** The boxes drawn behind words: they go with a text's words, and are no part of a structure. */
 const BEHIND = new WeakSet<TreeNodeSpec>();
 const shownIn = (n: TreeNodeSpec): TreeNodeSpec[] => (n.children || []).filter((c) => !BEHIND.has(c));

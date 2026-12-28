@@ -8,7 +8,7 @@
 // Range and the style of each part, as the page draws them now. Never looked for by their words.
 import { fadedColor } from "./color.ts";
 import { normText } from "./probe-match.ts";
-import { spacedParts, spacesOf } from "./text-spacing.ts";
+import { spacedParts, spacesOf, withHyphen } from "./text-spacing.ts";
 import type { InlineBox, WalkEl, WalkOutput, WalkRun } from "./probe-capture.ts";
 import type { PageDocument, PageWindow } from "./page-dom.ts";
 import type { MeasuredNode, TextPart, WalkCount } from "./types.ts";
@@ -100,22 +100,43 @@ export const caseOf = (transform: string): string => ({ uppercase: "upper", lowe
 
 type Part = TextPart & { path?: string };
 /** What of a text partsOf reads. */
-type Styled = Pick<WalkRun, "text" | "lines"> & Partial<Pick<WalkRun, "styles" | "space" | "marker" | "own" | "rect">>;
+type Styled = Pick<WalkRun, "text" | "lines"> & Partial<Pick<WalkRun, "styles" | "space" | "marker" | "own" | "rect" | "hyphen" | "fit">>;
 /** The room between a text's words, as measured between them where it can be (WalkSpace.seen), and how far its paragraphs start in, from where its
  *  box does. */
 export function spacingOf(run: Styled, own: Part): Pick<NonNullable<MeasuredNode["styles"]>, "spaces" | "indent"> {
   const { space, rect, text } = run, off = space?.from === undefined || !rect || run.lines <= 1 ? 0 : Math.max(0, rect.x - space.from), left = (v: number): number => Math.round(Math.max(0, v - off) * 100) / 100;
   const more = (space?.indents ?? []).flatMap(([at, by]): Array<[number, number]> => (at > 0 ? [[text.slice(0, at).split("\n").length - 1, left(by)]] : []));
-  return { spaces: space?.seen ?? spacesOf(cutParts(run, own)), indent: { px: left(space?.indent ?? space?.indents?.find(([at]) => at === 0)?.[1] ?? 0), ...(more.length ? { more } : {}), ...(run.lines <= 1 ? { oneLine: true as const } : {}) } };
+  return { spaces: space?.seen ?? onLines(spacesOf(cutParts(run, own)), run), indent: { px: left(space?.indent ?? space?.indents?.find(([at]) => at === 0)?.[1] ?? 0), ...(more.length ? { more } : {}), ...(run.lines <= 1 ? { oneLine: true as const } : {}) } };
+}
+/** …null where the page wraps: what stands there is no room between two words. */
+function onLines(spaces: Array<number | null>, run: Styled): Array<number | null> {
+  const starts = new Set((run.fit?.lines ?? []).slice(1).map(([n]) => n));
+  if (!starts.size || run.fit?.chars !== run.text.replace(/[ \t\n\r\f]+/g, "").length) return spaces;
+  let n = 0;
+  const words = run.text.trim().split(/\s+/);
+  return spaces.map((v, i) => { n += words[i]?.length ?? 0; return starts.has(n) ? null : v; });
+}
+/** The spacing after the last letter of a text, which its box on the page has, and its ink has not. */
+function lastSpacing(run: Styled, parts: readonly Part[]): number {
+  const last = parts[parts.length - 1]?.letterSpacing ?? 0, gap = run.space?.gaps?.find(([i]) => i === run.text.trimEnd().length - 1)?.[1] ?? 0;
+  return last - gap;
 }
 /** A row measured on an element that is one text, where the page draws some of it in a way its own elements do not say: a first
  *  letter or line by a rule, room between its words. The walk's parts are what the capture wrote. */
-export function asDrawnText(node: MeasuredNode, text: NonNullable<WalkEl["text"]>, path: string): void {
+export function asDrawnText(node: MeasuredNode, text: NonNullable<WalkEl["text"]>, path: string, frame: { x: number; y: number }): void {
+  const tb = node.styles?.textBox;
+  if (tb && text.drawn !== undefined && typeof tb.x === "number" && typeof tb.w === "number") {
+    // (words that do not show stood before or after these: the white space beside them is not theirs)
+    const r2 = (v: number): number => Math.round(v * 100) / 100, by = text.rect.x - frame.x - tb.x, less = tb.w - text.rect.w;
+    if (by > 0.05 || less > 0.05) { if (tb.ink) tb.ink = { x: r2(tb.ink.x + by), w: r2(tb.ink.w - less) }; tb.x = r2(tb.x + by); tb.w = r2(text.rect.w); }
+  }
+  // (a line that starts before the others: the layer is where those are)
+  if (tb && text.space?.outer && typeof tb.x === "number") tb.x = Math.round((text.space.outer.x - frame.x) * 100) / 100;
   const s = node.styles, own = s?.parts?.find((p) => p.path === path) ?? s?.parts?.[0];
   if (!s || !own) return;
   const words = text.styles ? text.styles.parts.map((p) => p.text).join("") : text.drawn ?? (typeof s.text === "string" ? s.text : s.parts?.map((p) => p.text).join("") ?? ""), run: Styled = { ...text, text: words };
   Object.assign(s, spacingOf(run, own));
-  if (!text.styles?.fonts.some((f) => f.rule || f.wordSpacing || f.opacity !== undefined) && !text.space?.gaps && !text.space?.words && !text.space?.indents) return;
+  if (!text.styles?.fonts.some((f) => f.rule || f.raised || f.wordSpacing || f.opacity !== undefined) && !text.space?.gaps && !text.space?.words && !text.space?.indents) return;
   s.parts = partsOf(run, own);
   const first = s.parts[0], um = node.unmeasured ?? {};
   if (!first) return;
@@ -128,7 +149,8 @@ export function asDrawnText(node: MeasuredNode, text: NonNullable<WalkEl["text"]
  *  MeasureItem.element). */
 export function partsOf(run: Styled, own: Part): Part[] {
   if (run.marker) return [{ ...own, text: run.text, color: run.marker.color || own.color || null, decoration: "", case: "" }];
-  return cutParts(run, own).filter((p) => p.text.trim() !== "");
+  const parts = cutParts(run, own).filter((p) => p.text.trim() !== ""), last = parts[parts.length - 1];
+  return run.hyphen && last ? [...parts.slice(0, -1), { ...last, text: withHyphen(last.text) }] : parts;
 }
 /** …its white space too, each with the room after it as letter spacing, as the capture writes it. */
 function cutParts(run: Styled, element: Part): Part[] {
@@ -143,7 +165,9 @@ function cutParts(run: Styled, element: Part): Part[] {
     const at = f.paths[0] ?? (f.face && !(f.rule && f.family === own.family) ? undefined : own.path);
     return { wordSpacing: f.wordSpacing ?? 0, ...ruled, text: p.text, color: fadedColor(f.color, f.opacity), size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, letterSpacing: f.letterSpacing, ...(f.lineHeight !== null ? { lineHeight: f.lineHeight } : {}), case: caseOf(f.transform), ...(at !== undefined ? { path: at } : {}) };
   });
-  return spacedParts(all.map((p) => ({ text: p.text, font: p })), run.space, own).map(({ text, font }) => { const { wordSpacing: _w, ...p } = { wordSpacing: 0, ...(font ?? own) }; return { ...p, text }; });
+  // (without the characters that do not show: they are the capture's)
+  const { joins: _joins, ...space } = run.space ?? {};
+  return spacedParts(all.map((p) => ({ text: p.text, font: p })), space, own).map(({ text, font }) => { const { wordSpacing: _w, ...p } = { wordSpacing: 0, ...(font ?? own) }; return { ...p, text }; });
 }
 
 /** The letters a run's box starts and ends with, each in the font it is drawn in. */
@@ -166,13 +190,14 @@ export function asRun(node: MeasuredNode, run: WalkRun, parts: Array<TextPart & 
     Object.assign(s, { [key]: v });
     delete um[key];
   };
-  set("text", /\n/.test(run.text) ? run.text : normText(run.text));
+  const text = run.hyphen ? withHyphen(run.text) : run.text;
+  set("text", /\n/.test(text) ? text : normText(text));
   // (cut off by an ellipsis: the box of what shows, which the design's own box is)
-  const x = run.rect.x - frame.x, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end) } : undefined;
+  const x = run.rect.x - frame.x, ink = bearings ? { x: r2(x + bearings.start), w: r2(run.rect.w - bearings.start - bearings.end - (run.cut === undefined ? lastSpacing(run, parts) : 0)) } : undefined;
   // (its first line's box: the characters' own height is centred in it)
   const line = first?.lineHeight, high = line === undefined ? 0 : (line - (run.rect.h - (run.lines - 1) * line)) / 2;
   const top = (run.styles?.box?.y ?? run.rect.y - high) - frame.y;
-  set("textBox", { x: r2(x), w: r2(run.rect.w), ...(top !== undefined ? { y: r2(top) } : {}), ...(ink ? { ink } : {}), ...(run.unwrapped ? { unwrapped: true } : {}),
+  set("textBox", { x: r2((run.space?.outer?.x ?? run.rect.x) - frame.x), w: r2(run.rect.w), ...(top !== undefined ? { y: r2(top) } : {}), ...(ink ? { ink } : {}), ...(run.unwrapped ? { unwrapped: true } : {}),
     ...(run.cut !== undefined ? { slack: { w: 2 * (first?.size ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) });
   if (first) { set("color", first.color); set("fontSize", first.size); set("fontWeight", first.weight); set("fontFamily", first.family); }
   const f = run.styles?.parts.find((p) => p.text.trim() !== "")?.font, font = f === undefined ? undefined : run.styles?.fonts[f];

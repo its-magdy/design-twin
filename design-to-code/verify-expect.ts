@@ -23,7 +23,7 @@ import { ifDefined } from "../bridge/src/json-util.ts";
 import { formatHex, parseCssColor } from "./color.ts";
 import { colouredRuns, drawnRuns, firstColour } from "./text-runs.ts";
 import type { DrawnRun } from "./text-runs.ts";
-import { spacesOf } from "./text-spacing.ts";
+import { JOINER, spacesOf, unjoined } from "./text-spacing.ts";
 import { getOrInit } from "./map-util.ts";
 import { EXPORT_DIR } from "../bridge/src/project-layout.ts";
 import { resolveInside } from "../bridge/src/export-reader.ts";
@@ -31,7 +31,6 @@ import {
   EXPECTATION_SCHEMA, PAD_SIDES, TEXT_BOX_HEIGHT, TOLERANCE, fontWeightOf, lineHeightPx, measuredKeysDoc, normColor, num, r2,
   ARROW,
   HANDLE,
-  SPARE_LAYER,
   WORDS,
 } from "./verify-shared.ts";
 import type { PadSide } from "./verify-shared.ts";
@@ -1006,9 +1005,20 @@ function hiddenNode(bx: ExpectBuild, n: IrNode, c: WalkContext): void {
   if (n.type === "INSTANCE" && n.mainComponent) hidden.instancesSkipped++;
   for (const r of Array.isArray(n.reactions) ? n.reactions : []) hidden.interactionsSkipped += actionsOf(r).length;
 }
+const without = <T extends object, K extends keyof T>(o: T, k: K): Omit<T, K> => { const { [k]: _k, ...rest } = o; return rest; };
+/** A TEXT without the characters a capture puts in it that do not show (WORD JOINER, for the room before a line's first letter): no page has
+ *  them, and a build of the design needs none. */
+function withoutJoiners(n: IrNode): IrNode {
+  if (n.type !== "TEXT" || typeof n.text !== "string" || !n.text.includes(JOINER)) return n;
+  const runs = Array.isArray(n.runs) ? n.runs.map((r) => (typeof r.text === "string" ? { ...r, text: unjoined(r.text) } : r)).filter((r) => r.text !== "") : undefined;
+  // (the font of its first characters is the layer's own)
+  const first = runs?.[0], font = first && n.runs?.[0]?.text !== undefined && unjoined(n.runs[0].text) === "" && n.font ? { font: { ...without(n.font, "letterSpacing"), ...first.font } } : {};
+  return { ...n, ...font, text: unjoined(n.text), ...(typeof n.name === "string" ? { name: unjoined(n.name) } : {}), ...(runs ? { runs } : {}) };
+}
 /** a visible node: its spec row (when it carries a checkable value), the values excluded by method, its instance row
  *  and its designed interactions */
-function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): void {
+function visibleNode(bx: ExpectBuild, w: RootWalk, read: IrNode, c: WalkContext): void {
+  const n = withoutJoiners(read);
   const { stateOf, chainOf, fixedNodes, unseenNodes } = w;
   const inherited = c.parent ? stateOf.get(c.parent) : undefined;
   // Every ancestor of a visible node is visible (hidden is inherited), so this is the visible chain,
@@ -1023,8 +1033,8 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
     return;
   }
-  // (the frame a capture puts round words, and the empty layer in it, are the capture's own, with nothing to show: the words are compared)
-  if (bx.capture && n.type === "FRAME" && !n.fills?.length && !n.strokes && !n.clip && (n.name === WORDS || (n.name === SPARE_LAYER && !n.children?.length))) return;
+  // (the frame a capture puts round words is the capture's own, with nothing to show: the words are compared)
+  if (bx.capture && n.type === "FRAME" && !n.fills?.length && !n.strokes && !n.clip && n.name === WORDS) return;
   // a layer inside an instance is its component's: the page has the instance's element, not one for each of its layers. Its
   // words are looked for there, the rest is not compared
   if (bx.capture && n.type !== "TEXT" && n.id?.includes(";")) {

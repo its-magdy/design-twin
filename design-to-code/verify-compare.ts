@@ -27,6 +27,7 @@ import type {
   VerifyRootFrame, VerifySpec, VerifyVerdict,
   Fader, Fades, MeasuredControl, MeasuredWrapper, TextPart, VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
+import { unjoined } from "./text-spacing.ts";
 import { getOrInit } from "./map-util.ts";
 import {
   ASSET_IDENTITY, CHECK_ORDER, EXPECTATION_SCHEMA, PAD_SIDES, PROPERTIES, REPORT_SCHEMA, RULES, STYLE_KEYS, TEXT_BOX_HEIGHT, TOLERANCE, cssPx, fourSides, normColor, normFamily, num, oneStepColour, pctText, r2, wrappersOf
@@ -298,6 +299,8 @@ function gapWidthWhy(want: string, have: string): string {
  *  build whose transform is unknown (a hand-written probe reports none) passes with EITHER the stored or the rendered
  *  design string — it may have typed either one. `norm` is the caller's own normalisation. */
 function renderedText(stored: string, textCase: VerifySpec["textCase"], built: string, transform: unknown, norm: (t: string) => string): { want: string; have: string; same: boolean; transform: string | null } {
+  // (a character that does not show and takes no room, on the page: the design's are left out already)
+  built = unjoined(built);
   const designed = applyFigmaCase(stored, textCase);
   const tt = typeof transform === "string" ? transform : null;
   const shown = tt !== null ? applyCssTransform(built, tt) : null;
@@ -1683,7 +1686,7 @@ function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sam
   const { spec, got } = n, have = got.parts;
   const notSeen = (why: string): void => { if (want.length > 1 || want.some((p) => p.italic || p.decoration)) cx.gap(spec, "text styles", why); };
   if (!Array.isArray(have)) return notSeen("the styles of this text's parts were not read on the page \u2014 check them by eye");
-  const letters = (parts: readonly TextPart[]): Array<{ ch: string; i: number }> => parts.flatMap((p, i) => Array.from(p.text.replace(/\s+/g, "").toLowerCase()).map((ch) => ({ ch, i })));
+  const letters = (parts: readonly TextPart[]): Array<{ ch: string; i: number }> => parts.flatMap((p, i) => Array.from(unjoined(p.text).replace(/\s+/g, "").toLowerCase()).map((ch) => ({ ch, i })));
   const a = letters(want), b = letters(have);
   if (a.length !== b.length || a.some((x, i) => x.ch !== b[i]?.ch)) {
     if (sameWords) notSeen("this text's words could not be laid on the page's, so the styles of its parts are not compared \u2014 check them by eye");
@@ -1722,7 +1725,9 @@ function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sam
     }
     if (!signs && (!first || want.length > 1)) one("font-weight", w.weight, h.weight, w.weight === h.weight, "medium");
     if (!first) {
-      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs((w.letterSpacing ?? 0) - (h.letterSpacing ?? 0)) <= TOLERANCE.letterSpacing, "medium");
+      // (a line that fills its box is up to a pixel narrower at the - or / before it)
+      const spacing = (w.letterSpacing ?? 0) - (h.letterSpacing ?? 0);
+      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs(spacing) <= TOLERANCE.letterSpacing || (/^[-\u2010\u2013/]$/.test(w.text) && spacing < 0 && spacing >= -1.05), "medium");
       if (h.lineHeight !== undefined) one("line-height", w.lineHeight, h.lineHeight, Math.abs((w.lineHeight ?? 0) - h.lineHeight) <= TOLERANCE.lineHeight, "medium");
       one("text case", w.case ?? "", h.case ?? "", (w.case ?? "") === (h.case ?? ""), "medium");
     }
@@ -1738,11 +1743,14 @@ function compareSpaces(cx: CompareCtx, n: NodeCtx): void {
   const { spec, got } = n, want = spec.spaces, have = got.spaces, words = String(spec.text ?? "").trim().split(/\s+/);
   if (want && Array.isArray(have) && want.length === have.length) {
     let told = 0;
+    // (a line that fills its box is up to a pixel narrower in the file, at one space, so that it fits: one for each line break at most)
+    let fitted = String(spec.text ?? "").split("\n").length;
     want.forEach((w, i) => {
       const h = have[i];
       if (w === null || !num(h)) return;
       cx.fieldsChecked++;
       const off = Math.abs(w - h);
+      if (off > SPACE_TOLERANCE && w < h && off <= 1.05 && fitted-- > 0) return;
       if (off > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off) }, { unit: "px", note: "px more than the font's own space, as measured between the words", ...matchedByOf(n) });
     });
   }

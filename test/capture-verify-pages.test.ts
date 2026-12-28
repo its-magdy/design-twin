@@ -45,7 +45,7 @@ const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75,
   // (wrapped by a float: the widest line, less its side bearings)
   "Words that go on over": 215, "then below it": 293, "$12 /month": 111,
   // (in boxes wider than their words)
-  "Long words that": 183, "In a row": 58.5, "Cell\nlines": 31.5, "Other": 38.5, "More": 36 };
+  "Long words that": 183, "In a row": 58.5, "Cell\nlines": 31.5, "Other": 38.5, "More": 36, "Topmost": 64.5, "Newest": 51.5, "Terms": 118.5 };
 interface Case { body: string; css?: string; root?: string; script?: string; head?: string }
 const cases: Record<string, Case> = {
   styled: { body: `<p>49 <span style="color:#6b7280;font-size:14px">per month</span></p><p><b>Bold</b> starts this one</p><p>This one ends <b>bold</b></p><p><i>All</i> <b>styled</b></p><p>Outer <span>inner <b>deep <i>deeper</i></b></span></p><p><u>Partly</u> underlined <s>struck</s></p><p style="text-transform:uppercase">Upper <b>and bold</b></p><p style="font-weight:600">Semi bold</p><p>Run <code style="font:14px/20px 'Courier New'">bun install</code> first</p><p style="line-height:1.5"><small>Small first</small> then normal</p>` },
@@ -87,6 +87,9 @@ const cases: Record<string, Case> = {
     body: `<p>Then <code>bun start</code> and <kbd>Esc</kbd></p><p style="width:200px">Long words <mark>that a marker went over, on more lines than one of</mark> these</p><div>Beside <mark>marked</mark><div style="background:#f3f4f6;padding:8px">The block</div></div><div style="display:flex;gap:8px"><p style="flex:1">In a <mark>row</mark></p><span>End</span></div><p>Faded <span style="background:linear-gradient(#dbeafe,#ffffff)">not one colour</span></p>` },
   // words that run the other way, the ends of a centred line, lines after a break, see-through words, columns
   ends: { css: ".k{background:#dbeafe;padding:2px 8px}", body: `<p>The word <b>\u05de\u05d9\u05dc\u05d9\u05dd</b> means <i style="padding:0 6px">\u05de\u05d9\u05dc\u05d9\u05dd</i> words</p><p dir="rtl"><span>\u05de\u05d9\u05dc\u05d9\u05dd</span></p><p style="text-align:center"><span class="k">New plan</span></p><p>Name<br><span style="margin-left:20px">set in</span><br><b class="k">padded</b></p><p>Words <span style="opacity:.5">half seen</span> here</p><div style="columns:2;column-gap:20px;width:300px">Columned words that go on over more lines than one of the two has room for, and on into the next one</div><p style="width:160px"><mark style="padding:0 6px;-webkit-box-decoration-break:clone;box-decoration-break:clone;color:inherit">Marked words on each line, all of them</mark></p>` },
+  // what a character that does not show, a frame's padding or a letter's spacing says of a line's ends; one see-through element round all of a text
+  sides: { css: "p{margin:0 0 8px}.k{background:#dbeafe;padding:2px 8px}", body: `<p style="width:200px">Some words before it, <mark style="padding:0 6px">highlighted parts</mark> that go on after it</p><div style="display:flex;flex-direction:column;width:240px;text-align:right"><b>Topmost</b><p><span class="k">Newest</span></p></div>` +
+    `<p><span style="opacity:.6">All of it is faded</span></p><p><span style="visibility:hidden">Not</span> shown at first</p><p style="width:120px;hyphens:manual">Some extra&shy;ordinary words</p><p style="text-align:center"><a href="#a" style="padding:0 12px">Terms</a><a href="#b" style="padding:0 12px">Privacy</a></p>` },
   // text that just fills its box, its row or its cell: in a frame of its item's size
   tight: { css: "p{margin:0}.t{width:min-content}.r{display:flex;flex-wrap:wrap;gap:8px;width:max-content}", body: `<div class="t" style="display:flex;flex-direction:column;gap:8px"><p>Paragraphs so incomprehensible that go on</p><p style="text-align:center">Centred so incomprehensible that go on</p></div><div class="r"><span>First one</span><span>Second one</span><b>Last one</b></div><div style="display:grid;grid-template-columns:repeat(2,max-content);gap:8px;width:max-content"><span>Cell<br>lines</span><span>Wider cell</span><span>Other</span><span>More</span></div><div class="t" style="display:flex;gap:8px;text-align:right">${ICON}Anonymous words</div>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
@@ -99,6 +102,8 @@ const pages: Record<string, string> = Object.fromEntries(Object.entries(cases).m
 const now = (name: string, a: string, b: string): string => { const t = pages[name] ?? ""; if (!t.includes(a)) throw new Error(`no '${a}' in ${name}`); return t.replace(a, b); };
 pages["divided-now"] = now("divided", "Words beside a block", "Other words <i>here</i>");
 pages["chips-now"] = now("chips", "background:#f3f4f6;padding:2px", "background:#bbf7d0;padding:2px");
+pages["sides-now"] = now("sides", "opacity:.6", "opacity:.9");
+pages["sides-less"] = now("sides", 'class="k">Newest', 'style="background:#dbeafe">Newest');
 pages["divided-less"] = now("divided", "and <b>words</b> after it", "");
 pages["reveal-never"] = now("reveal", "classList.add('on')", "classList.add('off')");
 pages["swap-other"] = now("swap", "Loaded now", "Loaded wrong");
@@ -155,7 +160,7 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
       const ink = Object.entries(INK).find(([k]) => text.startsWith(k))?.[1];
       // (one line: with the room its spacing gives its words)
       const room = text.startsWith("Run bun") ? (s.runs ?? []).reduce((n, r) => n + (r.font?.letterSpacing?.value ?? 0) * r.text.length, 0) : 0;
-      if (ink !== undefined && out.box) out.renderBox = { ...(text === "New plan" ? { x: 24 + (600 - ink - (s.runs?.at(-1)?.font?.letterSpacing?.value ?? 0)) / 2, y: 0 } : at ? { x: text.startsWith(HEB) ? at.x + (s.box?.w ?? 0) - ink : at.x + 1, y: at.y } : {}), w: ink + room, h: 12 } as NonNullable<IrNode["renderBox"]>;
+      if (ink !== undefined && out.box) out.renderBox = { ...(text === "New plan" || text.startsWith("Terms") ? { x: 24 + (600 - ink - (s.runs?.at(-1)?.font?.letterSpacing?.value ?? 0)) / 2, y: 0 } : at ? { x: text.startsWith(HEB) ? at.x + (s.box?.w ?? 0) - ink : at.x + 1, y: at.y } : {}), w: ink + room, h: 12 } as NonNullable<IrNode["renderBox"]>;
       if (out.font?.color) out.fills = [{ type: "solid", color: out.font.color }];
     }
     const kids = (s.children ?? []).map((c) => node(c, at && typeof c.x === "number" && typeof c.y === "number" ? { x: at.x + c.x, y: at.y + c.y } : null));
@@ -303,6 +308,10 @@ async function e2e(): Promise<void> {
     ["a centred word with room after it alone", "ends", "ends", (a) => { const n = text(a, "New plan"); if (n.renderBox) n.renderBox.x = (n.renderBox.x ?? NaN) - 4; }, /^x /, "New plan"],
     ["the indent of a line after a break lost", "ends", "ends", (a) => { const n = starts(a, "Name\nset"); for (const r of n.runs ?? []) delete r.paragraphIndent; }, /^indent after line break 1$/],
     ["see-through words in their full colour", "ends", "ends", (a) => { runOf(text(a, "Words half seen here"), "half seen").color = "#111827"; }, /^color of 'half seen'/, "Words half seen here"],
+    ["words the page makes more see-through round all of a text", "sides", "sides-now", undefined, /^color/, "All of it is faded"],
+    ["the padding that keeps a word off the edge, gone from the page", "sides", "sides-less", undefined, /^(x |padding|width|x$)/],
+    ["a character that does not show, its room gone", "sides", "sides", (a) => { const n = starts(a, "Some words before"); if (n.runs) n.runs = n.runs.filter((r) => r.text !== "\u2060"); n.text = (n.text ?? "").replace("\u2060", ""); if (n.renderBox) n.renderBox.w -= 12; }, /^width/],
+    ["a hyphen the page draws, gone", "sides", "sides", (a) => { const n = a.find((x) => x.text?.endsWith("-")); if (n) n.text = (n.text ?? "").slice(0, -1); }, /^text$/],
     ["a text that fills its item, of other words", "tight", "tight", (a) => { text(a, "Second one").text = "Second two"; }, /^text$/, "Second two"],
     ["…its item too wide", "tight", "tight", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "Second one")); if (n?.box) n.box.w += 12; }, /^width$/],
     ["…on more lines than the page has", "tight", "tight", (a) => { const n = a.find((x) => x.children?.some((c) => c.text?.startsWith("Paragraphs"))); if (n?.box) n.box.h += 24; }, /^height$/],

@@ -154,6 +154,7 @@ export const TEXT_CASES: ReadonlyArray<readonly [string, string]> = [
   ["full: in a column, centred", `<div style="display:flex;flex-direction:column;gap:6px;width:min-content;text-align:center">${p("", FULL)}${p("", "Below it")}</div>`],
   ["full: in a column, at the right", `<div style="display:flex;flex-direction:column;gap:6px;width:min-content;text-align:right">${p("", FULL)}${p("", "Below it")}</div>`],
   ["full: in a column, justified", `<div style="display:flex;flex-direction:column;gap:6px;width:min-content;text-align:justify">${p("", FULL)}${p("", "Below it")}</div>`],
+  ["full: in a column, after a line that is nearly as long", `<div style="display:flex;flex-direction:column;gap:6px;width:min-content">${p("", "Words incomprehensibly incomprehensible at once")}${p("", "Below it")}</div>`],
   ["full: in a row", `<div style="display:flex;gap:6px;width:min-content">${p("", FULL)}${p("", "Beside it")}</div>`],
   ["full: grows in a row", `<div style="display:flex;gap:6px;width:min-content"><b>Label</b><i>more</i>${p("flex:1", FULL)}</div>`],
   ["full: in a growing column", `<div style="display:flex;gap:6px;width:min-content"><b>Label</b><i>more</i><div style="flex:1;background:#eef2ff">${p("", FULL)}${p("", "Below")}</div></div>`],
@@ -211,6 +212,21 @@ export const MORE_CASES: ReadonlyArray<readonly [string, string]> = [
   ["padding on every line, in a text", p("width:160px", `So <mark style="padding:0 6px;-webkit-box-decoration-break:clone;box-decoration-break:clone">words that a marker goes over, line</mark> by line`)],
   ["columns", `<div style="columns:2;width:300px;column-gap:16px">${LONG}</div>`],
   ["columns, a paragraph over both", `<div style="columns:2;width:300px;column-gap:16px"><p style="margin:0 0 6px">Short ones</p><p style="margin:0">${LONG} ${code("code")}</p></div>`],
+  // ---- both ends of lines read from the right, bullets inside, items one line fills
+  ["right-to-left lines, the first with padding", p("direction:rtl", `${pill(HEB1)}<br>${HEB}`)],
+  ["right-to-left lines, the last with padding", p("direction:rtl", `${HEB}<br>${pill(HEB1)}`)],
+  ["right-to-left lines with padding, centred", p("direction:rtl;text-align:center", `${pill(HEB1, "padding:2px 14px 2px 4px")}<br>${HEB}`)],
+  ["right-to-left words at the right of a page that is not", p("text-align:right", `${HEB}<br>${pill(HEB1)}`)],
+  ["right-to-left text, padding at a line's start", p(`${W}direction:rtl`, `${HEB.repeat(2)}<b style="padding:0 12px">${HEB}</b>${HEB}`)],
+  ["two padded names in right-to-left text", p("direction:rtl", `${HEB}<b style="padding:0 8px">Google</b> <b style="padding:0 3px">Docs</b> ${HEB}`)],
+  ["a list with its bullets inside, centred", `<ul style="list-style-position:inside;margin:0;padding:0;${W}text-align:center"><li>${LONG.slice(0, 60)}</li><li>${SHORT}</li></ul>`],
+  ["a list with its bullets inside, right to left", `<ul style="direction:rtl;list-style-position:inside;margin:0;padding:0;${W}"><li>${HEB.repeat(2)}</li><li>${HEB1}</li></ul>`],
+  ["items with their bullets inside, in a row", `<ul style="display:flex;gap:10px;list-style-position:inside;margin:0;padding:0"><li>Two words</li><li>Home</li></ul>`],
+  ["an indented item in a row", `<div style="display:flex;gap:8px"><p style="margin:0;text-indent:20px">Two words</p><b>Next</b></div>`],
+  ["letter spacing, centred and at the right", `<div style="${W}letter-spacing:4px">${p("text-align:center", "Total")}${p("text-align:right", "Total")}${p("text-align:center", "Total of all of these here")}</div>`],
+  ["letter spacing, labels in a row", `<div style="display:flex;gap:8px;letter-spacing:3px"><span>One</span><span>Two</span></div>`],
+  ["code whose end keeps it off the line above", p("width:120px", `See ${code("a very long code here")} ok`)],
+  ["a margin to the left at a line's start", `<div style="padding-left:20px">${p("", `Name<br><b style="margin-left:-10px">two</b> b`)}</div>`],
 ];
 
 export const COLUMNS = 4, CELL_W = 360, CELL_H = 230, SHEET_W = 1500;

@@ -2494,7 +2494,6 @@ var toleranceOf = (label) => SHAPES.find(({ s }) => labelsOf(s).includes(label))
 var ARROW = "arrow";
 var HANDLE = "resize handle";
 var WORDS = "words";
-var SPARE_LAYER = "spare";
 var wrappersOf = (e) => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w) => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
 var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
@@ -5815,6 +5814,103 @@ var CLONE_RULES = {
   alignSelf: NODE_RULES.alignSelf
 };
 
+// bridge/src/patch-spec.ts
+var bool = (v) => typeof v === "boolean" ? null : "must be true or false";
+var PATCH_LAYOUT_RULES = {
+  ...LAYOUT_RULES,
+  width: refuse("set the size with `box`"),
+  height: refuse("set the size with `box`"),
+  flexWrap: oneOf("wrap", "nowrap"),
+  alignContent: oneOf("space-between", "auto"),
+  reverseZ: bool
+};
+var PATCH_STROKE_RULES = {
+  colors: (v) => Array.isArray(v) ? (() => {
+    for (const [i, c] of v.entries()) {
+      const bad = hex(c);
+      if (bad !== null) return "[" + i + "] " + bad;
+    }
+    return null;
+  })() : "must be a list of hex colours ([] removes the strokes)",
+  weight: nonNeg,
+  weights: objOf(SIDES),
+  align: oneOf("inside", "outside", "center"),
+  paints: refuse("only solid stroke `colors` can be written yet")
+};
+var tokenValue = (v) => v === null ? null : ref(v);
+var tokenList = (v) => v === null ? null : typeof v === "string" ? ref(v) : Array.isArray(v) && v.length > 0 ? (() => {
+  for (const [i, x] of v.entries()) {
+    const bad = ref(x);
+    if (bad !== null) return "[" + i + "] " + bad;
+  }
+  return null;
+})() : "must be a variable's name, key or id, a non-empty list of them, or null to unbind";
+var PATCH_TOKEN_RULES = {
+  ...Object.fromEntries(NUMBER_TOKEN_FIELDS.map((k) => [k, tokenValue])),
+  fills: tokenList,
+  strokes: tokenList,
+  characters: refuse("a text's content cannot be bound to a variable yet; give `text`"),
+  visible: refuse("visibility cannot be bound to a variable yet; give `hidden`"),
+  cornerRadius: refuse("bind each corner: topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius")
+};
+var BOX_RULES3 = {
+  w: size,
+  h: size,
+  x: refuse("a patch does not move a node; `move` changes its parent"),
+  y: refuse("a patch does not move a node; `move` changes its parent")
+};
+var PATCH_FIELDS = {
+  props: propsCheck,
+  name: str2,
+  hidden: bool,
+  opacity: unit,
+  layout: objOf(PATCH_LAYOUT_RULES),
+  box: (v) => {
+    if (!isObj2(v)) return "must be an object {w, h}";
+    const bad = objOf(BOX_RULES3)(v);
+    return bad !== null ? bad : v.w === void 0 && v.h === void 0 ? "needs `w`, `h` or both" : null;
+  },
+  widthMode: oneOf("fill", "hug", "fixed"),
+  heightMode: oneOf("fill", "hug", "fixed"),
+  radius: NODE_RULES.radius,
+  fills: fillsCheck,
+  strokes: (v) => {
+    if (!isObj2(v)) return "must be an object";
+    const bad = objOf(PATCH_STROKE_RULES)(v);
+    return bad !== null ? bad : Object.keys(v).every((k) => v[k] === void 0) ? "is empty" : null;
+  },
+  effects: effectsCheck,
+  styles: objOf(STYLE_RULES),
+  text: str2,
+  runs: NODE_RULES.runs,
+  autoResize: oneOf("width_and_height", "height", "truncate", "none"),
+  tokens: objOf(PATCH_TOKEN_RULES)
+};
+var PATCH_FIELD_NAMES = Object.keys(PATCH_FIELDS);
+
+// design-to-code/text-spacing.ts
+var r22 = (n) => Math.round(n * 100) / 100;
+var JOINER = "\u2060";
+var unjoined = (text) => text.includes(JOINER) ? text.replaceAll(JOINER, "") : text;
+function spacesOf(parts) {
+  const out = [];
+  let sum = 0, n = 0, broken = false, any = false;
+  for (const p of parts) for (const ch of unjoined(p.text).split("")) {
+    if (/\s/.test(ch)) {
+      sum += p.letterSpacing ?? 0;
+      n++;
+      broken ||= ch === "\n";
+      continue;
+    }
+    if (any && n) out.push(broken ? null : r22(sum));
+    any = true;
+    sum = p.letterSpacing ?? 0;
+    n = 0;
+    broken = false;
+  }
+  return out;
+}
+
 // design-to-code/capture-verify.ts
 function measuredAsDrawn(nodes, rows) {
   const byId = new Map(rows.map((r) => [r.nodeId, r]));
@@ -6290,27 +6386,6 @@ function colouredRuns(n) {
 function firstColour(n) {
   const first = drawnRuns(n)[0];
   return (first ? first.font : n.font)?.color;
-}
-
-// design-to-code/text-spacing.ts
-var r22 = (n) => Math.round(n * 100) / 100;
-function spacesOf(parts) {
-  const out = [];
-  let sum = 0, n = 0, broken = false, any = false;
-  for (const p of parts) for (const ch of p.text.split("")) {
-    if (/\s/.test(ch)) {
-      sum += p.letterSpacing ?? 0;
-      n++;
-      broken ||= ch === "\n";
-      continue;
-    }
-    if (any && n) out.push(broken ? null : r22(sum));
-    any = true;
-    sum = p.letterSpacing ?? 0;
-    n = 0;
-    broken = false;
-  }
-  return out;
 }
 
 // design-to-code/verify-expect.ts
@@ -7055,7 +7130,18 @@ function hiddenNode(bx, n, c) {
   if (n.type === "INSTANCE" && n.mainComponent) hidden.instancesSkipped++;
   for (const r of Array.isArray(n.reactions) ? n.reactions : []) hidden.interactionsSkipped += actionsOf(r).length;
 }
-function visibleNode(bx, w, n, c) {
+var without = (o, k) => {
+  const { [k]: _k, ...rest } = o;
+  return rest;
+};
+function withoutJoiners(n) {
+  if (n.type !== "TEXT" || typeof n.text !== "string" || !n.text.includes(JOINER)) return n;
+  const runs = Array.isArray(n.runs) ? n.runs.map((r) => typeof r.text === "string" ? { ...r, text: unjoined(r.text) } : r).filter((r) => r.text !== "") : void 0;
+  const first = runs?.[0], font = first && n.runs?.[0]?.text !== void 0 && unjoined(n.runs[0].text) === "" && n.font ? { font: { ...without(n.font, "letterSpacing"), ...first.font } } : {};
+  return { ...n, ...font, text: unjoined(n.text), ...typeof n.name === "string" ? { name: unjoined(n.name) } : {}, ...runs ? { runs } : {} };
+}
+function visibleNode(bx, w, read2, c) {
+  const n = withoutJoiners(read2);
   const { stateOf, chainOf, fixedNodes, unseenNodes } = w;
   const inherited = c.parent ? stateOf.get(c.parent) : void 0;
   const ancestorIds = c.parent ? chainOf.get(c.parent) ?? [] : [];
@@ -7067,7 +7153,7 @@ function visibleNode(bx, w, n, c) {
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
     return;
   }
-  if (bx.capture && n.type === "FRAME" && !n.fills?.length && !n.strokes && !n.clip && (n.name === WORDS || n.name === SPARE_LAYER && !n.children?.length)) return;
+  if (bx.capture && n.type === "FRAME" && !n.fills?.length && !n.strokes && !n.clip && n.name === WORDS) return;
   if (bx.capture && n.type !== "TEXT" && n.id?.includes(";")) {
     bx.notComparable.push({ nodeId: n.id, name: n.name, field: "layer inside an instance", value: null, why: "its component's own layer, no element of the page: not compared \u2014 check it by eye" });
     return;
@@ -7620,6 +7706,7 @@ function gapWidthWhy(want, have) {
   return `differs only in the width of a gap: the design's is ${wide(wg[k])} and the build's ${wide(hg[k])} \u2014 HTML collapses ordinary spaces and tabs to one space but keeps every non-breaking space (&nbsp;, U+00A0), so the two render at different widths; make the gaps match`;
 }
 function renderedText(stored, textCase, built, transform, norm) {
+  built = unjoined(built);
   const designed = applyFigmaCase(stored, textCase);
   const tt = typeof transform === "string" ? transform : null;
   const shown = tt !== null ? applyCssTransform(built, tt) : null;
@@ -8894,7 +8981,7 @@ function compareParts(cx, n, want, sameWords) {
     if (want.length > 1 || want.some((p) => p.italic || p.decoration)) cx.gap(spec, "text styles", why);
   };
   if (!Array.isArray(have)) return notSeen("the styles of this text's parts were not read on the page \u2014 check them by eye");
-  const letters = (parts) => parts.flatMap((p, i) => Array.from(p.text.replace(/\s+/g, "").toLowerCase()).map((ch) => ({ ch, i })));
+  const letters = (parts) => parts.flatMap((p, i) => Array.from(unjoined(p.text).replace(/\s+/g, "").toLowerCase()).map((ch) => ({ ch, i })));
   const a = letters(want), b = letters(have);
   if (a.length !== b.length || a.some((x, i) => x.ch !== b[i]?.ch)) {
     if (sameWords) notSeen("this text's words could not be laid on the page's, so the styles of its parts are not compared \u2014 check them by eye");
@@ -8929,7 +9016,8 @@ function compareParts(cx, n, want, sameWords) {
     }
     if (!signs && (!first || want.length > 1)) one("font-weight", w.weight, h.weight, w.weight === h.weight, "medium");
     if (!first) {
-      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs((w.letterSpacing ?? 0) - (h.letterSpacing ?? 0)) <= TOLERANCE.letterSpacing, "medium");
+      const spacing = (w.letterSpacing ?? 0) - (h.letterSpacing ?? 0);
+      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs(spacing) <= TOLERANCE.letterSpacing || /^[-\u2010\u2013/]$/.test(w.text) && spacing < 0 && spacing >= -1.05, "medium");
       if (h.lineHeight !== void 0) one("line-height", w.lineHeight, h.lineHeight, Math.abs((w.lineHeight ?? 0) - h.lineHeight) <= TOLERANCE.lineHeight, "medium");
       one("text case", w.case ?? "", h.case ?? "", (w.case ?? "") === (h.case ?? ""), "medium");
     }
@@ -8943,11 +9031,13 @@ function compareSpaces(cx, n) {
   const { spec, got } = n, want = spec.spaces, have = got.spaces, words = String(spec.text ?? "").trim().split(/\s+/);
   if (want && Array.isArray(have) && want.length === have.length) {
     let told = 0;
+    let fitted = String(spec.text ?? "").split("\n").length;
     want.forEach((w, i) => {
       const h = have[i];
       if (w === null || !num(h)) return;
       cx.fieldsChecked++;
       const off = Math.abs(w - h);
+      if (off > SPACE_TOLERANCE && w < h && off <= 1.05 && fitted-- > 0) return;
       if (off > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off) }, { unit: "px", note: "px more than the font's own space, as measured between the words", ...matchedByOf(n) });
     });
   }
