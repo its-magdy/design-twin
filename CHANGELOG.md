@@ -65,6 +65,18 @@ list of merged PRs.
   overrides of its own keeps them there; that part needs a browser with `@scope` (Chrome 118, Safari 17.4, Firefox 146),
   and an older one shows such an alias as before. When two collections share a default mode's name, a warning says which
   attribute goes back to it. Run `tokens` again to get the fix.
+- No answer of the MCP server fills the conversation any more, however large the file is. `design_get_component`, a
+  `seedTokens` dry run, the page, layer, library and selection lists, a write's reply and long errors could each be more
+  than 350,000 characters. One that is too long is now shortened: it is still valid JSON, says how much each list is
+  missing, and names a file in `design/export/replies/` with the whole answer. `design_get_component` names the
+  component's own file. Exports were written to disk already, and what the CLI prints on stdout is still whole.
+- An unknown or ambiguous page name lists at most 40 pages, the likeliest first, and says how to list them all. The note
+  about many layers of one name gives the first 20 ids. `dtwin` prints the first 50 hygiene lines or listing warnings and
+  says where the rest are. Update the Figma plugin for the first two.
+- The log of `dtwin serve` and of the MCP server no longer repeats itself. Opening another page wrote the same
+  "identified" line again, with the update note of an out-of-date plugin, and a window with a wrong token was named every
+  30 seconds for as long as it was open. A line is written again only when what it says has changed, or when that window
+  was away. A reconnect, another file, a rename and another plugin version are still written.
 - In `tokens.css` and `theme.css`, a section in a brand mode that does not override a variable no longer keeps the
   override of a brand section around it. It has the value it inherits from the parent collection, in the mode that
   collection is in there. When the parent has modes too, this needs a browser with `@scope`, and an older one shows the

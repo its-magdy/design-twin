@@ -143,6 +143,9 @@ void (async () => {
     const early = proc("one-shot");
     const kind = await early.h.upstream().then((u) => u.kind, (e: unknown) => String(e));
     check(`…but with a bridge up on another port a command uses that one, before any file is on it (got ${kind})`, kind === "daemon");
+    const asks = proc("session");
+    for (let i = 0; i < 3; i++) await asks.h.upstream();
+    check("…a session says so once, not on every call", asks.logs.filter((l) => l.includes("using the bridge on port 8788")).length === 1);
     await open(8788, "Beta").opened;
     check("…and every command and session works through it", await fileOf(proc("one-shot")) === "Beta" && await fileOf(proc("session")) === "Beta");
   }

@@ -25,6 +25,7 @@ import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
 import { createPendingRequests } from "./pending-requests.ts";
 import { createRefusalLog } from "./refusal-log.ts";
+import { onceLog } from "./once-log.ts";
 import { TIMEOUTS, HEARTBEAT_MS, NAMED_CLIENT_WAIT_MS, SETTLE_MS, MAX_TIMER_MS, IDENTIFY_GRACE_MS } from "./timeouts.ts";
 // The ONLY ports the plugin can reach (its manifest's allowedDomains) — shared with doctor.ts.
 import { ALLOWED_PORTS } from "./ports.ts";
@@ -79,7 +80,7 @@ function safeEqual(a: string, b: string): boolean {
 //  1. DIAGNOSIS. The plugin caches its token in figma.clientStorage and retries on its own, so a token
 //     that does not match any more (usually: someone ran --rotate-token and didn't re-paste) becomes a
 //     silent reconnect loop. The bridge is the only side that can see WHY, so it says so —
-//     at most once per 30 s for each reason, not sixty times a minute (refusal-log.ts).
+//     once for each reason, not sixty times a minute (refusal-log.ts).
 //  2. THROTTLE. Nothing here is a serious brute-force defence (the token is 192 bits; a local
 //     attacker guessing it is not the threat model — see the Origin note above). It exists so a
 //     runaway client can't spin the handshake path, and so the log stays readable.
@@ -768,6 +769,8 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   const unauthed = new Set<BridgeSocket>();
   // An older plugin's handshake is said once per bridge, not on every reconnect of the same plugin.
   let legacyNoted = false;
+  // What the bridge has said about each connection and each file's plugin.
+  const said = onceLog((line) => { console.error("[bridge] " + line); });
   function noteLegacy(what: string, until: string): void {
     if (legacyNoted) return;
     legacyNoted = true;
@@ -899,17 +902,23 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     // feeds nothing (it already counted as life above).
     // A request's OWN `start` (named by id — an id-less one could be anyone's) re-arms its budget (pending-requests.ts BUDGET).
     if (msg.type === "progress") return pending.progress(connId, msg.requestId, msg.tick, msg.tick.phase === "start");
-    // Unsolicited identity announcement, sent by the plugin UI on connect, on every reconnect AND when the file is renamed.
+    // Unsolicited identity announcement, sent by the plugin UI on connect, on every reconnect, when the file is renamed,
+    // and when another page is opened or the open one is renamed.
     // Re-announcing is the whole point: identity is DERIVED from the environment each time rather
     // than issued by us and replayed, so a plugin that Figma tore down and re-ran comes back
     // correctly labelled without any resumable-session machinery. A `hello` carries no request id,
     // so it can never be confused with a reply.
+    // The log gets a line when it says something new (#487): the page is not in it (`dtwin list clients` has it), so
+    // walking through the pages writes nothing. The update note is about the file's plugin, not the connection: one
+    // line, until that plugin is another version.
     if (msg.type === "hello") {
       registry.identify(entry, msg);
-      const stalenessNote = pluginStalenessNote(entry.pluginVersion);
-      console.error(`[bridge] ${connId} identified: ${JSON.stringify(entry.file || "(unnamed file)")}` +
+      const file = JSON.stringify(entry.file || "(unnamed file)");
+      said.say(connId, `${connId} identified: ${file}` +
         (entry.fileKey ? ` [fileKey ${entry.fileKey}]` : " [no fileKey — private-plugin API not in effect]") +
-        ` [plugin v${entry.pluginVersion || "unknown"}]` + (stalenessNote ? ` — ${stalenessNote}` : ""));
+        ` [plugin v${entry.pluginVersion || "unknown"}]`);
+      const note = pluginStalenessNote(entry.pluginVersion), about = `update ${entry.fileKey || file}`;
+      if (note) said.say(about, `${file}: ${note}`); else said.over(about);
       return;
     }
     // Settled only by the connection it was SENT to (pending-requests.ts REPLY); its shape is checked in dispatch.
@@ -929,6 +938,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     // would do the same job by accident; with a registry it has to be explicit, or one file closing
     // its plugin window would drop the entry a different file is actively using.
     registry.remove(entry);
+    said.over(connId);
     const label = entry.file ? ` (${entry.file})` : "";
     console.error(`[bridge] plugin disconnected: ${connId}${label} (${clients.size} still connected).`);
     let why = `Figma plugin disconnected before replying (close ${code || "?"}${reason ? ": " + reason : ""}).`;

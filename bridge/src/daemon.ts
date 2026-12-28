@@ -28,6 +28,7 @@ import path from "node:path";
 import { AUTH_TIMEOUT_MS, clientHandshake, ipcKey, pipeName, serverHandshake } from "./daemon-auth.ts";
 import type { IpcAuth } from "./daemon-auth.ts";
 import { errMsg, errCode } from "./errmsg.ts";
+import { onceLog } from "./once-log.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
 import { abortReason } from "./abort-reason.ts";
 import { deadline, systemClock } from "./clock.ts";
@@ -688,12 +689,20 @@ const ANSWER_WAIT_MS = 10_000;
 // When a wait for the answer is worth a line on stderr.
 const ANSWER_NOTICE_MS = 1500;
 
+// The lines about a holder that is slow or silent: a session looks at the socket on every call, and one line is enough
+// until the holder answers.
+const holders = onceLog((line) => { console.error("[dtwin] " + line); });
+
 // ask(), which says on stderr that it is waiting once that takes a while.
 async function askPatiently(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", waitMs: number, look = false): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
   const notice = setTimeout(() => {
-    console.error(`[dtwin] the process that holds ${sock} has not answered yet (a daemon may be busy) — waiting up to ${Math.round(waitMs / 1000)}s for it.`);
+    holders.say("wait " + sock, `the process that holds ${sock} has not answered yet (a daemon may be busy) — waiting up to ${Math.round(waitMs / 1000)}s for it.`);
   }, ANSWER_NOTICE_MS);
-  try { return await ask(sock, auth, cmd, waitMs, look); } finally { clearTimeout(notice); }
+  try {
+    const r = await ask(sock, auth, cmd, waitMs, look);
+    if (r.held !== "silent") for (const topic of ["wait ", "silent "]) holders.over(topic + sock);
+    return r;
+  } finally { clearTimeout(notice); }
 }
 
 async function probePatiently(sock: string, auth: IpcAuth | null, waitMs: number, look = false): Promise<ProbeResult> {
@@ -882,7 +891,7 @@ export async function connect(at: DaemonAddress, waitMs = ANSWER_WAIT_MS, look =
   if (!a) return null;
   const { sock, auth } = a;
   const held = await probePatiently(sock, auth, waitMs, look);
-  if (held === "silent") console.error("[dtwin] " + new SilentHolderError(sock, waitMs, "Going on without a daemon.").message);
+  if (held === "silent") holders.say("silent " + sock, new SilentHolderError(sock, waitMs, "Going on without a daemon.").message);
   if (held !== "live") return null;
   // The daemon's reply to a forwarded command is the plugin's own reply. The daemon's bridge already
   // checked it against commands.ts on arrival, but that was another process (and possibly an older

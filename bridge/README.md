@@ -196,6 +196,7 @@ design/
                                               as the top of ir-fields.md; rewritten only when its text
                                               changes, a SCHEMA.md of your own is never touched)
     variables.json                            the union of every screen's tokens (merged, never replaced)
+    replies/                                  MCP answers too long to show whole (the newest 20)
     assets/                                   named after the Figma layer, deduped by content
   README.md                what dtwin owns vs what you own
   target.json              the stack (profile: null when nothing was detected — build-screen fills it in)
@@ -1889,6 +1890,27 @@ or the session ending) cancels the in-flight read in the plugin; `figma_write` i
 write cannot be un-applied (a write waiting for the designer is withdrawn only by `figma_write {ticket, cancel: true}`, or
 by nobody asking about its ticket for 2 min).
 
+**An answer that is too long is shortened, never cut off.** Claude Code shows at most about 48,000 characters of an answer
+(less with a lower `MAX_MCP_OUTPUT_TOKENS`). An export that is longer is written to disk (above). Every other answer, an
+error included, comes back as the same JSON with its lists cut to their first entries and `shortened` in front:
+
+```json
+{ "shortened": { "note": "SHORTENED: this answer is 612,004 characters, …", "characters": 612004,
+    "leftOut": { "pages[].frames": "shown 300 of 5,400" },
+    "file": "/path/to/project/design/export/replies/figma_list_pages__1a2b3c4d5e6f.json" },
+  "file": "App", "pages": [ … ] }
+```
+
+`leftOut` counts what each list is missing, and `file` holds the whole answer, one value to a line, so it can be read with an
+offset and a limit, or searched. Inner lists are cut first (every page keeps its row), and warnings and errors last. An
+answer that is a bare list comes back as `items`. An error that is plain text keeps its beginning and its last line, and
+names a `.txt` file. The newest 20 of these files are kept in `design/export/replies/`, which git ignores; when that folder cannot be written
+they go to a private folder in the system's temp directory. `design_get_component` names the component's own file under
+`design-system/components/` instead (`detail.shortened.file`), since that already has the node trees whole.
+`figma_get_changes` answers with its summary instead of its records (see `--changes` above).
+The CLI is not limited: what it prints on stdout is always whole, so it can be piped. On stderr it names the first 50
+hygiene lines or listing warnings, and says where all of them are.
+
 `outDir` resolves against **the directory the MCP server was started in** — i.e. the project you're
 building, not this repo. Default `FIGMA_EXPORT_DIR` or `design/export/`, the same var `figma_status` reads. The `design_*` tools'
 `exportDir` defaults the same way (`FIGMA_EXPORT_DIR`, else the project's export — `design/export/`, or `design/` on
@@ -1907,6 +1929,10 @@ lexically or by real path), so a refused path never costs a read; a server start
 > socket for up to 3 seconds before it reports the port as in use.
 > A plain `dtwin pull` shares its bridge while it runs. If another session is changing a file through it when the pull
 > is done, the command waits for that change before it exits.
+> **What the log says.** `dtwin serve` and the MCP server write a line when something is new: a window that connected or
+> left, a file's name when it is first known or changes, a refused connection, a port that is held. A line that would say
+> the same again is left out, so opening another page writes nothing, and a window that keeps dialling with a wrong token,
+> or an out-of-date plugin's update note, is one line until it changes or was away.
 > **Two bridges.** Sessions with different `FIGMA_BRIDGE_PORT` values, or an older dtwin beside this one, can each hold a
 > bridge. Every command still sees the files of all of them, goes to the one that has the file, and refuses to guess when
 > several files are open. A `dtwin` command or MCP session joins a bridge on another port when it uses the same token and

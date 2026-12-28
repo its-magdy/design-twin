@@ -211,6 +211,9 @@ console.log("\nsession:");
   check("a bridge that never shares: the call fails with the held port once the wait is over",
     err !== null && err.includes("already in use") && took >= 400 && took < 5000);
   check("…every bridge it tried is closed, and it asked no more after that", c.all.every((b) => b.closes === 1) && c.looks() <= 5);
+  await errOf(c.h.upstream());
+  await errOf(c.h.upstream());
+  check("…and the calls after it fail the same way without the same line in the log again (#487)", c.logs.filter((l) => l.includes("looking again")).length === 1);
 }
 {
   // Never silent and never done: every byte starts a socket's own timeout over.

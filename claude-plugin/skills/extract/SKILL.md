@@ -121,7 +121,9 @@ MCP twins, in the same order: `figma_status` (which files; pass a row's connId a
 `figma_list_pages {depth:1}` → `figma_list_children {nodeId:<page or section id>}` → (`figma_screenshot
 {nodeId, scale:0.25, writeToDisk:true}` for look-alikes) → `figma_export_url {url:"<node id>",
 writeToDisk:true}` for one screen. `figma_export_full({page:[id]})` is for a whole page only, and
-`figma_list_libraries` stays out of the default sequence (it is the slow one).
+`figma_list_libraries` stays out of the default sequence (it is the slow one). An MCP answer that starts with `shortened`
+is not the whole one: `leftOut` counts what is missing and `file` has everything. Read or search that file before you say
+that a page, frame or token is not there.
 
 **Re-pulling after the designer edits? Ask what changed first.** `dtwin changes` (MCP: `figma_get_changes`) prints
 what changed since the plugin started — created / deleted / changed nodes (with the properties) and styles — and a

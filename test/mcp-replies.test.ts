@@ -70,6 +70,7 @@ const detail = { id: "3:0", key: "BTNKEY", name: "Button", type: "COMPONENT_SET"
 put("design/export/design-system/components/Button__3_0.json", detail);
 put("design/export/design-system/components.local.json", { exportedAt: at, file: "Large File", components: [
   { id: "3:0", key: "BTNKEY", name: "Button", type: "COMPONENT_SET", props: { Size: { type: "VARIANT", options: many(80, String), default: "0" } }, variantsFile: "design-system/components/Button__3_0.json" },
+  { id: "6:0", key: "HUGEKEY", name: "Huge", type: "COMPONENT_SET", props: {}, variants: many(1500, (v) => ({ name: `Size=${v}`, id: `3:${v}`, key: `VK${v}` })), variantsFile: "design-system/components/Button__3_0.json" },
   ...many(1500, (i) => ({ id: `4:${i}`, key: `ICON${i}`.padEnd(40, "0"), name: "icon", type: "COMPONENT", props: {} })),
 ] });
 put("design/export/design-system.json", { file: "Large File", exportedAt: at, files: { componentsLocal: "design-system/components.local.json" } });
@@ -143,6 +144,9 @@ console.log("\ndesign_get_component:");
   const d = (g.json?.detail ?? {}) as { shortened?: Shortened };
   check("the trees of a large set are left out whole, never cut to a part that looks complete", !JSON.stringify(g.json).includes('"children"') && d.shortened?.leftOut?.["variants[].node"] === "shown 0 of 80");
   check("…the catalog entry is there, and the file named has every tree", (g.json?.component as Obj).key === "BTNKEY" && same(JSON.parse(fs.readFileSync(d.shortened?.file ?? "", "utf8")) as unknown, detail));
+  const huge = await call("design_get_component", { handle: "HUGEKEY" });
+  check("a set whose list of variants alone is too long: that is cut too, and the file with the trees is still named", huge.text.length <= LIMIT && short(huge).leftOut?.["component.variants"] !== undefined
+    && (huge.json?.detail as { shortened?: Shortened }).shortened?.file === d.shortened?.file && (whole(huge) as { component: { variants: unknown[] } } | null)?.component.variants.length === 1500);
   const diff = await call("design_get_component", { handle: "BTNKEY", diff: true });
   const full = whole(diff) as { diff: { variants: unknown[] } } | null;
   check("the advice works: diff:true answers, shortened too when it must be, with the whole in its file", !diff.isError && diff.text.length <= LIMIT && diff.json !== null && full !== null && JSON.stringify(full).includes("Text 79 59"));
@@ -237,15 +241,16 @@ console.log("\nfit-reply.ts by itself:");
     else if (!Object.keys((got.shortened as Shortened).leftOut ?? { x: 1 }).length && got.items !== undefined) wrong ||= `#${i}: cut, but nothing counted`;
   }
   check(`400 random answers (${over} too long): never over the limit, always valid JSON, always the whole in the file${wrong && " — " + wrong}`, wrong === "" && over > 100);
-  const errs = { ok: false, errors: many(300, (i) => ({ code: "orphaned", message: `entry ${i} is gone` })), rows: many(5000, (i) => ({ id: i, name: "row" })) };
+  const errs = { ok: false, errors: many(700, (i) => ({ code: "orphaned", message: `entry ${i} is gone` })), rows: many(5000, (i) => ({ id: i, name: "row" })) };
   const got = parse(fitReply(JSON.stringify(errs), { limit: 40_000, save: () => ({ file: "/p/x.json" }) }));
-  check("errors are kept whole while the rest can give way", (got?.errors as unknown[]).length === 300 && (got?.rows as unknown[]).length < 5000);
+  check("errors are kept whole while the rest can give way", (got?.errors as unknown[]).length === 700 && (got?.rows as unknown[]).length < 5000);
   check("no file could be written: it says why", fitReply("word ".repeat(1000), { limit: 1000, save: () => ({ problem: "disk full" }) }).includes("could not be saved (disk full)"));
   const dir = path.join(BASE, "kept");
   put("../kept/replies/mine.json", "{}");
   for (let i = 0; i < MAX_SAVED_REPLIES + 5; i++) saveReply("figma_status", () => dir, `"${i}"`, "json");
   const left = fs.readdirSync(path.join(dir, "replies"));
-  check("only the newest answers are kept, and nothing else in the folder is touched", left.length === MAX_SAVED_REPLIES + 1 && left.includes("mine.json"));
+  check("only the newest answers are kept, and nothing else in the folder is touched", left.length === MAX_SAVED_REPLIES + 2 && left.includes("mine.json"));
+  check("git ignores the folder", fs.readFileSync(path.join(dir, "replies", ".gitignore"), "utf8") === "*\n");
 }
 
 console.log("\nthe CLI's lines on stderr:");

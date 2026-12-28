@@ -275,7 +275,7 @@ if (Object.values(os.networkInterfaces()).flat().some((i) => i?.address === "::1
 
 console.log("the log of refused connections (#313):");
 {
-  const { createRefusalLog, MAX_REASONS, REFUSAL_LOG_MS } = await import("../bridge/src/refusal-log.ts");
+  const { AWAY_MS, createRefusalLog, MAX_REASONS, REFUSAL_LOG_MS } = await import("../bridge/src/refusal-log.ts");
   const { fakeClock } = await import("./fake-clock.ts");
   // `windows` plugin windows, each first dialling at its own `from` and then once per `every` ms, for `forMs`: when each line is said.
   const lines = (windows: Array<{ from: number; every?: number; until?: number }>, forMs: number): number[] => {
@@ -285,10 +285,10 @@ console.log("the log of refused connections (#313):");
     }
     return said;
   };
-  check("one window that keeps failing its proof is said once per 30 s", lines([{ from: 0 }], 95_000).join() === "0,33000,66000");
+  check("one window that keeps failing its proof is said once, however long it goes on", lines([{ from: 0 }], 3 * 60_000).join() === "0");
   check("…also when the background slows its redial to 4 or 6 s", [4000, 6000].every((every) => lines([{ from: 0, every }], 29_999).length === 1));
   const gaps = [0, 1, 500, 1500, 2899, 2950, 3000, 10_000, 10_001, 13_500, 20_999];
-  check("a second window is said within one more walk, wherever in the first one's walk it starts, and each stays at once per 30 s",
+  check("a second window is said within one more walk, wherever in the first one's walk it starts, and each only once",
     gaps.every((from) => { const s = lines([{ from: 0 }, { from }], 30_000); return s.length === 2 && must(s[1], "second line") <= from + 3000; }));
   check("a window that comes after the first has gone is said at once", lines([{ from: 0, until: 0 }, { from: 9500 }], 20_000).join() === "0,9500");
   {
@@ -298,12 +298,15 @@ console.log("the log of refused connections (#313):");
   }
   {
     const clock = fakeClock(), log = createRefusalLog(clock);
-    check("a wrong token is said once per 30 s, another one and none at all on their own", log.token("aaaaaaaa") && !log.token("aaaaaaaa") && log.token("bbbbbbbb") && log.token(null) && !log.token(null));
+    check("a wrong token is said once, another one and none at all on their own", log.token("aaaaaaaa") && !log.token("aaaaaaaa") && log.token("bbbbbbbb") && log.token(null) && !log.token(null));
     check("…and neither hides a failed proof or a connection that is no plugin", log.proof(0) && log.handshake() && !log.handshake());
-    clock.advance(REFUSAL_LOG_MS);
-    check("…nothing again at 30 s exactly", !log.token("aaaaaaaa") && !log.handshake());
-    clock.advance(1);
-    check("…and each again after it", log.token("aaaaaaaa") && log.token("bbbbbbbb") && log.handshake());
+    let again = 0;
+    for (let i = 0; i < 100; i++) { clock.advance(REFUSAL_LOG_MS); if (log.token("aaaaaaaa")) again++; if (log.handshake()) again++; }
+    check("…nothing again while they keep coming", again === 0);
+    clock.advance(AWAY_MS);
+    check("…nor after a while with none", !log.token("aaaaaaaa") && !log.handshake());
+    clock.advance(AWAY_MS + 1);
+    check("…and each again once it was away for longer than that", log.token("aaaaaaaa") && log.token("bbbbbbbb") && log.handshake());
   }
   {
     // 100 refusals a second for 2 minutes, a new token or an arbitrary dial time each.
@@ -317,6 +320,15 @@ console.log("the log of refused connections (#313):");
     check("a new wrong token every time is said at most MAX_REASONS times per 30 s", capped(flood((log, i) => log.token(`t${i}`))));
     check("…and so is a failed proof with any dial time", [(i: number) => i, (i: number) => i * 10, (i: number) => -i * 50_000, (i: number) => i * 50_000, (i: number) => (i * 7919) % 100_003]
       .every((at) => capped(flood((log, i) => log.proof(at(i))))));
+  }
+
+  {
+    // Nine at once, one more than is said in 30 s: the ninth is said when there is room, not hidden for good.
+    const clock = fakeClock(), log = createRefusalLog(clock), said: string[] = [];
+    for (let t = 0; t < 40; t++, clock.advance(1000)) for (let i = 0; i <= MAX_REASONS; i++) if (log.token(`t${i}`)) said.push(`t${i}`);
+    check("one more reason than fits is said as soon as there is room, though the others keep coming", said.length === MAX_REASONS + 1 && new Set(said).size === said.length);
+    const from = Array.from({ length: MAX_REASONS + 1 }, (_, i) => ({ from: i * 150 }));
+    check("…windows with a failed proof too", lines(from, 40_000).length === MAX_REASONS + 1);
   }
 
   check("windows that come one after another are each said, past MAX_REASONS of them too", (() => {

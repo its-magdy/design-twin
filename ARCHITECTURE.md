@@ -136,6 +136,9 @@ files it kept, the layer files it replaced, the earlier `.prev` files still on d
 answer is its outline (`bridge/src/outline.ts`, one module with one function): one line per node, repeated styles
 hoisted, falling back from full to layout to a section list by the same limit. Its field table covers every IR field,
 so anything a level leaves out is counted in the answer rather than lost. The CLI's `dtwin outline` prints the same view.
+Every other answer, and every error, leaves the MCP server through one more step (`bridge/src/fit-reply.ts`, set around the
+SDK's `tools/call` handler so no tool can go round it): one over the same limit is saved whole under `<export>/replies/`
+and comes back as valid JSON with its lists shortened, what was left out counted, and that file named.
 
 This replaced a single-socket rule that terminated the incumbent on every new connection. That rule
 did not merely limit you to one file — it was actively unstable: the displaced plugin's

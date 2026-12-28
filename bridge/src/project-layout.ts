@@ -18,6 +18,7 @@
 //       libraries/<slug>-<fileKey8>/          a --as-library export
 //       assets/                               shared, cumulative
 //       variables.json                        the union of every screen slice
+//       replies/                              MCP answers too long to inline (fit-reply.ts); git ignores it
 //     target.json              <- the stack. Written by init, confirmed by build-screen.
 //     codeconnect.local.json   <- the component map. HAND-OWNED; a re-pull must never touch it.
 //     plan/<Screen>.json       <- build-screen's plan and decisions

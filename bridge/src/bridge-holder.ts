@@ -52,6 +52,7 @@ import { commitToken, daemonAddressOf, humanMs, refreshToken, SavedTokenError, t
 import type { BridgeSettings } from "./settings.ts";
 import type { Bridge, BridgeOptions } from "./server-core.ts";
 import { errCode, errMsg } from "./errmsg.ts";
+import { onceLog } from "./once-log.ts";
 import { portHolder } from "./port-probe.ts";
 import type { PortHolder } from "./port-probe.ts";
 import { ALLOWED_PORTS } from "./ports.ts";
@@ -214,6 +215,9 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   const released = new Promise<string>((r) => { settle = r; });
   let down: () => void = () => {};
   const letGo = new Promise<void>((r) => { down = r; });
+  // What is the case with the port, said once: a session finds its bridge again on every call.
+  const said = onceLog(log);
+  const portIsOurs = (): void => { for (const topic of ["held", "elsewhere"]) said.over(topic); };
   const finish = (why: string): void => {
     if (done) return;
     done = true;
@@ -268,6 +272,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     };
     const mine = { bridge: b, up, close };
     own = mine;
+    portIsOurs();
     const watch = setInterval(() => {
       if (own !== mine) return clearInterval(watch);
       dropIfRevoked();
@@ -306,11 +311,12 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
         // Gone (or this bridge stopped) while the socket was binding: take it down again at once.
         if (own !== mine || done) { h.shutdown(); return; }
         served = h;
+        said.over("share");
         // A rotation while it was binding found no socket to stop this bridge through.
         dropIfRevoked();
       },
       // A one-shot has said already what is wrong with the socket's place, when it looked for a daemon there.
-      (e) => { if (lifetime !== "one-shot") log("not sharing the bridge with other sessions: " + errMsg(e)); },
+      (e) => { if (lifetime !== "one-shot") said.say("share", "not sharing the bridge with other sessions: " + errMsg(e)); },
     );
   }
 
@@ -358,6 +364,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     if (done) throw new Error(RELEASED);
     if (!via) { viaDaemon = null; return null; }
     viaDaemon = via.sock;
+    portIsOurs();
     return { up: daemonUpstream(via, () => d.status()), port: settings.port };
   }
   const viaPeer = (p: Peer): Found => { viaDaemon = p.up.address; return { up: p.up, port: p.port }; };
@@ -367,15 +374,13 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   // whatever else holds the port fails when the time is up. True to try again, else the error to give.
   function heldPort(): (e: unknown) => Promise<true | Error> {
     const by = performance.now() + (deps.shareWaitMs ?? SHARE_WAIT_MS);
-    let said = false;
     return async (e) => {
       const err = e instanceof Error ? e : new Error(errMsg(e));
       const left = by - performance.now();
       if (errCode(e) !== "EADDRINUSE" || done || left <= 0) return err;
       const h = await (deps.portHolder ?? portHolder)(settings.port, left);
       if (h.holder === "http") return otherProgram(settings.port, h);
-      if (!said) log(`port ${settings.port} is held and no shared bridge is up yet — looking again, in case another session is just starting.`);
-      said = true;
+      said.say("held", `port ${settings.port} is held and no shared bridge is up yet — looking again, in case another session is just starting.`);
       await pause(SHARE_POLL_MS);
       return true;
     };
@@ -407,7 +412,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
         if (next === true) continue;
         const [other] = errCode(e) === "EADDRINUSE" && !done ? await bridgesBeside(settings.port) : [];
         if (other) {
-          log(`port ${settings.port} is held by something that does not share a bridge — using the bridge on port ${other.port}.`);
+          said.say("elsewhere", `port ${settings.port} is held by something that does not share a bridge — using the bridge on port ${other.port}.`);
           return viaPeer(other);
         }
         throw gone && errMsg(e) === RELEASED ? new Error("the MCP client went away before the bridge was up") : next;

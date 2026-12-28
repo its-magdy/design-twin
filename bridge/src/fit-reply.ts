@@ -186,6 +186,9 @@ export function saveReply(tool: string, exportDir: () => string, text: string, e
     try {
       const dir = dirOf(), file = path.join(dir, name);
       writeFileAtomic(file, text);
+      // These are for the agent that asked, not for the project's history.
+      const ignore = path.join(dir, ".gitignore");
+      if (!fs.existsSync(ignore)) writeFileAtomic(ignore, "*\n");
       prune(dir, name);
       return { file };
     } catch (e) { problems.push(errMsg(e)); }
