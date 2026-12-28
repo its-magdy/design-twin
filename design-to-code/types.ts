@@ -965,10 +965,10 @@ export interface MeasuredStyles {
   fontDrawn?: FontDrawn | null;
   /** a capture check: the text's characters by the element that styles them (`path`), as the page draws them */
   parts?: Array<TextPart & { path?: string }>;
-  /** where a text's lines start, and the white space at its ends (probe-lines.ts) */
-  textLines?: TextLines;
   /** getComputedStyle(el).display */
   display?: string | null;
+  /** where a text's lines start, and the white space at its ends (probe-lines.ts) */
+  textLines?: TextLines;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
   strokeFrom?: "border" | "box-shadow" | "outline";
   /** the ring's side of the box (centre: an outline at offset −width/2, straddling the edge) — only when strokeFrom is not "border" */
