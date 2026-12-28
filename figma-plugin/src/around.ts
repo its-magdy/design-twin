@@ -20,7 +20,7 @@
 // awaited in between (card-guard.ts stillAsShown, asLeft), and the designer's when read across an await (backFrom), or
 // between two ops. Where neither can be told, the layer goes back and the reply says so (Held.unsure).
 import { boundId, canonical, inFlow, isGroup, keptSentence, resizeTo, same, sizingField, meaning, quoted, unsaid } from "./kept";
-import { keepText, type PatchTarget, type Restore } from "./patch";
+import { keepText, ratioLost, type PatchTarget, type Restore } from "./patch";
 import { inDocument, nodeById, removedWith } from "./node-lookup";
 import { componentHolding, type MoveTarget } from "./structure";
 import { followersOfMany, type FollowedSource } from "./sources";
@@ -613,8 +613,9 @@ export class Around {
   private readonly stood = new Map<string, readonly number[]>();
   /** Instances that could not be sized again as they were (reworked). */
   private readonly stuck = new Map<InstanceNode, Size & { modes: ReadonlyArray<readonly [string, unknown]> }>();
-  /** Instances whose locked proportions a resize of the put-back made their own, with the ones they had. */
-  private readonly relocked = new Map<InstanceNode, Vector>();
+  /** The proportions each instance was locked to before the batch, or null. A resize, an op's or the put-back's, locks it to its new
+   *  size, as an override of its own, which a plugin cannot take off alone. */
+  private readonly locks = new Map<InstanceNode, Vector | null>();
   /** Groups that fill in which the designer changed something once the batch had begun. */
   private readonly touched = new Set<SceneNode>();
   /** How the layers in a group read before the reading under way. */
@@ -749,6 +750,7 @@ export class Around {
       this.given.set(n, g);
       if (g.own.length) this.saying.push([n, g]);
     });
+    for (const n of new Set([...f.found, ...f.filling, ...[...boxes].filter(inDocument)])) if (n.type === "INSTANCE" && !this.locks.has(n) && outermost(n) === n) this.guard(n, () => { const v = n.targetAspectRatio; this.locks.set(n, v ? { x: v.x, y: v.y } : null); });
     for (const n of new Set([...f.found, ...f.filling])) if (n.type === "INSTANCE" && !this.insides.has(n) && outermost(n) === n) this.guard(n, () => {
       const h = this.held.get(n);
       // One of a size of its own, that nothing around it or in it gives another, is worked out again with the size it is put back to.
@@ -1058,15 +1060,6 @@ export class Around {
     const home = n.parent === l.parent;
     return l.keys.filter((k, i) => (home || k !== "layoutPositioning") && !(said && said.has(k)) && !same(getF(n, k), l.base[i]));
   }
-  /** `resize` sizes `n`: Figma then locks an instance with locked proportions to its new size, as an override of its own, which a
-   *  plugin cannot take off alone. Its numbers tell: the proportions themselves can be the same. */
-  private relock(n: SceneNode, resize: () => void): void {
-    const was = n.type === "INSTANCE" ? n.targetAspectRatio : null;
-    try { resize(); } finally {
-      const now = was && (n as InstanceNode).targetAspectRatio;
-      if (was && now && !(near(now.x, was.x) && near(now.y, was.y)) && !this.relocked.has(n as InstanceNode)) this.relocked.set(n as InstanceNode, was);
-    }
-  }
   /** A layer that fills a frame that hugs takes what the frame has left, and the frame stays as it is while it does: one that
    *  came back to a frame grown smaller without it leaves both too small. The same across, where every layer fills. So such
    *  layers are given their old size first, which the frame hugs, and fill again then. */
@@ -1085,7 +1078,7 @@ export class Around {
         for (const [c] of filled) {
           const was = (this.given.get(c) as Given).size;
           Reflect.set(c, k, main ? 0 : "INHERIT");
-          this.relock(c, () => { resizeTo(c, side === "width" ? { width: was.width, height: c.height } : { width: c.width, height: was.height }); });
+          resizeTo(c, side === "width" ? { width: was.width, height: c.height } : { width: c.width, height: was.height });
         }
         for (const [c, v] of filled) Reflect.set(c, k, v);
         if (near(n[side], had[side])) continue;
@@ -1131,20 +1124,30 @@ export class Around {
       i.tries++;
       // Locked proportions become its component's on that last way, and nothing sets them back.
       if (i.tries > 2 && (!other || !filled.some((v) => v) || ("targetAspectRatio" in n && n.targetAspectRatio))) continue;
-      this.relock(n, () => {
-        try {
-          n.resize(...(other ? [other.width, other.height] as const : [width + 1, height + 1] as const));
-          // The last way: from its component's size, it is its auto-layout that gives it its own, which places a text otherwise.
-          if (i.tries < 3 || !other) n.resize(width, height); else if (!filled.every((v) => v)) n.resize(filled[0] ? other.width : width, filled[1] ? other.height : height);
-        } catch { /* tried once more, by way of its component's size, then said */ }
-        const again = (): void => { for (const [k, v] of modes) try { if ((v === "FILL" || v === "HUG") && getF(n, k) !== v) Reflect.set(n, k, v); } catch { /* said below */ } };
-        again();
-        // It does not fill again: no way is left after this one, so it is at least as large as it was.
-        if (i.tries > 2 && modes.some(([k, v]) => v === "FILL" && getF(n, k) !== v)) { try { n.resize(width, height); } catch { /* said below */ } again(); }
-      });
+      try {
+        n.resize(...(other ? [other.width, other.height] as const : [width + 1, height + 1] as const));
+        // The last way: from its component's size, it is its auto-layout that gives it its own, which places a text otherwise.
+        if (i.tries < 3 || !other) n.resize(width, height); else if (!filled.every((v) => v)) n.resize(filled[0] ? other.width : width, filled[1] ? other.height : height);
+      } catch { /* tried once more, by way of its component's size, then said */ }
+      const again = (): void => { for (const [k, v] of modes) try { if ((v === "FILL" || v === "HUG") && getF(n, k) !== v) Reflect.set(n, k, v); } catch { /* said below */ } };
+      again();
+      // It does not fill again: no way is left after this one, so it is at least as large as it was.
+      if (i.tries > 2 && modes.some(([k, v]) => v === "FILL" && getF(n, k) !== v)) { try { n.resize(width, height); } catch { /* said below */ } again(); }
       if (!sameSize(n, to) || modes.some(([k, v]) => getF(n, k) !== v)) this.stuck.set(n, to); else this.stuck.delete(n);
     }
     return any;
+  }
+  /** What became of `n`'s lock to the proportions `was`, if they are not as they were. Told by its numbers: Figma takes those of its
+   *  size, whose proportions can be the same. */
+  private async unlocked(n: InstanceNode, was: Vector): Promise<string | null> {
+    const alike = (a: Vector | null): boolean => !!a && near(a.x, was.x) && near(a.y, was.y), h = this.held.get(n);
+    if (!inDocument(n) || !n.targetAspectRatio || alike(n.targetAspectRatio) || (h && (h.theirs.has("width") || h.theirs.has("height")))) return null;
+    const main = await n.getMainComponentAsync().catch(() => null), now = inDocument(n) ? n.targetAspectRatio : null;
+    if (!now) return null;
+    // Its component is locked otherwise: the lock was its own already.
+    if (main && !alike(main.targetAspectRatio)) return ratioLost(now, was);
+    const ratio = (v: Vector): string => "(" + [v.x, v.y].map((x) => Math.round(x * 100) / 100).join(":") + ")";
+    return "it is locked to the proportions of its size " + ratio(now) + ", not to the ones it had " + ratio(was) + ", so its lock is now its own and no longer follows its component";
   }
   /** Where the designer changed a group that fills, Figma scales its layers once more as it fills again: they are to be as that has them. */
   private settled(here: readonly Held[]): void {
@@ -1214,7 +1217,7 @@ export class Around {
             if (fills.length) loose.set(top, fills.map(([k, v]) => [k, v] as const));
             for (const [k, , not] of fills) Reflect.set(top, k, not);
           }
-          this.relock(h.n, () => { put(h.n, this.goal(h, readBox(h.n, h.base)), keys); });
+          put(h.n, this.goal(h, readBox(h.n, h.base)), keys);
           failed.delete(h);
         } catch (e) { failed.set(h, errMsg(e)); }
         abouts = new Map();
@@ -1254,8 +1257,7 @@ export class Around {
     // As large as before, but what is in it is not where it was (in one the designer sized, it is where that puts it).
     for (const n of wry) if (inDocument(n)) lost.push("the layers in " + label(n) + " could not all be put back in their place");
     for (const [n, was] of this.stuck) if (inDocument(n) && !lost.some((x) => x.indexOf(label(n)) >= 0) && !here.some((h) => h.n === n && off(h).length)) lost.push("the size of " + label(n) + " could not be put back" + (sameSize(n, was) ? ": it no longer fills or hugs" : ""));
-    const ratio = (v: Vector): string => "(" + [v.x, v.y].map((x) => Math.round(x * 100) / 100).join(":") + ")";
-    for (const [n, was] of this.relocked) if (inDocument(n) && n.targetAspectRatio) lost.push(label(n) + " is not quite as it was: it is locked to the proportions of its size " + ratio(n.targetAspectRatio) + ", not to the ones it had " + ratio(was) + ", so its lock is now its own and no longer follows its component");
+    for (const [n, was] of this.locks) { const why = was && await this.unlocked(n, was); if (why && inDocument(n)) lost.push(label(n) + " is not quite as it was: " + why); }
     // What is the designer's, of what the batch had moved or set: said, unless the change that set it says it already.
     const theirs = new Map<SceneNode, string[]>();
     together(() => { for (const h of here) {

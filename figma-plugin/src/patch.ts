@@ -821,7 +821,8 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
       });
       if (auto) putField(w, n, "textAutoResize");
       for (const k of cut) putField(w, n, k);
-      if (!w.kept("width") && !w.kept("height")) lost.push(...ratioBack(n, ratio));
+      // An instance's follow its component's, or did: what became of them is said once all is back (around.ts unlocked).
+      if (!w.kept("width") && !w.kept("height")) { const off = ratioBack(n, ratio); if (off !== null && n.type !== "INSTANCE") lost.push(off); }
     };
     // A text's box follows its words, so it is set once they are back (step 6).
     if (n.type !== "TEXT") steps.push(sizeStep);
@@ -989,13 +990,16 @@ function keepGrid(n: SceneNode): ((check: () => void) => Promise<string[]>) | nu
 function ratioOf(n: SceneNode): Vector | null { return "targetAspectRatio" in n ? n.targetAspectRatio : null; }
 /** Figma moves a locked layer's proportions to whatever a resize leaves: locked again to its size, as a plugin can lock it
  *  to no other. */
-function ratioBack(n: SceneNode, was: Vector | null): string[] {
-  if (!("targetAspectRatio" in n)) return [];
+function ratioBack(n: SceneNode, was: Vector | null): string | null {
+  if (!("targetAspectRatio" in n)) return null;
   const now = n.targetAspectRatio;
-  if (!was) { if (now) n.unlockAspectRatio(); return []; }
+  if (!was) { if (now) n.unlockAspectRatio(); return null; }
   if (!now) n.lockAspectRatio();
-  const to = n.targetAspectRatio;
-  return to && Math.abs(to.x * was.y - to.y * was.x) <= 0.01 * Math.abs(to.y * was.y) ? [] : ["it is locked to the proportions of its size, not to the ones it had (" + was.x + ":" + was.y + "), which a plugin cannot set"];
+  return ratioLost(n.targetAspectRatio, was);
+}
+/** What is said of proportions that are `to` now and were `was`: null when they are the same. */
+export function ratioLost(to: Vector | null, was: Vector): string | null {
+  return to && Math.abs(to.x * was.y - to.y * was.x) <= 0.01 * Math.abs(to.y * was.y) ? null : "it is locked to the proportions of its size, not to the ones it had (" + was.x + ":" + was.y + "), which a plugin cannot set";
 }
 
 // ---------------------------------------------------------------- applying
