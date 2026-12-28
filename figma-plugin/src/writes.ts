@@ -134,9 +134,13 @@ async function reachOf(op: WriteOp, r: Resolved, mayGoBack: boolean): Promise<Re
     const u = r.tree.update, of = patchReach([...u.patches.values()]);
     // A component's property can have another default, which every instance shows: each main component of the result counts.
     const mains = u.component ? [u.root, ...(u.root.type === "COMPONENT_SET" && inDocument(u.root) ? u.root.children : [])] : [];
-    return { boxes: [...u.plan.updates.map((x) => x.ref), ...(of.boxes || []), ...mains], laid: of.laid || [], into: [...u.plan.builds, ...u.plan.orders].map((x) => x.parent), hands: of.hands || [], under: u.component ? [u.root] : [] };
+    return { boxes: [...u.plan.updates.map((x) => x.ref), ...(of.boxes || []), ...mains], laid: of.laid || [], looks: of.looks || [], into: [...u.plan.builds, ...u.plan.orders].map((x) => x.parent), hands: of.hands || [], under: u.component ? [u.root] : [] };
   }
-  if (op.op === "setText" && op.nodeId) { const n = await nodeById(op.nodeId); return n ? { boxes: [n] } : {}; }
+  if ((op.op === "setText" || op.op === "setFill") && op.nodeId) {
+    const n = await nodeById(op.nodeId);
+    if (!n || n.type === "PAGE" || n.type === "DOCUMENT") return {};
+    return op.op === "setText" ? { boxes: [n], looks: [[n, ["characters"]]] } : { looks: [[n, ["fills"]]] };
+  }
   if ((op.op === "createFrame" || op.op === "createText") && op.parentId) return { into: [await nodeById(op.parentId)] };
   return {};
 }

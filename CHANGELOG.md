@@ -74,7 +74,9 @@ list of merged PRs.
   words or visibility, its name stopped following its words, an auto-layout grid lost its rows and columns, a group
   was gone after its last layer was moved out, and changes made by hand inside an instance were lost when its variant
   was switched. A preview that is put back does the same. A layer the batch itself moved is no longer taken for one
-  you moved, and one you move while the batch waits keeps its place and is named. What Figma lets no plugin put back
+  you moved, and one you move while the batch waits keeps its place and is named. The same for
+  a size, a fill or words you change between two of its changes to that layer, and a size that only follows from your edit
+  (a row that hugs the text you typed in) is no longer reported as one that could not be put back. What Figma lets no plugin put back
   (for example OpenType features on a part of a text) is now named in the error. Update the Figma plugin.
 - `figma_write` `move` with an `index` higher than the layer's own, in the same parent, now puts it there. It ended
   one place too low. Update the Figma plugin.

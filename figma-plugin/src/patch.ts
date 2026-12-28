@@ -481,7 +481,7 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
   }
   const loaded = new Set(fonts.map(fontId));
   const read = (): TextNow => readText(t);
-  const was = read();
+  let was = read(), typed = false;
   const nodeParts = watch(t);
   for (const k of NODE_TEXT_PROPS) if (k in t && getF(t, k) !== figma.mixed) addField(nodeParts, t, k, "font");
   // An empty text: its own properties (the ones it has), its style, paint style and bindings.
@@ -512,6 +512,8 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
     // What an await of the change's own set is its own; the rest that differs by then is the designer's from here on.
     if (moved) {
       for (const k of ["font", "fills"] as const) if (moved.indexOf(k) >= 0) after = withPart(after, now, k);
+      // Words typed before the change sets its own are what it replaces.
+      if (after.chars === was.chars && now.chars !== was.chars) { typed = true; was = withPart(withPart(now, was, "font"), was, "fills"); after = withPart(withPart(now, after, "font"), after, "fills"); }
       for (const k of mergeText(after, after, now, new Set()).kept) theirs.add(k);
       return;
     }
@@ -547,6 +549,7 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
     const newer = pass.texts.get(t), between = newer && after ? mergeText(after, after, newer.was, new Set()).kept.size > 0 : false;
     const m: Merged = mergeText(was, after || now, now, mine, newer && !between ? newer.v : undefined);
     nodeParts.decide(pass);
+    if (typed && !m.kept.has("characters") && !mine.has("characters")) m.said.unshift("text " + quoted(was.chars));
     for (const k of m.kept) { silent.add("text:" + k); silent.delete("text:" + unsaid(k)); }
     for (const k of m.back) if (!m.kept.has(k)) { silent.add("text:" + k); silent.add("text:" + unsaid(k)); }
     await putBackText(m, allowed, check);

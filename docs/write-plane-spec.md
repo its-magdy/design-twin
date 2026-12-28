@@ -504,7 +504,8 @@ screens.
     there; who follows a variable is looked for once per batch. The layers are read again right before and after each
     change and each await. A difference Figma's layout explains (the frame's new size and the layer's constraints, a text's
     own growth) is never an edit of the designer's, nor is one across the op's own change; one across an await that the
-    layout does not explain is, stays, and is named. An op reads all it can move at most 12 times; what it then cannot tell
+    layout does not explain is, stays, and is named: what a layer goes back to is how it was before the batch with each such
+    edit folded in as it is seen, whatever a later op then does to that layer. An op reads all it can move at most 12 times; what it then cannot tell
     goes back, and is said when it was not back by itself. Only what is not
     Figma's to work out: a layer in an auto-layout flow, a side that hugs or fills and a layer in an instance are left
     to it (but for the size of one in an instance that an op of the batch sets itself). An instance as large as its
@@ -521,8 +522,9 @@ screens.
     there is an auto-layout (it goes back before the auto-layout does); an index within one parent counts the layer at its old place
     (`node-lookup.ts` putAt); a frame that hugs keeps its size while a layer in it fills (that layer gets its old size first, then
     fills again). Last, the layout fields, the order of the layers and the sizes read before the batch are
-    compared with the file, and what is not back is named. Two limits: a size Figma works out is compared only when nobody else
-    changed anything meanwhile, and order and layout fields only on the layers and parents the ops name.
+    compared with the file, and what is not back is named. A size Figma works out is compared only where everything it follows
+    from (a frame's layers and gaps, a text's words) is as it was: another one follows from what somebody did there. Order and
+    layout fields are compared only on the layers and parents the ops name.
     A text's fonts are loaded before it is changed. One already loaded is waited for again only once 100 ms have gone by
     (#433, #457, #466, `figma-plugin/src/fonts.ts`): each wait costs about 20 ms, but Figma takes a designer's edit, or "Allow edits"
     cleared, only while the plugin waits.

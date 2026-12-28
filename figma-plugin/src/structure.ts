@@ -33,7 +33,7 @@ import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { createdThisSession, layersTaken, markCreated } from "./session";
 import { changesBefore, leavesLayout } from "./patch";
 import { newRestorePass, type Change, type OpProblem } from "./write-batch";
-import { addPlace, addSize, addField, coordTo, fieldTo, inFlow, keptSentence, resizeTo, same, sizeTo, sizingField, sizingTo, watch } from "./kept";
+import { addPlace, addSize, addField, coordTo, fieldTo, inFlow, isGroup, keptSentence, resizeTo, same, sizeTo, sizingField, sizingTo, watch } from "./kept";
 import { goneFrom, inDocument, nodeById, putAt, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 import { intoLocked, lockedAround } from "./locks";
@@ -383,10 +383,13 @@ export function applyMove(t: MoveTarget): Change {
   w.add({ key: "place", label: "place", read: () => {
     if (left && inMade()) return "as moved";
     if (!left || node.parent !== parent) return node.parent ? node.parent.id : null;
-    const l = left, at = parent.children.indexOf(node);
+    const l = left, at = parent.children.indexOf(node), others = parent.children.filter((c) => c !== node && l.beside.has(c));
+    // The others are in another order among themselves: it is one of those that was moved past it.
+    if ([...l.beside].filter((c) => parent.children.some((o) => o === c && c !== node)).some((c, i) => c !== others[i])) return "as moved";
     return parent.children.every((c, i) => c === node || !l.beside.has(c) || l.before.has(c) === (i < at)) ? "as moved" : "reordered";
   } });
-  addSize(w, node);
+  const sized = !isGroup(node); // a group is as large as its layers, which around.ts puts back
+  if (sized) addSize(w, node);
   addPlace(w, node);
   const props = PLACE_PROPS.filter((k) => k in node);
   for (const k of props) addField(w, node, k, "place");
@@ -420,11 +423,11 @@ export function applyMove(t: MoveTarget): Change {
         letGo();
         const back = (k: string): void => { const v = fieldTo(w, k); if (!same(Reflect.get(node, k), v)) Reflect.set(node, k, v); };
         for (const k of props) if (k === "constraints" || k === "layoutPositioning") back(k);
-        resizeTo(node, sizeTo(w, node));
+        if (sized) resizeTo(node, sizeTo(w, node));
         const inFlex = !!node.parent && "layoutMode" in node.parent && node.parent.layoutMode !== "NONE";
         const ownFlex = "layoutMode" in node && node.layoutMode !== "NONE";
         const fits = (m: string): boolean => (m === "FILL" ? inFlex : m === "HUG" ? ownFlex || node.type === "TEXT" : inFlex || ownFlex);
-        for (const k of ["width", "height"] as const) {
+        if (sized) for (const k of ["width", "height"] as const) {
           const mode = sizingTo(w, k), f = sizingField(k);
           if (typeof mode === "string" && Reflect.get(node, f) !== mode && fits(mode)) Reflect.set(node, f, mode);
         }
