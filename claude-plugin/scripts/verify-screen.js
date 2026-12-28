@@ -5940,11 +5940,22 @@ function placedAsWritten(specs, nodes, rows) {
     return out;
   });
 }
+function unrounded(specs, nodes, rows) {
+  const wide = new Map(nodes.map((n) => [n.nodeId, n.styles?.textBox?.w])), by = new Map(rows.map((r) => [r.nodeId, r.by]));
+  const more = (nodeId, w) => {
+    const own = wide.get(nodeId);
+    return typeof own === "number" && w > own && w - own < 2 ? Math.min(1, w - own) : 0;
+  };
+  return specs.map((s) => {
+    const off = (by.get(s.nodeId) ?? []).reduce((sum, b) => sum + more(b.nodeId, b.w) * b.part, 0);
+    return off && typeof s.x === "number" ? { ...s, x: Math.round((s.x - off) * 100) / 100 } : s;
+  });
+}
 function isDrawnButton(v) {
   return isJsonObject(v) && (v.width === void 0 || typeof v.width === "number") && typeof v.color === "string" && (v.radius === void 0 || typeof v.radius === "number") && (v.key === void 0 || typeof v.key === "string") && isJsonObject(v.computed) && typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
 }
 function isDrawnFile(v) {
-  return isJsonObject(v) && (v.drawn === void 0 || Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r))) && (v.placed === void 0 || Array.isArray(v.placed) && v.placed.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && typeof r.of === "string" && [r.x, r.y].every((n) => n === void 0 || typeof n === "number")));
+  return isJsonObject(v) && (v.drawn === void 0 || Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r))) && (v.placed === void 0 || Array.isArray(v.placed) && v.placed.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && typeof r.of === "string" && [r.x, r.y].every((n) => n === void 0 || typeof n === "number"))) && (v.rounded === void 0 || Array.isArray(v.rounded) && v.rounded.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && Array.isArray(r.by) && r.by.every((b) => isJsonObject(b) && typeof b.nodeId === "string" && typeof b.w === "number" && typeof b.part === "number")));
 }
 
 // design-to-code/compare-run.ts
@@ -12055,6 +12066,7 @@ function compareMain(files, flags, USAGE) {
       return 2;
     }
     const as = measuredAsDrawn(measured.nodes ?? [], d.doc.drawn ?? []);
+    if (d.doc.rounded?.length) expectation = { ...expectation, nodes: unrounded(expectation.nodes ?? [], measured.nodes ?? [], d.doc.rounded) };
     if (d.doc.placed?.length) expectation = { ...expectation, nodes: placedAsWritten(expectation.nodes ?? [], measured.nodes ?? [], d.doc.placed) };
     if (as.count) {
       measured = { ...measured, nodes: as.nodes };

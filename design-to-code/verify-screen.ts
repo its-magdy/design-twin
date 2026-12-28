@@ -49,7 +49,7 @@ import { cliParse, scriptCmd } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { planKey } from "./measured-code.ts";
 import { isJsonObject, isPassingVerdict } from "./types.ts";
-import { isDrawnFile, measuredAsDrawn, placedAsWritten } from "./capture-verify.ts";
+import { isDrawnFile, measuredAsDrawn, placedAsWritten, unrounded } from "./capture-verify.ts";
 import { isScreenDoc, screenRoots } from "./export-shape.ts";
 import type { IrNode, JsonValue, Plan, ScreenDoc } from "./types.ts";
 import { errMsg } from "../bridge/src/errmsg.ts";
@@ -457,6 +457,7 @@ function compareMain(files: string[], flags: { out?: string | undefined; interac
     const d = readJson(flags.drawn, isDrawnFile);
     if (!("doc" in d)) { console.error(`--drawn '${flags.drawn}' ${d.error}`); return 2; }
     const as = measuredAsDrawn(measured.nodes ?? [], d.doc.drawn ?? []);
+    if (d.doc.rounded?.length) expectation = { ...expectation, nodes: unrounded(expectation.nodes ?? [], measured.nodes ?? [], d.doc.rounded) };
     if (d.doc.placed?.length) expectation = { ...expectation, nodes: placedAsWritten(expectation.nodes ?? [], measured.nodes ?? [], d.doc.placed) };
     if (as.count) {
       measured = { ...measured, nodes: as.nodes };

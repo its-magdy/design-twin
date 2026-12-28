@@ -44,6 +44,7 @@ const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75,
   "Words set far apart": 571, "An indented line": 591, "Some words before it": 181.5, "First letters are": 200.5, "Lines that start": 165, "etters this big": 142, "Zoomed words": 278.5, "New plan": 65.5, "Name\nset in": 63.5, "Columned words": 119, "one of the two": 129.5, "Marked words": 145.5, "One line\n": 131.5, "Covered words": 182, [`${DOTS} and`]: 174.5, [`${HEB} ${DOTS}`]: 168.5, [HEB]: 33.5,
   // (wrapped by a float: the widest line, less its side bearings)
   "Words that go on over": 215, "then below it": 293, "$12 /month": 111,
+  "Then run install": 297,
   // (in boxes wider than their words)
   "Long words that": 183, "In a row": 58.5, "Cell\nlines": 31.5, "Other": 38.5, "More": 36, "Topmost": 64.5, "Newest": 51.5, "Terms": 118.5 };
 interface Case { body: string; css?: string; root?: string; script?: string; head?: string }
@@ -95,6 +96,10 @@ const cases: Record<string, Case> = {
   // words all in inline elements, one of them styled as the text itself is; items their row or column does not align like the others
   labels: { body: `<p><b>Total</b> <span style="margin-left:8px">$20</span></p><p><a href="#a">Home</a><span style="margin:0 8px">/</span><a href="#b">Docs</a></p><p><s style="color:#6b7280">$30</s> <span style="padding-left:6px">$20</span></p>` },
   aligned: { css: ".a{display:flex;gap:8px}.a>*{margin:0}.w{padding:4px 8px;background:#dbeafe}", body: `<div class="a" style="flex-direction:column;align-items:flex-start"><span>First of them</span><span style="align-self:center">Centred one</span><p class="w" style="align-self:flex-end">In a box</p></div><div class="a" style="height:80px;align-items:flex-start"><span>First</span><span style="align-self:center">Middle one</span><p class="w" style="align-self:flex-end">Low one</p></div>` },
+  // rows of texts that hug: Figma rounds each up to a whole px, which adds up along the row
+  nav: { css: "nav{display:flex;gap:16px;margin:0 0 12px;font:14px/20px Arial}", body: ["", "justify-content:flex-end", "justify-content:center"].map((j) => `<nav style="${j}">${["Home", "Products", "Pricing", "Documentation", "About us", "Sign in"].map((t) => `<a href="#a">${t}</a>`).join("")}</nav>`).join("") },
+  // words in another font at the text's own size, which make the page's lines higher
+  same: { body: `<p style="width:300px;font:16px/1.5 Verdana">${Array.from({ length: 10 }, (_, i) => `Then run <code style="font-family:'Courier New';font-size:16px">${["install", "build", "start"][i % 3]}</code> once more, look at what it says and go on`).join(". ")}</p>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
@@ -110,6 +115,8 @@ pages["labels-sep"] = now("labels", '<span style="margin:0 8px">/', '<span style
 pages["aligned-right"] = now("aligned", 'center">Centred one', 'flex-end">Centred one');
 pages["aligned-top"] = now("aligned", 'center">Middle one', 'flex-start">Middle one');
 pages["aligned-box"] = now("aligned", 'flex-end">Low one', 'center">Low one');
+pages["nav-now"] = now("nav", '<a href="#a">About us', '<a href="#a" style="margin-left:4px">About us');
+pages["nav-less"] = now("nav", '<a href="#a">About us', '<a href="#a" style="margin-left:-4px">About us');
 pages["sides-now"] = now("sides", "opacity:.6", "opacity:.9");
 pages["sides-less"] = now("sides", 'class="k">Newest', 'style="background:#dbeafe">Newest');
 pages["divided-less"] = now("divided", "and <b>words</b> after it", "");
@@ -175,7 +182,16 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
     if (kids.length) out.children = kids;
     return out;
   };
-  return node(spec, { x: 0, y: 0 });
+  const root = node(spec, { x: 0, y: 0 });
+  // (a row of texts, each a whole number of px wide, and where their ink is)
+  for (const row of walk(root).filter((r) => r.name === "nav")) {
+    const kids = row.children ?? [], gap = Number(row.layout?.gap ?? 0), by = row.layout?.justifyContent;
+    for (const c of kids) if (c.box) c.box.w = Math.ceil(c.box.w);
+    const spare = (row.box?.w ?? 0) - kids.reduce((n, c) => n + (c.box?.w ?? 0), gap * (kids.length - 1));
+    let x = 24 + (by === "flex-end" ? spare : by === "center" ? spare / 2 : 0);
+    for (const c of kids) { const w = c.box?.w ?? 0; c.renderBox = { x: x + 1, y: 24, w: w - 2, h: 12 }; x += w + gap; }
+  }
+  return root;
 }
 const walk = (n: IrNode): IrNode[] => [n, ...(n.children ?? []).flatMap(walk)];
 const readJson = (f: string): unknown => { const v: unknown = JSON.parse(fs.readFileSync(path.join(project, f), "utf8")); return v; };
@@ -325,6 +341,11 @@ async function e2e(): Promise<void> {
     ["an item in the middle of its row, at its top now", "aligned", "aligned-top", undefined, /^y /, "Middle one"],
     ["a box at the end of its row, in the middle now", "aligned", "aligned-box", undefined, /^y /],
     ["a frame that aligns its item, aligned otherwise in the file", "aligned", "aligned", (a) => { const n = a.find((x) => x.name === "aligned"); if (n?.layout) n.layout.alignItems = "flex-end"; }, /^x /, "Centred one"],
+    ["an item of a row that is 4 px further on now", "nav", "nav-now", undefined, /^x /, "About us"],
+    ["…4 px less far", "nav", "nav-less", undefined, /^x /, "About us"],
+    ["…moved in the file", "nav", "nav", (a) => { const n = text(a, "Sign in"); if (n.renderBox) n.renderBox.x = (n.renderBox.x ?? 0) + 4; }, /^x /, "Sign in"],
+    ["…the other way", "nav", "nav", (a) => { const n = text(a, "Sign in"); if (n.renderBox) n.renderBox.x = (n.renderBox.x ?? 0) - 5; }, /^x /, "Sign in"],
+    ["a text with code of its own size, too low in the file", "same", "same", (a) => { const n = starts(a, "Then run"); if (n.box) n.box.y = (n.box.y ?? 0) + 9.5; }, /^y /],
     ["a hyphen the page draws, gone", "sides", "sides", (a) => { const n = a.find((x) => x.text?.endsWith("-")); if (n) n.text = (n.text ?? "").slice(0, -1); }, /^text$/],
     ["a text that fills its item, of other words", "tight", "tight", (a) => { text(a, "Second one").text = "Second two"; }, /^text$/, "Second two"],
     ["…its item too wide", "tight", "tight", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "Second one")); if (n?.box) n.box.w += 12; }, /^width$/],

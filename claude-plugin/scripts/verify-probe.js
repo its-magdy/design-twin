@@ -1088,7 +1088,7 @@ function measureElements(input) {
         let top = null;
         const heights = new Set(item.whole ? pieces.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : []).map((e) => {
           const s = getComputedStyle2(e), get = (k) => s.getPropertyValue(k).trim();
-          return [get("font-size"), get("font-family"), get("line-height"), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle2(e, "::first-letter").getPropertyValue("font-size")].join();
+          return [get("font-size"), Math.max(parseFloat(get("line-height")) || 0, parseFloat(cs.getPropertyValue("line-height")) || 0), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle2(e, "::first-letter").getPropertyValue("font-size")].join();
         }) : []);
         const lead = heights.size === 1 && (!item.whole || getComputedStyle2(el, "::first-letter").getPropertyValue("font-size") === cs.getPropertyValue("font-size")) ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
         if (lead?.n) {
@@ -3403,7 +3403,7 @@ function walkCapture(input) {
       if (last && last.font === own.font) last.text += p.text;
       else out.parts.push({ text: p.text, ...own });
     }
-    if (used.some((f) => f.size !== size || f.lineHeight !== strut)) {
+    if (highs.length || used.some((f) => f.size !== size || f.lineHeight !== strut)) {
       const range = document.createRange();
       const boxes = [];
       let begin = 0;
@@ -4481,7 +4481,7 @@ function walkCapture(input) {
           const next = line !== null && r.top >= (line.top + line.bottom) / 2 && (rtl ? r.right > line.l + 0.5 : r.left < line.r - 0.5);
           if (line && !next) {
             const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
-            if (spaced && between > 0) space = between / gap;
+            if (spaced && between - tail - opens > 0) space = (between - tail - opens) / gap;
             if (spaced && spread) loose += Math.max(0, between - tail - opens - plain2(blankIn) * gap);
             if (spaced) pad = 0;
             line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
@@ -4517,8 +4517,10 @@ function walkCapture(input) {
             upTo = null;
             if (!/[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef\u00ad]|\p{Extended_Pictographic}/u.test(m[0]) && style.getPropertyValue("hyphens").trim() !== "auto") parts0 = parts0 > 0 ? Math.min(parts0, rects.reduce((w, k) => w + k.width, 0)) : rects.reduce((w, k) => w + k.width, 0);
             let top = r;
-            if (m[0].length > 60) sure = false;
-            else for (let i = 1, wide = 0; i < m[0].length; i++) {
+            if (m[0].length > 200) {
+              sure = false;
+              parts0 = 0.01;
+            } else for (let i = 1, wide = 0; i < m[0].length; i++) {
               range.setStart(n, at + i);
               range.setEnd(n, at + i + 1);
               const q = Array.from(range.getClientRects()).filter((k) => k.width > 0).pop();

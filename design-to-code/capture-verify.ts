@@ -178,6 +178,17 @@ export function placedAsWritten(specs: readonly VerifySpec[], nodes: readonly Me
   });
 }
 
+/** …with the x of the texts Figma's rounding moves (`rows`) as it would be with the widths the page has: less what each of the others is wider in the file, up to
+ *  the px that rounding adds. `specs` is not changed. */
+export function unrounded(specs: readonly VerifySpec[], nodes: readonly MeasuredNode[], rows: readonly RoundedRow[]): VerifySpec[] {
+  const wide = new Map(nodes.map((n) => [n.nodeId, n.styles?.textBox?.w])), by = new Map(rows.map((r) => [r.nodeId, r.by]));
+  const more = (nodeId: string, w: number): number => { const own = wide.get(nodeId); return typeof own === "number" && w > own && w - own < 2 ? Math.min(1, w - own) : 0; };
+  return specs.map((s) => {
+    const off = (by.get(s.nodeId) ?? []).reduce((sum, b) => sum + more(b.nodeId, b.w) * b.part, 0);
+    return off && typeof s.x === "number" ? { ...s, x: Math.round((s.x - off) * 100) / 100 } : s;
+  });
+}
+
 /** The capture a written root came from, by the name the capture gave it (`<name> @<width>`); null for any other name. */
 export function captureOfRoot(name: string): { name: string; width: number } | null {
   const m = /^([a-z0-9][a-z0-9._-]{0,79}) @(\d{3,4})$/i.exec(name);
@@ -188,9 +199,14 @@ export interface Tag { nodeId: string; path: string; ends?: [number, number] }
 /** A layer that its own frame aligns, in an auto-layout: where across it stands in the layer `of` that holds that frame, as the file has it, px (an
  *  export states no place in an auto-layout). */
 export interface PlacedRow { nodeId: string; of: string; x?: number; y?: number }
+/** A text that Figma's rounding moves along its auto-layout: a text that hugs is a whole number of px wide there, so what follows one in its row starts up to a
+ *  px further on. `by`: those texts, each with its width in the file and how much of its rounding moves this one (of one before it in a row that starts at the left: 1;
+ *  of its own and those after it in one at the right: -1). */
+export interface RoundedRow { nodeId: string; by: Array<{ nodeId: string; w: number; part: number }> }
 export interface Tagging {
   tags: Tag[];
   placed: PlacedRow[];
+  rounded: RoundedRow[];
   /** texts that are part of what an element says: a text beside a block, the words in a painted box */
   texts: TextTag[];
   /** layers paired with an element */
@@ -209,9 +225,39 @@ const KIND_TYPES: Record<PageMapNode["kind"], readonly string[]> = { frame: ["FR
 const countIr = (n: IrNode): number => 1 + (n.children || []).reduce((s, c) => s + countIr(c), 0);
 const countMap = (n: PageMapNode): number => 1 + (n.children || []).reduce((s, c) => s + countMap(c), 0);
 
+/** The texts of the written screen that the rounding of others moves. (Not in a row that wraps: which texts are on one line is not in the file.) */
+function roundedRows(root: IrNode): RoundedRow[] {
+  type By = RoundedRow["by"];
+  const out: RoundedRow[] = [], flow = (n: IrNode): IrNode[] => (n.children ?? []).filter((c) => !c.hidden && !c.absolute);
+  const across = (n: IrNode): boolean => n.layout?.flexDirection !== "column", fixed = (n: IrNode): boolean => n.layout?.display !== "flex" || n.layout.flexWrap === "wrap";
+  /** the texts whose rounding `n` is wider by */
+  const wider = (n: IrNode): By => {
+    if (n.type === "TEXT") return n.autoResize === "width_and_height" && n.box && n.id ? [{ nodeId: n.id, w: n.box.w, part: 1 }] : [];
+    if (n.widthMode !== "hug" || fixed(n)) return [];
+    const kids = flow(n);
+    return across(n) ? kids.flatMap(wider) : kids.reduce<IrNode[]>((w, c) => (w[0] && (w[0].box?.w ?? 0) >= (c.box?.w ?? 0) ? w : [c]), []).flatMap(wider);
+  };
+  const times = (by: By, part: number): By => (part ? by.map((b) => ({ ...b, part: b.part * part })) : []);
+  const walk = (n: IrNode, by: By): void => {
+    if (n.type === "TEXT" && n.id && by.length) out.push({ nodeId: n.id, by });
+    const kids = flow(n), l = n.layout, each = kids.map(wider), all = each.flat(), grow = kids.filter((c) => c.widthMode === "fill").length;
+    for (const c of n.children ?? []) {
+      const i = kids.indexOf(c);
+      if (i < 0 || fixed(n)) { walk(c, by); continue; }
+      const at = (v: string | undefined): number => (v === "center" ? 0.5 : v === "flex-end" ? 1 : 0);
+      if (!across(n)) { walk(c, [...by, ...times(each[i] ?? [], -at(l?.alignItems))]); continue; }
+      // (how much of the row's rounding is taken from what is before this item: by one that fills what is left, by the gaps, or by where the row starts)
+      const back = n.widthMode === "hug" ? 0 : grow ? kids.slice(0, i).filter((k) => k.widthMode === "fill").length / grow : l?.justifyContent === "space-between" ? i / Math.max(1, kids.length - 1) : at(l?.justifyContent);
+      walk(c, [...by, ...each.slice(0, i).flat(), ...times(all, -back)]);
+    }
+  };
+  walk(root, []);
+  return out;
+}
+
 /** Pair each layer of the written screen (`root`, its export) with the element of the page its spec node was made from. */
 export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
-  const out: Tagging = { tags: [], placed: [], texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
+  const out: Tagging = { tags: [], placed: [], rounded: roundedRows(root), texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
   const part = (at: string, why: string): void => { if (out.partings.length < 10) out.partings.push(`${at}: ${why}`); };
   const seen = new Set<string>();
   const walk = (e: IrNode, s: PageMapNode, at: string, isRoot: boolean): void => {
@@ -272,7 +318,8 @@ function isDrawnButton(v: unknown): v is DrawnButton {
     typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
 }
 /** The tags file of a capture check (capture-verify-run.ts), as `verify-screen --compare --drawn` reads it. */
-export function isDrawnFile(v: unknown): v is { drawn?: DrawnRow[]; placed?: PlacedRow[] } {
+export function isDrawnFile(v: unknown): v is { drawn?: DrawnRow[]; placed?: PlacedRow[]; rounded?: RoundedRow[] } {
   return isJsonObject(v) && (v.drawn === undefined || (Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r)))) &&
-    (v.placed === undefined || (Array.isArray(v.placed) && v.placed.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && typeof r.of === "string" && [r.x, r.y].every((n) => n === undefined || typeof n === "number"))));
+    (v.placed === undefined || (Array.isArray(v.placed) && v.placed.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && typeof r.of === "string" && [r.x, r.y].every((n) => n === undefined || typeof n === "number")))) &&
+    (v.rounded === undefined || (Array.isArray(v.rounded) && v.rounded.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && Array.isArray(r.by) && r.by.every((b) => isJsonObject(b) && typeof b.nodeId === "string" && typeof b.w === "number" && typeof b.part === "number"))));
 }

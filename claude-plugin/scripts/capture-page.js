@@ -1400,7 +1400,7 @@ function walkCapture(input) {
       if (last && last.font === own2.font) last.text += p.text;
       else out.parts.push({ text: p.text, ...own2 });
     }
-    if (used.some((f) => f.size !== size2 || f.lineHeight !== strut)) {
+    if (highs.length || used.some((f) => f.size !== size2 || f.lineHeight !== strut)) {
       const range = document.createRange();
       const boxes = [];
       let begin = 0;
@@ -2478,7 +2478,7 @@ function walkCapture(input) {
           const next = line !== null && r.top >= (line.top + line.bottom) / 2 && (rtl ? r.right > line.l + 0.5 : r.left < line.r - 0.5);
           if (line && !next) {
             const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
-            if (spaced && between > 0) space = between / gap;
+            if (spaced && between - tail - opens > 0) space = (between - tail - opens) / gap;
             if (spaced && spread) loose += Math.max(0, between - tail - opens - plain(blankIn) * gap);
             if (spaced) pad = 0;
             line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
@@ -2514,8 +2514,10 @@ function walkCapture(input) {
             upTo = null;
             if (!/[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef\u00ad]|\p{Extended_Pictographic}/u.test(m[0]) && style.getPropertyValue("hyphens").trim() !== "auto") parts0 = parts0 > 0 ? Math.min(parts0, rects.reduce((w, k) => w + k.width, 0)) : rects.reduce((w, k) => w + k.width, 0);
             let top = r;
-            if (m[0].length > 60) sure = false;
-            else for (let i = 1, wide = 0; i < m[0].length; i++) {
+            if (m[0].length > 200) {
+              sure = false;
+              parts0 = 0.01;
+            } else for (let i = 1, wide = 0; i < m[0].length; i++) {
               range.setStart(n, at2 + i);
               range.setEnd(n, at2 + i + 1);
               const q = Array.from(range.getClientRects()).filter((k) => k.width > 0).pop();
@@ -4211,7 +4213,7 @@ function measureElements(input) {
         let top = null;
         const heights = new Set(item.whole ? pieces.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : []).map((e) => {
           const s = getComputedStyle2(e), get = (k) => s.getPropertyValue(k).trim();
-          return [get("font-size"), get("font-family"), get("line-height"), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle2(e, "::first-letter").getPropertyValue("font-size")].join();
+          return [get("font-size"), Math.max(parseFloat(get("line-height")) || 0, parseFloat(cs.getPropertyValue("line-height")) || 0), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle2(e, "::first-letter").getPropertyValue("font-size")].join();
         }) : []);
         const lead = heights.size === 1 && (!item.whole || getComputedStyle2(el, "::first-letter").getPropertyValue("font-size") === cs.getPropertyValue("font-size")) ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : void 0;
         if (lead?.n) {
@@ -10171,8 +10173,39 @@ function captureOfRoot(name) {
 var KIND_TYPES = { frame: ["FRAME"], text: ["TEXT"], instance: ["INSTANCE"] };
 var countIr = (n) => 1 + (n.children || []).reduce((s, c) => s + countIr(c), 0);
 var countMap = (n) => 1 + (n.children || []).reduce((s, c) => s + countMap(c), 0);
+function roundedRows(root) {
+  const out = [], flow = (n) => (n.children ?? []).filter((c) => !c.hidden && !c.absolute);
+  const across = (n) => n.layout?.flexDirection !== "column", fixed = (n) => n.layout?.display !== "flex" || n.layout.flexWrap === "wrap";
+  const wider = (n) => {
+    if (n.type === "TEXT") return n.autoResize === "width_and_height" && n.box && n.id ? [{ nodeId: n.id, w: n.box.w, part: 1 }] : [];
+    if (n.widthMode !== "hug" || fixed(n)) return [];
+    const kids = flow(n);
+    return across(n) ? kids.flatMap(wider) : kids.reduce((w, c) => w[0] && (w[0].box?.w ?? 0) >= (c.box?.w ?? 0) ? w : [c], []).flatMap(wider);
+  };
+  const times = (by, part) => part ? by.map((b) => ({ ...b, part: b.part * part })) : [];
+  const walk = (n, by) => {
+    if (n.type === "TEXT" && n.id && by.length) out.push({ nodeId: n.id, by });
+    const kids = flow(n), l = n.layout, each = kids.map(wider), all = each.flat(), grow = kids.filter((c) => c.widthMode === "fill").length;
+    for (const c of n.children ?? []) {
+      const i = kids.indexOf(c);
+      if (i < 0 || fixed(n)) {
+        walk(c, by);
+        continue;
+      }
+      const at2 = (v) => v === "center" ? 0.5 : v === "flex-end" ? 1 : 0;
+      if (!across(n)) {
+        walk(c, [...by, ...times(each[i] ?? [], -at2(l?.alignItems))]);
+        continue;
+      }
+      const back = n.widthMode === "hug" ? 0 : grow ? kids.slice(0, i).filter((k) => k.widthMode === "fill").length / grow : l?.justifyContent === "space-between" ? i / Math.max(1, kids.length - 1) : at2(l?.justifyContent);
+      walk(c, [...by, ...each.slice(0, i).flat(), ...times(all, -back)]);
+    }
+  };
+  walk(root, []);
+  return out;
+}
 function tagsFor(root, tree) {
-  const out = { tags: [], placed: [], texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
+  const out = { tags: [], placed: [], rounded: roundedRows(root), texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
   const part = (at2, why) => {
     if (out.partings.length < 10) out.partings.push(`${at2}: ${why}`);
   };
@@ -10306,7 +10339,7 @@ async function verifyCapture(o) {
     return key !== void 0 && (r3.key === void 0 || r3.key === key);
   });
   if (captured.length && !now) console.error(`note  could not read which controls the browser draws itself: ${captured.length} compared with their computed border`);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...map.walk?.components ? { components: map.walk.components } : {}, ...drawn.length ? { drawn } : {}, ...tagging.placed.length ? { placed: tagging.placed } : {} }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...map.walk?.components ? { components: map.walk.components } : {}, ...drawn.length ? { drawn } : {}, ...tagging.placed.length ? { placed: tagging.placed } : {}, ...tagging.rounded.length ? { rounded: tagging.rounded } : {} }, null, 1) + "\n");
   const bun = (script, args, timeoutMs) => runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
   const stopped = (step, p) => {
     const out = (p.stdout + (p.stderr ? (p.stdout ? "\n" : "") + p.stderr : "")).trim();
@@ -10339,7 +10372,7 @@ ${out}` : ""}`);
   if (probe.status !== 0) return stopped("verify-probe", probe);
   const measuredLine = /^measured \d+ of \d+ spec.*$/m.exec(probe.stderr + "\n" + probe.stdout)?.[0];
   const measured = expected.replace(/\.expected\.json$/, ".measured.json");
-  const compare = bun("verify-screen", ["--compare", expected, measured, ...drawn.length || tagging.placed.length ? ["--drawn", tagsRel] : []], SCRIPT_MS);
+  const compare = bun("verify-screen", ["--compare", expected, measured, ...drawn.length || tagging.placed.length || tagging.rounded.length ? ["--drawn", tagsRel] : []], SCRIPT_MS);
   if (compare.status !== 0 && compare.status !== 1) return stopped("verify-screen --compare", compare);
   const mDoc = readJson(path6.join(o.project, ...measured.split("/")), anyJson);
   const mNotes = "doc" in mDoc && isJsonObject(mDoc.doc) && Array.isArray(mDoc.doc.notes) ? mDoc.doc.notes.filter((n) => typeof n === "string") : [];

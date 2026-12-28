@@ -728,8 +728,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         }
         // where the first line's box starts: its characters' own height is centred in it
         let top: number | null = null;
-        // (known so only when every word is as high and on the same line: verify-probe takes the others' from the capture's walk)
-        const heights = new Set(item.whole ? pieces.flatMap((p) => (p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : [])).map((e) => { const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim(); return [get("font-size"), get("font-family"), get("line-height"), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle(e, "::first-letter").getPropertyValue("font-size")].join(); }) : []);
+        // (known so only when every word is as high, in whichever font, and on the same line: verify-probe takes the others' from the capture's walk)
+        const heights = new Set(item.whole ? pieces.flatMap((p) => (p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : [])).map((e) => { const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim(); return [get("font-size"), Math.max(parseFloat(get("line-height")) || 0, parseFloat(cs.getPropertyValue("line-height")) || 0), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle(e, "::first-letter").getPropertyValue("font-size")].join(); }) : []);
         const lead = heights.size === 1 && (!item.whole || getComputedStyle(el, "::first-letter").getPropertyValue("font-size") === cs.getPropertyValue("font-size")) ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : undefined;
         if (lead?.n) {
           const range = document.createRange(), v = lead.n.nodeValue || "", at = v.search(/\S/);

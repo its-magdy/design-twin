@@ -776,7 +776,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const f = fonts[p.font], own = f && drawn(p.font) ? { font: used.indexOf(f) } : {}, last = out.parts[out.parts.length - 1];
       if (last && last.font === own.font) last.text += p.text; else out.parts.push({ text: p.text, ...own });
     }
-    if (used.some((f) => f.size !== size || f.lineHeight !== strut)) {
+    // (words in another font of the same size can make lines higher too)
+    if (highs.length || used.some((f) => f.size !== size || f.lineHeight !== strut)) {
       // Figma sets every part on its line's baseline, each as high as its line height, its characters in the middle: the
       // lines' box holds them all. A part moved off its line counts where it would stand on it (a font's baseline is about
       // four fifths down its characters' box).
@@ -1753,7 +1754,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
           const next: boolean = line !== null && r.top >= (line.top + line.bottom) / 2 && (rtl ? r.right > line.l + 0.5 : r.left < line.r - 0.5);
           if (line && !next) {
             const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
-            if (spaced && between > 0) space = between / gap;
+            // (less the sides of the inline elements between them)
+            if (spaced && between - tail - opens > 0) space = (between - tail - opens) / gap;
             if (spaced && spread) loose += Math.max(0, between - tail - opens - plain(blankIn) * gap);
             if (spaced) pad = 0;
             line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
@@ -1784,7 +1786,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
             upTo = null;
             if (!/[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef\u00ad]|\p{Extended_Pictographic}/u.test(m[0]) && style.getPropertyValue("hyphens").trim() !== "auto") parts0 = parts0 > 0 ? Math.min(parts0, rects.reduce((w, k) => w + k.width, 0)) : rects.reduce((w, k) => w + k.width, 0);
             let top = r;
-            if (m[0].length > 60) sure = false; else for (let i = 1, wide = 0; i < m[0].length; i++) {
+            // (one this long is not read letter by letter, and counted as parted)
+            if (m[0].length > 200) { sure = false; parts0 = 0.01; } else for (let i = 1, wide = 0; i < m[0].length; i++) {
               range.setStart(n, at + i);
               range.setEnd(n, at + i + 1);
               const q = Array.from(range.getClientRects()).filter((k) => k.width > 0).pop();
