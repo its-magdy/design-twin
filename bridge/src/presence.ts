@@ -10,7 +10,7 @@
 // Pure: rows in, an answer out — the registry's entries, a listing's rows, or a daemon's relayed rows all fit.
 // refusal() words the two answers that route nowhere, for one bridge (server-core) and for several (all-bridges.ts).
 
-import { pickClient, runPlugin, sentence } from "./hints.ts";
+import { oldPluginNote, pickClient, runPlugin, sentence } from "./hints.ts";
 import { isConnId } from "./route.ts";
 
 /** What presence() reads of a row. */
@@ -47,9 +47,10 @@ export function presence<R extends Addressable>(rows: readonly R[], target?: str
   return { kind: "ambiguous", rows: matched };
 }
 
-/** Why a request for `target` goes to none of `rows` — call it only when presence() is not `one`. */
-export function refusal(rows: readonly Addressable[], target?: string | null): Error {
-  if (!rows.length) return new Error(`Figma plugin not connected — ${runPlugin}.`);
+/** Why a request for `target` goes to none of `rows` — call it only when presence() is not `one`. `old`: a plugin that is
+ *  refused for its age is trying to connect (server-core.ts oldPlugin). */
+export function refusal(rows: readonly Addressable[], target?: string | null, old = false): Error {
+  if (!rows.length) return new Error(`Figma plugin not connected — ${runPlugin}.${old ? "\n" + oldPluginNote : ""}`);
   const list = rows.map((e) => `  ${e.connId}  ${JSON.stringify(e.file || "(unidentified)")}${e.fileKey ? "  fileKey " + e.fileKey : ""}`).join("\n");
   if (target === undefined || target === null || target === "") {
     return new Error(`${rows.length} Figma files are connected to the bridge — say which one to use.\n${list}\n${sentence(pickClient)}`);

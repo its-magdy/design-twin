@@ -49,7 +49,8 @@ export interface FakePluginOptions {
   token: string;
   /** the handshake of plugins up to 0.3.1: `{type:"auth", token}` as the first frame (the bridge still takes it) */
   sendsToken?: boolean;
-  /** the handshake of plugins before #189: the token in the URL's `?token=` (the bridge still takes it, deprecated) */
+  /** the handshake of plugins before #189: the token in the URL's `?token=`. The bridge refuses it, right or
+   *  wrong (4401, so `opened` rejects) */
   legacyUrlToken?: boolean;
   /** the Origin header; the plugin's iframe sends "null" (the default). `null`: no Origin header. */
   origin?: string | null;

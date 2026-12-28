@@ -32,13 +32,13 @@ import * as LAYOUT from "./project-layout.ts";
 // read-plan.ts, so the CLI and the MCP tools cannot drift apart. parseArgs and formatClients are pure and test-driven:
 // importing this module resolves no token and reads no port — cli() reads the settings (settings.ts) once the
 // arguments are parsed.
-import { TIMEOUTS, MAX_TIMER_MS } from "./timeouts.ts";
+import { TIMEOUTS, MAX_TIMER_MS, SILENT_ASK_MS } from "./timeouts.ts";
 import { errMsg } from "./errmsg.ts";
 import { emitTimings, stageClock, timingsTarget } from "./timings.ts";
 import * as tokenStore from "./token-store.ts";
 import { pluginStalenessNote, daemonRowStalenessNote } from "./staleness.ts";
 import { presence } from "./presence.ts";
-import { pickClient, runPlugin, sentence, whoHolds } from "./hints.ts";
+import { oldPluginNote, pickClient, runPlugin, sentence, whoHolds } from "./hints.ts";
 import type { ClientRow } from "./server-core.ts";
 // No load-time effects (settings.ts resolves what it once resolved at load), so a static import.
 import { createBridge } from "./server-core.ts";
@@ -791,7 +791,7 @@ function tokenStatus(): void {
   if (st.loosePerms) console.error("[dtwin] warning: " + st.path + " is readable by other users — chmod 600 it.");
 }
 
-function showToken(settings: BridgeSettings): void {
+async function showToken(settings: BridgeSettings): Promise<void> {
   if (!settings.token.ok) throw settings.token.error;
   const { token, source } = settings.token.resolved;
   // stdout, alone, so it pipes: `dtwin --show-token | pbcopy`. Every note goes to stderr.
@@ -799,6 +799,13 @@ function showToken(settings: BridgeSettings): void {
   if (source === "ephemeral") {
     console.error("[dtwin] note: nothing is saved yet, so this token is NOT what a future run will use. Start a bridge once to save one.");
   }
+  // The window of a plugin from before 0.2.0 sends the user here, for a token that will not help: said when a bridge that
+  // is up has refused one. The token is out already, so a bridge that is slow to answer holds up nothing but this line.
+  const up = await Promise.all(ALLOWED_PORTS.map((port) => {
+    const at = daemonSide({ ...settings, port }, true);
+    return at.refused() ? null : at.status(SILENT_ASK_MS).catch(() => null);
+  }));
+  if (up.some((st) => st?.oldPlugin)) console.error("[dtwin] note: " + oldPluginNote);
 }
 
 // A running daemon keeps the token it started with: its plugin connection, and on Windows the pipe it is

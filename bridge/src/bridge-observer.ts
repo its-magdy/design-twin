@@ -15,7 +15,7 @@
 //             a bridge answers 426 — never a WebSocket, which would register as a plugin client on whoever holds it).
 //   watch()   only after holder() said free: a bridge of this process's own, with the token as resolved (never
 //             committed, so a token nobody saved is never minted to disk), for up to `waitMs`, then closed —
-//             { via: "own", clients, badToken, expected }, or { error } when it could not be opened (the port taken
+//             { via: "own", clients, badToken, expected, oldPlugin }, or { error } when it could not be opened (the port taken
 //             since holder() looked, too: openBridge's held-port error, never server-core's exit).
 //   awaitDaemon()  only after holder() said daemon: ask that daemon (`dtwin serve`, or the MCP server) for its status
 //             again, once a second, until a plugin is on it or `waitMs` is over. One small question at a time, on a
@@ -57,7 +57,7 @@ export interface BadToken { at: number; fingerprint: string | null; proof?: bool
 
 /** What a bridge of this process's own saw in its window. */
 export type OwnView =
-  | { via: "own"; clients: ClientRow[]; badToken: BadToken | null; expected: string | null }
+  | { via: "own"; clients: ClientRow[]; badToken: BadToken | null; expected: string | null; /** a plugin that is refused for its age came, and no other */ oldPlugin?: boolean }
   | { error: string };
 
 /** How the wait on a daemon ended: its last status (a plugin on it, or none in time), or no daemon answering any more
@@ -110,7 +110,7 @@ async function allStatus(others: readonly Elsewhere[], own: () => Promise<Daemon
   const all = [mine, ...others.map((o) => (o.same === true ? o.status : null))].filter((s) => s !== null);
   const [first] = all;
   if (!first || all.length === 1) return first ?? null;
-  return { ...first, pluginConnected: all.some((s) => s.pluginConnected), clients: all.flatMap((s) => s.clients ?? []) };
+  return { ...first, pluginConnected: all.some((s) => s.pluginConnected), clients: all.flatMap((s) => s.clients ?? []), ...(all.some((s) => s.oldPlugin) ? { oldPlugin: true } : {}) };
 }
 
 // How often a daemon is asked again, and how often once a plugin is there but has not said its file name yet.
@@ -179,7 +179,8 @@ export async function probePlugin(settings: BridgeSettings, waitMs: number): Pro
     shared = await serve(servedBridge(b, () => { b.close(); closed(); }), daemonAddressOf(settings), { idleMs: 0, signals: false, about: { holder: "one-shot" }, ...proofKey }).catch(() => null);
     const start = Date.now();
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    // Only a refusal from THIS probe counts — the last bad token is kept process-wide.
+    // Only a refusal from THIS probe counts — the last bad token is kept process-wide. A plugin refused for its age does not
+    // end the wait: one that can connect may be a redial behind it.
     const refused = () => { const bad = b.authStats().lastBadToken; return bad && bad.at >= start ? bad : null; };
     while (Date.now() - start < waitMs && !b.isConnected() && !refused()) await sleep(200);
     if (b.isConnected()) {
@@ -192,7 +193,7 @@ export async function probePlugin(settings: BridgeSettings, waitMs: number): Pro
       await b.awaitClient(null, Math.max(1, waitMs - (Date.now() - start)));
       return { via: "own", clients: b.listClients(), badToken: null, expected: b.authStats().expected };
     }
-    return { via: "own", clients: [], badToken: refused(), expected: b.authStats().expected };
+    return { via: "own", clients: [], badToken: refused(), expected: b.authStats().expected, ...(b.oldPlugin() ? { oldPlugin: true } : {}) };
   } catch (e) {
     return { error: errMsg(e) };
   } finally {

@@ -547,7 +547,32 @@ console.log("\nawaitClient — many waits at once, and a window past setTimeout'
 // ------------------------------------------------------------------ the guard on a daemon-routed request
 console.log("\ndaemonGuardMs — the client-side guard outlasts every wait the daemon may spend:");
 {
-  const { daemonGuardMs, NAMED_CLIENT_WAIT_MS, SETTLE_MS } = await import("../bridge/src/timeouts.ts");
+  const { daemonGuardMs, NAMED_CLIENT_WAIT_MS, OLD_PLUGIN_MS, SETTLE_MS } = await import("../bridge/src/timeouts.ts");
+  // A plugin refused for its age (server-core oldPlugin): it counts while it goes on dialling and nothing better is there.
+  {
+    const real = performance.now.bind(performance);
+    let ahead = 0;
+    performance.now = () => real() + ahead;
+    try {
+      const reg = core.createRegistry<{ readyState: number }>({ settleMs: 0 });
+      const why = (): string => { try { reg.resolveClient(); return ""; } catch (e) { return String(e); } };
+      ok("[old-plugin] none refused: not said", !reg.oldPlugin() && !why().includes("0.2.0"));
+      reg.refusedOld();
+      ahead += OLD_PLUGIN_MS - 1000;
+      ok("[old-plugin] said until its next dial is overdue", reg.oldPlugin() && why().includes("0.2.0"));
+      ahead += 2000;
+      ok("[old-plugin] …and not after: its window has been closed", !reg.oldPlugin() && !why().includes("0.2.0"));
+      reg.refusedOld();
+      const ws = { readyState: 1 };
+      const entry = reg.add(ws);
+      reg.refusedOld();
+      ok("[old-plugin] not said while a plugin is connected", !reg.oldPlugin());
+      reg.remove(entry);
+      reg.add(ws);
+      ws.readyState = 3;
+      ok("[old-plugin] …nor after one has connected and left", !reg.oldPlugin() && !why().includes("0.2.0"));
+    } finally { performance.now = real; }
+  }
   // The most the daemon's bridge can spend before sending: the connect window, then the name cap after
   // the first plugin, and the settle (inside those windows, or on its own with no window at all).
   const worst = (w: number): number => w + Math.min(w, NAMED_CLIENT_WAIT_MS) + SETTLE_MS;

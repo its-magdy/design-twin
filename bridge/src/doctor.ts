@@ -53,7 +53,7 @@ import type { BridgeSettings, SettingsResult } from "./settings.ts";
 import { bridgeObserver, daemonGone, probePlugin, probePort } from "./bridge-observer.ts";
 import type { BadToken, BridgeObserver, DaemonWait, PortProbe } from "./bridge-observer.ts";
 import { presence } from "./presence.ts";
-import { pasteToken, pickClient, runPlugin } from "./hints.ts";
+import { oldPlugin, pasteToken, pickClient, reopenOldPlugin, runPlugin } from "./hints.ts";
 
 /** Every check this report can carry, by id — what `--json` consumers key on. */
 export type CheckId = "bun" | "token" | "daemon" | "port" | "plugin" | "plugin-files" | "project" | "profile" | "layout" | "export" | "map" | "mcp";
@@ -85,6 +85,7 @@ export interface PluginProbe {
   next?: string;
   clients?: ClientRowLike[];
   badToken?: BadToken | null;
+  oldPlugin?: boolean;
   expected?: string | null;
   error?: string;
 }
@@ -287,6 +288,7 @@ function checkPlugin(r: PluginProbe, waitSec?: number): Check {
   if (r.badToken) {
     return fail("plugin", title, `a plugin IS running, but with a different token (fingerprint ${r.badToken.fingerprint || "none — its token field is empty"} vs expected ${r.expected})`, pasteToken);
   }
+  if (r.oldPlugin) return fail("plugin", title, oldPlugin, reopenOldPlugin);
   if (r.error) return fail("plugin", title, `could not open a bridge to check: ${r.error}`);
   return fail("plugin", title, `no plugin connected within ${waitSec}s`, `${runPlugin}; \`--wait 30\` waits longer`);
 }
@@ -472,6 +474,7 @@ function checkDaemonWait(w: DaemonWait, waitSec: number): Check {
 // token warning is real.
 // `waited`: the seconds a plugin was waited for (none: the daemon was asked once).
 function checkDaemonPlugin(st: DaemonStatusView, waited?: number): Check {
+  if (!st.pluginConnected && st.oldPlugin) return fail("plugin", "Figma plugin", oldPlugin, reopenOldPlugin);
   if (!st.pluginConnected) {
     return fail("plugin", "Figma plugin", waited ? `the daemon is running, but no plugin connected to it within ${waited}s` : "the daemon is running, but no plugin is connected to it",
       `${runPlugin}; if its window says the token is wrong, ${pasteToken}${waited ? "" : "; `--wait 30` waits for it"}`);

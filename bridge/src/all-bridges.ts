@@ -33,7 +33,7 @@ import type { Clock } from "./clock.ts";
 import type { Cmd, Commands } from "./commands.ts";
 import { BridgeGoneError } from "./daemon.ts";
 import { errMsg } from "./errmsg.ts";
-import { pickClient, sentence } from "./hints.ts";
+import { oldPluginNote, pickClient, sentence } from "./hints.ts";
 import { matchTarget, presence, refusal } from "./presence.ts";
 import { isConnId } from "./route.ts";
 import type { BridgeView, Listing, Sent, Upstream, UpstreamRequest } from "./route.ts";
@@ -165,6 +165,10 @@ export function acrossBridges({ primary, port, around, memory, clock = systemClo
           `A plugin window behind another tab can take up to ${Math.ceil(LOST_FILE_MS / 60_000) - 1} minutes to; bring it to the front, or, if it is closed, wait that long.`];
   }
 
+  // Nothing is connected, and a plugin that is refused for its age is trying to.
+  const old = (l: Look): boolean => !l.rows.length && l.seen.some((s) => s.view.oldPlugin);
+  const oldNotes = (l: Look): string[] => (old(l) ? [oldPluginNote] : []);
+
   const withNotes = (e: Error, notes: readonly string[]): Error => (notes.length ? new Error([e.message, ...notes].join("\n")) : e);
   const unsure = (l: Look, t: string, notes: readonly string[]): Error => {
     if (!serving) memory.shown(l.rows);
@@ -185,12 +189,12 @@ export function acrossBridges({ primary, port, around, memory, clock = systemClo
       if (!serving) memory.shown(rows);
       const now = rows.length ? `Connected now:\n${rows.map((e) => `  ${e.connId}  ${JSON.stringify(e.file || "(unidentified)")}`).join("\n")}\n` : "Nothing is connected now. ";
       throw withNotes(new Error(`no connected Figma file matches '${t}'${was && !serving ? `: that connection, to ${JSON.stringify(was.file || "(unidentified)")}, has ended` : ""}, so nothing was sent. ` +
-        `An id lasts as long as its connection. ${now}${sentence("list the files again (`dtwin list clients`, figma_list_clients) and use an id from there, or the file name")}`), doubts(l, "", true));
+        `An id lasts as long as its connection. ${now}${sentence("list the files again (`dtwin list clients`, figma_list_clients) and use an id from there, or the file name")}`), [...oldNotes(l), ...doubts(l, "", true)]);
     }
     const p = presence(rows, t);
     if (p.kind === "ambiguous" && !serving) memory.shown(rows);
     const notes = doubts(l, t);
-    if (p.kind !== "one") throw withNotes(refusal(rows, t), doubts(l, t, true));
+    if (p.kind !== "one") throw withNotes(refusal(rows, t, old(l)), doubts(l, t, true));
     if (notes.length) throw unsure(l, t, notes);
     return p.row;
   }
@@ -235,7 +239,7 @@ export function acrossBridges({ primary, port, around, memory, clock = systemClo
     const inDoubt = doubts(l, "");
     // Another token or an old version is said even when that bridge has no file: the next one opened may land there.
     const rest = l.hidden.map((h) => hiddenNote(h, true)).filter((n) => !inDoubt.includes(n));
-    return { clients: l.rows, notes: [...inDoubt, ...rest], sure: inDoubt.length === 0 };
+    return { clients: l.rows, notes: [...oldNotes(l), ...inDoubt, ...rest], sure: inDoubt.length === 0 };
   }
 
   return {
@@ -246,7 +250,7 @@ export function acrossBridges({ primary, port, around, memory, clock = systemClo
       if (primary.kind !== "own") return primary.awaitClient(target, waitMs);
       const l = await awaited(target ?? "", waitMs);
       const own = await primary.awaitClient(target, 0);
-      return { everConnected: l.rows.length > 0 || (own?.everConnected ?? false), notes: doubts(l, "", true) };
+      return { everConnected: l.rows.length > 0 || (own?.everConnected ?? false), notes: [...oldNotes(l), ...doubts(l, "", true)] };
     },
     listing,
     listClients: async () => (await listing()).clients,

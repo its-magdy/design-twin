@@ -105,6 +105,10 @@ export const SILENT_ASK_MS = 500;
  *  (a bundle that predates `hello`) is taken as it is once this passes, so it cannot hold a whole connect window. */
 export const IDENTIFY_GRACE_MS = 3000;
 
+// How long after its last refused dial a plugin from before 0.2.0 still counts as open (server-core.ts oldPlugin): it
+// dials again every 15 s, or once a minute in a hidden window.
+export const OLD_PLUGIN_MS = 90_000;
+
 // The client-side guard on a request sent through a daemon: every phase the daemon's bridge may spend on it — the
 // connect window, then at most NAMED_CLIENT_WAIT_MS for a named target (server-core awaitClient); a wait in the plugin's
 // queue behind an earlier run in that file (figma-plugin state.ts scheduleRun), bounded by the command timeout armed

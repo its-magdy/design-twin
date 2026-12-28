@@ -3,6 +3,7 @@
 //   bun test/bridge-log.test.ts
 // A real bridge on a free port and the real plugin handshake, in process; the daemon part looks at a socket in a
 // private temp folder. Nothing here comes near ports 8787-8789.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -32,6 +33,24 @@ console.error = (m: string) => { log.push(m); };
 /** The matching lines written since `log` was last emptied. */
 const lines = (re: RegExp): string[] => log.filter((x) => re.test(x));
 const until = async (fn: () => boolean, ms = 4000): Promise<boolean> => { for (const t0 = performance.now(); performance.now() - t0 < ms; await sleep(5)) if (fn()) return true; return fn(); };
+
+console.log("\na plugin from before 0.2.0, which has the token in its URL:");
+{
+  // It redials every 15 s for as long as it is open, and a process can hold one bridge after another.
+  for (const token of [TOKEN, "a-stale-token"]) {
+    const bridge = createBridge(settingsAt(0), { settleMs: 0 });
+    const port = must(bridge.boundPort(), "port");
+    for (let i = 0; i < 2; i++) await fakePlugin(port, { token, legacyUrlToken: true }).opened.catch(() => {});
+    bridge.close();
+  }
+  const said = lines(/older than 0\.2\.0/);
+  check("is said once per process, whatever its token", said.length === 1 && log.length === 1);
+  check("…that it was refused, that the token is not what is wrong, and what to do", /^\[bridge\] A Design Twin plugin older than 0\.2\.0 .* was refused/.test(said[0] ?? "")
+    && /pasting the token again does not help/.test(said[0] ?? "") && /reopen the plugin in Figma/i.test(said[0] ?? "") && /`dtwin plugin status`.*`dtwin plugin update`/.test(said[0] ?? ""));
+  const print = (t: string): string => createHash("sha256").update(t).digest("hex").slice(0, 8);
+  check("…with no token in it, nor its fingerprint", [TOKEN, "a-stale-token"].every((t) => !log.join().includes(t) && !log.join().includes(print(t))));
+  log = [];
+}
 
 console.log("\nwhat a window says about itself:");
 {

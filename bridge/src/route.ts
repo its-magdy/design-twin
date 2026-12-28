@@ -26,7 +26,7 @@
 import { SETTLE_MS, TIMEOUTS, daemonGuardMs } from "./timeouts.ts";
 import { ifDefined } from "./json-util.ts";
 import { isExportCmd } from "./commands.ts";
-import { runPlugin } from "./hints.ts";
+import { oldPluginNote, runPlugin } from "./hints.ts";
 import type { Cmd, Commands } from "./commands.ts";
 import type { Bridge, ClientRow, ConnectionInfo, ProgressTick } from "./server-core.ts";
 import type { DaemonBridge, DaemonConnection, DaemonStatusView } from "./daemon.ts";
@@ -106,6 +106,8 @@ export interface BridgeView {
    *  at c1 with every bridge. */
   run?: string;
   pid?: number | null;
+  /** a plugin that is refused for its age is trying to connect, and nothing is connected (server-core oldPlugin) */
+  oldPlugin?: boolean;
 }
 
 /** The connected files as they are listed. `notes`: what the listing cannot show, each with what to do about it (a bridge
@@ -115,11 +117,11 @@ export interface Listing { clients: ClientRow[]; notes: string[]; sure: boolean 
 
 /** What the own adapter and servedBridge use of a bridge this process holds (server-core's createBridge result) —
  *  the narrow face the bridge holder hands them, and what a suite's fake bridge implements. */
-export type HeldBridge = Pick<Bridge, "port" | "isConnected" | "request" | "awaitClient" | "connectionInfo" | "listClients" | "close"> & Partial<Pick<Bridge, "settleLeft" | "backLeft" | "run">>;
+export type HeldBridge = Pick<Bridge, "port" | "isConnected" | "request" | "awaitClient" | "connectionInfo" | "listClients" | "close"> & Partial<Pick<Bridge, "settleLeft" | "backLeft" | "run" | "oldPlugin">>;
 
 /** A held bridge as it is now. */
 export const viewOf = (bridge: HeldBridge): BridgeView => ({
-  clients: bridge.listClients(), settleLeftMs: bridge.settleLeft?.() ?? 0, backLeftMs: bridge.backLeft?.() ?? 0, pid: process.pid, ...ifDefined("run", bridge.run),
+  clients: bridge.listClients(), settleLeftMs: bridge.settleLeft?.() ?? 0, backLeftMs: bridge.backLeft?.() ?? 0, pid: process.pid, ...ifDefined("run", bridge.run), ...(bridge.oldPlugin?.() ? { oldPlugin: true } : {}),
 });
 
 /** A daemon's status as a view. */
@@ -129,7 +131,7 @@ export function statusView(st: DaemonStatusView): BridgeView {
   const oldest = Math.max(0, ...clients.map((c) => c.uptimeMs));
   return {
     clients, settleLeftMs: st.settleLeftMs ?? (clients.length ? Math.max(0, SETTLE_MS - oldest) : 0),
-    backLeftMs: st.backLeftMs ?? 0, pid: st.pid ?? null, ...ifDefined("run", st.run),
+    backLeftMs: st.backLeftMs ?? 0, pid: st.pid ?? null, ...ifDefined("run", st.run), ...ifDefined("oldPlugin", st.oldPlugin),
   };
 }
 
@@ -141,7 +143,7 @@ export function ownUpstream(bridge: HeldBridge): Upstream {
     request: (cmd, args, o) => bridge.request(cmd, args, o),
     async awaitClient(target, waitMs) {
       await bridge.awaitClient(target, waitMs);
-      return { everConnected: bridge.connectionInfo().connectionsThisRun > 0 };
+      return { everConnected: bridge.connectionInfo().connectionsThisRun > 0, notes: bridge.oldPlugin?.() ? [oldPluginNote] : [] };
     },
     listClients: async () => bridge.listClients(),
     connectionInfo: async (connId) => ({ connection: bridge.connectionInfo(connId ?? undefined), owner: { kind: "own" } }),

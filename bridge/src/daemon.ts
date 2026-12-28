@@ -11,7 +11,7 @@
 // daemon automatically when one is running, and fall back to opening their own bridge when it isn't —
 // so nothing about the current usage changes, it just gets faster when a daemon is up.
 //
-// A unix socket, not a second TCP port: it gets filesystem permissions for free (no verifyClient
+// A unix socket, not a second TCP port: it gets filesystem permissions for free (no login
 // equivalent to write), and it cannot be reached from a browser tab the way a loopback port can.
 //
 // Windows: a named pipe, and a handshake in place of the directory. node:net's IPC there is a named pipe,

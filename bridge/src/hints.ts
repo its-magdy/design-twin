@@ -22,10 +22,18 @@ export const pickClient = "pass the connId, the fileKey or part of the file name
 /** The step when the plugin's token is not the bridge's. */
 export const pasteToken = "run `dtwin --show-token`, paste it into the plugin's \"Bridge token\" field (under \"Connect to Claude Code (optional)\"), and press Save";
 
+/** A plugin from before 0.2.0 is refused (server-core.ts THE OLD LOGIN), and the step: its own window sends the user to the
+ *  token, which is not what is wrong. Most often the files are up to date already and Figma still runs the old code. */
+export const oldPlugin = "a Design Twin plugin older than 0.2.0 is running in Figma and was refused: it sends the bridge token in its URL, which this dtwin no longer accepts, so pasting the token again does not help";
+export const reopenOldPlugin = "reopen the plugin in Figma with Plugins → Development → Hot reload plugin on; if its window still says \"token rejected\", run `dtwin plugin status`: it says which folder the plugin must be imported from, and whether to run `dtwin plugin update`";
+
 /** `s` as a sentence of its own: capitalised, with a full stop. */
 export function sentence(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1) + ".";
 }
+
+/** Both, where a line of its own is wanted: the bridge's log, an error, a listing's notes. */
+export const oldPluginNote = `${sentence(oldPlugin)} ${sentence(reopenOldPlugin)}`;
 
 /** Who holds the bridge a whoami's socket half came from — the same words from the CLI and the MCP server. */
 export function whoHolds({ connection, owner }: RouteConnection): string {

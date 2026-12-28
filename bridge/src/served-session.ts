@@ -139,6 +139,8 @@ export interface DaemonStatus extends Partial<About> {
   backLeftMs?: number;
   /** what tells this bridge from the next one on its port (route.ts BridgeView) */
   run?: string;
+  /** a plugin that is refused for its age is trying to connect, and nothing is connected (route.ts BridgeView) */
+  oldPlugin?: boolean;
 }
 
 /** What a session serves: a bridge this process holds (route.ts servedBridge builds one from server-core's
@@ -270,7 +272,7 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       idleMs: idleMs || null,
       idleForMs: clock.now() - lastActivity,
       ...o.about,
-      ...(view ? { settleLeftMs: Math.ceil(view.settleLeftMs), backLeftMs: Math.ceil(view.backLeftMs ?? 0), ...ifDefined("run", view.run) } : {}),
+      ...(view ? { settleLeftMs: Math.ceil(view.settleLeftMs), backLeftMs: Math.ceil(view.backLeftMs ?? 0), ...ifDefined("run", view.run), ...ifDefined("oldPlugin", view.oldPlugin) } : {}),
     };
   }
 

@@ -14,8 +14,8 @@ list of merged PRs.
 - The Figma plugin and the bridge now prove to each other that they hold the bridge token before anything else is said.
   The plugin never sends the token, and it runs no command and sends nothing about your file until the bridge has
   proved itself. **Update `dtwin` and the plugin together**, then restart dtwin (`dtwin --stop`, and Claude Code): the
-  new plugin does not connect to an older dtwin and says "update dtwin". The new dtwin still accepts plugins up to 0.3.1
-  until 0.5.0.
+  new plugin does not connect to an older dtwin and says "update dtwin". The new dtwin still accepts plugins from
+  0.2.0 to 0.3.1 until 0.5.0.
 - The bridge takes its port on `[::1]` as well as `127.0.0.1`, and reports the port as in use when another program has
   either.
 - Connections that never finish the handshake can no longer keep the plugin from connecting: a new one replaces the
@@ -44,6 +44,15 @@ list of merged PRs.
 
 - The plugin window tells three things apart that all read "token rejected" before: a wrong token, a dtwin that is too
   old, and another program on dtwin's port. It goes on trying the other ports meanwhile.
+
+### Removed
+
+- Figma plugins older than 0.2.0 can no longer connect. They put the bridge token in the connection address, which
+  Figma's console logs; 0.2.0 announced the end of that. Such a plugin says "token rejected", and pasting the token
+  again does not help. Reopen the plugin in Figma, with **Plugins → Development → Hot reload plugin** on. If it still
+  says so, `dtwin plugin status` says which folder it must be imported from, and whether to run `dtwin plugin update`.
+  The bridge's log, `dtwin doctor`, `dtwin list clients`, "not connected" errors and `dtwin --show-token` say this too
+  while such a plugin is trying to connect. A script that puts `?token=` in the address gets an HTTP 401 (#290).
 
 ### Fixed
 

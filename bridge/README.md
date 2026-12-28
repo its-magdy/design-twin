@@ -153,16 +153,22 @@ What the plugin's window says when something answers but it does not connect:
 
 | Pill | What answered |
 |---|---|
-| `token rejected` | most likely dtwin with a different token |
+| `token rejected` | most likely dtwin with a different token (a plugin older than 0.2.0: any dtwin, see below) |
 | `update dtwin` | most likely a dtwin up to 0.3.1, which cannot prove itself — update it and restart it (`dtwin --stop`, and Claude Code) |
 | `not dtwin` | something that could not prove it is your dtwin |
 | `not answering` | something that took the connection but did not finish the handshake: a busy dtwin, or another program |
 
 It goes on trying the other ports meanwhile.
 
-**Older versions.** Update the plugin together with `dtwin`. A plugin up to 0.3.1 sends the token itself as its first
-frame; the bridge accepts that until 0.5.0 and logs a line asking you to update. The token in the URL (`?token=…`), which
-plugins before 0.2.0 send, is accepted for one release and also logs a line.
+**Older versions.** Update the plugin together with `dtwin`. A plugin from 0.2.0 to 0.3.1 sends the token itself as its
+first frame; the bridge accepts that until 0.5.0 and logs a line asking you to update.
+
+A plugin older than 0.2.0 puts the token in the URL (`?token=…`) and is refused, whatever that token is. Its window says
+`token rejected`, but pasting the token again does not help: reopen the plugin with Plugins → Development →
+**Hot reload plugin** on. If it still says so, `dtwin plugin status` says which folder it must be imported from, and
+whether to run `dtwin plugin update`. The bridge logs this once, and `dtwin doctor`, `dtwin list clients`,
+"not connected" errors and `dtwin --show-token` (on stderr) say it while such a plugin is trying to connect. A client
+that is not the plugin gets an HTTP 401.
 
 **What this protects against, and what it doesn't.** The `0600` file stops *other users* on the
 machine. It does not stop another process running as *you* — only an OS keychain would, and this

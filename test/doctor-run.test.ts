@@ -232,6 +232,18 @@ console.log("\ndoctor.run — the port is free:");
     plugin?.status === "fail" && /11111111/.test(plugin.detail) && /22222222/.test(plugin.detail) && /--show-token/.test(plugin.next ?? ""));
 }
 {
+  // A plugin from before 0.2.0 is refused whatever its token: the step is to reopen it, never to paste the token.
+  const isOld = (p: Check | undefined): boolean => p?.status === "fail" && /older than 0\.2\.0/.test(p.detail) && /reopen the plugin/.test(p.next ?? "")
+    && /`dtwin plugin status`/.test(p.next ?? "") && /`dtwin plugin update`/.test(p.next ?? "") && !/--show-token|different token/.test(p.detail + (p.next ?? ""));
+  const own = await runWith({ own: { via: "own", clients: [], badToken: null, expected: "22222222", oldPlugin: true } });
+  check("a plugin from before 0.2.0 on the probe bridge: says so, and to reopen it", isOld(own.plugin));
+  const none = daemonAt({ pluginConnected: false, clients: [], oldPlugin: true });
+  check("…on a daemon's bridge, and after a wait on it", isOld((await runWith({ holding: none, waitSec: null })).plugin)
+    && isOld((await runWith({ holding: none, daemon: { status: { daemon: true, pluginConnected: false, clients: [], oldPlugin: true } } })).plugin));
+  const there = await runWith({ holding: daemonAt({ pluginConnected: true, clients: [current("App")], oldPlugin: true }) });
+  check("…and nothing of it once a current plugin is connected", there.plugin?.status === "ok" && !/0\.2\.0/.test(there.plugin.detail + (there.plugin.next ?? "")));
+}
+{
   const { plugin } = await runWith({});
   check("nobody came: a failure naming the plugin step and --wait", plugin?.status === "fail" && /within 7s/.test(plugin.detail) && (plugin.next ?? "").includes(PLUGIN_MENU) && /--wait/.test(plugin.next ?? ""));
 }

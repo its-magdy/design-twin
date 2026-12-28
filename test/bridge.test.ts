@@ -1,5 +1,5 @@
 // Offline tests for the BRIDGE layer — the two files the plugin harness can't reach:
-//   1. bridge/src/server-core.ts  — verifyClient, the bridge's only real access control (token + Origin
+//   1. bridge/src/server-core.ts  — admission, the bridge's only real access control (token + Origin
 //      + loopback Host). Reachable otherwise only through a live WebSocket handshake.
 //   2. bridge/src/seed-components.ts — a CLI, so it's driven as a subprocess in a temp dir.
 // Run with:  bun test/bridge.test.ts
@@ -18,7 +18,7 @@ import { WsClient } from "./ws-client.ts";
 import type { ClientOptions, HandshakeRefusal, RawData } from "./ws-client.ts";
 import { fakePlugin, HANG, type FakePlugin, type Handler, type Handlers } from "./fake-plugin.ts";
 import { ok, report } from "./assert.ts";
-import { addressAt, settingsAt } from "./bridge-settings.ts";
+import { addressAt, settingsAt, tokenOf } from "./bridge-settings.ts";
 import { maxPayloadFromEnv } from "../bridge/src/settings.ts";
 import { bun, bunSync, dtwinSync, startChild } from "./children.ts";
 import { clientRow, collection, component, malformed, manifest, must, node, screenReply, variable } from "./fixtures.ts";
@@ -49,7 +49,7 @@ import type { Clock } from "../bridge/src/clock.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
-// A fixed token so verifyClient's comparisons are deterministic. Every bridge here is created with settingsAt(),
+// A fixed token, so that what a test compares is known. Every bridge here is created with settingsAt(),
 // which reads it when called; the dtwin children this suite starts inherit it too.
 const TOKEN = "test-token-abc123";
 process.env.FIGMA_BRIDGE_TOKEN = TOKEN;
@@ -116,44 +116,41 @@ interface McpJsonView { mcpServers: Record<string, { command?: string; args?: st
 interface ScreenAssetsDoc { count: number; totalBytes: number; duplicates: unknown[]; monochrome: string[]; note: string; reference?: AssetIndexEntry[]; files: AssetIndexEntry[] }
 
 // ---------------------------------------------------------------- server-core: auth
-// verifyClientWith(token) builds the handshake check bound to ONE expected token; the check then calls
-// done(true) to accept, or done(false, code, msg) to reject.
-const verifyClient = core.verifyClientWith(TOKEN);
-function verify({ token, origin, host }: { token?: string; origin?: string; host?: string }): { accepted?: boolean; code?: number } {
+// admission() is the check at the upgrade, before any frame: Origin and Host, and the refusal of the old login (the token
+// in the URL). It lets nobody in: a socket it admits still has to prove the token, or is only told why it is refused.
+type Upgrade = { token?: string; origin?: string; host?: string | null };
+function admit({ token, origin, host = "127.0.0.1:8787" }: Upgrade): string | number {
   const url = token === undefined ? "/" : "/?token=" + encodeURIComponent(token);
-  const info = { ...ifDefined("origin", origin), req: { url, headers: { host: host === undefined ? "127.0.0.1:8787" : host } } };
-  const result: { accepted?: boolean; code?: number } = {};
-  verifyClient(info, (accepted, code) => { result.accepted = accepted; if (code !== undefined) result.code = code; });
-  return result;
+  const a = core.admission({ ...ifDefined("origin", origin), req: { url, headers: host === null ? {} : { host } } });
+  return a.admit ? a.auth : a.code;
 }
+const plugin = (o: Upgrade = {}) => admit({ origin: "null", ...o });
 
-console.log("server-core — handshake auth:");
-ok("[auth] correct token accepted", verify({ token: TOKEN, origin: "null" }).accepted === true);
-ok("[auth] wrong token rejected 401", (() => { const r = verify({ token: "nope", origin: "null" }); return r.accepted === false && r.code === 401; })());
-ok("[auth] missing token rejected 401", (() => { const r = verify({ origin: "null" }); return r.accepted === false && r.code === 401; })());
-ok("[auth] empty token rejected", verify({ token: "", origin: "null" }).accepted === false);
+console.log("server-core — admission of an upgrade:");
 // The CSWSH case the file's own comment calls out: a sandboxed attacker iframe also sends "null",
 // so Origin must NOT be sufficient on its own — only the token decides.
-ok("[auth] Origin:null WITHOUT token still rejected (CSWSH)", verify({ origin: "null" }).accepted === false);
-ok("[auth] real website origin rejected 403", (() => { const r = verify({ token: TOKEN, origin: "https://evil.example" }); return r.accepted === false && r.code === 403; })());
-ok("[auth] localhost origin allowed", verify({ token: TOKEN, origin: "http://localhost:3000" }).accepted === true);
-// DNS-rebinding: Origin looks fine but Host points at an attacker-controlled name.
-ok("[auth] non-loopback Host rejected 403 (DNS rebinding)", (() => { const r = verify({ token: TOKEN, origin: "null", host: "evil.example:8787" }); return r.accepted === false && r.code === 403; })());
-ok("[auth] ::1 Host allowed", verify({ token: TOKEN, origin: "null", host: "[::1]:8787" }).accepted === true);
-// The old split-on-":" parse turned ANY bracketed IPv6 Host into "" and skipped the check, so "::1"
-// passed by accident — a non-loopback IPv6 literal is what tells a real parse from that.
-ok("[auth] non-loopback IPv6 Host rejected 403", (() => { const r = verify({ token: TOKEN, origin: "null", host: "[2001:db8::1]:8787" }); return r.accepted === false && r.code === 403; })());
-ok("[auth] bare localhost Host (no port) allowed", verify({ token: TOKEN, origin: "null", host: "localhost" }).accepted === true);
-// Fail-closed: no Host (or an unparseable one) is refused, not waved through as "nothing to check".
-ok("[auth] empty Host rejected 403", (() => { const r = verify({ token: TOKEN, origin: "null", host: "" }); return r.accepted === false && r.code === 403; })());
-ok("[auth] missing Host header rejected 403", (() => {
-  const r: { accepted?: boolean; code?: number } = {};
-  verifyClient({ origin: "null", req: { url: "/?token=" + TOKEN, headers: {} } }, (accepted, code) => { r.accepted = accepted; if (code !== undefined) r.code = code; });
-  return r.accepted === false && r.code === 403;
-})());
-ok("[auth] userinfo trick (127.0.0.1@evil.example) rejected 403", verify({ token: TOKEN, origin: "null", host: "127.0.0.1@evil.example" }).code === 403);
-// A token that differs only in LENGTH must not throw (timingSafeEqual requires equal lengths).
-ok("[auth] length-mismatched token rejected, no throw", verify({ token: "short", origin: "null" }).accepted === false);
+ok("[auth] Origin:null alone logs nobody in (CSWSH): it waits for the proof", plugin() === "pending");
+ok("[auth] no Origin (a script), or a localhost one: the same", admit({}) === "pending" && admit({ origin: "http://localhost:3000" }) === "pending");
+// Each way an upgrade is turned away, for a plugin of today and for one with the right token in its URL.
+for (const [what, token] of [["", undefined], [", the right token in the URL", TOKEN]] as const) {
+  const with_ = (o: Upgrade): string | number => plugin({ ...ifDefined("token", token), ...o });
+  const passes = token === undefined ? "pending" : "bad";
+  ok(`[auth] real website origin rejected 403${what}`, with_({ origin: "https://evil.example" }) === 403);
+  // DNS-rebinding: Origin looks fine but Host points at an attacker-controlled name.
+  ok(`[auth] non-loopback Host rejected 403 (DNS rebinding)${what}`, with_({ host: "evil.example:8787" }) === 403);
+  ok(`[auth] ::1 Host allowed${what}`, with_({ host: "[::1]:8787" }) === passes);
+  // The old split-on-":" parse turned ANY bracketed IPv6 Host into "" and skipped the check, so "::1"
+  // passed by accident — a non-loopback IPv6 literal is what tells a real parse from that.
+  ok(`[auth] non-loopback IPv6 Host rejected 403${what}`, with_({ host: "[2001:db8::1]:8787" }) === 403);
+  ok(`[auth] bare localhost Host (no port) allowed${what}`, with_({ host: "localhost" }) === passes);
+  // Fail-closed: no Host (or an unparseable one) is refused, not waved through as "nothing to check".
+  ok(`[auth] empty Host rejected 403${what}`, with_({ host: "" }) === 403);
+  ok(`[auth] missing Host header rejected 403${what}`, with_({ host: null }) === 403);
+  ok(`[auth] userinfo trick (127.0.0.1@evil.example) rejected 403${what}`, with_({ host: "127.0.0.1@evil.example" }) === 403);
+}
+const URL_TOKENS = [TOKEN, "nope", "short", "", "null"];
+ok("[auth] a token in the URL logs nobody in, right, wrong or empty: a plugin is let in only to be refused, anybody else gets a 401",
+  URL_TOKENS.every((token) => plugin({ token }) === "bad" && admit({ token }) === 401 && admit({ token, origin: "http://localhost:3000" }) === 401));
 ok("[auth] safeEqual is length-safe", core.safeEqual("abc", "abcdef") === false && core.safeEqual("abc", "abc") === true);
 
 // ---------------------------------------------------------------- seed-components CLI
@@ -649,9 +646,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 // with a client that deliberately never replies. (WebSocket is imported statically at the top —
 // ws has no load-time env dependency, so hoisting above the code that runs before this point is safe.)
 
-// A bridge plus an OPEN, authenticated client on it. The `?token=` query and the "null" origin are
-// exactly what verifyClient gates on, so that handshake shape lives in one place — three copies meant
-// a change to the auth contract broke three tests in three spots. Ports start above 8787 so a bridge
+// A bridge plus an OPEN, authenticated client on it (fake-plugin.ts does the handshake). Ports start above 8787 so a bridge
 // the user has running is never collided with.
 let nextPort = 8797;
 // The client is a fake plugin that has not said hello (a case sends one, when it needs to) and answers only the
@@ -817,39 +812,45 @@ void (async () => {
   // A browser socket cannot read an HTTP 401 (it sees an opaque 1006, same as "nothing listening"), so
   // the plugin's iframe (Origin "null") is admitted and closed with 4401 instead. The properties that
   // make that safe are what is tested: it is never a client, and everyone else still gets the 401.
+  // The old login (the token in the URL, plugins before 0.2.0) is refused the same way, whatever its token.
   {
     const port = nextPort++;
     const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0 });
     // The plugin case is a fake plugin (Bun's WebSocket, as the iframe would dial) that says hello as an intruder
     // the moment it opens; the two refused ones are the raw client (ws-client.ts), the only one that can read the
     // refusal's HTTP status.
-    const closed = (c: WsClient) => new Promise<{ opened: boolean; http?: number; body?: string; code?: number; clients?: number }>((res) => {
+    const closed = (c: WsClient) => new Promise<{ opened: boolean; http?: number; body?: string; code?: number; reason?: string; clients?: number }>((res) => {
       let opened = false;
       c.on("open", () => { opened = true; });
       c.on("unexpected-response", (r: HandshakeRefusal) => res({ opened, http: r.statusCode, body: r.body }));
-      c.on("close", (code: number) => res({ opened, code, clients: bridge.listClients().length }));
+      c.on("close", (code: number, reason: string) => res({ opened, code, reason: String(reason), clients: bridge.listClients().length }));
       c.on("error", () => {});
     });
-    const refused = (opts: ClientOptions) => closed(new WsClient(`ws://127.0.0.1:${port}/?token=wrong`, opts));
+    const refused = (token: string, opts: ClientOptions) => closed(new WsClient(`ws://127.0.0.1:${port}/?token=${token}`, opts));
     const intruder = fakePlugin(port, { token: "wrong", hello: { file: "intruder" } });
     intruder.opened.catch(() => {});
     const plugin = await closed(intruder.ws);
     ok("[bad-token] the plugin iframe (Origin null) gets close code 4401 it can read, not an opaque refusal",
       plugin.opened === true && plugin.code === core.CLOSE_BAD_TOKEN && core.CLOSE_BAD_TOKEN === 4401);
     ok("[bad-token] and was never registered as a client, even though it sent a hello", plugin.clients === 0 && !bridge.isConnected());
-    // The same for an older plugin with the token in its URL (the legacy handshake): admitted only to be closed 4401.
-    const oldIntruder = fakePlugin(port, { token: "wrong", hello: { file: "intruder" }, legacyUrlToken: true });
-    oldIntruder.opened.catch(() => {});
-    const oldPlugin = await closed(oldIntruder.ws);
-    ok("[bad-token] a legacy ?token= plugin with a wrong token (Origin null) is admitted and closed 4401 too, never registered",
-      oldPlugin.opened === true && oldPlugin.code === 4401 && oldPlugin.clients === 0);
-    const node = await refused({ raw: true });
-    ok("[bad-token] a non-browser client (no Origin) is still refused at the HTTP layer with 401", node.opened === false && node.http === 401);
-    ok("[bad-token] and the refusal's body says why, as ws's did", node.body === "bad or missing token");
-    const site = await refused({ origin: "https://evil.example", raw: true });
-    ok("[bad-token] a real website Origin is refused 403 — never admitted for diagnosis", site.opened === false && site.http === 403 && site.body === "forbidden origin");
-    const good = new WsClient(`ws://127.0.0.1:${port}/?token=${TOKEN}`, { origin: "null" });
-    await new Promise((res, rej) => { good.on("open", res); good.on("error", rej); });
+    // A plugin from before 0.2.0: the right token gets it no further than a wrong one.
+    const before = JSON.stringify(bridge.authStats());
+    for (const [what, token] of [["right", TOKEN], ["wrong", "wrong"]] as const) {
+      const old = fakePlugin(port, { token, hello: { file: "intruder" }, legacyUrlToken: true });
+      const r = await closed(old.ws);
+      ok(`[old-login] ?token= with the ${what} token (Origin null) is let in only to be closed 4401, never registered, its hello not read`,
+        /\?token=/.test(old.url) && r.opened && r.code === 4401 && r.reason === "update the plugin" && r.clients === 0 && bridge.connectionInfo().connectionsThisRun === 0);
+      const late = await closed(new WsClient(`ws://127.0.0.1:${port}/?token=${token}`, { origin: "null" }).on("open", function (this: WsClient) { this.send(JSON.stringify({ type: "auth", token: TOKEN })); }));
+      ok(`[old-login] …nor does a login in its first frame help it (${what} token)`, late.code === 4401 && late.clients === 0);
+      const node = await refused(token, { raw: true });
+      ok(`[old-login] a non-browser client (no Origin) with the ${what} token is refused at the HTTP layer with 401, saying what to do`,
+        !node.opened && node.http === 401 && node.body === "the bridge token in the URL is no longer accepted: update the Design Twin plugin");
+      const site = await refused(token, { origin: "https://evil.example", raw: true });
+      ok(`[old-login] a real website Origin is refused 403, ${what} token — never admitted for diagnosis`, !site.opened && site.http === 403 && site.body === "forbidden origin");
+    }
+    ok("[old-login] none of them counts as a failed login or as a plugin with a wrong token", JSON.stringify(bridge.authStats()) === before);
+    const good = fakePlugin(port, { token: TOKEN, hello: false });
+    await good.opened;
     ok("[bad-token] the right token still connects normally afterwards", bridge.listClients().length === 1);
     good.close();
     bridge.close();
@@ -898,6 +899,8 @@ void (async () => {
     const notString = await dialRaw((c) => c.send(JSON.stringify({ type: "auth", token: 12345 }))).ended;
     const missing = await dialRaw((c) => c.send(JSON.stringify({ type: "auth" }))).ended;
     ok("[auth-frame] a non-string or missing token in the auth frame is closed with 4401", notString.code === 4401 && missing.code === 4401);
+    const empty = await dialRaw((c) => c.send(JSON.stringify({ type: "auth", token: "" }))).ended;
+    ok("[auth-frame] an empty token is closed with 4401", empty.code === 4401 && bridge.listClients().length === 1);
 
     // A command frame's reply sent BEFORE auth is refused, not run: the request it names stays pending, the socket is
     // closed 4401, and the real client's answer is the one that settles it.
@@ -935,11 +938,7 @@ void (async () => {
     const host = await dialRaw(() => {}, { origin: "null", headers: { host: "evil.example" }, raw: true }).ended;
     ok("[auth-frame] a real website Origin, or a non-loopback Host, is still refused 403 before any frame", !site.opened && site.http === 403 && !host.opened && host.http === 403);
 
-    // The legacy handshake (`?token=` in the URL, plugins before #189) still connects, for one release.
-    const legacy = fakePlugin(port, { token: TOKEN, hello: { file: "Legacy" }, legacyUrlToken: true });
-    await legacy.opened;
-    ok("[auth-frame] the legacy ?token= handshake still connects (deprecated)", /token=/.test(legacy.url) && await until(() => bridge.listClients().some((r) => r.file === "Legacy"), 2000));
-    plugin.stop(); held.stop(); legacy.stop();
+    plugin.stop(); held.stop();
     bridge.close();
   }
   // bridge.close() also ends a socket still waiting to authenticate, so the process can exit.
@@ -985,7 +984,7 @@ void (async () => {
     for (const x of [a, b, c, next]) x.c.close();
     bridge.close();
   }
-  // A configured token has no length limit (the legacy ?token= handshake takes any), so a token longer than the
+  // A configured token has no length limit, so a token longer than the
   // auth-frame cap still authenticates in the first frame; a first frame bigger than the raised cap is still refused.
   {
     const port = nextPort++;
@@ -1026,7 +1025,7 @@ void (async () => {
       c.on("open", () => { c.close(); res(undefined); });
       c.on("error", () => {});
     });
-    ok("[upgrade] a non-loopback Host is refused 403 in the upgrade listener, even with the right token", hostRefused === 403);
+    ok("[upgrade] a non-loopback Host is refused 403 in the upgrade listener, the token in the URL or not", hostRefused === 403);
 
     // A held port is EADDRINUSE — never a second listener on it. In this process (onListenError gets the
     // port-in-use text, a turn after createBridge returned, and the failed bridge closes harmlessly), and from
@@ -1067,11 +1066,9 @@ void (async () => {
     // before each tick. The dead one is the raw client: the point of it is a socket that never pongs.
     const alive = fakePlugin(port, { token: TOKEN, hello: false, on: { ping: (): PingReply => ({ pong: true, page: "P", file: "F" }) }, unhandled: HANG });
     await alive.opened;
-    const dead = await new Promise<WsClient>((res, rej) => {
-      const c = new WsClient(`ws://127.0.0.1:${port}/?token=${TOKEN}`, { origin: "null", raw: true });
-      c.on("open", () => res(c));
-      c.on("error", rej);
-    });
+    const silent = fakePlugin(port, { token: TOKEN, hello: false, raw: true, unhandled: HANG });
+    await silent.opened;
+    const dead = silent.ws;
     let alivePings = 0;
     let deadPings = 0;
     let deadPingsAtClose = -1;
@@ -1113,12 +1110,11 @@ void (async () => {
   {
     const port = nextPort++;
     const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, heartbeatMs: 50, settleMs: 0 });
-    const dead = new WsClient(`ws://127.0.0.1:${port}/?token=${TOKEN}`, { origin: "null", raw: true });
+    const dead = fakePlugin(port, { token: TOKEN, hello: false, raw: true, unhandled: HANG });
     let deadClosed = false;
-    dead.on("close", () => { deadClosed = true; });
-    dead.on("error", () => {});
+    dead.ws.on("close", () => { deadClosed = true; });
     ok("[heartbeat] with a real heartbeatMs the interval runs and terminates a client that never answers pings",
-      await until(() => deadClosed) && bridge.listClients().length === 0);
+      await until(() => deadClosed) && bridge.connectionInfo().connectionsThisRun === 1 && bridge.listClients().length === 0);
     bridge.close();
   }
 
@@ -3489,16 +3485,17 @@ void (async () => {
   ok("[auth] different-LENGTH tokens compare false instead of throwing", core.safeEqual("abc", "abcdef") === false);
   ok("[auth] same-length different tokens compare false", core.safeEqual("abc", "abd") === false);
   ok("[auth] the empty token compares false against a real one", core.safeEqual("", TOKEN) === false);
-  // The check is bound to the token it was built with — strings only, so a token that failed to
+  // The check is bound to the token its bridge was made with — strings only, so a token that failed to
   // resolve (null) can never be compared, and the literal token "null" authenticates nothing.
   {
-    const other = core.verifyClientWith("other-token-xyz");
-    const r: { accepted?: boolean; code?: number } = {};
-    other({ origin: "null", req: { url: "/?token=" + TOKEN, headers: { host: "127.0.0.1:8787" } } }, (accepted, code) => { r.accepted = accepted; if (code !== undefined) r.code = code; });
-    ok("[auth] verifyClientWith(token) checks against THAT token, not the module's", r.accepted === false && r.code === 401);
-    const n: { accepted?: boolean } = {};
-    other({ origin: "null", req: { url: "/?token=null", headers: { host: "127.0.0.1:8787" } } }, (accepted) => { n.accepted = accepted; });
-    ok("[auth] the literal token \"null\" is refused like any other wrong token", n.accepted === false);
+    const other = core.createBridge(settingsAt(nextPort++, { token: tokenOf("other-token-xyz") }), { settleMs: 0 });
+    const got = async (token: string): Promise<string> => {
+      const p = fakePlugin(other.port, { token, sendsToken: true, hello: false });
+      return p.opened.then(() => { p.stop(); return "in"; }, asErr).then((r) => (typeof r === "string" ? r : r.message));
+    };
+    ok("[auth] a bridge checks against the token IT was given, not the module's", /4401/.test(await got(TOKEN)) && await got("other-token-xyz") === "in");
+    ok("[auth] the literal token \"null\" is refused like any other wrong token", /4401/.test(await got("null")));
+    other.close();
   }
 
   console.log("\nfigma-pull — token command guards:");
@@ -3975,7 +3972,8 @@ void (async () => {
   nextPort++;
 
   // probePlugin against the REAL handshake: a plugin-shaped client (Origin "null") with each token.
-  const pluginLike = (port: number, tok: string) => setTimeout(() => { const c = new WsClient(`ws://127.0.0.1:${port}/?token=${tok}`, { origin: "null" }); c.on("error", () => {}); }, 150);
+  // `how`: plugins up to 0.3.1 send the token itself, which is what gives a fingerprint.
+  const pluginLike = (port: number, tok: string, how: { sendsToken?: true; legacyUrlToken?: true } = { sendsToken: true }, ms = 150) => setTimeout(() => { fakePlugin(port, { token: tok, hello: false, ...how }); }, ms);
   pluginLike(nextPort, "not-the-token");
   // The own view, or a failure naming the error it carried (a probe that could not open its bridge).
   const ownView = (v: Awaited<ReturnType<typeof doctor.probePlugin>>) => { if ("error" in v) throw new Error("probePlugin: " + v.error); return v; };
@@ -3986,10 +3984,18 @@ void (async () => {
   pluginLike(nextPort, TOKEN);
   const goodProbe = ownView(await doctor.probePlugin(settingsAt(nextPort++), 3000));
   ok("[doctor] probePlugin: a right-token plugin is reported connected", goodProbe.clients.length === 1 && !goodProbe.badToken);
+  pluginLike(nextPort, TOKEN, { legacyUrlToken: true });
+  const oldProbe = ownView(await doctor.probePlugin(settingsAt(nextPort++), 1000));
+  ok("[doctor] probePlugin: a plugin from before 0.2.0 is reported as one, not as a wrong token or as nobody",
+    oldProbe.oldPlugin === true && !oldProbe.badToken && oldProbe.clients.length === 0);
+  pluginLike(nextPort, TOKEN, { legacyUrlToken: true });
+  pluginLike(nextPort, TOKEN, {}, 700);
+  const bothProbe = ownView(await doctor.probePlugin(settingsAt(nextPort++), 3000));
+  ok("[doctor] probePlugin: …and does not hide one that connects after it", bothProbe.clients.length === 1 && !bothProbe.oldPlugin);
   const t0 = Date.now();
   const nobody = ownView(await doctor.probePlugin(settingsAt(nextPort), 400));
   ok("[doctor] probePlugin: nobody there → empty after the wait, and a stale refusal from an earlier probe is not blamed",
-    nobody.clients.length === 0 && !nobody.badToken && Date.now() - t0 >= 400);
+    nobody.clients.length === 0 && !nobody.badToken && !nobody.oldPlugin && Date.now() - t0 >= 400);
   ok("[doctor] probePlugin always closes its bridge (the port is free again)", (await doctor.probePort(nextPort++)).free === true);
   // The port taken between doctor's port check and its probe (another bridge got there first): the probe binds as the
   // bridge holder does for a session (bridge-holder.ts openBridge), so the held port is its error, never server-core's
@@ -4302,10 +4308,10 @@ void (async () => {
       fs.writeFileSync(script, [
         'process.env.FIGMA_BRIDGE_TOKEN = "t";',
         `const { createBridge } = await import(${JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, "../bridge/src/server-core.ts")).href)});`,
-        `const { WsClient } = await import(${JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, "ws-client.ts")).href)});`,
+        `const { fakePlugin, HANG } = await import(${JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, "fake-plugin.ts")).href)});`,
         `const bridge = createBridge(${childSettings(port)}, { settleMs: 0 });`,
-        `const ws = new WsClient("ws://127.0.0.1:${port}/?token=t", { origin: "null" });`,
-        'await new Promise((res, rej) => { ws.on("open", res); ws.on("error", rej); });',
+        `const ws = fakePlugin(${port}, { token: "t", hello: false, unhandled: HANG });`,
+        'await ws.opened;',
         "const ac = new AbortController();",
         'const p = bridge.request("exportFull", {}, { timeoutMs: 60000, signal: ac.signal }).catch((e) => console.log("REJECTED:" + e.message));',
         "setTimeout(() => ac.abort(), 50);",

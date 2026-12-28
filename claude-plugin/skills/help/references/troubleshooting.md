@@ -66,7 +66,10 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
     auto-connects (it retries every second).
   - `waiting` — it WAS connected and the bridge went away. Normal after a one-shot `dtwin` pull ends.
   - `token rejected` (red, and the section opens itself) — a bridge is running with a different token: run
-    `dtwin --show-token`, paste the result into **Bridge token** + Save.
+    `dtwin --show-token`, paste the result into **Bridge token** + Save. If `dtwin doctor` or that command says the plugin
+    is older than 0.2.0, the token is not the problem: turn on **Plugins → Development → Hot reload plugin** and reopen the
+    plugin. If it still says so, `dtwin plugin status` says which folder to import it from and whether to run
+    `dtwin plugin update`.
   - `update dtwin` (red, and the section opens itself) — most likely the dtwin that is running is older than the
     plugin and cannot prove it is yours. Update it (`bun add -g @design-twin/dtwin@latest` or `brew upgrade dtwin`), then
     `dtwin --stop` and reopen Claude Code, so nothing old holds the port.
