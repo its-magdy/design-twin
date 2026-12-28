@@ -117,6 +117,11 @@ list of merged PRs.
     of several lines with another `text-align`.
   - Spaces before a line break move a centred or right-aligned line, as they do in Figma, in a box that hugs its text and in a fixed one. A page
     without them gets a low `text` row, and one that has them no false `width` row. Plain spaces at the end of the whole text move nothing.
+  - What Figma does with other spaces of such a text was not measured: those a line starts with, no-break, wide or several plain ones where a row
+    wraps, and a few at its very end. Where only that decides, `line starts` is listed under `unverifiable`, with the reason.
+  - Words that are in the page but that nobody can see get a high `text` row that quotes them: a later block or line that is cut off, clipped,
+    visually hidden, transparent or not drawn. One that something inside the text fades gets a medium `opacity of 'two'` row.
+  - A text that hugs its words, with a line of only spaces that is the widest, no longer gets false `width` and `x` rows on the right page.
   - A text that starts or ends with an em space, a thin space or another wide space no longer gets false `x` and `width` rows on the right page.
     A page without the space gets one `x` row, with where the letters should start.
   - List items are compared with the list spacing, not the paragraph spacing, and an item further in than the others gets a medium
@@ -135,7 +140,7 @@ list of merged PRs.
     with blocks and with `<br>`: a later line with a line height of its own, a paragraph spacing left out or added. Before, nothing said so. An emoji or
     letters of another font in a text whose line height is left to the font give no row; what cannot be known there is listed under `unverifiable`.
   - A part of a text in another colour, size or weight than the design gives all of it gets a row (`color of 'two'`). Before, only the
-    element's own were compared. The later sizes of a text that has several in the design are listed as not compared.
+    element's own were compared. Of more than five colours, sizes or weights, the last row is for all that are left and says how many. The later sizes of a text that has several in the design are listed as not compared.
   - A gap between two words made by a padding, a margin or a flex `gap` that is not as wide as the design's spaces gets a low `text` row, also
     on a line that is not the widest. One about as wide as a space passes, also with no space in the markup.
   - The width of such a text is that of all its blocks, not of the first. A list gets no false `x` or `width` row for its markers.

@@ -751,6 +751,10 @@ export interface VerifySpec {
   sizes?: true;
   /** `text` starts or ends with empty lines: the room the design leaves to the layer before it and after it, when its parent stacks them */
   gapAbove?: number; gapBelow?: number;
+  /** it hugs its words, but a line of only white space can be the widest: its box says nothing of its letters */
+  blankLine?: true;
+  /** the design cuts it off (an ellipsis, a number of lines): what it does not show the page need not show either */
+  truncates?: true;
   /** what the plain spaces each line starts and ends with are worth in spaces of the letter beside them, when a part of
    *  another size has them; null: not known, its font or its letter spacing is another too */
   lineSpaces?: Array<[number | null, number | null]>;
@@ -998,6 +1002,8 @@ export interface MeasuredStyles {
   styledParts?: StyledPart[];
   /** where a text's lines start, and the white space at its ends (probe-lines.ts) */
   textLines?: TextLines;
+  /** the parts of a text that something inside its element hides or fades (probe-lines.ts); null: in this state none is */
+  unseen?: UnseenText | null;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
   strokeFrom?: "border" | "box-shadow" | "outline";
   /** the ring's side of the box (centre: an outline at offset −width/2, straddling the edge) — only when strokeFrom is not "border" */
@@ -1012,6 +1018,9 @@ export type TextAlign = "left" | "center" | "right";
 export interface WordGap { words: string; off: number }
 /** a part of a text in one style, without its white space; `color` null: no one colour */
 export interface StyledPart { text: string; color: string | null; size: number; weight: number }
+/** What of a text cannot be seen although its element can: `shows`, the words that can; `parts`, the others, in order. "cut": its box, a clip path or
+ *  the like leaves less than about half of them; "hidden": not drawn; "faded": `opacity`, that of all between them and the text's element */
+export interface UnseenText { shows: string; parts: Array<{ text: string; why: "cut" | "hidden" | "faded"; opacity?: number }> }
 /** A text's lines on the page (probe-lines.ts). px; one entry a line (between line breaks), empty ones too. */
 export interface TextLines {
   /** the text as the page shows it, with the spaces and empty lines at its ends, a tab as a tab */
@@ -1038,6 +1047,9 @@ export interface TextLines {
   leadAbove?: number[];
   /** …and those whose last white space is on one below their last letter */
   tailBelow?: number[];
+  /** The rows of a centred or right-aligned text that end where the design has a no-break or wide space (how `wide` it is with those before it) or
+   *  several plain ones (`plain`): a line's first row, or, with `at` (its place), one between its first and last, which is then not in `wraps` */
+  soft?: Array<{ line: number; at?: number; wide: number; plain: number }>;
   /** the text's own text-indent, px */
   indent?: number;
   /** a text with white space at the ends of its lines: the box of all it holds, with that and the padding of its words (x, width) */

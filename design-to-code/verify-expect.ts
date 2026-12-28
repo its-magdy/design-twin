@@ -121,15 +121,22 @@ function isPlaceholder(n: IrNode): boolean {
  *  than its box, by an amount only the ink (renderBox) tells — its x and width are read there, or a build with another
  *  indentation would pass. An effect, a stroke or an underline is in the render bounds too, so they are not the letters':
  *  its box is all there is. */
-const indentedInk = (n: IrNode): boolean => n.type === "TEXT" && typeof n.text === "string" && (/^\s+\S/.test(n.text) || (/\S/.test(n.text) && indentsFirst(n)) || spacedInBox(n, n.text)) && num(n.renderBox?.x) && num(n.renderBox?.w)
+const indentedInk = (n: IrNode, capture = false): boolean => n.type === "TEXT" && typeof n.text === "string" && (/^\s+\S/.test(n.text) || (/\S/.test(n.text) && indentsFirst(n)) || spacedInBox(n, n.text) || (!capture && blankIsWidest(n))) && num(n.renderBox?.x) && num(n.renderBox?.w)
   && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration && !(n.runs ?? []).some((r) => r.font?.decoration);
 /** a centred or right-aligned text with white space at the ends of any line: its box holds that too, and a page that makes the room another
  *  way does not. (Plain spaces at the end of the whole text are not in the box, and a left-aligned text starts at its box whatever a later line does) */
 const spacedInBox = (n: IrNode, text: string): boolean => (n.font?.align === "center" || n.font?.align === "right") && /(^|[\n\u2028\u2029])[^\S\n\u2028\u2029]+\S|\S[^\S\n\u2028\u2029]+[\n\u2028\u2029]|\S\s*[^\S \n\u2028\u2029] *$/.test(text);
+/** a text that hugs its words and has a line of only white space that can be the widest, however wide the font draws it */
+const blankIsWidest = (n: IrNode): boolean => {
+  const sizes = [n.font, ...(n.runs ?? []).map((r) => r.font)].flatMap((f) => (num(f?.size) ? [f.size] : [])), w = n.box?.w, apart = n.font?.letterSpacing;
+  const most = Math.max(...sizes), more = num(apart?.value) ? Math.max(0, apart.unit === "px" ? apart.value : (apart.value / 100) * most) : 0;
+  return n.type === "TEXT" && n.autoResize === "width_and_height" && typeof n.text === "string" && /\S/.test(n.text) && num(w)
+    && n.text.split(/[\n\u2028\u2029]/).some((l) => l !== "" && l.trim() === "" && Array.from(l).reduce((s, c) => s + (/[ \t\u00a0]/.test(c) ? 0.65 : 1.15) * most + more, 0) >= w);
+};
 /** its first paragraph is indented by its own setting */
 const indentsFirst = (n: IrNode): boolean => ((n.font?.paragraphIndent ?? n.runs?.[0]?.paragraphIndent) || 0) > 0;
 interface FramePos { x: number; y?: number; source: "box" | "renderBox" }
-function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined): FramePos | null {
+function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined, capture = false): FramePos | null {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;
   const b: Partial<Box> = n.box || {}, rb = n.renderBox;
   if (n.type === "TEXT") {
@@ -139,7 +146,7 @@ function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined
     // grows with the font size — the probe reports where the build's own ink starts (textBox.ink) for it.
     // Vertical ink depends on font metrics, so a TEXT node carries no `y`.
     const align = n.font && n.font.align;
-    if (num(b.x) && !indentedInk(n) && (n.autoResize === "width_and_height" || align === undefined || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
+    if (num(b.x) && !indentedInk(n, capture) && (n.autoResize === "width_and_height" || align === undefined || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
     if (rb && num(rb.x)) return { x: r2(rb.x - frame.x), source: "renderBox" };
     if (num(b.x)) return { x: r2(b.x - frame.x), source: "box" };
     return null;
@@ -674,6 +681,8 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
   const truncSet = n.autoResize === "truncate" || n.truncate === true || lines > 0;
   const truncated = truncSet && (lines > 1 || !rb || !num(rb.w) || rb.w >= box.w - TOLERANCE.textInk);
   const shadowed = Array.isArray(n.effects) && n.effects.length > 0;
+  if (!capture && truncated && !placeholder) spec.truncates = true;
+  if (!capture && !placeholder && blankIsWidest(n)) spec.blankLine = true;
   // a FIXED-width text box inside a parent that hugs its width: the box (not the words) sizes the parent, so it is
   // compared — against the text's own element (verify-compare: never a container), whatever happens to its words
   const sizesParent = !placeholder && !n.widthMode && n.autoResize !== "width_and_height" && parentWidthMode === "hug" && num(box.w);
@@ -685,7 +694,7 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
     skip("width (text box)", box.w, "a hugging text box Figma sized with its own font metrics — the ink width (renderBox) is compared instead");
-  } else if (n.autoResize === "width_and_height" && rb && indentedInk(n)) {
+  } else if (n.autoResize === "width_and_height" && rb && indentedInk(n, capture)) {
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
     skip("width (text box)", box.w, "a hugging text box with the spaces its text starts with — the width of its letters (the ink, renderBox) is compared instead, and their x");
@@ -706,8 +715,8 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
   }
 }
 /** the frame-relative position (framePosition) */
-function expectPosition({ n, spec, placeholder }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
-  const pos = placeholder ? null : framePosition(n, frame); // (a placeholder: no Range, see width)
+function expectPosition({ n, spec, placeholder, capture }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
+  const pos = placeholder ? null : framePosition(n, frame, capture); // (a placeholder: no Range, see width)
   if (pos) {
     spec.x = pos.x;
     if (pos.y !== undefined) spec.y = pos.y;

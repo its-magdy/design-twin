@@ -3,11 +3,11 @@
 // of all its lines, so one line out of place inside it does not show there. measureTextLines reads both, for the texts of a
 // design (never for a captured page's), into the optional styles key `textLines`; text-lines.ts judges them. And the CSS word-spacing
 // that widens the gaps between its words, which a line shorter than the widest does not show in the box either (`wordSpacing`),
-// the gaps that something else makes (`gaps`), and the parts of it in another style (`styled`).
+// the gaps that something else makes (`gaps`), the parts of it in another style (`styled`), and those nobody can see (`unseen`).
 //
 // measureTextLines runs in the page: SELF-CONTAINED but for window.__dt (page-runtime.ts), as probe-page.ts explains.
 import type { PageCanvasContext, PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
-import type { StyledPart, TextAlign, TextLines, WordGap } from "./types.ts";
+import type { StyledPart, TextAlign, TextLines, UnseenText, WordGap } from "./types.ts";
 
 declare const document: PageDocument;
 declare const window: PageWindow;
@@ -17,13 +17,14 @@ declare function getComputedStyle(el: PageElement, pseudo?: string | null): Page
 
 export interface LinesItem { path: string; words: string; /** absent: where its lines start is not read */ align?: TextAlign; /** the words are a field's placeholder */ hint?: true;
   /** the design leaves the height of a line of it to the font */ auto?: true;
+  /** the design cuts it off itself, so words cut off on the page are no difference */ cut?: true;
   /** px each line of `words` is indented by its paragraph's own setting */ indents?: readonly number[] }
 /** `wordSpacing`, px: of the gaps between its words that show it, the largest; absent when there is none */
 export interface LinesRead { lines: TextLines | null; wordSpacing?: number;
   /** a text in blocks: its words with a line break where one block is drawn below another. Also one whose words something else than
    *  white space keeps apart (a padding, a margin, a `gap`), about as far as the design's spaces: with those */
   text?: string;
-  gaps?: WordGap[]; styled?: StyledPart[] }
+  gaps?: WordGap[]; styled?: StyledPart[]; unseen?: UnseenText }
 
 /** In the page: each text's lines, or null when they are not read (a form control's, a turned text's, one whose words are not
  *  the design's), or have nothing to say: one line without white space at its ends, whose place textBox.x is. */
@@ -455,6 +456,23 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     }
     return { design, ...(ends.some((e) => WIDE.test(e.lead + e.tail)) ? { wide: [r2(left - Math.min(left, inkLeft)), r2(Math.max(right, inkRight) - right)] } : {}) };
   };
+  /** The rows that end where the design has other than one plain space (types.ts TextLines.soft): those of `drawn`, the lines with letters, whose
+   *  `nth` in the text `at` says. A row between a line's first and last has its own place */
+  const softOf = (item: LinesItem, drawn: readonly Row[][], at: readonly number[], placeOf: (r: Row) => number, scale: number): NonNullable<TextLines["soft"]> => {
+    const gaps: string[] = [], out: NonNullable<TextLines["soft"]> = [], letters = (r: Row): number => r.words.filter((c) => !NO_WIDTH.test(c.ch)).length;
+    let gap = "", nth = 0;
+    for (const ch of item.words) { if (/\s/.test(ch)) gap += ch; else if (!NO_WIDTH.test(ch)) { gaps.push(gap); gap = ""; } }
+    if (gaps.length !== drawn.flat().reduce((s, r) => s + letters(r), 0)) return out;
+    for (const [k, rows] of drawn.entries()) for (const [j, r] of rows.entries()) {
+      nth += letters(r);
+      const by = r.words.at(-1)?.by, after = j < rows.length - 1 ? gaps[nth] ?? "" : "";
+      if (!by || /[\n\u2028\u2029]/.test(after)) continue;
+      // (one plain space where a row ends moves nothing: every text that wraps has it)
+      const head = after.replace(/ +$/, ""), many = after.length - head.length, wide = r2(widthIn(by, head) * scale), plain = many > 1 ? r2(many * spaceIn(by) * scale) : 0;
+      if (wide || plain) out.push({ line: at[k] ?? 0, ...(j ? { at: placeOf(r) } : {}), wide, plain });
+    }
+    return out;
+  };
   /** the lines of `el`; of a text whose places are not compared (`item.align` absent), only how far apart they are */
   const linesOf = (item: LinesItem, el: PageElement, inBlocks: ReturnType<typeof blockLines>): TextLines | null => {
     if (inBlocks === "turned") return { shown: "", unread: "turned", blocks: [] };
@@ -474,6 +492,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     for (const c of chars) { if (c.ch === "\n") { const next: Shown[] = []; lines.push(next); if (blocks?.cuts.has(c)) cut.add(next); } else lines[lines.length - 1]?.push(c); }
     const between: number[] = [], drawn: Row[][] = [];
     const place = (w: Row): number => (item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2);
+    const nths: number[] = [];
     const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [], last: Array<number | null> = [], lastWidth: Array<number | null> = [], spaces: number[] = [], tailSpaces: number[] = [], reach: Array<[number, number | null, number] | null> = [], leadAbove: number[] = [], tailBelow: number[] = [];
     const space = r2(spaceIn(of) * scale);
     let top: number | null = null, left = Infinity;
@@ -509,7 +528,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
         i = j;
       }
       const [a, ...more] = rows;
-      if (a) { if (cut.has(line)) between.push(drawn.length); drawn.push(rows); }
+      if (a) { if (cut.has(line)) between.push(drawn.length); drawn.push(rows); nths.push(first.length); }
       reach.push(a ? [r2(a.r - a.l), after === null ? null : r2(a.r - a.l + space + after), words] : null);
       const ahead = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
       if (a && ahead && ahead.bottom <= (a.top + a.bottom) / 2 && ahead.top < a.top) leadAbove.push(first.length);
@@ -524,6 +543,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       first.push(place(a));
       others.push(...more.map(place));
     }
+    const soft = item.align !== undefined && item.align !== (rtl ? "right" : "left") ? softOf(item, drawn, nths, place, scale) : [], level = others.filter((x) => !soft.some((s) => s.at === x));
     const steps = stepsOf(drawn, item, of, scale), apart = { ...(blocks ? { blocks: between } : {}), ...(steps.length ? { steps } : {}) };
     if (item.align === undefined) return blocks || steps.length ? { shown, ...apart } : null;
     const at = first.filter((x): x is number => x !== null), ends = last.filter((x): x is number => x !== null), least = Math.min(...at, ...others, ...ends);
@@ -543,9 +563,99 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     return {
       shown, space, ...apart, ...designEnds(item, drawn, rtl, scale), ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true as const } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
       ...(open && top !== null ? { above: { inner: r2(top + input.frame.y - scrollY - box.top), margin: margin("margin-top"), gap: gapTo(el, true) }, below: { margin: margin("margin-bottom"), gap: gapTo(el, false) } } : {}),
-      ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(leadAbove.length ? { leadAbove } : {}), ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { last: last.map((x) => (x === null ? null : r2(x - least))), ...(item.align !== (rtl ? "right" : "left") ? { lastWidth } : {}), ...(indent ? { indent } : {}) } : {}), ...(others.length ? { wraps: r2(Math.max(...others) - least) } : {}), } : {}), ...(rtl ? { rtl: true as const } : {}), ...(tailBelow.length ? { tailBelow } : {}), ...(held ? { held } : {}),
+      ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(leadAbove.length ? { leadAbove } : {}), ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { last: last.map((x) => (x === null ? null : r2(x - least))), ...(item.align !== (rtl ? "right" : "left") ? { lastWidth } : {}), ...(indent ? { indent } : {}) } : {}), ...(level.length ? { wraps: r2(Math.max(...level) - least) } : {}), ...(soft.length ? { soft: soft.map((s) => (s.at === undefined ? s : { ...s, at: r2(s.at - least) })) } : {}), } : {}), ...(rtl ? { rtl: true as const } : {}), ...(tailBelow.length ? { tailBelow } : {}), ...(held ? { held } : {}),
       ...(top !== null ? { top: r2(top), x: r2(left + scrollX - input.frame.x) } : {}),
     };
+  };
+  /** Which words of a text nobody can see, or only faintly, while its element shows: cut off, not drawn or faded by something in the
+   *  element (what does so to the element itself is told of that). Nothing is, when the words that can be seen are the design's: the
+   *  others are for a screen reader. Not told: what lies over it, and a clip path other than a rectangle or an empty shape. */
+  const unseenOf = (el: PageElement, item: LinesItem): UnseenText | undefined => {
+    const bare = (t: string): string => t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").toLowerCase(), want = bare(item.words);
+    if (!want || item.hint || dt.controlText(el) !== null) return undefined;
+    const clear = (c: string): boolean => c === "transparent" || /^rgba\([^)]*,\s*0\)$|\/\s*0%?\)$/.test(c), up = (e: PageElement): PageElement | null => (e === el ? null : dt.parent(e));
+    interface Look { drawn: boolean; fade: number; /** what its boxes leave of it; null: no box cuts */ room: { l: number; t: number; r: number; b: number } | null; /** half the height its letters are looked for in */ half: number; block: PageElement | undefined }
+    const looks = new Map<PageElement, Look>();
+    const roomOf = (by: PageElement): Look["room"] => {
+      let l = -Infinity, t = -Infinity, r = Infinity, b = Infinity, flow = "";
+      const cut = (x: number, y: number, x1: number, y1: number): void => { l = Math.max(l, x); t = Math.max(t, y); r = Math.min(r, x1); b = Math.min(b, y1); };
+      for (let e: PageElement | null = by; e; e = up(e)) {
+        const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim(), show = get("display"), pos = get("position"), q = e.getBoundingClientRect();
+        if (show === "contents") continue;
+        const holds = pos !== "static" || ["transform", "translate", "rotate", "scale", "perspective", "filter"].some((k) => !/^(none)?$/.test(get(k)));
+        if (e === by || flow === "" || (holds && (flow === "absolute" || pos === "static"))) {
+          const [ox, oy] = [get("overflow-x"), get("overflow-y")], past = ox === "clip" && oy === "clip" && (parseFloat(get("overflow-clip-margin").replace(/^[a-z-]+\s+/, "")) || 0) > 0;
+          // (what can be scrolled to is not cut off)
+          const cuts = (v: string, size: number): boolean => !past && (/^(hidden|clip)$/.test(v) || (v !== "visible" && size === 0));
+          if (!/^inline$|^table-(row|column)/.test(show)) cut(cuts(ox, e.clientWidth) ? q.left : -Infinity, cuts(oy, e.clientHeight) ? q.top : -Infinity, cuts(ox, e.clientWidth) ? q.right : Infinity, cuts(oy, e.clientHeight) ? q.bottom : Infinity);
+          flow = /^(absolute|fixed)$/.test(pos) ? pos : "";
+        }
+        const px = (v: string | undefined, size: number): number => (v?.endsWith("%") ? (parseFloat(v) / 100) * size : parseFloat(v ?? "") || 0);
+        const [, shape = "", args = ""] = /^([a-z]+)\((.*)\)$/.exec(get("clip-path")) ?? [], old = /^(absolute|fixed)$/.test(pos) ? /^rect\((.*)\)$/.exec(get("clip"))?.[1]?.split(/[\s,]+/) : undefined;
+        if (shape === "inset") { const [a = "0", c = a, d = a, f = c] = (args.split(/\s*round\s/)[0] ?? "").trim().split(/\s+/); cut(q.left + px(f, q.width), q.top + px(a, q.height), q.right - px(c, q.width), q.bottom - px(d, q.height)); }
+        else if (/^(circle|ellipse)$/.test(shape) && /^0(px|%)?(\s|$)/.test(args)) cut(q.left, q.top, q.left, q.top);
+        else if (shape === "polygon") { const at = args.replace(/^(nonzero|evenodd)\s*,/, "").split(",").map((p) => p.trim().split(/\s+/)), xs = at.map((p) => q.left + px(p[0], q.width)), ys = at.map((p) => q.top + px(p[1], q.height)); cut(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)); }
+        if (old?.length === 4) { const [a, c, d, f] = old; cut(q.left + px(f, 0), q.top + px(a, 0), c === "auto" ? q.right : q.left + px(c, 0), d === "auto" ? q.bottom : q.top + px(d, 0)); }
+      }
+      return [l, t, r, b].some(Number.isFinite) ? { l, t, r, b } : null;
+    };
+    const lookOf = (by: PageElement): Look => {
+      const known = looks.get(by);
+      if (known) return known;
+      const s = getComputedStyle(by), get = (k: string): string => s.getPropertyValue(k).trim();
+      let fade = 1, filled = false;
+      for (let e: PageElement | null = by; e && e !== el; e = up(e)) if (css(e, "display") !== "contents") fade *= Number(css(e, "opacity") || 1);
+      // (letters without a colour show where a background is cut to them, or by a line or a shadow. That of the element itself is its colour's to say)
+      if (clear(get("-webkit-text-fill-color")) && !clear(css(el, "color")) && /^(none)?$/.test(get("text-shadow")) && !parseFloat(get("-webkit-text-stroke-width"))) for (let e: PageElement | null = by; e; e = dt.parent(e)) filled ||= /text/.test(css(e, "-webkit-background-clip") + css(e, "background-clip")); else filled = true;
+      const k = /^(horizontal-tb)?$/.test(get("writing-mode")) ? scaleOf(by) : null, look = { drawn: filled && /^(visible)?$/.test(get("visibility")) && dt.visible(css(by, "display") === "contents" ? el : by) && !by.matches("details:not([open])"), fade: Math.round(fade * 1000) / 1000, room: item.cut ? null : roomOf(by), half: k === null ? Infinity : 0.35 * (parseFloat(get("font-size")) || 0) * k, block: inlineOf(by, el).at(-1) };
+      looks.set(by, look);
+      return look;
+    };
+    interface Bit { text: string; n: PageNode; by: PageElement; why: UnseenText["parts"][number]["why"] | null }
+    const bitsOf = (e: PageElement): Bit[] => {
+      const out: Bit[] = [];
+      let k = 0;
+      for (const n of Array.from(e.childNodes)) {
+        const v = n.nodeType === 3 ? n.nodeValue || "" : "";
+        if (n.nodeType === 1) { const c = e.children[k++]; if (c && !/^(script|style|template|noscript|svg|select|textarea)$/i.test(c.tagName)) out.push(...bitsOf(c)); }
+        if (!bare(v)) continue;
+        const look = lookOf(e), { room, half } = look, all = look.drawn && look.fade > 0;
+        // (one by one only where a box can cut some off)
+        for (const w of all && room && v.length <= LONGEST ? v.matchAll(/\S+/g) : [{ 0: v, index: 0 }]) {
+          if (!bare(w[0])) continue;
+          range.setStart(n, w.index); range.setEnd(n, w.index + w[0].length);
+          const at = all ? Array.from(range.getClientRects()).filter((r) => r.width > 0) : [];
+          let whole = 0, left = 0;
+          if (room) for (const r of at) {
+            const mid = (r.top + r.bottom) / 2, t = Math.max(r.top, mid - half), b = Math.min(r.bottom, mid + half);
+            whole += (r.right - r.left) * (b - t);
+            left += Math.max(0, Math.min(r.right, room.r) - Math.max(r.left, room.l)) * Math.max(0, Math.min(b, room.b) - Math.max(t, room.t));
+          }
+          out.push({ text: w[0], n, by: e, why: !at.length ? "hidden" : room && left < 0.6 * whole ? "cut" : look.fade < 1 ? "faded" : null });
+        }
+      }
+      return out;
+    };
+    const seen = (b: Bit): boolean => b.why === null || b.why === "faded", said = (list: readonly Bit[]): string => bare(list.map((b) => b.text).join(""));
+    let bits: Bit[] = [];
+    for (let e: PageElement | undefined = el; e; e = Array.from(e.children).find((c) => bare(c.textContent || "").includes(want))) {
+      bits = bitsOf(e);
+      const shown = bits.filter(seen);
+      if (said(shown) === want) bits = shown;
+      if (said(bits) === want) break;
+    }
+    // (one element with all the words: what fades that is around the text)
+    const alone = new Set(bits.map((b) => b.by)).size === 1;
+    if (said(bits) !== want || !bits.some((b) => b.why && !(alone && looks.get(b.by)?.fade !== 1))) return undefined;
+    const join = (list: readonly Bit[]): string => list.map((b, i) => { const a = list[i - 1]; return (a && (a.n === b.n || looks.get(a.by)?.block !== looks.get(b.by)?.block) ? " " : "") + b.text; }).join("").replace(/\s+/g, " ").trim(), parts: UnseenText["parts"] = [];
+    for (let i = 0; i < bits.length; ) {
+      const b = bits[i] as Bit, fade = looks.get(b.by)?.fade;
+      let j = i + 1;
+      while (j < bits.length && bits[j]?.why === b.why && (b.why !== "faded" || looks.get((bits[j] as Bit).by)?.fade === fade)) j++;
+      if (b.why) parts.push({ text: join(bits.slice(i, j)), why: b.why, ...(b.why === "faded" && fade !== undefined ? { opacity: fade } : {}) });
+      i = j;
+    }
+    return { shows: join(bits.filter(seen)), parts };
   };
   let pen: PageCanvasContext | null = null;
   /** a colour as rgb(): one the compare does not read (color(), lab()) as a canvas paints it */
@@ -583,9 +693,9 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     // the characters, when the letters are the design's and not too many
     const all = dt.controlText(el) !== null || lines?.unread || inBlocks === "turned" ? null : inBlocks ? inBlocks.chars : wordsFrom(el, flat(item.words))?.all, chars = !all || all.length > LONGEST ? null : inBlocks ? all : collapsed(all);
     const gaps = !chars || !/^(horizontal-tb)?$/.test(css(el, "writing-mode")) ? [] : apartOf(chars, item.words).filter((g) => g.want.length === g.have.length && !near(g)).toSorted((a, b) => Math.abs(b.off) - Math.abs(a.off)).slice(0, 5).map((g): WordGap => ({ words: g.text, off: r2(g.off) }));
-    const styled = chars ? styledOf(chars) : undefined;
+    const styled = chars ? styledOf(chars) : undefined, unseen = unseenOf(el, item);
     // (marked as dt.shownText marks it)
     const text = inBlocks === null || inBlocks === "turned" || lines?.unread ? undefined : dt.showSpaces(inBlocks.chars.map((c) => (c.ch === OBJECT ? "" : c.ch === "\n" ? "\uFDD0" : c.ch === "\t" ? "\uFDD2" : c.ch === " " ? "\uFDD1" : c.ch)).join(""), getComputedStyle(el));
-    return { lines, ...(text !== undefined ? { text } : {}), ...(gaps.length ? { gaps } : {}), ...(styled ? { styled } : {}), ...(wordSpacing ? { wordSpacing } : {}) };
+    return { lines, ...(text !== undefined ? { text } : {}), ...(gaps.length ? { gaps } : {}), ...(styled ? { styled } : {}), ...(unseen ? { unseen } : {}), ...(wordSpacing ? { wordSpacing } : {}) };
   });
 }

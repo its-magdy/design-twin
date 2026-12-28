@@ -14,6 +14,8 @@ import { liveStatusFile } from "../design-to-code/verify-run.ts";
 import { reportToMarkdown } from "../design-to-code/verify-report-md.ts";
 import { compare, tokenFor } from "../design-to-code/verify-compare.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
+import { UNMEASURED, judgeLines, splitEnds } from "../design-to-code/text-lines.ts";
+import type { FigmaSpaces } from "../design-to-code/text-lines.ts";
 import { normColor, normWeight, normFamily, lineHeightPx, fontWeightOf, FIELDS } from "../design-to-code/verify-shared.ts";
 import { audit } from "../design-to-code/audit.ts";
 import type { ExpectInput } from "../design-to-code/verify-expect.ts";
@@ -483,7 +485,16 @@ console.log("verify-screen — text:");
       ["…and the page has none", "one  \ntwelve", centre, at("one\ntwelve", [0, 0]), "low text"],
       ["…those at the end of the whole text move nothing", "one\ntwelve  ", centre, at("one\ntwelve", [0, 0]), "none"],
       ["…and the page's move it", "one\ntwelve  ", centre, at("one\ntwelve  ", [5, 0], [0, 0], [0, 10]), "medium line starts"],
-      ["…not the end when an empty line follows", "one\ntwelve  \n", { ...centre, autoResize: "truncate" }, at("one\ntwelve", [0, 0]), "low text"],
+      ["…not the end when an empty line follows", "one\ntwelve  \n", { ...centre, autoResize: "truncate" }, at("one\ntwelve", [0, 0]), "not checked line starts"],
+      ["…and is off either way", "one\ntwelve  \n", { ...centre, autoResize: "truncate" }, at("one\ntwelve", [20, 0]), "low text"],
+      ["spaces a centred line starts with, as many on the page", "one\n  twelve", centre, at("one\n  twelve", [0, 5], [0, 10]), "not checked line starts"],
+      ["…none", "one\n  twelve", centre, at("one\ntwelve", [0, 0]), "not checked line starts"],
+      ["…and off either way", "one\n  twelve", centre, at("one\ntwelve", [0, 20]), "low text"],
+      ["an em space where a centred line wraps, which moves the row", "one\u2003twelve", centre, at("one\u2003twelve", [0], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, wide: 16, plain: 0 }] }), "not checked line starts"],
+      ["…or not", "one\u2003twelve", centre, at("one\u2003twelve", [0], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, wide: 16, plain: 0 }] }), "not checked line starts"],
+      ["…and moved otherwise", "one\u2003twelve", centre, at("one\u2003twelve", [30], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, wide: 16, plain: 0 }] }), "medium line starts"],
+      ["…in the middle of it", "one two\u2003twelve", centre, at("one two\u2003twelve", [8], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, at: 0, wide: 16, plain: 0 }] }), "not checked line starts"],
+      ["…plain spaces after a no-break one at the end of the text", "one\ntwelve\u00a0  ", centre, at("one\ntwelve\u00a0", [2.5, 0], [0, 0], [0, 5]), "not checked line starts"],
       ["…a line with no room for them all, moved by those that fit", "one\ntwelve  ab  \nx", { ...centre, box: { x: 10, y: 10, w: 80, h: 60 } }, at("one\ntwelve  ab  \nx", [2, 0, 2], [0, 0, 0], [0, 10, 0], { reach: [[20, null, 1], [76, null, 2], [5, null, 1]] }), "none"],
       ["…by none", "one\ntwelve  ab  \nx", { ...centre, box: { x: 10, y: 10, w: 90, h: 60 } }, at("one\ntwelve  ab  \nx", [0, 0, 0], [0, 0, 0], [0, 10, 0], { reach: [[20, null, 1], [84, null, 2], [5, null, 1]] }), "not checked line starts"],
       ["an em space as wide as the page's font has it, on the page a padding", "\u2003one\ntwo", {}, at("one\ntwo", [12, 0], [0, 0], [0, 0], { design: [[12, 0], [0, 0]], wide: [0, 0] }), "none"],
@@ -532,6 +543,35 @@ console.log("verify-screen — text:");
       ["spaces after the words, on a row of their own", "one  ", {}, { shown: "one  ", tailBelow: [0] }, "low text"],
     );
     for (const [what, text, more, lines, want] of cases) { const got = go(text, more, lines); ok(`[lines] ${what}: ${want} (got ${got})`, got === want); }
+    // what nobody measured in Figma, once somebody has: one value says how each is judged
+    {
+      const says = (key: keyof FigmaSpaces, figma: boolean, text: string, lines: Lines, align: "center" | "right" = "center"): string => judgeLines({ nodeId: "6:1", name: "Lines", type: "TEXT", align }, splitEnds(text), { space: 5, ...lines }, 2, { ...UNMEASURED, [key]: { ...UNMEASURED[key], figma } })?.kind ?? "none";
+      const soft = (last: number, wide: number, plain: number): Lines => at("one two", [0], [0], [0], { last: [last], lastWidth: [30], soft: [{ line: 0, wide, plain }] });
+      const known: Array<[keyof FigmaSpaces, string, Lines]> = [["leadMoves", "one\n  twelve", at("one\n  twelve", [0, 5], [0, 10])], ["wideAtWrap", "one\u2003two", soft(8, 16, 0)], ["spacesAtWrap", "one    two", soft(10, 0, 20)],
+        ["beforeLastBreak", "one\ntwelve  \n", at("one\ntwelve  \n", [5, 0], [0, 0], [0, 10])], ["spacesAfterWide", "one\ntwelve\u00a0  ", at("one\ntwelve\u00a0  ", [7.5, 0], [0, 0], [0, 15])]];
+      for (const [key, text, lines] of known) ok(`[lines] ${key}: measured, it is judged (got ${says(key, true, text, lines)}, ${says(key, false, text, lines)})`, says(key, true, text, lines) === "same" && says(key, false, text, lines) === "off");
+      ok("[lines] …and blankLineInk is the only other", Object.keys(UNMEASURED).length === known.length + 1);
+    }
+    // a row for the white space names the end of the line it is at
+    const noteFor = (text: string, lines: Lines): string => compare(buildExpectation([doc([{ ...textNode("6:5", "Note", text, { ...f12, align: "center" }), autoResize: "height", box: { x: 10, y: 10, w: 300, h: 40 }, renderBox: { x: 11, y: 12, w: 70, h: 34 } }])]),
+      measured([{ nodeId: "6:5", styles: { text: lines.shown.trim(), textBox: { x: 10, w: 72 }, textLines: { space: 5, x: 10, ...lines } } }])).deltas.find((d) => d.field === "text")?.note ?? "";
+    const ended = noteFor("one  \ntwelve", at("one\ntwelve", [0, 0])), started = noteFor("one\n  twelve", at("one\ntwelve", [0, 20]));
+    ok(`[lines] spaces lost at a line's end are said to be there (${ended.slice(-120)})`, /spaces a line ends with/.test(ended) && !/starts with/.test(ended));
+    ok("[lines] …and at its start", /spaces a line starts with/.test(started) && !/ends with/.test(started));
+    // many parts in as many colours: 5 rows at most, the last for all the rest, the gravest first
+    const parts = (n: number, extra: Array<{ text: string; color: string; size: number; weight: number }> = []): Array<{ field: string; severity: string; actual: unknown }> => compare(buildExpectation([doc([{ ...textNode("6:6", "Parts", "a".repeat(n + 1), f12), fills: [{ type: "solid", color: "#112233" }] }])]),
+      measured([{ nodeId: "6:6", styles: { text: "a".repeat(n + 1), color: "#111111", styledParts: [...extra, { text: "a", color: "#111111", size: 14, weight: 400 }, ...Array.from({ length: n }, (_, i) => ({ text: `a${i}`, color: `rgb(${200 - i * 5}, ${i * 5}, 90)`, size: 14, weight: 400 }))] } }])).deltas.filter((d) => d.field.startsWith("color of")).map((d) => ({ field: d.field, severity: d.severity, actual: d.actual }));
+    ok("[parts] five colours have a row each", parts(5).length === 5 && !parts(5).some((r) => /more parts/.test(r.field)));
+    const many = parts(24);
+    ok(`[parts] 24 have five, the last for the 20 left (${JSON.stringify(many.at(-1))})`, many.length === 5 && many.at(-1)?.field === "color of 20 more parts" && many.at(-1)?.severity === "high" && /and 15 more$/.test(String(many.at(-1)?.actual)));
+    // a part the page fades, in a design with a colour for each part, which can be as see-through
+    const faint = (runs: boolean): string => { const r = compare(buildExpectation([doc([{ ...textNode("6:7", "Faint", "one two", f12), fills: [{ type: "solid", color: "#112233" }], ...(runs ? { runs: [{ text: "one ", font: { ...f12, color: "#112233" } }, { text: "two", font: { ...f12, color: "#11223366" } }] } : {}) }])]),
+      measured([{ nodeId: "6:7", styles: { text: "one two", opacity: 1, unseen: { shows: "one two", parts: [{ text: "two", why: "faded", opacity: 0.4 }] } } }])); return [...r.deltas.filter((d) => /^opacity/.test(d.field)).map((d) => `${d.severity} ${d.field}`), ...r.unverifiable.filter((u) => /^opacity/.test(u.field)).map((u) => `not checked ${u.field}`)].join(); };
+    ok(`[parts] a faded part has a row, and is left to check by eye beside designed colours (got ${faint(false)}, ${faint(true)})`, faint(false) === "medium opacity of 'two'" && faint(true) === "not checked opacity (parts)");
+    // …and words hidden at rest in a text the design draws hovered are not said to be missing; one that hides them there is wrong
+    const inHover = (hover: MeasuredStyles | null): number => compare(buildExpectation([doc([{ type: "FRAME", id: "6:8", name: "Row", props: { State: "Hover" }, box: { x: 0, y: 0, w: 90, h: 20 }, children: [textNode("6:9", "Tip", "one two", f12)] }])]),
+      measured([{ nodeId: "6:9", styles: { text: "one two", unseen: { shows: "one", parts: [{ text: "two", why: "hidden" }] } }, ...(hover ? { states: { hover: { styles: hover } } } : {}) }])).deltas.filter((d) => d.nodeId === "6:9" && d.field === "text").length;
+    ok(`[parts] hidden until the hover the design draws: only the hover counts (got ${inHover(null)}, ${inHover({ text: "one two", unseen: null })}, ${inHover({ text: "one two", unseen: { shows: "one", parts: [{ text: "two", why: "cut" }] } })})`, inHover(null) === 0 && inHover({ text: "one two", unseen: null }) === 0 && inHover({ text: "one two", unseen: { shows: "one", parts: [{ text: "two", why: "cut" }] } }) === 1);
     ok("[lines] a text too long to be read is said not to be checked", go("  one\ntwo", {}, { shown: "", unread: "long" }, { text: "one\ntwo" }) === "not checked line starts");
     // an empty line made with a margin, in a column whose own gap the margin may be too
     const column = (gap: number, below: NonNullable<Lines["below"]>): string => {

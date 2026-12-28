@@ -18,7 +18,7 @@ import { shellArg } from "./cli-args.ts";
 import { bindMeasured, codeChanged, codeText, measuredText, stampEvidence } from "./report-freshness.ts";
 import type { CodeReason, MeasuredReason } from "./report-freshness.ts";
 import { isJsonObject } from "./types.ts";
-import { bareLines, boxHolds, dropNoWidth, fitBlocks, judgeLines, leadOf, lettersOf, noWidthIn, sharedPlace, splitEnds, stepsOff, tailOf } from "./text-lines.ts";
+import { UNMEASURED, WIDE_LINE, bareLines, boxHolds, dropNoWidth, fitBlocks, judgeLines, leadOf, lettersOf, noWidthIn, sharedPlace, splitEnds, stepsOff, tailOf } from "./text-lines.ts";
 import type { LinesJudged } from "./text-lines.ts";
 import { CANONICAL_MATCHED_BY, idSuffix, isSharedEdges, normText } from "./probe-match.ts";
 import type { MatchedBy } from "./probe-match.ts";
@@ -67,8 +67,8 @@ const KNOWN_STYLE_KEYS = new Set([
   "textLines",
   // the CSS word-spacing between its words (an optional key)
   "wordSpacing",
-  // the gaps between them that something else makes, and the parts of it in another style (optional keys)
-  "wordGaps", "styledParts",
+  // the gaps between them that something else makes, the parts of it in another style, and those nobody can see (optional keys)
+  "wordGaps", "styledParts", "unseen",
   // free text, never read for a judgement — tolerated on either level
   "note", "notes",
 ]);
@@ -357,9 +357,11 @@ const LIMITS = [
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A " +
     "fixed- or fill-width text is compared at its ink width within 3px — an empirical bound (field runs: −0.6…+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
   "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list with items of several kinds or levels, a centred or right-aligned one, or one with a paragraph indent (its lines and the room between them are), a text with hanging punctuation, a text turned, skewed or " +
-    "written vertically, one in blocks beside words that are not the design's, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces before a line break move a centred or right-aligned line in Figma, and those at the end of the whole text do not; a line with no room for all of them, and a tab the build draws wider or narrower than a space, are listed under unverifiable where that decides. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A text in blocks of its own (<p>, <div>, list items) is read as the lines they are drawn on; it is listed under unverifiable when it is turned, written vertically or longer than that. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
+    "written vertically, one in blocks beside words that are not the design's, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces before a line break move a centred or right-aligned line in Figma, and those at the end of the whole text do not; a line with no room for all of them, spaces that nobody measured in Figma (those a centred or right-aligned line starts with, no-break, wide or several plain ones where such a row wraps, plain ones before a line break that ends the text or after a no-break or wide space there), and a tab the build draws wider or narrower than a space, are listed under unverifiable where that decides. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A text in blocks of its own (<p>, <div>, list items) is read as the lines they are drawn on; it is listed under unverifiable when it is turned, written vertically or longer than that. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
   "How far each line and row of a text is below the one before it is compared with the design's line height, empty lines and paragraph or list spacing, within 2px, or 4px where the letters of the two are of several sizes. Not compared: a text that is turned, skewed or written vertically (also one without blocks), " +
     "a form control's, the lines a line clamp leaves out, and how high the first line is. A line height of its own on part of a text that is one row moves no other line, and gets no row. Where the design leaves the line height to the font and the page sets one, it is listed under unverifiable unless the design's box tells how high a line is.",
+  "Words of a text that something inside its element cuts off, hides or makes transparent have a high text row, and words it fades an opacity row. Not seen: words that a box around the text's element cuts off, that something lies over, or that a clip-path of another shape than a rectangle cuts; " +
+    "words cut off in a text the design cuts off itself (an ellipsis, a number of lines); and words less than about half cut off.",
   "Of the parts of a text, only a colour, a size or a weight that the design gives all of it is compared: not another family, slant, letter spacing, case or underline on one part. A text the design itself has in several colours, sizes or weights is compared in its first part's, and the others are listed under not comparable. " +
     "A gap between two words that something else than white space makes is compared with the design's spaces, within half a space or 2px: not on a line that is read in both directions, a line stretched to its box, a text cut off with an ellipsis, a turned one, a form control's, or across an icon.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned " +
@@ -1444,6 +1446,16 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
     // its box holds the spaces at the ends of its lines, which the page may make another way
     if (bad && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && isTextLines(got.textLines) && boxHolds(spec, designBreaks(String(spec.text)), fitBlocks(designBreaks(String(spec.text)), got.textLines, "").lines, { x: got.x, w: got.width }, TOLERANCE.position, s.spec)) bad = null;
+    // a hugging text with a line of only white space, which can be the widest: its box, and an ink with wide spaces in it, say how wide its letters are at most
+    // (…and where: letters outside it are wrong whatever is in it)
+    if (bad && spec.blankLine && n.isText && num(have) && num(want) && (s.spec === "width" ? have < want : s.spec === "x" && have > want && !(num(n.tb?.w) && num(spec.width) && have + n.tb.w > want + spec.width + (s.tol ?? 0)) && (spec.align !== "left" || !/(^|\n)\S/.test(String(spec.text))))) {
+      const ink = (s.spec === "x" ? spec.positionFrom : spec.widthFrom) === "renderBox";
+      if (!ink || (UNMEASURED.blankLineInk.figma !== false && WIDE_LINE.test(String(spec.text)))) {
+        cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${String(have)}px: the design has a line of only spaces, and ${ink ? `it is not known ${UNMEASURED.blankLineInk.what}` : "the export gives the width of its box with that line, not of its letters"} \u2014 check it by eye` });
+        cx.fieldsChecked--;
+        return;
+      }
+    }
     if (bad && n.wideInk && (s.spec === "x" ? spec.positionFrom : s.spec === "width" ? spec.widthFrom : undefined) === "renderBox") {
       cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${String(have)}px: the design's ink can hold the wide spaces at the ends of its lines, and how wide those are on the page was not read \u2014 check it by eye` });
       cx.fieldsChecked--;
@@ -1603,7 +1615,7 @@ function textEnds(cx: CompareCtx, n: NodeCtx, designText: string): TextEnds {
   if (cx.expectation.capture === true || !lines || n.base.text !== got.text || normText(lines.shown) !== normText(have)) return { want: designText, have, rows: () => undefined };
   const D = splitEnds(designText), P = splitEnds(lines.shown), tol = TOLERANCE.position, ink = num(tb?.ink?.x) && num(tb?.x) ? tb.ink.x - tb.x : 0;
   const one = !D.body.includes("\n") && lines.at === undefined, judged: LinesJudged | null = one ? { kind: "same" } : judgeLines(spec, D, lines, tol);
-  const starts = lines.wraps !== undefined || lines.last !== undefined || judged?.kind === "off" ? true : sharedPlace(spec, D.body, lines, ink, tol);
+  const starts = lines.wraps !== undefined || lines.last !== undefined || judged?.kind === "off" || (judged?.kind === "unknown" && judged.moot) ? true : sharedPlace(spec, D.body, lines, ink, tol);
   // where every line is off alike, the x row says so: it is of the letters
   const xTells = starts === true || (num(tb?.x) && num(lines.x) && spec.x !== undefined && Math.abs(tb.x - lines.x) <= tol && !/^\s/.test(D.body));
   let said = false; // (before the return: its rows read it)
@@ -1646,8 +1658,9 @@ function textEnds(cx: CompareCtx, n: NodeCtx, designText: string): TextEnds {
     if (judged.kind === "above") { spaceRow("the spaces the build starts a line with leave no room for its first word, which goes to the next row"); return; }
     // the white space, when that which moves lines so aligned differs; else the style that moves them
     // (plain spaces at the end of the whole text move nothing in the design)
-    const edges = (t: string): string => JSON.stringify(t.split("\n").map((l) => [spec.align === "right" && !lines.rtl ? "" : leadOf(l), spec.align === "left" && !lines.rtl ? "" : tailOf(l)].map((x) => x.replace(/\u00a0/g, " "))));
-    if (![D.body, ...(D.after ? [] : [D.body.replace(/ +$/, "")])].some((t) => edges(t) === edges(P.body))) { spaceRow(`its lines ${judged.want.length ? `start ${judged.got.join(", ")}px in on the page, and ${judged.want.join(", ")}px in the design` : "are indented in the design and not on the page"} (spaces a line starts with show only if white-space is pre, pre-wrap or break-spaces, or they are &nbsp;)`); return; }
+    const plain = (x: string): string => x.replace(/\u00a0/g, " "), leads = (t: string): string => (spec.align === "right" && !lines.rtl ? "" : plain(t.split("\n").map(leadOf).join("\n"))), tails = (t: string): string => (spec.align === "left" && !lines.rtl ? "" : plain(t.split("\n").map(tailOf).join("\n")));
+    const ahead = leads(D.body) !== leads(P.body), behind = ![D.body, ...(D.after ? [] : [D.body.replace(/ +$/, "")])].some((t) => tails(t) === tails(P.body));
+    if (ahead || behind) { spaceRow(`its lines ${judged.want.length ? `start ${judged.got.join(", ")}px in on the page, and ${judged.want.join(", ")}px in the design` : "are indented in the design and not on the page"} (spaces a line ${ahead && behind ? "starts or ends" : ahead ? "starts" : "ends"} with show only if white-space is pre, pre-wrap or break-spaces, or they are &nbsp;)`); return; }
     const delta = Math.max(...judged.want.map((w, i) => Math.abs(w - (judged.got[i] ?? 0))));
     cx.push(spec, "line starts", "medium", { want: judged.want, got: judged.got, delta: r2(delta) }, { unit: "px", ...matchedByOf(n),
       note: `${!D.after && spec.align !== "left" && / $/.test(P.body) ? "the spaces the page keeps at the end of the text move its last line, which Figma's do not (leave them out); or else, " : ""}${lines.inline ? "an icon or another element inside the text takes room in its line, which moves the words of a centred or right-aligned one; or else, " : ""}${spec.align === "left" ? "where each line starts" : spec.align === "right" ? "where each line ends" : "the middle of each line"}, from the least of them: a text-indent, a padding or margin of some of its words, or another text-align moves lines of this text that the design has ${spec.align === "left" ? "at its left edge" : spec.align === "right" ? "at its right edge" : "centred"}` });
@@ -1687,22 +1700,51 @@ function compareWordGaps(cx: CompareCtx, n: NodeCtx): boolean {
 function compareStyled(cx: CompareCtx, n: NodeCtx): void {
   const { spec, got } = n, parts = got.styledParts;
   if (cx.expectation.capture === true || !isStyledParts(parts)) return;
-  const told = new Set<string>(), own = normColor(got.color), size = cssPx(got.fontSize), weight = Number(got.fontWeight);
+  const found = new Map<string, Differs>(), own = normColor(got.color), size = cssPx(got.fontSize), weight = Number(got.fontWeight);
   const row = (field: string, p: { text: string }, severity: DeltaSeverity, want: JsonValue, have: JsonValue): void => {
-    const key = `${field} ${String(have)}`;
-    if (told.has(key)) return; // (the first part of each; the others are in its note)
-    told.add(key);
-    const more = parts.filter((q) => q !== p && (field === "color" ? normColor(q.color) : field === "font-size" ? q.size : q.weight) === have).length;
-    cx.push(spec, `${field} of '${p.text.slice(0, 40)}'`, severity, { want, got: have, delta: null }, { ...matchedByOf(n), note: `the design has one ${field} for all of this text${more ? `; ${more} more part(s) of it are drawn so` : ""}` });
+    const key = `${field} ${String(have)}`, known = found.get(key);
+    if (known) known.parts++; else found.set(key, { field, text: p.text, severity, want, have, parts: 1 });
   };
   cx.fieldsChecked++;
   for (const p of parts) {
     const colour = normColor(p.color), signs = !/[\p{L}\p{N}]/u.test(p.text);
     // (an emoji has its own colours, and a sign is drawn with whichever font has it)
-    if (typeof spec.color === "string" && spec.colorOf === undefined && colour !== null && colour !== spec.color && colour !== own && /[^\p{Extended_Pictographic}\p{M}\u200d]/u.test(p.text)) row("color", p, oneStepColour(spec.color, colour) ? "low" : "high", spec.color, colour);
+    if (typeof spec.color === "string" && spec.colorOf === undefined && colour !== null && colour !== spec.color && colour !== own && !(colour === "transparent" && got.unseen) && /[^\p{Extended_Pictographic}\p{M}\u200d]/u.test(p.text)) row("color", p, oneStepColour(spec.color, colour) ? "low" : "high", spec.color, colour);
     if (spec.fontSize !== undefined && !spec.sizes && Math.abs(p.size - spec.fontSize) > TOLERANCE.fontSize && !(num(size) && Math.abs(p.size - size) <= TOLERANCE.fontSize)) row("font-size", p, "medium", spec.fontSize, p.size);
     if (num(spec.fontWeight) && !signs && p.weight !== spec.fontWeight && p.weight !== weight) row("font-weight", p, "medium", spec.fontWeight, p.weight);
   }
+  partRows(cx, n, [...found.values()], (field) => `the design has one ${field} for all of this text`);
+}
+/** a difference that parts of a text have: `text`, the first of its `parts` */
+interface Differs { field: string; text: string; severity: DeltaSeverity; want: JsonValue; have: JsonValue; parts: number }
+/** A row for each, the gravest first. Of more than 5 of one field, the last row is for all that are left, so that none of them goes unsaid. */
+function partRows(cx: CompareCtx, n: NodeCtx, found: readonly Differs[], why: (field: string) => string): void {
+  const rank = { high: 0, medium: 1, low: 2 };
+  for (const [field, list] of Map.groupBy(found, (d) => d.field)) {
+    const all = list.toSorted((a, b) => rank[a.severity] - rank[b.severity]), shown = all.length > 5 ? all.slice(0, 4) : all, rest = all.slice(shown.length), [next] = rest;
+    for (const d of shown) cx.push(n.spec, `${field} of '${d.text.slice(0, 40)}'`, d.severity, { want: d.want, got: d.have, delta: null }, { ...matchedByOf(n), note: `${why(field)}${d.parts > 1 ? `; ${d.parts - 1} more part(s) of it are drawn so` : ""}` });
+    if (next) cx.push(n.spec, `${field} of ${rest.reduce((s, d) => s + d.parts, 0)} more parts`, next.severity, { want: next.want, got: `${rest.slice(0, 5).map((d) => String(d.have)).join(", ")}${rest.length > 5 ? ` and ${rest.length - 5} more` : ""}`, delta: null }, { ...matchedByOf(n), note: `${why(field)}; from '${next.text.slice(0, 40)}' on, parts of it are drawn in ${rest.length} more` });
+  }
+}
+const isUnseen = (x: unknown): x is NonNullable<MeasuredStyles["unseen"]> => isJsonObject(x) && typeof x.shows === "string" && Array.isArray(x.parts) && x.parts.every((p) => isJsonObject(p) && typeof p.text === "string" && (p.why === "cut" || p.why === "hidden" || (p.why === "faded" && num(p.opacity))));
+/** The words of a text that nobody can see on the page, or only faintly, though they are in it. */
+function compareUnseen(cx: CompareCtx, n: NodeCtx): void {
+  const { spec, got } = n, unseen = got.unseen;
+  // (what shows only in the state the design draws is hidden at rest)
+  if (cx.expectation.capture === true || !isUnseen(unseen) || (n.state && n.measuredIn === "rest")) return;
+  const quote = (list: ReadonlyArray<{ text: string }>): string => `${list.slice(0, 3).map((p) => `'${p.text.slice(0, 40)}${p.text.length > 40 ? "\u2026" : ""}'`).join(", ")}${list.length > 3 ? ` and ${list.length - 3} more` : ""}`;
+  const cut = unseen.parts.filter((p) => p.why === "cut"), hidden = unseen.parts.filter((p) => p.why === "hidden"), faded = unseen.parts.filter((p) => p.why === "faded");
+  if (cut.length || hidden.length) cx.push(spec, "text", "high", { want: String(spec.text), got: unseen.shows, delta: null }, { ...matchedByOf(n), note: `the words are in the page, but part of them cannot be seen: ${[
+    cut.length ? `${quote(cut)} is cut off (a height, a width or a clip-path with overflow hidden, or a visually hidden class)` : "", hidden.length ? `${quote(hidden)} is not drawn (visibility, opacity 0, display none, a transparent colour or no size)` : ""].filter(Boolean).join("; ")}` });
+  const want = spec.opacity ?? 1, own = cssPx(got.opacity) ?? 1, found = new Map<number, Differs>();
+  for (const p of faded) {
+    const have = r2(own * (p.opacity ?? 1)), known = found.get(have);
+    if (Math.abs(have - want) <= TOLERANCE.opacity) continue;
+    if (known) known.parts++; else found.set(have, { field: "opacity", text: p.text, severity: "medium", want, have, parts: 1 });
+  }
+  // (a design with a colour for each part can have it as see-through as that, and only the first part's is compared)
+  if (found.size && spec.colorOf !== undefined) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "opacity (parts)", expected: want, why: `the page fades ${quote(faded)}, and the design has several colours in this text, of which only the first part's is compared \u2014 check by eye that the parts are as faint as designed` });
+  else partRows(cx, n, [...found.values()], () => "something inside this text fades this part of it, and the design has one opacity for all of it");
 }
 /** Figma has no word spacing, so any is a difference; a line that is not the widest does not show it in the width. */
 function compareWordSpacing(cx: CompareCtx, n: NodeCtx): void {
@@ -1724,6 +1766,7 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
   // (the text of blocks that were not read has no break between them)
   if (unread && renderedText(designText, spec.textCase, String(got.text), got.textTransform, (t) => t.replace(/\s+/g, "")).same) {
     cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "text (line breaks)", expected: designText, why: `the words are the design's, in blocks of their own, and the probe does not read which are on one line ${unread === "long" ? "in a text this long" : "in a text that is turned, skewed or written vertically"} \u2014 check its line breaks and empty lines by eye` });
+    compareUnseen(cx, n);
     return;
   }
   const ends = textEnds(cx, n, designText);
@@ -1792,7 +1835,7 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
     });
   }
   if (same || wsOnly || spaceKind || noWidth) { const line = same && compareSteps(cx, n, designText), apart = same && compareWordGaps(cx, n); ends.rows(!same || line || apart); }
-  if (same || wsOnly || spaceKind || noWidth) compareStyled(cx, n);
+  if (same || wsOnly || spaceKind || noWidth) { compareStyled(cx, n); compareUnseen(cx, n); }
   if (spec.parts) compareParts(cx, n, spec.parts, same);
   // (a captured text has the page's own non-breaking spaces)
   // The same characters are no difference (#517); its `text` has none at its ends, what the page shows does.

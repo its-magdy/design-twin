@@ -167,8 +167,14 @@ its alignment:
   makes the room does not matter: a padding, a margin or a `text-indent` as wide as the design's spaces is right.
 - A line moved by a style alone (a `text-indent`, a padding, another `text-align`) is a medium `line starts` row.
 - In Figma, plain spaces before a line break move a centred or right-aligned line, in a box that hugs the text and in a fixed one. Plain spaces
-  at the end of the whole text move nothing, so a page that keeps them there and is moved by them has a row. No-break and wide spaces always count.
+  at the end of the whole text move nothing, so a page that keeps them there and is moved by them has a row. No-break and wide spaces before a
+  line break or at the end always count.
   Where a line has no room for all the spaces after it, and that decides, `line starts` is `unverifiable`.
+- Not measured in Figma, for a centred or right-aligned text: whether spaces a line starts with take room; whether no-break or wide spaces, or several plain
+  ones, move a row that wraps after them; whether plain spaces move their line before a line break that ends the text, or after a no-break or wide space there.
+  Where only that decides whether the build is right, `line starts` is `unverifiable` and says so. A build that is wrong either way has its row. One plain space where a row wraps moves nothing.
+- A hugging text with a line of only white space that can be the widest: its box says nothing of its letters, so `x` and `width` are compared with the ink. With
+  wide spaces in that line the ink may hold them too: narrower letters are `unverifiable`, wider ones a row. Without an ink they are `unverifiable` as well.
 - A wide space (an em space, a thin space, U+3000) is as wide as the page's font draws it. Figma's ink holds most of them: `x` and `width` are
   compared with the place and width of the letters, so a page without the space has an `x` row. A hand-written probe does not tell how wide they
   are: `x` and `width` are `unverifiable` where they differ.
@@ -189,6 +195,11 @@ its alignment:
   letters; else `text (line height)` is `unverifiable`.
 - A part of the text in another colour, size or weight than the design gives all of it has a row that names the part (`color of 'two'`:
   high; `font-size of …`, `font-weight of …`: medium). Where the design has several, only the first part is compared, and the others are listed as not comparable.
+  Of more than five colours (or sizes, or weights) that differ, the first four have a row each and the fifth row is for all the others (`color of 20 more parts`).
+- Words of the text that are in the page but cannot be seen have a high `text` row that quotes them: cut off (`overflow: hidden` on a box of no or too little
+  height or width, a `clip-path`, a visually hidden class), not drawn (`visibility`, `opacity: 0`, `display: none`, no size) or transparent. Part of a text that something
+  inside it fades has a medium `opacity of 'two'` row; where the design has several colours in the text, `opacity (parts)` is `unverifiable`.
+  Not told: what a box around the text's own element cuts off, what lies over it. A text the design itself cuts off may be cut off anywhere.
 - A gap between two words that a padding, a margin or a flex `gap` makes is right when it is as wide as the design's spaces, within half
   a space (at least 2px). Another is a low `text` row, also on a line that is not the widest.
 - A text in blocks that is turned, written vertically or over 50,000 characters is `unverifiable` as `text (line breaks)`. List items are apart by the
