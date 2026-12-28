@@ -825,6 +825,8 @@ void (async () => {
       c.on("unexpected-response", (r: HandshakeRefusal) => res({ opened, http: r.statusCode, body: r.body }));
       c.on("close", (code: number, reason: string) => res({ opened, code, reason: String(reason), clients: bridge.listClients().length }));
       c.on("error", () => {});
+      // Let in: the check fails by name instead of waiting for ever.
+      setTimeout(() => { res({ opened, clients: bridge.listClients().length }); c.terminate(); }, 3000).unref();
     });
     const refused = (token: string, opts: ClientOptions) => closed(new WsClient(`ws://127.0.0.1:${port}/?token=${token}`, opts));
     const intruder = fakePlugin(port, { token: "wrong", hello: { file: "intruder" } });
