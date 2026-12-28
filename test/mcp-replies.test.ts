@@ -252,13 +252,13 @@ console.log("\nfit-reply.ts by itself:");
   const left = fs.readdirSync(path.join(dir, "replies"));
   check("only the newest answers are kept, and nothing else in the folder is touched", left.length === MAX_SAVED_REPLIES + 2 && left.includes("mine.json"));
   check("git ignores the folder", fs.readFileSync(path.join(dir, "replies", ".gitignore"), "utf8") === "*\n");
-  if (process.platform !== "win32") {
+  {
     // A project's files can hold a link: nothing is written, or tidied away, where it points.
     const outside = path.join(BASE, "outside"), linked = path.join(BASE, "linked");
     fs.mkdirSync(outside); fs.mkdirSync(linked);
     const theirs = many(MAX_SAVED_REPLIES + 5, (i) => `figma_status__${String(i).padStart(12, "0")}.json`);
     for (const f of theirs) fs.writeFileSync(path.join(outside, f), "theirs");
-    fs.symlinkSync(outside, path.join(linked, "replies"));
+    fs.symlinkSync(outside, path.join(linked, "replies"), "junction"); // the one kind of link Windows lets any user make; elsewhere a plain link
     const saved = saveReply("figma_status", () => linked, "{}", "json");
     check("a replies folder that is a link out of the project is not followed: nothing is added or removed there", same(fs.readdirSync(outside).sort(), theirs));
     check("…the answer is saved in the private temp folder instead", "file" in saved && path.basename(path.dirname(saved.file)).startsWith("designtwin-replies-") && fs.readFileSync(saved.file, "utf8") === "{}");
@@ -293,6 +293,6 @@ console.log("\nthe CLI's lines on stderr:");
 
 served.shutdown();
 await mc.close();
-process.chdir(os.tmpdir());
+process.chdir(path.dirname(BASE)); // not os.tmpdir(): that is inside BASE here, and Windows removes no folder a process is in
 fs.rmSync(BASE, { recursive: true, force: true });
 report();

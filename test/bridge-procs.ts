@@ -30,9 +30,9 @@ process.env.FIGMA_BRIDGE_TOKEN = TOKEN;
 process.env.DT_TEST_PEERS = "1";
 
 // Outside the range the system picks ports from for itself: there, any connection made between this look and the bind
-// can take the port. Each process starts at a hundred of its own.
+// can take the port. Each process starts at a hundred of its own (DT_TEST_SLOT: parts.ts).
 const FROM = 20_000, PORTS = 12_000;
-let nextPort = (process.pid * 100) % PORTS;
+let nextPort = (Number(process.env.DT_TEST_SLOT ?? process.pid * 13) * 100) % PORTS;
 /** A port nothing listens on, not given out before by this process. */
 export async function freePort(): Promise<number> {
   for (;;) {
@@ -61,6 +61,9 @@ export async function fresh(): Promise<void> {
 export interface Proc { h: Holder; logs: string[]; route: Route; sees(port: number, file: string): number }
 /** The ports whose bridge takes connections and answers nothing, as a stopped or very busy process does. */
 export const frozen = new Set<number>();
+/** A failed bind says which real port it was, too: the message has only the mapped one. */
+const realPortSaid = (port: number, tell?: (e: Error) => void): { onListenError?: (e: Error) => void } =>
+  (tell ? { onListenError: (e) => { e.message += ` [in this suite: really port ${at(port)}]`; tell(e); } } : {});
 /** One "process": a holder with the real factory and socket. `socketMs`: how long after its port its socket comes up; `socketAfter`: what that waits for. */
 export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; socketAfter?: Promise<unknown>; settings?: Partial<BridgeSettings>; settleMs?: number; shareWaitMs?: number; firstConnId?: number } = {}): Proc {
   const logs: string[] = [];
@@ -68,7 +71,7 @@ export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; so
   const base = settingsAt(port);
   const h = bridgeHolder(lifetime, {
     settings: { ...base, peers: [8787, 8788, 8789].filter((p) => p !== port), ...o.settings },
-    createBridge: (s, opts) => createBridge(s, { ...opts, bindPort: at(s.port), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.firstConnId !== undefined ? { firstConnId: o.firstConnId } : {}) }),
+    createBridge: (s, opts) => createBridge(s, { ...opts, ...realPortSaid(s.port, opts.onListenError), bindPort: at(s.port), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.firstConnId !== undefined ? { firstConnId: o.firstConnId } : {}) }),
     daemon(s, look) {
       const d = daemonSide(s, look);
       const still = (): boolean => frozen.has(s.port);

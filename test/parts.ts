@@ -26,14 +26,18 @@ export function runParts(file: string, cleanup: () => void | Promise<void>): voi
       if (!run) throw new Error(`no part "${one}": ${[...parts.keys()].join(", ")}`);
       await run();
     }
-    await cleanup();
+    // Windows removes no file that is still in use: said as a failed check, or the results would be lost with it.
+    try { await cleanup(); } catch (e) { check(`its temp folder can be removed at the end (${String(e)})`, false); }
     report();
   })();
 }
 
 async function everyPart(file: string): Promise<void> {
-  const running = [...parts.keys()].map((name) => {
-    const { child, done } = startChild([file, name]);
+  const running = [...parts.keys()].map((name, i) => {
+    // A number of its own for each part (bridge-procs.ts takes its ports by it). Made from this process's id, so that two
+    // suites at the same time differ too; a part's own id will not do: Windows gives out only multiples of 4, so that two of
+    // ten parts often had the same ports.
+    const { child, done } = startChild([file, name], { env: { ...process.env, DT_TEST_SLOT: String(process.pid * 13 + i) } });
     const early: Line[] = [];
     let show = (l: Line): void => { early.push(l); };
     const ends = (["stdout", "stderr"] as const).map((from) => {
