@@ -289,8 +289,7 @@ console.log("verify-screen — text:");
       return rows.length === 1 && d !== undefined && d.expected === "Save\\u00a0changes now" && d.actual === "Save changes now";
     })());
   const noteOf = (id: string): string => must(rep.deltas.find((x) => x.nodeId === id && /invisible/.test(x.field))?.note, `${id} invisible-character note`);
-  ok("[text] a designed NBSP the build carries too stays a low row and says to decide deliberately",
-    rep.deltas.some((x) => x.nodeId === "2:6" && /invisible/.test(x.field) && x.severity === "low") && /decide deliberately/.test(noteOf("2:6")) && !/ordinary space/.test(noteOf("2:6")));
+  ok("[text] a designed NBSP the build carries at the same place is no difference: no row (#517)", !rep.deltas.some((x) => x.nodeId === "2:6" && /^text/.test(x.field)));
   ok("[text] a designed NBSP the build spells as a plain space stays a low row and says the ordinary space is fine unless it was meant to keep the words on one line",
     rep.deltas.some((x) => x.nodeId === "2:4" && /invisible/.test(x.field) && x.severity === "low") && /ordinary space/.test(noteOf("2:4")) && /one line/.test(noteOf("2:4")) && !/decide deliberately/.test(noteOf("2:4")));
   ok("[placeholder] the specs under test carry placeholderText", exp.nodes.filter((s) => s.placeholderText !== undefined).length === 2);
@@ -446,6 +445,62 @@ console.log("verify-screen — text:");
     }
     ok(`[text] indented lines — a wide space (U+3000) is no indentation: a row (got ${JSON.stringify(wide.map((d) => [d.severity, d.note]))})`, wide.length === 1);
     ok("[text] indented lines — another word in them stays HIGH", word.length === 1 && word[0]?.severity === "high");
+  }
+  {
+    // where each line starts, as the built-in probe reads it (textLines): the white space at a line's start by its place, a tab or a
+    // wide space as unknown, a move without a character by a row of its own. [what, the design's text and more, the page's lines, the rows]
+    type Lines = NonNullable<MeasuredStyles["textLines"]>;
+    const f12 = { ...f, lineHeight: { value: 20, unit: "px" as const } };
+    const go = (text: string, more: Partial<NodeInput>, lines: Lines, styles: MeasuredStyles = {}): string => {
+      const node: NodeInput = { ...textNode("6:1", "Lines", text, { ...f12, ...more.font }), autoResize: "height", box: { x: 10, y: 10, w: 300, h: 40 }, renderBox: { x: 11, y: 12, w: 70, h: 34 }, ...{ ...more, font: { ...f12, ...more.font } } };
+      const exp = buildExpectation([{ ...doc([]), doc: screenExport([{ type: "FRAME", id: "1:1", name: "Checkout", box: { x: 0, y: 0, w: 600, h: 600 }, children: [node] }], { exportedAt: "2026-09-22T00:00:00Z", screen: "Checkout" }) }]);
+      const r = compare(exp, measured([{ nodeId: "6:1", styles: { text: lines.shown.trim().replace(/\t/g, "        "), textBox: { x: 10, w: 72, ink: { x: 11, w: 70 } }, textLines: { space: 5, x: 10, ...lines }, ...styles } }]));
+      return [...r.deltas.filter((d) => d.nodeId === "6:1" && /^(text|line starts)/.test(d.field)).map((d) => `${d.severity} ${d.field}`), ...r.unverifiable.filter((u) => u.nodeId === "6:1" && /^(line starts|x \(first)/.test(u.field)).map((u) => `not checked ${u.field}`)].join(", ") || "none";
+    };
+    const at = (shown: string, xs: Array<number | null>, lead: number[] = xs.map(() => 0), tail: number[] = xs.map(() => 0), more: Partial<Lines> = {}): Lines => ({ shown, at: xs, lead, tail, ...more });
+    const centre: Partial<NodeInput> = { font: { align: "center" } };
+    const cases: Array<[string, string, Partial<NodeInput>, Lines, string]> = [
+      ["the same", "one\ntwo", {}, at("one\ntwo", [0, 0]), "none"],
+      ["the first further in by spaces (#524)", "one\ntwo", {}, at("  one\ntwo", [10, 0], [10, 0]), "low text"],
+      ["…by the design's too", "  one\ntwo", {}, at("  one\ntwo", [10, 0], [10, 0]), "none"],
+      ["…in the design by spaces, on the page by a padding", "  one\ntwo", {}, at("one\ntwo", [10, 0]), "none"],
+      ["…by another amount", "  one\ntwo", {}, at("one\ntwo", [20, 0]), "low text"],
+      ["…on the page by a style alone", "one\ntwo", {}, at("one\ntwo", [20, 0]), "medium line starts"],
+      ["…also beside another gap in the words", "one  six\ntwo", {}, at("one six\ntwo", [20, 0]), "medium line starts, low text"],
+      ["a pixel off is a rounding", "one\ntwo", {}, at("one\ntwo", [1, 0]), "none"],
+      ["the design's tab, on the page a padding", "\tone\ntwo", {}, at("one\ntwo", [28, 0]), "not checked line starts"],
+      ["…lost", "\tone\ntwo", {}, at("one\ntwo", [0, 0]), "low text"],
+      ["…before every line, whose x says the rest", "\tone\n\ttwo", {}, at("one\ntwo", [0, 0]), "none"],
+      ["a row that goes on, further in", "one two", {}, at("one two", [0], [0], [0], { wraps: 12 }), "medium line starts"],
+      ["…and level", "one two", {}, at("one two", [0], [0], [0], { wraps: 0 }), "none"],
+      ["a paragraph's indent the page has not", "one two", { font: { paragraphIndent: 24 } }, at("one two", [0], [0], [0], { wraps: 0 }), "medium line starts"],
+      ["…not after a soft break", "one\u2028two", { font: { paragraphIndent: 24 } }, at("one\ntwo", [24, 0]), "none"],
+      ["…but after a line break", "one\ntwo", { font: { paragraphIndent: 24 } }, at("one\ntwo", [24, 0]), "medium line starts"],
+      ["centred lines", "one\ntwelve", centre, at("one\ntwelve", [0, 0]), "none"],
+      ["…one of them not", "one\ntwelve", centre, at("one\ntwelve", [0, 12]), "medium line starts"],
+      ["…moved by spaces after it", "one\ntwelve", centre, at("one  \ntwelve", [0, 5], [0, 0], [10, 0]), "low text"],
+      ["…the design's own spaces after it, whichever way Figma has them", "one  \ntwelve", centre, at("one  \ntwelve", [0, 5], [0, 0], [10, 0]), "none"],
+      ["…and the page's hang", "one  \ntwelve", centre, at("one\ntwelve", [0, 0]), "none"],
+      ["…its no-break spaces lost", "one\u00a0\u00a0\ntwelve", centre, at("one\ntwelve", [0, 0]), "low text, low text (invisible character)"],
+      ["a list is not read this way", "one\ntwo", { list: "unordered" }, at("one\ntwo", [0, 0]), "none"],
+      ["an empty line before it", "\none", {}, { shown: "one", top: 10 }, "low text"],
+      ["…which a padding makes up for", "\none", {}, { shown: "one", top: 30 }, "none"],
+      ["…where the export does not say how high", "\none", { box: { w: 300, h: 40 } }, { shown: "\none", top: 30 }, "none"],
+      ["one after it", "one\n", {}, { shown: "one" }, "low text"],
+      ["…that changes no box", "one\n", { autoResize: "truncate" }, { shown: "one" }, "none"],
+      ["one after it the design has not", "one", {}, { shown: "one\n" }, "low text"],
+      ["a tab in the words", "one\ttwo", {}, { shown: "one\ttwo" }, "none"],
+      ["…that collapsed", "one\ttwo", {}, { shown: "one two" }, "low text"],
+      ["a character without a width", "one\u200b", {}, { shown: "one" }, "low text"],
+      ["…the same on both sides", "one\u200b", {}, { shown: "one\u200b" }, "none"],
+      ["no-break spaces at its end (#517)", "one\u00a0\u00a0", {}, { shown: "one\u00a0\u00a0" }, "none"],
+      ["…fewer", "one\u00a0\u00a0", {}, { shown: "one\u00a0" }, "low text (invisible character)"],
+      ["…none", "one\u00a0\u00a0", {}, { shown: "one" }, "low text (invisible character)"],
+    ];
+    for (const [what, text, more, lines, want] of cases) { const got = go(text, more, lines); ok(`[lines] ${what}: ${want} (got ${got})`, got === want); }
+    const noPlace = compare(buildExpectation([doc([textNode("6:2", "Word", "  one", f)])]), measured([{ nodeId: "6:2", styles: { text: "one", textBox: { x: 0, w: 36 }, textLines: { shown: "one", x: 0, space: 5 } } }]));
+    ok("[lines] other spaces before one line, and no x in the export: said not to be checked", noPlace.unverifiable.some((u) => u.nodeId === "6:2" && u.field === "x (first letter)") && !noPlace.deltas.some((d) => d.field === "text"));
+    ok("[lines] a textLines block that is not the probe's is ignored", go("one\ntwo", {}, { shown: "one\ntwo" }, Object.fromEntries([["textLines", { shown: "one\ntwo", at: "x" }]])) === "none");
   }
   // the report's markdown: a text row's cells show the whitespace (\n, · per extra space, escapes for other spaces)
   // and carry the row's advice, and a designed newline cannot split the table row

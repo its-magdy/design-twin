@@ -157,8 +157,23 @@ The spaces a line of preformatted text starts with (`white-space: pre`, `pre-wra
 `textBox`. When the design's own text starts with spaces, its x and width are its ink's too, also for hug text: a build that
 indents by another amount, or loses the indentation, is an `x` delta. With an effect, a stroke or an
 underline on that text (the ink includes them) its box is compared, spaces included. When the design holds
-the letters only and the page starts every line with the same spaces, that is no `text` row: `x` shows where they start. It
-is a low one when `x` cannot (`textBox.unwrapped` is not reported: the page wraps a line, or splits the text over
+the letters only and the page starts every line with the same spaces, that is no `text` row: `x` shows where they start.
+
+`x` is the leftmost line's, so the built-in probe also reports where each line of a text starts (`textLines`; in a centred
+text its middle, in a right-aligned one its end), and the design's is worked out from its spaces, its paragraph indent and
+its alignment:
+
+- A line in another place because of the spaces it starts with, or ends with where they move it, is a low `text` row. How the page
+  makes the room does not matter: a padding, a margin or a `text-indent` as wide as the design's spaces is right.
+- A line moved by a style alone (a `text-indent`, a padding, another `text-align`) is a medium `line starts` row.
+- A tab, or a wide space the page has not, has a width in Figma that is not known: `line starts` is `unverifiable` then.
+- An empty line before or after the words is a low `text` row when the page has it not, unless the place or the height shows that
+  something else makes the room. A browser draws no line for the last line break of a text.
+- A no-break space (U+00A0) the page has at the same place is no row. One it has not is the low `text (invisible character)`.
+- A character without a width (U+200B, a soft hyphen) on one side only is a low `text` row, not a change of the copy.
+
+A hand-written probe reports no `textLines`. The spaces are then compared as characters: a low `text` row when `x` cannot tell
+(`textBox.unwrapped` is not reported: the page wraps a line, or splits the text over
 elements), when the design is indented by another amount, and when a later line is indented further than the first.
 
 The spaces a line of preformatted text ends with are left out as well, also those that hang where the page wraps a line. Figma

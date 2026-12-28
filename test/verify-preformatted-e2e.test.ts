@@ -73,9 +73,9 @@ const CASES: Record<string, Case> = {
   underlinedPart: { text: "  one\n  two", at: 10, more: { renderBox: { x: FRAME.x + 10, y: 0, w: 60, h: 38 }, runs: [{ text: "  one\n", font: {} }, { text: "  two", font: { decoration: "underline" } }] }, left: 10, css: "white-space:pre", html: "  one\n<u>  two</u>" },
   // …and spaces after the letters, which the ink does not have either
   bothEnds: { text: "  one  ", at: 10, left: 10, css: "white-space:pre", html: "  one  ", wrong: { html: "    one  ", rows: ["x 35→58"] } },
-  nbsp: { text: "\u00a0one\u00a0", at: 10, left: 10, css: "", html: "&nbsp;one&nbsp;", wrong: { html: "one", rows: ["x 23→10"] } },
-  // only a later line is indented: its box, spaces and all, wherever the lines are aligned (the wrong page's `text` row is not looked at here)
-  centred: { text: "one\n    ab", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96"] } },
+  nbsp: { text: "\u00a0one\u00a0", at: 10, left: 10, css: "", html: "&nbsp;one&nbsp;", wrong: { html: "one", rows: ["x 23→10", "nbsp"] } },
+  // only a later line is indented: its box, spaces and all, wherever the lines are aligned
+  centred: { text: "one\n    ab", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96", "text"] } },
   toRight: { text: "one\n    ab", at: 0, align: "right", left: 0, css: "white-space:pre;text-align:right", html: "one\n    ab", wrong: { html: "one\n      ab", rows: ["width 72→96"] } },
   trailing: { text: "one", at: 0, fixed: 300, left: 0, css: "", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
   // right to left: the spaces are on the right of the letters
@@ -123,17 +123,86 @@ const CASES: Record<string, Case> = {
   iconSpace: { text: " one", at: 20, left: 0, css: "", html: `${SVG} one`, wrong: { left: 7, rows: ["x 33→39"] } },
   wrapped: { text: "one two six", at: 0, fixed: 90, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 82, h: 40 } }, left: 0, css: "width:90px", html: "one two six", wrong: { left: 7, rows: ["x 0→7"] } },
 };
+Object.assign(CASES, {
+  // ---- where each line starts (#524): textBox.x is the leftmost line's, so a line further in does not move it
+  firstLine: { text: "sun\nplanet", at: 0, left: 0, css: "white-space:pre", html: "sun\nplanet", wrong: { html: "  sun\nplanet", rows: ["text"] } },
+  firstLineIn: { text: "  sun\nplanet", at: 0, left: 0, css: "white-space:pre", html: "  sun\nplanet", wrong: { html: "sun\nplanet", rows: ["text"] } },
+  firstLineMore: { text: "  sun\nplanet", at: 0, left: 0, css: "white-space:pre", html: "  sun\nplanet", wrong: { html: "    sun\nplanet", rows: ["text", "width 70→84"] } },
+  firstLineNbsp: { text: "sun\nplanet", at: 0, left: 0, css: "", html: "sun<br>planet", wrong: { html: "&nbsp;&nbsp;sun<br>planet", rows: ["text"] } },
+  firstLineTab: { text: "\tsun\nplanet", at: 0, fixed: 300, left: 0, css: "white-space:pre;tab-size:2", html: "\tsun\nplanet", wrong: { html: "sun\nplanet", rows: ["text"] } },
+  firstLineWide: { text: "\u3000sun\nplanet", at: 0, fixed: 300, left: 0, css: "", html: "&#x3000;sun<br>planet", wrong: { html: "sun<br>planet", rows: ["text"] } },
+  firstLineSpan: { text: "sun\nplanet", at: 0, left: 0, css: "white-space:pre", html: "<b>sun</b>\nplanet", wrong: { html: "  <b>sun</b>\nplanet", rows: ["text"] } },
+  firstLineFlow: { text: "sun planet moon", at: 0, fixed: 90, more: { box: { x: FRAME.x, y: 0, w: 90, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 70, h: 34 } }, left: 0, css: "width:90px", html: "sun planet moon", wrong: { css: "width:90px;text-indent:12px", rows: ["lines"] } },
+  // …which the page draws another way: with a padding, a margin or a text-indent
+  firstLinePadded: { text: "  sun\nplanet", at: 0, left: 0, css: "", html: '<span style="padding-left:24px">sun</span><br>planet', wrong: { html: '<span style="padding-left:48px">sun</span><br>planet', rows: ["text", "width 70→84"] } },
+  firstLineBlock: { text: "  sun\nplanet", at: 0, left: 0, css: "", html: '<span style="display:inline-block;margin-left:24px"> sun </span><br>planet', wrong: { html: '<span style="display:inline-block"> sun </span><br>planet', rows: ["text"] } },
+  // …one row of words in several sizes, raised and lowered, is one row
+  sizes: { text: "$49 oz", at: 0, more: { box: { x: FRAME.x, y: 0, w: 57, h: 40 }, font: { family: FAMILY, size: 10, weightValue: 400, lineHeight: { value: 40, unit: "px" }, color: "#112233", align: "left" } }, left: 0, css: "font-size:10px;line-height:40px", html: '<span style="vertical-align:16px">$</span><span style="font-size:30px">49</span><sup> oz</sup>', wrong: { html: '<span style="vertical-align:16px">$</span><span style="font-size:30px">49</span><br>oz', rows: ["text", "width 57→42"] } },
+  secondLinePadded: { text: "sun\n  planet", at: 0, left: 0, css: "", html: 'sun<br><span style="margin-left:24px">planet</span>', wrong: { html: "sun<br>planet", rows: ["text", "width 96→72"] } },
+  firstLineIndent: { text: "  sun\nplanet", at: 0, left: 0, css: "text-indent:24px", html: "sun<br>planet", wrong: { css: "text-indent:0", rows: ["text"] } },
+  indentWrong: { text: "sun\nplanet", at: 0, left: 0, css: "", html: "sun<br>planet", wrong: { css: "text-indent:24px", rows: ["lines"] } },
+  indentOne: { text: "sun", at: 0, left: 0, css: "", html: "sun", wrong: { css: "text-indent:24px", rows: ["x 0→24"] } },
+  indentHanging: { text: "sun planet moon", at: 0, fixed: 90, more: { box: { x: FRAME.x, y: 0, w: 90, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 70, h: 34 } }, left: 0, css: "width:90px", html: "sun planet moon", wrong: { css: "width:90px;box-sizing:border-box;padding-left:12px;text-indent:-12px", rows: ["lines", "width 70→84"] } },
+  blockPadded: { text: "  sun\n  planet", at: 0, left: 0, css: "padding-left:24px", html: "sun<br>planet", wrong: { css: "padding-left:36px", rows: ["text", "x 25→36"] } },
+  sharedNbsp: { text: "sun\nplanet", at: 24, left: 0, css: "", html: "&nbsp;&nbsp;sun<br>&nbsp;&nbsp;planet", wrong: { html: "&nbsp;sun<br>&nbsp;planet", rows: ["x 24→12"] } },
+  // …a paragraph's own indent
+  paragraph: { text: "sun", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x + 25, y: 0, w: 34, h: 14 }, indent: 24 }, left: 0, css: "text-indent:24px", html: "sun", wrong: { css: "", rows: ["x 25→0"] } },
+  paragraphs: { text: "sun\nplanet", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x + 25, y: 0, w: 70, h: 34 }, indent: 24 }, left: 0, css: "", html: '<span style="padding-left:24px">sun</span><br><span style="padding-left:24px">planet</span>', wrong: { html: '<span style="padding-left:24px">sun</span><br>planet', rows: ["lines", "x 25→0"] } },
+  paragraphFlow: { text: "sun planet moon", at: 0, fixed: 90, more: { box: { x: FRAME.x, y: 0, w: 90, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 70, h: 54 }, indent: 24 }, left: 0, css: "width:90px;text-indent:24px", html: "sun planet moon", wrong: { css: "width:90px", rows: ["lines"] } },
+  // ---- lines that are centred or right-aligned: what moves one of them
+  centredLines: { text: "one\ntwelve", at: 0, align: "center", left: 0, css: "text-align:center", html: "one<br>twelve", wrong: { css: "", rows: ["lines"] } },
+  rightLines: { text: "one\ntwelve", at: 0, align: "right", left: 0, css: "text-align:right", html: "one<br>twelve", wrong: { css: "text-align:center", rows: ["lines"] } },
+  leftLines: { text: "one\ntwelve", at: 0, left: 0, css: "", html: "one<br>twelve", wrong: { css: "text-align:right", rows: ["lines"] } },
+  centredTail: { text: "one\ntwelve", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\ntwelve", wrong: { html: "one  \ntwelve", rows: ["text"] } },
+  rightTail: { text: "one\ntwelve", at: 0, align: "right", left: 0, css: "white-space:pre;text-align:right", html: "one\ntwelve", wrong: { html: "one  \ntwelve", rows: ["text"] } },
+  // (a browser lets it hang only where there is no room for it)
+  rightTailWrap: { text: "one\ntwelve", at: 0, align: "right", left: 0, css: "white-space:pre-wrap;text-align:right;width:72px", html: "one\ntwelve  ", wrong: { html: "one  \ntwelve", rows: ["text"] } },
+  rightTailNbsp: { text: "one\u00a0\ntwelve", at: 0, align: "right", left: 0, css: "text-align:right", html: "one&nbsp;<br>twelve", wrong: { html: "one<br>twelve", rows: ["nbsp", "text"] } },
+  centredFlow: { text: "sun planet moon", at: 0, fixed: 90, align: "center", more: { box: { x: FRAME.x, y: 0, w: 90, h: 60 }, renderBox: { x: FRAME.x + 10, y: 0, w: 70, h: 54 } }, left: 0, css: "width:90px;text-align:center", html: "sun planet moon", wrong: { css: "width:90px", rows: ["lines", "x 10→0"] } },
+  centredLead: { text: "one\n  twelve", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n  twelve", wrong: { html: "one\ntwelve", rows: ["text", "width 96→72"] } },
+  // ---- no-break and other spaces at the ends (#517): the page has the design's own, or not
+  ends: { text: "\u2003one\u2009", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x + 21, y: 0, w: 34, h: 14 } }, left: 0, css: "", html: "&#x2003;one&#x2009;", wrong: { html: "one", rows: ["x 21→0"] } },
+  tailWide: { text: "one\u3000", at: 0, fixed: 300, left: 0, css: "", html: "one&#x3000;" },
+  tailNbspPage: { text: "one", at: 0, left: 0, css: "", html: "one&nbsp;&nbsp;", wrong: { left: 7, rows: ["x 0→7"] } },
+  tailNbspGone: { text: "one\u00a0", at: 0, left: 0, css: "", html: "one&nbsp;", wrong: { html: "one", rows: ["nbsp", "width 48→36"] } },
+  zeroWidth: { text: "one\u200b", at: 0, more: { box: { x: FRAME.x, y: 0, w: 36, h: 20 } }, left: 0, css: "", html: "one&#x200b;", wrong: { html: "onx", rows: ["text"] } },
+  zeroWidthGone: { text: "\u200bone", at: 0, more: { box: { x: FRAME.x, y: 0, w: 36, h: 20 } }, left: 0, css: "", html: "&#x200b;one", wrong: { html: "one", rows: ["text"] } },
+  inside: { text: "one\u00a0two", at: 0, left: 0, css: "", html: "one&nbsp;two", wrong: { html: "one two", rows: ["nbsp"] } },
+  insideMoved: { text: "one\u00a0two six", at: 0, left: 0, css: "", html: "one&nbsp;two six", wrong: { html: "one two&nbsp;six", rows: ["nbsp"] } },
+  insideTab: { text: "one\ttwo", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one\ttwo", more: { renderBox: { x: FRAME.x + 1, y: 0, w: 130, h: 14 } }, wrong: { css: "", rows: ["text", "width 130→84"] } },
+  insideDouble: { text: "one  two", at: 0, left: 0, css: "white-space:pre", html: "one  two", wrong: { css: "", rows: ["text", "width 96→84"] } },
+  collapses: { text: "one two", at: 0, left: 0, css: "white-space:pre-line", html: "  one   two  ", wrong: { css: "white-space:pre", rows: ["text", "width 84→108", "x 0→24"] } },
+  nowrap: { text: "one two", at: 0, left: 0, css: "white-space:nowrap", html: "\n one\ttwo ", wrong: { html: "one&nbsp; two", rows: ["text", "width 84→96"] } },
+  // ---- spaces at the edge of a styled part
+  partIn: { text: "one two", at: 0, left: 0, css: "", html: "<b>one </b>two", wrong: { html: "<b>one&nbsp; </b>two", rows: ["text", "width 84→96"] } },
+  partOut: { text: "one two", at: 0, left: 0, css: "", html: "one <b> two </b>", wrong: { html: "one<b>two</b>", rows: ["text"] } },
+  partKept: { text: "one  two", at: 0, left: 0, css: "white-space:pre", html: "one <b> two</b>", wrong: { html: "one<b> two</b>", rows: ["text", "width 96→84"] } },
+  partLine: { text: "one\n two", at: 0, left: 0, css: "white-space:pre", html: "one\n<b> two</b>", wrong: { html: "one<b>\ntwo</b>", rows: ["text", "width 48→36"] } },
+  // ---- empty lines at the ends: the words are higher or lower
+  emptyBefore: { text: "\none", at: 0, left: 0, css: "", html: "<br>one", wrong: { html: "one", rows: ["text"] } },
+  emptyBeforePadded: { text: "\none", at: 0, left: 0, css: "padding-top:20px", html: "one", wrong: { css: "padding-top:40px", rows: ["text"] } },
+  emptyBeforePage: { text: "one", at: 0, left: 0, css: "white-space:pre-line", html: "one", wrong: { html: "one", css: "white-space:pre-line", rows: [] } },
+  emptyBeforeExtra: { text: "one", at: 0, left: 0, css: "white-space:pre", html: "one", wrong: { html: "\n\none", rows: ["text"] } },
+  emptyAfter: { text: "one\n", at: 0, left: 0, css: "white-space:pre", html: "one\n\n", wrong: { html: "one\n", rows: ["text"] } },
+  emptyAfterPadded: { text: "one\n", at: 0, left: 0, css: "height:40px", html: "one", wrong: { css: "", rows: ["text"] } },
+  emptyAfterFixed: { text: "one\n", at: 0, more: { autoResize: undefined }, fixed: 300, left: 0, css: "", html: "one" },
+  emptyAfterExtra: { text: "one", at: 0, left: 0, css: "", html: "one<br>", wrong: { html: "one<br><br>", rows: ["text"] } },
+  emptyBetween: { text: "one\n\ntwo", at: 0, left: 0, css: "", html: "one<br><br>two", wrong: { html: "one<br>two", rows: ["text"] } },
+  // ---- read from the right
+  rtlLines: { text: "one\ntwelve", at: 0, align: "right", left: 0, css: "white-space:pre;direction:rtl", html: "one\ntwelve", wrong: { html: "  one\ntwelve", rows: ["text"] } },
+} satisfies Record<string, Case>);
 const names = Object.keys(CASES), idOf = (name: string): string => `80:${names.indexOf(name) + 2}`;
 const H = 60;
 
 // ---- the design
 const solid = (color: string): Record<string, unknown> => ({ type: "solid", color });
 const node = (name: string, c: Case): Record<string, unknown> => {
+  const { indent, ...more } = c.more ?? {};
   const lines = c.text.split("\n"), widest = Math.max(...lines.map((l) => l.replace(/ +$/, "").length)) * CH;
   const inkLeft = Math.min(...lines.map((l) => l.length - l.trimStart().length)) * CH + 1, inkRight = Math.max(...lines.map((l) => l.trimEnd().length)) * CH - 1;
-  return { type: "TEXT", id: idOf(name), name, text: c.text, font: { family: FAMILY, size: 20, weight: "Regular", weightValue: 400, letterSpacing: { value: 0, unit: "px" }, lineHeight: { value: 20, unit: "px" }, color: "#112233", align: c.align ?? "left", ...(name === "underlined" ? { decoration: "underline" } : {}) }, fills: [solid("#112233")],
+  return { type: "TEXT", id: idOf(name), name, text: c.text, font: { family: FAMILY, size: 20, weight: "Regular", weightValue: 400, letterSpacing: { value: 0, unit: "px" }, lineHeight: { value: 20, unit: "px" }, color: "#112233", align: c.align ?? "left", ...(typeof indent === "number" ? { paragraphIndent: indent } : {}), ...(name === "underlined" ? { decoration: "underline" } : {}) }, fills: [solid("#112233")],
     autoResize: c.fixed === undefined ? "width_and_height" : "height", box: { x: FRAME.x + c.at, y: FRAME.y + names.indexOf(name) * H, w: c.fixed ?? widest, h: lines.length * 20 },
-    renderBox: { x: FRAME.x + c.at + inkLeft, y: FRAME.y, w: inkRight - inkLeft, h: 14 }, ...c.more };
+    renderBox: { x: FRAME.x + c.at + inkLeft, y: FRAME.y, w: inkRight - inkLeft, h: 14 }, ...more };
 };
 const pageDir = path.join(tmp, "design", "export", "pages", "Marsh"), verifyDir = path.join(tmp, "design", "verify");
 for (const d of [pageDir, verifyDir]) fs.mkdirSync(d, { recursive: true });
@@ -175,11 +244,12 @@ const judge = async (v: string): Promise<Judged | number> => {
   const r = readJsonOrNull(exp.replace(".expected.", ".report."), isJsonObject), m = readJsonOrNull(exp.replace(".expected.", ".measured."), isJsonObject);
   const rows = new Map<string, string[]>();
   for (const d of list(r?.deltas)) {
-    const field = String(d.field).replace(/ \(.*/, ""), id = String(d.nodeId);
-    if ((field === "text" && ["centred", "toRight", "nbsp", "underlinedPart", "tailDesignNbsp", "tailDesignNbspFixed"].some((n) => id === idOf(n))) || (id === idOf("stroked") && field.startsWith("border"))) continue;
+    // (`nbsp`: only the kind of a space; `lines`: where one of its lines starts)
+    const field = d.field === "text (invisible character)" ? "nbsp" : d.field === "line starts" ? "lines" : String(d.field).replace(/ \(.*/, ""), id = String(d.nodeId);
+    if ((id === idOf("stroked") && field.startsWith("border"))) continue;
     rows.set(id, [...(rows.get(id) ?? []), field === "x" || field === "width" ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
   }
-  return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => String(n.nodeId) !== idOf("tailNarrow")).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
+  return { rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => ![idOf("tailNarrow"), idOf("zeroWidth"), idOf("partOut")].includes(String(n.nodeId))).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
     textBox: new Map(list(m?.nodes).map((n) => [String(n.nodeId), isJsonObject(n.styles) ? n.styles.textBox : undefined])) };
 };
 const right = await judge("right"), wrong = right === 3 ? 3 : await judge("wrong");

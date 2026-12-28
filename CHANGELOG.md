@@ -108,6 +108,19 @@ list of merged PRs.
 - Cross-check no longer lists a token pair for a text that draws nothing: one of only spaces, a fully transparent one, or
   one in a layer at opacity 0 (`token-pair-contrast`, `derived-mode-contrast`). The audit already left these out. Text
   that shows, however faint, keeps its pair, and so does text that a variable hides only in the mode drawn.
+- `verify-screen` reads the white space at the ends of a text, and of its lines, as it is drawn:
+  - A text that ends or starts with a no-break space no longer gets a low `text (invisible character)` row when the page has the
+    same one (#517). Nor does one with a no-break space between its words. The no-break and wide spaces a page has at the ends
+    of a text no longer count as part of its letters, so they give no false `x` or `width` row.
+  - A page that indents only the first line of a text gets a row (#524), by spaces (low `text`) or by a `text-indent` or a padding
+    (medium, a new field `line starts`). So does a line of a centred or right-aligned text that spaces after it move, and a text
+    of several lines with another `text-align`.
+  - A page that makes the room of the design's spaces another way, with a padding, a margin or a `text-indent`, gets no false `text` row, and
+    a paragraph with its own indent in Figma no false `x` row. A tab the page keeps is no difference.
+  - An empty line at the start or the end of a text that the page leaves out, or adds, is a low `text` row. Before, nothing said so.
+  - A character without a width (U+200B, a soft hyphen) on one side only is a low row. It was a high one, a change of the copy.
+
+  Run `verify-screen --expect` again to get the new rows.
 - Cross-check no longer reports a border, fill or text nobody can see (#506). A control's border in a layer at opacity 0
   is no token pair (`token-pair-contrast`), nor is one whose paint is fully transparent or lies under an opaque one. The
   variables of what draws nothing no longer count as colours in another mode (`mixed-mode-bindings`): paints and layers at

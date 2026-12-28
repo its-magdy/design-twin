@@ -59,6 +59,8 @@ import { fontNotDrawn, platformFonts, renderedFamilies, drawnWeight, faceStyle, 
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
 import { controlsOf, hiddenValues, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
+import { measureTextLines } from "./probe-lines.ts";
+import type { LinesItem } from "./probe-lines.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough, walkCapture } from "./probe-capture.ts";
 import type { WalkRun } from "./probe-capture.ts";
@@ -903,6 +905,8 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0]; if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec)); else if (run && own) { const parts = partsOf(run, own); runParts.push({ node, run, parts, frame: frameRectOf(spec) }); } if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
     }
 
+    if (!o.tags) await readLines(page, matches.flatMap(({ spec, m }) => (isMatch(m) ? [{ spec, path: m.path, styles: nodes.get(spec.nodeId)?.styles, frame: frameRectOf(spec) }] : [])));
+
     // (a text whose words are of several heights starts where the walk says)
     const tops = mixedTops(walked?.root ?? null);
     for (const { spec, m } of matches) {
@@ -1073,6 +1077,16 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     if (errorKind(e, page) === "gone") throw gone(e);
     if (errorKind(e) === "navigated") throw new NavigatedError(firstLine(e));
     throw e;
+  }
+}
+
+/** Where each text's lines start on the page (probe-lines.ts), as its styles' textLines. */
+async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; path: string; styles: MeasuredStyles | undefined; frame: Rect }>): Promise<void> {
+  const frames = new Map<Rect, Array<{ item: LinesItem; styles: MeasuredStyles }>>();
+  for (const { spec, path: p, styles, frame } of items) if (styles && spec.align !== undefined && spec.text !== undefined && styles.textBox) frames.set(frame, [...(frames.get(frame) ?? []), { item: { path: p, words: spec.text, align: spec.align }, styles }]);
+  for (const [frame, list] of frames) {
+    const read = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });
+    for (const [i, l] of list.entries()) { const r = read[i]; if (r) l.styles.textLines = r; }
   }
 }
 

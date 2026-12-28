@@ -1,0 +1,181 @@
+// probe-lines.ts — verify-probe: where each line of a text starts, and the white space the page shows at its ends. A TEXT's
+// `text` is its words: it has no spaces and no empty lines at the ends, and a tab in it is spaces. Its textBox is the box
+// of all its lines, so one line out of place inside it does not show there. measureTextLines reads both, for the texts of a
+// design (never for a captured page's), into the optional styles key `textLines`; text-lines.ts judges them.
+//
+// measureTextLines runs in the page: SELF-CONTAINED but for window.__dt (page-runtime.ts), as probe-page.ts explains.
+import type { PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
+import type { TextAlign, TextLines } from "./types.ts";
+
+declare const document: PageDocument;
+declare const window: PageWindow;
+declare const scrollX: number;
+declare const scrollY: number;
+declare function getComputedStyle(el: PageElement, pseudo?: string | null): PageStyle;
+
+export interface LinesItem { path: string; words: string; align: TextAlign }
+
+/** In the page: each text's lines, or null when they are not read (a form control's, a turned text's, one whose words are not
+ *  the design's, one in blocks of its own), or have nothing to say: one line without white space at its ends, whose place textBox.x is. */
+export function measureTextLines(input: { items: LinesItem[]; frame: { x: number; y: number } }): Array<TextLines | null> {
+  const dt = window.__dt;
+  dt.calm(true);
+  dt.maskedText();
+  const r2 = (n: number): number => Math.round(n * 100) / 100;
+  const css = (e: PageElement, k: string): string => getComputedStyle(e).getPropertyValue(k).trim();
+  const flat = (t: string): string => t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, " ").trim().toLowerCase();
+  /** a character as it shows, and where it is; `gone`: nothing of the page's (a line break of a <br>, a picture between words) */
+  interface Shown { ch: string; n: PageNode | null; at: number; by: PageElement }
+  const OBJECT = "\ufffc";
+  /** how much the page enlarges the element evenly; null when it is turned, skewed or stretched, so that no line of it is level */
+  const scaleOf = (el: PageElement): number | null => {
+    let k = el.currentCSSZoom || 1;
+    for (let e: PageElement | null = el; e; e = dt.parent(e)) {
+      if (!/^(none)?$/.test(css(e, "rotate"))) return null;
+      const s = css(e, "scale");
+      if (!/^(none)?$/.test(s)) { const [x = 1, y = x] = s.split(/\s+/).map(parseFloat); if (x !== y || !(x > 0)) return null; k *= x; }
+      const t = css(e, "transform");
+      if (/^(none)?$/.test(t)) continue;
+      const m = /^matrix\(([^)]*)\)$/.exec(t), [a = 0, b = 1, c = 1, d = 0] = (m?.[1] ?? "").split(",").map(parseFloat);
+      if (!m || b !== 0 || c !== 0 || a !== d || !(a > 0)) return null;
+      k *= a;
+    }
+    return k;
+  };
+  /** what `el` shows, its inline children too, the white space that collapses not yet left out (a "\f" each); null when part of it is in
+   *  a block of its own, or drawn by a form control. `own`: its own words only */
+  const read = (el: PageElement, own: boolean): Shown[] | null => {
+    const out: Shown[] = [];
+    let blocks = false;
+    const walk = (e: PageElement): void => {
+      const s = getComputedStyle(e), { breaks, spaces } = dt.whiteSpace(s), shows = /^(visible)?$/.test(s.getPropertyValue("visibility").trim());
+      let k = 0; // e.children lists the element nodes of e.childNodes, in the same order
+      for (const n of Array.from(e.childNodes)) {
+        if (n.nodeType === 3) {
+          const v = n.nodeValue || "";
+          if (!shows) continue;
+          for (let i = 0; i < v.length; i++) {
+            const ch = v.charAt(i);
+            if (ch === "\r" || ch === "\n") { if (ch === "\n" && v.charAt(i - 1) === "\r") continue; out.push({ ch: breaks ? "\n" : "\f", n, at: i, by: e }); }
+            else out.push({ ch: /[ \t\f]/.test(ch) && !spaces ? "\f" : ch === "\f" ? " " : ch, n, at: i, by: e });
+          }
+          continue;
+        }
+        if (n.nodeType !== 1) continue;
+        const c = e.children[k++];
+        if (!c) continue;
+        const tag = c.tagName.toLowerCase(), d = css(c, "display");
+        if (tag === "br") { if (d !== "none") out.push({ ch: "\n", n: null, at: 0, by: e }); continue; }
+        if (d === "none" || /^(script|style|template|noscript)$/.test(tag) || /^(absolute|fixed)$/.test(css(c, "position"))) continue;
+        if (d !== "contents" && Number(css(c, "opacity")) === 0) continue;
+        if (/^(svg|img|canvas|video|picture)$/.test(tag) || own) { if (c.getBoundingClientRect().width > 0) out.push({ ch: OBJECT, n: null, at: 0, by: e }); continue; }
+        if (dt.controlText(c) !== null || (!/^(inline|contents)/.test(d) || !/^(none)?$/.test(css(c, "float"))) && flat(c.textContent || "")) { blocks = true; continue; }
+        const from = out.length;
+        walk(c);
+        // (an inline block is laid out by itself: no white space that collapses at its ends)
+        if (/^inline-/.test(d)) { while (out.length > from && out[out.length - 1]?.ch === "\f") out.pop(); while (out.length > from && out[from]?.ch === "\f") out.splice(from, 1); }
+      }
+    };
+    walk(el);
+    return blocks ? null : out;
+  };
+  // White space that collapses is one space, none beside a line break or at an end.
+  const collapsed = (all: Shown[]): Shown[] => {
+    const out: Shown[] = [];
+    for (const c of all) {
+      const last = out[out.length - 1];
+      if (c.ch === "\n") while (out[out.length - 1]?.ch === "\f") out.pop();
+      if (c.ch === "\f" && (!last || last.ch === "\n" || last.ch === "\f")) continue;
+      out.push(c);
+    }
+    while (out[out.length - 1]?.ch === "\f") out.pop();
+    // (the browser draws no line after the last line break)
+    if (out[out.length - 1]?.ch === "\n") out.pop();
+    return out.map((c) => (c.ch === "\f" ? { ...c, ch: " " } : c));
+  };
+  const wordsOf = (list: readonly Shown[]): string => list.map((c) => (c.ch === OBJECT ? "" : c.ch)).join("");
+  const range = document.createRange();
+  /** the boxes of some characters in a row, those of one text node at once */
+  const boxes = (list: readonly Shown[]): PageRect[] => {
+    const out: PageRect[] = [];
+    for (let i = 0; i < list.length; ) {
+      const a = list[i];
+      let j = i + 1;
+      while (j < list.length && list[j]?.n === a?.n && list[j]?.at === (list[j - 1]?.at ?? 0) + 1) j++;
+      if (a?.n) { range.setStart(a.n, a.at); range.setEnd(a.n, a.at + (j - i)); out.push(...Array.from(range.getClientRects()).filter((r) => r.width > 0)); }
+      i = j;
+    }
+    return out;
+  };
+  const pen = document.createElement("canvas").getContext("2d");
+
+  return input.items.map((item): TextLines | null => {
+    const el = dt.find(item.path);
+    if (!el || dt.controlText(el) !== null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return null;
+    const want = flat(item.words);
+    // its words, its inline children's too when they are the design's; else those of the first element down whose own words are
+    let of = el, all = read(el, false);
+    for (let e: PageElement | undefined = el; e && (all === null || flat(wordsOf(all)) !== want); ) {
+      of = e;
+      all = read(e, true);
+      if (all !== null && flat(wordsOf(all)) === want) break;
+      e = Array.from(e.children).find((c) => flat(c.textContent || "").includes(want));
+      if (!e) return null;
+    }
+    const scale = scaleOf(of);
+    if (all === null || scale === null || all.length > 20000) return null;
+    const chars = collapsed(all), shown = wordsOf(chars), rtl = css(of, "direction") === "rtl";
+    if (!shown.trim()) return null;
+
+    // each line of the text, and the rows the page draws it in: the letters' own boxes, word by word
+    interface Row { l: number; r: number; top: number; bottom: number }
+    const lines: Shown[][] = [[]];
+    for (const c of chars) { if (c.ch === "\n") lines.push([]); else lines[lines.length - 1]?.push(c); }
+    const place = (w: Row): number => (item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2);
+    const isLetter = (c: Shown): boolean => c.ch !== OBJECT && !/\s/.test(c.ch);
+    const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [];
+    let top: number | null = null, left = Infinity;
+    for (const line of lines) {
+      const from = line.findIndex(isLetter), to = line.findLastIndex(isLetter);
+      if (from < 0) { first.push(null); lead.push(0); tail.push(0); continue; }
+      const width = (list: readonly Shown[]): number => boxes(list.filter((c) => c.ch !== OBJECT)).reduce((w, r) => w + r.width, 0);
+      lead.push(r2(width(line.slice(0, from))));
+      tail.push(r2(width(line.slice(to + 1))));
+      const rows: Row[] = [];
+      for (let i = from; i <= to; ) {
+        if (!isLetter(line[i] as Shown)) { i++; continue; }
+        let j = i + 1;
+        while (j <= to && isLetter(line[j] as Shown)) j++;
+        for (const b of boxes(line.slice(i, j))) {
+          // The next row is below this one, or lower and back at the start, however close the lines are. (Not a word that is only
+          // larger, raised or lowered.)
+          const row = rows[rows.length - 1], mid = (b.top + b.bottom) / 2, rowMid = row ? (row.top + row.bottom) / 2 : 0;
+          const next = !row || (mid > row.bottom && rowMid < b.top) || (mid > rowMid + (row.bottom - row.top) / 4 && (rtl ? b.right > row.l + 1 : b.left < row.r - 1));
+          if (next) rows.push({ l: b.left, r: b.right, top: b.top, bottom: b.bottom });
+          else { row.l = Math.min(row.l, b.left); row.r = Math.max(row.r, b.right); row.top = Math.min(row.top, b.top); row.bottom = Math.max(row.bottom, b.bottom); }
+        }
+        i = j;
+      }
+      const [a, ...more] = rows;
+      if (!a) { first.push(null); continue; }
+      if (top === null) {
+        const by = (line[from] as Shown).by, high = Math.max(...[by, of].map((e) => parseFloat(css(e, "line-height")) * scale).filter(Number.isFinite), 0);
+        top = a.top + scrollY - (high ? (high - (a.bottom - a.top)) / 2 : 0) - input.frame.y;
+      }
+      for (const w of rows) left = Math.min(left, w.l);
+      first.push(place(a));
+      others.push(...more.map(place));
+    }
+    const at = first.filter((x): x is number => x !== null), least = Math.min(...at, ...others);
+    // (the hyphen the browser draws where it breaks a word is no character: it moves a centred or right-aligned row by an unknown amount)
+    const hyphens = item.align !== "left" && others.length > 0 && (css(of, "hyphens") === "auto" || shown.includes("\u00ad"));
+    const several = at.length + others.length > 1 && !hyphens;
+    if (!several && !/^\s|\s$|\t/.test(shown) && item.words === item.words.trim()) return null;
+    let space = 0;
+    if (pen) { pen.font = css(of, "font"); space = (pen.measureText(" ").width + (parseFloat(css(of, "letter-spacing")) || 0)) * scale; }
+    return {
+      shown, space: r2(space), ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(others.length ? { wraps: r2(Math.max(...others) - least) } : {}), ...(rtl ? { rtl: true as const } : {}) } : {}),
+      ...(top !== null ? { top: r2(top), x: r2(left + scrollX - input.frame.x) } : {}),
+    };
+  });
+}

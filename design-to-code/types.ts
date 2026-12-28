@@ -721,6 +721,16 @@ export interface VerifySpec {
   placeholderColor?: string | null;
   /** Figma's text case on a TEXT node (font.case); `text` keeps the stored string — compare the rendered one */
   textCase?: "upper" | "lower" | "title";
+  /** how a TEXT's lines are aligned: where each starts is then compared (text-lines.ts). Absent: a list, a placeholder, a captured text */
+  align?: TextAlign;
+  /** px each line of `text` is indented by its paragraph's own setting, when any is */
+  lineIndents?: number[];
+  /** Figma wraps a line of `text`: it goes on at the box's edge */
+  linesWrap?: true;
+  /** `text` starts with empty lines: where its first words' line is, frame-relative, when the export tells */
+  firstLineTop?: number;
+  /** `text` ends with empty lines: the height of its box with them; null, a box of a fixed height, where they change nothing */
+  linesHeight?: number | null;
   /** the node whose drawn state this spec inherits (the owner — hover the owner, not this node); absent = itself */
   drawnStateFrom?: string;
   borderColor?: string | null;
@@ -955,6 +965,8 @@ export interface MeasuredStyles {
   fontDrawn?: FontDrawn | null;
   /** a capture check: the text's characters by the element that styles them (`path`), as the page draws them */
   parts?: Array<TextPart & { path?: string }>;
+  /** where a text's lines start, and the white space at its ends (probe-lines.ts) */
+  textLines?: TextLines;
   /** getComputedStyle(el).display */
   display?: string | null;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
@@ -965,6 +977,25 @@ export interface MeasuredStyles {
   rotate?: string | null;
   visible?: boolean | null;
   [key: string]: unknown;
+}
+export type TextAlign = "left" | "center" | "right";
+/** A text's lines on the page (probe-lines.ts). px; one entry a line (between line breaks), empty ones too. */
+export interface TextLines {
+  /** the text as the page shows it, with the spaces and empty lines at its ends, a tab as a tab */
+  shown: string;
+  /** where each line's letters start (in a right-aligned design: end, a centred one: have their middle), from the least of all
+   *  rows; null, a line without letters. Absent: the text is one row */
+  at?: Array<number | null>;
+  /** how wide the white space is that each line starts and ends with, as drawn */
+  lead?: number[]; tail?: number[];
+  /** a line wraps: the furthest place of a row that goes on */
+  wraps?: number;
+  /** how wide one space is */
+  space?: number;
+  /** it is read right to left */
+  rtl?: true;
+  /** where the first line with letters starts, and the leftmost letter of all, frame-relative */
+  top?: number; x?: number;
 }
 /** Some of a text's characters and the style they are drawn in: the design's (verify-expect.ts, only what the export states)
  *  or the page's (probe-page.ts). `color` null: no one colour (a gradient, a picture). */

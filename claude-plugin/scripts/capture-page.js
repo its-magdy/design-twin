@@ -3258,6 +3258,7 @@ function measureElements(input) {
         }
         let left = Infinity, right = -Infinity, words = "";
         let first = null, last = null;
+        const lineIn = (letters, tails) => letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
         const styleOf = /* @__PURE__ */ new Map();
         const readStyle = (by) => {
           const known = styleOf.get(by);
@@ -3273,10 +3274,13 @@ function measureElements(input) {
             if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
           }
           const tails = (kept || item.indentSpec === "ink") && !decorated;
-          const lineOf = letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
-          const read = { kept, letters, tails, lineOf };
+          const read = { kept, letters, tails, decorated, lineOf: lineIn(letters, tails) };
           styleOf.set(by, read);
           return read;
+        };
+        const drawnEnds = (read, v) => {
+          const letters = read.letters || item.indentSpec === void 0 && /^[ \t\r\n\f]*[^\S \t\r\n\f]/.test(v), tails = read.tails || !read.decorated && /[^\S \t\r\n\f][ \t\r\n\f]*$/.test(v);
+          return letters === read.letters && tails === read.tails ? read : { ...read, letters, tails, lineOf: lineIn(letters, tails) };
         };
         const starts = [];
         let unwrapped = !own2.mixed, lineEnd = true;
@@ -3293,7 +3297,7 @@ function measureElements(input) {
           if (n === null) continue;
           const v = n.nodeValue || "";
           if (!v.trim()) continue;
-          const { letters, tails, lineOf } = readStyle(by);
+          const read = readStyle(by), { letters, tails, lineOf } = read.kept || input.capture || input.mapped ? read : drawnEnds(read, v);
           const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
           if (!indented) unwrapped = false;
           const whole2 = document.createRange();

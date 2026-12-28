@@ -22,6 +22,7 @@ import type {
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { formatHex, parseCssColor } from "./color.ts";
 import { colouredRuns, drawnRuns, firstColour } from "./text-runs.ts";
+import { splitEnds } from "./text-lines.ts";
 import type { DrawnRun } from "./text-runs.ts";
 import { getOrInit } from "./map-util.ts";
 import { EXPORT_DIR } from "../bridge/src/project-layout.ts";
@@ -116,12 +117,14 @@ function isPlaceholder(n: IrNode): boolean {
 // render bounds (for TEXT: the glyph ink). Subtracting the frame's own `box.x/y` gives the same
 // coordinates a probe gets from `el.getBoundingClientRect()` minus the frame element's rect. Without a position
 // check, a pagination bar 130px below the frame and an 18.94px column drift score zero deltas.
-/** the design's text starts with white space (an indented line of code) and its ink is known: its letters start further in
+/** the design's text starts with white space (an indented line of code), or its paragraph is indented, and its ink is known: its letters start further in
  *  than its box, by an amount only the ink (renderBox) tells — its x and width are read there, or a build with another
  *  indentation would pass. An effect, a stroke or an underline is in the render bounds too, so they are not the letters':
  *  its box is all there is. */
-const indentedInk = (n: IrNode): boolean => n.type === "TEXT" && typeof n.text === "string" && /^\s+\S/.test(n.text) && num(n.renderBox?.x) && num(n.renderBox?.w)
+const indentedInk = (n: IrNode): boolean => n.type === "TEXT" && typeof n.text === "string" && (/^\s+\S/.test(n.text) || (/\S/.test(n.text) && indentsFirst(n))) && num(n.renderBox?.x) && num(n.renderBox?.w)
   && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration && !(n.runs ?? []).some((r) => r.font?.decoration);
+/** its first paragraph is indented by its own setting */
+const indentsFirst = (n: IrNode): boolean => ((n.font?.paragraphIndent ?? n.runs?.[0]?.paragraphIndent) || 0) > 0;
 interface FramePos { x: number; y?: number; source: "box" | "renderBox" }
 function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined): FramePos | null {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;
@@ -295,7 +298,7 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(ctx.capture ? { capture: true } : {}), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
   expectText(x);
   expectFont(x);
-  if (ctx.capture) { expectParts(x); expectBare(x, ctx.frame); }
+  if (ctx.capture) { expectParts(x); expectBare(x, ctx.frame); } else expectLines(x, ctx.frame);
   expectPaint(x);
   expectPlaceholder(x);
   expectStroke(x);
@@ -335,6 +338,26 @@ function expectText({ n, spec, skip }: NodeSpecCtx): void {
   if (n.text != null && (fcase === "upper" || fcase === "lower" || fcase === "title")) spec.textCase = fcase;
   else if (n.text != null && (fcase === "small_caps" || fcase === "small_caps_forced"))
     skip("text case", fcase, "small caps (font-variant) not compared — Figma draws the stored characters as small capitals; the build's font-variant is not measured");
+}
+/** how the text's lines start: its alignment, its paragraphs' indents, and empty lines at its ends (text-lines.ts). A list's
+ *  lines start further in than their characters say */
+function expectLines({ n, spec, placeholder }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
+  const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
+  if (n.type !== "TEXT" || text === undefined || placeholder || !font || font.hangingPunctuation || [n, ...runs].some((r) => r?.list || r?.indent)) return;
+  spec.align = font.align === "center" || font.align === "right" ? font.align : "left";
+  // (a line after a soft break goes on with the paragraph)
+  const own = runs.flatMap((r) => Array.from(r?.text ?? "").map(() => r?.paragraphIndent)), indents: number[] = [];
+  let at = 0;
+  for (const [i, part] of text.split(/([\n\u2028\u2029])/).entries()) {
+    if (i % 2 === 0) indents.push(i > 0 && text[at - 1] !== "\n" ? 0 : font.paragraphIndent ?? own[at] ?? 0);
+    at += part.length;
+  }
+  if (indents.some((x) => x !== 0)) spec.lineIndents = indents;
+  // (as many lines as its box is high, where that follows them)
+  if (n.autoResize === "height" && num(n.box?.h) && spec.lineHeight !== undefined && spec.lineHeight > 0 && !font.paragraphSpacing && !runs.length && Math.round(n.box.h / spec.lineHeight) > indents.length) spec.linesWrap = true;
+  const { before, after, body } = splitEnds(text);
+  if (before && body && num(n.box?.y) && num(frame?.y) && spec.lineHeight !== undefined && font.valign === undefined) spec.firstLineTop = r2(n.box.y - frame.y + before * spec.lineHeight);
+  if (after && body) { if (n.autoResize !== "height" && n.autoResize !== "width_and_height") spec.linesHeight = null; else if (num(n.box?.h)) spec.linesHeight = n.box.h; }
 }
 /** A font's letter spacing, px. Figma's percent is a share of the font size; the producer writes "percent" (an older export
  *  "PERCENT") — read as px, -2% on 20px text would be expected as -2px, not -0.4px. */
