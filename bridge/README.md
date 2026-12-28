@@ -1966,7 +1966,8 @@ Pre-approve tools in `.claude/settings.json`:
 - The Figma file must be **open** with the plugin running for either path (never headless).
 - One process owns port 8787 at a time, and shares it with everything started later. "Port 8787 is already in use" means
   that something else holds it: another program (refused at once, with the ports to use instead), or a dtwin that does
-  not share, which is a plain `dtwin` command from an older version.
+  not share, which is a plain `dtwin` command from an older version. A `dtwin` command then exits 1; an MCP server stays
+  up and only that tool call errors, so retry it once the port is free.
 - Windows: the daemon is a named pipe named from the bridge token, and every connection proves the token
   first (`daemon-auth.ts`). A daemon started under an EARLIER token cannot be found or stopped by name —
   `--rotate-token` stops it before rotating, so that only happens to one started with a different

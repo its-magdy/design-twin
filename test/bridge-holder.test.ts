@@ -730,10 +730,10 @@ console.log("\nserve:");
 }
 {
   const b = bridges();
-  const d = daemonSide({ serveMs: 30 });
+  const d = daemonSide({ serveMs: 60 });
   const { h } = holder("serve", b, d);
   const p = h.upstream();
-  await sleep(10);
+  while (h.held().kind !== "own") await sleep(1); // bound, its socket still coming up
   h.release();
   const err = await errOf(p);
   check("released while the socket was binding → the call fails, the bridge is closed and the late socket shut",

@@ -53,6 +53,8 @@ or MCP once someone's pulling repeatedly or wants Claude to query Figma live.
   `figma_write` that was running is not: its error says to look at the file first.
 - Two bridges (a different `FIGMA_BRIDGE_PORT`, `8788` or `8789`, or an older dtwin) work as one: every
   command sees the files of both.
+- When another program holds the port, a `dtwin` command exits with an error that says what to do. An MCP server
+  stays up and only that tool call errors: free the port and retry.
 - **Windows:** the shared socket is a named pipe named from the bridge token, and both ends prove they
   hold that token before anything is sent. A daemon started under an earlier token cannot be found by
   name, so after `dtwin --rotate-token` (which stops a running daemon first) start `dtwin serve` again.
