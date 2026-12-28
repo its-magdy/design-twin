@@ -86,7 +86,7 @@ const LOST_WORDS: Record<string, string> = {
   "text-shadow": "text shadow", "clip-path": "clip path or mask", "blend-mode": "blend mode", "text-stroke": "text outline", "border-image": "border image", overline: "overline", "background-picture": "background picture",
   "inline-paint": "gradient, picture or shadow behind words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", hyphen: "hyphen the page draws", "justified-line": "line spread to both edges", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
   "resize-handle": "text area's resize handle", "border-style": "border's style (dashed, dotted, double or shaded)", "border-colors": "border sides in several colours", "fieldset-legend": "gap in a fieldset's border for its legend",
-  "inline-box": "box behind words inside a text", "tight-text": "room for text that just fills its box, and boxes behind words (the capture has too many layers for them)",
+  "inline-box": "box behind words inside a text", "tight-text": "room for text that just fills its box or row (the capture has too many layers for it)",
   "text-indent": "first line's indent", "writing-mode": "vertical writing", "inline-gap": "room before a word that starts a line (its padding, or words that do not show)", "word-spacing": "word spacing of a text with too many words", "control-overflow": "where a field cuts off its long words",
 };
 /** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the

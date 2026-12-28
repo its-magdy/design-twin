@@ -395,6 +395,14 @@ function expectParts({ n, spec }: NodeSpecCtx): void {
   spec.spaces = spacesOf(runs.map((r) => ({ text: r.text ?? "", ...ifDefined("letterSpacing", spacingPx(r.font ?? {})) })));
   const indent = n.font?.paragraphIndent ?? runs[0]?.paragraphIndent;
   if (indent) spec.indent = indent;
+  const later: Array<[number, number]> = [];
+  let line = 0;
+  for (const r of runs) for (const [i, part] of (r.text ?? "").split("\n").entries()) {
+    if (i) line++;
+    const by = r.paragraphIndent ?? n.font?.paragraphIndent;
+    if (line && part && by && later[later.length - 1]?.[0] !== line) later.push([line, by]);
+  }
+  if (later.length) spec.indents = later;
   spec.parts = runs.flatMap((r): TextPart[] => {
     if (typeof r?.text !== "string" || !r.text.trim()) return [];
     const f = r.font ?? {}, w = fontWeightOf(f), paint = drawn.find((d) => d.text === r.text && d.font === r.font);

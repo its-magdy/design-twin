@@ -850,7 +850,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     }
     // --tags: the texts that are part of what an element says, by the page map: a run of it, or all its words
     // (the page is walked as the capture walked it: with the same components left whole)
-    const walked = o.tags ? await page.evaluate(walkCapture, { root: o.tags.root ?? null, maxElements: MAX_WALK, identity: !!o.tags.components, components: o.tags.components ?? [] }) : null;
+    const walked = o.tags ? await page.evaluate(walkCapture, { root: o.tags.root ?? null, maxElements: MAX_WALK, identity: !!o.tags.components, components: o.tags.components ?? [], measure: true as const }) : null;
     const texted = new Map((o.tags?.texts ?? []).map((t) => [t.nodeId, t])), runOf = new Map<string, WalkRun>(), boxOf = new Map<string, InlineBox>();
     if (texted.size) {
       const runs = runsByPath(walked?.root ?? null), boxes = boxesByPath(walked?.root ?? null);

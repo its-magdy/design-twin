@@ -36,16 +36,16 @@ const REVEAL = `const o=new IntersectionObserver(es=>es.forEach(e=>{if(e.isInter
 const SWAP = `const s=document.getElementById('slot');new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)s.innerHTML='<p>Loaded now</p>'})).observe(s)`;
 const LONG = "A paragraph that goes on for long enough to be cut off by the page on its one line, with an ellipsis at the end of what shows.";
 const FLOATED = "Words that go on over several lines, beside a float at first and then <b>below it</b>, where they have the whole width again.";
+/** what a page masks by CSS, and how: its words may reach no file */
+const SECRET = "Quokka Zanzibar", MASK = "-webkit-text-security:disc", DOTS = "\u2022".repeat(SECRET.length), HEB = "\u05de\u05d9\u05dc\u05d9\u05dd";
 /** the width of the ink Figma gave these (read live; Arial, 16 px), by how they start */
 const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75, "Run bun install": 155.19,
   // (the page's own widths, less a px or two of side bearings: several lines)
-  "Words set far apart": 571, "An indented line": 591, "Some words before it": 181.5, "First letters are": 200.5, "Lines that start": 165, "etters this big": 142, "Zoomed words": 278.5,
+  "Words set far apart": 571, "An indented line": 591, "Some words before it": 181.5, "First letters are": 200.5, "Lines that start": 165, "etters this big": 142, "Zoomed words": 278.5, "New plan": 65.5, "Name\nset in": 63.5, "Columned words": 119, "one of the two": 129.5, "Marked words": 145.5, "One line\n": 131.5, "Covered words": 182, [`${DOTS} and`]: 174.5, [`${HEB} ${DOTS}`]: 168.5, [HEB]: 33.5,
   // (wrapped by a float: the widest line, less its side bearings)
   "Words that go on over": 215, "then below it": 293, "$12 /month": 111,
   // (in boxes wider than their words)
   "Long words that": 183, "In a row": 58.5, "Cell\nlines": 31.5, "Other": 38.5, "More": 36 };
-/** what a page masks by CSS, and how: its words may reach no file */
-const SECRET = "Quokka Zanzibar", MASK = "-webkit-text-security:disc", DOTS = "\u2022".repeat(SECRET.length);
 interface Case { body: string; css?: string; root?: string; script?: string; head?: string }
 const cases: Record<string, Case> = {
   styled: { body: `<p>49 <span style="color:#6b7280;font-size:14px">per month</span></p><p><b>Bold</b> starts this one</p><p>This one ends <b>bold</b></p><p><i>All</i> <b>styled</b></p><p>Outer <span>inner <b>deep <i>deeper</i></b></span></p><p><u>Partly</u> underlined <s>struck</s></p><p style="text-transform:uppercase">Upper <b>and bold</b></p><p style="font-weight:600">Semi bold</p><p>Run <code style="font:14px/20px 'Courier New'">bun install</code> first</p><p style="line-height:1.5"><small>Small first</small> then normal</p>` },
@@ -73,7 +73,7 @@ const cases: Record<string, Case> = {
   bodyborder: { css: "body{border-top:4px solid #2563eb}", body: "<p>Under a line</p>" },
   effects: { body: `<p style="text-shadow:1px 1px 2px #888888">Shadowed <b>words</b></p><div style="clip-path:inset(0 10px 0 0);background:#dbeafe">Clipped</div><div style="mix-blend-mode:multiply;background:#fee2e2">Blended</div><img src="${PNG}" width="40" height="40" style="border-radius:8px" alt=""><div style="height:20px"></div><div style="height:20px;background:#eeeeee"></div>` },
   heights: { body: `<p>From <b style="font-size:32px">$49</b> per month</p><p style="line-height:normal">Now <b style="font-size:32px">$59</b></p><h1><span style="font-size:14px">NEW</span> Title</h1><p><sup>1</sup> A note</p><p>Then <span style="line-height:40px">higher</span></p><div><span style="font-size:36px;font-weight:700">$12</span> <span>/month</span></div><div><b>Bold</b> <span>not bold</span></div>` },
-  masked: { body: `<p>Card <span style="${MASK}">${SECRET}</span> of <b>yours</b></p><p>Bold <b style="${MASK};color:#1d4ed8">${SECRET}</b></p><div>Beside <span style="${MASK}">${SECRET}</span><div style="background:#f3f4f6;padding:8px">The block</div><i style="${MASK}">${SECRET}</i> after it</div><button style="padding:8px 16px;background:#e5e7eb;border:0;font:14px/20px Arial">Show <span style="${MASK}">${SECRET}</span></button><ul style="${MASK}"><li>${SECRET}</li></ul>` },
+  masked: { body: `<p>One line<br><b style="${MASK};padding:0 6px;opacity:.5">${SECRET}</b> after</p><div style="columns:2;width:400px">Covered words that go on over more lines than one of the two has room for <i style="${MASK};padding:0 4px">${SECRET}</i> and on into the next one</div><p dir="rtl">\u05de\u05d9\u05dc\u05d9\u05dd <b style="${MASK};padding:0 4px">${SECRET}</b> \u05de\u05d9\u05dc\u05d9\u05dd</p><p>Card <span style="${MASK}">${SECRET}</span> of <b>yours</b></p><p>Bold <b style="${MASK};color:#1d4ed8">${SECRET}</b></p><div>Beside <span style="${MASK}">${SECRET}</span><div style="background:#f3f4f6;padding:8px">The block</div><i style="${MASK}">${SECRET}</i> after it</div><button style="padding:8px 16px;background:#e5e7eb;border:0;font:14px/20px Arial">Show <span style="${MASK}">${SECRET}</span></button><ul style="${MASK}"><li>${SECRET}</li></ul>` },
   // (the button is as wide as its word: the ink Figma gives a centred one is not in this export)
   // what the browser draws itself: no border or corners of theirs in the style it computes
   controls: { css: ".c>*{display:block;margin:0 0 12px;width:240px;font:16px/20px Arial}", body: `<div class="c"><input value="Ada"><input placeholder="A hint"><input style="background:#fef3c7" value="Shaded"><textarea rows="2">Two lines</textarea><select><option>First choice</option></select><select size="2"><option>One</option><option>Two</option></select><button style="width:auto">Save</button><meter value=".4"></meter><progress value=".6"></progress><input type="checkbox" style="width:auto"></div>` },
@@ -85,6 +85,8 @@ const cases: Record<string, Case> = {
   // what inline elements draw behind their words: a box for each line they are on
   chips: { css: "code{font:14px/20px 'Courier New';background:#f3f4f6;padding:2px 6px;border-radius:4px}kbd{border:1px solid #6b7280;border-bottom-width:3px;border-radius:4px;padding:0 4px;font:14px/20px 'Courier New'}mark{background:#fde68a;color:inherit;padding:0 3px;border-radius:5px}",
     body: `<p>Then <code>bun start</code> and <kbd>Esc</kbd></p><p style="width:200px">Long words <mark>that a marker went over, on more lines than one of</mark> these</p><div>Beside <mark>marked</mark><div style="background:#f3f4f6;padding:8px">The block</div></div><div style="display:flex;gap:8px"><p style="flex:1">In a <mark>row</mark></p><span>End</span></div><p>Faded <span style="background:linear-gradient(#dbeafe,#ffffff)">not one colour</span></p>` },
+  // words that run the other way, the ends of a centred line, lines after a break, see-through words, columns
+  ends: { css: ".k{background:#dbeafe;padding:2px 8px}", body: `<p>The word <b>\u05de\u05d9\u05dc\u05d9\u05dd</b> means <i style="padding:0 6px">\u05de\u05d9\u05dc\u05d9\u05dd</i> words</p><p dir="rtl"><span>\u05de\u05d9\u05dc\u05d9\u05dd</span></p><p style="text-align:center"><span class="k">New plan</span></p><p>Name<br><span style="margin-left:20px">set in</span><br><b class="k">padded</b></p><p>Words <span style="opacity:.5">half seen</span> here</p><div style="columns:2;column-gap:20px;width:300px">Columned words that go on over more lines than one of the two has room for, and on into the next one</div><p style="width:160px"><mark style="padding:0 6px;-webkit-box-decoration-break:clone;box-decoration-break:clone;color:inherit">Marked words on each line, all of them</mark></p>` },
   // text that just fills its box, its row or its cell: in a frame of its item's size
   tight: { css: "p{margin:0}.t{width:min-content}.r{display:flex;flex-wrap:wrap;gap:8px;width:max-content}", body: `<div class="t" style="display:flex;flex-direction:column;gap:8px"><p>Paragraphs so incomprehensible that go on</p><p style="text-align:center">Centred so incomprehensible that go on</p></div><div class="r"><span>First one</span><span>Second one</span><b>Last one</b></div><div style="display:grid;grid-template-columns:repeat(2,max-content);gap:8px;width:max-content"><span>Cell<br>lines</span><span>Wider cell</span><span>Other</span><span>More</span></div><div class="t" style="display:flex;gap:8px;text-align:right">${ICON}Anonymous words</div>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
@@ -153,7 +155,7 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
       const ink = Object.entries(INK).find(([k]) => text.startsWith(k))?.[1];
       // (one line: with the room its spacing gives its words)
       const room = text.startsWith("Run bun") ? (s.runs ?? []).reduce((n, r) => n + (r.font?.letterSpacing?.value ?? 0) * r.text.length, 0) : 0;
-      if (ink !== undefined && out.box) out.renderBox = { ...(at ? { x: at.x + 1, y: at.y } : {}), w: ink + room, h: 12 } as NonNullable<IrNode["renderBox"]>;
+      if (ink !== undefined && out.box) out.renderBox = { ...(text === "New plan" ? { x: 24 + (600 - ink - (s.runs?.at(-1)?.font?.letterSpacing?.value ?? 0)) / 2, y: 0 } : at ? { x: text.startsWith(HEB) ? at.x + (s.box?.w ?? 0) - ink : at.x + 1, y: at.y } : {}), w: ink + room, h: 12 } as NonNullable<IrNode["renderBox"]>;
       if (out.font?.color) out.fills = [{ type: "solid", color: out.font.color }];
     }
     const kids = (s.children ?? []).map((c) => node(c, at && typeof c.x === "number" && typeof c.y === "number" ? { x: at.x + c.x, y: at.y + c.y } : null));
@@ -296,6 +298,11 @@ async function e2e(): Promise<void> {
     ["…moved off its words", "chips", "chips", (a) => { const n = a.find((x) => x.name === "code"); if (n?.box) n.box.x = (n.box.x ?? 0) + 20; }, /^x/],
     ["…its second line's too narrow", "chips", "chips", (a) => { const n = a.filter((x) => x.name === "mark")[1]; if (n?.box) n.box.w -= 20; }, /^width$/],
     ["…changed on the page", "chips", "chips-now", undefined, /^background$/],
+    // (what an earlier capture wrote round a word that runs the other way, and after a centred one: the file says so as it is)
+    ["the letters round a right-to-left word far apart", "ends", "ends", (a) => { const n = starts(a, "The word"), r = n.runs?.[0]; if (r?.font) { n.runs?.splice(0, 1, { text: "The word", font: { ...r.font } }, { text: " ", font: { ...r.font, letterSpacing: { unit: "px", value: 26.44 } } }); } }, /^space after 'word'$/],
+    ["a centred word with room after it alone", "ends", "ends", (a) => { const n = text(a, "New plan"); if (n.renderBox) n.renderBox.x = (n.renderBox.x ?? NaN) - 4; }, /^x /, "New plan"],
+    ["the indent of a line after a break lost", "ends", "ends", (a) => { const n = starts(a, "Name\nset"); for (const r of n.runs ?? []) delete r.paragraphIndent; }, /^indent after line break 1$/],
+    ["see-through words in their full colour", "ends", "ends", (a) => { runOf(text(a, "Words half seen here"), "half seen").color = "#111827"; }, /^color of 'half seen'/, "Words half seen here"],
     ["a text that fills its item, of other words", "tight", "tight", (a) => { text(a, "Second one").text = "Second two"; }, /^text$/, "Second two"],
     ["…its item too wide", "tight", "tight", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "Second one")); if (n?.box) n.box.w += 12; }, /^width$/],
     ["…on more lines than the page has", "tight", "tight", (a) => { const n = a.find((x) => x.children?.some((c) => c.text?.startsWith("Paragraphs"))); if (n?.box) n.box.h += 24; }, /^height$/],

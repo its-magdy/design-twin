@@ -6304,9 +6304,10 @@ function spacesOf(parts) {
       broken ||= ch === "\n";
       continue;
     }
-    if (any && n) out.push(broken ? null : r22(sum / n));
+    if (any && n) out.push(broken ? null : r22(sum));
     any = true;
-    sum = n = 0;
+    sum = p.letterSpacing ?? 0;
+    n = 0;
     broken = false;
   }
   return out;
@@ -6552,6 +6553,14 @@ function expectParts({ n, spec }) {
   spec.spaces = spacesOf(runs.map((r) => ({ text: r.text ?? "", ...ifDefined("letterSpacing", spacingPx(r.font ?? {})) })));
   const indent2 = n.font?.paragraphIndent ?? runs[0]?.paragraphIndent;
   if (indent2) spec.indent = indent2;
+  const later = [];
+  let line = 0;
+  for (const r of runs) for (const [i, part] of (r.text ?? "").split("\n").entries()) {
+    if (i) line++;
+    const by = r.paragraphIndent ?? n.font?.paragraphIndent;
+    if (line && part && by && later[later.length - 1]?.[0] !== line) later.push([line, by]);
+  }
+  if (later.length) spec.indents = later;
   spec.parts = runs.flatMap((r) => {
     if (typeof r?.text !== "string" || !r.text.trim()) return [];
     const f = r.font ?? {}, w = fontWeightOf(f), paint = drawn.find((d) => d.text === r.text && d.font === r.font);
@@ -8939,10 +8948,16 @@ function compareSpaces(cx, n) {
       if (w === null || !num(h)) return;
       cx.fieldsChecked++;
       const off = Math.abs(w - h);
-      if (off > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off) }, { unit: "px", note: "px more than the font's own space", ...matchedByOf(n) });
+      if (off > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off) }, { unit: "px", note: "px more than the font's own space, as measured between the words", ...matchedByOf(n) });
     });
   }
   const indent2 = got.indent, by = spec.indent ?? 0;
+  const theirs = new Map(spec.indents ?? []), ours = new Map(indent2?.more ?? []);
+  for (const line of indent2 ? [.../* @__PURE__ */ new Set([...theirs.keys(), ...ours.keys()])].sort((a, b) => a - b).slice(0, 3) : []) {
+    const w = theirs.get(line) ?? 0, h = ours.get(line) ?? 0;
+    cx.fieldsChecked++;
+    if (Math.abs(w - h) > TOLERANCE.position) cx.push(spec, `indent after line break ${line}`, "medium", { want: w, got: h, delta: r2(Math.abs(w - h)) }, { unit: "px", ...matchedByOf(n) });
+  }
   if (!indent2 || indent2.oneLine && by === 0) return;
   cx.fieldsChecked++;
   if (Math.abs(by - indent2.px) > TOLERANCE.position) cx.push(spec, "first line's indent", "medium", { want: by, got: indent2.px, delta: r2(Math.abs(by - indent2.px)) }, { unit: "px", ...matchedByOf(n) });

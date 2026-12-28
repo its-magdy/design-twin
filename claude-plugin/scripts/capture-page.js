@@ -1227,7 +1227,7 @@ function walkCapture(input) {
     if (!t || t === "none") return [];
     return t.split(/\s+/).map((x) => /^-?[\d.]+px$/.test(x) ? r23(parseFloat(x)) : NaN).filter((n) => Number.isFinite(n));
   };
-  const stylesOf = (owner, nodes, written, start, to, text) => {
+  const stylesOf = (owner, nodes, written, start, to, text, given = {}) => {
     const host = written.getPropertyValue("display").trim() === "contents" ? boxAround(owner) : null, style = host ? getComputedStyle2(host) : written;
     takingAll();
     const first = start ?? startOf(nodes, written, null), bare = first && startOf(nodes, written, first, true), at2 = (p) => p !== void 0 && bare !== null && p.offset === bare.offset;
@@ -1241,7 +1241,7 @@ function walkCapture(input) {
     const strut = height(style), size2 = parseFloat(get(style, "font-size"));
     const lines = (s, around) => ["underline", "line-through"].filter((l) => around.includes(l) || get(s, "text-decoration-line").split(" ").includes(l));
     const none = lines(style, []);
-    const fontOf2 = (s, deco) => {
+    const fontOf2 = (s, deco, seen2 = 1) => {
       const own2 = height(s);
       return {
         paths: [],
@@ -1255,7 +1255,8 @@ function walkCapture(input) {
         ...px(s, "word-spacing") ? { wordSpacing: px(s, "word-spacing") } : {},
         color: get(s, "color"),
         transform: get(s, "text-transform"),
-        decoration: deco.join(" ")
+        decoration: deco.join(" "),
+        ...seen2 < 1 ? { opacity: r23(seen2) } : {}
       };
     };
     const ruledFonts = /* @__PURE__ */ new Set(), shownIn2 = /* @__PURE__ */ new Set();
@@ -1305,7 +1306,7 @@ function walkCapture(input) {
           const letter = isHead && begin < head.to.offset && c2 <= head.to.offset;
           if (lineTo && n === lineTo.node && begin >= lineTo.offset) inLine = false;
           const drawn2 = letter ? getComputedStyle2(head.rule, "::first-letter") : d.s, onFirst = inLine && rules.length > 0;
-          const font2 = letter || onFirst ? placeOf(fontOf2(onFirst ? onLine(drawn2) : drawn2, ["underline", "line-through"].filter((l) => d.deco.includes(l) || letter && lines(drawn2, []).includes(l) || onFirst && underLine.includes(l))), true) : d.font;
+          const font2 = letter || onFirst ? placeOf(fontOf2(onFirst ? onLine(drawn2) : drawn2, ["underline", "line-through"].filter((l) => d.deco.includes(l) || letter && lines(drawn2, []).includes(l) || onFirst && underLine.includes(l)), d.seen), true) : d.font;
           all += v.slice(begin, c2);
           stretches.push({ ...d, font: font2, end: all.length, node: n, from: begin, ...unseen ? { after: true } : {} });
           if (v.slice(begin, c2).trim()) unseen = false;
@@ -1323,20 +1324,21 @@ function walkCapture(input) {
         }
         return;
       }
-      const under = lines(own2, d.deco), f = fontOf2(own2, under), at3 = placeOf(f);
+      const seen2 = d.seen * (parseFloat(get(own2, "opacity")) || 1), under = lines(own2, d.deco), f = fontOf2(own2, under, seen2), at3 = placeOf(f);
       const shows = shown && !fades(own2);
       const now = {
         font: at3,
+        seen: seen2,
         e: c,
         s: own2,
         deco: under,
         moved: d.moved || offset(own2, f.size === parseFloat(get(getComputedStyle2(d.e), "font-size")) && own2.getPropertyValue("line-height") === getComputedStyle2(d.e).getPropertyValue("line-height")),
-        odd: d.odd || parseFloat(get(own2, "opacity")) < 1 || /overline/.test(get(own2, "text-decoration-line")) || /text/.test(get(own2, "background-clip") + get(own2, "-webkit-background-clip"))
+        odd: d.odd || /override/.test(get(own2, "unicode-bidi")) || /overline/.test(get(own2, "text-decoration-line")) || /text/.test(get(own2, "background-clip") + get(own2, "-webkit-background-clip"))
       };
       for (const k2 of inner(c)) read(k2, now, shows && (k2.nodeType !== 3 || visible(own2)));
     };
     let inLine = rules.length > 0;
-    for (const n of nodes) read(n, { font: host ? placeOf(fontOf2(written, lines(written, none))) : -1, e: owner, s: written, deco: host ? lines(written, none) : none, moved: false, odd: false }, n.nodeType !== 3 || visible(written));
+    for (const n of nodes) read(n, { font: host ? placeOf(fontOf2(written, lines(written, none))) : -1, seen: 1, e: owner, s: written, deco: host ? lines(written, none) : none, moved: false, odd: false }, n.nodeType !== 3 || visible(written));
     const parts = [];
     const blank = (c) => c !== void 0 && c.trim() === "";
     let j = 0, k = 0, font = -1, seen = null;
@@ -1379,8 +1381,11 @@ function walkCapture(input) {
       else parts.push({ text: c, font });
     }
     if (all.slice(j).trim()) return { mixed: true, ...spaced };
-    const { gaps, lost: atStart } = gapsIn(owner, written, stretches, spots, text);
-    const between = words || gaps.length || atStart ? { space: { ...words ? { words } : {}, ...gaps.length ? { gaps } : {}, ...atStart ? { lost: true } : {} } } : {};
+    const room = gapsIn(owner, written, stretches, spots, text, given, (f) => {
+      const own2 = fonts[f];
+      return own2 ? { letters: own2.letterSpacing, words: own2.wordSpacing ?? 0 } : { letters: px(written, "letter-spacing"), words };
+    });
+    const between = words || Object.keys(room).length ? { space: { ...words ? { words } : {}, ...room } } : {};
     const drawn = (f) => {
       const own2 = fonts[f];
       return own2 !== void 0 && shownIn2.has(own2);
@@ -1422,17 +1427,20 @@ function walkCapture(input) {
     return { styles: out, ...mixed, ...between };
   };
   const sidesOf = (s, side) => px(s, "margin-" + side) + px(s, "padding-" + side) + px(s, `border-${side}-width`);
-  const gapsIn = (owner, style, stretches, spots, text) => {
-    const gaps = [], range = document.createRange();
-    const early = /* @__PURE__ */ new Map();
-    let lost = false, k = 0;
+  const gapsIn = (owner, style, stretches, spots, text, given, spacing) => {
+    const gaps = /* @__PURE__ */ new Map(), range = document.createRange(), indents = [];
+    let lost = false, k = 0, shift = 0, lines, min = Infinity, max = -Infinity, wide = false;
+    const moved = /* @__PURE__ */ new Set();
+    const put2 = (i, by) => {
+      gaps.set(i, r23((gaps.get(i) ?? 0) + by));
+    };
     const stretchAt = (j) => {
       while (k > 0 && (stretches[k - 1]?.end ?? 0) > j) k--;
       while ((stretches[k]?.end ?? Infinity) <= j) k++;
       return k;
     };
-    const boxAt = (j, end2) => {
-      for (let i = j; i < end2; i++) {
+    const boxAt = (j, end) => {
+      for (let i = j; i < end; i++) {
         const at2 = stretchAt(i), st = stretches[at2];
         if (!st?.node) continue;
         const offset = st.from + i - (stretches[at2 - 1]?.end ?? 0);
@@ -1443,60 +1451,200 @@ function walkCapture(input) {
       }
       return null;
     };
+    const oneLine = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > Math.min(a.height, b.height) / 3;
     const between = (e, other, side) => {
       let sum = 0;
       for (let at2 = e; at2 && at2 !== owner && !dt.within(other, at2); at2 = dt.parent(at2)) sum += sidesOf(getComputedStyle2(at2), side);
       return r23(sum);
     };
-    const { align } = sideOf(style), rtl = style.getPropertyValue("direction").trim() === "rtl", RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/;
+    const { align } = sideOf(style), rtl = style.getPropertyValue("direction").trim() === "rtl", RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/, before = rtl ? "right" : "left", after = rtl ? "left" : "right";
+    const cloned = (s) => /clone/.test(s.getPropertyValue("box-decoration-break") + s.getPropertyValue("-webkit-box-decoration-break"));
+    const mixed = rtl || RTL.test(text) || stretches.some((q) => q.e !== owner && getComputedStyle2(q.e).getPropertyValue("direction").trim() === "rtl");
+    const reach = (at2, on) => {
+      const st = stretches[at2];
+      if (!st?.node) return on;
+      range.setStart(st.node, st.from);
+      range.setEnd(st.node, st.from + st.end - (stretches[at2 - 1]?.end ?? 0));
+      const all = Array.from(range.getClientRects()).filter((q) => q.width > 0 && oneLine(q, on));
+      return all.length ? { left: Math.min(...all.map((q) => q.left)), right: Math.max(...all.map((q) => q.right)) } : on;
+    };
+    const blank = (i) => !(text[i] ?? "").trim();
+    const late = (i, on, by) => {
+      if (align === "center" && Math.abs(by) > 0.5) {
+        if (owed) lost = true;
+        owed = { on, by };
+      }
+      let w = i + 1;
+      while (w < spots.length && !SPACE2.test(text[w] ?? "") && text[w] !== "\n") w++;
+      const a = text[w] === "\n" ? -1 : spots[w] ?? -1, z = spots[w + 1] ?? -1, next = a >= 0 && z >= 0 ? boxAt(z, z + 1) : null;
+      if (!next) return;
+      const stays = Math.abs((next.top + next.bottom) / 2 - (on.top + on.bottom) / 2) < on.height / 2;
+      if (stays) owed = null;
+      if (stays || !owed) {
+        put2(stays ? w : w - 1, by);
+        moved.add(stays ? w : w - 1);
+      }
+    };
+    let owed = null;
+    const paid = (on, by) => {
+      if (!owed || !on || !oneLine(owed.on, on)) return by;
+      const rest = by - owed.by;
+      if (rest < -0.5) lost = true;
+      owed = null;
+      return Math.max(0, rest);
+    };
     for (let i = 1; i < spots.length; i++) {
       const a = spots[i - 1] ?? -1, z = spots[i] ?? -1;
       if (a < 0 || z < 0 || text[i - 1] === "\n") continue;
-      const from = stretches[stretchAt(a)], on = stretches[stretchAt(z)];
+      const one = stretchAt(a), two = stretchAt(z), from = stretches[one], on = stretches[two];
       if (!from || !on || from === on || !from.node || !on.node) continue;
-      const left = boxAt(a, z), right = boxAt(z, z + 1), ends = between(from.e, on.e, "right");
+      const left = boxAt(a, z), right = boxAt(z, z + 1), ends = between(from.e, on.e, after);
       const closes = () => {
         let w = i - 1;
-        while (w > 0 && !(text[w] ?? "").trim()) w--;
-        if (Math.abs(ends) > 0.1) early.set(w, ends);
+        while (w > 0 && blank(w)) w--;
+        const by = paid(left ?? ((spots[w] ?? -1) >= 0 ? boxAt(spots[w] ?? 0, z) : null), ends);
+        if (Math.abs(by) > 0.1) put2(w, by);
       };
       if (!right) {
         closes();
         continue;
       }
-      const before = left ?? (i > 1 && (spots[i - 2] ?? -1) >= 0 ? boxAt(spots[i - 2] ?? 0, z) : null);
-      const same = before !== null && Math.min(before.bottom, right.bottom) - Math.max(before.top, right.top) > Math.min(before.height, right.height) / 3 && (rtl || RTL.test(text) || right.left > before.left);
-      if (same && left) {
-        const gap = r23(Math.max(right.left - left.right, left.left - right.right));
-        if (Math.abs(gap) > 0.1) gaps.push([i - 1, gap]);
+      const last = left ?? (i > 1 && (spots[i - 2] ?? -1) >= 0 ? boxAt(spots[i - 2] ?? 0, z) : null);
+      const same = last !== null && oneLine(last, right) && (mixed || right.left > last.left);
+      if (same && left && mixed) {
+        const A = reach(one, left), Z = reach(two, right), onward = Z.left + Z.right > A.left + A.right;
+        const gap = r23(on.after ? onward ? Z.left - A.right : A.left - Z.right : onward ? between(from.e, on.e, "right") + between(on.e, from.e, "left") : between(from.e, on.e, "left") + between(on.e, from.e, "right"));
+        if (Math.abs(gap) <= 0.1) continue;
+        const ended = onward ? A.right - left.right < 1 : left.left - A.left < 1, begun = onward ? right.left - Z.left < 1 : Z.right - right.right < 1;
+        if (ended && blank(i - 1)) put2(i - 1, gap);
+        else if (begun && blank(i)) put2(i, gap);
+        else if (ended) put2(i - 1, gap);
+        else lost = true;
+      } else if (same && left) {
+        const gap = r23(right.left - left.right);
+        if (Math.abs(gap) > 0.1) put2(i - 1, gap);
       } else if (!same) {
-        const around = on.after && !rtl ? blockOf(owner) : null, room = around?.known && !takingAll().some((f) => f.right > around.left && f.left < around.right && f.top < right.bottom + scrollY && f.bottom > (before ?? right).top + scrollY) ? around : null, block = align === "left" ? room : null;
-        const own2 = on.e !== owner && !dt.within(from.e, on.e) ? between(on.e, from.e, "left") : block ? right.left + scrollX - block.left : 0;
+        const around = on.after && !rtl ? blockOf(owner) : null, room = around?.known && !takingAll().some((f) => f.right > around.left && f.left < around.right && f.top < right.bottom + scrollY && f.bottom > (last ?? right).top + scrollY) ? around : null, block = align === "left" ? room : null;
+        const own2 = on.e !== owner && !dt.within(from.e, on.e) ? between(on.e, from.e, before) : block ? right.left + scrollX - block.left : 0;
         if (left) closes();
-        if (room && before) {
+        if (room && last) {
           let w = i - 1;
-          while (w > 0 && !(text[w] ?? "").trim()) w--;
-          const full = room.right - scrollX - before.right - 1;
+          while (w > 0 && blank(w)) w--;
+          const full = room.right - scrollX - last.right - 1;
           lost = true;
-          if (full > 0.5) early.set(w, full);
+          if (full > 0.5) put2(w, full - (left ? ends : 0));
         }
-        if (Math.abs(own2) > 0.5) lost = true;
         if (Math.abs(own2) > 0.5) {
-          let w = i + 1;
-          while (w < spots.length && !SPACE2.test(text[w] ?? "")) w++;
-          const a2 = spots[w] ?? -1, z2 = spots[w + 1] ?? -1, next = a2 >= 0 && z2 >= 0 ? boxAt(z2, z2 + 1) : null;
-          if (next) early.set(Math.abs((next.top + next.bottom) / 2 - (right.top + right.bottom) / 2) < right.height / 2 ? w : w - 1, own2);
+          late(i, right, own2);
+          if (!owed) lost = true;
         }
       }
     }
-    const end = stretches[stretchAt(spots[spots.length - 1] ?? -1)], tail = end?.node && (spots[spots.length - 1] ?? -1) >= 0 && (align === "center" || align === "right" && !rtl) ? between(end.e, owner, rtl ? "left" : "right") : 0;
-    if (Math.abs(tail) > 0.1 && end?.e !== owner) early.set(spots.length - 1, tail);
-    for (const [i, by] of early) {
-      const had = gaps.find((g) => g[0] === i);
-      if (had) had[1] = r23(had[1] + by);
-      else gaps.push([i, r23(by)]);
+    const sidesAt = (at2, r, start) => {
+      let sum = 0;
+      for (let e = stretches[at2]?.e ?? null; e && e !== owner; e = dt.parent(e)) {
+        const s = getComputedStyle2(e), all = Array.from(e.getClientRects()).filter((q2) => q2.width > 0), q = cloned(s) ? all.find((o) => oneLine(o, r)) : all[start ? 0 : all.length - 1];
+        if (q && oneLine(q, r)) sum += sidesOf(s, start ? before : after);
+      }
+      return r23(sum);
+    };
+    const whole = !text.includes("\n");
+    for (let begin = 0, end = 0; begin <= text.length; begin = end + 1) {
+      end = text.indexOf("\n", begin);
+      if (end < 0) end = text.length;
+      let f = begin, l = end - 1;
+      const at2 = (i) => (spots[i] ?? -1) >= 0 ? boxAt(spots[i] ?? 0, (spots[i] ?? 0) + 1) : null;
+      while (f < end && !at2(f)) f++;
+      while (l > f && (blank(l) || !at2(l))) l--;
+      const a = f < end ? at2(f) : null, z = a && at2(l), on = stretchAt(spots[f] ?? 0), st = stretches[on];
+      if (!a || !z || !st) continue;
+      const block = st.after && begin > 0 ? blockOf(owner) : null, said = begin === 0 ? given.by ?? 0 : 0;
+      const lead = begin === 0 && given.lead !== void 0 ? given.lead : block?.known && align === "left" && !rtl ? r23(a.left + scrollX - block.left) : sidesAt(on, a, true);
+      const tail = sidesAt(stretchAt(spots[l] ?? 0), z, false), one = oneLine(a, z);
+      if (begin === 0) lines = r23(a.left + scrollX - (said || lead));
+      if (one) {
+        const l2 = a.left - (rtl ? tail : lead), r = z.right + (rtl ? lead : tail);
+        min = Math.min(min, l2, r);
+        max = Math.max(max, l2, r);
+        if (Math.abs(lead) + Math.abs(tail) > 0.1) wide ||= min <= max;
+      } else min = -Infinity;
+      if (block && align !== "left") lost = true;
+      if (align === "left" && !rtl) {
+        if (said) continue;
+        if (lead > 0.1) indents.push([begin, lead]);
+        else if (lead < -0.5) {
+          lost = true;
+          late(f, a, lead);
+        }
+        continue;
+      }
+      const early = align === "center" ? one ? lead - tail : lead : align === "right" && rtl ? lead : align === "left" ? tail : 0;
+      const late0 = align === "center" ? one ? Math.max(0, tail - lead) : paid(z, tail) : align === "right" && !rtl ? tail : 0;
+      if (Math.abs(late0) > 0.1) put2(l, late0);
+      if (whole && one) {
+        if (early > 0.1 || early < -0.1 && align !== "center") shift = r23(early);
+      } else if (early > 0.5 || early < -0.5 && align !== "center") {
+        if (align !== "left") late(f, a, early);
+        if (!owed) lost = true;
+      }
     }
-    return { gaps: gaps.sort((a, b) => a[0] - b[0]), lost };
+    for (const e of new Set(stretches.flatMap((q) => q.e === owner ? [] : [q.e]))) {
+      const s = getComputedStyle2(e), [open, close] = [sidesOf(s, before), sidesOf(s, after)];
+      if (!cloned(s) || Math.abs(open) + Math.abs(close) < 0.5 || e.getClientRects().length < 2 || align === "left" && !rtl && stretches.every((q) => !q.node || dt.within(q.e, e))) continue;
+      let had = null;
+      for (let i = 0; i < spots.length; i++) {
+        const j = spots[i] ?? -1, st = j < 0 ? void 0 : stretches[stretchAt(j)], r = st?.node && !blank(i) && dt.within(st.e, e) ? boxAt(j, j + 1) : null;
+        if (!r) continue;
+        if (had && !oneLine(had.r, r)) {
+          put2(had.i, close);
+          if (Math.abs(open) > 0.5) {
+            lost = true;
+            if (align !== "left" || !rtl) late(i, r, open);
+          }
+        }
+        had = { i, r };
+      }
+    }
+    if (owed) lost = true;
+    const seen = [];
+    if (input.measure) {
+      const box = spots.map((j, i) => i < 2e3 && j >= 0 && !blank(i) ? boxAt(j, j + 1) : null), spaced = (i) => spacing(stretches[stretchAt(spots[i] ?? 0)]?.font ?? -1);
+      for (let i = 1; i < text.length; i++) {
+        if (!blank(i) || blank(i - 1)) continue;
+        let z = i;
+        while (z < text.length && blank(z)) z++;
+        if (z >= text.length) break;
+        const l = box[i - 1], r = box[z], gaps2 = [];
+        let sum = spaced(i - 1).letters, on = l !== null && l !== void 0 && r !== null && r !== void 0 && oneLine(l, r) && !text.slice(i, z).includes("\n"), own2 = i;
+        for (let k2 = i - 1; k2 < z; k2++) if (moved.has(k2)) on = false;
+        for (let k2 = i; k2 < z; k2++) {
+          if ((spots[k2] ?? -1) >= 0) {
+            own2 = k2;
+            const q = boxAt(spots[k2] ?? 0, (spots[k2] ?? 0) + 1);
+            if (q) gaps2.push(q);
+          }
+          const by = spaced(own2);
+          sum += by.letters + (SPACE2.test(text[k2] ?? "") ? by.words : 0);
+        }
+        const from = Math.min(...gaps2.map((q) => q.left)), to = Math.max(...gaps2.map((q) => q.right)), mid = (from + to) / 2;
+        if (!on || !gaps2.length || !l || !r) {
+          seen.push(null);
+          continue;
+        }
+        const row = mixed ? box.filter((q) => q !== null && oneLine(q, l)) : [l, r], centre = (q) => (q.left + q.right) / 2;
+        const west = row.filter((q) => centre(q) < mid).sort((a, b) => centre(b) - centre(a))[0], east = row.filter((q) => centre(q) > mid).sort((a, b) => centre(a) - centre(b))[0];
+        seen.push(west && east ? r23(from - west.right + east.left - to + sum) : null);
+      }
+    }
+    return {
+      ...gaps.size ? { gaps: [...gaps].filter(([, by]) => Math.abs(by) > 0.05).sort((a, b) => a[0] - b[0]) } : {},
+      ...lost ? { lost: true } : {},
+      ...indents.length ? { indents } : {},
+      ...(indents.length || given.by) && lines !== void 0 ? { from: lines } : {},
+      ...shift ? { shift } : {},
+      ...input.measure ? { seen } : {},
+      ...wide && !whole && min > -Infinity && align !== "left" ? { outer: { x: r23(min + scrollX), w: r23(max - min) } } : {}
+    };
   };
   const inlineBoxes = (nodes) => {
     const out = [];
@@ -2049,10 +2197,11 @@ function walkCapture(input) {
         if (box && beside && (beside.parts.length > 1 || only?.letter)) {
           for (const part of beside.parts) addRun(e, cs, nodes, part, false, el.children, 0, true);
         } else if (box) {
+          const said = indent2 && leadOf(indent2);
           const tabbed = beside && start && (e.textContent || "").includes("	") ? drawnText(nodes, cs, start, null, true) : null;
           const wrapped = softWraps(nodes, cs, start), { rect, room, fit } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null, only?.room, indent2?.inText ? indent2.by + indent2.lead : 0) : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(cs, box.rect, only?.room) : null, fit: void 0 };
           const paints = inlineBoxes(nodes).filter((q) => cutAt === null || q.rect.x < r.x + r.w && q.rect.y + q.rect.h / 2 < r.y + r.h).map((q) => cutAt === null ? q : { ...q, rect: { ...q.rect, w: r23(Math.min(q.rect.w, r.x + r.w - q.rect.x)) } });
-          el.text = { rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...fit ? { fit } : {}, ...paints.length ? { paints } : {}, ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown), indent2?.inText ? r23(indent2.by + indent2.lead) : 0, indent2 !== void 0 && !indent2.inText && Math.abs(indent2.lead) > 0.5 && box.lines > 1), ...drawn !== null || tabbed !== null && tabbed !== shown ? { drawn: tabbed ?? shown } : {}, ...cutAt !== null ? { cut: cutAt } : {}, ...beside?.unsure ? { unsure: true } : {}, ...beside?.over || only?.over ? { over: true } : {} };
+          el.text = { rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...fit ? { fit } : {}, ...paints.length ? { paints } : {}, ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown, said && { lead: said.lead, by: said.indent }), said?.indent ?? 0), ...drawn !== null || tabbed !== null && tabbed !== shown ? { drawn: tabbed ?? shown } : {}, ...cutAt !== null ? { cut: cutAt } : {}, ...beside?.unsure ? { unsure: true } : {}, ...beside?.over || only?.over ? { over: true } : {} };
         }
       } else if (!el.control) kids(e, el.children);
     }
@@ -2155,7 +2304,7 @@ function walkCapture(input) {
     let before = null, pad = 0;
     let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3, gap = 1;
     const spread = sideOf(style).justify, dash = /[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]/;
-    let most = 0, least = Infinity, up = Infinity, before0 = 0, sure = !/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim()), loose = 0, tail = 0, opens = 0, upTo = null;
+    let most = 0, least = Infinity, up = Infinity, before0 = 0, sure = !/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim()), loose = 0, tail = 0, opens = 0, again = 0, rows = 0, upTo = null;
     const pen = spread ? document.createElement("canvas").getContext("2d") : null;
     const plain = (s) => {
       if (!pen) return space;
@@ -2163,17 +2312,18 @@ function walkCapture(input) {
       return pen.measureText(" ").width + px(s, "letter-spacing") + px(s, "word-spacing");
     };
     const widthOf = (q) => q.r - q.l - loose + tail + (ended ? 0 : indent2);
-    const wordEnds = () => {
+    const { align } = sideOf(style), kept = align === "center" || align === "right" !== rtl;
+    const wordEnds = (ends = false) => {
       if (before !== null && line) less = Math.min(less, before + line.r - line.l + pad);
       if (upTo !== null && line) {
         const w = upTo + line.r - line.l;
-        up = Math.min(up, w + tail);
-        least = Math.min(least, w + tail + before0);
+        up = Math.min(up, w + (ends && !kept ? 0 : align === "center" ? Math.max(0, tail - before0) : tail));
+        least = Math.min(least, w + tail + before0 + rows);
       }
       before = upTo = null;
     };
     const lineEnds = () => {
-      wordEnds();
+      wordEnds(true);
       if (line) most = Math.max(most, widthOf(line));
       line = null;
       ended = true;
@@ -2227,7 +2377,8 @@ function walkCapture(input) {
               }
               loose = -opens;
               before0 = opens;
-            }
+              rows = again;
+            } else if (ended) loose = -opens;
             if (line) ended = true;
             if (spaced) pad = 0;
             line = { l: r.left, r: r.right, top: r.top, bottom: r.bottom };
@@ -2270,8 +2421,11 @@ function walkCapture(input) {
         if (on) lineEnds();
         return false;
       }
+      const each = /clone/.test(own2.getPropertyValue("box-decoration-break") + own2.getPropertyValue("-webkit-box-decoration-break")) ? sidesOf(own2, "left") + sidesOf(own2, "right") : 0;
       opens += sidesOf(own2, rtl ? "right" : "left");
+      again += each;
       const done2 = inner(e).some((c) => read(c, own2));
+      again -= each;
       for (const side of ["left", "right"]) pad += px(own2, "padding-" + side) + px(own2, "margin-" + side) + px(own2, "border-" + side + "-width");
       tail += sidesOf(own2, rtl ? "left" : "right");
       return done2;
@@ -2329,6 +2483,17 @@ function walkCapture(input) {
     const rest = r.width - bl - br - b.clientWidth * sizes.of(b), bar = rest > 1 ? rest : 0;
     const known2 = !/^(vertical|sideways)/.test(get("writing-mode")) && /^(auto|)$/.test(get("column-count")) && /^(auto|)$/.test(get("column-width")) && b.getClientRects().length === 1 && rest >= -1 && !(bar && !/auto|scroll/.test(get("overflow-y")));
     return { b, s, r, rtl, known: known2, left: r.left + scrollX + bl + px(s, "padding-left") + (rtl ? bar : 0), right: r.right + scrollX - br - px(s, "padding-right") - (rtl ? 0 : bar) };
+  };
+  const columnsOf = ({ b, s, r, rtl }) => {
+    const get = (p) => s.getPropertyValue(p).trim(), edge = (side) => px(s, "padding-" + side) + px(s, `border-${side}-width`);
+    if (/^(vertical|sideways)/.test(get("writing-mode")) || /(flex|grid)$|^(inline|table)/.test(get("display").replace("inline-block", ""))) return [];
+    const parts = Array.from(b.getClientRects()), inside = (q) => ({ left: q.left + scrollX + edge("left"), right: q.right + scrollX - edge("right") });
+    if (parts.length > 1) return parts.map(inside);
+    const count3 = parseInt(get("column-count"), 10), wide = parseFloat(get("column-width"));
+    if (!(count3 > 0) && !(wide > 0)) return [];
+    const { left, right } = inside(r), gap = /^(normal|)$/.test(get("column-gap")) ? parseFloat(get("font-size")) || 16 : /%/.test(get("column-gap")) ? parseFloat(get("column-gap")) / 100 * (right - left) : px(s, "column-gap");
+    const fit = wide > 0 ? Math.max(1, Math.floor((right - left + gap) / (wide + gap) + 1e-3)) : Infinity, n = Math.min(count3 > 0 ? count3 : Infinity, fit), w = (right - left - gap * (n - 1)) / n;
+    return Array.from({ length: Math.min(200, Math.max(n, Math.ceil((b.scrollWidth * sizes.of(b) + gap) / (w + gap)))) }, (_, i) => rtl ? { left: right - i * (w + gap) - w, right: right - i * (w + gap) } : { left: left + i * (w + gap), right: left + i * (w + gap) + w });
   };
   const holders = /* @__PURE__ */ new Map();
   const holderOf = (e) => {
@@ -2540,16 +2705,24 @@ function walkCapture(input) {
       const s = n.nodeType === 1 ? getComputedStyle2(n) : null;
       if (s && /absolute|fixed/.test(s.getPropertyValue("position"))) continue;
       if (n.nodeType === 3) range.selectNodeContents(n);
-      const r = Array.from(n.nodeType === 1 ? n.getClientRects() : range.getClientRects()).find((q) => q.height > 0 && (q.width > 0 || n.nodeType === 1));
+      const all = Array.from(n.nodeType === 1 ? n.getClientRects() : range.getClientRects()).filter((q) => q.height > 0 && (q.width > 0 || n.nodeType === 1)), [r] = all;
       if (!r) continue;
-      if (Math.min(r.bottom, letter.bottom) - Math.max(r.top, letter.top) > 1) lead = rtl ? r.right + (s ? px(s, "margin-right") : 0) - letter.right : letter.left - r.left + (s ? px(s, "margin-left") : 0);
+      if (Math.min(r.bottom, letter.bottom) - Math.max(r.top, letter.top) > 1) {
+        const row = (list) => list.filter((q) => q.width > 0 && Math.min(q.bottom, letter.bottom) - Math.max(q.top, letter.top) > Math.min(q.height, letter.height) / 2);
+        range.setStart(start.node, start.offset);
+        range.setEnd(start.node, (start.node.nodeValue || "").length);
+        const words = row(Array.from(range.getClientRects())), first2 = rtl ? Math.max(letter.right, ...words.map((q) => q.right)) : Math.min(letter.left, ...words.map((q) => q.left));
+        lead = rtl ? Math.max(r.right, ...row(all).map((q) => q.right)) + (s ? px(s, "margin-right") : 0) - first2 : first2 - Math.min(r.left, ...row(all).map((q) => q.left)) + (s ? px(s, "margin-left") : 0);
+      }
       break;
     }
+    if (letter && !rtl && block.known && block.s.getPropertyValue("display").trim() === "list-item" && block.s.getPropertyValue("list-style-position").trim() === "inside" && firstOf(block.b)?.from.node === start.node && !leadsWithBox(block.b, start.node)) lead = letter.left + scrollX - block.left - by;
     const head = heads.get(start.node);
     if (head && head.from.offset === start.offset) lead += sidesOf(getComputedStyle2(head.rule, "::first-letter"), rtl ? "right" : "left");
     lead = Math.abs(lead) > 0.1 ? lead : 0;
     return { by, lead, inText: by + lead > 0 && align === "left" && !rtl };
   };
+  const leadOf = (i) => i.inText ? { indent: r23(i.by + i.lead), lead: i.lead } : { lead: i.lead };
   const leadsWithBox = (b, first) => {
     let found = null;
     const read = (n) => {
@@ -2614,15 +2787,20 @@ function walkCapture(input) {
     const all = takingAll(), cap = caps.get(start.node), letter = cap && startOf(nodes, style, start, true)?.offset === cap.from.offset ? cap : void 0;
     const even = /balance|pretty/.test(style.getPropertyValue("text-wrap-style") + " " + style.getPropertyValue("text-wrap")), aside = !indent2.inText && Math.abs(indent2.by) > 0.25;
     const breaks = style.getPropertyValue("hyphens").trim() === "auto" || style.getPropertyValue("hyphens").trim() !== "none" && nodes.some((n) => (n.textContent || "").includes("\xAD")), alone = even || aside || breaks;
-    if (!all.length && !alone) return null;
+    const columns = block.known ? [] : columnsOf(block), colAt = (q) => {
+      const mid = (q.left + q.right) / 2 + scrollX;
+      return columns.length ? columns.findIndex((c) => mid > c.left - 1 && mid < c.right + 1) : 0;
+    };
+    if (!all.length && !alone && !columns.length) return null;
     const range = document.createRange(), holder2 = holderOf(block.b);
     const box = rangeBox(nodes, style, start, to);
     if (!box) return null;
     const lh = Math.max(parseFloat(style.getPropertyValue("line-height")) || 0, parseFloat(block.s.getPropertyValue("line-height")) || 0);
     const near2 = all.filter((f) => f.holder === holder2 && f.right > f.left + 0.25 && f.right > block.left + 0.25 && f.left < block.right - 0.25 && f.top < box.rect.y + box.rect.h + lh && f.bottom > box.rect.y - lh);
     const laid = all.flatMap((f) => f.holder === holder2 && f.drawn && f.drawn.right > box.rect.x + 1 && f.drawn.left < box.rect.x + box.rect.w - 1 && f.drawn.bottom > box.rect.y + 1 && f.drawn.top < box.rect.y + box.rect.h - 1 ? [f.drawn] : []);
-    if (!near2.length && !laid.length && !(alone && block.known)) return null;
-    if (!block.known || near2.some((f) => !f.known)) return near2.some((f) => f.top < box.rect.y + box.rect.h && f.bottom > box.rect.y) ? { parts: [], unsure: true } : { parts: [] };
+    if (!near2.length && !laid.length && !(alone && block.known) && !columns.length) return null;
+    if (columns.length && near2.length) return { parts: [], unsure: true };
+    if (!block.known && !columns.length || near2.some((f) => !f.known)) return near2.some((f) => f.top < box.rect.y + box.rect.h && f.bottom > box.rect.y) ? { parts: [], unsure: true } : { parts: [] };
     const chars = [], rects = [];
     let on = false, done = false, blank = true, ended = 0;
     const read = (n, s) => {
@@ -2679,8 +2857,8 @@ function walkCapture(input) {
     const parts = letter ? [{ from: start, to: letter.to, letter }] : [];
     const lines = [];
     for (const q of rects) {
-      const last = lines[lines.length - 1], mid = (q.top + q.bottom) / 2;
-      if (last && mid < last.top + last.h && mid > last.top) {
+      const last = lines[lines.length - 1], mid = (q.top + q.bottom) / 2, col = colAt(q);
+      if (last && col === last.col && mid < last.top + last.h && mid > last.top) {
         last.l = Math.min(last.l, q.left);
         last.r = Math.max(last.r, q.right);
         if (q.height > last.h) {
@@ -2688,10 +2866,11 @@ function walkCapture(input) {
           last.h = q.height;
           last.mid = mid;
         }
-      } else lines.push({ l: q.left, r: q.right, top: q.top, h: q.height, mid });
+      } else lines.push({ l: q.left, r: q.right, top: q.top, h: q.height, mid, col });
     }
     const [line0] = lines;
     if (!line0 || !chars.length) return parts.length ? { parts } : null;
+    if (lines.some((q) => q.col < 0)) return { parts: [], unsure: true };
     const usual = Math.min(...lines.map((q) => q.h));
     const boxOf = (q) => {
       const high = lh && q.h < usual + 1 ? lh : Math.max(lh, q.h), top = q.top + scrollY - Math.floor((high - q.h) / 2);
@@ -2707,14 +2886,16 @@ function walkCapture(input) {
         const m = lo + hi >> 1;
         let k = m, q = rectAt(k);
         while (!q && k < hi - 1) q = rectAt(++k);
-        if (q && (q.top + q.bottom) / 2 < edge) lo = k + 1;
+        const col = q ? colAt(q) : 0;
+        if (q && (a.col === z.col && col === a.col ? (q.top + q.bottom) / 2 < edge : col < z.col)) lo = k + 1;
         else hi = m;
       }
       return Math.min(lo, chars.length - 1);
     };
     let touched = false;
     const rooms = lines.map((q, i) => {
-      const down = boxOf(q), l = q.l + scrollX, r = q.r + scrollX, room = { lo: block.left, hi: block.right, shape: false };
+      const down = boxOf(q), l = q.l + scrollX, r = q.r + scrollX, col = columns[q.col], room = { lo: col?.left ?? block.left, hi: col?.right ?? block.right, shape: false };
+      if (col) touched = true;
       for (const f of near2) {
         if (f.top >= down.bottom - 0.25 || f.bottom <= down.top + 0.25) continue;
         if (f.shape) {
@@ -2735,9 +2916,10 @@ function walkCapture(input) {
       return room;
     });
     if (even) touched = true;
-    if (gap) for (const room of rooms) {
-      if (align === "right") room.hi = Math.min(room.hi, Math.max(...lines.map((q) => q.r)) + scrollX);
-      else room.lo = Math.max(room.lo, Math.min(...lines.map((q) => q.l)) + scrollX);
+    if (gap) for (const [i, room] of rooms.entries()) {
+      const own2 = lines.filter((q) => q.col === lines[i]?.col);
+      if (align === "right") room.hi = Math.min(room.hi, Math.max(...own2.map((q) => q.r)) + scrollX);
+      else room.lo = Math.max(room.lo, Math.min(...own2.map((q) => q.l)) + scrollX);
     }
     const pushed = lines.map((q, i) => {
       const a = lines[i - 1];
@@ -2817,8 +2999,7 @@ function walkCapture(input) {
       parts.push({ from: places[i], to: places[i + 1] ?? to, ...g.shape ? {} : { room }, ...justify && i < out.length - 1 && less(g.end - 1) !== Infinity ? { spread: true } : {}, ...i < out.length - 1 && parted(g.end) ? { hyphen: true } : {}, ...i > 0 && parted(g.from) ? { hyphened: true } : {}, ...crossed(g.from, g.end) });
     }
     const lead = parts.find((q) => !q.letter);
-    if (lead && indent2.inText) lead.indent = r23(indent2.by + indent2.lead);
-    else if (lead && Math.abs(indent2.lead) > 0.5) lead.lost = true;
+    if (lead) Object.assign(lead, leadOf(indent2));
     return { parts };
   };
   const roomOf = (e, text, rect, before) => {
@@ -2894,7 +3075,7 @@ function walkCapture(input) {
     if (!known2 || rect.x < left - 1 || end > right + 1) return null;
     return { x: r23(left), w: r23(right - left) };
   };
-  const spacedBy = (said, indent2, lost) => indent2 || lost ? { ...said, space: { ...said.space, ...indent2 ? { indent: indent2 } : {}, ...lost ? { lost: true } : {} } } : said;
+  const spacedBy = (said, indent2) => indent2 ? { ...said, space: { ...said.space, indent: indent2 } } : said;
   const ownOf = (e, nodes, start, to) => {
     const own2 = [];
     let on = false, done = false;
@@ -2936,7 +3117,7 @@ function walkCapture(input) {
       const mid = q.rect.y + q.rect.h / 2;
       return mid >= lineTop && mid < lineEnd;
     });
-    const styles = stylesOf(e, nodes, own2, start, to, text), out = {
+    const styles = stylesOf(e, nodes, own2, start, to, text, { lead: part.lead, by: part.indent }), out = {
       kind: "run",
       text,
       rect,
@@ -2946,7 +3127,7 @@ function walkCapture(input) {
       ...room ? { room } : {},
       ...fit ? { fit } : {},
       ...paints.length ? { paints } : {},
-      ...spacedBy(styles, part.indent ?? 0, part.lost === true && box.lines > 1),
+      ...spacedBy(styles, part.indent ?? 0),
       ...part.spread ? { spread: true } : {},
       ...part.hyphen ? { hyphen: true } : {},
       ...by.unsure ? { unsure: true } : {},
@@ -3002,7 +3183,7 @@ function walkCapture(input) {
       const indent2 = start && from === null ? indentOf(e, nodes, own2, start, gap) : { by: 0, lead: 0, inText: false };
       const by = start ? besideFloats(e, nodes, own2, start, to, gap, indent2) : null;
       if (by && by.parts.length) for (const [i, part] of by.parts.entries()) addRun(e, own2, nodes, part, gap && i === 0, into, had, by.parts.length > 1 || part.room !== void 0);
-      else addRun(e, own2, nodes, { from, to, ...indent2.inText ? { indent: r23(indent2.by + indent2.lead) } : Math.abs(indent2.lead) > 0.5 ? { lost: true } : {} }, gap, into, had, gap, by ?? {});
+      else addRun(e, own2, nodes, { from, to, ...from === null ? leadOf(indent2) : {} }, gap, into, had, gap, by ?? {});
     };
     const waiting = [];
     const flush = () => {
@@ -3456,6 +3637,10 @@ function parseCssColor(v) {
   }
   return null;
 }
+function fadedColor(css, opacity) {
+  const c = opacity === void 0 || opacity >= 1 ? null : parseCssColor(css);
+  return c && opacity !== void 0 ? formatHex({ ...c, a: c.a * opacity }) : css;
+}
 
 // bridge/src/hash.ts
 import crypto from "node:crypto";
@@ -3472,18 +3657,24 @@ function isRecord(x) {
 // design-to-code/text-spacing.ts
 var r2 = (n) => Math.round(n * 100) / 100;
 var SPACE = /[ \u00a0]/;
+function charsOf(text) {
+  return /[^\u0000-\u02ff]/.test(text) ? Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(text), (s) => s.segment) : text.split("");
+}
 function spacedParts(parts, space, own2, plain = false) {
   const gaps = new Map(space?.gaps ?? []), out = [];
-  let at2 = 0;
-  for (const p of parts) {
-    const words = plain ? 0 : p.font ? p.font.wordSpacing ?? 0 : space?.words ?? own2.wordSpacing ?? 0;
-    let last = null;
-    for (const ch of p.text.split("")) {
-      const more = r2((gaps.get(at2++) ?? 0) + (words && SPACE.test(ch) ? words : 0)), had = out[out.length - 1];
-      if (had && last === more) had.text += ch;
-      else out.push({ text: ch, ...more ? { font: { ...p.font ?? own2, letterSpacing: (p.font ?? own2).letterSpacing === void 0 ? more : r2((p.font ?? own2).letterSpacing + more) } } : p.font ? { font: p.font } : {} });
-      last = more;
+  let at2 = 0, k = 0, until = parts[0]?.text.length ?? 0, last = null;
+  for (const ch of charsOf(parts.map((p) => p.text).join(""))) {
+    while (at2 >= until && k < parts.length - 1) {
+      until += parts[++k]?.text.length ?? 0;
+      last = null;
     }
+    const font = parts[k]?.font, words = plain ? 0 : font ? font.wordSpacing ?? 0 : space?.words ?? own2.wordSpacing ?? 0;
+    let gap = 0;
+    for (const end = at2 + ch.length; at2 < end; at2++) gap += gaps.get(at2) ?? 0;
+    const more = r2(gap + (words && SPACE.test(ch) ? words : 0)), had = out[out.length - 1], f = font ?? own2;
+    if (had && last === more) had.text += ch;
+    else out.push({ text: ch, ...more ? { font: { ...f, letterSpacing: f.letterSpacing === void 0 ? more : r2(f.letterSpacing + more) } } : font ? { font } : {} });
+    last = more;
   }
   return out;
 }
@@ -7724,7 +7915,6 @@ function checkTree(spec) {
 // design-to-code/capture-spec.ts
 var SAMPLES = 3;
 var r22 = (n) => Math.round(n * 100) / 100;
-var f2 = (n) => Math.floor(n * 100 + 1e-6) / 100;
 var EXTRA = 1;
 var SHORT = 0.5;
 var SPARE = 0.25;
@@ -7754,14 +7944,20 @@ function firstFamily(stack) {
   return fams.find((f) => !GENERIC.test(f)) || fams[0] || "";
 }
 function captureSpec(doc) {
-  const r = specOf(doc, false);
+  const all = { allowed: null, asked: /* @__PURE__ */ new Map() }, r = specOf(doc, all);
   if (r.ok) return r;
-  const bare = specOf(doc, true);
+  const bare = specOf(doc, { allowed: /* @__PURE__ */ new Set(), asked: /* @__PURE__ */ new Map() });
   if (!bare.ok) return r;
-  bare.stats.approximated["tight-text"] = { count: 1, samples: [doc.root.path] };
-  return bare;
+  let left = MAX_TREE_NODES - bare.stats.nodes;
+  const allowed = /* @__PURE__ */ new Set();
+  for (const tight of [true, false]) for (const [key, a] of all.asked) if (a.tight === tight && a.layers <= left) {
+    allowed.add(key);
+    left -= a.layers;
+  }
+  const some = specOf(doc, { allowed, asked: /* @__PURE__ */ new Map() });
+  return some.ok ? some : bare;
 }
-function specOf(doc, plain) {
+function specOf(doc, extras) {
   const stats = { nodes: 0, frames: 0, texts: 0, instances: 0, images: 0, depth: 0, fonts: [], dropped: /* @__PURE__ */ Object.create(null), approximated: /* @__PURE__ */ Object.create(null) };
   const tally = (into, kind, at2) => {
     const t = into[kind] || (into[kind] = { count: 0, samples: [] });
@@ -7873,22 +8069,36 @@ function specOf(doc, plain) {
     if (decoration || base.decoration || !Object.keys(out).length) out.decoration = decoration || "none";
     return out;
   };
-  const fontsOf = (t, at2, indent2 = 0) => {
+  const fontsOf = (t, at2, indents = []) => {
     const styled = t.runs && t.runs.length <= MAX_TEXT_RUNS ? t.runs : [{ text: t.text }];
     let parts = spacedParts(styled, t.space, t.font);
-    if (parts.length + (indent2 ? 1 : 0) > MAX_TEXT_RUNS) {
+    if (parts.length + 2 * indents.length > MAX_TEXT_RUNS) {
       approx("word-spacing", at2);
-      parts = spacedParts(styled, t.space?.gaps && styled.length + 2 * t.space.gaps.length < MAX_TEXT_RUNS ? { gaps: t.space.gaps } : void 0, { ...t.font, wordSpacing: 0 }, true);
+      parts = spacedParts(styled, t.space?.gaps && styled.length + 2 * (t.space.gaps.length + indents.length) < MAX_TEXT_RUNS ? { gaps: t.space.gaps } : void 0, { ...t.font, wordSpacing: 0 }, true);
     }
     const out = runsOver(parts, t, at2);
-    if (!indent2) return out;
-    let open = true;
+    if (!indents.length) return out;
+    const by = new Map(indents);
+    let here = 0, indent2 = by.get(0) ?? 0;
     const runs = (out.runs ?? [{ text: t.text }]).flatMap((r) => {
-      if (!open) return [r];
-      const cut = r.text.indexOf("\n") + 1;
-      if (!cut) return [{ ...r, paragraphIndent: r22(indent2) }];
-      open = false;
-      return [{ ...r, text: r.text.slice(0, cut), paragraphIndent: r22(indent2) }, ...cut < r.text.length ? [{ ...r, text: r.text.slice(cut) }] : []];
+      const cut = [];
+      let text = "";
+      const close = () => {
+        if (text) cut.push({ ...r, text, ...indent2 > 0 ? { paragraphIndent: r22(indent2) } : {} });
+        text = "";
+      };
+      for (const line of r.text.split(/(?<=\n)/)) {
+        text += line;
+        here += line.length;
+        if (!line.endsWith("\n")) continue;
+        const next = by.get(here) ?? 0;
+        if (next !== indent2) {
+          close();
+          indent2 = next;
+        }
+      }
+      close();
+      return cut;
     });
     return { font: out.font, runs };
   };
@@ -7952,15 +8162,30 @@ function specOf(doc, plain) {
   };
   const heldIn = (t, name, item, x, y, behind) => {
     stats.frames++;
-    return { name, box: { w: f2(Math.max(1, item.w)), h: r22(Math.max(1, item.h, y + (t.box?.h ?? 0))) }, children: [...behind, { ...t, x: r22(x), y: r22(y) }] };
+    return { name, box: { w: r22(Math.max(1, item.w)), h: r22(Math.max(1, item.h, y + (t.box?.h ?? 0))) }, children: [...behind, { ...t, x: r22(x), y: r22(y) }] };
   };
-  const behindOf = (t, origin, at2) => (t.paints ?? []).flatMap((p) => {
+  const given = (tight, key, layers) => {
+    extras.asked.set(key, { tight, layers });
+    return extras.allowed === null || extras.allowed.has(key);
+  };
+  const keyOf = (t, at2) => `${at2} ${t.rect.x} ${t.rect.y}`;
+  const roomGiven = (t, w, at2) => {
+    const by = roomIn(t, w);
+    if (!by || given(true, "room " + keyOf(t, at2), alignOf(t.font) === "center" ? 3 : 2)) return by;
+    approx("tight-text", at2);
+    return 0;
+  };
+  const behindOf = (t, origin, at2) => {
+    const drawn = (t.paints ?? []).filter((p) => hexOf(p.background) !== null || p.widths.some((v) => v > 0) && hexOf(p.color) !== null).length;
+    return behindIn(t, origin, at2, drawn > 0 && given(false, "boxes " + keyOf(t, at2), drawn + 1));
+  };
+  const behindIn = (t, origin, at2, written) => (t.paints ?? []).flatMap((p) => {
     for (const k of p.lost ?? []) if (k === "inline-paint") drop(k, at2);
     else approx(k, at2);
     const fill = hexOf(p.background), line = p.widths.some((v) => v > 0) ? hexOf(p.color) : null;
     if (!fill && !line) return [];
-    if (plain) {
-      drop("inline-paint", at2);
+    if (!written) {
+      drop("inline-box", at2);
       return [];
     }
     const [top, right, bottom, left] = p.widths, even = p.widths.every((v) => v === top), most = Math.min(p.rect.w, p.rect.h) / 2, [tl, tr, br, bl] = p.radius.map((v) => r22(Math.min(v, most)));
@@ -7979,7 +8204,8 @@ function specOf(doc, plain) {
     texts.set(n, { path: p.path, box: p.part });
     return [n];
   });
-  const textNode = (t, box, origin, inFlex, fill, at2, own2 = false) => {
+  const textNode = (as, box, origin, inFlex, fill, at2, own2 = false) => {
+    const t = as.space?.outer ? { ...as, rect: { ...as.rect, ...as.space.outer } } : as;
     stats.texts++;
     if (t.mixed || t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null))) approx("mixed-inline", at2);
     const highest = Math.max(t.font.lineHeight ?? 0, ...(t.runs ?? []).map((r) => r.font?.lineHeight ?? 0));
@@ -7988,8 +8214,16 @@ function specOf(doc, plain) {
     if (t.unsure) approx("float-text", at2);
     if (t.hyphen) approx("hyphen", at2);
     if (t.space?.lost) approx("inline-gap", at2);
-    const alone = t.lines <= 1 && t.text.indexOf("\n") < 0 && !inFlex && t.cut === void 0 && !t.control, indent2 = t.control || alone && alignOf(t.font) === "left" && !fill ? 0 : t.space?.indent ?? 0;
-    const n = { text: t.text, ...fontsOf(t, at2, indent2) };
+    const single = t.lines <= 1 && t.text.indexOf("\n") < 0, side = alignOf(t.font);
+    const tight = t.unwrapped === true && near(box.w, t.rect.w);
+    const last = t.space?.gaps?.find(([i]) => i === t.text.length - 1)?.[1] ?? 0, right = t.rect.x + t.rect.w + last;
+    const off = side === "center" ? (t.rect.x + right) / 2 - box.x - box.w / 2 : side === "right" ? right - box.x - box.w : 0;
+    const placed = !inFlex && single && !fill && (/^\s/.test(t.text) || t.space?.shift !== void 0 && Math.abs(off) > 0.1);
+    const free = t.cut === void 0 && !t.control, hug = free && (tight || single && !fill && (own2 || placed || !aligned(t.font) || box.w <= t.rect.w + last + 1));
+    if (free && !placed && t.space?.shift !== void 0 && !t.space.lost && !(hug && !inFlex) && Math.abs(t.space.shift) > 0.5) approx("inline-gap", at2);
+    const x0 = hug && !inFlex ? t.rect.x : box.x, from = t.space?.from ?? (hug && !inFlex && single ? t.rect.x - (t.space?.indent ?? 0) : x0);
+    const indents = t.control || side === "center" || side === "right" ? [] : [...t.space?.indent ? [[0, t.space.indent]] : [], ...t.space?.indents ?? []].flatMap(([i, by]) => by - (x0 - from) > 0.1 ? [[i, by - (x0 - from)]] : []);
+    const n = { text: t.text, ...fontsOf(t, at2, indents) };
     if (t.control) {
       n.box = { w: r22(Math.max(1, box.w)), h: r22(Math.max(1, box.h)) };
       if (t.control !== "lines") {
@@ -8026,13 +8260,8 @@ function specOf(doc, plain) {
       }
       return n;
     }
-    const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
-    const tight = t.unwrapped === true && near(box.w, t.rect.w);
-    const side = alignOf(t.font), off = side === "center" ? t.rect.x + (t.rect.w - box.w) / 2 - box.x : side === "right" ? t.rect.x + t.rect.w - box.x - box.w : 0;
-    const placed = !inFlex && (/^\s/.test(t.text) || t.space?.gaps !== void 0 && !indent2 && !fill && Math.abs(off) > 0.5 && t.rect.w <= box.w);
-    const hug = tight || single && !fill && (own2 || placed || !aligned(t.font) || box.w <= t.rect.w + 1);
-    const spare = inFlex || hug ? 0 : spareIn(t, box.w), align = alignOf(t.font);
-    const w = hug ? t.rect.w + (single ? indent2 : 0) : box.w + spare;
+    const spare = inFlex || hug ? 0 : spareIn(t, box.w), align = side;
+    const w = hug ? t.rect.w + (indents.length ? Math.max(0, t.rect.x - x0) : 0) : box.w + spare;
     n.box = { w: r22(Math.max(1, w)), h: r22(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
     if (!inFlex && origin) {
@@ -8141,7 +8370,7 @@ function specOf(doc, plain) {
         return { layout: l2, dir: "column", reverse: false, grid: true };
       }
       const l = { display: "flex", flexDirection: "row" };
-      if (colGap > 0) l.gap = f2(colGap);
+      if (colGap > 0) l.gap = r22(colGap);
       if (rows > 1 || kids.length > cols) {
         l.flexWrap = "wrap";
         if (rowGap > 0) l.rowGap = r22(rowGap);
@@ -8280,14 +8509,17 @@ function specOf(doc, plain) {
     }
   };
   const lineBox = (c) => {
+    if (c.space?.outer) return lineBox({ ...c, rect: { ...c.rect, ...c.space.outer }, space: {} });
     if (c.box) return { x: c.rect.x, y: c.box.y, w: c.rect.w, h: c.box.h };
     const lh = c.font.lineHeight;
     const lines = Math.max(1, c.lines);
     return lh !== null && lh > 0 ? { x: c.rect.x, y: c.rect.y - (lh * lines - c.rect.h) / 2, w: c.rect.w, h: lh * lines } : c.rect;
   };
+  const endRoom = (t) => t.lines > 1 && t.space?.outer === void 0 ? Math.max(0, ...(t.space?.gaps ?? []).map(([, by]) => by)) : 0;
   const roomy = (t, r) => {
     if (!t.room || t.cut !== void 0 || !t.room.float && (t.lines < 2 || t.unwrapped)) return r;
     const left = Math.max(0, r.x - t.room.x), right = Math.max(0, t.room.x + t.room.w - r.x - r.w), align = alignOf(t.font);
+    if (align !== "left" && Math.abs(align === "center" ? left - right : right) <= endRoom(t)) return { ...r, x: t.room.x, w: t.room.w };
     if (align === "center") {
       const side = Math.min(left, right);
       return { ...r, x: r.x - side, w: r.w + 2 * side };
@@ -8301,7 +8533,7 @@ function specOf(doc, plain) {
     const align = t.lines > 1 && t.cut === void 0 ? alignOf(t.font) : null;
     const off = align === null ? 0 : align === "center" ? lines.x + lines.w / 2 - box.x - box.w / 2 : align === "right" ? lines.x + lines.w - box.x - box.w : lines.x - box.x;
     const floated = t.room?.float !== void 0 && t.cut === void 0 && (t.room.x > box.x + 0.5 || t.room.x + t.room.w < box.x + box.w - 0.5);
-    const across = floated || Math.abs(off) > 1.5 && lines.w < box.w - 1.5;
+    const across = floated || Math.abs(off) > 1.5 + (align === "left" ? 0 : endRoom(t)) && lines.w < box.w - 1.5;
     if (!down && !across) return box;
     const wide = across ? roomy(t, lines) : box;
     return { x: wide.x, y: down ? lines.y : box.y, w: across ? Math.max(Math.ceil(lines.w), wide.w) : box.w, h: down ? lines.h : box.h };
@@ -8391,7 +8623,7 @@ function specOf(doc, plain) {
     return Math.max(...starts) >= Math.min(...ends) - 0.5;
   };
   const crowded = (el, l, flow, grid, grows) => {
-    if (plain || flow.length < 2) return false;
+    if (flow.length < 2) return false;
     if (grid) return true;
     if (l.flexWrap === "wrap") {
       const avail = contentBox(el).w, gap = l.gap ?? 0;
@@ -8408,6 +8640,26 @@ function specOf(doc, plain) {
     }
     const full = (c) => !c.instance && (c.text !== null && spareIn(c.text, linesBox(c.text, contentBox(c)).w) > 0 || c.children.some((k) => isEl(k) ? full(k) : spareIn(k, runBox(k).w) > 0));
     return grows && flow.some((c) => isEl(c) && c.flexGrow > 0 && full(c));
+  };
+  const fitRow = (n, kids) => {
+    const l = n.layout, k = n.strokesInLayout ? n.strokes : void 0, [, pr = 0, , pl = 0] = l?.padding ?? [];
+    if (l?.flexWrap !== "wrap" || !n.box) return;
+    const cents = (v) => Math.round(v * 100), side = k?.weight ?? 0, room = cents(n.box.w) - cents(pr) - cents(pl) - cents(k?.weights?.right ?? side) - cents(k?.weights?.left ?? side), gap = cents(l.gap ?? 0);
+    let line = [], used = 0;
+    const close = () => {
+      const over = used - room + (line.some((i) => i.w % 100 !== 0) ? 1 : 0), widest = line.filter((i) => i.k.autoResize !== "width_and_height" && i.k.widthMode === void 0).sort((a, b) => Number(b.w % 100 !== 0) - Number(a.w % 100 !== 0) || b.w - a.w)[0];
+      if (over > 0 && over <= 1.5 * line.length + 4 && line.length > 1 && widest?.k.box) widest.k.box = { ...widest.k.box, w: (widest.w - over) / 100 };
+      line = [];
+      used = 0;
+    };
+    for (const c of kids) {
+      if (c.absolute || !c.box) continue;
+      const w = cents(c.box.w);
+      if (line.length && used + gap + w > room + 50) close();
+      used += (line.length ? gap : 0) + w;
+      line.push({ w, k: c });
+    }
+    close();
   };
   const nodeOf = (outer, parent) => {
     const el = parent ? collapsed(outer) : outer;
@@ -8436,7 +8688,7 @@ function specOf(doc, plain) {
     if (parent && alone && el.text) {
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
       const t = textNode(el.text, alone, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at2);
-      const spare = inFlex && !plain ? roomIn(el.text, alone.w) : 0, held = inFlex && pf?.held === true && t.autoResize === "width_and_height";
+      const held = inFlex && pf?.held === true && t.autoResize === "width_and_height", spare = inFlex && !held ? roomGiven(el.text, alone.w, at2) : 0;
       const from = { x: parent.el.rect.x + (t.x ?? 0), y: parent.el.rect.y + (t.y ?? 0) }, fills = inFlex || t.autoResize !== "width_and_height" && near(t.box?.w ?? 0, el.rect.w, EXTRA);
       const behind = behindOf(el.text, inFlex || !fills ? el.rect : from, at2);
       const n2 = held ? heldIn(t, el.name, el.rect, el.text.rect.x - el.rect.x, 0, behind) : !spare && !behind.length ? t : fills ? roomFor(t, el.name, inFlex ? el.rect : t.box ?? el.rect, spare, behind) : heldIn(t, el.name, el.rect, from.x - el.rect.x, from.y - el.rect.y, behind);
@@ -8475,7 +8727,10 @@ function specOf(doc, plain) {
       } else if (self.flex) {
         self.flex.grow = growFits(el, lay.layout, flow, self.flex.dir === "row", strokesIn);
         if (!self.flex.grow) approx("flex-grow", at2);
-        self.flex.held = self.flex.dir === "row" && crowded(el, lay.layout, flow, lay.grid, self.flex.grow);
+        if (self.flex.dir === "row" && crowded(el, lay.layout, flow, lay.grid, self.flex.grow)) {
+          self.flex.held = given(true, "row " + at2, flow.filter((c) => !isEl(c) || asText(collapsed(c))).length);
+          if (!self.flex.held) approx("tight-text", at2);
+        }
       }
     }
     const row = lay.dir === "row" && !lay.grid;
@@ -8505,7 +8760,7 @@ function specOf(doc, plain) {
     if (el.text) {
       const cb = contentBox(el);
       const t = textNode(words ? words.t : el.text, words ? words.box : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at2, row);
-      const spare = self.flex && !plain ? roomIn(el.text, linesBox(el.text, cb).w) : 0, behind = behindOf(el.text, el.rect, at2), room = spare ? roomFor(t, WORDS, linesBox(el.text, cb), spare, []) : t;
+      const spare = self.flex ? roomGiven(el.text, linesBox(el.text, cb).w, at2) : 0, behind = behindOf(el.text, el.rect, at2), room = spare ? roomFor(t, WORDS, linesBox(el.text, cb), spare, []) : t;
       if (el.text.of) texts.set((room.children ?? []).find((c) => c.text !== void 0) ?? room, el.text.of);
       kids.push(...self.flex ? aside(behind) : behind, room);
     } else if (!el.media) {
@@ -8534,8 +8789,8 @@ function specOf(doc, plain) {
             kids.push(boxed);
             continue;
           }
-          const inFlow = self.flex !== null && !c.marker, spare = inFlow && !plain ? roomIn(t, box.w) : 0, behind = behindOf(c, el.rect, at2);
-          const held = inFlow && self.flex?.held === true && k.autoResize === "width_and_height", item = held ? heldIn(k, WORDS, box, t.rect.x - box.x, 0, []) : spare ? roomFor(k, WORDS, box, spare, []) : k;
+          const inFlow = self.flex !== null && !c.marker, held = inFlow && self.flex?.held === true && k.autoResize === "width_and_height", spare = inFlow && !held ? roomGiven(t, box.w, at2) : 0, behind = behindOf(c, el.rect, at2);
+          const item = held ? heldIn(k, WORDS, box, t.rect.x - box.x, 0, []) : spare ? roomFor(k, WORDS, box, spare, []) : k;
           if (item !== k && c.of) {
             texts.delete(k);
             texts.set((item.children ?? []).find((x) => x.text !== void 0) ?? item, c.of);
@@ -8544,9 +8799,7 @@ function specOf(doc, plain) {
           kids.push(...self.flex ? aside(behind) : behind, item);
         }
       }
-      if ((lay.grid || self.flex?.held) && lay.layout && lay.layout.flexWrap === "wrap") {
-        for (const k of kids) if (k.box && !k.absolute) k.box = { w: f2(k.box.w), h: k.box.h };
-      }
+      if (lay.dir === "row") fitRow(n, kids);
     }
     if (el.arrow) {
       const { rect, image } = el.arrow;
@@ -9518,7 +9771,7 @@ var LOST_WORDS = {
   "border-colors": "border sides in several colours",
   "fieldset-legend": "gap in a fieldset's border for its legend",
   "inline-box": "box behind words inside a text",
-  "tight-text": "room for text that just fills its box, and boxes behind words (the capture has too many layers for them)",
+  "tight-text": "room for text that just fills its box or row (the capture has too many layers for it)",
   "text-indent": "first line's indent",
   "writing-mode": "vertical writing",
   "inline-gap": "room before a word that starts a line (its padding, or words that do not show)",
@@ -10212,7 +10465,7 @@ async function captureWidth(browser, width, o) {
         lineHeight: f.lineHeight,
         letterSpacing: f.letterSpacing,
         wordSpacing: f.wordSpacing ?? 0,
-        color: f.color,
+        color: fadedColor(f.color, f.opacity),
         textTransform: f.transform,
         textDecoration: f.decoration
       }));

@@ -296,8 +296,8 @@ async function cases(browser: Browser): Promise<void> {
         ["one with a padded element on it", p("WX<br><span style=\"padding:0 6px\"></span><br>YZ"), "WX\n\nYZ", 0, 72],
         ["one with a padded element around its <br>, centred by a button", `<button style="${BOX}">WX<br><span style="padding:0 5px"><br></span>YZ</button>`, "WX\n\nYZ", 24, 72],
         ["one with a glyph on it, before a block", `<section style="${M}">WX<br><i class="glyph"></i><br>YZ<div>Bl</div></section>`, "WX\n\nYZ", 0, 72],
-        ["one in columns: the box as it is", p("WX<br><br>YZ<br>AB", "columns:2;width:200px"), "WX\n\nYZ\nAB", 0, 48],
-        ["one in columns, the second starting with it", p("WX<br><br><br>YZ", "columns:2;width:200px"), "WX\n\n\nYZ", 0, 48],
+        ["one in columns: what is after it, in the next column", p("WX<br><br>YZ<br>AB", "columns:2;width:200px"), "YZ\nAB", 0, 48],
+        ["one in columns, the second starting with it", p("WX<br><br><br>YZ", "columns:2;width:200px"), "YZ", 24, 24],
         ["a line of a blank that has a width", p("WX<br>&#x3164;<br>YZ"), "WX\n\u3164\nYZ", 0, 72],
         ["one below a glyph alone on a wrapped line", `<section style="${M}">WXYZ <i class="glyph"></i> EFGH<br><br>IJ<div>Bl</div></section>`, "WXYZ EFGH\n\nIJ", 0, 120],
         // a smaller text in a line is counted as a line of its own: the empty one is not added to that. Its line height, around

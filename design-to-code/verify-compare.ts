@@ -1743,10 +1743,16 @@ function compareSpaces(cx: CompareCtx, n: NodeCtx): void {
       if (w === null || !num(h)) return;
       cx.fieldsChecked++;
       const off = Math.abs(w - h);
-      if (off > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off) }, { unit: "px", note: "px more than the font's own space", ...matchedByOf(n) });
+      if (off > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off) }, { unit: "px", note: "px more than the font's own space, as measured between the words", ...matchedByOf(n) });
     });
   }
   const indent = got.indent, by = spec.indent ?? 0;
+  const theirs = new Map(spec.indents ?? []), ours = new Map(indent?.more ?? []);
+  for (const line of indent ? [...new Set([...theirs.keys(), ...ours.keys()])].sort((a, b) => a - b).slice(0, 3) : []) {
+    const w = theirs.get(line) ?? 0, h = ours.get(line) ?? 0;
+    cx.fieldsChecked++;
+    if (Math.abs(w - h) > TOLERANCE.position) cx.push(spec, `indent after line break ${line}`, "medium", { want: w, got: h, delta: r2(Math.abs(w - h)) }, { unit: "px", ...matchedByOf(n) });
+  }
   // (one line alone stands where its first letter is: its x says it)
   if (!indent || (indent.oneLine && by === 0)) return;
   cx.fieldsChecked++;

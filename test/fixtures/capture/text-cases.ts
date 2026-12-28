@@ -9,6 +9,9 @@ export const SHORT = "A short line";
 export const FULL = "Words so incomprehensible that go on";
 const W = "width:200px;";
 const p = (style: string, html = LONG, cls = ""): string => `<p${cls ? ` class="${cls}"` : ""} style="margin:0;${style}">${html}</p>`;
+/** A few Hebrew words. */
+const HEB = "\u05de\u05d9\u05dc\u05d9\u05dd \u05d1\u05e9\u05d5\u05e8\u05d4 \u05d0\u05d7\u05ea ", HEB1 = "\u05de\u05d9\u05dc\u05d9\u05dd";
+const pill = (html: string, style = "padding:2px 8px"): string => `<span style="background:#dbeafe;border-radius:9px;${style}">${html}</span>`;
 const code = (html: string, style = "padding:2px 6px"): string => `<code style="font:14px/20px 'Courier New';background:#f3f4f6;${style}">${html}</code>`;
 
 /** The rules the cases share. */
@@ -166,8 +169,51 @@ export const TEXT_CASES: ReadonlyArray<readonly [string, string]> = [
   ["code ends a centred line", p(`${W}text-align:center`, `Run ${code("bun", "padding:2px 14px")}`)],
   ["a word longer than its box", p("width:60px", "An incomprehensible word")],
 ];
+/** …and what the ends of a line, a direction, a character, a column do to them. (A page of their own: a spec holds 500 layers.) */
+export const MORE_CASES: ReadonlyArray<readonly [string, string]> = [
+  // ---- words that run the other way
+  ["a right-to-left word in the text", p("", `The word <b>${HEB1}</b> means words`)],
+  ["a right-to-left word with padding", p("", `The word <b style="padding:0 9px 0 5px">${HEB1}</b> means words`)],
+  ["right-to-left words that wrap", p(W, `Some words and <i>${HEB.trim()}</i> are three of them here, <b>${HEB1}</b>`)],
+  ["a name in right-to-left text", p(`${W}direction:rtl`, `${HEB}<b>Google</b> ${HEB}${HEB}`)],
+  ["a plain name in right-to-left text", p(`${W}direction:rtl`, `${HEB}Google ${HEB}${HEB}`)],
+  ["a name with padding in right-to-left text", p("direction:rtl", `${HEB}<b style="padding:0 9px 0 5px">Google Docs</b> ${HEB}`)],
+  ["a number in right-to-left text", p("direction:rtl", `${HEB}<b>1,234.50</b> ${HEB1}`)],
+  ["right-to-left text that starts with padding", p("direction:rtl", `<span style="padding:0 6px">${HEB1}</span> ${HEB}`)],
+  ["right-to-left text that starts with padding, wrapped", p(`${W}direction:rtl`, `<span style="padding:0 6px">${HEB1}</span> ${HEB.repeat(4)}`)],
+  ["centred right-to-left pill", p("direction:rtl;text-align:center", pill(HEB1))],
+  // ---- padding at the ends of a line that is centred or at the right
+  ["a pill, centred", p("text-align:center", pill("New"))],
+  ["a pill, at the right", p("text-align:right", pill("New"))],
+  ["two links, centred", p("text-align:center", `<a href="#a" style="padding:0 12px">Terms</a><a href="#b" style="padding:0 12px">Privacy</a>`)],
+  ["padding before, centred", p("text-align:center", `<b style="padding-left:20px">New</b> words`)],
+  ["padding after, centred", p("text-align:center", `Words <b style="padding-right:20px">New</b>`)],
+  ["a pill in a cell, centred", `<table style="width:280px"><tr><td>Name</td><td style="text-align:center">${pill("Active")}</td><td style="text-align:right">$5</td></tr></table>`],
+  ["a padded label in a button", `<button style="width:200px;padding:8px;border:0;background:#e5e7eb;font:14px/20px Arial"><span style="padding:0 6px">Save it</span></button>`],
+  ["a pill in a column, centred", `<div style="display:flex;flex-direction:column;width:240px;text-align:center"><b>Title</b><p style="margin:0">${pill("New")}</p></div>`],
+  ["a pill in a column, at the right", `<div style="display:flex;flex-direction:column;width:240px;text-align:right"><b>Title</b><p style="margin:0">${pill("New")}</p></div>`],
+  ["padding at both ends, centred, wrapped", p(`${W}text-align:center`, `${pill("Words")} that go on over several lines and then ${pill("end")}`)],
+  ["a pill by itself on a centred line", p(`${W}text-align:center`, `Words that go on over the line ${pill("Incomprehensibles")} and on`)],
+  ["code that fills a button", `<button style="border:0;background:#e5e7eb;padding:8px 12px;font:14px/20px Arial">Run ${code("bun")}</button>`],
+  ["a list with its bullets inside", `<ul style="list-style-position:inside;margin:0;padding:0;${W}"><li>${LONG.slice(0, 60)}</li><li>${SHORT}</li><li>${code("bun")} first</li></ul>`],
+  ["a grid of names and values", `<div style="display:grid;grid-template-columns:auto auto;gap:4px 12px;width:max-content">${["Name", "A long value here", "Mail", "x@y.z"].map((t) => `<span>${t}</span>`).join("")}</div>`],
+  // ---- padding at the start of a line after a break
+  ["padding after a break", p("", `One line<br>${code("bun install")} is the next`)],
+  ["margins after a break", p("", `Name<br><span style="margin-left:20px">indented second</span><br><b style="padding-left:40px">third</b>`)],
+  ["padding after a break, wrapped", p(W, `One line<br>${code("bun install")} is the next one, which goes on<br>${code("bun")} last`)],
+  ["padding after a break, centred", p("text-align:center", `One line<br>${pill("New")} is here<br>${pill("Two")}`)],
+  ["padding after a break, at the right", p("text-align:right", `Words ${pill("New")}<br>One line ${pill("more")}`)],
+  ["padding after a break, the widest line", `<div style="text-align:center">${pill("New")} is the widest one<br>One line<div>A block</div></div>`],
+  ["padding over a break", p("", `<b style="padding:0 10px">One<br>two</b> and on`)],
+  // ---- see-through words, boxes on every line, columns
+  ["half see-through words", p(W, `Words <span style="opacity:.5">half seen <b style="opacity:.5">and less</b></span> and others that wrap`)],
+  ["padding on every line", p("width:160px", `<mark style="padding:0 6px;-webkit-box-decoration-break:clone;box-decoration-break:clone">Words that a marker goes over, line by line</mark>`)],
+  ["padding on every line, in a text", p("width:160px", `So <mark style="padding:0 6px;-webkit-box-decoration-break:clone;box-decoration-break:clone">words that a marker goes over, line</mark> by line`)],
+  ["columns", `<div style="columns:2;width:300px;column-gap:16px">${LONG}</div>`],
+  ["columns, a paragraph over both", `<div style="columns:2;width:300px;column-gap:16px"><p style="margin:0 0 6px">Short ones</p><p style="margin:0">${LONG} ${code("code")}</p></div>`],
+];
 
 export const COLUMNS = 4, CELL_W = 360, CELL_H = 230, SHEET_W = 1500;
 /** The page some of the cases stand on. */
-export const sheet = (cases: typeof TEXT_CASES = TEXT_CASES): string => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Text</title><style>${TEXT_CSS}</style><body>` +
+export const sheet = (cases: ReadonlyArray<readonly [string, string]> = TEXT_CASES): string => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Text</title><style>${TEXT_CSS}</style><body>` +
   cases.map(([, html], i) => `<section style="position:absolute;left:${20 + (i % COLUMNS) * CELL_W}px;top:${20 + Math.floor(i / COLUMNS) * CELL_H}px;width:300px">${html}</section>`).join("\n") + "</body></html>";

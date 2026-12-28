@@ -7,11 +7,13 @@
 import path from "node:path";
 import type { Browser } from "playwright";
 import { check, report } from "./assert.ts";
-import { CELL_H, CELL_W, COLUMNS, LONG, SHEET_W, TEXT_CASES, sheet } from "./fixtures/capture/text-cases.ts";
+import { CELL_H, CELL_W, COLUMNS, LONG, MORE_CASES, SHEET_W, TEXT_CASES, sheet } from "./fixtures/capture/text-cases.ts";
 import { decodePng } from "../bridge/src/png.ts";
 import type { TreeNodeSpec, TreeRunFont } from "../bridge/src/tree-spec.ts";
 import { ImageBudget, captureWidth, type WidthResult } from "../design-to-code/capture-page.ts";
-import { launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
+import { INIT_SCRIPT, launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
+import { walkCapture, type WalkEl, type WalkFont, type WalkSpace, type WalkStyles } from "../design-to-code/probe-capture.ts";
+import { spacedParts, spacesOf } from "../design-to-code/text-spacing.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
 
@@ -41,7 +43,7 @@ function drawn(spec: TreeNodeSpec): string {
         if (last && indent && t) last.indent = indent;
         if (last && t) last.html += n.runs ? `<span style="${esc(font((r as { font?: TreeRunFont }).font))}">${esc(t)}</span>` : esc(t);
       });
-      return `<div class="text" style="${esc(`${s}${font(n.font)}white-space:${hug ? "pre" : "pre-wrap"};overflow-wrap:anywhere;text-align:${n.font?.align === "justified" ? "justify" : n.font?.align ?? "left"}`)}">${paragraphs.map((q) => `<div style="text-indent:${q.indent}px">${q.html || "<br>"}</div>`).join("")}</div>`;
+      return `<div class="text" style="${esc(`${s}${font(n.font)}white-space:${hug ? "pre" : "pre-wrap"};overflow-wrap:anywhere;text-align:${n.font?.align === "justified" ? "justify" : n.font?.align ?? "left"}`)}">${paragraphs.map((q) => `<div style="unicode-bidi:plaintext;text-indent:${q.indent}px">${q.html || "<br>"}</div>`).join("")}</div>`;
     }
     if (l) s += `display:flex;flex-direction:${l.flexDirection ?? "row"};flex-wrap:${l.flexWrap ?? "nowrap"};gap:${l.rowGap ?? Math.max(0, l.gap ?? 0)}px ${l.columnGap ?? Math.max(0, l.gap ?? 0)}px;justify-content:${l.justifyContent ?? "flex-start"};align-items:${l.alignItems ?? "flex-start"};${Array.isArray(l.padding) ? `padding:${l.padding.map((v) => `${v}px`).join(" ")};` : ""}`;
     return `<div style="${esc(s)}">${line}${(n.children ?? []).map((c, i) => draw(c, l !== undefined, i ? l?.gap : 0)).join("")}</div>`;
@@ -52,16 +54,18 @@ function drawn(spec: TreeNodeSpec): string {
 interface Letter { ch: string; x: number; y: number; h: number; look: string; bold: boolean; xs: number[]; ruled: boolean }
 /** In the page: every letter it shows, where, how high and in what look. */
 const LETTERS = `(() => {
-  const out = [], walk = document.createTreeWalker(document.body, 4), r = document.createRange();
+  const out = [], walk = document.createTreeWalker(document.body, 4), r = document.createRange(), cut = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  // (a colour with every opacity around it)
+  const seen = (e) => { let a = 1; for (let p = e; p; p = p.parentElement) a *= Number(getComputedStyle(p).opacity); const c = getComputedStyle(e).color.match(/[\\d.]+/g).map(Number); return c.slice(0, 3).join() + "/" + ((c[3] ?? 1) * a).toFixed(2); };
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     const e = n.parentElement; if (/^(STYLE|SCRIPT)$/.test(e.tagName) || !(getComputedStyle(e).display === "contents" ? e.parentElement : e).checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
     const s = getComputedStyle(e); if (/^rgba.*, 0\\)$/.test(s.color)) continue;
-    for (let i = 0; i < n.length; i++) {
-      if (!n.data[i].trim() || n.data[i] === "\\u00ad") continue;
-      r.setStart(n, i); r.setEnd(n, i + 1);
+    for (const { segment: ch, index: i } of cut.segment(n.data)) {
+      if (!ch.trim() || ch === "\\u00ad") continue;
+      r.setStart(n, i); r.setEnd(n, i + ch.length);
       // (a letter beside a hyphen the page puts in has the hyphen's box too)
       const all = [...r.getClientRects()].filter((b) => b.width > 0), q = all[all.length - 1]; if (!q) continue;
-      out.push({ ch: n.data[i].toLowerCase(), x: /[\\u0590-\\u08ff]/.test(n.data[i]) ? q.right : q.left, y: (q.top + q.bottom) / 2, h: q.height, look: s.fontStyle + s.color, bold: Number(s.fontWeight) >= 600, xs: all.map((b) => b.left), ruled: !!e.closest(".fl,.fs,.fn,.fu,.il,.i2,.pad") });
+      out.push({ ch: ch.toLowerCase(), x: /[\\u0590-\\u08ff]/.test(ch) ? q.right : q.left, y: (q.top + q.bottom) / 2, h: q.height, look: s.fontStyle + seen(e), bold: Number(s.fontWeight) >= 600, xs: all.map((b) => b.left), ruled: !!e.closest(".fl,.fs,.fn,.fu,.il,.i2,.pad") });
     }
   }
   return out;
@@ -78,21 +82,42 @@ const WIDER = (by: number): string => `(() => {
 })()`;
 
 async function run(browser: Browser): Promise<void> {
-  const only = process.argv[2], cases = only === undefined ? TEXT_CASES : TEXT_CASES.filter(([n]) => n.includes(only));
+  const only = process.argv[2];
   let served = "";
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(served, { headers: { "content-type": "text/html; charset=utf-8" } }) });
+  /** in the page: what a check measures between the words of every text (WalkSpace.seen), and what the capture writes there */
+  const measured = async (html: string): Promise<Array<{ text: string; seen: Array<number | null>; said: Array<number | null> }>> => {
+    const context = await browser.newContext({ viewport: { width: SHEET_W, height: 800 } }), pg = await context.newPage();
+    try {
+      await pg.addInitScript(INIT_SCRIPT);
+      served = html;
+      await pg.goto(`http://127.0.0.1:${server.port}/`);
+      const { root } = await pg.evaluate(walkCapture, { root: null, maxElements: 5000, measure: true as const }), out: Array<{ text: string; seen: Array<number | null>; said: Array<number | null> }> = [];
+      const add = (text: string, t: { styles?: WalkStyles; space?: WalkSpace }): void => { if (t.space?.seen) out.push({ text, seen: t.space.seen, said: spacesOf(spacedParts((t.styles?.parts ?? [{ text }]).map((q) => { const f = q.font === undefined ? undefined : t.styles?.fonts[q.font]; return { text: q.text, ...(f ? { font: f } : {}) }; }), t.space, { letterSpacing: 0 } as WalkFont).map((q) => ({ text: q.text, letterSpacing: q.font?.letterSpacing ?? 0 }))) }); };
+      const walk = (e: WalkEl): void => { if (e.text) whole.push([e, e.text]); for (const c of e.children) if (c.kind === "el") walk(c); else add(c.text, c); };
+      const whole: Array<[WalkEl, NonNullable<WalkEl["text"]>]> = [];
+      if (root) walk(root);
+      // (the words of an element that is one text, in one style, are read with its style)
+      const words = await pg.evaluate<string[]>(`${JSON.stringify(whole.map(([e]) => e.path))}.map((q) => window.__dt.shownText(window.__dt.find(q)))`);
+      whole.forEach(([, t], i) => add(t.styles?.parts.map((q) => q.text).join("") ?? t.drawn ?? words[i] ?? "", t));
+      return out;
+    } finally { await context.close(); }
+  };
   const capture = async (html: string): Promise<WidthResult> => {
     served = html;
     return await captureWidth(browser, SHEET_W, { url: `http://127.0.0.1:${server.port}/`, name: "t", root: null, height: 800, ready: null, timeout: 60_000, outRel: "out", budget: new ImageBudget(), map: null });
   };
   const at = async <T>(html: string, what: string, by = 0): Promise<T> => { const pg = await browser.newPage({ viewport: { width: SHEET_W, height: 800 } }); try { await pg.setContent(html); if (by) await pg.evaluate(WIDER(by)); return await pg.evaluate<T>(what); } finally { await pg.close(); } };
-  try {
+  const same = async (all: typeof TEXT_CASES): Promise<{ cases: typeof TEXT_CASES; r: WidthResult | null }> => {
+    const cases = only === undefined ? all : all.filter(([n]) => n.includes(only));
+    if (!cases.length) return { cases, r: null };
     const html = sheet(cases), r = await capture(html), [want, have] = await Promise.all([at<Letter[]>(html, LETTERS), at<Letter[]>(drawn(r.spec), LETTERS)]);
     if (process.env.SHOW) console.log(JSON.stringify(r.spec.children, null, 1), JSON.stringify(r.stats));
     const cell = (l: Letter): number => Math.floor(l.y / CELL_H - 0.02) * COLUMNS + Math.floor(l.x / CELL_W);
     // [px a letter may be off, how many]: no character stands before a word that starts a line in an element with padding, or
     // after words that do not show: that word starts where the line does (said in the report), all after it where they do
-    const FIRST_WORD: Record<string, [number, number]> = { "mark that starts a line": [6, 11], "full: code with padding": [6, 13], "padding that keeps a word off the line above": [6, 3], "padding that keeps a word off the line above, in a column": [6, 3], "hidden words over a line's end": [170, 4] };
+    const FIRST_WORD: Record<string, [number, number]> = { "mark that starts a line": [6, 11], "full: code with padding": [6, 13], "padding that keeps a word off the line above": [6, 3], "padding that keeps a word off the line above, in a column": [6, 3], "hidden words over a line's end": [170, 4],
+      "right-to-left text that starts with padding, wrapped": [6, 5], "padding at both ends, centred, wrapped": [8, 8], "padding on every line, in a text": [6, 10], "columns, a paragraph over both": [6, 4], "padding after a break, centred": [8, 3], "padding after a break, the widest line": [8, 3] };
     console.log("each text, drawn back from its spec, is the page's:");
     cases.forEach(([name], i) => {
       const mine = want.filter((l) => cell(l) === i), theirs = have.filter((l) => cell(l) === i);
@@ -121,7 +146,19 @@ async function run(browser: Browser): Promise<void> {
       });
       check(`${by} px more a line: every line holds (${bad.join(" | ")})`, bad.length === 0);
     }
-    if (only !== undefined) return;
+    return { cases, r };
+  };
+  try {
+    const { cases, r } = await same(TEXT_CASES), more = await same(MORE_CASES);
+    if (only !== undefined || !r || !more.r) return;
+
+    {
+      // what the check takes for right is measured between the words, not read from the sides the capture reads: here the two agree
+      const all = [...TEXT_CASES, ...MORE_CASES].filter(([, html]) => !/letter-spacing|class="f/.test(html)), read = await measured(sheet(all));
+      let pairs = 0;
+      const off = read.flatMap((t) => t.seen.flatMap((v, i) => { if (v === null) return []; pairs++; return t.seen.length !== t.said.length || Math.abs(v - (t.said[i] ?? 0)) > 0.3 ? [`${t.text.slice(0, 30)} #${i}: ${v}, ${t.said[i]}`] : []; }));
+      check(`the room between words, measured on the page, is what the capture says (${pairs} of ${read.length} texts; ${off.join(" | ")})`, pairs > 200 && off.length === 0);
+    }
 
     console.log("what a spec says of them:");
     const textsIn = (n: TreeNodeSpec): TreeNodeSpec[] => (n.text !== undefined ? [n] : (n.children ?? []).flatMap(textsIn));
@@ -140,6 +177,25 @@ async function run(browser: Browser): Promise<void> {
     const { dropped, approximated } = r.stats;
     check(`the report counts what no spec can say, and nothing else (${JSON.stringify([dropped, approximated])})`, dropped.transform === undefined && approximated["inline-gap"]?.count === 5 && (approximated.hyphen?.count ?? 0) >= 2 && approximated["word-spacing"] === undefined && approximated["mixed-inline"] === undefined);
 
+    const left = more.r.stats;
+    check(`…and of words the other way, the ends of a line, columns (${JSON.stringify([left.dropped, left.approximated])})`, JSON.stringify(Object.entries(left.dropped)) === "[]" && left.approximated["inline-gap"]?.count === 6 && Object.keys(left.approximated).length === 1);
+    const one = async (html: string): Promise<{ n: TreeNodeSpec | undefined; stats: WidthResult["stats"] }> => { const got = await capture(`<!doctype html><meta charset="utf-8"><style>body{margin:0;font:16px/20px Arial}p{margin:0}</style>${html}`); return { n: textsIn(got.spec)[0], stats: got.stats }; };
+    {
+      const parts = ["\u{1F600}", "\u{1F469}\u200d\u{1F4BB}", "\u{1F44D}\u{1F3FD}", "e\u0301", "\u{1F1EA}\u{1F1EC}"], { n } = await one(`<p style="word-spacing:3px">Go ${parts.map((c) => `<b style="padding:0 6px">${c}</b> <i style="padding:2px">x${c}</i>`).join(" ")} e<b>\u0301</b> on</p>`);
+      const halves = (n?.runs ?? []).filter((q) => /^[\udc00-\udfff\u0300-\u036f\u200d\ufe0f]|[\ud800-\udbff\u200d]$|^[\u{1F3FB}-\u{1F3FF}]/u.test(q.text) || /^[\udc00-\udfff]|[\ud800-\udbff]$/.test(q.text));
+      check(`no run splits a character (${JSON.stringify(halves.map((q) => q.text))})`, (n?.runs?.length ?? 0) > 20 && halves.length === 0 && n?.runs?.map((q) => q.text).join("") === n?.text && parts.every((c) => n?.runs?.some((q) => q.text === c)));
+      const first = await one("<p style='width:200px'><b>\u05de\u05d9\u05dc\u05d9\u05dd</b> is the first word of these, which go on over lines</p>");
+      check(`a first word that runs the other way is no indent (${JSON.stringify([first.n?.runs, first.stats.approximated])})`, first.n?.runs?.every((q) => q.paragraphIndent === undefined && q.font?.letterSpacing === undefined) === true && first.stats.approximated["inline-gap"] === undefined);
+      const turned = await one("<p>Say <bdo dir='rtl'>abc</bdo> now</p>");
+      check(`letters turned round are said (${JSON.stringify(turned.stats.approximated)})`, turned.stats.approximated["mixed-inline"]?.count === 1);
+      const cut = await one("<p style='width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-indent:20px'>Words that go on past the end of their line</p>");
+      check(`a line that is cut off keeps its indent (${JSON.stringify([cut.n?.runs, cut.n?.truncate])})`, cut.n?.truncate === true && cut.n.runs?.[0]?.paragraphIndent === 20);
+      const aside = await one("<div style='display:flex;flex-direction:column;width:200px;text-align:center'><p><b style='padding-left:20px'>New</b></p><b>x</b></div>");
+      check(`room before a centred line in a column, which only its place could say, is said (${JSON.stringify(aside.stats.approximated)})`, aside.stats.approximated["inline-gap"]?.count === 1);
+      const beside = await one("<div style='columns:2;width:300px'><div style='float:left;width:20px;height:20px'></div>Words that go on over several lines beside a float, in columns, and on from there to the next one of them</div>");
+      check(`columns with a float in them are said (${JSON.stringify(beside.stats.approximated)})`, beside.stats.approximated["float-text"]?.count === 1);
+    }
+
     console.log("what a line needs more in Figma, by where the text is:");
     {
       const kids = (name: string): TreeNodeSpec[] => { const i = cases.findIndex(([n]) => n === name); return r.spec.children?.find((c) => c.x === 20 + (i % COLUMNS) * CELL_W && c.y === 20 + Math.floor(i / COLUMNS) * CELL_H)?.children ?? []; };
@@ -151,6 +207,29 @@ async function run(browser: Browser): Promise<void> {
       check(`a paragraph that fills its column still fills it, and is one text that wraps (${JSON.stringify([p?.alignSelf, p?.heightMode, p?.children?.[0]?.grow])})`, p?.alignSelf === "stretch" && p.heightMode === "hug" && p.children?.[0]?.grow === 1 && p.children[0].autoResize === "height");
       const beside = (await capture(`<!doctype html><meta charset="utf-8"><style>*{margin:0}body{font:16px/20px Arial}</style><div style="display:flex;gap:8px;width:min-content"><p>Words so incomprehensible</p><div style="flex:none;width:20px;height:90px;background:#eee"></div></div>`)).spec, tall = all(beside).find((n) => n.name === "p");
       check(`one that is as high as what is beside it keeps that height (${JSON.stringify([tall?.box, tall?.heightMode, tall?.alignSelf])})`, tall?.box?.h === 90 && tall.heightMode === undefined && tall.alignSelf === "stretch");
+      // the last item of a full line stays on it: what is written of the items and the gaps is never more than the row's room
+      const words = "Name Email Status Total Date Owner Alpha Beta Gamma Release Notes Settings Billing Users Help About Pricing Login".split(" "), rows: string[] = [];
+      let seed = 7;
+      const next = (n: number): number => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+      for (let i = 0; i < 120; i++) {
+        const items = Array.from({ length: 3 + next(4) }, () => `<span style="${["", "padding:2px 7.3px;background:#eee", "font-weight:700", "font-size:13.3px"][next(4)]}">${words[next(words.length)]}</span>`).join("");
+        const box = ["", "padding:3.37px;", "border:1.5px solid #000;", "zoom:1.1;", "padding:0 0.7px;background:#eee;"][next(5)], gap = [8, 4.35, 0, 11.7][next(4)];
+        rows.push(`<div class="row" style="width:max-content;gap:3px ${gap}px;${box}${i % 2 ? "display:flex;flex-wrap:wrap" : `display:grid;grid-template-columns:repeat(3,max-content)`}">${items}</div>`);
+      }
+      const full = all((await capture(`<!doctype html><meta charset="utf-8"><style>*{margin:0}body{font:16px/20px Arial}</style>` + rows.slice(0, 60).join(""))).spec).concat(all((await capture(`<!doctype html><meta charset="utf-8"><style>*{margin:0}body{font:16px/20px Arial}</style>` + rows.slice(60).join(""))).spec)).filter((n) => n.layout?.flexWrap === "wrap");
+      let over = 0, tightest = Infinity;
+      for (const n of full) {
+        const [, pr = 0, , pl = 0] = n.layout?.padding ?? [], k = n.strokesInLayout ? n.strokes?.weight ?? 0 : 0, room = (n.box?.w ?? 0) - pr - pl - 2 * k, gap = n.layout?.gap ?? 0;
+        let used = 0;
+        for (const c of n.children ?? []) {
+          const w = c.box?.w ?? 0;
+          if (used && used + gap + w > room + 0.5) used = 0;
+          used = Math.fround(Math.fround(used) + (used ? gap : 0) + w);
+          tightest = Math.min(tightest, room - used);
+          if (used > room) over++;
+        }
+      }
+      check(`${full.length} full rows and grids: no line is wider than its row (${over}; the fullest has ${tightest.toFixed(3)} px left)`, full.length > 50 && over === 0 && tightest < 0.03);
       // no layer more where there is room
       const loose = await capture(`<!doctype html><meta charset="utf-8"><style>*{margin:0}body{font:16px/20px Arial}</style><div style="display:flex;flex-wrap:wrap;gap:8px;width:400px"><span>First</span><span>Second one</span></div><div style="display:flex;gap:8px;width:400px"><b>Label</b><p style="flex:1">${LONG} and on</p></div><div style="display:flex;flex-direction:column;width:300px"><p>${LONG}</p></div>`);
       const extra = all(loose.spec).filter((n) => n.name === "spare" || n.name === "span" || n.name === "b" || n.name === "p");
@@ -181,8 +260,15 @@ async function run(browser: Browser): Promise<void> {
       check(`parts that repeat with other boxes behind their words are still one candidate, its words a property without them (${JSON.stringify(cards.candidates.map((c) => [c.count, c.spec.props]))})`, card?.count === 2 && all(card.spec).filter((n) => n.name === "code").length === 0 && all(card.spec).some((n) => n.propRefs?.characters !== undefined));
       const none = (await capture(page.replace("background:#fde68a", "background:linear-gradient(#fff,#000)"))).stats.dropped["inline-paint"];
       check(`a gradient behind words is not drawn, and said (${JSON.stringify(none)})`, (none?.count ?? 0) >= 6);
-      const many = await capture(`<!doctype html><meta charset="utf-8"><style>${css}</style>` + "<p>A <code>b</code> c</p>".repeat(200));
-      check(`a page with too many layers for them keeps its texts, and says so (${JSON.stringify(many.stats.dropped)})`, many.stats.nodes === 201 && many.stats.dropped["inline-paint"]?.count === 200 && many.stats.approximated["tight-text"]?.count === 1);
+      // a page with more of them than a spec holds: as many as fit, lines that fill their box before boxes behind words, each in the page's order
+      const css2 = `<!doctype html><meta charset="utf-8"><style>${css}.c{display:flex;flex-direction:column;width:min-content}.c p{margin:0;width:auto}.r{display:flex;flex-wrap:wrap;gap:4px;width:max-content}</style>`;
+      const many = await capture(css2 + "<p>A <code>b</code> c</p>".repeat(200)), chips = all(many.spec).filter((n) => n.name === "code"), last = many.spec.children?.map((n) => (n.children ?? []).some((c) => c.name === "code"));
+      check(`a page with too many layers for all of them keeps its texts and as many as fit, from the top, and says how many it left out (${JSON.stringify([many.stats.nodes, chips.length, many.stats.dropped, many.stats.approximated])})`, many.stats.nodes <= 500 && many.stats.nodes > 490 && many.stats.texts === 200 && many.stats.dropped["inline-box"]?.count === 200 - chips.length && many.stats.approximated["tight-text"] === undefined && many.stats.dropped["inline-paint"] === undefined && last?.indexOf(false) === chips.length);
+      const both = await capture(css2 + "<p>A <code>b</code> c</p>".repeat(150) + `<div class="c"><p>Words so incomprehensible that go on</p><b>x</b></div>`.repeat(30) + `<div class="r"><span>First</span><span>Second one</span><b>Last</b></div>`.repeat(10));
+      check(`…the lines that fill their box and the full rows first (${JSON.stringify([both.stats.nodes, both.stats.dropped, both.stats.approximated])})`, all(both.spec).filter((n) => n.name === "spare").length === 30 && all(both.spec).filter((n) => n.name === "span").length === 20 && both.stats.nodes <= 500 && both.stats.nodes > 490 && (both.stats.dropped["inline-box"]?.count ?? 0) > 30 && both.stats.approximated["tight-text"] === undefined);
+      const over = await capture(css2 + `<div class="c"><p>Words so incomprehensible that go on</p><b>x</b></div>`.repeat(130));
+      const room = all(over.spec).filter((n) => n.name === "spare").length;
+      check(`…and says which of those it left out (${JSON.stringify([over.stats.nodes, room, over.stats.approximated])})`, room > 40 && over.stats.approximated["tight-text"]?.count === 130 - room && over.stats.nodes <= 500);
     }
 
     console.log("an initial letter is drawn where the page has it:");

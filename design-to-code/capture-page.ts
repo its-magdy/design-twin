@@ -38,6 +38,7 @@ import { contextOptions } from "./probe-session.ts";
 import { STYLE_KEYS } from "./verify-shared.ts";
 import { drawnLooks, type DrawnLook } from "./capture-button.ts";
 import { arrowPng, arrowSize, readArrow, type ArrowShape } from "./capture-control.ts";
+import { fadedColor } from "./color.ts";
 import { captureSpec, checkCaptured, firstFamily, type CapBorder, type CapEl, type CapFont, type CapImage, type CapText, type Candidate, type CaptureDoc, type CaptureStats } from "./capture-spec.ts";
 import { figmaUsageOf, mapEntriesByCode, type CodeIndex } from "./code-usage.ts";
 import { isCodeConnectMap } from "./map-validate-core.ts";
@@ -513,7 +514,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       };
       const fonts = st.fonts.map((f, i): CapFont => ({
         ...own, ...(f.rule && f.face && f.family === stack ? { weight: f.weight, italic: /italic|oblique/.test(f.style) } : f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
-        size: f.size, lineHeight: f.lineHeight, letterSpacing: f.letterSpacing, wordSpacing: f.wordSpacing ?? 0, color: f.color, textTransform: f.transform, textDecoration: f.decoration,
+        size: f.size, lineHeight: f.lineHeight, letterSpacing: f.letterSpacing, wordSpacing: f.wordSpacing ?? 0, color: fadedColor(f.color, f.opacity), textTransform: f.transform, textDecoration: f.decoration,
       }));
       const runs = st.parts.map((p) => { const font = p.font === undefined ? undefined : fonts[p.font]; return { text: p.text, ...(font ? { font } : {}) }; });
       return { font: own, runs, ...space, ...(st.box ? { box: st.box } : {}), ...(t.mixed || flat ? { mixed: true as const } : {}) };

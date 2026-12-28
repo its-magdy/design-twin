@@ -708,6 +708,8 @@ export interface VerifySpec {
   /** a captured text's spaces between its words (as measured: MeasuredStyles), and its first line's indent, px */
   spaces?: Array<number | null>;
   indent?: number;
+  /** …and its later paragraphs' (of a text with line breaks): [which, px] */
+  indents?: Array<[number, number]>;
   /** a capture check: what this frame does not paint, so that what the page paints there is a difference (`radius`: it is
    *  painted, with square corners; `picture`: it holds none) */
   /** …and where this text's first line starts, frame-relative (its layer's box, placed at its top) */
@@ -958,11 +960,13 @@ export interface MeasuredStyles {
   fontDrawn?: FontDrawn | null;
   /** a capture check: the text's characters by the element that styles them (`path`), as the page draws them */
   parts?: Array<TextPart & { path?: string }>;
-  /** a captured text's spaces between its words: the letter spacing of each on average, px, with the padding, margin and border the
-   *  page has there (null: a line break) */
+  /** how much more than its white space a captured text has between each word and the next, px: letter and word spacing, and the padding,
+   *  margin and border the page has there (null: on two lines, or not compared) */
   spaces?: Array<number | null>;
   /** px its first line starts in from where its lines do; `oneLine`: it has no other, so where it starts says it */
-  indent?: { px: number; oneLine?: true };
+  indent?: { px: number; oneLine?: true;
+    /** later paragraphs': [which, px] */
+    more?: Array<[number, number]> };
   /** getComputedStyle(el).display */
   display?: string | null;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
