@@ -10,6 +10,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { check, report } from "./assert.ts";
+import { dtwin } from "./children.ts";
 import { clientRow, manifest, node, variable } from "./fixtures.ts";
 
 const BASE = fs.realpathSync(fs.mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "dt-mr-")));
@@ -251,6 +252,17 @@ console.log("\nfit-reply.ts by itself:");
   const left = fs.readdirSync(path.join(dir, "replies"));
   check("only the newest answers are kept, and nothing else in the folder is touched", left.length === MAX_SAVED_REPLIES + 2 && left.includes("mine.json"));
   check("git ignores the folder", fs.readFileSync(path.join(dir, "replies", ".gitignore"), "utf8") === "*\n");
+  if (process.platform !== "win32") {
+    // A project's files can hold a link: nothing is written, or tidied away, where it points.
+    const outside = path.join(BASE, "outside"), linked = path.join(BASE, "linked");
+    fs.mkdirSync(outside); fs.mkdirSync(linked);
+    const theirs = many(MAX_SAVED_REPLIES + 5, (i) => `figma_status__${String(i).padStart(12, "0")}.json`);
+    for (const f of theirs) fs.writeFileSync(path.join(outside, f), "theirs");
+    fs.symlinkSync(outside, path.join(linked, "replies"));
+    const saved = saveReply("figma_status", () => linked, "{}", "json");
+    check("a replies folder that is a link out of the project is not followed: nothing is added or removed there", same(fs.readdirSync(outside).sort(), theirs));
+    check("…the answer is saved in the private temp folder instead", "file" in saved && path.basename(path.dirname(saved.file)).startsWith("designtwin-replies-") && fs.readFileSync(saved.file, "utf8") === "{}");
+  }
 }
 
 console.log("\nthe CLI's lines on stderr:");
@@ -258,6 +270,24 @@ console.log("\nthe CLI's lines on stderr:");
   const { firstLines } = await import("../bridge/src/figma-pull.ts");
   const said = firstLines(many(500, (i) => `component ${i}`), "  - ", "the pull's hygiene.json");
   check("500 warnings: the first 50, then how many more and where they all are", said.length === 51 && said[0] === "  - component 0" && said[50] === "  - … and 450 more: all of them are in the pull's hygiene.json");
+  // The commands themselves (a pull adds a warning of its own), through the daemon above.
+  const lots = many(500, (i) => `library ${i} could not be read`);
+  const run = (args: string[]) => dtwin(args, { cwd: app, env: { ...process.env, DT_TEST_PEERS: "0" }, timeoutMs: 40_000 });
+  const warns = (err: string): string[] => err.split("\n").filter((l) => l.startsWith("[dtwin] warn  "));
+  const capped = (r: { status: number | null; stderr: string }, where: string): boolean => r.status === 0 && warns(r.stderr).length === 51 && /… and 45\d more: all of them are in /.test(warns(r.stderr)[50] ?? "") && r.stderr.includes(`all of them are in ${where}`);
+  const [libraries, shot, full] = [replies.listLibraries, replies.screenshot, replies.exportFull];
+  replies.listLibraries = (a) => ({ ...(libraries?.(a) as object), warnings: lots });
+  replies.screenshot = (a) => ({ ...(shot?.(a) as object), manifest: { ...manifest(), warnings: lots } });
+  replies.exportFull = (a) => ({ ...(full?.(a) as object), layersDoc: { ...((full?.(a) as { layersDoc: object }).layersDoc), manifest: { ...manifest(), warnings: lots } } });
+  check("dtwin list libraries: 50 warnings, then where the rest is", capped(await run(["list", "libraries"]), "`warnings` of `dtwin list libraries --json`"));
+  const asJson = await run(["list", "libraries", "--json"]);
+  check("…and it is there", capped(asJson, "`warnings` of the JSON") && same((parse(asJson.stdout) as Obj).warnings, lots));
+  const png = await run(["screenshot", "1:2", "shots"]);
+  check("dtwin screenshot: the same, with all of them in what it prints", capped(png, "`warnings` of the JSON") && same((parse(png.stdout) as Obj).warnings, lots));
+  const pull = await run(["pull", "--page", "0:1", "pulled"]);
+  const file = /all of them are in (.+)$/m.exec(pull.stderr)?.[1] ?? "";
+  check("dtwin pull: the same, with all of them in a file of the export", capped(pull, path.join(app, "pulled", "replies", "pull_warnings__")) && lots.every((l) => fs.readFileSync(file, "utf8").split("\n").includes(l)));
+  Object.assign(replies, { listLibraries: libraries, screenshot: shot, exportFull: full });
   check("a few are printed as they are", same(firstLines(["a", "b"], "  - ", "x"), ["  - a", "  - b"]));
 }
 

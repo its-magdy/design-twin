@@ -16,7 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
-import { errMsg } from "./errmsg.ts";
+import { errCode, errMsg } from "./errmsg.ts";
 import { sha256Hex } from "./hash.ts";
 import { compactJsonSize } from "./json-size.ts";
 
@@ -176,7 +176,7 @@ let ownTmp: string | null = null;
 
 /**
  * Save an answer for `fitReply`, named by the tool and by what is in it, so two answers never share a file: in
- * `<exportDir>/replies/`, or, when that cannot be written (or `exportDir` refuses), in a private folder of the system's
+ * `<exportDir>/replies/`, or, when that cannot be written, is a link (or `exportDir` refuses), in a private folder of the system's
  * temp directory. Only the newest MAX_SAVED_REPLIES are kept.
  */
 export function saveReply(tool: string, exportDir: () => string, text: string, ext: "json" | "txt"): Saved {
@@ -185,6 +185,7 @@ export function saveReply(tool: string, exportDir: () => string, text: string, e
   for (const dirOf of [() => path.join(exportDir(), REPLIES_DIR), () => (ownTmp ??= fs.mkdtempSync(path.join(os.tmpdir(), "designtwin-replies-")))]) {
     try {
       const dir = dirOf(), file = path.join(dir, name);
+      ownFolder(dir);
       writeFileAtomic(file, text);
       // These are for the agent that asked, not for the project's history.
       const ignore = path.join(dir, ".gitignore");
@@ -194,6 +195,14 @@ export function saveReply(tool: string, exportDir: () => string, text: string, e
     } catch (e) { problems.push(errMsg(e)); }
   }
   return { problem: problems.join("; ") };
+}
+
+/** Refuses a folder that is a link (the project's files can hold one): it can point outside the project, and answers would
+ *  be written, and old ones removed, there. */
+function ownFolder(dir: string): void {
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  try { fs.mkdirSync(dir); } catch (e) { if (errCode(e) !== "EEXIST") throw e; }
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error(`${dir} is a link or a file, not a folder of the export's own`);
 }
 
 function prune(dir: string, justWritten: string): void {
