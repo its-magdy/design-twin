@@ -16096,6 +16096,29 @@
       return null;
     }
   }
+  function unmoved(left, now, through) {
+    const at3 = /* @__PURE__ */ new Map();
+    left.forEach((c, i) => {
+      at3.set(c, i);
+    });
+    let list = now.map((c) => [c, at3.get(c)]).filter((x) => x[1] !== void 0);
+    const mid = list.findIndex(([c]) => c === through), own4 = mid >= 0 ? list[mid][1] : 0;
+    if (mid >= 0) list = list.filter(([, v], i) => i === mid || i < mid === v < own4);
+    const ends = [], prev = [], value = (i) => list[i][1];
+    list.forEach(([, v], i) => {
+      let lo = 0, hi = ends.length;
+      while (lo < hi) {
+        const m = lo + hi >> 1;
+        if (value(ends[m]) < v) lo = m + 1;
+        else hi = m;
+      }
+      prev[i] = lo ? ends[lo - 1] : -1;
+      ends[lo] = i;
+    });
+    const out = /* @__PURE__ */ new Set();
+    for (let i = ends.length ? ends[ends.length - 1] : -1; i >= 0; i = prev[i]) out.add(list[i][0]);
+    return out;
+  }
   function applyMove(t) {
     const { node, parent } = t;
     stillInDocument(node);
@@ -16105,7 +16128,9 @@
     const from = node.parent;
     if (!from || !("insertChild" in from)) throw new Error("node " + label6(node) + " has no parent to move it from");
     const under3 = from.children.slice(0, from.children.indexOf(node)).reverse();
+    const over = from.children.slice(from.children.indexOf(node) + 1);
     const w = watch(node);
+    let passed = 0;
     let left = null;
     let made2 = /* @__PURE__ */ new Set();
     const inMade = () => {
@@ -16113,11 +16138,13 @@
       return false;
     };
     w.add({ key: "place", label: "place", read: () => {
+      passed = 0;
       if (left && inMade()) return "as moved";
       if (!left || node.parent !== parent) return node.parent ? node.parent.id : null;
-      const l = left, at3 = parent.children.indexOf(node), others = parent.children.filter((c) => c !== node && l.beside.has(c));
-      if ([...l.beside].filter((c) => parent.children.some((o) => o === c && c !== node)).some((c, i) => c !== others[i])) return "as moved";
-      return parent.children.every((c, i) => c === node || !l.beside.has(c) || l.before.has(c) === i < at3) ? "as moved" : "reordered";
+      const l = left, at3 = parent.children.indexOf(node), others = parent.children.filter((c) => c !== node && l.beside.has(c)), here = new Set(others);
+      if ([...l.beside].filter((c) => here.has(c)).some((c, i) => c !== others[i])) return "as moved";
+      passed = parent.children.filter((c, i) => c !== node && l.beside.has(c) && l.before.has(c) !== i < at3).length;
+      return passed > (parent === from ? 0 : 1) ? "reordered" : "as moved";
     } });
     const sized = !isGroup(node);
     if (sized) addSize(w, node);
@@ -16126,7 +16153,7 @@
     for (const k of props) addField(w, node, k, "place");
     const last4 = parent.id !== from.id && lastOf(from);
     const held2 = last4 ? standIn(from, node) : null;
-    const group = last4 ? label6(from) : "";
+    const group = isGroup(from) ? label6(from) : "";
     const letGo2 = () => {
       if (held2 && !held2.removed) held2.remove();
     };
@@ -16139,6 +16166,7 @@
     }
     const put3 = parent.children.indexOf(node);
     left = { beside: new Set(parent.children), before: new Set(parent.children.slice(0, put3)) };
+    const behind = from.removed ? [] : from.children.slice();
     w.settle();
     const applied = { id: node.id, parentId: parent.id };
     return {
@@ -16149,11 +16177,34 @@
       ...held2 ? { landed: letGo2, aside: () => held2.removed ? null : "the group " + group + " is held open by a hidden layer '" + held2.name + "' (" + held2.id + "): delete it, and the empty group goes with it" } : {},
       restore(_allowed, ours, pass = newRestorePass()) {
         made2 = ours;
-        w.decide(pass, [["place", "width"], ["place", "height"], ["place", "x"], ["place", "y"], ...props.map((k) => ["place", k])]);
+        w.decide(pass, [...["width", "height", "x", "y"].filter((k) => !(pass.ours && pass.ours(node, k))).map((k) => ["place", k]), ...props.map((k) => ["place", k])]);
+        const orders = [];
+        const ordered = (p) => {
+          const said2 = pass.kept.get(p) || /* @__PURE__ */ new Set();
+          if (!said2.has("layer order")) orders.push(keptSentence(label6(p), ["layer order"]));
+          pass.kept.set(p, said2.add("layer order"));
+        };
+        if (passed && !w.kept("place")) ordered(parent);
         if (!w.kept("place")) {
+          if (from.removed && !last4) throw new Error("the group " + group + " is gone: its other layers were taken out of it meanwhile, and Figma removes an empty group");
           if (from.removed && !held2) throw new Error("the group " + group + " it was the last layer of is gone: Figma removes an empty group, and would not take a hidden layer to hold this one open");
-          const others = from.children.filter((c) => c !== node), next = under3.filter((c) => others.indexOf(c) >= 0)[0];
-          putAt(from, node, next ? others.indexOf(next) + 1 : 0);
+          const now = from.children, was = new Set(behind), stay = unmoved(behind, now, from === parent ? node : null);
+          const others = now.filter((c) => c !== node);
+          const spot = (c) => {
+            if (stay.has(c)) return c;
+            let p = c.removed || c.parent === from ? null : c.parent;
+            while (p && p.parent !== from) p = p.parent;
+            return p && isGroup(p) && !was.has(p) && p !== node ? p : null;
+          };
+          const first2 = (list) => {
+            for (const c of list) {
+              const s = spot(c);
+              if (s) return s;
+            }
+            return null;
+          }, next = first2(under3), above = first2(over);
+          if (now.filter((c) => was.has(c)).length > stay.size) ordered(from);
+          putAt(from, node, next ? others.indexOf(next) + 1 : above ? others.indexOf(above) : 0);
           letGo2();
           const back = (k) => {
             const v = fieldTo(w, k);
@@ -16174,7 +16225,7 @@
           if (!inFlow(node) && node.y !== y) node.y = y;
         } else letGo2();
         const parts = w.finish(pass);
-        return parts.length ? keptSentence(label6(node), parts) : void 0;
+        return joined([...parts.length ? [keptSentence(label6(node), parts)] : [], ...orders]);
       }
     };
   }

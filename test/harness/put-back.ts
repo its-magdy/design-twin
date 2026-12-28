@@ -857,6 +857,10 @@ export const cases: Case[] = [{
     const layer = (w: Scene, more: Set_ = {}, into: FakeNode = w.screen): FakeNode => { const { x, ...rest } = { x: 5, ...more }, k = w.layer("FRAME", "K", { size: [20, 20], y: 5, ...rest }, into); k.x = x; return k; };
     const held = (horizontal: string): Set_ => ({ constraints: { horizontal, vertical: "MIN" }, x: 40 });
     const red = { fills: [{ type: "solid", color: "#ff0000" }] }, blue = { fills: [{ type: "solid", color: "#0000ff" }] }, green = [{ type: "SOLID", color: { r: 0, g: 1, b: 0 } }];
+    const into = (f: FakeNode, n: FakeNode, at?: number): void => { if (at === undefined) (f.appendChild as (n: FakeNode) => void)(n); else (f.insertChild as (i: number, n: FakeNode) => void)(at, n); };
+    const other = (w: Scene): FakeNode => w.layer("FRAME", "G", { size: [300, 300] }, w.screen);
+    const row = (w: Scene, names: string): { f: FakeNode; all: FakeNode[]; order: () => string } => { const all = [...names].map((n) => w.layer("FRAME", n, { size: [20, 20] })), f = w.layer("FRAME", "F", {}, w.screen, all); return { f, all, order: () => kids(f).map((n) => n.name).join("") }; };
+    const move = (n: FakeNode, to: FakeNode): Op => ({ op: "move", nodeId: id(n), parentId: id(to) });
     interface Then { ops: Op[]; read: () => unknown; want: unknown; /** named */ on?: FakeNode }
     const cases: ReadonlyArray<readonly [string, (w: Scene) => Then]> = [
       ["a layer they sized, then the batch did", (w) => { const k = layer(w); return { ops: [waits(w, () => { size(k, 60, 20); }), patch(k, { box: { w: 100 } })], read: () => k.width, want: 60, on: k }; }],
@@ -873,6 +877,11 @@ export const cases: Case[] = [{
       ["a layer that filled its row, sized by them once the batch had fixed it", (w) => { const k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [k]); size(row, 300, 90); k.layoutGrow = 1; return { ops: [patch(k, { box: { w: 30 } }), waits(w, () => { size(k, 60, 20); }), patch(k, { opacity: 0.5 })], read: () => [k.width, k.layoutGrow, row.width], want: [60, 0, 300], on: k }; }],
       ["a layer they put above another, once the batch had put one more in that frame", (w) => { const [a, b, c] = ["a", "b", "c"].map((n) => w.layer("FRAME", n)) as [FakeNode, FakeNode, FakeNode], from = w.layer("FRAME", "From", {}, w.screen, [a]), to = w.layer("FRAME", "To", {}, w.screen, [b, c]); return { ops: [{ op: "move", nodeId: id(a), parentId: id(to), index: 1 }, waits(w, () => { (to.insertChild as (i: number, n: FakeNode) => void)(0, c); })], read: () => [kids(from).map((n) => n.name), kids(to).map((n) => n.name)], want: [["a"], ["c", "b"]] }; }],
       ["a component they sized, whose words the batch had changed: its instance is as large", (w) => { const t = text(w, w.screen, { auto: "NONE" }), main = w.layer("COMPONENT", "Main", { layoutMode: "HORIZONTAL", x: 700 }, w.pages.current, [t]), i = (main.createInstance as () => FakeNode)(); (w.screen.appendChild as (n: FakeNode) => void)(i); i.layoutSizingHorizontal = "FIXED"; const follow = (): void => { w.sizeAlone(i, main.width as number, i.height as number); }; follow(); return { ops: [patch(t, { box: { w: 100 } }), waits(w, () => { size(t, 60, 20); follow(); }), patch(t, { opacity: 0.5 })], read: () => [t.width, main.width, i.width], want: [60, 60, 60], on: t }; }],
+      // Among layers they reordered.
+      ["a layer the batch brought to the front, and another then brought there by hand", (w) => { const { f, all, order } = row(w, "abc"); return { ops: [move(all[1] as FakeNode, f), waits(w, () => { into(f, all[0] as FakeNode, 3); })], read: order, want: "bca", on: f }; }],
+      ["…moved out by the batch", (w) => { const { f, all, order } = row(w, "abcd"), g = other(w); return { ops: [move(all[1] as FakeNode, g), waits(w, () => { into(f, all[0] as FakeNode, 3); })], read: order, want: "bcda", on: f }; }],
+      ["…and one sent to the back", (w) => { const { f, all, order } = row(w, "abcd"), g = other(w); return { ops: [move(all[1] as FakeNode, g), waits(w, () => { into(f, all[3] as FakeNode, 0); })], read: order, want: "dabc", on: f }; }],
+      ["a layer sent behind the one the batch had put in its frame: that one is back all the same", (w) => { const { all, order } = row(w, "ab"), g = w.layer("FRAME", "G", {}, w.screen, [w.layer("FRAME", "n")]); return { ops: [{ ...move(all[1] as FakeNode, g), index: 0 }, waits(w, () => { into(g, kids(g)[1] as FakeNode, 0); })], read: () => [order(), kids(g).length], want: ["ab", 1], on: g }; }],
       // Not of the batch's: what follows from it is no failure.
       ["words typed in a row that hugs, of which the batch changed another layer", (w) => { const t = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "ab" }), k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [t, k]); return { ops: [patch(k, { box: { w: 40 } }), waits(w, () => { t.characters = "abcdef"; })], read: () => [k.width, row.width], want: [20, 56] }; }],
       ["…while the batch had the row fixed", (w) => { const t = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "ab" }), k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [t, k]); return { ops: [patch(row, { widthMode: "fixed", box: { w: 300 } }), waits(w, () => { t.characters = "abcdef"; }), patch(k, { opacity: 0.5 })], read: () => [k.width, row.width], want: [20, 56] }; }],
@@ -894,7 +903,7 @@ export const cases: Case[] = [{
       const state = (): unknown => [...w.posted].reverse().find((m) => m.type === "review-state");
       const press = async (action: string): Promise<void> => { await w.send({ type: "review-answer", id: [...w.posted].reverse().find((m) => m.type === "review")?.id, action }); };
       const seen = patch(dot, { opacity: 0.5 }), sized = patch(k, { box: { w: 40 } });
-      const reply = w.api.applyWrites(more ? [sized, seen] : [seen, sized]);
+      const reply: Promise<WriteResult> = w.api.applyWrites(more ? [sized, seen] : [seen, sized]);
       await until(() => w.posted.some((m) => m.type === "review"));
       await press("preview");
       await until(() => isNode(state()) && (state() as FakeNode).state === "previewing");
