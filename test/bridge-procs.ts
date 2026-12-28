@@ -65,7 +65,7 @@ export const frozen = new Set<number>();
 const realPortSaid = (port: number, tell?: (e: Error) => void): { onListenError?: (e: Error) => void } =>
   (tell ? { onListenError: (e) => { e.message += ` [in this suite: really port ${at(port)}]`; tell(e); } } : {});
 /** One "process": a holder with the real factory and socket. `socketMs`: how long after its port its socket comes up; `socketAfter`: what that waits for. */
-export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; socketAfter?: Promise<unknown>; settings?: Partial<BridgeSettings>; settleMs?: number; shareWaitMs?: number; firstConnId?: number } = {}): Proc {
+export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; socketAfter?: Promise<unknown>; settings?: Partial<BridgeSettings>; settleMs?: number; shareWaitMs?: number; firstConnId?: number; tokenRecheckMs?: number } = {}): Proc {
   const logs: string[] = [];
   const answers: string[] = [];
   const base = settingsAt(port);
@@ -90,6 +90,7 @@ export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; so
     },
     portHolder: (p, ms) => portHolder(at(p), ms),
     ...(o.shareWaitMs !== undefined ? { shareWaitMs: o.shareWaitMs } : {}),
+    ...(o.tokenRecheckMs !== undefined ? { tokenRecheckMs: o.tokenRecheckMs } : {}),
     log: (m) => logs.push(m),
   });
   all.push(h);

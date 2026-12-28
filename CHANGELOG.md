@@ -700,7 +700,9 @@ list of merged PRs.
     command waits for the open files to reconnect instead of reporting that nothing is connected. A `figma_write` that was
     running is not sent again, and its error says to look at the file first.
   - `dtwin serve` with a connection already up exits 0 and says that there is nothing to start. It was an error before.
-  - `dtwin stop` leaves a running `dtwin` command alone, and names a connection on another port.
+  - `dtwin stop` leaves a running `dtwin` command alone, and names a connection on another port. For a connection that an
+    MCP session holds it no longer says "daemon stopped": it says that the session connects again when it needs to. It
+    also says when a change to a file, or a read, was still running and was cut off.
   - A terminal and an MCP server with different `TMPDIR` or `XDG_RUNTIME_DIR` values find each other when both use the
     saved token.
 - With two connections on two ports (`FIGMA_BRIDGE_PORT`), every open file is found from every command and session that
@@ -709,8 +711,8 @@ list of merged PRs.
   - A command goes to the file it was meant for or is refused, also when a connection ends, is replaced or stops answering.
     While a file may be open that the list cannot show, a command that does not name its file is refused, and the message
     and the listing say why. Opening the plugin again is enough to go on, unless two files have the same name or the
-    session had been idle for more than 5 seconds when it found the connection gone. Then use the id from the listing, or
-    wait 3 minutes 10 seconds.
+    session could not check the connection in the last 5 seconds before it ended (it was suspended, the connection did
+    not answer, or an older dtwin held it). Then use the id from the listing, or wait 3 minutes 10 seconds.
   - One case is not noticed: a different file with the same name as the missing one, whose plugin is opened while that one
     is missing or in the 5 seconds before, is taken for it. With files that share a name, use the id or the fileKey.
   - The ids in a listing (`c482136001`, before `c1`) are new for every connection, so an old one is refused and never

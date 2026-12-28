@@ -22,8 +22,9 @@ import { LOST_FILE_MS } from "./timeouts.ts";
 export interface Lost { port: number; row: ClientRow | null; at: number; fresh: boolean }
 
 /** How long before a bridge is found gone the last look at it may lie for a name to tell which file is back (back() below).
- *  A process that holds a bridge looks every 2 s (TOKEN_RECHECK_MS): one look may be late. One that only uses a bridge
- *  looks when it is asked something, which can be hours apart, and another file with the name can be opened in between. */
+ *  A process that holds a bridge, and a session that uses one, look every 2 s (TOKEN_RECHECK_MS): one look may be late.
+ *  When there was no answer for longer (the session or the bridge was suspended, or the bridge is an older version, which
+ *  is not looked at: bridge-holder.ts watch), another file with the name can have been opened in between. */
 export const LOOKED_MS = 5000;
 
 // How many connection ids are remembered: far more than one conversation lists.
@@ -84,6 +85,7 @@ export function bridgeMemory(clock: Clock, lostMs = LOST_FILE_MS) {
    *  `asked`: when it was asked (this memory's clock). The answer may be used seconds later, and says nothing of those. */
   function saw(port: number, run: string, pid: number | null, rows: readonly ClientRow[], asked = clock.now()): void {
     const was = last.get(port);
+    if (was && asked < was.asked) return; // a later question has been answered already
     if (was && was.run !== run) gone(port, was);
     last.set(port, { run, pid, rows, asked });
     meet(rows);
@@ -94,9 +96,10 @@ export function bridgeMemory(clock: Clock, lostMs = LOST_FILE_MS) {
     ids.set(r.connId, r);
     if (ids.size > MAX_IDS) for (const oldest of ids.keys()) { ids.delete(oldest); break; }
   }
-  /** Nothing answers on `port` any more. `unknown`: something was there whose files were never known. */
-  function ended(port: number, unknown = false): void {
+  /** Nothing answers on `port` any more. `unknown`: something was there whose files were never known. `asked` as in saw(). */
+  function ended(port: number, unknown = false, asked = clock.now()): void {
     const was = last.get(port);
+    if (was && asked < was.asked) return;
     if (was) gone(port, was);
     else if (unknown) lost.push({ port, row: null, at: clock.now(), fresh: false });
     last.delete(port);

@@ -249,6 +249,11 @@ part("ending", async () => {
     await a.route.listClients();
     b.h.clientLeft("stdin closed");
     check(`a listing from the other bridge does not keep a session's bridge up after its client left (${b.logs.at(-1)})`, b.h.held().kind === "none");
+    await daemonSide(settingsAt(8787)).status(); // a use of it by another process, so it goes on serving
+    const live = daemonSide(settingsAt(8787));
+    a.h.clientLeft("stdin closed");
+    const stopped = await live.stop();
+    check("stopping the bridge of a session whose client has gone says that it does not come back", stopped !== false && stopped.holder === "session" && stopped.clientGone === true && stopped.running === undefined && a.h.held().kind === "none");
     const c = proc("one-shot", 8789);
     await c.h.upstream();
     await shared(c);
@@ -305,6 +310,20 @@ part("processes", async () => {
     check("dtwin serve with a session's bridge up: exit 0, saying there is nothing to start", serve.status === 0 && /Nothing to start/.test(serve.stderr) && /MCP session/.test(serve.stderr));
     const stop = await dtwin(["stop"], { cwd, env: env(8789), timeoutMs: 40_000 });
     check("dtwin stop on a port with no bridge names the ones that are up", /no daemon is running on port 8789/.test(stop.stderr) && /FIGMA_BRIDGE_PORT=8787 dtwin stop/.test(stop.stderr) && /FIGMA_BRIDGE_PORT=8788 dtwin stop/.test(stop.stderr));
+    // The session's bridge, with a change of its own running and a read by a command.
+    const slow = fakePlugin(boundIn(owner.stderr()), { token: TOKEN, hello: { instanceId: "i-Slow", file: "Slow", pluginVersion: BRIDGE_VERSION }, on: { write: () => HANG, listPages: () => HANG } });
+    plugins.push(slow);
+    await slow.opened;
+    const change = owner.call("figma_write", { client: "Slow", ops: [{ op: "setText", nodeId: "1:2", text: "x" }] }, 30_000);
+    const read = dtwin(["list", "pages", "--client", "Slow"], { cwd, env: env(8787), timeoutMs: 40_000 });
+    check("(a change and a read are running)", await until(() => slow.commands("write").length === 1 && slow.commands("listPages").length === 1, 20_000));
+    const ended = await dtwin(["stop"], { cwd, env: env(8787), timeoutMs: 40_000 });
+    check(`dtwin stop on a session's bridge: says whose it was, and that it comes back (${ended.stderr.trim()})`, ended.status === 0 && /closed the bridge that an MCP session was holding\. That session connects again when it needs to/.test(ended.stderr) && !/daemon stopped/.test(ended.stderr));
+    check("…and that a change and a read were cut off", /A change to a Figma file was still running and was cut off.*look at the file/.test(ended.stderr) && /A read of a Figma file was still running/.test(ended.stderr));
+    check("…the change is told so too, and not sent again", /look at the file before you send it again/.test((await change)?.text ?? "") && slow.commands("write").length === 1 && slow.cancels.length === 2);
+    check("…and the session does connect again", /Beta/.test((await owner.call("figma_list_clients", {}, 20_000))?.text ?? ""));
+    slow.stop();
+    await read;
     owner.kill("SIGKILL");
     await owner.done;
     const call = second.call("figma_list_clients", {}, 20_000);

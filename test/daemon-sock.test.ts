@@ -209,7 +209,7 @@ const A = (port: number, p: Place = {}): daemon.DaemonAddress => daemon.daemonAd
     (await daemon.stop(A(SQUAT_PORT, P))) === false && leaked.every((x) => x === "<proof refused>"));
   await new Promise<void>((r) => squatter.close(() => r()));
 
-  check("stop() with the token stops the daemon", (await daemon.stop(A(PORT, P))) === true && closed === 1);
+  check("stop() with the token stops the daemon", (await daemon.stop(A(PORT, P))) !== false && closed === 1);
   check("…after which no daemon is found", (await daemon.connect(A(PORT, P))) === null);
 }
 

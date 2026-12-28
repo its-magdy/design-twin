@@ -36,8 +36,9 @@ import { isConnId, connectionFor } from "./route.ts";
 import type { UpstreamRequest } from "./route.ts";
 // The command/reply contract shared with the plugin: `request()` is typed per command from it, and
 // every reply is checked against it once, at the point it enters this process (see the message handler).
-import { replyShapeError } from "./commands.ts";
+import { repeatable, replyShapeError } from "./commands.ts";
 import type { Cmd, Commands } from "./commands.ts";
+import type { Running } from "./served-session.ts";
 
 // Version reporting lives in staleness.ts so the CLI's pure helpers and doctor.ts can use it without
 // loading this module; callers import it from there.
@@ -731,6 +732,8 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   // below feed it what each socket says, request() opens an entry as it sends, and a request given up on is cancelled
   // on its own socket.
   const pending = createPendingRequests<ClientEntry, ProgressTick>({ clock: opts.clock ?? systemClock, sendCancel: cancelOnWire });
+  // How many of those there are now (running(), below).
+  const unanswered: Running = { changes: 0, reads: 0 };
   // Request ids are `r<nonce>-<seq>`, the nonce minted once per bridge. A bare per-process counter
   // restarted at r1 in every bridge, so a plugin still finishing a run for a bridge that has since
   // gone (a one-shot CLI that stalled out and exited) posted ITS r1 to whatever socket was current —
@@ -1223,6 +1226,10 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
         error: () => stalled(cmd, args, stallMs),
       } : undefined,
     });
+    const kind = repeatable(cmd) ? "reads" : "changes";
+    unanswered[kind]++;
+    const answered = (): void => { unanswered[kind]--; };
+    void settled.then(answered, answered);
     // Not pending right after open only when its signal was already aborted (open refused it): then nothing is sent.
     // A send that throws (args that do not serialise) rejects the request as the throw, as it always did.
     if (pending.has(id)) {
@@ -1289,6 +1296,8 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
 
   return {
     request, isConnected, awaitClient, settleLeft: registry.settleLeft, backLeft: registry.backLeft, run: String(firstConnId), connectionInfo, listClients, resolveClient, oldPlugin: registry.oldPlugin, close, port, listening, boundPort,
+    /** the commands sent to a plugin and not answered yet, whoever asked */
+    running: (): Running => ({ ...unanswered }),
     /** the failed-handshake record, and the fingerprint of the token this bridge checks against (doctor reads both) */
     authStats: () => authStatsFor(token),
     /** test seam: one heartbeat round, run by hand — with `heartbeatMs: 0` it is the only one. */

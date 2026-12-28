@@ -117,7 +117,7 @@ export interface Listing { clients: ClientRow[]; notes: string[]; sure: boolean 
 
 /** What the own adapter and servedBridge use of a bridge this process holds (server-core's createBridge result) —
  *  the narrow face the bridge holder hands them, and what a suite's fake bridge implements. */
-export type HeldBridge = Pick<Bridge, "port" | "isConnected" | "request" | "awaitClient" | "connectionInfo" | "listClients" | "close"> & Partial<Pick<Bridge, "settleLeft" | "backLeft" | "run" | "oldPlugin">>;
+export type HeldBridge = Pick<Bridge, "port" | "isConnected" | "request" | "awaitClient" | "connectionInfo" | "listClients" | "close"> & Partial<Pick<Bridge, "settleLeft" | "backLeft" | "run" | "oldPlugin" | "running">>;
 
 /** A held bridge as it is now. */
 export const viewOf = (bridge: HeldBridge): BridgeView => ({
@@ -189,6 +189,7 @@ export function servedBridge(bridge: HeldBridge, close: () => void = () => bridg
     listClients: () => bridge.listClients(),
     connectionInfo: () => bridge.connectionInfo(),
     view: () => viewOf(bridge),
+    ...ifDefined("running", bridge.running),
   };
 }
 

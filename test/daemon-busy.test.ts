@@ -55,7 +55,7 @@ for (const auth of win ? [true] : [false, true]) {
   await block(c, BLOCK_MS);
   const e = await caught(daemon.stop(p.at, 300));
   check(`${how}: stop() that ran out of time says so — never "none running"`, e instanceof daemon.SilentHolderError && /did not answer within 0\.3s.*Nothing was stopped/.test(e.message));
-  check("…the daemon it gave up on is still running, and stop() stops it", c.exit() === null && await daemon.stop(p.at));
+  check("…the daemon it gave up on is still running, and stop() stops it", c.exit() === null && await daemon.stop(p.at) !== false);
   const end = await Promise.race([c.done, new Promise<null>((r) => setTimeout(r, 5000, null))]);
   check("…for real: its process ends", end !== null);
   c.kill();

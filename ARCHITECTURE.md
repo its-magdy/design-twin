@@ -100,8 +100,11 @@ one that names no file is refused when there are several, and the settle counts 
 - `bridge/src/bridge-memory.ts` keeps what a process has seen of each bridge. The files of one that ended count as
   missing until the same plugin instance is back, or for `LOST_FILE_MS`. A plugin that was opened again is a new instance:
   it counts as the lost file when it is the only new window, and that the only lost file, with the name, and this process
-  looked at the bridge within the 5 seconds before it found it gone (`LOOKED_MS`; a holder looks every 2 s). After a
-  longer time another file with the name may have been opened unseen, so the lost one stays in doubt. The limit that is
+  looked at the bridge within the 5 seconds before it found it gone (`LOOKED_MS`). A process that holds a bridge and a
+  session that uses one look at every bridge each 2 s, idle or not (`bridge-holder.ts` `watch`); a look counts as no use
+  of a bridge, and an older one, which would count it, is not looked at again once it is known. Without an answer for
+  longer (the session or the bridge was suspended, or the bridge is an older one) another file with the name may have
+  been opened unseen, so the lost one stays in doubt. The limit that is
   left: another file with that name, first seen after that last look and before the lost window is back, is taken for it.
   An id whose connection ended is followed to the same plugin instance and to nothing else.
 - While a file is missing, or a bridge is silent or too old to prove its token, a request that could mean one of those

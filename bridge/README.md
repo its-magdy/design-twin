@@ -743,8 +743,10 @@ missing file could have too, is refused in these cases:
   is refused until the file is back, or for 3 minutes 10 seconds: a plugin window that has been hidden for 5 minutes gets
   one timer a minute, so it needs up to 3 minutes for the three ports. A plugin that was closed and opened again counts as
   that file when its name can mean only one: one missing file and one new window have it, and this command or session
-  looked at that bridge within the 5 seconds before it found it gone. A session that was idle for longer cannot know
-  what was opened in between, so it refuses the name for those 3 minutes 10 seconds; the connId works at once. One case
+  looked at that bridge within the 5 seconds before it found it gone. An MCP session looks at every bridge each 2 seconds,
+  also when it is idle, and that keeps no bridge open. When it could not look (it was suspended, the bridge did not
+  answer, or it is an older version, which would count each look as use), it cannot know what was opened in between, so it
+  refuses the name for those 3 minutes 10 seconds; the connId works at once. One case
   cannot be told apart: while a file is missing, a different file with the same name whose plugin is opened then
   (or was, in those last seconds) is taken for it. With files that share a name, use the connId or fileKey.
 - Another bridge has files and is an older version that cannot show which token it uses (see "Two bridges" below). One that
@@ -1091,6 +1093,9 @@ Behaviour worth knowing:
   name the socket, and other commands go on without a daemon.
 - `--serve` while a bridge is already up (another `--serve`, or an MCP session) does not steal it: it says that there is
   nothing to start, and exits 0. While another `dtwin` command holds the bridge, `--serve` waits for it to end.
+- `--stop` on a bridge that an MCP session holds closes it, and says so. The session connects again when it needs to; to
+  keep the port free, end the session. What was running through the stopped bridge is cut off, and `--stop` says that too.
+  A read is sent again on the next bridge. A change to a file is not: it may have been applied, so look at the file first.
 - `--stop` does not end a `dtwin` command that is running. It says which command holds the port. On a port with no daemon
   it names the bridges on the other two.
 - **Idle shutdown after 120 min** (`FIGMA_DAEMON_IDLE_MIN`, `0` disables). A daemon outlives the

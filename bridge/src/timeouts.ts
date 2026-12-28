@@ -63,7 +63,8 @@ export const SHARE_POLL_MS = 100;
 
 // How often a process that holds the bridge checks that its token is still the saved one (bridge-holder.ts): after a
 // `dtwin token rotate` / `forget` that could not reach it over the daemon socket, plugins let in with the old token
-// stay connected for at most this long. One small file read per tick.
+// stay connected for at most this long. One small file read per tick. The bridges are looked at as often (bridge-holder.ts
+// watch): one short local connection for each that is up.
 export const TOKEN_RECHECK_MS = 2000;
 
 // How often an open plugin window redials a bridge it has lost or not found yet: figma-plugin ui.template.html

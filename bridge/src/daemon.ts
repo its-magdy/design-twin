@@ -38,14 +38,14 @@ import type { ClientRow, ProgressTick } from "./server-core.ts";
 import type { Sent } from "./route.ts";
 import { exitFlushed } from "./stdio.ts";
 import { CONTROL, createServedSession } from "./served-session.ts";
-import type { About, BridgeGone, DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonReply, DaemonStatus } from "./served-session.ts";
+import type { About, BridgeGone, DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonReply, DaemonStatus, Running, Stopped } from "./served-session.ts";
 import type { Clock } from "./clock.ts";
 
 // ---- the daemon socket protocol (newline-delimited JSON, one request -> one reply per connection). The frames, how a
 // request frame is checked and what the daemon answers are the served session's (served-session.ts), which reads them;
 // this module is the socket around it (serve) and the client end (request / connect / stop / status).
 export { daemonRequestError, isDaemonRequest } from "./served-session.ts";
-export type { DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonRequest, DaemonStatus } from "./served-session.ts";
+export type { DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonRequest, DaemonStatus, Stopped } from "./served-session.ts";
 
 /** A client row as relayed over the socket: the one field routing needs (`connId`) is checked, the rest
  *  is read as the bridge's own describe() wrote it. */
@@ -337,9 +337,9 @@ export function sockProblem(a: DaemonAddress): string | null {
 // the one-shot path then runs exactly as it does without a daemon — and say so ONCE per process, on
 // stderr (stdout is the MCP server's protocol channel, and a CLI's data). No token is no daemon, silently.
 let refusalWarned = false;
-function lookup(a: DaemonAddress): ReachableAddress | null {
+function lookup(a: DaemonAddress, quiet = false): ReachableAddress | null {
   const warn = (why: string): null => {
-    if (!refusalWarned) {
+    if (!refusalWarned && !quiet) {
       refusalWarned = true;
       console.error("[dtwin] " + why + " Going on without a daemon.");
     }
@@ -911,25 +911,30 @@ export async function connect(at: DaemonAddress, waitMs = ANSWER_WAIT_MS, look =
 }
 
 // Stops what holds `sock` if it is a live daemon: it must answer a __ping before a __shutdown is sent, so nothing else
-// is ever told to stop. False when no daemon is there; a throw when that cannot be told (SilentHolderError).
-async function shutDown(sock: string, auth: IpcAuth | null, waitMs: number): Promise<boolean> {
+// is ever told to stop. What it answered; false when no daemon is there; a throw when that cannot be told (SilentHolderError).
+async function shutDown(sock: string, auth: IpcAuth | null, waitMs: number): Promise<Stopped | false> {
   const held = await probePatiently(sock, auth, waitMs);
   if (held === "silent") throw new SilentHolderError(sock, waitMs, "Nothing was stopped.");
   if (held !== "live") return false;
-  await request(sock, { cmd: "__shutdown" }, waitMs, undefined, undefined, auth);
-  return true;
+  const { result: r } = await request(sock, { cmd: "__shutdown" }, waitMs, undefined, undefined, auth);
+  const count = (v: unknown): number => (typeof v === "number" && v > 0 ? v : 0);
+  const running: Running | undefined = isRecord(r) && isRecord(r.running) ? { changes: count(r.running.changes), reads: count(r.running.reads) } : undefined;
+  return {
+    stopped: true, ...ifDefined("running", running),
+    ...(isRecord(r) && (r.holder === "serve" || r.holder === "session") ? { holder: r.holder } : {}), ...(isRecord(r) && r.clientGone === true ? { clientGone: true } : {}),
+  };
 }
 
-/** Stops the live daemon at `at`: true when one was stopped, false when none was running. A refused socket
- *  location throws, and so does a holder that never answered (SilentHolderError): it may be a daemon, still running.
+/** Stops the live daemon at `at`: what it said when one was stopped (what held the bridge, what was cut off), false when
+ *  none was running. A refused socket location throws, and so does a holder that never answered (SilentHolderError): it may be a daemon, still running.
  *  No saved token (a pipe, or a handshake) means no daemon of ours to stop: false. */
-export async function stop(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Promise<boolean> {
+export async function stop(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Promise<Stopped | false> {
   if (!at.ok) {
     if (at.noToken) return false;
     throw new Error(at.why);
   }
   const sock = checkedSock(at, false);
-  return sock !== null && await shutDown(sock, at.auth, waitMs);
+  return sock === null ? false : shutDown(sock, at.auth, waitMs);
 }
 
 /** Stops a live daemon from an earlier build (legacySock); returns its socket, or null when there is
@@ -973,7 +978,7 @@ export async function sameToken(at: DaemonAddress, token: string, waitMs = ANSWE
  *  Throws when something there did not answer in time (SilentHolderError). `timeoutMs`: a wait of the caller's own,
  *  for one that polls — it says nothing on stderr meanwhile. */
 export async function status(at: DaemonAddress, timeoutMs?: number, look = false): Promise<DaemonStatusView | null> {
-  const a = lookup(at);
+  const a = lookup(at, timeoutMs !== undefined);
   if (!a) return null;
   const { held, reply } = await (timeoutMs === undefined ? askPatiently(a.sock, a.auth, "__status", ANSWER_WAIT_MS, look) : ask(a.sock, a.auth, "__status", timeoutMs, look));
   if (held === "silent") throw new SilentHolderError(a.sock, timeoutMs ?? ANSWER_WAIT_MS);

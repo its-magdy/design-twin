@@ -114,7 +114,16 @@ export type BridgeGone = "before" | "during";
 /** What holds the served bridge: a dtwin command, for as long as it runs; `dtwin serve`; an MCP session. */
 export type HolderKind = "one-shot" | "serve" | "session";
 /** What a holder says of itself in `__status`. Not which token it uses: that is only ever proved (`__prove`). */
-export interface About { holder: HolderKind }
+export interface About {
+  holder: HolderKind;
+  /** a session whose MCP client has gone: it only serves others now, and does not open a bridge again */
+  clientGone?: true;
+}
+
+/** Commands a plugin has not answered yet: those that may change a file, and the others (commands.ts repeatable). */
+export interface Running { changes: number; reads: number }
+/** The reply to `__shutdown`: what held the bridge, and what was cut off. An older daemon says only that it stopped. */
+export interface Stopped extends Partial<About> { stopped: true; running?: Running }
 
 /** A progress frame: one plugin tick, relayed while request `id` is in flight (opt-in, see above). */
 export type DaemonProgressFrame = { id?: string; progress: ProgressTick };
@@ -161,6 +170,7 @@ export interface DaemonBridge {
   listClients?: () => ClientRow[];
   connectionInfo?: () => ConnectionInfo;
   view?: () => BridgeView;
+  running?: () => Running;
 }
 
 /** What the session has seen so far — read by a host that has to decide whether OTHER processes use it
@@ -297,7 +307,9 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       }
       // "__shutdown"
       if (o.about?.holder === "one-shot") return write({ ok: false, ...ifDefined("id", msg.id), error: `a dtwin command is using the bridge (pid ${pid}); it closes it when it is done, so there is nothing to stop` });
-      write({ ok: true, ...ifDefined("id", msg.id), result: { stopped: true } });
+      const running = bridge.running?.();
+      const result: Stopped = { stopped: true, ...o.about, ...(running && running.changes + running.reads > 0 ? { running } : {}) };
+      write({ ok: true, ...ifDefined("id", msg.id), result });
       shutdown();
     }
 

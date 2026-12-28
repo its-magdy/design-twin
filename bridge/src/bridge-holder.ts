@@ -17,7 +17,8 @@
 //             process's signals (daemon.ts serve).
 //   session   the MCP server: lives as long as its MCP client. Re-resolves the owner whenever it does not hold the
 //             bridge itself (a daemon it routed through may have gone — that session closed, `dtwin stop`), so it
-//             takes the bridge over when the owner goes. Holding it, it publishes it with no idle window; when the
+//             takes the bridge over when the owner goes. Until then it looks at the bridges every TOKEN_RECHECK_MS, so
+//             that it knows what was on one that ends (watch, below). Holding it, it publishes it with no idle window; when the
 //             client leaves (clientLeft) it releases at once unless OTHER processes have used the socket, and then
 //             keeps serving them with the settings' idle window.
 //
@@ -88,8 +89,8 @@ export interface DaemonSide {
   /** throws when a live daemon (or a foreign holder) already has the socket */
   assertNoDaemon(): Promise<string>;
   serve(bridge: DaemonBridge, o: { idleMs: number; signals: boolean; log: (m: string) => void; about?: About; proofKey?: Buffer }): Promise<ServeHandle>;
-  /** stops the live daemon; false when none is running (daemon.ts stop) */
-  stop(): Promise<boolean>;
+  /** stops the live daemon: what it was and what was cut off; false when none is running (daemon.ts stop) */
+  stop(): Promise<daemon.Stopped | false>;
 }
 
 /** The daemon module, bound to the address `settings` resolve to (settings.ts daemonAddressOf) — resolved here, once —
@@ -143,7 +144,8 @@ export interface HolderDeps {
   daemon: (settings: BridgeSettings, look?: boolean) => DaemonSide;
   /** the front-end's log line (stderr) */
   log: (m: string) => void;
-  /** how often a held bridge's token is checked against the saved one (TOKEN_RECHECK_MS); a suite shortens it */
+  /** how often a held bridge's token is checked against the saved one, and the other bridges are looked at
+   *  (TOKEN_RECHECK_MS); a suite shortens it */
   tokenRecheckMs?: number;
   /** what answers on a held port (port-probe.ts portHolder); a suite passes a fake */
   portHolder?: (port: number, timeoutMs: number) => Promise<PortHolder>;
@@ -223,6 +225,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   let resolving: Promise<Found> | null = null;
   let viaDaemon: string | null = null;
   let gone = false; // session: the client has left
+  const about: About = { holder: lifetime };
   let done = false;
   let settle: (why: string) => void = () => {};
   const released = new Promise<string>((r) => { settle = r; });
@@ -234,6 +237,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   const finish = (why: string): void => {
     if (done) return;
     done = true;
+    clearInterval(looks);
     settle(why);
   };
 
@@ -273,7 +277,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     const close = (): void => {
       if (closed) return;
       closed = true;
-      clearInterval(watch);
+      clearInterval(tick);
       own = null;
       served = null;
       resolving = null;
@@ -286,13 +290,14 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     };
     const mine = { bridge: b, up, close };
     own = mine;
+    silent.delete(settings.port);
     portIsOurs();
-    const watch = setInterval(() => {
-      if (own !== mine) return clearInterval(watch);
+    const tick = setInterval(() => {
+      if (own !== mine) return clearInterval(tick);
       dropIfRevoked();
-      void watchPeers(b);
+      watch(b);
     }, deps.tokenRecheckMs ?? TOKEN_RECHECK_MS);
-    watch.unref();
+    tick.unref();
     return mine;
   }
 
@@ -312,7 +317,6 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   // Publish the held bridge on the daemon socket. `idleMs` 0 for a session while its client is here, and for a one-shot,
   // which nobody has to be told of either.
   function publish(b: OwnBridge, close: () => void, idleMs: number, signals: boolean): Promise<ServeHandle> {
-    const about: About = { holder: lifetime };
     const proofKey = settings.token.ok ? { proofKey: ipcKey(settings.token.resolved.token) } : {};
     const shared = servedBridge(b, close);
     const request = sharing ? guardServed({ primary: ownUpstream(b), port: settings.port, around: () => around(settings.port), memory }) : shared.request;
@@ -340,8 +344,8 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   const sharing = (settings.peers ?? []).length > 0;
   const memory = bridgeMemory(systemClock);
   const peerSide = (port: number): DaemonSide => deps.daemon({ ...settings, port }, true);
-  // The ports whose bridge did not answer when it was last asked.
-  const silent = new Set<number>();
+  // The ports whose bridge did not answer when it was last asked, and whether its files were never known.
+  const silent = new Map<number, boolean>();
   // Which bridge has shown that it uses the token of these settings, or that it does not.
   let proofs: { settings: BridgeSettings; of: Map<string, boolean | null> } = { settings, of: new Map() };
   async function sameTokenAt(d: DaemonSide, port: number, run: string | undefined): Promise<boolean | null> {
@@ -361,14 +365,15 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   async function lookAt(port: number, waitMs?: number): Promise<Beside | Hidden | null> {
     const d = peerSide(port);
     const was = memory.lastOf(port);
-    const quiet = (): Hidden => { silent.add(port); return { port, pid: was?.pid ?? null, why: "silent", rows: was?.rows ?? null }; };
+    const quiet = (): Hidden => { if (!silent.has(port)) silent.set(port, !was); return { port, pid: was?.pid ?? null, why: "silent", rows: was?.rows ?? null }; };
     const asked = systemClock.now();
     const status = await d.status(waitMs ?? (silent.has(port) ? SILENT_ASK_MS : undefined)).catch(() => "silent" as const);
     if (status === "silent") return quiet();
     if (!status) {
       // Refused by a stopped process whose queue is full, as by nobody: its pid tells.
       if ((was || silent.has(port)) && await d.listening() !== "no" && (was?.pid ?? null) !== null && alive(was?.pid ?? 0)) return quiet();
-      memory.ended(port, silent.delete(port));
+      memory.ended(port, silent.get(port) === true, asked);
+      silent.delete(port);
       return null;
     }
     silent.delete(port);
@@ -405,21 +410,33 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     };
   }
 
-  // While a bridge is held, what is on the others is looked at now and then, and what is on this one: when one ends, its
-  // files are known (bridge-memory.ts), and for how long they have been on their way. An older bridge counts every question
-  // as use, and would stay up for ever: once known, it is only connected to.
-  let watching = false;
-  async function watchPeers(b: OwnBridge): Promise<void> {
-    if (!sharing || watching) return;
-    watching = true;
-    try {
+  // Every TOKEN_RECHECK_MS a process that holds a bridge looks at the others and at its own, and a session that holds none
+  // at all of them: when one ends, its files are known, for how long they have been on their way, and that nothing opened
+  // in between was missed (bridge-memory.ts LOOKED_MS). A look counts as no use of a bridge (served-session.ts) and says
+  // nothing on stderr. An older bridge counts every question as use, and would stay up for ever: once known, it is only
+  // connected to. One look at a time for each port, so that a bridge that does not answer holds up no look at another.
+  const looking = new Set<number>();
+  function watch(b: OwnBridge | null): void {
+    if (!sharing) return;
+    if (b) {
       const v = viewOf(b);
       memory.saw(settings.port, runOf(v), process.pid, v.clients);
-      await Promise.all((settings.peers ?? []).map(async (port) => {
-        const old = !silent.has(port) && memory.lastOf(port)?.run.startsWith("pid ");
-        if (!old || await peerSide(port).listening() !== "yes") await lookAt(port, WATCH_ASK_MS);
-      }));
-    } finally { watching = false; }
+    }
+    for (const port of [...(b ? [] : [settings.port]), ...(settings.peers ?? [])]) if (!looking.has(port)) void watchPort(port);
+  }
+  async function watchPort(port: number): Promise<void> {
+    looking.add(port);
+    try {
+      const old = memory.lastOf(port)?.run.startsWith("pid ");
+      if (!old || await peerSide(port).listening() !== "yes") await lookAt(port, WATCH_ASK_MS);
+    } finally { looking.delete(port); }
+  }
+  // A session's looks while it holds no bridge (hold() has its own), from its first call until it ends.
+  let looks: ReturnType<typeof setInterval> | undefined;
+  function startLooks(): void {
+    if (looks !== undefined || lifetime !== "session" || !sharing || done) return;
+    looks = setInterval(() => { if (!own) watch(null); }, deps.tokenRecheckMs ?? TOKEN_RECHECK_MS);
+    looks.unref();
   }
 
   // ---- finding the bridge
@@ -627,6 +644,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     log(ms
       ? `the MCP client went away (${how}); ${used} — still serving it, shutting down after ${humanMs(ms)} without one (FIGMA_DAEMON_IDLE_MIN)`
       : `the MCP client went away (${how}); ${used} — still serving it, and it never shuts down on its own (${idleOffWhy(settings.idleRaw)}) — stop it with dtwin stop`);
+    about.clientGone = true;
     // Its shutdown closes the bridge through hold()'s close, which releases.
     s.idleOut(ms);
   }
@@ -634,6 +652,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   return {
     upstream() {
       if (lifetime === "session" && !done) dropIfRevoked();
+      startLooks();
       return find().then(steadyOf);
     },
     clientLeft,

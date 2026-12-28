@@ -189,6 +189,25 @@ console.log("\nsession:");
   const err2 = await errOf(h.upstream());
   check("…and the next call tries again (a failure is not remembered)", err2 !== null && b.made.length === 2);
 }
+// A session that holds no bridge looks at all of them, one look at a time for each port.
+{
+  const asked = new Map<number, number>();
+  const d = daemonSide({ live: true });
+  const h = bridgeHolder("session", {
+    settings: { ...SETTINGS, peers: [8788] }, createBridge: bridges().factory, log: () => {}, tokenRecheckMs: 10,
+    daemon: (s) => ({ ...d.side, status: () => { asked.set(s.port, (asked.get(s.port) ?? 0) + 1); return s.port === 8788 ? new Promise(() => { /* never answers */ }) : Promise.resolve(null); } }),
+  });
+  await sleep(50);
+  check("a session looks at no bridge before its first call", asked.size === 0);
+  await h.upstream();
+  await sleep(200);
+  const n = asked.get(8787) ?? 0;
+  check(`…then at each, again and again; a bridge that does not answer gets one look at a time and holds up no other (${n}, ${asked.get(8788)})`, n > 3 && asked.get(8788) === 1);
+  h.release();
+  const at = asked.get(8787);
+  await sleep(100);
+  check("…and at none once it is released", asked.get(8787) === at);
+}
 // Two sessions starting together (#290): the other one has the port, its socket comes up a moment later.
 {
   const c = collided("websocket", (d) => { d.setLive(true); });

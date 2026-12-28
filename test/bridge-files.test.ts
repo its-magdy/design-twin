@@ -8,7 +8,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { check } from "./assert.ts";
 import { at, BASE, errOf, fileOf, files, fresh, frozen, freePort, open, plugins, posix, proc, shared, TOKEN, until, win, type Proc } from "./bridge-procs.ts";
-import { bridgeEnv, DTWIN, dtwin, startChild } from "./children.ts";
+import { bridgeEnv, DTWIN, dtwin, startChild, startMcp, type McpChild } from "./children.ts";
 import { HANG, fakePlugin, type FakePlugin } from "./fake-plugin.ts";
 import { clientRow, malformed } from "./fixtures.ts";
 import { fakeClock } from "./fake-clock.ts";
@@ -256,6 +256,15 @@ part("opened again", async () => {
       slow.m.ended(8788);
       check("…a look counts from when it was asked for, not from when its answer was used", slow.m.missing([again]).length === 1);
     }
+    {
+      // Two looks at once: the one that was asked first is answered last, and says what was.
+      const clock = fakeClock(), m = bridgeMemory(clock);
+      clock.advance(100);
+      m.saw(8788, "2", 1, [again], 100);
+      m.saw(8788, "1", 1, [one], 50);
+      m.ended(8788, false, 50);
+      check("an answer to an earlier question does not undo a later one", m.lastOf(8788)?.run === "2" && m.missing([]).length === 0);
+    }
     const nameless = row("c2", null, null, 990);
     check("a window lost before it said its file: missing until a newer window has said its own", lost(nameless).missing([]).length === 1 && lost(nameless).missing([row("c9", null, null, 2000)]).length === 1 && lost(nameless).missing([again]).length === 0);
     check("…not when the file beside it comes back", lost(one, nameless).missing([row("c9", "Beta", "i-1", 2000)]).length === 1);
@@ -275,26 +284,190 @@ part("opened again", async () => {
   }
 });
 
+/** Another window on a file named `name`: a plugin that was opened again, or a second file with that name. */
+const another = (port: number, name: string, instanceId: string): FakePlugin => {
+  const p = fakePlugin(at(port), { token: TOKEN, hello: { instanceId, file: name, pluginVersion: BRIDGE_VERSION }, on: { write: () => { landed.push(instanceId); return wrote; } } });
+  plugins.push(p);
+  return p;
+};
+
 part("idle", async () => {
   console.log("\na file whose plugin was opened again, after an idle time:");
-  {
-    // A session that was idle: a second file with the name was opened after its last look, and is the one that connects.
+  /** A session with Alpha on its bridge, and one that shares it, asked once. */
+  const idle = async (): Promise<{ a: Proc; b: Proc; first: FakePlugin }> => {
     await start();
     const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8787, { settleMs: 0 });
     await a.h.upstream(); await shared(a);
     const first = file(8787, "Alpha");
     await first.opened;
     await files(b);
-    await sleep(LOOKED_MS + 300);
-    const second = (): FakePlugin => { const p = fakePlugin(at(8787), { token: TOKEN, hello: { instanceId: "i-second", file: "Alpha", pluginVersion: BRIDGE_VERSION }, on: { write: () => { landed.push("second Alpha"); return wrote; } } }); plugins.push(p); return p; };
-    await second().opened;
+    return { a, b, first };
+  };
+  {
+    const { a, b, first } = await idle();
+    const said = b.logs.length;
+    await sleep(LOOKED_MS + 1000);
     a.h.release(); first.stop();
     await b.h.upstream();
-    await second().opened;
+    await another(8787, "Alpha", "i-again").opened;
+    const err = await write(b, "Alpha");
+    check(`a session that only uses the bridge and was idle: the plugin opened again is reached by its name (${err.split("\n")[0]})`, err === "" && landed.join() === "i-again");
+    check("…also without a name, and nothing is said to be missing", await write(b) === "" && (await b.route.listing()).sure);
+    check("…the looks it took in between write no log line", b.logs.slice(said).every((l) => !/not answer|waiting|looking/.test(l)));
+  }
+  {
+    // A second file with the name was opened while the session was idle, and is the one that connects.
+    const { a, b, first } = await idle();
+    await another(8787, "Alpha", "i-second").opened;
+    const n = b.sees(8787, "Alpha");
+    check("(the idle session has looked since)", await until(() => b.sees(8787, "Alpha") >= n + 4, 15_000));
+    a.h.release(); first.stop();
+    await b.h.upstream();
+    await another(8787, "Alpha", "i-second").opened;
     const err = await write(b, "Alpha"), bare = await write(b);
     check("after an idle time, another file with the lost one's name does not get its change", landed.length === 0 && /not certain/.test(err) && /same name/.test(err) && /give its connId/.test(err) && /not certain/.test(bare));
-    check("…its connId works at once", await write(b, await idOf(b, "Alpha")) === "" && landed.join() === "second Alpha");
+    check("…its connId works at once", await write(b, await idOf(b, "Alpha")) === "" && landed.join() === "i-second");
   }
+  {
+    // The bridge took the session's looks and answered none of them in the last seconds.
+    const { a, b, first } = await idle();
+    frozen.add(8787);
+    await sleep(LOOKED_MS + 300);
+    await another(8787, "Alpha", "i-second").opened;
+    frozen.delete(8787);
+    a.h.release(); first.stop();
+    await b.h.upstream();
+    await another(8787, "Alpha", "i-second").opened;
+    check("a session whose looks had no answer: the name stays in doubt", /not certain/.test(await write(b, "Alpha")) && landed.length === 0);
+  }
+});
+
+part("looks", async () => {
+  console.log("\nwhat a session's looks cost the bridges it uses:");
+  const quick = { settleMs: 0, tokenRecheckMs: 100 };
+  {
+    await start();
+    const a = proc("session", 8787, { ...quick, settings: { idleMs: 1500 } }), b = proc("session", 8787, quick);
+    await a.h.upstream(); await shared(a);
+    await file(8787, "Alpha").opened;
+    await files(b);
+    a.h.clientLeft("stdin closed");
+    check("(the bridge serves on: another session used it)", a.h.held().kind === "own");
+    const n = b.sees(8787, "Alpha"), t0 = performance.now();
+    check("a bridge whose session has gone still ends when idle, looked at the whole time", await until(() => a.h.held().kind === "none", 10_000) && performance.now() - t0 >= 1000 && b.sees(8787, "Alpha") > n + 3);
+    await sleep(400);
+    check("…and the session that looked opens none by itself", b.h.held().kind !== "own");
+  }
+  {
+    await start();
+    const a = proc("session", 8788, quick), b = proc("session", 8789, quick);
+    await a.h.upstream(); await shared(a);
+    await b.h.upstream();
+    await file(8788, "Alpha").opened;
+    const c = proc("session", 8787, quick);
+    await files(c); // it uses a bridge on another port
+    const n = c.sees(8788, "Alpha");
+    check("a session that uses a bridge on another port looks at that one", c.h.held().kind === "daemon" && await until(() => c.sees(8788, "Alpha") > n + 2));
+    c.h.release();
+    await sleep(200);
+    const after = c.sees(8788, "Alpha");
+    await sleep(500);
+    check("…and stops when it ends", c.sees(8788, "Alpha") === after);
+    b.h.release();
+    const one = proc("one-shot", 8788, quick);
+    await files(one);
+    const asked = one.sees(8788, "Alpha");
+    await sleep(500);
+    check("a command does not look by itself", one.sees(8788, "Alpha") === asked);
+  }
+  {
+    // What 0.3.x answers: no run. It counts every question as use.
+    await start();
+    const old = createBridge(settingsAt(8787), { bindPort: at(8787), settleMs: 0, firstConnId: 1 });
+    const { request, isConnected, close } = servedBridge(old);
+    const h = await daemonSide(settingsAt(8787)).serve({ port: 8787, request, isConnected, close, listClients: () => old.listClients(), connectionInfo: () => old.connectionInfo() }, { idleMs: 0, signals: false, log: () => {} });
+    await file(8787, "Alpha").opened;
+    const b = proc("session", 8787, quick);
+    await files(b);
+    await sleep(150); // a look that was under way
+    const n = b.sees(8787, "Alpha");
+    await sleep(600);
+    check("an older bridge, which counts every look as use, is not looked at", n > 0 && b.sees(8787, "Alpha") === n);
+    h.shutdown();
+    await sleep(300);
+    const next = proc("session", 8787, quick);
+    await next.h.upstream(); await shared(next);
+    await file(8787, "Alpha").opened;
+    check("…until it has ended: the next one is", await until(() => b.sees(8787, "Alpha") > n));
+  }
+});
+
+// Two MCP sessions as processes, one bridge between them; `second` shares it and is idle when `owner` is killed.
+async function sessions(): Promise<{ owner: McpChild; second: McpChild; dial: (from: McpChild, file: string, instanceId: string) => FakePlugin; list: (client: string) => Promise<string>; bound: () => Promise<boolean>; got: string[]; end: () => Promise<void> }> {
+  await start();
+  const cwd = path.join(BASE, "mcp");
+  fs.mkdirSync(cwd, { recursive: true });
+  const env = bridgeEnv({ port: 8787, token: TOKEN, set: { DT_TEST_EPHEMERAL_PORT: "1" } });
+  const init = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } };
+  const got: string[] = [];
+  const portOf = (m: McpChild): number => Number([...m.stderr().matchAll(/DT_TEST_EPHEMERAL_PORT: \d+ -> (\d+)/g)].at(-1)?.[1] ?? 0);
+  const dial = (from: McpChild, name: string, instanceId: string): FakePlugin => {
+    const p = fakePlugin(portOf(from), { token: TOKEN, hello: { instanceId, file: name, pluginVersion: BRIDGE_VERSION }, on: { listPages: () => { got.push(instanceId); return malformed({ pages: [], manifest: {} }); } } });
+    plugins.push(p);
+    return p;
+  };
+  const owner = startMcp({ env, cwd });
+  await owner.rpc("initialize", init);
+  await owner.waitFor(/daemon listening/, 20_000);
+  const second = startMcp({ env, cwd });
+  await second.rpc("initialize", init);
+  return {
+    owner, second, dial, got,
+    list: async (client) => (await second.call("figma_list_pages", { client }, 30_000))?.text ?? "no answer",
+    bound: () => until(() => portOf(second) > 0, 20_000),
+    end: async () => { second.kill(); owner.kill(); await Promise.all([second.done, owner.done]); },
+  };
+}
+
+part("processes", async () => {
+  console.log("\nreal sessions, the one that holds the bridge killed:");
+  const { owner, second, dial, list, bound, got, end } = await sessions();
+  await dial(owner, "Alpha", "i-Alpha").opened;
+  const beta = dial(owner, "Beta", "i-Beta");
+  await beta.opened;
+  check("(the second session reaches both)", !/not certain/.test(await list("Beta")) && got.join() === "i-Beta");
+  await sleep(LOOKED_MS + 1000);
+  owner.kill("SIGKILL");
+  await owner.done;
+  beta.stop();
+  const asked = list("Beta");
+  await bound();
+  dial(second, "Alpha", "i-Alpha");
+  dial(second, "Beta", "i-again");
+  const said = await asked;
+  check(`a file whose plugin was closed and opened again is reached by its name, however long the session was idle (${said.split("\n")[0]})`, got.join() === "i-Beta,i-again");
+  await end();
+});
+
+if (posix) part("suspended", async () => {
+  console.log("\na real session that was suspended:");
+  const { owner, second, dial, list, bound, got, end } = await sessions();
+  const beta = dial(owner, "Beta", "i-Beta");
+  await beta.opened;
+  await list("Beta");
+  second.kill("SIGSTOP");
+  await sleep(LOOKED_MS + 300);
+  await dial(owner, "Beta", "i-second").opened; // it cannot see this one
+  owner.kill("SIGKILL");
+  await owner.done;
+  beta.stop();
+  second.kill("SIGCONT");
+  const asked = list("Beta");
+  await bound();
+  dial(second, "Beta", "i-second");
+  const said = await asked;
+  check("a second file with the name, opened while the session could not look, is not taken for the lost one", got.join() === "i-Beta" && /not certain/.test(said) && /same name/.test(said));
+  await end();
 });
 
 part("silent", async () => {

@@ -3035,7 +3035,7 @@ void (async () => {
     ok("[daemon-progress] a listener against a bridge with no progress source still gets the reply, and no ticks",
       optedNoSource.reply.file === "echo:ping" && noTicks === 0);
 
-    ok("[daemon] --stop stops it", (await daemon.stop(addressAt(D_PORT))) === true);
+    ok("[daemon] --stop stops it", (await daemon.stop(addressAt(D_PORT))) !== false);
     ok("[daemon] and removes the socket file, so the next --serve is not blocked",
       !fs.existsSync(daemon.sockPath(addressAt(D_PORT))));
     ok("[daemon] stopping closes the underlying bridge", calls.includes("close"));
@@ -3122,7 +3122,7 @@ void (async () => {
       ok("[daemon-progress] …but silence after a tick still times out, on the guard, not on the late reply",
         /daemon did not respond within 0s/.test(silent) && Date.now() - t0 < 1200);
       await sleep(700); // let the late listPages answer before stopping the daemon
-      ok("[daemon-progress] the progress daemon stops", (await daemon.stop(addressAt(P_PORT))) === true);
+      ok("[daemon-progress] the progress daemon stops", (await daemon.stop(addressAt(P_PORT))) !== false);
 
       // A daemon that sends malformed progress frames (or sends them unasked) must not break the reply:
       // bad ticks are dropped, a good one is still delivered, and the reply is the answer.

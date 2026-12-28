@@ -819,7 +819,7 @@ async function stopDaemonForTokenChange(settings: BridgeSettings): Promise<void>
   if (tokenOverridden(settings.token)) return;
   for (const port of ALLOWED_PORTS) {
     const at = daemonSide({ ...settings, port });
-    let stopped = false;
+    let stopped: daemon.Stopped | false = false;
     let seen = false;
     try {
       // Looked up first (status: creates nothing), so a token command never makes a socket directory.
@@ -834,8 +834,23 @@ async function stopDaemonForTokenChange(settings: BridgeSettings): Promise<void>
         console.error(`[dtwin] could not stop the daemon on port ${port} first: ${errMsg(e)} (A daemon that is only busy closes by itself once it sees that its token was replaced or deleted.)`);
       }
     }
-    if (stopped) console.error(`[dtwin] stopped the running daemon on port ${port} first — it was using the old token. Start it again with \`dtwin serve\`.`);
+    if (stopped) {
+      console.error(reopens(stopped)
+        ? `[dtwin] closed the bridge an MCP session held on port ${port} first — it was using the old token. That session connects again when it needs to.`
+        : `[dtwin] stopped the running daemon on port ${port} first — it was using the old token. Start it again with \`dtwin serve\`.`);
+      sayCutOff(stopped);
+    }
   }
+}
+
+/** Was it the bridge of an MCP session that goes on, and opens one again? */
+const reopens = (s: daemon.Stopped): boolean => s.holder === "session" && !s.clientGone;
+
+// What was running through a bridge that was stopped. Whoever sent it hears of it too (daemon.ts BridgeGoneError): a
+// change is not sent again, a read is.
+function sayCutOff({ running }: daemon.Stopped): void {
+  if (running?.changes) console.error("[dtwin] A change to a Figma file was still running and was cut off. It may have been applied: look at the file before you send it again.");
+  if (running?.reads) console.error("[dtwin] A read of a Figma file was still running and was cut off.");
 }
 
 async function rotateToken(settings: BridgeSettings): Promise<void> {
@@ -864,7 +879,7 @@ async function forgetToken(settings: BridgeSettings): Promise<void> {
 
 async function stopDaemon(settings: BridgeSettings): Promise<void> {
   const here = daemonSide(settings);
-  let stopped: boolean;
+  let stopped: daemon.Stopped | false;
   try { stopped = await here.stop(); } catch (e) {
     // Refused by a command at work (served-session.ts)?
     const st = e instanceof daemon.SilentHolderError ? null : await here.status().catch(() => null);
@@ -875,7 +890,8 @@ async function stopDaemon(settings: BridgeSettings): Promise<void> {
   // Nothing at the current location: a daemon an earlier build started (before an upgrade) still
   // listens at the old one, and is what holds the port.
   const old = stopped ? null : await daemon.stopLegacy(daemonAddressOf(settings));
-  console.error("[dtwin] " + (stopped ? "daemon stopped." : old ? `stopped a daemon started by an earlier dtwin version (socket ${old}).` : "no daemon is running" + (settings.peers?.length ? ` on port ${settings.port}.` : ".")));
+  console.error("[dtwin] " + (stopped ? (reopens(stopped) ? "closed the bridge that an MCP session was holding. That session connects again when it needs to; to keep the port free, end that session." : "daemon stopped.") : old ? `stopped a daemon started by an earlier dtwin version (socket ${old}).` : "no daemon is running" + (settings.peers?.length ? ` on port ${settings.port}.` : ".")));
+  if (stopped) sayCutOff(stopped);
   await nameOthers(settings);
 }
 
