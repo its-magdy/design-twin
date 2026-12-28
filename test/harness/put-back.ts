@@ -847,4 +847,57 @@ export const cases: Case[] = [{
     const failedNow: WriteResult = await w.api.applyWrites([{ op: "setText", nodeId: id(t), text: "x" }, w.bad]);
     ok(`[PUTBACK] a layer beside the change that cannot be read stops no write, and a batch that fails says its own error first (${JSON.stringify([landed.ok, landed.error, failedNow.error])})`, landed.ok && t.characters === "other" && /^in Figma: cannot set cornerRadius to 13; .*could not be read \(in Figma: cannot read\), so whether everything the batch moved is back in its place is not known/.test(failedNow.error ?? ""));
   },
+}, {
+  name: "what a designer does between two ops, or before a Put back, is part of what a layer goes back to",
+  async run() {
+    const patch = (n: FakeNode, set: Set_): Op => ({ op: "patch", nodeId: id(n), set });
+    const size = (n: FakeNode, w: number, h: number): void => { (n.resize as (w: number, h: number) => void)(w, h); };
+    /** An op that waits, and what the designer does while it does. */
+    const waits = (w: Scene, edit: () => void): Op => { const t = text(w, w.screen, { x: 200, y: 300 }, "Wait"); w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; edit(); }; return patch(t, { styles: { text: "Heading/H1" } }); };
+    const layer = (w: Scene, more: Set_ = {}, into: FakeNode = w.screen): FakeNode => { const { x, ...rest } = { x: 5, ...more }, k = w.layer("FRAME", "K", { size: [20, 20], y: 5, ...rest }, into); k.x = x; return k; };
+    const held = (horizontal: string): Set_ => ({ constraints: { horizontal, vertical: "MIN" }, x: 40 });
+    const red = { fills: [{ type: "solid", color: "#ff0000" }] }, blue = { fills: [{ type: "solid", color: "#0000ff" }] }, green = [{ type: "SOLID", color: { r: 0, g: 1, b: 0 } }];
+    interface Then { ops: Op[]; read: () => unknown; want: unknown; /** named */ on?: FakeNode }
+    const cases: ReadonlyArray<readonly [string, (w: Scene) => Then]> = [
+      ["a layer they sized, then the batch did", (w) => { const k = layer(w); return { ops: [waits(w, () => { size(k, 60, 20); }), patch(k, { box: { w: 100 } })], read: () => k.width, want: 60, on: k }; }],
+      ["…which the batch had sized before too", (w) => { const k = layer(w); return { ops: [patch(k, { box: { w: 30 } }), waits(w, () => { size(k, 60, 20); }), patch(k, { box: { w: 100 } })], read: () => k.width, want: 60, on: k }; }],
+      ...["MAX", "CENTER"].map((h) => [`a layer held ${h} they dragged, then its frame sized`, (w: Scene) => { const f = w.layer("FRAME", "F", { size: [300, 200] }, w.screen), k = layer(w, held(h), f); return { ops: [waits(w, () => { k.x = 99; }), patch(f, { box: { w: 200 } })], read: () => [k.x, f.width], want: [99, 300], on: k }; }] as const),
+      ["…with its frame sized before the drag too", (w) => { const f = w.layer("FRAME", "F", { size: [300, 200] }, w.screen), k = layer(w, held("MAX"), f); return { ops: [patch(f, { box: { w: 290 } }), waits(w, () => { k.x = 77; }), patch(f, { box: { w: 200 } })], read: () => [k.x, f.width], want: [77, 300], on: k }; }],
+      ["a layer held STRETCH they sized, then its frame sized", (w) => { const f = w.layer("FRAME", "F", { size: [300, 200] }, w.screen), k = layer(w, held("STRETCH"), f); return { ops: [waits(w, () => { size(k, 60, 20); }), patch(f, { box: { w: 350 } })], read: () => [k.x, k.width, f.width], want: [40, 60, 300], on: k }; }],
+      ["a layer they dragged, then moved to another frame", (w) => { const f = w.layer("FRAME", "F", { layoutMode: "HORIZONTAL" }, w.screen), k = layer(w); return { ops: [waits(w, () => { k.x = 99; }), { op: "move", nodeId: id(k), parentId: id(f) }], read: () => [k.x, k.y, k.parent === w.screen], want: [99, 5, true], on: k }; }],
+      ["a fill they gave a layer between two of the batch's", (w) => { const k = layer(w); return { ops: [patch(k, red), waits(w, () => { k.fills = green; }), patch(k, blue)], read: () => (k.fills as Array<{ color: unknown }>)[0]?.color, want: { r: 0, g: 1, b: 0 }, on: k }; }],
+      ["words they typed between two of the batch's", (w) => { const t = text(w, w.screen); return { ops: [patch(t, { text: "ab" }), waits(w, () => { t.characters = "typed"; }), patch(t, { text: FOUR })], read: () => [t.characters, t.x, t.y], want: ["typed", 20, 100], on: t }; }],
+      // Not of the batch's: what follows from it is no failure.
+      ["words typed in a row that hugs, of which the batch changed another layer", (w) => { const t = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "ab" }), k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [t, k]); return { ops: [patch(k, { box: { w: 40 } }), waits(w, () => { t.characters = "abcdef"; })], read: () => [k.width, row.width], want: [20, 56] }; }],
+      ["…while the batch had the row fixed", (w) => { const t = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "ab" }), k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [t, k]); return { ops: [patch(row, { widthMode: "fixed", box: { w: 300 } }), waits(w, () => { t.characters = "abcdef"; }), patch(k, { opacity: 0.5 })], read: () => [k.width, row.width], want: [20, 56] }; }],
+      ["a layer put in a row that hugs", (w) => { const k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [k]); return { ops: [patch(k, { box: { w: 40 } }), waits(w, () => { w.layer("FRAME", "Mine", { size: [30, 30] }, row); }), patch(k, { opacity: 0.5 })], read: () => [k.width, row.width], want: [20, 50] }; }],
+    ];
+    for (const [what, make] of cases) {
+      const w = await scene(), { ops, read, want, on } = make(w);
+      const r: WriteResult = await w.api.applyWrites([...ops, w.bad]), got = JSON.stringify(read()), error = r.error ?? "";
+      const named = on ? error.includes(`(${id(on)}) keeps its `) : !error.includes(";");
+      ok(`[PUTBACK] ${what} (${JSON.stringify([got, error])})`, got === JSON.stringify(want) && named && /^in Figma: cannot set cornerRadius to 13/.test(error) && !/could not/.test(error));
+    }
+    for (const more of [false, true]) {
+      const w = await scene({ extra: { reviewer: "real", clientStorage: { reviewWrites: false } } });
+      const t = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "ab" }), k = layer(w), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [t, k]);
+      const dot = w.layer("FRAME", "Dot", { size: [5, 5] });
+      w.layer("COMPONENT", "Item", { size: [50, 50], x: 700 }, w.pages.current, [dot]);
+      const until = async (f: () => boolean): Promise<void> => { for (let i = 0; i < 400 && !f(); i++) await new Promise((r) => setTimeout(r, 0)); };
+      const state = (): unknown => [...w.posted].reverse().find((m) => m.type === "review-state");
+      const press = async (action: string): Promise<void> => { await w.send({ type: "review-answer", id: [...w.posted].reverse().find((m) => m.type === "review")?.id, action }); };
+      const seen = patch(dot, { opacity: 0.5 }), sized = patch(k, { box: { w: 40 } });
+      const reply = w.api.applyWrites(more ? [sized, seen] : [seen, sized]);
+      await until(() => w.posted.some((m) => m.type === "review"));
+      await press("preview");
+      await until(() => isNode(state()) && (state() as FakeNode).state === "previewing");
+      t.characters = "abcdef";
+      await press("put-back");
+      await until(() => isNode(state()) && (state() as FakeNode).state === "waiting");
+      const card = state() as FakeNode;
+      await press("reject");
+      await reply;
+      ok(`[PUTBACK] words typed in a row during a preview, then Put back${more ? ", another op after the row's" : ""}: the card waits again (${JSON.stringify([card.state, card.note, row.width])})`, card.state === "waiting" && card.note === "Put back. It still waits for your answer." && row.width === 56);
+    }
+  },
 }];

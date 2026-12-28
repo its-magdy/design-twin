@@ -543,14 +543,16 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
     pass.kept.set(t, silent);
     const mine = new Set<string>();
     for (const k of TEXT_KEYS) for (const key of [k, unsaid(k)]) if (silent.has("text:" + key)) mine.add(key);
-    const m: Merged = mergeText(was, after || now, now, mine, pass.texts.get(t));
+    // Edited between this change and the newer one that put it back: what that one left is the designer's too.
+    const newer = pass.texts.get(t), between = newer && after ? mergeText(after, after, newer.was, new Set()).kept.size > 0 : false;
+    const m: Merged = mergeText(was, after || now, now, mine, newer && !between ? newer.v : undefined);
     nodeParts.decide(pass);
     for (const k of m.kept) { silent.add("text:" + k); silent.delete("text:" + unsaid(k)); }
     for (const k of m.back) if (!m.kept.has(k)) { silent.add("text:" + k); silent.add("text:" + unsaid(k)); }
     await putBackText(m, allowed, check);
     if (wordsBy !== null && !m.kept.has("characters") && boundId(t, "characters") !== wordsBy) { const v = vars.get(wordsBy); if (v) t.setBoundVariable("characters", v); }
     lost = m.whole ? notBack(t, was, features) : [];
-    pass.texts.set(t, read());
+    pass.texts.set(t, { v: read(), was });
     return m.said.concat(nodeParts.finish(pass).filter((x) => m.said.indexOf(x) < 0));
   };
   const putBackText = async (m: Merged, _allowed: () => boolean, check: () => void): Promise<void> => {

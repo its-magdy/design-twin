@@ -140,11 +140,12 @@ export function restoredRows(changes: readonly Change[]): AppliedWrite[] {
  *  it as the designer made it too, and does not say it again — the one sentence is the newer change's. */
 export interface RestorePass {
   kept: Map<object, Set<string>>;
-  /** what the changes put back so far left, by layer and part: the write's own, not the designer's, to an older change
-   *  of the same part (kept.ts; a put-back Figma does not take exactly must not read as an edit) */
-  left: Map<object, Map<string, string>>;
-  /** …and each text they put back, as they left it (text-merge.ts) */
-  texts: Map<object, TextNow>;
+  /** what the changes put back so far left, by layer and part, and what they had found there: the write's own, not the
+   *  designer's, to an older change of the same part (kept.ts; a put-back Figma does not take exactly must not read as an
+   *  edit), where that one left what they found. Else the designer changed it in between, and it is theirs */
+  left: Map<object, Map<string, { v: string; was: string }>>;
+  /** …and each text they put back (text-merge.ts) */
+  texts: Map<object, { v: TextNow; was: TextNow }>;
   /** whether a layer's place or side `key` is where the batch or Figma's layout left it as the put-back started (around.ts).
    *  A later op can move what an earlier one set, which is then no edit of the designer's */
   ours?: (on: object, key: string) => boolean;

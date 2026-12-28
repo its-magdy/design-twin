@@ -11,13 +11,15 @@
 // Only what is not Figma's to work out is read: a layer in an auto-layout's flow is placed by it, one that hugs or fills
 // has no size of its own, a group is where its layers are, and a layer inside an instance is where its component has it.
 //
-// What the designer moved since stays (as in kept.ts). Each reading is compared with the one before it. What Figma's own
+// What the designer moved since stays (as in kept.ts): a layer goes back to `base`, which is how it was before the batch with
+// each edit of theirs folded in as it is seen, so one made between two ops is there again whatever a later op does to that
+// layer. Each reading is compared with the one before it. What Figma's own
 // layout explains (the layer's frame changed size and its constraints follow, a text grew from its alignment: laidOut) is
 // never anyone's edit, whoever changed the frame, so a layer the batch displaced is not taken for one the designer moved even
 // when no op was known to reach it. What it does not explain is the op's when read across the op's own change, with nothing
 // awaited in between (card-guard.ts stillAsShown, asLeft), and the designer's when read across an await (backFrom), or
 // between two ops. Where neither can be told, the layer goes back and the reply says so (Held.unsure).
-import { boundId, inFlow, isGroup, keptSentence, resizeTo, same, sizingField } from "./kept";
+import { boundId, canonical, inFlow, isGroup, keptSentence, resizeTo, same, sizingField } from "./kept";
 import { keepText, type PatchTarget, type Restore } from "./patch";
 import { inDocument, nodeById, removedWith } from "./node-lookup";
 import { componentHolding, type MoveTarget } from "./structure";
@@ -33,9 +35,9 @@ const LAYOUT = ["layoutMode", "layoutWrap", "primaryAxisSizingMode", "counterAxi
 const PLACED = ["layoutPositioning", "layoutGrow", "layoutAlign", "constraints", "minWidth", "maxWidth", "minHeight", "maxHeight"] as const;
 const PLACE_WORDS: Readonly<Record<string, string>> = { constraints: "constraints", minWidth: "size limits", maxWidth: "size limits", minHeight: "size limits", maxHeight: "size limits" };
 /** Those of one layer, field by field: before the batch, as the last op on it left them, and the ones changed by hand since. */
-interface Layout { /** none that a variable, or the component of an instance, decides */ keys: readonly string[]; was: readonly unknown[]; after: readonly unknown[]; theirs: Set<string>; parent: BaseNode | null; /** its own auto-layout too, not only its place in its parent's */ whole: boolean }
+interface Layout { /** none that a variable, or the component of an instance, decides */ keys: readonly string[]; /** …with what was changed by hand since */ base: unknown[]; after: readonly unknown[]; theirs: Set<string>; parent: BaseNode | null; /** its own auto-layout too, not only its place in its parent's */ whole: boolean }
 /** The layers of one parent: before the batch, and as the last op on it left them. */
-interface Order { was: readonly string[]; after: readonly string[]; theirs: boolean }
+interface Order { base: readonly string[]; after: readonly string[]; theirs: boolean }
 
 /** What one op can move, before it runs. Whatever is inside an instance, or in a main component with instances, is followed to
  *  the layers around those instances here (Around.reached), so an op names only the layers it changes itself. */
@@ -67,17 +69,17 @@ type Mode = "layoutSizingHorizontal" | "layoutSizingVertical";
 /** Where a layer is and how big: a number, or null where Figma decides it. */
 interface Box { at: Record<Side, number | null>; /** null in an instance, where it is its component's */ turn: Turn | null; size: Size; modes: Record<Mode, unknown>; auto: unknown; parent: BaseNode | null; /** its frame's size */ room: Size | null; /** the layer its place is measured from, else its frame */ from: { n: SceneNode; size: Size } | null }
 interface Size { width: number; height: number }
-/** One layer a batch can move: as it was before the batch and as it last read, what the batch moved of it, and what the
- *  designer did since. */
+/** One layer a batch can move: as it was before the batch, what it goes back to (that, with the designer's edits since) and
+ *  as it last read; what the batch moved of it, and what the designer did. */
 interface Held {
-  n: SceneNode; was: Box; after: Box;
+  n: SceneNode; was: Box; base: Box; after: Box;
   moved: Set<Key>;
   /** the designer's */
   theirs: Set<Key>;
   /** moved by the batch, or by hand while an op ran: which, could not be told */
   unsure: Set<Key>;
-  /** an instance's side that changed with its component: the designer's if it is not back once the component is */
-  judge: Set<Key>;
+  /** an instance's side that changed with its component, as it read then: the designer's if it is not back once the component is */
+  judge: Map<Key, Box>;
   /** a side its frame's own new size changed on the way (held STRETCH or SCALE) */
   pulled: Set<Key>;
   /** a text's resizing is the designer's */
@@ -86,9 +88,11 @@ interface Held {
   at: number;
   /** put back by a change, whose doing it was not told (owns): said */
   doubted: Set<Key>;
-  /** as the put-back found it */
-  now: Box;
 }
+/** What the designer did to a layer, seen across an await: not in `base` yet. */
+interface Edit { h: Held; now: Box; keys: readonly Key[]; /** a text's resizing */ refit: boolean; /** …its words */ grown: boolean }
+/** A size only Figma gives, before the batch, and all it follows from: another size with the same around it is not back. */
+interface Given { size: Size; basis: string }
 
 const getF = (n: object, k: string): unknown => Reflect.get(n, k);
 const layersOf = (n: BaseNode): readonly SceneNode[] => (n.type !== "INSTANCE" && n.type !== "DOCUMENT" && "children" in n ? n.children : []);
@@ -102,6 +106,9 @@ const sameOrder = (a: readonly string[], b: readonly string[]): boolean => {
 const flexes = (n: BaseNode): boolean => "layoutMode" in n && n.layoutMode !== "NONE";
 /** Two numbers the same but for Figma's single precision. */
 const near = (a: number | null, b: number | null): boolean => a === b || (a !== null && b !== null && Math.abs(a - b) < 0.001);
+const sameSize = (a: Size, b: Size): boolean => near(a.width, b.width) && near(a.height, b.height);
+const fine = (v: number): number => Math.round(v * 100) / 100;
+const depth = (n: BaseNode): number => { let d = 0; for (let p = n.parent; p; p = p.parent) d++; return d; };
 const sameTurn = (a: Turn | null, b: Turn | null): boolean => !a || !b || a.every((v, i) => near(v, b[i] as number));
 /** Whether `t` mirrors its layer along `side`: its place is then where its far edge is. */
 const mirrored = (t: Turn | null, side: "width" | "height"): boolean => !!t && t[side === "width" ? 0 : 3] < 0;
@@ -252,15 +259,35 @@ function followed(n: SceneNode, was: Box, room: Size): Box | null {
   }
   return { ...was, at, room };
 }
-/** Where `h` goes back to, as it is `now`: where it was, but for a text the designer has given other words since, which
- *  grew from there, and a layer the batch left mirrored in a frame that is another size now, the designer's. */
+/** Where `h` goes back to, as it is `now`: its base, but for a text the designer has given other words since, which grew
+ *  from there, and a layer the batch left mirrored in a frame that is another size now, the designer's. */
 function goal(h: Held, now: Box): Box {
-  const n = h.n;
-  if (now.room && h.was.room && !(near(now.room.width, h.was.room.width) && near(now.room.height, h.was.room.height)) && !h.theirs.size && !sameTurn(now.turn, h.was.turn) && !inFlow(placed(n))) return followed(n, h.was, now.room) || h.was;
-  if (n.type !== "TEXT" || (now.auto !== "WIDTH_AND_HEIGHT" && now.auto !== "HEIGHT") || now.auto !== h.was.auto) return h.was;
-  const g = growth(n, now.auto === "HEIGHT" ? 0 : now.size.width - h.was.size.width, now.size.height - h.was.size.height, h.was.turn);
-  const { x, y } = h.was.at;
-  return near(g.x, 0) && near(g.y, 0) ? h.was : { ...h.was, at: { ...h.was.at, x: x === null ? null : x + g.x, y: y === null ? null : y + g.y } };
+  const n = h.n, b = h.base;
+  if (now.room && b.room && !sameSize(now.room, b.room) && !h.theirs.has("turn") && !sameTurn(now.turn, b.turn) && !inFlow(placed(n))) return followed(n, b, now.room) || b;
+  return n.type === "TEXT" && (now.auto === "WIDTH_AND_HEIGHT" || now.auto === "HEIGHT") && now.auto === b.auto ? grown(n, b, now.size) : b;
+}
+/** The text `n` from `b`, its box now as large as `size`. */
+function grown(n: TextNode, b: Box, size: Size): Box {
+  const g = growth(n, b.auto === "HEIGHT" ? 0 : size.width - b.size.width, size.height - b.size.height, b.turn), { x, y } = b.at;
+  return near(g.x, 0) && near(g.y, 0) ? b : { ...b, size, at: { ...b.at, x: x === null ? null : x + g.x, y: y === null ? null : y + g.y } };
+}
+
+/** What the size Figma gives `n` follows from: its words, or what its auto-layout (one it fills: its frame's) lays out. A layer
+ *  that fills is as large as there is room, so its size decides nothing. `known`: frames read already. */
+function basisOf(n: SceneNode, known: Map<BaseNode, string>): string {
+  const p = n.parent, fills = mode(n, "layoutSizingHorizontal") === "FILL" || mode(n, "layoutSizingVertical") === "FILL";
+  const around = fills && p ? laysOut(p, known) + ("width" in p ? [p.width, p.height].map(fine).join() : "") : "";
+  if (n.type === "TEXT") return around + "\n" + canonical([n.textAutoResize === "HEIGHT" ? fine(n.width) : null, n.textAutoResize, n.characters, n.fontSize, n.fontName, n.lineHeight, n.letterSpacing]);
+  return around + "\n" + laysOut(n, known);
+}
+function laysOut(f: BaseNode, known: Map<BaseNode, string>): string {
+  const had = known.get(f);
+  if (had !== undefined) return had;
+  const out: unknown[] = LAYOUT.map((k) => mode(f, k));
+  if (flexes(f)) for (const c of layersOf(f)) if (c.visible && inFlow(c)) out.push(c.id, mode(c, "layoutSizingHorizontal") === "FILL" ? null : fine(c.width), mode(c, "layoutSizingVertical") === "FILL" ? null : fine(c.height));
+  const said = canonical(out);
+  known.set(f, said);
+  return said;
 }
 
 /** The layers one op can move, but for those around instances further off (Around.reached). A frame is walked once for the op, however many of its layers the op changes. */
@@ -435,14 +462,14 @@ export class Around {
   /** …of the running op */
   private laying: SceneNode[] = [];
   private ordering: BaseNode[] = [];
-  /** The size of each layer that fills, before the batch. */
-  private readonly sizes = new Map<SceneNode, Size>();
+  /** The layers whose size Figma gives. */
+  private readonly given = new Map<SceneNode, Given>();
+  /** What the designer did, seen in the reading under way. */
+  private edits: Edit[] = [];
   /** The layers an op changes itself. */
   private readonly own = new Set<BaseNode>();
   /** How many ops are done. */
   private ran = 0;
-  /** A size only Figma gives was another after an await: someone changed what it follows. */
-  private drifted = false;
   /** An await that itself set something is just over: what follows that is the op's. */
   private setting = false;
   private reads = 0;
@@ -521,7 +548,6 @@ export class Around {
     for (const n of all) around(n, () => { f.box(n); });
     for (const n of r.under || []) around(n, () => { f.under(n); });
     for (const n of r.laid || []) around(n, () => { f.all(n); });
-    for (const n of f.filling) if (!this.sizes.has(n) && outermost(n) === n) this.guard(n, () => { const h = this.held.get(n); this.sizes.set(n, h ? h.was.size : { width: n.width, height: n.height }); });
     this.op = [];
     this.reads = 0;
     for (const n of r.boxes || []) this.own.add(n);
@@ -531,7 +557,7 @@ export class Around {
     this.ordering = [];
     for (const p of new Set(r.into || [])) if (p && inDocument(p)) this.guard(p, () => {
       const o = this.orders.get(p), now = idsIn(p);
-      if (!o) this.orders.set(p, { was: now, after: now, theirs: false }); else if (!sameOrder(o.after, now)) o.theirs = true;
+      if (!o) this.orders.set(p, { base: now, after: now, theirs: false }); else this.reordered(o, now);
       this.ordering.push(p);
     });
     // In an instance a layer is its component's to place and size, but for one an op sizes itself: its size alone, from then on.
@@ -540,9 +566,15 @@ export class Around {
     together(() => { for (const n of new Set<SceneNode>([...[...f.found].filter((x) => outermost(x) === x), ...own])) {
       let h = this.held.get(n);
       if (h) this.look(h, "await");
-      else this.guard(n, () => { const now = readBox(n); h = { n, was: now, after: now, moved: new Set<Key>(), theirs: new Set<Key>(), unsure: new Set<Key>(), judge: new Set<Key>(), pulled: new Set<Key>(), doubted: new Set<Key>(), now, at: this.ran }; this.held.set(n, h); });
+      else this.guard(n, () => { const now = readBox(n); h = { n, was: now, base: now, after: now, moved: new Set<Key>(), theirs: new Set<Key>(), unsure: new Set<Key>(), judge: new Map<Key, Box>(), pulled: new Set<Key>(), doubted: new Set<Key>(), at: this.ran }; this.held.set(n, h); });
       if (h) this.op.push(h);
     } });
+    this.fold();
+    const known = new Map<BaseNode, string>();
+    for (const n of new Set([...f.filling, ...this.op.filter((h) => h.after.at.width === null || h.after.at.height === null).map((h) => h.n)])) if (!this.given.has(n) && outermost(n) === n) this.guard(n, () => {
+      const h = this.held.get(n);
+      this.given.set(n, { size: h ? h.was.size : { width: n.width, height: n.height }, basis: basisOf(n, known) });
+    });
     watchSides({ still: (on) => { this.read(on, "await"); }, left: (on) => { this.read(on, "change"); }, back: (on, sets) => { this.setting = sets; this.read(on, "await"); this.setting = false; } });
   }
   /** Before the first op: what any of them is known to move, so that each layer is read as it was before the batch, not as an
@@ -557,7 +589,9 @@ export class Around {
   done(): void {
     watchSides(null);
     this.ran++;
-    together(() => { for (const h of this.op) this.look(h, "op"); });
+    // The ones the designer changed too, whatever the op was known to move: what they do next is told from it.
+    const op = new Set([...this.op, ...[...this.held.values()].filter((h) => h.theirs.size)]);
+    together(() => { for (const h of op) this.look(h, "op"); });
     for (const n of this.laying) { const l = this.layouts.get(n); if (l && inDocument(n)) this.guard(n, () => { l.after = l.keys.map((k) => getF(n, k)); }); }
     for (const p of this.ordering) { const o = this.orders.get(p); if (o && inDocument(p)) this.guard(p, () => { o.after = idsIn(p); }); }
     for (const h of this.hands.values()) if (inDocument(h.instance)) this.guard(h.instance, () => {
@@ -576,11 +610,17 @@ export class Around {
     if (l) this.byHand(n, l);
     if (l && (l.whole || !whole)) return;
     const keys = [...(whole && n.type !== "INSTANCE" ? LAYOUT : []), ...PLACED].filter((k) => k in n && !boundId(n, k));
-    const now = keys.map((k) => getF(n, k)), had = (k: string, v: unknown): unknown => { const i = l ? l.keys.indexOf(k) : -1; return l && i >= 0 ? l.was[i] : v; };
-    this.layouts.set(n, { keys, was: keys.map((k, i) => had(k, now[i])), after: now, theirs: l ? l.theirs : new Set<string>(), parent: l ? l.parent : n.parent, whole });
+    const now = keys.map((k) => getF(n, k)), had = (k: string, v: unknown): unknown => { const i = l ? l.keys.indexOf(k) : -1; return l && i >= 0 ? l.base[i] : v; };
+    this.layouts.set(n, { keys, base: keys.map((k, i) => had(k, now[i])), after: now, theirs: l ? l.theirs : new Set<string>(), parent: l ? l.parent : n.parent, whole });
   }
   /** What was changed by hand of how `n` is laid out since the last op on it. */
-  private byHand(n: SceneNode, l: Layout): void { l.keys.forEach((k, i) => { if (!same(getF(n, k), l.after[i])) l.theirs.add(k); }); }
+  private byHand(n: SceneNode, l: Layout): void { l.after = l.keys.map((k, i) => { const now = getF(n, k); if (!same(now, l.after[i])) { l.theirs.add(k); l.base[i] = now; } return now; }); }
+  /** …and of the order of its layers: beside a move of the batch's, where each belongs cannot be told. */
+  private reordered(o: Order, now: readonly string[]): void {
+    if (sameOrder(o.after, now)) return;
+    if (sameOrder(o.base, o.after)) o.base = now; else o.theirs = true;
+    o.after = now;
+  }
 
   /** The op's layers read again, before or after a change of `on` or an await. */
   private read(on: object, across: "change" | "await"): void {
@@ -588,6 +628,7 @@ export class Around {
     if (this.reads < FULL_READS) this.reads++;
     else { const h = this.held.get(on as SceneNode); list = h ? [h] : []; }
     together(() => { for (const h of list) this.look(h, across); });
+    this.fold();
   }
   private look(h: Held, across: "change" | "await" | "op"): void { if (!removedWith(h.n)) this.guard(h.n, () => { this.across(h, readBox(h.n), across); }); }
   /** `read`, never throwing: it runs between an op and the error it failed with. */
@@ -596,17 +637,18 @@ export class Around {
   }
   /** `h` reads `now`: whose doing the difference is, across a change of the op's own, an await, or a whole op. */
   private across(h: Held, now: Box, across: "change" | "await" | "op"): void {
-    const elsewhere = across === "await" && now.parent !== h.after.parent;
+    const hand = across === "await", elsewhere = hand && now.parent !== h.after.parent, keys: Key[] = [];
     if (!sameBox(now, h.after, "turn")) {
-      if (across !== "change" && !laidOut(h.n, h.after, now, "turn")) (across === "await" ? h.theirs : h.unsure).add("turn");
-      if (!h.theirs.has("turn")) h.moved.add("turn");
+      if (across === "change" || laidOut(h.n, h.after, now, "turn")) h.moved.add("turn");
+      else if (hand) keys.push("turn"); else { h.moved.add("turn"); h.unsure.add("turn"); }
     }
     const room = h.after.room, resized = !!room && !!now.room && !near(room.height, now.room.height);
     // Its frame gave a text another height: it no longer follows its words.
     const stopped = now.auto === "NONE" && h.after.auto === "HEIGHT" && resized && pulled(h.n, "vertical");
-    if (now.auto !== h.after.auto && across === "await" && !stopped) h.refitted = true;
+    const refit = now.auto !== h.after.auto && hand && !stopped;
     const main = this.following.has(h.n) ? this.mains.get(h.n) : undefined;
-    if (across === "await" && !elsewhere && h.at === this.ran && !this.setting) for (const k of ["width", "height"] as const) if (now.at[k] === null && h.after.at[k] === null && !near(now.size[k], h.after.size[k])) this.drifted = true;
+    // A text whose box follows its words is another size after an await that set nothing: they were typed.
+    const typed = hand && !elsewhere && !refit && h.n.type === "TEXT" && h.at === this.ran && !this.setting && now.at.height === null && h.after.at.height === null && !sameSize(now.size, h.after.size);
     for (const k of AXES) {
       const wide = k === "x" || k === "width", axis = wide ? "horizontal" : "vertical", side = wide ? "width" : "height";
       if (k === side && room && now.room && !near(room[k], now.room[k]) && "constraints" in h.n && (h.n.constraints[axis] === "STRETCH" || h.n.constraints[axis] === "SCALE")) h.pulled.add(k);
@@ -614,9 +656,9 @@ export class Around {
       // As large as its component, which the op changed: it followed it.
       if (k === side && !elsewhere && main && inDocument(main) && near(now.size[k], main[k])) { h.moved.add(k); continue; }
       if (across === "change" || (stopped && k === "height") || (!elsewhere && laidOut(h.n, h.after, now, k))) { h.moved.add(k); continue; }
-      if (across === "await" && !elsewhere && (k === "width" || k === "height") && this.following.has(outermost(h.n))) { h.moved.add(k); h.judge.add(k); continue; }
-      if (across === "await") {
-        h.theirs.add(k);
+      if (hand && !elsewhere && (k === "width" || k === "height") && this.following.has(outermost(h.n))) { h.moved.add(k); h.judge.set(k, now); continue; }
+      if (hand) {
+        keys.push(k);
         // …and moved by the op too, in the same wait: their place is then said (putBack).
         if (room && now.room && pulled(h.n, axis) && !near(room[side], now.room[side])) h.moved.add(k);
         continue;
@@ -624,16 +666,44 @@ export class Around {
       h.moved.add(k);
       h.unsure.add(k);
     }
+    for (const k of keys) h.theirs.add(k);
+    if (refit) h.refitted = true;
+    if (keys.length || refit || typed) this.edits.push({ h, now, keys, refit, grown: typed });
     h.after = now;
-    h.now = now;
     h.at = this.ran;
+  }
+  /** The designer's edits just seen are part of what their layers go back to. The outer layers first: a place is kept with the
+   *  size its frame goes back to, as it is there that it is to be the same. */
+  private fold(): void {
+    if (!this.edits.length) return;
+    const edits = this.edits.map((e) => [depth(e.h.n), e] as const).sort((a, b) => a[0] - b[0]);
+    this.edits = [];
+    for (const [, { h, now, keys, refit, grown: typed }] of edits) {
+      let frame = now.parent;
+      while (frame && isGroup(frame)) frame = frame.parent;
+      const f = frame ? this.held.get(frame as SceneNode) : undefined, room = f && now.room ? f.base.size : now.room;
+      let b = now.parent === h.base.parent ? h.base : now;
+      if (typed) b = grown(h.n as TextNode, b, now.size);
+      b = { ...((room && b.room && !sameSize(room, b.room) && followed(h.n, b, room)) || b), room, from: now.from };
+      b.at = { ...b.at };
+      b.modes = { ...b.modes };
+      b.size = typed ? now.size : { ...b.size };
+      for (const k of keys) {
+        if (k === "turn") { b.turn = now.turn; continue; }
+        b.at[k] = now.at[k];
+        if (k === "width" || k === "height") { b.size = { ...b.size, [k]: now.size[k] }; b.modes[sizingField(k)] = now.modes[sizingField(k)]; }
+      }
+      if (refit) b.auto = now.auto;
+      h.base = b;
+    }
   }
 
   /** As the put-back starts, before anything goes back: what the designer moved since the batch. */
   begin(): void {
     together(() => { for (const h of this.held.values()) this.look(h, "await"); });
+    this.fold();
     for (const [n, l] of this.layouts) if (inDocument(n)) this.guard(n, () => { this.byHand(n, l); });
-    for (const [p, o] of this.orders) if (inDocument(p)) this.guard(p, () => { if (!sameOrder(o.after, idsIn(p))) o.theirs = true; });
+    for (const [p, o] of this.orders) if (inDocument(p)) this.guard(p, () => { this.reordered(o, idsIn(p)); });
     for (const h of this.hands.values()) if (inDocument(h.instance)) {
       const has = handsIn(h.instance);
       for (const x of h.list) x.cleared = x.had.filter((f) => (has.get(x.id) || []).indexOf(f) < 0);
@@ -655,39 +725,38 @@ export class Around {
     else if (h.judge.has(k)) return false;
     return true;
   }
-  /** The fields of `n`'s layout that are not as they were, none of them the designer's. */
+  /** The fields of `n`'s layout that are not as they were, or as the designer has them. */
   private unlaid(n: SceneNode, l: Layout, pass: RestorePass): string[] {
     const said = pass.kept.get(n);
     if (!inDocument(n) || n.parent !== l.parent || (said && said.has("layoutMode"))) return [];
-    return l.keys.filter((k, i) => !l.theirs.has(k) && !(said && said.has(k)) && !same(getF(n, k), l.was[i]));
+    return l.keys.filter((k, i) => !(said && said.has(k)) && !same(getF(n, k), l.base[i]));
   }
   /** A layer that fills a frame that hugs takes what the frame has left, and the frame stays as it is while it does: one that
    *  came back to a frame grown smaller without it leaves both too small. The same across, where every layer fills. So such
    *  layers are given their old size first, which the frame hugs, and fill again then. */
   private refilled(here: readonly Held[]): boolean {
-    if (this.drifted) return false;
     let any = false;
     for (const f of here) {
       const n = f.n, way = mode(n, "layoutMode");
       if (way !== "HORIZONTAL" && way !== "VERTICAL") continue;
       for (const side of ["width", "height"] as const) {
-        const m = sizingField(side), main = (way === "VERTICAL") === (side === "height"), k = main ? "layoutGrow" : "layoutAlign";
-        if (mode(n, m) !== "HUG" || f.was.modes[m] !== "HUG" || near(n[side], f.was.size[side])) continue;
-        const flow = layersOf(n).filter((c) => inFlow(c) && c.visible), fill = flow.filter((c) => mode(c, m) === "FILL" && this.sizes.has(c));
+        const had = this.given.get(n), m = sizingField(side), main = (way === "VERTICAL") === (side === "height"), k = main ? "layoutGrow" : "layoutAlign";
+        if (!had || mode(n, m) !== "HUG" || f.base.modes[m] !== "HUG" || near(n[side], had.size[side])) continue;
+        const flow = layersOf(n).filter((c) => inFlow(c) && c.visible), fill = flow.filter((c) => mode(c, m) === "FILL" && this.given.has(c));
         if (!fill.length || (!main && fill.length < flow.length)) continue;
         any = true;
-        const had = fill.map((c) => [c, getF(c, k)] as const);
-        for (const [c] of had) {
-          const was = this.sizes.get(c) as Size;
+        const filled = fill.map((c) => [c, getF(c, k)] as const);
+        for (const [c] of filled) {
+          const was = (this.given.get(c) as Given).size;
           Reflect.set(c, k, main ? 0 : "INHERIT");
           resizeTo(c, side === "width" ? { width: was.width, height: c.height } : { width: c.width, height: was.height });
         }
-        for (const [c, v] of had) Reflect.set(c, k, v);
-        if (near(n[side], f.was.size[side])) continue;
+        for (const [c, v] of filled) Reflect.set(c, k, v);
+        if (near(n[side], had.size[side])) continue;
         // It was not as large as its layers: fixed at the size it had, then hugging again.
         const by = main ? "primaryAxisSizingMode" : "counterAxisSizingMode";
         Reflect.set(n, by, "FIXED");
-        resizeTo(n, side === "width" ? { width: f.was.size.width, height: n.height } : { width: n.width, height: f.was.size.height });
+        resizeTo(n, side === "width" ? { width: had.size.width, height: n.height } : { width: n.width, height: had.size.height });
         Reflect.set(n, by, "AUTO");
       }
     }
@@ -698,19 +767,16 @@ export class Around {
   async putBack(allowed: () => boolean, pass: RestorePass): Promise<{ kept: string[]; lost: string[] }> {
     const kept: string[] = [], lost: string[] = [];
     for (const h of this.hands.values()) await handsBack(h, allowed, pass, kept, lost);
-    const depth = (n: SceneNode): number => { let d = 0; for (let p = n.parent; p; p = p.parent) d++; return d; };
-    const here = [...this.held.values()].filter((h) => inDocument(h.n) && h.n.parent === h.was.parent).map((h) => [depth(h.n), h] as const).sort((a, b) => a[0] - b[0]).map(([, h]) => h);
-    // …and one they dragged is where they left it, when what went back around it moved it.
-    const strayed = (h: Held): Key[] => { const now = readBox(h.n), said = pass.kept.get(h.n); return h.now.parent === h.n.parent ? KEYS.filter((k) => h.theirs.has(k) && !(said && said.has(k)) && !sameBox(now, h.now, k)) : []; };
+    const here = [...this.held.values()].filter((h) => inDocument(h.n) && h.n.parent === h.base.parent).map((h) => [depth(h.n), h] as const).sort((a, b) => a[0] - b[0]).map(([, h]) => h);
     const off = (h: Held): Key[] => {
       const now = readBox(h.n), said = pass.kept.get(h.n), to = goal(h, now);
       const room = now.room, had = to.room;
       return KEYS.filter((k) => {
-        if (h.theirs.has(k) || (said && said.has(k)) || sameBox(now, to, k)) return false;
-        if (k === "turn") return inFlow(placed(h.n)) || !room || !had || (near(room.width, had.width) && near(room.height, had.height)) || !laidOut(h.n, h.was, now, k);
+        if ((said && said.has(k)) || sameBox(now, to, k)) return false;
+        if (k === "turn") return inFlow(placed(h.n)) || !room || !had || (near(room.width, had.width) && near(room.height, had.height)) || !laidOut(h.n, h.base, now, k);
         const a = now.at[k], b = to.at[k];
         if ((k === "x" || k === "y") && (a === null || b === null)) return false; // an auto-layout's to give, then or now
-        if (to !== h.was && a !== null && b !== null && (k === "x" || k === "y") && Math.abs(a - b) <= 1) return false;
+        if (to !== h.base && a !== null && b !== null && (k === "x" || k === "y") && Math.abs(a - b) <= 1) return false;
         // Its frame is not the size it was (the designer's now): what holds on to the frame's edges stays where that puts it.
         // Not one in an auto-layout's flow: no edge holds it, and a frame that hugs is the size it is because of it.
         const wide = k === "x" || k === "width";
@@ -719,11 +785,16 @@ export class Around {
     };
     // Its component is back, and a side of the instance that follows it is not: the designer sized it, but where its frame
     // sized it too, which can leave it so as well.
-    for (const h of here) if (h.judge.size) for (const k of off(h)) if (h.judge.has(k)) (h.pulled.has(k) ? h.unsure : h.theirs).add(k);
+    for (const h of here) if (h.judge.size) for (const k of off(h)) {
+      const now = h.judge.get(k);
+      if (!now) continue;
+      if (h.pulled.has(k)) h.unsure.add(k); else { h.theirs.add(k); this.edits.push({ h, now, keys: [k], refit: false, grown: false }); }
+    }
+    this.fold();
     const doubt = here.map((h) => { const away = off(h); return [h, wordsOf(KEYS.filter((k) => h.doubted.has(k) || (h.unsure.has(k) && away.indexOf(k) >= 0)))] as const; }).filter(([, w]) => w.length);
     for (const [n, l] of this.layouts) for (const k of this.unlaid(n, l, pass)) {
       if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
-      try { Reflect.set(n, k, l.was[l.keys.indexOf(k)]); } catch { /* said below, if it is not back */ }
+      try { Reflect.set(n, k, l.base[l.keys.indexOf(k)]); } catch { /* said below, if it is not back */ }
     }
     // The outer ones first, as a frame's size moves what is in it; again while one put back moved another.
     const failed = new Map<Held, string>();
@@ -732,11 +803,11 @@ export class Around {
       let any = false;
       try { any = this.refilled(here); } catch { /* said below: its size is not back */ }
       for (const h of here) {
-        const keys = off(h), theirs = strayed(h);
-        if (!keys.length && !theirs.length) continue;
+        const keys = off(h);
+        if (!keys.length) continue;
         if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
         any = true;
-        try { if (theirs.length) put(h.n, h.now, theirs); if (keys.length) put(h.n, goal(h, readBox(h.n)), keys); failed.delete(h); } catch (e) { failed.set(h, errMsg(e)); }
+        try { put(h.n, goal(h, readBox(h.n)), keys); failed.delete(h); } catch (e) { failed.set(h, errMsg(e)); }
       }
       if (!any) break;
     }
@@ -746,17 +817,13 @@ export class Around {
       const words = this.unlaid(n, l, pass).map((k) => PLACE_WORDS[k] || (PLACED.indexOf(k as typeof PLACED[number]) >= 0 ? "place in the auto-layout" : "auto-layout")).filter((x, i, all) => all.indexOf(x) === i);
       if (words.length) lost.push("the " + words.join(" and ") + " of " + label(n) + " could not all be put back");
     }
-    for (const [p, o] of this.orders) if (!o.theirs && inDocument(p) && !sameOrder(o.was, idsIn(p))) lost.push("the order of the layers in " + label(p) + " could not be put back");
-    // A size only Figma gives follows what else is there: another one is said where no one but the batch changed anything.
-    const alone = !this.drifted && ![...pass.kept.values()].some((s) => s.size) && !this.blind.size && ![...this.held.values()].some((h) => h.theirs.size || h.refitted);
-    if (alone) {
-      const sizes = new Map(this.sizes);
-      for (const h of here) if (!sizes.has(h.n) && (h.was.at.width === null || h.was.at.height === null)) sizes.set(h.n, h.was.size);
-      for (const [n, was] of sizes) {
-        if (!inDocument(n)) continue;
-        const now = readBox(n), words = (["width", "height"] as const).filter((k) => now.at[k] === null && Math.abs(now.size[k] - was[k]) > 0.01);
-        if (words.length) lost.push("the " + words.join(" and ") + " of " + label(n) + " could not be put back");
-      }
+    for (const [p, o] of this.orders) if (!o.theirs && inDocument(p) && !sameOrder(o.base, idsIn(p))) lost.push("the order of the layers in " + label(p) + " could not be put back");
+    // A size only Figma gives follows what else is there: where all that is as it was, the size is too.
+    const known = new Map<BaseNode, string>();
+    for (const [n, was] of this.given) {
+      if (!inDocument(n) || (near(n.width, was.size.width) && near(n.height, was.size.height))) continue;
+      const now = readBox(n), h = this.held.get(n), words = (["width", "height"] as const).filter((k) => now.at[k] === null && !(h && (h.theirs.has(k) || h.was.at[k] !== null)) && Math.abs(now.size[k] - was.size[k]) > 0.01);
+      if (words.length && basisOf(n, known) === was.basis) lost.push("the " + words.join(" and ") + " of " + label(n) + " could not be put back");
     }
     for (const h of here) {
       const who = "'" + h.n.name + "' (" + h.n.id + ")";

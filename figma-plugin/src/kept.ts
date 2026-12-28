@@ -125,7 +125,8 @@ export function watch(on: object): Watch {
         // Never settled (a write that failed partway, put back at once): all of it is its own.
         if (!h.after) continue;
         const v = seen(h, now);
-        if (v !== h.after.v && !(left && left.get(h.part.key) === v) && !(pass.ours && pass.ours(on, h.part.key))) { keep(h, v !== seen(h, h.was) && h.part.label !== undefined); h.back = v === seen(h, h.was); }
+        const newer = left && left.get(h.part.key);
+        if (v !== h.after.v && !(newer && newer.v === v && newer.was === h.after.v) && !(pass.ours && pass.ours(on, h.part.key))) { keep(h, v !== seen(h, h.was) && h.part.label !== undefined); h.back = v === seen(h, h.was); }
       }
       for (const [a, b] of ties) { const x = parts.get(a), y = parts.get(b); if (x && y && x.kept && !x.back) keep(y, false); }
       for (const h of parts.values()) {
@@ -142,10 +143,10 @@ export function watch(on: object): Watch {
       const out: string[] = [];
       const labels = new Set<string>();
       let left = pass.left.get(on);
-      if (!left) { left = new Map<string, string>(); pass.left.set(on, left); }
+      if (!left) { left = new Map<string, { v: string; was: string }>(); pass.left.set(on, left); }
       for (const h of parts.values()) {
         const v = seen(h, h.part.read());
-        left.set(h.part.key, v);
+        left.set(h.part.key, { v, was: seen(h, h.was) });
         const label = h.part.label;
         if (!h.said || label === undefined || labels.has(label)) continue;
         labels.add(label);
