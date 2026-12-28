@@ -181,6 +181,7 @@ export async function applyRuns(t: TextNode, runs: readonly TreeRun[], nodeFont:
   for (const p of runParagraphs(runs)) {
     if (p.list !== undefined) t.setRangeListOptions(p.start, p.end, { type: p.list === "ordered" ? "ORDERED" : "UNORDERED" });
     if (p.indent !== undefined) t.setRangeIndentation(p.start, p.end, p.indent);
-    if (p.paragraphIndent !== undefined) t.setRangeParagraphIndent(p.start, p.end, p.paragraphIndent);
+    // (up to its line break: a range that holds that indents the paragraph after it too, seen live)
+    if (p.paragraphIndent !== undefined) t.setRangeParagraphIndent(p.start, p.end - (p.end > p.start + 1 && t.characters[p.end - 1] === "\n" ? 1 : 0), p.paragraphIndent);
   }
 }

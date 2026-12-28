@@ -8930,7 +8930,7 @@
     for (const p of runParagraphs(runs)) {
       if (p.list !== void 0) t.setRangeListOptions(p.start, p.end, { type: p.list === "ordered" ? "ORDERED" : "UNORDERED" });
       if (p.indent !== void 0) t.setRangeIndentation(p.start, p.end, p.indent);
-      if (p.paragraphIndent !== void 0) t.setRangeParagraphIndent(p.start, p.end, p.paragraphIndent);
+      if (p.paragraphIndent !== void 0) t.setRangeParagraphIndent(p.start, p.end - (p.end > p.start + 1 && t.characters[p.end - 1] === "\n" ? 1 : 0), p.paragraphIndent);
     }
   }
 
@@ -13608,11 +13608,13 @@
   var near3 = (a, b) => Math.abs(a - b) < NUMBER_TOLERANCE;
   var sameFont = (a, b) => a.family === b.family && a.style === b.style && near3(a.size, b.size) && (a.lineHeight === null ? b.lineHeight === null : b.lineHeight !== null && near3(a.lineHeight, b.lineHeight)) && near3(a.letterSpacing, b.letterSpacing) && a.textCase === b.textCase && a.decoration === b.decoration;
   var RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"];
-  function runsFit(runs, font) {
+  var SPACED = (r) => r.textStyle === void 0 && r.font !== void 0 && r.font.letterSpacing !== void 0 && Object.keys(r.font).length === 1 && /^\s+$/.test(r.text);
+  function runsFit(runs, font, spaced = false) {
     const base2 = textFont({ ...font });
     if (runs.some((r) => r.paragraphIndent)) return false;
     return runs.every((r) => {
       if (!r.font || r.textStyle !== void 0) return true;
+      if (spaced && SPACED(r)) return true;
       const own4 = { ...font, ...r.font };
       if (r.font.letterSpacing === void 0) delete own4.letterSpacing;
       if (r.font.case === void 0) delete own4.case;
@@ -13717,7 +13719,16 @@
           if (want) {
             const hits = table.textStyles.filter((s) => sameFont(s, want));
             const one = hits[0];
-            if (one && n.runs && !runsFit(n.runs, font || {})) {
+            if (hits.length === 1 && one && n.runs && !runsFit(n.runs, font || {}) && runsFit(n.runs, font || {}, true)) {
+              for (const r of n.runs) if (!SPACED(r) && r.textStyle === void 0) {
+                r.textStyle = one.ref;
+                if (r.font) {
+                  for (const k of RUN_FIELDS) delete r.font[k];
+                  if (!Object.keys(r.font).length) delete r.font;
+                }
+              }
+              outcome.bound++;
+            } else if (one && n.runs && !runsFit(n.runs, font || {})) {
             } else if (hits.length === 1 && one) {
               for (const r of n.runs || []) if (r.font && r.textStyle === void 0) for (const k of RUN_FIELDS) delete r.font[k];
               n.styles = { text: one.ref };

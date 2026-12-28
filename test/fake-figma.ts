@@ -970,6 +970,11 @@ export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; styl
     const nl = text.indexOf("\n", Math.max(s, e - 1));
     return [from, nl < 0 ? text.length : nl + 1]; // the line break is its paragraph's
   };
+  /** …but an indent set on a range that ends with the line break is the next paragraph's too (seen live). */
+  const indented = (s: number, e: number): [number, number] => {
+    const nl = text[e - 1] === "\n" ? text.indexOf("\n", e) : -2;
+    return nl === -2 ? paragraph(s, e) : [paragraph(s, e)[0], nl < 0 ? text.length : nl + 1];
+  };
   for (const f of CHAR_FIELDS) {
     Object.defineProperty(n, f, {
       enumerable: true, configurable: true,
@@ -991,7 +996,7 @@ export function charText(n: FakeNode, o: { fontLoaded(f: unknown): boolean; styl
       needFonts(s, e, "setRange" + method(f));
       if (f === "fontName" && !o.fontLoaded(v)) throw new Error("in Figma: font " + JSON.stringify(v) + " is not loaded (setRangeFontName)");
       calls.push([f, s, e, v]);
-      const [ps, pe] = f === "listOptions" || f === "indentation" || f === "paragraphIndent" ? paragraph(s, e) : [s, e];
+      const [ps, pe] = f === "paragraphIndent" ? indented(s, e) : f === "listOptions" || f === "indentation" ? paragraph(s, e) : [s, e];
       set(f, ps, pe, f === "fills" ? rangePaints(v) : v);
     };
   }
