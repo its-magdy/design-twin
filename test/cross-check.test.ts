@@ -1441,6 +1441,51 @@ console.log("cross-check — a border, fill or text that draws nothing is report
   is("…with its one bound part spaces", parts({ text: "  b", runs: [{ text: "  ", font: { size: 14, color: "#2a2a30" }, tokens: { fills: "Line" } }, { text: "b", font: { size: 14, color: "#ffffff" } }] }), "none");
   is("…with a bound paint under an opaque one in a part", parts({ text: "ab", runs: [{ text: "a", font: { size: 14 }, fills: [solid("#2a2a30", "Line"), solid("#ffffff")] }, { text: "b", font: { size: 14, color: "#ffffff" } }] }), "none");
   is("…with its one bound part shown", parts({ text: "ab", runs: [{ text: "a", font: { size: 14, color: "#2a2a30" }, tokens: { fills: "Line" } }, { text: "b", font: { size: 14, color: "#ffffff" } }] }), all);
+
+  // …a paint switched off by its eye: the export leaves it out, and keeps the name of its variable on the layer
+  const bare = ({ strokes: _none, ...n }: NodeInput): NodeInput => n;
+  is("a border that is switched off", bare(field()), "none");
+  is("…beside a raw one that shows", field({ colors: ["#eeeeee"] }), "none");
+  is("a fill that is switched off, beside a raw one", { ...filled(solid("#eeeeee")), tokens: { fills: "Line" } }, "none");
+  is("…on its own", box({ tokens: { fills: "Line" } }, [{ ...box({ fills: [solid("#eeeeee", "Main")] }), id: "3:2" }]), "none");
+  is("a border without a width in this mode only", bare(field({}, { tokens: { strokes: "Line", strokeWeight: "Fade" } })), "mix");
+  is("…or in every mode", bare(field({}, { tokens: { strokes: "Line", strokeWeight: "Gone" } })), "none");
+  // …in a layer pinned to another mode, where the raw paint under it is the variable's colour in the page's mode
+  const pinned = (colors: string[], extra: Partial<NodeInput> = {}): NodeInput => field({ colors }, { variableModes: { Kit: "Dark" }, ...extra });
+  ok("[invisible] a bound border over a raw one, in a layer pinned to the other mode, still counts", go(pinned(["#2a2a30", "#d0d0d8"])).includes("mix"));
+  ok("[invisible] …and under the raw one it does not", go(pinned(["#d0d0d8", "#2a2a30"])) === "none");
+
+  // ---- what the screen uses: a variable only unseen paint binds is no use of it (as on a hidden layer), one that shows somewhere is
+  const lib = tokens({ collections: [{ name: "DS", key: "z", modes: ["Light"], default: "Light" }], variables: [
+    { name: "Line", collection: "DS", key: "z1", type: "COLOR", values: { Light: "#ff0000" } }, { name: "Never", collection: "DS", key: "z2", type: "COLOR", values: { Light: "#ff0000" } },
+    { name: "Gap", collection: "DS", key: "z3", type: "FLOAT", values: { Light: 9 } }, { name: "Gone", collection: "DS", key: "z4", type: "FLOAT", values: { Light: 2 } }] });
+  const gap = tokens({ collections: vars.collections ?? [], variables: [...(vars.variables ?? []), { name: "Gap", collection: "Kit", key: "b6", type: "FLOAT", values: { Light: 4, Dark: 4 } }] });
+  // the blockers, the names said to be missing, and the fonts
+  const uses = (...nodes: NodeInput[]): string => {
+    const r = crossCheck({ variables: gap, tokens: lib, stylesText: { styles: [{ name: "Body", font: "Inter" }] }, screens: [{ label: "S", vars: gap, doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: { Theme: "Dark", Kit: "Light", Show: "Off" }, children: nodes }], { screen: "S" }) }] });
+    const missing = r.findings.flatMap((f) => (["token-absent-from-design-system", "unresolvable-token"].includes(f.code) ? (f.tokens ?? []).map((t) => (typeof t === "string" ? t : "name" in t ? String(t.name) : "")) : []));
+    return [...r.findings.filter((f) => f.severity === "blocker" && f.code === "token-name-collision").map((f) => String(f.token)), ...missing.map((m) => `no ${m}`), ...(has(r, "font-not-in-design-system") ? ["font"] : []), ...(has(r, "text-style-absent") ? ["style"] : [])].join(", ") || "none";
+  };
+  const used = (what: string, nodes: NodeInput[], want: string): void => { const got = uses(...nodes); ok(`[used] ${what} (${got})`, got === want); };
+  const seenLine: NodeInput = { ...field(), id: "4:1" };
+  used("a border that shows uses its variable", [field()], "Line");
+  for (const [what, n] of [["on a layer at opacity 0", field({}, { opacity: 0 })], ["fully transparent", field({ colors: ["#2a2a3000"] })], ["under an opaque one", field({ colors: ["#2a2a30", "#eeeeee"] })],
+    ["switched off", bare(field())], ["a fill in a layer at opacity 0", box({ opacity: 0 }, [{ ...filled(solid("#2a2a30", "Line")), id: "3:2" }])], ["a fully transparent fill", { ...filled(solid("#2a2a3000", "Line")), tokens: { fills: "Line" } }],
+    ["a gradient at opacity 0", filled(grad("#2a2a30", "#eeeeee", "Line", 0))], ["a text at opacity 0", words({ opacity: 0 })], ["a shadow at opacity 0", box({ opacity: 0, effects: [{ type: "drop_shadow", color: "#2a2a30", offset: { x: 0, y: 1 }, radius: 2, tokens: { color: "Line" } }] })]] as Array<[string, NodeInput]>) {
+    used(`…${what}: no use`, [n], "none");
+    used(`…${what}, and shown elsewhere: one`, [n, seenLine], "Line");
+  }
+  used("…at 5%: one", [field({}, { opacity: 0.05 })], "Line");
+  used("…a gradient that shows: one", [filled(grad("#2a2a30", "#eeeeee", "Line"))], "Line");
+  used("…a spacing on a layer at opacity 0 takes its room: one", [box({ opacity: 0, tokens: { itemSpacing: "Gap" } })], "Gap");
+  // (the design system's value would show it)
+  used("…a border its own variable makes transparent", [field({ colors: ["#2a2a3000"] }, { tokens: { strokes: "Never" } })], "Never");
+  used("…or without a width", [bare(field({}, { tokens: { strokeWeight: "Gone" } }))], "Gone");
+  used("a name no library has, on unseen paint", [field({}, { opacity: 0, tokens: { strokes: "Lost" } }), filled(solid("#11223300", "Bright"))], "none");
+  used("…on paint that shows", [field({}, { tokens: { strokes: "Lost" } }), filled(solid("#eeeeee", "Bright"))], "no Bright, no Lost");
+  const serif = (extra: Partial<NodeInput>): NodeInput => ({ type: "TEXT", id: "5:1", name: "Note", text: "Hi", font: { family: "Slab", size: 14, color: "#112233" }, styles: { text: "Odd" }, ...extra });
+  used("the font and style of a text that shows, however faint", [serif({ opacity: 0.05 })], "font, style");
+  used("…of one that does not", [serif({ opacity: 0 }), serif({ text: " " }), serif({ font: { family: "Slab", size: 14, color: "#11223300" } })], "none");
 }
 
 report();

@@ -40,7 +40,7 @@ every warning that carries a `confirm` question (asked, with the default the bui
 
 It reads the screen's own `.vars.json` beside it, so a token collision is judged against the screen that actually
 carries the colliding variable: a `token-name-collision` is this screen's problem (a blocker when a visible layer
-binds the token, a warning otherwise); a `token-name-collision-elsewhere` note names another screen, and this
+binds the token with paint that shows, a warning otherwise); a `token-name-collision-elsewhere` note names another screen, and this
 screen's value is not "fixed" to match it. A token *name* collision with a different value is a finding
 (`(Space 3)` = 12 on the screen vs `Space 3` = 16 in the design system — slug them together and you silently get
 16), while identical values under different keys are safe and are not reported.

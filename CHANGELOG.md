@@ -127,6 +127,10 @@ list of merged PRs.
   opacity 0, borders without a width, texts of only spaces. What shows, however faint, is reported as before, and what a
   variable hides only in the mode drawn still counts there. A border with several bound paints, which was never judged, now
   goes by the one on top, and a gradient of fully transparent colours no longer hides a pair, here or in the audit.
+  Nor does the screen use a variable that only such paint binds: a value that differs from the design system's is a warning to confirm
+  there, not a `token-name-collision` blocker, as on a hidden layer, unless the design system's value would make the paint show. It is
+  not listed as missing (`token-absent-from-design-system`, `unresolvable-token`), and a text nobody can see adds no font or text style.
+  A border or a fill whose paint is switched off in Figma counts as unseen too.
 - Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
   size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
   0.1 seconds.
