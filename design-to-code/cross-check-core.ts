@@ -1296,10 +1296,6 @@ function shownStrokes(n: IrNode): Array<string | null> {
   }
   return out;
 }
-/** A variable the layer names and none of its paints show, in `value` as it resolves there: the export leaves out a paint that is
- *  switched off, and keeps its variable's name on the layer. Not said where a paint is no solid, or a value is unknown. */
-const switchedOff = (colours: readonly string[], others: readonly unknown[], value: Rgba | null): boolean =>
-  value !== null && colours.length > 0 && !others.length && colours.every((c) => { const x = parseHex(c); return !!x && Math.max(Math.abs(x.r - value.r), Math.abs(x.g - value.g), Math.abs(x.b - value.b)) > 2; });
 /** Does a layer state what its border is painted with? */
 const strokeStated = (n: IrNode): boolean => (n.strokes?.colors ?? []).length + (n.strokes?.paints ?? []).length > 0;
 /** Of the solid colours of a layer's border, the ones the variable gave, by its value in the mode drawn (the export names a
@@ -1313,7 +1309,7 @@ function strokeToken(n: IrNode, resolve: (name: string) => Rgba | null): string 
   if (!names.length || !((strokeWidth(n) ?? 0) > 0)) return null;
   const stack = shownStrokes(n);
   if (!stack.length) return strokeStated(n) ? null : only;
-  if ((n.strokes?.colors ?? []).length + (n.strokes?.paints ?? []).length < 2) return only !== null && switchedOff(n.strokes?.colors ?? [], n.strokes?.paints ?? [], resolve(only)) ? null : only;
+  if ((n.strokes?.colors ?? []).length + (n.strokes?.paints ?? []).length < 2) return only;
   const [shown] = stack;
   const given = names.filter((x) => coloursOf(n, resolve(x)).some((c) => stack.includes(c)));
   if (stack.length === 1 && shown !== null && given.length) return given[0] ?? null;
@@ -1330,7 +1326,7 @@ function seenPaints(paints: readonly Paint[]): Set<Paint> {
 // fills (whole or per run, a run's gradient stops too). Not a paint that is fully transparent or under an opaque one, a border
 // without a width, or a text (or a part of one) that is only spaces. `unhides`: this variable is itself what makes a paint transparent, and shows it in
 // another mode, so which mode it is in still counts.
-function colourBindings(n: IrNode, resolve: (name: string) => Rgba | null, unhides: (name: string) => boolean, staysBlank: (n: IrNode) => boolean, noBorder: (n: IrNode) => boolean, statesPaints: boolean): string[] {
+function colourBindings(n: IrNode, resolve: (name: string) => Rgba | null, unhides: (name: string) => boolean, staysBlank: (n: IrNode) => boolean, noBorder: (n: IrNode) => boolean): string[] {
   const out: string[] = [];
   const add = (x: unknown): void => { for (const s of Array.isArray(x) ? x : [x]) if (typeof s === "string" && s && !out.includes(s)) out.push(s); };
   const addClear = (x: unknown): void => add([x].flat().filter((s) => typeof s === "string" && unhides(s)));
@@ -1345,9 +1341,9 @@ function colourBindings(n: IrNode, resolve: (name: string) => Rgba | null, unhid
     if (/^stroke\w*Weight$/.test(k)) continue;
     if (/stroke/i.test(k) && !noBorder(n)) for (const name of [v].flat()) {
       const of = coloursOf(n, resolve(name));
-      ((strokeStated(n) && !stack.length) || (of.length > 0 && !of.some((c) => stack.includes(c))) || switchedOff(n.strokes?.colors ?? [], n.strokes?.paints ?? [], resolve(name)) ? addClear : add)(name);
+      ((strokeStated(n) && !stack.length) || (of.length > 0 && !of.some((c) => stack.includes(c))) ? addClear : add)(name);
     }
-    else if (/fill/i.test(k) && (text || fills.length > 0 || !statesPaints)) for (const name of [v].flat()) (faded(name) || (!text && !others.has(name) && !shown.has(name) && switchedOff(fills.flatMap((f) => (f.type === "solid" ? [f.color] : [])), fills.filter((f) => f.type !== "solid"), resolve(name))) ? addClear : add)(name);
+    else if (/fill/i.test(k)) for (const name of [v].flat()) (faded(name) ? addClear : add)(name);
   }
   for (const f of fills) (unseen === "clear" || !seen.has(f) ? addClear : add)(f.tokens?.color);
   (unseen === "clear" ? addClear : add)((n.textTokens || {}).fills);
@@ -1382,10 +1378,6 @@ function seenReader(s: CrossCheckScreen, variables: TokensDoc | null, tokens: To
   const vars = variableResolver([s.vars || null, variables, tokens]), { alwaysHides, staysFaded } = staysHidden(vars);
   const staysBlank = (n: IrNode): boolean => alwaysHides(n.tokens?.characters, (v, mode) => { const x = v.values?.[mode]; return typeof x === "string" && !x.trim(); });
   const everyMode = [...new Set([s.vars, variables, tokens].flatMap((d) => (d?.collections ?? []).flatMap((c) => c.modes || [])))];
-  // An export names a paint's variable on the paint too: a layer that has one on itself only has its fill switched off. (Not in
-  // an export that never does.)
-  let statesPaints = false;
-  for (const root of screenRoots(s.doc)) walkVisible(root, (n) => { statesPaints ||= (Array.isArray(n.fills) ? n.fills : []).some((p) => p?.tokens?.color !== undefined); });
   return (n, ancestors, modes) => {
     // (the modes pinned on the layers down to this one)
     const byCollection = [...ancestors.map((a) => a.node), n].reduce<Record<string, string>>((m, l) => (l.variableModes ? { ...m, ...l.variableModes } : m), modes || {});
@@ -1398,7 +1390,7 @@ function seenReader(s: CrossCheckScreen, variables: TokensDoc | null, tokens: To
       return !widths.some((w) => (vars.number(vars.target(w), { byCollection, fallback: "default" }) ?? 0) <= 0 && !alwaysHides(w, (v, mode) => (vars.number(v, { mode, fallback: "none" }) ?? 1) <= 0));
     };
     const faded = staysFaded(n) || ancestors.some((a) => staysFaded(a.node));
-    const colours = faded ? [] : colourBindings(n, resolve, unhides, staysBlank, noBorder, statesPaints), shown = new Set<unknown>(colours);
+    const colours = faded ? [] : colourBindings(n, resolve, unhides, staysBlank, noBorder), shown = new Set<unknown>(colours);
     const unseen = n.type === "TEXT" ? unseenText(n) : null;
     if (!faded && unseen !== "clear") for (const p of [...seenPaints((Array.isArray(n.fills) ? n.fills : []).filter(Boolean)), ...(noBorder(n) ? [] : (n.strokes?.paints ?? []).filter((x) => x && !isClear(x)))]) for (const t of [...paintTokens(p), ...Object.values(p.tokens ?? {}).flat()]) shown.add(t);
     const border = !faded && !noBorder(n) && (shownStrokes(n).length > 0 || !strokeStated(n) || [n.tokens?.strokes].flat().some((x) => shown.has(x)));

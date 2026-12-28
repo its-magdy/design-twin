@@ -22,6 +22,7 @@ const crossCheckCli = cliRunner(path.join(import.meta.dirname, "..", "design-to-
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { catalog, codeMap, must, node, parseAs, readFixture, screenExport, tokens } from "./fixtures.ts";
 import type { NodeInput } from "./fixtures.ts";
+import { world } from "./harness/scene.ts";
 import { isScreenExport } from "../design-to-code/export-shape.ts";
 import { isComponentsCatalog, isTokensDoc } from "../design-to-code/doc-guards.ts";
 import type { DocGuard } from "../bridge/src/read-json.ts";
@@ -1442,12 +1443,11 @@ console.log("cross-check — a border, fill or text that draws nothing is report
   is("…with a bound paint under an opaque one in a part", parts({ text: "ab", runs: [{ text: "a", font: { size: 14 }, fills: [solid("#2a2a30", "Line"), solid("#ffffff")] }, { text: "b", font: { size: 14, color: "#ffffff" } }] }), "none");
   is("…with its one bound part shown", parts({ text: "ab", runs: [{ text: "a", font: { size: 14, color: "#2a2a30" }, tokens: { fills: "Line" } }, { text: "b", font: { size: 14, color: "#ffffff" } }] }), all);
 
-  // …a paint switched off by its eye: the export leaves it out, and keeps the name of its variable on the layer
+  // …a border the export states nothing of
   const bare = ({ strokes: _none, ...n }: NodeInput): NodeInput => n;
-  is("a border that is switched off", bare(field()), "none");
-  is("…beside a raw one that shows", field({ colors: ["#eeeeee"] }), "none");
-  is("a fill that is switched off, beside a raw one", { ...filled(solid("#eeeeee")), tokens: { fills: "Line" } }, "none");
-  is("…on its own", box({ tokens: { fills: "Line" } }, [{ ...box({ fills: [solid("#eeeeee", "Main")] }), id: "3:2" }]), "none");
+  is("a border without a paint or a width", bare(field()), "none");
+  // …and one drawn in another colour than its variable has here: it shows all the same
+  is("a border in another colour than its variable's", field({ colors: ["#eeeeee"] }), all);
   is("a border without a width in this mode only", bare(field({}, { tokens: { strokes: "Line", strokeWeight: "Fade" } })), "mix");
   is("…or in every mode", bare(field({}, { tokens: { strokes: "Line", strokeWeight: "Gone" } })), "none");
   // …in a layer pinned to another mode, where the raw paint under it is the variable's colour in the page's mode
@@ -1470,7 +1470,7 @@ console.log("cross-check — a border, fill or text that draws nothing is report
   const seenLine: NodeInput = { ...field(), id: "4:1" };
   used("a border that shows uses its variable", [field()], "Line");
   for (const [what, n] of [["on a layer at opacity 0", field({}, { opacity: 0 })], ["fully transparent", field({ colors: ["#2a2a3000"] })], ["under an opaque one", field({ colors: ["#2a2a30", "#eeeeee"] })],
-    ["switched off", bare(field())], ["a fill in a layer at opacity 0", box({ opacity: 0 }, [{ ...filled(solid("#2a2a30", "Line")), id: "3:2" }])], ["a fully transparent fill", { ...filled(solid("#2a2a3000", "Line")), tokens: { fills: "Line" } }],
+    ["without a paint or a width", bare(field())], ["a fill in a layer at opacity 0", box({ opacity: 0 }, [{ ...filled(solid("#2a2a30", "Line")), id: "3:2" }])], ["a fully transparent fill", { ...filled(solid("#2a2a3000", "Line")), tokens: { fills: "Line" } }],
     ["a gradient at opacity 0", filled(grad("#2a2a30", "#eeeeee", "Line", 0))], ["a text at opacity 0", words({ opacity: 0 })], ["a shadow at opacity 0", box({ opacity: 0, effects: [{ type: "drop_shadow", color: "#2a2a30", offset: { x: 0, y: 1 }, radius: 2, tokens: { color: "Line" } }] })]] as Array<[string, NodeInput]>) {
     used(`…${what}: no use`, [n], "none");
     used(`…${what}, and shown elsewhere: one`, [n, seenLine], "Line");
@@ -1486,6 +1486,44 @@ console.log("cross-check — a border, fill or text that draws nothing is report
   const serif = (extra: Partial<NodeInput>): NodeInput => ({ type: "TEXT", id: "5:1", name: "Note", text: "Hi", font: { family: "Slab", size: 14, color: "#112233" }, styles: { text: "Odd" }, ...extra });
   used("the font and style of a text that shows, however faint", [serif({ opacity: 0.05 })], "font, style");
   used("…of one that does not", [serif({ opacity: 0 }), serif({ text: " " }), serif({ font: { family: "Slab", size: 14, color: "#11223300" } })], "none");
+}
+
+// ---------------------------------------------------------------- two variables of one name, and paint that is switched off in Figma (#506)
+console.log("cross-check — a border drawn in the clashing value stays a blocker, a paint that is switched off is no use:");
+{
+  const colour = (name: string, key: string, collection: string, value: string) => ({ name, key, collection, type: "COLOR" as const, values: { Light: value } });
+  const coll = (name: string, key: string) => ({ name, key, modes: ["Light"], default: "Light" });
+  const white = colour("White", "w", "A", "#ffffff");
+  const page = (vars: ReturnType<typeof tokens>, ds: ReturnType<typeof tokens>, child: NodeInput) => crossCheck({ variables: vars, tokens: ds, screens: [{ label: "S", vars, doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: { A: "Light", B: "Light" }, box: { w: 300, h: 300 }, fills: [{ type: "solid", color: "#ffffff", tokens: { color: "White" } }], tokens: { fills: "White" }, children: [child] }], { screen: "S" }) }] });
+  // two variables named the same: the first is the design system's, the second is not
+  const twins = tokens({ collections: [coll("A", "ca"), coll("B", "cb")], variables: [white, colour("Line", "a1", "A", "#112233"), colour("Line", "b1", "B", "#eeeeee")] });
+  const ds = tokens({ collections: [coll("A", "ca")], variables: [white, colour("Line", "a1", "A", "#112233")] });
+  for (const drawn of ["#eeeeee", "#112233"]) {
+    const r = page(twins, ds, { type: "FRAME", id: "2:1", name: "Input", tokens: { strokes: "Line" }, strokes: { colors: [drawn], weight: 1, align: "inside" } });
+    ok(`[clash] two variables of one name, a border drawn in ${drawn}: a blocker (${sev(r, "token-name-collision")})`, sev(r, "token-name-collision") === "blocker");
+  }
+  const old = page(ds, ds, { type: "FRAME", id: "2:1", name: "Input", tokens: { strokes: "White" }, strokes: { colors: ["#f0f0f0"], weight: 1, align: "inside" } });
+  ok("[clash] a border whose variable had another value when it was drawn keeps its token pair", has(old, "token-pair-contrast"));
+
+  // through the plugin's own serializer: what the export says of a paint that is switched off, and of one that shows
+  const { api, scene } = world();
+  scene.variables.v_line = { ...must(scene.variables.v_primary, "v_primary"), id: "v_line", name: "Line", key: "l1" };
+  const paint = (more: Record<string, unknown> = {}) => ({ type: "SOLID", visible: true, opacity: 1, color: { r: 238 / 255, g: 238 / 255, b: 238 / 255 }, boundVariables: { color: { type: "VARIABLE_ALIAS", id: "v_line" } }, ...more });
+  const vars = tokens({ collections: [coll("A", "ca")], variables: [white, colour("Line", "l1", "A", "#eeeeee")] });
+  const lib = tokens({ collections: [coll("A", "ca")], variables: [white, colour("Line", "l1", "A", "#112233")] });
+  const texted: NodeInput = { type: "TEXT", id: "2:2", name: "Label", text: "Hello", font: { family: "Inter", size: 14, color: "#ffffff" }, fills: [{ type: "solid", color: "#ffffff", tokens: { color: "White" } }], tokens: { fills: "White" } };
+  const layer = async (key: "fills" | "strokes", paints: Array<ReturnType<typeof paint>>): Promise<string> => {
+    const n = await api.serialize({ type: "FRAME", id: "2:1", name: "Input", visible: true, width: 100, height: 40, layoutMode: "NONE", children: [], strokeWeight: 1, [key]: paints, boundVariables: { [key]: paints.map((p) => p.boundVariables.color) } }, 0, false);
+    const r = page(vars, lib, key === "fills" ? { ...n, children: [texted] } : n);
+    const pairs = r.findings.filter((f) => f.code === "token-pair-contrast").flatMap((f) => f.tokenPairs ?? []).filter((p) => p.fg === "Line" || p.bg === "Line");
+    return [...(pairs.length ? ["pair"] : []), ...(sev(r, "token-name-collision") === "blocker" ? ["blocker"] : [])].join(", ") || "none";
+  };
+  for (const key of ["strokes", "fills"] as const) {
+    const on = await layer(key, [paint()]), off = await layer(key, [paint({ visible: false })]), none = await layer(key, [paint({ opacity: 0 })]);
+    ok(`[serialized] a bound paint in ${key} that shows (${on})`, on === "pair, blocker");
+    ok(`[serialized] …switched off in Figma (${off})`, off === "none");
+    ok(`[serialized] …at 0% (${none})`, none === "none");
+  }
 }
 
 report();

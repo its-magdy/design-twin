@@ -2888,10 +2888,6 @@ function shownStrokes(n) {
   }
   return out;
 }
-var switchedOff = (colours, others, value) => value !== null && colours.length > 0 && !others.length && colours.every((c) => {
-  const x = parseHex(c);
-  return !!x && Math.max(Math.abs(x.r - value.r), Math.abs(x.g - value.g), Math.abs(x.b - value.b)) > 2;
-});
 var strokeStated = (n) => (n.strokes?.colors ?? []).length + (n.strokes?.paints ?? []).length > 0;
 var coloursOf = (n, value) => value ? (n.strokes?.colors ?? []).filter((c) => {
   const x = parseHex(c);
@@ -2902,7 +2898,7 @@ function strokeToken(n, resolve) {
   if (!names.length || !((strokeWidth(n) ?? 0) > 0)) return null;
   const stack = shownStrokes(n);
   if (!stack.length) return strokeStated(n) ? null : only;
-  if ((n.strokes?.colors ?? []).length + (n.strokes?.paints ?? []).length < 2) return only !== null && switchedOff(n.strokes?.colors ?? [], n.strokes?.paints ?? [], resolve(only)) ? null : only;
+  if ((n.strokes?.colors ?? []).length + (n.strokes?.paints ?? []).length < 2) return only;
   const [shown] = stack;
   const given = names.filter((x) => coloursOf(n, resolve(x)).some((c) => stack.includes(c)));
   if (stack.length === 1 && shown !== null && given.length) return given[0] ?? null;
@@ -2912,7 +2908,7 @@ function seenPaints(paints) {
   const top = paints.findLastIndex((p) => p.type === "solid" && !p.blend && !isClear(p) && (parseHex(p.color)?.a ?? 0) >= 1);
   return new Set(paints.filter((p, i) => i >= top && !isClear(p)));
 }
-function colourBindings(n, resolve, unhides, staysBlank, noBorder, statesPaints) {
+function colourBindings(n, resolve, unhides, staysBlank, noBorder) {
   const out = [];
   const add = (x) => {
     for (const s of Array.isArray(x) ? x : [x]) if (typeof s === "string" && s && !out.includes(s)) out.push(s);
@@ -2928,9 +2924,9 @@ function colourBindings(n, resolve, unhides, staysBlank, noBorder, statesPaints)
     if (/^stroke\w*Weight$/.test(k)) continue;
     if (/stroke/i.test(k) && !noBorder(n)) for (const name of [v].flat()) {
       const of = coloursOf(n, resolve(name));
-      (strokeStated(n) && !stack.length || of.length > 0 && !of.some((c) => stack.includes(c)) || switchedOff(n.strokes?.colors ?? [], n.strokes?.paints ?? [], resolve(name)) ? addClear : add)(name);
+      (strokeStated(n) && !stack.length || of.length > 0 && !of.some((c) => stack.includes(c)) ? addClear : add)(name);
     }
-    else if (/fill/i.test(k) && (text || fills.length > 0 || !statesPaints)) for (const name of [v].flat()) (faded(name) || !text && !others.has(name) && !shown.has(name) && switchedOff(fills.flatMap((f) => f.type === "solid" ? [f.color] : []), fills.filter((f) => f.type !== "solid"), resolve(name)) ? addClear : add)(name);
+    else if (/fill/i.test(k)) for (const name of [v].flat()) (faded(name) ? addClear : add)(name);
   }
   for (const f of fills) (unseen === "clear" || !seen.has(f) ? addClear : add)(f.tokens?.color);
   (unseen === "clear" ? addClear : add)((n.textTokens || {}).fills);
@@ -2951,10 +2947,6 @@ function seenReader(s, variables, tokens) {
     return typeof x === "string" && !x.trim();
   });
   const everyMode = [...new Set([s.vars, variables, tokens].flatMap((d) => (d?.collections ?? []).flatMap((c) => c.modes || [])))];
-  let statesPaints = false;
-  for (const root of screenRoots(s.doc)) walkVisible(root, (n) => {
-    statesPaints ||= (Array.isArray(n.fills) ? n.fills : []).some((p) => p?.tokens?.color !== void 0);
-  });
   return (n, ancestors, modes) => {
     const byCollection = [...ancestors.map((a) => a.node), n].reduce((m, l) => l.variableModes ? { ...m, ...l.variableModes } : m, modes || {});
     const resolve = (name) => vars.colour(vars.target(name), { byCollection, fallback: "default" });
@@ -2965,7 +2957,7 @@ function seenReader(s, variables, tokens) {
       return !widths.some((w) => (vars.number(vars.target(w), { byCollection, fallback: "default" }) ?? 0) <= 0 && !alwaysHides(w, (v, mode) => (vars.number(v, { mode, fallback: "none" }) ?? 1) <= 0));
     };
     const faded = staysFaded(n) || ancestors.some((a) => staysFaded(a.node));
-    const colours = faded ? [] : colourBindings(n, resolve, unhides, staysBlank, noBorder, statesPaints), shown = new Set(colours);
+    const colours = faded ? [] : colourBindings(n, resolve, unhides, staysBlank, noBorder), shown = new Set(colours);
     const unseen = n.type === "TEXT" ? unseenText(n) : null;
     if (!faded && unseen !== "clear") for (const p of [...seenPaints((Array.isArray(n.fills) ? n.fills : []).filter(Boolean)), ...noBorder(n) ? [] : (n.strokes?.paints ?? []).filter((x) => x && !isClear(x))]) for (const t of [...paintTokens(p), ...Object.values(p.tokens ?? {}).flat()]) shown.add(t);
     const border = !faded && !noBorder(n) && (shownStrokes(n).length > 0 || !strokeStated(n) || [n.tokens?.strokes].flat().some((x) => shown.has(x)));
