@@ -166,18 +166,22 @@ its alignment:
 - A line in another place because of the spaces it starts with, or ends with where they move it, is a low `text` row. How the page
   makes the room does not matter: a padding, a margin or a `text-indent` as wide as the design's spaces is right.
 - A line moved by a style alone (a `text-indent`, a padding, another `text-align`) is a medium `line starts` row.
-- In Figma, plain spaces before a line break move a centred or right-aligned line, in a box that hugs the text and in a fixed one. Plain spaces
-  at the end of the whole text move nothing, so a page that keeps them there and is moved by them has a row. No-break and wide spaces before a
-  line break or at the end always count.
-  Where a line has no room for all the spaces after it, and that decides, `line starts` is `unverifiable`.
-- Not measured in Figma, for a centred or right-aligned text: whether spaces a line starts with take room; whether no-break or wide spaces, or several plain
-  ones, move a row that wraps after them; whether plain spaces move their line before a line break that ends the text, or after a no-break or wide space there.
-  Where only that decides whether the build is right, `line starts` is `unverifiable` and says so. A build that is wrong either way has its row. One plain space where a row wraps moves nothing.
-- A hugging text with a line of only white space that can be the widest: its box says nothing of its letters, so `x` and `width` are compared with the ink. With
-  wide spaces in that line the ink may hold them too: narrower letters are `unverifiable`, wider ones a row. Without an ink they are `unverifiable` as well.
-- A wide space (an em space, a thin space, U+3000) is as wide as the page's font draws it. Figma's ink holds most of them: `x` and `width` are
-  compared with the place and width of the letters, so a page without the space has an `x` row. A hand-written probe does not tell how wide they
-  are: `x` and `width` are `unverifiable` where they differ.
+- What Figma does with spaces in a centred or right-aligned text (measured; a page that differs has a row):
+  - Spaces a line starts with take room: they move a centred line by half their width, and a right-aligned one not at all.
+  - Plain spaces before a line break move the line, also before one that ends the text. At the end of the whole text they move nothing, so a page that
+    keeps them there and is moved by them has a row. Nor do plain spaces where a row wraps, however many.
+  - No-break and wide spaces always count: before a line break, at the end, and where a row wraps after them. Plain spaces after them at the end, or where the row
+    wraps, do not. Those that follow a plain space where a row wraps start the next row when they do not fit.
+- Em spaces that do not fit after a word all start the next row in Figma, in any alignment. A browser leaves them out, so the page has a `line starts` row. After a
+  Hebrew letter one em space is no place to wrap; a page that wraps there has a low `text` row.
+- A hugging text with a line of only white space that can be the widest: its box says nothing of its letters, so `x` and `width` are compared with the ink. Without
+  an ink they are `unverifiable`, unless the letters are outside the box.
+- Figma's ink holds an em space or a thin space (not U+3000) up to where it starts: at the start of a line, at the end of one or of a row, and in a line of nothing
+  else. `x` and `width` are compared with the place and width of the letters without them, so a page that leaves such a space out before a word has an `x` row.
+  A hand-written probe does not tell how wide they are: `x` and `width` are `unverifiable` where they differ.
+- Not measured in Figma, and `unverifiable` as `line starts` where only that decides: how wide other wide spaces are (an en space, a figure space), and any wide space in
+  another font than Arial; spaces at the ends of Arabic lines; no-break or wide spaces that have no room, or just enough, where a row wraps (other than em spaces after one word); a line with no
+  room for all the plain spaces before its line break. A build that is wrong either way has its row. The rules above for plain and no-break spaces are applied to every font.
 - A tab is right where the page draws it as wide as one space, which is what was measured in Figma. Lost before a line, it is a low `text` row; as
   wide as anything else, `line starts` is `unverifiable`. In a text on one line `x` tells.
 - An empty line before or after the words is a low `text` row when the page has it not, unless the place or the height shows that
@@ -209,7 +213,7 @@ its alignment:
 - Spaces are as wide as in the font of the words beside them, also when these are of another size than the rest.
 - Where a line wraps, the spaces before it are in its first row and those after it in its last. On a right-aligned line they move no
   letter, but leave less room before the first break: another break is a low `text` row, and `line breaks` is `unverifiable` when
-  it is too close to tell. A line that wraps after another word for any other reason gets no row.
+  it is too close to tell. A line that wraps after another word for any reason but these and the wide spaces above gets no row.
 - A note that names an icon: it takes room in its line, which moves the words of a centred or right-aligned one.
 - A text of more than 50,000 characters is not read line by line: `line starts` is `unverifiable`.
 - A no-break space (U+00A0) the page has at the same place is no row. One it has not is the low `text (invisible character)`.

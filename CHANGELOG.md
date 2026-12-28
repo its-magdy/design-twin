@@ -115,15 +115,16 @@ list of merged PRs.
   - A page that indents only the first line of a text gets a row (#524), by spaces (low `text`) or by a `text-indent` or a padding
     (medium, a new field `line starts`). So does a line of a centred or right-aligned text that spaces after it move, and a text
     of several lines with another `text-align`.
-  - Spaces before a line break move a centred or right-aligned line, as they do in Figma, in a box that hugs its text and in a fixed one. A page
-    without them gets a low `text` row, and one that has them no false `width` row. Plain spaces at the end of the whole text move nothing.
-  - What Figma does with other spaces of such a text was not measured: those a line starts with, no-break, wide or several plain ones where a row
-    wraps, and a few at its very end. Where only that decides, `line starts` is listed under `unverifiable`, with the reason.
+  - Spaces of a centred or right-aligned text are judged by what they do in Figma: those a line starts with, those before a line break, and no-break and wide ones where a
+    row wraps all take room; plain ones where a row wraps, or at the end of the whole text, do not. A page without them gets a row, and one that has them no false `x` or `width` row.
+  - Em spaces with no room at the end of a row start the next row in Figma. A page where they do not gets a `line starts` row.
+  - What was not measured in Figma is listed under `unverifiable`, with the reason, where only that decides: how wide it draws other wide spaces, or any in another font than Arial,
+    spaces at the ends of Arabic lines, and no-break or wide spaces that do not fit in their row.
   - Words that are in the page but that nobody can see get a high `text` row that quotes them: a later block or line that is cut off, clipped,
     visually hidden, transparent or not drawn. One that something inside the text fades gets a medium `opacity of 'two'` row.
   - A text that hugs its words, with a line of only spaces that is the widest, no longer gets false `width` and `x` rows on the right page.
-  - A text that starts or ends with an em space, a thin space or another wide space no longer gets false `x` and `width` rows on the right page.
-    A page without the space gets one `x` row, with where the letters should start.
+  - A text that starts or ends with an em space or a thin space, wraps after em spaces or has a line of nothing else no longer gets false `x` and `width` rows on the right page.
+    A page without the space before a word gets one `x` row, with where the letters should start.
   - List items are compared with the list spacing, not the paragraph spacing, and an item further in than the others gets a medium
     `line starts` row.
   - A page that makes the room of the design's spaces another way, with a padding, a margin or a `text-indent`, gets no false `text` row, and

@@ -174,7 +174,7 @@ Object.assign(CASES, {
   rightTailWrap: { text: "one\ntwelve", at: 0, align: "right", left: 0, css: "white-space:pre-wrap;text-align:right;width:72px", html: "one\ntwelve  ", wrong: { html: "one  \ntwelve", rows: ["text"] } },
   rightTailNbsp: { text: "one\u00a0\ntwelve", at: 0, align: "right", left: 0, css: "text-align:right", html: "one&nbsp;<br>twelve", wrong: { html: "one<br>twelve", rows: ["nbsp", "text"] } },
   centredFlow: { text: "sun planet moon", at: 0, fixed: 90, align: "center", more: { box: { x: FRAME.x, y: 0, w: 90, h: 60 }, renderBox: { x: FRAME.x + 10, y: 0, w: 70, h: 54 } }, left: 0, css: "width:90px;text-align:center", html: "sun planet moon", wrong: { css: "width:90px", rows: ["lines", "x 10→0"] } },
-  centredLead: { text: "one\n  twelve", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n  twelve", wrong: { html: "one\ntwelve", rows: ["x 25→0"] } },
+  centredLead: { text: "one\n  twelve", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center", html: "one\n  twelve", wrong: { html: "one\ntwelve", rows: ["text", "x 25→0"] } },
   // ---- no-break and other spaces at the ends (#517): the page has the design's own, or not
   ends: { text: "\u2003one\u2009", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x + 21, y: 0, w: 34, h: 14 } }, left: 0, css: "", html: "&#x2003;one&#x2009;", wrong: { html: "one", rows: ["x 21→0"] } },
   tailWide: { text: "one\u3000", at: 0, fixed: 300, left: 0, css: "", html: "one&#x3000;" },
@@ -219,7 +219,10 @@ Object.assign(CASES, {
   rtlTail: { text: "one\u00a0\ntwo", at: 0, align: "right", more: { renderBox: { x: FRAME.x + 13, y: 0, w: 34, h: 34 } }, left: 0, css: "white-space:pre-line;direction:rtl", html: "one&nbsp;\ntwo", wrong: { left: 7, rows: ["x 13→19"] } },
   // ---- lines that wrap: the spaces before one are in its first row, those after it in its last, and the first row has less room
   centredWrapTail: { text: "aaa bbb ccc\u00a0\u00a0", at: 0, fixed: 96, align: "center", more: { box: { x: FRAME.x, y: 0, w: 96, h: 40 }, renderBox: { x: FRAME.x + 7, y: 0, w: 82, h: 34 } }, left: 0, css: "width:96px;text-align:center", html: "aaa bbb ccc&nbsp;&nbsp;", wrong: { html: "aaa bbb ccc", rows: ["nbsp", "text"] } },
-  rightWrapLead: { text: "   abc abcde ab a", at: 0, fixed: 150, align: "right", more: { box: { x: FRAME.x, y: 0, w: 150, h: 40 }, renderBox: { x: FRAME.x + 43, y: 0, w: 106, h: 34 } }, left: 0, css: "width:150px;text-align:right", html: '<span style="padding-left:36px">abc abcde ab a</span>', wrong: { html: "abc abcde ab a", rows: ["x 43→6", "width 106→144"] } },
+  rightWrapLead: { text: "   abc abcde ab a", at: 0, fixed: 150, align: "right", more: { box: { x: FRAME.x, y: 0, w: 150, h: 40 }, renderBox: { x: FRAME.x + 43, y: 0, w: 106, h: 34 } }, left: 0, css: "width:150px;text-align:right", html: '<span style="padding-left:36px">abc abcde ab a</span>', wrong: { html: "abc abcde ab a", rows: ["text", "x 43→6", "width 106→144"] } },
+  rightWrapGap: { text: "   abc   abcde ab a", at: 0, fixed: 150, align: "right", more: { box: { x: FRAME.x, y: 0, w: 150, h: 40 }, renderBox: { x: FRAME.x + 31, y: 0, w: 118, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:150px;text-align:right", html: '<span style="padding-left:36px">abc   abcde ab a</span>', wrong: { html: "abc   abcde ab a", rows: ["text", "x 31→18", "width 118→132"] } },
+  centredOneTail: { text: "one   ", at: 0, align: "center", left: 0, css: "white-space:pre;text-align:center;width:36px", html: "one", wrong: { html: "   one", rows: ["x 0→36"] } },
+  tailNoRoom: { text: "one\u00a0\u00a0", at: 0, fixed: 50, left: 0, css: "white-space:pre-wrap;width:50px", html: "one&nbsp;&nbsp;", wrong: { left: 7, rows: ["x 0→7"] } },
   tailRow: { text: "abcdefghij  \nab", at: 0, fixed: 125, left: 0, css: "white-space:pre-wrap;width:125px", html: "abcdefghij  \nab", wrong: { css: "white-space:break-spaces;width:125px", rows: ["text"] } },
   leadRow: { text: "abcdefghij\nab", at: 0, fixed: 125, left: 0, css: "white-space:pre-wrap;width:125px", html: "abcdefghij\nab", wrong: { html: "  abcdefghij\nab", rows: ["text"] } },
   // ---- an empty line made with a margin, or in a text whose words are not at its box's top
@@ -344,18 +347,33 @@ Object.assign(CASES, {
   // (a line without one that starts further out tells the ink's left)
   liveEmLater: { text: "\u2003\u2003ab\nmiddle line", ...LIVE(77, 48, 0, 75.8, HUGGED), css: ARIAL, html: "&#x2003;&#x2003;ab\nmiddle line", wrong: { html: "&#x2003;ab\nmiddle line", rows: ["text"] } },
   liveEmCentred: { text: "\u2003ab\nmiddle line", ...LIVE(77, 48, 0.9, 74.84, CENTRE), css: `${MID};width:77px`, html: "&#x2003;ab\nmiddle line", wrong: { html: '<span style="margin-left:40px">ab</span>\nmiddle line', rows: ["text"] } },
-  liveEmCentredGone: { text: "\u2003ab\nmiddle line", ...LIVE(77, 48, 0.9, 74.84, CENTRE), css: `${MID};width:77px`, html: "ab\nmiddle line" },
-  // ---- what nobody measured in Figma decides (`byEye` below): spaces where a centred or right-aligned row wraps, and before the last line break
-  liveWrapNb: { text: `ab cd\u00a0\u00a0\u00a0 ${WIDE}`, fixed: 200, ...LIVE(200, 48, 13.4, 173.1, CENTRE), css: WRAPS("center"), html: `ab cd&nbsp;&nbsp;&nbsp; ${WIDE}`, wrong: { html: `<span style="position:relative;left:30px">ab cd</span>&nbsp;&nbsp;&nbsp; ${WIDE}`, rows: ["lines"] } },
-  liveWrapEm: { text: `ab cd\u2003${WIDE}`, fixed: 200, ...LIVE(200, 48, 26.7, 173.1, RIGHT), css: WRAPS("right"), html: `ab cd&#x2003;${WIDE}`, wrong: { css: WRAPS("left"), rows: ["x", "lines"] } },
-  liveWrapPlain: { text: `${WIDE} ab cd    ${WIDE}`, fixed: 200, ...LIVE(200, 72, 2.2, 195.4, CENTRE), css: WRAPS("center"), html: `${WIDE} ab cd    ${WIDE}` },
+  liveEmCentredGone: { text: "\u2003ab\nmiddle line", ...LIVE(77, 48, 0.9, 74.84, CENTRE), css: `${MID};width:77px`, html: "&#x2003;ab\nmiddle line", wrong: { html: "ab\nmiddle line", rows: ["text"] } },
+  // ---- …no-break and wide spaces move a centred or right-aligned row that wraps after them, plain ones do not
+  liveWrapNb: { text: `ab cd\u00a0\u00a0\u00a0 ${WIDE}`, fixed: 200, ...LIVE(200, 48, 13.33, 173.26, CENTRE), css: WRAPS("center"), html: `ab cd&nbsp;&nbsp;&nbsp; ${WIDE}`, wrong: { html: `<span style="position:relative;left:30px">ab cd</span>&nbsp;&nbsp;&nbsp; ${WIDE}`, rows: ["lines"] } },
+  liveWrapEm: { text: `ab cd\u2003${WIDE}`, fixed: 200, ...LIVE(200, 48, 26.61, 173.26, RIGHT), css: WRAPS("right"), html: `ab cd&#x2003;${WIDE}`, wrong: { html: `<span style="position:relative;left:16px">ab cd</span>&#x2003;${WIDE}`, rows: ["lines"] } },
+  liveWrapPlain: { text: `ab cd    ${WIDE}`, fixed: 200, ...LIVE(200, 48, 26.61, 173.26, RIGHT), css: WRAPS("right"), html: `ab cd    ${WIDE}`, wrong: { html: `<span style="position:relative;left:-18px">ab cd</span>    ${WIDE}`, rows: ["lines"] } },
   liveWrapOne: { text: `ab cd ${WIDE}`, fixed: 200, ...LIVE(200, 48, 26.7, 173.1, RIGHT), css: WRAPS("right"), html: `ab cd ${WIDE}` },
+  // …those after a plain space there start the next row
+  liveNextNb: { text: `${WIDE} \u00a0\u00a0\u00a0\u00a0ab`, fixed: 200, ...LIVE(200, 48, 13.33, 173.26, CENTRE), css: WRAPS("center"), html: `${WIDE} &nbsp;&nbsp;&nbsp;&nbsp;ab`, wrong: { html: `${WIDE} &nbsp;&nbsp;&nbsp;&nbsp;<span style="position:relative;left:-9px">ab</span>`, rows: ["lines"] } },
+  liveNextEm: { text: `${WIDE} \u2003\u2003ab`, fixed: 200, ...LIVE(200, 48, 26.61, 173.26, RIGHT), css: WRAPS("right"), html: `${WIDE} &#x2003;&#x2003;ab`, wrong: { html: `<span style="position:relative;left:-32px">${WIDE}</span> &#x2003;&#x2003;ab`, rows: ["lines", "x", "width"] } },
+  // …the ink holds all but the last of the em spaces a row ends with
+  liveInkEm: { text: `${WIDE.slice(1)}\u2003\u2003 ab`, fixed: 200, ...LIVE(200, 48, 0.05, 177.83), css: WRAPS("left"), html: `${WIDE.slice(1)}&#x2003;&#x2003; ab`, wrong: { css: `${WRAPS("left")};letter-spacing:-1px`, rows: ["width"] } },
+  liveInkEmCentred: { text: `${WIDE.slice(1)}\u2003\u2003 ab`, fixed: 200, ...LIVE(200, 48, 3.11, 177.83, CENTRE), css: WRAPS("center"), html: `${WIDE.slice(1)}&#x2003;&#x2003; ab`, wrong: { css: WRAPS("left"), rows: ["lines", "x"] } },
+  // …and those that do not fit start the next row, which a browser does not do
+  liveCarried: { text: `${WIDE.slice(1)}\u2003\u2003\u2003 ab`, fixed: 200, ...LIVE(200, 48, 0, 161.74), css: WRAPS("left"), html: `${WIDE.slice(1)}<wbr><span style="white-space:pre">&#x2003;&#x2003;&#x2003; ab</span>`, wrong: { html: `${WIDE.slice(1)}&#x2003;&#x2003;&#x2003; ab`, rows: ["lines"] } },
+  // …after a Hebrew letter one em space is no place to wrap
+  liveHebrew: { text: `\u05d0\u05d1 \u05d0\u05d1\u2003${"\u05e9".repeat(15)}`, fixed: 200, ...LIVE(200, 72, 0, 0, { renderBox: undefined, autoResize: "truncate" }), css: `${WRAPS("left")};direction:rtl`, html: `\u05d0\u05d1 <span style="display:inline-block;width:185px;white-space:pre">\u05d0\u05d1&#x2003;${"\u05e9".repeat(12)}</span><wbr>${"\u05e9".repeat(3)}`, wrong: { html: `\u05d0\u05d1 \u05d0\u05d1&#x2003;${"\u05e9".repeat(15)}`, rows: ["text"] } },
+  liveTabRow: { text: `\t${WIDE.slice(2)}\u2003${WIDE}`, fixed: 200, ...LIVE(200, 48, 26.61, 173.26, RIGHT), css: `${WRAPS("right")};tab-size:1`, html: `\t${WIDE.slice(2)}&#x2003;${WIDE}`, wrong: { html: `\t<span style="position:relative;left:16px">${WIDE.slice(2)}</span>&#x2003;${WIDE}`, rows: ["lines"] } },
+  // …and plain spaces before a line break that ends the text move their line
   liveLastBreak: { text: "middle line\nab    \n", ...LIVE(77, 72, 1.27, 74.84, CENTRE), css: `${MID};width:77px`, html: "middle line\nab    \n\n", wrong: { html: "middle line\n        ab\n\n", rows: ["text"] } },
   // ---- a line of only spaces is the widest of a box that hugs the text: the letters are compared with the ink
   liveBlank: { text: `ab\n${" ".repeat(10)}\nab`, ...LIVE(44.45, 72, 13.9, 16.6, { ...CENTRE, ...HUGGED }), css: `${MID};width:44.45px`, html: `ab\n${" ".repeat(10)}\nab`, wrong: { css: `${ARIAL};width:44.45px`, rows: ["x"] } },
   liveBlankWide: { text: "ab\n\u3000\u3000\u3000\u3000\nab", ...LIVE(64, 72, 0.6, 16.6, HUGGED), css: ARIAL, html: "ab<br><br>ab", wrong: { css: `${ARIAL};letter-spacing:4px`, rows: ["width"] } },
-  // …an ink that may hold the em spaces says only how wide the letters are at most (`byEye` below)
-  liveBlankEm: { text: "ab\n\u2003\u2003\u2003\u2003\nab", ...LIVE(64, 72, 0.6, 48, HUGGED), css: ARIAL, html: "ab<br><br>ab", wrong: { css: `${ARIAL};letter-spacing:20px`, rows: ["width"] } },
+  // …the ink holds all but the last em space of such a line, so it is not the letters'
+  liveBlankEm: { text: "ab\n\u2003\u2003\u2003\u2003\nab", ...LIVE(64, 72, 0, 48, HUGGED), css: ARIAL, html: "ab<br><br>ab", wrong: { css: `${ARIAL};letter-spacing:4px`, rows: ["width"] } },
+  liveBlankEmCentred: { text: "ab\n\u2003\u2003\u2003\u2003\nab", ...LIVE(64, 72, 0, 48, { ...CENTRE, ...HUGGED }), css: `${MID};width:64px`, html: "ab<br><br>ab", wrong: { css: `${ARIAL};width:64px`, rows: ["x"] } },
+  // ---- not measured in Figma (`byEye` below): how wide it draws another wide space, and none in another font
+  liveEn: { text: `ab\u2002\u2002\n${WIDE}`, fixed: 200, ...LIVE(200, 48, 13.33, 173.26, CENTRE), css: MID + ";width:200px", html: `ab&#x2002;&#x2002;\n${WIDE}`, wrong: { html: `ab\n${WIDE}`, rows: ["text"] } },
   // ---- a part of the text that is in the page and that nobody can see
   unseenHeight: { text: "three\none", at: 0, left: 0, css: "", html: "<div>three</div><div>one</div>", wrong: { html: "<div>three</div><div style='height:0;overflow:hidden'>one</div>", rows: ["text"] } },
   unseenSr: { text: "three\none", at: 0, left: 0, css: "", html: "three<br><span>one</span>", wrong: { html: `three<br><span style="${SR}">one</span>`, rows: ["text"] } },
@@ -454,10 +472,10 @@ check("both pages were measured and compared, every field read", typeof right !=
 if (typeof right !== "number" && typeof wrong !== "number") {
   if (right.unread.length + wrong.unread.length) console.log([...right.unread, ...wrong.unread].join(", "));
   for (const [name, field] of [["blocksTurned", "text (line breaks)"], ["blocksListBoth", "text (room between lines)"], ["blocksList", "width (text ink)"], ["linesAutoSet", "text (line height)"],
-    ...["centredLead", "liveEmCentred", "liveEmCentredGone", "liveWrapNb", "liveWrapEm", "liveWrapPlain", "liveLastBreak"].map((n) => [n, "line starts"] as const), ["liveBlankEm", "width (text ink)"]] as const)
+    ["liveEn", "line starts"], ["tailNoRoom", "line breaks"], ["firstLineWide", "line starts"]] as const)
     check(`${name}: ${field} is listed to check by eye`, right.byEye.includes(`${idOf(name)} ${field}`));
-  check("a page that is wrong whatever Figma does is not left to check by eye", ["liveEmCentred", "liveWrapNb", "liveWrapEm", "liveLastBreak"].every((n) => !wrong.byEye.includes(`${idOf(n)} line starts`)));
-  check("one plain space where a row wraps decides nothing", !right.byEye.some((x) => x.startsWith(`${idOf("liveWrapOne")} `)));
+  check("…and where the page lost those spaces it has a row", ["liveEn", "firstLineWide"].every((n) => !wrong.byEye.includes(`${idOf(n)} line starts`)));
+  check(`nothing that was measured in Figma is left to check by eye (got ${right.byEye.filter((x) => names.some((n) => /^live(?!En$|List)/.test(n) && x.startsWith(`${idOf(n)} `))).join(", ")})`, !right.byEye.some((x) => names.some((n) => /^live(?!En$|List)/.test(n) && x.startsWith(`${idOf(n)} `))));
   check("no other text in blocks is left to check by eye", right.byEye.filter((x) => names.some((n) => /^blocks(?!Turned|List)/.test(n) && x.startsWith(`${idOf(n)} `))).length === 0);
   for (const [name, c] of Object.entries(CASES)) {
     const ok = right.rows.get(idOf(name)) ?? [], bad = wrong.rows.get(idOf(name)) ?? [];

@@ -753,6 +753,8 @@ export interface VerifySpec {
   gapAbove?: number; gapBelow?: number;
   /** it hugs its words, but a line of only white space can be the widest: its box says nothing of its letters */
   blankLine?: true;
+  /** it has wide spaces whose width or line breaks were not measured in Figma (text-lines.ts wideUnknown) */
+  wideUnknown?: true;
   /** the design cuts it off (an ellipsis, a number of lines): what it does not show the page need not show either */
   truncates?: true;
   /** what the plain spaces each line starts and ends with are worth in spaces of the letter beside them, when a part of
@@ -1039,17 +1041,23 @@ export interface TextLines {
   /** The design has other white space than plain and no-break spaces at the end of a line: how wide the page's font draws what each line with
    *  letters starts and ends with in the design (a tab as a space; without the plain spaces its last line ends with, which move nothing) */
   design?: Array<[number, number]>;
-  /** …and how much further out than the letters, left and right, the design's ink is when it holds the wide spaces among them */
+  /** …and how much further out than the letters, left and right, the design's ink is, which holds the wide spaces among them, where its rows wrap and in its lines without letters */
   wide?: [number, number];
+  /** …not told: where the design draws them is not known */
+  wideUnread?: true;
+  /** in the design a line has no room for the no-break or wide spaces it ends with */
+  full?: true;
   /** how wide each line's first row is, and would be with the next row's first word too (null: there is none), and how many words it has */
   reach?: Array<[number, number | null, number] | null>;
   /** the lines whose leading white space is on a row of its own, above their first letter: there was no room beside it */
   leadAbove?: number[];
   /** …and those whose last white space is on one below their last letter */
   tailBelow?: number[];
-  /** The rows of a centred or right-aligned text that end where the design has a no-break or wide space (how `wide` it is with those before it) or
-   *  several plain ones (`plain`): a line's first row, or, with `at` (its place), one between its first and last, which is then not in `wraps` */
-  soft?: Array<{ line: number; at?: number; wide: number; plain: number }>;
+  /** The rows of a line that wraps which, in the design, end or start with white space that takes room there (no-break and wide spaces), and how wide it is
+   *  at each side: a line's first row, its last one (`last`), or, with `at` (its place), one between them, which is then not in `wraps`. `or`: the same
+   *  when Figma does the other of two things that were not told apart; `carried`: the row before has no room for the spaces this one starts
+   *  with; `elsewhere`: the design does not wrap before this row, but at another word */
+  soft?: Array<{ line: number; at?: number; last?: true; lead: number; tail: number; or?: [lead: number, tail: number]; carried?: true; elsewhere?: true }>;
   /** the text's own text-indent, px */
   indent?: number;
   /** a text with white space at the ends of its lines: the box of all it holds, with that and the padding of its words (x, width) */

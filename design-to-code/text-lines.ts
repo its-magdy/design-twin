@@ -5,23 +5,18 @@
 import type { TextLines, VerifySpec } from "./types.ts";
 
 /** What a text's lines say: `same`, every line starts where the design's does; `off`: `want` and `got`, px, in the design's own
- *  alignment from the line furthest back; `breaks`: it wraps at other words, as its spaces leave another room (of `same`: it may); `above`: the page's spaces before a line fill a row of their own, `below`: those after it; `unknown`: the width of the design's spaces is not known (a tab, a wide space), or (`moot`) the page is
- *  right by one way Figma may draw them and wrong by another. */
-export type LinesJudged = { kind: "same"; breaks?: true } | { kind: "breaks" } | { kind: "above" } | { kind: "below" } | { kind: "off"; want: number[]; got: number[] } | { kind: "unknown"; why: string; moot?: true };
+ *  alignment from the line furthest back; `breaks`: it wraps at other words, as its spaces leave another room (of `same`: it may); `above`: the page's spaces before a line fill a row of their own, `below`: those after it; `unknown`: the width of the design's spaces is not known (a tab), or (`moot`) the page is
+ *  right by one way Figma may draw them and wrong by another; of `breaks`, `wide`: Figma does not end a row where the page does, at a wide space. */
+export type LinesJudged = { kind: "same"; breaks?: true } | { kind: "breaks"; wide?: true } | { kind: "above" } | { kind: "below" } | { kind: "off"; want: number[]; got: number[] } | { kind: "unknown"; why: string; moot?: true };
 
-/** WHAT FIGMA DOES THAT NOBODY HAS MEASURED. `figma`: undefined, not measured: where only this decides, a text is `unverifiable`. Once it is
- *  measured, write true or false there, and it is judged so. `likely`: what is told where the page is wrong either way. */
-export const UNMEASURED = {
-  leadMoves: { figma: undefined, likely: true, what: "whether spaces at the start of a centred or right-aligned line take room" },
-  wideAtWrap: { figma: undefined, likely: false, what: "whether no-break or wide spaces move a centred or right-aligned row that wraps after them" },
-  spacesAtWrap: { figma: undefined, likely: false, what: "whether several plain spaces move a centred or right-aligned row that wraps after them" },
-  beforeLastBreak: { figma: undefined, likely: true, what: "whether plain spaces before a line break at the end of the whole text move their line" },
-  spacesAfterWide: { figma: undefined, likely: false, what: "whether plain spaces after a no-break or wide space at the end of the whole text move its line" },
-  // (true or undefined: a narrower text than the ink is `unverifiable`)
-  blankLineInk: { figma: undefined, likely: false, what: "whether the design's ink holds the wide spaces of a line of nothing else" },
-} satisfies Record<string, { figma: boolean | undefined; likely: boolean; what: string }>;
-export type FigmaSpaces = Record<keyof typeof UNMEASURED, { figma: boolean | undefined; likely: boolean; what: string }>;
-type Drawn = Record<keyof typeof UNMEASURED, boolean>;
+/** One way Figma may draw what was not measured in it. `wide`: its wide spaces are so many times as wide as the page's font has them;
+ *  `other`: a row ends the other way its `soft` spaces allow; `none`: no space at the end of a line moves it. */
+interface Way { wide?: number; other?: true; none?: true }
+/** a wide space: not a plain one, a no-break one or a tab */
+const WIDE = /[\u1680\u2000-\u200a\u202f\u205f\u3000]/;
+/** Are the wide spaces of `text` other than those measured in Figma: an em space, a thin space and U+3000 in Arial? */
+export const wideUnknown = (text: string, families: ReadonlyArray<string | undefined>): boolean => WIDE.test(text) && (/[\u1680\u2000-\u2002\u2004-\u2008\u200a\u202f\u205f]/.test(text) || families.some((f) => f !== "Arial"));
+const ARABIC = /[\u0600-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/;
 
 const num = (x: unknown): x is number => typeof x === "number";
 const r2 = (n: number): number => Math.round(n * 100) / 100;
@@ -93,38 +88,37 @@ export function stepsOff(spec: VerifySpec, design: string, lines: TextLines, bui
 }
 
 interface Ends { body: string; before: number; after: number }
-/** The design's `body` against the page's `shown`, line by line; null when the page's lines were not read, or are other lines. Judged by every
- *  way Figma may draw what is not measured (UNMEASURED) and this text has. */
-export function judgeLines(spec: VerifySpec, ends: Ends, lines: TextLines, tolerance: number, figma: FigmaSpaces = UNMEASURED): LinesJudged | null {
-  const { body, after } = ends, last = body.slice(body.lastIndexOf("\n") + 1), keys = Object.keys(UNMEASURED).filter((k): k is keyof Drawn => k in UNMEASURED);
-  const has: Drawn = { leadMoves: /(^|\n)[^\S\n]+\S/.test(body), wideAtWrap: lines.soft?.some((s) => s.wide > 0) === true, spacesAtWrap: lines.soft?.some((s) => s.plain > 0) === true,
-    beforeLastBreak: after > 0 && / $/.test(last), spacesAfterWide: after === 0 && /[^\S ] +$/.test(last), blankLineInk: false };
-  const likely = Object.fromEntries(keys.map((k) => [k, figma[k].figma ?? figma[k].likely])) as Drawn, by = (d: Drawn): LinesJudged | null => judgeAs(spec, ends, lines, tolerance, d);
-  const first = by(likely), open = keys.filter((k) => has[k] && figma[k].figma === undefined);
-  if (first === null || !open.length || (spec.align ?? "left") === (lines.rtl ? "right" : "left")) return first;
-  let ways: Drawn[] = [likely];
-  for (const k of open) ways = ways.flatMap((d) => [d, { ...d, [k]: !d[k] }]);
-  const all = ways.slice(1).map(by), right = (j: LinesJudged | null): boolean => j?.kind === "same";
-  if (first.kind === "unknown" || all.every((j) => right(j) === right(first))) return right(first) ? all.find((j) => j?.kind === "same" && j.breaks) ?? first : first;
-  const alone = open.filter((k) => right(by({ ...likely, [k]: !likely[k] })) !== right(first));
-  return { kind: "unknown", moot: true, why: `${(alone.length ? alone : open).map((k) => figma[k].what).join(", and ")}, is not known of Figma, and only that decides whether the build is right` };
+/** The design's `body` against the page's `shown`, line by line; null when the page's lines were not read, or are other lines. Where only
+ *  something that was not measured in Figma decides, `unknown`. */
+export function judgeLines(spec: VerifySpec, ends: Ends, lines: TextLines, tolerance: number): LinesJudged | null {
+  const by = (way: Way): LinesJudged | null => judgeAs(spec, ends, lines, tolerance, way), first = by({}), right = first?.kind === "same";
+  if (first === null || first.kind === "unknown") return first;
+  // (a page without the spaces is wrong however wide Figma draws them; one that makes half to twice their room may be right)
+  const doubts: Array<[boolean, Way[], string]> = [
+    [spec.wideUnknown === true, right ? [{ wide: 0 }] : Array.from({ length: 31 }, (_x, i) => ({ wide: 0.5 + i / 20 })), "how wide Figma draws the wide spaces of this text, or how it breaks a line at them, was not measured (only an em space, a thin space and U+3000 in Arial were)"],
+    [lines.soft?.some((s) => s.or) === true, [{ other: true }], "a row has no room, or just enough, for the no-break or wide spaces after it, and whether Figma starts the next row with them was not measured"],
+    [ARABIC.test(ends.body), [{ none: true }], "whether spaces at the ends of a line move Arabic text in Figma was not measured"],
+  ];
+  const why = doubts.find(([has, ways]) => has && ways.some((w) => (by(w)?.kind === "same") !== right))?.[2];
+  return why === undefined ? first : { kind: "unknown", moot: true, why: `${why}, and only that decides whether the build is right` };
 }
-/** …when Figma draws the white space as `drawn` says */
-function judgeAs(spec: VerifySpec, { body, before, after }: Ends, lines: TextLines, tolerance: number, drawn: Drawn): LinesJudged | null {
+function judgeAs(spec: VerifySpec, { body, before, after }: Ends, lines: TextLines, tolerance: number, way: Way): LinesJudged | null {
   const page = splitEnds(lines.shown), D = body.split("\n"), H = page.body.split("\n"), at = lines.at?.slice(page.before, page.before + H.length);
   if (!at || !lines.lead || !lines.tail || D.length !== H.length || D.some((l, i) => (l.trim() === "") !== (at[i] === null || at[i] === undefined))) return null;
   const align = spec.align ?? "left";
   // px of the design's white space: a space for each plain one, in the font of the letter beside it (`worth`: how many of those
   // they are, when they are in another size); others as the page's font has them (`own`); else as wide as the page's when that is the same
-  const wide = (want: string, have: string, shown: number, space: number | undefined, worth: number | null | undefined, own: number | undefined): number | null =>
-    (want === "" ? 0 : space && worth !== null && /^ *$/.test(plain(want)) ? (worth ?? want.length) * space : own !== undefined && !spec.lineSpaces ? own : plain(want) === plain(have) ? shown : null);
+  const wide = (want: string, have: string, shown: number, space: number | undefined, worth: number | null | undefined, own: number | undefined): number | null => {
+    const w = want === "" || way.none ? 0 : space && worth !== null && /^ *$/.test(plain(want)) ? (worth ?? want.length) * space : own !== undefined && !spec.lineSpaces ? own : plain(want) === plain(have) ? shown : null;
+    return w !== null && spec.wideUnknown && way.wide !== undefined && WIDE.test(want) ? w * way.wide : w;
+  };
   const nth = lettered(body), own = (i: number): [number, number] | undefined => lines.design?.[nth.indexOf(i)];
-  const starts = align === (lines.rtl ? "right" : "left"), leads = D.map((l, i) => (!starts && !drawn.leadMoves ? 0 : wide(leadOf(l), leadOf(H[i] ?? ""), lines.lead?.[page.before + i] ?? 0, lines.spaces?.[page.before + i] ?? lines.space, spec.lineSpaces?.[before + i]?.[0], own(i)?.[0])));
+  const leads = D.map((l, i) => wide(leadOf(l), leadOf(H[i] ?? ""), lines.lead?.[page.before + i] ?? 0, lines.spaces?.[page.before + i] ?? lines.space, spec.lineSpaces?.[before + i]?.[0], own(i)?.[0]));
   // Figma moves a centred or right-aligned line by the spaces it ends with. Not by plain ones at the end of the whole text: these
   // hang there (as those after any line do where it is about the room for its words: `hang`)
   const atEnd = (i: number): boolean => after === 0 && i === D.length - 1;
   const tails = (hang: boolean): Array<number | null> => D.map((l, i) => {
-    const t = tailOf(l), bare = t.replace(/ +$/, ""), stays = atEnd(i) ? bare !== "" && drawn.spacesAfterWide : i < D.length - 1 || drawn.beforeLastBreak, kept = hang || !stays ? bare : t;
+    const t = tailOf(l), bare = t.replace(/ +$/, ""), kept = hang || atEnd(i) ? bare : t;
     const all = spec.lineSpaces?.[before + i]?.[1], space = lines.tailSpaces?.[page.before + i] ?? lines.space, wideAs = own(i)?.[1];
     return wide(kept, tailOf(H[i] ?? ""), lines.tail?.[page.before + i] ?? 0, space, all && all * (kept.length / t.length), wideAs === undefined || !space ? undefined : wideAs + (kept.length - (atEnd(i) ? bare : t).length) * space);
   });
@@ -162,9 +156,15 @@ function judgeAs(spec: VerifySpec, { body, before, after }: Ends, lines: TextLin
     if ((full > room + 1 && at[2] > 1) || (at[1] !== null && from + at[1] + (after ?? 0) < room - 1)) return { kind: "breaks" };
     breaks ||= after === null || (full > room + 0.1 && (at[2] > 1 || / /.test(leadOf(D[i] ?? "")))) || (at[1] !== null && from + at[1] < room - 0.1);
   }
-  // (the spaces the design has where a row of the page wraps: of a line's first row, and of one in its middle)
-  const kept = (s: { wide: number; plain: number }): number => shift(0, (drawn.wideAtWrap ? s.wide : 0) + (drawn.spacesAtWrap ? s.plain : 0));
-  const softs = usesTail ? lines.soft ?? [] : [], softOf = (i: number): number => { const s = softs.find((x) => x.at === undefined && x.line === page.before + i); return s ? kept(s) : 0; };
+  // (the spaces the design has where a row of the page wraps: those that stay in it, and those the next one starts with)
+  const softs = lines.soft ?? [], room = (s: { lead: number; tail: number; or?: [number, number] } | undefined): [number, number] => {
+    const [l, t] = s === undefined || way.none ? [0, 0] : way.other && s.or ? s.or : [s.lead, s.tail], k = spec.wideUnknown ? way.wide ?? 1 : 1;
+    return [l * k, t * k];
+  };
+  const softOf = (i: number, last: boolean): [number, number] => room(softs.find((x) => x.at === undefined && x.last === (last || undefined) && x.line === page.before + i));
+  if (softs.some((s) => s.elsewhere && !(way.other && s.or))) return { kind: "breaks", wide: true };
+  // (a row the design starts with spaces has less room: where the letters do not move, it may wrap at another word)
+  if (!usesLead && num(spec.lineRoom)) for (const s of softs) { const w = s.last ? lines.lastWidth?.[s.line] : undefined; breaks ||= s.carried === true && num(w) && room(s)[0] + w > spec.lineRoom; }
   let off: LinesJudged | null = null;
   // (where a line has no room for all the plain spaces after it, whether Figma moves it by those that fit or by none is not known)
   const t0 = tails(false), full = usesTail && num(spec.lineRoom) && D.some((l, i) => {
@@ -175,9 +175,9 @@ function judgeAs(spec: VerifySpec, { body, before, after }: Ends, lines: TextLin
     const t = hang ? tails(true) : t0;
     if (usesTail && t.some((x, i) => text[i] && x === null)) return { kind: "unknown", why: "its lines end with a tab or another space than the page's, whose width in Figma is not known" };
     // (of a line that wraps, the spaces before it are in its first row, and those after it in its last)
-    const wants = D.flatMap((_l, i) => (text[i] ? [placed(lines.reach?.[page.before + i]?.[0], lines.leadAbove?.includes(page.before + i) ? 0 : (alike ? 0 : leads[i] ?? 0) + indent(i), num(last?.[i]) ? 0 : t[i] ?? 0) + softOf(i)] : []));
-    const ends = D.flatMap((_l, i) => (num(last?.[i]) ? [{ want: placed(lines.lastWidth?.[page.before + i], 0, t[i] ?? 0), got: last[i] }] : []));
-    const middle = [...(lines.wraps === undefined ? [] : [{ want: 0, got: lines.wraps }]), ...softs.flatMap((s) => (s.at === undefined ? [] : [{ want: kept(s), got: s.at }]))];
+    const wants = D.flatMap((_l, i) => (text[i] ? [placed(lines.reach?.[page.before + i]?.[0], lines.leadAbove?.includes(page.before + i) ? 0 : (alike ? 0 : leads[i] ?? 0) + indent(i), num(last?.[i]) ? softOf(i, false)[1] : t[i] ?? 0)] : []));
+    const ends = D.flatMap((_l, i) => (num(last?.[i]) ? [{ want: placed(lines.lastWidth?.[page.before + i], softOf(i, true)[0], t[i] ?? 0), got: last[i] }] : []));
+    const middle = [...(lines.wraps === undefined ? [] : [{ want: 0, got: lines.wraps }]), ...softs.flatMap((s) => (s.at === undefined ? [] : [{ want: shift(...room(s)), got: s.at }]))];
     const rows = [...wants.map((want, i) => ({ want, got: got[i] ?? 0 })), ...ends, ...middle], base = Math.min(...rows.map((x) => x.want), ...(edge && !ends.length ? [0] : []));
     if (rows.every((x) => Math.abs(x.want - base - (x.got ?? 0)) <= tolerance)) return hang ? { kind: "unknown", why: "a line has no room for all the spaces after it, and whether Figma moves it by those that fit is not known" } : { kind: "same", ...(breaks ? { breaks: true as const } : {}) };
     off ??= { kind: "off", want: rows.map((x) => r2(x.want - base)), got: rows.map((x) => x.got ?? 0) };
@@ -188,24 +188,27 @@ function judgeAs(spec: VerifySpec, { body, before, after }: Ends, lines: TextLin
   return off;
 }
 
-/** a line of only white space with a wide space other than U+3000 in it */
-export const WIDE_LINE = /(^|[\n\u2028\u2029])[^\S\n\u2028\u2029]*[\u1680\u2000-\u200a\u202f\u205f][^\S\n\u2028\u2029]*([\n\u2028\u2029]|$)/;
-/** a wide space other than U+3000 at the end of a line */
-const WIDE_END = /(^|\n)[^\S\n]*[\u1680\u2000-\u200a\u202f\u205f][^\S\n]*\S|\S[^\S\n]*[\u1680\u2000-\u200a\u202f\u205f][^\S\n]*(\n|$)/;
-/** Figma's ink holds most wide spaces at the ends of a line (an em space, a thin space; not U+3000) as a point where each starts, so it can
- *  start before the first letter: `spec` with the place and the width of its letters instead, as the page's font has those spaces. That the
- *  ink holds them is told by its width: it is that of the letters, or of the letters and the spaces. "unread": the page's lines do not say. */
+/** Figma's ink holds most wide spaces that no letter follows on their row, and those before its first letter (an em space, a thin space; not
+ *  U+3000), as a point where each starts, so it can be wider than the letters: `spec` with their place and width instead. Of spaces that
+ *  were not measured, the ink's width tells whether it does. "unread": the page's lines, or that width, do not say. */
 export function lettersOf(spec: VerifySpec, designText: string, lines: TextLines | undefined, box: { w?: unknown } | null): VerifySpec | "unread" {
-  if ((spec.positionFrom !== "renderBox" && spec.widthFrom !== "renderBox") || !WIDE_END.test(designText)) return spec;
-  if (!lines?.wide) return "unread";
+  if ((spec.positionFrom !== "renderBox" && spec.widthFrom !== "renderBox") || !/[\u1680\u2000-\u200a\u202f\u205f]/.test(designText)) return spec;
+  if (!lines?.wide) return lines?.wideUnread || (!lines && (spec.lineRoom !== undefined || WIDE_END.test(designText))) ? "unread" : spec;
   const [l, r] = lines.wide, w = box?.w;
-  if (spec.widthFrom === "renderBox" && num(spec.width) && num(w) && Math.abs(spec.width - w - l - r) >= Math.abs(spec.width - w)) return spec;
+  if (l === 0 && r === 0) return spec;
+  if (spec.wideUnknown) {
+    if (spec.widthFrom !== "renderBox" || !num(spec.width) || !num(w)) return "unread";
+    if (Math.abs(spec.width - w) <= 1) return spec;
+    if (Math.abs(spec.width - w - l - r) > 1) return "unread";
+  }
   return { ...spec, ...(spec.positionFrom === "renderBox" && num(spec.x) ? { x: r2(spec.x + l) } : {}), ...(spec.widthFrom === "renderBox" && num(spec.width) ? { width: r2(spec.width - l - r) } : {}) };
 }
+/** a wide space other than U+3000 at the end of a line, or in one without letters */
+const WIDE_END = /(^|\n)[^\S\n]*[\u1680\u2000-\u200a\u202f\u205f]|[\u1680\u2000-\u200a\u202f\u205f][^\S\n]*(\n|$)/;
 
 /** A text compared by its box, which holds the white space at the ends of its lines: does the page hold as much, in a padding or a
- *  margin, with the letters where the spaces put them? `el`: the text's element. */
-export function boxHolds(spec: VerifySpec, designText: string, lines: TextLines, el: { x: unknown; w: unknown }, tolerance: number, field: "x" | "width"): boolean {
+ *  margin, with the letters where the spaces put them? `el`: the text's element, and how wide its letters are. */
+export function boxHolds(spec: VerifySpec, designText: string, lines: TextLines, el: { x: unknown; w: unknown; letters?: unknown }, tolerance: number, field: "x" | "width"): boolean {
   const D = splitEnds(designText), body = D.body.split("\n"), align = spec.align ?? "left";
   // (a left-aligned text that is read from the right has the no-break spaces after its lines at its box's left)
   if (field === "x" && spec.positionFrom === "box" && lines.rtl && align === "left" && num(spec.x) && num(lines.held?.[0]) && Math.abs(lines.held[0] - spec.x) <= tolerance && plain(tailOf(D.body)) === plain(tailOf(splitEnds(lines.shown).body)) && /[^\S \n] *(\n|$)/.test(D.body)) return lines.at === undefined || judgeLines(spec, D, lines, tolerance)?.kind === "same";
@@ -215,6 +218,15 @@ export function boxHolds(spec: VerifySpec, designText: string, lines: TextLines,
   // (the letters of the line furthest out start as far in as its spaces are wide)
   const { space, design } = lines, leads = body.filter((l) => l.trim() !== "").map((l) => leadOf(l));
   if ((!design && !leads.every((l) => /^ *$/.test(plain(l)))) || spec.lineSpaces || lines.spaces || !num(space)) return false;
+  if (align !== "left" && !lines.last && !lines.wraps && !spec.lineIndents) {
+    // (…and those of the widest line where the design's box has it: all lines can be off alike)
+    const tail = (l: string, i: number): number => design?.[i]?.[1] ?? (i === lettered(D.body).length - 1 && !D.after ? tailOf(l).replace(/ +$/, "") : tailOf(l)).length * space, page = splitEnds(lines.shown), nth = lettered(page.body);
+    const at = body.filter((l) => l.trim() !== "").map((l, i, all) => {
+      const w = all.length === 1 ? el.letters : lines.reach?.[page.before + (nth[i] ?? 0)]?.[0], lead = design?.[i]?.[0] ?? leadOf(l).length * space, [a, b] = lines.rtl ? [tail(l, i), lead] : [lead, tail(l, i)];
+      return num(w) ? x + (align === "right" ? width - b - w : (width + a - b - w) / 2) : null;
+    });
+    return !at.every(num) || Math.abs(lines.x - Math.min(...at)) <= tolerance;
+  }
   return align !== "left" || lines.rtl === true || Math.abs(lines.x - x - Math.min(...leads.map((l, i) => design?.[i]?.[0] ?? l.length * space))) <= tolerance;
 }
 

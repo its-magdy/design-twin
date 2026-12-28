@@ -22,7 +22,7 @@ import type {
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { formatHex, parseCssColor } from "./color.ts";
 import { colouredRuns, drawnRuns, firstColour } from "./text-runs.ts";
-import { leadOf, splitEnds, tailOf } from "./text-lines.ts";
+import { leadOf, splitEnds, tailOf, wideUnknown } from "./text-lines.ts";
 import type { DrawnRun } from "./text-runs.ts";
 import { getOrInit } from "./map-util.ts";
 import { EXPORT_DIR } from "../bridge/src/project-layout.ts";
@@ -353,6 +353,7 @@ function expectText({ n, spec, skip }: NodeSpecCtx): void {
 function expectLineGaps({ n, spec, placeholder }: NodeSpecCtx): void {
   const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
   if (n.type !== "TEXT" || text === undefined || placeholder || !font) return;
+  if (wideUnknown(text, [font.family, ...runs.map((r) => r?.font?.family ?? font.family)])) spec.wideUnknown = true;
   const own = runs.flatMap((r) => Array.from({ length: r?.text?.length ?? 0 }, () => r)), gaps: Array<[number, number] | null> = [];
   const highOf = (r: Partial<TextRun> | undefined): number | null => lineHeightPx(r?.font?.lineHeight ?? font.lineHeight, r?.font?.size ?? font.size), lines: Array<[number, number] | null> = [];
   let at = 0, sum: [number, number] | null = [0, 0], began = false;

@@ -14,8 +14,6 @@ import { liveStatusFile } from "../design-to-code/verify-run.ts";
 import { reportToMarkdown } from "../design-to-code/verify-report-md.ts";
 import { compare, tokenFor } from "../design-to-code/verify-compare.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
-import { UNMEASURED, judgeLines, splitEnds } from "../design-to-code/text-lines.ts";
-import type { FigmaSpaces } from "../design-to-code/text-lines.ts";
 import { normColor, normWeight, normFamily, lineHeightPx, fontWeightOf, FIELDS } from "../design-to-code/verify-shared.ts";
 import { audit } from "../design-to-code/audit.ts";
 import type { ExpectInput } from "../design-to-code/verify-expect.ts";
@@ -460,7 +458,7 @@ console.log("verify-screen — text:");
       return [...r.deltas.filter((d) => d.nodeId === "6:1" && /^(text|line starts)/.test(d.field)).map((d) => `${d.severity} ${d.field}`), ...r.unverifiable.filter((u) => u.nodeId === "6:1" && /^(line starts|x \(first|text \(empty)/.test(u.field)).map((u) => `not checked ${u.field}`)].join(", ") || "none";
     };
     const at = (shown: string, xs: Array<number | null>, lead: number[] = xs.map(() => 0), tail: number[] = xs.map(() => 0), more: Partial<Lines> = {}): Lines => ({ shown, at: xs, lead, tail, ...more });
-    const centre: Partial<NodeInput> = { font: { align: "center" } };
+    const centre: Partial<NodeInput> = { font: { align: "center" } }, arial: Partial<NodeInput> = { font: { align: "center", family: "Arial" } };
     const cases: Array<[string, string, Partial<NodeInput>, Lines, string]> = [
       ["the same", "one\ntwo", {}, at("one\ntwo", [0, 0]), "none"],
       ["the first further in by spaces (#524)", "one\ntwo", {}, at("  one\ntwo", [10, 0], [10, 0]), "low text"],
@@ -485,20 +483,29 @@ console.log("verify-screen — text:");
       ["…and the page has none", "one  \ntwelve", centre, at("one\ntwelve", [0, 0]), "low text"],
       ["…those at the end of the whole text move nothing", "one\ntwelve  ", centre, at("one\ntwelve", [0, 0]), "none"],
       ["…and the page's move it", "one\ntwelve  ", centre, at("one\ntwelve  ", [5, 0], [0, 0], [0, 10]), "medium line starts"],
-      ["…not the end when an empty line follows", "one\ntwelve  \n", { ...centre, autoResize: "truncate" }, at("one\ntwelve", [0, 0]), "not checked line starts"],
-      ["…and is off either way", "one\ntwelve  \n", { ...centre, autoResize: "truncate" }, at("one\ntwelve", [20, 0]), "low text"],
-      ["spaces a centred line starts with, as many on the page", "one\n  twelve", centre, at("one\n  twelve", [0, 5], [0, 10]), "not checked line starts"],
-      ["…none", "one\n  twelve", centre, at("one\ntwelve", [0, 0]), "not checked line starts"],
-      ["…and off either way", "one\n  twelve", centre, at("one\ntwelve", [0, 20]), "low text"],
-      ["an em space where a centred line wraps, which moves the row", "one\u2003twelve", centre, at("one\u2003twelve", [0], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, wide: 16, plain: 0 }] }), "not checked line starts"],
-      ["…or not", "one\u2003twelve", centre, at("one\u2003twelve", [0], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, wide: 16, plain: 0 }] }), "not checked line starts"],
-      ["…and moved otherwise", "one\u2003twelve", centre, at("one\u2003twelve", [30], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, wide: 16, plain: 0 }] }), "medium line starts"],
-      ["…in the middle of it", "one two\u2003twelve", centre, at("one two\u2003twelve", [8], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, at: 0, wide: 16, plain: 0 }] }), "not checked line starts"],
-      ["…plain spaces after a no-break one at the end of the text", "one\ntwelve\u00a0  ", centre, at("one\ntwelve\u00a0", [2.5, 0], [0, 0], [0, 5]), "not checked line starts"],
+      ["…not the end when an empty line follows", "one\ntwelve  \n", { ...centre, autoResize: "truncate" }, at("one\ntwelve", [0, 0]), "low text"],
+      ["…and is off otherwise", "one\ntwelve  \n", { ...centre, autoResize: "truncate" }, at("one\ntwelve", [20, 0]), "low text"],
+      ["spaces a centred line starts with, as many on the page", "one\n  twelve", centre, at("one\n  twelve", [0, 5], [0, 10]), "none"],
+      ["…none", "one\n  twelve", centre, at("one\ntwelve", [0, 0]), "low text"],
+      ["…and off otherwise", "one\n  twelve", centre, at("one\ntwelve", [0, 20]), "low text"],
+      ["an em space where a centred line wraps, which moves the row", "one\u2003twelve", arial, at("one\u2003twelve", [0], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 16 }] }), "none"],
+      ["…or not", "one\u2003twelve", arial, at("one\u2003twelve", [0], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 16 }] }), "medium line starts"],
+      ["…in the middle of it", "one two\u2003twelve", arial, at("one two\u2003twelve", [8], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, at: 0, lead: 0, tail: 16 }] }), "none"],
+      ["…at the start of the next row", "one \u2003twelve", arial, at("one \u2003twelve", [0], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, last: true, lead: 16, tail: 0 }] }), "none"],
+      ["…in a font it was not measured in", "one\u2003twelve", centre, at("one\u2003twelve", [0], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 16 }] }), "not checked line starts"],
+      ["…whose page has no room for it", "one\u2003twelve", centre, at("one\u2003twelve", [0], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 16 }] }), "medium line starts"],
+      ["no-break spaces with no room in a row, where Figma was not measured, on this row", "one\u00a0 twelve", arial, at("one\u00a0 twelve", [0], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 0, or: [0, 16] }, { line: 0, last: true, lead: 30, tail: 0, or: [0, 0] }] }), "not checked line starts"],
+      ["…and wrong on either", "one\u00a0 twelve", arial, at("one\u00a0 twelve", [40], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 0, or: [0, 16] }, { line: 0, last: true, lead: 20, tail: 0, or: [0, 0] }] }), "medium line starts"],
+      ["a row the page ends at a wide space where Figma ends none", "one\u2003twelve", {}, at("one\u2003twelve", [0], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, last: true, lead: 0, tail: 0, elsewhere: true }] }), "low text"],
+      ["spaces before a line break of a centred Arabic text, which nobody measured", "\u0627\u0628  \ntwelve", centre, at("\u0627\u0628  \ntwelve", [5, 0], [0, 0], [0, 0], { rtl: true, tail: [10, 0] }), "not checked line starts"],
+      ["…lost", "\u0627\u0628  \ntwelve", centre, at("\u0627\u0628\ntwelve", [0, 0], [0, 0], [0, 0], { rtl: true }), "not checked line starts"],
+      ["…off either way", "\u0627\u0628  \ntwelve", centre, at("\u0627\u0628\ntwelve", [30, 0], [0, 0], [0, 0], { rtl: true }), "low text"],
+      ["…without such spaces", "\u0627\u0628\ntwelve", centre, at("\u0627\u0628\ntwelve", [0, 0], [0, 0], [0, 0], { rtl: true }), "none"],
+      ["plain spaces after a no-break one at the end of the text, which alone counts", "one\ntwelve\u00a0  ", centre, at("one\ntwelve\u00a0", [2.5, 0], [0, 0], [0, 5]), "none"],
       ["…a line with no room for them all, moved by those that fit", "one\ntwelve  ab  \nx", { ...centre, box: { x: 10, y: 10, w: 80, h: 60 } }, at("one\ntwelve  ab  \nx", [2, 0, 2], [0, 0, 0], [0, 10, 0], { reach: [[20, null, 1], [76, null, 2], [5, null, 1]] }), "none"],
       ["…by none", "one\ntwelve  ab  \nx", { ...centre, box: { x: 10, y: 10, w: 90, h: 60 } }, at("one\ntwelve  ab  \nx", [0, 0, 0], [0, 0, 0], [0, 10, 0], { reach: [[20, null, 1], [84, null, 2], [5, null, 1]] }), "not checked line starts"],
-      ["an em space as wide as the page's font has it, on the page a padding", "\u2003one\ntwo", {}, at("one\ntwo", [12, 0], [0, 0], [0, 0], { design: [[12, 0], [0, 0]], wide: [0, 0] }), "none"],
-      ["…by another amount", "\u2003one\ntwo", {}, at("one\ntwo", [24, 0], [0, 0], [0, 0], { design: [[12, 0], [0, 0]], wide: [0, 0] }), "low text"],
+      ["an em space as wide as the page's font has it, on the page a padding", "\u2003one\ntwo", { font: { family: "Arial" } }, at("one\ntwo", [12, 0], [0, 0], [0, 0], { design: [[12, 0], [0, 0]], wide: [0, 0] }), "none"],
+      ["…by another amount", "\u2003one\ntwo", { font: { family: "Arial" } }, at("one\ntwo", [24, 0], [0, 0], [0, 0], { design: [[12, 0], [0, 0]], wide: [0, 0] }), "low text"],
       ["a tab as wide as a space", "\tone\ntwo", {}, at("\tone\ntwo", [5, 0], [5, 0], [0, 0], { design: [[5, 0], [0, 0]] }), "none"],
       ["…the same tab, wider: said not to be known", "\tone\ntwo", {}, at("\tone\ntwo", [35, 0], [35, 0], [0, 0], { design: [[5, 0], [0, 0]] }), "not checked line starts"],
       ["…its no-break spaces lost", "one\u00a0\u00a0\ntwelve", centre, at("one\ntwelve", [0, 0]), "low text, low text (invisible character)"],
@@ -543,15 +550,6 @@ console.log("verify-screen — text:");
       ["spaces after the words, on a row of their own", "one  ", {}, { shown: "one  ", tailBelow: [0] }, "low text"],
     );
     for (const [what, text, more, lines, want] of cases) { const got = go(text, more, lines); ok(`[lines] ${what}: ${want} (got ${got})`, got === want); }
-    // what nobody measured in Figma, once somebody has: one value says how each is judged
-    {
-      const says = (key: keyof FigmaSpaces, figma: boolean, text: string, lines: Lines, align: "center" | "right" = "center"): string => judgeLines({ nodeId: "6:1", name: "Lines", type: "TEXT", align }, splitEnds(text), { space: 5, ...lines }, 2, { ...UNMEASURED, [key]: { ...UNMEASURED[key], figma } })?.kind ?? "none";
-      const soft = (last: number, wide: number, plain: number): Lines => at("one two", [0], [0], [0], { last: [last], lastWidth: [30], soft: [{ line: 0, wide, plain }] });
-      const known: Array<[keyof FigmaSpaces, string, Lines]> = [["leadMoves", "one\n  twelve", at("one\n  twelve", [0, 5], [0, 10])], ["wideAtWrap", "one\u2003two", soft(8, 16, 0)], ["spacesAtWrap", "one    two", soft(10, 0, 20)],
-        ["beforeLastBreak", "one\ntwelve  \n", at("one\ntwelve  \n", [5, 0], [0, 0], [0, 10])], ["spacesAfterWide", "one\ntwelve\u00a0  ", at("one\ntwelve\u00a0  ", [7.5, 0], [0, 0], [0, 15])]];
-      for (const [key, text, lines] of known) ok(`[lines] ${key}: measured, it is judged (got ${says(key, true, text, lines)}, ${says(key, false, text, lines)})`, says(key, true, text, lines) === "same" && says(key, false, text, lines) === "off");
-      ok("[lines] …and blankLineInk is the only other", Object.keys(UNMEASURED).length === known.length + 1);
-    }
     // a row for the white space names the end of the line it is at
     const noteFor = (text: string, lines: Lines): string => compare(buildExpectation([doc([{ ...textNode("6:5", "Note", text, { ...f12, align: "center" }), autoResize: "height", box: { x: 10, y: 10, w: 300, h: 40 }, renderBox: { x: 11, y: 12, w: 70, h: 34 } }])]),
       measured([{ nodeId: "6:5", styles: { text: lines.shown.trim(), textBox: { x: 10, w: 72 }, textLines: { space: 5, x: 10, ...lines } } }])).deltas.find((d) => d.field === "text")?.note ?? "";
