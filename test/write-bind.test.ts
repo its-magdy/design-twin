@@ -100,6 +100,10 @@ console.log("the binder (bind-values.ts):");
     const n = bindSpec({ children: [{ text: "a b", font: { family: "Inter", weight: "Regular", size: 16, letterSpacing: { unit: "px", value: 1.6 } }, runs: [{ text: "a b", paragraphIndent: 20 }] }] }, table({ textStyles: [st("S1", 1.6)] })).spec.children?.[0];
     check("a text with a first line's indent keeps its own font: the indent would take it out of the style", n?.styles === undefined && n?.font?.size === 16 && n.runs?.[0]?.paragraphIndent === 20);
   }
+  {
+    const n = bindSpec({ children: [{ text: "One two three", font: { family: "Inter", weight: "Regular", size: 16, letterSpacing: { unit: "px", value: 1.6 } }, runs: [{ text: "One" }, { text: " ", font: { letterSpacing: { unit: "px", value: 0.9 } } }, { text: "two ", font: { letterSpacing: { unit: "px", value: 1.6 }, color: "#ff0000" } }, { text: "three" }] }] }, table({ textStyles: [st("S1", 1.6)] })), t = n.spec.children?.[0];
+    check(`a text one of whose spaces has a spacing of its own: its words get the style, that space keeps its spacing (${JSON.stringify(t?.runs)})`, t?.styles === undefined && t?.font?.size === 16 && n.outcome.bound >= 1 && same(t.runs, [{ text: "One", textStyle: t.runs?.[0]?.textStyle }, { text: " ", font: { letterSpacing: { unit: "px", value: 0.9 } } }, { text: "two ", font: { color: "#ff0000" }, textStyle: t.runs?.[0]?.textStyle }, { text: "three", textStyle: t.runs?.[0]?.textStyle }]) && typeof t.runs?.[0]?.textStyle === "string");
+  }
   check("two equal text styles: ambiguous, the text left with its own font", twoStyles.spec.children?.[0]?.styles === undefined && twoStyles.outcome.ambiguous.count === 1 && twoStyles.outcome.ambiguous.samples[0]?.field === "styles.text");
   const many: TreeNodeSpec = { name: "R", children: Array.from({ length: 9 }, () => ({ name: "F", fills: [{ type: "solid", color: "#ffffff" }] } satisfies TreeNodeSpec)) };
   const lots = bindSpec(many, table({ colors: [v("A", "white", "#ffffff"), v("B", "snow", "#ffffff")] }));

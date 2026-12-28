@@ -214,14 +214,18 @@ const sameFont = (a: Omit<BindTextStyle, "ref" | "name">, b: Omit<BindTextStyle,
 
 /** The fields of a run's font a text style's text cannot differ in (tree-spec.ts: over a style they set nothing). */
 const RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"] as const;
+/** White space with a spacing of its own and nothing else: word spacing, or the room a line that fills its box needs. */
+const SPACED = (r: TreeRun): boolean => r.textStyle === undefined && r.font !== undefined && r.font.letterSpacing !== undefined && Object.keys(r.font).length === 1 && /^\s+$/.test(r.text);
 /** Whether the runs of a text in `font` keep their look once it has a text style equal to `font`: none is in another family,
  *  size, line height, spacing or case. (A run's font says its spacing and case whole: left out, they are the default.) */
-function runsFit(runs: readonly TreeRun[], font: TreeFont): boolean {
+function runsFit(runs: readonly TreeRun[], font: TreeFont, spaced = false): boolean {
   const base = textFont({ ...font });
   // (a paragraph's indent is a style's too: set over one, it takes the paragraph out of it)
   if (runs.some((r) => r.paragraphIndent)) return false;
   return runs.every((r) => {
     if (!r.font || r.textStyle !== undefined) return true;
+    // (`spaced`: white space may differ in its spacing, which then is all of it that is not the style's)
+    if (spaced && SPACED(r)) return true;
     const own: Record<string, unknown> = { ...font, ...r.font };
     if (r.font.letterSpacing === undefined) delete own.letterSpacing;
     if (r.font.case === undefined) delete own.case;
@@ -345,7 +349,14 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
         if (want) {
           const hits = table.textStyles.filter((s) => sameFont(s, want));
           const one = hits[0];
-          if (one && n.runs && !runsFit(n.runs, font || {})) {
+          if (hits.length === 1 && one && n.runs && !runsFit(n.runs, font || {}) && runsFit(n.runs, font || {}, true)) {
+            // the words have the style, each run its own; the spaces between them that are wider or narrower keep their spacing
+            for (const r of n.runs) if (!SPACED(r) && r.textStyle === undefined) {
+              r.textStyle = one.ref;
+              if (r.font) { for (const k of RUN_FIELDS) delete r.font[k]; if (!Object.keys(r.font).length) delete r.font; }
+            }
+            outcome.bound++;
+          } else if (one && n.runs && !runsFit(n.runs, font || {})) {
             // left with its own font: under the style those runs would lose their look
           } else if (hits.length === 1 && one) {
             // what a run repeats of the style is the style's (a font left with no field still says: no decoration)
