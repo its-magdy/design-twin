@@ -18,6 +18,9 @@ export function charsOf(text: string): string[] {
 /** A character that does not show, takes no room and lets no line break beside it (WORD JOINER). Figma gives no room before a line's
  *  first letter nor after a paragraph's last: this one's spacing, or the letter's before it, is that room (WalkSpace.joins). */
 export const JOINER = "\u2060";
+/** Where Figma can part a word, after the character it finds (measured live): after a / or - but before a digit, a point or a bracket that closes, after a dash,
+ *  ? ! | } or \u2026, before a \\. A browser parts none after a / . (The walk, which runs in the page, has its own: probe-capture.ts filled.) */
+export const FIGMA_PARTS = /\/(?![\d.,:;!?)\]}"'\u2019/\-\u0590-\u08ff]|$)|-(?![\d.,:;!?)\]}"'\u2019/\-]|$)|[\u2010\u2012-\u2014\u2026!?|}](?![.,:;!?)\]}"'\u2019/\-|]|$)|[\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]|\S(?=[\u2014\\])/;
 /** `text` without them. */
 export const unjoined = (text: string): string => (text.includes(JOINER) ? text.replaceAll(JOINER, "") : text);
 

@@ -1695,7 +1695,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3, gap = 1;
     // the widest line and the least width at which one takes more (LineFit). `loose`: what justifying put between this line's words;
     // `tail`: the end sides of the inline elements that closed after its last word, `opens`: the start sides of those that opened since; `again`: the sides an element around it has on every line (`rows`: when this one started; `starts`, `front`: those before its words); `upTo`: as `before`, for these
-    const spread = sideOf(style).justify, dash = /[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]/;
+    const spread = sideOf(style).justify, dash = /\/(?![\d.,:;!?)\]}"'\u2019/\-\u0590-\u08ff]|$)|-(?![\d.,:;!?)\]}"'\u2019/\-]|$)|[\u2010\u2012-\u2014\u2026!?|}](?![.,:;!?)\]}"'\u2019/\-|]|$)|[\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]|\S(?=[\u2014\\])/;
+    /** whether Figma can part `word` before its `i`th character (text-spacing.ts FIGMA_PARTS) */
+    const partsAt = (word: string, i: number): boolean => word.slice(i - 1).search(dash) === 0;
     let most = 0, least = Infinity, before0 = 0, sure = !/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim()), loose = 0, tail = 0, opens = 0, again = 0, rows = 0, front = 0, starts = 0, upTo: number | null = null;
     /** what the last white space is in: a word beside it can be in another font */
     let blankIn = style;
@@ -1764,7 +1766,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
               range.setEnd(n, at + ((m[0].codePointAt(0) ?? 0) > 0xffff ? 2 : 1));
               begins(first, spaced ? wide + (spread ? plain(blankIn) : space) * gap + (range.getClientRects()[0]?.width ?? 0) : 0);
               // (a word that can be parted: its first part could come up alone)
-              const cut = m[0].slice(0, -1).search(dash) + 1;
+              const cut = (m[0].search(dash) + 1) % m[0].length;
               upTo = spaced ? wide + (spread ? plain(blankIn) : space) * gap : null;
               if (upTo !== null && cut > 0) { range.setEnd(n, at + cut); const w = upTo + (range.getClientRects()[0]?.width ?? 0); takes(above, w + opens); upTo = null; }
               // (the start sides of what starts the line are part of it)
@@ -1792,7 +1794,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
               ends(wide);
               begins(first + (inked ? i : 0));
               let z = i + 1;
-              if (dash.test(m[0][i - 1] ?? "")) while (z < m[0].length && !dash.test(m[0][z - 1] ?? "")) z++;
+              if (partsAt(m[0], i)) while (z < m[0].length && !partsAt(m[0], z)) z++;
               range.setStart(n, at + i);
               range.setEnd(n, at + z);
               takes(above, wide + (range.getClientRects()[0]?.width ?? 0));

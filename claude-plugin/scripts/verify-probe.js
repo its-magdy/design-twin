@@ -4404,7 +4404,8 @@ function walkCapture(input) {
     let line = null;
     let before = null, pad = 0;
     let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3, gap = 1;
-    const spread = sideOf(style).justify, dash = /[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]/;
+    const spread = sideOf(style).justify, dash = /\/(?![\d.,:;!?)\]}"'\u2019/\-\u0590-\u08ff]|$)|-(?![\d.,:;!?)\]}"'\u2019/\-]|$)|[\u2010\u2012-\u2014\u2026!?|}](?![.,:;!?)\]}"'\u2019/\-|]|$)|[\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]|\S(?=[\u2014\\])/;
+    const partsAt = (word, i) => word.slice(i - 1).search(dash) === 0;
     let most = 0, least = Infinity, before0 = 0, sure = !/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim()), loose = 0, tail = 0, opens = 0, again = 0, rows = 0, front = 0, starts = 0, upTo = null;
     let blankIn = style;
     const pen = spread ? document.createElement("canvas").getContext("2d") : null;
@@ -4491,7 +4492,7 @@ function walkCapture(input) {
               ends(wide - tail);
               range.setEnd(n, at + ((m[0].codePointAt(0) ?? 0) > 65535 ? 2 : 1));
               begins(first, spaced ? wide + (spread ? plain2(blankIn) : space) * gap + (range.getClientRects()[0]?.width ?? 0) : 0);
-              const cut = m[0].slice(0, -1).search(dash) + 1;
+              const cut = (m[0].search(dash) + 1) % m[0].length;
               upTo = spaced ? wide + (spread ? plain2(blankIn) : space) * gap : null;
               if (upTo !== null && cut > 0) {
                 range.setEnd(n, at + cut);
@@ -4527,7 +4528,7 @@ function walkCapture(input) {
               ends(wide);
               begins(first + (inked ? i : 0));
               let z = i + 1;
-              if (dash.test(m[0][i - 1] ?? "")) while (z < m[0].length && !dash.test(m[0][z - 1] ?? "")) z++;
+              if (partsAt(m[0], i)) while (z < m[0].length && !partsAt(m[0], z)) z++;
               range.setStart(n, at + i);
               range.setEnd(n, at + z);
               takes(above, wide + (range.getClientRects()[0]?.width ?? 0));

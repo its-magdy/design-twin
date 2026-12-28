@@ -2401,7 +2401,8 @@ function walkCapture(input) {
     let line = null;
     let before = null, pad = 0;
     let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3, gap = 1;
-    const spread = sideOf(style).justify, dash = /[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]/;
+    const spread = sideOf(style).justify, dash = /\/(?![\d.,:;!?)\]}"'\u2019/\-\u0590-\u08ff]|$)|-(?![\d.,:;!?)\]}"'\u2019/\-]|$)|[\u2010\u2012-\u2014\u2026!?|}](?![.,:;!?)\]}"'\u2019/\-|]|$)|[\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]|\S(?=[\u2014\\])/;
+    const partsAt = (word, i) => word.slice(i - 1).search(dash) === 0;
     let most = 0, least = Infinity, before0 = 0, sure = !/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim()), loose = 0, tail = 0, opens = 0, again = 0, rows = 0, front = 0, starts = 0, upTo = null;
     let blankIn = style;
     const pen = spread ? document.createElement("canvas").getContext("2d") : null;
@@ -2488,7 +2489,7 @@ function walkCapture(input) {
               ends(wide - tail);
               range.setEnd(n, at2 + ((m[0].codePointAt(0) ?? 0) > 65535 ? 2 : 1));
               begins(first, spaced ? wide + (spread ? plain(blankIn) : space) * gap + (range.getClientRects()[0]?.width ?? 0) : 0);
-              const cut = m[0].slice(0, -1).search(dash) + 1;
+              const cut = (m[0].search(dash) + 1) % m[0].length;
               upTo = spaced ? wide + (spread ? plain(blankIn) : space) * gap : null;
               if (upTo !== null && cut > 0) {
                 range.setEnd(n, at2 + cut);
@@ -2524,7 +2525,7 @@ function walkCapture(input) {
               ends(wide);
               begins(first + (inked ? i : 0));
               let z = i + 1;
-              if (dash.test(m[0][i - 1] ?? "")) while (z < m[0].length && !dash.test(m[0][z - 1] ?? "")) z++;
+              if (partsAt(m[0], i)) while (z < m[0].length && !partsAt(m[0], z)) z++;
               range.setStart(n, at2 + i);
               range.setEnd(n, at2 + z);
               takes(above, wide + (range.getClientRects()[0]?.width ?? 0));
@@ -3806,6 +3807,7 @@ function charsOf(text) {
   return /[^\u0000-\u02ff]/.test(text) ? Array.from(new Intl.Segmenter(void 0, { granularity: "grapheme" }).segment(text), (s) => s.segment) : text.split("");
 }
 var JOINER = "\u2060";
+var FIGMA_PARTS = /\/(?![\d.,:;!?)\]}"'\u2019/\-\u0590-\u08ff]|$)|-(?![\d.,:;!?)\]}"'\u2019/\-]|$)|[\u2010\u2012-\u2014\u2026!?|}](?![.,:;!?)\]}"'\u2019/\-|]|$)|[\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]|\S(?=[\u2014\\])/;
 var unjoined = (text) => text.includes(JOINER) ? text.replaceAll(JOINER, "") : text;
 var withHyphen = (text) => text.replace(/\u00ad?$/, "-");
 function spacedParts(parts, space, own2, plain = false, tuned) {
@@ -8097,8 +8099,8 @@ var LEEWAY = (w) => 1 + extra(w);
 var SPARE = 0.25;
 var SPARE_TIGHT = 0.5;
 var RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
-var CARRIES = /[ \u00a0\-\u2010\u2013/]/;
-var PARTS = /^[\s\u00ad\u200b\-\u2010-\u2014]|[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\uffef]|\p{Extended_Pictographic}/u;
+var CARRIES = /[ \u00a0\-\u2010\u2012-\u2014\u2026/?!|}]/;
+var PARTS = /^[\s\u00ad\u200b]|[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\uffef]|\p{Extended_Pictographic}/u;
 var LEAST = 0.01;
 var near = (a, b, tol = 1) => Math.abs(a - b) <= tol;
 var sameBox = (a, b) => near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
@@ -8329,25 +8331,28 @@ function specOf(doc, extras) {
     };
     const lead = t.lines > 1 && !t.space?.indent ? t.space?.indents?.find(([i]) => i === 0)?.[1] ?? 0 : 0;
     let low = -Infinity;
+    let held = 0;
     known.forEach(([n, wide0, takes0, over, sides2 = 0], k) => {
       if (said) return;
       const wide2 = wide0 + (k ? 0 : lead), takes = takes0 && takes0 + (k ? 0 : lead);
       const begin = ink[n], z = known[k + 1], last = ink[(z ? z[0] : ink.length) - 1];
       if (begin === void 0 || last === void 0) return;
-      const start = begin > 0 && !PARTS.test((t.text[begin - 1] ?? "") + (t.text[begin] ?? "")) ? t.text.slice(0, begin).search(/[^\s\u00ad\u200b\-\u2010-\u2014]*$/) : begin;
-      if (start < begin) {
-        const first2 = known.find(([i]) => ink[i] === start);
-        if (t.text.slice(start, begin).includes("/") || first2 && first2[3] > 0 && first2[3] - off <= w) said = true;
+      const beside2 = t.text.slice(Math.max(0, begin - 1), begin + 1);
+      if (begin > 0 && !PARTS.test(beside2) && beside2.search(FIGMA_PARTS) !== 0) {
+        const start = t.text.slice(0, begin).search(/[^\s\u00ad\u200b]*$/), first2 = known.find(([i]) => ink[i] === start);
+        if (/^[-?]/.test(beside2) || FIGMA_PARTS.test(t.text.slice(start, begin + 1)) || first2 && first2[3] > 0 && first2[3] - off <= w) said = true;
       }
       const need = wide2 - off - letters(last), next = takes ? takes - off - letters(last) : 0, before = begin > 0 ? t.text[begin - 1] ?? "" : "";
       if (need > w + 1) {
         said = true;
         return;
       }
+      const twice = held;
+      held = 0;
       const more = next > need ? Math.min(extra(need), (next - need) / 2) : extra(need);
       const join = joins.get(begin) ?? 0, room = CARRIES.test(before) && over > 0 ? w - (over - off) - join : null, had = tuned.get(begin - 1) ?? 0;
       const tried = (by) => {
-        const count2 = room === null ? 0 : by <= room ? after(begin - 1) + by - letters(begin) : -join;
+        const counted = room === null ? 0 : by <= room ? after(begin - 1) + by - letters(begin) : -join, count2 = counted - twice;
         return { much: need + count2 + more - w, less: next > need ? w + SHORT - next - count2 : 0 };
       };
       const floor = low, leaves = (by, inner = 0) => {
@@ -8370,8 +8375,9 @@ function specOf(doc, extras) {
       const { much, less } = tried(had);
       if (less > 0.01) {
         const after0 = z ? (ink[z[0]] ?? 0) - 1 : -1, word = /^[^ \t\n\r\f]+/.exec(t.text.slice(after0 + 1))?.[0] ?? "", end = after0 + word.length;
-        const counts = z && sides2 > 0.1 && !CARRIES.test(word.slice(0, -1)) ? sides2 : 0, rest = less - counts;
+        const counts = z && sides2 > 0.1 && !FIGMA_PARTS.test(word) ? sides2 : 0, rest = less - counts;
         low -= counts;
+        held = counts;
         if (counts && !gaps.has(end)) tuned.set(end, r22(counts));
         if (counts && !joins.has(end + 1)) ends.push(end + 1);
         if (rest <= 0.01) {

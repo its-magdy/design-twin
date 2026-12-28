@@ -52,7 +52,7 @@ import { mapImagePaints } from "../bridge/src/image-spec.ts";
 import { formatHex } from "../bridge/src/hex-color.ts";
 import { parseCssColor } from "./color.ts";
 import type { InlineBox, LineFit, WalkMedia, WalkSpace } from "./probe-capture.ts";
-import { charsOf, spacedParts, unjoined, withHyphen } from "./text-spacing.ts";
+import { FIGMA_PARTS, charsOf, spacedParts, unjoined, withHyphen } from "./text-spacing.ts";
 
 // ---------------------------------------------------------------- what capture-page.ts hands over
 /** Page coordinates, px. */
@@ -260,9 +260,9 @@ const SPARE = 0.25;
 const SPARE_TIGHT = 0.5;
 const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 /** What a line can end with whose spacing Figma counts with the next line's width. */
-const CARRIES = /[ \u00a0\-\u2010\u2013/]/;
+const CARRIES = /[ \u00a0\-\u2010\u2012-\u2014\u2026/?!|}]/;
 /** Where a line can end in all writings, or in one whose words have no spaces between them. */
-const PARTS = /^[\s\u00ad\u200b\-\u2010-\u2014]|[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\uffef]|\p{Extended_Pictographic}/u;
+const PARTS = /^[\s\u00ad\u200b]|[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\uffef]|\p{Extended_Pictographic}/u;
 /** The smallest side a layer can have, px. */
 const LEAST = 0.01;
 const near = (a: number, b: number, tol = 1): boolean => Math.abs(a - b) <= tol;
@@ -533,22 +533,29 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     const lead = t.lines > 1 && !t.space?.indent ? t.space?.indents?.find(([i]) => i === 0)?.[1] ?? 0 : 0;
     /** the least the space before a line may have over the page's, or its first word comes up */
     let low = -Infinity;
+    /** what the first word of a line has after it that kept it off the one before: Figma does not count it again (measured live) */
+    let held = 0;
     known.forEach(([n, wide0, takes0, over, sides = 0], k) => {
       if (said) return;
       const wide = wide0 + (k ? 0 : lead), takes = takes0 && takes0 + (k ? 0 : lead);
       const begin = ink[n], z = known[k + 1], last = ink[(z ? z[0] : ink.length) - 1];
       if (begin === undefined || last === undefined) return;
-      // a word the page parts, too long for a line of its own: Figma starts it on the line before, and has other places to part one with a / in it
-      const start = begin > 0 && !PARTS.test((t.text[begin - 1] ?? "") + (t.text[begin] ?? "")) ? t.text.slice(0, begin).search(/[^\s\u00ad\u200b\-\u2010-\u2014]*$/) : begin;
-      if (start < begin) { const first = known.find(([i]) => ink[i] === start); if (t.text.slice(start, begin).includes("/") || (first && first[3] > 0 && first[3] - off <= w)) said = true; }
+      // a word the page parts where Figma does not: too long for a line of its own, Figma starts it on the line before, and has places of its own to part one
+      const beside = t.text.slice(Math.max(0, begin - 1), begin + 1);
+      if (begin > 0 && !PARTS.test(beside) && beside.search(FIGMA_PARTS) !== 0) {
+        const start = t.text.slice(0, begin).search(/[^\s\u00ad\u200b]*$/), first = known.find(([i]) => ink[i] === start);
+        if (/^[-?]/.test(beside) || FIGMA_PARTS.test(t.text.slice(start, begin + 1)) || (first && first[3] > 0 && first[3] - off <= w)) said = true;
+      }
       // (the spacing after a line's last letter is part of it on the page, and not in Figma)
       const need = wide - off - letters(last), next = takes ? takes - off - letters(last) : 0, before = begin > 0 ? t.text[begin - 1] ?? "" : "";
       if (need > w + 1) { said = true; return; }
+      const twice = held;
+      held = 0;
       const more = next > need ? Math.min(extra(need), (next - need) / 2) : extra(need);
       /** the lines by `by` px more on the space before: whether that is counted, and what is wrong then: how much too wide it is, how much more would keep the next word off */
       const join = joins.get(begin) ?? 0, room = CARRIES.test(before) && over > 0 ? w - (over - off) - join : null, had = tuned.get(begin - 1) ?? 0;
       const tried = (by: number): { much: number; less: number } => {
-        const count = room === null ? 0 : by <= room ? after(begin - 1) + by - letters(begin) : -join;
+        const counted = room === null ? 0 : by <= room ? after(begin - 1) + by - letters(begin) : -join, count = counted - twice;
         return { much: need + count + more - w, less: next > need ? w + SHORT - next - count : 0 };
       };
       const floor = low, leaves = (by: number, inner = 0): void => { low = next > need ? tried(by).less + inner : -Infinity; };
@@ -565,8 +572,9 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
         // (the space the next word would come up after)
         const after0 = z ? (ink[z[0]] ?? 0) - 1 : -1, word = /^[^ \t\n\r\f]+/.exec(t.text.slice(after0 + 1))?.[0] ?? "", end = after0 + word.length;
         // (what an inline element has after that word keeps it off the line on the page: Figma counts that before a character that does not show)
-        const counts = z && sides > 0.1 && !CARRIES.test(word.slice(0, -1)) ? sides : 0, rest = less - counts;
+        const counts = z && sides > 0.1 && !FIGMA_PARTS.test(word) ? sides : 0, rest = less - counts;
         low -= counts;
+        held = counts;
         if (counts && !gaps.has(end)) tuned.set(end, r2(counts));
         if (counts && !joins.has(end + 1)) ends.push(end + 1);
         if (rest <= 0.01) { /* held by that */ } else if (rest <= LEEWAY(need) && after0 > last && CARRIES.test(t.text[after0] ?? "")) tuned.set(after0, r2(rest)); else said = true;

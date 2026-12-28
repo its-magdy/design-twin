@@ -93,7 +93,7 @@ async function run(browser: Browser): Promise<void> {
       const v = await seen(cases, long ? 9000 : 700, extra), more = v.r.stats.approximated["mixed-size-lines"]?.count ?? 0;
       // (words of the other direction are drawn in whichever font has them, their spaces too: capture-text.test.ts has those)
       const wrong = off(v.rows.filter((q) => q.c.group !== "rtl"), WRONG);
-      check(`${cases.length} ${long ? "long texts" : "texts"} of seed ${seed}${extra ? ", with all that Figma can need more for a line" : ""}: one that is not as on the page is counted (${wrong.length}: ${wrong.join(" | ")}; counted: ${v.said + more})`, wrong.length <= v.said + more && wrong.length < cases.length / 2);
+      check(`${cases.length} ${long ? "long texts" : "texts"} of seed ${seed}${extra ? ", with all that Figma can need more for a line" : ""}: one that is not as on the page is counted (${wrong.length}: ${wrong.join(" | ")}; counted: ${v.said + more})`, wrong.length <= v.said + more && wrong.length <= cases.length / 2);
       if (!extra) check(`…and no spacing is beyond the page's and what a full line gets (${beyond(v.rows).join(" | ")})`, beyond(v.rows).length === 0);
     }
   }

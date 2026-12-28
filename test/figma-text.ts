@@ -4,15 +4,17 @@
 //   - A line can need more than in the browser: up to 0.25 px and a thousandth of its width (`EXTRA` times that here). Never less.
 //   - Letter spacing is drawn at the right of its character, in words read from the right too. After a paragraph's last letter it is
 //     nothing (so for the first of a line read from the right); after the last letter of a line the text wraps it moves a centred or right-aligned line, and takes no room for wrapping.
-//   - The spacing of the space (or - \u2010 \u2013 /) a line ends with, less that of the letters after it, is counted with the NEXT line's width when that is
+//   - The spacing of the space (or - \u2013 / ? ! | }) a line ends with, less that of the letters after it, is counted with the NEXT line's width when that is
 //     fitted in the box, and not drawn; so is that of a character without width (U+2060) before the first letter. But only when that letter would still fit
 //     on the line before: else neither is counted (the second is drawn all the same).
+//     A word that only the spacing of its last letter, with a U+2060 after it, keeps off a line: that spacing is not counted on its own line (but drawn).
 //   - That character has its spacing like any other, and gives the one before it its own; no line breaks beside it.
 //   - A word wider than the box is divided where the line is full, starting on the line it follows. A soft hyphen draws nothing.
 //   - A paragraph's indent is part of its first line's width, at the side the paragraph is read from.
 //   - A line without a bigger letter is as high as the highest line height on it, the room more over its words. (The page adds up what is over and under the baseline.)
 //   - A text that hugs is a whole number of px wide, rounded up.
 import type { TreeNodeSpec, TreeRunFont } from "../bridge/src/tree-spec.ts";
+import { FIGMA_PARTS } from "../design-to-code/text-spacing.ts";
 
 const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "'");
 const fontCss = (f: TreeRunFont | undefined): string => (f ? [
@@ -39,7 +41,7 @@ export function textHtml(n: TreeNodeSpec, place: string): string {
 /** The script that lays the texts out; `extra`: how much of what Figma can need more, 0 to 1. */
 export const layout = (extra: number): string => `<script>(() => {
   const EXTRA = ${extra}, wider = (w) => w + EXTRA * (0.25 + 0.001 * w), cut = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  const RTL = /[\\u0590-\\u08ff\\ufb1d-\\ufdff\\ufe70-\\ufefc]/, STRONG = /[A-Za-z\\u00c0-\\u024f\\u0590-\\u08ff]/, CARRY = /[ \\u00a0\\-\\u2010\\u2013/]/, BREAK = /[ \\u200b\\-\\u2010-\\u2014/\\u2e80-\\u9fff]/;
+  const RTL = /[\\u0590-\\u08ff\\ufb1d-\\ufdff\\ufe70-\\ufefc]/, STRONG = /[A-Za-z\\u00c0-\\u024f\\u0590-\\u08ff]/, CARRY = /[ \\u00a0\\-\\u2010\\u2012-\\u2014\\u2026/?!|}]/, PARTS = ${FIGMA_PARTS.toString()};
   const texts = [...document.querySelectorAll(".text")], hugs = (e) => !!e.dataset.hug;
   // (what hugs first: the others get what is left)
   for (const el of [...texts.filter(hugs), ...texts.filter((e) => !hugs(e))]) {
@@ -56,7 +58,8 @@ export const layout = (extra: number): string => `<script>(() => {
       if (!chars.length) { measure.remove(); out.push({ p }); continue; }
       const indent = Number(p.dataset.indent), n = chars.length;
       /** the room the characters a..z (without the spaces after them) need, the last one's spacing left out */
-      const need = (a, z, carry, free = false) => { while (z > a && chars[z - 1].c === " ") z--; let w = carry + (a === 0 ? indent : 0); for (let i = a, first = true; i < z; i++) { if (chars[i].c !== "\\u2060") first = false; w += chars[i].w + (i < z - 1 && !(free && first) ? chars[i].ls : 0); } return wider(w); };
+      let drop = -1;
+      const need = (a, z, carry, free = false) => { while (z > a && chars[z - 1].c === " ") z--; let w = carry + (a === 0 ? indent : 0); for (let i = a, first = true; i < z; i++) { if (chars[i].c !== "\\u2060") first = false; w += chars[i].w + (i < z - 1 && !(free && first) && i !== drop ? chars[i].ls : 0); } return wider(w); };
       const lines = [];
       let from = 0, carry = 0, free = false;
       const spaced = (i) => { let k = i; while (k < n - 1 && chars[k].c === "\\u2060") k++; const last = chars[i - 1]; return last && CARRY.test(last.c) ? last.ls - (chars[k]?.ls ?? 0) : 0; };
@@ -65,15 +68,20 @@ export const layout = (extra: number): string => `<script>(() => {
         let k = z;
         while (k < n - 1 && chars[k].c === "\\u2060") k++;
         const on = k < n && need(from, k + 1, carry, free) <= box;
+        // (a word the spacing of its last letter alone keeps off this line: that is not counted on the next)
+        let last = k;
+        while (last < n && !/[ \\u2060]/.test(chars[last].c)) last++;
+        const held = chars[last]?.c === "\\u2060" && last > k && need(from, last, carry, free) <= box + 0.005;
         lines.push([from, z]);
         carry = on ? spaced(z) : 0;
         free = !on;
+        drop = held ? last - 1 : -1;
         from = z;
       };
       for (let i = 0; i < n;) {
         // the next word, with the spaces after it
         let z = i;
-        while (z < n) { const c = chars[z].c; z++; if (c === " ") { while (z < n && chars[z].c === " ") z++; break; } if (BREAK.test(c) && chars[z]?.c !== "\\u2060" && chars[z]?.c !== " ") break; if (c === "\\u00ad") break; }
+        while (z < n) { const c = chars[z].c; z++; if (c === " ") { while (z < n && chars[z].c === " ") z++; break; } if (chars[z] && chars[z].c !== " " && (c === "\\u200b" || (c + chars[z].c).search(PARTS) === 0)) break; if (c === "\\u00ad") break; }
         const fits = (a, b) => need(a, b, carry, free) <= box + 0.005;
         if (fits(from, z)) { i = z; continue; }
         if (from === i || need(i, z, i && need(from, i + 1, carry, free) <= box ? spaced(i) : 0) > box + 0.005) {
