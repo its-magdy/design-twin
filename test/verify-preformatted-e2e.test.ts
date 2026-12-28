@@ -2,6 +2,7 @@
 // between the real `verify-screen --expect` and `--compare`, on one invented screen built right and wrong. The spaces a line
 // starts or ends with are no part of its letters, in the design's ink and on the page: the right page has no x or width row, and a
 // text that is shifted, or indented by another amount, has one. Every letter of the font is 12px wide at 20px, its ink 1px in.
+// No font of the machine draws any of it: each family here is a web font made below, with every character the cases use.
 //
 // needs the repo's devDependency playwright (+ chromium). Locally an unavailable renderer prints SKIPPED; in CI (CI=true) that
 // is a failure.  Run with:  bun test/verify-preformatted-e2e.test.ts
@@ -328,7 +329,7 @@ Object.assign(CASES, {
   gapBadge: { text: "a new b\nabcdefghijkl", at: 0, left: 0, css: "", html: "a <span style='padding:2px 3px;background:#eee'>new</span> b<br>abcdefghijkl" },
   // (no word is where a cut-off text's boxes say)
   gapCut: { text: "aaaa bbbb cccc dddd", at: 0, fixed: 120, more: { autoResize: "truncate", box: { x: FRAME.x, y: 0, w: 120, h: 20 } }, left: 0, css: "width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", html: "aaaa bbbb cccc dddd" },
-  gapBothWays: { text: "ab \u05d0\u05d1 \u05d2\u05d3 12 cd\nsix", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 161, h: 34 } }, left: 0, css: "", html: "ab \u05d0\u05d1 \u05d2\u05d3 12 cd<br>six" },
+  gapBothWays: { text: "ab \u05d0\u05d1 \u05d2\u05d3 12 cd\nsix", at: 0, fixed: 300, left: 0, css: "", html: "ab \u05d0\u05d1 \u05d2\u05d3 12 cd<br>six", wrong: { html: "ab \u05d0\u05d1 \u05d2\u05d3 <span style='margin-left:12px'>12</span> cd<br>six", rows: ["width 166→180"] } },
   // ---- as measured in Figma: plain spaces before a line break move a centred or right-aligned line, in a hugging and in a fixed box
   liveCentred: { text: "middle line    \nab", ...LIVE(95, 48, 1.37, 74.84, CENTRE), css: `${MID};width:95px`, html: "middle line    \nab", wrong: { html: "middle line\nab", rows: ["text", "x"] } },
   liveRight: { text: "middle line    \nab", ...LIVE(95, 48, 1.68, 92.66, RIGHT), css: `${END};width:95px`, html: "middle line    \nab", wrong: { html: "middle line\nab", rows: ["text", "x", "width"] } },
@@ -439,17 +440,31 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-26T00:00:00Z", sc
   { type: "FRAME", name: "Marsh Log", id: "80:1", box: { ...FRAME, w: 600, h: names.length * H }, fills: [solid("#ffffff")], children: names.map((n) => clipping(n, CASES[n] as Case)) }] }));
 
 // ---- the page
+type Glyphs = Record<string, readonly [number, number, number]>;
+/** the characters beside ASCII, as wide as a letter, and the wide spaces */
+const REED: Glyphs = { ...Object.fromEntries(Array.from("\u05d0\u05d1\u05d2\u05d3", (ch) => [ch, [600, 50, 550]])), "\u00a0": [600, 0, 0], "\u2003": [1000, 0, 0], "\u2009": [200, 0, 0], "\u3000": [1000, 0, 0], "\u2026": [1000, 50, 950] };
+/** Arial's own widths and ink, of the characters the texts measured in Figma have: not every machine has Arial, or one as wide */
+const ARIAL_GLYPHS: Glyphs = {
+  a: [556, 36, 514], b: [556, 65, 515], c: [500, 39, 491], d: [556, 34, 484], e: [556, 37, 515], f: [278, 9, 313], g: [556, 32, 489], h: [556, 66, 488], i: [222, 66, 154], l: [222, 64, 152], m: [833, 66, 769],
+  n: [556, 66, 487], o: [556, 33, 519], p: [556, 66, 516], r: [333, 65, 347], s: [500, 31, 461], t: [278, 18, 271], u: [556, 64, 484], w: [722, 3, 714], "\u05d0": [563, 51, 536], "\u05d1": [542, 24, 520], "\u05e9": [694, 49, 646],
+  " ": [278, 0, 0], "\u00a0": [278, 0, 0], "\u2002": [500, 0, 0], "\u2003": [1000, 0, 0], "\u2009": [200, 0, 0], "\u3000": [1000, 0, 0],
+};
+/** …and of the signs Arial has not, in a face with higher rows, as the font a browser takes them from has */
+const TALL_GLYPHS: Glyphs = { "\u{1f389}": [1250, 0, 1250], "\u65e5": [1000, 100, 900], "\u672c": [1000, 100, 900] };
+const FONTS = new Map([["/reed.ttf", boxFont(FAMILY, REED)], ["/arial.ttf", boxFont("Arial", ARIAL_GLYPHS)], ["/tall.ttf", boxFont("Tall", TALL_GLYPHS)]]);
 const page = (wrong: boolean): string => `<!doctype html><meta charset="utf-8"><style>@font-face{font-family:"${FAMILY}";src:url(/reed.ttf)}
+@font-face{font-family:Arial;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}
+@font-face{font-family:Arial;src:url(/tall.ttf);unicode-range:U+1F389,U+65E5,U+672C;ascent-override:120%;descent-override:40%}
 body{margin:0}.t{position:absolute;margin:0;font:400 20px/20px "${FAMILY}";color:#123}.t b{font-weight:inherit}</style>
 <div data-dt-node="80:1" style="position:relative;width:600px;height:${names.length * H}px;background:#fff">${Object.entries(CASES).map(([name, c]) => {
   const b = wrong ? { ...c, ...c.wrong } : c;
   const id = `data-dt-node="${idOf(name)}"`, field = b.html.includes("<input "); // (a placeholder's layer is the field)
   return `<div class="t"${field ? "" : ` ${id}`} style="left:${b.left}px;top:${names.indexOf(name) * H}px;${b.css}">${field ? b.html.replace("<input ", `<input ${id} `) : b.html}</div>`;
 }).join("")}</div>`;
-const font = boxFont(FAMILY);
 const server = http.createServer((req, res) => {
   const u = new URL(req.url ?? "/", "http://x");
-  if (u.pathname === "/reed.ttf") { res.writeHead(200, { "content-type": "font/ttf" }); res.end(font); return; }
+  const font = FONTS.get(u.pathname);
+  if (font) { res.writeHead(200, { "content-type": "font/ttf" }); res.end(font); return; }
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   res.end(page(u.searchParams.get("v") === "wrong"));
 });
@@ -484,7 +499,7 @@ const judge = async (v: string): Promise<Judged | number> => {
   return { byEye: list(r?.unverifiable).map((n) => `${String(n.nodeId)} ${String(n.field)}`), rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => !OTHER_WORDS.map(idOf).includes(String(n.nodeId)) && !String(n.nodeId).startsWith("81:")).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
     textBox: new Map(list(m?.nodes).map((n) => [String(n.nodeId), isJsonObject(n.styles) ? n.styles.textBox : undefined])) };
 };
-const right = await judge("right"), wrong = right === 3 ? 3 : await judge("wrong");
+const [right, wrong] = await Promise.all([judge("right"), judge("wrong")]);
 if (right === 3) {
   if (process.env.CI !== "true") { console.log("SKIPPED (the renderer is unavailable: verify-probe exited 3)"); finish(); process.exit(0); }
   check("the renderer is available in CI", false);
