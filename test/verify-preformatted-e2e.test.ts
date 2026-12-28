@@ -34,6 +34,7 @@ interface Case {
   wrong?: { left?: number; css?: string; html?: string; rows: string[] };
 }
 const SVG = '<svg width="20" height="20" style="vertical-align:top"></svg>';
+const HINT = (css: string): string => `<style>input::placeholder{color:#123}</style><input placeholder="ab cd" style="font:inherit;border:0;padding:0;width:300px;${css}">`;
 const CASES: Record<string, Case> = {
   // the design holds the letters only, where the page draws them
   pre: { text: "one", at: 48, left: 0, css: "white-space:pre", html: "    one", wrong: { left: 20, rows: ["x 48→68"] } },
@@ -211,6 +212,22 @@ Object.assign(CASES, {
   emptyAfterMargin: { text: "one\n", at: 0, left: 0, css: "margin-bottom:20px", html: "one", wrong: { css: "margin-bottom:8px", rows: ["text"] } },
   emptyBeforeCentred: { text: "\none", at: 0, more: { font: { family: FAMILY, size: 20, weightValue: 400, lineHeight: { value: 20, unit: "px" }, color: "#112233", align: "left", valign: "center" } }, left: 0, css: "padding-top:20px", html: "one", wrong: { css: "padding-top:8px", rows: ["text"] } },
   emptyBothMargins: { text: "\none\n", at: 0, left: 0, css: "margin:20px 0", html: "one", wrong: { css: "margin:20px 0 0", rows: ["text"] } },
+  // ---- a word-spacing, which Figma has not: on a line that is not the widest nothing else shows it
+  wordsShort: { text: "abcdefghij\nab cd", at: 0, fixed: 300, left: 0, css: "", html: "abcdefghij<br>ab cd", wrong: { css: "word-spacing:10px", rows: ["word-spacing"] } },
+  wordsCloser: { text: "abcdefghij\nab cd", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "abcdefghij\nab cd", wrong: { css: "white-space:pre;word-spacing:-12px", rows: ["word-spacing"] } },
+  wordsPart: { text: "abcdefghij\nab cd", at: 0, fixed: 300, left: 0, css: "", html: "abcdefghij<br><b>ab</b> cd", wrong: { html: 'abcdefghij<br><b>ab</b><span style="word-spacing:10px"> cd</span>', rows: ["word-spacing"] } },
+  wordsNbsp: { text: "abcdefghij\nab\u00a0cd", at: 0, fixed: 300, left: 0, css: "", html: "abcdefghij<br>ab&nbsp;cd", wrong: { css: "word-spacing:10px", rows: ["word-spacing"] } },
+  wordsBlocks: { text: "abcdefghij ab cd", at: 0, fixed: 130, more: { box: { x: FRAME.x, y: 0, w: 130, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 118, h: 34 } }, left: 0, css: "", html: "<div>abcdefghij</div>\n<div>ab cd</div>", wrong: { css: "word-spacing:10px", rows: ["word-spacing"] } },
+  // …the widest: beside its width, as with a letter-spacing
+  wordsWide: { text: "ab cd", at: 0, fixed: 300, left: 0, css: "word-spacing:0.1px", html: "ab cd", wrong: { css: "word-spacing:10px", rows: ["width 58→70", "word-spacing"] } },
+  // …a field's placeholder
+  wordsHint: { text: "ab cd", at: 0, fixed: 300, more: { name: "Placeholder" }, left: 0, css: "", html: HINT(""), wrong: { html: HINT("word-spacing:10px"), rows: ["word-spacing"] } },
+  // …where no gap shows it: between lines, where a row ends, in a row that is stretched to its box
+  wordsNone: { text: "abcdefghij\nabcd", at: 0, fixed: 300, left: 0, css: "word-spacing:10px", html: "abcdefghij<br> abcd " },
+  wordsWrap: { text: "abcdef ghijkl", at: 0, fixed: 90, more: { box: { x: FRAME.x, y: 0, w: 90, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 70, h: 34 } }, left: 0, css: "width:90px;word-spacing:10px", html: "abcdef ghijkl" },
+  wordsWrapKept: { text: "abcdef ghijkl", at: 0, fixed: 90, more: { box: { x: FRAME.x, y: 0, w: 90, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 70, h: 34 } }, left: 0, css: "width:90px;white-space:pre-wrap;word-spacing:10px", html: "abcdef ghijkl" },
+  wordsStretched: { text: "abc de fghijkl", at: 0, fixed: 90, align: "justified", more: { box: { x: FRAME.x, y: 0, w: 90, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 88, h: 34 } }, left: 0, css: "width:90px;text-align:justify;word-spacing:5px", html: "abc de fghijkl" },
+  wordsLastRow: { text: "abc de fg ijkl", at: 0, fixed: 90, align: "justified", more: { box: { x: FRAME.x, y: 0, w: 90, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 88, h: 34 } }, left: 0, css: "width:90px;text-align:justify", html: "abc de fg ijkl", wrong: { css: "width:90px;text-align:justify;word-spacing:5px", rows: ["word-spacing"] } },
   // (longer than the 20,000 characters it once stopped at)
   longText: { text: `  sun\n${"ab ".repeat(7000)}ab`, at: 0, fixed: 300, more: { autoResize: undefined, box: { x: FRAME.x, y: 0, w: 300, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 274, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:300px;height:40px;overflow:hidden", html: `  sun\n${"ab ".repeat(7000)}ab`, wrong: { html: `sun\n${"ab ".repeat(7000)}ab`, rows: ["text"] } },
 } satisfies Record<string, Case>);
@@ -240,7 +257,8 @@ const page = (wrong: boolean): string => `<!doctype html><meta charset="utf-8"><
 body{margin:0}.t{position:absolute;margin:0;font:400 20px/20px "${FAMILY}";color:#123}</style>
 <div data-dt-node="80:1" style="position:relative;width:600px;height:${names.length * H}px;background:#fff">${Object.entries(CASES).map(([name, c]) => {
   const b = wrong ? { ...c, ...c.wrong } : c;
-  return `<div class="t" data-dt-node="${idOf(name)}" style="left:${b.left}px;top:${names.indexOf(name) * H}px;${b.css}">${b.html}</div>`;
+  const id = `data-dt-node="${idOf(name)}"`, field = b.html.includes("<input "); // (a placeholder's layer is the field)
+  return `<div class="t"${field ? "" : ` ${id}`} style="left:${b.left}px;top:${names.indexOf(name) * H}px;${b.css}">${field ? b.html.replace("<input ", `<input ${id} `) : b.html}</div>`;
 }).join("")}</div>`;
 const font = boxFont(FAMILY);
 const server = http.createServer((req, res) => {

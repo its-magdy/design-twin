@@ -926,6 +926,8 @@ export interface MeasuredStyles {
   fontWeight?: number | string | null;
   lineHeight?: number | string | null;
   letterSpacing?: number | null;
+  /** px; optional: only of a text whose words it moves apart or together (Figma has none) */
+  wordSpacing?: number;
   color?: string | null;
   backgroundColor?: string | null;
   fill?: string | null;

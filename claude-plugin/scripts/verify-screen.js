@@ -7545,6 +7545,8 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   "parts",
   // where a text's lines start, and the white space at its ends (an optional key)
   "textLines",
+  // the CSS word-spacing between its words (an optional key)
+  "wordSpacing",
   // free text, never read for a judgement — tolerated on either level
   "note",
   "notes"
@@ -7761,7 +7763,7 @@ var LIMITS = [
   'Numbers are read as px: a number or a px string ("20px"). A percentage, another unit or a keyword (other than letter-spacing: normal = 0) is listed as not measured; so is a value CSS cannot produce (a negative gap, padding or size).',
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A fixed- or fill-width text is compared at its ink width within 3px \u2014 an empirical bound (field runs: \u22120.6\u2026+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
-  "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list, a text with hanging punctuation, a text turned, skewed or written vertically, one whose words are in blocks of their own, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. At which words a line wraps is not compared, but where spaces before it leave other room in its first row.",
+  "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list, a text with hanging punctuation, a text turned, skewed or written vertically, one whose words are in blocks of their own, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned overlay painting over it is not seen \u2014 when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no painter (compared as transparent).",
   "Border widths are compared as CSS draws them: Chromium floors a computed border width to whole px, at least 1 (a 1.5px stroke is a 1px border). A ring (box-shadow spread, outline) is compared with the design's own width.",
   "Severity follows the match: a node matched by position or a non-canonical rule is at most low, by text-ordinal or another screen's id (tag-alias) at most medium; a matched element far from the design's size gets one 'match (size)' row and its other deltas are capped at low (cappedFrom keeps the original, cappedBy says which cap). An open capped delta blocks a plain pass (verdict incomplete, never fail on its own); a waiver on 'match (size)' lifts only the size cap \u2014 a match-confidence cap stays."
@@ -8879,6 +8881,7 @@ var COMPARE = {
   /** an input placeholder's text */
   placeholder: ({ cx, n }, want, { v }) => {
     cx.fieldsChecked++;
+    compareWordSpacing(cx, n);
     if (!renderedText(String(want), n.spec.textCase, String(v), void 0, nbspTrim).same) cx.push(n.spec, "placeholder text", "high", { want, got: v, delta: null });
   },
   /** the copy, as rendered (text case / text-transform), and a non-breaking space in it */
@@ -9012,9 +9015,15 @@ function textEnds(cx, n, designText) {
   } };
 }
 var isTextLines = (x) => isJsonObject(x) && typeof x.shown === "string" && (x.at === void 0 || Array.isArray(x.at) && x.at.every((v) => v === null || typeof v === "number")) && (x.last === void 0 || Array.isArray(x.last) && x.last.every((v) => v === null || num(v))) && [x.lead, x.tail, x.spaces, x.tailSpaces].every((l) => l === void 0 || Array.isArray(l) && l.every(num));
+function compareWordSpacing(cx, n) {
+  const { got } = n;
+  const apart = cx.expectation.capture === true || got.wordSpacing === void 0 ? null : cssPx(got.wordSpacing);
+  if (apart !== null && Math.abs(apart) > TOLERANCE.letterSpacing) cx.push(n.spec, "word-spacing", "low", { want: 0, got: apart, delta: apart }, { unit: "px", ...matchedByOf(n), note: "the page's CSS word-spacing changes the gaps between the words; Figma has no such setting, so the design's are plain spaces" });
+}
 function compareCopy(cx, n) {
   const { deltas, push, builtTexts } = cx;
   const { spec, got } = n;
+  compareWordSpacing(cx, n);
   if (got.text === void 0 || got.text === null) return;
   cx.fieldsChecked++;
   const designText = designBreaks(String(spec.text)), ends = textEnds(cx, n, designText);

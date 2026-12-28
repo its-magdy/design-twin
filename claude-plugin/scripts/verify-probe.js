@@ -2314,20 +2314,74 @@ function measureTextLines(input) {
     }
     return null;
   };
-  return input.items.map((item) => {
-    const el = dt.find(item.path);
-    if (!el || dt.controlText(el) !== null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return null;
-    const want = flat(item.words);
-    let of = el, all = read2(el, false);
-    for (let e = el; e && (all === null || flat(wordsOf(all)) !== want); ) {
-      of = e;
-      all = read2(e, true);
-      if (all !== null && flat(wordsOf(all)) === want) break;
-      e = Array.from(e.children).find((c) => flat(c.textContent || "").includes(want));
-      if (!e) return null;
+  const isLetter = (c) => c !== void 0 && c.ch !== OBJECT && !/\s/.test(c.ch);
+  const wordsFrom = (el, want) => {
+    const all = read2(el, false);
+    if (all !== null && flat(wordsOf(all)) === want) return { of: el, all };
+    for (let e = el; e; e = Array.from(e.children).find((c) => flat(c.textContent || "").includes(want))) {
+      const own = read2(e, true);
+      if (own !== null && flat(wordsOf(own)) === want) return { of: e, all: own };
     }
+    return null;
+  };
+  const blocksOf = (el) => {
+    const all = read2(el, false);
+    return all !== null ? [all] : [read2(el, true) ?? [], ...Array.from(el.children).flatMap((c) => dt.controlText(c) !== null || Number(css(c, "opacity")) === 0 ? [] : blocksOf(c))];
+  };
+  const spacingIn = (e, pseudo) => {
+    const v = getComputedStyle(e, pseudo).getPropertyValue("word-spacing").trim(), n = parseFloat(v) || 0;
+    return /%$/.test(v) ? n / 100 * spaceIn(e) : n;
+  };
+  const wordSpacingOf = (el, item) => {
+    const control = dt.controlText(el);
+    if (control !== null) return /\S[ \u00a0]+\S/.test(item.hint ? item.words : "text" in control ? control.text : "") ? spacingIn(el, item.hint ? "::placeholder" : void 0) : 0;
+    const scale = scaleOf(el);
+    if (scale === null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return 0;
+    const found = wordsFrom(el, flat(item.words)), by = /* @__PURE__ */ new Map();
+    let most = 0;
+    for (const all of found ? [found.all] : blocksOf(el)) {
+      for (const c of all) if (!by.has(c.by)) by.set(c.by, spacingIn(c.by));
+      if (![...by.values()].some((v) => v !== 0)) continue;
+      const chars = collapsed(all);
+      const word = (i, step) => {
+        let j = i;
+        while (isLetter(chars[j])) j += step;
+        return step === 1 ? boxes(chars.slice(i, j))[0] : boxes(chars.slice(j + 1, i + 1)).at(-1);
+      };
+      const level = (a, b) => {
+        const x = (a.top + a.bottom) / 2, y = (b.top + b.bottom) / 2;
+        return x > b.top && x < b.bottom || y > a.top && y < a.bottom;
+      };
+      for (const [i, c] of chars.entries()) {
+        const more = by.get(c.by) ?? 0;
+        if (!/[ \u00a0]/.test(c.ch) || Math.abs(more) <= Math.abs(most) || !c.n) continue;
+        let from = i, to = i, end = i;
+        while (from >= 0 && chars[from]?.ch !== "\n" && !isLetter(chars[from])) from--;
+        while (to < chars.length && chars[to]?.ch !== "\n" && !isLetter(chars[to])) to++;
+        if (!isLetter(chars[from]) || !isLetter(chars[to])) continue;
+        const a = word(from, -1), b = word(to, 1);
+        if (!a || !b || !level(a, b)) continue;
+        range.setStart(c.n, c.at);
+        range.setEnd(c.n, c.at + 1);
+        const extra = Array.from(range.getClientRects()).reduce((w, r) => Math.max(w, r.width), 0) / scale - spaceIn(c.by);
+        if (css(c.by, "text-align") === "justify") {
+          if (css(c.by, "text-align-last") === "justify") continue;
+          for (let k = to; k < chars.length && chars[k]?.ch !== "\n"; k++) if (isLetter(chars[k])) end = k;
+          const z = word(end, -1);
+          if (z && !level(a, z)) continue;
+        }
+        if (Math.abs(extra - more) < Math.abs(extra)) most = more;
+      }
+    }
+    return r2(most);
+  };
+  const linesOf = (item, el) => {
+    if (item.align === void 0 || dt.controlText(el) !== null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return null;
+    const found = wordsFrom(el, flat(item.words));
+    if (!found) return null;
+    const { of, all } = found;
     const scale = scaleOf(of);
-    if (all === null || scale === null) return null;
+    if (scale === null) return null;
     if (all.length > LONGEST) return { shown: "", unread: "long" };
     const chars = collapsed(all), shown = wordsOf(chars), rtl = css(of, "direction") === "rtl";
     if (!shown.trim()) return null;
@@ -2337,7 +2391,6 @@ function measureTextLines(input) {
       else lines[lines.length - 1]?.push(c);
     }
     const place = (w) => item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2;
-    const isLetter = (c) => c.ch !== OBJECT && !/\s/.test(c.ch);
     const first = [], lead = [], tail = [], others = [], last = [], spaces = [], tailSpaces = [], reach = [], leadAbove = [], tailBelow = [];
     const space = r2(spaceIn(of) * scale);
     let top = null, left = Infinity;
@@ -2428,6 +2481,12 @@ function measureTextLines(input) {
       ...held ? { held } : {},
       ...top !== null ? { top: r2(top), x: r2(left + scrollX - input.frame.x) } : {}
     };
+  };
+  return input.items.map((item) => {
+    const el = dt.find(item.path);
+    if (!el) return { lines: null };
+    const lines = linesOf(item, el), wordSpacing = wordSpacingOf(el, item);
+    return { lines, ...wordSpacing ? { wordSpacing } : {} };
   });
 }
 
@@ -12445,12 +12504,16 @@ async function pass(page, log, o) {
 }
 async function readLines(page, items) {
   const frames = /* @__PURE__ */ new Map();
-  for (const { spec, path: p, styles, frame } of items) if (styles && spec.align !== void 0 && spec.text !== void 0 && styles.textBox) frames.set(frame, [...frames.get(frame) ?? [], { item: { path: p, words: spec.text, align: spec.align }, styles }]);
+  for (const { spec, path: p, styles, frame } of items) {
+    const words = spec.text ?? spec.placeholderText;
+    if (styles && words !== void 0) frames.set(frame, [...frames.get(frame) ?? [], { item: { path: p, words, ...spec.align !== void 0 && styles.textBox ? { align: spec.align } : {}, ...spec.placeholder === true ? { hint: true } : {} }, styles }]);
+  }
   for (const [frame, list] of frames) {
     const read2 = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });
     for (const [i, l] of list.entries()) {
       const r = read2[i];
-      if (r) l.styles.textLines = r;
+      if (r?.lines) l.styles.textLines = r.lines;
+      if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing;
     }
   }
 }

@@ -124,6 +124,7 @@ list of merged PRs.
     A padding or a margin as high makes up for it.
   - A text of more than 50,000 characters is not read line by line, and is listed under `unverifiable`.
   - A character without a width (U+200B, a soft hyphen) on one side only is a low row. It was a high one, a change of the copy.
+  - A CSS `word-spacing` on the page is a low `word-spacing` row, as Figma has none. On a line that is not the widest, nothing said so.
 
   Run `verify-screen --expect` again to get the new rows.
 - Cross-check no longer reports a border, fill or text nobody can see (#506). A control's border in a layer at opacity 0
@@ -135,7 +136,7 @@ list of merged PRs.
   Nor does the screen use a variable that only such paint binds: a value that differs from the design system's is a warning to confirm
   there, not a `token-name-collision` blocker, as on a hidden layer, unless the design system's value would make the paint show. It is
   not listed as missing (`token-absent-from-design-system`, `unresolvable-token`), and a text nobody can see adds no font or text style.
-  A border or a fill whose paint is switched off in Figma counts as unseen too.
+  For a fill or a border that is switched off in Figma, make an export from 0.3.1 again: it still names the variable.
 - Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
   size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
   0.1 seconds.

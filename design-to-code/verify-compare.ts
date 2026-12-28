@@ -65,6 +65,8 @@ const KNOWN_STYLE_KEYS = new Set([
   "parts",
   // where a text's lines start, and the white space at its ends (an optional key)
   "textLines",
+  // the CSS word-spacing between its words (an optional key)
+  "wordSpacing",
   // free text, never read for a judgement — tolerated on either level
   "note", "notes",
 ]);
@@ -353,7 +355,7 @@ const LIMITS = [
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A " +
     "fixed- or fill-width text is compared at its ink width within 3px — an empirical bound (field runs: −0.6…+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
   "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list, a text with hanging punctuation, a text turned, skewed or " +
-    "written vertically, one whose words are in blocks of their own, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. At which words a line wraps is not compared, but where spaces before it leave other room in its first row.",
+    "written vertically, one whose words are in blocks of their own, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned " +
     "overlay painting over it is not seen — when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no " +
     "painter (compared as transparent).",
@@ -1530,6 +1532,7 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
   /** an input placeholder's text */
   placeholder: ({ cx, n }, want, { v }) => {
     cx.fieldsChecked++;
+    compareWordSpacing(cx, n);
     // (a cased placeholder may be built with either the stored or the rendered string — its transform is not read)
     if (!renderedText(String(want), n.spec.textCase, String(v), undefined, nbspTrim).same) cx.push(n.spec, "placeholder text", "high", { want, got: v, delta: null });
   },
@@ -1629,10 +1632,17 @@ function textEnds(cx: CompareCtx, n: NodeCtx, designText: string): TextEnds {
 /** the probe's textLines block (a hand-written one's free-form value is ignored) */
 const isTextLines = (x: unknown): x is NonNullable<MeasuredStyles["textLines"]> => isJsonObject(x) && typeof x.shown === "string"
   && (x.at === undefined || (Array.isArray(x.at) && x.at.every((v) => v === null || typeof v === "number"))) && (x.last === undefined || (Array.isArray(x.last) && x.last.every((v) => v === null || num(v)))) && [x.lead, x.tail, x.spaces, x.tailSpaces].every((l) => l === undefined || (Array.isArray(l) && l.every(num)));
+/** Figma has no word spacing, so any is a difference; a line that is not the widest does not show it in the width. */
+function compareWordSpacing(cx: CompareCtx, n: NodeCtx): void {
+  const { got } = n;
+  const apart = cx.expectation.capture === true || got.wordSpacing === undefined ? null : cssPx(got.wordSpacing);
+  if (apart !== null && Math.abs(apart) > TOLERANCE.letterSpacing) cx.push(n.spec, "word-spacing", "low", { want: 0, got: apart, delta: apart }, { unit: "px", ...matchedByOf(n), note: "the page's CSS word-spacing changes the gaps between the words; Figma has no such setting, so the design's are plain spaces" });
+}
 /** the copy compare: the RENDERED strings, their whitespace, case and space kinds, and a non-breaking space in the design's */
 function compareCopy(cx: CompareCtx, n: NodeCtx): void {
   const { deltas, push, builtTexts } = cx;
   const { spec, got } = n;
+  compareWordSpacing(cx, n);
   if (got.text === undefined || got.text === null) return; // (the admissibility pass listed it)
   cx.fieldsChecked++;
   // compare the RENDERED strings — the stored string with the design's text case against the build's

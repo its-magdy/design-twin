@@ -532,6 +532,9 @@ console.log("verify-screen — text:");
     ok(`[lines] a row moved by an icon in it is named so first (${iconNote.slice(0, 60)})`, /^an icon or another element inside the text takes room/.test(iconNote));
     const noPlace = compare(buildExpectation([doc([textNode("6:2", "Word", "  one", f)])]), measured([{ nodeId: "6:2", styles: { text: "one", textBox: { x: 0, w: 36 }, textLines: { shown: "one", x: 0, space: 5 } } }]));
     ok("[lines] other spaces before one line, and no x in the export: said not to be checked", noPlace.unverifiable.some((u) => u.nodeId === "6:2" && u.field === "x (first letter)") && !noPlace.deltas.some((d) => d.field === "text"));
+    const words = (wordSpacing: unknown): string => compare(buildExpectation([doc([textNode("6:2", "Word", "one two", f)])]), measured([{ nodeId: "6:2", styles: { text: "one two", ...Object.fromEntries([["wordSpacing", wordSpacing]]) } }])).deltas.filter((d) => d.field === "word-spacing").map((d) => `${d.severity} ${String(d.expected)}→${String(d.actual)}`).join() || "none";
+    ok("[words] a word-spacing on the page is a LOW row, as a number or as px", words(10) === "low 0→10" && words("-2px") === "low 0→-2");
+    ok("[words] …none, one too small to see, and one that is no number are not", [undefined, 0, 0.1, "normal", null].every((x) => words(x) === "none"));
     ok("[lines] a textLines block that is not the probe's is ignored", go("one\ntwo", {}, { shown: "one\ntwo" }, Object.fromEntries([["textLines", { shown: "one\ntwo", at: "x" }]])) === "none");
   }
   // the report's markdown: a text row's cells show the whitespace (\n, · per extra space, escapes for other spaces)

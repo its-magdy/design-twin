@@ -172,11 +172,13 @@ its alignment:
 - Spaces are as wide as in the font of the words beside them, also when these are of another size than the rest.
 - Where a line wraps, the spaces before it are in its first row and those after it in its last. On a right-aligned line they move no
   letter, but leave less room before the first break: another break is a low `text` row, and `line breaks` is `unverifiable` when
-  it is too close to tell. Other breaks are not compared.
+  it is too close to tell. A line that wraps after another word for any other reason gets no row.
 - A note that names an icon: it takes room in its line, which moves the words of a centred or right-aligned one.
 - A text of more than 50,000 characters is not read line by line: `line starts` is `unverifiable`.
 - A no-break space (U+00A0) the page has at the same place is no row. One it has not is the low `text (invisible character)`.
 - A character without a width (U+200B, a soft hyphen) on one side only is a low `text` row, not a change of the copy.
+- Figma has no word spacing: a CSS `word-spacing` that changes a gap between two words is a low `word-spacing` row, beside the `width` row
+  when that line is the widest.
 
 A hand-written probe reports no `textLines`. The spaces are then compared as characters: a low `text` row when `x` cannot tell
 (`textBox.unwrapped` is not reported: the page wraps a line, or splits the text over
