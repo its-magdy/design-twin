@@ -1162,10 +1162,14 @@ node has), and a batch with any problem is refused whole, every problem listed. 
 if one fails partway, everything the batch already did is put back — values restored, nodes it created removed, moved
 nodes returned to their parent and place — and listed as `restored`. The layers it moved around those are put back too: a
 text that grew from the edge it is aligned on, layers a resized frame moved by their constraints, a group whose last
-layer was moved out (a hidden stand-in holds it open until the batch lands). What Figma gives a plugin no way to put back
+layer was moved out (a hidden stand-in holds it open until the batch lands or is put back; when a preview is kept, taking
+it out is one Undo more, which `undoSteps` counts), and the layers beside an instance whose component, or a layer inside
+it, changed size. A layer the designer moves meanwhile keeps its place and is named. One moved while a single op changed
+very many layers cannot always be told from the op's own changes: it goes back, and the error says so. What Figma gives a plugin no way to put back
 is named in the error after the op that failed: OpenType features on a part of a text, the opacity of a part's
 variable colour, locked proportions other than the layer's size, a change made by hand inside an instance that Figma
-dropped with a property's new value and does not take again, and any place or size Figma refuses. Not all of it always comes back: once the
+dropped with a property's new value and does not take again, a group or boolean group that takes no stand-in (its last
+layer then stays where the move put it), layers Figma does not let be read, and any place or size Figma refuses. Not all of it always comes back: once the
 designer turns "Allow edits" off the plugin changes nothing more, not even to undo its own work (so putting back can
 also stop partway), a value that cannot be restored is named in the error, and a library item imported for the batch
 stays. Deletes run last, once everything else has landed, because a deleted node cannot be brought back. They are all

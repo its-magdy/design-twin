@@ -43,7 +43,7 @@ import { lockedLayers, type LockedLayer } from "../../bridge/src/lock-spec.ts";
 import { resolveRefs, slotImpact, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg } from "./util";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { asLeft, changesOf, startOp } from "./card-guard";
+import { asLeft, changedNow, changesOf, startOp } from "./card-guard";
 import { joined, keptSentence, same, watch, type Watch } from "./kept";
 
 type AnyStyle = PaintStyle | TextStyle | EffectStyle;
@@ -828,7 +828,7 @@ export async function applyCreates(res: CreateResolution, consent: () => void, c
       const clear = t.kind === "variables" && first ? tables : [];
       if (t.kind === "variables") first = false;
       rows.set(index, t.kind === "variables" ? applyVariables(t, res.refs, consent, changes, clear, start) : await applyStyles(t, res.refs, consent, changes));
-      if (t.kind === "variables") for (const v of changesOf(index)) asLeft(v);
+      if (t.kind === "variables") { changedNow(); for (const v of changesOf(index)) asLeft(v); }
     } catch (e) {
       throw new CreateFailed(index, e);
     }

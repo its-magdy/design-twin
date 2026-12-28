@@ -34,13 +34,13 @@ import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps, updatedSource
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
 import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, mainRemovedWith, nestedDeletes, nestedNow, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
-import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, mergeLanded, newRestorePass, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
+import { asideOf, batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, letGo, mergeLanded, newRestorePass, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
 import { imageTableError, type ImageTable } from "../../bridge/src/image-spec.ts";
 import { lockedLayers, lockedLine } from "../../bridge/src/lock-spec.ts";
 import { inDocument, nodeById, noNode, stillInDocument, takeBack } from "./node-lookup";
-import { Around, intoReach, moveReach, patchReach, sourceReach, type Reach } from "./around";
+import { Around, moveReach, patchReach, type Reach } from "./around";
 import { applySwap, resolveSwapOps, swapRemovals, type SwapTarget } from "./swaps";
 
 // Hex colours (#rgb, #rgba, #rrggbb, #rrggbbaa) are the only form accepted; the 4th pair is alpha,
@@ -126,16 +126,18 @@ async function reachOf(op: WriteOp, r: Resolved, mayGoBack: boolean): Promise<Re
   if (r.patch) return patchReach([r.patch]);
   if (r.rule) return patchReach(r.rule.matches);
   if (r.move) return moveReach(r.move);
-  if (r.swap) return intoReach(r.swap.node.removed ? null : r.swap.node.parent);
-  if (r.mode) return { under: [r.mode.node], boxes: [...(r.mode.node.type === "TEXT" ? [r.mode.node] : []), ...((await intoReach(r.mode.node)).boxes || [])] };
-  if (r.variable) return mayGoBack || r.variable.modes.length > 1 ? sourceReach([{ variable: r.variable.variable }]) : {};
-  if (r.style) return mayGoBack ? sourceReach([{ style: r.style.style }]) : {};
+  if (r.swap) return { into: [r.swap.node.removed ? null : r.swap.node.parent] };
+  if (r.mode) return { under: [r.mode.node] };
+  if (r.variable) return mayGoBack || r.variable.modes.length > 1 ? { sources: [{ variable: r.variable.variable }] } : {};
+  if (r.style) return mayGoBack ? { sources: [{ style: r.style.style }] } : {};
   if (r.tree && r.tree.update) {
-    const u = r.tree.update, of = await patchReach([...u.patches.values()]), root = await intoReach(u.root);
-    return { boxes: [...u.plan.updates.map((x) => x.ref), ...(of.boxes || []), ...(root.boxes || [])], into: u.plan.builds.map((b) => b.parent), hands: of.hands || [], under: u.component ? [u.root] : [] };
+    const u = r.tree.update, of = patchReach([...u.patches.values()]);
+    // A component's property can have another default, which every instance shows: each main component of the result counts.
+    const mains = u.component ? [u.root, ...(u.root.type === "COMPONENT_SET" && inDocument(u.root) ? u.root.children : [])] : [];
+    return { boxes: [...u.plan.updates.map((x) => x.ref), ...(of.boxes || []), ...mains], laid: of.laid || [], into: u.plan.builds.map((b) => b.parent), hands: of.hands || [], under: u.component ? [u.root] : [] };
   }
-  if (op.op === "setText" && op.nodeId) { const n = await nodeById(op.nodeId); return n ? { boxes: [n, ...((await intoReach(n)).boxes || [])] } : {}; }
-  if ((op.op === "createFrame" || op.op === "createText") && op.parentId) return intoReach(await nodeById(op.parentId));
+  if (op.op === "setText" && op.nodeId) { const n = await nodeById(op.nodeId); return n ? { boxes: [n] } : {}; }
+  if ((op.op === "createFrame" || op.op === "createText") && op.parentId) return { into: [await nodeById(op.parentId)] };
   return {};
 }
 
@@ -801,7 +803,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
           // What it made (the after picture's new screens): every node a change of it made.
           const made: string[] = [];
           for (const c of changes) if (c.owns) for (const n of c.owns) made.push(n.id);
-          return { result: r.result, putBack: () => queueWork(() => putBack(changes, r.around)), landed: r.landed, made, keep: () => queueWork(async () => { settled(changes); }), aside: () => asideOf(changes).map((x) => " " + x + ".").join("") };
+          return { result: r.result, putBack: () => queueWork(() => putBack(changes, r.around)), landed: r.landed, made, keep: () => queueWork(async () => { keepPreview(r.result, changes); }), aside: () => asideOf(changes).map((x) => " " + x + ".").join("") };
         }),
         announce,
       });
@@ -836,6 +838,9 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const changes: Change[] = out.changes;
   // A lone variable or style edit that lands is never put back: what follows it is not looked for (a walk of every page).
   const mayGoBack = mode === "preview" || list.length > 1;
+  // Who follows the variables and styles the batch edits: one walk of the file, for all of them.
+  let edited: ReturnType<typeof updatedSources> = [];
+  out.around.sources = () => [...edited, ...[...sources.variables.values()].map((t) => ({ variable: t.variable })), ...[...sources.styles.values()].map((t) => ({ style: t.style }))];
   countPropertySteps(changes);
   // In op order: each op's applied row, filled as it lands (the deletes last).
   const rows: Array<AppliedWrite | undefined> = list.map(() => undefined);
@@ -867,7 +872,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       applied: [...stays.map((c) => c.applied), ...rows.filter((a, j): a is AppliedWrite => a !== undefined && (a.deleted === true || swapped.has(j)))],
       failedAt: i,
       failedOp: op && op.op,
-      error: errMsg(e) + [...failed, ...gone.map(goneSentence), ...asideOf(stays)].map((s) => "; " + s).join("") + kept,
+      error: errMsg(e) + [...failed, ...gone.map(goneSentence), ...asideOf(changes)].map((s) => "; " + s).join("") + kept,
       ...(revoked ? { refused: "edits-off" as const } : {}),
       ...(restored.length ? { restored: restoredRows(restored.slice().reverse()) } : {}),
     };
@@ -926,8 +931,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       if (firstLate) return { ok: false, applied, failedAt: firstLate.index, failedOp: firstLate.op, error: batchRefusal(late, { landed: landedOf(out) }) };
     }
     try {
-      const edited = mayGoBack ? [...creates.targets.values()].flatMap((t) => updatedSources(t, creates.refs)) : [];
-      await out.around.before(await sourceReach(edited));
+      edited = mayGoBack ? [...creates.targets.values()].flatMap((t) => updatedSources(t, creates.refs)) : [];
+      await out.around.before({ sources: edited });
       try { for (const [i, row] of await applyCreates(creates, consent, changes)) rows[i] = row; } finally { out.around.done(); }
     } catch (e) {
       const at = e instanceof CreateFailed ? e.index : list.findIndex(isCreateOp);
@@ -1138,19 +1143,27 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     }
   }
   // A preview may still be put back; anything else has landed for good.
-  if (mode !== "preview") settled(changes);
+  if (mode !== "preview") { letGo(changes); warnings.push(...asideOf(changes)); }
   const done: AppliedWrite[] = rows.filter((a): a is AppliedWrite => a !== undefined);
   const undo = propertyUndoSteps() + (out.undoBefore || 0);
   return { ok: true, applied: done, ...(warnings.length ? { warnings } : {}), ...(undo > 1 ? { undoSteps: undo, undoNote: undoNote(undo) } : {}), ...(madeImages.length ? { images: madeImages } : {}) };
 }
 
-/** The changes are in the file for good: what was held in it only to put them back goes (Change.landed). */
-function settled(changes: readonly Change[]): void { for (const c of changes) if (c.landed) c.landed(); }
-const asideOf = (changes: readonly Change[]): string[] => changes.map((c) => (c.aside ? c.aside() : null)).filter((x): x is string => x !== null);
-
 /** A run that could not even start its batch (it cannot happen: only a first send puts a card up). */
 function notApplied(): WriteResult {
   return { ok: false, applied: [], error: "the write could not run. Nothing was changed." };
+}
+
+/** A preview stays: what it held in the file only to be put back goes. Figma ended the preview's undo step when it landed, so
+ *  that is a step of its own, and the reply counts it. */
+function keepPreview(r: WriteResult, changes: readonly Change[]): void {
+  if (!asideOf(changes).length) return;
+  letGo(changes);
+  commitUndo();
+  const left = asideOf(changes);
+  if (left.length) { r.warnings = (r.warnings || []).concat(left); return; }
+  r.undoSteps = (r.undoSteps || 1) + 1;
+  r.undoNote = (r.undoNote ? r.undoNote + " " : "") + "Keeping the preview took out the hidden layer that held an emptied group open, which is one Undo (Cmd-Z) more.";
 }
 
 /** Put a preview back (review.ts Put back, or a card that ended while previewing): its own Cmd-Z step, after the
@@ -1161,6 +1174,7 @@ function notApplied(): WriteResult {
 async function putBack(changes: readonly Change[], around: Around): Promise<PutBack> {
   commitUndo();
   const { restored, failed, stays, gone } = await restoreChanges(changes, editsAllowedNow, around);
+  failed.push(...asideOf(changes));
   commitUndo();
   const went = gone.map(goneSentence);
   // A change that went with its layers but left something of it (a section its frame grew, still that size: "Allow

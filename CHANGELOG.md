@@ -66,15 +66,17 @@ list of merged PRs.
   and an older one shows such an alias as before. When two collections share a default mode's name, a warning says which
   attribute goes back to it. Run `tokens` again to get the fix.
 - A `figma_write` batch that fails now leaves the design as it was before it, also around what it changed. A resized text
-  could come back higher, lower or to the side. So could layers held to the edges of a frame that was made small, or
-  an absolutely placed layer that was put in the auto-layout's flow. A text also stayed cut off or lost the variable of
+  could come back higher, lower or to the side. So could layers held to the edges of a frame that was made small, layers
+  beside an instance whose component changed, or an absolutely placed layer that was put in the auto-layout's flow. A text also stayed cut off or lost the variable of
   its words or visibility, its name stopped following its words, an auto-layout grid lost its rows and columns, a group
   was gone after its last layer was moved out, and changes made by hand inside an instance were lost when its variant was
-  switched. A preview that is put back does the same. What Figma lets no plugin put back (for example OpenType features
-  on a part of a text) is now named in the error. Update the Figma plugin.
+  switched. A preview that is put back does the same. A layer the batch itself moved is no longer taken for one you moved,
+  and one you move while the batch waits keeps its place and is named. What Figma lets no plugin put back (for example
+  OpenType features on a part of a text) is now named in the error. Update the Figma plugin.
 - The dry run and the review card of a variable edit count the layers that show the variable. A text recoloured part by part
   still counted for its old variable, and one whose parts were all given the variable could be left out. A
-  gradient that uses the variable counts too. The edit itself was right. Update the Figma plugin.
+  gradient that uses the variable counts too. The edit itself was right. A dry run of several variable edits reads the file
+  once for all its colour edits and once for the others, instead of once for each edit. Update the Figma plugin.
 - In `tokens.css` and `theme.css`, a section in a brand mode that does not override a variable no longer keeps the
   override of a brand section around it. It has the value it inherits from the parent collection, in the mode that
   collection is in there. When the parent has modes too, this needs a browser with `@scope`, and an older one shows the

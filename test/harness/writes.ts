@@ -438,7 +438,9 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
           if (v === "HUG" && type !== "TEXT" && t.layoutMode === "NONE") throw new Error("in Figma: HUG can only be set on auto-layout frames and text");
         }
         // A freshly bound paint takes the variable's colour and opacity 1 when assigned, as in Figma.
+        const by = lay && type === "GROUP" && (key === "x" || key === "y") ? Number(v) - num(t, key) : 0;
         t[key] = key === "fills" || key === "strokes" ? assignedPaints(v, varColor) : v;
+        if (by) for (const c of kids(t)) c[key] = num(c, key) + by; // a group is where its layers are, so they go with it
         // New paints detach the paint style (as in Figma).
         const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : key === "effects" ? "effectStyleId" : null;
         if (link && Object.getOwnPropertyDescriptor(t, link)?.writable) t[link] = "";
@@ -728,7 +730,7 @@ function designKit(instanceOf: (main: FakeNode) => FakeNode) {
   liveDefault(twin);
   const all = [set, medium, large, badge, ...cards, chip, chipSmall, chipLarge, lookalike, odd, twin, twinFlat, twinFlex];
   const page: FakeNode = { id: "0:5", type: "PAGE", name: "Components", selection: [], children: [set, badge, ...cards, chip, lookalike, odd, twin], loadAsync: async () => {},
-    findAllWithCriteria: (c: { types: string[] }) => all.filter((n) => c.types.includes(String(n.type))) };
+    findAllWithCriteria: (c: { types: string[] }) => all.filter((n) => c.types.includes(String(n.type))), findAll: (keep: (n: FakeNode) => boolean) => all.filter(keep) };
   // On the page, as Figma has them: a write checks a component is still in the document as it places it (node-lookup.ts).
   for (const k of [set, badge, ...cards, chip, lookalike, odd, twin]) k.parent = page;
   const avatar = comp("9:1", "Avatar", { layoutMode: "NONE", remote: true, componentPropertyDefinitions: { "Initials#2:0": { type: "TEXT", defaultValue: "AB" } } });

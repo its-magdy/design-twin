@@ -78,7 +78,7 @@ export interface Change {
    *  the file, said (a section it grew, still the size it gave it), or null. Such a change is not as before the batch:
    *  it is said to have gone with what stays (goneSentence), never put back. */
   leaves?: () => string | null;
-  /** The batch has landed and nothing puts it back from here: what the change kept in the file only to be put back goes
+  /** The batch has landed, or is put back as far as it can be: what the change kept in the file only to be put back goes
    *  (a stand-in that holds a group open, structure.ts). `aside` says it while it is there. */
   landed?: () => void;
   aside?: () => string | null;
@@ -145,6 +145,9 @@ export interface RestorePass {
   left: Map<object, Map<string, string>>;
   /** …and each text they put back, as they left it (text-merge.ts) */
   texts: Map<object, TextNow>;
+  /** whether a layer's place or side `key` is where the batch or Figma's layout left it as the put-back started (around.ts).
+   *  A later op can move what an earlier one set, which is then no edit of the designer's */
+  ours?: (on: object, key: string) => boolean;
 }
 export const newRestorePass = (): RestorePass => ({ kept: new Map(), left: new Map(), texts: new Map() });
 
@@ -174,7 +177,7 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
     if (note) notes.push([c, note]);
   };
   const undo = (c: Change, e: unknown): string => "could not undo " + c.what + " (" + errMsg(e) + ")";
-  if (around && allowed()) around.begin();
+  if (around && allowed()) { around.begin(); pass.ours = (on, key) => around.owns(on, key); }
   for (const [i, c] of left.entries()) {
     if (!allowed()) { stop = { rest: left.slice(i), tail: "" }; break; }
     if (wentWithNode(c)) continue; // gone already: classified below
@@ -214,6 +217,9 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
       sides.push(e instanceof RestoreStopped ? "'Allow edits' was turned off before every layer the batch moved was back in its place" : "not every layer the batch moved could be put back in its place (" + errMsg(e) + ")");
     }
   }
+  // What a change kept in the file only to be put back goes now, whatever became of the change (its layer deleted
+  // meanwhile, its put-back refused). Not once "Allow edits" is off: it is said then (Change.aside).
+  if (allowed()) letGo(changes);
   // Gone or not is decided once every put-back is done: a node can be deleted at any put-back's await, its own (after it
   // was put back, or one that threw) or a later one's. One removed by now took with it what was set on it, and what was
   // put back on it: it is gone, neither restored, nor "could not undo", nor applied.
@@ -239,6 +245,14 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
   const done = new Set([...restored, ...gone]);
   return { restored: restored.filter((c) => !isGone.has(c)), failed, gone, stays: changes.filter((c) => !done.has(c)), whole: !stop && !failures.some(([c]) => !settled.has(c)) };
 }
+
+/** Nothing puts `changes` back from here: what they held in the file for that goes (Change.landed). One Figma refuses to
+ *  remove stays, and is said (Change.aside): the batch itself is done, and never fails for it. */
+export function letGo(changes: readonly Change[]): void {
+  for (const c of changes) if (c.landed) { try { c.landed(); } catch { /* aside says it is there */ } }
+}
+/** What `changes` still hold in the file only to be put back, said. */
+export const asideOf = (changes: readonly Change[]): string[] => changes.map((c) => (c.aside ? c.aside() : null)).filter((x): x is string => x !== null);
 
 /** "1 earlier variable mode change", "2 earlier created trees and 1 earlier variable mode change": `changes` counted
  *  by kind, in first-seen order. */

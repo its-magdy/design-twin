@@ -710,11 +710,46 @@ function showsStyle(c: StyleConsumers, id: string): boolean {
   return !left || left.styleIds.indexOf(id) >= 0;
 }
 
+/** A layer bound to variables: their ids, and for a text whose own paint is left over the paint styles its parts show. */
+interface BoundLayer { id: string; ids: ReadonlySet<string>; styles: readonly string[] }
+type BoundLayers = (colours: boolean, warn: (m: string) => void) => Promise<readonly BoundLayer[]>;
+/** Every layer of the file bound to a variable, from one walk of each page. `colours`: a text is read by the colours it
+ *  shows, which can be other than its own fields say (#504). That is one more read of every text of the file, so only for a
+ *  colour variable: no other kind of value paints. */
+const boundLayers: BoundLayers = async (colours, warn) => {
+  const out: BoundLayer[] = [];
+  for (const page of figma.root.children) {
+    try {
+      await page.loadAsync();
+      page.findAll((n) => {
+        if (colours && (n.type === "TEXT" || n.type === "TEXT_PATH")) {
+          const { ids, left } = shownBindings(n);
+          if (ids.size || left) out.push({ id: n.id, ids, styles: left ? left.styleIds : [] });
+          return false;
+        }
+        const ids = new Set<string>();
+        boundIds(n, ids);
+        if (ids.size) out.push({ id: n.id, ids, styles: [] });
+        return false;
+      });
+    } catch (e) {
+      warn("page '" + page.name + "' could not be read (" + errMsg(e) + "), so its layers are not counted");
+    }
+  }
+  return out;
+};
+/** boundLayers for a dry run, which changes nothing: the file is walked once for all its edits of colours, and once for all
+ *  its other ones. */
+function boundOnce(): BoundLayers {
+  const had = new Map<boolean, Promise<readonly BoundLayer[]>>();
+  return (colours, warn) => { let p = had.get(colours); if (!p) { p = boundLayers(colours, warn); had.set(colours, p); } return p; };
+}
+
 /** What follows a change of each variable of `vars`: the variables that alias it (through any chain), the local styles
  *  bound to any of those, and every layer bound to one of them or using such a style. One read of the variable and style
  *  lists and one walk of each page serve the whole list (a create table changes many variables at once), each variable
  *  keeping its own count. `warn` gets pages that could not be read. */
-async function variablesImpact(vars: readonly Variable[], lookups: Lookups, graph: AliasGraph, warn: (m: string) => void, keeps?: ReadonlyArray<Set<string>>): Promise<WriteImpactCounts[]> {
+async function variablesImpact(vars: readonly Variable[], lookups: Lookups, graph: AliasGraph, warn: (m: string) => void, keeps?: ReadonlyArray<Set<string>>, layers: BoundLayers = boundLayers): Promise<WriteImpactCounts[]> {
   if (!vars.length) return [];
   const locals = await lookups.localVariables();
   // The aliases as the batch's earlier variable edits leave them (`graph`), else as the file has them.
@@ -740,27 +775,9 @@ async function variablesImpact(vars: readonly Variable[], lookups: Lookups, grap
     for (const f of hit) f.styles.push(st);
     if (hit.size) byStyle.set(st.id, [...hit]);
   }
-  // A text is counted by the colours it shows, which can be other than its own fields say (#504). Its parts are read for a
-  // colour variable alone: no other kind of value paints, and the read is one more of every text of the file.
-  const colours = vars.some((v) => v.resolvedType === "COLOR");
-  for (const page of figma.root.children) {
-    try {
-      await page.loadAsync();
-      page.findAll((n) => {
-        if (colours && (n.type === "TEXT" || n.type === "TEXT_PATH")) {
-          const { ids, left } = shownBindings(n);
-          for (const id of ids) for (const f of carriers.get(id) || []) f.nodes.add(n.id);
-          for (const id of left ? left.styleIds : []) for (const f of byStyle.get(id) || []) f.nodes.add(n.id);
-          return false;
-        }
-        const b = new Set<string>();
-        boundIds(n, b);
-        for (const id of b) for (const f of carriers.get(id) || []) f.nodes.add(n.id);
-        return false;
-      });
-    } catch (e) {
-      warn("page '" + page.name + "' could not be read (" + errMsg(e) + "), so its layers are not counted");
-    }
+  for (const l of await layers(vars.some((v) => v.resolvedType === "COLOR"), warn)) {
+    for (const id of l.ids) for (const f of carriers.get(id) || []) f.nodes.add(l.id);
+    for (const id of l.styles) for (const f of byStyle.get(id) || []) f.nodes.add(l.id);
   }
   // A style bound to several changed variables is asked for its users once.
   const users = new Map<BaseStyle, Set<string>>();
@@ -772,8 +789,8 @@ async function variablesImpact(vars: readonly Variable[], lookups: Lookups, grap
   return follows.map((f) => ({ nodes: f.nodes.size, styles: f.styles.length, variables: f.ids.size - 1 }));
 }
 /** What follows a change of the variable `v` (variablesImpact for one). */
-async function variableImpact(v: Variable, lookups: Lookups, graph: AliasGraph, warn: (m: string) => void): Promise<WriteImpactCounts> {
-  const [counts] = await variablesImpact([v], lookups, graph, warn);
+async function variableImpact(v: Variable, lookups: Lookups, graph: AliasGraph, warn: (m: string) => void, layers: BoundLayers): Promise<WriteImpactCounts> {
+  const [counts] = await variablesImpact([v], lookups, graph, warn, undefined, layers);
   return counts || { nodes: 0, styles: 0, variables: 0 };
 }
 
@@ -864,6 +881,7 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
   const warn = (m: string): void => { if (warnings.indexOf(m) < 0) warnings.push(m); };
   const lookups = sourceLookups();
   const steps: WriteImpactStep[] = [];
+  const layers = boundOnce();
   // Each count reads the aliases the batch's earlier variable edits leave (an edit that makes B alias A carries A's
   // later change to B's layers); bindings other ops add or remove are not projected.
   const graph: AliasGraph = new Map();
@@ -930,7 +948,7 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
       if (op.op === "setVariable" && op.variable) {
         const found = await lookups.variable(op.variable);
         if ("error" in found) { steps.push({ index, op: op.op, problem: found.error }); continue; }
-        steps.push({ index, op: op.op, affects: await variableImpact(found.ok, lookups, graph, warn) });
+        steps.push({ index, op: op.op, affects: await variableImpact(found.ok, lookups, graph, warn, layers) });
         await projectAliases(op, found.ok, lookups, graph);
         continue;
       }

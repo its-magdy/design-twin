@@ -499,12 +499,20 @@ screens.
     What a change moves beside the parts it sets goes back last, once every change is back (#527,
     `figma-plugin/src/around.ts`): before each op the place and size of the layers it can move are read (the layer itself,
     the ones its frame holds by constraints, the frames that hug it and their absolutely placed layers, the followers of a
-    number or text variable and of a text style, the instances of a main component), and after it. Only what is not
+    number or text variable and of a text style, the instances of a main component), and after it. What is in an instance is
+    followed to the outermost instance it is in, and what is in a main component to every instance of it, and on from
+    there; who follows a variable is looked for once per batch. The layers are read again right before and after each
+    change and each await. A difference Figma's layout explains (the frame's new size and the layer's constraints, a text's
+    own growth) is never an edit of the designer's, nor is one across the op's own change; one across an await that the
+    layout does not explain is, stays, and is named. An op reads all it can move at most 12 times; what it then cannot tell
+    goes back, and is said when it was not back by itself. Only what is not
     Figma's to work out: a layer in an auto-layout flow, a side that hugs or fills and a layer in an instance are left
     to it. A text drifts because it grows from its aligned edge in one resizing mode and shrinks in another. The changes
     a designer made by hand inside an instance are read before a patch of its `props`, or before a layer leaves its main
     component, and set again when they are gone. A group's last layer leaves a hidden stand-in behind, as Figma removes an
-    empty group; it goes when the batch lands or a preview is kept. What a plugin cannot set is said as not put back:
+    empty group; it goes when the batch lands (in the batch's own undo step), a preview is kept (a step of its own) or the
+    put-back is done, also when the layer itself was deleted. If Figma refuses it, the layer moves all the same. With
+    "Allow edits" off it stays, and the reply says where it is. What a plugin cannot set is said as not put back:
     OpenType features of a part, the opacity of a part's bound colour, proportions other than the size's.
     A text's fonts are loaded before it is changed. One already loaded is waited for again only once 100 ms have gone by
     (#433, #457, #466, `figma-plugin/src/fonts.ts`): each wait costs about 20 ms, but Figma takes a designer's edit, or "Allow edits"

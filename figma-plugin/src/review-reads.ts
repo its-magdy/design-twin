@@ -204,6 +204,13 @@ async function variableValue(v: VariableValue | undefined): Promise<unknown> {
   return v;
 }
 
+/** The layers that follow each of `vars`, from one walk of the file for all of them, and what of it could not be read. */
+async function variableFollowers(vars: readonly Variable[]): Promise<{ sets: ReadonlyMap<Variable, Set<string>>; unread: readonly string[] }> {
+  const unread: string[] = [];
+  const found = await followersOfMany(vars.map((variable) => ({ variable })), (m) => { unread.push(m); });
+  return { sets: new Map(vars.map((v, i) => [v, found[i] || new Set<string>()] as const)), unread };
+}
+
 /** Read everything the review needs of a resolved batch. Never throws: what cannot be read is left out, and said. */
 export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): Promise<BatchReads> {
   const warnings: string[] = [];
@@ -228,6 +235,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
     const g = canvas.geometry(n);
     canvas.reshape(n, g.x, g.y, typeof b.w === "number" ? b.w : g.w, typeof b.h === "number" ? b.h : g.h);
   };
+  let byVariable: ReturnType<typeof variableFollowers> | null = null;
   for (const [i, op] of list.entries()) {
     const read: OpRead = {};
     const ids: string[] = [];
@@ -248,7 +256,14 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
     };
     // What could not be read of them is said on the op's own line: a count of what was found is not "nothing uses it yet".
     const unread = (m: string): void => { read.followsUnread = true; warn(m); };
-    const follow = async (from: FollowedSource): Promise<void> => { source = true; add(await followersOf(from, unread, lockedFollowers)); };
+    const follow = async (from: FollowedSource): Promise<void> => {
+      source = true;
+      if (!("variable" in from)) { add(await followersOf(from, unread, lockedFollowers)); return; }
+      if (!byVariable) byVariable = variableFollowers([...t.variables.values()].map((x) => x.variable));
+      const { sets, unread: missed } = await byVariable;
+      for (const m of missed) unread(m);
+      add(sets.get(from.variable) || new Set<string>());
+    };
     // Whether the op's source question (WRITE_OPS `source`) was answered: a read that fails before it makes the batch wait.
     let answered = WRITE_OPS[op.op].source === "never";
     /** The main components the op changes: named on the card, their followers counted, the batch made to wait. */

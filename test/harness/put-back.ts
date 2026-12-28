@@ -334,6 +334,7 @@ export const cases: Case[] = [{
     g.gridColumnSizes = [{ type: "FIXED", value: 40 }, { type: "FLEX", value: 2 }, { type: "HUG", value: 1 }];
     cells.forEach((c, i) => Object.assign(w.raw(c), { gridRowAnchorIndex: i, gridColumnAnchorIndex: 2 - i, gridRowSpan: 1, gridColumnSpan: 1, gridChildHorizontalAlign: "CENTER", gridChildVerticalAlign: "AUTO",
       setGridChildPosition(row: number, column: number) { if (cells.some((o) => o !== c && o.gridRowAnchorIndex === row && o.gridColumnAnchorIndex === column)) throw new Error("in Figma: the cell is taken"); Object.assign(w.raw(c), { gridRowAnchorIndex: row, gridColumnAnchorIndex: column }); } }));
+    grid.visible = true; // laid out as it is now
     const back = await failed(w, [{ op: "patch", nodeId: id(grid), set: { layout: { display: "flex", gap: 9 } } }]);
     ok(`[PUTBACK] a grid turned into a row is the grid it was: its tracks, gaps and cells (${JSON.stringify([back.r.error, back.off])})`, !back.off.length && back.r.error === "in Figma: cannot set cornerRadius to 13");
   },
@@ -462,10 +463,10 @@ export const cases: Case[] = [{
     await a.press("reject");
     const ra = await pa.reply;
     ok(`[PUTBACK] a preview put back: the file as it was, the emptied group too (${JSON.stringify([shown, ra.error, diff(before, stateOf(a.w, a.w.figma.root.children))])})`, shown && !diff(before, stateOf(a.w, a.w.figma.root.children)).length);
-    const b = await world(), pb = await b.start();
+    const b = await world(), pb = await b.start(), steps = b.w.undo.commits;
     await b.press("keep");
     const rb = await pb.reply;
-    ok(`[PUTBACK] …and one kept: the group is gone with its last layer, no stand-in left (${JSON.stringify([rb.error, rb.ok])})`, rb.ok && held(b.w) === undefined && b.group.removed === true && b.words.characters === FOUR);
+    ok(`[PUTBACK] …and one kept: the group is gone with its last layer, no stand-in left, in an undo step of its own that is said (${JSON.stringify([rb.error, rb.ok, rb.undoSteps, b.w.undo.commits - steps])})`, rb.ok && b.w.undo.commits === steps + 1 && rb.undoSteps === 2 && /one Undo \(Cmd-Z\) more/.test(rb.undoNote ?? "") && held(b.w) === undefined && b.group.removed === true && b.words.characters === FOUR);
     const c = await world(), pc = await c.start();
     c.words.x = 5;
     await c.press("reject");
@@ -478,5 +479,255 @@ export const cases: Case[] = [{
     d.hooks.onStyle = async () => { await d.allowEdits(false); };
     const off: WriteResult = await d.api.applyWrites([{ op: "move", nodeId: id(only), parentId: id(d.screen) }, { op: "patch", nodeId: id(only), set: { styles: { text: "Heading/H1" } } }]);
     ok(`[PUTBACK] Allow edits off partway: the group held open is said (${off.error})`, off.refused === "edits-off" && /the group 'Lone' \([^)]*\) is held open by a hidden layer 'Held open by Design Twin' \([^)]*\): delete it, and the empty group goes with it$/.test(off.error ?? ""));
+  },
+}, {
+  name: "the layers beside an instance that a change resizes from inside, or through its component",
+  async run() {
+    const set = (n: FakeNode, x: Set_) => ({ op: "patch", nodeId: id(n), set: x });
+    const long = "a line that is long enough";
+    let at = 0;
+    /** `child` as a layer of the instance `of`: Figma's own id for it, and it cannot be moved. */
+    const inside = (w: Scene, of: FakeNode, child: FakeNode): FakeNode => {
+      const f = w.raw(child), home = f.parent as FakeNode;
+      home.children = kids(home).filter((x) => x !== child);
+      delete w.scene.nodes[id(child)];
+      f.id = `I${id(of)};9:${++at}`; w.scene.nodes[id(child)] = child;
+      f.parent = of; w.raw(of).children = [...kids(of), child];
+      return child;
+    };
+    /** `inst` is as wide as `main` whenever that changes, as Figma keeps them. */
+    const follows = (w: Scene, main: FakeNode, inst: FakeNode): void => {
+      const f = w.raw(main); let v = f.width;
+      const same = (): void => { (inst.resize as (a: unknown, b: unknown) => void)(v, inst.height); };
+      Object.defineProperty(f, "width", { enumerable: true, configurable: true, get: () => v, set: (x: number) => { v = x; same(); } });
+      same();
+    };
+    const instance = (main: FakeNode): FakeNode => (main.createInstance as () => FakeNode)();
+    /** A row that hugs `inst`, a text and an absolutely placed layer held `c`. */
+    const row = (w: Scene, inst: FakeNode, c: string): { side: FakeNode; abs: FakeNode } => {
+      const side = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "s" }, "Side"), abs = w.layer("FRAME", "Abs", { size: [60, 10] });
+      w.layer("FRAME", "Hug", { layoutMode: "HORIZONTAL" }, w.screen, [inst, side, abs]);
+      abs.layoutPositioning = "ABSOLUTE"; abs.x = 100; abs.y = 2; abs.constraints = { horizontal: c, vertical: "MIN" };
+      return { side, abs };
+    };
+    const chip = (w: Scene): { main: FakeNode; words: FakeNode } => { const words = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: long }, "Label"); return { words, main: w.layer("COMPONENT", "Chip", { layoutMode: "HORIZONTAL", x: 700 }, w.pages.current, [words]) }; };
+    type Made = { w: Scene; inst: FakeNode; ops: unknown[] };
+    const withText = async (): Promise<{ w: Scene; inst: FakeNode; words: FakeNode }> => {
+      const w = await scene(), inst = instance(w.layer("COMPONENT", "Tag", { x: 700 }, w.pages.current));
+      w.raw(inst).layoutMode = "HORIZONTAL";
+      Object.assign(w.raw(inst), { layoutSizingHorizontal: "HUG", layoutSizingVertical: "HUG" });
+      return { w, inst, words: inside(w, inst, text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: long }, "Label")) };
+    };
+    const variant = (size: number, more: Set_[] = [], label = long): Set_ => ({ type: "COMPONENT", name: "Size=S", layout: { display: "flex", flexDirection: "row" }, widthMode: "hug", heightMode: "hug", children: [{ name: "T", text: label, autoResize: "width_and_height", font: { size } }, ...more] });
+    const chips = (size: number, more?: Set_[], label?: string) => ({ op: "createTree", tree: { type: "COMPONENT_SET", name: "Chips", children: [variant(size, more, label), { type: "COMPONENT", name: "Size=M", box: { w: 9, h: 9 } }] } });
+    const resent = (next: unknown) => async (): Promise<Made> => {
+      const w = await scene();
+      const r = await w.api.applyWrites([chips(20)]);
+      const main = must(w.alive().find((n) => n.name === "Size=S"), "the variant " + String(r.error)), inst = instance(main);
+      follows(w, main, inst);
+      return { w, inst, ops: [next] };
+    };
+    const kinds: ReadonlyArray<readonly [string, () => Promise<Made>]> = [
+      ["a text in the instance patched", async () => { const { w, inst, words } = await withText(); return { w, inst, ops: [set(words, { text: "x" })] }; }],
+      ["…with setText", async () => { const { w, inst, words } = await withText(); return { w, inst, ops: [{ op: "setText", nodeId: id(words), text: "x" }] }; }],
+      ["a mode of a layer in the instance", async () => {
+        const { w, inst, words } = await withText(), f = w.raw(words);
+        const coll = { id: "VariableCollectionId:9:9", name: "Density", modes: [{ modeId: "9:0", name: "Roomy" }, { modeId: "9:1", name: "Tight" }], defaultModeId: "9:0" };
+        w.scene.collections[coll.id] = coll;
+        f.explicitVariableModes = {};
+        f.setExplicitVariableModeForCollection = (_c: unknown, m: string) => { f.explicitVariableModes = { [coll.id]: m }; words.fontSize = 3; };
+        f.clearExplicitVariableModeForCollection = () => { f.explicitVariableModes = {}; words.fontSize = 12; };
+        return { w, inst, ops: [{ op: "setVariableMode", nodeId: id(words), collection: "Density", mode: "Tight" }] };
+      }],
+      ["a component's text", async () => { const w = await scene(), { main, words } = chip(w), inst = instance(main); follows(w, main, inst); return { w, inst, ops: [set(words, { text: "x" })] }; }],
+      ["a component whose instance is in another instance", async () => {
+        const w = await scene(), { main, words } = chip(w);
+        const outer = instance(w.layer("COMPONENT", "Outer", { x: 900, y: 500 }, w.pages.current));
+        const nested = inside(w, outer, instance(main));
+        follows(w, main, outer);
+        main.getInstancesAsync = async () => [nested];
+        return { w, inst: outer, ops: [set(words, { text: "x" })] };
+      }],
+      ["a component whose instance is in another component, by that one's instance", async () => {
+        const w = await scene(), { main, words } = chip(w), inner = instance(main);
+        const outer = w.layer("COMPONENT", "Outer", { layoutMode: "HORIZONTAL", x: 900, y: 500 }, w.pages.current, [inner]), inst = instance(outer);
+        follows(w, main, inner); follows(w, outer, inst);
+        main.getInstancesAsync = async () => [inner];
+        return { w, inst, ops: [set(words, { text: "x" })] };
+      }],
+      ["a component set sent again with another font size", resent(chips(4))], ["…with a new layer", resent(chips(20, [{ name: "New", box: { w: 200, h: 5 } }]))], ["…with other words", resent(chips(20, [], "x"))],
+    ];
+    const runs: Array<readonly [string, () => Promise<{ r: WriteResult; off: string[] }>]> = [];
+    for (const [what, make] of kinds) for (const c of ["MAX", "CENTER", "STRETCH", "SCALE"]) for (const before of [false, true]) runs.push([`${what}, ${c}${before ? ", after an op beside it" : ""}`, async () => {
+      const { w, inst, ops } = await make();
+      const { side } = row(w, inst, c);
+      return failed(w, [...(before ? [set(side, { text: "side" })] : []), ...ops, set(side, { text: "again" })]);
+    }]);
+    await allBack("layers beside an instance", runs);
+
+    // …and what the designer moves meanwhile is still theirs.
+    const { w, inst, words } = await withText(), { side, abs } = row(w, inst, "MAX");
+    w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; abs.x = 7; };
+    const r: WriteResult = await w.api.applyWrites([set(words, { text: "x" }), set(side, { styles: { text: "Heading/H1" } }), w.bad]);
+    ok(`[PUTBACK] a layer beside an instance, dragged while the batch waits, stays where they put it (and the row's growth then takes it) and is named (${JSON.stringify([r.error, abs.x])})`, Number(abs.x) >= 7 && Number(abs.x) < 20 && /; 'Abs' \([^)]*\) keeps its position, changed since$/.test(r.error ?? ""));
+  },
+}, {
+  name: "a group's last layer when Figma refuses the stand-in, or the designer deletes it, and the undo steps",
+  async run() {
+    const held = (w: Scene): FakeNode | undefined => w.alive().find((n) => /Held open/.test(String(n.name)));
+    const lone = async (kind = "GROUP") => {
+      const w = await scene(), only = text(w, w.screen, {}, "Only"), group = w.layer("GROUP", "Lone", {}, w.screen, [only]);
+      if (kind !== "GROUP") w.raw(group).appendChild = () => { throw new Error("in Figma: cannot take a frame"); };
+      return { w, only, group, move: { op: "move", nodeId: id(only), parentId: id(w.screen) } as WriteOp };
+    };
+    const a = await lone("refuses");
+    const done: WriteResult = await a.w.api.applyWrites([a.move]);
+    ok(`[PUTBACK] a group that takes no stand-in: its last layer moves all the same, and no helper is left (${JSON.stringify([done.error, done.warnings])})`, done.ok && !done.warnings && a.only.parent === a.w.screen && held(a.w) === undefined);
+    const b = await lone("refuses");
+    const back: WriteResult = await b.w.api.applyWrites([b.move, b.w.bad]);
+    ok(`[PUTBACK] …and in a batch that fails, what cannot come back is said, the layer still there (${back.error})`, /^in Figma: cannot set cornerRadius to 13; could not undo the move of 'Only' \([^)]*\) \(the group 'Lone' \([^)]*\) it was the last layer of is gone: Figma removes an empty group, and would not take a hidden layer to hold this one open\)$/.test(back.error ?? "") && b.only.parent === b.w.screen && held(b.w) === undefined && back.applied.length === 1);
+
+    const c = await lone(), other = text(c.w, c.w.screen, {}, "Other");
+    c.w.hooks.onStyle = async () => { c.w.hooks.onStyle = undefined; (c.only.remove as () => void)(); };
+    const gone: WriteResult = await c.w.api.applyWrites([c.move, { op: "patch", nodeId: id(other), set: { styles: { text: "Heading/H1" } } }, c.w.bad]);
+    ok(`[PUTBACK] the moved layer deleted by the designer, then the batch fails: no helper is left (${gone.error})`, held(c.w) === undefined && /went with that layer/.test(gone.error ?? "") && !/held open/.test(gone.error ?? ""));
+
+    // One Figma does not let go: the batch that landed is still a batch that landed, and it is said.
+    const d = await lone();
+    const make = d.w.figma.createFrame as () => FakeNode;
+    d.w.figma.createFrame = () => { const f = make(); d.w.raw(f).remove = () => { throw new Error("in Figma: cannot remove"); }; return f; };
+    const stuck: WriteResult = await d.w.api.applyWrites([d.move]);
+    ok(`[PUTBACK] a stand-in Figma does not remove is said, and the batch still landed (${JSON.stringify([stuck.ok, stuck.warnings])})`, stuck.ok && stuck.applied.length === 1 && /the group 'Lone' .* is held open by a hidden layer/.test((stuck.warnings ?? []).join()));
+  },
+}, {
+  name: "a grid's rows, wrapped rows, and a mode of a whole page",
+  async run() {
+    const grid = (c: string, more: Set_) => async () => {
+      const w = await scene();
+      const words = text(w, w.screen, { characters: "one line", size: [80, 20] }, "Tall"), deep = w.layer("FRAME", "Deep", { size: [10, 12], y: 4, constraints: { horizontal: "MIN", vertical: c } });
+      const cell = w.layer("FRAME", "Cell", { size: [50, 20] }, null, [deep]);
+      const rows = w.layer("FRAME", "Rows", { size: [300, 300], ...more }, w.screen, [words, cell]);
+      rows.layoutSizingHorizontal = "FIXED"; rows.layoutSizingVertical = "FIXED";
+      for (const [n, i] of [[words, 0], [cell, 1]] as const) Object.assign(w.raw(n), { gridRowAnchorIndex: 0, gridColumnAnchorIndex: i });
+      cell.layoutSizingVertical = "FILL";
+      words.characters = FOUR; // the row is tall as the batch starts
+      (deep.resize as (a: number, b: number) => void)(10, 30); // less than the row shrinks by, so it ends at its smallest on the way
+      return failed(w, [{ op: "patch", nodeId: id(words), set: { text: "x" } }]);
+    };
+    await allBack("a cell that fills a row's height, its layers held by constraints", ["MAX", "CENTER", "STRETCH", "SCALE"].map((c) => [c, grid(c, { layoutMode: "GRID" })] as const));
+
+    const w = await scene();
+    const t = text(w, w.screen, { textAlignVertical: "CENTER", size: [81, 20] }); t.y = 101;
+    const coll = { id: "VariableCollectionId:9:9", name: "Density", modes: [{ modeId: "9:0", name: "Roomy" }, { modeId: "9:1", name: "Tight" }], defaultModeId: "9:0" }, page = w.pages.current;
+    w.scene.collections[coll.id] = coll;
+    page.explicitVariableModes = {};
+    page.setExplicitVariableModeForCollection = (_c: unknown, m: string) => { page.explicitVariableModes = { [coll.id]: m }; t.fontSize = 25; };
+    page.clearExplicitVariableModeForCollection = () => { page.explicitVariableModes = {}; t.fontSize = 12; };
+    await allBack("a mode of a page", [["a text in it", async () => failed(w, [{ op: "setVariableMode", nodeId: id(page), collection: "Density", mode: "Tight" }])]]);
+  },
+}, {
+  name: "the designer's own moves while an op waits, and one walk for every variable",
+  async run() {
+    const pin = (w: Scene, name: string, more: Set_ = {}) => w.layer("FRAME", name, { size: [50, 50], x: 300, y: 10, constraints: { horizontal: "MAX", vertical: "MIN" }, ...more });
+    /** A hugging row of a text and `n` layers pinned to its right edge. */
+    const world = async (n: number) => {
+      const w = await scene(), words = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "some words" }, "Words");
+      const pins = Array.from({ length: n }, (_x, i) => pin(w, "Pin " + i));
+      w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [words, ...pins]);
+      for (const p of pins) { p.layoutPositioning = "ABSOLUTE"; p.constraints = { horizontal: "MAX", vertical: "MIN" }; }
+      for (const p of pins) { p.x = 200; p.y = 5; }
+      return { w, words, pins };
+    };
+    // While the op waits for its text style, which moves every pinned layer too: one of them dragged down, one left alone.
+    for (const n of [2, 60]) {
+      const { w, words, pins } = await world(n), [mine, other] = [must(pins[0], "a pin"), must(pins[1], "a pin")];
+      w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; mine.x = 40; };
+      const r: WriteResult = await w.api.applyWrites([{ op: "patch", nodeId: id(words), set: { styles: { text: "Heading/H1" } } }, w.bad]);
+      ok(`[PUTBACK] one of ${n} layers dragged while the op that moves them waits keeps their place and is named (${JSON.stringify([r.error, mine.x, other.x])})`, Number(mine.x) !== 200 && other.x === 200 && /; 'Pin 0' \([^)]*\) keeps its position, changed since$/.test(r.error ?? ""));
+    }
+    // Resized by the designer: it keeps to its new edges, and nothing in it is called moved.
+    const g = await scene(), gt = text(g, g.screen, {}, "Beside"), inner = pin(g, "Pinned");
+    (g.screen.appendChild as (n: FakeNode) => void)(inner); inner.x = 300;
+    g.hooks.onStyle = async () => { g.hooks.onStyle = undefined; (g.screen.resize as (a: number, b: number) => void)(500, 400); };
+    const grown: WriteResult = await g.api.applyWrites([{ op: "patch", nodeId: id(g.screen), set: { box: { h: 390 } } }, { op: "patch", nodeId: id(gt), set: { styles: { text: "Heading/H1" } } }, g.bad]);
+    ok(`[PUTBACK] a frame the designer widened keeps its width, what is pinned in it keeps to its edge (${JSON.stringify([grown.error, g.screen.width, inner.x])})`, g.screen.width === 500 && inner.x === 400 && !/Pinned/.test(grown.error ?? ""));
+
+    // Forty ops on one row, whose bar is at its smallest for most of them.
+    const many = await scene();
+    const texts = Array.from({ length: 40 }, (_x, i) => text(many, many.screen, { auto: "WIDTH_AND_HEIGHT", characters: "words " + i, name: "T" }));
+    const stretch = many.layer("FRAME", "Bar", { size: [60, 10] });
+    many.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, many.screen, [...texts, stretch]);
+    stretch.layoutPositioning = "ABSOLUTE"; stretch.constraints = { horizontal: "STRETCH", vertical: "MIN" }; stretch.x = 1; stretch.y = 1;
+    const all: WriteResult = await many.api.applyWrites([...texts.map((t) => ({ op: "patch", nodeId: id(t), set: { text: "a" } } as WriteOp)), many.bad]);
+    ok(`[PUTBACK] forty ops on one row: the bar beside them is back (${JSON.stringify([all.error, stretch.width])})`, stretch.width === 60 && all.error === "in Figma: cannot set cornerRadius to 13");
+
+    // One op on many layers reads all it moves only so many times (each of its changes would read every one): what it cannot
+    // tell from the designer's own goes back, and that is said. A layer it can tell from its frame's new size is theirs still.
+    const kept = async (drag: boolean) => {
+      const w = await scene(), spec = (style?: string) => ({ op: "createTree", tree: { key: "bar", name: "Bar", layout: { display: "flex", flexDirection: "row" }, widthMode: "hug", heightMode: "hug", children: Array.from({ length: 30 }, (_x, i) => ({ name: "T" + i, handle: "t" + i, text: "words " + i, autoResize: "width_and_height", ...(style ? { styles: { text: style } } : {}) })) } });
+      const first = await w.api.applyWrites([spec()]), bar = must(w.alive().find((n) => n.name === "Bar"), "the bar " + String(first.error));
+      const wide = w.layer("FRAME", "Line", { size: [60, 10] }, bar), pinned = w.layer("FRAME", "Badge", { size: [10, 10] }, bar);
+      for (const n of [wide, pinned]) n.layoutPositioning = "ABSOLUTE";
+      wide.constraints = { horizontal: "STRETCH", vertical: "MIN" }; pinned.constraints = { horizontal: "MAX", vertical: "MIN" };
+      Object.assign(wide, { x: 1, y: 1 }); Object.assign(pinned, { x: 50, y: 1 });
+      let n = 0;
+      if (drag) w.hooks.onStyle = async () => { if (++n === 25) wide.y = 90; };
+      return { r: await w.api.applyWrites([spec("Heading/H1"), w.bad]) as WriteResult, wide, pinned, first };
+    };
+    const calm = await kept(false);
+    ok(`[PUTBACK] one op on thirty texts: the layers beside them are back, with nothing to say of them (${JSON.stringify([calm.r.error, calm.wide.width, calm.pinned.x])})`, calm.first.ok && calm.r.error === "in Figma: cannot set cornerRadius to 13" && calm.wide.width === 60 && calm.pinned.x === 50);
+    const doubt = await kept(true);
+    ok(`[PUTBACK] …and one dragged late in that op goes back, which is said (${JSON.stringify([doubt.r.error, doubt.wide.y])})`, doubt.wide.y === 1 && /; 'Line' \([^)]*\) has its old position again; if that was changed by hand while the batch ran, it is undone too, as it could not be told from the batch's own change$/.test(doubt.r.error ?? ""));
+
+    // Twenty variables edited in one batch: the pages are walked once more for all of them, not once more for each.
+    const v = await scene();
+    const gap = must(v.scene.variables["VariableID:30:2"], "space/md");
+    v.scene.collections["VariableCollectionId:30:1"] = { id: "VariableCollectionId:30:1", name: "Sizes", modes: [{ modeId: "30:0", name: "Base" }], defaultModeId: "30:0" };
+    const edits = Array.from({ length: 20 }, (_x, i) => {
+      const one = { ...gap, id: "VariableID:77:" + i, name: "size/" + i, key: "size-" + i, valuesByMode: { "30:0": 12 } as Record<string, unknown>, setValueForMode(m: string, x: unknown) { one.valuesByMode = { ...one.valuesByMode, [m]: x }; } };
+      v.scene.variables[one.id] = one;
+      return { op: "setVariable", variable: one.id, value: 20 } as WriteOp;
+    });
+    let walks = 0;
+    const find = v.pages.current.findAll as (f: unknown) => unknown;
+    v.pages.current.findAll = (f: unknown) => { walks++; return find(f); };
+    const landed: WriteResult = await v.api.applyWrites(edits);
+    ok(`[PUTBACK] twenty variables edited in one batch: ${walks} walks of a page (${JSON.stringify([landed.ok, landed.error])})`, landed.ok && walks <= 2);
+  },
+}, {
+  name: "an op that changes where another op's layer is",
+  async run() {
+    const set = (n: FakeNode, x: Set_) => ({ op: "patch", nodeId: id(n), set: x });
+    await allBack("changed by one op, moved by a later one", [
+      ["auto-layout added to a frame, then a layer in it", async () => { const w = await scene(), t = text(w, w.screen, { x: 65, y: 58 }); return failed(w, [set(w.screen, { layout: { display: "flex", gap: 9 } }), set(t, { box: { w: 30 } })]); }],
+      ["…and one in a group in it", async () => { const w = await scene(), t = text(w, w.screen, { x: 65, y: 58 }); w.layer("GROUP", "G", {}, w.screen, [w.layer("FRAME", "Dot", { size: [10, 10], x: 200, y: 90 }), t]); return failed(w, [set(w.screen, { layout: { display: "flex", gap: 9 } }), set(t, { text: FOUR })]); }],
+      ["a text in a group beside another layer, twice", async () => {
+        const w = await scene(), t = text(w, w.screen, { textAlignVertical: "CENTER" }), dot = w.layer("FRAME", "Dot", { size: [10, 10], x: 60, y: 150 }), out = w.layer("FRAME", "Out", { size: [10, 10], x: 30, y: 120 });
+        const inner = w.layer("GROUP", "In", {}, null, [t, dot]), group = w.layer("GROUP", "G", {}, null, [out, inner]);
+        w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen, [group]);
+        return failed(w, [set(t, { styles: { text: "Heading/H1" } }), set(t, { styles: { text: "Heading/H1" }, text: FOUR })]);
+      }],
+      ["a frame with a group in it given auto-layout, a layer of the group and then the frame changed", async () => {
+        const w = await scene(), t = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", textAlignVertical: "CENTER", y: 220 }); t.constraints = { horizontal: "MIN", vertical: "MAX" };
+        w.layer("GROUP", "G", {}, w.screen, [w.layer("FRAME", "Dot", { size: [10, 10], x: 12, y: 74 }), t]);
+        return failed(w, [set(w.screen, { layout: { display: "flex", gap: 9 } }), set(t, { styles: { text: "Heading/H1" } }), set(w.screen, { box: { w: 239, h: 16 } })]);
+      }],
+      // The frame is too small for the layer on the way, so the layer is not what its own op left when that op is undone.
+      ["a layer sized, then its frame made too small for it", async () => { const w = await scene(); const n = w.layer("FRAME", "Tall", { size: [100, 185], x: 10, y: 10, constraints: { horizontal: "MIN", vertical: "STRETCH" } }, w.screen); return failed(w, [set(n, { box: { h: 75 } }), set(w.screen, { box: { h: 181 } }), set(w.screen, { layout: { display: "flex", gap: 9 } })]); }],
+    ]);
+  },
+}, {
+  name: "a layer Figma does not let be read",
+  async run() {
+    const w = await scene(), t = text(w, w.screen, { auto: "WIDTH_AND_HEIGHT", characters: "words" }), abs = w.layer("FRAME", "Abs", { size: [10, 10] });
+    w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [t, abs]);
+    abs.layoutPositioning = "ABSOLUTE"; abs.constraints = { horizontal: "CENTER", vertical: "MIN" };
+    let on = false;
+    const was = w.raw(abs).layoutSizingVertical;
+    Object.defineProperty(w.raw(abs), "layoutSizingVertical", { configurable: true, enumerable: true, get: () => { if (on) throw new Error("in Figma: cannot read"); return was; }, set() { /* as it is */ } });
+    on = true;
+    const landed: WriteResult = await w.api.applyWrites([{ op: "setText", nodeId: id(t), text: "other" }]);
+    const failedNow: WriteResult = await w.api.applyWrites([{ op: "setText", nodeId: id(t), text: "x" }, w.bad]);
+    ok(`[PUTBACK] a layer beside the change that cannot be read stops no write, and a batch that fails says its own error first (${JSON.stringify([landed.ok, landed.error, failedNow.error])})`, landed.ok && t.characters === "other" && /^in Figma: cannot set cornerRadius to 13; .*could not be read \(in Figma: cannot read\), so whether everything the batch moved is back in its place is not known/.test(failedNow.error ?? ""));
   },
 }];

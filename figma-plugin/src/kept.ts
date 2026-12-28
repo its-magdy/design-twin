@@ -125,7 +125,7 @@ export function watch(on: object): Watch {
         // Never settled (a write that failed partway, put back at once): all of it is its own.
         if (!h.after) continue;
         const v = seen(h, now);
-        if (v !== h.after.v && !(left && left.get(h.part.key) === v)) { keep(h, v !== seen(h, h.was) && h.part.label !== undefined); h.back = v === seen(h, h.was); }
+        if (v !== h.after.v && !(left && left.get(h.part.key) === v) && !(pass.ours && pass.ours(on, h.part.key))) { keep(h, v !== seen(h, h.was) && h.part.label !== undefined); h.back = v === seen(h, h.was); }
       }
       for (const [a, b] of ties) { const x = parts.get(a), y = parts.get(b); if (x && y && x.kept && !x.back) keep(y, false); }
       for (const h of parts.values()) {
@@ -216,6 +216,9 @@ export function resizeTo(n: SceneNode, to: { width: number; height: number }): v
 /** The sizing mode `w` puts the axis `k` back to (undefined: the node has none). */
 export const sizingTo = (w: Watch, k: AxisKey): unknown => (w.to(k) as Axis).sizing;
 export const sizingField = (k: AxisKey): "layoutSizingHorizontal" | "layoutSizingVertical" => SIZING_OF[k];
+
+/** Whether `n` is where its layers are, and as large as they are. */
+export const isGroup = (n: BaseNode | null): boolean => !!n && (n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP");
 
 /** `n`'s x or y: in its parent's auto-layout flow the layout sets it, so only outside one is it anyone's change. */
 interface Coord { v: number; flows: boolean }

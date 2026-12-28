@@ -53,6 +53,7 @@ import { bindCounts, type BindCounts } from "../../bridge/src/bind-values.ts";
 import { destGone, holdingDest, land, resolveDests, type Dest, type Landed } from "./places";
 import { holding, idsOf, inDocument, noNode, removedWith, stillInDocument, takeBack } from "./node-lookup";
 import { isList, setFills, setStrokes } from "./util";
+import { changedNow } from "./card-guard";
 import { boundEffect } from "./effect-of";
 
 /** A createTree op whose page (and section) resolved, whose fonts loaded and whose design-system names resolved. */
@@ -517,6 +518,7 @@ export async function buildSubtree(spec: TreeNodeSpec, parent: Parent, made: Mad
     // A new variant of a set a re-send updates: a component, appended to the set.
     else if (spec.type === "COMPONENT") { const c = figma.createComponent(); node = c; applyFrame(c, spec, parent, made); }
     else { const f = figma.createFrame(); node = f; applyFrame(f, spec, parent, made); }
+    changedNow();
     await finish(made, from, holding(parent, consent));
   } catch (e) {
     // An instance is made only once its component resolved: before that there is nothing to remove.

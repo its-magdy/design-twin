@@ -2,6 +2,8 @@
 // auto-layout places and sizes what is in its flow and hugs it, a frame moves and sizes the rest by their constraints, a
 // group is the box of its layers (their x and y are the frame's, not the group's) and goes with its last one.
 //
+// A grid is only its rows and columns, each as large as the largest layer in it that has a size of its own.
+//
 // What it does that a kinder fake hides: a layer that stretches never gets smaller than MIN_SIDE, so a frame made too small
 // for it and back leaves it wider than it was; a resize fixes both sides, and a text's box; auto-layout turned on hugs.
 import type { FakeNode } from "./fake-figma.ts";
@@ -12,7 +14,7 @@ const num = (n: FakeNode, k: string): number => { const v = n[k]; return typeof 
 const kids = (n: FakeNode): readonly FakeNode[] => n.children ?? [];
 const parentOf = (n: FakeNode): FakeNode | null => (isNode(n.parent) ? n.parent : null);
 const isGroup = (n: FakeNode | null): boolean => n?.type === "GROUP";
-const flex = (n: FakeNode | null): boolean => n?.layoutMode === "HORIZONTAL" || n?.layoutMode === "VERTICAL";
+const flex = (n: FakeNode | null): boolean => n?.layoutMode === "HORIZONTAL" || n?.layoutMode === "VERTICAL" || n?.layoutMode === "GRID";
 const SIDE = { x: { size: "width", sizing: "layoutSizingHorizontal", pull: "horizontal" }, y: { size: "height", sizing: "layoutSizingVertical", pull: "vertical" } } as const;
 type Axis = keyof typeof SIDE;
 
@@ -27,7 +29,8 @@ export interface FakeLayout {
 export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) => void): FakeLayout {
   const put = (n: FakeNode, k: string, v: number): void => { raw(n)[k] = v; };
   const shift = (n: FakeNode, k: Axis, by: number): void => { put(n, k, num(n, k) + by); if (isGroup(n)) for (const c of kids(n)) shift(c, k, by); };
-  const flows = (n: FakeNode): boolean => flex(parentOf(n)) && n.layoutPositioning !== "ABSOLUTE" && n.visible !== false;
+  const inFlow = (n: FakeNode): boolean => flex(parentOf(n)) && n.layoutPositioning !== "ABSOLUTE";
+  const flows = (n: FakeNode): boolean => inFlow(n) && n.visible !== false; // one that is hidden takes no room, and nothing moves it
 
   const regroup = (g: FakeNode): void => {
     const all = kids(g);
@@ -52,7 +55,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     }
     put(n, "width", w); put(n, "height", h);
     if (n.type === "TEXT") { if (was.x !== w) grow(n); return; }
-    pull(n, kids(n).filter((c) => !flows(c)), was, to);
+    pull(n, kids(n).filter((c) => !inFlow(c)), was, to);
     if (flex(n)) arrange(n);
   };
   /** The constraints of `layers` as their frame goes from `was` to `to`. */
@@ -74,6 +77,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
   };
   /** Place the layers of an auto-layout, and size it when it hugs. */
   const arrange = (f: FakeNode): void => {
+    if (f.layoutMode === "GRID") { cells(f); return; }
     const main: Axis = f.layoutMode === "VERTICAL" ? "y" : "x", cross: Axis = main === "x" ? "y" : "x";
     const pads = { x: [num(f, "paddingLeft"), num(f, "paddingRight")] as const, y: [num(f, "paddingTop"), num(f, "paddingBottom")] as const };
     const all = kids(f).filter(flows);
@@ -87,7 +91,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     if (want.x !== num(f, "width") || want.y !== num(f, "height")) {
       const was = { x: num(f, "width"), y: num(f, "height") };
       put(f, "width", want.x); put(f, "height", want.y);
-      pull(f, kids(f).filter((c) => !flows(c)), was, want);
+      pull(f, kids(f).filter((c) => !inFlow(c)), was, want);
     }
     const inner = { x: want.x - pads.x[0] - pads.x[1], y: want.y - pads.y[0] - pads.y[1] };
     const filling = all.filter((c) => sizing(c, main) === "FILL").length;
@@ -104,6 +108,22 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
       shift(c, main, at - num(c, main));
       shift(c, cross, pads[cross][0] + (f.counterAxisAlignItems === "CENTER" ? over / 2 : f.counterAxisAlignItems === "MAX" ? over : 0) - num(c, cross));
       at += side(c, main) + num(f, "itemSpacing");
+    }
+  };
+  const cells = (f: FakeNode): void => {
+    const all = kids(f).filter(flows);
+    for (const [k, track] of [["x", "gridColumnAnchorIndex"], ["y", "gridRowAnchorIndex"]] as const) {
+      const cell = (c: FakeNode): number => (typeof c[track] === "number" ? num(c, track) : 0), last = Math.max(0, ...all.map(cell));
+      let at = 0;
+      for (let i = 0; i <= last; i++) {
+        const mine = all.filter((c) => cell(c) === i), fixed = mine.filter((c) => c[SIDE[k].sizing] !== "FILL");
+        const of = Math.max(MIN_SIDE, ...(fixed.length ? fixed : mine).map((c) => num(c, SIDE[k].size)));
+        for (const c of mine) {
+          if (c[SIDE[k].sizing] === "FILL") size(c, k === "x" ? of : num(c, "width"), k === "y" ? of : num(c, "height"));
+          shift(c, k, at - num(c, k));
+        }
+        at += of;
+      }
     }
   };
   /** Everything above a change follows it. */

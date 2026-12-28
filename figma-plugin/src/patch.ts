@@ -33,7 +33,7 @@ import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFo
 import { errMsg, isList, setFills, setStrokes } from "./util";
 import { boundEffect } from "./effect-of";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
-import { addField, addPlace, canonical, addSize, addStyled, boundId, coordTo, fieldTo, joined, keptSentence, quoted, resizeTo, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Watch } from "./kept";
+import { addField, addPlace, canonical, isGroup, addSize, addStyled, boundId, coordTo, fieldTo, joined, keptSentence, quoted, resizeTo, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Watch } from "./kept";
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { stillUnlocked } from "./locks";
 import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
@@ -757,7 +757,8 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
         const kid = watch(k);
         for (const f of FLOW) if (f in k) addField(kid, k, f, "place in the auto-layout");
         for (const f of LIMITS) if (f in k) addField(kid, k, f, labelOf(f));
-        addSize(kid, k);
+        // A group is as large as its layers (around.ts puts those back): resized, it would scale them.
+        if (!isGroup(k)) addSize(kid, k);
         addPlace(kid, k);
         kids.push(kid);
         return { k, kid };
@@ -769,8 +770,10 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
           if (k.removed || k.parent !== t.node) continue;
           if (flex) for (const f of FLOW) if (kid.has(f)) putField(kid, k, f);
           for (const f of LIMITS) if (kid.has(f)) putField(kid, k, f);
-          resizeTo(k, sizeTo(kid, k));
-          if (flex) putSizing(kid, k, () => true);
+          if (kid.has("width")) {
+            resizeTo(k, sizeTo(kid, k));
+            if (flex) putSizing(kid, k, () => true);
+          }
           putBack(k, "x", coordTo(kid, "x"));
           putBack(k, "y", coordTo(kid, "y"));
         }

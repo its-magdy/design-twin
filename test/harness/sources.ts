@@ -496,6 +496,12 @@ export const cases: Case[] = [{
     w.paintStyle.paints = [stops];
     ok("[SOURCE-SHOWN] …nor for a variable the style is bound to, by a gradient's stop too, while its users are", (await count(colour)) === before + Number(startStyle));
 
+    // A dry run changes nothing, so its edits share one read of the file.
+    reads.n = 0;
+    await count(colour);
+    const once = reads.n, both = await impact(w, [colour, { op: "setVariable", variable: "brand/primary", value: "#000000" }]);
+    ok(`[SOURCE-SHOWN] two edits in one dry run read its texts together (${reads.n - once} for one edit's ${once}), with the same counts`, once > 0 && reads.n - once < once * 2 && both?.steps[0]?.affects?.nodes === both?.steps[1]?.affects?.nodes);
+
     // The card counts the same layers, and its Show me names them.
     const from = w.posted.length;
     const r = await write(w, [{ op: "setVariable", variable: "brand/primary", values: { Light: "#ffffff" } }]);

@@ -336,20 +336,28 @@ export async function structureImpact(ops: readonly WriteOp[]): Promise<Array<{ 
 
 /** What a layer keeps of its place in an auto-layout, and its constraints: another parent can change them. */
 const PLACE_PROPS = ["layoutPositioning", "layoutGrow", "layoutAlign", "constraints"] as const;
-/** Figma removes a group with its last layer, and nothing brings one back: so a hidden stand-in holds `from` open once
- *  `node` leaves it, until the batch has landed (the group then goes, as it does by hand) or the layer is back. */
-function standIn(from: BaseNode & ChildrenMixin, node: SceneNode): FrameNode | null {
-  if ((from.type !== "GROUP" && from.type !== "BOOLEAN_OPERATION") || from.children.length !== 1) return null;
-  const s = figma.createFrame();
-  markCreated(s);
-  s.name = "Held open by Design Twin";
-  s.visible = false;
-  s.fills = [];
-  try { from.appendChild(s); } catch (e) { s.remove(); throw e; }
-  s.resize(Math.max(node.width, 0.01), Math.max(node.height, 0.01));
-  s.x = node.x;
-  s.y = node.y;
-  return s;
+/** Whether `from` goes once `node` leaves it: Figma removes a group with its last layer. */
+const lastOf = (from: BaseNode & ChildrenMixin): boolean => (from.type === "GROUP" || from.type === "BOOLEAN_OPERATION") && from.children.length === 1;
+/** Nothing brings such a group back: so a hidden stand-in holds `from` open once its last layer leaves it, until the batch
+ *  has landed (the group then goes, as it does by hand) or the put-back is done. Null when Figma refuses one there: the
+ *  layer moves all the same, and the group cannot be brought back. */
+function standIn(from: BaseNode & ChildrenMixin, node: SceneNode): SceneNode | null {
+  let s: FrameNode | null = null;
+  try {
+    s = figma.createFrame();
+    markCreated(s);
+    s.name = "Held open by Design Twin";
+    s.visible = false;
+    s.fills = [];
+    from.appendChild(s);
+    s.resize(Math.max(node.width, 0.01), Math.max(node.height, 0.01));
+    s.x = node.x;
+    s.y = node.y;
+    return s;
+  } catch {
+    if (s && !s.removed) s.remove();
+    return null;
+  }
 }
 
 /** Move a resolved node, keeping where it was. */
@@ -381,7 +389,9 @@ export function applyMove(t: MoveTarget): Change {
   addPlace(w, node);
   const props = PLACE_PROPS.filter((k) => k in node);
   for (const k of props) addField(w, node, k, "place");
-  const held = parent.id !== from.id ? standIn(from, node) : null;
+  const last = parent.id !== from.id && lastOf(from);
+  const held = last ? standIn(from, node) : null;
+  const group = last ? label(from) : "";
   const letGo = (): void => { if (held && !held.removed) held.remove(); };
   try {
     if (t.index === undefined) parent.appendChild(node);
@@ -396,12 +406,13 @@ export function applyMove(t: MoveTarget): Change {
     kind: "moved node",
     what: "the move of " + label(node),
     on: node,
-    ...(held ? { landed: letGo, aside: () => (held.removed ? null : "the group " + label(from) + " is held open by a hidden layer '" + held.name + "' (" + held.id + "): delete it, and the empty group goes with it") } : {}),
+    ...(held ? { landed: letGo, aside: () => (held.removed ? null : "the group " + group + " is held open by a hidden layer '" + held.name + "' (" + held.id + "): delete it, and the empty group goes with it") } : {}),
     restore(_allowed, ours, pass = newRestorePass()) {
       made = ours;
       // Moved somewhere else by the designer since: it stays there, with its size and position.
       w.decide(pass, [["place", "width"], ["place", "height"], ["place", "x"], ["place", "y"], ...props.map((k) => ["place", k] as const)]);
       if (!w.kept("place")) {
+        if (from.removed && !held) throw new Error("the group " + group + " it was the last layer of is gone: Figma removes an empty group, and would not take a hidden layer to hold this one open");
         from.insertChild(Math.min(at, from.children.length - (node.parent && node.parent.id === from.id ? 1 : 0)), node);
         letGo();
         const back = (k: string): void => { const v = fieldTo(w, k); if (!same(Reflect.get(node, k), v)) Reflect.set(node, k, v); };
