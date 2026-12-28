@@ -565,6 +565,13 @@ export const cases: Case[] = [{
     }]);
     await allBack("layers beside an instance", runs);
 
+    // An instance the designer resizes in the very wait its component's size changes in: theirs, once the component is back.
+    const own = await scene(), item = chip(own), copy = instance(item.main);
+    follows(own, item.main, copy);
+    own.hooks.onStyle = async () => { own.hooks.onStyle = undefined; own.raw(copy).height = 77; };
+    const sized: WriteResult = await own.api.applyWrites([set(item.words, { styles: { text: "Heading/H1" } }), own.bad]);
+    ok(`[PUTBACK] an instance resized by hand while its component changes keeps that size and is named, its other side is back (${JSON.stringify([sized.error, copy.height, copy.width === item.main.width])})`, copy.height === 77 && copy.width === item.main.width && /keeps its height, changed since$/.test(sized.error ?? ""));
+
     // …and what the designer moves meanwhile is still theirs.
     const { w, inst, words } = await withText(), { side, abs } = row(w, inst, "MAX");
     w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; abs.x = 7; };
