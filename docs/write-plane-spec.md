@@ -525,10 +525,10 @@ screens.
     there is an auto-layout (it goes back before the auto-layout does); an index within one parent counts the layer at its old place
     (`node-lookup.ts` putAt); a frame that hugs keeps its size while a layer in it fills (that layer gets its old size first, then
     fills again); a layer that fills while it still says that it hugs, or follows its words, no longer says so once its auto-layout
-    gave it another size (`textAutoResize`, both sizing modes: set again once the size is back); a group that fills scales its
-    layers each time it is laid out (it does not fill while they go back). In an instance that its auto-layout made too small a
+    gave it another size (`textAutoResize`, both sizing modes: set again once the size is back; read as something else at the same size, it was changed by hand, and stays); a group that fills scales its
+    layers each time it is laid out (it does not fill while they go back; a layer in it more than 0.6 px from where the scaling has it was dragged, and stays). In an instance that its auto-layout made too small a
     layer is mirrored too, and nothing can be set on that layer: the instance is resized by a pixel and back, so that Figma works it out from the
-    component again (not measured yet), and named when that did not bring it back. Last, the layout fields, the order of the layers and the sizes read before the batch are
+    component again (not measured yet), and named when that did not bring it back, unless it is where its component has it now. Last, the layout fields, the order of the layers and the sizes read before the batch are
     compared with the file, and what is not back is named. A size Figma works out is compared only where everything it follows
     from (a frame's layers and gaps, a text's words) is as it was: another one follows from what somebody did there. Order and
     layout fields are compared only on the layers and parents the ops name.

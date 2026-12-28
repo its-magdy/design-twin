@@ -112,7 +112,7 @@ const FAILED = /cannot set (cornerRadius to 13|opacity to 0\.13)|^The designer r
 /** One in so many batches with a designer is previewed, and put back once they have made their edits. */
 const PREVIEWS = 8;
 /** One thing the designer does: `part` of the layer `on`. False: it makes no sense as the file is then. */
-interface Edit { on: string; part: "place" | "size" | "words" | "order" | "colour" | "home"; to: unknown; make(n: FakeNode, w: Scene): boolean }
+interface Edit { on: string; part: "place" | "size" | "words" | "order" | "colour" | "home" | "sizing"; to: unknown; make(n: FakeNode, w: Scene): boolean }
 interface Made { w: Scene; used: Op[]; edits: Edit[][]; tree: string; /** the fake lays a frame out again once what is in it has settled */ settle(): void; done(): void }
 interface Run { r: WriteResult; off: string[]; ops: Op[]; tree: string; /** the designer's, in turn */ did: Edit[]; /** …and the batch then ran again */ afresh: boolean; /** the layers that are other than before the batch by their doing, by id */ theirs: Set<string>; /** the layer each layer is in, by id */ within: Map<string, string>; /** its last op is the one that fails */ whole: boolean }
 /** The screen and the batch of `seed` (only the ops `keep`). Null: the fake lays the screen out differently each time it is
@@ -223,20 +223,29 @@ async function make(seed: number, keep: readonly number[] | null, hand: boolean)
   };
 
   // What Figma lets a file hold and changes by itself: layers that grow or stretch while they hug or follow their words, groups
-  // too, and layers in an instance held at the edges of its component. No such group with a designer: how it scales its layers
-  // follows from each size it had on the way, so where an edit in it ends is anyone's guess.
+  // too, and layers in an instance held at the edges of its component.
   if (!PLAIN.includes(seed)) {
     const odd = random(seed + 49979687);
-    for (const f of w.alive()) if (ROWS.includes(f.layoutMode) && f.type === "FRAME") for (const c of kids(f)) if (c.layoutPositioning !== "ABSOLUTE" && !(hand && (c.type === "GROUP" || c.type === "BOOLEAN_OPERATION"))) { if (odd.chance(0.15)) c.layoutGrow = 1; if (odd.chance(0.15)) c.layoutAlign = "STRETCH"; }
+    for (const f of w.alive()) if (ROWS.includes(f.layoutMode) && f.type === "FRAME") for (const c of kids(f)) if (c.layoutPositioning !== "ABSOLUTE") { if (odd.chance(0.15)) c.layoutGrow = 1; if (odd.chance(0.15)) c.layoutAlign = "STRETCH"; }
     for (const i of all.filter((n) => n.type === "INSTANCE")) if (odd.chance(0.5)) {
       const main = w.raw(i).mainComponent as FakeNode, wide = num(main.width), high = num(main.height), at = [odd.int(0, 40), odd.int(0, 10)] as const;
       w.inInstance(w.layer("FRAME", "K" + ++k, { size: [Math.max(1, wide - at[0] - odd.int(0, 30)), Math.max(1, high - at[1] - odd.int(0, 10))], x: at[0], y: at[1], constraints: { horizontal: odd.pick(HOLDS), vertical: odd.pick(HOLDS) }, ...(main.layoutMode === "NONE" ? {} : { layoutPositioning: "ABSOLUTE" }) }), i, main);
     }
   }
+  // …and ones that still say so, as their auto-layout is just as long as what is in it: for the designer to change that (follows).
+  if (hand && !PLAIN.includes(seed)) for (const f of w.alive()) if (ROWS.includes(f.layoutMode) && f.type === "FRAME" && f.layoutWrap !== "WRAP") {
+    const grown = kids(f).filter((c) => c.layoutGrow === 1 && c.layoutPositioning !== "ABSOLUTE"), c = grown[0], tall = f.layoutMode === "VERTICAL", side = tall ? "layoutSizingVertical" : "layoutSizingHorizontal";
+    if (!c || grown.length > 1 || !(c.type === "TEXT" ? tall : ROWS.includes(c.layoutMode) && c.type === "FRAME")) continue;
+    c.layoutGrow = 0;
+    if (c.type === "TEXT") c.textAutoResize = "HEIGHT"; else c[side] = "HUG";
+    f[side] = "HUG"; f[side] = "FIXED";
+    c.layoutGrow = 1;
+  }
   // How long a frame that hugs is while a layer in it fills is as it once was: after an edit in it, that is anyone's guess.
   if (hand) for (const f of w.alive()) for (const [side, way] of [["layoutSizingHorizontal", "HORIZONTAL"], ["layoutSizingVertical", "VERTICAL"]] as const) {
-    const fill = kids(f).filter((c) => c[side] === "FILL");
-    if (f[side] === "HUG" && fill.length && (f.layoutMode === way || fill.length === kids(f).filter((c) => c.layoutPositioning !== "ABSOLUTE").length)) for (const c of fill) c[side] = "FIXED";
+    const how = f.layoutMode === way ? ["layoutGrow", 1, 0] as const : ["layoutAlign", "STRETCH", "INHERIT"] as const, group = (c: FakeNode): boolean => c.type === "GROUP" || c.type === "BOOLEAN_OPERATION";
+    const fill = kids(f).filter((c) => (group(c) ? c[how[0]] === how[1] : c[side] === "FILL"));
+    if (f[side] === "HUG" && fill.length && (f.layoutMode === way || fill.length === kids(f).filter((c) => c.layoutPositioning !== "ABSOLUTE").length)) for (const c of fill) if (group(c)) c[how[0]] = how[2]; else c[side] = "FIXED";
     const holds = f.constraints, axis = way === "HORIZONTAL" ? "horizontal" : "vertical"; // …and so is one that hugs and is stretched
     if (f[side] === "HUG" && isNode(holds) && (holds[axis] === "STRETCH" || holds[axis] === "SCALE")) f.constraints = { ...holds, [axis]: "MIN" };
   }
@@ -309,6 +318,7 @@ function designer(w: Scene, seed: number, ops: Op[], edits: Edit[][], some: read
   const filled = named.filter((n) => n.type !== "GROUP" && n.type !== "BOOLEAN_OPERATION");
   if (chance(0.5) && filled.length) ops.push({ op: "patch", nodeId: id(pick(filled)), set: { fills: [{ type: "solid", color: "#ff0000" }] } });
   const hugs = (n: FakeNode): boolean => { for (let p = parentOf(n); p && p.type !== "PAGE"; p = parentOf(p)) if (p.layoutSizingHorizontal === "HUG" || p.layoutSizingVertical === "HUG") return true; return false; };
+  const scaled = (n: FakeNode): boolean => { let top = n; for (let p = parentOf(n); p && (p.type === "GROUP" || p.type === "BOOLEAN_OPERATION"); p = parentOf(p)) top = p; return top !== n && (top.layoutGrow === 1 || top.layoutAlign === "STRETCH"); };
   const shaped: Array<readonly [string, string]> = [], sizedOnes = new Set<string>();
   const texts = new Map<string, string>();
   const one = (alone: boolean): Edit | null => { const e = any(alone); if (!e) return null; const n = layers.find((x) => id(x) === e.on); if (n?.type !== "TEXT" || e.part === "order" || e.part === "colour") return e; const had = texts.get(e.on); texts.set(e.on, had ?? e.part); return (had ?? e.part) === e.part ? e : null; };
@@ -321,6 +331,7 @@ function designer(w: Scene, seed: number, ops: Op[], edits: Edit[][], some: read
     // In a frame that hugs, where a layer is depends on what else they did.
     if ((kind === "place" || (kind === "size" && free(n))) && !alone && hugs(n)) return null;
     // …and where a layer they moved or sized ends once they size its frame too, on how large the batch had that then.
+    if (kind === "size" && scaled(n)) return null; // as large as they made it when the group was, whose other layers then are scaled by that
     if (kind === "place" || kind === "size") {
       if (shaped.some(([x, was]) => x !== on && ((kind === "size" && ` ${was} `.includes(` ${on} `)) || ((sizedOnes.has(x)) && ` ${there} `.includes(` ${x} `))))) return null;
       shaped.push([on, there]);
@@ -341,6 +352,19 @@ function designer(w: Scene, seed: number, ops: Op[], edits: Edit[][], some: read
     edits.splice(where, 0, list);
   }
   while (edits.length < ops.length) edits.push([]);
+  // One in three also has a text no longer follow its words, or a frame no longer hug, that fills its auto-layout: as large as before.
+  const third = random(seed + 32452843), follows = (n: FakeNode): readonly [string, string] | null => {
+    const p = parentOf(n);
+    if (!p || !ROWS.includes(p.layoutMode) || n.layoutPositioning === "ABSOLUTE" || (n.layoutSizingHorizontal !== "FILL" && n.layoutSizingVertical !== "FILL")) return null;
+    if (n.type === "TEXT") return n.textAutoResize === "HEIGHT" && n.layoutSizingVertical === "FILL" ? ["textAutoResize", "NONE"] : null;
+    return ["primaryAxisSizingMode", "counterAxisSizingMode"].map((k, i) => [k, (n.layoutMode === "VERTICAL") === (i === 0) ? n.layoutSizingVertical : n.layoutSizingHorizontal] as const).filter(([k, by]) => ROWS.includes(n.layoutMode) && n[k] === "AUTO" && by === "FILL").map(([k]) => [k, "FIXED"] as const)[0] ?? null;
+  };
+  const fit = PLAIN.includes(seed) ? [] : layers.filter((n) => follows(n) && !edits.flat().some((e) => e.on === id(n)));
+  if (fit.length && third.chance(2 / 3)) {
+    const n = third.pick(fit), set = follows(n) as readonly [string, string], some = edits.filter((_l, i) => (ops[i]?.set as Set_ | undefined)?.styles !== undefined && w.alive().some((x) => id(x) === ops[i]?.nodeId && x.name === "Wait"));
+    // Its size is another by then: Figma took it off itself, and it is not theirs.
+    third.pick(some).push({ on: id(n), part: "sizing", to: set, make: (x) => { if (follows(x)?.[0] !== set[0]) return false; x[set[0]] = set[1]; return true; } });
+  }
   // One in three puts a layer in another frame, or in a group: nothing else, or beside what they do to other layers.
   const other = random(seed + 15485863), inIt = (n: FakeNode, p: FakeNode): boolean => { for (let a: FakeNode | null = p; a; a = parentOf(a)) if (a === n) return true; return false; };
   if (!other.chance(1 / 3)) return;
@@ -453,6 +477,8 @@ async function run(seed: number, keep: readonly number[] | null = null, hand = f
     for (const x of w.alive()) for (let p: FakeNode | null = x; p; p = parentOf(p)) if (turned.has(id(p))) stopped.add(id(x));
     for (const one of [...stopped]) for (let p = nodeOf(w, one); p && (p = parentOf(p) ?? undefined) && (p.type === "GROUP" || p.type === "BOOLEAN_OPERATION");) stopped.add(id(p));
     off = off.filter((x) => !stopped.has(idIn(x)));
+    // One that fills, and that another edit of theirs made another size on the way, may say again that it hugs, as before the batch.
+    off = off.filter((x) => !/ (?:primary|counter)AxisSizingMode: "FIXED" -> "AUTO"$/.test(x) || did.some((e) => e.part === "sizing" && e.on === idIn(x)));
     // Where a layer the batch moved belongs among ones they reordered can be anyone's guess: the order is then said to be theirs.
     const named = off.flatMap((x) => { const p = / place: (\S+)@\d+ -> \1@/.exec(x)?.[1]; return p !== undefined && String(out.r.error).includes(`(${p}) keeps its layer order`) ? [p] : []; });
     if (named.length) guessed.add(seed);
@@ -491,6 +517,7 @@ function wrong({ r, off, within, did, afresh, theirs, ops }: Run): string[] {
   // …and what is said not to be back is not.
   for (const m of error.matchAll(/the ([a-z -]+) of '[^']*' \(([^)]*)\) could not (?:all )?be put back/g)) if (!off.some((x) => x.includes(" " + String(m[2]) + " "))) out.push("said not to be back, and is: " + m[0]);
   for (const m of error.matchAll(/'[^']*' \([^)]*\) keeps [^;]*changed since/g)) if (![...m[0].matchAll(/\(([^)]*)\)/g)].some((x) => theirs.has(String(x[1])))) out.push("called the designer's: " + m[0]);
+  for (const e of did) if (e.part === "place" && error.includes("(" + e.on + ") has its old position")) out.push("a drag undone: " + e.on);
   if (!afresh && FAILED.test(error)) for (const e of did) if (ops.some((o) => o.nodeId === e.on && (e.part === "home" ? moves(o) && !/GROUP|BOOLEAN/.test(String((e.to as string[])[1])) : touches(o, e.part))) && !error.split("; ").some((x) => x.includes(" keeps ") && x.includes("(" + e.on + ")"))) out.push(`not named: the ${e.part} of ${e.on}`);
   return out;
 }
@@ -505,7 +532,7 @@ const FOUND_HAND: readonly number[] = [9, 22, 37, 40, 57, 60, 75, 137, 143, 175,
 const PLAIN: readonly number[] = [...FOUND, ...FOUND_HAND];
 
 /** …and ones found with those shapes. */
-const ODD = [2000151, 2000248, 2000417, 2002937, 2005194, 2006789, 3000523, 3004269], ODD_HAND = [2300505, 2301249, 2302798, 3101222];
+const ODD = [2000151, 2000248, 2000417, 2002937, 2005194, 2006789, 3000523, 3004269, 6100400, 6101322], ODD_HAND = [2300505, 2301249, 2302798, 3101222];
 
 /** Every one of `seeds`, and what is wrong with it. */
 async function search(label: string, seeds: readonly number[], hand: boolean): Promise<void> {

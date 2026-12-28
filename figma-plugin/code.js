@@ -17348,13 +17348,13 @@
       if (!all) all = placed(spec).map((x) => k.moved(x.s));
       return only(all, (x) => x === as) !== null;
     };
-    const astray = olds.filter((n) => typeof n.home === "object" && !settled(n));
-    if (astray.length) {
-      const back = putHome(old, new Set(astray.map((n) => n.ref)));
+    const astray2 = olds.filter((n) => typeof n.home === "object" && !settled(n));
+    if (astray2.length) {
+      const back = putHome(old, new Set(astray2.map((n) => n.ref)));
       const nodes = /* @__PURE__ */ new Map();
       walk(back, (n) => nodes.set(n.ref, n));
       const at3 = whereIn(back, spec);
-      for (const n of astray) {
+      for (const n of astray2) {
         const path = at3.get(n.ref);
         if (path === void 0) continue;
         let edited = false;
@@ -22569,24 +22569,45 @@
     if (!fills.length) return [];
     if (n.type === "TEXT") {
       const v = n.textAutoResize;
-      return v === "NONE" ? [] : [{ k: "textAutoResize", v, side: fills[fills.length - 1] }];
+      const side2 = fills[fills.length - 1];
+      return v === "NONE" ? [] : [{ k: "textAutoResize", was: v, v, side: side2, after: v, at: n[side2] }];
     }
     const way = mode(n, "layoutMode");
     if (way !== "HORIZONTAL" && way !== "VERTICAL") return [];
     return fills.map((side2) => {
-      const k = way === "VERTICAL" === (side2 === "height") ? "primaryAxisSizingMode" : "counterAxisSizingMode";
-      return { k, v: mode(n, k), side: side2 };
+      const k = way === "VERTICAL" === (side2 === "height") ? "primaryAxisSizingMode" : "counterAxisSizingMode", v = mode(n, k);
+      return { k, was: v, v, side: side2, after: v, at: "width" in n ? n[side2] : 0 };
     }).filter((o) => o.v === "AUTO");
   }
   var lies = (n) => {
     const m = "relativeTransform" in n ? n.relativeTransform : null;
     return [...m ? [...m[0], ...m[1]] : [n.x, n.y], n.width, n.height];
   };
-  var lie = (i) => i.layers.every(([n, was]) => {
-    if (removedWith(n)) return true;
-    const now = lies(n);
-    return was.every((v, j) => Math.abs(v - now[j]) < 0.01);
-  });
+  var astray = (i) => i.layers.filter(([n, was]) => {
+    if (removedWith(n)) return false;
+    const now = lies(n), held2 = "constraints" in n ? n.constraints : null, turn = was.length > 4;
+    return was.some((v, j) => {
+      if (Math.abs(v - now[j]) < 0.01) return false;
+      if (turn && j < 6 && j !== 2 && j !== 5) return true;
+      const by = held2 && (turn ? j === 2 || j === 6 : j === 0 || j === 2) ? held2.horizontal : held2 && held2.vertical;
+      return by === "STRETCH" || by === "SCALE";
+    });
+  }).map(([n]) => n);
+  async function asMain(n) {
+    const m = await nodeById(n.id.slice(n.id.lastIndexOf(";") + 1)).catch(() => null);
+    if (!m || removedWith(n) || m === n || !("constraints" in m) || !("constraints" in n)) return false;
+    const p = n.parent, q = m.parent, a = lies(n), b = lies(m);
+    if (!p || !q || !("width" in p) || !("width" in q) || a.length !== b.length || a.length < 5) return false;
+    if ([0, 1, 3, 4].some((j) => Math.abs(a[j] - b[j]) > 0.01)) return false;
+    return [["horizontal", "width", 2, 6], ["vertical", "height", 5, 7]].every(([axis, side2, x, w]) => {
+      const by = m.constraints[axis], at3 = b[x], size2 = b[w], to = p[side2] - q[side2], s = p[side2] / q[side2];
+      return by === "STRETCH" ? Math.abs(a[x] - at3) < 0.01 && Math.abs(a[w] - size2 - to) < 0.01 : by !== "SCALE" || Math.abs(a[x] - at3 * s) < 0.01 && Math.abs(a[w] - size2 * s) < 0.01;
+    });
+  }
+  async function amiss(i) {
+    for (const n of astray(i)) if (!await asMain(n)) return true;
+    return false;
+  }
   function insideOf(p, out = []) {
     const all = "children" in p && p.type !== "DOCUMENT" && p.type !== "PAGE" ? p.children : [], flow = flexes(p);
     for (const c of all) {
@@ -22659,6 +22680,13 @@
     const top = placed2(n);
     return top !== n && inFlow(top) && groupFills(top);
   };
+  var fillsAlong = (g, side2) => !!g.parent && (mode(g.parent, "layoutMode") === "VERTICAL" === (side2 === "height") ? mode(g, "layoutGrow") === 1 : mode(g, "layoutAlign") === "STRETCH");
+  function unscaled(was, now, k) {
+    const side2 = k === "x" || k === "width" ? "width" : "height", a = was.at[k], b = now.at[k];
+    const own4 = now.size[side2] / was.size[side2], other = was.from && now.from && was.from.n === now.from.n ? now.from.size[side2] / was.from.size[side2] : null;
+    if (k === side2) return other === null ? 0 : Math.abs(now.size[k] - was.size[k] * other);
+    return a === null || b === null ? Infinity : Math.min(...[own4, other === null ? own4 : other].map((s) => Math.abs(b - a * s)));
+  }
   function beside2(n, last4 = null, parent = n.parent) {
     let grouped2 = false;
     if (parent) {
@@ -22797,10 +22825,10 @@
     const g = growth(n, b.auto === "HEIGHT" ? 0 : size2.width - b.size.width, size2.height - b.size.height, b.turn), { x, y } = b.at;
     return near6(g.x, 0) && near6(g.y, 0) ? b : { ...b, size: size2, at: { ...b.at, x: x === null ? null : x + g.x, y: y === null ? null : y + g.y } };
   }
-  function basisOf(n, known) {
+  function basisOf(n, known, auto = mode(n, "textAutoResize")) {
     const p = n.parent, tall = mode(n, "layoutSizingVertical") === "FILL", fills = tall || mode(n, "layoutSizingHorizontal") === "FILL";
     const around2 = fills && p ? laysOut(p, known) + ("width" in p ? [p.width, p.height].map(fine2).join() : "") : "";
-    if (n.type === "TEXT") return around2 + "\n" + canonical3([!tall && n.textAutoResize === "HEIGHT" ? fine2(n.width) : null, tall ? null : n.textAutoResize, n.characters, n.fontSize, n.fontName, n.lineHeight, n.letterSpacing]);
+    if (n.type === "TEXT") return around2 + "\n" + canonical3([!tall && auto === "HEIGHT" ? fine2(n.width) : null, tall ? null : auto, n.characters, n.fontSize, n.fontName, n.lineHeight, n.letterSpacing]);
     return around2 + (mode(n, "layoutWrap") === "WRAP" ? fine2(n.width) : "") + "\n" + laysOut(n, known);
   }
   function laysOut(f, known) {
@@ -23043,7 +23071,15 @@
       this.ordering = [];
       /** The layers whose size Figma gives. */
       this.given = /* @__PURE__ */ new Map();
+      /** …of the running op, those that say they follow what is in them */
+      this.saying = [];
       this.insides = /* @__PURE__ */ new Map();
+      /** Instances that could not be sized again as they were (reworked). */
+      this.stuck = /* @__PURE__ */ new Map();
+      /** Groups that fill in which the designer changed something once the batch had begun. */
+      this.touched = /* @__PURE__ */ new Set();
+      /** How the layers in a group read before the reading under way. */
+      this.earlier = /* @__PURE__ */ new Map();
       /** What the designer did, seen in the reading under way. */
       this.edits = [];
       /** The layers an op changes itself. */
@@ -23199,9 +23235,16 @@
       });
       this.fold();
       const known = /* @__PURE__ */ new Map();
+      this.saying = [.../* @__PURE__ */ new Set([...f.filling, ...f.found])].flatMap((n) => {
+        const g = this.given.get(n);
+        return g && g.own.length ? [[n, g]] : [];
+      });
+      this.says(this.saying, true);
       for (const n of /* @__PURE__ */ new Set([...f.filling, ...this.op.filter((h) => h.after.at.width === null || h.after.at.height === null).map((h) => h.n)])) if (!this.given.has(n) && outermost(n) === n) this.guard(n, () => {
         const h = this.held.get(n), fills = ["width", "height"].filter((k) => (h ? h.was.modes[sizingField(k)] : mode(n, sizingField(k))) === "FILL");
-        this.given.set(n, { size: h ? h.was.size : { width: n.width, height: n.height }, basis: basisOf(n, known), parent: n.parent, fills, own: ownOf(n, fills) });
+        const g = { size: h ? h.was.size : { width: n.width, height: n.height }, basis: basisOf(n, known), parent: n.parent, fills, own: ownOf(n, fills) };
+        this.given.set(n, g);
+        if (g.own.length) this.saying.push([n, g]);
       });
       for (const n of /* @__PURE__ */ new Set([...f.found, ...f.filling])) if (n.type === "INSTANCE" && !this.insides.has(n) && outermost(n) === n) this.guard(n, () => {
         const h = this.held.get(n);
@@ -23244,6 +23287,8 @@
       together(() => {
         for (const h of this.op) this.look(h, "op");
       });
+      this.says(this.saying, false);
+      this.saying = [];
       this.begun = false;
       for (const n of this.laying) {
         const l = this.layouts.get(n);
@@ -23300,19 +23345,41 @@
     /** The op's layers read again, before or after a change of `on` or an await. */
     read(on, across) {
       if (across === "change" || this.setting) this.begun = true;
-      let list = this.op;
+      let list = this.op, saying = this.saying;
       if (this.reads < FULL_READS) this.reads++;
       else {
         const h = this.held.get(on);
         list = h ? [h] : [];
+        saying = saying.filter(([n]) => n === on);
       }
+      this.says(saying, across === "await");
       together(() => {
         for (const h of list) this.look(h, across);
       });
       this.fold();
     }
+    /** What layers that fill say of themselves, read again. Figma takes it off only with another size: else, across an await, they did. */
+    says(list, hand) {
+      for (const [n, g] of list) if (g.own.length && !removedWith(n)) this.guard(n, () => {
+        for (const o of g.own) {
+          const v = getF7(n, o.k), at3 = n[o.side];
+          if (hand && v !== o.after && near6(at3, o.at)) {
+            o.v = v;
+            o.theirs = true;
+            const l = this.layouts.get(n), i = l ? l.keys.indexOf(o.k) : -1;
+            if (l && i >= 0) {
+              l.base[i] = v;
+              l.theirs.add(o.k);
+            }
+          }
+          o.after = v;
+          o.at = at3;
+        }
+      });
+    }
     look(h, across) {
       if (!removedWith(h.n)) this.guard(h.n, () => {
+        if (h.after.from) this.earlier.set(h.n, h.after);
         this.across(h, readBox(h.n, h.after), across);
       });
     }
@@ -23364,8 +23431,13 @@
           continue;
         }
         if (hand && !elsewhere && (this.ran || this.begun) && scales(h.n)) {
-          h.unsure.add(k);
-          continue;
+          const top = placed2(h.n), by2 = fillsAlong(top, side2) ? unscaled(h.after, now, k) : Infinity;
+          const uneven = by2 >= 0.6 && by2 < Infinity && (!near6(now.size[side2], h.after.size[side2]) || !!now.from && !!h.after.from && !near6(now.from.size[side2], h.after.from.size[side2])) && leavesOf(top).some((n) => n.type === "TEXT" && (n.textAutoResize === "WIDTH_AND_HEIGHT" || n.textAutoResize === "HEIGHT"));
+          if (by2 < 0.6 || uneven || !theirs && this.op.indexOf(h) >= 0) {
+            (by2 < 0.01 ? h.moved : h.unsure).add(k);
+            continue;
+          }
+          this.touched.add(top);
         }
         if (hand) {
           keys2.push(k);
@@ -23377,16 +23449,32 @@
       }
       const was = h.after.size, given = hand && !elsewhere && !refit && !led && (theirs || h.n.type === "TEXT" && keys2.length > 0) && !sameSize(now.size, was);
       for (const k of keys2) h.theirs.add(k);
+      if (given && theirs && h.n.type === "TEXT" && scales(h.n)) this.touched.add(placed2(h.n));
       if (refit) h.refitted = true;
       const fresh = theirs && !still && !strayed && !this.following.has(h.n) && KEYS.every((k) => sameBox(h.after, h.base, k)) && sameSize(was, h.base.size) && h.after.auto === h.base.auto && h.after.parent === h.base.parent && h.after.frame === h.base.frame;
       if (keys2.length || refit || given || fresh || elsewhere || led) this.edits.push({ h, now, then: h.after, keys: keys2, elsewhere, whole: fresh, refit, led, from: given ? was : null, moved: !!room && !!now.room && !sameSize(room, now.room) });
       h.after = now;
       h.at = this.ran;
     }
+    /** Whether `h`, in a group, is along `k` where it was beside another layer of it, or in the frame: what it is measured from was moved. */
+    stayed(h, k) {
+      const was = this.earlier.get(h.n), now = h.after, side2 = k === "x" ? "width" : "height";
+      if (!was || !now.from) return false;
+      const top = placed2(h.n), fills = fillsAlong(top, side2), by = fills ? now.size[side2] / was.size[side2] : 1;
+      return near6(now[k], was[k]) || leavesOf(top, h.n).some((n) => {
+        const m = this.held.get(n), had = this.earlier.get(n);
+        return !!m && !!had && Math.abs(m.after[k] - now[k] - (had[k] - was[k]) * by) < (fills ? 0.6 : 0.01);
+      });
+    }
     /** The designer's edits just seen are part of what their layers go back to. The outer layers first: a place is kept with the
      *  size its frame goes back to, as it is there that it is to be the same. */
     fold() {
-      if (!this.edits.length) return;
+      if (!this.edits.length) {
+        this.earlier.clear();
+        return;
+      }
+      for (const { h, keys: keys2, elsewhere } of this.edits) for (const k of keys2) if ((k === "x" || k === "y") && (elsewhere || !this.stayed(h, k))) (h.dragged || (h.dragged = /* @__PURE__ */ new Set())).add(k);
+      this.earlier.clear();
       const edits = this.edits.map((e) => [depth(e.h.n), e]).sort((a, b) => a[0] - b[0]);
       this.edits = [];
       for (const [, { h, now, then, keys: keys2, elsewhere, whole: whole3, refit, led, from, moved }] of edits) {
@@ -23422,9 +23510,10 @@
             continue;
           }
           if (away && (k === "x" || k === "y")) continue;
-          b.at[k] = now.at[k];
+          const side2 = k === "x" || k === "width" ? "width" : "height", at3 = now.at[k], own4 = then.size[side2], by = !elsewhere && at3 !== null && scales(h.n) && fillsAlong(placed2(h.n), side2) ? h.base.size[side2] / (keys2.indexOf(side2) >= 0 ? own4 : now.size[side2]) : 1;
+          b.at[k] = at3 === null ? null : at3 * by;
           if (k !== "width" && k !== "height") continue;
-          b.size[k] = now.size[k];
+          b.size[k] = now.size[k] * by;
           b.modes[sizingField(k)] = now.modes[sizingField(k)];
         }
         if (refit) b.auto = now.auto;
@@ -23499,6 +23588,7 @@
         for (const k of g.fills) if (at3[k] !== null) at3[k] = g.size[k];
         this.held.set(n, { ...blank(n, now, { ...now, at: at3 }, this.ran), dropped: true });
       });
+      this.says([...this.given], true);
       for (const [n, l] of this.layouts) if (inDocument(n)) this.guard(n, () => {
         this.byHand(n, l);
       });
@@ -23514,8 +23604,8 @@
      *  cannot be told, it goes back as everywhere else, and is said (putBack). */
     owns(on, key) {
       if (key === "textAutoResize") {
-        const h2 = this.held.get(on);
-        return !!h2 && !h2.refitted;
+        const h2 = this.held.get(on), g = this.given.get(on);
+        return !!h2 && !h2.refitted && !(g && g.own.some((o) => o.theirs));
       }
       if (key === "layoutGrow" || key === "layoutAlign") {
         const h2 = this.held.get(on), l = this.layouts.get(on);
@@ -23585,7 +23675,7 @@
     unsaid(n, g, pass) {
       if (!g.own.length || !inDocument(n) || n.parent !== g.parent) return [];
       const h = this.held.get(n), l = this.layouts.get(n), said2 = pass.kept.get(n);
-      return g.own.filter((o) => getF7(n, o.k) !== o.v && near6(n[o.side], g.size[o.side]) && mode(n, sizingField(o.side)) === "FILL" && !(said2 && said2.has(o.k)) && !(l && l.theirs.has(o.k)) && !(h && (o.k === "textAutoResize" ? h.refitted : h.theirs.has(o.side))));
+      return g.own.filter((o) => getF7(n, o.k) !== o.v && near6(n[o.side], g.size[o.side]) && mode(n, sizingField(o.side)) === "FILL" && !(said2 && said2.has(o.k)) && (o.theirs || !(l && l.theirs.has(o.k)) && !(h && (o.k === "textAutoResize" ? h.refitted : h.theirs.has(o.side)))));
     }
     /** …says it again, and still fills. */
     resaid(pass) {
@@ -23608,21 +23698,35 @@
     async reworked(allowed2) {
       let any = false;
       for (const [n, i] of this.insides) {
-        if (i.tries > 1 || !inDocument(n) || lie(i) || boundId(n, "width") || boundId(n, "height")) continue;
-        const main = i.tries ? await n.getMainComponentAsync() : null;
+        if (i.tries > 1 || !inDocument(n) || boundId(n, "width") || boundId(n, "height") || !this.stuck.has(n) && !await amiss(i)) continue;
+        const main = i.tries ? await n.getMainComponentAsync().catch(() => null) : null;
         if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
         if (!inDocument(n)) continue;
-        const { width, height } = n, modes = ["width", "height"].map((k) => [sizingField(k), mode(n, sizingField(k))]);
+        const to = this.stuck.get(n) || { width: n.width, height: n.height, modes: ["width", "height"].map((k) => [sizingField(k), mode(n, sizingField(k))]) }, { width, height, modes } = to;
         any = true;
         i.tries++;
         try {
           n.resize(...main && (main.width !== width || main.height !== height) ? [main.width, main.height] : [width + 1, height + 1]);
           n.resize(width, height);
-          for (const [k, v] of modes) if ((v === "FILL" || v === "HUG") && getF7(n, k) !== v) Reflect.set(n, k, v);
         } catch {
         }
+        for (const [k, v] of modes) try {
+          if ((v === "FILL" || v === "HUG") && getF7(n, k) !== v) Reflect.set(n, k, v);
+        } catch {
+        }
+        if (!sameSize(n, to) || modes.some(([k, v]) => getF7(n, k) !== v)) this.stuck.set(n, to);
+        else this.stuck.delete(n);
       }
       return any;
+    }
+    /** Where the designer changed a group that fills, Figma scales its layers once more as it fills again: they are to be as that has them. */
+    settled(here) {
+      for (const h of here) if (this.touched.has(placed2(h.n))) {
+        for (const [k, side2] of [["x", "width"], ["y", "height"]]) if (fillsAlong(placed2(h.n), side2)) {
+          const now = readBox(h.n, h.base), b = h.base;
+          h.base = { ...b, at: { ...b.at, [k]: now.at[k], [side2]: now.at[side2] }, size: { ...b.size, [side2]: now.size[side2] } };
+        }
+      }
     }
     /** Once every change of the batch is back: the layers it moved go back too. Returns what stays as the designer has it, and
      *  what could not be put back. */
@@ -23641,6 +23745,8 @@
           if ((k === "x" || k === "y") && (a === null || b === null || (now.from && now.from.n) !== (to.from && to.from.n))) return false;
           if (to.at !== h.base.at && a !== null && b !== null && Math.abs(a - b) <= 1) return false;
           const wide = k === "x" || k === "width";
+          const side2 = wide ? "width" : "height", frame = now.frame;
+          if (scales(h.n) && fillsAlong(placed2(h.n), side2) && (this.sized(frame, side2) || room && had && !near6(room[side2], had[side2]) && layersOf3(frame).some((c) => this.sized(c, side2)))) return false;
           return !(!now.from && !inFlow(placed2(h.n)) && pulled(h.n, wide ? "horizontal" : "vertical") && room && had && !near6(wide ? room.width : room.height, wide ? had.width : had.height));
         });
       };
@@ -23676,6 +23782,7 @@
         } catch {
         }
         loose2.clear();
+        this.settled(here);
         return any;
       };
       for (let round2 = 0; round2 < 6; round2++) {
@@ -23720,6 +23827,8 @@
           failed.set(h, errMsg(e));
         }
       }
+      const wry = [];
+      for (const [n, i] of this.insides) if (inDocument(n) && sameSize(n, i.size) && await amiss(i)) wry.push(n);
       const label11 = (n) => "'" + ("name" in n ? n.name : "") + "' (" + n.id + ")";
       for (const [n, l] of this.layouts) {
         const words3 = this.unlaid(n, l, pass).map((k) => PLACE_WORDS[k] || (PLACED.indexOf(k) >= 0 ? "place in the auto-layout" : "auto-layout")).filter((x, i, all) => all.indexOf(x) === i);
@@ -23734,10 +23843,11 @@
         if (words3.length && basisOf(n, known) === was.basis) lost.push("the " + words3.join(" and ") + " of " + label11(n) + " could not be put back");
       }
       for (const [n, g] of this.given) {
-        const words3 = this.unsaid(n, g, pass).map((o) => o.k === "textAutoResize" ? "resizing" : "auto-layout").filter((x, i, all) => all.indexOf(x) === i);
+        const words3 = this.unsaid(n, g, pass).filter((o) => basisOf(n, known, o.k === "textAutoResize" ? o.was : void 0) === g.basis).map((o) => o.k === "textAutoResize" ? "resizing" : "auto-layout").filter((x, i, all) => all.indexOf(x) === i);
         if (words3.length) lost.push("the " + words3.join(" and ") + " of " + label11(n) + " could not be put back");
       }
-      for (const [n, i] of this.insides) if (inDocument(n) && sameSize(n, i.size) && !lie(i)) lost.push("the layers in " + label11(n) + " could not all be put back in their place");
+      for (const n of wry) if (inDocument(n)) lost.push("the layers in " + label11(n) + " could not all be put back in their place");
+      for (const [n, was] of this.stuck) if (inDocument(n) && !lost.some((x) => x.indexOf(label11(n)) >= 0) && !here.some((h) => h.n === n && off(h).length)) lost.push("the size of " + label11(n) + " could not be put back" + (sameSize(n, was) ? ": it no longer fills or hugs" : ""));
       const theirs = /* @__PURE__ */ new Map();
       together(() => {
         for (const h of here) {
@@ -23745,13 +23855,17 @@
           const said2 = pass.kept.get(h.n), words3 = wordsOf3(off(h).filter((k) => !(said2 && said2.has(k))));
           if (words3.length) lost.push("the " + words3.join(" and ") + " of " + label11(h.n) + " could not be put back" + (why !== void 0 ? " (" + why + ")" : ""));
           const now = readBox(h.n, h.was);
-          const away = h.base.parent !== h.was.parent && (h.moved.size > 0 || this.own.has(h.n)), own4 = wordsOf3(KEYS.filter((k) => h.theirs.has(k) && (h.moved.has(k) || this.own.has(h.n)) && !(said2 && said2.has(k)) && !sameBox(now, h.was, k)));
+          const away = h.base.parent !== h.was.parent && (h.moved.size > 0 || this.own.has(h.n)), spot = (k) => k === "x" || k === "y", own4 = wordsOf3(KEYS.filter((k) => h.theirs.has(k) && (!spot(k) || !!h.dragged && h.dragged.has(k)) && (h.moved.has(k) || spot(k) && (h.moved.has("x") || h.moved.has("y")) || this.own.has(h.n)) && !(said2 && said2.has(k)) && !sameBox(now, h.was, k)));
           theirs.set(h.n, away ? [...said2 && said2.has("place") ? [] : ["place"], ...own4.filter((w) => w !== "position")] : own4);
         }
       });
       for (const [n, l] of this.looks) if (l.theirs.length && inDocument(n)) {
         const said2 = pass.kept.get(n), words3 = l.theirs.filter((k) => !(said2 && ["", "text:"].some((x) => said2.has(x + k) && !said2.has(x + unsaid(k)))) && !same2(meaning(getF7(n, k)), l.was.get(k)));
         theirs.set(n, words3.map((k) => k === "characters" ? "text " + quoted2(getF7(n, k)) : LOOKS[k]).concat(theirs.get(n) || []));
+      }
+      for (const [n, g] of this.given) if (inDocument(n)) for (const o of g.own) {
+        const said2 = pass.kept.get(n), now = getF7(n, o.k), had = theirs.get(n) || [], word = o.k === "textAutoResize" ? "resizing" : "auto-layout";
+        if (o.theirs && now === o.v && now !== o.was && !(said2 && said2.has(o.k)) && had.indexOf(word) < 0) theirs.set(n, [...had, word]);
       }
       for (const [n, words3] of theirs) if (words3.length) kept.push(keptSentence(label11(n), words3));
       for (const [h, words3] of doubt) if (!failed.has(h)) lost.push(label11(h.n) + " has its old " + words3.join(" and ") + " again; if that was changed by hand while the batch ran, it is undone too, as it could not be told from the batch's own change");

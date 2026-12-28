@@ -982,5 +982,60 @@ export const cases: Case[] = [{
       return failed(w, [{ op: "move", nodeId: id(ks[2] as FakeNode), parentId: id(row) }]);
     }]);
     await allBack("fields Figma sets beside the ones an op sets", runs);
+
+    // What the designer changes among them while the batch waits (its last op but one) stays, is named, and nothing else is.
+    const waits = (w: Scene, edit: () => void): Op => { const t = text(w, w.screen, { x: 200, y: 300 }, "Wait"); w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; edit(); }; return patch(t, { styles: { text: "Heading/H1" } }); };
+    const names = (r: WriteResult): string => String(r.error).replace(/^in Figma: cannot set cornerRadius to 13(; )?/, "");
+    const filled = async (): Promise<{ w: Scene; t: FakeNode; column: FakeNode }> => {
+      const w = await scene(), t = text(w, w.screen, { size: [80, 20] }), column = w.layer("FRAME", "Column", { layoutMode: "VERTICAL", itemSpacing: 5 }, w.screen, [w.layer("FRAME", "Box", { size: [44, 104] }), t]);
+      fixed(column, 163, 109 + Number(t.height)); t.layoutGrow = 1;
+      return { w, t, column };
+    };
+    {
+      const { w, t, column } = await filled(), r = await w.api.applyWrites([waits(w, () => { t.textAutoResize = "NONE"; }), patch(column, { box: { h: 200 } }), w.bad] as WriteOp[]);
+      ok(`[PUTBACK] a filling text they made a fixed size, before its column was sized, stays so and is named (${JSON.stringify([names(r), t.textAutoResize, t.height])})`, names(r) === `'Title' (${id(t)}) keeps its resizing, changed since` && t.textAutoResize === "NONE" && t.height === 20);
+    }
+    {
+      const { w, t, column } = await filled(), r = await w.api.applyWrites([patch(column, { box: { h: 200 } }), waits(w, () => { t.characters = FOUR; }), w.bad] as WriteOp[]);
+      ok(`[PUTBACK] words typed in a filling text while its column was larger: nothing is said not to be back (${JSON.stringify([names(r), t.characters, column.height])})`, names(r) === "" && t.characters === FOUR && column.height === 129);
+    }
+    for (const along of [true, false]) {
+      const w = await scene(), box = (n: string, width = 100): FakeNode => w.layer("FRAME", n, { size: [width, 50] }), wide = box("Wide", 300);
+      const sub = w.layer("FRAME", "Sub", { layoutMode: "HORIZONTAL" }, null, [box("A"), box("B")]), row = w.layer("FRAME", "Row", { layoutMode: along ? "HORIZONTAL" : "VERTICAL", itemSpacing: 4 }, w.screen, [box("First", 200), sub]);
+      if (along) sub.layoutGrow = 1; else sub.layoutAlign = "STRETCH";
+      const r = await w.api.applyWrites([waits(w, () => { sub.primaryAxisSizingMode = "FIXED"; }), { op: "move", nodeId: id(wide), parentId: id(row) }, w.bad] as WriteOp[]);
+      ok(`[PUTBACK] a row that ${along ? "grows" : "stretches"}, no longer hugging by hand before a layer came beside it, stays so and is named (${JSON.stringify([names(r), sub.primaryAxisSizingMode, sub.width])})`, names(r) === `'Sub' (${id(sub)}) keeps its auto-layout, changed since` && sub.primaryAxisSizingMode === "FIXED" && sub.width === 200);
+    }
+    const bad: string[] = [];
+    for (const type of ["GROUP", "BOOLEAN_OPERATION"] as const) for (const [dx, dy] of [[2, 0], [11, 0], [60, 0], [0, 7]] as const) {
+      const w = await scene(), ks = [0, 1, 2].map((j) => w.layer("VECTOR", "b" + j, { size: [30, 30], x: j * 30, y: j * 20 })), g = w.layer(type, "G", {}, null, ks), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL", itemSpacing: 5 }, w.screen, [g]);
+      fixed(row, 400, 217); g.layoutAlign = "STRETCH";
+      const at = (): number[] => ks.flatMap((n) => [n.x, n.y, n.width, n.height] as number[]), was = at(), b = ks[1] as FakeNode;
+      const r = await w.api.applyWrites([patch(row, { box: { h: 250 } }), waits(w, () => { b.x = Number(b.x) + dx; b.y = Number(b.y) + dy; }), w.bad] as WriteOp[]), now = at();
+      // Down, it goes as far as it does in the row as high as it was.
+      const back = was.every((v, i) => Math.abs((now[i] ?? NaN) - v - (i === 4 ? dx : i === 5 ? (dy * 217) / 250 : 0)) < 0.01);
+      if (!back || names(r) !== `'b1' (${id(b)}) keeps its position, changed since`) bad.push(JSON.stringify([type, dx, dy, names(r), was, now]));
+    }
+    ok(`[PUTBACK] a layer dragged in a stretched group whose row the batch had sized: there, the others where they were, and only it is named${bad.length ? " — " + bad.slice(0, 3).join("\n      ") : ""}`, bad.length === 0);
+    for (const what of ["words typed in it", "a layer moved in its component"]) {
+      const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), i = instance(w, f), typed = what === "words typed in it";
+      const main = w.raw(i).mainComponent as FakeNode, mark = kids(i)[0] as FakeNode, own = text(w, w.screen, { x: 5, y: 5, constraints: { horizontal: "STRETCH", vertical: "MIN" } });
+      if (typed) w.inInstance(own, i, main); else { const m = w.layer("FRAME", "Mark", { size: [30, 20], x: 60, y: 5, constraints: { horizontal: "STRETCH", vertical: "MIN" } }, main); w.raw(m).id = id(mark).replace(/^.*;/, ""); w.scene.nodes[id(m)] = m; }
+      fixed(f, 300, 100); i.layoutSizingHorizontal = "FILL";
+      let sized = 0;
+      const raw = w.raw(i), resize = raw.resize as (w: number, h: number) => void;
+      raw.resize = (a: number, b: number) => { sized++; resize(a, b); };
+      const r = await w.api.applyWrites([patch(f, { box: { w: 250 } }), waits(w, () => { if (typed) own.characters = FOUR + FOUR + FOUR + FOUR + FOUR; else for (const n of [mark, kids(main)[0] as FakeNode]) { w.raw(n).x = 40; if (Array.isArray(w.raw(n).relativeTransform)) w.raw(n).relativeTransform = [[1, 0, 40], [0, 1, 5]]; } }), w.bad] as WriteOp[]);
+      ok(`[PUTBACK] an instance whose row the batch had sized, ${what} meanwhile: not said, and it is not sized for it (${JSON.stringify([names(r), sized, i.width])})`, names(r) === "" && sized === 0 && i.width === 300);
+    }
+    for (const times of [1, 9]) {
+      const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), i = instance(w, f);
+      fixed(f, 300, 100); i.layoutSizingHorizontal = "FILL";
+      const raw = w.raw(i), resize = raw.resize as (w: number, h: number) => void;
+      let left = times, first = true;
+      raw.resize = (a: number, b: number) => { if (!first && left > 0) { left--; throw new Error("no"); } first = false; resize(a, b); };
+      const r = await w.api.applyWrites([patch(f, { box: { w: 5 } }), w.bad] as WriteOp[]), back = i.width === 300 && i.height === 50 && i.layoutSizingHorizontal === "FILL";
+      ok(`[PUTBACK] an instance Figma does not size back ${times === 1 ? "at once is sized once more" : "is named"} (${JSON.stringify([names(r), i.width, i.height, i.layoutSizingHorizontal])})`, times === 1 ? back && names(r) === "" : !back && names(r).includes(`the size of 'Item' (${id(i)}) could not be put back`));
+    }
   },
 }];

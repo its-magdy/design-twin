@@ -77,7 +77,7 @@ list of merged PRs.
   was gone after its last layer was moved out, and changes made by hand inside an instance were lost when its variant
   was switched. A preview that is put back does the same. A layer the batch itself moved is no longer taken for one
   you moved, and one you move while the batch waits keeps its place and is named. The same for
-  a size, a fill or words you change between two of its changes to that layer, and a size that only follows from your edit
+  a size, a fill, words or a resizing mode you change between two of its changes to that layer, and a size that only follows from your edit
   (a row that hugs the text you typed in) is no longer reported as one that could not be put back. A layer you put in another frame or a group stays there
   and is named, with the size it had before the batch. If you reorder layers the batch had moved some of, your order stays and is
   named. What Figma lets no plugin put back
