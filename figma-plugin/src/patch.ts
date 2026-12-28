@@ -795,6 +795,9 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
     for (const k of limits) addField(w, n, k, labelOf(k));
     sizeStep = () => {
       for (const k of limits) putField(w, n, k);
+      // How a text's box follows its words first: under the batch's own mode the size would follow them again. The resize
+      // keeps the mode it finds (kept.ts resizeTo), and it is set once more below, as an axis's sizing can change it.
+      if (auto) putField(w, n, "textAutoResize");
       resizeTo(n, sizeTo(w, n));
       const inFlex = isFlex(t.node.parent);
       putSizing(w, n, (v) => {

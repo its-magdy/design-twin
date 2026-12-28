@@ -12446,6 +12446,7 @@
       for (const k of limits) addField(w, n, k, labelOf(k));
       sizeStep = () => {
         for (const k of limits) putField(w, n, k);
+        if (auto) putField(w, n, "textAutoResize");
         resizeTo(n, sizeTo(w, n));
         const inFlex = isFlex2(t.node.parent);
         putSizing(w, n, (v) => {
@@ -22475,7 +22476,14 @@
     }
     return out;
   }
-  function beside2(n) {
+  function beside2(n, parent = n.parent) {
+    let grouped2 = false;
+    for (let p = parent; p; p = p.parent) {
+      const type = p.type;
+      if (type === "INSTANCE") return "flow";
+      if (p === parent) grouped2 = isGroup(p);
+    }
+    if (!grouped2) return parent && flexes(parent) && !("layoutPositioning" in n && n.layoutPositioning === "ABSOLUTE") ? "flow" : null;
     const top = placed2(n);
     if (!inFlow(top)) return null;
     for (let a = n; a !== top; a = a.parent) {
@@ -22485,21 +22493,25 @@
     return "flow";
   }
   function readBox(n) {
-    const from = beside2(n);
+    const parent = n.parent;
+    const from = beside2(n, parent);
     const auto = n.type === "TEXT" ? n.textAutoResize : void 0;
-    const size2 = (k) => {
-      const m = mode(n, sizingField(k));
-      return m === "FILL" || m === "HUG" || auto === "WIDTH_AND_HEIGHT" || auto === "HEIGHT" && k === "height" || boundId(n, k) !== null ? null : n[k];
+    const width = n.width, height = n.height;
+    const modes = { layoutSizingHorizontal: mode(n, "layoutSizingHorizontal"), layoutSizingVertical: mode(n, "layoutSizingVertical") };
+    const bound = "boundVariables" in n ? n.boundVariables : void 0;
+    const size2 = (k, v) => {
+      const m = modes[sizingField(k)];
+      return m === "FILL" || m === "HUG" || auto === "WIDTH_AND_HEIGHT" || auto === "HEIGHT" && k === "height" || typeof bound === "object" && bound !== null && getF7(bound, k) ? null : v;
     };
     const spot = (k) => from === "flow" ? null : from ? n[k] - from[k] : n[k];
-    let holder2 = n.parent;
+    let holder2 = parent;
     while (holder2 && isGroup(holder2)) holder2 = holder2.parent;
     return {
-      at: { x: spot("x"), y: spot("y"), width: size2("width"), height: size2("height") },
-      size: { width: n.width, height: n.height },
-      modes: { layoutSizingHorizontal: mode(n, "layoutSizingHorizontal"), layoutSizingVertical: mode(n, "layoutSizingVertical") },
+      at: { x: spot("x"), y: spot("y"), width: size2("width", width), height: size2("height", height) },
+      size: { width, height },
+      modes,
       auto,
-      parent: n.parent,
+      parent,
       room: holder2 && "width" in holder2 ? { width: holder2.width, height: holder2.height } : null,
       from: from && from !== "flow" ? { n: from, size: { width: from.width, height: from.height } } : null
     };
@@ -22557,6 +22569,7 @@
       return is(to) || to < b && (b <= 1 || b === least) || to > b && b === most;
     }
     if ((was.from && was.from.n) !== (now.from && now.from.n)) return false;
+    if (drifts(n) && Math.abs(b - a) < 1) return true;
     const pull = held2 === "MAX" ? by : held2 === "CENTER" ? by / 2 : held2 === "SCALE" ? scaled : 0;
     const others = was.from && now.from ? shifts(was.from.n, was.from.size, now.from.size, k) : [0];
     return shifts(n, was.size, now.size, k).some((own4) => others.some((other) => is(a + pull + own4 - other)));
@@ -22767,6 +22780,8 @@
       this.reads = 0;
       /** The instances that follow a component an op changed. */
       this.following = /* @__PURE__ */ new Set();
+      /** …and the component of each that is in no other instance. */
+      this.mains = /* @__PURE__ */ new Map();
       /** What could not be read, in words. */
       this.blind = /* @__PURE__ */ new Set();
       this.walked = null;
@@ -22804,7 +22819,11 @@
     async instancesOf(main) {
       const found = /* @__PURE__ */ new Set();
       if (main && !main.remote) try {
-        for (const i of await main.getInstancesAsync()) if (inDocument(i)) found.add(outermost(i));
+        for (const i of await main.getInstancesAsync()) if (inDocument(i)) {
+          const top = outermost(i);
+          found.add(top);
+          if (top === i) this.mains.set(i, main);
+        }
       } catch (e) {
         this.blind.add("the instances of '" + main.name + "' could not be read (" + errMsg(e) + ")");
       }
@@ -22856,13 +22875,17 @@
       });
       this.op = [];
       this.reads = 0;
-      for (const n of f.found) {
-        if (outermost(n) !== n) continue;
+      const own4 = (r.boxes || []).filter((n) => inDocument(n) && outermost(n) !== n);
+      for (const h of this.held.values()) if (inDocument(h.n)) {
+        const top = outermost(h.n);
+        if (top !== h.n && all.has(top)) own4.push(h.n);
+      }
+      for (const n of /* @__PURE__ */ new Set([...[...f.found].filter((x) => outermost(x) === x), ...own4])) {
         let h = this.held.get(n);
         if (h) this.look(h, "await");
         else this.guard(n, () => {
           const now = readBox(n);
-          h = { n, was: now, after: now, moved: /* @__PURE__ */ new Set(), theirs: /* @__PURE__ */ new Set(), unsure: /* @__PURE__ */ new Set(), judge: /* @__PURE__ */ new Set(), now };
+          h = { n, was: now, after: now, moved: /* @__PURE__ */ new Set(), theirs: /* @__PURE__ */ new Set(), unsure: /* @__PURE__ */ new Set(), judge: /* @__PURE__ */ new Set(), pulled: /* @__PURE__ */ new Set(), doubted: /* @__PURE__ */ new Set(), now };
           this.held.set(n, h);
         });
         if (h) this.op.push(h);
@@ -22914,21 +22937,27 @@
     /** `h` reads `now`: whose doing the difference is, across a change of the op's own, an await, or a whole op. */
     across(h, now, across) {
       const elsewhere = across === "await" && now.parent !== h.after.parent;
+      const room = h.after.room, main = this.following.has(h.n) ? this.mains.get(h.n) : void 0;
       for (const k of AXES2) {
+        const wide = k === "x" || k === "width", axis = wide ? "horizontal" : "vertical", side2 = wide ? "width" : "height";
+        if (k === side2 && room && now.room && !near6(room[k], now.room[k]) && "constraints" in h.n && (h.n.constraints[axis] === "STRETCH" || h.n.constraints[axis] === "SCALE")) h.pulled.add(k);
         if (!elsewhere && sameBox(now, h.after, k)) continue;
+        if (k === side2 && !elsewhere && main && inDocument(main) && near6(now.size[k], main[k])) {
+          h.moved.add(k);
+          continue;
+        }
         if (across === "change" || !elsewhere && laidOut(h.n, h.after, now, k)) {
           h.moved.add(k);
           continue;
         }
-        if (across === "await" && !elsewhere && (k === "width" || k === "height") && this.following.has(h.n)) {
+        if (across === "await" && !elsewhere && (k === "width" || k === "height") && this.following.has(outermost(h.n))) {
           h.moved.add(k);
           h.judge.add(k);
           continue;
         }
         if (across === "await") {
           h.theirs.add(k);
-          const wide = k === "x" || k === "width", a = h.after.room, b = now.room;
-          if (a && b && pulled(h.n, wide ? "horizontal" : "vertical") && !near6(wide ? a.width : a.height, wide ? b.width : b.height)) h.moved.add(k);
+          if (room && now.room && pulled(h.n, axis) && !near6(room[side2], now.room[side2])) h.moved.add(k);
           continue;
         }
         h.moved.add(k);
@@ -22945,7 +22974,8 @@
         for (const x of h.list) x.cleared = x.had.filter((f) => (has3.get(x.id) || []).indexOf(f) < 0);
       }
     }
-    /** Whether the designer left `on`'s place or side `key` alone, for a change that puts it back (kept.ts decide). */
+    /** Whether the designer left `on`'s place or side `key` alone, for a change that puts it back (kept.ts decide). Where it
+     *  cannot be told, it goes back as everywhere else, and is said (putBack). */
     owns(on, key) {
       const k = AXES2.filter((x) => x === key)[0];
       if (k === void 0) return false;
@@ -22954,7 +22984,10 @@
         return !!h2 && !h2.theirs.size && !h2.unsure.size && !h2.judge.size;
       });
       const h = this.held.get(on);
-      return !!h && h.now.at[k] !== null && !h.theirs.has(k) && !h.unsure.has(k) && !h.judge.has(k);
+      if (!h || h.theirs.has(k)) return false;
+      if (h.unsure.has(k) || h.judge.has(k) && h.pulled.has(k)) h.doubted.add(k);
+      else if (h.judge.has(k)) return false;
+      return true;
     }
     /** Once every change of the batch is back: the layers it moved go back too. Returns what stays as the designer has it, and
      *  what could not be put back. */
@@ -22980,13 +23013,16 @@
           if ((k === "x" || k === "y") && (a === null || b === null)) return false;
           if (to !== h.was && a !== null && b !== null && (k === "x" || k === "y") && Math.abs(a - b) <= 1) return false;
           const wide = k === "x" || k === "width";
-          return !(!now.from && pulled(h.n, wide ? "horizontal" : "vertical") && room && had && !near6(wide ? room.width : room.height, wide ? had.width : had.height));
+          return !(!now.from && !inFlow(placed2(h.n)) && pulled(h.n, wide ? "horizontal" : "vertical") && room && had && !near6(wide ? room.width : room.height, wide ? had.width : had.height));
         });
       };
       for (const h of here) if (h.judge.size) {
-        for (const k of off(h)) if (h.judge.has(k)) h.theirs.add(k);
+        for (const k of off(h)) if (h.judge.has(k)) (h.pulled.has(k) ? h.unsure : h.theirs).add(k);
       }
-      const doubt = here.map((h) => [h, wordsOf3(off(h).filter((k) => h.unsure.has(k)))]).filter(([, w]) => w.length);
+      const doubt = here.map((h) => {
+        const away = off(h);
+        return [h, wordsOf3(AXES2.filter((k) => h.doubted.has(k) || h.unsure.has(k) && away.indexOf(k) >= 0))];
+      }).filter(([, w]) => w.length);
       const failed = /* @__PURE__ */ new Map();
       for (let round2 = 0; round2 < 4; round2++) {
         let any = false;

@@ -67,7 +67,7 @@ list of merged PRs.
   attribute goes back to it. Run `tokens` again to get the fix.
 - A `figma_write` batch that fails now leaves the design as it was before it, also around what it changed. A resized text
   could come back higher, lower or to the side. So could layers held to the edges of a frame that was made small, layers
-  beside an instance whose component changed, or an absolutely placed layer that was put in the auto-layout's flow. A text also stayed cut off or lost the variable of
+  beside an instance whose component changed, or an absolutely placed layer that was put in the auto-layout's flow, or a layer moved into a frame that was then resized and given auto-layout. A text also stayed cut off or lost the variable of
   its words or visibility, its name stopped following its words, an auto-layout grid lost its rows and columns, a group
   was gone after its last layer was moved out, and changes made by hand inside an instance were lost when its variant was
   switched. A preview that is put back does the same. A layer the batch itself moved is no longer taken for one you moved,

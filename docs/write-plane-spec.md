@@ -507,7 +507,9 @@ screens.
     layout does not explain is, stays, and is named. An op reads all it can move at most 12 times; what it then cannot tell
     goes back, and is said when it was not back by itself. Only what is not
     Figma's to work out: a layer in an auto-layout flow, a side that hugs or fills and a layer in an instance are left
-    to it. A text drifts because it grows from its aligned edge in one resizing mode and shrinks in another. The changes
+    to it (but for the size of one in an instance that an op of the batch sets itself). An instance as large as its
+    component after an op changed that component followed it; one that is not is judged once the component is back: still
+    another size, it is the designer's, unless its frame's new size stretched it too, which cannot be told. A text drifts because it grows from its aligned edge in one resizing mode and shrinks in another. The changes
     a designer made by hand inside an instance are read before a patch of its `props`, or before a layer leaves its main
     component, and set again when they are gone. A group's last layer leaves a hidden stand-in behind, as Figma removes an
     empty group; it goes when the batch lands (in the batch's own undo step), a preview is kept (a step of its own) or the

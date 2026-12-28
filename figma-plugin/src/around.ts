@@ -17,7 +17,7 @@
 // when no op was known to reach it. What it does not explain is the op's when read across the op's own change, with nothing
 // awaited in between (card-guard.ts stillAsShown, asLeft), and the designer's when read across an await (backFrom), or
 // between two ops. Where neither can be told, the layer goes back and the reply says so (Held.unsure).
-import { boundId, inFlow, isGroup, keptSentence, resizeTo, same, sizingField } from "./kept";
+import { inFlow, isGroup, keptSentence, resizeTo, same, sizingField } from "./kept";
 import { keepText, type PatchTarget, type Restore } from "./patch";
 import { inDocument, nodeById, removedWith } from "./node-lookup";
 import { componentHolding, type MoveTarget } from "./structure";
@@ -63,6 +63,10 @@ interface Held {
   unsure: Set<Key>;
   /** an instance's side that changed with its component: the designer's if it is not back once the component is */
   judge: Set<Key>;
+  /** a side its frame's own new size changed on the way (held STRETCH or SCALE) */
+  pulled: Set<Key>;
+  /** put back by a change, whose doing it was not told (owns): said */
+  doubted: Set<Key>;
   /** as the put-back found it */
   now: Box;
 }
@@ -87,8 +91,12 @@ function leavesOf(g: BaseNode, not: BaseNode | null = null): SceneNode[] {
   return out;
 }
 /** What `n`'s place is measured from: a layer in a group that an auto-layout places moves with the group, so only where it
- *  is beside another layer of it is its own. Null: from its frame. "flow": it is not its own at all. */
-function beside(n: SceneNode): SceneNode | "flow" | null {
+ *  is beside another layer of it is its own. Null: from its frame. "flow": it is not its own at all (its component's, in an
+ *  instance). */
+function beside(n: SceneNode, parent: BaseNode | null = n.parent): SceneNode | "flow" | null {
+  let grouped = false; // most layers are straight in a frame: nothing around that says more
+  for (let p = parent; p; p = p.parent) { const type = p.type; if (type === "INSTANCE") return "flow"; if (p === parent) grouped = isGroup(p); }
+  if (!grouped) return parent && flexes(parent) && !("layoutPositioning" in n && n.layoutPositioning === "ABSOLUTE") ? "flow" : null;
   const top = placed(n);
   if (!inFlow(top)) return null;
   for (let a: SceneNode = n; a !== top; a = a.parent as SceneNode) {
@@ -97,20 +105,25 @@ function beside(n: SceneNode): SceneNode | "flow" | null {
   }
   return "flow";
 }
+/** `n` as it is. Run on every layer an op can move, several times an op, and each read of a Figma node is a call into Figma: a
+ *  field is read once. */
 function readBox(n: SceneNode): Box {
-  const from = beside(n);
+  const parent = n.parent;
+  const from = beside(n, parent);
   const auto = n.type === "TEXT" ? n.textAutoResize : undefined;
-  const size = (k: "width" | "height"): number | null => {
-    const m = mode(n, sizingField(k));
-    return m === "FILL" || m === "HUG" || auto === "WIDTH_AND_HEIGHT" || (auto === "HEIGHT" && k === "height") || boundId(n, k) !== null ? null : n[k];
+  const width = n.width, height = n.height;
+  const modes = { layoutSizingHorizontal: mode(n, "layoutSizingHorizontal"), layoutSizingVertical: mode(n, "layoutSizingVertical") };
+  const bound: unknown = "boundVariables" in n ? n.boundVariables : undefined;
+  const size = (k: "width" | "height", v: number): number | null => {
+    const m = modes[sizingField(k)];
+    return m === "FILL" || m === "HUG" || auto === "WIDTH_AND_HEIGHT" || (auto === "HEIGHT" && k === "height") || (typeof bound === "object" && bound !== null && getF(bound, k)) ? null : v;
   };
   const spot = (k: "x" | "y"): number | null => (from === "flow" ? null : from ? n[k] - from[k] : n[k]);
-  let holder: BaseNode | null = n.parent;
+  let holder: BaseNode | null = parent;
   while (holder && isGroup(holder)) holder = holder.parent;
   return {
-    at: { x: spot("x"), y: spot("y"), width: size("width"), height: size("height") }, size: { width: n.width, height: n.height },
-    modes: { layoutSizingHorizontal: mode(n, "layoutSizingHorizontal"), layoutSizingVertical: mode(n, "layoutSizingVertical") },
-    auto, parent: n.parent, room: holder && "width" in holder ? { width: holder.width, height: holder.height } : null,
+    at: { x: spot("x"), y: spot("y"), width: size("width", width), height: size("height", height) }, size: { width, height }, modes, auto, parent,
+    room: holder && "width" in holder ? { width: holder.width, height: holder.height } : null,
     from: from && from !== "flow" ? { n: from, size: { width: from.width, height: from.height } } : null,
   };
 }
@@ -171,6 +184,7 @@ function laidOut(n: SceneNode, was: Box, now: Box, k: Key): boolean {
     return is(to) || (to < b && (b <= 1 || b === least)) || (to > b && b === most); // …or as far as it goes
   }
   if ((was.from && was.from.n) !== (now.from && now.from.n)) return false;
+  if (drifts(n) && Math.abs(b - a) < 1) return true; // grown and back: rounded to the pixel on the way
   const pull = held === "MAX" ? by : held === "CENTER" ? by / 2 : held === "SCALE" ? scaled : 0;
   const others = was.from && now.from ? shifts(was.from.n, was.from.size, now.from.size, k) : [0];
   return shifts(n, was.size, now.size, k).some((own) => others.some((other) => is(a + pull + own - other)));
@@ -352,6 +366,8 @@ export class Around {
   private reads = 0;
   /** The instances that follow a component an op changed. */
   private readonly following = new Set<BaseNode>();
+  /** …and the component of each that is in no other instance. */
+  private readonly mains = new Map<BaseNode, ComponentNode>();
   /** What could not be read, in words. */
   private readonly blind = new Set<string>();
   private walked: Map<string, ReadonlySet<string>> | null = null;
@@ -384,7 +400,7 @@ export class Around {
    *  have swapped an instance to it. */
   private async instancesOf(main: ComponentNode | null): Promise<InstanceNode[]> {
     const found = new Set<InstanceNode>();
-    if (main && !main.remote) try { for (const i of await main.getInstancesAsync()) if (inDocument(i)) found.add(outermost(i) as InstanceNode); } catch (e) {
+    if (main && !main.remote) try { for (const i of await main.getInstancesAsync()) if (inDocument(i)) { const top = outermost(i) as InstanceNode; found.add(top); if (top === i) this.mains.set(i, main); } } catch (e) {
       this.blind.add("the instances of '" + main.name + "' could not be read (" + errMsg(e) + ")");
     }
     return [...found];
@@ -425,11 +441,13 @@ export class Around {
     for (const n of r.laid || []) around(n, () => { f.all(n); });
     this.op = [];
     this.reads = 0;
-    for (const n of f.found) {
-      if (outermost(n) !== n) continue; // in an instance: its component's to place
+    // In an instance a layer is its component's to place and size, but for one an op sizes itself: its size alone, from then on.
+    const own = (r.boxes || []).filter((n): n is SceneNode => inDocument(n) && outermost(n) !== n);
+    for (const h of this.held.values()) if (inDocument(h.n)) { const top = outermost(h.n); if (top !== h.n && all.has(top)) own.push(h.n); }
+    for (const n of new Set<SceneNode>([...[...f.found].filter((x) => outermost(x) === x), ...own])) {
       let h = this.held.get(n);
       if (h) this.look(h, "await");
-      else this.guard(n, () => { const now = readBox(n); h = { n, was: now, after: now, moved: new Set<Key>(), theirs: new Set<Key>(), unsure: new Set<Key>(), judge: new Set<Key>(), now }; this.held.set(n, h); });
+      else this.guard(n, () => { const now = readBox(n); h = { n, was: now, after: now, moved: new Set<Key>(), theirs: new Set<Key>(), unsure: new Set<Key>(), judge: new Set<Key>(), pulled: new Set<Key>(), doubted: new Set<Key>(), now }; this.held.set(n, h); });
       if (h) this.op.push(h);
     }
     watchSides({ still: (on) => { this.read(on, "await"); }, left: (on) => { this.read(on, "change"); }, back: (on) => { this.read(on, "await"); } });
@@ -463,15 +481,19 @@ export class Around {
   /** `h` reads `now`: whose doing the difference is, across a change of the op's own, an await, or a whole op. */
   private across(h: Held, now: Box, across: "change" | "await" | "op"): void {
     const elsewhere = across === "await" && now.parent !== h.after.parent;
+    const room = h.after.room, main = this.following.has(h.n) ? this.mains.get(h.n) : undefined;
     for (const k of AXES) {
+      const wide = k === "x" || k === "width", axis = wide ? "horizontal" : "vertical", side = wide ? "width" : "height";
+      if (k === side && room && now.room && !near(room[k], now.room[k]) && "constraints" in h.n && (h.n.constraints[axis] === "STRETCH" || h.n.constraints[axis] === "SCALE")) h.pulled.add(k);
       if (!elsewhere && sameBox(now, h.after, k)) continue;
+      // As large as its component, which the op changed: it followed it.
+      if (k === side && !elsewhere && main && inDocument(main) && near(now.size[k], main[k])) { h.moved.add(k); continue; }
       if (across === "change" || (!elsewhere && laidOut(h.n, h.after, now, k))) { h.moved.add(k); continue; }
-      if (across === "await" && !elsewhere && (k === "width" || k === "height") && this.following.has(h.n)) { h.moved.add(k); h.judge.add(k); continue; }
+      if (across === "await" && !elsewhere && (k === "width" || k === "height") && this.following.has(outermost(h.n))) { h.moved.add(k); h.judge.add(k); continue; }
       if (across === "await") {
         h.theirs.add(k);
         // …and moved by the op too, in the same wait: their place is then said (putBack).
-        const wide = k === "x" || k === "width", a = h.after.room, b = now.room;
-        if (a && b && pulled(h.n, wide ? "horizontal" : "vertical") && !near(wide ? a.width : a.height, wide ? b.width : b.height)) h.moved.add(k);
+        if (room && now.room && pulled(h.n, axis) && !near(room[side], now.room[side])) h.moved.add(k);
         continue;
       }
       h.moved.add(k);
@@ -489,14 +511,18 @@ export class Around {
       for (const x of h.list) x.cleared = x.had.filter((f) => (has.get(x.id) || []).indexOf(f) < 0);
     }
   }
-  /** Whether the designer left `on`'s place or side `key` alone, for a change that puts it back (kept.ts decide). */
+  /** Whether the designer left `on`'s place or side `key` alone, for a change that puts it back (kept.ts decide). Where it
+   *  cannot be told, it goes back as everywhere else, and is said (putBack). */
   owns(on: object, key: string): boolean {
     const k = AXES.filter((x) => x === key)[0];
     if (k === undefined) return false;
     // A group is where its layers are, and as large.
     if (isGroup(on as BaseNode) && !removedWith(on as BaseNode)) return leavesOf(on as BaseNode).every((n) => { const h = this.held.get(n); return !!h && !h.theirs.size && !h.unsure.size && !h.judge.size; });
     const h = this.held.get(on as SceneNode);
-    return !!h && h.now.at[k] !== null && !h.theirs.has(k) && !h.unsure.has(k) && !h.judge.has(k);
+    if (!h || h.theirs.has(k)) return false;
+    if (h.unsure.has(k) || (h.judge.has(k) && h.pulled.has(k))) h.doubted.add(k);
+    else if (h.judge.has(k)) return false;
+    return true;
   }
   /** Once every change of the batch is back: the layers it moved go back too. Returns what stays as the designer has it, and
    *  what could not be put back. */
@@ -516,13 +542,15 @@ export class Around {
         if ((k === "x" || k === "y") && (a === null || b === null)) return false; // an auto-layout's to give, then or now
         if (to !== h.was && a !== null && b !== null && (k === "x" || k === "y") && Math.abs(a - b) <= 1) return false;
         // Its frame is not the size it was (the designer's now): what holds on to the frame's edges stays where that puts it.
+        // Not one in an auto-layout's flow: no edge holds it, and a frame that hugs is the size it is because of it.
         const wide = k === "x" || k === "width";
-        return !(!now.from && pulled(h.n, wide ? "horizontal" : "vertical") && room && had && !near(wide ? room.width : room.height, wide ? had.width : had.height));
+        return !(!now.from && !inFlow(placed(h.n)) && pulled(h.n, wide ? "horizontal" : "vertical") && room && had && !near(wide ? room.width : room.height, wide ? had.width : had.height));
       });
     };
-    // Its component is back, and a side of the instance that follows it is not: the designer sized it.
-    for (const h of here) if (h.judge.size) for (const k of off(h)) if (h.judge.has(k)) h.theirs.add(k);
-    const doubt = here.map((h) => [h, wordsOf(off(h).filter((k) => h.unsure.has(k)))] as const).filter(([, w]) => w.length);
+    // Its component is back, and a side of the instance that follows it is not: the designer sized it, but where its frame
+    // sized it too, which can leave it so as well.
+    for (const h of here) if (h.judge.size) for (const k of off(h)) if (h.judge.has(k)) (h.pulled.has(k) ? h.unsure : h.theirs).add(k);
+    const doubt = here.map((h) => { const away = off(h); return [h, wordsOf(AXES.filter((k) => h.doubted.has(k) || (h.unsure.has(k) && away.indexOf(k) >= 0)))] as const; }).filter(([, w]) => w.length);
     // The outer ones first, as a frame's size moves what is in it; again while one put back moved another.
     const failed = new Map<Held, string>();
     for (let round = 0; round < 4; round++) {

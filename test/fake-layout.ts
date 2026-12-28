@@ -2,7 +2,7 @@
 // auto-layout places and sizes what is in its flow and hugs it, a frame moves and sizes the rest by their constraints, a
 // group is the box of its layers (their x and y are the frame's, not the group's) and goes with its last one.
 //
-// A grid is only its rows and columns, each as large as the largest layer in it that has a size of its own.
+// A row that wraps is packed from its top left corner. A grid is only its rows and columns, each as large as the largest layer in it that has a size of its own.
 //
 // What it does that a kinder fake hides: a layer that stretches never gets smaller than MIN_SIDE, so a frame made too small
 // for it and back leaves it wider than it was; a resize fixes both sides, and a text's box; auto-layout turned on hugs.
@@ -13,7 +13,7 @@ const isNode = (v: unknown): v is FakeNode => typeof v === "object" && v !== nul
 const num = (n: FakeNode, k: string): number => { const v = n[k]; return typeof v === "number" ? v : 0; };
 const kids = (n: FakeNode): readonly FakeNode[] => n.children ?? [];
 const parentOf = (n: FakeNode): FakeNode | null => (isNode(n.parent) ? n.parent : null);
-const isGroup = (n: FakeNode | null): boolean => n?.type === "GROUP";
+const isGroup = (n: FakeNode | null): boolean => n?.type === "GROUP" || n?.type === "BOOLEAN_OPERATION";
 const flex = (n: FakeNode | null): boolean => n?.layoutMode === "HORIZONTAL" || n?.layoutMode === "VERTICAL" || n?.layoutMode === "GRID";
 const SIDE = { x: { size: "width", sizing: "layoutSizingHorizontal", pull: "horizontal" }, y: { size: "height", sizing: "layoutSizingVertical", pull: "vertical" } } as const;
 type Axis = keyof typeof SIDE;
@@ -42,6 +42,8 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
   };
   /** Give `n` a size, and what is in it the place and size that go with it. */
   const size = (n: FakeNode, w: number, h: number): void => {
+    if (n.type === "TEXT" && n.textAutoResize === "WIDTH_AND_HEIGHT") return; // follows its words, whatever holds it
+    if (n.type === "TEXT" && n.textAutoResize === "HEIGHT") h = num(n, "height");
     const was = { x: num(n, "width"), y: num(n, "height") }, to = { x: w, y: h };
     if (was.x === w && was.y === h) return;
     if (isGroup(n)) {
@@ -70,7 +72,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
         if (v === "MAX") put(c, k, num(c, k) + by);
         if (v === "CENTER") put(c, k, num(c, k) + by / 2);
         if (v === "STRETCH") next[k] = Math.max(MIN_SIDE, next[k] + by);
-        if (v === "SCALE" && was[k]) { put(c, k, (num(c, k) * to[k]) / was[k]); next[k] = (next[k] * to[k]) / was[k]; }
+        if (v === "SCALE" && was[k]) { put(c, k, (num(c, k) * to[k]) / was[k]); next[k] = Math.max(MIN_SIDE, (next[k] * to[k]) / was[k]); }
       }
       size(c, next.x, next.y);
     }
@@ -78,6 +80,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
   /** Place the layers of an auto-layout, and size it when it hugs. */
   const arrange = (f: FakeNode): void => {
     if (f.layoutMode === "GRID") { cells(f); return; }
+    if (f.layoutMode === "HORIZONTAL" && f.layoutWrap === "WRAP" && f.layoutSizingHorizontal !== "HUG") { lines(f); return; }
     const main: Axis = f.layoutMode === "VERTICAL" ? "y" : "x", cross: Axis = main === "x" ? "y" : "x";
     const pads = { x: [num(f, "paddingLeft"), num(f, "paddingRight")] as const, y: [num(f, "paddingTop"), num(f, "paddingBottom")] as const };
     const all = kids(f).filter(flows);
@@ -88,6 +91,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     const want = { x: num(f, "width"), y: num(f, "height") };
     if (hug[main]) want[main] = pads[main][0] + pads[main][1] + gaps + all.reduce((s, c) => s + side(c, main), 0);
     if (hug[cross]) want[cross] = pads[cross][0] + pads[cross][1] + Math.max(0, ...(all.some((c) => sizing(c, cross) !== "FILL") ? all.filter((c) => sizing(c, cross) !== "FILL") : all).map((c) => side(c, cross)));
+    for (const k of ["x", "y"] as const) want[k] = Math.max(MIN_SIDE, want[k]);
     if (want.x !== num(f, "width") || want.y !== num(f, "height")) {
       const was = { x: num(f, "width"), y: num(f, "height") };
       put(f, "width", want.x); put(f, "height", want.y);
@@ -109,6 +113,34 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
       shift(c, cross, pads[cross][0] + (f.counterAxisAlignItems === "CENTER" ? over / 2 : f.counterAxisAlignItems === "MAX" ? over : 0) - num(c, cross));
       at += side(c, main) + num(f, "itemSpacing");
     }
+  };
+  /** A row that wraps: each line as tall as its tallest layer with a height of its own, one that fills as tall as its line. */
+  const lines = (f: FakeNode): void => {
+    const all = kids(f).filter(flows), left = num(f, "paddingLeft"), room = num(f, "width") - left - num(f, "paddingRight"), gap = num(f, "itemSpacing");
+    const rows: FakeNode[][] = [];
+    let used = 0;
+    for (const c of all) {
+      if (c.layoutSizingHorizontal === "FILL") size(c, Math.max(MIN_SIDE, room), num(c, "height"));
+      const last = rows.at(-1), w = num(c, "width");
+      if (last && used + gap + w <= room) { last.push(c); used += gap + w; } else { rows.push([c]); used = w; }
+    }
+    let at = num(f, "paddingTop");
+    for (const row of rows) {
+      const own = row.filter((c) => c.layoutSizingVertical !== "FILL"), tall = Math.max(MIN_SIDE, ...own.map((c) => num(c, "height")));
+      let x = left;
+      for (const c of row) {
+        if (c.layoutSizingVertical === "FILL") size(c, num(c, "width"), tall);
+        shift(c, "x", x - num(c, "x"));
+        shift(c, "y", at + (f.counterAxisAlignItems === "CENTER" ? (tall - num(c, "height")) / 2 : f.counterAxisAlignItems === "MAX" ? tall - num(c, "height") : 0) - num(c, "y"));
+        x += num(c, "width") + gap;
+      }
+      at += tall + num(f, "counterAxisSpacing");
+    }
+    const high = Math.max(MIN_SIDE, at + num(f, "paddingBottom") - (rows.length ? num(f, "counterAxisSpacing") : 0));
+    if (f.layoutSizingVertical !== "HUG" || high === num(f, "height")) return;
+    const was = { x: num(f, "width"), y: num(f, "height") };
+    put(f, "height", high);
+    pull(f, kids(f).filter((c) => !inFlow(c)), was, { x: was.x, y: high });
   };
   const cells = (f: FakeNode): void => {
     const all = kids(f).filter(flows);

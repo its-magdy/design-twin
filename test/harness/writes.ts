@@ -148,7 +148,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
   const cloned: FakeNode[] = [];
   const raw = new WeakMap<FakeNode, FakeNode>(); // a node's own fields, behind the proxy that checks what Figma refuses
   const imports: string[] = [];
-  const hooks: { onStyle?: (() => Promise<void>) | undefined; onImport?: (() => Promise<void>) | undefined; onSwitch?: (() => Promise<void>) | undefined; onReactions?: (() => Promise<void>) | undefined } = {};
+  const hooks: { onStyle?: (() => Promise<void>) | undefined; onImport?: (() => Promise<void>) | undefined; onSwitch?: (() => Promise<void>) | undefined; onReactions?: (() => Promise<void>) | undefined; /** a layer went into another parent (`layout`) */ onMoved?: (() => void) | undefined } = {};
   const loadedFonts = new Set<string>();
   const trap = new Set<string>();
   const pageLoads: string[] = [];
@@ -163,11 +163,13 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
 
   const growers = new Map<FakeNode, () => void>();
   const lay = opts.layout ? fakeLayout((n) => raw.get(n) ?? n, (n) => { growers.get(n)?.(); }) : null;
+  const inGroup = (n: FakeNode): boolean => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION";
   /** A layer went from `old` (which goes with its last layer when it is a group) into `n`. */
   const relaid = (old: FakeNode | null, n: FakeNode, c: FakeNode): void => {
     if (!lay) return;
-    if (old && old !== n) { if (old.type === "GROUP" && !kids(old).length && typeof old.remove === "function") (old.remove as () => void)(); else lay.left(old); }
+    if (old && old !== n) { if (inGroup(old) && !kids(old).length && typeof old.remove === "function") (old.remove as () => void)(); else lay.left(old); }
     lay.changed(c);
+    hooks.onMoved?.();
   };
   const insertInto = (n: FakeNode) => (at: number, c: FakeNode): void => {
     if (n.type === "INSTANCE" || String(n.id).startsWith("I")) throw new Error("in Figma: cannot add a child to an instance");
@@ -224,9 +226,10 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
   ]);
   const screens = page("0:2", "Screens");
   let propSeq = 0;
-  const node = (type: "FRAME" | "TEXT" | "INSTANCE" | "COMPONENT" | "COMPONENT_SET" | "SECTION" | "VECTOR" | "GROUP", main?: FakeNode): FakeNode => {
+  const node = (type: "FRAME" | "TEXT" | "INSTANCE" | "COMPONENT" | "COMPONENT_SET" | "SECTION" | "VECTOR" | "GROUP" | "BOOLEAN_OPERATION", main?: FakeNode): FakeNode => {
     // What each kind has (a text has no auto-layout or corner radius, as in Figma), so a write that names a field
     // the node lacks is caught as it would be there.
+    const group = type === "GROUP" || type === "BOOLEAN_OPERATION";
     const box: FakeNode = type === "TEXT"
       ? { characters: "", fontName: { family: "Inter", style: "Regular" }, fontSize: 12, textAutoResize: "WIDTH_AND_HEIGHT", lineHeight: { unit: "AUTO" },
           letterSpacing: { unit: "PERCENT", value: 0 }, textCase: "ORIGINAL", textDecoration: "NONE", textStyleId: "", fillStyleId: "", strokeStyleId: "", effectStyleId: "",
@@ -243,9 +246,9 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       ...(type !== "SECTION" ? { effects: [] } : {}),
       fills: type === "FRAME" || type === "COMPONENT" ? [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }] : type === "TEXT" ? [{ type: "SOLID", color: { r: 0, g: 0, b: 0 } }] : [],
       boundVariables: {}, componentPropertyReferences: null,
-      ...(lay && type !== "GROUP" ? { constraints: { horizontal: "MIN", vertical: "MIN" }, rotation: 0 } : {}), ...(lay && type === "TEXT" ? { textAlignHorizontal: "LEFT", textAlignVertical: "TOP", textTruncation: "DISABLED", maxLines: null, autoRename: true } : {}),
+      ...(lay && !group ? { constraints: { horizontal: "MIN", vertical: "MIN" }, rotation: 0 } : {}), ...(lay && type === "TEXT" ? { textAlignHorizontal: "LEFT", textAlignVertical: "TOP", textTruncation: "DISABLED", maxLines: null, autoRename: true } : {}),
     };
-    if (lay && type === "GROUP") for (const k of ["layoutMode", "itemSpacing", "layoutSizingHorizontal", "layoutSizingVertical", "strokes", "fills"]) delete fields[k];
+    if (lay && group) for (const k of ["layoutMode", "itemSpacing", "layoutSizingHorizontal", "layoutSizingVertical", "strokes", "fills"]) delete fields[k];
     // This plugin's own data on the node (a keyed spec stamps every node it builds); "" when unset, as in Figma.
     const data = new Map<string, string>();
     fields.getPluginData = (k: string) => data.get(k) ?? "";
@@ -388,7 +391,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       // Laid out (`layout`), a line is as tall as its largest font asks, and a text that sizes to its content is one line tall.
       if (fields.textAutoResize === "HEIGHT" || lay) {
         const line = isNode(fields.lineHeight) && fields.lineHeight.unit === "PIXELS" ? num(fields.lineHeight, "value") : lay ? Math.max(12, ...segs.map((r) => num(r, "fontSize"))) * 1.5 + 2 : 20;
-        const height = line * (fields.textAutoResize === "HEIGHT" ? Math.max(1, Math.ceil(width / num(fields, "width"))) : 1), up = height - num(fields, "height");
+        const height = line * (fields.textAutoResize === "HEIGHT" ? Math.max(1, Math.ceil(width / Math.max(1, num(fields, "width")))) : 1), up = height - num(fields, "height");
         if (fields.textAlignVertical === "CENTER") fields.y = Math.floor(num(fields, "y") - up / 2);
         if (fields.textAlignVertical === "BOTTOM") fields.y = num(fields, "y") - up;
         fields.height = height;
@@ -413,6 +416,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         // `trap` names a field (any value refused) or `field=value` (that value alone, e.g. a put-back's).
         if (trap.has(key) || ([...trap].some((x) => x.startsWith(key + "=")) && trap.has(key + "=" + JSON.stringify(v)))) throw new Error("in Figma: cannot set " + key + " to " + JSON.stringify(v));
         setOrder.push(key);
+        if (lay && group && key.startsWith("layoutSizing")) return true; // always as large as its layers
         // A field bound to a component property follows the property: Figma refuses writing it (change the default).
         const bound = t.componentPropertyReferences;
         if ((key === "characters" || key === "visible") && !followsDefault() && isNode(bound) && Object.prototype.hasOwnProperty.call(bound, key) && typeof bound[key] === "string") {
@@ -438,7 +442,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
           if (v === "HUG" && type !== "TEXT" && t.layoutMode === "NONE") throw new Error("in Figma: HUG can only be set on auto-layout frames and text");
         }
         // A freshly bound paint takes the variable's colour and opacity 1 when assigned, as in Figma.
-        const by = lay && type === "GROUP" && (key === "x" || key === "y") ? Number(v) - num(t, key) : 0;
+        const by = lay && group && (key === "x" || key === "y") ? Number(v) - num(t, key) : 0;
         t[key] = key === "fills" || key === "strokes" ? assignedPaints(v, varColor) : v;
         if (by) for (const c of kids(t)) c[key] = num(c, key) + by; // a group is where its layers are, so they go with it
         // New paints detach the paint style (as in Figma).
@@ -454,7 +458,12 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       if (key === "name" && type === "TEXT") fields.autoRename = false;
       if (key === "characters" && fields.autoRename === true) fields.name = String(v);
       if (key === "textAutoResize" && v === "TRUNCATE") fields.textTruncation = "ENDING";
+      if (key === "layoutMode" && v === "NONE") for (const c of kids(n)) for (const k of ["layoutSizingHorizontal", "layoutSizingVertical"]) if (c[k] === "FILL") (raw.get(c) ?? c)[k] = "FIXED";
       if (key === "layoutMode") { const m = v === "NONE" ? "FIXED" : "HUG"; fields.layoutSizingHorizontal = m; fields.layoutSizingVertical = m; }
+      if ((key === "layoutMode" && v !== "NONE") || ((v === "HUG" || v === "FILL") && key.startsWith("layoutSizing"))) for (const [k, side] of [["layoutSizingHorizontal", "width"], ["layoutSizingVertical", "height"]] as const) {
+        // A side that hugs or fills is no variable's.
+        if (fields[k] !== "FIXED" && isNode(fields.boundVariables) && side in fields.boundVariables) { const b = { ...fields.boundVariables }; delete b[side]; fields.boundVariables = b; }
+      }
       if (key === "layoutPositioning" && v === "ABSOLUTE") for (const k of ["layoutSizingHorizontal", "layoutSizingVertical"]) if (fields[k] === "FILL") fields[k] = "FIXED";
       if (key === "layoutMode" && v !== "GRID" && typeof fields.dropGrid === "function") (fields.dropGrid as () => void)();
       if (!["name", "boundVariables", "fills", "effects", "strokes", "children", "parent", "removed"].includes(key)) lay?.changed(n);
@@ -463,7 +472,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       if (trap.has("resize")) throw new Error("in Figma: cannot resize to " + w + "×" + h);
       if (opts.grows && type === "TEXT") fields.textAutoResize = "NONE"; // a resize fixes the box, as in Figma
       if (lay) {
-        if (type !== "GROUP") { fields.layoutSizingHorizontal = "FIXED"; fields.layoutSizingVertical = "FIXED"; }
+        if (!group) { fields.layoutSizingHorizontal = "FIXED"; fields.layoutSizingVertical = "FIXED"; }
         if (isNode(fields.targetAspectRatio)) fields.targetAspectRatio = { x: w, y: h };
         lay.resize(n, w, h);
       } else { fields.width = w; fields.height = h; }
@@ -481,7 +490,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       if (parent) parent.children = kids(parent).filter((k) => k !== n);
       unregister(n);
       markRemoved(n);
-      if (lay && parent && parent.type !== "PAGE") { if (parent.type === "GROUP" && !kids(parent).length) (parent.remove as () => void)(); else lay.left(parent); }
+      if (lay && parent && parent.type !== "PAGE") { if (inGroup(parent) && !kids(parent).length) (parent.remove as () => void)(); else lay.left(parent); }
     };
     // An instance has the children API too, and refuses a new child (insertInto), as Figma's does.
     if (type !== "TEXT") { fields.children = []; fields.appendChild = type !== "INSTANCE" ? appendTo(n) : (c: FakeNode) => insertInto(n)(0, c); fields.insertChild = insertInto(n); }

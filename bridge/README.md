@@ -1165,7 +1165,8 @@ text that grew from the edge it is aligned on, layers a resized frame moved by t
 layer was moved out (a hidden stand-in holds it open until the batch lands or is put back; when a preview is kept, taking
 it out is one Undo more, which `undoSteps` counts), and the layers beside an instance whose component, or a layer inside
 it, changed size. A layer the designer moves meanwhile keeps its place and is named. One moved while a single op changed
-very many layers cannot always be told from the op's own changes: it goes back, and the error says so. What Figma gives a plugin no way to put back
+very many layers cannot always be told from the op's own changes, nor can an instance resized by hand while the batch
+changed its component and stretched it with its frame: it goes back, and the error says so. What Figma gives a plugin no way to put back
 is named in the error after the op that failed: OpenType features on a part of a text, the opacity of a part's
 variable colour, locked proportions other than the layer's size, a change made by hand inside an instance that Figma
 dropped with a property's new value and does not take again, a group or boolean group that takes no stand-in (its last

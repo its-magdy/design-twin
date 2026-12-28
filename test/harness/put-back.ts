@@ -9,16 +9,16 @@ import type { Case } from "./helpers.ts";
 import { treeWorld } from "./writes.ts";
 
 type World = Awaited<ReturnType<typeof treeWorld>>;
-type Set_ = Record<string, unknown>;
-type Op = { op: string } & Set_;
-const isNode = (v: unknown): v is FakeNode => typeof v === "object" && v !== null;
-const id = (n: FakeNode): string => String(n.id);
+export type Set_ = Record<string, unknown>;
+export type Op = { op: string } & Set_;
+export const isNode = (v: unknown): v is FakeNode => typeof v === "object" && v !== null;
+export const id = (n: FakeNode): string => String(n.id);
 const NONE: readonly string[] = ["undefined", "null", "[]", "{}", "0", '{"type":"NONE"}'];
-const kids = (n: FakeNode): readonly FakeNode[] => n.children ?? [];
+export const kids = (n: FakeNode): readonly FakeNode[] => n.children ?? [];
 
 /** Everything the file holds of `n` and below it, by layer: its fields (a sixty-fourth of a pixel is Figma's own noise), its
  *  parent and place in it, its plugin data. */
-function stateOf(w: World, roots: readonly FakeNode[]): Map<string, string> {
+export function stateOf(w: World, roots: readonly FakeNode[]): Map<string, string> {
   const out = new Map<string, string>();
   const plain = (_k: string, v: unknown): unknown => (typeof v === "symbol" ? String(v) : typeof v === "function" ? undefined : typeof v === "number" ? Math.round(v * 1e4) / 1e4 : isNode(v) && "id" in v && "children" in v ? "node " + String(v.id) : v);
   const walk = (n: FakeNode, parent: string, at: number): void => {
@@ -38,14 +38,14 @@ function stateOf(w: World, roots: readonly FakeNode[]): Map<string, string> {
   roots.forEach((r, i) => { walk(r, "root", i); });
   return out;
 }
-const diff = (a: Map<string, string>, b: Map<string, string>): string[] => [
-  ...[...a].filter(([k, v]) => b.get(k) !== v).map(([k, v]) => k + ": " + v + " -> " + String(b.get(k))),
+export const diff = (a: Map<string, string>, b: Map<string, string>): string[] => [
+  ...[...a].filter(([k, v]) => b.get(k) !== v && !(Math.abs(Number(v) - Number(b.get(k))) < 0.001)).map(([k, v]) => k + ": " + v + " -> " + String(b.get(k))),
   ...[...b].filter(([k]) => !a.has(k)).map(([k, v]) => k + ": new " + v),
-].slice(0, 6);
+];
 
-interface Scene extends World { screen: FakeNode; bad: WriteOp }
+export interface Scene extends World { screen: FakeNode; bad: WriteOp }
 /** A screen without auto-layout (400×400), and an op that fails as it runs. */
-async function scene(opts: Parameters<typeof treeWorld>[0] = {}): Promise<Scene> {
+export async function scene(opts: Parameters<typeof treeWorld>[0] = {}): Promise<Scene> {
   const w = await treeWorld({ kit: true, grows: true, layout: true, ...opts });
   const screen = w.layer("FRAME", "Screen", { size: [400, 400] });
   const spare = w.layer("FRAME", "Spare", { x: 900 });
@@ -54,9 +54,9 @@ async function scene(opts: Parameters<typeof treeWorld>[0] = {}): Promise<Scene>
   return { ...w, screen, bad: { op: "patch", nodeId: id(spare), set: { radius: 13 } } };
 }
 /** The state before, the batch with the failing op last, and what is other than it was. */
-async function failed(w: Scene, ops: readonly unknown[]): Promise<{ r: WriteResult; off: string[] }> {
+export async function failed(w: Scene, ops: readonly unknown[], last: readonly WriteOp[] = [w.bad]): Promise<{ r: WriteResult; off: string[] }> {
   const before = stateOf(w, w.figma.root.children);
-  const r = await w.api.applyWrites([...(ops as WriteOp[]), w.bad]);
+  const r = await w.api.applyWrites([...(ops as WriteOp[]), ...last]);
   return { r, off: diff(before, stateOf(w, w.figma.root.children)) };
 }
 /** One line for many batches: which did not leave the file as it was, or failed for another reason than the op meant to. */
@@ -64,14 +64,14 @@ async function allBack(name: string, runs: ReadonlyArray<readonly [string, () =>
   const wrong: string[] = [];
   for (const [what, run] of runs) {
     const { r, off } = await run();
-    if (off.length || r.ok || !/cannot set cornerRadius to 13/.test(r.error ?? "") || /could not/.test(r.error ?? "")) wrong.push(what + ": " + JSON.stringify([r.error?.slice(0, 260), off]));
+    if (off.length || r.ok || !/cannot set cornerRadius to 13/.test(r.error ?? "") || /could not/.test(r.error ?? "")) wrong.push(what + ": " + JSON.stringify([r.error?.slice(0, 260), off.slice(0, 6)]));
   }
   ok(`[PUTBACK] ${name}: ${runs.length} batches, ${wrong.length} not back${wrong.length ? " — " + wrong.slice(0, 4).join("\n      ") : ""}`, wrong.length === 0);
 }
 
-const H = ["LEFT", "CENTER", "RIGHT", "JUSTIFIED"] as const, V = ["TOP", "CENTER", "BOTTOM"] as const;
-const FOUR = "words that wrap onto four lines here";
-const text = (w: Scene, into: FakeNode, set: Set_ = {}, name = "Title"): FakeNode => {
+export const H = ["LEFT", "CENTER", "RIGHT", "JUSTIFIED"] as const, V = ["TOP", "CENTER", "BOTTOM"] as const;
+export const FOUR = "words that wrap onto four lines here";
+export const text = (w: Scene, into: FakeNode, set: Set_ = {}, name = "Title"): FakeNode => {
   const { size, auto, x, y, ...rest } = { size: [80, 20], auto: "HEIGHT", x: 20, y: 100, ...set } as Set_;
   const t = w.layer("TEXT", name, { characters: "one line", ...rest }, into);
   if (auto !== "WIDTH_AND_HEIGHT") { (t.resize as (w: unknown, h: unknown) => void)(...(size as [number, number])); t.textAutoResize = auto; }
@@ -572,6 +572,21 @@ export const cases: Case[] = [{
     const sized: WriteResult = await own.api.applyWrites([set(item.words, { styles: { text: "Heading/H1" } }), own.bad]);
     ok(`[PUTBACK] an instance resized by hand while its component changes keeps that size and is named, its other side is back (${JSON.stringify([sized.error, copy.height, copy.width === item.main.width])})`, copy.height === 77 && copy.width === item.main.width && /keeps its height, changed since$/.test(sized.error ?? ""));
 
+    // Its frame resized first, which stretches it, and then its component: followed, or stretched, never the designer's.
+    const sizedFrame = async (always: boolean, c: string, hand = false): Promise<{ r: WriteResult; off: string[] }> => {
+      const w = await scene(), { main, words } = chip(w), inst = instance(main);
+      (w.screen.appendChild as (n: FakeNode) => void)(inst);
+      (inst.resize as (a: unknown, b: unknown) => void)(main.width, main.height); inst.x = 159; inst.y = 184; inst.constraints = { horizontal: c, vertical: c };
+      const f = w.raw(main); let v = f.width as number;
+      // `always`: it takes its component's size; else it keeps its own and takes on the change.
+      Object.defineProperty(f, "width", { enumerable: true, configurable: true, get: () => v, set: (x: number) => { const by = x - v; v = x; if (by) (inst.resize as (a: unknown, b: unknown) => void)(always ? x : Number(inst.width) + by, inst.height); } });
+      if (hand) w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; w.raw(inst).width = 66; };
+      return failed(w, [set(w.screen, { box: { w: 300, h: 300 } }), set(words, { styles: { text: "Heading/H1" } })]);
+    };
+    await allBack("a frame resized, then the component of an instance in it", ["MIN", "MAX", "CENTER", "STRETCH", "SCALE"].flatMap((c) => [true, false].map((a) => [`held ${c}${a ? "" : ", of its own size"}`, () => sizedFrame(a, c)] as const)));
+    const byHand = await sizedFrame(false, "STRETCH", true);
+    ok(`[PUTBACK] …and one sized by hand in that wait goes back, which is said, as its frame sized it too (${JSON.stringify([byHand.r.error, byHand.off])})`, !byHand.off.length && /; 'Chip' \([^)]*\) has its old width again; if that was changed by hand while the batch ran, it is undone too/.test(byHand.r.error ?? ""));
+
     // …and what the designer moves meanwhile is still theirs.
     const { w, inst, words } = await withText(), { side, abs } = row(w, inst, "MAX");
     w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; abs.x = 7; };
@@ -722,6 +737,53 @@ export const cases: Case[] = [{
       // The frame is too small for the layer on the way, so the layer is not what its own op left when that op is undone.
       ["a layer sized, then its frame made too small for it", async () => { const w = await scene(); const n = w.layer("FRAME", "Tall", { size: [100, 185], x: 10, y: 10, constraints: { horizontal: "MIN", vertical: "STRETCH" } }, w.screen); return failed(w, [set(n, { box: { h: 75 } }), set(w.screen, { box: { h: 181 } }), set(w.screen, { layout: { display: "flex", gap: 9 } })]); }],
     ]);
+  },
+}, {
+  name: "a text's resizing changed where only its own put-back can size it, and a layer moved into a frame that is then laid out",
+  async run() {
+    const set = (n: FakeNode, x: Set_) => ({ op: "patch", nodeId: id(n), set: x });
+    const runs: Array<readonly [string, () => Promise<{ r: WriteResult; off: string[] }>]> = [];
+    for (const auto of ["NONE", "TRUNCATE", "HEIGHT"]) for (const to of ["width_and_height", "height", "none"]) {
+      runs.push([`in an instance, ${auto} to ${to}`, async () => {
+        const w = await scene(), inst = (w.layer("COMPONENT", "Tag", { x: 700 }, w.pages.current).createInstance as () => FakeNode)(), t = text(w, w.screen, { auto, size: [116, 43] }, "Label"), f = w.raw(t);
+        w.screen.children = kids(w.screen).filter((x) => x !== t);
+        delete w.scene.nodes[id(t)];
+        f.id = `I${id(inst)};9:1`; w.scene.nodes[id(t)] = t; f.parent = inst; w.raw(inst).children = [t];
+        return failed(w, [set(t, { autoResize: to })]);
+      }]);
+      for (const c of ["MIN", "MAX", "CENTER", "STRETCH", "SCALE"]) runs.push([`in a button that hugs, held ${c}, ${auto} to ${to}`, async () => {
+        const w = await scene(), t = text(w, w.screen, { auto, size: [112, 43], constraints: { horizontal: c, vertical: c } }, "Label");
+        w.layer("FRAME", "Button", { layoutMode: "HORIZONTAL" }, w.screen, [t]);
+        t.visible = true; // laid out
+        return failed(w, [set(t, { autoResize: to })]);
+      }]);
+    }
+    await allBack("a text given another resizing", runs);
+    // The same for the layer of a group in a frame that hugs: the frame is the size it is because of it.
+    await allBack("a new layer in a frame that hugs a group, its auto-layout removed and added again", ["MIN", "MAX", "CENTER", "STRETCH", "SCALE"].map((c) => [`the group's layer held ${c}`, async () => {
+      const w = await scene(), only = w.layer("FRAME", "Only", { size: [25, 51], constraints: { horizontal: c, vertical: c } }), hug = w.layer("FRAME", "Hug", { layoutMode: "VERTICAL" }, w.screen, [w.layer("GROUP", "G", {}, null, [only])]);
+      return failed(w, [{ op: "createFrame", parentId: id(hug), name: "New", width: 41, height: 51 }, set(hug, { layout: { mode: "absolute" } }), set(hug, { layout: { display: "flex", flexDirection: "row", gap: 8 } })]);
+    }] as const));
+    // A text in an instance that its instance then stretches: its new width is no one's edit.
+    await allBack("a text of an instance changed, then the frame the instance stretches in", [["held STRETCH in both", async () => {
+      const w = await scene(), inst = (w.layer("COMPONENT", "Tag", { x: 700 }, w.pages.current).createInstance as () => FakeNode)(), t = text(w, w.screen, { auto: "NONE", size: [90, 43] }, "Label"), f = w.raw(t);
+      (w.screen.appendChild as (n: FakeNode) => void)(inst); inst.constraints = { horizontal: "STRETCH", vertical: "MIN" };
+      w.screen.children = kids(w.screen).filter((x) => x !== t);
+      delete w.scene.nodes[id(t)];
+      f.id = `I${id(inst)};9:1`; w.scene.nodes[id(t)] = t; f.parent = inst; w.raw(inst).children = [t]; t.constraints = { horizontal: "STRETCH", vertical: "MIN" };
+      return failed(w, [set(t, { text: "other" }), set(w.screen, { box: { w: 450 } })]);
+    }]]);
+
+    const moved = async (c: string) => {
+      const w = await scene(), box = w.layer("FRAME", "Box", { size: [50, 40], x: 173, y: 131, constraints: { horizontal: c, vertical: "MIN" } }, w.layer("FRAME", "From", { size: [300, 300] }, w.screen)), other = text(w, w.screen, {}, "Beside");
+      return { w, box, other, ops: [{ op: "move", nodeId: id(box), parentId: id(w.screen) }, set(w.screen, { box: { w: 217 } })], flex: set(w.screen, { layout: { display: "flex", gap: 3 } }) };
+    };
+    await allBack("a layer moved into a frame, the frame sized and given auto-layout", ["MIN", "MAX", "CENTER", "STRETCH", "SCALE"].map((c) => [c, async () => { const m = await moved(c); return failed(m.w, [...m.ops, m.flex]); }] as const));
+    // The designer drags it in between: theirs, though the auto-layout then placed it.
+    const { w, box, other, ops, flex } = await moved("MAX");
+    w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; box.x = 33; };
+    const r: WriteResult = await w.api.applyWrites([...ops, set(other, { styles: { text: "Heading/H1" } }), flex, w.bad] as WriteOp[]);
+    ok(`[PUTBACK] …and dragged by the designer in between, it is not put back to its old place, and named (${JSON.stringify([r.error, box.x])})`, box.x !== 173 && /'Box' \([^)]*\) keeps its position, changed since/.test(r.error ?? ""));
   },
 }, {
   name: "a layer Figma does not let be read",
