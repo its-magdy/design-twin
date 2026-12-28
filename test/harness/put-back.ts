@@ -943,11 +943,11 @@ export const cases: Case[] = [{
     const patch = (n: FakeNode, set: Set_) => ({ op: "patch", nodeId: id(n), set });
     const fixed = (n: FakeNode, w: number, h: number): void => { n.layoutSizingHorizontal = "FIXED"; n.layoutSizingVertical = "FIXED"; (n.resize as (w: number, h: number) => void)(w, h); };
     /** An instance (100×50) in `into`, with a layer in it that is held at both its sides. */
-    const instance = (w: Scene, into: FakeNode): FakeNode => {
+    const instance = (w: Scene, into: FakeNode, vertical = "MIN"): FakeNode => {
       const main = w.layer("COMPONENT", "Item", { size: [100, 50], x: 900 }, w.pages.current), i = (main.createInstance as () => FakeNode)();
       (i.resize as (w: number, h: number) => void)(100, 50);
       (into.appendChild as (n: FakeNode) => void)(i);
-      w.inInstance(w.layer("FRAME", "Mark", { size: [30, 20], x: 60, y: 5, constraints: { horizontal: "STRETCH", vertical: "MIN" } }), i, main);
+      w.inInstance(w.layer("FRAME", "Mark", { size: [30, 20], x: 60, y: 5, constraints: { horizontal: "STRETCH", vertical } }), i, main);
       return i;
     };
     const runs: Array<readonly [string, () => Promise<{ r: WriteResult; off: string[] }>]> = [];
@@ -1020,7 +1020,7 @@ export const cases: Case[] = [{
     for (const grows of [true, false]) for (const auto of ["HEIGHT", "TRUNCATE", "WIDTH_AND_HEIGHT"]) for (const [what, ops] of ways) looks.push([`${auto}, ${grows ? "grows" : "stretches"}, ${what}`, async () => {
       const { w, t, into } = await filling(grows, auto), out = await failed(w, ops(w, t, into));
       if (/ keeps /.test(String(out.r.error))) out.off.push("called the designer's");
-      for (const s of Object.values(w.scene.styles)) if (s.name === "Type/Odd") (s as unknown as { remove(): void }).remove();
+      for (const s of Object.values(w.scene.styles)) if (s.name === "Type/Odd") { const gone: unknown = Reflect.get(s, "remove"); if (typeof gone === "function") Reflect.apply(gone, s, []); }
       return out;
     }]);
     looks.push(["one of a tree sent again with another font", async () => {
@@ -1072,16 +1072,41 @@ export const cases: Case[] = [{
       if (!back || names(r) !== `'b1' (${id(b)}) keeps its position, changed since`) bad.push(JSON.stringify([type, dx, dy, names(r), was, now]));
     }
     ok(`[PUTBACK] a layer dragged in a stretched group whose row the batch had sized: there, the others where they were, and only it is named${bad.length ? " — " + bad.slice(0, 3).join("\n      ") : ""}`, bad.length === 0);
-    for (const what of ["words typed in it", "a layer moved in its component"]) {
-      const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), i = instance(w, f), typed = what === "words typed in it";
-      const main = w.raw(i).mainComponent as FakeNode, mark = kids(i)[0] as FakeNode, own = text(w, w.screen, { x: 5, y: 5, constraints: { horizontal: "STRETCH", vertical: "MIN" } });
-      if (typed) w.inInstance(own, i, main); else { const m = w.layer("FRAME", "Mark", { size: [30, 20], x: 60, y: 5, constraints: { horizontal: "STRETCH", vertical: "MIN" } }, main); w.raw(m).id = id(mark).replace(/^.*;/, ""); w.scene.nodes[id(m)] = m; }
-      fixed(f, 300, 100); i.layoutSizingHorizontal = "FILL";
+    for (const what of ["words typed in it", "a layer moved in its component"]) for (const vertical of ["MIN", "MAX", "CENTER"]) {
+      const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), i = instance(w, f, vertical), typed = what === "words typed in it";
+      const main = w.raw(i).mainComponent as FakeNode, mark = kids(i)[0] as FakeNode, own = text(w, w.screen, { x: 5, y: 5, constraints: { horizontal: "STRETCH", vertical } });
+      if (typed) w.inInstance(own, i, main); else { const m = w.layer("FRAME", "Mark", { size: [30, 20], x: 60, y: 5, constraints: { horizontal: "STRETCH", vertical } }, main); w.raw(m).id = id(mark).replace(/^.*;/, ""); w.scene.nodes[id(m)] = m; }
+      fixed(f, 300, 100); i.layoutSizingHorizontal = "FILL"; i.layoutSizingVertical = "FILL";
       let sized = 0;
       const raw = w.raw(i), resize = raw.resize as (w: number, h: number) => void;
       raw.resize = (a: number, b: number) => { sized++; resize(a, b); };
-      const r = await w.api.applyWrites([patch(f, { box: { w: 250 } }), waits(w, () => { if (typed) own.characters = FOUR + FOUR + FOUR + FOUR + FOUR; else for (const n of [mark, kids(main)[0] as FakeNode]) { w.raw(n).x = 40; if (Array.isArray(w.raw(n).relativeTransform)) w.raw(n).relativeTransform = [[1, 0, 40], [0, 1, 5]]; } }), w.bad] as WriteOp[]);
-      ok(`[PUTBACK] an instance whose row the batch had sized, ${what} meanwhile: not said, and it is not sized for it (${JSON.stringify([names(r), sized, i.width])})`, names(r) === "" && sized === 0 && i.width === 300);
+      const r = await w.api.applyWrites([patch(f, { box: { w: 250, h: 80 } }), waits(w, () => { if (typed) own.characters = FOUR + FOUR + FOUR + FOUR + FOUR; else for (const n of [mark, kids(main)[0] as FakeNode]) { w.raw(n).x = 40; w.raw(n).y = 9 + Number(w.raw(n).y); } }), w.bad] as WriteOp[]);
+      ok(`[PUTBACK] an instance whose row the batch had sized, ${what} meanwhile, held ${vertical}: not said, and it is not sized for it (${JSON.stringify([names(r), sized, i.width])})`, names(r) === "" && sized === 0 && i.width === 300);
+    }
+    // A text in it that wraps otherwise, aligned on the bottom: its auto-layout keeps its top, a resize its bottom (numbers from Figma).
+    for (const [vertical, y] of [["MAX", 90], ["CENTER", 55], ["MIN", 20]] as const) for (const lost of [false, true]) for (const box of [{ w: 5 }, { w: 5, h: 7 }]) {
+      const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), main = w.layer("COMPONENT", "Item", { size: [100, 50], x: 900 }, w.pages.current), i = (main.createInstance as () => FakeNode)();
+      (i.resize as (w: number, h: number) => void)(100, 50);
+      (f.appendChild as (n: FakeNode) => void)(i);
+      const t = text(w, w.screen, { characters: "alpha beta gamma", lineHeight: { unit: "PIXELS", value: 15 }, size: [60, 30], textAlignVertical: "BOTTOM", x: 5, y: 20, constraints: { horizontal: "STRETCH", vertical } });
+      w.inInstance(t, i, main);
+      fixed(f, 300, 120); i.layoutSizingHorizontal = "FILL"; i.layoutSizingVertical = "FILL";
+      const at = (): number[] => [t.x, t.y, t.width, t.height] as number[], was = at();
+      if (lost) w.raw(i).getMainComponentAsync = async () => { throw new Error("no"); };
+      const r = await w.api.applyWrites([patch(f, { box }), w.bad] as WriteOp[]), want = [5, y + (lost ? 15 : 0), 260, 15];
+      ok(`[PUTBACK] a text held ${vertical} at the bottom of its box, in an instance whose row was too small for it, ${lost ? "that stays a line lower: the instance is named" : "is back"} (${JSON.stringify([was, at(), names(r)])})`,
+        was.join() === [5, y, 260, 15].join() && at().join() === want.join() && names(r) === (lost ? `the layers in 'Item' (${id(i)}) could not all be put back in their place` : ""));
+    }
+    // One held at both edges both ways, higher or lower than its component would have it now: that nobody changed, so it is no edit.
+    for (const [box, typed] of [[{ w: 5, h: 7 }, false], [{ w: 5, h: 7 }, true]] as const) {
+      const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), i = instance(w, f), main = w.raw(i).mainComponent as FakeNode;
+      const words = (into: FakeNode): FakeNode => text(w, into, { characters: FOUR, size: [60, 20], x: 5, y: 10, textAlignVertical: "BOTTOM", constraints: { horizontal: "STRETCH", vertical: typed ? "MIN" : "STRETCH" } }), t = words(w.screen), m = words(main);
+      w.inInstance(t, i, main);
+      w.raw(m).id = id(t).replace(/^.*;/, ""); w.scene.nodes[id(m)] = m;
+      fixed(f, 300, 120); i.layoutSizingHorizontal = "FILL"; i.layoutSizingVertical = "FILL";
+      const high = t.height, r = await w.api.applyWrites([patch(f, { box }), ...(typed ? [waits(w, () => { t.characters = FOUR + FOUR + FOUR + FOUR; })] : []), w.bad] as WriteOp[]);
+      ok(`[PUTBACK] a text in such an instance ${typed ? "typed in while the row was small, and not where its new words have it" : "that comes back as its component says, and not as it was"}: the instance is named (${JSON.stringify([high, t.y, t.height, names(r)])})`,
+        (typed || t.height !== high) && names(r) === `the layers in 'Item' (${id(i)}) could not all be put back in their place`);
     }
     for (const times of [1, 9]) {
       const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), i = instance(w, f);

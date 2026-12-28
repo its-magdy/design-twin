@@ -532,7 +532,10 @@ screens.
     component again, by way of its component's size where a maximum width stops that (both measured: they work, and no override is
     lost), and named when that did not bring it back, unless it is where its component has it now. Seen in Figma to stay as it is, and be
     named: a stretched layer in an instance whose maximum width is its component's width, or whose height a variable gives. A text in
-    an instance that grows in height with its words and is aligned or held to the bottom can end lower than it was, and that is not named. Last, the layout fields, the order of the layers and the sizes read before the batch are
+    an instance keeps its top as its auto-layout sizes the instance, and the edge its words are aligned on as the instance is resized, so one with
+    another number of lines than in the component ended a line lower: the instance then goes to its component's size, and from there its
+    auto-layout gives it its own (not measured in Figma yet). A layer in it that is still not where it was, whatever holds it, or no
+    longer follows its words, has the instance named, unless the component or a hand edit says so now. Last, the layout fields, the order of the layers and the sizes read before the batch are
     compared with the file, and what is not back is named. A size Figma works out is compared only where everything it follows
     from (a frame's layers and gaps, a text's words) is as it was: another one follows from what somebody did there. Order and
     layout fields are compared only on the layers and parents the ops name.

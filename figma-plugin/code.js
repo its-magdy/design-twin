@@ -20654,13 +20654,13 @@
         await followMains(c ? [c] : []);
       };
       const followRemoved = async (node) => {
-        const holding2 = componentHolding(node.parent);
-        await followMains(holding2 ? [holding2] : []);
+        const holding3 = componentHolding(node.parent);
+        await followMains(holding3 ? [holding3] : []);
         answered = false;
         const o = await mainsTaken(node, t.deletes.values(), t.moves, unread, lockedFollowers);
         answered = true;
         if (o.mains.length) add(o.follows);
-        if (o.mains.length) read.component = [...holding2 ? [holding2] : [], ...o.mains].map((c) => c.name).join("' and '");
+        if (o.mains.length) read.component = [...holding3 ? [holding3] : [], ...o.mains].map((c) => c.name).join("' and '");
       };
       try {
         switch (op.op) {
@@ -22580,33 +22580,74 @@
     }).filter((o) => o.v === "AUTO");
   }
   var takenOff = (was, now) => was === "HEIGHT" && now === "NONE" || was === "AUTO" && now === "FIXED";
+  var BOTH = ["width", "height"];
   var lies = (n) => {
     const m = "relativeTransform" in n ? n.relativeTransform : null;
     return [...m ? [...m[0], ...m[1]] : [n.x, n.y], n.width, n.height];
   };
-  var astray = (i) => i.layers.filter(([n, was]) => {
-    if (removedWith(n)) return false;
-    const now = lies(n), held2 = "constraints" in n ? n.constraints : null, turn = was.length > 4;
-    return was.some((v, j) => {
-      if (Math.abs(v - now[j]) < 0.01) return false;
-      if (turn && j < 6 && j !== 2 && j !== 5) return true;
-      const by = held2 && (turn ? j === 2 || j === 6 : j === 0 || j === 2) ? held2.horizontal : held2 && held2.vertical;
-      return by === "STRETCH" || by === "SCALE";
-    });
-  }).map(([n]) => n);
-  async function asMain(n) {
-    const m = await nodeById(n.id.slice(n.id.lastIndexOf(";") + 1)).catch(() => null);
-    if (!m || removedWith(n) || m === n || !("constraints" in m) || !("constraints" in n)) return false;
-    const p = n.parent, q = m.parent, a = lies(n), b = lies(m);
-    if (!p || !q || !("width" in p) || !("width" in q) || a.length !== b.length || a.length < 5) return false;
-    if ([0, 1, 3, 4].some((j) => Math.abs(a[j] - b[j]) > 0.01)) return false;
+  var apart = (a, b, j) => Math.abs(a[j] - b[j]) >= 0.01;
+  var holding2 = (n) => {
+    const c = "constraints" in n ? n.constraints : null, both = (v) => v === "STRETCH" || v === "SCALE";
+    return [both(c && c.horizontal), both(c && c.vertical)];
+  };
+  function astray(n, was, now) {
+    const held2 = holding2(n), turn = was.length > 4;
+    return was.some((_v, j) => apart(was, now, j) && (turn && j < 6 && j !== 2 && j !== 5 || held2[(turn ? j === 2 || j === 6 : j === 0 || j === 2) ? 0 : 1]));
+  }
+  function roomOf(n) {
+    let p = n.parent;
+    while (p && isGroup(p)) p = p.parent;
+    return p && "width" in p ? p : null;
+  }
+  var mainId = (n) => n.id.slice(n.id.lastIndexOf(";") + 1);
+  var stands = (m) => {
+    const r = m && roomOf(m);
+    return m && r && "width" in m && "x" in m ? [...lies(m), r.width, r.height] : [];
+  };
+  function asMain(n, m) {
+    if (!m || !("constraints" in m) || !("constraints" in n)) return false;
+    const p = roomOf(n), q = roomOf(m), a = lies(n), b = lies(m);
+    if (!p || !q || a.length !== b.length || a.length < 5) return false;
+    if ([0, 1, 3, 4].some((j) => apart(a, b, j))) return false;
     return [["horizontal", "width", 2, 6], ["vertical", "height", 5, 7]].every(([axis, side2, x, w]) => {
       const by = m.constraints[axis], at3 = b[x], size2 = b[w], to = p[side2] - q[side2], s = p[side2] / q[side2];
       return by === "STRETCH" ? Math.abs(a[x] - at3) < 0.01 && Math.abs(a[w] - size2 - to) < 0.01 : by !== "SCALE" || Math.abs(a[x] - at3 * s) < 0.01 && Math.abs(a[w] - size2 * s) < 0.01;
     });
   }
-  async function amiss(i) {
-    for (const n of astray(i)) if (!await asMain(n)) return true;
+  var grownFrom = (n, k) => {
+    const how = n.type === "TEXT" ? k ? n.textAlignVertical : n.textAlignHorizontal : "";
+    return how === "BOTTOM" || how === "RIGHT" ? 1 : how === "CENTER" ? 0.5 : 0;
+  };
+  function movedInMain(n, m, was, now, k) {
+    const p = roomOf(n), q = m && roomOf(m);
+    if (!m || !("constraints" in m) || !p || !q) return false;
+    const b = lies(m), x = was.length > 4 ? 2 + 3 * k : k, w = was.length - 2 + k, side2 = k ? "height" : "width", by = m.constraints[k ? "vertical" : "horizontal"];
+    if (b.length !== was.length) return false;
+    const at3 = b[x] + (by === "MAX" ? 1 : by === "CENTER" ? 0.5 : 0) * (p[side2] - q[side2]), grown2 = at3 + grownFrom(m, k) * (b[w] - now[w]);
+    const says = (v) => [at3, grown2, Math.floor(grown2), Math.ceil(grown2)].some((y) => Math.abs(v - y) < 0.01);
+    return says(now[x]) && !says(was[x]);
+  }
+  async function amiss(instance2, i, mains) {
+    for (const [n, was, own4] of i.layers) {
+      if (removedWith(n)) continue;
+      const now = was.length ? lies(n) : [], gone = own4.filter((o) => takenOff(o.was, getF7(n, o.k)) && (handsIn(instance2).get(n.id) || []).indexOf(o.k) < 0);
+      if (!gone.length && was.every((_v, j) => !apart(was, now, j))) continue;
+      const m = await nodeById(mainId(n)).catch(() => null), had = mains.get(mainId(n)), has3 = stands(m);
+      if (removedWith(n)) continue;
+      const kept = !!had && had.length > 0 && had.length === has3.length && had.every((_v, j) => !apart(had, has3, j));
+      if (gone.some((o) => !m || mode(m, o.k) === o.was)) return true;
+      if (!was.length) continue;
+      if (astray(n, was, now) && (kept || !asMain(n, m))) return true;
+      const held2 = holding2(n), w = was.length - 2;
+      if (sameSize(instance2, i.size)) {
+        for (const k of [0, 1]) if (!held2[k]) {
+          const x = w === 6 ? 2 + 3 * k : k, by = was[w + k] - now[w + k], other = Math.abs(by) >= 0.01, from = grownFrom(n, k);
+          if (other && n.type !== "TEXT") continue;
+          if (Math.abs(now[x] - was[x] - from * by) >= (other && from === 0.5 ? 1.01 : 0.01) && (kept || !movedInMain(n, m, was, now, k))) return true;
+          if (other && kept && n.type === "TEXT" && n.textAutoResize === "NONE") return true;
+        }
+      }
+    }
     return false;
   }
   function insideOf(p, out = []) {
@@ -22617,12 +22658,11 @@
         continue;
       }
       if (flow && !("layoutPositioning" in c && c.layoutPositioning === "ABSOLUTE")) {
-        if ("children" in c && (mode(c, "layoutSizingHorizontal") === "FILL" || mode(c, "layoutSizingVertical") === "FILL")) insideOf(c, out);
-        continue;
-      }
-      const held2 = "constraints" in c ? c.constraints : null;
-      if (!held2 || held2.horizontal !== "STRETCH" && held2.horizontal !== "SCALE" && held2.vertical !== "STRETCH" && held2.vertical !== "SCALE") continue;
-      out.push([c, lies(c)]);
+        if (mode(c, "layoutSizingHorizontal") !== "FILL" && mode(c, "layoutSizingVertical") !== "FILL") continue;
+        const own4 = ownOf(c, BOTH);
+        if (own4.length) out.push([c, [], own4]);
+      } else if (holding2(c).some((v) => v)) out.push([c, lies(c), ownOf(c, BOTH)]);
+      else continue;
       insideOf(c, out);
     }
     return out;
@@ -23075,6 +23115,8 @@
       /** …of the running op, those that say they follow what is in them */
       this.saying = [];
       this.insides = /* @__PURE__ */ new Map();
+      /** How the layers of their components were before the batch, by id. */
+      this.stood = /* @__PURE__ */ new Map();
       /** Instances that could not be sized again as they were (reworked). */
       this.stuck = /* @__PURE__ */ new Map();
       /** Groups that fill in which the designer changed something once the batch had begun. */
@@ -23274,6 +23316,13 @@
       await this.before({ boxes: of((r) => r.boxes), into: of((r) => r.into), under: of((r) => r.under), laid: of((r) => r.laid), sources: of((r) => r.sources) });
       watchSides(null);
       this.op = [];
+      const parts = new Set([...this.insides.values()].flatMap((i) => i.layers.filter(([n]) => !removedWith(n)).map(([n]) => mainId(n))));
+      await Promise.all([...parts].map(async (x) => {
+        try {
+          this.stood.set(x, stands(await nodeById(x)));
+        } catch {
+        }
+      }));
       for (const [n, keys2] of of((r) => r.looks)) if (inDocument(n)) this.guard(n, () => {
         const l = this.looks.get(n) || { was: /* @__PURE__ */ new Map(), set: /* @__PURE__ */ new Set(), theirs: [] };
         this.looks.set(n, l);
@@ -23696,20 +23745,23 @@
       return any;
     }
     /** The layers in an instance that is as large as before are worked out from its component again: Figma does so as the
-     *  instance is resized, but not as its auto-layout sizes it. By a pixel first, which moves little around it, then by way of its component's size. */
+     *  instance is resized, but not as its auto-layout sizes it. By a pixel first, which moves little around it, then by way of its component's size, then from that by its auto-layout. */
     async reworked(allowed2) {
       let any = false;
       for (const [n, i] of this.insides) {
-        if (i.tries > 1 || !inDocument(n) || boundId(n, "width") || boundId(n, "height") || !this.stuck.has(n) && !await amiss(i)) continue;
+        if (i.tries > 2 || !inDocument(n) || boundId(n, "width") || boundId(n, "height") || !this.stuck.has(n) && !await amiss(n, i, this.stood)) continue;
         const main = i.tries ? await n.getMainComponentAsync().catch(() => null) : null;
         if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
         if (!inDocument(n)) continue;
         const to = this.stuck.get(n) || { width: n.width, height: n.height, modes: ["width", "height"].map((k) => [sizingField(k), mode(n, sizingField(k))]) }, { width, height, modes } = to;
+        const other = main && (main.width !== width || main.height !== height) ? main : null, filled = modes.map(([, v]) => v === "FILL");
         any = true;
         i.tries++;
+        if (i.tries > 2 && (!other || !filled.some((v) => v))) continue;
         try {
-          n.resize(...main && (main.width !== width || main.height !== height) ? [main.width, main.height] : [width + 1, height + 1]);
-          n.resize(width, height);
+          n.resize(...other ? [other.width, other.height] : [width + 1, height + 1]);
+          if (i.tries < 3 || !other) n.resize(width, height);
+          else if (!filled.every((v) => v)) n.resize(filled[0] ? other.width : width, filled[1] ? other.height : height);
         } catch {
         }
         for (const [k, v] of modes) try {
@@ -23830,7 +23882,7 @@
         }
       }
       const wry = [];
-      for (const [n, i] of this.insides) if (inDocument(n) && sameSize(n, i.size) && await amiss(i)) wry.push(n);
+      for (const [n, i] of this.insides) if (inDocument(n) && sameSize(n, i.size) && await amiss(n, i, this.stood)) wry.push(n);
       const label11 = (n) => "'" + ("name" in n ? n.name : "") + "' (" + n.id + ")";
       for (const [n, l] of this.layouts) {
         const words3 = this.unlaid(n, l, pass).map((k) => PLACE_WORDS[k] || (PLACED.indexOf(k) >= 0 ? "place in the auto-layout" : "auto-layout")).filter((x, i, all) => all.indexOf(x) === i);

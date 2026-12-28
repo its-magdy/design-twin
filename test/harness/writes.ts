@@ -719,15 +719,20 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     },
     /** `n` is given a size, how its sides are decided staying as it is (`layout`). */
     sizeAlone: (n: FakeNode, w: number, h: number): void => { lay?.resize(n, w, h); },
-    /** The layer `n` is one of the instance `i`, whose component is as large as `main` and has it where it is (`layout`). */
+    /** The layer `n`, with what is in it, is one of the instance `i`, whose component is as large as `main` and has it where it is (`layout`). */
     inInstance: (n: FakeNode, i: FakeNode, main: FakeNode): void => {
       const f = raw.get(n) ?? n, p = parentOf(n);
       if (p) (raw.get(p) ?? p).children = kids(p).filter((c) => c !== n);
-      if (reg.nodes) delete reg.nodes[String(f.id)];
-      f.id = `I${String(i.id)};9:${++seq}`;
+      const own = (c: FakeNode, room: { width: number; height: number }): void => {
+        const cf = raw.get(c) ?? c, group = c.type === "GROUP" || c.type === "BOOLEAN_OPERATION";
+        if (reg.nodes) delete reg.nodes[String(cf.id)];
+        cf.id = `I${String(i.id)};9:${++seq}`;
+        register(c);
+        if (!group) lay?.inside(c, room);
+        for (const k of kids(c)) own(k, group ? room : { width: num(c, "width"), height: num(c, "height") });
+      };
+      own(n, { width: num(main, "width"), height: num(main, "height") });
       f.parent = i; (raw.get(i) ?? i).children = [...kids(i), n];
-      register(n);
-      lay?.inside(n, { width: num(main, "width"), height: num(main, "height") });
       lay?.resize(i, num(i, "width"), num(i, "height"));
     },
     rangeCalls: (n: FakeNode): Array<[string, number, number, unknown]> => { const f = raw.get(n); return (f && rangeLog.get(f)) ?? []; } };

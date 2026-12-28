@@ -9,7 +9,9 @@
 // sides, and a text's box; auto-layout turned on hugs; a layer that fills while its own side still says it hugs (set through
 // the API) says so until its auto-layout gives it another size; a group or a boolean group fills too, and scales its layers.
 // The layers in an instance follow a size its auto-layout gives it step by step, as those of a frame do, mirrored ones too, and are
-// worked out from the component again when it is resized itself (a pixel more and back does it, measured in Figma).
+// worked out from the component again when it is resized itself (a pixel more and back does it, measured in Figma). Step by step, a
+// text there that wraps otherwise keeps its top; worked out again, it grows from the edge or middle it is aligned on (measured: one
+// aligned on the bottom, two lines high in the component and one in the instance, then ends a line lower).
 import type { FakeNode } from "./fake-figma.ts";
 
 const MIN_SIDE = 1;
@@ -59,15 +61,22 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     size(c, to.x, to.y);
   };
   const born = new Map<FakeNode, { at: Record<string, number>; main: Record<Axis, number> }>();
+  let afresh = false;
   /** The layers of an instance as its component has them, at the size of the instance. */
   const again = (n: FakeNode): void => {
-    for (const c of kids(n)) {
-      const b = born.get(raw(c));
-      if (!b) continue;
-      for (const k of ["x", "y"] as const) if (turned(c, k) < 0) mirror(c, k);
-      for (const [k, v] of Object.entries(b.at)) put(c, k, v);
-      pull(n, [c], b.main, { x: num(n, "width"), y: num(n, "height") });
-    }
+    const all = kids(n).filter((c) => bornIn(c)), main = all.map((c) => born.get(raw(c)) ?? born.get(raw(kids(c)[0] ?? c)))[0]?.main;
+    if (!main) return;
+    all.forEach(asBorn);
+    afresh = true;
+    try { pull(n, all.filter((c) => !inFlow(c)), main, { x: num(n, "width"), y: num(n, "height") }); if (flex(n)) arrange(n); } finally { afresh = false; }
+  };
+  const bornIn = (c: FakeNode): boolean => born.has(raw(c)) || (isGroup(c) && kids(c).some(bornIn));
+  const asBorn = (c: FakeNode): void => {
+    kids(c).forEach(asBorn);
+    const b = born.get(raw(c));
+    if (!b) { if (isGroup(c)) regroup(c); return; }
+    for (const k of ["x", "y"] as const) if (turned(c, k) < 0) mirror(c, k);
+    for (const [k, v] of Object.entries(b.at)) put(c, k, v);
   };
 
   const regroup = (g: FakeNode): void => {
@@ -97,7 +106,13 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
       return;
     }
     put(n, "width", w); put(n, "height", h);
-    if (n.type === "TEXT") { if (was.x !== w) grow(n); return; }
+    if (n.type === "TEXT") {
+      if (was.x === w) return;
+      const top = num(n, "y");
+      grow(n);
+      if (!afresh && String(n.id).startsWith("I")) put(n, "y", top);
+      return;
+    }
     pull(n, kids(n).filter((c) => !inFlow(c)), was, to);
     if (flex(n)) arrange(n);
   };

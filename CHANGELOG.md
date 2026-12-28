@@ -71,7 +71,7 @@ list of merged PRs.
   put in the auto-layout's flow, and a layer moved into a frame that was then resized and given auto-layout. A layer
   that stretches with such a frame came back mirrored, layers moved within their frame came back in another order, and
   a frame that hugs a layer which fills it came back too small. A text or a hugging frame that also fills its auto-layout
-  came back fixed, a layer in an instance came back mirrored once its row had been too small for it, and the layers of a
+  came back fixed, a layer in an instance came back mirrored, or a text in it a line lower, once its row had been too small for it, and the layers of a
   stretched group came back up to half a pixel off. A text also stayed cut off or lost the variable of its
   words or visibility, its name stopped following its words, an auto-layout grid lost its rows and columns, a group
   was gone after its last layer was moved out, and changes made by hand inside an instance were lost when its variant

@@ -251,6 +251,29 @@ async function make(seed: number, keep: readonly number[] | null, hand: boolean)
     const holds = f.constraints, axis = way === "HORIZONTAL" ? "horizontal" : "vertical"; // …and so is one that hugs and is stretched
     if (f[side] === "HUG" && isNode(holds) && (holds[axis] === "STRETCH" || holds[axis] === "SCALE")) f.constraints = { ...holds, [axis]: "MIN" };
   }
+  // …and texts in an instance, or in a frame, a group, an auto-layout or an instance in it, held, aligned and sized in every way.
+  if (looks && !LOOKS.includes(seed)) {
+    const deep = random(seed + 122949829);
+    for (const i of all.filter((n) => n.type === "INSTANCE")) if (deep.chance(0.5)) {
+      const main = w.raw(i).mainComponent as FakeNode, held = (): Set_ => ({ horizontal: deep.pick(HOLDS), vertical: deep.pick(HOLDS) }), within = deep.pick(["", "", "FRAME", "INSTANCE", "GROUP", "COLUMN"]);
+      const words: Set_ = { auto: deep.pick(["HEIGHT", "HEIGHT", "WIDTH_AND_HEIGHT", "NONE", "TRUNCATE"]), textAlignHorizontal: deep.pick(H), textAlignVertical: deep.pick(V), size: [deep.int(20, 80), deep.int(12, 40)], x: deep.int(0, 20), y: deep.int(0, 20), characters: deep.pick(WORDS) }, hold = held();
+      const frame: Set_ = { size: [deep.int(20, 90), deep.int(12, 50)], x: deep.int(0, 20), y: deep.int(0, 10), constraints: held() }, fixed = deep.chance(0.7), grows = deep.chance(0.5), names = ["D" + ++k, "D" + ++k] as const;
+      const make = (): FakeNode[] => {
+        const t = text(w, w.screen, words, names[0]);
+        if (!within) { t.constraints = hold; return [t]; }
+        const n = within === "GROUP" ? w.layer("GROUP", names[1], {}, null, [t]) : w.layer(within === "INSTANCE" ? "INSTANCE" : "FRAME", names[1], frame, null, [t]);
+        t.constraints = hold; // held once its frame is as large as it is
+        if (within === "COLUMN") { const { width, height } = n; n.layoutMode = "VERTICAL"; n.layoutSizingHorizontal = "FIXED"; if (fixed) n.layoutSizingVertical = "FIXED"; (n.resize as Resize)(width, height); t.layoutAlign = "STRETCH"; if (grows) t.layoutGrow = 1; }
+        t.characters = t.characters; n.visible = true; // laid out, as Figma has it before an instance is made of it
+        return [n, t];
+      };
+      const its = make(), n = its[0] as FakeNode, theirs = make(), part = w.layer("COMPONENT", "Part" + k, { size: [num(main.width), num(main.height)], x: 5000 }, w.pages.current); // the layers of its component, by the ids Figma gives them there
+      (part.appendChild as (n: FakeNode) => void)(theirs[0] as FakeNode);
+      if (main.layoutMode !== "NONE") w.raw(n).layoutPositioning = "ABSOLUTE";
+      w.inInstance(n, i, main);
+      for (const [j, x] of its.entries()) { const m = theirs[j] as FakeNode; delete w.scene.nodes[id(m)]; w.raw(m).id = id(x).replace(/^.*;/, ""); w.scene.nodes[id(m)] = m; }
+    }
+  }
   rig.variables();
   for (const t of styled()) t.fontSize = points;
   const layOut = (n: FakeNode): void => { for (const c of kids(n)) layOut(c); if (w.made.includes(n)) { if (n.type === "TEXT") n.characters = n.characters; n.visible = n.visible !== false; } };
@@ -548,6 +571,8 @@ const PLAIN: readonly number[] = [...FOUND, ...FOUND_HAND];
 const ODD = [2000151, 2000248, 2000417, 2002937, 2005194, 2006789, 3000523, 3004269, 6100400, 6101322], ODD_HAND = [2300505, 2301249, 2302798, 3101222];
 /** …and ones found by giving a text that fills another look. */
 const LOOKS = [9001125, 9001302, 9001629];
+/** …and by the texts in instances. */
+const INNER = [9200084, 9200825, 9201050];
 
 /** Every one of `seeds`, and what is wrong with it. */
 async function search(label: string, seeds: readonly number[], hand: boolean): Promise<void> {
@@ -574,6 +599,6 @@ async function search(label: string, seeds: readonly number[], hand: boolean): P
 const from = process.env.PUTBACK_FROM, some = (count: number, found: readonly number[]): number[] => [...Array.from({ length: Number(process.env.PUTBACK_COUNT ?? count) }, (_x, i) => Number(from ?? 1) + i), ...(from === undefined ? found : [])];
 
 export const cases: Case[] = [
-  ...(process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches", run: () => search("nobody else", some(200, [...FOUND, ...ODD, ...LOOKS]), false) }]),
+  ...(process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches", run: () => search("nobody else", some(200, [...FOUND, ...ODD, ...LOOKS, ...INNER]), false) }]),
   ...(from !== undefined && !process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches, and a designer who edits meanwhile", run: () => search("with a designer", some(60, [...FOUND_HAND, ...ODD_HAND]), true) }]),
 ];
