@@ -92,6 +92,7 @@ function daemonSide({ live = false, assert = null, serveMs = 0, serveFails = nul
     async connect() { connects++; return live ? conn : null; },
     status: async () => null,
     listening: async () => (live ? "yes" : "no"),
+    knock: async () => (live ? "yes" : "no"),
     sameToken: async () => null,
     stop: async () => false,
     async assertNoDaemon() { await sleep(assertMs); if (assert) throw new Error(assert); return "/tmp/fake-daemon.sock"; },

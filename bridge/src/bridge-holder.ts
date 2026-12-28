@@ -51,7 +51,7 @@ import type { Around, Beside, Hidden } from "./all-bridges.ts";
 import { bridgeMemory } from "./bridge-memory.ts";
 import { systemClock } from "./clock.ts";
 import { ipcKey } from "./daemon-auth.ts";
-import { recordBridge, recordedAddress } from "./bridge-record.ts";
+import { holderRunning, recordBridge, recordedAddress, stillRuns } from "./bridge-record.ts";
 import { repeatable } from "./commands.ts";
 import type { About } from "./served-session.ts";
 import { commitToken, daemonAddressOf, humanMs, refreshToken, SavedTokenError, tokenRevoked } from "./settings.ts";
@@ -80,10 +80,14 @@ export interface DaemonSide {
   refused(): string | null;
   /** the live daemon's connection, or null */
   connect(): Promise<DaemonConnection | null>;
-  /** `timeoutMs`: how long to wait for its answer (daemon.ts's own budget when absent) */
-  status(timeoutMs?: number): Promise<DaemonStatusView | null>;
+  /** `timeoutMs`: how long to wait for its answer (daemon.ts's own budget when absent); `hold`: takes the connection that
+   *  had none. Null is no daemon: one that is there and suspended throws (daemon.SilentHolderError), also when it takes no
+   *  more connections, if it wrote itself down (bridge-record.ts). */
+  status(timeoutMs?: number, hold?: daemon.Hold): Promise<DaemonStatusView | null>;
   /** what a bare connect finds there: asked without counting as use (daemon.ts listening) */
   listening(): Promise<daemon.Listening>;
+  /** the same for an older bridge, with a wait for a sign that it was taken (daemon.ts knock) */
+  knock(waitMs: number, hold: daemon.Hold): Promise<daemon.Listening>;
   /** does it use this token? null: cannot be told (daemon.ts sameToken) */
   sameToken(token: string): Promise<boolean | null>;
   /** throws when a live daemon (or a foreign holder) already has the socket */
@@ -108,21 +112,34 @@ export function daemonSide(settings: BridgeSettings, look = false): DaemonSide {
     const other = here ? null : elsewhere();
     return other ? ask(other) : here;
   };
+  // Nobody answers. The socket of a crashed process and that of a suspended one whose queue is full look the same; the
+  // process that wrote itself down tells.
+  const notSuspended = async (outcome?: string): Promise<void> => {
+    const h = await holderRunning(settings);
+    if (h && await daemon.listening(h.address) !== "no") throw new daemon.SilentHolderError(h.address.sock, { pid: h.pid }, outcome);
+  };
+  const eitherListening = async (ask: (a: daemon.DaemonAddress) => Promise<daemon.Listening>): Promise<daemon.Listening> => {
+    const here = await ask(at);
+    const other = here === "yes" ? null : elsewhere();
+    const there = other ? await ask(other) : "no";
+    return there === "no" ? here : there;
+  };
   return {
     refused: () => daemon.sockProblem(at),
     connect: () => either((a) => daemon.connect(a, undefined, look)),
-    status: (timeoutMs) => either((a) => daemon.status(a, timeoutMs, look)),
-    async listening() {
-      const here = await daemon.listening(at);
-      const other = here === "yes" ? null : elsewhere();
-      const there = other ? await daemon.listening(other) : "no";
-      return there === "no" ? here : there;
+    async status(timeoutMs, hold) {
+      const st = await either((a) => daemon.status(a, timeoutMs, look, hold));
+      if (!st) await notSuspended();
+      return st;
     },
+    listening: () => eitherListening(daemon.listening),
+    knock: (waitMs, hold) => eitherListening((a) => daemon.knock(a, waitMs, hold)),
     sameToken: (token) => either((a) => daemon.sameToken(a, token)),
     async assertNoDaemon() {
       const sock = await daemon.assertNoDaemon(at);
       const other = elsewhere();
       if (other && await daemon.listening(other) === "yes") await daemon.assertNoDaemon(other);
+      await notSuspended("Not starting another one on that socket.");
       return sock;
     },
     async serve(bridge, o) {
@@ -132,7 +149,11 @@ export function daemonSide(settings: BridgeSettings, look = false): DaemonSide {
       if (!closed) forget = recordBridge(settings, h.sock);
       return h;
     },
-    stop: () => either((a) => daemon.stop(a)),
+    async stop() {
+      const stopped = await either((a) => daemon.stop(a));
+      if (!stopped) await notSuspended("Nothing was stopped.");
+      return stopped;
+    },
   };
 }
 
@@ -238,6 +259,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     if (done) return;
     done = true;
     clearInterval(looks);
+    for (const u of unanswered.values()) u.drop();
     settle(why);
   };
 
@@ -296,7 +318,7 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
       if (own !== mine) return clearInterval(tick);
       dropIfRevoked();
       watch(b);
-    }, deps.tokenRecheckMs ?? TOKEN_RECHECK_MS);
+    }, every);
     tick.unref();
     return mine;
   }
@@ -346,6 +368,18 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   const peerSide = (port: number): DaemonSide => deps.daemon({ ...settings, port }, true);
   // The ports whose bridge did not answer when it was last asked, and whether its files were never known.
   const silent = new Map<number, boolean>();
+  // The one connection to a port that waits for its answer, however long that takes. While there is one, every look at that
+  // port waits on it: a suspended process takes no connection off its queue, and with a full queue it looks like none.
+  const unanswered = new Map<number, daemon.Unanswered>();
+  const holdOn = (port: number) => (u: daemon.Unanswered): void => {
+    if (done || unanswered.has(port)) return u.drop();
+    unanswered.set(port, u);
+    void u.over.then(() => {
+      unanswered.delete(port);
+      // It answers again, or has ended: seen at once, not only at the next turn.
+      if (!done && (own ? port !== settings.port : lifetime === "session") && !looking.has(port)) void watchPort(port);
+    });
+  };
   // Which bridge has shown that it uses the token of these settings, or that it does not.
   let proofs: { settings: BridgeSettings; of: Map<string, boolean | null> } = { settings, of: new Map() };
   async function sameTokenAt(d: DaemonSide, port: number, run: string | undefined): Promise<boolean | null> {
@@ -364,14 +398,20 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   /** The bridge on `port` as it is now: usable, there but not to be used, or none. Asked for `waitMs` at most. */
   async function lookAt(port: number, waitMs?: number): Promise<Beside | Hidden | null> {
     const d = peerSide(port);
-    const was = memory.lastOf(port);
-    const quiet = (): Hidden => { if (!silent.has(port)) silent.set(port, !was); return { port, pid: was?.pid ?? null, why: "silent", rows: was?.rows ?? null }; };
+    const quiet = (pid: number | null = null): Hidden => {
+      const was = memory.lastOf(port);
+      if (!silent.has(port)) silent.set(port, !was);
+      return { port, pid: was?.pid ?? pid, why: "silent", rows: was?.rows ?? null };
+    };
+    const waiting = unanswered.get(port);
+    if (waiting && !await Promise.race([waiting.over.then(() => true), pause(SILENT_ASK_MS).then(() => false)])) return quiet();
     const asked = systemClock.now();
-    const status = await d.status(waitMs ?? (silent.has(port) ? SILENT_ASK_MS : undefined)).catch(() => "silent" as const);
-    if (status === "silent") return quiet();
+    const status = await d.status(waitMs ?? (silent.has(port) ? SILENT_ASK_MS : undefined), holdOn(port)).catch((e: unknown) => ({ silent: e instanceof daemon.SilentHolderError ? e.pid : null }));
+    if (status && "silent" in status) return quiet(status.silent);
     if (!status) {
-      // Refused by a stopped process whose queue is full, as by nobody: its pid tells.
-      if ((was || silent.has(port)) && await d.listening() !== "no" && (was?.pid ?? null) !== null && alive(was?.pid ?? 0)) return quiet();
+      // Refused by a stopped process whose queue is full, as by nobody: the pid it gave tells, where it wrote none down.
+      const was = memory.lastOf(port), pid = was?.pid ?? null;
+      if (was && pid !== null && await d.listening() !== "no" && await stillRuns(pid, Date.now() - (systemClock.now() - was.asked))) return quiet();
       memory.ended(port, silent.get(port) === true, asked);
       silent.delete(port);
       return null;
@@ -414,28 +454,41 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
   // at all of them: when one ends, its files are known, for how long they have been on their way, and that nothing opened
   // in between was missed (bridge-memory.ts LOOKED_MS). A look counts as no use of a bridge (served-session.ts) and says
   // nothing on stderr. An older bridge counts every question as use, and would stay up for ever: once known, it is only
-  // connected to. One look at a time for each port, so that a bridge that does not answer holds up no look at another.
+  // connected to. One look at a time for each port, so that a bridge that does not answer holds up no look at another. None
+  // while a connection there waits for its answer (unanswered), and with a growing pause while the port refuses them.
   const looking = new Set<number>();
+  const every = deps.tokenRecheckMs ?? TOKEN_RECHECK_MS;
+  const refusing = new Map<number, { ms: number; until: number }>();
   function watch(b: OwnBridge | null): void {
     if (!sharing) return;
     if (b) {
       const v = viewOf(b);
       memory.saw(settings.port, runOf(v), process.pid, v.clients);
     }
-    for (const port of [...(b ? [] : [settings.port]), ...(settings.peers ?? [])]) if (!looking.has(port)) void watchPort(port);
+    const now = systemClock.now();
+    for (const port of [...(b ? [] : [settings.port]), ...(settings.peers ?? [])]) {
+      if (looking.has(port) || unanswered.has(port) || (silent.has(port) && now < (refusing.get(port)?.until ?? 0))) continue;
+      void watchPort(port);
+    }
   }
   async function watchPort(port: number): Promise<void> {
     looking.add(port);
     try {
       const old = memory.lastOf(port)?.run.startsWith("pid ");
-      if (!old || await peerSide(port).listening() !== "yes") await lookAt(port, WATCH_ASK_MS);
-    } finally { looking.delete(port); }
+      if (!old || await peerSide(port).knock(WATCH_ASK_MS, holdOn(port)) !== "yes") await lookAt(port, WATCH_ASK_MS);
+    } finally {
+      looking.delete(port);
+      if (silent.has(port) && !unanswered.has(port)) {
+        const ms = Math.min((refusing.get(port)?.ms ?? every) * 2, WATCH_PAUSE_MS);
+        refusing.set(port, { ms, until: systemClock.now() + ms });
+      } else refusing.delete(port);
+    }
   }
   // A session's looks while it holds no bridge (hold() has its own), from its first call until it ends.
   let looks: ReturnType<typeof setInterval> | undefined;
   function startLooks(): void {
     if (looks !== undefined || lifetime !== "session" || !sharing || done) return;
-    looks = setInterval(() => { if (!own) watch(null); }, deps.tokenRecheckMs ?? TOKEN_RECHECK_MS);
+    looks = setInterval(() => { if (!own) watch(null); }, every);
     looks.unref();
   }
 
@@ -687,12 +740,10 @@ export function elsewhereNote({ port, status, same }: Elsewhere): string | null 
 
 /** Where a bridge was found: its adapter, and the port it is on. */
 interface Found { up: Upstream; port: number }
-/** Is there a process with this pid? Asked, never signalled. */
-function alive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (e) { return errCode(e) === "EPERM"; }
-}
 // How long the look in the background waits for an answer: nobody is held up by it.
 const WATCH_ASK_MS = 10_000;
+// The longest pause between two looks at a port that refuses connections though its process runs.
+const WATCH_PAUSE_MS = 15_000;
 const pause = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
 // How long a request looks for the next bridge after its own has ended: a command that is ending may first wait for a
 // change to land (release), which takes a write's budget at most. And how many times a read is sent again after it may

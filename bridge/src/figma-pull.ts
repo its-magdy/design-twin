@@ -815,7 +815,7 @@ async function showToken(settings: BridgeSettings): Promise<void> {
 // the stored file changing then changes nothing for it (the env token as token-store reads it: trimmed).
 // Every allowed port, not just FIGMA_BRIDGE_PORT's: the saved token is shared by all three, so a daemon
 // another shell started on 8788 would be stranded the same way.
-async function stopDaemonForTokenChange(settings: BridgeSettings): Promise<void> {
+async function stopDaemonForTokenChange(settings: BridgeSettings, change: "rotate" | "forget"): Promise<void> {
   if (tokenOverridden(settings.token)) return;
   for (const port of ALLOWED_PORTS) {
     const at = daemonSide({ ...settings, port });
@@ -836,7 +836,7 @@ async function stopDaemonForTokenChange(settings: BridgeSettings): Promise<void>
     }
     if (stopped) {
       console.error(reopens(stopped)
-        ? `[dtwin] closed the bridge an MCP session held on port ${port} first — it was using the old token. That session connects again when it needs to.`
+        ? `[dtwin] closed the bridge an MCP session held on port ${port} first — it was using the old token. ${change === "rotate" ? "That session connects again when it needs to." : "That session cannot connect again until a token is saved (`dtwin token rotate`)."}`
         : `[dtwin] stopped the running daemon on port ${port} first — it was using the old token. Start it again with \`dtwin serve\`.`);
       sayCutOff(stopped);
     }
@@ -854,7 +854,7 @@ function sayCutOff({ running }: daemon.Stopped): void {
 }
 
 async function rotateToken(settings: BridgeSettings): Promise<void> {
-  await stopDaemonForTokenChange(settings);
+  await stopDaemonForTokenChange(settings, "rotate");
   const had = tokenStore.readFrom(tokenStore.tokenPath());
   const token = tokenStore.generate();
   const file = tokenStore.write(token);
@@ -869,7 +869,7 @@ async function rotateToken(settings: BridgeSettings): Promise<void> {
 }
 
 async function forgetToken(settings: BridgeSettings): Promise<void> {
-  await stopDaemonForTokenChange(settings);
+  await stopDaemonForTokenChange(settings, "forget");
   const file = tokenStore.tokenPath();
   const removed = tokenStore.remove(file);
   console.error("[dtwin] " + (removed ? `deleted ${file}. The next bridge start mints and saves a new token; an MCP server that is already running needs one saved first (\`dtwin token rotate\`).` : `nothing to delete — no token saved at ${file}.`));

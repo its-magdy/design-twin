@@ -3,6 +3,11 @@
 // driving it over a real socket (and, on Windows, a real pipe) is daemon-sock.test.ts's.
 import { AUTH_MAX_BYTES, AUTH_PROTO, clientHandshake, ipcKey, macEqual, pipeName, proof, serverHandshake } from "../bridge/src/daemon-auth.ts";
 import type { IpcAuth } from "../bridge/src/daemon-auth.ts";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { knock, status } from "../bridge/src/daemon.ts";
+import type { ReachableAddress, Unanswered } from "../bridge/src/daemon.ts";
 import { check, report } from "./assert.ts";
 
 const T = "a".repeat(48);
@@ -195,6 +200,41 @@ for (const [label, line] of [
   const sh = serverHandshake(authFor(T), { write: () => {}, sink: (x) => got.push(x), fail: () => {}, nonce: "7".repeat(64) });
   sh.data(JSON.stringify({ nc, mac: proof(authFor(T), "client", "7".repeat(64), nc) }) + "\n" + '{"cmd":"__ping"}\n');
   check("a frame in the same chunk as the proof reaches the frame reader", got.join("") === '{"cmd":"__ping"}\n');
+}
+
+// Over a real socket (a pipe on Windows): a process that takes a connection and says nothing for a while, as a suspended
+// one does. The connection that had no answer is left open, outlasts every timeout, and ends once it is answered.
+{
+  const name = `dt-auth-${process.pid}`, sock = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : path.join(os.tmpdir(), name + ".sock");
+  const auth = authFor(T, sock);
+  const at: ReachableAddress = { ok: true, port: 8787, platform: process.platform, sock, pipe: true, auth, dir: null, legacy: null };
+  let asleep = true;
+  const waiting: Array<() => void> = [];
+  let made = 0, frames = 0;
+  const server = net.createServer((c) => {
+    made++;
+    c.setEncoding("utf8");
+    c.on("error", () => { /* the other side is done */ });
+    const serve = (): void => {
+      const hs = serverHandshake(auth, { write: (l) => c.write(l + "\n"), fail: () => c.destroy(), sink: () => { frames++; c.write(JSON.stringify({ ok: true, result: { daemon: true, pid: 1 } }) + "\n"); } });
+      c.on("data", hs.data);
+    };
+    if (asleep) waiting.push(serve); else serve();
+  });
+  await new Promise<void>((r) => server.listen(sock, r));
+  const held: Unanswered[] = [];
+  let over = 0;
+  const hold = (u: Unanswered): void => { held.push(u); void u.over.then(() => { over++; }); };
+  const silent = await status(at, 50, true, hold).then(() => "", String);
+  const knocked = await knock(at, 50, hold);
+  await sleep(300);
+  check("no answer in time: said so, and the connection is left open", /did not answer/.test(silent) && knocked === "yes" && held.length === 2 && over === 0 && made === 2);
+  asleep = false;
+  for (const f of waiting) f();
+  await sleep(200);
+  check("…it is over once it is answered, by the hello for one that asks nothing", over === 2 && frames === 1);
+  check("one that answers at once leaves none open", (await status(at, 5000, true, hold))?.daemon === true && await knock(at, 5000, hold) === "yes" && held.length === 2);
+  server.close();
 }
 
 report();

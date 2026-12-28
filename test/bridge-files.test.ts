@@ -4,20 +4,23 @@
 //   DT_FUZZ_SEED=<n> bun test/bridge-files.test.ts random-1      repeats a random run
 // The rig is bridge-procs.ts: real bridges, sockets and handshakes, off the real ports.
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { check } from "./assert.ts";
 import { at, BASE, errOf, fileOf, files, fresh, frozen, freePort, open, plugins, posix, proc, shared, TOKEN, until, win, type Proc } from "./bridge-procs.ts";
-import { bridgeEnv, DTWIN, dtwin, startChild, startMcp, type McpChild } from "./children.ts";
+import { bridgeEnv, DTWIN, dtwin, startChild, startMcp, type Child, type McpChild } from "./children.ts";
 import { HANG, fakePlugin, type FakePlugin } from "./fake-plugin.ts";
 import { clientRow, malformed } from "./fixtures.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { part, runParts } from "./parts.ts";
 import { settingsAt, tokenOf } from "./bridge-settings.ts";
+import { daemonAddressOf } from "../bridge/src/settings.ts";
 import { bridgeObserver } from "../bridge/src/bridge-observer.ts";
 import { oldPluginNote } from "../bridge/src/hints.ts";
 import { bridgeMemory, LOOKED_MS } from "../bridge/src/bridge-memory.ts";
 import { daemonSide } from "../bridge/src/bridge-holder.ts";
+import { stillRuns } from "../bridge/src/bridge-record.ts";
 import { macEqual, ipcKey, peerProof } from "../bridge/src/daemon-auth.ts";
 import type { WriteReply } from "../bridge/src/commands.ts";
 import { createBridge } from "../bridge/src/server-core.ts";
@@ -535,6 +538,161 @@ if (posix) part("stopped", async () => {
     s.kill("SIGTERM");
     await s.done;
   }
+});
+
+/** `dtwin serve` as a process, for port 8788. `token`: undefined is the saved one. */
+async function serveChild(token?: string): Promise<{ s: Child; port: number }> {
+  const cwd = path.join(BASE, "cwd3");
+  fs.mkdirSync(cwd, { recursive: true });
+  const s = startChild([DTWIN, "serve"], { cwd, env: bridgeEnv({ port: 8788, token: token ?? "", set: { DT_TEST_EPHEMERAL_PORT: "1" } }) });
+  await s.waitFor(/daemon listening/, 20_000);
+  return { s, port: Number([...s.stderr().matchAll(/DT_TEST_EPHEMERAL_PORT: \d+ -> (\d+)/g)].at(-1)?.[1]) };
+}
+/** Every connection this process has made to `sock` since. */
+function dialled(sock: string): { all: net.Socket[]; stop(): void } {
+  const made: net.Socket[] = [], real = net.createConnection;
+  const spy = (...a: unknown[]): net.Socket => { const c = Reflect.apply(real, net, a) as net.Socket; if (a[0] === sock) made.push(c); return c; };
+  net.createConnection = spy;
+  return { all: made, stop() { net.createConnection = real; } };
+}
+const sockOf = (port: number): string => { const a = daemonAddressOf(settingsAt(port)); return a.ok ? a.sock : ""; };
+
+if (posix) part("queue", async () => {
+  console.log("\nlooks at a process that is stopped:");
+  // Looks fifty times as often as the real ones, each with a wait as much shorter.
+  const often = { settleMs: 0, tokenRecheckMs: 20, askMs: 40 };
+  {
+    await start();
+    const a = proc("session", 8787, often), b = proc("session", 8787, often);
+    await a.h.upstream(); await shared(a);
+    await file(8787, "Alpha").opened;
+    const { s, port } = await serveChild(TOKEN);
+    const beta = fakePlugin(port, { token: TOKEN, hello: { instanceId: "i-Beta", file: "Beta", pluginVersion: BRIDGE_VERSION } });
+    plugins.push(beta);
+    await beta.opened;
+    await files(b);
+    check("(both look at it)", await until(() => a.sees(8788, "Beta") > 0 && b.sees(8788, "Beta") > 1));
+    s.kill("SIGSTOP");
+    await sleep(100);
+    const d = dialled(sockOf(8788));
+    await sleep(2000);
+    // One each, or none where the last look before was the one that stayed.
+    check(`a hundred turns later each process has at most one connection waiting there (${d.all.length} made)`, d.all.length <= 2);
+    const before = d.all.length;
+    const said = [await write(a), await write(a), await write(b), await write(a)];
+    check(`…requests are refused, and add none (${d.all.length - before})`, said.every((e) => /not answering/.test(e)) && landed.length === 0 && d.all.length === before);
+    const n = a.sees(8788, "Beta"), t0 = performance.now();
+    s.kill("SIGCONT");
+    check("it is seen soon after it goes on", await until(() => a.sees(8788, "Beta") > n, 5000) && performance.now() - t0 < 2000);
+    check("…its files are used again", await files(a) === "Alpha,Beta");
+    s.kill("SIGSTOP");
+    await sleep(300);
+    s.kill("SIGKILL");
+    await s.done;
+    check("killed while they wait for it: its file is known to be missing at once", await until(() => a.h.held().kind === "own") && /"Beta" was open/.test(await write(a)) && landed.length === 0);
+    const now = d.all.length;
+    a.h.release(); b.h.release();
+    await sleep(100);
+    check(`…and no connection is left open (${now} made)`, d.all.every((c) => c.destroyed));
+    d.stop();
+  }
+  {
+    // One of an older version, which is only connected to: it answers a status without a run.
+    await start();
+    fs.mkdirSync(path.dirname(sockOf(8788)), { recursive: true, mode: 0o700 });
+    fs.rmSync(sockOf(8788), { force: true }); // the one that was killed left it
+    const script = path.join(BASE, "older.ts");
+    fs.writeFileSync(script, `import net from "node:net";
+      let asked = 0;
+      net.createServer((c) => { c.on("error", () => {}); c.on("data", () => { asked++; c.write(JSON.stringify({ ok: true, result: { daemon: true, pid: process.pid, clients: [], asked } }) + "\\n"); }); }).listen(process.argv[2], () => console.error("up"));`);
+    const old = startChild([script, sockOf(8788)]);
+    check("(it is up)", await old.waitFor(/up/, 10_000));
+    const a = proc("session", 8787, often);
+    await a.h.upstream();
+    const d = dialled(sockOf(8788));
+    check("(it is looked at)", await until(() => d.all.length > 5));
+    check("an older one that answers: every connection is closed again", await until(() => d.all.slice(0, -2).every((c) => c.destroyed)));
+    old.kill("SIGSTOP");
+    await sleep(200);
+    const n = d.all.length;
+    await sleep(1000);
+    check(`an older one that is stopped: no more connections either (${d.all.length - n})`, d.all.length - n <= 1);
+    const m = d.all.length;
+    old.kill("SIGCONT");
+    check("…and it is looked at again once it goes on", await until(() => d.all.length > m + 3));
+    old.kill();
+    await old.done;
+    d.stop();
+  }
+});
+
+if (posix) part("full queue", async () => {
+  console.log("\na process that is stopped and takes no more connections:");
+  await start();
+  const config = process.env.DESIGNTWIN_CONFIG_DIR ?? "", saved = path.join(config, "bridge-token"), record = path.join(config, "bridge-8788.json");
+  fs.mkdirSync(config, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(saved, TOKEN + "\n", { mode: 0o600 });
+  const settings = { token: { ok: true, resolved: { token: TOKEN, source: "file", path: saved, created: false } } } as const;
+  const a = proc("session", 8787, { settleMs: 0, settings });
+  await a.h.upstream(); await shared(a);
+  await file(8787, "Alpha").opened;
+  const { s, port } = await serveChild();
+  const beta = fakePlugin(port, { token: TOKEN, hello: { instanceId: "i-Beta", file: "Beta", pluginVersion: BRIDGE_VERSION } });
+  plugins.push(beta);
+  await beta.opened;
+  s.kill("SIGSTOP");
+  const waiting: net.Socket[] = [];
+  const more = (): Promise<boolean> => new Promise((r) => {
+    const c = net.createConnection(sockOf(8788));
+    waiting.push(c);
+    const t = setTimeout(() => r(false), 1000);
+    c.on("connect", () => { clearTimeout(t); r(true); });
+    c.on("error", () => { clearTimeout(t); r(false); });
+  });
+  while (waiting.length < 10_000 && await more());
+  check(`(its queue is full: ${waiting.length - 1})`, waiting.length < 10_000);
+  // Each command is new: it never saw that bridge, and asks the session, which shares its own.
+  const command = async (): Promise<{ err: string; ms: number }> => {
+    const c = proc("one-shot", 8787, { settings }), t0 = performance.now();
+    const err = await write(c);
+    c.h.release();
+    return { err, ms: performance.now() - t0 };
+  };
+  const { err } = await command();
+  check(`a new command that names no file is refused, and told which process it is (${err.split("\n")[0]})`, landed.length === 0 && /not certain/.test(err) && err.includes(`port 8788 (pid ${s.child.pid}) is not answering`));
+  const at8788 = daemonSide({ ...settingsAt(8788), ...settings });
+  check("…stop and serve do not take it for gone either", /takes no more connections.*Nothing was stopped/.test(await errOf(at8788.stop())) && /takes no more connections/.test(await errOf(at8788.assertNoDaemon())) && fs.existsSync(sockOf(8788)));
+
+  const text = fs.readFileSync(record, "utf8");
+  s.kill("SIGKILL");
+  await s.done;
+  for (const c of waiting) c.destroy();
+  check("(it left its socket and its record behind)", fs.existsSync(record) && fs.existsSync(sockOf(8788)));
+  a.h.release();
+  await sleep(100);
+  // A session that never saw the one that crashed.
+  const b = proc("session", 8787, { settleMs: 0, settings });
+  await b.h.upstream(); await shared(b);
+  await file(8787, "Alpha").opened;
+  const crashed = await command();
+  check(`after a crash nothing is refused, nor held up (${crashed.ms.toFixed(0)} ms; ${crashed.err})`, crashed.err === "" && landed.join() === "Alpha" && crashed.ms < 3000);
+  // Its pid has gone to another program, which started later. ps counts whole seconds.
+  const other = startChild(["-e", "console.error('up'); setInterval(() => {}, 1000)"]);
+  await other.waitFor(/up/, 10_000);
+  const was = JSON.parse(text) as { at: number };
+  fs.writeFileSync(record, JSON.stringify({ ...was, pid: other.child.pid, at: was.at - 5000 }) + "\n", { mode: 0o600 });
+  const reused = await command();
+  check(`…nor when another program has its pid by now (${reused.ms.toFixed(0)} ms; ${reused.err})`, reused.err === "" && landed.join() === "Alpha,Alpha" && reused.ms < 3000);
+  check("…which goes on undisturbed", other.exit() === null);
+  const pid = other.child.pid ?? 0, now = Date.now();
+  check("the same where no record says it: a process seen now runs, one that started since it was seen is another", await stillRuns(pid, now) && !await stillRuns(pid, now - 60_000));
+  other.kill();
+  await other.done;
+  check("…and one that ended is gone", !await stillRuns(pid, now));
+  const again = await serveChild();
+  check("…and a new bridge takes the place", again.port > 0 && /daemon listening/.test(again.s.stderr()));
+  again.s.kill("SIGTERM");
+  await again.s.done;
 });
 
 part("token", async () => {

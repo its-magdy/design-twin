@@ -334,6 +334,32 @@ part("processes", async () => {
     second.kill();
     await Promise.all([again.done, second.done]);
   }
+
+  console.log("\nthe saved token replaced, then deleted, under a session:");
+  {
+    await fresh();
+    const config = path.join(BASE, "config-forget"), cwd = path.join(BASE, "cwd-forget"), tmp = path.join(BASE, "f");
+    for (const d of [config, cwd, tmp]) fs.mkdirSync(d, { mode: 0o700 });
+    fs.writeFileSync(path.join(config, "bridge-token"), TOKEN + "-saved\n", { mode: 0o600 });
+    const env = bridgeEnv({ port: 8787, token: "", set: { DT_TEST_EPHEMERAL_PORT: "1", DESIGNTWIN_CONFIG_DIR: config, TMPDIR: tmp, TEMP: tmp, TMP: tmp } });
+    const s = startMcp({ env, cwd });
+    await s.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    const up = (n: number): Promise<boolean> => until(() => s.stderr().split("daemon listening").length > n, 20_000);
+    await up(1);
+    const rotated = await dtwin(["token", "rotate"], { cwd, env, timeoutMs: 40_000 });
+    check("dtwin token rotate: the session connects again when it needs to", rotated.status === 0 && /closed the bridge an MCP session held on port 8787.*That session connects again when it needs to/.test(rotated.stderr));
+    await s.call("figma_list_clients", {}, 20_000);
+    check("…and it does", await up(2));
+    const forgot = await dtwin(["token", "forget"], { cwd, env, timeoutMs: 40_000 });
+    check("dtwin token forget: it cannot until a token is saved, and the message says so", forgot.status === 0 && /closed the bridge an MCP session held on port 8787.*cannot connect again until a token is saved \(`dtwin token rotate`\)/.test(forgot.stderr) && !/connects again when/.test(forgot.stderr));
+    const refused = await s.call("figma_list_clients", {}, 20_000);
+    check("…which is so", refused?.isError === true && /dtwin token rotate/.test(refused.text));
+    await dtwin(["token", "rotate"], { cwd, env, timeoutMs: 40_000 });
+    await s.call("figma_list_clients", {}, 20_000);
+    check("…and with one saved it does", await up(3));
+    s.kill();
+    await s.done;
+  }
 });
 
 runParts(import.meta.path, async () => {

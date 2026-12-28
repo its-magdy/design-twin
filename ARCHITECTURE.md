@@ -117,7 +117,9 @@ one that names no file is refused when there are several, and the settle counts 
   or one that has just started, is refused too.
 
 A bridge's socket is also written down beside the saved token (`bridge/src/bridge-record.ts`), for a process whose
-`TMPDIR` or `XDG_RUNTIME_DIR` differs. `writeToDisk` remains the in-session way to get files.
+`TMPDIR` or `XDG_RUNTIME_DIR` differs. The record also names the process: a bridge that is suspended refuses connections
+once its queue is full, as the socket of a crashed one does, and only the first counts as "not answering".
+`writeToDisk` remains the in-session way to get files.
 Those rules live in one module, `bridge/src/bridge-holder.ts`: each front-end picks a lifetime (one-shot CLI
 command, `serve`, an MCP session) and turns its own events into "release" or "the client left"; the holder
 probes or binds, publishes, watches whether anyone else used the socket, and lets go exactly once. What it

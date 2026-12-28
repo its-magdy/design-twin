@@ -37,6 +37,7 @@ import type { Cmd, Commands } from "./commands.ts";
 import type { ClientRow, ProgressTick } from "./server-core.ts";
 import type { Sent } from "./route.ts";
 import { exitFlushed } from "./stdio.ts";
+import { MAX_TIMER_MS } from "./timeouts.ts";
 import { CONTROL, createServedSession } from "./served-session.ts";
 import type { About, BridgeGone, DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonReply, DaemonStatus, Running, Stopped } from "./served-session.ts";
 import type { Clock } from "./clock.ts";
@@ -461,11 +462,33 @@ export const alreadyRunning = (sock: string): Error => new AlreadyRunningError(s
  *  (or suspended), or a process that is no daemon at all. Which one cannot be told, so it is neither used nor stopped
  *  nor replaced. `outcome`: what the caller did, or did not do, about it. */
 export class SilentHolderError extends Error {
-  constructor(sock: string, waitedMs: number, outcome = "") {
-    super(`the process that holds ${sock} did not answer within ${Math.round(waitedMs / 100) / 10}s. It may be a dtwin daemon that is busy or stuck.` +
+  /** the process, when it is known */
+  readonly pid: number | null;
+  /** `waited`: for how long (ms); or the pid of a process that takes no more connections, as many are waiting already
+   *  (it is suspended: bridge-record.ts holderRunning) */
+  constructor(sock: string, waited: number | { pid: number }, outcome = "") {
+    super((typeof waited === "number"
+      ? `the process that holds ${sock} did not answer within ${Math.round(waited / 100) / 10}s. It may be a dtwin daemon that is busy or stuck.`
+      : `the dtwin process that holds ${sock} (pid ${waited.pid}) is running but takes no more connections. It is suspended or stuck.`) +
       `${outcome && " " + outcome} Try again in a moment, or end that process yourself if it stays like this.`);
     this.name = "SilentHolderError";
+    this.pid = typeof waited === "number" ? null : waited.pid;
   }
+}
+
+/** A connection that had no answer in time and was left open for it. A process that is suspended never takes a connection
+ *  off its queue, closed or not, so one that is asked again and again keeps this one instead of making the next. `over`:
+ *  it was answered or has ended, so there is something to look at. It never keeps this process alive. */
+export interface Unanswered { over: Promise<void>; drop(): void }
+/** Takes the connection over; without one it is closed when the time is up. */
+export type Hold = (u: Unanswered) => void;
+function leaveOpen(conn: net.Socket, hold: Hold): () => void {
+  let settle: () => void = () => {};
+  const over = new Promise<void>((r) => { settle = r; });
+  const end = (): void => { try { conn.destroy(); } catch { /* already gone */ } settle(); };
+  conn.unref();
+  hold({ over, drop: end });
+  return end;
 }
 
 // Why a socket cannot be served on, by what the probe found there; null when nothing holds it.
@@ -697,12 +720,12 @@ const ANSWER_NOTICE_MS = 1500;
 const holders = onceLog((line) => { console.error("[dtwin] " + line); });
 
 // ask(), which says on stderr that it is waiting once that takes a while.
-async function askPatiently(sock: string, auth: IpcAuth | null, cmd: Asked, waitMs: number, look = false): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
+async function askPatiently(sock: string, auth: IpcAuth | null, cmd: Asked, waitMs: number, look = false, hold?: Hold): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
   const notice = setTimeout(() => {
     holders.say("wait " + sock, `the process that holds ${sock} has not answered yet (a daemon may be busy) — waiting up to ${Math.round(waitMs / 1000)}s for it.`);
   }, ANSWER_NOTICE_MS);
   try {
-    const r = await ask(sock, auth, cmd, waitMs, look);
+    const r = await ask(sock, auth, cmd, waitMs, look, {}, hold);
     if (r.held !== "silent") for (const topic of ["wait ", "silent "]) holders.over(topic + sock);
     return r;
   } finally { clearTimeout(notice); }
@@ -725,11 +748,12 @@ export function probe(sock: string, timeoutMs = ANSWER_WAIT_MS, auth: IpcAuth | 
 // One control frame (`__ping`, `__status`) on ONE connection, with the probe's reading of what holds the socket: the
 // daemon's reply when it is "live". A status is its own probe — no second connection after a __ping.
 type Asked = "__ping" | "__status" | "__prove";
-function ask(sock: string, auth: IpcAuth | null, cmd: Asked, timeoutMs: number, look = false, more: Partial<DaemonControlRequest> = {}): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
+function ask(sock: string, auth: IpcAuth | null, cmd: Asked, timeoutMs: number, look = false, more: Partial<DaemonControlRequest> = {}, hold?: Hold): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
   return new Promise<{ held: ProbeResult; reply: DaemonReply | null }>((resolve) => {
     let done = false;
     let connected = false;
     let stopHs = (): void => {};
+    let left: (() => void) | null = null; // left open after the time was up (leaveOpen)
     let c: net.Socket | null = null;
     // Handshaking, a peer that accepted and then failed holds the name: "foreign", not "none".
     const failed = (): ProbeResult => (connected && auth ? "foreign" : "none");
@@ -737,9 +761,13 @@ function ask(sock: string, auth: IpcAuth | null, cmd: Asked, timeoutMs: number, 
     // THIS process that was blocked, the answer may already be waiting to be read.
     const t = setTimeout(() => setImmediate(() => finish("silent")), timeoutMs);
     function finish(v: ProbeResult, reply: DaemonReply | null = null): void {
-      if (done) return;
+      if (done) { left?.(); return; }
       done = true;
       clearTimeout(t);
+      if (v === "silent" && hold && c) {
+        left = leaveOpen(c, hold);
+        return resolve({ held: v, reply });
+      }
       stopHs();
       try { if (v === "live") c?.end(); else c?.destroy(); } catch { /* already gone */ }
       resolve({ held: v, reply });
@@ -769,7 +797,8 @@ function ask(sock: string, auth: IpcAuth | null, cmd: Asked, timeoutMs: number, 
       sink: onFrame,
       ready: ping,
       fail: () => finish("foreign"),
-      timeoutMs: timeoutMs * 2, // `t` above ends a silent exchange first: silence is not a failed proof
+      // `t` above ends a silent exchange first: silence is not a failed proof. One left open has no end.
+      timeoutMs: hold ? MAX_TIMER_MS : timeoutMs * 2,
     });
     stopHs = hs.stop;
     conn.on("data", hs.data);
@@ -960,6 +989,25 @@ export function listening(at: DaemonAddress): Promise<Listening> {
   });
 }
 
+/** listening(), for a bridge that must not be asked anything (an older one counts every question as use): it also waits
+ *  up to `waitMs` for a sign that the connection was taken. A bridge ends a connection whose other side has ended, and
+ *  one that starts with the handshake says hello. Without a sign the answer is still "yes" and `hold` gets the connection. */
+export function knock(at: DaemonAddress, waitMs: number, hold: Hold): Promise<Listening> {
+  const a = at.ok ? at : null;
+  try { if (!a || checkedSock(a, false) === null) return Promise.resolve("no"); } catch { return Promise.resolve("no"); }
+  return new Promise<Listening>((resolve) => {
+    const c = net.createConnection(a.sock);
+    let left: (() => void) | null = null;
+    let connected = false;
+    const done = (v: Listening): void => { clearTimeout(t); if (left) left(); else c.destroy(); resolve(v); };
+    const t = setTimeout(() => { left = leaveOpen(c, hold); resolve("yes"); }, waitMs);
+    c.on("connect", () => { connected = true; if (!a.auth) c.end(); });
+    c.on("data", () => done("yes"));
+    c.on("close", () => done(connected ? "yes" : "refused"));
+    c.on("error", (e) => done(connected ? "yes" : errCode(e) === "ENOENT" ? "no" : "refused"));
+  });
+}
+
 /** Does the bridge at `at` let plugins in with `token`? Each side proves it to the other (daemon-auth.ts peerProof); null
  *  when that cannot be told: it did not answer, or is too old to be asked. */
 export async function sameToken(at: DaemonAddress, token: string, waitMs = ANSWER_WAIT_MS): Promise<boolean | null> {
@@ -976,11 +1024,11 @@ export async function sameToken(at: DaemonAddress, token: string, waitMs = ANSWE
 
 /** The live daemon's own __status, or null when none is running at `at` — one connection: the __status is the probe.
  *  Throws when something there did not answer in time (SilentHolderError). `timeoutMs`: a wait of the caller's own,
- *  for one that polls — it says nothing on stderr meanwhile. */
-export async function status(at: DaemonAddress, timeoutMs?: number, look = false): Promise<DaemonStatusView | null> {
+ *  for one that polls — it says nothing on stderr meanwhile. `hold`: takes the connection that had no answer. */
+export async function status(at: DaemonAddress, timeoutMs?: number, look = false, hold?: Hold): Promise<DaemonStatusView | null> {
   const a = lookup(at, timeoutMs !== undefined);
   if (!a) return null;
-  const { held, reply } = await (timeoutMs === undefined ? askPatiently(a.sock, a.auth, "__status", ANSWER_WAIT_MS, look) : ask(a.sock, a.auth, "__status", timeoutMs, look));
+  const { held, reply } = await (timeoutMs === undefined ? askPatiently(a.sock, a.auth, "__status", ANSWER_WAIT_MS, look, hold) : ask(a.sock, a.auth, "__status", timeoutMs, look, {}, hold));
   if (held === "silent") throw new SilentHolderError(a.sock, timeoutMs ?? ANSWER_WAIT_MS);
   if (held !== "live" || !reply) return null;
   if (!reply.ok) throw new Error(reply.error);

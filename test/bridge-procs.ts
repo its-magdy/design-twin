@@ -64,8 +64,8 @@ export const frozen = new Set<number>();
 /** A failed bind says which real port it was, too: the message has only the mapped one. */
 const realPortSaid = (port: number, tell?: (e: Error) => void): { onListenError?: (e: Error) => void } =>
   (tell ? { onListenError: (e) => { e.message += ` [in this suite: really port ${at(port)}]`; tell(e); } } : {});
-/** One "process": a holder with the real factory and socket. `socketMs`: how long after its port its socket comes up; `socketAfter`: what that waits for. */
-export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; socketAfter?: Promise<unknown>; settings?: Partial<BridgeSettings>; settleMs?: number; shareWaitMs?: number; firstConnId?: number; tokenRecheckMs?: number } = {}): Proc {
+/** One "process": a holder with the real factory and socket. `socketMs`: how long after its port its socket comes up; `socketAfter`: what that waits for. `askMs`: no question to a bridge waits longer. */
+export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; socketAfter?: Promise<unknown>; settings?: Partial<BridgeSettings>; settleMs?: number; shareWaitMs?: number; firstConnId?: number; tokenRecheckMs?: number; askMs?: number } = {}): Proc {
   const logs: string[] = [];
   const answers: string[] = [];
   const base = settingsAt(port);
@@ -78,13 +78,14 @@ export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; so
       const silent = async (): Promise<never> => { await sleep(20); throw new SilentHolderError("the test socket", 20); };
       return {
         ...d,
-        async status(ms) {
-          const st = await (still() ? silent() : d.status(ms));
+        async status(ms, hold) {
+          const st = await (still() ? silent() : d.status(o.askMs === undefined ? ms : Math.min(ms ?? Infinity, o.askMs), hold));
           for (const c of st?.clients ?? []) answers.push(`${s.port} ${c.file}`);
           return st;
         },
         connect: async () => (still() ? null : d.connect()),
         listening: async () => (still() ? "yes" : d.listening()),
+        knock: async (ms, hold) => (still() ? "yes" : d.knock(Math.min(ms, o.askMs ?? ms), hold)),
         async serve(b, so) { await sleep(o.socketMs ?? 0); await o.socketAfter; return d.serve(b, { ...so, signals: false }); },
       };
     },
