@@ -385,8 +385,9 @@ open file is seen), then each file's `hello` (so it is named).
    shadowing the saved one. Fingerprint only, never the token.
 3. **Daemon** — running or not, and which files are connected to it (on Windows: a note that it is not
    supported there, and why).
-4. **Port** (`FIGMA_BRIDGE_PORT`, one of 8787/8788/8789) — free, held by the daemon, held by another
-   bridge (almost always the MCP server), or held by something unrelated.
+4. **Port** (`FIGMA_BRIDGE_PORT`, one of 8787/8788/8789) — free, held by the daemon, held by a bridge that
+   does not share (an older version), or held by something unrelated. A bridge on one of the other two ports counts
+   as the daemon, and the files of every bridge are listed.
 5. **Figma plugin** — can it actually connect? If a plugin is running with a *different* token, doctor
    says so with both fingerprints, instead of the "nothing connected" that case otherwise looks like.
 6. **Plugin files** — the per-user plugin copy `dtwin plugin` manages: installed or not, where, and whether it
@@ -1007,8 +1008,11 @@ access: `$XDG_RUNTIME_DIR` when it is set (and private), else `$TMPDIR/designtwi
 another user, or open to group/other — remove it, or point `XDG_RUNTIME_DIR` or `TMPDIR` at a
 directory only you can access. Until then ordinary commands and the MCP server run without a daemon
 (the refusal is printed once on stderr), `--serve` / `--stop` refuse, and `dtwin doctor` fails its
-daemon check with the same message. The location follows `XDG_RUNTIME_DIR` / `TMPDIR`, so two processes
-started with different values (a terminal, and an MCP server launched by an app) see different daemons.
+daemon check with the same message. The location follows `XDG_RUNTIME_DIR` / `TMPDIR`. For two processes
+started with different values (a terminal, and an MCP server launched by an app), whoever holds the bridge also writes
+where its socket is to `bridge-<port>.json` beside the saved token, and the other one looks there when it finds nothing
+at its own place. With a token from `FIGMA_BRIDGE_TOKEN` or a token file there is no such record: give both processes
+the same values.
 On macOS, a process started without `TMPDIR` (many MCP clients pass on only a few variables) looks in your
 account's own temp directory, where a terminal's daemon is. On Linux, set `XDG_RUNTIME_DIR` for the MCP server
 as the terminal has it. A port-in-use error names the socket it looked for and which of the two is not set.
@@ -1059,7 +1063,10 @@ Behaviour worth knowing:
   waits up to 10 s for its answer, and says so on stderr after 1.5 s. If nothing answers by then, it may be a stuck
   daemon or another program, so nothing is stopped or replaced: `--stop`, `--serve` and `--daemon-status` exit 1 and
   name the socket, and other commands go on without a daemon.
-- A second `--serve` is **refused**, not allowed to steal the live socket.
+- `--serve` while a bridge is already up (another `--serve`, or an MCP session) does not steal it: it says that there is
+  nothing to start, and exits 0. While another `dtwin` command holds the bridge, `--serve` waits for it to end.
+- `--stop` does not end a `dtwin` command that is running. It says which command holds the port. On a port with no daemon
+  it names the bridges on the other two.
 - **Idle shutdown after 120 min** (`FIGMA_DAEMON_IDLE_MIN`, `0` disables). A daemon outlives the
   terminal that started it, so this reaps abandoned ones instead of leaving the port held by a
   process you've forgotten. It is deliberately generous, the clock resets on every request, and a
@@ -1890,15 +1897,20 @@ the older flat layout), and `design_drift_lint`'s `map` to `design/codeconnect.l
 With `writeToDisk: true` or an explicit `outDir` it is checked before the export (inside the project
 lexically or by real path), so a refused path never costs a read; a server started at the filesystem root accepts none.
 
-> **One bridge, shared.** Port 8787 has one owner at a time. The MCP server and `dtwin serve` both
+> **One bridge, shared.** Port 8787 has one owner at a time. The MCP server, `dtwin serve` and a plain `dtwin` command all
 > publish the bridge they own on a local socket, and everything that starts later — a `dtwin` command,
 > a second Claude Code session's MCP server — routes through it instead of binding the port again.
-> When the owner exits, the next MCP call opens the bridge itself (the plugin reconnects on its own).
-> Two sessions that start together share it too: the one that finds the port taken looks for the other's
+> When the owner exits, the next one that needs the bridge opens it (the plugin reconnects on its own, within about
+> 3 seconds, which a fresh bridge waits for before it says that nothing is connected). A read that was running when the
+> owner went is sent again. A change to a file is not, because it may have been applied: its error says to look first.
+> Two processes that start together share it too: the one that finds the port taken looks for the other's
 > socket for up to 3 seconds before it reports the port as in use.
-> The one holder that does NOT share is a plain one-shot `dtwin pull` with no daemon: while it runs,
-> another `dtwin` command that needs the port exits with `EADDRINUSE`, while an MCP server stays up and
-> only that tool call errors — retry it once the pull is done. `writeToDisk` is still the simplest way
+> A plain `dtwin pull` shares its bridge while it runs. If another session is changing a file through it when the pull
+> is done, the command waits for that change before it exits.
+> **Two bridges.** Sessions with different `FIGMA_BRIDGE_PORT` values, or an older dtwin beside this one, can each hold a
+> bridge. Every command still sees the files of all of them, goes to the one that has the file, and refuses to guess when
+> several files are open. A `dtwin` command or MCP session joins a bridge on another port when it uses the same token and
+> has files connected, instead of opening a second one. `writeToDisk` is still the simplest way
 > to get files from inside an MCP session. On Windows the shared socket is a named pipe guarded by a
 > token handshake (see the `--serve` section); sharing otherwise works the same.
 
@@ -1952,10 +1964,9 @@ Pre-approve tools in `.claude/settings.json`:
 
 ## Notes / limits
 - The Figma file must be **open** with the plugin running for either path (never headless).
-- One process owns port 8787 at a time. `figma-mcp` and `dtwin serve` share the bridge they own
-  (later `dtwin` commands and MCP servers route through it); only a one-shot pull does not. A `dtwin`
-  command that then finds the port taken exits immediately with a clear `EADDRINUSE` message; an MCP
-  server stays up and that one tool call errors — retry it after the pull.
+- One process owns port 8787 at a time, and shares it with everything started later. "Port 8787 is already in use" means
+  that something else holds it: another program (refused at once, with the ports to use instead), or a dtwin that does
+  not share, which is a plain `dtwin` command from an older version.
 - Windows: the daemon is a named pipe named from the bridge token, and every connection proves the token
   first (`daemon-auth.ts`). A daemon started under an EARLIER token cannot be found or stopped by name —
   `--rotate-token` stops it before rotating, so that only happens to one started with a different

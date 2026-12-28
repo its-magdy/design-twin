@@ -23,7 +23,7 @@
 // decision as a function, so it re-resolves exactly when the sharing layer does.
 //
 // Side-effect free, like daemon.ts; only types come from server-core.
-import { TIMEOUTS, daemonGuardMs } from "./timeouts.ts";
+import { SETTLE_MS, TIMEOUTS, daemonGuardMs } from "./timeouts.ts";
 import { ifDefined } from "./json-util.ts";
 import { isExportCmd } from "./commands.ts";
 import { runPlugin } from "./hints.ts";
@@ -86,11 +86,17 @@ export interface Upstream {
   awaitClient(target: string | null | undefined, waitMs: number): Promise<{ everConnected: boolean } | null>;
   listClients(): Promise<ClientRow[]>;
   connectionInfo(connId?: string | null): Promise<RouteConnection>;
+  /** The connected files now, and how long another may still be on its way (server-core settleLeft). Null when the
+   *  daemon has gone. */
+  view(): Promise<BridgeView | null>;
 }
+
+/** One bridge at one moment (Upstream.view). */
+export interface BridgeView { clients: ClientRow[]; settleLeftMs: number }
 
 /** What the own adapter and servedBridge use of a bridge this process holds (server-core's createBridge result) —
  *  the narrow face the bridge holder hands them, and what a suite's fake bridge implements. */
-export type HeldBridge = Pick<Bridge, "port" | "isConnected" | "request" | "awaitClient" | "connectionInfo" | "listClients" | "close">;
+export type HeldBridge = Pick<Bridge, "port" | "isConnected" | "request" | "awaitClient" | "connectionInfo" | "listClients" | "close"> & Partial<Pick<Bridge, "settleLeft" | "resettle">>;
 
 /** The own adapter: the bridge takes the request shape as it is. */
 export function ownUpstream(bridge: HeldBridge): Upstream {
@@ -104,6 +110,7 @@ export function ownUpstream(bridge: HeldBridge): Upstream {
     },
     listClients: async () => bridge.listClients(),
     connectionInfo: async (connId) => ({ connection: bridge.connectionInfo(connId ?? undefined), owner: { kind: "own" } }),
+    view: async () => ({ clients: bridge.listClients(), settleLeftMs: bridge.settleLeft?.() ?? 0 }),
   };
 }
 
@@ -127,6 +134,14 @@ export function daemonUpstream(conn: DaemonConnection, status: () => Promise<Dae
       const owner: Owner = { kind: "daemon", pid: st?.pid ?? null, port: st?.port ?? null, pluginConnected: st?.pluginConnected ?? null };
       return { connection: st?.connection ? connectionFor(st.connection, connId) : null, owner };
     },
+    async view() {
+      const st = await status();
+      if (!st) return null;
+      const clients = st.clients ?? [];
+      // An older daemon does not say: it has settled once its longest connection has lasted that long.
+      const oldest = Math.max(0, ...clients.map((c) => c.uptimeMs));
+      return { clients, settleLeftMs: st.settleLeftMs ?? (clients.length ? Math.max(0, SETTLE_MS - oldest) : 0) };
+    },
   };
 }
 
@@ -140,6 +155,7 @@ export function servedBridge(bridge: HeldBridge, close: () => void = () => bridg
     close,
     listClients: () => bridge.listClients(),
     connectionInfo: () => bridge.connectionInfo(),
+    ...(bridge.settleLeft ? { settleLeft: () => bridge.settleLeft?.() ?? 0 } : {}),
   };
 }
 

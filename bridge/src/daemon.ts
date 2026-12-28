@@ -37,7 +37,7 @@ import type { ClientRow, ProgressTick } from "./server-core.ts";
 import type { Sent } from "./route.ts";
 import { exitFlushed } from "./stdio.ts";
 import { CONTROL, createServedSession } from "./served-session.ts";
-import type { DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonReply, DaemonStatus } from "./served-session.ts";
+import type { About, BridgeGone, DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonReply, DaemonStatus } from "./served-session.ts";
 import type { Clock } from "./clock.ts";
 
 // ---- the daemon socket protocol (newline-delimited JSON, one request -> one reply per connection). The frames, how a
@@ -69,7 +69,7 @@ const isProgressShaped = (x: unknown): x is Record<string, unknown> => isRecord(
 function parseDaemonReply(x: unknown): DaemonReply | null {
   if (!isRecord(x)) return null;
   if (x.ok === true) return { ok: true, result: x.result, ...(isClientRow(x.client) ? { client: x.client } : {}) };
-  if (x.ok === false) return { ok: false, error: typeof x.error === "string" ? x.error : "daemon error" };
+  if (x.ok === false) return { ok: false, error: typeof x.error === "string" ? x.error : "daemon error", ...(x.gone === "before" || x.gone === "during" ? { gone: x.gone } : {}) };
   return null;
 }
 
@@ -90,6 +90,8 @@ export interface ServeOptions {
    *  process's signals owns its lifetime too (`dtwin serve`); a host with its own lifetime (the MCP
    *  server passes signals:false) installs its own, and an in-process test passes false. */
   crashHandlers?: boolean;
+  /** what holds the bridge (served-session.ts) */
+  about?: About;
   /** What the session's idle clock runs on (clock.ts; systemClock when absent) — a suite's fake one steps it. */
   clock?: Clock;
 }
@@ -234,6 +236,13 @@ export function daemonAddress(i: AddressInput): DaemonAddress {
   const tooLong = sockLengthProblem(sock, platform);
   if (tooLong) return refuse(tooLong, false, legacy);
   return { ok: true, port, platform, sock, pipe: false, auth: authFor(sock), dir, legacy };
+}
+
+/** The address of a socket somebody else named (bridge-record.ts), or null when it cannot be a daemon's for `port`. Its
+ *  folder and owner are checked at every use, as for one resolved here (checkedSock); nothing is ever created for it. */
+export function addressOfSocket(sock: string, port: number, uid: number, platform: NodeJS.Platform): ReachableAddress | null {
+  if (!path.isAbsolute(sock) || path.basename(sock) !== `designtwin-${port}.sock` || sockLengthProblem(sock, platform)) return null;
+  return { ok: true, port, platform, sock, pipe: false, auth: null, dir: { path: path.dirname(sock), uid, make: false }, legacy: null };
 }
 
 /** The refusal when something that cannot prove the token holds the daemon's name: not ours, and nothing
@@ -437,9 +446,13 @@ export function frameWriter(conn: WireSocket): FrameWriter {
 
 /** The refusal `--serve` gives when a daemon already holds this socket. ONE spelling: figma-pull.ts
  *  asks before it opens a bridge of its own, and serve() asks again right before listening. */
-export function alreadyRunning(sock: string): Error {
-  return new Error(`a dtwin daemon is already running on ${sock} — stop it with --stop`);
+export class AlreadyRunningError extends Error {
+  constructor(sock: string) {
+    super(`a dtwin daemon is already running on ${sock} — stop it with --stop`);
+    this.name = "AlreadyRunningError";
+  }
 }
+export const alreadyRunning = (sock: string): Error => new AlreadyRunningError(sock);
 
 /** Something accepted the connection at `sock` and then said nothing for the whole wait: a daemon too busy to answer
  *  (or suspended), or a process that is no daemon at all. Which one cannot be told, so it is neither used nor stopped
@@ -536,6 +549,8 @@ export function installCrashHandlers(log: (m: string) => void, cleanup?: () => v
 export interface ServeHandle {
   sock: string;
   shutdown: () => void;
+  /** shut down once no change to a file is running through the socket (served-session.ts); true when that was at once */
+  retire(): boolean;
   activity(): DaemonActivity;
   idleOut(ms: number): void;
 }
@@ -543,7 +558,7 @@ export interface ServeHandle {
 // serve() is the socket adapter around the served session (served-session.ts): the net.Server, the listen race and
 // takeover of a stale socket file, the handshake, and the process's signals and crash hooks. What a frame is, what the
 // daemon answers, the idle decision and cancel-on-leave are the session's.
-export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: idleWindow, signals = true, crashHandlers = signals, clock }: ServeOptions): Promise<ServeHandle> {
+export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: idleWindow, signals = true, crashHandlers = signals, clock, about }: ServeOptions): Promise<ServeHandle> {
   return unclaimed(at).then(({ sock, pipe, auth }) => {
     // A pipe (win32) has no file: nothing stale to remove before listening, or after. `auth`: every client proves
     // the token before its first frame is read (null: the directory is the check).
@@ -557,13 +572,18 @@ export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: id
       idleMs: idleWindow,
       ...ifDefined("clock", clock),
       ...ifDefined("log", log),
+      ...ifDefined("about", about),
       release: () => {
         try { server.close(); } catch { /* already closed */ }
         if (!pipe) { try { fs.unlinkSync(sock); } catch { /* already gone */ } }
         if (forgetExit) { forgetExit(); forgetExit = null; }
         if (forgetCrash) { forgetCrash(); forgetCrash = null; }
+        // A connection its client never closes (a suspended process) must not keep this process alive. After a moment, so
+        // that the last replies still go out.
+        setTimeout(() => { for (const c of conns) c.destroy(); }, 2000).unref();
       },
     });
+    const conns = new Set<net.Socket>();
     const shutdown = session.shutdown;
 
     // allowHalfOpen: without it the socket ends our side itself as soon as the peer ends its own, cutting off the part
@@ -575,7 +595,8 @@ export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: id
       // 'end' counts as leaving too: our side ends right after a reply already on its way, so no later one could be
       // sent. Ended BEFORE leave(), whose aborted requests would each still answer with an error frame.
       conn.on("end", () => { out.end(); client.leave(); });
-      conn.on("close", () => { out.close(); client.leave(); });
+      conns.add(conn);
+      conn.on("close", () => { conns.delete(conn); out.close(); client.leave(); });
       // A client that dies mid-export must not take the daemon with it: a write would emit EPIPE on a dead
       // socket, which is an unhandled 'error' event => process exit.
       conn.on("error", () => { out.close(); client.leave(); });
@@ -615,7 +636,7 @@ export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: id
     // "synchronous cleanup" the Node docs allow an uncaughtException handler before it exits.
     if (crashHandlers) forgetCrash = installCrashHandlers(log ?? ((m) => console.error("[dtwin] " + m)), shutdown);
 
-    const handle: ServeHandle = { sock, shutdown, activity: session.activity, idleOut: session.idleOut };
+    const handle: ServeHandle = { sock, shutdown, retire: session.retire, activity: session.activity, idleOut: session.idleOut };
     return new Promise<ServeHandle>((resolve, reject) => {
       const onListening = () => {
         if (log) log(`daemon listening on ${sock} (pid ${process.pid}) — stop it with: dtwin --stop`);
@@ -668,19 +689,19 @@ const ANSWER_WAIT_MS = 10_000;
 const ANSWER_NOTICE_MS = 1500;
 
 // ask(), which says on stderr that it is waiting once that takes a while.
-async function askPatiently(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", waitMs: number): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
+async function askPatiently(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", waitMs: number, look = false): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
   const notice = setTimeout(() => {
     console.error(`[dtwin] the process that holds ${sock} has not answered yet (a daemon may be busy) — waiting up to ${Math.round(waitMs / 1000)}s for it.`);
   }, ANSWER_NOTICE_MS);
-  try { return await ask(sock, auth, cmd, waitMs); } finally { clearTimeout(notice); }
+  try { return await ask(sock, auth, cmd, waitMs, look); } finally { clearTimeout(notice); }
 }
 
-async function probePatiently(sock: string, auth: IpcAuth | null, waitMs: number): Promise<ProbeResult> {
-  const { held } = await askPatiently(sock, auth, "__ping", waitMs);
+async function probePatiently(sock: string, auth: IpcAuth | null, waitMs: number, look = false): Promise<ProbeResult> {
+  const { held } = await askPatiently(sock, auth, "__ping", waitMs, look);
   if (held !== "foreign") return held;
   // A daemon that ended while it was being waited for hung up just as a squatter does. A second look tells: its name
   // is free now.
-  const again = (await ask(sock, auth, "__ping", Math.min(waitMs, ANSWER_NOTICE_MS))).held;
+  const again = (await ask(sock, auth, "__ping", Math.min(waitMs, ANSWER_NOTICE_MS), look)).held;
   return again === "silent" ? "foreign" : again;
 }
 
@@ -691,7 +712,7 @@ export function probe(sock: string, timeoutMs = ANSWER_WAIT_MS, auth: IpcAuth | 
 
 // One control frame (`__ping`, `__status`) on ONE connection, with the probe's reading of what holds the socket: the
 // daemon's reply when it is "live". A status is its own probe — no second connection after a __ping.
-function ask(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", timeoutMs: number): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
+function ask(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", timeoutMs: number, look = false): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
   return new Promise<{ held: ProbeResult; reply: DaemonReply | null }>((resolve) => {
     let done = false;
     let connected = false;
@@ -716,7 +737,7 @@ function ask(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", tim
     // Hung up without an answer (a daemon killed while it was being waited for): nothing more will come.
     conn.on("close", () => finish(failed()));
     conn.setEncoding("utf8");
-    const ping = (): void => { try { conn.write(JSON.stringify({ cmd }) + "\n"); } catch { finish(failed()); } };
+    const ping = (): void => { try { conn.write(JSON.stringify({ cmd, ...(look ? { look } : {}) }) + "\n"); } catch { finish(failed()); } };
     // Only a daemon REPLY is a daemon: a handshaking daemon's hello reaching a client that does not handshake
     // (it wrote its __ping first) is not one, and neither is anything else that happens to write a line.
     const onFrame = framer((line) => {
@@ -741,6 +762,19 @@ function ask(sock: string, auth: IpcAuth | null, cmd: "__ping" | "__status", tim
     conn.on("data", hs.data);
     conn.on("connect", () => { connected = true; });
   });
+}
+
+/** The process that held the bridge ended before it answered. `when`: whether the request can have reached the plugin —
+ *  the bridge holder (bridge-holder.ts) sends one that did not, and any read, again on the next bridge. */
+export class BridgeGoneError extends Error {
+  readonly when: BridgeGone;
+  constructor(when: BridgeGone, why: string) {
+    super(`the dtwin process that held the bridge ended before it answered (${why}). ` + (when === "before"
+      ? "Nothing was sent to Figma: try again."
+      : "If this was a change to the file, look at the file before you send it again: it may have been applied."));
+    this.name = "BridgeGoneError";
+    this.when = when;
+  }
 }
 
 // One request through a running daemon. Rejects (rather than falling back) once connected: a daemon
@@ -784,8 +818,10 @@ function request<C extends Cmd>(sock: string, msg: DaemonCommandRequest<C> | Dae
     const guard = timeoutMs ? deadline(systemClock, timeoutMs, () => done(reject, new Error("daemon did not respond within " + Math.round(timeoutMs / 1000) + "s"))) : null;
     const disarm = (): void => { guard?.cancel(); };
     const arm = (): void => { guard?.rearm(); };
-    c.on("error", (e) => { disarm(); done(reject, e); });
-    c.on("close", () => { disarm(); done(reject, new Error("daemon closed the connection before replying")); });
+    // Written at all, a request counts as sent: how much of it arrived cannot be told from here.
+    let sent = false;
+    c.on("error", (e) => { disarm(); done(reject, new BridgeGoneError(sent ? "during" : "before", errMsg(e))); });
+    c.on("close", () => { disarm(); done(reject, new BridgeGoneError(sent ? "during" : "before", "daemon closed the connection before replying")); });
     const onFrames = framer((line) => {
       if (settled) return;
       let parsed: unknown;
@@ -801,12 +837,12 @@ function request<C extends Cmd>(sock: string, msg: DaemonCommandRequest<C> | Dae
       const r = parseDaemonReply(parsed);
       if (!r) return done(reject, new Error("bad reply frame: not a daemon reply"));
       if (r.ok) done(resolve, { result: r.result, client: r.client ?? null });
-      else done(reject, new Error(r.error));
+      else done(reject, r.gone ? new BridgeGoneError(r.gone, r.error) : new Error(r.error));
     });
     // `progress: true` only with a listener: a request without one is byte-identical on the wire to
     // what it always was, so no daemon ever has a reason to send it a progress frame.
     const frame = onProgress && !CONTROL.has(msg.cmd) ? { ...msg, progress: true } : msg;
-    const send = (): void => { c.write(JSON.stringify(frame) + "\n"); };
+    const send = (): void => { sent = true; c.write(JSON.stringify(frame) + "\n"); };
     if (!auth) {
       c.on("data", onFrames);
       c.on("connect", send);
@@ -841,11 +877,11 @@ function request<C extends Cmd>(sock: string, msg: DaemonCommandRequest<C> | Dae
 // it is live; each request then opens its own connection (the protocol is one request per connection).
 // Something that never answered is no daemon to route through, but it is not passed over in silence: if it is a stuck
 // daemon after all, the caller's own bridge will find the port held, and this line says by what.
-export async function connect(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Promise<DaemonConnection | null> {
+export async function connect(at: DaemonAddress, waitMs = ANSWER_WAIT_MS, look = false): Promise<DaemonConnection | null> {
   const a = lookup(at);
   if (!a) return null;
   const { sock, auth } = a;
-  const held = await probePatiently(sock, auth, waitMs);
+  const held = await probePatiently(sock, auth, waitMs, look);
   if (held === "silent") console.error("[dtwin] " + new SilentHolderError(sock, waitMs, "Going on without a daemon.").message);
   if (held !== "live") return null;
   // The daemon's reply to a forwarded command is the plugin's own reply. The daemon's bridge already
@@ -890,13 +926,27 @@ export async function stopLegacy(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Pr
   return sock && await shutDown(sock, null, waitMs) ? sock : null;
 }
 
+/** Does a process listen at `at`? Only connects, and sends nothing: for a check made again and again, which must not
+ *  count as use there. */
+export function listening(at: DaemonAddress): Promise<boolean> {
+  const a = at.ok ? at : null;
+  try { if (!a || checkedSock(a, false) === null) return Promise.resolve(false); } catch { return Promise.resolve(false); }
+  return new Promise<boolean>((resolve) => {
+    const c = net.createConnection(a.sock);
+    const done = (v: boolean): void => { clearTimeout(t); c.destroy(); resolve(v); };
+    const t = setTimeout(() => done(false), ANSWER_NOTICE_MS);
+    c.on("connect", () => done(true));
+    c.on("error", () => done(false));
+  });
+}
+
 /** The live daemon's own __status, or null when none is running at `at` — one connection: the __status is the probe.
  *  Throws when something there did not answer in time (SilentHolderError). `timeoutMs`: a wait of the caller's own,
  *  for one that polls — it says nothing on stderr meanwhile. */
-export async function status(at: DaemonAddress, timeoutMs?: number): Promise<DaemonStatusView | null> {
+export async function status(at: DaemonAddress, timeoutMs?: number, look = false): Promise<DaemonStatusView | null> {
   const a = lookup(at);
   if (!a) return null;
-  const { held, reply } = await (timeoutMs === undefined ? askPatiently(a.sock, a.auth, "__status", ANSWER_WAIT_MS) : ask(a.sock, a.auth, "__status", timeoutMs));
+  const { held, reply } = await (timeoutMs === undefined ? askPatiently(a.sock, a.auth, "__status", ANSWER_WAIT_MS, look) : ask(a.sock, a.auth, "__status", timeoutMs, look));
   if (held === "silent") throw new SilentHolderError(a.sock, timeoutMs ?? ANSWER_WAIT_MS);
   if (held !== "live" || !reply) return null;
   if (!reply.ok) throw new Error(reply.error);

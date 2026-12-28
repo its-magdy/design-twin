@@ -34,11 +34,11 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   no re-import (with hot reload off, Figma keeps running the code it loaded). Still old? It was imported from
   somewhere else: `dtwin plugin status` names the folder to import from; remove the other one in Plugins → Manage
   plugins. A new permission that still does not work after a reopen: re-import once.
-- **`EADDRINUSE` / bridge hangs on connect** → port 8787 is held; only one bridge at a time. `dtwin doctor`
-  names who holds it; `dtwin --daemon-status` alone says whether a daemon is up — if one is, ordinary commands route
-  through it and nothing needs stopping, so this means something *else* holds the port: a one-shot
-  `dtwin pull` still running, a stale `bun` process, or an MCP server from an older install (current ones
-  share the bridge and show up in `dtwin status`). Wait for the pull, or stop the stale process. If the
+- **`EADDRINUSE` / "port 8787 is already in use"** → something that does not share holds the port; only one bridge
+  can have it. `dtwin doctor` says what holds it; `dtwin --daemon-status` alone says whether a bridge is up. A daemon, an
+  MCP server and a running `dtwin` command all share theirs, so none of them needs stopping. What is left:
+  another program (the error says so: stop it, or set `FIGMA_BRIDGE_PORT` to `8788` or `8789`), a stale `bun` process,
+  or a dtwin from an older install (its one-shot `dtwin pull` does not share: wait for it). If the
   error names a socket from an earlier dtwin version, `dtwin --stop` stops that daemon.
 - **Windows: `dtwin serve` says the pipe "is held by a process that could not prove it knows your bridge
   token"** → something that is not your daemon holds the daemon's pipe name (the pipe is named from your
@@ -51,9 +51,9 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
 - **Windows: `dtwin serve` says "no bridge token is saved yet"** → the pipe is named from the token: run any
   command that connects (or `dtwin init`) once, so a token is saved, then `dtwin serve`.
 - **"refusing to use … for the dtwin daemon socket"**, or `dtwin status` says no daemon while one is
-  running → the daemon socket lives in `$XDG_RUNTIME_DIR`, else `$TMPDIR/designtwin-<uid>/`, so two
-  processes with different `XDG_RUNTIME_DIR` / `TMPDIR` see different daemons — start them from the same
-  environment. On macOS a process without `TMPDIR` looks in your account's own temp directory, as a terminal does; on
+  running → the daemon socket lives in `$XDG_RUNTIME_DIR`, else `$TMPDIR/designtwin-<uid>/`. Two
+  processes with different values still find each other when both use the saved token; with `FIGMA_BRIDGE_TOKEN` or a
+  token file they do not, so start them from the same environment. On macOS a process without `TMPDIR` looks in your account's own temp directory, as a terminal does; on
   Linux, give an MCP server the terminal's `XDG_RUNTIME_DIR`. A port-in-use error names the socket it looked for and
   which variable is not set. The refusal means that directory is a symlink, someone else's, or not `0700`: commands
   still work, one-shot, but no daemon can run there. Remove the directory (its owner, or an admin, if it

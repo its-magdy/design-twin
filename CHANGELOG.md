@@ -672,6 +672,21 @@ list of merged PRs.
 - `dtwin serve` names the port it holds when it says how long it stays up. It said 8787 with `FIGMA_BRIDGE_PORT` set to
   another port too. `dtwin init --mcp` goes by `FIGMA_BRIDGE_PORT` as well, and says that Claude Code has to be started
   with it for the MCP server to use that port.
+- `dtwin` commands and MCP sessions no longer fail because another one is running. A command, `dtwin serve` or a session
+  that started at the same moment as another exited with "port in use", and so did everything started while a plain
+  `dtwin pull` ran. Now the first one holds the connection and the others use it (#489).
+  - When the one that holds it ends, or is killed, the others go on: a read that was running is sent again, and the next
+    command waits for the open files to reconnect instead of reporting that nothing is connected. A `figma_write` that was
+    running is not sent again, and its error says to look at the file first.
+  - `dtwin serve` with a connection already up exits 0 and says that there is nothing to start. It was an error before.
+  - `dtwin stop` leaves a running `dtwin` command alone, and names a connection on another port.
+  - A terminal and an MCP server with different `TMPDIR` or `XDG_RUNTIME_DIR` values find each other when both use the
+    saved token.
+- With two connections on two ports (`FIGMA_BRIDGE_PORT`, or an older dtwin beside this one), every open file is found from
+  every command and session. Before, each saw only the files on its own port, and a command without `--client` went to the
+  one it saw. It is now refused with the full list when several files are open (#314).
+- When another program holds port 8787, the error says so at once and names the ports to use instead. If dtwin is already
+  connected on another port, commands use that connection.
 
 ## [0.3.1] - 2026-12-22
 

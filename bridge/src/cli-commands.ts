@@ -427,17 +427,20 @@ export const VERB_ROWS = [
       "dtwin serve\n\n" +
       "  Hold the bridge open until stopped (Ctrl-C here, or `dtwin stop` elsewhere). Every other dtwin\n" +
       "  command then routes through it and skips the plugin's reconnect — the difference between a\n" +
-      "  pull that takes seconds and one that waits out a cold connection. Only ONE process can hold the\n" +
-      "  port, so while it (or the MCP server) is up a second bridge refuses to start.\n\n" +
+      "  pull that takes seconds and one that waits out a cold connection. With a bridge already up (this\n" +
+      "  one, or an MCP session's) there is nothing to start: it says so and exits 0. While another dtwin\n" +
+      "  command holds the port, it waits for that one to end.\n\n" +
       "  It shuts itself down after FIGMA_DAEMON_IDLE_MIN minutes without a command (default 120;\n" +
       "  0 disables), so an abandoned daemon cannot hold the port forever.\n" +
-      "  Port: 8787 by default; FIGMA_BRIDGE_PORT=8788|8789 picks another (the plugin tries all three).",
+      "  Port: 8787 by default; FIGMA_BRIDGE_PORT=8788|8789 picks another (the plugin tries all three,\n" +
+      "  and every command finds the files on any of them).",
   },
   {
     word: "stop", to: "commands", usage: "",
     help:
       "dtwin stop\n\n" +
-      "  Stop the daemon `dtwin serve` started, and free its port. Says so when none is running.",
+      "  Stop the daemon `dtwin serve` started, and free its port. Says so when none is running, and\n" +
+      "  names a bridge on another port. A dtwin command that is running is left alone.",
   },
   {
     word: "status", to: "commands", usage: "",

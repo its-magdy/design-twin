@@ -25,7 +25,7 @@ import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
 import { createPendingRequests } from "./pending-requests.ts";
 import { createRefusalLog } from "./refusal-log.ts";
-import { TIMEOUTS, HEARTBEAT_MS, NAMED_CLIENT_WAIT_MS, SETTLE_MS, MAX_TIMER_MS } from "./timeouts.ts";
+import { TIMEOUTS, HEARTBEAT_MS, NAMED_CLIENT_WAIT_MS, SETTLE_MS, MAX_TIMER_MS, IDENTIFY_GRACE_MS } from "./timeouts.ts";
 // The ONLY ports the plugin can reach (its manifest's allowedDomains) — shared with doctor.ts.
 import { ALLOWED_PORTS } from "./ports.ts";
 import { daemonAddressOf, daemonPlaceNote } from "./settings.ts";
@@ -41,8 +41,7 @@ import type { Cmd, Commands } from "./commands.ts";
 // Version reporting lives in staleness.ts so the CLI's pure helpers and doctor.ts can use it without
 // loading this module; callers import it from there.
 import { pluginStalenessNote } from "./staleness.ts";
-import { presence } from "./presence.ts";
-import { pickClient, runPlugin, sentence } from "./hints.ts";
+import { presence, refusal } from "./presence.ts";
 import { exitFlushed } from "./stdio.ts";
 
 // The handshake check keeps the CALLBACK shape of ws's async verifyClient — done(ok, code, message) —
@@ -433,16 +432,19 @@ function portInUseMessage(port: number, platform: NodeJS.Platform = process.plat
 
 // ---- the client registry: which plugin sockets are connected, what each `hello` said, and who addresses which.
 
-/** How long a connected client that has not sent its `hello` still holds a wait that would otherwise resolve
- *  without its file name (an unaddressed request, a listing, an ambiguity). The plugin sends it a beat after the socket opens (ui.html, on every open); a client that never does
- *  (a bundle that predates `hello`) is taken as it is once this passes, so it cannot hold a whole connect window. */
-const IDENTIFY_GRACE_MS = 3000;
-
 type Hello = Extract<PluginFrame, { type: "hello" }>;
 
 /** createRegistry options. `settleMs` is timeouts.ts SETTLE_MS (the test suites shorten it, or pass 0). */
 interface RegistryOptions {
   settleMs?: number;
+  /** the number in the first connection's id (firstConnIdAt); 1 when absent */
+  firstConnId?: number;
+}
+
+/** The number of a bridge's first connection id, by its port: c1 on the default port, c8800001 on 8788. Bridges on two
+ *  ports can run at once and a command sees the files of both (all-bridges.ts), so an id must name one of them. */
+function firstConnIdAt(port: number): number {
+  return ALLOWED_PORTS.indexOf(port) > 0 ? (port % 100) * 100_000 + 1 : 1;
 }
 
 /**
@@ -453,6 +455,7 @@ interface RegistryOptions {
  */
 function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryOptions = {}) {
   const clients = new Map<string, ClientEntry<S>>(); // connId -> { ws, connId, connectedAt, instanceId, file, fileKey, page }
+  const firstConnId = opts.firstConnId ?? 1;
   const settleMs = opts.settleMs !== undefined && Number.isFinite(opts.settleMs) && opts.settleMs >= 0 ? opts.settleMs : SETTLE_MS;
   const changes = new EventEmitter();
   // One listener per waiting request. Several tool calls can wait at once, which is not a leak — but
@@ -460,15 +463,19 @@ function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryO
   changes.setMaxListeners(64);
   let connSeq = 0;
   let closed = false;
+  // Since when windows are expected here with nothing connected: the start, until the first one is; then only after
+  // resettle().
+  let expectedSince: number | null = performance.now();
   // When the settle window started (monotonic): the registry went from no live client to one, or a client
   // left while others stayed. The window counts from it.
   let liveSince: number | null = null;
   const changed = (): void => { changes.emit("change"); };
 
   function add(ws: S): ClientEntry<S> {
-    const connId = "c" + ++connSeq;
+    const connId = "c" + (firstConnId + connSeq++);
     const now = performance.now();
     if (!live().length) liveSince = now;
+    expectedSince = null;
     const entry: ClientEntry<S> = { ws, connId, connectedAt: Date.now(), connectedMono: now, instanceId: null, file: null, fileKey: null, page: null, pluginVersion: null, isAlive: true };
     clients.set(connId, entry);
     changed();
@@ -542,22 +549,15 @@ function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryO
     const t = target === undefined || target === null || target === "" ? null : String(target);
     const p = presence(entries, t);
     if (p.kind === "one") return p.row;
-    if (!entries.length) throw new Error(`Figma plugin not connected — ${runPlugin}.`);
-    const list = () => entries.map((e) => `  ${e.connId}  ${JSON.stringify(e.file || "(unidentified)")}${e.fileKey ? "  fileKey " + e.fileKey : ""}`).join("\n");
-    if (t === null) {
-      throw new Error(`${entries.length} Figma files are connected to the bridge — say which one to use.\n${list()}\n${sentence(pickClient)}`);
-    }
-    if (p.kind === "ambiguous") {
-      throw new Error(`'${t}' matches ${p.rows.length} connected files — be more specific, or use the connId.\n${list()}`);
-    }
-    throw new Error(`no connected Figma file matches '${t}'. Connected:\n${list()}`);
+    throw refusal(entries, t);
   }
 
-  // How much of the settle window is left: 0 once it has passed, and 0 with nothing connected (there is
-  // nothing to route yet, so nothing to hold — the request's own error says so at once).
+  // How much of the settle window is left: 0 once it has passed. A bridge nothing has connected to yet has one too, from
+  // its start: it has often just taken over from one that ended, and every open file is on its way (one walk of the
+  // ports). After that, with nothing connected, 0: there is nothing to route, and the request's own error says so.
   function settleLeft(): number {
-    if (liveSince === null || !live().length) return 0;
-    return Math.max(0, liveSince + settleMs - performance.now());
+    const since = live().length ? liveSince : expectedSince;
+    return since === null ? 0 : Math.max(0, since + settleMs - performance.now());
   }
 
   /**
@@ -677,8 +677,15 @@ function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryO
     });
   }
 
+  // Windows may be on their way here again: another bridge has ended, and the files on it redial (bridge-holder.ts).
+  function resettle(): void {
+    if (live().length) liveSince = performance.now();
+    else expectedSince = performance.now();
+    changed();
+  }
+
   return {
-    clients, add, identify, remove, clear, live, describe, resolveClient, awaitClient, settleLeft,
+    clients, add, identify, remove, clear, live, describe, resolveClient, awaitClient, settleLeft, resettle,
     /** connections registered so far (bad-token sockets are never registered) */
     connections: (): number => connSeq,
     /** test seam: how many waits are listening for registry changes right now */
@@ -696,6 +703,8 @@ interface BridgeOptions {
   heartbeatMs?: number;
   /** the registry's settle window (timeouts.ts SETTLE_MS); the test suite passes 0 where it is not under test */
   settleMs?: number;
+  /** a port to listen on in place of the settings' (a suite's own, off the three real ones) */
+  bindPort?: number;
   /** the clock the pending requests' budgets and stall checks run on (clock.ts; systemClock when absent) */
   clock?: Clock;
   /** how long an admitted socket has for the whole handshake (AUTH_TIMEOUT_MS); the test suite shortens it */
@@ -732,7 +741,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   // Chrome DevTools Protocol shape — discover targets, then address a server-assigned id — rather than
   // the user-typed "channel name" other Figma bridges use, which has no uniqueness guarantee and
   // misroutes silently on a typo or a duplicate.
-  const registry = createRegistry(ifDefined("settleMs", opts.settleMs));
+  const registry = createRegistry({ ...ifDefined("settleMs", opts.settleMs), firstConnId: firstConnIdAt(port) });
   const clients = registry.clients;
   // Every command sent and not yet settled, and the rules for how each settles (pending-requests.ts): the handlers
   // below feed it what each socket says, request() opens an entry as it sends, and a request given up on is cancelled
@@ -1027,7 +1036,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     // this bridge with the port matching. So the port is ours on both or not at all. A machine without IPv6 has only
     // the one to hold. An ephemeral port (tests) is drawn again when only its IPv6 side is taken.
     for (let tries = ephemeral || port === 0 ? 5 : 1; ; tries--) {
-      const v4 = serveOn("127.0.0.1", ephemeral ? 0 : port);
+      const v4 = serveOn("127.0.0.1", opts.bindPort ?? (ephemeral ? 0 : port));
       if (hasLoopback6()) {
         try {
           server6 = serveOn("::1", v4.port ?? port);
@@ -1056,9 +1065,10 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   if (bindError) {
     const e = bindError;
     setImmediate(() => {
-      const err = errCode(e) === "EADDRINUSE" ? Object.assign(new Error(portInUseMessage(port, process.platform, legacySock(daemonAddressOf(settings, port)), daemonPlaceNote(settings, port))), { code: "EADDRINUSE" }) : e;
+      const err = errCode(e) === "EADDRINUSE" ? Object.assign(new Error(portInUseMessage(port, process.platform, legacySock(daemonAddressOf(settings, port)), daemonPlaceNote(settings, port))), { code: "EADDRINUSE" })
+        : e.message.startsWith("[bridge] ") ? e : new Error(`[bridge] could not listen on 127.0.0.1:${port}: ${errMsg(e)}`);
       if (opts.onListenError) return opts.onListenError(err);
-      console.error(err.message.startsWith("[bridge] ") ? err.message : `[bridge] could not listen on 127.0.0.1:${port}: ${errMsg(e)}`);
+      console.error(err.message);
       // Off the CLI's call stack (a turn later), and the caller is awaiting `listening`, which never settles: an
       // explicit exit, once that line is out.
       exitFlushed(1);
@@ -1282,7 +1292,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   const boundPort = (): number | null => server?.port ?? null;
 
   return {
-    request, isConnected, awaitClient, connectionInfo, listClients, resolveClient, close, port, listening, boundPort,
+    request, isConnected, awaitClient, settleLeft: registry.settleLeft, resettle: registry.resettle, connectionInfo, listClients, resolveClient, close, port, listening, boundPort,
     /** the failed-handshake record, and the fingerprint of the token this bridge checks against (doctor reads both) */
     authStats: () => authStatsFor(token),
     /** test seam: one heartbeat round, run by hand — with `heartbeatMs: 0` it is the only one. */

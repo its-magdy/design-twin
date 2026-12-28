@@ -963,6 +963,12 @@ export function runKind(cmd: Cmd): RunKind {
   return COMMAND_TRAITS[cmd].run;
 }
 
+/** May `cmd` be sent again when it is not known whether the first one ran? Every read may. A `write` may have changed the
+ *  file, and a `writeTicket` may have collected the only answer to one. */
+export function repeatable(cmd: Cmd): boolean {
+  return cmd !== "write" && cmd !== "writeTicket";
+}
+
 /** Is `cmd` a command whose traits say it is an export (any string: an unknown one is not). */
 export function isExportCmd(cmd: string): cmd is ExportCmd {
   return isCmd(cmd) && COMMAND_TRAITS[cmd].export;

@@ -8,6 +8,9 @@
 // The target rules, in order: an exact connId, then an exact fileKey, then a case-insensitive substring of the file
 // name. No target names every connected file. A substring matching several files is "ambiguous", never the first.
 // Pure: rows in, an answer out — the registry's entries, a listing's rows, or a daemon's relayed rows all fit.
+// refusal() words the two answers that route nowhere, for one bridge (server-core) and for several (all-bridges.ts).
+
+import { pickClient, runPlugin, sentence } from "./hints.ts";
 
 /** What presence() reads of a row. */
 export interface Addressable {
@@ -39,4 +42,16 @@ export function presence<R extends Addressable>(rows: readonly R[], target?: str
   if (only === undefined) return { kind: "none" };
   if (matched.length === 1) return { kind: "one", row: only };
   return { kind: "ambiguous", rows: matched };
+}
+
+/** Why a request for `target` goes to none of `rows` — call it only when presence() is not `one`. */
+export function refusal(rows: readonly Addressable[], target?: string | null): Error {
+  if (!rows.length) return new Error(`Figma plugin not connected — ${runPlugin}.`);
+  const list = rows.map((e) => `  ${e.connId}  ${JSON.stringify(e.file || "(unidentified)")}${e.fileKey ? "  fileKey " + e.fileKey : ""}`).join("\n");
+  if (target === undefined || target === null || target === "") {
+    return new Error(`${rows.length} Figma files are connected to the bridge — say which one to use.\n${list}\n${sentence(pickClient)}`);
+  }
+  const p = presence(rows, target);
+  if (p.kind === "ambiguous") return new Error(`'${target}' matches ${p.rows.length} connected files — be more specific, or use the connId.\n${list}`);
+  return new Error(`no connected Figma file matches '${target}'. Connected:\n${list}`);
 }

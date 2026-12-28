@@ -80,21 +80,29 @@ convention and where the bytes land:
 - **Writes → MCP only.** Many small dependent steps with handles and feedback. The CLI has no write
   surface.
 
-**One bridge, shared.** Port 8787 has one owner. `dtwin serve` and `figma-mcp` both publish the
+**One bridge, shared.** Port 8787 has one owner. `dtwin serve`, `figma-mcp` and a one-shot command all publish the
 bridge they own on the daemon socket (`daemon.ts`, the socket adapter: listen, takeover of a stale socket file,
 handshake, signals — around one served session, `served-session.ts`, which owns the frames, the control commands,
 forwarding, the idle shutdown and cancel-on-leave on a substitutable clock), and every later `dtwin` command or MCP server —
 a second Claude Code session, say — routes through that socket instead of binding the port; an MCP
 server re-resolves the owner per call, so it takes the bridge over when the owning session ends. An owning MCP server exits with its client unless others have used its socket, then idles out (`FIGMA_DAEMON_IDLE_MIN`).
-Only a one-shot pull does not share: a process that finds the port held by one exits on `EADDRINUSE`
-(`server-core.ts`). `writeToDisk` remains the in-session way to get files.
+A one-shot command shares its bridge for as long as it runs. When it ends, reads that other processes had in flight
+are sent again on the next bridge, and a change to a file is waited for. A process that finds the port held and no
+socket yet looks again for 3 seconds (`SHARE_WAIT_MS`), so two that start together end up on one bridge.
+**Several bridges are used as one.** Two can still run, on two of the three ports: different `FIGMA_BRIDGE_PORT` values, an
+older version. Each file is connected to one of them, so `bridge/src/all-bridges.ts` puts the files of all of them behind
+one `Upstream`, on the asking side only (it asks the other sockets for their status, which any version answers). A request
+goes to the bridge its file is on, one that names no file is refused when there are several, and the settle counts over
+all bridges. Connection ids start at another number on each port, so an id names one file.
+A bridge's socket is also written down beside the saved token (`bridge/src/bridge-record.ts`), for a process whose
+`TMPDIR` or `XDG_RUNTIME_DIR` differs. `writeToDisk` remains the in-session way to get files.
 Those rules live in one module, `bridge/src/bridge-holder.ts`: each front-end picks a lifetime (one-shot CLI
 command, `serve`, an MCP session) and turns its own events into "release" or "the client left"; the holder
 probes or binds, publishes, watches whether anyone else used the socket, and lets go exactly once. What it
 works from — port, effective token and its source, payload cap, idle window — is read once at the entry
 (`bridge/src/settings.ts`) and passed in; no bridge module reads them at load. `dtwin doctor` uses the holder's
 read-only side (`bridge/src/bridge-observer.ts`): the daemon at the settings' address, else what holds the port,
-else a probe bridge of its own for the wait — no publish, no token commit, no plugin refresh. It finds the daemon
+else a probe bridge of its own for the wait, shared like a one-shot command's — no token commit, no plugin refresh. It finds the daemon
 and binds through the holder's own `daemonSide` and `openBridge`, so the two cannot drift (a port taken between the
 check and the probe is the probe's error, never an exit). Doctor only words what it says.
 Neither front-end nor the daemon orders requests: which commands may run alongside which is declared once

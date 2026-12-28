@@ -70,7 +70,7 @@ import type { PlanOf, ReadCmd, ReadPlan, ReadRefusal, ReadScope } from "./read-p
 // holder (bridge-holder.ts), which asks it for a connection FIRST and falls back to opening its own bridge — so the
 // one-shot behaviour is unchanged when no daemon is running, and no command needs to know which mode it is in.
 import * as daemon from "./daemon.ts";
-import { bridgeHolder, daemonSide } from "./bridge-holder.ts";
+import { bridgeHolder, daemonSide, bridgesElsewhere } from "./bridge-holder.ts";
 import { daemonAddressOf, humanMs, readSettings, tokenOverridden } from "./settings.ts";
 import type { BridgeSettings } from "./settings.ts";
 import { createRoute } from "./route.ts";
@@ -806,14 +806,16 @@ function showToken(settings: BridgeSettings): void {
 async function stopDaemonForTokenChange(settings: BridgeSettings): Promise<void> {
   if (tokenOverridden(settings.token)) return;
   for (const port of ALLOWED_PORTS) {
-    const at = daemonAddressOf(settings, port);
+    const at = daemonSide({ ...settings, port });
     let stopped = false;
     let seen = false;
     try {
       // Looked up first (status: creates nothing), so a token command never makes a socket directory.
-      if (!(await daemon.status(at))) continue;
+      const st = await at.status();
+      // A command's own bridge ends with the command, and is not stopped under it.
+      if (!st || st.holder === "one-shot") continue;
       seen = true;
-      stopped = await daemon.stop(at);
+      stopped = await at.stop();
     } catch (e) {
       // Any other failure before a daemon answered (a status of another shape) is no daemon of ours.
       if (seen || e instanceof daemon.SilentHolderError) {
@@ -849,29 +851,53 @@ async function forgetToken(settings: BridgeSettings): Promise<void> {
 // ---- daemon lifecycle commands. Each owns the whole invocation.
 
 async function stopDaemon(settings: BridgeSettings): Promise<void> {
-  const at = daemonAddressOf(settings);
-  const stopped = await daemon.stop(at);
+  const here = daemonSide(settings);
+  let stopped: boolean;
+  try { stopped = await here.stop(); } catch (e) {
+    // Refused by a command at work (served-session.ts)?
+    const st = e instanceof daemon.SilentHolderError ? null : await here.status().catch(() => null);
+    if (st?.holder !== "one-shot") throw e;
+    console.error(`[dtwin] no daemon is running. A dtwin command (pid ${st.pid ?? "?"}) is using port ${settings.port} and lets it go when it is done.`);
+    return;
+  }
   // Nothing at the current location: a daemon an earlier build started (before an upgrade) still
   // listens at the old one, and is what holds the port.
-  const old = stopped ? null : await daemon.stopLegacy(at);
-  console.error("[dtwin] " + (stopped ? "daemon stopped." : old ? `stopped a daemon started by an earlier dtwin version (socket ${old}).` : "no daemon is running."));
+  const old = stopped ? null : await daemon.stopLegacy(daemonAddressOf(settings));
+  console.error("[dtwin] " + (stopped ? "daemon stopped." : old ? `stopped a daemon started by an earlier dtwin version (socket ${old}).` : "no daemon is running" + (settings.peers?.length ? ` on port ${settings.port}.` : ".")));
+  await nameOthers(settings);
+}
+
+// A bridge on another port is not what was asked about, but may be the one that was meant.
+async function nameOthers(settings: BridgeSettings): Promise<void> {
+  for (const o of await bridgesElsewhere(settings)) {
+    if (o.holder !== "one-shot") console.error(`[dtwin] another bridge is up on port ${o.port ?? "?"} (pid ${o.pid ?? "?"}) — to stop that one: FIGMA_BRIDGE_PORT=${o.port ?? "<port>"} dtwin stop`);
+  }
 }
 
 async function daemonStatus(settings: BridgeSettings): Promise<void> {
-  const st = await daemon.status(daemonAddressOf(settings));
+  const st = await daemonSide(settings).status();
   console.log(JSON.stringify(st || { daemon: false }, null, 2));
   // Fields an OLDER daemon may not report (daemon.ts DaemonStatusView) print as "?", never as a guess.
   console.error("[dtwin] " + (st
-    ? `daemon up (pid ${st.pid ?? "?"}, port ${st.port ?? "?"}) — plugin ${st.pluginConnected ? "CONNECTED" : "not connected"}` +
+    ? `${st.holder === "one-shot" ? "a dtwin command holds the bridge while it runs" : "daemon up"} (pid ${st.pid ?? "?"}, port ${st.port ?? "?"}) — plugin ${st.pluginConnected ? "CONNECTED" : "not connected"}` +
       (st.idleMs ? `, idle ${humanMs(st.idleForMs ?? 0)}/${humanMs(st.idleMs)} before auto-shutdown.` : ", no idle shutdown.")
     : "no daemon is running — start one with --serve."));
+  await nameOthers(settings);
 }
 
-// `dtwin serve`: the bridge holder's "serve" lifetime (bridge-holder.ts) — refused when a daemon already runs (naming
-// --stop), then this process's bridge, published on the daemon socket with the settings' idle window.
+// `dtwin serve`: the bridge holder's "serve" lifetime (bridge-holder.ts) — nothing to do when a daemon already runs (it
+// says so, naming --stop); else this process's bridge, published on the daemon socket with the settings' idle window.
 async function serveDaemon(settings: BridgeSettings): Promise<void> {
   const holder = bridgeHolder("serve", { settings, createBridge, daemon: daemonSide, log: (m) => console.error("[dtwin] " + m) });
-  const up = await holder.upstream();
+  let up;
+  try { up = await holder.upstream(); } catch (e) {
+    // What was asked for is there: a bridge that stays up and that every command uses.
+    if (!(e instanceof daemon.AlreadyRunningError)) throw e;
+    const st = await daemonSide(settings).status().catch(() => null);
+    console.error("[dtwin] " + e.message + ". Nothing to start: every dtwin command and session uses that one.");
+    if (st?.holder === "session") console.error("[dtwin] it belongs to an MCP session and may end with it; run `dtwin serve` again then to have one that stays.");
+    return;
+  }
   const h = holder.held();
   console.error("[dtwin] bridge listening on " + up.address + " — socket " + (h.kind === "own" ? h.sock ?? "?" : "?"));
   console.error("[dtwin] " + sentence(runPlugin));
@@ -903,6 +929,8 @@ interface Session {
   doneLine: () => string[];
   /** Closes this process's bridge, if it has one. */
   finish: () => void;
+  /** Settles once that is closed: a change another session sent through it may have to land first. */
+  finished: Promise<unknown>;
 }
 
 // ---- ordinary commands. Route through a running daemon when there is one: it already holds the
@@ -917,7 +945,7 @@ async function openSession(parsed: ParsedArgs, settings: BridgeSettings): Promis
   const timingsTo = timingsTarget();
   const clock = timingsTo ? stageClock() : null;
   // Where requests go: the running daemon, or a bridge of our own for this command only — the bridge holder's
-  // "one-shot" lifetime (bridge-holder.ts). Never shared: a process that finds the port held exits on it.
+  // "one-shot" lifetime (bridge-holder.ts), which other commands and sessions share while this one runs.
   const holder = bridgeHolder("one-shot", { settings, createBridge, daemon: daemonSide, log: (m) => console.error("[dtwin] " + m) });
   const up = await holder.upstream();
   const viaDaemon = up.kind === "daemon";
@@ -986,7 +1014,7 @@ async function openSession(parsed: ParsedArgs, settings: BridgeSettings): Promis
   // With a daemon there is no bridge of ours to close, and closing the DAEMON's would be wrong — the holder knows
   // which, so no exit path below has to.
   const finish = () => { holder.release(); };
-  return { route, send, read, doneLine, finish };
+  return { route, send, read, doneLine, finish, finished: holder.letGo };
 }
 
 // Which Figma files are connected right now. Prints a table for a human (and for an agent skimming
@@ -1221,7 +1249,13 @@ function readCmd(session: Session, parsed: ParsedArgs): Promise<void> {
 async function main(parsed: ParsedArgs, settings: BridgeSettings): Promise<void> {
   const { id } = parsed.command;
   if (sessionless(id)) return RUN_SESSIONLESS[id](parsed, settings);
-  return RUN_ON_SESSION[id](await openSession(parsed, settings), parsed);
+  const session = await openSession(parsed, settings);
+  try { await RUN_ON_SESSION[id](session, parsed); } catch (e) {
+    // The caller exits on this, which would cut off what other sessions are doing through this command's bridge.
+    session.finish();
+    await session.finished;
+    throw e;
+  }
 }
 
 // The verbs routed to their own entry point (cli-commands.ts VERB_ROWS `to: "routed"`), by name. Each runs

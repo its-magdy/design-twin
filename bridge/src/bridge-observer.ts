@@ -9,7 +9,8 @@
 // daemon and binds through the holder's own pieces — daemonSide (the address the settings resolve to) and openBridge
 // (the one bind) — so doctor cannot look for the daemon somewhere else, or bind another way, than the holder does:
 //
-//   holder()  the daemon at the address the settings resolve to → { via: "daemon", status }; else the port: free
+//   holder()  the daemon at the address the settings resolve to, or one on another port → { via: "daemon", status }, its
+//             status with the files of every bridge that is up (all-bridges.ts); else the port: free
 //             → { via: "free" }, held by something else → { heldBy: websocket | http | unknown } (a plain HTTP GET:
 //             a bridge answers 426 — never a WebSocket, which would register as a plugin client on whoever holds it).
 //   watch()   only after holder() said free: a bridge of this process's own, with the token as resolved (never
@@ -21,10 +22,13 @@
 //             connection of its own, which the daemon answers itself: its plugins and other clients see nothing.
 //
 // doctor.run takes an observer as a dependency (a suite passes a fake) and only words what it says.
-import type { DaemonStatusView } from "./daemon.ts";
+import type { DaemonStatusView, ServeHandle } from "./daemon.ts";
 import type { BridgeSettings } from "./settings.ts";
-import { daemonSide, openBridge } from "./bridge-holder.ts";
-import { SilentHolderError } from "./daemon.ts";
+import { daemonSide, openBridge, bridgesElsewhere } from "./bridge-holder.ts";
+import { serve, SilentHolderError } from "./daemon.ts";
+import { servedBridge } from "./route.ts";
+import { daemonAddressOf } from "./settings.ts";
+import { fingerprint } from "./token-store.ts";
 import { errMsg } from "./errmsg.ts";
 import { probePort } from "./port-probe.ts";
 import type { PortProbe } from "./port-probe.ts";
@@ -75,10 +79,10 @@ export function bridgeObserver(settings: BridgeSettings): BridgeObserver {
       const side = daemonSide(settings);
       const refused = side.refused();
       let silent: { silent?: string } = {};
-      const status = refused ? null : await side.status().catch((e: unknown) => {
+      const status = await allStatus(settings, refused ? async () => null : () => side.status().catch((e: unknown) => {
         if (e instanceof SilentHolderError) silent = { silent: e.message };
         return null;
-      });
+      }));
       const port = await probePort(settings.port);
       if (status) return { via: "daemon", status, port, refused: null };
       if (port.free) return { via: "free", port, refused, ...silent };
@@ -87,9 +91,18 @@ export function bridgeObserver(settings: BridgeSettings): BridgeObserver {
     watch: (waitMs) => probePlugin(settings, waitMs),
     awaitDaemon(waitMs) {
       const side = daemonSide(settings);
-      return awaitDaemonPlugin({ status: (ms) => side.status(ms), port: () => probePort(settings.port) }, waitMs);
+      return awaitDaemonPlugin({ status: (ms) => allStatus(settings, () => side.status(ms)), port: () => probePort(settings.port) }, waitMs);
     },
   };
+}
+
+// The settings' own daemon as `own` reads it, else the first on another port, with the files of all of them.
+async function allStatus(settings: BridgeSettings, own: () => Promise<DaemonStatusView | null>): Promise<DaemonStatusView | null> {
+  const [mine, others] = await Promise.all([own(), bridgesElsewhere(settings)]);
+  const all = [...(mine ? [mine] : []), ...others];
+  const [first] = all;
+  if (!first || all.length === 1) return first ?? null;
+  return { ...first, pluginConnected: all.some((s) => s.pluginConnected), clients: all.flatMap((s) => s.clients ?? []) };
 }
 
 // How often a daemon is asked again, and how often once a plugin is there but has not said its file name yet.
@@ -141,15 +154,21 @@ export async function awaitDaemonPlugin(
 // the duration: doctor reports the same facts itself, in one place. server-core is imported lazily, so a doctor run
 // that never probes does not load it. Bound as a session binds (openBridge, surviving): a port another process took
 // since holder() found it free is this probe's error — before, server-core's exit ended doctor, its message muted.
-// ALWAYS closes.
+// Shared on the daemon socket while it is up, as a command's own bridge is (bridge-holder.ts), so that a command started
+// meanwhile uses it instead of finding the port held. ALWAYS closes.
 export async function probePlugin(settings: BridgeSettings, waitMs: number): Promise<OwnView> {
   const realError = console.error;
   console.error = () => {};
   let bridge: Bridge | null = null;
+  let shared: ServeHandle | null = null;
+  let closed = (): void => {};
+  const down = new Promise<void>((r) => { closed = r; });
   try {
     const core = await import("./server-core.ts");
     const b = await openBridge(core.createBridge, settings, true);
     bridge = b;
+    const tokenFingerprint = settings.token.ok ? fingerprint(settings.token.resolved.token) : null;
+    shared = await serve(servedBridge(b, () => { b.close(); closed(); }), daemonAddressOf(settings), { idleMs: 0, signals: false, about: { holder: "one-shot", tokenFingerprint } }).catch(() => null);
     const start = Date.now();
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     // Only a refusal from THIS probe counts — the last bad token is kept process-wide.
@@ -169,7 +188,8 @@ export async function probePlugin(settings: BridgeSettings, waitMs: number): Pro
   } catch (e) {
     return { error: errMsg(e) };
   } finally {
-    if (bridge) bridge.close();
+    if (shared) { shared.retire(); await down; } // a change another session sent through it lands first
+    else if (bridge) bridge.close();
     console.error = realError;
   }
 }

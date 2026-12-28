@@ -20,7 +20,7 @@
 
 import { errMsg } from "./errmsg.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
-import { isCmd } from "./commands.ts";
+import { isCmd, repeatable } from "./commands.ts";
 import type { Cmd, Commands } from "./commands.ts";
 import { humanMs } from "./human-ms.ts";
 import { systemClock } from "./clock.ts";
@@ -62,6 +62,9 @@ export type DaemonCommandRequest<C extends Cmd = Cmd> = {
 export interface DaemonControlRequest {
   id?: string;
   cmd: "__ping" | "__status" | "__shutdown";
+  /** a look from a command that uses another bridge (all-bridges.ts): answered, and not counted as use of this one, or
+   *  two sessions would keep each other's bridge up for ever. An older daemon counts it. */
+  look?: boolean;
 }
 
 /** A request frame: a bridge command to forward, or one of the daemon's own `__ping`/`__status`/`__shutdown`. */
@@ -95,7 +98,16 @@ export function isDaemonRequest(x: unknown): x is DaemonRequest {
  *  absent from a daemon older than this field. */
 export type DaemonReply =
   | { ok: true; id?: string; result: unknown; client?: ClientRow }
-  | { ok: false; id?: string; error: string };
+  | { ok: false; id?: string; error: string; gone?: BridgeGone };
+
+/** On an error that is only this bridge ending, so a client can go on with the next one (bridge-holder.ts): "before" —
+ *  the request was never sent to the plugin; "during" — it may have been. An older client ignores it. */
+export type BridgeGone = "before" | "during";
+
+/** What holds the served bridge: a dtwin command, for as long as it runs; `dtwin serve`; an MCP session. */
+export type HolderKind = "one-shot" | "serve" | "session";
+/** What a holder says of itself in `__status`: its kind, and the fingerprint of the token it lets plugins in with. */
+export interface About { holder: HolderKind; tokenFingerprint: string | null }
 
 /** A progress frame: one plugin tick, relayed while request `id` is in flight (opt-in, see above). */
 export type DaemonProgressFrame = { id?: string; progress: ProgressTick };
@@ -104,7 +116,7 @@ export type DaemonProgressFrame = { id?: string; progress: ProgressTick };
 export type SessionFrame = DaemonReply | DaemonProgressFrame;
 
 /** `__status`'s result — what `dtwin --daemon-status`, doctor and `list clients` read. */
-export interface DaemonStatus {
+export interface DaemonStatus extends Partial<About> {
   daemon: true;
   pid: number;
   port: number;
@@ -113,6 +125,9 @@ export interface DaemonStatus {
   connection: ConnectionInfo | null;
   idleMs: number | null;
   idleForMs: number;
+  /** how long another open file may still be on its way to this bridge (server-core settleLeft); like About's fields,
+   *  absent from an older daemon */
+  settleLeftMs?: number;
 }
 
 /** What a session serves: a bridge this process holds (route.ts servedBridge builds one from server-core's
@@ -132,6 +147,7 @@ export interface DaemonBridge {
   close(): void;
   listClients?: () => ClientRow[];
   connectionInfo?: () => ConnectionInfo;
+  settleLeft?: () => number;
 }
 
 /** What the session has seen so far — read by a host that has to decide whether OTHER processes use it
@@ -155,6 +171,9 @@ export interface ServedSessionOptions {
   log?: (m: string) => void;
   /** the process id `__ping` / `__status` report (process.pid when absent) */
   pid?: number;
+  /** what holds the bridge, for `__status`. A "one-shot" one refuses `__shutdown`: it is a command at work, which ends
+   *  by itself. */
+  about?: About;
   /** the transport letting go, run FIRST by shutdown(): stop listening, remove the socket file, drop the process hooks */
   release?: () => void;
 }
@@ -215,6 +234,9 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
   // CANCEL: every forwarded request, waiting for its client or in flight, has an AbortController here AND in its
   // client's own set (connect below). shutdown() aborts all of them; a client that leaves, its own.
   const outstanding = new Set<AbortController>();
+  // The requests that may change the file, which retire() waits for, and what it runs once there are none.
+  let changing = 0;
+  let onRetired: (() => void) | null = null;
 
   /** `__status`, as of now. Guarded because `bridge` is any object with the bridge shape (the test suites pass
    *  minimal fakes): a status call must never be the thing that kills the daemon. */
@@ -233,6 +255,8 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       // legitimate choice) rounded to "0" reads as "disabled", which is the opposite of true.
       idleMs: idleMs || null,
       idleForMs: clock.now() - lastActivity,
+      ...o.about,
+      ...(typeof bridge.settleLeft === "function" ? { settleLeftMs: Math.ceil(bridge.settleLeft()) } : {}),
     };
   }
 
@@ -250,11 +274,16 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       if (msg.cmd === "__ping") return write({ ok: true, ...ifDefined("id", msg.id), result: { daemon: true, pid, port: bridge.port } });
       if (msg.cmd === "__status") return write({ ok: true, ...ifDefined("id", msg.id), result: status() });
       // "__shutdown"
+      if (o.about?.holder === "one-shot") return write({ ok: false, ...ifDefined("id", msg.id), error: `a dtwin command is using the bridge (pid ${pid}); it closes it when it is done, so there is nothing to stop` });
       write({ ok: true, ...ifDefined("id", msg.id), result: { stopped: true } });
       shutdown();
     }
 
     function forward(msg: DaemonCommandRequest): void {
+      const changes = !repeatable(msg.cmd);
+      // The holder is only waiting for the last change to land (retire): no new one, which could keep it for ever.
+      if (changes && onRetired) return write({ ok: false, ...ifDefined("id", msg.id), error: "the dtwin command that held the bridge is ending", gone: "before" });
+      if (changes) changing++;
       inFlight++; // work in flight counts as activity, so a long export can't be reaped as idleness.
       const ac = new AbortController();
       mine.add(ac);
@@ -284,22 +313,26 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
           const r = await bridge.request(msg.cmd, msg.args, { timeoutMs: msg.timeoutMs, target: msg.client, onProgress, signal: ac.signal, waitMs: msg.waitForConnection });
           write({ ok: true, ...ifDefined("id", msg.id), result: r.reply, ...(r.client ? { client: r.client } : {}) });
         } catch (e) {
-          write({ ok: false, ...ifDefined("id", msg.id), error: errMsg(e) });
+          write({ ok: false, ...ifDefined("id", msg.id), error: errMsg(e), ...(stopped ? { gone: "during" as const } : {}) });
         } finally {
           mine.delete(ac);
           outstanding.delete(ac);
           inFlight--;
           touch(); // the idle clock starts when work FINISHES, not when it was requested
+          if (changes && --changing === 0) onRetired?.();
         }
       };
       void run();
     }
 
     function line(text: string): void {
-      touch(); // any client contact counts as activity, including the probe
-      frames++; // …and is counted: every frame here comes from ANOTHER process (activity())
+      const used = (): void => {
+        touch(); // any client contact counts as activity, including the probe
+        frames++; // …and is counted: every frame here comes from ANOTHER process (activity())
+      };
       let parsed: unknown;
-      try { parsed = JSON.parse(text) as unknown; } catch (e) { return write({ ok: false, error: "bad request frame: " + errMsg(e) }); }
+      try { parsed = JSON.parse(text) as unknown; } catch (e) { used(); return write({ ok: false, error: "bad request frame: " + errMsg(e) }); }
+      if (!(isRecord(parsed) && parsed.look === true && (parsed.cmd === "__ping" || parsed.cmd === "__status"))) used();
       // The frame is checked BEFORE anything reads it: a `{}` would forward `cmd: undefined` to
       // the bridge, and a `timeoutMs: "x"` would reach setTimeout as NaN.
       const bad = daemonRequestError(parsed);
@@ -308,7 +341,7 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       // A frame that lands after shutdown() (an idle shutdown, `dtwin stop`, the MCP host leaving) on a
       // connection opened before it: closing the server does not end live connections, and the bridge is
       // closed — refuse it here instead of forwarding it to a closed bridge.
-      if (stopped) return write({ ok: false, ...ifDefined("id", msg.id), error: "the shared bridge daemon has shut down — run the command again (it starts or finds a bridge of its own)" });
+      if (stopped) return write({ ok: false, ...ifDefined("id", msg.id), error: "the shared bridge daemon has shut down — run the command again (it starts or finds a bridge of its own)", gone: "before" });
       if (isControl(msg)) return control(msg);
       // Forwarded now: the plugin orders it against every other run in its file (see the note above).
       forward(msg);
@@ -334,8 +367,16 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
     if (log) log("daemon stopped.");
   }
 
+  /** The holder is done with the bridge: shut down once no change to a file is running through it. Reads are not waited
+   *  for; whoever sent them asks again on the next bridge (`gone`). True when it was down at once. */
+  function retire(): boolean {
+    if (stopped || changing === 0) { shutdown(); return true; }
+    onRetired = shutdown;
+    return false;
+  }
+
   return {
-    connect, status, shutdown,
+    connect, status, shutdown, retire,
     activity: (): DaemonActivity => ({ frames, inFlight, idleForMs: clock.now() - lastActivity }),
     /** (Re)arms the idle shutdown with a window of `ms` (0 disarms it), and checks once AT ONCE: a session already
      *  quiet that long (and with nothing in flight) shuts down now. */

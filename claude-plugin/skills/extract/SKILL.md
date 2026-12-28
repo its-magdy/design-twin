@@ -54,9 +54,8 @@ skill's job, not this one — use it if the user hasn't got a connection working
 **Default to manual export when the bridge isn't already working.** It needs zero setup and always
 works; walking a user through CLI/token setup mid-task is worse than just clicking the buttons.
 
-**Port 8787 has one owner at a time, and the owner shares**: while the MCP server or a `dtwin serve` daemon
-holds it, ordinary `dtwin` commands route through it. Only a plain one-shot `dtwin pull` does not share — a
-second bridge started meanwhile exits with `EADDRINUSE`. In an MCP session, the export tools with
+**Port 8787 has one owner at a time, and the owner shares**: while the MCP server, a `dtwin serve` daemon or another
+`dtwin` command holds it, ordinary `dtwin` commands route through it. In an MCP session, the export tools with
 `writeToDisk: true` are still the simplest way to get files.
 
 **Where `dtwin` comes from.** Check `which dtwin` first — it is on PATH when the npm package is installed

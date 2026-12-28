@@ -226,6 +226,10 @@ function daemonState(st: DaemonStatusView | null | undefined, port: number, refu
       "run `dtwin serve` in a background terminal before pulling — it keeps one bridge alive so plugins stay connected between commands"
     );
   }
+  if (st.holder === "one-shot") {
+    return warn("daemon", "Daemon", `none running, but another dtwin command (pid ${st.pid ?? "?"}) holds the bridge on port ${st.port ?? "?"} while it runs, and this one shares it`,
+      "run `dtwin serve` in a background terminal before pulling — it keeps one bridge alive so plugins stay connected between commands");
+  }
   const who = st.pluginConnected ? `plugin connected: ${fileNames(st.clients)}` : "no plugin connected to it";
   return ok("daemon", "Daemon", `running (pid ${st.pid ?? "?"}, port ${st.port ?? "?"}) — ${who}`);
 }
@@ -510,6 +514,8 @@ async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, ob
     const look = observer(s);
     const seen = await look.holder();
     const st = "via" in seen && seen.via === "daemon" ? seen.status : null;
+    // The bridge that is up may be on another port than the one set here.
+    const elsewhere = st?.port !== undefined && st.port !== s.port ? st.port : null;
     // The file the effective token is read from (none for FIGMA_BRIDGE_TOKEN); a token file that cannot be read
     // is still the one the setup points at.
     const tokenFile = s.token.ok ? s.token.resolved.path : (env.FIGMA_BRIDGE_TOKEN_FILE || null);
@@ -520,7 +526,9 @@ async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, ob
     const daemonAt = checks.length - 1;
     add(silent && !seen.port.free
       ? warn("port", "Port", `${s.port} is held, by the process on the daemon socket or by another program`, `\`lsof -i :${s.port}\` names the process`)
-      : checkPort(s.port, seen.port, st, env.FIGMA_BRIDGE_PORT));
+      : elsewhere !== null && !seen.port.free
+        ? warn("port", "Port", `${s.port} is held by another program (${seen.port.detail ?? "it answers as a WebSocket server"}) — commands use dtwin's bridge on port ${elsewhere} while that one is up`, `set FIGMA_BRIDGE_PORT=${elsewhere} here too, or stop that program`)
+        : checkPort(s.port, seen.port, elsewhere === null ? st : null, env.FIGMA_BRIDGE_PORT));
 
     if (st) {
       viaDaemon = true;

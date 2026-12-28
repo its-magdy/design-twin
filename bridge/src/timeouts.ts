@@ -88,6 +88,11 @@ export const PLUGIN_REDIAL_MS = 1000;
 // once. A request's own connect window cannot cut the settle short.
 export const SETTLE_MS = ALLOWED_PORTS.length * PLUGIN_REDIAL_MS + 500;
 
+/** How long a connected client that has not sent its `hello` still holds a wait that would otherwise resolve
+ *  without its file name (an unaddressed request, a listing, an ambiguity). The plugin sends it a beat after the socket opens (ui.html, on every open); a client that never does
+ *  (a bundle that predates `hello`) is taken as it is once this passes, so it cannot hold a whole connect window. */
+export const IDENTIFY_GRACE_MS = 3000;
+
 // The client-side guard on a request sent through a daemon: every phase the daemon's bridge may spend on it — the
 // connect window, then at most NAMED_CLIENT_WAIT_MS for a named target (server-core awaitClient); a wait in the plugin's
 // queue behind an earlier run in that file (figma-plugin state.ts scheduleRun), bounded by the command timeout armed

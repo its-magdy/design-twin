@@ -270,7 +270,9 @@ for (const [label, first, second] of [["a whole name that two files share", "Unt
 }
 {
   const r = reg(SETTLE);
-  ok("[settle] nothing connected: nothing to settle", r.settleLeft() === 0);
+  ok("[settle] nothing connected yet: open files may be on their way, for one settle from the start", r.settleLeft() > 0 && r.settleLeft() <= SETTLE);
+  await new Promise((done) => realSetTimeout(done, SETTLE + 20));
+  ok("[settle] …and after that nothing is waited for", r.settleLeft() === 0);
   connect(r, "Long Lived");
   await sleep(SETTLE + 20);
   connect(r, "Joined Later");
