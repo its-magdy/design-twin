@@ -217,7 +217,7 @@ const RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"] as 
 /** Characters with a spacing or a line height of their own and nothing else: word spacing, the room beside a word, what a line that fills its box needs, or the
  *  height a line has from a word of another font. (A run's font says its case and decoration whole: the text's own again.) */
 const SPACED = (r: TreeRun, font: TreeFont): boolean => r.textStyle === undefined && r.font !== undefined && (r.font.letterSpacing !== undefined || r.font.lineHeight !== undefined) &&
-  Object.entries(r.font).every(([k, v]) => k === "letterSpacing" || k === "lineHeight" || (k === "case" && v === font.case) || (k === "decoration" && v === (font.decoration ?? "none")));
+  Object.entries(r.font).every(([k, v]) => k === "letterSpacing" || k === "lineHeight" || (k === "case" && v === font.case) || (k === "decoration" && v === (font.decoration || "none")));
 /** Whether the runs of a text in `font` keep their look once it has a text style equal to `font`: none is in another family,
  *  size, line height, spacing or case. (A run's font says its spacing and case whole: left out, they are the default.) */
 function runsFit(runs: readonly TreeRun[], font: TreeFont, spaced = false): boolean {
