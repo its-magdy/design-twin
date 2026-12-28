@@ -41,7 +41,7 @@ const SECRET = "Quokka Zanzibar", MASK = "-webkit-text-security:disc", DOTS = "\
 /** the width of the ink Figma gave these (read live; Arial, 16 px), by how they start */
 const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75, "Run bun install": 155.19,
   // (the page's own widths, less a px or two of side bearings: several lines)
-  "Words set far apart": 571, "An indented line": 591, "Some words before it": 181.5, "First letters are": 200.5, "Lines that start": 165, "etters this big": 142, "Zoomed words": 278.5, "New plan": 65.5, "Name\nset in": 63.5, "Columned words": 119, "one of the two": 129.5, "Marked words": 145.5, "Words that a marker": 144.77, "One line\n": 131.5, "Covered words": 182, [`${DOTS} and`]: 174.5, [`${HEB} ${DOTS}`]: 168.5, [HEB]: 33.5,
+  "Words set far apart": 571, "An indented line": 591, "Some words before it": 181.5, "First letters are": 200.5, "Lines that start": 165, "etters this big": 142, "Zoomed words": 278.5, "New plan": 65.5, "Name\nset in": 63.5, "Columned words": 119, "one of the two": 129.5, "Marked words": 145.5, "Words that a marker": 144.77, "One line\n": 131.5, "Covered words": 182, [`${DOTS} and`]: 174.5,
   // (wrapped by a float: the widest line, less its side bearings)
   "Words that go on over": 215, "then below it": 293, "$12 /month": 111,
   "Then run install": 297,
@@ -89,7 +89,7 @@ const cases: Record<string, Case> = {
   chips: { css: "code{font:14px/20px 'Courier New';background:#f3f4f6;padding:2px 6px;border-radius:4px}kbd{border:1px solid #6b7280;border-bottom-width:3px;border-radius:4px;padding:0 4px;font:14px/20px 'Courier New'}mark{background:#fde68a;color:inherit;padding:0 3px;border-radius:5px}",
     body: `<p>Then <code>bun start</code> and <kbd>Esc</kbd></p><p style="width:200px">Long words <mark>that a marker went over, on more lines than one of</mark> these</p><div>Beside <mark>marked</mark><div style="background:#f3f4f6;padding:8px">The block</div></div><div style="display:flex;gap:8px"><p style="flex:1">In a <mark>row</mark></p><span>End</span></div><p>Faded <span style="background:linear-gradient(#dbeafe,#ffffff)">not one colour</span></p>` },
   // words that run the other way, the ends of a centred line, lines after a break, see-through words, columns
-  ends: { css: ".k{background:#dbeafe;padding:2px 8px}", body: `<p>The word <b>\u05de\u05d9\u05dc\u05d9\u05dd</b> means <i style="padding:0 6px">\u05de\u05d9\u05dc\u05d9\u05dd</i> words</p><p dir="rtl"><span>\u05de\u05d9\u05dc\u05d9\u05dd</span></p><p style="text-align:center"><span class="k">New plan</span></p><p>Name<br><span style="margin-left:20px">set in</span><br><b class="k">padded</b></p><p>Words <span style="opacity:.5">half seen</span> here</p><div style="columns:2;column-gap:20px;width:300px">Columned words that go on over more lines than one of the two has room for, and on into the next one</div><p style="width:160px"><mark style="padding:0 6px;-webkit-box-decoration-break:clone;box-decoration-break:clone;color:inherit">Marked words on each line, all of them</mark></p>` },
+  ends: { css: ".k{background:#dbeafe;padding:2px 8px}", body: `<p>The word <b>\u05de\u05d9\u05dc\u05d9\u05dd</b> means <i style="padding:0 6px">\u05de\u05d9\u05dc\u05d9\u05dd</i> words</p><p dir="rtl"><span>\u05de\u05d9\u05dc\u05d9\u05dd</span></p><div style="display:flex"><span>\u05de\u05d9\u05dc\u05d9\u05dd</span></div><p style="text-align:center"><span class="k">New plan</span></p><p>Name<br><span style="margin-left:20px">set in</span><br><b class="k">padded</b></p><p>Words <span style="opacity:.5">half seen</span> here</p><div style="columns:2;column-gap:20px;width:300px">Columned words that go on over more lines than one of the two has room for, and on into the next one</div><p style="width:160px"><mark style="padding:0 6px;-webkit-box-decoration-break:clone;box-decoration-break:clone;color:inherit">Marked words on each line, all of them</mark></p>` },
   // what a character that does not show, a frame's padding or a letter's spacing says of a line's ends; one see-through element round all of a text
   sides: { css: "p{margin:0 0 8px}.k{background:#dbeafe;padding:2px 8px}", body: `<p style="width:200px">Some words before it, <mark style="padding:0 6px">highlighted parts</mark> that go on after it</p><div style="display:flex;flex-direction:column;width:240px;text-align:right"><b>Topmost</b><p><span class="k">Newest</span></p></div>` +
     `<p><span style="opacity:.6">All of it is faded</span></p><p><span style="visibility:hidden">Not</span> shown at first</p><p style="width:120px;hyphens:manual">Some extra&shy;ordinary words</p><p style="text-align:center"><a href="#a" style="padding:0 12px">Terms</a><a href="#b" style="padding:0 12px">Privacy</a></p>` },
@@ -117,7 +117,7 @@ pages["labels-sep"] = now("labels", '<span style="margin:0 8px">/', '<span style
 pages["aligned-right"] = now("aligned", 'center">Centred one', 'flex-end">Centred one');
 pages["aligned-top"] = now("aligned", 'center">Middle one', 'flex-start">Middle one');
 pages["aligned-box"] = now("aligned", 'flex-end">Low one', 'center">Low one');
-pages["nav-now"] = now("nav", '<a href="#a">About us', '<a href="#a" style="margin-left:4px">About us');
+pages["nav-now"] = now("nav", '<a href="#a">About us', '<a href="#a" style="margin-left:6px">About us');
 pages["nav-less"] = now("nav", '<a href="#a">About us', '<a href="#a" style="margin-left:-4px">About us');
 pages["sides-now"] = now("sides", "opacity:.6", "opacity:.9");
 pages["sides-less"] = now("sides", 'class="k">Newest', 'style="background:#dbeafe">Newest');
@@ -149,6 +149,15 @@ function fontOf(f: TreeNodeSpec["font"] | RunFont): NonNullable<IrNode["font"]> 
   for (const [k, v] of Object.entries(f ?? {})) if (/^(family|weight|size|color|align|case|decoration|lineHeight|letterSpacing)$/.test(k) && v !== undefined && v !== "none") out[k] = v;
   return out;
 }
+/** the ink of the Hebrew word, and of the masked text with one at each end (101.5: its dots and spaces, in Arial): each system draws it in the font that has the
+ *  letters, so its width is read off the one that hugs it in the capture of "ends", less its side bearings */
+function hebrewInk(text: string): number | undefined {
+  if (!text.startsWith(HEB)) return undefined;
+  const find = (n: TreeNodeSpec): TreeNodeSpec | undefined => (n.text === HEB && n.autoResize === "width_and_height" ? n : n.children?.map(find).find((c) => c !== undefined));
+  const w = find(readJson("design/capture/ends@1280.json") as TreeNodeSpec)?.box?.w;
+  if (w === undefined) throw new Error("no Hebrew word that hugs in the capture of 'ends'");
+  return text === HEB ? w - 1 : 2 * (w - 1) + 101.5;
+}
 /** the export Figma gives of the written screen: ids in order, a placed layer's box in page space */
 function written(spec: TreeNodeSpec, prefix: string): IrNode {
   let n = 0;
@@ -174,7 +183,7 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
       if (indents.some((v) => v !== indents[0])) out.runs?.forEach((r, i) => { if (indents[i]) r.paragraphIndent = indents[i]; });
       else if (indents[0]) out.font.paragraphIndent = indents[0];
       out.autoResize = s.autoResize ?? "truncate";
-      const ink = Object.entries(INK).find(([k]) => text.startsWith(k))?.[1];
+      const ink = hebrewInk(text) ?? Object.entries(INK).find(([k]) => text.startsWith(k))?.[1];
       // (one line: with the room its spacing gives its words)
       const room = text.startsWith("Run bun") ? (s.runs ?? []).reduce((n, r) => n + (r.font?.letterSpacing?.value ?? 0) * r.text.length, 0) : 0;
       if (ink !== undefined && out.box) out.renderBox = { ...(text === "New plan" || text.startsWith("Terms") ? { x: 24 + (600 - ink - (s.runs?.at(-1)?.font?.letterSpacing?.value ?? 0)) / 2, y: 0 } : at ? { x: text.startsWith(HEB) ? at.x + (s.box?.w ?? 0) - ink : at.x + 1, y: at.y } : {}), w: ink + room, h: 12 } as NonNullable<IrNode["renderBox"]>;
@@ -352,10 +361,11 @@ async function e2e(): Promise<void> {
     ["an item in the middle of its row, at its top now", "aligned", "aligned-top", undefined, /^y /, "Middle one"],
     ["a box at the end of its row, in the middle now", "aligned", "aligned-box", undefined, /^y /],
     ["a frame that aligns its item, aligned otherwise in the file", "aligned", "aligned", (a) => { const n = a.find((x) => x.name === "aligned"); if (n?.layout) n.layout.alignItems = "flex-end"; }, /^x /, "Centred one"],
-    ["an item of a row that is 4 px further on now", "nav", "nav-now", undefined, /^x /, "About us"],
+    // (more than the tolerance and the px each word before it is rounded up by, in any system's font: what the file has a word further on by is no fault)
+    ["an item of a row that is 6 px further on now", "nav", "nav-now", undefined, /^x /, "About us"],
     ["…4 px less far", "nav", "nav-less", undefined, /^x /, "About us"],
     ["…moved in the file", "nav", "nav", (a) => { const n = text(a, "Sign in"); if (n.renderBox) n.renderBox.x = (n.renderBox.x ?? 0) + 4; }, /^x /, "Sign in"],
-    ["…the other way", "nav", "nav", (a) => { const n = text(a, "Sign in"); if (n.renderBox) n.renderBox.x = (n.renderBox.x ?? 0) - 5; }, /^x /, "Sign in"],
+    ["…the other way", "nav", "nav", (a) => { const n = text(a, "Sign in"); if (n.renderBox) n.renderBox.x = (n.renderBox.x ?? 0) - 8; }, /^x /, "Sign in"],
     ["a text with code of its own size, too low in the file", "same", "same", (a) => { const n = starts(a, "Then run"); if (n.box) n.box.y = (n.box.y ?? 0) + 9.5; }, /^y /],
     ["a hyphen the page draws, gone", "sides", "sides", (a) => { const n = a.find((x) => x.text?.endsWith("-")); if (n) n.text = (n.text ?? "").slice(0, -1); }, /^text$/],
     ["a text that fills its item, of other words", "tight", "tight", (a) => { text(a, "Second one").text = "Second two"; }, /^text$/, "Second two"],
