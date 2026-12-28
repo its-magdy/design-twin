@@ -263,6 +263,30 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       const deg = Math.PI / 180;
       Object.defineProperty(fields, "rotation", { enumerable: true, configurable: true, get: () => Math.atan2(-(turn[1]?.[0] ?? 0), turn[0]?.[0] ?? 1) / deg, set: (a: number) => { const c = Math.cos(a * deg), s = Math.sin(a * deg); turn = [[c, s], [-s, c]]; } });
     }
+    if (lay && !group) {
+      // How each side is sized is no field of its own in Figma: it is read from the layer's grow and align in its parent's
+      // auto-layout, and from the modes of its own. All four stay where nothing reads them (a layer moved out keeps its grow).
+      if ("layoutMode" in fields) Object.assign(fields, { primaryAxisSizingMode: "AUTO", counterAxisSizingMode: "FIXED", strokesIncludedInLayout: false });
+      const line = (f: FakeNode | null): boolean => f?.layoutMode === "HORIZONTAL" || f?.layoutMode === "VERTICAL";
+      for (const [k, up] of [["layoutSizingHorizontal", false], ["layoutSizingVertical", true]] as const) {
+        let own: unknown = "FIXED", cell = false;
+        const main = (f: FakeNode): boolean => (f.layoutMode === "VERTICAL") === up;
+        const flow = (): FakeNode | null => { const p = parentOf(fields); return p && (line(p) || p.layoutMode === "GRID") && fields.layoutPositioning !== "ABSOLUTE" ? p : null; };
+        const modeOf = (): string => (main(fields) ? "primaryAxisSizingMode" : "counterAxisSizingMode");
+        Object.defineProperty(fields, k, { enumerable: true, configurable: true, get: () => {
+          const p = flow();
+          if (p && (line(p) ? (main(p) ? fields.layoutGrow === 1 : fields.layoutAlign === "STRETCH") : cell)) return "FILL";
+          return line(fields) ? (fields[modeOf()] === "AUTO" ? "HUG" : "FIXED") : own;
+        }, set: (v: unknown) => {
+          const p = flow(), fill = v === "FILL";
+          if (fill && !p) return;
+          if (p && !line(p)) cell = fill;
+          else if (p && main(p)) fields.layoutGrow = fill ? 1 : 0;
+          else if (p) fields.layoutAlign = fill ? "STRETCH" : "INHERIT";
+          if (line(fields)) fields[modeOf()] = v === "HUG" ? "AUTO" : "FIXED"; else own = fill ? "FIXED" : v;
+        } });
+      }
+    }
     // This plugin's own data on the node (a keyed spec stamps every node it builds); "" when unset, as in Figma.
     const data = new Map<string, string>();
     fields.getPluginData = (k: string) => data.get(k) ?? "";
@@ -455,6 +479,9 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
           if (v === "FILL" && (!parent || parent.layoutMode === "NONE" || parent.layoutMode === undefined)) throw new Error("in Figma: FILL can only be set on children of auto-layout frames");
           if (v === "HUG" && type !== "TEXT" && t.layoutMode === "NONE") throw new Error("in Figma: HUG can only be set on auto-layout frames and text");
         }
+        // Figma takes these two on an auto-layout only.
+        if (lay && (key === "strokesIncludedInLayout" || key === "itemReverseZIndex") && t.layoutMode === "NONE") throw new Error("in set_" + key + ": Can only set " + key + " on nodes with layoutMode !== NONE");
+        const mode0 = t.layoutMode;
         // A freshly bound paint takes the variable's colour and opacity 1 when assigned, as in Figma.
         const by = lay && group && (key === "x" || key === "y") ? Number(v) - num(t, key) : 0;
         t[key] = key === "fills" || key === "strokes" ? assignedPaints(v, varColor) : v;
@@ -463,17 +490,24 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : key === "effects" ? "effectStyleId" : null;
         if (link && Object.getOwnPropertyDescriptor(t, link)?.writable) t[link] = "";
         if (["characters", "fontName", "fontSize", "lineHeight", "textAutoResize"].includes(key)) grow();
-        if (lay) laidOut(key, v);
+        if (lay) laidOut(key, v, mode0);
         return true;
       },
     });
     /** What setting `key` sets with it, and what it moves. */
-    const laidOut = (key: string, v: unknown): void => {
+    const laidOut = (key: string, v: unknown, mode0: unknown): void => {
       if (key === "name" && type === "TEXT") fields.autoRename = false;
       if (key === "characters" && fields.autoRename === true) fields.name = String(v);
       if (key === "textAutoResize" && v === "TRUNCATE") fields.textTruncation = "ENDING";
       if (key === "layoutMode" && v === "NONE") for (const c of kids(n)) for (const k of ["layoutSizingHorizontal", "layoutSizingVertical"]) if (c[k] === "FILL") (raw.get(c) ?? c)[k] = "FIXED";
-      if (key === "layoutMode") { const m = v === "NONE" ? "FIXED" : "HUG"; fields.layoutSizingHorizontal = m; fields.layoutSizingVertical = m; }
+      if (key === "layoutMode" && v !== mode0) {
+        // Turned on, it hugs both ways and counts its strokes; that stays when it is turned off, but for the counter axis.
+        const m = v === "NONE" ? "FIXED" : "HUG", from = fields.layoutGrow, align = fields.layoutAlign;
+        if (v === "NONE") fields.counterAxisSizingMode = "FIXED";
+        if (v === "NONE" || v === "GRID" || mode0 === "NONE") { fields.layoutSizingHorizontal = m; fields.layoutSizingVertical = m; }
+        if (mode0 === "NONE") fields.strokesIncludedInLayout = true;
+        Object.assign(fields, { layoutGrow: from, layoutAlign: align }); // its place in its parent's is its own
+      }
       if ((key === "layoutMode" && v !== "NONE") || ((v === "HUG" || v === "FILL") && key.startsWith("layoutSizing"))) for (const [k, side] of [["layoutSizingHorizontal", "width"], ["layoutSizingVertical", "height"]] as const) {
         // A side that hugs or fills is no variable's.
         if (fields[k] !== "FIXED" && isNode(fields.boundVariables) && side in fields.boundVariables) { const b = { ...fields.boundVariables }; delete b[side]; fields.boundVariables = b; }
@@ -680,6 +714,8 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       for (const [k, v] of Object.entries(set)) if (k === "size" && Array.isArray(v)) (n.resize as (w: unknown, h: unknown) => void)(v[0], v[1]); else if (k === "fontName") { loadedFonts.add(fontKey(v)); n[k] = v; } else if (type === "TEXT" && k === "characters") { loadedFonts.add("Inter|Regular"); n[k] = v; n.name = name; } else n[k] = v;
       return n;
     },
+    /** `n` is given a size, how its sides are decided staying as it is (`layout`). */
+    sizeAlone: (n: FakeNode, w: number, h: number): void => { lay?.resize(n, w, h); },
     rangeCalls: (n: FakeNode): Array<[string, number, number, unknown]> => { const f = raw.get(n); return (f && rangeLog.get(f)) ?? []; } };
 }
 /** The fields a copy does not take from its source: its identity and its place. */

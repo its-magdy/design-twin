@@ -134,7 +134,7 @@ async function reachOf(op: WriteOp, r: Resolved, mayGoBack: boolean): Promise<Re
     const u = r.tree.update, of = patchReach([...u.patches.values()]);
     // A component's property can have another default, which every instance shows: each main component of the result counts.
     const mains = u.component ? [u.root, ...(u.root.type === "COMPONENT_SET" && inDocument(u.root) ? u.root.children : [])] : [];
-    return { boxes: [...u.plan.updates.map((x) => x.ref), ...(of.boxes || []), ...mains], laid: of.laid || [], into: u.plan.builds.map((b) => b.parent), hands: of.hands || [], under: u.component ? [u.root] : [] };
+    return { boxes: [...u.plan.updates.map((x) => x.ref), ...(of.boxes || []), ...mains], laid: of.laid || [], into: [...u.plan.builds, ...u.plan.orders].map((x) => x.parent), hands: of.hands || [], under: u.component ? [u.root] : [] };
   }
   if (op.op === "setText" && op.nodeId) { const n = await nodeById(op.nodeId); return n ? { boxes: [n] } : {}; }
   if ((op.op === "createFrame" || op.op === "createText") && op.parentId) return { into: [await nodeById(op.parentId)] };
@@ -973,13 +973,19 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // A patch's runs over a text style: the font fields the style sets are accepted and not set (patch-spec.ts).
   for (const [i, op] of list.entries()) if ((op.op === "patch" || op.op === "patchWhere") && isPatchSet(op.set)) for (const w of checkPatch(op.set).summary.warnings) warnings.push("ops[" + i + "]." + w);
   takeRunWarnings(); // none left from an earlier batch that failed
-  for (const [i, op] of list.entries()) {
-    if (op.op === "delete" || isCreateOp(op)) continue;
+  const resolvedOf = (i: number): Resolved => ({
+    mode: modes.targets.get(i), proto: protos.targets.get(i), tree: trees.targets.get(i), patch: patches.targets.get(i), move: structure.moves.get(i),
+    variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i), swap: swaps.targets.get(i),
+  });
+  const running = [...list.entries()].filter(([, op]) => op.op !== "delete" && !isCreateOp(op));
+  if (running.length > 1) {
+    const all: Reach[] = [];
+    // One that cannot be read says so when its op runs.
+    try { for (const [i, op] of running) all.push(await reachOf(op, resolvedOf(i), mayGoBack)); await out.around.first(all); } catch { /* read op by op */ }
+  }
+  for (const [i, op] of running) {
     try {
-      const resolved: Resolved = {
-        mode: modes.targets.get(i), proto: protos.targets.get(i), tree: trees.targets.get(i), patch: patches.targets.get(i), move: structure.moves.get(i),
-        variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i), swap: swaps.targets.get(i),
-      };
+      const resolved = resolvedOf(i);
       await out.around.before(await reachOf(op, resolved, mayGoBack));
       startOp(i);
       try { rows[i] = await applyWrite(op, resolved, changes); } finally { out.around.done(); }

@@ -184,7 +184,7 @@ export const cases: Case[] = [{
     const on = (f: (w: Scene, r: ReturnType<typeof row>) => unknown[], more: Set_ = {}) => async () => { const w = await scene(); return failed(w, f(w, row(w, more))); };
     runs.push(
       ["auto-layout removed", on((_w, r) => [set(r.row, { layout: { mode: "absolute" } })])], ["…turned", on((_w, r) => [set(r.row, { layout: { flexDirection: "column", gap: 1, padding: [1, 2, 3, 4], justifyContent: "center" } })])],
-      ["…added", async () => { const w = await scene(); text(w, w.screen, { textAlignVertical: "BOTTOM", auto: "WIDTH_AND_HEIGHT" }); w.layer("FRAME", "Box", { size: [70, 70], x: 200, y: 200 }, w.screen); return failed(w, [set(w.screen, { layout: { display: "flex", flexDirection: "column", alignItems: "center" } })]); }],
+      ["…added to a frame, which is sized too", async () => { const w = await scene(); w.layer("FRAME", "Box", { size: [70, 70], x: 200, y: 200 }, w.screen); return failed(w, [set(w.screen, { layout: { display: "flex", flexDirection: "column", gap: 9, reverseZ: true }, box: { w: 250, h: 70 } })]); }], ["…added", async () => { const w = await scene(); text(w, w.screen, { textAlignVertical: "BOTTOM", auto: "WIDTH_AND_HEIGHT" }); w.layer("FRAME", "Box", { size: [70, 70], x: 200, y: 200 }, w.screen); return failed(w, [set(w.screen, { layout: { display: "flex", flexDirection: "column", alignItems: "center" } })]); }],
       ["…a child sized", on((_w, r) => [set(r.a, { box: { w: 100, h: 100 } }), set(r.b, { box: { h: 5 } })])], ["…a child fills", on((_w, r) => [set(r.a, { widthMode: "fill", heightMode: "fill" })], { size: [300, 90] })],
       ["…hugs, then does not", on((_w, r) => [set(r.row, { widthMode: "fixed", heightMode: "fixed", box: { w: 300, h: 300 } })])], ["…a child hidden", on((_w, r) => [set(r.a, { hidden: true })])],
       ["…size limits", on((_w, r) => [set(r.row, { tokens: { minWidth: "size/min" } })])],
@@ -214,8 +214,13 @@ export const cases: Case[] = [{
       ["reordered, one gone, one new", resend(card([child("C", { widthMode: "fill" }), child("New", { box: { w: 200, h: 90 } }), child("A"), words({ text: FOUR })]))],
       ["no auto-layout", resend(card([child("A", { x: 1, y: 2 }), words({ x: 3, y: 90, text: FOUR })], { layout: undefined, clip: true }))],
       ["size limits and a hugging frame", resend(card(first, { heightMode: "hug", sizeLimits: { minWidth: 340, maxHeight: 90 }, strokesInLayout: true, strokes: { colors: ["#000000"], weight: 9 } }))],
+      ["…and both left out again", resend(card([child("A", { x: 1, y: 2 })], { layout: undefined }), card([child("A")], { strokesInLayout: true }))],
       ["a set with a new variant", resend(...(() => { const set = (names: string[], h: number) => ({ op: "createTree", tree: { type: "COMPONENT_SET", name: "Chips", children: names.map((n) => ({ type: "COMPONENT", name: "Size=" + n, box: { w: 50, h }, children: [{ text: n, x: 2, y: 3, font: { align: "center" } }] })) } }); return [set(["S", "M", "L"], 30), set(["S", "M"], 20)] as const; })())],
     ]);
+    const landed = await scene();
+    await landed.api.applyWrites([card([child("A")], { strokesInLayout: true })] as WriteOp[]);
+    const without: WriteResult = await landed.api.applyWrites([card([child("A", { x: 1, y: 2 })], { layout: undefined })] as WriteOp[]);
+    ok(`[PUTBACK] a card sent again without its auto-layout and its strokes in the layout lands (${String(without.error)})`, without.ok && landed.alive().find((n) => n.name === "Card")?.layoutMode === "NONE");
     const w = await scene();
     const old = w.layer("FRAME", "Badge", { size: [44, 44] }), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL", itemSpacing: 4 }, w.screen, [w.layer("FRAME", "A", { size: [20, 20] }), old]);
     old.opacity = 0.13;
@@ -239,6 +244,15 @@ export const cases: Case[] = [{
     const on = (f: (w: Scene, p: ReturnType<typeof parts>) => unknown[]) => async () => { const w = await scene(); return failed(w, f(w, parts(w))); };
     await allBack("moves and new layers", [
       ["out of an auto-layout", on((w, p) => [move(p.b, w.screen)])], ["an absolute one out", on((w, p) => [move(p.abs, w.screen, 0)])], ["into an auto-layout, then sized", on((_w, p) => [move(p.group, p.row, 0), { op: "patch", nodeId: id(p.a), set: { box: { w: 3 } } }])],
+      // One that fills a row that hugs: the row is as long as it was before, and only the layer's own old size says how long.
+      ...[true, false].flatMap((hugs) => (["out", "out, sized and back", "hidden", "its row's auto-layout off", "its row turned"] as const).map((how) => [`a layer that fills ${hugs ? "a row that hugs" : "a row"}, ${how}`, async () => {
+        const w = await scene(), a = w.layer("FRAME", "A", { size: [20, 20] }), b = w.layer("FRAME", "B", { size: [20, 20] }), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL", itemSpacing: 10 }, w.screen, [a, b]);
+        const abs = w.layer("FRAME", "Abs", { size: [10, 10] }, row); abs.layoutPositioning = "ABSOLUTE"; abs.constraints = { horizontal: "MAX", vertical: "MIN" }; abs.x = 30;
+        if (!hugs) (row.resize as (w: number, h: number) => void)(300, 100);
+        b.layoutGrow = 1; b.layoutAlign = "STRETCH";
+        const patch = (n: FakeNode, s: Set_) => ({ op: "patch", nodeId: id(n), set: s });
+        return failed(w, how === "out" ? [move(b, w.screen)] : how === "out, sized and back" ? [move(b, w.screen), patch(b, { box: { w: 77, h: 7 } }), move(b, row, 0)] : how === "hidden" ? [patch(b, { hidden: true })] : [patch(row, { layout: how === "its row turned" ? { flexDirection: "column" } : { mode: "absolute" } })]);
+      }] as const)),
       ["reordered", on((_w, p) => [move(p.a, p.row, 2)])], ["reordered to a place below", on((_w, p) => [move(p.abs, p.row, 0)])], ["…by one", on((_w, p) => [move(p.abs, p.row, 1)])], ["…twice", on((_w, p) => [move(p.abs, p.row, 0), move(p.a, p.row, 2)])], ["to another page", on((w, p) => [move(p.a, w.pages.screens)])],
       ["the last of a group", on((w, p) => [move(p.only, w.screen)])], ["…into the row", on((_w, p) => [move(p.only, p.row), { op: "setText", nodeId: id(p.only), text: FOUR }])],
       ["new layers", on((_w, p) => [{ op: "createFrame", parentId: id(p.row), name: "New", width: 90, height: 90 }, { op: "createText", parentId: id(p.group), text: "new words" }])],
@@ -441,6 +455,14 @@ export const cases: Case[] = [{
     drag.hooks.onStyle = async () => { if (n++ === 0) dt.x = 250; };
     const dragged: WriteResult = await drag.api.applyWrites([{ op: "patch", nodeId: id(dt), set: { text: FOUR, box: { w: 80, h: 80 } } }, { op: "patch", nodeId: id(dt), set: { styles: { text: "Heading/H1" } } }, { op: "patch", nodeId: id(drag.screen), set: { box: { w: 200 } } }, drag.bad]);
     ok(`[PUTBACK] a text dragged while the batch waits stays where they put it (${JSON.stringify([dragged.error, dt.x, dt.y, dt.width, dt.height, dt.characters, side.x])})`, !dragged.ok && dt.x === 250 && dt.y === 100 && dt.characters === "one line" && dt.width === 80 && dt.height === 20 && side.x === 300);
+
+    // Its frame made too small, then given another size by the designer: the layer is where its constraints have it in that
+    // one, not mirrored.
+    const big = await scene(), frame = big.layer("FRAME", "F", { size: [300, 200] }, big.screen), wide = big.layer("FRAME", "K", { size: [100, 80], x: 40, y: 30, constraints: { horizontal: "STRETCH", vertical: "MAX" } }, frame), words = text(big, big.screen);
+    big.hooks.onStyle = async () => { big.hooks.onStyle = undefined; (frame.resize as (w: number, h: number) => void)(320, 210); };
+    const sized: WriteResult = await big.api.applyWrites([{ op: "patch", nodeId: id(frame), set: { box: { w: 10, h: 10 } } }, { op: "patch", nodeId: id(words), set: { styles: { text: "Heading/H1" } } }, big.bad]);
+    ok(`[PUTBACK] a frame made too small for its layer, then sized by the designer: theirs, and the layer is not left mirrored (${JSON.stringify([sized.error, frame.width, frame.height, wide.relativeTransform, wide.width, wide.height])})`,
+      frame.width === 320 && /'F' \([^)]*\) keeps its width 320 and its height 210/.test(sized.error ?? "") && JSON.stringify([wide.relativeTransform, wide.width, wide.height]) === "[[[1,0,40],[0,1,40]],120,80]");
 
     // A layer the batch moved, dragged by the designer before a later op: kept there, and said.
     const late2 = await scene(), lt = text(late2, late2.screen), pinned = late2.layer("FRAME", "Pinned", { size: [50, 50], x: 300, y: 10, constraints: { horizontal: "MAX", vertical: "MIN" } }, late2.screen);

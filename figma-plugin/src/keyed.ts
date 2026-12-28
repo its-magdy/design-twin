@@ -724,7 +724,7 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
         const v = ref !== undefined ? variables.get(ref) : undefined;
         if (v && boundId(n, k) !== v.id) n.setBoundVariable(k, v);
       }
-    } else if (f === "strokesInLayout") put("strokesIncludedInLayout", s.strokesInLayout === true);
+    } else if (f === "strokesInLayout" && "layoutMode" in n && n.layoutMode !== "NONE") put("strokesIncludedInLayout", s.strokesInLayout === true);
     else if ((f === "x" || f === "y") && s[f] !== undefined && (onPage || !inFlex || s.absolute === true)) put(f, s[f]);
   }
   w.settle();

@@ -109,6 +109,16 @@ export const cases: Case[] = [{
     ok(`[KEEP] …and the frame; the reply is the plain refusal (${String(r.error)})`, named(w, "Row").layoutMode === "NONE" && named(w, "Row").opacity === 1 && r.refused === "rejected" && !/keeps|kept/.test(r.error ?? ""));
   },
 }, {
+  name: "Put back: a layer the write changed, moved by hand meanwhile, stays there and is named, though the write never moved it (#527)",
+  async run() {
+    const w = await reviewed();
+    await send(w, [{ op: "createTree", tree: { name: "S", box: { w: 400, h: 400 }, children: [{ text: "One", name: "T", x: 10, y: 20 }, { name: "Box", box: { w: 40, h: 40 }, x: 90, y: 90 }] } }]);
+    const t = named(w, "T"), box = named(w, "Box");
+    const { r, said } = await previewed(w, [rule("T", { text: "Three" }), rule("Box", { box: { w: 60, h: 60 } })], () => { t.x = 60; t.y = 50; });
+    ok(`[KEEP] the text stays at 60, 50 with its old words, the box goes back; the reply and the designer's line name the place (${[t.x, t.y, t.characters, box.width].join()}; ${String(r.error)})`,
+      t.x === 60 && t.y === 50 && t.characters === "One" && box.width === 40 && /'T' \(n:\d+\) keeps its position, changed since/.test(r.error ?? "") && !/'Box'/.test(r.error ?? "") && said.some((x) => /keeps its position/.test(x)));
+  },
+}, {
   name: "Put back: a colour the designer gave part of a text, and a word they typed in a text of two colours (#285)",
   async run() {
     const w = await reviewed({ rich: true });

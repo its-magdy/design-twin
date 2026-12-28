@@ -65,14 +65,21 @@ list of merged PRs.
   overrides of its own keeps them there; that part needs a browser with `@scope` (Chrome 118, Safari 17.4, Firefox 146),
   and an older one shows such an alias as before. When two collections share a default mode's name, a warning says which
   attribute goes back to it. Run `tokens` again to get the fix.
-- A `figma_write` batch that fails now leaves the design as it was before it, also around what it changed. A resized text
-  could come back higher, lower or to the side. So could layers held to the edges of a frame that was made small, layers
-  beside an instance whose component changed, or an absolutely placed layer that was put in the auto-layout's flow, or a layer moved into a frame that was then resized and given auto-layout. A text also stayed cut off or lost the variable of
-  its words or visibility, its name stopped following its words, an auto-layout grid lost its rows and columns, a group
-  was gone after its last layer was moved out, and changes made by hand inside an instance were lost when its variant was
-  switched. A preview that is put back does the same. A layer the batch itself moved is no longer taken for one you moved,
-  and one you move while the batch waits keeps its place and is named. What Figma lets no plugin put back (for example
-  OpenType features on a part of a text) is now named in the error. Update the Figma plugin.
+- A `figma_write` batch that fails now leaves the design as it was before it, also around what it changed, and names
+  what is not back. A resized text could come back higher, lower or to the side. So could layers held to the edges of
+  a frame that was made small, layers beside an instance whose component changed, an absolutely placed layer that was
+  put in the auto-layout's flow, and a layer moved into a frame that was then resized and given auto-layout. A layer
+  that stretches with such a frame came back mirrored, layers moved within their frame came back in another order, and
+  a frame that hugs a layer which fills it came back too small. A text also stayed cut off or lost the variable of its
+  words or visibility, its name stopped following its words, an auto-layout grid lost its rows and columns, a group
+  was gone after its last layer was moved out, and changes made by hand inside an instance were lost when its variant
+  was switched. A preview that is put back does the same. A layer the batch itself moved is no longer taken for one
+  you moved, and one you move while the batch waits keeps its place and is named. What Figma lets no plugin put back
+  (for example OpenType features on a part of a text) is now named in the error. Update the Figma plugin.
+- `figma_write` `move` with an `index` higher than the layer's own, in the same parent, now puts it there. It ended
+  one place too low. Update the Figma plugin.
+- Re-sending a design by key with its auto-layout and `strokesInLayout` left out no longer fails: Figma takes that
+  setting only on an auto-layout. Update the Figma plugin.
 - The dry run and the review card of a variable edit count the layers that show the variable. A text recoloured part by part
   still counted for its old variable, and one whose parts were all given the variable could be left out. A
   gradient that uses the variable counts too. The edit itself was right. A dry run of several variable edits reads the file

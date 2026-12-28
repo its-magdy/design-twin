@@ -94,7 +94,7 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     }
   };
   /** Place the layers of an auto-layout, and size it when it hugs. */
-  const arrange = (f: FakeNode): void => {
+  const arrange = (f: FakeNode, again = 3): void => {
     if (f.layoutMode === "GRID") { cells(f); return; }
     if (f.layoutMode === "HORIZONTAL" && f.layoutWrap === "WRAP" && f.layoutSizingHorizontal !== "HUG") { lines(f); return; }
     const main: Axis = f.layoutMode === "VERTICAL" ? "y" : "x", cross: Axis = main === "x" ? "y" : "x";
@@ -105,7 +105,8 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     const hug = { x: sizing(f, "x") === "HUG", y: sizing(f, "y") === "HUG" };
     const fixed = all.filter((c) => sizing(c, main) !== "FILL").reduce((s, c) => s + side(c, main), 0);
     const want = { x: num(f, "width"), y: num(f, "height") };
-    if (hug[main]) want[main] = pads[main][0] + pads[main][1] + gaps + all.reduce((s, c) => s + side(c, main), 0);
+    // One that hugs does not while a layer in it fills: it stays as long as it is, and that layer takes what is left.
+    if (hug[main] && !all.some((c) => sizing(c, main) === "FILL")) want[main] = pads[main][0] + pads[main][1] + gaps + all.reduce((s, c) => s + side(c, main), 0);
     if (hug[cross]) want[cross] = pads[cross][0] + pads[cross][1] + Math.max(0, ...(all.some((c) => sizing(c, cross) !== "FILL") ? all.filter((c) => sizing(c, cross) !== "FILL") : all).map((c) => side(c, cross)));
     for (const k of ["x", "y"] as const) want[k] = Math.max(MIN_SIDE, want[k]);
     if (want.x !== num(f, "width") || want.y !== num(f, "height")) {
@@ -117,10 +118,12 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
     const filling = all.filter((c) => sizing(c, main) === "FILL").length;
     for (const c of all) {
       const to = { x: num(c, "width"), y: num(c, "height") };
-      if (sizing(c, main) === "FILL" && !hug[main]) to[main] = Math.max(MIN_SIDE, (inner[main] - gaps - fixed) / filling);
+      if (sizing(c, main) === "FILL") to[main] = Math.max(MIN_SIDE, (inner[main] - gaps - fixed) / filling);
       if (sizing(c, cross) === "FILL") to[cross] = Math.max(MIN_SIDE, inner[cross]);
       size(c, to.x, to.y);
     }
+    // One that fills can be another height at its new width: what hugs it is laid out again.
+    if (hug[cross] && again && all.some((c) => sizing(c, cross) !== "FILL") && Math.abs(Math.max(MIN_SIDE, pads[cross][0] + pads[cross][1] + Math.max(0, ...all.filter((c) => sizing(c, cross) !== "FILL").map((c) => side(c, cross)))) - want[cross]) > 0.001) { arrange(f, again - 1); return; }
     const used = all.reduce((s, c) => s + side(c, main), 0) + gaps, spare = inner[main] - used;
     let at = pads[main][0] + (f.primaryAxisAlignItems === "CENTER" ? spare / 2 : f.primaryAxisAlignItems === "MAX" ? spare : 0);
     for (const c of all) {

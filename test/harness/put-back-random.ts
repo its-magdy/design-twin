@@ -28,9 +28,7 @@ function random(seed: number): Random {
 
 /** Set `n`'s size as Figma does by itself: how its sides are decided, and the variables of them, stay. */
 function sizeAlone(w: Scene, n: FakeNode, width: number, height: number): void {
-  const f = w.raw(n), was = { layoutSizingHorizontal: f.layoutSizingHorizontal, layoutSizingVertical: f.layoutSizingVertical, boundVariables: f.boundVariables };
-  (n.resize as Resize)(width, height);
-  Object.assign(f, was);
+  w.sizeAlone(n, width, height);
 }
 
 /** What Figma keeps in step by itself and the fake does not: an instance and its component, a layer and its variables (in
@@ -102,7 +100,7 @@ function live(w: Scene, always: boolean): { main(n: FakeNode): void; instance(n:
 /** The op that fails as it runs: the batch was under way. */
 const FAILED = /cannot set (cornerRadius to 13|opacity to 0\.13)/;
 
-interface Run { r: WriteResult; off: string[]; ops: Op[]; tree: string; /** its last op is the one that fails */ whole: boolean }
+interface Run { r: WriteResult; off: string[]; ops: Op[]; tree: string; /** the layer each layer is in, by id */ within: Map<string, string>; /** its last op is the one that fails */ whole: boolean }
 /** The screen and the batch of `seed` (only the ops `keep`), and what the batch left. Null: the fake lays the screen out
  *  differently each time it is asked, so nothing could be said of it. */
 async function run(seed: number, keep: readonly number[] | null = null): Promise<Run | null> {
@@ -188,7 +186,7 @@ async function run(seed: number, keep: readonly number[] | null = null): Promise
       const group = n.type === "GROUP" || n.type === "BOOLEAN_OPERATION";
       if (!flow) free(n);
       else if (chance(0.35) && !group) { n.layoutPositioning = "ABSOLUTE"; free(n); }
-      else if (n.type === "FRAME" && chance(0.5)) { const s = pick(["layoutSizingHorizontal", "layoutSizingVertical"]); if (into[s] !== "HUG") n[s] = "FILL"; }
+      else if (n.type === "FRAME" && chance(0.5)) n[pick(["layoutSizingHorizontal", "layoutSizingVertical"])] = "FILL";
     }
   };
   if (chance(0.4)) { w.screen.layoutMode = pick(ROWS); if (chance(0.5)) { w.screen.layoutSizingHorizontal = "FIXED"; w.screen.layoutSizingVertical = "FIXED"; (w.screen.resize as Resize)(400, 400); } }
@@ -232,12 +230,12 @@ async function run(seed: number, keep: readonly number[] | null = null): Promise
     () => patch(pick(frames), { layout: { display: "flex", flexDirection: "row", flexWrap: pick(["wrap", "nowrap"]) } }),
     () => { const n = pick(all); return n === w.screen ? null : patch(n, { hidden: true }); },
     () => patch(pick(boxes), { opacity: 0.5, name: "Else" }),
-    () => { const n = pick(frames), into = n.parent as FakeNode, s = pick(["widthMode", "heightMode"] as const); return ROWS.includes(into.layoutMode) && n.layoutPositioning !== "ABSOLUTE" && into[s === "widthMode" ? "layoutSizingHorizontal" : "layoutSizingVertical"] !== "HUG" ? patch(n, { [s]: "fill" }) : null; },
+    () => { const n = pick(frames), into = n.parent as FakeNode, s = pick(["widthMode", "heightMode"] as const); return ROWS.includes(into.layoutMode) && n.layoutPositioning !== "ABSOLUTE" ? patch(n, { [s]: "fill" }) : null; },
     ...[0, 1].map(() => () => {
       const n = pick(sizable.filter((x) => x !== w.screen && x.type !== "COMPONENT" && !moved.has(x) && !grids.has(x.parent as FakeNode) && !mains.some((m) => within(m, x)))), to = pick(frames);
       if (!n || within(n, to) || (homes.get(n) === to && n.parent !== to)) return null;
       moved.add(n);
-      return { op: "move", nodeId: id(n), parentId: id(to), ...(chance(0.3) ? { index: 0 } : {}) };
+      return { op: "move", nodeId: id(n), parentId: id(to), ...(chance(0.5) ? { index: int(0, kids(to).length - (n.parent === to ? 1 : 0)) } : {}) };
     }),
     () => ({ op: "createFrame", parentId: id(pick(frames)), name: "New", width: int(5, 200), height: int(5, 200) }), () => ({ op: "createText", parentId: id(pick(frames)), text: "new words" }),
     () => ({ op: "setVariable", variable: "VariableID:9:" + int(0, 2), values: { [pick(["Roomy", "Tight"])]: int(2, 40) } }),
@@ -263,21 +261,25 @@ async function run(seed: number, keep: readonly number[] | null = null): Promise
   const tree = show(w.pages.current, 0);
   const { r, off } = await failed(w, used, w.trap.has("opacity=0.13") ? [] : [w.bad]);
   (style.remove as () => void)();
-  return { r, off, ops: used, tree, whole: w.trap.has("opacity=0.13") };
+  return { r, off, ops: used, tree, within: new Map(w.alive().map((n) => [id(n), isNode(n.parent) ? id(n.parent) : ""])), whole: w.trap.has("opacity=0.13") };
 }
 
 /** What is wrong with a run: what is not back and not said, or said to be the designer's. */
-function wrong({ r, off }: Run): string[] {
+function wrong({ r, off, within }: Run): string[] {
   const error = r.error ?? "", out: string[] = [];
+  // A frame that is said to have another size moves what is in it.
+  const said = (one: string): boolean => { for (let at: string | undefined = one; at; at = within.get(at)) if (error.includes("(" + at + ")")) return true; return false; };
   if (r.ok) out.push("the batch did not fail");
-  const silent = off.filter((x) => !error.includes("(" + (/ ((?:I)?[A-Za-z]*:?[\d:;]+n?[:\d;]*)/.exec(x)?.[1] ?? "?") + ")"));
+  const silent = off.filter((x) => !said(/ ((?:I)?[A-Za-z]*:?[\d:;]+n?[:\d;]*)/.exec(x)?.[1] ?? "?"));
   if (silent.length) out.push("not back, nothing said: " + silent.slice(0, 5).join(" | "));
+  // …and what is said not to be back is not.
+  for (const m of error.matchAll(/the ([a-z -]+) of '[^']*' \(([^)]*)\) could not (?:all )?be put back/g)) if (!off.some((x) => x.includes(" " + String(m[2]) + " "))) out.push("said not to be back, and is: " + m[0]);
   if (/changed since/.test(error)) out.push("called the designer's: " + error.slice(0, 400));
   return out;
 }
 
 /** Seeds further on that found a case of their own. */
-const FOUND = [2738, 12874, 45849, 46280, 47028];
+const FOUND = [175, 277, 435, 870, 1332, 1355, 2593, 2738, 2769, 12874, 45849, 46280, 47028];
 
 export const cases: Case[] = [{
   name: "random screens and batches",

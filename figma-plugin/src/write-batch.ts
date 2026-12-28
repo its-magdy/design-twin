@@ -213,7 +213,7 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
   // Last, with every change back: the layers the batch moved beside what it set (around.ts).
   const sides: string[] = [];
   if (around && !stop) {
-    try { const { kept, lost } = await around.putBack(allowed, pass); sides.push(...kept, ...lost); } catch (e) {
+    try { const { kept, lost } = await around.putBack(allowed, pass); sides.push(...kept, ...lost.filter((x) => !failures.some(([, s]) => s.indexOf(x.replace(" could not be put back", "")) >= 0))); } catch (e) {
       sides.push(e instanceof RestoreStopped ? "'Allow edits' was turned off before every layer the batch moved was back in its place" : "not every layer the batch moved could be put back in its place (" + errMsg(e) + ")");
     }
   }

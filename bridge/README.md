@@ -1161,7 +1161,7 @@ names each offending field by path, so a client without the skill can still corr
 node has), and a batch with any problem is refused whole, every problem listed. Then each op keeps what it replaces:
 if one fails partway, everything the batch already did is put back — values restored, nodes it created removed, moved
 nodes returned to their parent and place — and listed as `restored`. The layers it moved around those are put back too: a
-text that grew from the edge it is aligned on, layers a resized frame moved by their constraints, a group whose last
+text that grew from the edge it is aligned on, layers a resized frame moved or mirrored by their constraints, a group whose last
 layer was moved out (a hidden stand-in holds it open until the batch lands or is put back; when a preview is kept, taking
 it out is one Undo more, which `undoSteps` counts), and the layers beside an instance whose component, or a layer inside
 it, changed size. A layer the designer moves meanwhile keeps its place and is named. One moved while a single op changed

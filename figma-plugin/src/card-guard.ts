@@ -132,7 +132,7 @@ export function startOp(op: number, checked = false): void {
   if (!checked) checkAll((held || []).filter((e) => e.op === op && !e.ids));
 }
 /** What the running op moves beside what it sets (around.ts), read again in the same turns as what the card showed. */
-export interface Sides { still(on: object): void; left(on: object): void; back(on: object): void }
+export interface Sides { still(on: object): void; left(on: object): void; /** `sets`: the await itself set some of it */ back(on: object, sets: boolean): void }
 let sides: Sides | null = null;
 export function watchSides(s: Sides | null): void { sides = s; }
 /** Right before the running op changes `on`, nothing awaited in between. */
@@ -144,7 +144,7 @@ export function changedNow(): void { if (sides) sides.left({}); }
 /** Back from an await that itself sets the fields `moved` of `on` (none: a font load): whatever else changed since
  *  asLeft is the designer's. */
 export function backFrom(on: object, moved: readonly string[] = []): void {
-  if (sides) sides.back(on);
+  if (sides) sides.back(on, moved.length > 0);
   // A layer that goes is read layer by layer: the await's own fields are then under `on`'s id. Only what is on, above or
   // below `on` may have moved with them: the same field of another layer is the designer's.
   const fields = moved.length ? moved.concat(idOf(on)) : moved;

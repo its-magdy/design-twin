@@ -33,7 +33,7 @@ import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFo
 import { errMsg, isList, setFills, setStrokes } from "./util";
 import { boundEffect } from "./effect-of";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
-import { addField, addPlace, canonical, isGroup, addSize, addStyled, boundId, coordTo, fieldTo, joined, keptSentence, quoted, resizeTo, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Watch } from "./kept";
+import { addField, addPlace, canonical, isGroup, addSize, addStyled, boundId, coordTo, fieldTo, joined, keptSentence, quoted, resizeTo, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Field, type Watch } from "./kept";
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { stillUnlocked } from "./locks";
 import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
@@ -745,10 +745,19 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
     // The designer turned the auto-layout the patch added to another direction (or off and on again): it is theirs now,
     // its gap and alignment with it.
     if (props.length && fieldTo(w, "layoutMode") === "NONE") for (const k of props) ties.push(["layoutMode", k]);
+    // Auto-layout the patch adds changes how the frame's sides are decided too, and Figma keeps that when it goes. No one
+    // sees the two on a frame without auto-layout, so they are never the designer's.
+    const added = props.length > 0 && fieldTo(w, "layoutMode") === "NONE";
+    const modes = added ? (["primaryAxisSizingMode", "counterAxisSizingMode"] as const).filter((k) => k in n) : [];
+    for (const k of modes) w.add({ key: k, read: (): Field => ({ v: getF(n, k), bound: null }), view: () => null });
     const grid = keepGrid(n);
     steps.push(async (check) => {
+      // Some of it Figma takes only while there is an auto-layout (strokesIncludedInLayout, itemReverseZIndex), so all of
+      // it goes back once before the auto-layout does; what it does not take then, below.
+      if (added && !w.kept("layoutMode") && isFlex(n)) for (const k of [...modes, ...props.filter((p) => p !== "layoutMode").reverse()]) { try { putField(w, n, k); } catch { /* below */ } }
       // As a grid again first: its other fields are read and set only then.
       for (const k of props) putField(w, n, k);
+      for (const k of modes) { try { putField(w, n, k); } catch { /* said if it is not back in the end (around.ts) */ } }
       if (grid && !w.kept("layoutMode")) lost.push(...await grid(check));
     });
     if ("children" in n) {

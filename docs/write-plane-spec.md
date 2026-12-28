@@ -497,7 +497,7 @@ screens.
     by its mode. A text is decided part by part (words, font, decoration, link, colour, lists: `text-merge.ts`), its old
     runs carried over the words the designer edited. Newest first, a part one change kept is kept by the older ones too.
     What a change moves beside the parts it sets goes back last, once every change is back (#527,
-    `figma-plugin/src/around.ts`): before each op the place and size of the layers it can move are read (the layer itself,
+    `figma-plugin/src/around.ts`): before the batch, and again around each op, the place, turn and size of the layers it can move are read (the layer itself,
     the ones its frame holds by constraints, the frames that hug it and their absolutely placed layers, the followers of a
     number or text variable and of a text style, the instances of a main component), and after it. What is in an instance is
     followed to the outermost instance it is in, and what is in a main component to every instance of it, and on from
@@ -516,6 +516,13 @@ screens.
     put-back is done, also when the layer itself was deleted. If Figma refuses it, the layer moves all the same. With
     "Allow edits" off it stays, and the reply says where it is. What a plugin cannot set is said as not put back:
     OpenType features of a part, the opacity of a part's bound colour, proportions other than the size's.
+    Measured in Figma, and what the put-back does about it: a layer that stretches past its other edge is mirrored and stays
+    so (its matrix is set back); auto-layout turned on also sets `strokesIncludedInLayout`, which Figma takes only while
+    there is an auto-layout (it goes back before the auto-layout does); an index within one parent counts the layer at its old place
+    (`node-lookup.ts` putAt); a frame that hugs keeps its size while a layer in it fills (that layer gets its old size first, then
+    fills again). Last, the layout fields, the order of the layers and the sizes read before the batch are
+    compared with the file, and what is not back is named. Two limits: a size Figma works out is compared only when nobody else
+    changed anything meanwhile, and order and layout fields only on the layers and parents the ops name.
     A text's fonts are loaded before it is changed. One already loaded is waited for again only once 100 ms have gone by
     (#433, #457, #466, `figma-plugin/src/fonts.ts`): each wait costs about 20 ms, but Figma takes a designer's edit, or "Allow edits"
     cleared, only while the plugin waits.
