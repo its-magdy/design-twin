@@ -23414,19 +23414,30 @@
         list = h ? [h] : [];
         saying = saying.filter(([n]) => n === on);
       }
-      this.says(saying, across === "await", this.setting && !removedWith(on) && on.type === "TEXT" ? on : null);
+      this.says(saying, across === "await", this.setting && !removedWith(on) && on.type === "TEXT" ? this.shaken(on) : null);
       together(() => {
         for (const h of list) this.look(h, across);
       });
       this.fold();
     }
+    /** What a text's new look can make another size and back within one await: itself and, where it follows its words, every layer
+     *  of the auto-layouts it is in. */
+    shaken(t) {
+      const h = this.held.get(t), auto = h ? h.after.auto : t.textAutoResize;
+      let top = t;
+      if (auto === "HEIGHT" || auto === "WIDTH_AND_HEIGHT") for (let p = t.parent; p && (isGroup(p) || flexes(p)); p = p.parent) top = p;
+      return (n) => {
+        for (let p = n; p; p = p.parent) if (p === top) return true;
+        return false;
+      };
+    }
     /** What layers that fill say of themselves, read again. Figma takes it off only with another size: else, across an await, they
-     *  did, on any but the text `styled` that the await itself gave its look. */
+     *  did, on any but the ones `styled` answers for: what the await itself can have made another size and back (shaken). */
     says(list, hand, styled2 = null) {
       for (const [n, g] of list) if (g.own.length && !removedWith(n)) this.guard(n, () => {
         for (const o of g.own) {
           const v = getF7(n, o.k), at3 = n[o.side];
-          if (hand && v !== o.after && near6(at3, o.at) && !(this.setting && (!styled2 || styled2 === n) && takenOff(o.after, v))) {
+          if (hand && v !== o.after && near6(at3, o.at) && !(this.setting && (!styled2 || styled2(n)) && takenOff(o.after, v))) {
             o.v = v;
             o.theirs = true;
             const l = this.layouts.get(n), i = l ? l.keys.indexOf(o.k) : -1;

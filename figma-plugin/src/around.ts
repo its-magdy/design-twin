@@ -826,16 +826,24 @@ export class Around {
     let list: readonly Held[] = this.op, saying: ReadonlyArray<readonly [SceneNode, Given]> = this.saying;
     if (this.reads < FULL_READS) this.reads++;
     else { const h = this.held.get(on as SceneNode); list = h ? [h] : []; saying = saying.filter(([n]) => n === on); }
-    this.says(saying, across === "await", this.setting && !removedWith(on as SceneNode) && (on as SceneNode).type === "TEXT" ? on : null);
+    this.says(saying, across === "await", this.setting && !removedWith(on as SceneNode) && (on as SceneNode).type === "TEXT" ? this.shaken(on as TextNode) : null);
     together(() => { for (const h of list) this.look(h, across); });
     this.fold();
   }
+  /** What a text's new look can make another size and back within one await: itself and, where it follows its words, every layer
+   *  of the auto-layouts it is in. */
+  private shaken(t: TextNode): (n: SceneNode) => boolean {
+    const h = this.held.get(t), auto = h ? h.after.auto : t.textAutoResize;
+    let top: BaseNode = t;
+    if (auto === "HEIGHT" || auto === "WIDTH_AND_HEIGHT") for (let p = t.parent; p && (isGroup(p) || flexes(p)); p = p.parent) top = p;
+    return (n) => { for (let p: BaseNode | null = n; p; p = p.parent) if (p === top) return true; return false; };
+  }
   /** What layers that fill say of themselves, read again. Figma takes it off only with another size: else, across an await, they
-   *  did, on any but the text `styled` that the await itself gave its look. */
-  private says(list: ReadonlyArray<readonly [SceneNode, Given]>, hand: boolean, styled: object | null = null): void {
+   *  did, on any but the ones `styled` answers for: what the await itself can have made another size and back (shaken). */
+  private says(list: ReadonlyArray<readonly [SceneNode, Given]>, hand: boolean, styled: ((n: SceneNode) => boolean) | null = null): void {
     for (const [n, g] of list) if (g.own.length && !removedWith(n)) this.guard(n, () => { for (const o of g.own) {
       const v = getF(n, o.k), at = n[o.side];
-      if (hand && v !== o.after && near(at, o.at) && !(this.setting && (!styled || styled === n) && takenOff(o.after, v))) {
+      if (hand && v !== o.after && near(at, o.at) && !(this.setting && (!styled || styled(n)) && takenOff(o.after, v))) {
         o.v = v;
         o.theirs = true;
         const l = this.layouts.get(n), i = l ? l.keys.indexOf(o.k) : -1;

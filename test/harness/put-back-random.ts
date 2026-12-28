@@ -573,6 +573,8 @@ const ODD = [2000151, 2000248, 2000417, 2002937, 2005194, 2006789, 3000523, 3004
 const LOOKS = [9001125, 9001302, 9001629];
 /** …and by the texts in instances. */
 const INNER = [9200084, 9200825, 9201050];
+/** …and by a text whose size a variable gives, set in another style beside a frame that fills. */
+const SHAKEN = [63000048];
 
 /** Every one of `seeds`, and what is wrong with it. */
 async function search(label: string, seeds: readonly number[], hand: boolean): Promise<void> {
@@ -599,6 +601,6 @@ async function search(label: string, seeds: readonly number[], hand: boolean): P
 const from = process.env.PUTBACK_FROM, some = (count: number, found: readonly number[]): number[] => [...Array.from({ length: Number(process.env.PUTBACK_COUNT ?? count) }, (_x, i) => Number(from ?? 1) + i), ...(from === undefined ? found : [])];
 
 export const cases: Case[] = [
-  ...(process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches", run: () => search("nobody else", some(60, [...FOUND, ...ODD, ...LOOKS, ...INNER]), false) }]),
+  ...(process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches", run: () => search("nobody else", some(60, [...FOUND, ...ODD, ...LOOKS, ...INNER, ...SHAKEN]), false) }]),
   ...(from !== undefined && !process.env.PUTBACK_HAND ? [] : [{ name: "random screens and batches, and a designer who edits meanwhile", run: () => search("with a designer", some(20, [...FOUND_HAND, ...ODD_HAND]), true) }]),
 ];

@@ -1038,17 +1038,37 @@ export const cases: Case[] = [{
       ok(`[PUTBACK] a filling text (${grows ? "grows" : "stretches"}) they made ${to} while its style was set stays so and is named (${JSON.stringify([error, t.textAutoResize])})`, t.textAutoResize === to && error.includes(`'Title' (${id(t)}) keeps its resizing, changed since`) && !/could not/.test(error));
     }
 
-    // …and on another layer beside that text, or the one that holds it, the same change is theirs: a style does not make it there.
-    for (const kind of ["TEXT", "ROW", "ROW with the text"]) for (const first of ["", "column", "it"]) {
+    // One whose size a variable gives is as large as before once its style is set, and what fills beside it, in that, or around it
+    // was another size for a moment: Figma took off that they hug, or follow their words. Nobody else changed them.
+    const shaken: typeof runs = [];
+    for (const way of ["VERTICAL", "HORIZONTAL"] as const) for (const auto of ["HEIGHT", "WIDTH_AND_HEIGHT"]) for (const where of ["beside", "in one beside", "around"]) for (const words of [false, true]) for (const twice of [false, true]) shaken.push([`${auto} in a ${way} frame, ${where}${words ? ", with words" : ""}${twice ? ", two ops" : ""}`, async () => {
+      const w = await scene(), t = text(w, w.screen, { auto }), size = t.fontSize, set = w.raw(t).setTextStyleIdAsync as (x: string) => Promise<void>, row = (name: string, inside: FakeNode[]): FakeNode => w.layer("FRAME", name, { layoutMode: way }, null, inside);
+      w.raw(t).setTextStyleIdAsync = async (x: string) => { await set(x); if (x) t.fontSize = size; };
+      const inner = row("Inner", [w.layer("FRAME", "Box", { size: [40, 20] })]), other = row("Other", [where === "around" ? t : inner]), both = row("Both", where === "around" ? [w.layer("FRAME", "First", { size: [30, 30] }), other] : [t, other]);
+      w.layer("FRAME", "Out", {}, w.screen, [both]);
+      fixed(both, Number(both.width), Number(both.height));
+      other.layoutGrow = 1; if (where === "in one beside") inner.layoutGrow = 1;
+      if (other.primaryAxisSizingMode !== "AUTO" || inner.primaryAxisSizingMode !== "AUTO") throw new Error("the row does not hug to begin with");
+      const op = patch(t, { styles: { text: "Heading/H1" }, ...(words ? { text: "ab" } : {}) }), out = await failed(w, twice ? [op, patch(t, { text: FOUR })] : [op]);
+      if (/ keeps /.test(String(out.r.error))) out.off.push("called the designer's");
+      return out;
+    }]);
+    await allBack("what fills around a text whose style is set, its size a variable's", shaken);
+
+    // …and on another layer beside that text, or the one that holds it, the same change is theirs where the text's box follows no
+    // words: a style does not make it there. Beside one that follows its words it is taken for Figma's own, and undone.
+    for (const auto of ["NONE", "HEIGHT", "WIDTH_AND_HEIGHT"]) for (const kind of ["TEXT", "ROW", "ROW with the text"]) for (const first of auto === "NONE" ? ["", "column", "it"] : [""]) {
       const w = await scene(), a = text(w, w.screen, { size: [80, 20] }, "A"), b = kind === "TEXT" ? text(w, w.screen, { size: [80, 20] }, "B") : w.layer("FRAME", "B", { layoutMode: "VERTICAL" }, null, [kind === "ROW" ? w.layer("FRAME", "In", { size: [40, 20] }) : a]);
-      a.textAutoResize = "NONE";
+      a.textAutoResize = auto;
       const column = w.layer("FRAME", "Column", { layoutMode: "VERTICAL", itemSpacing: 5 }, w.screen, kind === "ROW with the text" ? [b] : [a, b]), high = b.height;
-      fixed(column, 300, (kind === "ROW with the text" ? 0 : 25) + Number(high)); b.layoutGrow = 1;
+      fixed(column, 300, (kind === "ROW with the text" ? 0 : 5 + Number(a.height)) + Number(high)); b.layoutGrow = 1;
       const [k, was, to, word] = kind === "TEXT" ? ["textAutoResize", "HEIGHT", "NONE", "resizing"] as const : ["primaryAxisSizingMode", "AUTO", "FIXED", "auto-layout"] as const;
       if (b[k] !== was) throw new Error("the layer does not say so to begin with");
-      w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; b[k] = to; };
+      const size = a.fontSize;
+      w.hooks.onStyle = async () => { w.hooks.onStyle = undefined; a.fontSize = size; b[k] = to; }; // as large as before: a variable gives its size
       const r = await w.api.applyWrites([...(first ? [first === "column" ? patch(column, { box: { w: 250 } }) : patch(b, kind === "TEXT" ? { text: "other" } : { layout: { gap: 9 } })] : []), patch(a, H1), w.bad] as WriteOp[]), error = String(r.error);
-      ok(`[PUTBACK] a filling ${kind} they made ${to} while another text's style was set${first ? ", after the batch had changed " + first : ""}, stays so and is named (${JSON.stringify([error, b[k], b.height])})`, b[k] === to && b.height === high && error.includes(`'B' (${id(b)}) keeps its ${word}, changed since`) && !/could not/.test(error));
+      if (auto !== "NONE") ok(`[PUTBACK] a filling ${kind} they made ${to} while the style of a text (${auto}) was set is as before the batch (${JSON.stringify([error, b[k], b.height])})`, b[k] === was && b.height === high && !/ keeps |could not/.test(error));
+      else ok(`[PUTBACK] a filling ${kind} they made ${to} while another text's style was set${first ? ", after the batch had changed " + first : ""}, stays so and is named (${JSON.stringify([error, b[k], b.height])})`, b[k] === to && b.height === high && error.includes(`'B' (${id(b)}) keeps its ${word}, changed since`) && !/could not/.test(error));
     }
 
     // What the designer changes among them while the batch waits (its last op but one) stays, is named, and nothing else is.
