@@ -5,6 +5,7 @@ import { MAX_TREE_NODES, NUMBER_TOKEN_FIELDS } from "../../bridge/src/tree-spec.
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
 import { assignedPaints, charText, componentApi, fakeSvgImport, paintBound, followsDefault, markRemoved, MIXED, TEXT_RANGE_DEFAULTS, TEXT_RANGE_METHODS, textRuns, variantPropertiesOf, type FakeCollection, type FakeNode, type FakeVariable, type Scene } from "../fake-figma.ts";
+import { fakeLayout } from "../fake-layout.ts";
 import type { Case } from "./helpers.ts";
 import { world } from "./scene.ts";
 
@@ -125,8 +126,11 @@ const kids = (n: FakeNode | undefined): readonly FakeNode[] => n?.children ?? []
  * more) whenever they change, and grows as Figma's does: around its middle when centred, to the left when right-aligned.
  * One at a fixed width wraps them instead (its line height, else 20, a line) and grows down, up when bottom-aligned, both ways in the middle
  * (to a whole pixel).
+ *
+ * With `layout` (and `grows`), layers are laid out as Figma lays them out around each change (fake-layout.ts), `layer` makes a
+ * group or any other layer straight in the file, and a group goes with its last layer.
  */
-export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: ReadonlyArray<readonly [string, string]>; flows?: boolean; pageLimit?: number; rich?: boolean; grows?: boolean } = {}) {
+export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: ReadonlyArray<readonly [string, string]>; flows?: boolean; pageLimit?: number; rich?: boolean; grows?: boolean; layout?: boolean } = {}) {
   const fonts: ReadonlyArray<readonly [string, string]> = [...AVAILABLE_FONTS, ...(opts.fonts ?? [])];
   let seq = 0;
   // getNodeByIdAsync's live table (the world's own): every node made here is found by id until it is removed.
@@ -157,6 +161,14 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     return KIT_STYLES.find((x) => x.id === id) ?? imported.find((x) => x.id === id) ?? (isNode(m) ? m : undefined);
   };
 
+  const growers = new Map<FakeNode, () => void>();
+  const lay = opts.layout ? fakeLayout((n) => raw.get(n) ?? n, (n) => { growers.get(n)?.(); }) : null;
+  /** A layer went from `old` (which goes with its last layer when it is a group) into `n`. */
+  const relaid = (old: FakeNode | null, n: FakeNode, c: FakeNode): void => {
+    if (!lay) return;
+    if (old && old !== n) { if (old.type === "GROUP" && !kids(old).length && typeof old.remove === "function") (old.remove as () => void)(); else lay.left(old); }
+    lay.changed(c);
+  };
   const insertInto = (n: FakeNode) => (at: number, c: FakeNode): void => {
     if (n.type === "INSTANCE" || String(n.id).startsWith("I")) throw new Error("in Figma: cannot add a child to an instance");
     const old = parentOf(c);
@@ -167,6 +179,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     c.parent = n;
     // Out of auto-layout, a FILL child becomes fixed (as in Figma).
     if (n.layoutMode === undefined || n.layoutMode === "NONE") for (const k of ["layoutSizingHorizontal", "layoutSizingVertical"]) if (c[k] === "FILL") c[k] = "FIXED";
+    relaid(old, n, c);
   };
   const appendTo = (n: FakeNode) => (c: FakeNode): void => {
     const old = parentOf(c);
@@ -175,6 +188,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     c.parent = n;
     // Out of auto-layout, a FILL child becomes fixed (as in Figma).
     if (old && (n.layoutMode === undefined || n.layoutMode === "NONE")) for (const k of ["layoutSizingHorizontal", "layoutSizingVertical"]) if (c[k] === "FILL") c[k] = "FIXED";
+    relaid(old, n, c);
   };
   // Every level of a page, as findAllWithCriteria walks it (an instance's layers are its component's: not walked).
   const findAll = (root: FakeNode, types: readonly string[]): FakeNode[] =>
@@ -210,7 +224,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
   ]);
   const screens = page("0:2", "Screens");
   let propSeq = 0;
-  const node = (type: "FRAME" | "TEXT" | "INSTANCE" | "COMPONENT" | "COMPONENT_SET" | "SECTION" | "VECTOR", main?: FakeNode): FakeNode => {
+  const node = (type: "FRAME" | "TEXT" | "INSTANCE" | "COMPONENT" | "COMPONENT_SET" | "SECTION" | "VECTOR" | "GROUP", main?: FakeNode): FakeNode => {
     // What each kind has (a text has no auto-layout or corner radius, as in Figma), so a write that names a field
     // the node lacks is caught as it would be there.
     const box: FakeNode = type === "TEXT"
@@ -229,7 +243,9 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       ...(type !== "SECTION" ? { effects: [] } : {}),
       fills: type === "FRAME" || type === "COMPONENT" ? [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }] : type === "TEXT" ? [{ type: "SOLID", color: { r: 0, g: 0, b: 0 } }] : [],
       boundVariables: {}, componentPropertyReferences: null,
+      ...(lay && type !== "GROUP" ? { constraints: { horizontal: "MIN", vertical: "MIN" }, rotation: 0 } : {}), ...(lay && type === "TEXT" ? { textAlignHorizontal: "LEFT", textAlignVertical: "TOP", textTruncation: "DISABLED", maxLines: null, autoRename: true } : {}),
     };
+    if (lay && type === "GROUP") for (const k of ["layoutMode", "itemSpacing", "layoutSizingHorizontal", "layoutSizingVertical", "strokes", "fills"]) delete fields[k];
     // This plugin's own data on the node (a keyed spec stamps every node it builds); "" when unset, as in Figma.
     const data = new Map<string, string>();
     fields.getPluginData = (k: string) => data.get(k) ?? "";
@@ -369,13 +385,14 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       if (!opts.grows || type !== "TEXT" || (fields.textAutoResize !== "WIDTH_AND_HEIGHT" && fields.textAutoResize !== "HEIGHT")) return;
       const segs = opts.rich ? (n.getStyledTextSegments as (f: readonly string[]) => FakeNode[])(["fontName", "fontSize"]) : [fields];
       const width = segs.reduce((sum, r) => sum + String(r.characters).length * num(r, "fontSize") * (isNode(r.fontName) && r.fontName.style === "Bold" ? 0.6 : 0.5), 0);
-      if (fields.textAutoResize === "HEIGHT") {
-        const line = isNode(fields.lineHeight) && fields.lineHeight.unit === "PIXELS" ? num(fields.lineHeight, "value") : 20;
-        const height = line * Math.max(1, Math.ceil(width / num(fields, "width"))), up = height - num(fields, "height");
+      // Laid out (`layout`), a line is as tall as its largest font asks, and a text that sizes to its content is one line tall.
+      if (fields.textAutoResize === "HEIGHT" || lay) {
+        const line = isNode(fields.lineHeight) && fields.lineHeight.unit === "PIXELS" ? num(fields.lineHeight, "value") : lay ? Math.max(12, ...segs.map((r) => num(r, "fontSize"))) * 1.5 + 2 : 20;
+        const height = line * (fields.textAutoResize === "HEIGHT" ? Math.max(1, Math.ceil(width / num(fields, "width"))) : 1), up = height - num(fields, "height");
         if (fields.textAlignVertical === "CENTER") fields.y = Math.floor(num(fields, "y") - up / 2);
         if (fields.textAlignVertical === "BOTTOM") fields.y = num(fields, "y") - up;
         fields.height = height;
-        return;
+        if (fields.textAutoResize === "HEIGHT") return;
       }
       const by = width - num(fields, "width");
       if (fields.textAlignHorizontal === "CENTER") fields.x = num(fields, "x") - by / 2;
@@ -385,9 +402,10 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     if (type === "TEXT" && opts.grows) for (const k of Object.keys(fields).filter((f) => /^set(Range|TextStyleId)/.test(f))) {
       const was = fields[k];
       if (typeof was !== "function") continue;
-      fields[k] = (...a: unknown[]): unknown => { const r: unknown = (was as (...x: unknown[]) => unknown)(...a); if (r instanceof Promise) return r.then(() => { grow(); }); grow(); return r; };
+      fields[k] = (...a: unknown[]): unknown => { const r: unknown = (was as (...x: unknown[]) => unknown)(...a); if (r instanceof Promise) return r.then(() => { grow(); lay?.changed(n); }); grow(); lay?.changed(n); return r; };
     }
-    const quiet = new Set(["parent", "removed", "x", "y", "visible", "name", "children", "boundVariables"]);
+    growers.set(fields, grow);
+    const quiet = new Set(["autoRename", "constraints", "textTruncation", "parent", "removed", "x", "y", "visible", "name", "children", "boundVariables"]);
     const numberFields: readonly string[] = NUMBER_TOKEN_FIELDS;
     const n = new Proxy<FakeNode>(fields, {
       set(t, k, v) {
@@ -425,13 +443,28 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         const link = key === "fills" ? "fillStyleId" : key === "strokes" ? "strokeStyleId" : key === "effects" ? "effectStyleId" : null;
         if (link && Object.getOwnPropertyDescriptor(t, link)?.writable) t[link] = "";
         if (["characters", "fontName", "fontSize", "lineHeight", "textAutoResize"].includes(key)) grow();
+        if (lay) laidOut(key, v);
         return true;
       },
     });
+    /** What setting `key` sets with it, and what it moves. */
+    const laidOut = (key: string, v: unknown): void => {
+      if (key === "name" && type === "TEXT") fields.autoRename = false;
+      if (key === "characters" && fields.autoRename === true) fields.name = String(v);
+      if (key === "textAutoResize" && v === "TRUNCATE") fields.textTruncation = "ENDING";
+      if (key === "layoutMode") { const m = v === "NONE" ? "FIXED" : "HUG"; fields.layoutSizingHorizontal = m; fields.layoutSizingVertical = m; }
+      if (key === "layoutPositioning" && v === "ABSOLUTE") for (const k of ["layoutSizingHorizontal", "layoutSizingVertical"]) if (fields[k] === "FILL") fields[k] = "FIXED";
+      if (key === "layoutMode" && v !== "GRID" && typeof fields.dropGrid === "function") (fields.dropGrid as () => void)();
+      if (!["name", "boundVariables", "fills", "effects", "strokes", "children", "parent", "removed"].includes(key)) lay?.changed(n);
+    };
     fields.resize = (w: number, h: number) => {
       if (trap.has("resize")) throw new Error("in Figma: cannot resize to " + w + "×" + h);
-      fields.width = w; fields.height = h;
       if (opts.grows && type === "TEXT") fields.textAutoResize = "NONE"; // a resize fixes the box, as in Figma
+      if (lay) {
+        if (type !== "GROUP") { fields.layoutSizingHorizontal = "FIXED"; fields.layoutSizingVertical = "FIXED"; }
+        if (isNode(fields.targetAspectRatio)) fields.targetAspectRatio = { x: w, y: h };
+        lay.resize(n, w, h);
+      } else { fields.width = w; fields.height = h; }
       if (isNode(fields.boundVariables)) { const b = { ...fields.boundVariables }; delete b.width; delete b.height; fields.boundVariables = b; }
     };
     // A section is sized only without constraints (it has no resize of its own in older typings), at least 0.01 a side.
@@ -446,6 +479,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       if (parent) parent.children = kids(parent).filter((k) => k !== n);
       unregister(n);
       markRemoved(n);
+      if (lay && parent && parent.type !== "PAGE") { if (parent.type === "GROUP" && !kids(parent).length) (parent.remove as () => void)(); else lay.left(parent); }
     };
     // An instance has the children API too, and refuses a new child (insertInto), as Figma's does.
     if (type !== "TEXT") { fields.children = []; fields.appendChild = type !== "INSTANCE" ? appendTo(n) : (c: FakeNode) => insertInto(n)(0, c); fields.insertChild = insertInto(n); }
@@ -482,6 +516,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       return c;
     };
     raw.set(n, fields);
+    growers.set(n, grow);
     made.push(n);
     register(n);
     appendTo(currentPage())(n); // Figma puts a new node on the current page (figma.currentPage, wherever it is now)
@@ -609,6 +644,17 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
   const onPage = (n: FakeNode | null): boolean => (n === null || n.removed === true ? false : n.type === "PAGE" ? true : onPage(parentOf(n)));
   const alive = (): FakeNode[] => made.filter((n) => onPage(n));
   return { ...w, made, alive, cloned, trap, pageLoads, imports, hooks, pages: { current, screens }, flows, fontLoaded: (f: unknown) => loadedFonts.has(fontKey(f)),
+    raw: (n: FakeNode): FakeNode => raw.get(n) ?? n,
+    /** A layer straight in the file, as a designer makes it: `set` on it in order, then in `parent` with `inside` in it. */
+    layer: (type: Parameters<typeof node>[0], name: string, set: Record<string, unknown> = {}, parent: FakeNode | null = null, inside: readonly FakeNode[] = []): FakeNode => {
+      const n = node(type);
+      const f = raw.get(n) ?? n;
+      if (type !== "TEXT") f.name = name;
+      for (const c of inside) appendTo(n)(c);
+      if (parent) appendTo(parent)(n);
+      for (const [k, v] of Object.entries(set)) if (k === "size" && Array.isArray(v)) (n.resize as (w: unknown, h: unknown) => void)(v[0], v[1]); else if (k === "fontName") { loadedFonts.add(fontKey(v)); n[k] = v; } else if (type === "TEXT" && k === "characters") { loadedFonts.add("Inter|Regular"); n[k] = v; n.name = name; } else n[k] = v;
+      return n;
+    },
     rangeCalls: (n: FakeNode): Array<[string, number, number, unknown]> => { const f = raw.get(n); return (f && rangeLog.get(f)) ?? []; } };
 }
 /** The fields a copy does not take from its source: its identity and its place. */

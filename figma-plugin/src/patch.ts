@@ -10,7 +10,8 @@
 // Applying (applyPatch) first keeps what the node has now for everything the patch can touch, then sets the fields in
 // PATCH_FIELDS order. The Change it returns puts all of it back, in a fixed order that Figma accepts (auto-layout before
 // the sizes and sizing that need it, raw values before the variables bound to them, the text last); a patch that throws
-// halfway puts itself back before the error reaches the batch, and a later op failing puts the whole patch back.
+// halfway puts itself back before the error reaches the batch, and a later op failing puts the whole patch back. What it
+// moves around the node, and the node's own place, are around.ts's.
 //
 // Plugin API facts this leans on (@figma/plugin-typings):
 //   * Setting a field's raw value unbinds a variable bound to it; node.setBoundVariable(field, null) unbinds and keeps
@@ -32,7 +33,7 @@ import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFo
 import { errMsg, isList, setFills, setStrokes } from "./util";
 import { boundEffect } from "./effect-of";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
-import { addField, addPlace, addSize, addStyled, boundId, coordTo, fieldTo, keptSentence, quoted, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Watch } from "./kept";
+import { addField, addPlace, canonical, addSize, addStyled, boundId, coordTo, fieldTo, joined, keptSentence, quoted, resizeTo, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Watch } from "./kept";
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { stillUnlocked } from "./locks";
 import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
@@ -358,7 +359,7 @@ function putBack(n: object, k: string, v: unknown): void {
   if (!same(getF(n, k), v)) setF(n, k, v);
 }
 const LAYOUT_PROPS = ["layoutMode", "layoutWrap", "itemSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "primaryAxisAlignItems",
-  "counterAxisAlignItems", "counterAxisSpacing", "counterAxisAlignContent", "itemReverseZIndex"] as const;
+  "counterAxisAlignItems", "counterAxisSpacing", "counterAxisAlignContent", "itemReverseZIndex", "strokesIncludedInLayout"] as const;
 const STROKE_PROPS = ["strokes", "strokeWeight", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeAlign"] as const;
 const CORNER_PROPS = ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"] as const;
 /** Every writable range property of a text, by its StyledTextSegment field and the suffix of its getRange* / setRange*
@@ -416,11 +417,14 @@ export async function fontsToKeep(t: TextNode): Promise<FontName[]> {
  *  has set everything: what is there then is its own. A change that awaits between what it sets calls it before each await
  *  too, and after one with the fields that await itself set (`moved`: "fills", "strokes", "effects", "font"), so one that
  *  fails there still tells its own from what the designer did meanwhile. */
-export interface Restore { settle(moved?: readonly string[]): void; restore(allowed: () => boolean, pass?: RestorePass): Promise<string[]> }
-/** A Change's `restore` from one: the parts it kept as a sentence about `n`. */
+export interface Restore { settle(moved?: readonly string[]): void; restore(allowed: () => boolean, pass?: RestorePass): Promise<string[]>;
+  /** What the last restore could not put back, as Figma gives a plugin no way to set it: in words. */
+  lost?(): string[] }
+/** A Change's `restore` from one: the parts it kept as a sentence about `n`, and what cannot be put back. */
 export const restoring = (n: SceneNode, kept: Restore) => async (allowed: () => boolean, _ours: unknown, pass?: RestorePass): Promise<string | undefined> => {
   const parts = await kept.restore(allowed, pass);
-  return parts.length ? keptSentence("'" + n.name + "' (" + n.id + ")", parts) : undefined;
+  const who = "'" + n.name + "' (" + n.id + ")", lost = kept.lost ? kept.lost() : [];
+  return joined([...(parts.length ? [keptSentence(who, parts)] : []), ...(lost.length ? [who + " is not quite as it was: " + lost.join("; ")] : [])]);
 };
 const checker = (allowed: () => boolean) => (): void => { if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off"); };
 
@@ -493,7 +497,12 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
   };
   const ids = boundIds(was);
   if (whole) for (const [, id] of whole.bound) if (id) ids.push(id);
+  // The words can follow a string variable: setting them unbinds it.
+  const wordsBy = boundId(t, "characters");
+  if (wordsBy !== null) ids.push(wordsBy);
   const vars = await variablesById(ids);
+  const features = featuresOf(t);
+  let lost: string[] = [];
   let after: TextNow | null = null;
   const theirs = new Set<string>();
   const settle = (moved?: readonly string[]): void => {
@@ -539,6 +548,8 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
     for (const k of m.kept) { silent.add("text:" + k); silent.delete("text:" + unsaid(k)); }
     for (const k of m.back) if (!m.kept.has(k)) { silent.add("text:" + k); silent.add("text:" + unsaid(k)); }
     await putBackText(m, allowed, check);
+    if (wordsBy !== null && !m.kept.has("characters") && boundId(t, "characters") !== wordsBy) { const v = vars.get(wordsBy); if (v) t.setBoundVariable("characters", v); }
+    lost = m.whole ? notBack(t, was, features) : [];
     pass.texts.set(t, read());
     return m.said.concat(nodeParts.finish(pass).filter((x) => m.said.indexOf(x) < 0));
   };
@@ -619,7 +630,26 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
     }
     for (const [k, v] of nodeProps) putBack(t, k, v);
   };
-  return { settle, restore };
+  return { settle, restore, lost: () => lost };
+}
+
+/** A text's OpenType features, run by run: a plugin reads them, and has no way to set them. */
+function featuresOf(t: TextNode): string | null {
+  if (!t.characters.length || !("openTypeFeatures" in t)) return null;
+  try {
+    const on = (f: unknown): string => canonical(f && typeof f === "object" ? Object.keys(f).filter((k) => getF(f, k) !== undefined).map((k) => [k, getF(f, k)]).sort() : []);
+    return JSON.stringify(t.getStyledTextSegments(["openTypeFeatures"]).map((r) => [r.start, r.end, on(r.openTypeFeatures)]));
+  } catch { return null; }
+}
+/** What of a text put back whole cannot be as it was: features set on a part of it, which new words drop, and the opacity
+ *  of a part's colour that comes from a variable, which Figma resets when a part is given one (seen live, #177). */
+function notBack(t: TextNode, was: TextNow, features: string | null): string[] {
+  const out: string[] = [];
+  if (features !== null && featuresOf(t) !== features) out.push("Figma gives plugins no way to set the OpenType features parts of it had");
+  if (!was.chars.length) return out;
+  const faded = (runs: readonly Run[]): string => canonical(runs.map((r) => (isList(r.fills as ReadonlyArray<Paint>) ? [r.start, (r.fills as ReadonlyArray<Paint>).map((p) => (p.type === "SOLID" && p.boundVariables && p.boundVariables.color ? Math.round((p.opacity === undefined ? 1 : p.opacity) * 1000) : null))] : null)));
+  if (faded(was.runs) !== faded(readText(t).runs)) out.push("Figma resets the opacity of a variable's colour on a part of a text, so its parts' colours are solid now");
+  return out;
 }
 
 /** What puts a node's paint or effect style link (fill, stroke, effect) back after its paints or effects: the style it
@@ -707,18 +737,26 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   const sizeTouched = set.box !== undefined || set.widthMode !== undefined || set.heightMode !== undefined || set.layout !== undefined || set.props !== undefined ||
     set.autoResize !== undefined || set.text !== undefined || set.runs !== undefined || set.styles !== undefined || tok.width !== undefined || tok.height !== undefined || limitsTouched;
   const kids: Watch[] = [];
+  const lost: string[] = [];
+  let sizeStep: (() => void) | null = null;
   if (set.layout) {
     const props = LAYOUT_PROPS.filter((k) => k in n);
     for (const k of props) addField(w, n, k, labelOf(k));
     // The designer turned the auto-layout the patch added to another direction (or off and on again): it is theirs now,
     // its gap and alignment with it.
     if (props.length && fieldTo(w, "layoutMode") === "NONE") for (const k of props) ties.push(["layoutMode", k]);
-    steps.push(() => { for (const k of props) putField(w, n, k); });
+    const grid = keepGrid(n);
+    steps.push(async (check) => {
+      // As a grid again first: its other fields are read and set only then.
+      for (const k of props) putField(w, n, k);
+      if (grid && !w.kept("layoutMode")) lost.push(...await grid(check));
+    });
     if ("children" in n) {
       const FLOW = ["layoutPositioning", "layoutGrow", "layoutAlign"] as const;
       const all = n.children.map((k) => {
         const kid = watch(k);
         for (const f of FLOW) if (f in k) addField(kid, k, f, "place in the auto-layout");
+        for (const f of LIMITS) if (f in k) addField(kid, k, f, labelOf(f));
         addSize(kid, k);
         addPlace(kid, k);
         kids.push(kid);
@@ -730,8 +768,8 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
           // Deleted, or moved out of this frame since: it is where the designer has it.
           if (k.removed || k.parent !== t.node) continue;
           if (flex) for (const f of FLOW) if (kid.has(f)) putField(kid, k, f);
-          const to = sizeTo(kid, k);
-          if ((k.width !== to.width || k.height !== to.height) && "resize" in k) k.resize(to.width, to.height);
+          for (const f of LIMITS) if (kid.has(f)) putField(kid, k, f);
+          resizeTo(k, sizeTo(kid, k));
           if (flex) putSizing(kid, k, () => true);
           putBack(k, "x", coordTo(kid, "x"));
           putBack(k, "y", coordTo(kid, "y"));
@@ -744,14 +782,17 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
     addSize(w, n);
     const auto = "textAutoResize" in n;
     if (auto) { addField(w, n, "textAutoResize", labelOf("textAutoResize")); ties.push(["width", "textAutoResize"], ["height", "textAutoResize"]); }
+    // Cutting a text off sets how it is cut too, and putting its resizing back alone would leave that.
+    const cut = auto ? ["textTruncation", "maxLines"].filter((k) => k in n) : [];
+    for (const k of cut) { addField(w, n, k, labelOf("textAutoResize")); ties.push(["textAutoResize", k]); }
+    const ratio = ratioOf(n);
     // A size limit bound to a variable can grow or shrink the node: the limits go back first, so they cannot hold the
     // size below away from what it was.
-    const limits = limitsTouched ? LIMITS.filter((k) => k in n) : [];
+    const limits = limitsTouched || set.layout ? LIMITS.filter((k) => k in n) : [];
     for (const k of limits) addField(w, n, k, labelOf(k));
-    steps.push(() => {
+    sizeStep = () => {
       for (const k of limits) putField(w, n, k);
-      const to = sizeTo(w, n);
-      if ((n.width !== to.width || n.height !== to.height) && "resize" in n) n.resize(to.width, to.height);
+      resizeTo(n, sizeTo(w, n));
       const inFlex = isFlex(t.node.parent);
       putSizing(w, n, (v) => {
         if (v === "FILL" && !inFlex) return false; // valid only in an auto-layout parent: the size above stands
@@ -759,7 +800,11 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
         return !(v === "FIXED" && !inFlex && !isFlex(t.node));
       });
       if (auto) putField(w, n, "textAutoResize");
-    });
+      for (const k of cut) putField(w, n, k);
+      if (!w.kept("width") && !w.kept("height")) lost.push(...ratioBack(n, ratio));
+    };
+    // A text's box follows its words, so it is set once they are back (step 6).
+    if (n.type !== "TEXT") steps.push(sizeStep);
   }
   // 5. paints (then the paint style they came from), strokes, corners and the plain fields; the raw values of the
   // number fields it binds
@@ -792,6 +837,10 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   if (set.opacity !== undefined || tok.opacity !== undefined) add(["opacity"]);
   if (set.hidden !== undefined) add(["visible"]);
   if (set.name !== undefined) add(["name"]);
+  // Naming a text by hand stops its name following its words.
+  const follows = set.name !== undefined && n.type === "TEXT" && n.autoRename === true;
+  // A visibility a variable decides is unbound by a raw one.
+  const seenBy = set.hidden !== undefined ? boundId(n, "visible") : null;
   const geometry: readonly string[] = ["width", "height", ...LIMITS];
   for (const k of Object.keys(tok) as NumberTokenField[]) if (geometry.indexOf(k) < 0 && NUMBER_TOKEN_FIELDS.indexOf(k) >= 0) add([k]);
   // A keyed update's clip first, as its own step (set before this patch, so its Change is put back after this one): a
@@ -808,6 +857,7 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   const said: string[] = [];
   if (text) steps.push(async (check, pass) => { said.push(...await text.restore(() => { check(); return true; }, pass)); });
   else if (n.type === "TEXT") w.add({ key: "words", label: "text", read: () => n.characters, show: quoted });
+  if (sizeStep && n.type === "TEXT") steps.push(sizeStep);
   // 7. the effects, then the effect style: after the clip, the paints and their styles (a text's run by run) are back
   if (effects) {
     steps.push(() => putStyled("effects"));
@@ -822,6 +872,12 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
       if (!v) { v = await figma.variables.getVariableByIdAsync(id); check(); }
       if (v) bindField(n, k, v);
     }
+    if (seenBy !== null && !w.kept("visible") && boundId(n, "visible") !== seenBy) {
+      const v = await figma.variables.getVariableByIdAsync(seenBy);
+      check();
+      if (v) n.setBoundVariable("visible", v);
+    }
+    if (follows && n.type === "TEXT" && !w.kept("name") && !n.autoRename) n.autoRename = true;
   });
   return {
     settle(moved) {
@@ -837,6 +893,7 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
       const stop = checker(allowed);
       const check = (): void => { stop(); stillToRestore(n); };
       const failed: string[] = [];
+      lost.length = 0;
       check();
       // Decided before anything goes back: putting one part back moves others.
       w.decide(pass, ties);
@@ -859,10 +916,66 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
         const kept = k.finish(pass);
         if (kept.length) parts.push("child '" + c.name + "' (" + c.id + ") with its " + kept.join(" and "));
       }
-      if (failed.length) throw new Error(failed.concat(parts.length ? ["kept, changed since: " + parts.join(", ")] : []).join("; "));
+      if (failed.length) throw new Error(failed.concat(lost, parts.length ? ["kept, changed since: " + parts.join(", ")] : []).join("; "));
       return parts;
     },
+    lost: () => lost.concat(text && text.lost ? text.lost() : []),
   };
+}
+
+const GRID_PROPS = ["gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridAutoTracks", "gridItemsPositioning"] as const;
+const CELL_PROPS = ["gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign"] as const;
+/** A grid's rows, columns and cells, and how to put them back once it is a grid again (a patch to a row, a column or no
+ *  auto-layout drops them); null on any other layer. The answer says what Figma refused. */
+function keepGrid(n: SceneNode): ((check: () => void) => Promise<string[]>) | null {
+  if (!("layoutMode" in n) || (n.layoutMode as string) !== "GRID") return null;
+  const fields = keep(n, GRID_PROPS);
+  const tracks = (["gridRowSizes", "gridColumnSizes"] as const).map((k) => [k, n[k].map((t) => ({ type: t.type, value: t.value }))] as const);
+  const bound = (["gridRowGap", "gridColumnGap"] as const).map((k) => [k, boundId(n, k)] as const).filter((b): b is readonly ["gridRowGap" | "gridColumnGap", string] => b[1] !== null);
+  const cells = n.children.map((c) => ({ c, row: getF(c, "gridRowAnchorIndex"), column: getF(c, "gridColumnAnchorIndex"), fields: keep(c, CELL_PROPS) }));
+  return async (check) => {
+    const failed: string[] = [];
+    const attempt = (what: string, f: () => void): void => { try { f(); } catch (e) { if (failed.indexOf(what) < 0) failed.push(what); } };
+    const get = (k: string): unknown => { const f = fields.filter(([x]) => x === k)[0]; return f && f[1]; };
+    // By hand while the cells go back: Figma refuses a row count or a cell where it works them out itself.
+    attempt("its rows and columns", () => { putBack(n, "gridAutoTracks", "NONE"); putBack(n, "gridItemsPositioning", "MANUAL"); });
+    for (const k of ["gridRowCount", "gridColumnCount"] as const) attempt("its rows and columns", () => { if (Number(getF(n, k)) < Number(get(k))) setF(n, k, get(k)); });
+    const here = cells.filter(({ c }) => !c.removed && c.parent === n && !("layoutPositioning" in c && c.layoutPositioning === "ABSOLUTE"));
+    // One cell can be held by a layer whose own is taken in turn: tried until none more moves.
+    const place = (c: SceneNode, row: unknown, column: unknown): boolean => {
+      if (getF(c, "gridRowAnchorIndex") === row && getF(c, "gridColumnAnchorIndex") === column) return true;
+      try { (c as FrameNode).setGridChildPosition(Number(row), Number(column)); return true; } catch { return false; }
+    };
+    let left = here.slice();
+    for (let more = true; more && left.length;) { const rest = left.filter((x) => !place(x.c, x.row, x.column)); more = rest.length < left.length; left = rest; }
+    if (left.length) failed.push("the cells of " + left.map(({ c }) => "'" + c.name + "'").join(", "));
+    for (const { c, fields: own } of here) for (const [k, v] of own) attempt("the span and alignment of '" + c.name + "'", () => { putBack(c, k, v); });
+    for (const k of ["gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap"] as const) attempt("its rows and columns", () => { putBack(n, k, get(k)); });
+    for (const [k, sizes] of tracks) attempt("the size of its rows and columns", () => {
+      const now = n[k];
+      sizes.forEach((t, i) => { const to = now[i]; if (!to) return; if (to.type !== t.type) to.type = t.type; if (t.value !== undefined && to.value !== t.value) to.value = t.value; });
+    });
+    for (const k of ["gridItemsPositioning", "gridAutoTracks"] as const) attempt("how its cells are filled", () => { putBack(n, k, get(k)); });
+    for (const [k, id] of bound) {
+      const v = await figma.variables.getVariableByIdAsync(id);
+      check();
+      if (v && boundId(n, k) !== id) attempt("the variables of its gaps", () => { n.setBoundVariable(k, v); });
+    }
+    return failed.length ? ["Figma did not take back " + failed.join(", ") + " of the grid it was"] : [];
+  };
+}
+
+/** The proportions a layer is locked to, or null. */
+function ratioOf(n: SceneNode): Vector | null { return "targetAspectRatio" in n ? n.targetAspectRatio : null; }
+/** Figma moves a locked layer's proportions to whatever a resize leaves: locked again to its size, as a plugin can lock it
+ *  to no other. */
+function ratioBack(n: SceneNode, was: Vector | null): string[] {
+  if (!("targetAspectRatio" in n)) return [];
+  const now = n.targetAspectRatio;
+  if (!was) { if (now) n.unlockAspectRatio(); return []; }
+  if (!now) n.lockAspectRatio();
+  const to = n.targetAspectRatio;
+  return to && Math.abs(to.x * was.y - to.y * was.x) <= 0.01 * Math.abs(to.y * was.y) ? [] : ["it is locked to the proportions of its size, not to the ones it had (" + was.x + ":" + was.y + "), which a plugin cannot set"];
 }
 
 // ---------------------------------------------------------------- applying

@@ -173,7 +173,7 @@ export interface CardInput extends CardView {
    *  puts back (`prior`, as for apply). `first` runs in the preview's own run, before anything of it lands (the before
    *  picture); when it answers false nothing runs, and the answer is null — as when `go` answers false once the batch
    *  resolved again, before anything of it touches the file. `made`: the ids of every layer it made */
-  preview(prior: Landed, hooks?: { first: () => Promise<boolean>; go: () => boolean }): Promise<{ result: WriteResult; putBack: () => Promise<PutBack>; landed?: Landed; made?: string[]; skipped?: true } | Stale | null>;
+  preview(prior: Landed, hooks?: { first: () => Promise<boolean>; go: () => boolean }): Promise<{ result: WriteResult; putBack: () => Promise<PutBack>; landed?: Landed; made?: string[]; skipped?: true; /** it stays: what the plugin held in the file only to put it back goes (writes.ts settled) */ keep?: () => Promise<void>; /** …said, when it cannot go */ aside?: () => string } | Stale | null>;
   /** say what a batch came to (writes.ts announce: Figma's toast and the window's status line) */
   announce(r: WriteResult, landed?: Landed): void;
 }
@@ -187,7 +187,7 @@ export interface Card {
   input: CardInput;
   state: ReviewState;
   /** set while a preview is on the canvas */
-  previewed: { result: WriteResult; putBack: () => Promise<PutBack>; made?: string[] } | null;
+  previewed: { result: WriteResult; putBack: () => Promise<PutBack>; made?: string[]; keep?: () => Promise<void>; aside?: () => string } | null;
   /** what its previews loaded or imported (images, library items: writes.ts), which a put-back leaves: a card that ends
    *  unapplied says so instead of "nothing was changed" */
   landed: Landed;
@@ -339,6 +339,7 @@ async function end(card: Card, e: Ending): Promise<void> {
     let r: WriteResult | Stale;
     if (e.end === "kept" && card.previewed) {
       approved();
+      if (card.previewed.keep && editsAllowedNow()) await card.previewed.keep();
       r = card.previewed.result;
       card.input.announce(r);
     } else {
@@ -359,7 +360,7 @@ async function end(card: Card, e: Ending): Promise<void> {
   if (p) {
     if (e.end === "edits-off" || !editsAllowedNow()) {
       msg();
-      const r: WriteResult = landedResult({ ok: false, applied: p.result.applied, refused: "edits-off", error: "'Allow edits' was turned off while a preview of this write was on the canvas, so the preview stays applied (listed in `applied`); nothing was put back." }, card.landed);
+      const r: WriteResult = landedResult({ ok: false, applied: p.result.applied, refused: "edits-off", error: "'Allow edits' was turned off while a preview of this write was on the canvas, so the preview stays applied (listed in `applied`); nothing was put back." + (p.aside ? p.aside() : "") }, card.landed);
       // What the preview loaded is said to the designer too, as it is to the agent.
       card.input.announce(r, card.landed);
       finish(card, r);

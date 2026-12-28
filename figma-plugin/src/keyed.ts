@@ -46,7 +46,7 @@ import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, pl
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
 import { arrangeVariants, componentReply, defsChange, existingComponent, leaveBound, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { addField, addSize, boundId, fieldTo, joined, keptSentence, quoted, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
+import { addField, addSize, boundId, fieldTo, joined, keptSentence, quoted, resizeTo, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
 import { goneFrom, inDocument, nodeById, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
 import { pageHolding } from "./places";
 import { matchByName } from "../../bridge/src/name-match.ts";
@@ -681,8 +681,7 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
       // is set even when equal: a size limit set raw unbinds its variable, which the binding below then puts back.
       for (const k of kept.slice().reverse()) if (!w.kept(k) && (k !== "clipsContent" || Reflect.get(n, k) !== fieldTo(w, k))) Reflect.set(n, k, fieldTo(w, k));
       if (limits) {
-        const to = sizeTo(w, n);
-        if ((n.width !== to.width || n.height !== to.height) && "resize" in n) n.resize(to.width, to.height);
+        resizeTo(n, sizeTo(w, n));
         for (const k of ["width", "height"] as const) { const v = sizingTo(w, k); if (v !== undefined && Reflect.get(n, sizingField(k)) !== v) Reflect.set(n, sizingField(k), v); }
       }
       // Each variable looked up is an await: the node removed meanwhile has nothing left to bind back, and its fields
@@ -757,12 +756,7 @@ async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () 
       const text = await back(allowed, ours, pass);
       stillToRestore(n);
       for (const k of ["textAlignHorizontal", "textAlignVertical"] as const) if (w.has(k) && !w.kept(k) && n[k] !== fieldTo(w, k)) Reflect.set(n, k, fieldTo(w, k));
-      const size = sizeTo(w, n);
-      if (n.width !== size.width || n.height !== size.height) {
-        const auto = n.textAutoResize; // a resize fixes the box
-        n.resize(size.width, size.height);
-        if (n.textAutoResize !== auto) n.textAutoResize = auto;
-      }
+      resizeTo(n, sizeTo(w, n));
       const parts = w.finish(pass);
       return joined([...(text ? [text] : []), ...(parts.length ? [keptSentence(label(n), parts)] : [])]);
     },

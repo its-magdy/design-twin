@@ -1,0 +1,118 @@
+// How Figma lays layers out around a change, for the fake nodes of a world (test/harness/writes.ts treeWorld `layout`): an
+// auto-layout places and sizes what is in its flow and hugs it, a frame moves and sizes the rest by their constraints, a
+// group is the box of its layers (their x and y are the frame's, not the group's) and goes with its last one.
+//
+// What it does that a kinder fake hides: a layer that stretches never gets smaller than MIN_SIDE, so a frame made too small
+// for it and back leaves it wider than it was; a resize fixes both sides, and a text's box; auto-layout turned on hugs.
+import type { FakeNode } from "./fake-figma.ts";
+
+const MIN_SIDE = 1;
+const isNode = (v: unknown): v is FakeNode => typeof v === "object" && v !== null;
+const num = (n: FakeNode, k: string): number => { const v = n[k]; return typeof v === "number" ? v : 0; };
+const kids = (n: FakeNode): readonly FakeNode[] => n.children ?? [];
+const parentOf = (n: FakeNode): FakeNode | null => (isNode(n.parent) ? n.parent : null);
+const isGroup = (n: FakeNode | null): boolean => n?.type === "GROUP";
+const flex = (n: FakeNode | null): boolean => n?.layoutMode === "HORIZONTAL" || n?.layoutMode === "VERTICAL";
+const SIDE = { x: { size: "width", sizing: "layoutSizingHorizontal", pull: "horizontal" }, y: { size: "height", sizing: "layoutSizingVertical", pull: "vertical" } } as const;
+type Axis = keyof typeof SIDE;
+
+export interface FakeLayout {
+  /** `n`'s size, place or content changed */
+  changed(n: FakeNode): void;
+  resize(n: FakeNode, w: number, h: number): void;
+  /** `n` left `from` */
+  left(from: FakeNode): void;
+}
+/** `raw`: a node's own fields, behind the proxy a write goes through; `grow`: a text's box follows its words again. */
+export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) => void): FakeLayout {
+  const put = (n: FakeNode, k: string, v: number): void => { raw(n)[k] = v; };
+  const shift = (n: FakeNode, k: Axis, by: number): void => { put(n, k, num(n, k) + by); if (isGroup(n)) for (const c of kids(n)) shift(c, k, by); };
+  const flows = (n: FakeNode): boolean => flex(parentOf(n)) && n.layoutPositioning !== "ABSOLUTE" && n.visible !== false;
+
+  const regroup = (g: FakeNode): void => {
+    const all = kids(g);
+    if (!all.length) return;
+    const x = Math.min(...all.map((c) => num(c, "x"))), y = Math.min(...all.map((c) => num(c, "y")));
+    put(g, "x", x); put(g, "y", y);
+    put(g, "width", Math.max(...all.map((c) => num(c, "x") + num(c, "width"))) - x);
+    put(g, "height", Math.max(...all.map((c) => num(c, "y") + num(c, "height"))) - y);
+  };
+  /** Give `n` a size, and what is in it the place and size that go with it. */
+  const size = (n: FakeNode, w: number, h: number): void => {
+    const was = { x: num(n, "width"), y: num(n, "height") }, to = { x: w, y: h };
+    if (was.x === w && was.y === h) return;
+    if (isGroup(n)) {
+      for (const c of kids(n)) {
+        const at = { x: num(c, "x"), y: num(c, "y") };
+        size(c, was.x ? (num(c, "width") * w) / was.x : num(c, "width"), was.y ? (num(c, "height") * h) / was.y : num(c, "height"));
+        for (const k of ["x", "y"] as const) if (was[k]) shift(c, k, num(n, k) + ((at[k] - num(n, k)) * to[k]) / was[k] - num(c, k));
+      }
+      regroup(n);
+      return;
+    }
+    put(n, "width", w); put(n, "height", h);
+    if (n.type === "TEXT") { if (was.x !== w) grow(n); return; }
+    pull(n, kids(n).filter((c) => !flows(c)), was, to);
+    if (flex(n)) arrange(n);
+  };
+  /** The constraints of `layers` as their frame goes from `was` to `to`. */
+  const pull = (frame: FakeNode, layers: readonly FakeNode[], was: Record<Axis, number>, to: Record<Axis, number>): void => {
+    for (const c of layers) {
+      if (isGroup(c)) { pull(frame, kids(c), was, to); regroup(c); continue; }
+      const how = isNode(c.constraints) ? c.constraints : {};
+      const next = { x: num(c, "width"), y: num(c, "height") };
+      for (const k of ["x", "y"] as const) {
+        const by = to[k] - was[k], v = how[SIDE[k].pull];
+        if (!by) continue;
+        if (v === "MAX") put(c, k, num(c, k) + by);
+        if (v === "CENTER") put(c, k, num(c, k) + by / 2);
+        if (v === "STRETCH") next[k] = Math.max(MIN_SIDE, next[k] + by);
+        if (v === "SCALE" && was[k]) { put(c, k, (num(c, k) * to[k]) / was[k]); next[k] = (next[k] * to[k]) / was[k]; }
+      }
+      size(c, next.x, next.y);
+    }
+  };
+  /** Place the layers of an auto-layout, and size it when it hugs. */
+  const arrange = (f: FakeNode): void => {
+    const main: Axis = f.layoutMode === "VERTICAL" ? "y" : "x", cross: Axis = main === "x" ? "y" : "x";
+    const pads = { x: [num(f, "paddingLeft"), num(f, "paddingRight")] as const, y: [num(f, "paddingTop"), num(f, "paddingBottom")] as const };
+    const all = kids(f).filter(flows);
+    const side = (c: FakeNode, k: Axis): number => num(c, SIDE[k].size), sizing = (c: FakeNode, k: Axis): unknown => c[SIDE[k].sizing];
+    const gaps = num(f, "itemSpacing") * Math.max(0, all.length - 1);
+    const hug = { x: sizing(f, "x") === "HUG", y: sizing(f, "y") === "HUG" };
+    const fixed = all.filter((c) => sizing(c, main) !== "FILL").reduce((s, c) => s + side(c, main), 0);
+    const want = { x: num(f, "width"), y: num(f, "height") };
+    if (hug[main]) want[main] = pads[main][0] + pads[main][1] + gaps + all.reduce((s, c) => s + side(c, main), 0);
+    if (hug[cross]) want[cross] = pads[cross][0] + pads[cross][1] + Math.max(0, ...(all.some((c) => sizing(c, cross) !== "FILL") ? all.filter((c) => sizing(c, cross) !== "FILL") : all).map((c) => side(c, cross)));
+    if (want.x !== num(f, "width") || want.y !== num(f, "height")) {
+      const was = { x: num(f, "width"), y: num(f, "height") };
+      put(f, "width", want.x); put(f, "height", want.y);
+      pull(f, kids(f).filter((c) => !flows(c)), was, want);
+    }
+    const inner = { x: want.x - pads.x[0] - pads.x[1], y: want.y - pads.y[0] - pads.y[1] };
+    const filling = all.filter((c) => sizing(c, main) === "FILL").length;
+    for (const c of all) {
+      const to = { x: num(c, "width"), y: num(c, "height") };
+      if (sizing(c, main) === "FILL" && !hug[main]) to[main] = Math.max(MIN_SIDE, (inner[main] - gaps - fixed) / filling);
+      if (sizing(c, cross) === "FILL") to[cross] = Math.max(MIN_SIDE, inner[cross]);
+      size(c, to.x, to.y);
+    }
+    const used = all.reduce((s, c) => s + side(c, main), 0) + gaps, spare = inner[main] - used;
+    let at = pads[main][0] + (f.primaryAxisAlignItems === "CENTER" ? spare / 2 : f.primaryAxisAlignItems === "MAX" ? spare : 0);
+    for (const c of all) {
+      const over = inner[cross] - side(c, cross);
+      shift(c, main, at - num(c, main));
+      shift(c, cross, pads[cross][0] + (f.counterAxisAlignItems === "CENTER" ? over / 2 : f.counterAxisAlignItems === "MAX" ? over : 0) - num(c, cross));
+      at += side(c, main) + num(f, "itemSpacing");
+    }
+  };
+  /** Everything above a change follows it. */
+  const climb = (n: FakeNode): void => {
+    for (let p = parentOf(n); p && p.type !== "PAGE" && p.type !== "SECTION"; p = parentOf(p)) { if (isGroup(p)) regroup(p); else if (flex(p)) arrange(p); }
+  };
+  return {
+    changed(n) { if (flex(n)) arrange(n); climb(n); },
+    resize(n, w, h) { size(n, w, h); climb(n); },
+    left(from) { if (isGroup(from)) regroup(from); else if (flex(from)) arrange(from); climb(from); },
+  };
+}

@@ -496,6 +496,16 @@ screens.
     back. Compared by what it means: a bound field by its variable, a styled paint by its style, a hugging or filling axis
     by its mode. A text is decided part by part (words, font, decoration, link, colour, lists: `text-merge.ts`), its old
     runs carried over the words the designer edited. Newest first, a part one change kept is kept by the older ones too.
+    What a change moves beside the parts it sets goes back last, once every change is back (#527,
+    `figma-plugin/src/around.ts`): before each op the place and size of the layers it can move are read (the layer itself,
+    the ones its frame holds by constraints, the frames that hug it and their absolutely placed layers, the followers of a
+    number or text variable and of a text style, the instances of a main component), and after it. Only what is not
+    Figma's to work out: a layer in an auto-layout flow, a side that hugs or fills and a layer in an instance are left
+    to it. A text drifts because it grows from its aligned edge in one resizing mode and shrinks in another. The changes
+    a designer made by hand inside an instance are read before a patch of its `props`, or before a layer leaves its main
+    component, and set again when they are gone. A group's last layer leaves a hidden stand-in behind, as Figma removes an
+    empty group; it goes when the batch lands or a preview is kept. What a plugin cannot set is said as not put back:
+    OpenType features of a part, the opacity of a part's bound colour, proportions other than the size's.
     A text's fonts are loaded before it is changed. One already loaded is waited for again only once 100 ms have gone by
     (#433, #457, #466, `figma-plugin/src/fonts.ts`): each wait costs about 20 ms, but Figma takes a designer's edit, or "Allow edits"
     cleared, only while the plugin waits.

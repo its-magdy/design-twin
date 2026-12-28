@@ -5,6 +5,7 @@ import type { AppliedWrite, WriteResult } from "../../bridge/src/commands.ts";
 import { removedWith } from "./node-lookup";
 import { errMsg } from "./util";
 import type { TextNow } from "./text-merge";
+import type { Around } from "./around";
 
 /** One reason an op cannot run, against its op index. */
 export interface OpProblem {
@@ -77,6 +78,10 @@ export interface Change {
    *  the file, said (a section it grew, still the size it gave it), or null. Such a change is not as before the batch:
    *  it is said to have gone with what stays (goneSentence), never put back. */
   leaves?: () => string | null;
+  /** The batch has landed and nothing puts it back from here: what the change kept in the file only to be put back goes
+   *  (a stand-in that holds a group open, structure.ts). `aside` says it while it is there. */
+  landed?: () => void;
+  aside?: () => string | null;
 }
 
 /** The id of every node the batch made, by every change on `changes` that made any (`owns`): one build's layer moved
@@ -151,9 +156,10 @@ export class RestoreStopped extends Error {}
  *  or a later one's, so decided once all are done; nothing of it stays, and it is neither called undone nor "could not
  *  be undone"), and what stays: every change neither undone nor gone, which a reply lists as applied. One undone but for
  *  a part it left as the designer has since made it (a section side they resized) is undone, its sentence with the
- *  others. `whole`: every change went back, or with its layer, but for such parts. `allowed` is asked before each: once the designer has turned "Allow edits" off, the plugin changes nothing
+ *  others. `whole`: every change went back, or with its layer, but for such parts. `around`: the layers the batch moved beside
+ *  what it set, put back once every change is. `allowed` is asked before each: once the designer has turned "Allow edits" off, the plugin changes nothing
  *  more, not even to undo its own work, and the rest are reported as kept. */
-export async function restoreChanges(changes: readonly Change[], allowed: () => boolean): Promise<{ restored: Change[]; failed: string[]; gone: Change[]; stays: Change[]; whole: boolean }> {
+export async function restoreChanges(changes: readonly Change[], allowed: () => boolean, around: Around | null = null): Promise<{ restored: Change[]; failed: string[]; gone: Change[]; stays: Change[]; whole: boolean }> {
   const restored: Change[] = [];
   const failures: Array<[Change, string]> = [];
   let stop: { rest: Change[]; tail: string } | null = null;
@@ -168,6 +174,7 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
     if (note) notes.push([c, note]);
   };
   const undo = (c: Change, e: unknown): string => "could not undo " + c.what + " (" + errMsg(e) + ")";
+  if (around && allowed()) around.begin();
   for (const [i, c] of left.entries()) {
     if (!allowed()) { stop = { rest: left.slice(i), tail: "" }; break; }
     if (wentWithNode(c)) continue; // gone already: classified below
@@ -200,6 +207,13 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
       stop.rest = untried.map(([c]) => c);
     }
   }
+  // Last, with every change back: the layers the batch moved beside what it set (around.ts).
+  const sides: string[] = [];
+  if (around && !stop) {
+    try { const { kept, lost } = await around.putBack(allowed, pass); sides.push(...kept, ...lost); } catch (e) {
+      sides.push(e instanceof RestoreStopped ? "'Allow edits' was turned off before every layer the batch moved was back in its place" : "not every layer the batch moved could be put back in its place (" + errMsg(e) + ")");
+    }
+  }
   // Gone or not is decided once every put-back is done: a node can be deleted at any put-back's await, its own (after it
   // was put back, or one that threw) or a later one's. One removed by now took with it what was set on it, and what was
   // put back on it: it is gone, neither restored, nor "could not undo", nor applied.
@@ -218,7 +232,7 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
   // What could not be undone and what was undone but for the designer's part, newest first as the put-back ran them; a
   // note of one that went with its node since is not said (nothing of it is left).
   const failed = failures.filter(([c]) => !settled.has(c)).concat(notes.filter(([c]) => !isGone.has(c)))
-    .sort((a, b) => left.indexOf(a[0]) - left.indexOf(b[0])).map(([, s]) => s);
+    .sort((a, b) => left.indexOf(a[0]) - left.indexOf(b[0])).map(([, s]) => s).concat(sides);
   // Not put back ("Allow edits" turned off): the ones that did not go with their node stay applied, and are counted.
   const kept = stop ? stop.rest.filter((c) => !settled.has(c)) : [];
   if (stop && kept.length) failed.push("'Allow edits' was turned off while the batch was being put back, so " + countChanges(kept).replace(/ earlier /g, " ") + " stay applied" + stop.tail);

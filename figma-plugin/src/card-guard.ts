@@ -9,7 +9,8 @@
 // ones around it (a parent's auto-layout its children's sizing), so those that another op still has to change are checked
 // and expected with it.
 //
-// Live only for a run that has a card; every call is nothing otherwise. No dependencies: the ops import it.
+// Live only for a run that has a card; every call is nothing otherwise, but for what around.ts reads in the same turns
+// (watchSides). No dependencies: the ops import it.
 
 /** What a layer, variable or style holds under the fields a write sets, by field ("fills", "characters", "size"…). */
 export type Reading = Readonly<Record<string, string>>;
@@ -130,13 +131,18 @@ export function startOp(op: number, checked = false): void {
   current = op;
   if (!checked) checkAll((held || []).filter((e) => e.op === op && !e.ids));
 }
+/** What the running op moves beside what it sets (around.ts), read again in the same turns as what the card showed. */
+export interface Sides { left(on: object): void; back(on: object, moved: readonly string[]): void }
+let sides: Sides | null = null;
+export function watchSides(s: Sides | null): void { sides = s; }
 /** Right before the running op changes `on`, nothing awaited in between. */
 export function stillAsShown(on: object): void { checkAll(around(on)); }
 /** Right after the running op changed `on`, nothing awaited in between: what is there is its own. */
-export function asLeft(on: object): void { for (const e of around(on)) expectNow(e); }
+export function asLeft(on: object): void { if (sides) sides.left(on); for (const e of around(on)) expectNow(e); }
 /** Back from an await that itself sets the fields `moved` of `on` (none: a font load): whatever else changed since
  *  asLeft is the designer's. */
 export function backFrom(on: object, moved: readonly string[] = []): void {
+  if (sides) sides.back(on, moved);
   // A layer that goes is read layer by layer: the await's own fields are then under `on`'s id. Only what is on, above or
   // below `on` may have moved with them: the same field of another layer is the designer's.
   const fields = moved.length ? moved.concat(idOf(on)) : moved;

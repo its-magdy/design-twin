@@ -1160,7 +1160,12 @@ names each offending field by path, so a client without the skill can still corr
 **A batch is checked whole, and put back on failure as far as it can be.** Every op is checked before the first one runs (names, nodes, fonts, the fields each
 node has), and a batch with any problem is refused whole, every problem listed. Then each op keeps what it replaces:
 if one fails partway, everything the batch already did is put back — values restored, nodes it created removed, moved
-nodes returned to their parent and place — and listed as `restored`. Not all of it always comes back: once the
+nodes returned to their parent and place — and listed as `restored`. The layers it moved around those are put back too: a
+text that grew from the edge it is aligned on, layers a resized frame moved by their constraints, a group whose last
+layer was moved out (a hidden stand-in holds it open until the batch lands). What Figma gives a plugin no way to put back
+is named in the error after the op that failed: OpenType features on a part of a text, the opacity of a part's
+variable colour, locked proportions other than the layer's size, a change made by hand inside an instance that Figma
+dropped with a property's new value and does not take again, and any place or size Figma refuses. Not all of it always comes back: once the
 designer turns "Allow edits" off the plugin changes nothing more, not even to undo its own work (so putting back can
 also stop partway), a value that cannot be restored is named in the error, and a library item imported for the batch
 stays. Deletes run last, once everything else has landed, because a deleted node cannot be brought back. They are all

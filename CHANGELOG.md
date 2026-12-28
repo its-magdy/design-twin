@@ -65,6 +65,13 @@ list of merged PRs.
   overrides of its own keeps them there; that part needs a browser with `@scope` (Chrome 118, Safari 17.4, Firefox 146),
   and an older one shows such an alias as before. When two collections share a default mode's name, a warning says which
   attribute goes back to it. Run `tokens` again to get the fix.
+- A `figma_write` batch that fails now leaves the design as it was before it, also around what it changed. A resized text
+  could come back higher, lower or to the side. So could layers held to the edges of a frame that was made small, or
+  an absolutely placed layer that was put in the auto-layout's flow. A text also stayed cut off or lost the variable of
+  its words or visibility, its name stopped following its words, an auto-layout grid lost its rows and columns, a group
+  was gone after its last layer was moved out, and changes made by hand inside an instance were lost when its variant was
+  switched. A preview that is put back does the same. What Figma lets no plugin put back (for example OpenType features
+  on a part of a text) is now named in the error. Update the Figma plugin.
 - In `tokens.css` and `theme.css`, a section in a brand mode that does not override a variable no longer keeps the
   override of a brand section around it. It has the value it inherits from the parent collection, in the mode that
   collection is in there. When the parent has modes too, this needs a browser with `@scope`, and an older one shows the

@@ -29,10 +29,10 @@
 // (so the write refuses it itself); remove() takes the node and all of its children; under documentAccess
 // "dynamic-page" a page must be loaded (loadAsync) before a node is appended to it.
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
-import { createdThisSession, layersTaken } from "./session";
+import { createdThisSession, layersTaken, markCreated } from "./session";
 import { changesBefore, leavesLayout } from "./patch";
 import { newRestorePass, type Change, type OpProblem } from "./write-batch";
-import { addPlace, addSize, coordTo, keptSentence, sizeTo, sizingField, sizingTo, watch } from "./kept";
+import { addPlace, addSize, addField, coordTo, fieldTo, inFlow, keptSentence, resizeTo, same, sizeTo, sizingField, sizingTo, watch } from "./kept";
 import { goneFrom, inDocument, nodeById, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 import { intoLocked, lockedAround } from "./locks";
@@ -334,6 +334,24 @@ export async function structureImpact(ops: readonly WriteOp[]): Promise<Array<{ 
   return out;
 }
 
+/** What a layer keeps of its place in an auto-layout, and its constraints: another parent can change them. */
+const PLACE_PROPS = ["layoutPositioning", "layoutGrow", "layoutAlign", "constraints"] as const;
+/** Figma removes a group with its last layer, and nothing brings one back: so a hidden stand-in holds `from` open once
+ *  `node` leaves it, until the batch has landed (the group then goes, as it does by hand) or the layer is back. */
+function standIn(from: BaseNode & ChildrenMixin, node: SceneNode): FrameNode | null {
+  if ((from.type !== "GROUP" && from.type !== "BOOLEAN_OPERATION") || from.children.length !== 1) return null;
+  const s = figma.createFrame();
+  markCreated(s);
+  s.name = "Held open by Design Twin";
+  s.visible = false;
+  s.fills = [];
+  try { from.appendChild(s); } catch (e) { s.remove(); throw e; }
+  s.resize(Math.max(node.width, 0.01), Math.max(node.height, 0.01));
+  s.x = node.x;
+  s.y = node.y;
+  return s;
+}
+
 /** Move a resolved node, keeping where it was. */
 export function applyMove(t: MoveTarget): Change {
   const { node, parent } = t;
@@ -361,8 +379,14 @@ export function applyMove(t: MoveTarget): Change {
   } });
   addSize(w, node);
   addPlace(w, node);
-  if (t.index === undefined) parent.appendChild(node);
-  else parent.insertChild(t.index, node);
+  const props = PLACE_PROPS.filter((k) => k in node);
+  for (const k of props) addField(w, node, k, "place");
+  const held = parent.id !== from.id ? standIn(from, node) : null;
+  const letGo = (): void => { if (held && !held.removed) held.remove(); };
+  try {
+    if (t.index === undefined) parent.appendChild(node);
+    else parent.insertChild(t.index, node);
+  } catch (e) { letGo(); throw e; }
   const put = parent.children.indexOf(node);
   left = { beside: new Set<BaseNode>(parent.children), before: new Set<BaseNode>(parent.children.slice(0, put)) };
   w.settle();
@@ -372,14 +396,17 @@ export function applyMove(t: MoveTarget): Change {
     kind: "moved node",
     what: "the move of " + label(node),
     on: node,
+    ...(held ? { landed: letGo, aside: () => (held.removed ? null : "the group " + label(from) + " is held open by a hidden layer '" + held.name + "' (" + held.id + "): delete it, and the empty group goes with it") } : {}),
     restore(_allowed, ours, pass = newRestorePass()) {
       made = ours;
       // Moved somewhere else by the designer since: it stays there, with its size and position.
-      w.decide(pass, [["place", "width"], ["place", "height"], ["place", "x"], ["place", "y"]]);
+      w.decide(pass, [["place", "width"], ["place", "height"], ["place", "x"], ["place", "y"], ...props.map((k) => ["place", k] as const)]);
       if (!w.kept("place")) {
         from.insertChild(Math.min(at, from.children.length - (node.parent && node.parent.id === from.id ? 1 : 0)), node);
-        const to = sizeTo(w, node);
-        if ((node.width !== to.width || node.height !== to.height) && "resize" in node) node.resize(to.width, to.height);
+        letGo();
+        const back = (k: string): void => { const v = fieldTo(w, k); if (!same(Reflect.get(node, k), v)) Reflect.set(node, k, v); };
+        for (const k of props) if (k === "constraints" || k === "layoutPositioning") back(k);
+        resizeTo(node, sizeTo(w, node));
         const inFlex = !!node.parent && "layoutMode" in node.parent && node.parent.layoutMode !== "NONE";
         const ownFlex = "layoutMode" in node && node.layoutMode !== "NONE";
         const fits = (m: string): boolean => (m === "FILL" ? inFlex : m === "HUG" ? ownFlex || node.type === "TEXT" : inFlex || ownFlex);
@@ -387,10 +414,11 @@ export function applyMove(t: MoveTarget): Change {
           const mode = sizingTo(w, k), f = sizingField(k);
           if (typeof mode === "string" && Reflect.get(node, f) !== mode && fits(mode)) Reflect.set(node, f, mode);
         }
+        for (const k of props) if (inFlex && k !== "constraints" && k !== "layoutPositioning") back(k);
         const x = coordTo(w, "x"), y = coordTo(w, "y");
-        if (node.x !== x) node.x = x;
-        if (node.y !== y) node.y = y;
-      }
+        if (!inFlow(node) && node.x !== x) node.x = x;
+        if (!inFlow(node) && node.y !== y) node.y = y;
+      } else letGo();
       const parts = w.finish(pass);
       return parts.length ? keptSentence(label(node), parts) : undefined;
     },

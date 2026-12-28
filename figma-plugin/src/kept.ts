@@ -203,6 +203,16 @@ export function sizeTo(w: Watch, n: SceneNode): { width: number; height: number 
   };
   return { width: of("width"), height: of("height") };
 }
+/** Give `n` the size `to`. A resize fixes both sides and a text's box: how a side it did not change is decided, and the
+ *  text's resizing, are as they were after it. */
+export function resizeTo(n: SceneNode, to: { width: number; height: number }): void {
+  if ((n.width === to.width && n.height === to.height) || !("resize" in n)) return;
+  const auto = n.type === "TEXT" ? n.textAutoResize : null;
+  const sides = (["width", "height"] as const).filter((k) => n[k] === to[k]).map((k) => [sizingField(k), getF(n, sizingField(k))] as const);
+  n.resize(to.width, to.height);
+  if (n.type === "TEXT" && auto !== null && n.textAutoResize !== auto) n.textAutoResize = auto;
+  for (const [k, v] of sides) if ((v === "FILL" || v === "HUG") && getF(n, k) !== v) Reflect.set(n, k, v);
+}
 /** The sizing mode `w` puts the axis `k` back to (undefined: the node has none). */
 export const sizingTo = (w: Watch, k: AxisKey): unknown => (w.to(k) as Axis).sizing;
 export const sizingField = (k: AxisKey): "layoutSizingHorizontal" | "layoutSizingVertical" => SIZING_OF[k];
