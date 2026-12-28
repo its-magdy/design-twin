@@ -18,7 +18,8 @@ import { portHolder } from "../bridge/src/port-probe.ts";
 import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
 
 export const posix = process.platform !== "win32";
-export const TOKEN = "bridge-sessions-test-token";
+// Its own for each process: on Windows the token names the pipe, and a suite's parts run at the same time (parts.ts).
+export const TOKEN = `bridge-sessions-test-token-${process.pid}`;
 export const BASE = fs.mkdtempSync(path.join(posix ? "/tmp" : os.tmpdir(), "dt-bs-")); // short: a socket path has a limit
 export const setTmp = (dir: string): void => { fs.mkdirSync(dir, { recursive: true }); for (const k of ["TMPDIR", "TEMP", "TMP"]) process.env[k] = dir; };
 setTmp(path.join(BASE, "t"));
@@ -28,9 +29,17 @@ process.env.DESIGNTWIN_CONFIG_DIR = path.join(BASE, "config");
 process.env.FIGMA_BRIDGE_TOKEN = TOKEN;
 process.env.DT_TEST_PEERS = "1";
 
-export const freePort = (): Promise<number> => new Promise((r) => {
-  const s = net.createServer().listen(0, "127.0.0.1", () => { const a = s.address(); s.close(() => r(typeof a === "object" && a ? a.port : 0)); });
-});
+// Outside the range the system picks ports from for itself: there, any connection made between this look and the bind
+// can take the port. Each process starts at a hundred of its own.
+const FROM = 20_000, PORTS = 12_000;
+let nextPort = (process.pid * 100) % PORTS;
+/** A port nothing listens on, not given out before by this process. */
+export async function freePort(): Promise<number> {
+  for (;;) {
+    const port = FROM + (nextPort++ % PORTS);
+    if (await new Promise<boolean>((r) => { const s = net.createServer().on("error", () => r(false)).listen(port, "127.0.0.1", () => s.close(() => r(true))); })) return port;
+  }
+}
 let real = new Map<number, number>();
 export const at = (port: number): number => real.get(port) ?? 0;
 export const all: Holder[] = [];
@@ -48,12 +57,14 @@ export async function fresh(): Promise<void> {
   real = new Map([[8787, await freePort()], [8788, await freePort()], [8789, await freePort()]]);
 }
 
-export interface Proc { h: Holder; logs: string[]; route: Route }
+/** `sees`: how often it has had an answer from the bridge on `port` with `file` on it, whoever in it asked. */
+export interface Proc { h: Holder; logs: string[]; route: Route; sees(port: number, file: string): number }
 /** The ports whose bridge takes connections and answers nothing, as a stopped or very busy process does. */
 export const frozen = new Set<number>();
-/** One "process": a holder with the real factory and socket. `socketMs`: how long after its port its socket comes up. */
-export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; settings?: Partial<BridgeSettings>; settleMs?: number; shareWaitMs?: number; firstConnId?: number } = {}): Proc {
+/** One "process": a holder with the real factory and socket. `socketMs`: how long after its port its socket comes up; `socketAfter`: what that waits for. */
+export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; socketAfter?: Promise<unknown>; settings?: Partial<BridgeSettings>; settleMs?: number; shareWaitMs?: number; firstConnId?: number } = {}): Proc {
   const logs: string[] = [];
+  const answers: string[] = [];
   const base = settingsAt(port);
   const h = bridgeHolder(lifetime, {
     settings: { ...base, peers: [8787, 8788, 8789].filter((p) => p !== port), ...o.settings },
@@ -64,10 +75,14 @@ export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; se
       const silent = async (): Promise<never> => { await sleep(20); throw new SilentHolderError("the test socket", 20); };
       return {
         ...d,
-        status: (ms) => (still() ? silent() : d.status(ms)),
+        async status(ms) {
+          const st = await (still() ? silent() : d.status(ms));
+          for (const c of st?.clients ?? []) answers.push(`${s.port} ${c.file}`);
+          return st;
+        },
         connect: async () => (still() ? null : d.connect()),
         listening: async () => (still() ? "yes" : d.listening()),
-        async serve(b, so) { await sleep(o.socketMs ?? 0); return d.serve(b, { ...so, signals: false }); },
+        async serve(b, so) { await sleep(o.socketMs ?? 0); await o.socketAfter; return d.serve(b, { ...so, signals: false }); },
       };
     },
     portHolder: (p, ms) => portHolder(at(p), ms),
@@ -77,7 +92,7 @@ export function proc(lifetime: Lifetime, port = 8787, o: { socketMs?: number; se
   all.push(h);
   const oneShot = lifetime === "one-shot";
   let up: ReturnType<Holder["upstream"]> | null = null;
-  return { h, logs, route: createRoute(() => (oneShot ? (up ??= h.upstream()) : h.upstream()), { connectWaitMs: oneShot ? 8000 : 0, oneShot, namedWaitMs: 4000 }) };
+  return { h, logs, sees: (on, file) => answers.filter((x) => x === `${on} ${file}`).length, route: createRoute(() => (oneShot ? (up ??= h.upstream()) : h.upstream()), { connectWaitMs: oneShot ? 8000 : 0, oneShot, namedWaitMs: 4000 }) };
 }
 export function open(port: number, file: string, o: { on?: Handlers; token?: string; redialMs?: number; key?: string } = {}): FakePlugin {
   const p = fakePlugin(at(port), {
@@ -93,7 +108,8 @@ export const errOf = async (p: Promise<unknown>): Promise<string> => { try { awa
 export const fileOf = (p: Proc, target?: string): Promise<string | null> => p.route.request("ping", {}, target === undefined ? {} : { target }).then((r) => r.reply.file, (e: unknown) => String(e));
 export const files = async (p: Proc): Promise<string> => (await p.route.listClients()).map((r) => r.file).sort().join(",");
 export const until = async (fn: () => boolean, ms = 5000): Promise<boolean> => { for (const t0 = performance.now(); performance.now() - t0 < ms; await sleep(10)) if (fn()) return true; return fn(); };
-/** Its socket is up: other processes can share its bridge. */
+/** Its socket is up: other processes can find its bridge. A holder answers upstream() once it has the port, and its socket
+ *  comes up after that, so a case where another process is to find the bridge waits for this first. */
 export const shared = (p: Proc): Promise<boolean> => until(() => { const h = p.h.held(); return h.kind === "own" && h.sock !== null; });
 
 /** An open plugin window that looks for a bridge as the real one does: one port of the three each `everyMs`, until one

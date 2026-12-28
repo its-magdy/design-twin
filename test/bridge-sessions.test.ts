@@ -2,7 +2,7 @@
 // two bridges on two ports, an older one beside a newer one, one that ends under a request. The guarantee checked: every
 // open file is reachable from every session, no command fails because another one is running, and nothing goes to a file
 // nobody named (#489, #314).
-//   bun test/bridge-sessions.test.ts
+//   bun test/bridge-sessions.test.ts            (its parts run at the same time; `… ending` runs one: parts.ts)
 // The rig is bridge-procs.ts: real bridges, sockets and handshakes, each "process" a bridge holder, off the real ports.
 // The last part drives real dtwin and MCP processes, whose bridges bind free ports. Which file a request reaches when
 // bridges are lost or silent is bridge-files.test.ts's.
@@ -10,20 +10,21 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { check, report } from "./assert.ts";
-import { at, BASE, errOf, fileOf, files, fresh, open, plugins, posix, proc, servers, setTmp, TOKEN, until } from "./bridge-procs.ts";
+import { check } from "./assert.ts";
+import { at, BASE, errOf, fileOf, files, fresh, open, plugins, posix, proc, servers, setTmp, shared, TOKEN, until } from "./bridge-procs.ts";
 import { bridgeEnv, dtwin, DTWIN, startChild, startMcp } from "./children.ts";
 import { HANG, fakePlugin, type FakePlugin } from "./fake-plugin.ts";
 import { malformed } from "./fixtures.ts";
+import { part, runParts } from "./parts.ts";
 import { settingsAt } from "./bridge-settings.ts";
 import { daemonSide } from "../bridge/src/bridge-holder.ts";
 import type { WriteReply } from "../bridge/src/commands.ts";
 import * as daemon from "../bridge/src/daemon.ts";
-import { SETTLE_MS } from "../bridge/src/timeouts.ts";
 import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
 
-// The suite reports its own failures; nothing awaits the IIFE.
-void (async () => {
+const wrote = malformed<WriteReply>({ applied: 1 });
+
+part("starting", async () => {
   console.log("\nstarted at the same moment, on one port:");
   for (const first of ["one-shot", "session", "serve"] as const) for (const second of ["one-shot", "session"] as const) {
     await fresh();
@@ -69,9 +70,9 @@ void (async () => {
       const err = await errOf(proc(l).h.upstream());
       check(`${l}: refused at once, naming what to do`, performance.now() - t0 < 1500 && /port 8787 is already in use by another program/.test(err) && /FIGMA_BRIDGE_PORT to 8788 or 8789/.test(err));
     }
-    const b = proc("session", 8788);
+    const b = proc("session", 8788, { settleMs: 0 });
     await b.h.upstream();
-    await until(() => { const h = b.h.held(); return h.kind === "own" && h.sock !== null; });
+    await shared(b);
     const early = proc("one-shot");
     const kind = await early.h.upstream().then((u) => u.kind, (e: unknown) => String(e));
     check(`…but with a bridge up on another port a command uses that one, before any file is on it (got ${kind})`, kind === "daemon");
@@ -90,16 +91,18 @@ void (async () => {
     check("a program that answers nothing: refused once the short wait is over", performance.now() - t0 < 3000 && /port 8787 is already in use/.test(err));
     mute.close();
   }
+});
 
+part("two ports", async () => {
   console.log("\ntwo bridges on two ports (#314):");
   {
     await fresh();
     const a = proc("session", 8787, { settleMs: 300 }), b = proc("session", 8788, { settleMs: 300 });
     await a.h.upstream();
     await b.h.upstream();
+    await shared(a); await shared(b);
     const alpha = open(8787, "Alpha"), beta = open(8788, "Beta");
     await alpha.opened; await beta.opened;
-    await sleep(350);
     for (const [name, p] of [["the first", a], ["the second", b], ["a command", proc("one-shot", 8789, { settleMs: 300 })]] as const) {
       const err = await errOf(p.route.request("ping", {}));
       check(`${name}: a request that names no file is refused and lists both`, /2 Figma files are connected/.test(err) && /"Alpha"/.test(err) && /"Beta"/.test(err));
@@ -118,14 +121,14 @@ void (async () => {
   {
     // One of two bridges is killed: its file redials, and until it can have landed it must not be passed over.
     await fresh();
-    const a = proc("session"), b = proc("session", 8788);
+    // settleMs 0: both have been connected for longer than a settle.
+    const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8788, { settleMs: 0 });
     await a.h.upstream(); await b.h.upstream();
+    await shared(b);
     await open(8787, "Alpha").opened;
     const beta = open(8788, "Beta");
     await beta.opened;
-    await sleep(SETTLE_MS + 100);
     check("(both are seen)", /2 Figma files/.test(await errOf(a.route.request("ping", {}))));
-    await until(() => false, 2200); // the holder's own look at the other ports
     b.h.release();
     beta.stop();
     await until(() => b.h.held().kind === "none");
@@ -134,6 +137,10 @@ void (async () => {
     await open(8787, "Beta").opened;
     check("a bridge that ends: a request waits for its file to come over instead of taking the one that is here", /2 Figma files/.test(await asked));
   }
+});
+
+part("joining", async () => {
+  console.log("\na command and the bridge on another port:");
   {
     // The file lands on the other bridge while a command waits on its own.
     await fresh();
@@ -147,47 +154,63 @@ void (async () => {
   }
   {
     await fresh();
-    const b = proc("session", 8788);
+    const b = proc("session", 8788, { settleMs: 0 });
     await b.h.upstream();
+    await shared(b);
     await open(8788, "Beta").opened;
     const c = proc("one-shot");
     check("a command joins the bridge that has the files, whatever its own port, and opens none", await fileOf(c) === "Beta" && c.h.held().kind === "daemon");
     const other = proc("session", 8789, { settings: { token: { ok: true, resolved: { token: "another-token", source: "env", path: null, created: false } } } });
     check("…but not one that lets another token in: its own files could not connect there", (await other.h.upstream()).kind === "own");
   }
+  {
+    // A plugin can be on a bridge whose socket is not up yet: a command cannot find that one, and opens its own.
+    await fresh();
+    let up: () => void = () => {};
+    const b = proc("session", 8788, { socketAfter: new Promise<void>((r) => { up = r; }), settleMs: 0 });
+    await b.h.upstream();
+    await open(8788, "Beta").opened;
+    const c = proc("one-shot");
+    const asked = fileOf(c);
+    check("a command that starts before that bridge can be found opens one of its own…", await until(() => c.h.held().kind === "own"));
+    up();
+    check("…and still reaches the file there", await asked === "Beta" && c.h.held().kind === "own");
+  }
+});
 
+part("ending", async () => {
   console.log("\na bridge that ends while others use it:");
   {
     await fresh();
     const a = proc("session"), b = proc("session"), c = proc("one-shot");
     await a.h.upstream();
-    await until(() => { const h = a.h.held(); return h.kind === "own" && h.sock !== null; });
+    await shared(a);
     await b.h.upstream();
     await c.route.connect();
     a.h.release();
-    setTimeout(() => { void open(8787, "Alpha"); }, 900);
+    setTimeout(() => { void open(8787, "Alpha", { redialMs: 50 }); }, 900);
     check("the next call takes over, and waits for a file that is a redial behind", await fileOf(b) === "Alpha");
     check("a command that had found it goes on with the next one", await fileOf(c) === "Alpha");
   }
   {
     await fresh();
-    const a = proc("one-shot"), b = proc("session");
+    const a = proc("one-shot", 8787, { settleMs: 0 }), b = proc("session", 8787, { settleMs: 0 });
     await a.h.upstream();
-    await until(() => { const h = a.h.held(); return h.kind === "own" && h.sock !== null; });
+    await shared(a);
     let hang = true;
     const p = open(8787, "Alpha", { redialMs: 50, on: { ping: () => (hang ? HANG : { pong: true, page: "Home", file: "Alpha" }) } });
+    await p.opened; // a session does not wait for a first file
     const asked = fileOf(b);
     check("(a second session reads through a command's bridge)", await until(() => p.commands("ping").length === 1));
     hang = false;
     a.h.release();
     check("the command ends: the other session's read is asked again, and answered", await asked === "Alpha" && b.h.held().kind === "own");
   }
-  const wrote = malformed<WriteReply>({ applied: 1 });
   {
     await fresh();
-    const a = proc("one-shot"), b = proc("session");
+    const a = proc("one-shot", 8787, { settleMs: 0 }), b = proc("session");
     await a.h.upstream();
-    await until(() => { const h = a.h.held(); return h.kind === "own" && h.sock !== null; });
+    await shared(a);
     let land: () => void = () => {};
     const p = open(8787, "Alpha", { on: { write: () => new Promise((r) => { land = () => r(wrote); }) } });
     await p.opened;
@@ -205,9 +228,9 @@ void (async () => {
   }
   {
     await fresh();
-    const a = proc("session"), b = proc("session");
+    const a = proc("session", 8787, { settleMs: 0 }), b = proc("session");
     await a.h.upstream();
-    await until(() => { const h = a.h.held(); return h.kind === "own" && h.sock !== null; });
+    await shared(a);
     const p = open(8787, "Alpha", { redialMs: 50, on: { write: () => HANG } });
     await p.opened;
     const asked = errOf(b.route.request("write", malformed({ ops: [] })));
@@ -222,13 +245,13 @@ void (async () => {
     await fresh();
     const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8788, { settleMs: 0 });
     await a.h.upstream(); await b.h.upstream();
-    await until(() => { const h = b.h.held(); return h.kind === "own" && h.sock !== null; });
+    await shared(b);
     await a.route.listClients();
     b.h.clientLeft("stdin closed");
     check("a listing from the other bridge does not keep a session's bridge up after its client left", b.h.held().kind === "none");
     const c = proc("one-shot", 8789);
     await c.h.upstream();
-    await until(() => { const h = c.h.held(); return h.kind === "own" && h.sock !== null; });
+    await shared(c);
     check("`dtwin stop` does not end a command that is running", /a dtwin command is using the bridge/.test(await errOf(daemonSide(settingsAt(8789)).stop())) && c.h.held().kind === "own");
   }
 
@@ -240,9 +263,9 @@ void (async () => {
     const config = process.env.DESIGNTWIN_CONFIG_DIR ?? "";
     fs.mkdirSync(config, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(config, "bridge-token"), TOKEN + "\n", { mode: 0o600 });
-    const a = proc("session");
+    const a = proc("session", 8787, { settleMs: 0 });
     await a.h.upstream();
-    await until(() => { const h = a.h.held(); return h.kind === "own" && h.sock !== null; });
+    await shared(a);
     await open(8787, "Alpha").opened;
     setTmp(path.join(BASE, "u"));
     const b = proc("one-shot");
@@ -257,7 +280,9 @@ void (async () => {
     process.env.FIGMA_BRIDGE_TOKEN = TOKEN;
     setTmp(path.join(BASE, "t"));
   }
+});
 
+part("processes", async () => {
   console.log("\nreal processes:");
   {
     await fresh();
@@ -290,8 +315,9 @@ void (async () => {
     second.kill();
     await Promise.all([again.done, second.done]);
   }
+});
 
+runParts(import.meta.path, async () => {
   await fresh();
   fs.rmSync(BASE, { recursive: true, force: true });
-  report();
-})();
+});

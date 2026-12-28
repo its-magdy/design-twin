@@ -1,16 +1,18 @@
 // The file a request reaches when the bridges change under it: one ends, stops answering, uses another token, is older.
 // The guarantee: a request goes to the file it was meant for, or is refused with what to do. Never a guess.
-//   bun test/bridge-files.test.ts            (DT_FUZZ_SEED=<n> repeats the random part's run)
+//   bun test/bridge-files.test.ts            (its parts run at the same time; `… silent` runs one: parts.ts)
+//   DT_FUZZ_SEED=<n> bun test/bridge-files.test.ts random-1      repeats a random run
 // The rig is bridge-procs.ts: real bridges, sockets and handshakes, off the real ports.
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { check, report } from "./assert.ts";
+import { check } from "./assert.ts";
 import { at, BASE, errOf, fileOf, files, fresh, frozen, freePort, open, plugins, posix, proc, shared, TOKEN, until, win, type Proc } from "./bridge-procs.ts";
 import { bridgeEnv, DTWIN, dtwin, startChild } from "./children.ts";
 import { HANG, fakePlugin, type FakePlugin } from "./fake-plugin.ts";
 import { clientRow, malformed } from "./fixtures.ts";
 import { fakeClock } from "./fake-clock.ts";
+import { part, runParts } from "./parts.ts";
 import { settingsAt, tokenOf } from "./bridge-settings.ts";
 import { bridgeObserver } from "../bridge/src/bridge-observer.ts";
 import { oldPluginNote } from "../bridge/src/hints.ts";
@@ -24,6 +26,8 @@ import { LOST_FILE_MS, SETTLE_MS } from "../bridge/src/timeouts.ts";
 import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
 
 const wrote = malformed<WriteReply>({ ok: true, applied: [], failed: [] });
+/** How long each of the three random runs goes on. */
+const RANDOM_MS = 12_000;
 /** A file whose writes are noted in `landed`. */
 let landed: string[] = [];
 const file = (port: number, name: string, o: Parameters<typeof open>[2] = {}): FakePlugin => open(port, name, { ...o, on: { write: () => { landed.push(name); return wrote; }, ...o.on } });
@@ -44,17 +48,19 @@ async function pair(firstConnId?: number): Promise<{ a: Proc; b: Proc; alpha: Fa
   return { a, b, alpha, beta };
 }
 
-// The suite reports its own failures; nothing awaits the IIFE.
-void (async () => {
+part("ids", async () => {
   console.log("\na connection id, after its bridge has ended:");
   {
     const { a, b } = await pair();
     const alpha = await idOf(b, "Alpha");
     a.h.release();
+    const asked = write(b, alpha);
     // Beta is the first to come back: with ids that start again, it would have Alpha's.
-    setTimeout(() => { void file(8787, "Beta"); }, 200);
-    setTimeout(() => { void file(8787, "Alpha"); }, 500);
-    const err = await write(b, alpha);
+    await until(() => b.h.held().kind === "own");
+    await file(8787, "Beta").opened;
+    await sleep(300);
+    void file(8787, "Alpha");
+    const err = await asked;
     check(`a change for Alpha's id reaches Alpha on the next bridge (landed on ${landed.join()}; ${err})`, err === "" && landed.join() === "Alpha");
     check("…and so does a later call with that id", await fileOf(b, alpha) === "Alpha");
   }
@@ -70,7 +76,7 @@ void (async () => {
     hang = false;
     alpha.stop();
     a.h.release();
-    setTimeout(() => { void file(8787, "Beta"); }, 100);
+    setTimeout(() => { void file(8787, "Beta", { redialMs: 50 }); }, 100);
     check("a read under way for an id is asked again on the next bridge, of the same file", await asked === "Slow");
   }
   for (const [what, firstConnId] of [["", undefined], [" (a bridge whose ids start at c1 again)", 1]] as const) {
@@ -122,6 +128,10 @@ void (async () => {
     await file(8787, "Beta").opened;
     check("once it is back, both are listed and nothing is said to be missing", await files(a) === "Alpha,Beta" && (await a.route.listing()).notes.length === 0);
   }
+});
+
+part("own look", async () => {
+  console.log("\na bridge that only the holder's own look saw:");
   {
     // Nobody asked while the other bridge was up: only the holder's own look every 2 s saw it.
     await start();
@@ -129,7 +139,7 @@ void (async () => {
     await a.h.upstream(); await b.h.upstream(); await shared(a); await shared(b);
     await file(8787, "Alpha").opened;
     await file(8788, "Beta").opened;
-    await sleep(2300);
+    check("(the holder has looked)", await until(() => a.sees(8788, "Beta") > 0, 15_000));
     // An older dtwin asks the bridge itself, with no idea of the others.
     const old = await daemonSide(settingsAt(8787)).connect();
     const ask = (): Promise<string> => errOf(old?.request({ cmd: "write", args: malformed({ ops: [] }) }) ?? Promise.reject(new Error("no bridge")));
@@ -150,10 +160,15 @@ void (async () => {
     await a.h.upstream(); await b.h.upstream(); await shared(b);
     await file(8787, "Alpha").opened;
     await file(8788, "Beta").opened;
-    await sleep(2500);
+    // Twice: the second look starts only when the first has been taken in.
+    check("(the holder has looked twice)", await until(() => a.sees(8788, "Beta") > 1, 15_000));
     b.h.release();
     check("a bridge that only the holder's own look saw counts too", /"Beta" was open/.test(await write(a)) && landed.length === 0);
   }
+});
+
+part("opened again", async () => {
+  console.log("\nwhat is remembered of a bridge that has ended:");
   {
     const clock = fakeClock();
     const m = bridgeMemory(clock);
@@ -258,6 +273,10 @@ void (async () => {
     const err = await write(c, "Alpha");
     check("a second file with the same name is still in doubt, and the message says so", landed.length === 0 && /not certain/.test(err) && /same name/.test(err) && /connId/.test(err) && await write(c, await idOf(c, "Alpha")) === "" && landed.join() === "Alpha again");
   }
+});
+
+part("idle", async () => {
+  console.log("\na file whose plugin was opened again, after an idle time:");
   {
     // A session that was idle: a second file with the name was opened after its last look, and is the one that connects.
     await start();
@@ -276,6 +295,10 @@ void (async () => {
     check("after an idle time, another file with the lost one's name does not get its change", landed.length === 0 && /not certain/.test(err) && /same name/.test(err) && /give its connId/.test(err) && /not certain/.test(bare));
     check("…its connId works at once", await write(b, await idOf(b, "Alpha")) === "" && landed.join() === "second Alpha");
   }
+});
+
+part("silent", async () => {
+  console.log("\na window that never said its file:");
   {
     await start();
     const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8787, { settleMs: 0 });
@@ -309,7 +332,11 @@ void (async () => {
     frozen.delete(8788);
     check("it is used again as soon as it answers", await files(a) === "Alpha,Beta" && await write(a, "Beta") === "" && landed.join() === "Alpha,Beta");
   }
-  if (posix) {
+});
+
+if (posix) part("stopped", async () => {
+  console.log("\na process that is stopped:");
+  {
     // The same with a real process that is stopped.
     await start();
     const a = proc("session", 8787, { settleMs: 0 });
@@ -329,12 +356,15 @@ void (async () => {
     const t0 = performance.now();
     check("…and so is the next, without the long wait", /not answering/.test(await write(a)) && landed.length === 0 && performance.now() - t0 < 5000);
     s.kill("SIGCONT");
-    await sleep(300);
-    check("it goes on: its file is there again", await files(a) === "Alpha,Beta" && /2 Figma files/.test(await write(a)));
+    let back = "";
+    for (const t0 = performance.now(); back !== "Alpha,Beta" && performance.now() - t0 < 10_000; await sleep(50)) back = await files(a);
+    check("it goes on: its file is there again", back === "Alpha,Beta" && /2 Figma files/.test(await write(a)));
     s.kill("SIGTERM");
     await s.done;
   }
+});
 
+part("token", async () => {
   console.log("\nanother token, or a bridge that cannot show which it uses:");
   {
     await start();
@@ -387,7 +417,9 @@ void (async () => {
     check("…and it is still running", (await daemonSide(settingsAt(8788)).status())?.daemon === true);
     h.shutdown();
   }
+});
 
+part("old plugin", async () => {
   console.log("\na plugin from before 0.2.0:");
   {
     await start();
@@ -408,12 +440,14 @@ void (async () => {
     await file(8788, "Alpha").opened;
     check("a current plugin has connected: nothing says it any more", !(await said(a)).includes("0.2.0") && !(await doctorSees()) && (await showToken()).stderr === "");
   }
+});
 
-  console.log("\nat random:");
+for (const run of [1, 2, 3]) part(`random-${run}`, async () => {
+  console.log(`\nat random (${run} of 3):`);
   {
     // Three windows walking the ports, sessions on all three; bridges start, end and stop answering in any order. Every
     // command says which file it is meant for (or none), and the files note what reached them.
-    const seed = Number(process.env.DT_FUZZ_SEED) || (Date.now() % 1_000_000);
+    const seed = (Number(process.env.DT_FUZZ_SEED) || (Date.now() % 1_000_000)) + (run - 1) * 1_000_003;
     let state = seed;
     const rnd = (n: number): number => { state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff; return Math.floor((state / 0x80000000) * n); };
     const pick = <T>(xs: readonly T[]): T | undefined => xs[rnd(xs.length)];
@@ -429,8 +463,9 @@ void (async () => {
     const wrong: string[] = [];
     let served = 0, refused = 0, k = 0;
     const jobs: Promise<void>[] = [];
-    const end = performance.now() + 25_000;
-    while (performance.now() < end) {
+    // Longer on a machine so busy that hardly anything was served.
+    const t0 = performance.now(), going = (): boolean => { const ms = performance.now() - t0; return ms < RANDOM_MS || (served <= 20 && ms < RANDOM_MS + 30_000); };
+    while (going()) {
       const act = rnd(20);
       if (act === 0 && live.length < 4) add();
       else if (act === 1 && live.length > 1) live.splice(rnd(live.length), 1)[0]?.p.h.release();
@@ -462,8 +497,9 @@ void (async () => {
     await Promise.race([Promise.all(jobs), sleep(60_000)]);
     check(`every change reached the file it was meant for, once, or none (seed ${seed}: ${served} served, ${refused} refused${wrong.length ? "; WRONG " + wrong.slice(0, 5).join("; ") : ""})`, wrong.length === 0 && served > 20 && refused > 0);
   }
+});
 
+runParts(import.meta.path, async () => {
   await fresh();
   fs.rmSync(BASE, { recursive: true, force: true });
-  report();
-})();
+});
