@@ -61,8 +61,8 @@ import { controlsOf, hiddenValues, withoutHidden, type Hidden } from "./probe-co
 import type { ControlRead } from "./probe-control.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough, walkCapture } from "./probe-capture.ts";
-import type { WalkRun } from "./probe-capture.ts";
-import { asLetterBox, asRun, edgeLetters, mixedTops, partsOf, asDrawnText, pathsFound, runOwner, runsByPath, spacingOf, textsByPath, sideBearings, walkCount } from "./probe-runs.ts";
+import type { InlineBox, WalkRun } from "./probe-capture.ts";
+import { asInlineBox, asLetterBox, asRun, boxesByPath, edgeLetters, mixedTops, partsOf, asDrawnText, pathsFound, runOwner, runsByPath, spacingOf, textsByPath, sideBearings, walkCount } from "./probe-runs.ts";
 import type { TextTag } from "./probe-runs.ts";
 import { revealPage } from "./reveal-page.ts";
 import type { Candidate, CollectOutput, FadeItem, FadesRead, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
@@ -397,7 +397,7 @@ export interface ProbeOptions {
 const STEP_WAIT_CAP_MS = 5_000;
 /** the most elements the walk for a capture check's runs of text keeps (as capture-page's) */
 const MAX_WALK = 5000;
-const isTextTag = (t: unknown): t is TextTag => isJsonObject(t) && typeof t.nodeId === "string" && typeof t.path === "string" && (t.run === undefined || typeof t.run === "number");
+const isTextTag = (t: unknown): t is TextTag => isJsonObject(t) && typeof t.nodeId === "string" && typeof t.path === "string" && (t.run === undefined || typeof t.run === "number") && (t.box === undefined || typeof t.box === "number");
 
 /** The visible element a step's selector names, waiting ≤ min(--timeout, 5 s): a click needs EXACTLY one (it must be
  *  unambiguous what was clicked); a waitFor is met by one or more (e.g. "the list has rows"). Returns the first's index. */
@@ -851,15 +851,23 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     // --tags: the texts that are part of what an element says, by the page map: a run of it, or all its words
     // (the page is walked as the capture walked it: with the same components left whole)
     const walked = o.tags ? await page.evaluate(walkCapture, { root: o.tags.root ?? null, maxElements: MAX_WALK, identity: !!o.tags.components, components: o.tags.components ?? [] }) : null;
-    const texted = new Map((o.tags?.texts ?? []).map((t) => [t.nodeId, t])), runOf = new Map<string, WalkRun>();
+    const texted = new Map((o.tags?.texts ?? []).map((t) => [t.nodeId, t])), runOf = new Map<string, WalkRun>(), boxOf = new Map<string, InlineBox>();
     if (texted.size) {
-      const runs = runsByPath(walked?.root ?? null);
+      const runs = runsByPath(walked?.root ?? null), boxes = boxesByPath(walked?.root ?? null);
       const there = new Set<string>(await page.evaluate(pathsFound, [...new Set([...texted.values()].map((t) => t.path))]));
       for (const x of matches) {
         const t = texted.get(x.spec.nodeId);
         if (!t || controlOf.has(x.spec.nodeId)) continue;
         const run = t.run === undefined ? undefined : runs.get(t.path)?.[t.run];
         if (!there.has(t.path)) { x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with the words of ${t.path}, which names no element on the page now — capture the page again` }; continue; }
+        if (t.box !== undefined) {
+          // (a box behind words: the inline element's, on the line it is of)
+          const b = boxes.get(t.path)?.[t.box];
+          if (!b) { x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with the box ${t.path} draws behind its words on line ${t.box + 1} of them, and it draws none there now \u2014 capture the page again` }; continue; }
+          x.m = { nodeId: t.nodeId, matchedBy: "tag", selector: t.path, selectorCount: 1, path: t.path, cand: [...pool.byTag.values()].flat().find((c) => c.path === t.path) ?? null, textOf: true };
+          boxOf.set(t.nodeId, b);
+          continue;
+        }
         if (t.run !== undefined && !run) { x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with text ${t.run + 1} of ${t.path}, which has only ${runs.get(t.path)?.length ?? 0} beside its boxes now — capture the page again` }; continue; }
         if (x.spec.type !== "TEXT" && x.spec.type !== "INSTANCE" && !run?.letter) { x.m = { nodeId: t.nodeId, why: `the capture's page map pairs it with the box of a first letter of ${t.path}, which floats in none now — capture the page again` }; continue; }
         const at = run ? runOwner(t, run) : t.path, cand = [...pool.byTag.values()].flat().find((c) => c.path === at) ?? null;
@@ -900,7 +908,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const first = group[0];
       if (!first) continue;
       const raw = await page.evaluate(measureElements, measureIn(first.spec, group.map(({ spec, m }) => item(spec, m))));
-      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0]; if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec)); else if (run && own) { const parts = partsOf(run, own); if (node.styles && !run.marker) Object.assign(node.styles, spacingOf(run, own)); runParts.push({ node, run, parts, frame: frameRectOf(spec) }); } if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
+      group.forEach(({ spec, m }, i) => { const r = raw[i]; if (!r) return; const node = shapeNode(spec, m, r, STYLE_KEYS), control = controlOf.get(spec.nodeId); if (control) asShown(node, control, frameRectOf(spec).x, spec.placeholder === true); const run = runOf.get(spec.nodeId), own = node.styles?.parts?.[0]; const box = boxOf.get(spec.nodeId); if (box) asInlineBox(node, box, frameRectOf(spec)); else if (run?.letter && spec.type !== "TEXT") asLetterBox(node, run.letter, frameRectOf(spec)); else if (run && own) { const parts = partsOf(run, own); if (node.styles && !run.marker) Object.assign(node.styles, spacingOf(run, own)); runParts.push({ node, run, parts, frame: frameRectOf(spec) }); } if (node.styles) nameEdges(node.styles, found); nodes.set(spec.nodeId, node); });
     }
 
     // (a text whose words are of several heights starts where the walk says)

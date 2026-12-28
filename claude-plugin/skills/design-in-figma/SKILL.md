@@ -147,7 +147,7 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   can carry a node's `effects`, but the capture does not map CSS shadows to them); the report counts them under `dropped`, and what was mapped to the nearest thing under `approximated`. A
   paragraph that runs on below a float lands as one text per width (a Figma text has one), in a frame of its own. So
   does one with a hanging indent. The room around padded words (`<code>`, a link) is spacing on the letters beside them; their
-  background and border are not drawn (`inline-paint`).
+  background and border are layers behind the text, one a line; a gradient, picture or shadow there is not drawn (`inline-paint`).
 - Exit 5: the page is over 500 nodes (or nests past 40 levels, or has more than 32 MB of pictures over all widths, which land as one batch) —
   capture parts of it with `--root`. Exit 4: the page did not load, `--ready` or `--root` never showed.
 

@@ -7,7 +7,7 @@
 import path from "node:path";
 import type { Browser } from "playwright";
 import { check, report } from "./assert.ts";
-import { CELL_H, CELL_W, COLUMNS, SHEET_W, TEXT_CASES, sheet } from "./fixtures/capture/text-cases.ts";
+import { CELL_H, CELL_W, COLUMNS, LONG, SHEET_W, TEXT_CASES, sheet } from "./fixtures/capture/text-cases.ts";
 import { decodePng } from "../bridge/src/png.ts";
 import type { TreeNodeSpec, TreeRunFont } from "../bridge/src/tree-spec.ts";
 import { ImageBudget, captureWidth, type WidthResult } from "../design-to-code/capture-page.ts";
@@ -20,12 +20,18 @@ function drawn(spec: TreeNodeSpec): string {
   const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "'");
   const font = (f: TreeRunFont | undefined): string => (f ? [
     f?.family && `font-family:'${f.family}'`, f?.weight && `font-weight:${/Bold/.test(f.weight) ? 700 : 400};font-style:${/Italic/.test(f.weight) ? "italic" : "normal"}`, f?.size && `font-size:${f.size}px`,
-    f?.color && `color:${f.color}`, f?.lineHeight?.value !== undefined && `line-height:${f.lineHeight.value}px`, `letter-spacing:${f?.letterSpacing?.value ?? 0}px`, f?.decoration && `text-decoration:${f.decoration === "strikethrough" ? "line-through" : f.decoration}`,
+    f?.color && `color:${f.color}`, f?.lineHeight?.value !== undefined && `line-height:${f.lineHeight.value}px`, `letter-spacing:calc(${f?.letterSpacing?.value ?? 0}px + var(--more, 0px))`, f?.decoration && `text-decoration:${f.decoration === "strikethrough" ? "line-through" : f.decoration}`,
     `text-transform:${f?.case === "upper" ? "uppercase" : f?.case === "lower" ? "lowercase" : f?.case === "title" ? "capitalize" : "none"}`,
   ].filter(Boolean).join(";") + ";" : "");
-  const draw = (n: TreeNodeSpec, inFlow: boolean): string => {
+  // `after`: the gap before it, when it is less than none (CSS has no such gap)
+  const draw = (n: TreeNodeSpec, inFlow: boolean, after = 0): string => {
     const hug = n.autoResize === "width_and_height", l = n.layout?.display === "flex" ? n.layout : undefined;
-    let s = (inFlow && !n.absolute ? `position:relative;flex:${n.grow ? "1 1 0" : "none"};` : `position:absolute;left:${n.x ?? 0}px;top:${n.y ?? 0}px;`) + (n.text !== undefined && hug ? "" : `width:${n.box?.w}px;height:${n.box?.h}px;`) + (n.opacity !== undefined ? `opacity:${n.opacity};` : "");
+    let s = (inFlow && !n.absolute ? `position:relative;flex:${n.grow ? "1 1 0;min-width:0" : "none"};${after < 0 ? `margin-left:${after}px;` : ""}` : `position:absolute;left:${n.x ?? 0}px;top:${n.y ?? 0}px;`) + (n.text !== undefined && hug ? "" : `width:${n.widthMode === "hug" ? "max-content" : `${n.box?.w}px`};height:${n.heightMode === "hug" ? "auto" : `${n.box?.h}px`};`) + (n.opacity !== undefined ? `opacity:${n.opacity};` : "");
+    const fill = n.fills?.find((f) => f.type === "solid"), k = n.strokes, r = n.radius;
+    if (n.text === undefined && fill?.type === "solid") s += `background:${fill.color};`;
+    // (Figma draws a stroke over the frame's own edge: what is in it is placed from there)
+    const line = !k ? "" : `<div style="position:absolute;inset:0;border-radius:inherit;border:0 solid ${k.colors?.[0]};border-width:${k.weights ? [k.weights.top, k.weights.right, k.weights.bottom, k.weights.left].map((v) => `${v ?? 0}px`).join(" ") : `${k.weight ?? 1}px`}"></div>`;
+    if (r !== undefined) s += `border-radius:${typeof r === "number" ? `${r}px` : [r.tl, r.tr, r.br, r.bl].map((v) => `${v ?? 0}px`).join(" ")};`;
     if (n.text !== undefined) {
       const paragraphs: Array<{ html: string; indent: number }> = [{ html: "", indent: 0 }];
       for (const r of n.runs ?? [{ text: n.text }]) r.text.split("\n").forEach((t, i) => {
@@ -35,10 +41,10 @@ function drawn(spec: TreeNodeSpec): string {
         if (last && indent && t) last.indent = indent;
         if (last && t) last.html += n.runs ? `<span style="${esc(font((r as { font?: TreeRunFont }).font))}">${esc(t)}</span>` : esc(t);
       });
-      return `<div style="${esc(`${s}${font(n.font)}white-space:${hug ? "pre" : "pre-wrap"};overflow-wrap:anywhere;text-align:${n.font?.align === "justified" ? "justify" : n.font?.align ?? "left"}`)}">${paragraphs.map((q) => `<div style="text-indent:${q.indent}px">${q.html || "<br>"}</div>`).join("")}</div>`;
+      return `<div class="text" style="${esc(`${s}${font(n.font)}white-space:${hug ? "pre" : "pre-wrap"};overflow-wrap:anywhere;text-align:${n.font?.align === "justified" ? "justify" : n.font?.align ?? "left"}`)}">${paragraphs.map((q) => `<div style="text-indent:${q.indent}px">${q.html || "<br>"}</div>`).join("")}</div>`;
     }
-    if (l) s += `display:flex;flex-direction:${l.flexDirection ?? "row"};flex-wrap:${l.flexWrap ?? "nowrap"};gap:${l.gap ?? 0}px;justify-content:${l.justifyContent ?? "flex-start"};align-items:${l.alignItems ?? "flex-start"};${Array.isArray(l.padding) ? `padding:${l.padding.map((v) => `${v}px`).join(" ")};` : ""}`;
-    return `<div style="${esc(s)}">${(n.children ?? []).map((c) => draw(c, l !== undefined)).join("")}</div>`;
+    if (l) s += `display:flex;flex-direction:${l.flexDirection ?? "row"};flex-wrap:${l.flexWrap ?? "nowrap"};gap:${l.rowGap ?? Math.max(0, l.gap ?? 0)}px ${l.columnGap ?? Math.max(0, l.gap ?? 0)}px;justify-content:${l.justifyContent ?? "flex-start"};align-items:${l.alignItems ?? "flex-start"};${Array.isArray(l.padding) ? `padding:${l.padding.map((v) => `${v}px`).join(" ")};` : ""}`;
+    return `<div style="${esc(s)}">${line}${(n.children ?? []).map((c, i) => draw(c, l !== undefined, i ? l?.gap : 0)).join("")}</div>`;
   };
   return `<!doctype html><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0}</style>${draw({ ...spec, x: 0, y: 0 }, false)}`;
 }
@@ -61,6 +67,16 @@ const LETTERS = `(() => {
   return out;
 })()`;
 
+/** In the page: every text `by` px wider at most, its longest line by that much (Figma can need a little more than the browser). */
+const WIDER = (by: number): string => `(() => {
+  const r = document.createRange();
+  for (const e of document.querySelectorAll(".text")) {
+    const lines = new Map(), walk = document.createTreeWalker(e, 4);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) for (let i = 0; i < n.length; i++) { r.setStart(n, i); r.setEnd(n, i + 1); const q = r.getClientRects()[0]; if (q) { const k = Math.round((q.top + q.bottom) / 16); lines.set(k, (lines.get(k) || 0) + 1); } }
+    e.style.setProperty("--more", ${by} / Math.max(1, ...lines.values()) + "px");
+  }
+})()`;
+
 async function run(browser: Browser): Promise<void> {
   const only = process.argv[2], cases = only === undefined ? TEXT_CASES : TEXT_CASES.filter(([n]) => n.includes(only));
   let served = "";
@@ -69,14 +85,14 @@ async function run(browser: Browser): Promise<void> {
     served = html;
     return await captureWidth(browser, SHEET_W, { url: `http://127.0.0.1:${server.port}/`, name: "t", root: null, height: 800, ready: null, timeout: 60_000, outRel: "out", budget: new ImageBudget(), map: null });
   };
-  const at = async <T>(html: string, what: string): Promise<T> => { const pg = await browser.newPage({ viewport: { width: SHEET_W, height: 800 } }); try { await pg.setContent(html); return await pg.evaluate<T>(what); } finally { await pg.close(); } };
+  const at = async <T>(html: string, what: string, by = 0): Promise<T> => { const pg = await browser.newPage({ viewport: { width: SHEET_W, height: 800 } }); try { await pg.setContent(html); if (by) await pg.evaluate(WIDER(by)); return await pg.evaluate<T>(what); } finally { await pg.close(); } };
   try {
     const html = sheet(cases), r = await capture(html), [want, have] = await Promise.all([at<Letter[]>(html, LETTERS), at<Letter[]>(drawn(r.spec), LETTERS)]);
     if (process.env.SHOW) console.log(JSON.stringify(r.spec.children, null, 1), JSON.stringify(r.stats));
     const cell = (l: Letter): number => Math.floor(l.y / CELL_H - 0.02) * COLUMNS + Math.floor(l.x / CELL_W);
     // [px a letter may be off, how many]: no character stands before a word that starts a line in an element with padding, or
     // after words that do not show: that word starts where the line does (said in the report), all after it where they do
-    const FIRST_WORD: Record<string, [number, number]> = { "mark that starts a line": [6, 11], "hidden words over a line's end": [170, 4] };
+    const FIRST_WORD: Record<string, [number, number]> = { "mark that starts a line": [6, 11], "full: code with padding": [6, 13], "padding that keeps a word off the line above": [6, 3], "padding that keeps a word off the line above, in a column": [6, 3], "hidden words over a line's end": [170, 4] };
     console.log("each text, drawn back from its spec, is the page's:");
     cases.forEach(([name], i) => {
       const mine = want.filter((l) => cell(l) === i), theirs = have.filter((l) => cell(l) === i);
@@ -95,6 +111,16 @@ async function run(browser: Browser): Promise<void> {
       const extra = theirs.filter((l) => l.ch !== "\u2022" && !/[\d.]/.test(l.ch)).length - mine.filter((l) => !/[\d.]/.test(l.ch)).length;
       check(`${name} (${off} of ${mine.length} letters off, ${moved} by more than 1.5 px, ${worst.toFixed(1)} px at most${first ? `: ${first}` : ""}; ${size} in another look; ${extra} too many)`, mine.length > 0 && off === 0 && moved <= (FIRST_WORD[name]?.[1] ?? 0) && size === 0 && extra === 0);
     });
+    // Figma can need more for a line than the browser, or a little less: each word stays on its line, and what is beside it at its place
+    for (const by of [1, -0.4]) {
+      const wide = await at<Letter[]>(drawn(r.spec), LETTERS, by), bad: string[] = [];
+      cases.forEach(([name], i) => {
+        const theirs = wide.filter((l) => cell(l) === i), slack = (FIRST_WORD[name]?.[0] ?? 0) + 3.5;
+        const off = want.filter((l) => cell(l) === i).slice(/^initial letter/.test(name) ? 1 : 0).filter((l) => !theirs.some((o) => o.ch === l.ch && Math.min(...[l.x, ...(l.xs.length > 1 ? l.xs : [])].map((x) => Math.abs(o.x - x))) + 2 * Math.abs(o.y - l.y) <= slack));
+        if (off.length) bad.push(`${name}: ${off.length} (${off.slice(0, 3).map((l) => `'${l.ch}' at ${l.x.toFixed(1)},${l.y.toFixed(1)}`).join("; ")})`);
+      });
+      check(`${by} px more a line: every line holds (${bad.join(" | ")})`, bad.length === 0);
+    }
     if (only !== undefined) return;
 
     console.log("what a spec says of them:");
@@ -112,7 +138,52 @@ async function run(browser: Browser): Promise<void> {
       check(`${name}: '${t}' as its rule says (${JSON.stringify(got ?? of(name)[0]?.runs)})`, (got !== undefined || of(name)[0]?.runs?.[0]?.text.trim() === t) && Object.entries(want).every(([k, v]) => JSON.stringify(font[k as "size"]) === JSON.stringify(v)));
     }
     const { dropped, approximated } = r.stats;
-    check(`the report counts what no spec can say, and nothing else (${JSON.stringify([dropped, approximated])})`, dropped.transform === undefined && approximated["inline-gap"]?.count === 2 && (approximated.hyphen?.count ?? 0) >= 2 && approximated["word-spacing"] === undefined && approximated["mixed-inline"] === undefined);
+    check(`the report counts what no spec can say, and nothing else (${JSON.stringify([dropped, approximated])})`, dropped.transform === undefined && approximated["inline-gap"]?.count === 5 && (approximated.hyphen?.count ?? 0) >= 2 && approximated["word-spacing"] === undefined && approximated["mixed-inline"] === undefined);
+
+    console.log("what a line needs more in Figma, by where the text is:");
+    {
+      const kids = (name: string): TreeNodeSpec[] => { const i = cases.findIndex(([n]) => n === name); return r.spec.children?.find((c) => c.x === 20 + (i % COLUMNS) * CELL_W && c.y === 20 + Math.floor(i / COLUMNS) * CELL_H)?.children ?? []; };
+      const all = (n: TreeNodeSpec): TreeNodeSpec[] => [n, ...(n.children ?? []).flatMap(all)], spares = (name: string): number => kids(name).flatMap(all).filter((n) => n.name === "spare").length;
+      const items = kids("full: a wrapping row")[0]?.children ?? [];
+      check(`a wrapping row that is full: each item as wide as on the page, its text hugging in it (${JSON.stringify(items.map((n) => [n.box?.w, n.children?.[0]?.autoResize]))})`, items.length === 4 && items.every((n) => n.text === undefined && n.children?.[0]?.autoResize === "width_and_height"));
+      for (const [name, n] of [["full: in a column", 1], ["full: in a column, centred", 2], ["full: in a column, at the right", 1], ["full: grows in a row", 1], ["full: a paragraph", 0], ["full: in a growing column", 0]] as const) check(`${name}: ${n} empty layers beside it (${spares(name)})`, spares(name) === n);
+      const p = kids("full: in a column")[0]?.children?.[0];
+      check(`a paragraph that fills its column still fills it, and is one text that wraps (${JSON.stringify([p?.alignSelf, p?.heightMode, p?.children?.[0]?.grow])})`, p?.alignSelf === "stretch" && p.heightMode === "hug" && p.children?.[0]?.grow === 1 && p.children[0].autoResize === "height");
+      const beside = (await capture(`<!doctype html><meta charset="utf-8"><style>*{margin:0}body{font:16px/20px Arial}</style><div style="display:flex;gap:8px;width:min-content"><p>Words so incomprehensible</p><div style="flex:none;width:20px;height:90px;background:#eee"></div></div>`)).spec, tall = all(beside).find((n) => n.name === "p");
+      check(`one that is as high as what is beside it keeps that height (${JSON.stringify([tall?.box, tall?.heightMode, tall?.alignSelf])})`, tall?.box?.h === 90 && tall.heightMode === undefined && tall.alignSelf === "stretch");
+      // no layer more where there is room
+      const loose = await capture(`<!doctype html><meta charset="utf-8"><style>*{margin:0}body{font:16px/20px Arial}</style><div style="display:flex;flex-wrap:wrap;gap:8px;width:400px"><span>First</span><span>Second one</span></div><div style="display:flex;gap:8px;width:400px"><b>Label</b><p style="flex:1">${LONG} and on</p></div><div style="display:flex;flex-direction:column;width:300px"><p>${LONG}</p></div>`);
+      const extra = all(loose.spec).filter((n) => n.name === "spare" || n.name === "span" || n.name === "b" || n.name === "p");
+      check(`text with room gets no layer more (${JSON.stringify(extra.map((n) => n.name))})`, extra.length === 0 && all(loose.spec).filter((n) => n.text !== undefined).length === 5);
+    }
+
+    const all = (n: TreeNodeSpec): TreeNodeSpec[] => [n, ...(n.children ?? []).flatMap(all)];
+    console.log("what inline elements draw behind their words is drawn, a box a line:");
+    {
+      const css = "body{margin:20px;font:16px/24px Arial;color:#18181b}p{margin:0 0 12px;width:240px}code{font:14px/20px 'Courier New';background:#dbeafe;padding:2px 6px;border-radius:5px}mark{background:#fde68a;color:inherit;padding:0 4px;border-radius:6px}kbd{border:1px solid #475569;border-bottom-width:3px;border-radius:4px;padding:1px 5px;font:13px/16px 'Courier New'}.o{border:2px solid #b91c1c;padding:0 3px}";
+      const body = `<p>Run <code>bun install</code> first, then <code>bun start</code></p><p>Words <mark>that a marker went over, on more lines than one of them</mark> go on</p><p>Press <kbd>Esc</kbd> or <span class="o">a box that goes on over the end of its line</span></p><p style="text-align:center"><mark>Centred <code>code in it</code></mark></p>` +
+        `<p dir="rtl"><mark>\u05de\u05d9\u05dc\u05d9\u05dd \u05d1\u05e9\u05d5\u05e8\u05d4 \u05d0\u05d7\u05ea \u05de\u05d9\u05dc\u05d9\u05dd \u05d1\u05e9\u05d5\u05e8\u05d4 \u05d0\u05d7\u05ea \u05de\u05d9\u05dc\u05d9\u05dd</mark></p><div style="display:flex;gap:8px;width:300px;margin-bottom:12px"><span>In <code>a row</code></span><p style="flex:1;margin:0">that <mark>grows</mark></p></div>` +
+        `<div style="background:#f1f5f9;padding:8px;width:240px;margin-bottom:12px">Painted <mark>itself</mark></div><div style="width:240px">Beside <code>this</code><div>a block</div></div><p style="zoom:1.25">At <code>another</code> size</p><p>Faded <mark style="opacity:.5">a half</mark></p>`;
+      const page = `<!doctype html><meta charset="utf-8"><style>${css}</style>${body}`, got = await capture(page);
+      // (without the letters: where those are is checked above)
+      const BARE = "<style>*{color:transparent !important}</style>";
+      const shot = async (what: string): Promise<{ w: number; h: number; data: Uint8Array | Buffer }> => { const pg = await browser.newPage({ viewport: { width: 420, height: 560 } }); try { await pg.setContent(what); return decodePng(await pg.screenshot()); } finally { await pg.close(); } };
+      const [a, b] = [await shot(page + BARE), await shot(drawn(got.spec) + BARE)];
+      // (how many of the boxes' own pixels are another colour in the other picture)
+      const colours = [[219, 234, 254], [253, 230, 138], [185, 28, 28], [71, 85, 105], [254, 243, 197]], is = (d: typeof a, i: number, c: number[]): boolean => c.every((v, j) => Math.abs((d.data[i + j] ?? 0) - v) <= 3);
+      let on = 0, off = 0;
+      for (let i = 0; i < a.w * a.h * 4; i += 4) for (const c of colours) { const p = is(a, i, c), q = is(b, i, c); if (p) on++; if (p !== q) off++; }
+      check(`the boxes' pixels are the page's (${off} of ${on} differ)`, on > 8000 && off < on * 0.01);
+      check(`nothing is reported as lost (${JSON.stringify(got.stats)})`, got.stats.dropped["inline-paint"] === undefined);
+      const first = got.spec.children?.[1], text = first?.children?.find((n) => n.text !== undefined);
+      check(`the text is one, over its boxes, and wraps with their frame (${JSON.stringify(first?.children?.map((n) => [n.name ?? "text", n.absolute, n.grow]))})`, first?.children?.length === 3 && first.children[2] === text && text?.grow === 1 && text.autoResize === "height" && first.children.slice(0, 2).every((n) => n.absolute === true));
+      const cards = await capture(`<!doctype html><meta charset="utf-8"><style>${css}</style>` + ["Run <code>this</code>", "Then <code>that</code> or <code>more</code>"].map((t) => `<div style="padding:8px;border:1px solid #000"><p>${t}</p><b>Same</b></div>`).join("")), card = cards.candidates[0];
+      check(`parts that repeat with other boxes behind their words are still one candidate, its words a property without them (${JSON.stringify(cards.candidates.map((c) => [c.count, c.spec.props]))})`, card?.count === 2 && all(card.spec).filter((n) => n.name === "code").length === 0 && all(card.spec).some((n) => n.propRefs?.characters !== undefined));
+      const none = (await capture(page.replace("background:#fde68a", "background:linear-gradient(#fff,#000)"))).stats.dropped["inline-paint"];
+      check(`a gradient behind words is not drawn, and said (${JSON.stringify(none)})`, (none?.count ?? 0) >= 6);
+      const many = await capture(`<!doctype html><meta charset="utf-8"><style>${css}</style>` + "<p>A <code>b</code> c</p>".repeat(200));
+      check(`a page with too many layers for them keeps its texts, and says so (${JSON.stringify(many.stats.dropped)})`, many.stats.nodes === 201 && many.stats.dropped["inline-paint"]?.count === 200 && many.stats.approximated["tight-text"]?.count === 1);
+    }
 
     console.log("an initial letter is drawn where the page has it:");
     {

@@ -8,7 +8,7 @@
 // Range and the style of each part, as the page draws them now. Never looked for by their words.
 import { normText } from "./probe-match.ts";
 import { spacedParts, spacesOf } from "./text-spacing.ts";
-import type { WalkEl, WalkOutput, WalkRun } from "./probe-capture.ts";
+import type { InlineBox, WalkEl, WalkOutput, WalkRun } from "./probe-capture.ts";
 import type { PageDocument, PageWindow } from "./page-dom.ts";
 import type { MeasuredNode, TextPart, WalkCount } from "./types.ts";
 
@@ -17,7 +17,9 @@ declare const window: PageWindow;
 
 /** A TEXT that is part of what an element says: its `run`-th run of text, or (absent) all of it, in a frame that is the
  *  element's too. */
-export interface TextOf { path: string; run?: number }
+export interface TextOf { path: string; run?: number;
+  /** no text but a box behind words: which of the boxes (one a line) this inline element draws */
+  box?: number }
 /** …of one layer of the written screen. */
 export interface TextTag extends TextOf { nodeId: string }
 
@@ -48,17 +50,29 @@ export function textsByPath(root: WalkEl | null): Map<string, NonNullable<WalkEl
   if (root) walk(root);
   return out;
 }
+/** What the page draws behind words inside its texts, by the inline element that draws it, a box for each of its lines. */
+export function boxesByPath(root: WalkEl | null): Map<string, InlineBox[]> {
+  const out = new Map<string, InlineBox[]>();
+  const add = (list: InlineBox[] | undefined): void => { for (const b of list ?? []) out.set(b.path, [...(out.get(b.path) ?? []), b]); };
+  const walk = (e: WalkEl): void => { add(e.text?.paints); for (const c of e.children) if (c.kind === "el") walk(c); else add(c.paints); };
+  if (root) walk(root);
+  return out;
+}
 /** What a walk counted (the capture's page map keeps it, and its check counts again). */
 export function walkCount(w: WalkOutput): WalkCount {
   const draws: Record<string, number> = {}, add = (k: string): void => { draws[k] = (draws[k] ?? 0) + 1; };
   let texts = 0;
+  // (0 too: a map without it is from before they were counted)
+  draws["inline-box"] = 0;
+  const boxes = (list: InlineBox[] | undefined): void => { for (const b of list ?? []) { if (b.background !== null || b.widths.some((v) => v > 0)) add("inline-box"); b.lost?.forEach(add); } };
   const walk = (e: WalkEl): void => {
     e.dropped.forEach(add);
     e.approximated?.forEach(add);
     if (e.backgroundImages.length) add("background-picture");
     texts += (e.text ? 1 : 0) + e.children.filter((c) => c.kind === "run").length;
     if (e.text?.mixed) add("mixed-inline");
-    for (const c of e.children) if (c.kind === "el") walk(c); else if (c.mixed) add("mixed-inline");
+    boxes(e.text?.paints);
+    for (const c of e.children) if (c.kind === "el") walk(c); else { if (c.mixed) add("mixed-inline"); boxes(c.paints); }
   };
   if (w.root) walk(w.root);
   return { elements: w.elements, texts, draws };
@@ -170,11 +184,19 @@ export function asRun(node: MeasuredNode, run: WalkRun, parts: Array<TextPart & 
 /** A row measured on the element a floating first letter is of, as the box that letter is drawn on (its rule's background,
  *  border and corners). */
 export function asLetterBox(node: MeasuredNode, letter: NonNullable<WalkRun["letter"]>, frame: { x: number; y: number }): void {
+  asBox(node, { ...letter, tag: "::first-letter", opacity: 1 }, frame);
+}
+/** …on an inline element, as the box it draws behind its words on one of their lines. */
+export function asInlineBox(node: MeasuredNode, b: InlineBox, frame: { x: number; y: number }): void {
+  const [tl, tr, br, bl] = b.radius.map((v) => Math.min(v, Math.min(b.rect.w, b.rect.h) / 2)) as [number, number, number, number];
+  asBox(node, { rect: b.rect, background: b.background, border: b.color !== null && b.widths.some((v) => v > 0) ? { widths: b.widths, color: b.color } : null, radius: tl === tr && tl === br && tl === bl ? tl : [tl, tr, br, bl].map((v) => `${v}px`).join(" "), tag: b.tag, opacity: b.opacity }, frame);
+}
+function asBox(node: MeasuredNode, letter: Omit<NonNullable<WalkRun["letter"]>, "radius"> & { radius: number | string; tag: string; opacity: number }, frame: { x: number; y: number }): void {
   const s = node.styles, r2 = (v: number): number => Math.round(v * 100) / 100, b = letter.border;
   if (!s) return;
   const widths = b?.widths ?? [0, 0, 0, 0], one = widths.every((w) => w === widths[0]) ? widths[0] ?? 0 : null;
   const read = { width: letter.rect.w, height: letter.rect.h, x: r2(letter.rect.x - frame.x), y: r2(letter.rect.y - frame.y), backgroundColor: letter.background ?? "rgba(0, 0, 0, 0)",
-    borderWidths: widths, borderWidth: one, borderColor: b?.color ?? null, borderRadius: letter.radius, tag: "::first-letter", display: "block", opacity: 1 };
+    borderWidths: widths, borderWidth: one, borderColor: b?.color ?? null, borderRadius: letter.radius, tag: letter.tag, display: "block", opacity: letter.opacity };
   Object.assign(s, read, { strokeFrom: "border" });
   delete s.paintedBy;
   for (const k of Object.keys(read)) if (s[k] !== null) delete node.unmeasured?.[k];

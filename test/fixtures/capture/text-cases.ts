@@ -5,6 +5,8 @@
 /** Words that wrap whatever font draws them. */
 export const LONG = "Words that go on over several lines, whatever font this machine draws them with, and then some more of them";
 export const SHORT = "A short line";
+/** Words the longest of which is as wide as a box of `min-content`. */
+export const FULL = "Words so incomprehensible that go on";
 const W = "width:200px;";
 const p = (style: string, html = LONG, cls = ""): string => `<p${cls ? ` class="${cls}"` : ""} style="margin:0;${style}">${html}</p>`;
 const code = (html: string, style = "padding:2px 6px"): string => `<code style="font:14px/20px 'Courier New';background:#f3f4f6;${style}">${html}</code>`;
@@ -132,6 +134,37 @@ export const TEXT_CASES: ReadonlyArray<readonly [string, string]> = [
   ["zoom, a list", `<ul style="zoom:1.25;margin:0;padding-left:24px"><li>${SHORT}</li><li>Another</li></ul>`],
   ["scale", `<div style="scale:1.25;transform-origin:0 0;width:180px">${p("letter-spacing:1px", LONG.slice(0, 60))}</div>`],
   ["transform: scale", `<p style="margin:0;transform:scale(1.5);transform-origin:0 0;width:120px;padding:6px 10px;border:2px solid #1d4ed8;background:#dbeafe">${SHORT}</p>`],
+  // ---- a line that just fills its box, whatever font draws it: Figma can need up to a pixel more for it
+  ["full: a paragraph", p("width:min-content", FULL)],
+  ["full: centred", p("width:min-content;text-align:center", FULL)],
+  ["full: at the right", p("width:min-content;text-align:right", FULL)],
+  ["full: justified", p("width:min-content;text-align:justify", FULL)],
+  ["full: a heading", `<h2 style="margin:0;font:bold 22px/28px Arial;width:min-content">${FULL}</h2>`],
+  ["full: spaced, indented, zoomed", `<div style="zoom:1.25;width:min-content">${p("letter-spacing:1px;word-spacing:3px;text-indent:4px", FULL)}</div>`],
+  ["full: code with padding", p("width:min-content", `Run ${code("installations")} here first`)],
+  ["full: a link and a list", `<ul style="margin:0;padding-left:24px;width:min-content"><li>${FULL}</li><li><a href="#a">Incomprehensible</a></li></ul>`],
+  ["full: a table", `<table style="border-collapse:collapse"><tr><td style="padding:4px;width:1px">${FULL}</td><td style="padding:4px;width:1px;text-align:right">Beside words</td></tr></table>`],
+  ["full: a button", `<button style="border:0;background:#e5e7eb;padding:8px 16px;font:14px/20px Arial;width:min-content">Save everything</button>`],
+  ["full: beside a float", `<div style="width:240px"><div style="float:right;width:60px;height:200px;background:#c7d2fe"></div>${p("width:min-content", FULL)}</div>`],
+  ["full: beside a block", `<div style="width:min-content">${FULL}<div style="background:#eee">Block</div></div>`],
+  ["full: in a column", `<div style="display:flex;flex-direction:column;gap:6px;width:min-content">${p("", FULL)}${p("", "Below it")}</div>`],
+  ["full: in a column, centred", `<div style="display:flex;flex-direction:column;gap:6px;width:min-content;text-align:center">${p("", FULL)}${p("", "Below it")}</div>`],
+  ["full: in a column, at the right", `<div style="display:flex;flex-direction:column;gap:6px;width:min-content;text-align:right">${p("", FULL)}${p("", "Below it")}</div>`],
+  ["full: in a column, justified", `<div style="display:flex;flex-direction:column;gap:6px;width:min-content;text-align:justify">${p("", FULL)}${p("", "Below it")}</div>`],
+  ["full: in a row", `<div style="display:flex;gap:6px;width:min-content">${p("", FULL)}${p("", "Beside it")}</div>`],
+  ["full: grows in a row", `<div style="display:flex;gap:6px;width:min-content"><b>Label</b><i>more</i>${p("flex:1", FULL)}</div>`],
+  ["full: in a growing column", `<div style="display:flex;gap:6px;width:min-content"><b>Label</b><i>more</i><div style="flex:1;background:#eef2ff">${p("", FULL)}${p("", "Below")}</div></div>`],
+  ["full: a painted row", `<div style="display:flex;justify-content:center;text-align:center;width:min-content;padding:6px 10px;background:#dbeafe">${FULL}</div>`],
+  ["full: beside an icon in a row", `<div style="display:flex;gap:6px;width:min-content"><svg width="16" height="16" style="flex:none"><rect width="16" height="16" fill="#16a34a"/></svg>${FULL}</div>`],
+  ["full: a wrapping row", `<div style="display:flex;flex-wrap:wrap;gap:8px;width:max-content"><span>First</span><span>Second one</span><span>Third</span><b>Last</b></div>`],
+  ["full: a wrapping row of two lines", `<div style="width:max-content;max-width:300px"><div style="display:flex;flex-wrap:wrap;column-gap:8px;width:max-content;align-items:flex-start">${p("", "ABCD")}${p("", "EFGH<br>IJKL")}${p("", "MNOP")}</div></div>`],
+  ["full: a grid", `<div style="display:grid;grid-template-columns:repeat(3,max-content);gap:4px 8px;width:max-content">${["Name", "Total<br>paid", "Date", "Longer name", "12", "Monday"].map((t) => `<span>${t}</span>`).join("")}</div>`],
+  ["full: wrapped words in a grid", `<div style="display:grid;grid-template-columns:min-content min-content;gap:8px;width:max-content">${p("", FULL)}${p("text-align:center", FULL)}</div>`],
+  ["full: one line in a column", `<div style="display:inline-flex;flex-direction:column"><b>A longer title</b><span>Below</span></div>`],
+  ["padding that keeps a word off the line above", p("width:240px", `Run ${code("bun install")} first, then ${code("bun start")}`)],
+  ["padding that keeps a word off the line above, in a column", `<div style="display:flex;flex-direction:column;width:240px">${p("", `Run ${code("bun install")} first, then ${code("bun start")}`)}</div>`],
+  ["code ends a centred line", p(`${W}text-align:center`, `Run ${code("bun", "padding:2px 14px")}`)],
+  ["a word longer than its box", p("width:60px", "An incomprehensible word")],
 ];
 
 export const COLUMNS = 4, CELL_W = 360, CELL_H = 230, SHEET_W = 1500;

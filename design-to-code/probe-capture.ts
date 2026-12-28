@@ -63,6 +63,27 @@ export interface WalkSpace {
   /** px more after each space of the element's own font (word-spacing) */
   words?: number;
 }
+/** Between which widths a box breaks a wrapped text's lines as the page does: its widest line's, and the one at which a line takes
+ *  the first word (or part of one) of the next (absent: not known). `up`: …in Figma, when that is less: no letter stands before a
+ *  word that starts a line, so the padding the page has there keeps it off the line above on the page alone. */
+export interface LineFit { w: number; next?: number; up?: number }
+/** What an inline element of a text draws behind its words on one line: its background, border and corners there. */
+export interface InlineBox {
+  /** the element, its tag, and which of its boxes (one a line) */
+  path: string;
+  tag: string;
+  part: number;
+  rect: WalkRect;
+  background: string | null;
+  /** [top, right, bottom, left], px: the sides it has on this line */
+  widths: [number, number, number, number];
+  color: string | null;
+  /** [top left, top right, bottom right, bottom left], px */
+  radius: [number, number, number, number];
+  opacity: number;
+  /** of what it draws, on its first line: something no fill or border says (a gradient, a picture, a shadow); a border written otherwise */
+  lost?: Array<"inline-paint" | "border-style" | "border-colors">;
+}
 /** A run of text beside an element's box children (an anonymous box's text): its shown text, its Range box, its lines. */
 export interface WalkRun {
   kind: "run"; text: string; rect: WalkRect; lines: number;
@@ -70,6 +91,9 @@ export interface WalkRun {
   unwrapped?: true;
   /** where across the page its lines could run, when the page wrapped them (absent: not known) */
   room?: LineRoom;
+  fit?: LineFit;
+  /** what its inline elements draw behind its words, those below first */
+  paints?: InlineBox[];
   /** the parent cuts it off with an ellipsis: how many lines show (its rect is the part of the line that does) */
   cut?: number;
   /** its characters by style, when an inline element in it is styled otherwise */
@@ -140,9 +164,9 @@ export interface WalkEl {
    *  `mixed`: as a run's. `drawn`:
    *  its characters when part of its content is not drawn (an inline child at visibility hidden, opacity 0 or display
    *  none) — the measured `text` (the verify runtime's shownText) counts that content; absent, the measured text is it. `cut`: it is cut off with an ellipsis (text-overflow, line-clamp),
-   *  after this many lines. `unwrapped`, `room`, `unsure`, `over`: as a run's. A text that a float beside only some of its lines divides
+   *  after this many lines. `unwrapped`, `room`, `fit`, `paints`, `unsure`, `over`: as a run's. A text that a float beside only some of its lines divides
    *  is not here: it is the element's children, a run for each width */
-  text: { rect: WalkRect; lines: number; unwrapped?: true; room?: LineRoom; styles?: WalkStyles; mixed?: true; space?: WalkSpace; own?: string[]; drawn?: string; cut?: number; unsure?: true; over?: true } | null;
+  text: { rect: WalkRect; lines: number; unwrapped?: true; room?: LineRoom; fit?: LineFit; paints?: InlineBox[]; styles?: WalkStyles; mixed?: true; space?: WalkSpace; own?: string[]; drawn?: string; cut?: number; unsure?: true; over?: true } | null;
   /** a text field, a textarea, a select or an option of a list box: the string it shows (its value, its label, or its
    *  placeholder; dots for one it hides); `multiline`: a textarea, whose line breaks and spaces show
    *  (`unwrapped`: it wraps none); `hint`: what the ::placeholder's own style says */
@@ -156,7 +180,7 @@ export interface WalkEl {
   /** an image's source (currentSrc), a video's poster */
   src: string | null;
   /** what the capture cannot write on this element (a shadow, a gradient, ::before/::after content, a transform, a filter,
-   *  the paint of an inline child in the text, a list marker that is a picture or a counter style unknown here) */
+   *  a list marker that is a picture or a counter style unknown here) */
   dropped: string[];
   /** what is written otherwise than it is drawn: a border of another style than solid (`border-style`), sides in several colours
    *  (`border-colors`), a <fieldset> whose border makes room for its <legend> (`fieldset-legend`), a <textarea> whose first line is indented (`text-indent`) */
@@ -670,7 +694,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const shows = shown && !fades(own);
       const now: Drawn = {
         font: at, e: c, s: own, deco: under, moved: d.moved || offset(own, f.size === parseFloat(get(getComputedStyle(d.e), "font-size")) && own.getPropertyValue("line-height") === getComputedStyle(d.e).getPropertyValue("line-height")),
-        odd: d.odd || /overline/.test(get(own, "text-decoration-line")) || /text/.test(get(own, "background-clip") + get(own, "-webkit-background-clip")),
+        odd: d.odd || parseFloat(get(own, "opacity")) < 1 || /overline/.test(get(own, "text-decoration-line")) || /text/.test(get(own, "background-clip") + get(own, "-webkit-background-clip")),
       };
       for (const k of inner(c)) read(k, now, shows && (k.nodeType !== 3 || visible(own)));
     };
@@ -823,14 +847,43 @@ export function walkCapture(input: WalkInput): WalkOutput {
         }
       }
     }
+    // (the end sides of what ends the text move a line that is centred, or ends at the edge)
+    const end = stretches[stretchAt(spots[spots.length - 1] ?? -1)], tail = end?.node && (spots[spots.length - 1] ?? -1) >= 0 && (align === "center" || (align === "right" && !rtl)) ? between(end.e, owner, rtl ? "left" : "right") : 0;
+    if (Math.abs(tail) > 0.1 && end?.e !== owner) early.set(spots.length - 1, tail);
     for (const [i, by] of early) { const had = gaps.find((g) => g[0] === i); if (had) had[1] = r2(had[1] + by); else gaps.push([i, r2(by)]); }
     return { gaps: gaps.sort((a, b) => a[0] - b[0]), lost };
   };
-  const paintsInline = (e: PageElement): boolean => Array.from(e.querySelectorAll("*")).some((c) => {
-    const s = getComputedStyle(c);
-    const bg = s.getPropertyValue("background-color").trim();
-    return (bg !== "" && !transparent(bg)) || s.getPropertyValue("border-top-style").trim() !== "none" && parseFloat(s.getPropertyValue("border-top-width")) > 0;
-  });
+  /** What the inline elements among `nodes` draw behind their words: a box for each line they are on, the outer ones first. An
+   *  element that goes on on the next line has its start side on the first and its end side on the last, as the page cuts it. */
+  const inlineBoxes = (nodes: readonly PageNode[]): InlineBox[] => {
+    const out: InlineBox[] = [];
+    const read = (n: PageNode, around: number): void => {
+      if (n.nodeType !== 1) return;
+      const e = n as PageElement, s = getComputedStyle(e), get = (p: string): string => s.getPropertyValue(p).trim();
+      if (fades(s)) return;
+      const opacity = around * (parseFloat(get("opacity")) || 1), sides = ["top", "right", "bottom", "left"];
+      const back = get("background-color"), inWords = /text/.test(get("background-clip") + get("-webkit-background-clip")), shown = get("visibility") !== "hidden" && get("display") !== "contents";
+      const widths = sides.map((k) => (/^(none|hidden|)$/.test(get(`border-${k}-style`)) || transparent(get(`border-${k}-color`)) ? 0 : px(s, `border-${k}-width`))), ruled = sides.filter((_, i) => (widths[i] ?? 0) > 0);
+      const lost: NonNullable<InlineBox["lost"]> = [], none = (p: string): boolean => /^(none|)$/.test(get(p));
+      if (!inWords && !none("background-image") || !none("box-shadow") || (ruled.length && !none("border-image-source"))) lost.push("inline-paint");
+      if (ruled.some((k) => get(`border-${k}-style`) !== "solid")) lost.push("border-style");
+      if (new Set(ruled.map((k) => get(`border-${k}-color`))).size > 1) lost.push("border-colors");
+      const background = inWords || back === "" || transparent(back) ? null : back;
+      if (shown && (background !== null || ruled.length || lost.length)) {
+        const rects = Array.from(e.getClientRects()).filter((r) => r.width > 0 && r.height > 0), whole = /clone/.test(get("box-decoration-break") + get("-webkit-box-decoration-break")), rtl = get("direction") === "rtl";
+        const corner = (k: string, r: PageRect): number => { const v = parseFloat(get(`border-${k}-radius`)) || 0; return r2(/%/.test(get(`border-${k}-radius`)) ? (v / 100) * Math.min(r.width, r.height) : v); };
+        rects.forEach((r, i) => {
+          const starts = whole || i === 0, ends = whole || i === rects.length - 1, left = rtl ? ends : starts, right = rtl ? starts : ends;
+          const [t = 0, w = 0, b = 0, l = 0] = widths;
+          out.push({ path: pathOf(e), tag: e.tagName.toLowerCase(), part: i, rect: pageRect(r), background, widths: [t, right ? w : 0, b, left ? l : 0], color: ruled[0] ? get(`border-${ruled[0]}-color`) : null,
+            radius: [left ? corner("top-left", r) : 0, right ? corner("top-right", r) : 0, right ? corner("bottom-right", r) : 0, left ? corner("bottom-left", r) : 0], opacity, ...(i === 0 && lost.length ? { lost } : {}) });
+        });
+      }
+      for (const c of inner(e)) read(c, opacity);
+    };
+    for (const n of nodes) read(n, 1);
+    return out;
+  };
 
   // An element's code component (WalkEl.component): `data-component` ("Export" or "module#Export") with `data-props` (a
   // JSON object), else a React dev build's fibers — the composite components (function, class, forwardRef, memo) whose
@@ -1305,13 +1358,13 @@ export function walkCapture(input: WalkInput): WalkOutput {
         const indent = start ? indentOf(e, nodes, cs, start, false) : undefined, beside = box && start && cutAt === null ? besideFloats(e, nodes, cs, start, null, false, indent) : null, only = beside && beside.parts.length === 1 ? beside.parts[0] : undefined;
         if (box && beside && (beside.parts.length > 1 || only?.letter)) {
           for (const part of beside.parts) addRun(e, cs, nodes, part, false, el.children, 0, true);
-          if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         } else if (box) {
           const tabbed = beside && start && (e.textContent || "").includes("\t") ? drawnText(nodes, cs, start, null, true) : null;
-          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null, only?.room, indent?.inText ? indent.by + indent.lead : 0)
-            : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(cs, box.rect, only?.room) : null };
-          el.text = { rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown), indent?.inText ? r2(indent.by + indent.lead) : 0, indent !== undefined && !indent.inText && Math.abs(indent.lead) > 0.5 && box.lines > 1), ...(drawn !== null || (tabbed !== null && tabbed !== shown) ? { drawn: tabbed ?? shown } : {}), ...(cutAt !== null ? { cut: cutAt } : {}), ...(beside?.unsure ? { unsure: true as const } : {}), ...(beside?.over || only?.over ? { over: true as const } : {}) };
-          if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
+          const wrapped = softWraps(nodes, cs, start), { rect, room, fit } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null, only?.room, indent?.inText ? indent.by + indent.lead : 0)
+            : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(cs, box.rect, only?.room) : null, fit: undefined };
+          // (what an ellipsis cuts off is not drawn)
+          const paints = inlineBoxes(nodes).filter((q) => cutAt === null || (q.rect.x < r.x + r.w && q.rect.y + q.rect.h / 2 < r.y + r.h)).map((q) => (cutAt === null ? q : { ...q, rect: { ...q.rect, w: r2(Math.min(q.rect.w, r.x + r.w - q.rect.x)) } }));
+          el.text = { rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...(fit ? { fit } : {}), ...(paints.length ? { paints } : {}), ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown), indent?.inText ? r2(indent.by + indent.lead) : 0, indent !== undefined && !indent.inText && Math.abs(indent.lead) > 0.5 && box.lines > 1), ...(drawn !== null || (tabbed !== null && tabbed !== shown) ? { drawn: tabbed ?? shown } : {}), ...(cutAt !== null ? { cut: cutAt } : {}), ...(beside?.unsure ? { unsure: true as const } : {}), ...(beside?.over || only?.over ? { over: true as const } : {}) };
         }
       } else if (!el.control) kids(e, el.children);
     }
@@ -1392,8 +1445,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
    *  words on it and the one the next line begins with; were the lines wider, that word would be on the one before. `right`:
    *  where the last letter to the right ends (viewport): a space that hangs past the edge is not counted. Its first 400 words
    *  are read, a layout query each (`all`: there are no more). `partly`: something else is on the first line. A line that ends
-   *  at a break of its own, or inside a word, says nothing. */
-  const filled = (nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, partly: boolean, indent = 0): { less: number; right: number; all: boolean } => {
+   *  at a break of its own, or inside a word, says nothing. `fit`: LineFit, for the lines' own widths (justified ones as wide as their
+   *  words need); undefined when they are not all read. */
+  const filled = (nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, partly: boolean, indent = 0): { less: number; right: number; all: boolean; fit?: LineFit } => {
     const range = document.createRange(), rtl = style.getPropertyValue("direction").trim() === "rtl";
     let on = !start, words = 0, spaced = true, ended = false, less = Infinity, right = -Infinity;
     let line: { l: number; r: number; top: number; bottom: number } | null = null;
@@ -1402,15 +1456,28 @@ export function walkCapture(input: WalkInput): WalkOutput {
     let before: number | null = null, pad = 0;
     // one space's width, and how many there are before the next word
     let space = (parseFloat(style.getPropertyValue("font-size")) || 16) / 3, gap = 1;
+    // the widest line and the least width at which one takes more (LineFit). `loose`: what justifying put between this line's words;
+    // `tail`: the end sides of the inline elements that closed after its last word, `opens`: the start sides of those that opened since; `upTo`: as `before`, for these
+    const spread = sideOf(style).justify, dash = /[-\u2010-\u2014/\u2e80-\u9fff\uac00-\ud7ff\uff00-\uffef]/;
+    let most = 0, least = Infinity, up = Infinity, before0 = 0, sure = !/^(vertical|sideways)/.test(style.getPropertyValue("writing-mode").trim()), loose = 0, tail = 0, opens = 0, upTo: number | null = null;
+    const pen = spread ? document.createElement("canvas").getContext("2d") : null;
+    const plain = (s: PageStyle): number => {
+      if (!pen) return space;
+      pen.font = [s.getPropertyValue("font-style"), s.getPropertyValue("font-weight"), s.getPropertyValue("font-size"), s.getPropertyValue("font-family")].join(" ");
+      return pen.measureText(" ").width + px(s, "letter-spacing") + px(s, "word-spacing");
+    };
+    const widthOf = (q: { l: number; r: number }): number => q.r - q.l - loose + tail + (ended ? 0 : indent);
     const wordEnds = (): void => {
       if (before !== null && line) less = Math.min(less, before + line.r - line.l + pad);
-      before = null;
+      if (upTo !== null && line) { const w = upTo + line.r - line.l; up = Math.min(up, w + tail); least = Math.min(least, w + tail + before0); }
+      before = upTo = null;
     };
-    const lineEnds = (): void => { wordEnds(); line = null; ended = true; spaced = true; pad = 0; };
+    const lineEnds = (): void => { wordEnds(); if (line) most = Math.max(most, widthOf(line)); line = null; ended = true; spaced = true; pad = loose = tail = opens = 0; };
     // true: nothing further to read
     const read = (n: PageNode, s: PageStyle): boolean => {
       if (n.nodeType === 3) {
         const v = n.nodeValue || "", { breaks, spaces } = dt.whiteSpace(s), parts = !/^pre$|nowrap/.test(s.getPropertyValue("white-space").trim());
+        if (spaces) sure = false;
         const from = start && n === start.node ? start.offset : 0, end = to && n === to.node ? to.offset : v.length;
         if (start && n === start.node) on = true;
         if (!on) return false;
@@ -1432,14 +1499,48 @@ export function walkCapture(input: WalkInput): WalkOutput {
           if (line && !next) {
             const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
             if (spaced && between > 0) space = between / gap;
+            if (spaced && spread) loose += Math.max(0, between - tail - opens - plain(s) * gap);
             if (spaced) pad = 0;
             line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
           } else {
             before = line && spaced && (ended || !partly) ? line.r - line.l + pad + space * gap + (ended ? 0 : indent) : null;
+            if (line) {
+              const wide = widthOf(line);
+              most = Math.max(most, wide);
+              // (a word that can be parted: its first part could come up alone)
+              const cut = m[0].slice(0, -1).search(dash) + 1;
+              upTo = spaced ? wide + (spread ? plain(s) : space) * gap : null;
+              if (upTo !== null && cut > 0) { range.setEnd(n, at + cut); const w = upTo + (range.getClientRects()[0]?.width ?? 0); least = Math.min(least, w + opens); up = Math.min(up, w); upTo = null; }
+              // (the start sides of what starts the line are part of it)
+              loose = -opens;
+              before0 = opens;
+            }
             if (line) ended = true;
             if (spaced) pad = 0;
             line = { l: r.left, r: r.right, top: r.top, bottom: r.bottom };
           }
+          if (rects.length > 1 && last.top >= (r.top + r.bottom) / 2) {
+            // the page parts the word itself: what is after the break, up to where it can be parted again, stays below
+            upTo = null;
+            let top = r;
+            if (m[0].length > 60) sure = false; else for (let i = 1, wide = 0; i < m[0].length; i++) {
+              range.setStart(n, at + i);
+              range.setEnd(n, at + i + 1);
+              const q = Array.from(range.getClientRects()).filter((k) => k.width > 0).pop();
+              if (!q || q.top < (top.top + top.bottom) / 2) continue;
+              const row = rects.filter((k) => Math.abs(k.top - top.top) < top.height / 2), had = top === r && line ? line : { l: Math.min(...row.map((k) => k.left)), r: 0 };
+              wide = Math.max(...row.map((k) => k.right)) - Math.min(had.l, ...row.map((k) => k.left)) - (top === r ? loose - (ended ? 0 : indent) : 0);
+              most = Math.max(most, wide);
+              let z = i + 1;
+              if (dash.test(m[0][i - 1] ?? "")) while (z < m[0].length && !dash.test(m[0][z - 1] ?? "")) z++;
+              range.setStart(n, at + i);
+              range.setEnd(n, at + z);
+              least = Math.min(least, wide + (range.getClientRects()[0]?.width ?? 0));
+              top = q;
+            }
+            loose = 0;
+          }
+          tail = opens = 0;
           if (rects.length > 1) { before = null; ended = true; line = { l: last.left, r: last.right, top: last.top, bottom: last.bottom }; }
           spaced = false;
         }
@@ -1449,24 +1550,27 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const e = n as PageElement, own = getComputedStyle(e);
       if (own.getPropertyValue("display").trim() === "none") return false;
       if (e.tagName.toLowerCase() === "br") { if (on) lineEnds(); return false; }
+      opens += sidesOf(own, rtl ? "right" : "left");
       const done = inner(e).some((c) => read(c, own));
       for (const side of ["left", "right"]) pad += px(own, "padding-" + side) + px(own, "margin-" + side) + px(own, "border-" + side + "-width");
+      tail += sidesOf(own, rtl ? "left" : "right");
       return done;
     };
     const done = nodes.some((n) => read(n, style));
-    if (!done || words <= 400) wordEnds();
-    return { less, right, all: words <= 400 };
+    if (!done || words <= 400) lineEnds();
+    return { less, right, all: words <= 400, ...(sure && words <= 400 && most > 0 ? { fit: { w: r2(most), ...(least < Infinity ? { next: r2(least), ...(up < least - 0.1 ? { up: r2(up) } : {}) } : {}) } } : {}) };
   };
   /** A wrapped text's box and its room, when it is known and the page filled its lines to it (else its box as it is). `given`:
    *  the room it has beside a float (besideFloats). */
-  const roomed = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null, given?: LineRoom, indent = 0): { rect: WalkRect; room?: LineRoom } => {
+  const roomed = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null, given?: LineRoom, indent = 0): { rect: WalkRect; room?: LineRoom; fit?: LineFit } => {
     const lines = filled(nodes, style, start, to, before !== null, indent);
     // spaces that are kept hang past the edge at a line's end: they are not what the lines need
     const w = r2(lines.right + scrollX - rect.x);
     const drawn = dt.whiteSpace(style).spaces && lines.all && w > 0 && w < rect.w ? { ...rect, w } : rect;
-    if (given) return { rect: drawn, room: given };
+    const fit = lines.fit ? { fit: lines.fit } : {};
+    if (given) return { rect: drawn, room: given, ...fit };
     const room = roomOf(e, nodes, drawn, before);
-    return room && lines.less > room.w - 0.5 ? { rect: drawn, room } : { rect };
+    return room && lines.less > room.w - 0.5 ? { rect: drawn, room, ...fit } : { rect, ...fit };
   };
   /** Where text-align puts a text's lines, the writing direction read into start and end; `justify` starts at that side. */
   const sideOf = (s: PageStyle): { align: "left" | "center" | "right"; justify: boolean } => {
@@ -2088,9 +2192,11 @@ export function walkCapture(input: WalkInput): WalkOutput {
       return;
     }
     const line = gap ? into.slice(had).filter((o) => o.kind === "run" || !o.float) : null;
-    const wrapped = softWraps(nodes, own, start), { rect, room } = wrapped && box.lines > 1 ? roomed(e, nodes, own, start, to, box.rect, line, part.room, part.indent ?? 0) : { rect: box.rect, room: undefined };
+    const wrapped = softWraps(nodes, own, start), { rect, room, fit } = wrapped && box.lines > 1 ? roomed(e, nodes, own, start, to, box.rect, line, part.room, part.indent ?? 0) : { rect: box.rect, room: undefined, fit: undefined };
+    // (a text of the same nodes above or below it has its own lines' boxes)
+    const lineTop = box.rect.y, lineEnd = lineTop + box.rect.h, paints = inlineBoxes(nodes).filter((q) => { const mid = q.rect.y + q.rect.h / 2; return mid >= lineTop && mid < lineEnd; });
     const styles = stylesOf(e, nodes, own, start, to, text), out: WalkRun = {
-      kind: "run", text, rect, lines: box.lines, ...(styles.styles ? {} : ownOf(e, nodes, start, to)), ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...spacedBy(styles, part.indent ?? 0, part.lost === true && box.lines > 1),
+      kind: "run", text, rect, lines: box.lines, ...(styles.styles ? {} : ownOf(e, nodes, start, to)), ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...(fit ? { fit } : {}), ...(paints.length ? { paints } : {}), ...spacedBy(styles, part.indent ?? 0, part.lost === true && box.lines > 1),
       ...(part.spread ? { spread: true as const } : {}), ...(part.hyphen ? { hyphen: true as const } : {}), ...(by.unsure ? { unsure: true as const } : {}), ...(part.over || by.over ? { over: true as const } : {}),
     };
     // cut off by its parent's ellipsis: the part of the line that shows

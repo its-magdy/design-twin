@@ -292,9 +292,12 @@ console.log("converter:");
   const row = flexOf({}, 31.03, cell("Tall\ncell", 31.03, 2, 0, {}, { flexGrow: 1 })), rowWide = flexOf({}, 200, cell("Tall\ncell", 31.03, 2, 168.97, {}, { flexGrow: 1 }));
   check("…a growing one the same", row?.layout !== undefined && hugs(at(row, 0)) && at(row, 0)?.grow === undefined && at(rowWide, 0)?.grow === 1 && at(rowWide, 0)?.autoResize === "height");
   const long = flexOf({ flexDirection: "column" }, 120, cell("Wrapped, a long text", 120, 2));
-  check("…and wrapped text stays stretched", at(long, 0)?.alignSelf === "stretch" && at(long, 0)?.autoResize === "height");
-  const wrapRow = flexOf({ flexWrap: "wrap" }, 31.03, cell("Tall\ncell", 31.03, 2));
-  check("in a wrapping row the box stays: a wider one would send the row's last item to the next line", wrapRow?.layout?.flexWrap === "wrap" && at(wrapRow, 0)?.autoResize === "height" && at(wrapRow, 0)?.box?.w === 31.03);
+  const roomy = at(long, 0), [inner, spare] = roomy?.children ?? [];
+  check(`…and wrapped text stays stretched, in a frame that gives it half a pixel more and grows with it (${JSON.stringify(roomy)})`, roomy?.alignSelf === "stretch" && roomy.box?.w === 120 && roomy.heightMode === "hug" && roomy.layout?.gap === -0.5 && inner?.grow === 1 && inner.autoResize === "height" && inner.box?.w === 120.5 && spare?.box?.w === 0.01);
+  const wrapRow = (w: number): TreeNodeSpec => one(el({ display: "flex", flexWrap: "wrap", rect: { x: 10, y: 0, w, h: 48 }, background: "rgb(9, 9, 9)", children: [cell("Tall\ncell", 31.03, 2), (() => { const c = cell("ABCD", 40, 1); c.rect.x += 31.03; if (c.text) c.text.rect.x += 31.03; return c; })()] }), "wrapping row") ?? {};
+  const fullRow = wrapRow(71.03), looseRow = wrapRow(80);
+  check(`in a wrapping row that is full a text is in a frame of its item's size, so that a wider one sends no item to the next line (${JSON.stringify(fullRow.children)})`, fullRow.layout?.flexWrap === "wrap" && [31.03, 40].every((w, i) => { const f = at(fullRow, i), t = f?.children?.[0]; return f?.text === undefined && f?.box?.w === w && t !== undefined && hugs(t) && t.x === 0; }));
+  check("…in one with room it has no frame", looseRow.layout?.flexWrap === "wrap" && [0, 1].every((i) => { const t = at(looseRow, i); return t?.text !== undefined && hugs(t); }));
 }
 {
   check("weights → Figma style names", same([100, 200, 300, 400, 500, 600, 700, 800, 900].map((w) => fontStyleName(w, false)), ["Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"]));

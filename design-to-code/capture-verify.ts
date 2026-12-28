@@ -19,7 +19,7 @@
 import type { IrNode } from "../bridge/src/doc-types.ts";
 import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import type { DrawnLook } from "./capture-button.ts";
-import { ARROW, HANDLE } from "./verify-shared.ts";
+import { ARROW, HANDLE, SPARE_LAYER, WORDS } from "./verify-shared.ts";
 import type { CapEl } from "./capture-spec.ts";
 import type { TextOf, TextTag } from "./probe-runs.ts";
 import { isJsonObject, type MeasuredNode, type WalkCount } from "./types.ts";
@@ -70,7 +70,8 @@ export interface PageMap {
  *  can say. ([] when nothing, or for a map from before.) */
 export function drawnSince(then: WalkCount | undefined, now: WalkCount | undefined): string[] {
   if (!then || !now) return [];
-  const more = Object.entries(now.draws).flatMap(([k, n]) => (n > (then.draws[k] ?? 0) ? [`${LOST_WORDS[k] ?? k} \u00d7${n - (then.draws[k] ?? 0)}`] : []));
+  // (a map from before the boxes behind words were counted says nothing of them)
+  const more = Object.entries(now.draws).flatMap(([k, n]) => (k === "inline-box" && then.draws[k] === undefined ? [] : n > (then.draws[k] ?? 0) ? [`${LOST_WORDS[k] ?? k} \u00d7${n - (then.draws[k] ?? 0)}`] : []));
   const words = (now.texts ?? 0) - (then.texts ?? now.texts ?? 0);
   return [...(now.elements > then.elements ? [`${now.elements - then.elements} element(s)`] : []), ...(words > 0 ? [`${words} text(s)`] : []), ...more];
 }
@@ -79,12 +80,13 @@ export type Lost = Record<string, { count: number; samples: string[] }>;
 /** What of a capture's stats the check of the written screen cannot see is missing. (An approximated layout, `flex` or `grid`,
  *  is no loss: the places of what is in it are compared.) */
 export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
-const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "hyphen", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing"]);
+const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "hyphen", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text"]);
 const LOST_WORDS: Record<string, string> = {
   shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
   "text-shadow": "text shadow", "clip-path": "clip path or mask", "blend-mode": "blend mode", "text-stroke": "text outline", "border-image": "border image", overline: "overline", "background-picture": "background picture",
-  "inline-paint": "background or border of words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", hyphen: "hyphen the page draws", "justified-line": "line spread to both edges", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
+  "inline-paint": "gradient, picture or shadow behind words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", hyphen: "hyphen the page draws", "justified-line": "line spread to both edges", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
   "resize-handle": "text area's resize handle", "border-style": "border's style (dashed, dotted, double or shaded)", "border-colors": "border sides in several colours", "fieldset-legend": "gap in a fieldset's border for its legend",
+  "inline-box": "box behind words inside a text", "tight-text": "room for text that just fills its box, and boxes behind words (the capture has too many layers for them)",
   "text-indent": "first line's indent", "writing-mode": "vertical writing", "inline-gap": "room before a word that starts a line (its padding, or words that do not show)", "word-spacing": "word spacing of a text with too many words", "control-overflow": "where a field cuts off its long words",
 };
 /** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
@@ -201,7 +203,7 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
       out.tags.push({ nodeId: e.id, path: s.path });
       out.tagged++;
     } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
-    else if (s.kind !== "frame" || (s.name !== ARROW && s.name !== HANDLE)) out.noElement++; // (a select's arrow, a textarea's handle, is asked of its control)
+    else if (s.kind !== "frame" || (s.name !== ARROW && s.name !== HANDLE && s.name !== WORDS && s.name !== SPARE_LAYER)) out.noElement++; // (a select's arrow, a textarea's handle, is asked of its control; the frame round a text is not the page's)
     // an instance's layers are its component's: the page has none of them
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
@@ -232,7 +234,7 @@ function isPageMapNode(v: unknown): v is PageMapNode {
   if (v.path !== null && typeof v.path !== "string") return false;
   if (v.name !== undefined && typeof v.name !== "string") return false;
   if (v.drawn !== undefined && !isDrawnButton(v.drawn)) return false;
-  if (v.text !== undefined && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === undefined || typeof v.text.run === "number"))) return false;
+  if (v.text !== undefined && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === undefined || typeof v.text.run === "number") && (v.text.box === undefined || typeof v.text.box === "number"))) return false;
   return v.children === undefined || (Array.isArray(v.children) && v.children.every(isPageMapNode));
 }
 function isDrawnButton(v: unknown): v is DrawnButton {

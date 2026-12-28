@@ -2493,6 +2493,8 @@ var labelsOf = (s) => s.parts ? s.parts.map((x) => `${s.label} (${x})`) : [s.lab
 var toleranceOf = (label) => SHAPES.find(({ s }) => labelsOf(s).includes(label))?.s.tol;
 var ARROW = "arrow";
 var HANDLE = "resize handle";
+var WORDS = "words";
+var SPARE_LAYER = "spare";
 var wrappersOf = (e) => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w) => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
 var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
@@ -7056,6 +7058,7 @@ function visibleNode(bx, w, n, c) {
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
     return;
   }
+  if (bx.capture && n.type === "FRAME" && !n.fills?.length && !n.strokes && !n.clip && (n.name === WORDS || n.name === SPARE_LAYER && !n.children?.length)) return;
   if (bx.capture && n.type !== "TEXT" && n.id?.includes(";")) {
     bx.notComparable.push({ nodeId: n.id, name: n.name, field: "layer inside an instance", value: null, why: "its component's own layer, no element of the page: not compared \u2014 check it by eye" });
     return;

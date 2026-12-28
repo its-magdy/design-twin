@@ -118,10 +118,16 @@ and text beside blocks to a TEXT per run (two when it starts beside an inline ic
 wraps below it), a single line to a TEXT that hugs it (or keeps its box's width: aligned in a wider box, stretched or
 grown), several lines to their box's width (text beside blocks or an icon: the width the page wraps it in, less a float or a
 flex or grid neighbour beside it, not that of its widest line; a paragraph beside a float the same, on one line too when
-text-align places it; a quarter of a pixel more where a line comes
-within a pixel of filling it, half where one fills it exactly, as Figma can need a little more than the browser for the
-same line; its widest line's where the page does not fill its lines, as in columns), except that lines which come only from line breaks hug a box they fill (Figma
-can need a fraction more than the browser, and would wrap inside a word; in a wrapping row the box is kept).
+text-align places it; its widest line's where the page does not fill its lines, as in columns), except that lines which come only from line breaks hug a box they fill.
+Figma can need up to a pixel more for a line than the browser (`EXTRA` in `capture-spec.ts`), and would break a full one inside a word or send the last item of a full
+row to the next line (#492, #395). So a box a line fills is as wide as that line and a pixel, but no wider than halfway to where a line would take the next line's
+first word; the walk measures both widths (`LineFit`; not known, as over 400 words or in preformatted text: a quarter of a pixel more, half where the line fills the box exactly). It grows on the side
+text-align leaves open, on both when centred. In an auto-layout, where a wider item would move the others, the text is in a frame with its item's place, size and sizing: it fills that frame and is wider
+by a gap of less than none against an empty layer (`spare`, 0.01 px), so it still wraps with the frame's width and the frame still grows with it. A text that hugs is in a frame of its
+item's size where a pixel more would move something: in a wrapping row that is full, a grid of several columns, a row whose growing item is full. A text with room gets no frame.
+What an inline element draws behind its words (its background, border and corners: a `<code>` chip, a `<mark>`) is a frame named by its tag behind the text for each line it is on, in the text's frame
+(`absolute` in an auto-layout); the check compares each with the element's box on that line. They do not follow the words when those change. A gradient, picture or shadow there is
+counted as `inline-paint`. A page too big for one spec only with these layers goes without them (`inline-paint`, `tight-text`).
 A text that a float leaves lines of several widths (one that goes on below it, beside floats of other heights, or that a float
 stands in the middle of) becomes a TEXT for each width, in a frame for its element, as a Figma text has one width; it stays one where one box breaks
 every line as the page does (lines of their own breaks beside a float they do not reach). The room a float takes is its margin box where it is
@@ -135,7 +141,7 @@ is not known: in columns, in vertical text, turned or scaled by `rotate` or `sca
 What CSS puts between and before the letters is written where a text in Figma can have it (#538). `word-spacing` is letter spacing on the spaces; the padding,
 margin and border of an inline element (`<code>`, `<kbd>`, a link), and the room of a word that does not show, are letter spacing on the character before
 (`design-to-code/text-spacing.ts`; read as the distance between the two letters on the page). Before a word that starts a line no character stands: that room goes after
-the word, so the rest of the line and its end stay the page's, counted as `inline-gap`. `text-indent` is the paragraph's indent (`runs[].paragraphIndent`), on the first line of the
+the word, so the rest of the line and its end stay the page's, counted as `inline-gap` (a box in which that word would then come up is narrower). `text-indent` is the paragraph's indent (`runs[].paragraphIndent`), on the first line of the
 block only; a hanging one (negative), and one in centred, right-aligned or right-to-left text, makes the first line a TEXT of its own. A `::first-letter` that does not float and a `::first-line`
 are runs in the style their rule gives them (`initial-letter`: a TEXT of its own, at the size its lines make it, the lines beside it a TEXT as beside a float). Lines the page does not
 fill (`text-wrap: balance`, `pretty`) are as wide as breaks them alike, or a TEXT each; a word parted by the page's own hyphen ends a TEXT (`hyphen`). Text in a see-through colour with

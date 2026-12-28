@@ -24,9 +24,11 @@
 //     between two others counts as one of them;
 //   - an element whose content is text and inline elements → one TEXT (what inline elements style otherwise as its
 //     `runs`; what no run says is counted); text beside block children → a TEXT per run; single line hugs, wrapped text has a fixed width, the
-//     one the page wrapped it in (not its widest line's, nor its element's where a float takes part of that), and a fraction of a pixel more where a line fills it; lines
-//     that come only from line breaks hug where they fill their box (Figma may need a fraction more than the browser, and
-//     would wrap inside a word), and keep the box where it has room;
+//     one the page wrapped it in (not its widest line's, nor its element's where a float takes part of that), and up to a pixel more where a line fills it (in an
+//     auto-layout inside a frame of its item's size: roomFor); lines that come only from line breaks hug where they fill their box (Figma may
+//     need up to a pixel more than the browser, and would wrap inside a word), and keep the box where it has room; a hugging text in a full
+//     wrapping row or a grid is in a frame of its item's size (heldIn);
+//   - what inline elements draw behind their words → a frame behind the TEXT for each line they are on (behindOf);
 //   - text beside floats → a TEXT for each width they leave its lines (the walk divides it: probe-capture.ts besideFloats); what
 //     holds a float comes after its siblings that paint under it, as the page paints floats over blocks (floatsOver);
 //   - borders → strokes inside (per-side weights when the sides differ), a ring → the stroke the probe read; radius
@@ -39,7 +41,7 @@
 // Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet):
 // they are counted under `dropped`.
 import type { TextOf } from "./probe-runs.ts";
-import { ARROW, HANDLE } from "./verify-shared.ts";
+import { ARROW, HANDLE, SPARE_LAYER, WORDS } from "./verify-shared.ts";
 import type { DrawnLook } from "./capture-button.ts";
 import type { ControlWords } from "./probe-control.ts";
 import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeRun, TreeRunFont, TreeStrokes } from "../bridge/src/tree-spec.ts";
@@ -48,7 +50,7 @@ import { checkTree } from "../bridge/src/tree-check.ts";
 import { mapImagePaints } from "../bridge/src/image-spec.ts";
 import { formatHex } from "../bridge/src/hex-color.ts";
 import { parseCssColor } from "./color.ts";
-import type { WalkMedia, WalkSpace } from "./probe-capture.ts";
+import type { InlineBox, LineFit, WalkMedia, WalkSpace } from "./probe-capture.ts";
 import { spacedParts } from "./text-spacing.ts";
 
 // ---------------------------------------------------------------- what capture-page.ts hands over
@@ -83,6 +85,10 @@ export interface CapText {
   /** where across the page its lines could run, when the page wrapped them (absent: not known). `float`: a float beside them
    *  takes part of their block's width; an element's one line has a room too, then */
   room?: { x: number; w: number; float?: true };
+  /** between which widths a box breaks its lines as the page does, when the page wrapped them (absent: not known) */
+  fit?: LineFit;
+  /** what its inline elements draw behind its words */
+  paints?: InlineBox[];
   /** the page spreads its last line's words to both edges: its text goes on below, in another TEXT */
   spread?: boolean;
   /** a float beside it takes room that could not be worked out */
@@ -185,7 +191,7 @@ export interface CapEl {
   arrow?: { image: CapImage; rect: CapRect };
   /** its text, when its content is text and inline elements only */
   text: CapText | null;
-  /** what cannot be written on it (`shadow`, `gradient`, `pseudo-element`, `transform`, `filter`, `inline-paint`, `image`,
+  /** what cannot be written on it (`shadow`, `gradient`, `pseudo-element`, `transform`, `filter`, `image`,
    *  `list-marker`, `button-label`, `select-arrow`, `resize-handle`) */
   dropped: string[];
   /** what is written otherwise than it is drawn (`border-style`, `border-colors`, `fieldset-legend`, `text-indent`, `writing-mode`) */
@@ -239,12 +245,19 @@ const SAMPLES = 3;
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 /** Floored to 0.01: a wrapping row's cells and gaps must add up to no more than the row's width. */
 const f2 = (n: number): number => Math.floor(n * 100 + 1e-6) / 100;
-/** What a box gets beyond the width the page wrapped its text in, px, when a line fills it. Figma measures a line a little
- *  wider or narrower than the browser: with none a full line is broken too early, with more another takes the next word.
- *  Measured live on 20 long texts (5 fonts, 4 widths): 5 broke elsewhere with none, 1 with this, 3 with 0.5. */
+/** How much more than the browser Figma can need for a line, px: the one allowance every text that just fills its box, its row or
+ *  its column gets (half was enough for the left-aligned lines tried live in #472, up to one was seen on a button's word). */
+const EXTRA = 1;
+/** …and how much less: a box just too narrow for a line to take the next word is that much narrower still. */
+const SHORT = 0.5;
+/** …where the width at which a line would take the next word is not known: Figma measures a line a little wider or narrower than
+ *  the browser, so with none a full line is broken too early, with more another takes the next word. Measured live on 20 long
+ *  texts (5 fonts, 4 widths): 5 broke elsewhere with none, 1 with this, 3 with 0.5. */
 const SPARE = 0.25;
 /** …and when the box is exactly its widest line, so that the page's own room is not known: that line must fit at least. */
 const SPARE_TIGHT = 0.5;
+/** The smallest side a layer can have, px. */
+const LEAST = 0.01;
 const near = (a: number, b: number, tol = 1): boolean => Math.abs(a - b) <= tol;
 const sameBox = (a: CapRect, b: CapRect): boolean => near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
 const isEl = (n: CapEl | CapText): n is CapEl => n.kind === "el";
@@ -278,8 +291,18 @@ export function firstFamily(stack: string): string {
   return fams.find((f) => !GENERIC.test(f)) || fams[0] || "";
 }
 
-/** The spec of one width of a capture, and what it holds. Refused (ok false) past MAX_TREE_NODES or MAX_TREE_DEPTH. */
+/** The spec of one width of a capture, and what it holds. Refused (ok false) past MAX_TREE_NODES or MAX_TREE_DEPTH: a page that is
+ *  only past them with the layers its texts get (the boxes behind their words, the frames that keep their lines) goes without
+ *  those, and says so. */
 export function captureSpec(doc: CaptureDoc): CaptureResult {
+  const r = specOf(doc, false);
+  if (r.ok) return r;
+  const bare = specOf(doc, true);
+  if (!bare.ok) return r;
+  bare.stats.approximated["tight-text"] = { count: 1, samples: [doc.root.path] };
+  return bare;
+}
+function specOf(doc: CaptureDoc, plain: boolean): CaptureResult {
   const stats: CaptureStats = { nodes: 0, frames: 0, texts: 0, instances: 0, images: 0, depth: 0, fonts: [], dropped: Object.create(null) as Record<string, Tally>, approximated: Object.create(null) as Record<string, Tally> };
   const tally = (into: Record<string, Tally>, kind: string, at: string): void => {
     const t = into[kind] || (into[kind] = { count: 0, samples: [] });
@@ -295,7 +318,9 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   const texts = new Map<TreeNodeSpec, TextOf>();
 
   /** The parent a node is placed in: its element, and the auto-layout it got (null: none). */
-  interface Parent { el: CapEl; flex: { dir: "row" | "column"; align: string; wrap: boolean; grow?: boolean } | null }
+  interface Parent { el: CapEl; flex: { dir: "row" | "column"; align: string; wrap: boolean; grow?: boolean;
+    /** a text in it that hugs would, a little wider than on the page, move what is beside it to another line or column, or break its lines */
+    held?: boolean } | null }
   /** A note made while a frame's layout is decided: tallied only when that layout is the one written. */
   type Note = [kind: string, at: string];
 
@@ -436,13 +461,68 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     return a === "center" || a === "-webkit-center" || a === "right" || a === "end" || a === "justify" || (a === "start" && f.direction === "rtl");
   };
 
+  /** What a box `w` wide needs more for the lines the page wrapped in it to break alike in Figma, px: room for the widest and what
+   *  Figma can need more for it, but no more than halfway to where a line would take the next one's first word. Less than none: a line is about to. */
+  const spareIn = (t: CapText, w: number): number => {
+    if (t.lines < 2 || t.unwrapped || t.cut !== undefined || t.control) return 0;
+    // (justified lines are as wide as the box, whatever their words need)
+    const most = t.fit && alignOf(t.font) === "justified" ? t.fit.w : Math.max(t.fit?.w ?? 0, t.rect.w);
+    const said = t.fit?.next, next = t.fit?.up ?? said;
+    if (said !== undefined && next !== undefined) {
+      const mid = (most + next) / 2, least = Math.min(most + EXTRA, mid), top = Math.max(mid, next - SHORT);
+      // (a box wider than that is not what the page wrapped it in)
+      return next <= most || w > said + 0.5 || (w - top > SHORT && alignOf(t.font) === "justified") ? 0 : w < least ? least - w : Math.min(0, top - w);
+    }
+    return near(w, t.rect.w) ? Math.max(0, t.rect.w - w) + (w - t.rect.w > 0.02 ? SPARE : SPARE_TIGHT) : 0;
+  };
+  /** …in an auto-layout, where it takes a frame of its own: not for a line that is only close to taking the next word. */
+  const roomIn = (t: CapText, w: number): number => { const by = r2(spareIn(t, w)); return by > 0 || by < -SHORT ? by : 0; };
+  /** …out of the flow of an auto-layout. (The same nodes: what they are of is kept by node.) */
+  const aside = (list: TreeNodeSpec[]): TreeNodeSpec[] => { for (const n of list) n.absolute = true; return list; };
+  /** The TEXT `t` in a frame of its item's place and size in an auto-layout, there or where a box is drawn behind its words. The text
+   *  fills the frame, and `spare` px more: a gap of less than none against an empty layer (or less, and a gap of that much), so that it still follows the frame's width
+   *  and the frame its height. One that hugs is hugged. `behind`: the boxes, in the frame's coordinates. */
+  const roomFor = (t: TreeNodeSpec, name: string, size: { w: number; h: number }, spare: number, behind: TreeNodeSpec[]): TreeNodeSpec => {
+    const hug = t.autoResize === "width_and_height", align = t.font?.align, gap = r2(align === "center" ? spare / 2 : spare);
+    const empty = (): TreeNodeSpec[] => (gap !== 0 ? [{ name: SPARE_LAYER, box: { w: LEAST, h: LEAST } }] : []);
+    const { x, y, ...text } = t, before = align === "center" || align === "right" ? empty() : [], after = align === "right" ? [] : empty();
+    if (!hug) { text.grow = 1; if (text.box) text.box = { ...text.box, w: r2(Math.max(1, size.w + spare)) }; }
+    stats.frames += 1 + before.length + after.length;
+    return {
+      name, ...(x !== undefined ? { x } : {}), ...(y !== undefined ? { y } : {}), box: { w: r2(size.w), h: r2(size.h) }, layout: { display: "flex", flexDirection: "row", ...(gap !== 0 ? { gap: -gap } : {}) },
+      ...(hug ? { widthMode: "hug" as const } : {}), heightMode: "hug", children: [...aside(behind), ...before, text, ...after],
+    };
+  };
+  /** The TEXT `t` in a frame of the size of its element or item (`item`, on the page), at `x`, `y` in it: a little wider than on the page,
+   *  it moves nothing beside the frame. */
+  const heldIn = (t: TreeNodeSpec, name: string, item: CapRect, x: number, y: number, behind: TreeNodeSpec[]): TreeNodeSpec => {
+    stats.frames++;
+    return { name, box: { w: f2(Math.max(1, item.w)), h: r2(Math.max(1, item.h, y + (t.box?.h ?? 0))) }, children: [...behind, { ...t, x: r2(x), y: r2(y) }] };
+  };
+  /** What the inline elements of `t` draw behind its words, a frame each, placed from `origin`. */
+  const behindOf = (t: CapText, origin: { x: number; y: number }, at: string): TreeNodeSpec[] => (t.paints ?? []).flatMap((p): TreeNodeSpec[] => {
+    for (const k of p.lost ?? []) if (k === "inline-paint") drop(k, at); else approx(k, at);
+    const fill = hexOf(p.background), line = p.widths.some((v) => v > 0) ? hexOf(p.color) : null;
+    if (!fill && !line) return [];
+    if (plain) { drop("inline-paint", at); return []; }
+    const [top, right, bottom, left] = p.widths, even = p.widths.every((v) => v === top), most = Math.min(p.rect.w, p.rect.h) / 2, [tl, tr, br, bl] = p.radius.map((v) => r2(Math.min(v, most))) as [number, number, number, number];
+    const n: TreeNodeSpec = {
+      name: p.tag, box: { w: r2(Math.max(LEAST, p.rect.w)), h: r2(Math.max(LEAST, p.rect.h)) }, x: r2(p.rect.x - origin.x), y: r2(p.rect.y - origin.y), ...(fill ? { fills: [{ type: "solid" as const, color: fill }] } : {}),
+      ...(line ? { strokes: { colors: [line], align: "inside" as const, ...(even ? { weight: r2(top) } : { weights: { top: r2(top), right: r2(right), bottom: r2(bottom), left: r2(left) } }) } } : {}),
+      ...(tl + tr + br + bl > 0 ? { radius: tl === tr && tl === br && tl === bl ? tl : { tl, tr, br, bl } } : {}), ...(p.opacity < 1 ? { opacity: r2(p.opacity) } : {}),
+    };
+    stats.frames++;
+    BEHIND.add(n);
+    texts.set(n, { path: p.path, box: p.part });
+    return [n];
+  });
+
   /**
    * A TEXT node for `t`. `box` is the box it fills (the element it replaces, or its frame's content box); `inFlex`: it is
    * an auto-layout child (no x/y); `fill`: its width follows the parent (stretched or grown), so it wraps there; `own`: it
-   * is an item of a flex row by itself, as wide as its text, which text-align does not move; `keep`: its box stays as wide
-   * as measured even where the text fills it.
+   * is an item of a flex row by itself, as wide as its text, which text-align does not move.
    */
-  const textNode = (t: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string, own = false, keep = false): TreeNodeSpec => {
+  const textNode = (t: CapText, box: CapRect, origin: CapRect | null, inFlex: boolean, fill: boolean, at: string, own = false): TreeNodeSpec => {
     stats.texts++;
     // (a colour the spec cannot say, or none, leaves the word in the text's own)
     if (t.mixed || (t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null)))) approx("mixed-inline", at);
@@ -493,15 +573,16 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     const single = t.lines <= 1 && t.text.indexOf("\n") < 0;
     // in a box with no room to spare, lines the page did not wrap must not wrap in Figma either (a text wider than its box
     // overflows it: hugging would move what is aligned to the box, or beside it)
-    const tight = !keep && t.unwrapped === true && near(box.w, t.rect.w);
-    // one line with spaces before it (preformatted) is not where text-align puts what is left of it: the page's place is
-    const placed = !inFlex && /^\s/.test(t.text);
+    const tight = t.unwrapped === true && near(box.w, t.rect.w);
+    // one line with spaces before it (preformatted), or with the padding of an inline element at one end, is not where text-align puts
+    // what is left of it: the page's place is
+    const side = alignOf(t.font), off = side === "center" ? t.rect.x + (t.rect.w - box.w) / 2 - box.x : side === "right" ? t.rect.x + t.rect.w - box.x - box.w : 0;
+    const placed = !inFlex && (/^\s/.test(t.text) || (t.space?.gaps !== undefined && !indent && !fill && Math.abs(off) > 0.5 && t.rect.w <= box.w));
     const hug = tight || (single && !fill && (own || placed || !aligned(t.font) || box.w <= t.rect.w + 1));
-    // lines the page wrapped, the longest one filling the box: Figma can need a little more for that one than the browser and
-    // would break it (seen live), so the box gets a little more. The lines stay where text-align puts them: the box grows on the
-    // side they leave open, on both when they are centred. In a flow the box keeps its width.
-    const full = t.lines > 1 && !t.unwrapped && !inFlex && near(box.w, t.rect.w);
-    const spare = full ? Math.max(0, t.rect.w - box.w) + (box.w - t.rect.w > 0.02 ? SPARE : SPARE_TIGHT) : 0, align = alignOf(t.font);
+    // lines the page wrapped, the longest one filling the box: the box gets a little more. The lines stay where text-align puts
+    // them: the box grows on the side they leave open, on both when they are centred. In a flow the box keeps its width (roomFor
+    // gives the text its room there).
+    const spare = inFlex || hug ? 0 : spareIn(t, box.w), align = alignOf(t.font);
     const w = hug ? t.rect.w + (single ? indent : 0) : box.w + spare;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
@@ -741,7 +822,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     delete n.x; delete n.y;
     if (!isEl(src)) return;
     // a hugging text that grew or stretched across would be given the parent's width again, and wrap in it
-    const hugs = isText && n.autoResize === "width_and_height";
+    const hugs = isText && (n.autoResize === "width_and_height" || n.widthMode === "hug");
     if (src.flexGrow > 0 && parent.flex.grow && !(hugs && parent.flex.dir === "row")) n.grow = 1;
     const a = selfAlign(src, parent.flex, contentBox(parent.el), isText);
     if (a && !(hugs && a === "stretch")) n.alignSelf = a;
@@ -884,6 +965,28 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     return Math.max(...starts) >= Math.min(...ends) - 0.5;
   };
 
+  /** Whether a text in the row `flow` that is a little wider in Figma moves something: a line of a wrapping row it fills, a grid's
+   *  columns, or lines that fill an item that grows (which gets that much less). */
+  const crowded = (el: CapEl, l: TreeLayout, flow: Array<CapEl | CapText>, grid: boolean, grows: boolean): boolean => {
+    if (plain || flow.length < 2) return false;
+    if (grid) return true;
+    if (l.flexWrap === "wrap") {
+      const avail = contentBox(el).w, gap = l.gap ?? 0;
+      let used = 0, texts = 0, n = 0;
+      for (const c of flow) {
+        const w = isEl(c) ? c.rect.w : runBox(c).w;
+        if (n && used + gap + w > avail + 0.5) used = texts = n = 0;
+        used += (n++ ? gap : 0) + w;
+        const own = isEl(c) ? (asText(collapsed(c)) ? collapsed(c).text : null) : c;
+        if (own && near(w, own.rect.w)) texts++;
+        if (n > 1 && texts && used + texts * EXTRA > avail) return true;
+      }
+      return false;
+    }
+    const full = (c: CapEl): boolean => !c.instance && ((c.text !== null && spareIn(c.text, linesBox(c.text, contentBox(c)).w) > 0) || c.children.some((k) => (isEl(k) ? full(k) : spareIn(k, runBox(k).w) > 0)));
+    return grows && flow.some((c) => isEl(c) && c.flexGrow > 0 && full(c));
+  };
+
   /** The node for `outer` in `parent` (null: nothing to show); the root (`parent` null) is always a frame, in no flow. */
   const nodeOf = (outer: CapEl, parent: Parent | null): TreeNodeSpec | null => {
     // a wrapper that only holds one child of its own box is that child
@@ -911,14 +1014,23 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     // text only, and nothing a frame must keep: the element is its TEXT
     const alone = parent ? textBox(el, inFlex) : null;
     if (parent && alone && el.text) {
-      // a flex item wider than its text keeps its width: the flow after it depends on it (in a wrapping row even one its
-      // text fills: a fraction more would send the row's last item to the next line)
+      // a flex item wider than its text keeps its width: the flow after it depends on it
       const wider = inFlex && el.rect.w > el.text.rect.w + 1;
-      const n = textNode(el.text, alone, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at, false, inFlex && pf !== null && pf.wrap);
+      const t = textNode(el.text, alone, inFlex ? null : parent.el.rect, inFlex, grows || stretched || wider, at);
+      const spare = inFlex && !plain ? roomIn(el.text, alone.w) : 0, held = inFlex && pf?.held === true && t.autoResize === "width_and_height";
+      // (out of a flow, words with a box behind them are in their element's frame, as painted ones are)
+      const from = { x: parent.el.rect.x + (t.x ?? 0), y: parent.el.rect.y + (t.y ?? 0) }, fills = inFlex || (t.autoResize !== "width_and_height" && near(t.box?.w ?? 0, el.rect.w, EXTRA));
+      const behind = behindOf(el.text, inFlex || !fills ? el.rect : from, at);
+      const n = held ? heldIn(t, el.name, el.rect, el.text.rect.x - el.rect.x, 0, behind) : !spare && !behind.length ? t
+        : fills ? roomFor(t, el.name, inFlex ? el.rect : t.box ?? el.rect, spare, behind) : heldIn(t, el.name, el.rect, from.x - el.rect.x, from.y - el.rect.y, behind);
+      if (n !== t && el.text.of) texts.set((n.children ?? []).find((c) => c.text !== undefined) ?? n, el.text.of);
       pagePaths.set(n, at);
       if (el.opacity < 1) n.opacity = r2(el.opacity);
       for (const d of el.dropped) drop(d, at);
-      place(n, outer, parent, true);
+      // (an item higher than its words, stretched beside a higher one say, keeps the height the page gives it)
+      const tall = n.heightMode === "hug" && inFlex && el.rect.h > lineBox(el.text).h + 1.5;
+      if (tall) delete n.heightMode;
+      place(n, outer, parent, !held && !(tall && n.widthMode === undefined));
       return n;
     }
     const n: TreeNodeSpec = { name: el.name, box: { w: r2(Math.max(0.01, el.rect.w)), h: r2(Math.max(0.01, el.rect.h)) } };
@@ -952,6 +1064,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
         // kept: grow only where Figma's equal split gives the page's sizes
         self.flex.grow = growFits(el, lay.layout, flow, self.flex.dir === "row", strokesIn);
         if (!self.flex.grow) approx("flex-grow", at);
+        self.flex.held = self.flex.dir === "row" && crowded(el, lay.layout, flow, lay.grid, self.flex.grow);
       }
     }
     // a text by itself in an auto-layout: the same check, on the one item its lines are
@@ -984,8 +1097,9 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
       // a painted or padded text: its frame, the TEXT inside its content box
       const cb = contentBox(el);
       const t = textNode(words ? words.t : el.text, words ? words.box : linesBox(el.text, cb), self.flex ? null : el.rect, self.flex !== null, false, at, row);
-      if (el.text.of) texts.set(t, el.text.of);
-      kids.push(t);
+      const spare = self.flex && !plain ? roomIn(el.text, linesBox(el.text, cb).w) : 0, behind = behindOf(el.text, el.rect, at), room = spare ? roomFor(t, WORDS, linesBox(el.text, cb), spare, []) : t;
+      if (el.text.of) texts.set((room.children ?? []).find((c) => c.text !== undefined) ?? room, el.text.of);
+      kids.push(...(self.flex ? aside(behind) : behind), room);
     } else if (!el.media) {
       for (const c of list) {
         if (isEl(c)) {
@@ -993,7 +1107,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
           if (k) kids.push(k);
         } else {
           const box = runBox(c), on = c.letter && (c.letter.background !== null || c.letter.border !== null) ? c.letter : null;
-          const k = textNode({ ...c, rect: lineBox(c) }, box, on ? on.rect : self.flex ? null : el.rect, self.flex !== null && !on, false, at);
+          const t = { ...c, rect: lineBox(c) }, k = textNode(t, box, on ? on.rect : self.flex ? null : el.rect, self.flex !== null && !on, false, at);
           if (c.of) texts.set(k, c.of);
           if (on) {
             // the letter's own background and border: a frame around it
@@ -1007,11 +1121,14 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
             kids.push(boxed);
             continue;
           }
-          place(k, { ...c, rect: box }, self, true);
-          kids.push(k);
+          const inFlow = self.flex !== null && !c.marker, spare = inFlow && !plain ? roomIn(t, box.w) : 0, behind = behindOf(c, el.rect, at);
+          const held = inFlow && self.flex?.held === true && k.autoResize === "width_and_height", item = held ? heldIn(k, WORDS, box, t.rect.x - box.x, 0, []) : spare ? roomFor(k, WORDS, box, spare, []) : k;
+          if (item !== k && c.of) { texts.delete(k); texts.set((item.children ?? []).find((x) => x.text !== undefined) ?? item, c.of); }
+          place(item, { ...c, rect: box }, self, true);
+          kids.push(...(self.flex ? aside(behind) : behind), item);
         }
       }
-      if (lay.grid && lay.layout && lay.layout.flexWrap === "wrap") for (const k of kids) if (k.box && !k.absolute) k.box = { w: f2(k.box.w), h: k.box.h };
+      if ((lay.grid || self.flex?.held) && lay.layout && lay.layout.flexWrap === "wrap") for (const k of kids) if (k.box && !k.absolute) k.box = { w: f2(k.box.w), h: k.box.h };
     }
     if (el.arrow) {
       const { rect, image } = el.arrow;
@@ -1072,6 +1189,10 @@ export interface Candidate {
 /** The most candidates a capture offers. */
 export const MAX_CANDIDATES = 20;
 
+/** The boxes drawn behind words: they go with a text's words, and are no part of a structure. */
+const BEHIND = new WeakSet<TreeNodeSpec>();
+const shownIn = (n: TreeNodeSpec): TreeNodeSpec[] => (n.children || []).filter((c) => !BEHIND.has(c));
+
 function signatureOf(n: TreeNodeSpec, memo: Map<TreeNodeSpec, string>): string {
   const known = memo.get(n);
   if (known !== undefined) return known;
@@ -1085,7 +1206,7 @@ function signatureOf(n: TreeNodeSpec, memo: Map<TreeNodeSpec, string>): string {
     const lay = l && l.display === "flex" ? (l.flexDirection === "column" ? "col" : "row") + (l.flexWrap ? "+wrap" : "") : "none";
     const paints = (n.fills || []).map((p) => p.type).join(",");
     const look = [lay, paints, n.strokes ? "s" : "", n.radius !== undefined ? "r" : "", n.clip ? "c" : ""].join(";");
-    sig = "F(" + look + ")[" + (n.children || []).map((c) => signatureOf(c, memo)).join(",") + "]";
+    sig = "F(" + look + ")[" + shownIn(n).map((c) => signatureOf(c, memo)).join(",") + "]";
   }
   memo.set(n, sig);
   return sig;
@@ -1154,7 +1275,10 @@ function componentSpecOf(occ: readonly TreeNodeSpec[], name: string): TreeNodeSp
       }
       return;
     }
-    (copy.children || []).forEach((c, i) => walk(c, all.map((o) => (o.children || [])[i] || {})));
+    const own = all[0]?.children || [], kids = (copy.children || []).filter((_, i) => { const o = own[i]; return !o || !BEHIND.has(o); });
+    kids.forEach((c, i) => walk(c, all.map((o) => shownIn(o)[i] || {})));
+    // (…and the boxes behind its words are where the first one's words were)
+    if (kids.some((c) => c.propRefs?.characters !== undefined)) copy.children = kids;
   };
   walk(spec, occ);
   if (n) spec.props = props;

@@ -431,7 +431,7 @@ async function cases(browser: Browser): Promise<void> {
       check(`…so has an element as wide as its longest line (${JSON.stringify(el?.n.box)})`, el?.n.autoResize === "height" && near(el.n.box?.w, word + 0.5, 0.1) && el.n.box?.h === 96);
       const full = await capture(["left", "center", "right"].map((a) => `<div align="${a}" style="font:20px/24px monospace;width:9ch"><div>Head</div>aaaa bbbb ${a}s cc</div>`).join(""));
       const boxes = ["left", "center", "right"].map((a) => { const q = all(full).find((k) => k.n.text?.includes(`${a}s`)); return [q?.x ?? NaN, q?.n.box?.w ?? NaN] as const; });
-      check(`…and one centred or at the right, on the side its lines leave open: they stay in place (${JSON.stringify(boxes)})`, boxes.every(([x, bw], k) => near(bw - 0.5, 9 * word / 8, 0.1) && near(x, -k / 4, 0.02)));
+      check(`…and one centred or at the right, on the side its lines leave open: they stay in place (${JSON.stringify(boxes)})`, boxes.every(([x, bw], k) => near(bw - 1, 9 * word / 8, 0.1) && near(x, -k / 2, 0.02)));
       check(`spaces the page wraps outside the text do not make it a wrapped one (${JSON.stringify(hugs)})`, same(hugs, ["width_and_height", "width_and_height"]));
     }
 

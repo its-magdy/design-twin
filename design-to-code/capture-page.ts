@@ -546,7 +546,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       return { widths, color, from, align: align === "outside" || align === "center" ? align : "inside" };
     };
     const runText = (r: WalkRun, parent: WalkEl): CapText => {
-      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.spread ? { spread: true } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.over ? { over: true } : {}), ...(r.hyphen ? { hyphen: true } : {}), ...(r.letter ? { letter: r.letter } : {}), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
+      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), ...(r.fit ? { fit: r.fit } : {}), ...(r.paints ? { paints: r.paints } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.spread ? { spread: true } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.over ? { over: true } : {}), ...(r.hyphen ? { hyphen: true } : {}), ...(r.letter ? { letter: r.letter } : {}), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
       const m = r.marker;
       const item = m ? parent.children.find((c): c is WalkEl => c.kind === "el" && c.path === m.of) : undefined;
       if (!m || !item) return t;
@@ -603,7 +603,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (e.text) {
         // the walk's drawn characters when part of the content is not drawn (the measured text counts it), else the measured text
         const text = e.text.drawn ?? str(s.text);
-        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), of: { path: e.path } };
+        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), ...(e.text.fit ? { fit: e.text.fit } : {}), ...(e.text.paints ? { paints: e.text.paints } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), of: { path: e.path } };
         if (!el.text.text) el.text = null;
       }
       const words = wordsOf.get(e.path);

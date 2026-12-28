@@ -41,7 +41,9 @@ const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75,
   // (the page's own widths, less a px or two of side bearings: several lines)
   "Words set far apart": 571, "An indented line": 591, "Some words before it": 181.5, "First letters are": 200.5, "Lines that start": 165, "etters this big": 142, "Zoomed words": 278.5,
   // (wrapped by a float: the widest line, less its side bearings)
-  "Words that go on over": 215, "then below it": 293, "$12 /month": 111 };
+  "Words that go on over": 215, "then below it": 293, "$12 /month": 111,
+  // (in boxes wider than their words)
+  "Long words that": 183, "In a row": 58.5, "Cell\nlines": 31.5, "Other": 38.5, "More": 36 };
 /** what a page masks by CSS, and how: its words may reach no file */
 const SECRET = "Quokka Zanzibar", MASK = "-webkit-text-security:disc", DOTS = "\u2022".repeat(SECRET.length);
 interface Case { body: string; css?: string; root?: string; script?: string; head?: string }
@@ -80,6 +82,11 @@ const cases: Record<string, Case> = {
   spacing: { css: "code{font:14px/20px 'Courier New';background:#f3f4f6;padding:2px 6px}", body: `<p>Run <code>bun install</code> first</p><p style="word-spacing:8px">Words set far apart, over more lines than the one that this box has room for at its width of six hundred</p><p>Shown <span style="visibility:hidden">not shown</span> words</p><p style="text-indent:40px">An indented line and what follows it, over more lines than the one that this box has room for at its width</p><p style="padding-left:24px;text-indent:-24px">A hanging line and what follows it, over more lines than the one that this box has room for at its width</p><p style="width:200px">Some words before it, <mark style="padding:0 6px">highlighted parts</mark> that go on</p>` },
   rules: { css: ".fl::first-letter{font-size:32px;color:#b91c1c;font-weight:700}.fn::first-line{color:#1d4ed8;font-weight:700}.il::first-letter{initial-letter:3;margin-right:6px}", body: `<p class="fl">First letters are bigger here</p><p class="fn" style="width:200px">Lines that start a paragraph are blue and bold until they end</p><p class="fn">One line</p><p class="il" style="width:200px">Letters this big stand beside three lines of the text they are the first letter of</p><div>Plain<h2>A much longer bold heading below it</h2></div><div><span>Plainer</span><h2>A much longer bold heading below it</h2></div>` },
   zoomed: { body: `<div style="zoom:1.5"><p style="letter-spacing:1px;width:200px">Zoomed words over more than one line of it</p><div style="border:2px solid #1d4ed8;padding:6px 10px;border-radius:6px">In a box</div><p style="zoom:.8">Smaller <b>again</b></p></div><div style="scale:1.25;transform-origin:0 0;width:200px"><p>Scaled words</p></div>` },
+  // what inline elements draw behind their words: a box for each line they are on
+  chips: { css: "code{font:14px/20px 'Courier New';background:#f3f4f6;padding:2px 6px;border-radius:4px}kbd{border:1px solid #6b7280;border-bottom-width:3px;border-radius:4px;padding:0 4px;font:14px/20px 'Courier New'}mark{background:#fde68a;color:inherit;padding:0 3px;border-radius:5px}",
+    body: `<p>Then <code>bun start</code> and <kbd>Esc</kbd></p><p style="width:200px">Long words <mark>that a marker went over, on more lines than one of</mark> these</p><div>Beside <mark>marked</mark><div style="background:#f3f4f6;padding:8px">The block</div></div><div style="display:flex;gap:8px"><p style="flex:1">In a <mark>row</mark></p><span>End</span></div><p>Faded <span style="background:linear-gradient(#dbeafe,#ffffff)">not one colour</span></p>` },
+  // text that just fills its box, its row or its cell: in a frame of its item's size
+  tight: { css: "p{margin:0}.t{width:min-content}.r{display:flex;flex-wrap:wrap;gap:8px;width:max-content}", body: `<div class="t" style="display:flex;flex-direction:column;gap:8px"><p>Paragraphs so incomprehensible that go on</p><p style="text-align:center">Centred so incomprehensible that go on</p></div><div class="r"><span>First one</span><span>Second one</span><b>Last one</b></div><div style="display:grid;grid-template-columns:repeat(2,max-content);gap:8px;width:max-content"><span>Cell<br>lines</span><span>Wider cell</span><span>Other</span><span>More</span></div><div class="t" style="display:flex;gap:8px;text-align:right">${ICON}Anonymous words</div>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
@@ -89,6 +96,7 @@ const pages: Record<string, string> = Object.fromEntries(Object.entries(cases).m
 // the pages changed since their capture
 const now = (name: string, a: string, b: string): string => { const t = pages[name] ?? ""; if (!t.includes(a)) throw new Error(`no '${a}' in ${name}`); return t.replace(a, b); };
 pages["divided-now"] = now("divided", "Words beside a block", "Other words <i>here</i>");
+pages["chips-now"] = now("chips", "background:#f3f4f6;padding:2px", "background:#bbf7d0;padding:2px");
 pages["divided-less"] = now("divided", "and <b>words</b> after it", "");
 pages["reveal-never"] = now("reveal", "classList.add('on')", "classList.add('off')");
 pages["swap-other"] = now("swap", "Loaded now", "Loaded wrong");
@@ -129,6 +137,8 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
     if (s.strokes) out.strokes = { colors: (s.strokes.colors ?? []).flatMap((c) => (typeof c === "string" ? [c] : [])), align: "inside", ...(s.strokes.weights ? { weights: s.strokes.weights } : { weight: s.strokes.weight ?? 1 }) };
     if (s.strokesInLayout) out.strokesInLayout = true;
     if (s.layout) out.layout = { ...s.layout };
+    if (s.grow) out.widthMode = "fill"; else if (s.widthMode) out.widthMode = s.widthMode;
+    if (s.heightMode) out.heightMode = s.heightMode;
     if (text !== undefined) {
       // (a run with a font says its spacing, case and lines whole)
       const font = fontOf(s.font), { letterSpacing: _l, case: _c, decoration: _d, ...whole } = font, first = s.runs?.[0];
@@ -143,7 +153,7 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
       const ink = Object.entries(INK).find(([k]) => text.startsWith(k))?.[1];
       // (one line: with the room its spacing gives its words)
       const room = text.startsWith("Run bun") ? (s.runs ?? []).reduce((n, r) => n + (r.font?.letterSpacing?.value ?? 0) * r.text.length, 0) : 0;
-      if (ink !== undefined && out.box) out.renderBox = { x: (at?.x ?? 0) + 1, y: at?.y ?? 0, w: ink + room, h: 12 };
+      if (ink !== undefined && out.box) out.renderBox = { ...(at ? { x: at.x + 1, y: at.y } : {}), w: ink + room, h: 12 } as NonNullable<IrNode["renderBox"]>;
       if (out.font?.color) out.fills = [{ type: "solid", color: out.font.color }];
     }
     const kids = (s.children ?? []).map((c) => node(c, at && typeof c.x === "number" && typeof c.y === "number" ? { x: at.x + c.x, y: at.y + c.y } : null));
@@ -280,6 +290,16 @@ async function e2e(): Promise<void> {
     ["…on a page given a background since", "root-nobg", "root-now", undefined, /^background$/],
     ["a --root screen on white where the page is dark", "root-dark", "root-dark", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#ffffff" }]; }, /^background$/],
     ["…on white where the page shows a tint", "root-tint", "root-tint", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#ffffff" }]; }, /^background$/],
+    ["a box behind words in another colour", "chips", "chips", (a) => { const n = a.find((x) => x.name === "code"); if (n) n.fills = [{ type: "solid", color: "#ff0000" }]; }, /^background$/],
+    ["…without its corners", "chips", "chips", (a) => { const n = a.find((x) => x.name === "code"); if (n) delete n.radius; }, /^border-radius/],
+    ["…without its border", "chips", "chips", (a) => { const n = a.find((x) => x.name === "kbd"); if (n) delete n.strokes; }, /^border-width/],
+    ["…moved off its words", "chips", "chips", (a) => { const n = a.find((x) => x.name === "code"); if (n?.box) n.box.x = (n.box.x ?? 0) + 20; }, /^x/],
+    ["…its second line's too narrow", "chips", "chips", (a) => { const n = a.filter((x) => x.name === "mark")[1]; if (n?.box) n.box.w -= 20; }, /^width$/],
+    ["…changed on the page", "chips", "chips-now", undefined, /^background$/],
+    ["a text that fills its item, of other words", "tight", "tight", (a) => { text(a, "Second one").text = "Second two"; }, /^text$/, "Second two"],
+    ["…its item too wide", "tight", "tight", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "Second one")); if (n?.box) n.box.w += 12; }, /^width$/],
+    ["…on more lines than the page has", "tight", "tight", (a) => { const n = a.find((x) => x.children?.some((c) => c.text?.startsWith("Paragraphs"))); if (n?.box) n.box.h += 24; }, /^height$/],
+    ["…in another colour", "tight", "tight", (a) => { const n = text(a, "Anonymous words"); n.fills = [{ type: "solid", color: "#ff0000" }]; if (n.font) n.font.color = "#ff0000"; }, /^color$/, "Anonymous words"],
     ["a page on <body>'s colour where <html> has one", "bothbg", "bothbg", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#dbeafe" }]; }, /^background$/],
     ["a masked text with one dot less", "masked", "masked", (a) => { const n = text(a, `Card ${DOTS} of yours`); n.text = `Card ${DOTS.slice(1)} of yours`; const r = n.runs?.[0]; if (r) r.text = r.text.replace(DOTS, DOTS.slice(1)); }, /^text$/, `Card ${DOTS.slice(1)} of yours`],
     ["a bar without its picture", "controls", "controls", (a) => { const n = a.find((x) => x.name === "meter"); if (n) delete n.fills; }, /^picture$/],

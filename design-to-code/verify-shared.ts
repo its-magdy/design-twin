@@ -341,6 +341,10 @@ export const toleranceOf = (label: string): number | null | undefined => SHAPES.
 export const ARROW = "arrow";
 /** …and the picture of a <textarea>'s resize handle. */
 export const HANDLE = "resize handle";
+/** …the frame a capture puts round words that are no element of their own, in an auto-layout, so that they break or stand as on the page */
+export const WORDS = "words";
+/** …and the empty layer in such a frame that a negative gap lies against: the text beside it is that much wider than the frame. */
+export const SPARE_LAYER = "spare";
 /** expectation.wrappers, leaving out what a damaged file holds in it */
 export const wrappersOf = (e: { wrappers?: unknown }): VerifyWrapper[] => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w: unknown): w is VerifyWrapper => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 /** The spec fields compared one-to-one against a measured style of the same name. */

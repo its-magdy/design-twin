@@ -31,6 +31,8 @@ import {
   EXPECTATION_SCHEMA, PAD_SIDES, TEXT_BOX_HEIGHT, TOLERANCE, fontWeightOf, lineHeightPx, measuredKeysDoc, normColor, num, r2,
   ARROW,
   HANDLE,
+  SPARE_LAYER,
+  WORDS,
 } from "./verify-shared.ts";
 import type { PadSide } from "./verify-shared.ts";
 
@@ -1013,6 +1015,8 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
     return;
   }
+  // (the frame a capture puts round words, and the empty layer in it, are the capture's own, with nothing to show: the words are compared)
+  if (bx.capture && n.type === "FRAME" && !n.fills?.length && !n.strokes && !n.clip && (n.name === WORDS || (n.name === SPARE_LAYER && !n.children?.length))) return;
   // a layer inside an instance is its component's: the page has the instance's element, not one for each of its layers. Its
   // words are looked for there, the rest is not compared
   if (bx.capture && n.type !== "TEXT" && n.id?.includes(";")) {
