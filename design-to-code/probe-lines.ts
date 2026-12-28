@@ -163,7 +163,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     for (const c of chars) { if (c.ch === "\n") lines.push([]); else lines[lines.length - 1]?.push(c); }
     const place = (w: Row): number => (item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2);
     const isLetter = (c: Shown): boolean => c.ch !== OBJECT && !/\s/.test(c.ch);
-    const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [], last: Array<number | null> = [], spaces: number[] = [], tailSpaces: number[] = [], reach: Array<[number, number | null] | null> = [], leadAbove: number[] = [];
+    const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [], last: Array<number | null> = [], spaces: number[] = [], tailSpaces: number[] = [], reach: Array<[number, number | null, number] | null> = [], leadAbove: number[] = [], tailBelow: number[] = [];
     const space = r2(spaceIn(of) * scale);
     let top: number | null = null, left = Infinity;
     for (const line of lines) {
@@ -175,6 +175,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       tail.push(r2(width(line.slice(to + 1))));
       const rows: Row[] = [];
       let after: number | null = null; // the first word of the second row
+      let words = 0, over = Infinity; // where the highest line box of the first row's words starts
       for (let i = from; i <= to; ) {
         if (!isLetter(line[i] as Shown)) { i++; continue; }
         let j = i + 1;
@@ -185,22 +186,26 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
           const row = rows[rows.length - 1], mid = (b.top + b.bottom) / 2, rowMid = row ? (row.top + row.bottom) / 2 : 0;
           const next = !row || (mid > row.bottom && rowMid < b.top) || (mid > rowMid + (row.bottom - row.top) / 4 && (rtl ? b.right > row.l + 1 : b.left < row.r - 1));
           if (next && rows.length === 1) after = b.width;
+          if (rows.length + (next ? 1 : 0) === 1) words++;
+          if (top === null && (next ? !row : rows.length === 1)) {
+            const high = Math.max(...[(line[i] as Shown).by, of].map((e) => parseFloat(css(e, "line-height")) * scale).filter(Number.isFinite), 0);
+            over = Math.min(over, b.top - (high ? (high - (b.bottom - b.top)) / 2 : 0));
+          }
           if (next) rows.push({ l: b.left, r: b.right, top: b.top, bottom: b.bottom });
           else { row.l = Math.min(row.l, b.left); row.r = Math.max(row.r, b.right); row.top = Math.min(row.top, b.top); row.bottom = Math.max(row.bottom, b.bottom); }
         }
         i = j;
       }
       const [a, ...more] = rows;
-      reach.push(a ? [r2(a.r - a.l), after === null ? null : r2(a.r - a.l + space + after)] : null);
+      reach.push(a ? [r2(a.r - a.l), after === null ? null : r2(a.r - a.l + space + after), words] : null);
       const before = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
       if (a && before && before.bottom <= (a.top + a.bottom) / 2 && before.top < a.top) leadAbove.push(first.length);
+      const behind = boxes(line.slice(to + 1).filter((c) => c.ch !== OBJECT)).at(-1), lowest = rows.at(-1);
+      if (lowest && behind && behind.top >= (lowest.top + lowest.bottom) / 2 && behind.bottom > lowest.bottom) tailBelow.push(first.length);
       const end = more.pop();
       last.push(end ? place(end) : null);
       if (!a) { first.push(null); continue; }
-      if (top === null) {
-        const by = (line[from] as Shown).by, high = Math.max(...[by, of].map((e) => parseFloat(css(e, "line-height")) * scale).filter(Number.isFinite), 0);
-        top = a.top + scrollY - (high ? (high - (a.bottom - a.top)) / 2 : 0) - input.frame.y;
-      }
+      top ??= over + scrollY - input.frame.y;
       for (const w of rows) left = Math.min(left, w.l);
       first.push(place(a));
       others.push(...more.map(place));
@@ -210,11 +215,19 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     const hyphens = item.align !== "left" && ends.length > 0 && (css(of, "hyphens") === "auto" || shown.includes("\u00ad"));
     const several = at.length + ends.length > 1 && !hyphens;
     if (!several && !/^\s|\s$|\t/.test(shown) && item.words === item.words.trim()) return null;
+    const indent = r2((parseFloat(css(of, "text-indent")) || 0) * scale);
+    // (what the element holds, with the spaces and the padding of its inline elements)
+    let held: [number, number] | null = null;
+    if (/^\s|\s$|\n[^\S\n]|[^\S\n]\n/.test(item.words)) {
+      range.selectNodeContents(of);
+      const all = Array.from(range.getClientRects()).filter((r) => r.width > 0), l = Math.min(...all.map((r) => r.left));
+      if (all.length) held = [r2(l + scrollX - input.frame.x), r2(Math.max(...all.map((r) => r.right)) - l)];
+    }
     const open = /^\s*\n|\n\s*$/.test(shown) || /^\s*[\n\u2028]|[\n\u2028]\s*$/.test(item.words), box = el.getBoundingClientRect(), margin = (k: string): number => r2((parseFloat(css(el, k)) || 0) * scale);
     return {
-      shown, space, ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
+      shown, space, ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true as const } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
       ...(open && top !== null ? { above: { inner: r2(top + input.frame.y - scrollY - box.top), margin: margin("margin-top"), gap: gapTo(el, true) }, below: { margin: margin("margin-bottom"), gap: gapTo(el, false) } } : {}),
-      ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { last: last.map((x) => (x === null ? null : r2(x - least))), ...(leadAbove.length ? { leadAbove } : {}) } : {}), ...(others.length ? { wraps: r2(Math.max(...others) - least) } : {}), ...(rtl ? { rtl: true as const } : {}) } : {}),
+      ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(leadAbove.length ? { leadAbove } : {}), ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { last: last.map((x) => (x === null ? null : r2(x - least))), ...(indent ? { indent } : {}) } : {}), ...(others.length ? { wraps: r2(Math.max(...others) - least) } : {}), } : {}), ...(rtl ? { rtl: true as const } : {}), ...(tailBelow.length ? { tailBelow } : {}), ...(held ? { held } : {}),
       ...(top !== null ? { top: r2(top), x: r2(left + scrollX - input.frame.x) } : {}),
     };
   });

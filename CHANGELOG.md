@@ -117,7 +117,12 @@ list of merged PRs.
     of several lines with another `text-align`.
   - A page that makes the room of the design's spaces another way, with a padding, a margin or a `text-indent`, gets no false `text` row, and
     a paragraph with its own indent in Figma no false `x` row. A tab the page keeps is no difference.
+  - A centred or right-aligned text whose later line starts with spaces, built with a padding, gets no false `x` and `width` rows.
+  - A line that wraps is judged row by row: the spaces before it are in its first row, those after it in its last. A page whose spaces
+    fill a row of their own, or leave other room so that a right-aligned line wraps at other words, gets a low `text` row.
   - An empty line at the start or the end of a text that the page leaves out, or adds, is a low `text` row. Before, nothing said so.
+    A padding or a margin as high makes up for it.
+  - A text of more than 50,000 characters is not read line by line, and is listed under `unverifiable`.
   - A character without a width (U+200B, a soft hyphen) on one side only is a low row. It was a high one, a change of the copy.
 
   Run `verify-screen --expect` again to get the new rows.

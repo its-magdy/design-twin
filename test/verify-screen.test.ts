@@ -455,7 +455,7 @@ console.log("verify-screen — text:");
       const node: NodeInput = { ...textNode("6:1", "Lines", text, { ...f12, ...more.font }), autoResize: "height", box: { x: 10, y: 10, w: 300, h: 40 }, renderBox: { x: 11, y: 12, w: 70, h: 34 }, ...{ ...more, font: { ...f12, ...more.font } } };
       const exp = buildExpectation([{ ...doc([]), doc: screenExport([{ type: "FRAME", id: "1:1", name: "Checkout", box: { x: 0, y: 0, w: 600, h: 600 }, children: [node] }], { exportedAt: "2026-09-22T00:00:00Z", screen: "Checkout" }) }]);
       const r = compare(exp, measured([{ nodeId: "6:1", styles: { text: lines.shown.trim().replace(/\t/g, "        "), textBox: { x: 10, w: 72, ink: { x: 11, w: 70 } }, textLines: { space: 5, x: 10, ...lines }, ...styles } }]));
-      return [...r.deltas.filter((d) => d.nodeId === "6:1" && /^(text|line starts)/.test(d.field)).map((d) => `${d.severity} ${d.field}`), ...r.unverifiable.filter((u) => u.nodeId === "6:1" && /^(line starts|x \(first)/.test(u.field)).map((u) => `not checked ${u.field}`)].join(", ") || "none";
+      return [...r.deltas.filter((d) => d.nodeId === "6:1" && /^(text|line starts)/.test(d.field)).map((d) => `${d.severity} ${d.field}`), ...r.unverifiable.filter((u) => u.nodeId === "6:1" && /^(line starts|x \(first|text \(empty)/.test(u.field)).map((u) => `not checked ${u.field}`)].join(", ") || "none";
     };
     const at = (shown: string, xs: Array<number | null>, lead: number[] = xs.map(() => 0), tail: number[] = xs.map(() => 0), more: Partial<Lines> = {}): Lines => ({ shown, at: xs, lead, tail, ...more });
     const centre: Partial<NodeInput> = { font: { align: "center" } };
@@ -497,7 +497,39 @@ console.log("verify-screen — text:");
       ["…fewer", "one\u00a0\u00a0", {}, { shown: "one\u00a0" }, "low text (invisible character)"],
       ["…none", "one\u00a0\u00a0", {}, { shown: "one" }, "low text (invisible character)"],
     ];
+    // two paragraphs, only the second with an indent of its own, after a line of characters that are two UTF-16 units each
+    const signs = "\u{1f600}".repeat(4), indented = (own: number): Partial<NodeInput> => ({ runs: [{ text: `${signs}\n`, font: f12 }, { text: "sun\nmoon", font: f12, paragraphIndent: own }] });
+    const fixed = (h: number, valign: "center" | "bottom"): Partial<NodeInput> => ({ autoResize: "truncate", box: { x: 10, y: 10, w: 300, h }, renderBox: { x: 11, y: 12, w: 70, h: 14 }, font: { valign } });
+    cases.push(
+      ["an indent of later paragraphs, after emoji", `${signs}\nsun\nmoon`, indented(24), at(`${signs}\nsun\nmoon`, [0, 24, 24]), "none"],
+      ["…one of them lost", `${signs}\nsun\nmoon`, indented(24), at(`${signs}\nsun\nmoon`, [0, 24, 0]), "medium line starts"],
+      ["a space as wide as in the line's own font", "  one\ntwo", {}, at("one\ntwo", [20, 0], [0, 0], [0, 0], { spaces: [10, 5], tailSpaces: [10, 5] }), "none"],
+      ["…and the page as if it were the text's", "  one\ntwo", {}, at("one\ntwo", [10, 0], [0, 0], [0, 0], { spaces: [10, 5], tailSpaces: [10, 5] }), "low text"],
+      ["an empty line before words in the middle of a box", "\none", fixed(60, "center"), { shown: "one", top: 40 }, "none"],
+      ["…and the page's are higher", "\none", fixed(60, "center"), { shown: "one", top: 30 }, "low text"],
+      ["…at the bottom of it", "\none", fixed(60, "bottom"), { shown: "one", top: 50 }, "none"],
+      ["one after them raises them there", "one\n", fixed(60, "center"), { shown: "one", top: 20 }, "none"],
+      ["…and not on the page", "one\n", fixed(60, "center"), { shown: "one", top: 30 }, "low text"],
+      ["an empty line whose height the export does not say, made with a padding", "\none", { font: { lineHeight: { value: 0, unit: "auto" } }, box: { w: 300, h: 40 } }, { shown: "one", top: 30, above: { inner: 20, margin: 0, gap: null }, below: { margin: 0, gap: null } }, "not checked text (empty lines)"],
+      ["…and not made at all", "\none", { font: { lineHeight: { value: 0, unit: "auto" } }, box: { w: 300, h: 40 } }, { shown: "one", top: 10, above: { inner: 0, margin: 0, gap: null }, below: { margin: 0, gap: null } }, "low text"],
+      ["an empty line on the page only, before right-aligned lines that are not where the design has them", "   one\n two", { font: { align: "right" }, renderBox: { x: 40, y: 12, w: 40, h: 34 } }, at("\none\n two", [null, 0, 0], [0, 0, 5]), "low text"],
+      ["spaces after the words, on a row of their own", "one  ", {}, { shown: "one  ", tailBelow: [0] }, "low text"],
+    );
     for (const [what, text, more, lines, want] of cases) { const got = go(text, more, lines); ok(`[lines] ${what}: ${want} (got ${got})`, got === want); }
+    ok("[lines] a text too long to be read is said not to be checked", go("  one\ntwo", {}, { shown: "", unread: "long" }, { text: "one\ntwo" }) === "not checked line starts");
+    // an empty line made with a margin, in a column whose own gap the margin may be too
+    const column = (gap: number, below: NonNullable<Lines["below"]>): string => {
+      const text: NodeInput = { ...textNode("6:1", "Lines", "one\n", f12), autoResize: "height", box: { w: 300, h: 40 } };
+      const exp = buildExpectation([{ ...doc([]), doc: screenExport([{ type: "FRAME", id: "1:1", name: "Checkout", box: { x: 0, y: 0, w: 600, h: 600 }, layout: { display: "flex", flexDirection: "column", gap }, children: [text, { ...textNode("6:2", "After", "two", f12), box: { w: 300, h: 20 } }] }], { exportedAt: "2026-09-22T00:00:00Z", screen: "Checkout" }) }]);
+      const r = compare(exp, measured([{ nodeId: "6:1", styles: { text: "one", height: 20, textLines: { shown: "one", top: 0, above: { inner: 0, margin: 0, gap: null }, below } } }]));
+      return r.deltas.filter((d) => d.nodeId === "6:1" && d.field === "text").map((d) => d.severity).join() || "none";
+    };
+    ok("[lines] an empty line after the words made with a margin, no gap: no row", column(0, { margin: 20, gap: 20 }) === "none");
+    ok("[lines] …the margin is only the design's own gap: a LOW row", column(20, { margin: 20, gap: 20 }) === "low");
+    ok("[lines] …it is both: no row", column(20, { margin: 40, gap: 40 }) === "none");
+    const iconNote = compare(buildExpectation([doc([{ ...textNode("6:3", "Icon", "one two", { ...f12, align: "center" }), autoResize: "height", box: { x: 10, y: 10, w: 40, h: 40 }, renderBox: { x: 11, y: 12, w: 30, h: 34 } }])]),
+      measured([{ nodeId: "6:3", styles: { text: "one two", textBox: { x: 10, w: 32 }, textLines: { shown: "one two", at: [0], lead: [0], tail: [0], last: [8], inline: true } } }])).deltas.find((d) => d.field === "line starts")?.note ?? "";
+    ok(`[lines] a row moved by an icon in it is named so first (${iconNote.slice(0, 60)})`, /^an icon or another element inside the text takes room/.test(iconNote));
     const noPlace = compare(buildExpectation([doc([textNode("6:2", "Word", "  one", f)])]), measured([{ nodeId: "6:2", styles: { text: "one", textBox: { x: 0, w: 36 }, textLines: { shown: "one", x: 0, space: 5 } } }]));
     ok("[lines] other spaces before one line, and no x in the export: said not to be checked", noPlace.unverifiable.some((u) => u.nodeId === "6:2" && u.field === "x (first letter)") && !noPlace.deltas.some((d) => d.field === "text"));
     ok("[lines] a textLines block that is not the probe's is ignored", go("one\ntwo", {}, { shown: "one\ntwo" }, Object.fromEntries([["textLines", { shown: "one\ntwo", at: "x" }]])) === "none");

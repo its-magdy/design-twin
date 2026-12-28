@@ -1001,14 +1001,22 @@ export interface TextLines {
   wraps?: number;
   /** a line wraps: where the last row of each is, which holds the white space the line ends with; null, a line of one row */
   last?: Array<number | null>;
-  /** how wide each line's first row is, and would be with the next row's first word too (null: there is none) */
-  reach?: Array<[number, number | null] | null>;
+  /** how wide each line's first row is, and would be with the next row's first word too (null: there is none), and how many words it has */
+  reach?: Array<[number, number | null, number] | null>;
   /** the lines whose leading white space is on a row of its own, above their first letter: there was no room beside it */
   leadAbove?: number[];
+  /** …and those whose last white space is on one below their last letter */
+  tailBelow?: number[];
+  /** the text's own text-indent, px */
+  indent?: number;
+  /** a text with white space at the ends of its lines: the box of all it holds, with that and the padding of its words (x, width) */
+  held?: [number, number];
   /** how wide one space is, in the text's own font */
   space?: number;
   /** …in the font of each line's first letter, and of its last, when one of them is another */
   spaces?: number[]; tailSpaces?: number[];
+  /** its characters have more than one size */
+  mixed?: true;
   /** an icon, a picture or another element is inside the text */
   inline?: true;
   /** not read, as it is longer than the probe reads: `shown` is empty */

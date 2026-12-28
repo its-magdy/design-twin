@@ -18,7 +18,7 @@ import { shellArg } from "./cli-args.ts";
 import { bindMeasured, codeChanged, codeText, measuredText, stampEvidence } from "./report-freshness.ts";
 import type { CodeReason, MeasuredReason } from "./report-freshness.ts";
 import { isJsonObject } from "./types.ts";
-import { bareLines, dropNoWidth, judgeLines, leadOf, noWidthIn, sharedPlace, splitEnds, tailOf } from "./text-lines.ts";
+import { bareLines, boxHolds, dropNoWidth, judgeLines, leadOf, noWidthIn, sharedPlace, splitEnds, tailOf } from "./text-lines.ts";
 import type { LinesJudged } from "./text-lines.ts";
 import { CANONICAL_MATCHED_BY, idSuffix, isSharedEdges, normText } from "./probe-match.ts";
 import type { MatchedBy } from "./probe-match.ts";
@@ -353,7 +353,7 @@ const LIMITS = [
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A " +
     "fixed- or fill-width text is compared at its ink width within 3px — an empirical bound (field runs: −0.6…+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
   "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list, a text with hanging punctuation, a text turned, skewed or " +
-    "written vertically, one whose words are in blocks of their own, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them.",
+    "written vertically, one whose words are in blocks of their own, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. At which words a line wraps is not compared, but where spaces before it leave other room in its first row.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned " +
     "overlay painting over it is not seen — when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no " +
     "painter (compared as transparent).",
@@ -1431,6 +1431,8 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     // a design value read off the glyphs' ink, measured from the text's start: right anywhere between the build's start and its ink
     const ink = n.isText ? n.tb?.ink : undefined, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : undefined;
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
+    // its box holds the spaces at the ends of its lines, which the page may make another way
+    if (bad && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && isTextLines(got.textLines) && boxHolds(spec, designBreaks(String(spec.text)), got.textLines, { x: got.x, w: got.width }, TOLERANCE.position, s.spec)) bad = null;
     // a form control's own words, whose place or width is known only so closely: never checked within that (also when
     // the two agree: the capture took the same place for them), a difference beyond it
     const loose = n.isText && s.read === "textBox" ? n.tb?.slack : undefined, by = s.spec === "x" ? loose?.x : loose?.w;
@@ -1577,16 +1579,18 @@ function textEnds(cx: CompareCtx, n: NodeCtx, designText: string): TextEnds {
   const starts = lines.wraps !== undefined || lines.last !== undefined || judged?.kind === "off" ? true : sharedPlace(spec, D.body, lines, ink, tol);
   // where every line is off alike, the x row says so: it is of the letters
   const xTells = starts === true || (num(tb?.x) && num(lines.x) && spec.x !== undefined && Math.abs(tb.x - lines.x) <= tol && !/^\s/.test(D.body));
+  let said = false; // (before the return: its rows read it)
   if (judged === null || (!one && !xTells)) return { want: designText, have, shownAll: lines.shown, rows: (told) => { if (judged !== null && !told) endRows(); } };
   const page = splitEnds(have).body;
-  let said = false;
   function spaceRow(note: string): void { if (!said) cx.push(spec, "text", "low", { want: designText, got: lines === undefined ? null : got.textLines?.shown ?? null, delta: null }, { note: `differs only in whitespace: ${note}` }); said = true; }
   function endRows(): boolean {
     const n1 = (k: number): string => `${k || "no"} empty line${k === 1 ? "" : "s"}`, out: string[] = [];
     const near = (x: number | undefined, y: number | undefined, tolerance: number = tol): boolean => num(x) && num(y) && Math.abs(x - y) <= tolerance;
     // (a margin makes up for an empty line only by what it is more than the design's own gap)
     const { above, below } = got.textLines ?? {}, over = above ? above.inner + (num(spec.gapAbove) && num(above.gap) ? above.gap - spec.gapAbove : above.margin) : undefined;
-    const inPlace = near(spec.firstLineTop, got.textLines?.top) || (above !== undefined && (near(spec.firstLineIn, above.inner) || near(spec.firstLineIn, over)));
+    // (beside words of another size its first row can be a little higher than those say)
+    const loose = got.textLines?.mixed ? 2 * tol : tol, height = num(got.height) ? got.height : undefined;
+    const inPlace = near(spec.firstLineTop, got.textLines?.top, loose) || (above !== undefined && (near(spec.firstLineIn, above.inner, loose) || near(spec.firstLineIn, over, loose)));
     const byEye = (which: string): void => { cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "text (empty lines)", expected: null, why: `the design ${which} with empty lines the build has not, and the export does not say how high they are \u2014 check by eye that the build leaves as much room` }); };
     if (D.before !== P.before && !inPlace) {
       if (D.before > P.before && spec.firstLineIn === undefined && num(over) && over > tol) byEye("starts");
@@ -1594,9 +1598,10 @@ function textEnds(cx: CompareCtx, n: NodeCtx, designText: string): TextEnds {
     }
     if (D.after !== P.after && spec.linesHeight === null) {
       if (spec.firstLineIn !== undefined && D.before === P.before && !inPlace) out.push(`the design ends with ${n1(D.after)} and the build with ${n1(P.after)}, which raise the words of a box of this height`);
-    } else if (D.after !== P.after && !near(spec.linesHeight ?? undefined, num(got.height) ? got.height : undefined, TOLERANCE.size)
-      && !(num(got.height) && below !== undefined && near(spec.linesHeight ?? undefined, got.height + (num(spec.gapBelow) && num(below.gap) ? below.gap - spec.gapBelow : below.margin), TOLERANCE.size)))
-      out.push(`the design ends with ${n1(D.after)} and the build with ${n1(P.after)} (a browser draws none for the last line break), so its box is higher or lower unless a padding or margin makes up for it`);
+    } else if (D.after !== P.after) {
+      const under = below === undefined ? 0 : num(spec.gapBelow) && num(below.gap) ? below.gap - spec.gapBelow : below.margin, on = D.before !== P.before && above !== undefined && num(over) ? over - above.inner : 0;
+      if (height === undefined || ![0, under].some((x) => [0, on].some((y) => near(spec.linesHeight ?? undefined, height + x + y, TOLERANCE.size)))) out.push(`the design ends with ${n1(D.after)} and the build with ${n1(P.after)} (a browser draws none for the last line break), so its box is higher or lower unless a padding or margin makes up for it`);
+    }
     if (out.length) spaceRow(out.join("; "));
     return out.length > 0;
   }
@@ -1605,10 +1610,12 @@ function textEnds(cx: CompareCtx, n: NodeCtx, designText: string): TextEnds {
     if (one && !xTells && starts === false && !cx.deltas.slice(n.firstDelta).some((d) => /^(x|width)\b/.test(d.field))) { spaceRow("the build starts this text with other white space than the design, and its letters are not where the design has them"); return; }
     if (one && starts === null) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "x (first letter)", expected: null, why: "the design and the build start this text with other white space, and the export does not say where its letters start \u2014 check it by eye" });
     if (judged.kind === "same" && judged.breaks) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "line breaks", expected: null, why: "a line that wraps starts with other spaces in the design than in the build; they do not move its rows, but it may wrap at other words \u2014 check by eye where it does" });
+    if (one && lines.tailBelow?.length) { spaceRow("the spaces the build ends this text with go to a row of their own, so its box is higher"); return; }
     if (one || judged.kind === "same") { cx.fieldsChecked++; endRows(); return; }
     if (judged.kind === "unknown") { cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "line starts", expected: null, why: `${judged.why} \u2014 check by eye where each line starts` }); endRows(); return; }
     cx.fieldsChecked++;
     if (judged.kind === "breaks") { spaceRow("a line starts with other spaces in the design than in the build, which leave another room in its first row, so it wraps at other words"); return; }
+    if (judged.kind === "below") { spaceRow("the spaces the build ends a line with go to a row of their own (white-space: break-spaces), which Figma draws none for, so what follows is lower"); return; }
     if (judged.kind === "above") { spaceRow("the spaces the build starts a line with leave no room for its first word, which goes to the next row"); return; }
     // the white space, when that which moves lines so aligned differs; else the style that moves them
     const edges = (t: string): string => JSON.stringify(t.split("\n").map((l) => [spec.align === "right" && !lines.rtl ? "" : leadOf(l), spec.align === "left" && !lines.rtl ? "" : tailOf(l)].map((x) => x.replace(/\u00a0/g, " "))));

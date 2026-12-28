@@ -673,7 +673,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         };
         // Where white space collapses, a no-break or another wide space at an end does not: that is no part of the letters either. (Not in the capture and its check.)
         const drawnEnds = (read: PieceStyle, v: string): PieceStyle => {
-          const letters = read.letters || (item.indentSpec === undefined && /^[ \t\r\n\f]*[^\S \t\r\n\f]/.test(v)), tails = read.tails || (!read.decorated && /[^\S \t\r\n\f][ \t\r\n\f]*$/.test(v));
+          const letters = read.letters || (item.indentSpec === undefined && /(?:^|[\r\n])[ \t\f]*[^\S \t\r\n\f]/.test(v)), tails = read.tails || (!read.decorated && /[^\S \t\r\n\f][ \t\f]*(?:$|[\r\n])/.test(v));
           return letters === read.letters && tails === read.tails ? read : { ...read, letters, tails, lineOf: lineIn(letters, tails) };
         };
         /** where each line measured from its first letter starts, and that letter */
@@ -760,7 +760,9 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           if (pen) {
             const bearings = (by: PageElement, text: string): { chars: string[]; start: (ch: string) => number; stop: (ch: string) => number } => {
               const bs = getComputedStyle(by), tt = bs.getPropertyValue("text-transform").trim(), cased = (t: string): string => (tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t);
-              const inFont = (ch: string): ReturnType<PageCanvasContext["measureText"]> => { pen.font = bs.getPropertyValue("font"); return pen.measureText(ch); };
+              // (the one value is empty with tabular figures, a font feature or no kerning. The capture and its check read it as before)
+              const font = bs.getPropertyValue("font") || (input.capture || input.mapped ? "" : ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" "));
+              const inFont = (ch: string): ReturnType<PageCanvasContext["measureText"]> => { pen.font = font; return pen.measureText(ch); };
               return { chars: Array.from(cased(text.trim())), start: (ch) => -(inFont(Array.from(cased(ch))[0] ?? "").actualBoundingBoxLeft ?? 0), stop: (ch) => { const z = inFont(ch); return z.width - (z.actualBoundingBoxRight ?? z.width); } };
             };
             const from = bearings(whole && first ? first.by : typo, whole && first ? first.text : words), to = whole && last ? bearings(last.by, last.text) : from;

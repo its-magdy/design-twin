@@ -168,7 +168,13 @@ its alignment:
 - A line moved by a style alone (a `text-indent`, a padding, another `text-align`) is a medium `line starts` row.
 - A tab, or a wide space the page has not, has a width in Figma that is not known: `line starts` is `unverifiable` then.
 - An empty line before or after the words is a low `text` row when the page has it not, unless the place or the height shows that
-  something else makes the room. A browser draws no line for the last line break of a text.
+  something else makes the room: a padding, or a margin beyond the design's own gap. Where the export does not say how high that line is, it is `unverifiable`. A browser draws no line for the last line break of a text.
+- Spaces are as wide as in the font of the words beside them, also when these are of another size than the rest.
+- Where a line wraps, the spaces before it are in its first row and those after it in its last. On a right-aligned line they move no
+  letter, but leave less room before the first break: another break is a low `text` row, and `line breaks` is `unverifiable` when
+  it is too close to tell. Other breaks are not compared.
+- A note that names an icon: it takes room in its line, which moves the words of a centred or right-aligned one.
+- A text of more than 50,000 characters is not read line by line: `line starts` is `unverifiable`.
 - A no-break space (U+00A0) the page has at the same place is no row. One it has not is the low `text (invisible character)`.
 - A character without a width (U+200B, a soft hyphen) on one side only is a low `text` row, not a change of the copy.
 

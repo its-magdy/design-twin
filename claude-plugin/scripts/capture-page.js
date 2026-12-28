@@ -3279,7 +3279,7 @@ function measureElements(input) {
           return read;
         };
         const drawnEnds = (read, v) => {
-          const letters = read.letters || item.indentSpec === void 0 && /^[ \t\r\n\f]*[^\S \t\r\n\f]/.test(v), tails = read.tails || !read.decorated && /[^\S \t\r\n\f][ \t\r\n\f]*$/.test(v);
+          const letters = read.letters || item.indentSpec === void 0 && /(?:^|[\r\n])[ \t\f]*[^\S \t\r\n\f]/.test(v), tails = read.tails || !read.decorated && /[^\S \t\r\n\f][ \t\f]*(?:$|[\r\n])/.test(v);
           return letters === read.letters && tails === read.tails ? read : { ...read, letters, tails, lineOf: lineIn(letters, tails) };
         };
         const starts = [];
@@ -3380,8 +3380,9 @@ function measureElements(input) {
           if (pen) {
             const bearings = (by, text) => {
               const bs = getComputedStyle(by), tt = bs.getPropertyValue("text-transform").trim(), cased = (t) => tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t;
+              const font = bs.getPropertyValue("font") || (input.capture || input.mapped ? "" : ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" "));
               const inFont = (ch) => {
-                pen.font = bs.getPropertyValue("font");
+                pen.font = font;
                 return pen.measureText(ch);
               };
               return { chars: Array.from(cased(text.trim())), start: (ch) => -(inFont(Array.from(cased(ch))[0] ?? "").actualBoundingBoxLeft ?? 0), stop: (ch) => {
