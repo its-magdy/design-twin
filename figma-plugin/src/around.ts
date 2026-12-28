@@ -643,6 +643,8 @@ export class Around {
    *  cannot be told, it goes back as everywhere else, and is said (putBack). */
   owns(on: object, key: string): boolean {
     if (key === "textAutoResize") { const h = this.held.get(on as SceneNode); return !!h && !h.refitted; }
+    // A later op that sized it took its fill off: by hand, its sides read as changed across an await.
+    if (key === "layoutGrow" || key === "layoutAlign") { const h = this.held.get(on as SceneNode), l = this.layouts.get(on as SceneNode); return !!h && !!l && !l.theirs.has(key) && !h.theirs.has("width") && !h.theirs.has("height"); }
     const k = AXES.filter((x) => x === key)[0];
     if (k === undefined) return false;
     // A group is where its layers are, and as large.

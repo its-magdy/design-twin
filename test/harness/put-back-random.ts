@@ -279,7 +279,7 @@ function wrong({ r, off, within }: Run): string[] {
 }
 
 /** Seeds further on that found a case of their own. */
-const FOUND = [175, 277, 435, 870, 1332, 1355, 2593, 2738, 2769, 12874, 45849, 46280, 47028];
+const FOUND = [175, 277, 435, 870, 1332, 1355, 2593, 2738, 2769, 12874, 45849, 46280, 47028, 110182];
 
 export const cases: Case[] = [{
   name: "random screens and batches",

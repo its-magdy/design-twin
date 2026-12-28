@@ -250,6 +250,11 @@ export const cases: Case[] = [{
     const on = (f: (w: Scene, p: ReturnType<typeof parts>) => unknown[]) => async () => { const w = await scene(); return failed(w, f(w, parts(w))); };
     await allBack("moves and new layers", [
       ["out of an auto-layout", on((w, p) => [move(p.b, w.screen)])], ["an absolute one out", on((w, p) => [move(p.abs, w.screen, 0)])], ["into an auto-layout, then sized", on((_w, p) => [move(p.group, p.row, 0), { op: "patch", nodeId: id(p.a), set: { box: { w: 3 } } }])],
+      ["a layer that fills, its row given another gap, then the layer sized", async () => {
+        const w = await scene(), b = w.layer("FRAME", "B", { size: [20, 20] }), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL" }, w.screen, [w.layer("FRAME", "A", { size: [20, 20] }), b]);
+        (row.resize as (w: number, h: number) => void)(300, 100); b.layoutAlign = "STRETCH"; b.layoutGrow = 1;
+        return failed(w, [{ op: "patch", nodeId: id(row), set: { layout: { gap: 9 } } }, { op: "patch", nodeId: id(b), set: { box: { w: 40, h: 40 } } }]);
+      }],
       // One that fills a row that hugs: the row is as long as it was before, and only the layer's own old size says how long.
       ...[true, false].flatMap((hugs) => (["out", "out, sized and back", "hidden", "its row's auto-layout off", "its row turned"] as const).map((how) => [`a layer that fills ${hugs ? "a row that hugs" : "a row"}, ${how}`, async () => {
         const w = await scene(), a = w.layer("FRAME", "A", { size: [20, 20] }), b = w.layer("FRAME", "B", { size: [20, 20] }), row = w.layer("FRAME", "Row", { layoutMode: "HORIZONTAL", itemSpacing: 10 }, w.screen, [a, b]);

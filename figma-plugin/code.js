@@ -23173,6 +23173,10 @@
         const h2 = this.held.get(on);
         return !!h2 && !h2.refitted;
       }
+      if (key === "layoutGrow" || key === "layoutAlign") {
+        const h2 = this.held.get(on), l = this.layouts.get(on);
+        return !!h2 && !!l && !l.theirs.has(key) && !h2.theirs.has("width") && !h2.theirs.has("height");
+      }
       const k = AXES2.filter((x) => x === key)[0];
       if (k === void 0) return false;
       if (isGroup(on) && !removedWith(on)) return leavesOf(on).every((n) => {
