@@ -2026,7 +2026,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const upper = s.getPropertyValue("text-transform").trim() === "uppercase" ? letters.toUpperCase() : letters;
     if (initial) {
       // its capitals reach from the first of its lines to the baseline of the last; its ink starts at the edge
-      const capital = (of: PageStyle): number => { penOf(of, "1000px"); return (pen.measureText("H").actualBoundingBoxAscent ?? 716) / 1000; };
+      // (measured under 256 px: over it Chromium on Linux says a letter's bounds in 64ths of its size)
+      const capital = (of: PageStyle): number => { penOf(of, "250px"); return (pen.measureText("H").actualBoundingBoxAscent ?? 179) / 250; };
       const [beside] = boxes(end, text.length), lh = px(block.s, "line-height") || (beside ?? r).height, size = ((lines - 1) * lh + px(block.s, "font-size") * capital(block.s)) / capital(s);
       penOf(block.s, block.s.getPropertyValue("font-size"));
       const plain = pen.measureText("H"), rise = Math.round(plain.fontBoundingBoxAscent ?? 0), high = rise + Math.round(plain.fontBoundingBoxDescent ?? 0);

@@ -4753,8 +4753,8 @@ function walkCapture(input) {
     const upper = s.getPropertyValue("text-transform").trim() === "uppercase" ? letters2.toUpperCase() : letters2;
     if (initial) {
       const capital = (of) => {
-        penOf(of, "1000px");
-        return (pen.measureText("H").actualBoundingBoxAscent ?? 716) / 1e3;
+        penOf(of, "250px");
+        return (pen.measureText("H").actualBoundingBoxAscent ?? 179) / 250;
       };
       const [beside] = boxes(end, text.length), lh = px(block.s, "line-height") || (beside ?? r).height, size = ((lines - 1) * lh + px(block.s, "font-size") * capital(block.s)) / capital(s);
       penOf(block.s, block.s.getPropertyValue("font-size"));
