@@ -3,6 +3,7 @@
 // waivers/descopes/anchors, and computes the verdict and the report (schema @2) — never asserted, always computed. Also
 // the report's informational blocks copied from the measured file (visual diff, behaviour/a11y). No browser and no
 // file writes; the CLI (reading the inputs, writing the report) is verify-screen.ts.
+import { parseHex } from "./color.ts";
 import fs from "node:fs";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import {
@@ -362,7 +363,7 @@ const LIMITS = [
   "How far each line and row of a text is below the one before it is compared with the design's line height, empty lines and paragraph or list spacing, within 2px, or 4px where the letters of the two are of several sizes. Not compared: a text that is turned, skewed or written vertically (also one without blocks), " +
     "a form control's, the lines a line clamp leaves out, and how high the first line is. A line height of its own on part of a text that is one row moves no other line, and gets no row. Where the design leaves the line height to the font and the page sets one, it is listed under unverifiable unless the design's box tells how high a line is.",
   "Words of a text that something inside its element cuts off, hides or makes transparent have a high text row, and words it fades an opacity row. Not seen: words that a box around the text's element cuts off, that something lies over, or that a clip-path of another shape than a rectangle cuts; " +
-    "words cut off in a text the design cuts off itself (an ellipsis, a number of lines); and words less than about half cut off.",
+    "words cut off in a text the design cuts off itself (an ellipsis, a number of lines), or that a layer around it that clips its content cuts off in the design too; and words less than about half cut off.",
   "Of the parts of a text, only a colour, a size or a weight that the design gives all of it is compared: not another family, slant, letter spacing, case or underline on one part. A text the design itself has in several colours, sizes or weights is compared in its first part's, and the others are listed under not comparable. " +
     "A gap between two words that something else than white space makes is compared with the design's spaces, within half a space or 2px: not on a line that is read in both directions, a line stretched to its box, a text cut off with an ellipsis, a turned one, a form control's, or across an icon.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned " +
@@ -1724,6 +1725,24 @@ function partRows(cx: CompareCtx, n: NodeCtx, found: readonly Differs[], why: (f
   }
 }
 const isUnseen = (x: unknown): x is NonNullable<MeasuredStyles["unseen"]> => isJsonObject(x) && typeof x.shows === "string" && Array.isArray(x.parts) && x.parts.every((p) => isJsonObject(p) && typeof p.text === "string" && (p.why === "cut" || p.why === "hidden" || (p.why === "faded" && num(p.opacity))));
+/** How see-through the letters of this faded part are by their colour, in the design and on the page, where some of them are so in the design;
+ *  null when that does not tell how faint they are: another colour on the page, or one of the design's that is not see-through */
+function runAlphas(spec: VerifySpec, got: MeasuredStyles, part: { text: string; from?: number }): Array<[number, number]> | null {
+  const letters = (t: string): number => t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").length, from = part.from, to = (from ?? 0) + letters(part.text);
+  if (!spec.runColors || !num(from)) return null;
+  const within = (list: ReadonlyArray<[number, string | null]>): Array<{ a: number; z: number; color: string | null }> => {
+    let at = 0;
+    return list.map(([n, color]) => ({ a: at, z: (at += n), color })).filter((x) => x.a < to && x.z > from);
+  };
+  const want = within(spec.runColors), have = within(isStyledParts(got.styledParts) ? got.styledParts.map((p) => [letters(p.text), normColor(p.color)]) : [[Infinity, normColor(got.color)]]), out: Array<[number, number]> = [];
+  for (const w of want) for (const h of have) {
+    if (w.a >= h.z || h.a >= w.z) continue;
+    const a = parseHex(w.color), b = parseHex(h.color);
+    if (!a || !b || a.a >= 1 || w.color?.slice(0, 7) !== h.color?.slice(0, 7)) return null;
+    out.push([a.a, b.a]);
+  }
+  return out.length ? out : null;
+}
 /** The words of a text that nobody can see on the page, or only faintly, though they are in it. */
 function compareUnseen(cx: CompareCtx, n: NodeCtx): void {
   const { spec, got } = n, unseen = got.unseen;
@@ -1734,12 +1753,24 @@ function compareUnseen(cx: CompareCtx, n: NodeCtx): void {
   if (cut.length || hidden.length) cx.push(spec, "text", "high", { want: String(spec.text), got: unseen.shows, delta: null }, { ...matchedByOf(n), note: `the words are in the page, but part of them cannot be seen: ${[
     cut.length ? `${quote(cut)} is cut off (a height, a width or a clip-path with overflow hidden, or a visually hidden class)` : "", hidden.length ? `${quote(hidden)} is not drawn (visibility, opacity 0, display none, a transparent colour or no size)` : ""].filter(Boolean).join("; ")}` });
   const want = spec.opacity ?? 1, own = cssPx(got.opacity) ?? 1, found = new Map<number, Differs>();
+  const seeThrough = new Map<string, Differs>();
   for (const p of faded) {
+    // (a part the design gives a see-through colour, and the page the same colour and an opacity)
+    const both = runAlphas(spec, got, p);
+    if (both) {
+      for (const [a, b] of both) {
+        const want1 = r2(want * a), have1 = r2(own * (p.opacity ?? 1) * b), key = `${want1} ${have1}`, twin = seeThrough.get(key);
+        if (Math.abs(have1 - want1) <= TOLERANCE.opacity) continue;
+        if (twin) twin.parts++; else seeThrough.set(key, { field: "opacity", text: p.text, severity: "medium", want: want1, have: have1, parts: 1 });
+      }
+      continue;
+    }
     const have = r2(own * (p.opacity ?? 1)), known = found.get(have);
     if (Math.abs(have - want) <= TOLERANCE.opacity) continue;
     if (known) known.parts++; else found.set(have, { field: "opacity", text: p.text, severity: "medium", want, have, parts: 1 });
   }
   // (a design with a colour for each part can have it as see-through as that, and only the first part's is compared)
+  partRows(cx, n, [...seeThrough.values()], () => "the design's colour of this part is see-through, and the page draws it with the same colour, as faint as its opacity makes it");
   if (found.size && spec.colorOf !== undefined) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "opacity (parts)", expected: want, why: `the page fades ${quote(faded)}, and the design has several colours in this text, of which only the first part's is compared \u2014 check by eye that the parts are as faint as designed` });
   else partRows(cx, n, [...found.values()], () => "something inside this text fades this part of it, and the design has one opacity for all of it");
 }

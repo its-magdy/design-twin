@@ -7,7 +7,7 @@
 //
 // measureTextLines runs in the page: SELF-CONTAINED but for window.__dt (page-runtime.ts), as probe-page.ts explains.
 import type { PageCanvasContext, PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
-import type { StyledPart, TextAlign, TextLines, UnseenText, WordGap } from "./types.ts";
+import type { StyledPart, TextAlign, TextLines, UnseenText, VerifySpec, WordGap } from "./types.ts";
 
 declare const document: PageDocument;
 declare const window: PageWindow;
@@ -21,6 +21,7 @@ export interface LinesItem { path: string; words: string; /** absent: where its 
   room?: number;
   /** its wide spaces were not measured in Figma (types.ts VerifySpec.wideUnknown) */ odd?: true;
   /** the design cuts it off itself, so words cut off on the page are no difference */ cut?: true;
+  /** a layer around it cuts it off: those that do not show there either are none (types.ts VerifySpec.clipped) */ clipped?: NonNullable<VerifySpec["clipped"]>;
   /** px each line of `words` is indented by its paragraph's own setting */ indents?: readonly number[] }
 /** `wordSpacing`, px: of the gaps between its words that show it, the largest; absent when there is none */
 export interface LinesRead { lines: TextLines | null; wordSpacing?: number;
@@ -536,8 +537,17 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     for (const c of chars) { if (c.ch === "\n") { const next: Shown[] = []; lines.push(next); if (blocks?.cuts.has(c)) cut.add(next); } else lines[lines.length - 1]?.push(c); }
     const between: number[] = [], drawn: Row[][] = [];
     const place = (w: Row): number => (item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2);
+    // (a row too wide for its box starts at the box's edge, whatever its alignment: where it would be if it did not. text-lines.ts does so for a first and a last row)
+    const placeIn = (w: Row): number => { const over = Math.max(0, w.r - w.l - (item.room ?? Infinity)); return place(w) - (item.align === "center" ? (rtl ? -over : over) / 2 : item.align === (rtl ? "left" : "right") ? (rtl ? -over : over) : 0); };
+    /** the design's no-break and wide spaces after the word that ends with letter `nth` of the `k`-th line with letters, when another word follows them */
+    const texts = item.words.split(/[\n\u2028\u2029]/).filter((l) => /\S/.test(l)), glued = (k: number, nth: number): string => {
+      let i = 0;
+      const l = texts[k] ?? "";
+      for (let n = 0; i < l.length && n < nth; i++) if (/\S/.test(l[i] ?? "") && !NO_WIDTH.test(l[i] ?? "")) n++;
+      return /^([^\S ]+)\s*\S/.exec(l.slice(i).replace(/^[\u200b-\u200f\u2060\ufeff\u00ad]+/, ""))?.[1] ?? "";
+    };
     const nths: number[] = [];
-    const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [], last: Array<number | null> = [], lastWidth: Array<number | null> = [], spaces: number[] = [], tailSpaces: number[] = [], reach: Array<[number, number | null, number] | null> = [], leadAbove: number[] = [], tailBelow: number[] = [];
+    const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [], last: Array<number | null> = [], lastWidth: Array<number | null> = [], spaces: number[] = [], tailSpaces: number[] = [], reach: NonNullable<TextLines["reach"]> = [], leadAbove: number[] = [], tailBelow: number[] = [];
     const space = r2(spaceIn(of) * scale);
     let top: number | null = null, left = Infinity;
     for (const line of lines) {
@@ -548,7 +558,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       lead.push(r2(width(line.slice(0, from))));
       tail.push(r2(width(line.slice(to + 1))));
       const rows: Row[] = [];
-      let after: number | null = null; // the first word of the second row
+      let after: number | null = null, more = 0; // the first word of the second row, and the spaces that go with it
       let words = 0, over = Infinity; // where the highest line box of the first row's words starts
       for (let i = from; i <= to; ) {
         if (!isLetter(line[i])) { i++; continue; }
@@ -559,7 +569,11 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
           // larger, raised or lowered.)
           const row = rows[rows.length - 1], mid = (b.top + b.bottom) / 2, rowMid = row ? (row.top + row.bottom) / 2 : 0;
           const next = !row || (mid > row.bottom && rowMid < b.top) || (mid > rowMid + (row.bottom - row.top) / 4 && (rtl ? b.right > row.l + 1 : b.left < row.r - 1));
-          if (next && rows.length === 1) after = widthIn((line[i] as Shown).by, wordsOf(line.slice(line.slice(0, i).findLastIndex(isLetter) + 1, i)).replace(/\t/g, " ")) * scale + b.width;
+          if (next && rows.length === 1) {
+            after = widthIn((line[i] as Shown).by, wordsOf(line.slice(line.slice(0, i).findLastIndex(isLetter) + 1, i)).replace(/\t/g, " ")) * scale + b.width;
+            const run = glued(drawn.length, line.slice(0, j).filter((c) => isLetter(c) && !NO_WIDTH.test(c.ch)).length);
+            more = run ? r2(widthIn((line[i] as Shown).by, run.replace(/\t/g, " ")) * scale) : 0;
+          }
           if (rows.length + (next ? 1 : 0) === 1) words++;
           if (top === null && (next ? !row : rows.length === 1)) {
             const high = Math.max(...[(line[i] as Shown).by, of].map((e) => parseFloat(css(e, "line-height")) * scale).filter(Number.isFinite), 0);
@@ -571,23 +585,24 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
         }
         i = j;
       }
-      const [a, ...more] = rows;
+      const [a, ...rest] = rows;
       if (a) { if (cut.has(line)) between.push(drawn.length); drawn.push(rows); nths.push(first.length); }
-      reach.push(a ? [r2(a.r - a.l), after === null ? null : r2(a.r - a.l + after), words] : null);
+      const span = after === null ? null : r2(a ? a.r - a.l + after : 0);
+      reach.push(!a ? null : more ? [r2(a.r - a.l), span, words, more] : [r2(a.r - a.l), span, words]);
       const ahead = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
       if (a && ahead && ahead.bottom <= (a.top + a.bottom) / 2 && ahead.top < a.top) leadAbove.push(first.length);
       const behind = boxes(line.slice(to + 1).filter((c) => c.ch !== OBJECT)).at(-1), lowest = rows.at(-1);
       if (lowest && behind && behind.top >= (lowest.top + lowest.bottom) / 2 && behind.bottom > lowest.bottom) tailBelow.push(first.length);
-      const end = more.pop();
+      const end = rest.pop();
       last.push(end ? place(end) : null);
       lastWidth.push(end ? r2(end.r - end.l) : null);
       if (!a) { first.push(null); continue; }
       top ??= over + scrollY - input.frame.y;
       for (const w of rows) left = Math.min(left, w.l);
       first.push(place(a));
-      others.push(...more.map(place));
+      others.push(...rest.map(placeIn));
     }
-    const read = item.align !== undefined ? rowEndsOf(item, drawn, scale) : null, rowEnds = read?.rows ?? null, soft = softOf(drawn, rowEnds, nths, place, scale), level = others.filter((x) => !soft.some((s) => s.at === x));
+    const read = item.align !== undefined ? rowEndsOf(item, drawn, scale) : null, rowEnds = read?.rows ?? null, soft = softOf(drawn, rowEnds, nths, placeIn, scale), level = others.filter((x) => !soft.some((s) => s.at === x));
     const steps = stepsOf(drawn, item, of, scale), apart = { ...(blocks ? { blocks: between } : {}), ...(steps.length ? { steps } : {}) };
     if (item.align === undefined) return blocks || steps.length ? { shown, ...apart } : null;
     const at = first.filter((x): x is number => x !== null), ends = last.filter((x): x is number => x !== null), least = Math.min(...at, ...others, ...ends);
@@ -655,7 +670,18 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       looks.set(by, look);
       return look;
     };
-    interface Bit { text: string; n: PageNode; by: PageElement; why: UnseenText["parts"][number]["why"] | null }
+    interface Box4 { l: number; t: number; r: number; b: number }
+    interface Bit { text: string; n: PageNode; by: PageElement; why: UnseenText["parts"][number]["why"] | null; at: PageRect[]; half: number }
+    /** how much of these letters is inside `room`, 0 to 1 */
+    const inside = (at: readonly PageRect[], half: number, room: Box4): number => {
+      let whole = 0, left = 0;
+      for (const r of at) {
+        const mid = (r.top + r.bottom) / 2, t = Math.max(r.top, mid - half), b = Math.min(r.bottom, mid + half);
+        whole += (r.right - r.left) * (b - t);
+        left += Math.max(0, Math.min(r.right, room.r) - Math.max(r.left, room.l)) * Math.max(0, Math.min(b, room.b) - Math.max(t, room.t));
+      }
+      return whole > 0 ? left / whole : 1;
+    };
     const bitsOf = (e: PageElement): Bit[] => {
       const out: Bit[] = [];
       let k = 0;
@@ -669,13 +695,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
           if (!bare(w[0])) continue;
           range.setStart(n, w.index); range.setEnd(n, w.index + w[0].length);
           const at = all ? Array.from(range.getClientRects()).filter((r) => r.width > 0) : [];
-          let whole = 0, left = 0;
-          if (room) for (const r of at) {
-            const mid = (r.top + r.bottom) / 2, t = Math.max(r.top, mid - half), b = Math.min(r.bottom, mid + half);
-            whole += (r.right - r.left) * (b - t);
-            left += Math.max(0, Math.min(r.right, room.r) - Math.max(r.left, room.l)) * Math.max(0, Math.min(b, room.b) - Math.max(t, room.t));
-          }
-          out.push({ text: w[0], n, by: e, why: !at.length ? "hidden" : room && left < 0.6 * whole ? "cut" : look.fade < 1 ? "faded" : null });
+          out.push({ text: w[0], n, by: e, at, half, why: !at.length ? "hidden" : room && inside(at, half, room) < 0.6 ? "cut" : look.fade < 1 ? "faded" : null });
         }
       }
       return out;
@@ -688,6 +708,16 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       if (said(shown) === want) bits = shown;
       if (said(bits) === want) break;
     }
+    const shows = bits.filter(seen);
+    // (words that a layer around the text cuts off in the design too: where they are in the page's own lines, from the first of them)
+    const all = bits.flatMap((b) => b.at), [top] = all.toSorted((a, b) => a.top - b.top), first = bits.find((b) => top && b.at.includes(top));
+    if (item.clipped && top && first) {
+      const { x, y } = item.clipped, k = scaleOf(first.by) ?? 1, l = Math.min(...all.map((r) => r.left)), r = Math.max(...all.map((q) => q.right)), high = parseFloat(css(first.by, "line-height")) * k || top.bottom - top.top;
+      const x0 = item.align === "center" ? (l + r) / 2 : item.align === "right" ? r : l, y0 = (top.top + top.bottom - high) / 2, to = (o: number, v: number | null | undefined, none: number): number => (v === null || v === undefined ? none : o + v * k);
+      const design = { l: to(x0, x?.[0], -Infinity), r: to(x0, x?.[1], Infinity), t: to(y0, y?.[0], -Infinity), b: to(y0, y?.[1], Infinity) };
+      // (about as much of a word as in the design is no difference)
+      for (const b of bits) if (b.why === "cut") { const room = looks.get(b.by)?.room, want = inside(b.at, b.half, design); if (want < 0.6 || !room || want - inside(b.at, b.half, room) < 0.25) b.why = null; }
+    }
     // (one element with all the words: what fades that is around the text)
     const alone = new Set(bits.map((b) => b.by)).size === 1;
     if (said(bits) !== want || !bits.some((b) => b.why && !(alone && looks.get(b.by)?.fade !== 1))) return undefined;
@@ -696,10 +726,10 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       const b = bits[i] as Bit, fade = looks.get(b.by)?.fade;
       let j = i + 1;
       while (j < bits.length && bits[j]?.why === b.why && (b.why !== "faded" || looks.get((bits[j] as Bit).by)?.fade === fade)) j++;
-      if (b.why) parts.push({ text: join(bits.slice(i, j)), why: b.why, ...(b.why === "faded" && fade !== undefined ? { opacity: fade } : {}) });
+      if (b.why) parts.push({ text: join(bits.slice(i, j)), why: b.why, ...(b.why === "faded" && fade !== undefined ? { opacity: fade, from: said(bits.slice(0, i)).length } : {}) });
       i = j;
     }
-    return { shows: join(bits.filter(seen)), parts };
+    return { shows: join(shows), parts };
   };
   let pen: PageCanvasContext | null = null;
   /** a colour as rgb(): one the compare does not read (color(), lab()) as a canvas paints it */

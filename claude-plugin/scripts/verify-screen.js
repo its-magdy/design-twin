@@ -6426,7 +6426,7 @@ function judgeAs(spec, { body, before, after }, lines, tolerance, way) {
     }
     const from = lead + indent2(i), room2 = spec.lineRoom, after2 = tails(true)[i];
     const full2 = from + at2[0] + (at2[1] === null ? after2 ?? 0 : 0);
-    if (full2 > room2 + 1 && at2[2] > 1 || at2[1] !== null && from + at2[1] + (after2 ?? 0) < room2 - 1) return { kind: "breaks" };
+    if (full2 > room2 + 1 && at2[2] > 1 || at2[1] !== null && from + at2[1] + (at2[3] ?? 0) * (spec.wideUnknown ? way.wide ?? 1 : 1) + (after2 ?? 0) < room2 - 1) return { kind: "breaks" };
     breaks ||= after2 === null || full2 > room2 + 0.1 && (at2[2] > 1 || / /.test(leadOf(D[i] ?? ""))) || at2[1] !== null && from + at2[1] < room2 - 0.1;
   }
   const softs = lines.soft ?? [], room = (s) => {
@@ -6664,6 +6664,46 @@ function paddingNotShown(n, L, pad) {
   }
   return out;
 }
+function stackedAt(p, n, ax) {
+  const L = p.layout, size2 = ax === "x" ? p.box?.w : p.box?.h, own = ax === "x" ? n.box?.w : n.box?.h;
+  if (!L || !num(size2) || !num(own) || n.absolute || L.display === "grid" || L.mode === "absolute" || L.flexWrap === "wrap") return null;
+  const pad = padOf(L), [start = 0, end = 0] = ax === "x" ? [pad[3], pad[1]] : [pad[0], pad[2]], flow = inFlowChildren(p), main2 = L.flexDirection !== "column" === (ax === "x"), content = contentExtent(p, L, ax);
+  if (!main2) {
+    const by = n.alignSelf ?? L.alignItems;
+    return by === "center" ? (start + size2 - end - own) / 2 : by === "max" || by === "flex-end" ? size2 - end - own : by === "baseline" ? null : start;
+  }
+  if (content === null || L.justifyContent === "space-around" || L.justifyContent === "space-evenly") return null;
+  const spread = L.justifyContent === "space-between", gap = spread ? Math.max(0, (size2 - start - end - content) / Math.max(1, flow.length - 1)) : L.gap ?? 0;
+  const before = flow.slice(0, flow.indexOf(n)).reduce((s, c) => s + ((ax === "x" ? c.box?.w : c.box?.h) ?? 0) + gap, 0), free = size2 - start - end - content;
+  return start + before + (spread ? 0 : L.justifyContent === "center" ? free / 2 : L.justifyContent === "flex-end" ? free : 0);
+}
+function clippedOf(n, around) {
+  if (n.type !== "TEXT" || !around.some((a) => a.clip === true)) return void 0;
+  const plain2 = !n.strokes && !(n.effects ?? []).length, align = n.font?.align;
+  const of = (ax) => {
+    const sizeOf = (b) => ax === "x" ? b?.w : b?.h;
+    let at = null, lo = -Infinity, hi = Infinity, least = Infinity;
+    for (const [i, a] of [...around, n].entries()) {
+      const p = around[i - 1], own = a.box?.[ax], within = p && at !== null ? stackedAt(p, a, ax) : null;
+      at = num(own) ? own : at !== null && within !== null ? at + within : null;
+      const size3 = sizeOf(a.box);
+      if (a === n || a.clip !== true || !num(size3)) continue;
+      if (at === null) least = Math.min(least, size3);
+      else {
+        lo = Math.max(lo, at);
+        hi = Math.min(hi, at + size3);
+      }
+    }
+    const size2 = sizeOf(n.box), ink = n.renderBox?.[ax], inkSize = sizeOf(n.renderBox), inked = plain2 && num(ink) && num(inkSize);
+    if (!num(size2)) return void 0;
+    if (size2 > least + 1 || at === null && size2 > hi - lo + 1) return [0, 0];
+    if (at === null) return void 0;
+    const from = inked ? Math.min(at, ink) : at, to = inked ? Math.max(at + size2, ink + inkSize) : at + size2, zero = at + (ax === "y" ? 0 : align === "center" ? size2 / 2 : align === "right" ? size2 : 0);
+    return from < lo - 1 || to > hi + 1 ? [from < lo - 1 ? r2(lo - zero) : null, to > hi + 1 ? r2(hi - zero) : null] : void 0;
+  };
+  const x = of("x"), y = of("y");
+  return x || y ? { ...x ? { x } : {}, ...y ? { y } : {} } : void 0;
+}
 var lineBoxWhy = (lh, h) => `the line box (${r2(lh)}px) is taller than the fixed text box (${r2(h)}px): Figma lets the line overflow the box \u2014 the build chooses: line-height ${r2(lh)} (the text overflows its box, as in Figma) or ${r2(h)} (the glyphs sit about ${r2((lh - h) / 2)}px higher); the TEXT height is not compared`;
 function expectNode(n, ctx = {}) {
   const spec = { nodeId: n.id, name: n.name, type: n.type, ...ifDefined("path", ctx.path) };
@@ -6824,6 +6864,8 @@ function expectFont({ n, spec, skip, capture }) {
     spec.color = first;
     spec.colorOf = runs[0]?.text ?? "";
   }
+  const each = (n.runs ?? []).map((r) => [(r?.text ?? "").replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").length, shows(drawnRuns({ ...n, runs: [r] })[0])]);
+  if (first !== null && !capture && each.some(([, c]) => c !== null && !c.endsWith("ff"))) spec.runColors = each;
   const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c) => typeof c === "string" && c !== first);
   if (later.length && !capture) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} \u2014 ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
@@ -7372,6 +7414,10 @@ function visibleNode(bx, w, n, c) {
     ...bx.capture ? { capture: true } : {}
   });
   spec.ancestorIds = ancestorIds;
+  if (!bx.capture && spec.text !== void 0 && !spec.truncates) {
+    const clipped = clippedOf(n, c.ancestors.map((a) => a.node));
+    if (clipped) spec.clipped = clipped;
+  }
   if (n.absolute) spec.absolute = true;
   const par = c.parent;
   const sibs = par && Array.isArray(par.children) ? par.children : [];
@@ -7949,7 +7995,7 @@ var LIMITS = [
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A fixed- or fill-width text is compared at its ink width within 3px \u2014 an empirical bound (field runs: \u22120.6\u2026+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
   "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list with items of several kinds or levels, a centred or right-aligned one, or one with a paragraph indent (its lines and the room between them are), a text with hanging punctuation, a text turned, skewed or written vertically, one in blocks beside words that are not the design's, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Its place is worked out from its spaces by what Figma does with them, measured with Latin and Hebrew text in Arial. Listed under unverifiable where only that decides: how wide Figma draws an em space or another wide space in another font, and any but an em space, a thin space and U+3000; spaces at the ends of Arabic lines; no-break or wide spaces with no room, or just enough, where a row wraps or a line ends (a run of em spaces with none after one word is known); a line with no room for all the plain spaces before its line break; and a tab the build draws wider or narrower than a space. The report does not say when a line wraps after another word than in the design. The exceptions: spaces the line starts with leave its first row other room, or push its words to the next row, or the build wraps at a wide space where Figma does not. A text in blocks of its own (<p>, <div>, list items) is read as the lines they are drawn on; it is listed under unverifiable when it is turned, written vertically or longer than that. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
   "How far each line and row of a text is below the one before it is compared with the design's line height, empty lines and paragraph or list spacing, within 2px, or 4px where the letters of the two are of several sizes. Not compared: a text that is turned, skewed or written vertically (also one without blocks), a form control's, the lines a line clamp leaves out, and how high the first line is. A line height of its own on part of a text that is one row moves no other line, and gets no row. Where the design leaves the line height to the font and the page sets one, it is listed under unverifiable unless the design's box tells how high a line is.",
-  "Words of a text that something inside its element cuts off, hides or makes transparent have a high text row, and words it fades an opacity row. Not seen: words that a box around the text's element cuts off, that something lies over, or that a clip-path of another shape than a rectangle cuts; words cut off in a text the design cuts off itself (an ellipsis, a number of lines); and words less than about half cut off.",
+  "Words of a text that something inside its element cuts off, hides or makes transparent have a high text row, and words it fades an opacity row. Not seen: words that a box around the text's element cuts off, that something lies over, or that a clip-path of another shape than a rectangle cuts; words cut off in a text the design cuts off itself (an ellipsis, a number of lines), or that a layer around it that clips its content cuts off in the design too; and words less than about half cut off.",
   "Of the parts of a text, only a colour, a size or a weight that the design gives all of it is compared: not another family, slant, letter spacing, case or underline on one part. A text the design itself has in several colours, sizes or weights is compared in its first part's, and the others are listed under not comparable. A gap between two words that something else than white space makes is compared with the design's spaces, within half a space or 2px: not on a line that is read in both directions, a line stretched to its box, a text cut off with an ellipsis, a turned one, a form control's, or across an icon.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned overlay painting over it is not seen \u2014 when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no painter (compared as transparent).",
   "Border widths are compared as CSS draws them: Chromium floors a computed border width to whole px, at least 1 (a 1.5px stroke is a 1px border). A ring (box-shadow spread, outline) is compared with the design's own width.",
@@ -9272,6 +9318,22 @@ function partRows(cx, n, found, why) {
   }
 }
 var isUnseen = (x) => isJsonObject(x) && typeof x.shows === "string" && Array.isArray(x.parts) && x.parts.every((p) => isJsonObject(p) && typeof p.text === "string" && (p.why === "cut" || p.why === "hidden" || p.why === "faded" && num(p.opacity)));
+function runAlphas(spec, got, part) {
+  const letters = (t) => t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").length, from = part.from, to = (from ?? 0) + letters(part.text);
+  if (!spec.runColors || !num(from)) return null;
+  const within = (list) => {
+    let at = 0;
+    return list.map(([n, color]) => ({ a: at, z: at += n, color })).filter((x) => x.a < to && x.z > from);
+  };
+  const want = within(spec.runColors), have = within(isStyledParts(got.styledParts) ? got.styledParts.map((p) => [letters(p.text), normColor(p.color)]) : [[Infinity, normColor(got.color)]]), out = [];
+  for (const w of want) for (const h of have) {
+    if (w.a >= h.z || h.a >= w.z) continue;
+    const a = parseHex(w.color), b = parseHex(h.color);
+    if (!a || !b || a.a >= 1 || w.color?.slice(0, 7) !== h.color?.slice(0, 7)) return null;
+    out.push([a.a, b.a]);
+  }
+  return out.length ? out : null;
+}
 function compareUnseen(cx, n) {
   const { spec, got } = n, unseen = got.unseen;
   if (cx.expectation.capture === true || !isUnseen(unseen) || n.state && n.measuredIn === "rest") return;
@@ -9282,12 +9344,24 @@ function compareUnseen(cx, n) {
     hidden.length ? `${quote(hidden)} is not drawn (visibility, opacity 0, display none, a transparent colour or no size)` : ""
   ].filter(Boolean).join("; ")}` });
   const want = spec.opacity ?? 1, own = cssPx(got.opacity) ?? 1, found = /* @__PURE__ */ new Map();
+  const seeThrough = /* @__PURE__ */ new Map();
   for (const p of faded) {
+    const both = runAlphas(spec, got, p);
+    if (both) {
+      for (const [a, b] of both) {
+        const want1 = r2(want * a), have1 = r2(own * (p.opacity ?? 1) * b), key = `${want1} ${have1}`, twin = seeThrough.get(key);
+        if (Math.abs(have1 - want1) <= TOLERANCE.opacity) continue;
+        if (twin) twin.parts++;
+        else seeThrough.set(key, { field: "opacity", text: p.text, severity: "medium", want: want1, have: have1, parts: 1 });
+      }
+      continue;
+    }
     const have = r2(own * (p.opacity ?? 1)), known = found.get(have);
     if (Math.abs(have - want) <= TOLERANCE.opacity) continue;
     if (known) known.parts++;
     else found.set(have, { field: "opacity", text: p.text, severity: "medium", want, have, parts: 1 });
   }
+  partRows(cx, n, [...seeThrough.values()], () => "the design's colour of this part is see-through, and the page draws it with the same colour, as faint as its opacity makes it");
   if (found.size && spec.colorOf !== void 0) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "opacity (parts)", expected: want, why: `the page fades ${quote(faded)}, and the design has several colours in this text, of which only the first part's is compared \u2014 check by eye that the parts are as faint as designed` });
   else partRows(cx, n, [...found.values()], () => "something inside this text fades this part of it, and the design has one opacity for all of it");
 }

@@ -202,8 +202,11 @@ its alignment:
   Of more than five colours (or sizes, or weights) that differ, the first four have a row each and the fifth row is for all the others (`color of 20 more parts`).
 - Words of the text that are in the page but cannot be seen have a high `text` row that quotes them: cut off (`overflow: hidden` on a box of no or too little
   height or width, a `clip-path`, a visually hidden class), not drawn (`visibility`, `opacity: 0`, `display: none`, no size) or transparent. Part of a text that something
-  inside it fades has a medium `opacity of 'two'` row; where the design has several colours in the text, `opacity (parts)` is `unverifiable`.
-  Not told: what a box around the text's own element cuts off, what lies over it. A text the design itself cuts off may be cut off anywhere.
+  inside it fades has a medium `opacity of 'two'` row; where the design has several colours in the text, `opacity (parts)` is `unverifiable`. But a part
+  whose colour is see-through in the design may have that colour with an `opacity` as low; another opacity has the row.
+  Not told: what a box around the text's own element cuts off, what lies over it. A text with its own truncation in the design (an ellipsis, a number of
+  lines) may be cut off anywhere. One that runs past the edge of a frame that clips its content may be cut off where that frame does it: words the
+  design shows still have the row. Where the text is in that frame is not always known (a grid, a wrapping list): one larger than the frame may then be cut off anywhere.
 - A gap between two words that a padding, a margin or a flex `gap` makes is right when it is as wide as the design's spaces, within half
   a space (at least 2px). Another is a low `text` row, also on a line that is not the widest.
 - A text in blocks that is turned, written vertically or over 50,000 characters is `unverifiable` as `text (line breaks)`. List items are apart by the

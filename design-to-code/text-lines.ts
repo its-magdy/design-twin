@@ -153,7 +153,8 @@ function judgeAs(spec: VerifySpec, { body, before, after }: Ends, lines: TextLin
     const from = lead + indent(i), room = spec.lineRoom, after = tails(true)[i];
     // (one word alone goes on past the edge, or below the spaces before it)
     const full = from + at[0] + (at[1] === null ? after ?? 0 : 0);
-    if ((full > room + 1 && at[2] > 1) || (at[1] !== null && from + at[1] + (after ?? 0) < room - 1)) return { kind: "breaks" };
+    // (nor does the next one fit without the wide spaces after it)
+    if ((full > room + 1 && at[2] > 1) || (at[1] !== null && from + at[1] + (at[3] ?? 0) * (spec.wideUnknown ? way.wide ?? 1 : 1) + (after ?? 0) < room - 1)) return { kind: "breaks" };
     breaks ||= after === null || (full > room + 0.1 && (at[2] > 1 || / /.test(leadOf(D[i] ?? "")))) || (at[1] !== null && from + at[1] < room - 0.1);
   }
   // (the spaces the design has where a row of the page wraps: those that stay in it, and those the next one starts with)

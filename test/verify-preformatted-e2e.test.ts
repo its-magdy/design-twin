@@ -28,6 +28,8 @@ const FAMILY = "Reed Mono", CH = 12, FRAME = { x: 300, y: 100 };
 interface Case {
   /** the design: the text, the left of its box, its box's width when it does not hug, more fields */
   text: string; at: number; fixed?: number; align?: string; more?: Record<string, unknown>;
+  /** …in a frame that clips its content, of this size; `stacked`: which places it by a padding of 10 */
+  clip?: { w: number; h: number; stacked?: true };
   /** the page: the element's left, style and content */
   left: number; css: string; html: string;
   /** the wrong page: what changes, and the rows it must have */
@@ -389,6 +391,19 @@ Object.assign(CASES, {
   unseenScroll: { text: "three\none", at: 0, left: 0, css: "", html: "<div style='height:20px;overflow:auto;scrollbar-width:none'>three<br>one</div>" },
   // …words for a screen reader beside those that show are other words, as before, and nothing more is said of them
   unseenHelper: { text: "three\none", at: 0, left: 0, css: "", html: "<div>three</div><div>one</div>", wrong: { html: `<div>three</div><div>one</div><div style="${SR}">four</div>`, rows: ["text"] } },
+  // …a frame around the text that clips its content cuts it off in the design too: only what shows there has to show on the page
+  clippedRows: { text: "aaaa bbbb cccc dddd eeee ffff", at: 0, fixed: 120, clip: { w: 120, h: 40 }, more: { box: { x: FRAME.x, y: 0, w: 120, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 106, h: 54 } }, left: 0, css: "width:120px;max-height:40px;overflow:hidden", html: "aaaa bbbb cccc dddd eeee ffff", wrong: { css: "width:120px;max-height:20px;overflow:hidden", rows: ["text"] } },
+  clippedLabel: { text: "aaaa bbbb cccc", at: 0, clip: { w: 100, h: 20 }, left: 0, css: "width:100px;overflow:hidden;white-space:nowrap", html: "aaaa bbbb cccc", wrong: { css: "width:55px;overflow:hidden;white-space:nowrap", rows: ["text"] } },
+  clippedCentred: { text: "aaaa bbbb cccc", at: 0, fixed: 168, align: "center", clip: { w: 110, h: 20 }, left: 0, css: "width:168px;text-align:center;clip-path:inset(0 58px 0 0)", html: "aaaa bbbb cccc", wrong: { css: "width:168px;text-align:center;clip-path:inset(0 118px 0 0)", rows: ["text"] } },
+  clippedStacked: { text: "aaaa bbbb cccc dddd eeee ffff", at: 10, fixed: 120, clip: { w: 140, h: 50, stacked: true }, more: { box: { w: 120, h: 60 }, renderBox: { x: FRAME.x + 11, y: 0, w: 106, h: 54 } }, left: 10, css: "width:120px;max-height:40px;overflow:hidden", html: "aaaa bbbb cccc dddd eeee ffff", wrong: { css: "width:120px;max-height:20px;overflow:hidden", rows: ["text"] } },
+  // …one that the text does not run past cuts nothing
+  clippedNone: { text: "three\none", at: 0, clip: { w: 60, h: 40 }, left: 0, css: "", html: "three<br>one", wrong: { css: "height:20px;overflow:hidden", rows: ["text"] } },
+  // …a part whose colour is see-through in the design, made with an opacity
+  fadedRun: { text: "one two", at: 0, left: 0, css: "", more: { runs: [{ text: "one ", font: LINE }, { text: "two", font: { ...LINE, color: "#11223399" } }] }, html: "one <span style='opacity:.6'>two</span>", wrong: { html: "one <span style='opacity:.2'>two</span>", rows: ["opacity of 'two'"] } },
+  // ---- a row between the first and the last that is one word wider than its box: it starts at the box's edge, and is not off
+  wideWord: { text: "ab cdefghijkl mnopq rs", at: 0, fixed: 84, align: "center", more: { box: { x: FRAME.x, y: 0, w: 84, h: 80 }, renderBox: { x: FRAME.x + 1, y: 0, w: 118, h: 74 } }, left: 0, css: "width:84px;text-align:center", html: "ab cdefghijkl mnopq rs", wrong: { html: "ab cdefghijkl <span style='padding-left:20px'>mnopq</span> rs", rows: ["lines"] } },
+  // ---- the wide spaces after the next row's first word go with it, so it does not fit in the first row
+  liveEmAfterNext: { text: " sun moon\u2003\u2003ab cd", fixed: 100, ...LIVE(100, 72, 11.3, 87.6, RIGHT), css: `${WRAPS("right")};width:100px`, html: "sun moon&#x2003;&#x2003;ab cd", wrong: { html: "sun moon ab cd", rows: ["text", "width", "x"] } },
   // ---- list items are apart by the list spacing, whatever the paragraph spacing is, and all start as far in
   liveList: { text: "alpha\nbeta\ngamma", ...LIVE(78, 80, 10.05, 66.64, { ...HUGGED, font: { paragraphSpacing: 16, listSpacing: 4 }, list: "unordered", indent: 1 }), css: ARIAL, html: ITEMS(4), wrong: { html: ITEMS(16), rows: ["text"] } },
   liveListIn: { text: "alpha\nbeta\ngamma", ...LIVE(78, 80, 10.05, 66.64, { ...HUGGED, font: { paragraphSpacing: 16, listSpacing: 4 }, list: "unordered", indent: 1 }), css: `${ARIAL};width:78px`, html: ITEMS(4), wrong: { html: ITEMS(4, "margin-left:-12px"), rows: ["lines"] } },
@@ -412,11 +427,16 @@ const node = (name: string, c: Case): Record<string, unknown> => {
     autoResize: c.fixed === undefined ? "width_and_height" : "height", box: { x: FRAME.x + c.at, y: FRAME.y + names.indexOf(name) * H, w: c.fixed ?? widest, h: lines.length * 20 },
     renderBox: { x: FRAME.x + c.at + inkLeft, y: FRAME.y, w: inkRight - inkLeft, h: 14 }, ...more };
 };
+/** …in the frame that clips it, when it is in one */
+const clipping = (name: string, c: Case): Record<string, unknown> => {
+  const text = node(name, c), box = isJsonObject(text.box) ? text.box : {};
+  return c.clip ? { type: "FRAME", id: idOf(name).replace("80:", "81:"), name: `${name} clip`, clip: true, ...(c.clip.stacked ? { layout: { display: "flex", flexDirection: "column", padding: [10, 10, 10, 10] } } : {}), box: { x: FRAME.x, y: box.y ?? 0, w: c.clip.w, h: c.clip.h }, children: [text] } : text;
+};
 const pageDir = path.join(tmp, "design", "export", "pages", "Marsh"), verifyDir = path.join(tmp, "design", "verify");
 for (const d of [pageDir, verifyDir]) fs.mkdirSync(d, { recursive: true });
 const screen = path.join(pageDir, "Marsh_Log__80_1.json");
 fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-26T00:00:00Z", screen: "Marsh Log", page: "Marsh", pageId: "9:0", nodeId: "80:1", sourceFile: "Marsh", nodes: [
-  { type: "FRAME", name: "Marsh Log", id: "80:1", box: { ...FRAME, w: 600, h: names.length * H }, fills: [solid("#ffffff")], children: names.map((n) => node(n, CASES[n] as Case)) }] }));
+  { type: "FRAME", name: "Marsh Log", id: "80:1", box: { ...FRAME, w: 600, h: names.length * H }, fills: [solid("#ffffff")], children: names.map((n) => clipping(n, CASES[n] as Case)) }] }));
 
 // ---- the page
 const page = (wrong: boolean): string => `<!doctype html><meta charset="utf-8"><style>@font-face{font-family:"${FAMILY}";src:url(/reed.ttf)}
@@ -444,6 +464,7 @@ const expected = path.join(verifyDir, "Marsh_Log__80_1.expected.json");
 const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter(isJsonObject) : []);
 /** the wrong pages with other words than the design, or none between two: their place and width are not measured */
 const OTHER_WORDS = ["tailNarrow", "zeroWidth", "partOut", "blocks", "blocksReversed", "blocksPlaced", "blocksNested", "blocksMissing", "blocksWord", "blocksListRow", "blocksPrice", "blocksTurned", "unseenHelper"];
+// (81: the frames that clip a text, which have no element here)
 interface Judged { byEye: string[]; rows: Map<string, string[]>; unread: string[]; textBox: Map<string, unknown> }
 const judge = async (v: string): Promise<Judged | number> => {
   const dir = path.join(verifyDir, v), exp = path.join(dir, path.basename(expected));
@@ -460,7 +481,7 @@ const judge = async (v: string): Promise<Judged | number> => {
     if ((id === idOf("stroked") && field.startsWith("border"))) continue;
     rows.set(id, [...(rows.get(id) ?? []), !names[Number(id.slice(3)) - 2]?.startsWith("live") && (field === "x" || field === "width") ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
   }
-  return { byEye: list(r?.unverifiable).map((n) => `${String(n.nodeId)} ${String(n.field)}`), rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => !OTHER_WORDS.map(idOf).includes(String(n.nodeId))).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
+  return { byEye: list(r?.unverifiable).map((n) => `${String(n.nodeId)} ${String(n.field)}`), rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => !OTHER_WORDS.map(idOf).includes(String(n.nodeId)) && !String(n.nodeId).startsWith("81:")).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
     textBox: new Map(list(m?.nodes).map((n) => [String(n.nodeId), isJsonObject(n.styles) ? n.styles.textBox : undefined])) };
 };
 const right = await judge("right"), wrong = right === 3 ? 3 : await judge("wrong");
@@ -472,10 +493,10 @@ check("both pages were measured and compared, every field read", typeof right !=
 if (typeof right !== "number" && typeof wrong !== "number") {
   if (right.unread.length + wrong.unread.length) console.log([...right.unread, ...wrong.unread].join(", "));
   for (const [name, field] of [["blocksTurned", "text (line breaks)"], ["blocksListBoth", "text (room between lines)"], ["blocksList", "width (text ink)"], ["linesAutoSet", "text (line height)"],
-    ["liveEn", "line starts"], ["tailNoRoom", "line breaks"], ["firstLineWide", "line starts"]] as const)
+    ["liveEn", "line starts"], ["tailNoRoom", "line breaks"], ["liveEmAfterNext", "line breaks"], ["firstLineWide", "line starts"]] as const)
     check(`${name}: ${field} is listed to check by eye`, right.byEye.includes(`${idOf(name)} ${field}`));
   check("…and where the page lost those spaces it has a row", ["liveEn", "firstLineWide"].every((n) => !wrong.byEye.includes(`${idOf(n)} line starts`)));
-  check(`nothing that was measured in Figma is left to check by eye (got ${right.byEye.filter((x) => names.some((n) => /^live(?!En$|List)/.test(n) && x.startsWith(`${idOf(n)} `))).join(", ")})`, !right.byEye.some((x) => names.some((n) => /^live(?!En$|List)/.test(n) && x.startsWith(`${idOf(n)} `))));
+  check(`nothing that was measured in Figma is left to check by eye (got ${right.byEye.filter((x) => names.some((n) => /^live(?!En$|EmAfterNext$|List)/.test(n) && x.startsWith(`${idOf(n)} `))).join(", ")})`, !right.byEye.some((x) => names.some((n) => /^live(?!En$|EmAfterNext$|List)/.test(n) && x.startsWith(`${idOf(n)} `))));
   check("no other text in blocks is left to check by eye", right.byEye.filter((x) => names.some((n) => /^blocks(?!Turned|List)/.test(n) && x.startsWith(`${idOf(n)} `))).length === 0);
   for (const [name, c] of Object.entries(CASES)) {
     const ok = right.rows.get(idOf(name)) ?? [], bad = wrong.rows.get(idOf(name)) ?? [];

@@ -122,6 +122,7 @@ list of merged PRs.
     spaces at the ends of Arabic lines, and no-break or wide spaces that do not fit in their row.
   - Words that are in the page but that nobody can see get a high `text` row that quotes them: a later block or line that is cut off, clipped,
     visually hidden, transparent or not drawn. One that something inside the text fades gets a medium `opacity of 'two'` row.
+    Words that a frame around the text cuts off in the design too get none, and a part with a see-through colour in the design may be made with an `opacity`.
   - A text that hugs its words, with a line of only spaces that is the widest, no longer gets false `width` and `x` rows on the right page.
   - A text that starts or ends with an em space or a thin space, wraps after em spaces or has a line of nothing else no longer gets false `x` and `width` rows on the right page.
     A page without the space before a word gets one `x` row, with where the letters should start.

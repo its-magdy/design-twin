@@ -279,6 +279,42 @@ function paddingNotShown(n: IrNode, L: LegacyLayout, pad: readonly number[]): Ar
   return out;
 }
 
+/** how far in its parent's box a layer without a place of its own starts (its parent stacks it); null: not worked out (a grid, a wrapping list) */
+function stackedAt(p: IrNode, n: IrNode, ax: "x" | "y"): number | null {
+  const L = p.layout, size = ax === "x" ? p.box?.w : p.box?.h, own = ax === "x" ? n.box?.w : n.box?.h;
+  if (!L || !num(size) || !num(own) || n.absolute || L.display === "grid" || L.mode === "absolute" || L.flexWrap === "wrap") return null;
+  const pad = padOf(L), [start = 0, end = 0] = ax === "x" ? [pad[3], pad[1]] : [pad[0], pad[2]], flow = inFlowChildren(p), main = (L.flexDirection !== "column") === (ax === "x"), content = contentExtent(p, L, ax);
+  if (!main) { const by = n.alignSelf ?? L.alignItems; return by === "center" ? (start + size - end - own) / 2 : by === "max" || by === "flex-end" ? size - end - own : by === "baseline" ? null : start; }
+  if (content === null || L.justifyContent === "space-around" || L.justifyContent === "space-evenly") return null;
+  const spread = L.justifyContent === "space-between", gap = spread ? Math.max(0, (size - start - end - content) / Math.max(1, flow.length - 1)) : L.gap ?? 0;
+  const before = flow.slice(0, flow.indexOf(n)).reduce((s, c) => s + ((ax === "x" ? c.box?.w : c.box?.h) ?? 0) + gap, 0), free = size - start - end - content;
+  return start + before + (spread ? 0 : L.justifyContent === "center" ? free / 2 : L.justifyContent === "flex-end" ? free : 0);
+}
+/** Where a TEXT that runs past the edge of a layer around it that clips its content shows (types.ts VerifySpec.clipped); undefined when none cuts it. */
+function clippedOf(n: IrNode, around: readonly IrNode[]): VerifySpec["clipped"] {
+  if (n.type !== "TEXT" || !around.some((a) => a.clip === true)) return undefined;
+  const plain = !n.strokes && !(n.effects ?? []).length, align = n.font?.align;
+  const of = (ax: "x" | "y"): [number | null, number | null] | undefined => {
+    const sizeOf = (b: Partial<Box> | undefined): number | undefined => (ax === "x" ? b?.w : b?.h);
+    let at: number | null = null, lo = -Infinity, hi = Infinity, least = Infinity;
+    for (const [i, a] of [...around, n].entries()) {
+      const p = around[i - 1], own = a.box?.[ax], within: number | null = p && at !== null ? stackedAt(p, a, ax) : null;
+      at = num(own) ? own : at !== null && within !== null ? at + within : null;
+      const size = sizeOf(a.box);
+      if (a === n || a.clip !== true || !num(size)) continue;
+      if (at === null) least = Math.min(least, size); else { lo = Math.max(lo, at); hi = Math.min(hi, at + size); }
+    }
+    const size = sizeOf(n.box), ink = n.renderBox?.[ax], inkSize = sizeOf(n.renderBox), inked = plain && num(ink) && num(inkSize);
+    if (!num(size)) return undefined;
+    // (where it is in that layer is not known, but it is larger)
+    if (size > least + 1 || (at === null && size > hi - lo + 1)) return [0, 0];
+    if (at === null) return undefined;
+    const from = inked ? Math.min(at, ink) : at, to = inked ? Math.max(at + size, ink + inkSize) : at + size, zero = at + (ax === "y" ? 0 : align === "center" ? size / 2 : align === "right" ? size : 0);
+    return from < lo - 1 || to > hi + 1 ? [from < lo - 1 ? r2(lo - zero) : null, to > hi + 1 ? r2(hi - zero) : null] : undefined;
+  };
+  const x = of("x"), y = of("y");
+  return x || y ? { ...(x ? { x } : {}), ...(y ? { y } : {}) } : undefined;
+}
 const lineBoxWhy = (lh: number, h: number): string =>
   `the line box (${r2(lh)}px) is taller than the fixed text box (${r2(h)}px): Figma lets the line overflow the box — the build chooses: line-height ${r2(lh)} (the text overflows its box, as in Figma) or ${r2(h)} ` +
     `(the glyphs sit about ${r2((lh - h) / 2)}px higher); the TEXT height is not compared`;
@@ -473,6 +509,8 @@ function expectFont({ n, spec, skip, capture }: NodeSpecCtx): void {
   const shows = (r: DrawnRun | undefined): string | null => { const c = r && !r.byEye && r.solids.length === 1 ? r.solids[0] : undefined; return c ? normColor(formatHex(c)) : null; };
   const first = shows(runs[0]);
   if (first !== null) { spec.color = first; spec.colorOf = runs[0]?.text ?? ""; }
+  const each = (n.runs ?? []).map((r): [number, string | null] => [(r?.text ?? "").replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").length, shows(drawnRuns({ ...n, runs: [r] })[0])]);
+  if (first !== null && !capture && each.some(([, c]) => c !== null && !c.endsWith("ff"))) spec.runColors = each;
   const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c): c is string => typeof c === "string" && c !== first);
   if (later.length && !capture) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} — ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
@@ -1136,6 +1174,7 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   const { spec, notComparable: gaps } = expectNode(n, { path: c.path, frame: w.frame, ...ifDefined("inheritedState", inherited), ...ifDefined("frameId", w.frameId),
     ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode), ...(bx.capture ? { capture: true } : {}) });
   spec.ancestorIds = ancestorIds;
+  if (!bx.capture && spec.text !== undefined && !spec.truncates) { const clipped = clippedOf(n, c.ancestors.map((a) => a.node)); if (clipped) spec.clipped = clipped; }
   if (n.absolute) spec.absolute = true;
   const par = c.parent;
   const sibs = par && Array.isArray(par.children) ? par.children : [];

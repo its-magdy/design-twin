@@ -703,6 +703,8 @@ export interface VerifySpec {
   color?: string | null;
   /** a text in several colours: `color` is its first part's, these words — the probe reads it where they are */
   colorOf?: string;
+  /** …and a part of it is see-through: how many letters each part has, and its colour (null: no one colour, or none stated) */
+  runColors?: Array<[letters: number, color: string | null]>;
   /** a capture check: the text's characters by style, in order (one part when it has one), each compared where the page draws it */
   parts?: TextPart[];
   /** a capture check: what this frame does not paint, so that what the page paints there is a difference (`radius`: it is
@@ -757,6 +759,9 @@ export interface VerifySpec {
   wideUnknown?: true;
   /** the design cuts it off (an ellipsis, a number of lines): what it does not show the page need not show either */
   truncates?: true;
+  /** a layer around it that clips its content ends before the text does: from where to where it shows, px from the start of its box (across, when it
+   *  is centred or right-aligned: from the middle or the end), null at an end that is not clipped. [0, 0]: not known, as where it is in that layer is not */
+  clipped?: { x?: [number | null, number | null]; y?: [number | null, number | null] };
   /** what the plain spaces each line starts and ends with are worth in spaces of the letter beside them, when a part of
    *  another size has them; null: not known, its font or its letter spacing is another too */
   lineSpaces?: Array<[number | null, number | null]>;
@@ -1021,8 +1026,8 @@ export interface WordGap { words: string; off: number }
 /** a part of a text in one style, without its white space; `color` null: no one colour */
 export interface StyledPart { text: string; color: string | null; size: number; weight: number }
 /** What of a text cannot be seen although its element can: `shows`, the words that can; `parts`, the others, in order. "cut": its box, a clip path or
- *  the like leaves less than about half of them; "hidden": not drawn; "faded": `opacity`, that of all between them and the text's element */
-export interface UnseenText { shows: string; parts: Array<{ text: string; why: "cut" | "hidden" | "faded"; opacity?: number }> }
+ *  the like leaves less than about half of them; "hidden": not drawn; "faded": `opacity`, that of all between them and the text's element, and `from`, how many letters are before them */
+export interface UnseenText { shows: string; parts: Array<{ text: string; why: "cut" | "hidden" | "faded"; opacity?: number; from?: number }> }
 /** A text's lines on the page (probe-lines.ts). px; one entry a line (between line breaks), empty ones too. */
 export interface TextLines {
   /** the text as the page shows it, with the spaces and empty lines at its ends, a tab as a tab */
@@ -1047,8 +1052,9 @@ export interface TextLines {
   wideUnread?: true;
   /** in the design a line has no room for the no-break or wide spaces it ends with */
   full?: true;
-  /** how wide each line's first row is, and would be with the next row's first word too (null: there is none), and how many words it has */
-  reach?: Array<[number, number | null, number] | null>;
+  /** how wide each line's first row is, and would be with the next row's first word too (null: there is none), and how many words it has; `after`: how wide the no-break and wide
+   *  spaces are that the design has after that next word */
+  reach?: Array<[first: number, more: number | null, words: number, after?: number] | null>;
   /** the lines whose leading white space is on a row of its own, above their first letter: there was no room beside it */
   leadAbove?: number[];
   /** …and those whose last white space is on one below their last letter */

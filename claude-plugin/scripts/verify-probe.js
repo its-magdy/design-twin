@@ -2736,6 +2736,16 @@ function measureTextLines(input) {
     }
     const between = [], drawn = [];
     const place = (w) => item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2;
+    const placeIn = (w) => {
+      const over = Math.max(0, w.r - w.l - (item.room ?? Infinity));
+      return place(w) - (item.align === "center" ? (rtl ? -over : over) / 2 : item.align === (rtl ? "left" : "right") ? rtl ? -over : over : 0);
+    };
+    const texts = item.words.split(/[\n\u2028\u2029]/).filter((l) => /\S/.test(l)), glued = (k, nth) => {
+      let i = 0;
+      const l = texts[k] ?? "";
+      for (let n = 0; i < l.length && n < nth; i++) if (/\S/.test(l[i] ?? "") && !NO_WIDTH.test(l[i] ?? "")) n++;
+      return /^([^\S ]+)\s*\S/.exec(l.slice(i).replace(/^[\u200b-\u200f\u2060\ufeff\u00ad]+/, ""))?.[1] ?? "";
+    };
     const nths = [];
     const first = [], lead = [], tail = [], others = [], last = [], lastWidth = [], spaces = [], tailSpaces = [], reach = [], leadAbove = [], tailBelow = [];
     const space = r2(spaceIn(of) * scale);
@@ -2758,7 +2768,7 @@ function measureTextLines(input) {
       lead.push(r2(width(line.slice(0, from))));
       tail.push(r2(width(line.slice(to + 1))));
       const rows = [];
-      let after = null;
+      let after = null, more = 0;
       let words = 0, over = Infinity;
       for (let i = from; i <= to; ) {
         if (!isLetter(line[i])) {
@@ -2770,7 +2780,11 @@ function measureTextLines(input) {
         for (const b of boxes(line.slice(i, j))) {
           const row = rows[rows.length - 1], mid = (b.top + b.bottom) / 2, rowMid = row ? (row.top + row.bottom) / 2 : 0;
           const next = !row || mid > row.bottom && rowMid < b.top || mid > rowMid + (row.bottom - row.top) / 4 && (rtl ? b.right > row.l + 1 : b.left < row.r - 1);
-          if (next && rows.length === 1) after = widthIn(line[i].by, wordsOf(line.slice(line.slice(0, i).findLastIndex(isLetter) + 1, i)).replace(/\t/g, " ")) * scale + b.width;
+          if (next && rows.length === 1) {
+            after = widthIn(line[i].by, wordsOf(line.slice(line.slice(0, i).findLastIndex(isLetter) + 1, i)).replace(/\t/g, " ")) * scale + b.width;
+            const run = glued(drawn.length, line.slice(0, j).filter((c) => isLetter(c) && !NO_WIDTH.test(c.ch)).length);
+            more = run ? r2(widthIn(line[i].by, run.replace(/\t/g, " ")) * scale) : 0;
+          }
           if (rows.length + (next ? 1 : 0) === 1) words++;
           if (top === null && (next ? !row : rows.length === 1)) {
             const high2 = Math.max(...[line[i].by, of].map((e) => parseFloat(css(e, "line-height")) * scale).filter(Number.isFinite), 0);
@@ -2793,18 +2807,19 @@ function measureTextLines(input) {
         }
         i = j;
       }
-      const [a, ...more] = rows;
+      const [a, ...rest] = rows;
       if (a) {
         if (cut.has(line)) between.push(drawn.length);
         drawn.push(rows);
         nths.push(first.length);
       }
-      reach.push(a ? [r2(a.r - a.l), after === null ? null : r2(a.r - a.l + after), words] : null);
+      const span = after === null ? null : r2(a ? a.r - a.l + after : 0);
+      reach.push(!a ? null : more ? [r2(a.r - a.l), span, words, more] : [r2(a.r - a.l), span, words]);
       const ahead = boxes(line.slice(0, from).filter((c) => c.ch !== OBJECT)).at(-1);
       if (a && ahead && ahead.bottom <= (a.top + a.bottom) / 2 && ahead.top < a.top) leadAbove.push(first.length);
       const behind = boxes(line.slice(to + 1).filter((c) => c.ch !== OBJECT)).at(-1), lowest = rows.at(-1);
       if (lowest && behind && behind.top >= (lowest.top + lowest.bottom) / 2 && behind.bottom > lowest.bottom) tailBelow.push(first.length);
-      const end = more.pop();
+      const end = rest.pop();
       last.push(end ? place(end) : null);
       lastWidth.push(end ? r2(end.r - end.l) : null);
       if (!a) {
@@ -2814,9 +2829,9 @@ function measureTextLines(input) {
       top ??= over + scrollY - input.frame.y;
       for (const w of rows) left = Math.min(left, w.l);
       first.push(place(a));
-      others.push(...more.map(place));
+      others.push(...rest.map(placeIn));
     }
-    const read3 = item.align !== void 0 ? rowEndsOf(item, drawn, scale) : null, rowEnds = read3?.rows ?? null, soft = softOf(drawn, rowEnds, nths, place, scale), level = others.filter((x) => !soft.some((s) => s.at === x));
+    const read3 = item.align !== void 0 ? rowEndsOf(item, drawn, scale) : null, rowEnds = read3?.rows ?? null, soft = softOf(drawn, rowEnds, nths, placeIn, scale), level = others.filter((x) => !soft.some((s) => s.at === x));
     const steps = stepsOf(drawn, item, of, scale), apart = { ...blocks ? { blocks: between } : {}, ...steps.length ? { steps } : {} };
     if (item.align === void 0) return blocks || steps.length ? { shown, ...apart } : null;
     const at = first.filter((x) => x !== null), ends = last.filter((x) => x !== null), least = Math.min(...at, ...others, ...ends);
@@ -2900,6 +2915,15 @@ function measureTextLines(input) {
       looks.set(by, look);
       return look;
     };
+    const inside = (at, half, room) => {
+      let whole = 0, left = 0;
+      for (const r of at) {
+        const mid = (r.top + r.bottom) / 2, t = Math.max(r.top, mid - half), b = Math.min(r.bottom, mid + half);
+        whole += (r.right - r.left) * (b - t);
+        left += Math.max(0, Math.min(r.right, room.r) - Math.max(r.left, room.l)) * Math.max(0, Math.min(b, room.b) - Math.max(t, room.t));
+      }
+      return whole > 0 ? left / whole : 1;
+    };
     const bitsOf = (e) => {
       const out = [];
       let k = 0;
@@ -2910,19 +2934,13 @@ function measureTextLines(input) {
           if (c && !/^(script|style|template|noscript|svg|select|textarea)$/i.test(c.tagName)) out.push(...bitsOf(c));
         }
         if (!bare(v)) continue;
-        const look = lookOf(e), { room, half } = look, all = look.drawn && look.fade > 0;
-        for (const w of all && room && v.length <= LONGEST ? v.matchAll(/\S+/g) : [{ 0: v, index: 0 }]) {
+        const look = lookOf(e), { room, half } = look, all2 = look.drawn && look.fade > 0;
+        for (const w of all2 && room && v.length <= LONGEST ? v.matchAll(/\S+/g) : [{ 0: v, index: 0 }]) {
           if (!bare(w[0])) continue;
           range.setStart(n, w.index);
           range.setEnd(n, w.index + w[0].length);
-          const at = all ? Array.from(range.getClientRects()).filter((r) => r.width > 0) : [];
-          let whole = 0, left = 0;
-          if (room) for (const r of at) {
-            const mid = (r.top + r.bottom) / 2, t = Math.max(r.top, mid - half), b = Math.min(r.bottom, mid + half);
-            whole += (r.right - r.left) * (b - t);
-            left += Math.max(0, Math.min(r.right, room.r) - Math.max(r.left, room.l)) * Math.max(0, Math.min(b, room.b) - Math.max(t, room.t));
-          }
-          out.push({ text: w[0], n, by: e, why: !at.length ? "hidden" : room && left < 0.6 * whole ? "cut" : look.fade < 1 ? "faded" : null });
+          const at = all2 ? Array.from(range.getClientRects()).filter((r) => r.width > 0) : [];
+          out.push({ text: w[0], n, by: e, at, half, why: !at.length ? "hidden" : room && inside(at, half, room) < 0.6 ? "cut" : look.fade < 1 ? "faded" : null });
         }
       }
       return out;
@@ -2935,6 +2953,17 @@ function measureTextLines(input) {
       if (said(shown) === want) bits = shown;
       if (said(bits) === want) break;
     }
+    const shows2 = bits.filter(seen);
+    const all = bits.flatMap((b) => b.at), [top] = all.toSorted((a, b) => a.top - b.top), first = bits.find((b) => top && b.at.includes(top));
+    if (item.clipped && top && first) {
+      const { x, y } = item.clipped, k = scaleOf(first.by) ?? 1, l = Math.min(...all.map((r3) => r3.left)), r = Math.max(...all.map((q) => q.right)), high = parseFloat(css(first.by, "line-height")) * k || top.bottom - top.top;
+      const x0 = item.align === "center" ? (l + r) / 2 : item.align === "right" ? r : l, y0 = (top.top + top.bottom - high) / 2, to = (o, v, none) => v === null || v === void 0 ? none : o + v * k;
+      const design = { l: to(x0, x?.[0], -Infinity), r: to(x0, x?.[1], Infinity), t: to(y0, y?.[0], -Infinity), b: to(y0, y?.[1], Infinity) };
+      for (const b of bits) if (b.why === "cut") {
+        const room = looks.get(b.by)?.room, want2 = inside(b.at, b.half, design);
+        if (want2 < 0.6 || !room || want2 - inside(b.at, b.half, room) < 0.25) b.why = null;
+      }
+    }
     const alone = new Set(bits.map((b) => b.by)).size === 1;
     if (said(bits) !== want || !bits.some((b) => b.why && !(alone && looks.get(b.by)?.fade !== 1))) return void 0;
     const join = (list) => list.map((b, i) => {
@@ -2945,10 +2974,10 @@ function measureTextLines(input) {
       const b = bits[i], fade = looks.get(b.by)?.fade;
       let j = i + 1;
       while (j < bits.length && bits[j]?.why === b.why && (b.why !== "faded" || looks.get(bits[j].by)?.fade === fade)) j++;
-      if (b.why) parts.push({ text: join(bits.slice(i, j)), why: b.why, ...b.why === "faded" && fade !== void 0 ? { opacity: fade } : {} });
+      if (b.why) parts.push({ text: join(bits.slice(i, j)), why: b.why, ...b.why === "faded" && fade !== void 0 ? { opacity: fade, from: said(bits.slice(0, i)).length } : {} });
       i = j;
     }
-    return { shows: join(bits.filter(seen)), parts };
+    return { shows: join(shows2), parts };
   };
   let pen = null;
   const rgba = (c) => {
@@ -13013,7 +13042,7 @@ async function readLines(page, items, state = false) {
   const frames = /* @__PURE__ */ new Map();
   for (const { spec, path: p, styles, frame } of items) {
     const words = spec.text ?? spec.placeholderText;
-    if (styles && words !== void 0) frames.set(frame, [...frames.get(frame) ?? [], { item: { path: p, words, ...spec.align !== void 0 && styles.textBox ? { align: spec.align } : {}, ...spec.lineIndents ? { indents: spec.lineIndents } : {}, ...spec.placeholder === true ? { hint: true } : {}, ...spec.lineRoom !== void 0 ? { room: spec.lineRoom } : {}, ...spec.wideUnknown ? { odd: true } : {}, ...spec.truncates ? { cut: true } : {}, ...spec.lineHigh ? spec.lineHigh.includes(null) ? { auto: true } : {} : spec.lineHeight === void 0 ? { auto: true } : {} }, styles }]);
+    if (styles && words !== void 0) frames.set(frame, [...frames.get(frame) ?? [], { item: { path: p, words, ...spec.align !== void 0 && styles.textBox ? { align: spec.align } : {}, ...spec.lineIndents ? { indents: spec.lineIndents } : {}, ...spec.placeholder === true ? { hint: true } : {}, ...spec.lineRoom !== void 0 ? { room: spec.lineRoom } : {}, ...spec.wideUnknown ? { odd: true } : {}, ...spec.truncates ? { cut: true } : {}, ...spec.clipped ? { clipped: spec.clipped } : {}, ...spec.lineHigh ? spec.lineHigh.includes(null) ? { auto: true } : {} : spec.lineHeight === void 0 ? { auto: true } : {} }, styles }]);
   }
   for (const [frame, list] of frames) {
     const read2 = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });
