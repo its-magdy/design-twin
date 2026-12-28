@@ -479,10 +479,20 @@ console.log("verify-screen — text:");
       ["centred lines", "one\ntwelve", centre, at("one\ntwelve", [0, 0]), "none"],
       ["…one of them not", "one\ntwelve", centre, at("one\ntwelve", [0, 12]), "medium line starts"],
       ["…moved by spaces after it", "one\ntwelve", centre, at("one  \ntwelve", [0, 5], [0, 0], [10, 0]), "low text"],
-      ["…the design's own spaces after it, whichever way Figma has them", "one  \ntwelve", centre, at("one  \ntwelve", [0, 5], [0, 0], [10, 0]), "none"],
-      ["…and the page's hang", "one  \ntwelve", centre, at("one\ntwelve", [0, 0]), "none"],
+      ["…the design's own spaces before a line break, which move it", "one  \ntwelve", centre, at("one  \ntwelve", [0, 5], [0, 0], [10, 0]), "none"],
+      ["…and the page has none", "one  \ntwelve", centre, at("one\ntwelve", [0, 0]), "low text"],
+      ["…those at the end of the whole text move nothing", "one\ntwelve  ", centre, at("one\ntwelve", [0, 0]), "none"],
+      ["…and the page's move it", "one\ntwelve  ", centre, at("one\ntwelve  ", [5, 0], [0, 0], [0, 10]), "medium line starts"],
+      ["…not the end when an empty line follows", "one\ntwelve  \n", { ...centre, autoResize: "truncate" }, at("one\ntwelve", [0, 0]), "low text"],
+      ["…a line with no room for them all, moved by those that fit", "one\ntwelve  ab  \nx", { ...centre, box: { x: 10, y: 10, w: 80, h: 60 } }, at("one\ntwelve  ab  \nx", [2, 0, 2], [0, 0, 0], [0, 10, 0], { reach: [[20, null, 1], [76, null, 2], [5, null, 1]] }), "none"],
+      ["…by none", "one\ntwelve  ab  \nx", { ...centre, box: { x: 10, y: 10, w: 90, h: 60 } }, at("one\ntwelve  ab  \nx", [0, 0, 0], [0, 0, 0], [0, 10, 0], { reach: [[20, null, 1], [84, null, 2], [5, null, 1]] }), "not checked line starts"],
+      ["an em space as wide as the page's font has it, on the page a padding", "\u2003one\ntwo", {}, at("one\ntwo", [12, 0], [0, 0], [0, 0], { design: [[12, 0], [0, 0]], wide: [0, 0] }), "none"],
+      ["…by another amount", "\u2003one\ntwo", {}, at("one\ntwo", [24, 0], [0, 0], [0, 0], { design: [[12, 0], [0, 0]], wide: [0, 0] }), "low text"],
+      ["a tab as wide as a space", "\tone\ntwo", {}, at("\tone\ntwo", [5, 0], [5, 0], [0, 0], { design: [[5, 0], [0, 0]] }), "none"],
+      ["…the same tab, wider: said not to be known", "\tone\ntwo", {}, at("\tone\ntwo", [35, 0], [35, 0], [0, 0], { design: [[5, 0], [0, 0]] }), "not checked line starts"],
       ["…its no-break spaces lost", "one\u00a0\u00a0\ntwelve", centre, at("one\ntwelve", [0, 0]), "low text, low text (invisible character)"],
-      ["a list is not read this way", "one\ntwo", { list: "unordered" }, at("one\ntwo", [0, 0]), "none"],
+      ["a list's items start as far in as each other", "one\ntwo", { list: "unordered", indent: 1 }, at("one\ntwo", [0, 0]), "none"],
+      ["…one of them not", "one\ntwo", { list: "unordered", indent: 1 }, at("one\ntwo", [0, 12]), "medium line starts"],
       ["an empty line before it", "\none", {}, { shown: "one", top: 10 }, "low text"],
       ["…which a padding makes up for", "\none", {}, { shown: "one", top: 30 }, "none"],
       ["…where the export does not say how high", "\none", { box: { w: 300, h: 40 } }, { shown: "\none", top: 30 }, "none"],
@@ -541,6 +551,17 @@ console.log("verify-screen — text:");
     const words = (wordSpacing: unknown): string => compare(buildExpectation([doc([textNode("6:2", "Word", "one two", f)])]), measured([{ nodeId: "6:2", styles: { text: "one two", ...Object.fromEntries([["wordSpacing", wordSpacing]]) } }])).deltas.filter((d) => d.field === "word-spacing").map((d) => `${d.severity} ${String(d.expected)}→${String(d.actual)}`).join() || "none";
     ok("[words] a word-spacing on the page is a LOW row, as a number or as px", words(10) === "low 0→10" && words("-2px") === "low 0→-2");
     ok("[words] …none, one too small to see, and one that is no number are not", [undefined, 0, 0.1, "normal", null].every((x) => words(x) === "none"));
+    // the design's ink with an em space in it (it starts there), or without: the letters', by the ink's width
+    const inkOf = (x: number, w: number, page: number, lines: Partial<Lines> | null): string => {
+      const node: NodeInput = { ...textNode("6:4", "Wide", "\u2003one", f12), autoResize: "width_and_height", box: { x: 10, y: 10, w: 48, h: 20 }, renderBox: { x, y: 12, w, h: 14 } };
+      const exp = buildExpectation([{ ...doc([]), doc: screenExport([{ type: "FRAME", id: "1:1", name: "Checkout", box: { x: 0, y: 0, w: 600, h: 600 }, children: [node] }], { exportedAt: "2026-09-22T00:00:00Z", screen: "Checkout" }) }]);
+      const r = compare(exp, measured([{ nodeId: "6:4", styles: { text: "one", textBox: { x: page, w: 36, ink: { x: page + 1, w: 34 } }, ...(lines ? { textLines: { shown: "\u2003one", x: page, space: 5, ...lines } } : {}) } }]));
+      return [...r.deltas.filter((d) => /^(x|width)/.test(d.field)).map((d) => `${d.field.split(" ")[0]} ${String(d.expected)}→${String(d.actual)}`), ...r.unverifiable.filter((u) => /^(x|width)/.test(u.field)).map((u) => `not checked ${u.field.split(" ")[0]}`)].join(", ") || "none";
+    };
+    const em: Partial<Lines> = { design: [[12, 0]], wide: [12, 0] };
+    ok("[lines] an ink that starts at the em space: the letters' place, and a page without the space has an x row", inkOf(10, 48, 22, em) === "none" && inkOf(10, 48, 10, em) === "x 22→10");
+    ok("[lines] …one that starts at the letters is taken as it is", inkOf(23, 34, 22, em) === "none" && inkOf(23, 34, 10, em) === "x 23→10");
+    ok(`[lines] …how wide the space is was not read: said not to be checked (got ${inkOf(10, 48, 22, null)})`, inkOf(10, 48, 22, null) === "not checked width, not checked x" || inkOf(10, 48, 22, null) === "not checked x, not checked width");
     ok("[lines] a textLines block that is not the probe's is ignored", go("one\ntwo", {}, { shown: "one\ntwo" }, Object.fromEntries([["textLines", { shown: "one\ntwo", at: "x" }]])) === "none");
   }
   // the report's markdown: a text row's cells show the whitespace (\n, · per extra space, escapes for other spaces)

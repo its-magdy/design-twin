@@ -115,8 +115,14 @@ list of merged PRs.
   - A page that indents only the first line of a text gets a row (#524), by spaces (low `text`) or by a `text-indent` or a padding
     (medium, a new field `line starts`). So does a line of a centred or right-aligned text that spaces after it move, and a text
     of several lines with another `text-align`.
+  - Spaces before a line break move a centred or right-aligned line, as they do in Figma, in a box that hugs its text and in a fixed one. A page
+    without them gets a low `text` row, and one that has them no false `width` row. Plain spaces at the end of the whole text move nothing.
+  - A text that starts or ends with an em space, a thin space or another wide space no longer gets false `x` and `width` rows on the right page.
+    A page without the space gets one `x` row, with where the letters should start.
+  - List items are compared with the list spacing, not the paragraph spacing, and an item further in than the others gets a medium
+    `line starts` row.
   - A page that makes the room of the design's spaces another way, with a padding, a margin or a `text-indent`, gets no false `text` row, and
-    a paragraph with its own indent in Figma no false `x` row. A tab the page keeps is no difference.
+    a paragraph with its own indent in Figma no false `x` row. A tab the page keeps is no difference where it is as wide as a space, as in Figma; else it is listed under `unverifiable`.
   - A centred or right-aligned text whose later line starts with spaces, built with a padding, gets no false `x` and `width` rows.
   - A line that wraps is judged row by row: the spaces before it are in its first row, those after it in its last. A page whose spaces
     fill a row of their own, or leave other room so that a right-aligned line wraps at other words, gets a low `text` row.

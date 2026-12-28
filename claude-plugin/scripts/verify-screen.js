@@ -6318,7 +6318,7 @@ function fitBlocks(design, lines, text) {
     return fit(t).map((i) => i === null ? "" : l[i] ?? "").join("\n");
   };
   const move = (list, none) => list && order.map((i) => i === null ? none : list[i] ?? none);
-  const { at, lead, tail, spaces, tailSpaces, last, reach, leadAbove, tailBelow } = lines, space = lines.space ?? 0;
+  const { at, lead, tail, spaces, tailSpaces, last, lastWidth, reach, leadAbove, tailBelow } = lines, space = lines.space ?? 0;
   const moved = {
     at: move(at, null),
     lead: move(lead, 0),
@@ -6326,6 +6326,7 @@ function fitBlocks(design, lines, text) {
     spaces: move(spaces, space),
     tailSpaces: move(tailSpaces, space),
     last: move(last, null),
+    lastWidth: move(lastWidth, null),
     reach: move(reach, null),
     leadAbove: leadAbove?.map((i) => order.indexOf(i)),
     tailBelow: tailBelow?.map((i) => order.indexOf(i))
@@ -6366,23 +6367,25 @@ function stepsOff(spec, design, lines, built, tolerance) {
   }
   return { off, unknown };
 }
-function judgeLines(spec, { body, before }, lines, tolerance) {
+function judgeLines(spec, { body, before, after }, lines, tolerance) {
   const page = splitEnds(lines.shown), D = body.split("\n"), H = page.body.split("\n"), at = lines.at?.slice(page.before, page.before + H.length);
   if (!at || !lines.lead || !lines.tail || D.length !== H.length || D.some((l, i) => l.trim() === "" !== (at[i] === null || at[i] === void 0))) return null;
   const align = spec.align ?? "left";
-  const wide = (want, have, drawn, space, worth) => want === "" ? 0 : space && worth !== null && /^ *$/.test(plain(want)) ? (worth ?? want.length) * space : plain(want) === plain(have) ? drawn : null;
-  const leads = D.map((l, i) => wide(leadOf(l), leadOf(H[i] ?? ""), lines.lead?.[page.before + i] ?? 0, lines.spaces?.[page.before + i] ?? lines.space, spec.lineSpaces?.[before + i]?.[0]));
+  const wide = (want, have, drawn, space, worth, own2) => want === "" ? 0 : space && worth !== null && /^ *$/.test(plain(want)) ? (worth ?? want.length) * space : own2 !== void 0 && !spec.lineSpaces ? own2 : plain(want) === plain(have) ? drawn : null;
+  const nth = lettered(body), own = (i) => lines.design?.[nth.indexOf(i)];
+  const leads = D.map((l, i) => wide(leadOf(l), leadOf(H[i] ?? ""), lines.lead?.[page.before + i] ?? 0, lines.spaces?.[page.before + i] ?? lines.space, spec.lineSpaces?.[before + i]?.[0], own(i)?.[0]));
+  const atEnd = (i) => after === 0 && i === D.length - 1;
   const tails = (hang) => D.map((l, i) => {
-    const t = tailOf(l), kept = hang ? t.replace(/ +$/, "") : t;
+    const t = tailOf(l), kept = hang || atEnd(i) ? t.replace(/ +$/, "") : t;
     const all = spec.lineSpaces?.[before + i]?.[1];
-    return wide(kept, tailOf(H[i] ?? ""), lines.tail?.[page.before + i] ?? 0, lines.tailSpaces?.[page.before + i] ?? lines.space, all && all * (kept.length / t.length));
+    return wide(kept, tailOf(H[i] ?? ""), lines.tail?.[page.before + i] ?? 0, lines.tailSpaces?.[page.before + i] ?? lines.space, all && all * (kept.length / t.length), kept === t || atEnd(i) ? own(i)?.[1] : void 0);
   });
   const text = D.map((l) => l.trim() !== ""), got = at.filter((x) => typeof x === "number");
   const indent2 = (i) => spec.lineIndents?.[i + before] ?? 0;
   const shift = (l, t) => align === "left" ? lines.rtl ? t : l : align === "right" ? -(lines.rtl ? l : t) : (lines.rtl ? -1 : 1) * (l - t) / 2;
-  const firstShift = (i, l, t) => {
-    const w = lines.reach?.[page.before + i]?.[0], room = spec.lineRoom;
-    if (w === void 0 || !num3(room) || l + w + t <= room) return shift(l, t);
+  const placed = (w, l, t) => {
+    const room = spec.lineRoom;
+    if (!num3(w) || !num3(room) || l + w + t <= room) return shift(l, t);
     return align === "center" ? (rtl ? -1 : 1) * (l + w / 2 - room / 2) : usesLead ? shift(l, t) : (align === "right" ? 1 : -1) * (l + w - room);
   };
   const known = leads.filter((x, i) => text[i] === true && x !== null), sized = known.length > 0 && Math.max(...known) - Math.min(...known) > 0.5;
@@ -6403,23 +6406,37 @@ function judgeLines(spec, { body, before }, lines, tolerance) {
       breaks ||= num3(last?.[i]);
       continue;
     }
-    const from = lead + indent2(i), room = spec.lineRoom, after = tails(true)[i];
-    const full = from + at2[0] + (at2[1] === null ? after ?? 0 : 0);
-    if (full > room + 1 && at2[2] > 1 || at2[1] !== null && from + at2[1] + (after ?? 0) < room - 1) return { kind: "breaks" };
-    breaks ||= after === null || full > room + 0.1 && (at2[2] > 1 || / /.test(leadOf(D[i] ?? ""))) || at2[1] !== null && from + at2[1] < room - 0.1;
+    const from = lead + indent2(i), room = spec.lineRoom, after2 = tails(true)[i];
+    const full2 = from + at2[0] + (at2[1] === null ? after2 ?? 0 : 0);
+    if (full2 > room + 1 && at2[2] > 1 || at2[1] !== null && from + at2[1] + (after2 ?? 0) < room - 1) return { kind: "breaks" };
+    breaks ||= after2 === null || full2 > room + 0.1 && (at2[2] > 1 || / /.test(leadOf(D[i] ?? ""))) || at2[1] !== null && from + at2[1] < room - 0.1;
   }
   let off = null;
-  for (const hang of usesTail ? [true, false] : [true]) {
-    const t = tails(hang);
+  const t0 = tails(false), full = usesTail && num3(spec.lineRoom) && D.some((l, i) => {
+    const w = num3(last?.[i]) ? lines.lastWidth?.[page.before + i] : lines.reach?.[page.before + i]?.[0], room = spec.lineRoom;
+    return text[i] === true && !atEnd(i) && / $/.test(l) && num3(w) && num3(room) && (num3(last?.[i]) ? 0 : (leads[i] ?? 0) + indent2(i)) + w + (t0[i] ?? 0) > room;
+  });
+  for (const hang of full ? [false, true] : [false]) {
+    const t = hang ? tails(true) : t0;
     if (usesTail && t.some((x, i) => text[i] && x === null)) return { kind: "unknown", why: "its lines end with a tab or another space than the page's, whose width in Figma is not known" };
-    const wants = D.flatMap((_l, i) => text[i] ? [firstShift(i, lines.leadAbove?.includes(page.before + i) ? 0 : (alike ? 0 : leads[i] ?? 0) + indent2(i), num3(last?.[i]) ? 0 : t[i] ?? 0)] : []);
-    const ends = D.flatMap((_l, i) => num3(last?.[i]) ? [{ want: shift(0, t[i] ?? 0), got: last[i] }] : []);
+    const wants = D.flatMap((_l, i) => text[i] ? [placed(lines.reach?.[page.before + i]?.[0], lines.leadAbove?.includes(page.before + i) ? 0 : (alike ? 0 : leads[i] ?? 0) + indent2(i), num3(last?.[i]) ? 0 : t[i] ?? 0)] : []);
+    const ends = D.flatMap((_l, i) => num3(last?.[i]) ? [{ want: placed(lines.lastWidth?.[page.before + i], 0, t[i] ?? 0), got: last[i] }] : []);
     const middle = lines.wraps === void 0 ? [] : [{ want: 0, got: lines.wraps }];
     const rows = [...wants.map((want, i) => ({ want, got: got[i] ?? 0 })), ...ends, ...middle], base = Math.min(...rows.map((x) => x.want), ...edge && !ends.length ? [0] : []);
-    if (rows.every((x) => Math.abs(x.want - base - (x.got ?? 0)) <= tolerance)) return { kind: "same", ...breaks ? { breaks: true } : {} };
+    if (rows.every((x) => Math.abs(x.want - base - (x.got ?? 0)) <= tolerance)) return hang ? { kind: "unknown", why: "a line has no room for all the spaces after it, and whether Figma moves it by those that fit is not known" } : { kind: "same", ...breaks ? { breaks: true } : {} };
     off ??= { kind: "off", want: rows.map((x) => r22(x.want - base)), got: rows.map((x) => x.got ?? 0) };
   }
+  if (off && lines.design && D.some((l) => /\t/.test((usesLead ? leadOf(l) : "") + (usesTail ? tailOf(l) : ""))))
+    return !edge && got.every((x) => Math.abs(x) <= tolerance) ? { kind: "off", want: [], got } : { kind: "unknown", why: "its lines start or end with a tab, whose width in Figma is not known" };
   return off;
+}
+var WIDE_END = /(^|\n)[^\S\n]*[\u1680\u2000-\u200a\u202f\u205f][^\S\n]*\S|\S[^\S\n]*[\u1680\u2000-\u200a\u202f\u205f][^\S\n]*(\n|$)/;
+function lettersOf(spec, designText, lines, box) {
+  if (spec.positionFrom !== "renderBox" && spec.widthFrom !== "renderBox" || !WIDE_END.test(designText)) return spec;
+  if (!lines?.wide) return "unread";
+  const [l, r] = lines.wide, w = box?.w;
+  if (spec.widthFrom === "renderBox" && num3(spec.width) && num3(w) && Math.abs(spec.width - w - l - r) >= Math.abs(spec.width - w)) return spec;
+  return { ...spec, ...spec.positionFrom === "renderBox" && num3(spec.x) ? { x: r22(spec.x + l) } : {}, ...spec.widthFrom === "renderBox" && num3(spec.width) ? { width: r22(spec.width - l - r) } : {} };
 }
 function boxHolds(spec, designText, lines, el, tolerance, field2) {
   const D = splitEnds(designText), body = D.body.split("\n"), align = spec.align ?? "left";
@@ -6427,9 +6444,9 @@ function boxHolds(spec, designText, lines, el, tolerance, field2) {
   if (spec.positionFrom !== "box" || spec.widthFrom || !num3(spec.x) || !num3(spec.width) || !num3(lines.x) || !/(^|\n)[^\S\n]+\S|\S[^\S\n]+(\n|$)/.test(D.body)) return false;
   const { x, width } = spec, judged = lines.at ? judgeLines(spec, D, lines, tolerance) : body.length > 1 ? null : { kind: "same" };
   if (judged?.kind !== "same" || ![lines.held ?? [], [el.x, el.w]].some(([l, w]) => num3(l) && num3(w) && Math.abs(l - x) <= tolerance && Math.abs(w - width) <= 1)) return false;
-  const leads = body.filter((l) => l.trim() !== "").map((l) => leadOf(l));
-  if (!leads.every((l) => /^ *$/.test(plain(l))) || spec.lineSpaces || lines.spaces || !num3(lines.space)) return false;
-  return align !== "left" || lines.rtl === true || Math.abs(lines.x - x - Math.min(...leads.map((l) => l.length)) * lines.space) <= tolerance;
+  const { space, design } = lines, leads = body.filter((l) => l.trim() !== "").map((l) => leadOf(l));
+  if (!design && !leads.every((l) => /^ *$/.test(plain(l))) || spec.lineSpaces || lines.spaces || !num3(space)) return false;
+  return align !== "left" || lines.rtl === true || Math.abs(lines.x - x - Math.min(...leads.map((l, i) => design?.[i]?.[0] ?? l.length * space))) <= tolerance;
 }
 function sharedLead(t) {
   const leads = t.split("\n").filter((l) => l.trim() !== "").map((l) => plain(leadOf(l)));
@@ -6440,7 +6457,7 @@ function sharedLead(t) {
 function sharedPlace(spec, body, lines, ink, tolerance) {
   const want = sharedLead(body), have = sharedLead(splitEnds(lines.shown).body);
   if (want === have) return true;
-  if (spec.x === void 0 || lines.x === void 0) return null;
+  if (spec.x === void 0 || lines.x === void 0 || spec.list) return null;
   if (spec.positionFrom === "box" && want === "" && !/^\s|[^\S \n] *$/m.test(body)) return Math.abs(spec.x - lines.x) <= tolerance;
   if (spec.positionFrom === "renderBox") return spec.x >= lines.x - tolerance && spec.x <= lines.x + Math.max(0, ink) + tolerance;
   return (spec.align ?? "left") !== "left" || !/^ *$/.test(want) || lines.space === void 0 || spec.lineSpaces || lines.spaces?.some((w) => w !== lines.spaces?.[0]) ? null : Math.abs(spec.x + want.length * (lines.spaces?.[0] ?? lines.space) - lines.x) <= tolerance;
@@ -6495,7 +6512,7 @@ function isPlaceholder(n) {
   return toks.some((t) => typeof t === "string" && /placeholder/i.test(t)) || /placeholder/i.test(n.name || "");
 }
 var indentedInk = (n) => n.type === "TEXT" && typeof n.text === "string" && (/^\s+\S/.test(n.text) || /\S/.test(n.text) && indentsFirst(n) || spacedInBox(n, n.text)) && num(n.renderBox?.x) && num(n.renderBox?.w) && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration && !(n.runs ?? []).some((r) => r.font?.decoration);
-var spacedInBox = (n, text) => (n.font?.align === "center" || n.font?.align === "right") && /(^|[\n\u2028\u2029])[^\S\n\u2028\u2029]+\S|\S\s*[^\S \n\u2028\u2029] *($|[\n\u2028\u2029])/.test(text);
+var spacedInBox = (n, text) => (n.font?.align === "center" || n.font?.align === "right") && /(^|[\n\u2028\u2029])[^\S\n\u2028\u2029]+\S|\S[^\S\n\u2028\u2029]+[\n\u2028\u2029]|\S\s*[^\S \n\u2028\u2029] *$/.test(text);
 var indentsFirst = (n) => ((n.font?.paragraphIndent ?? n.runs?.[0]?.paragraphIndent) || 0) > 0;
 function framePosition(n, frame) {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;
@@ -6647,8 +6664,8 @@ function expectLineGaps({ n, spec, placeholder }) {
   for (const [i, part] of text.split(/([\n\u2028\u2029])/).entries()) {
     const r = own[at], next = own[at + 1];
     if (i % 2 === 1) {
-      const apart = r?.paragraphSpacing ?? font.paragraphSpacing ?? 0, items = font.listSpacing ?? 0, listed4 = runs.length ? !!r?.list && !!(next ?? r).list : !!n.list;
-      if (part === "\n" && listed4 && apart !== 0 && apart !== items) sum = null;
+      const apart = r?.paragraphSpacing ?? font.paragraphSpacing ?? 0, items = font.listSpacing ?? 0, listed4 = runs.length ? !!r?.list : !!n.list;
+      if (part === "\n" && runs.length && listed4 !== !!(next ?? r)?.list && apart !== items) sum = null;
       else if (part === "\n" && sum) sum[0] += listed4 ? items : apart;
     } else if (part.trim() !== "") {
       if (began) gaps.push(sum && [r2(sum[0]), sum[1]]);
@@ -6679,7 +6696,9 @@ function expectLineGaps({ n, spec, placeholder }) {
 }
 function expectLines({ n, spec, placeholder }, frame) {
   const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
-  if (n.type !== "TEXT" || text === void 0 || placeholder || !font || font.hangingPunctuation || [n, ...runs].some((r) => r?.list || r?.indent)) return;
+  if (n.type !== "TEXT" || text === void 0 || placeholder || !font || font.hangingPunctuation) return;
+  const listed4 = [n, ...runs].some((r) => r?.list || r?.indent), items = runs.length ? runs : [n];
+  if (listed4 && (new Set(items.map((r) => `${String(r?.list)} ${String(r?.indent)}`)).size > 1 || !items[0]?.list || (font.align ?? "left") !== "left" || font.paragraphIndent || runs.some((r) => r?.paragraphIndent) || /^\s*[\n\u2028\u2029]|[\n\u2028\u2029]\s*$/.test(text))) return;
   spec.align = font.align === "center" || font.align === "right" ? font.align : "left";
   const own = runs.flatMap((r) => Array.from({ length: r?.text?.length ?? 0 }, () => r)), indents = [], worth = [];
   const spacesOf = (from, to, by) => {
@@ -6702,6 +6721,7 @@ function expectLines({ n, spec, placeholder }, frame) {
     }
     at += part.length;
   }
+  if (listed4) return;
   if (indents.some((x) => x !== 0)) spec.lineIndents = indents;
   if (n.autoResize !== "width_and_height" && num(n.box?.w)) spec.lineRoom = n.box.w;
   if (n.autoResize === "height" && num(n.box?.h) && spec.lineHeight !== void 0 && spec.lineHeight > 0 && !font.paragraphSpacing && !runs.length && Math.round(n.box.h / spec.lineHeight) > indents.length) spec.linesWrap = true;
@@ -7877,7 +7897,7 @@ var LIMITS = [
   'Numbers are read as px: a number or a px string ("20px"). A percentage, another unit or a keyword (other than letter-spacing: normal = 0) is listed as not measured; so is a value CSS cannot produce (a negative gap, padding or size).',
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A fixed- or fill-width text is compared at its ink width within 3px \u2014 an empirical bound (field runs: \u22120.6\u2026+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
-  "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list (its lines and the room between them are), a text with hanging punctuation, a text turned, skewed or written vertically, one in blocks beside words that are not the design's, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces at the end of a centred or right-aligned line of the design pass whether or not the build has them. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A text in blocks of its own (<p>, <div>, list items) is read as the lines they are drawn on; it is listed under unverifiable when it is turned, written vertically or longer than that. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
+  "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list with items of several kinds or levels, a centred or right-aligned one, or one with a paragraph indent (its lines and the room between them are), a text with hanging punctuation, a text turned, skewed or written vertically, one in blocks beside words that are not the design's, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Plain spaces before a line break move a centred or right-aligned line in Figma, and those at the end of the whole text do not; a line with no room for all of them, and a tab the build draws wider or narrower than a space, are listed under unverifiable where that decides. The report does not say when a line wraps after another word than in the design. The one exception: spaces before that line push its words to the next row. A text in blocks of its own (<p>, <div>, list items) is read as the lines they are drawn on; it is listed under unverifiable when it is turned, written vertically or longer than that. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
   "How far each line and row of a text is below the one before it is compared with the design's line height, empty lines and paragraph or list spacing, within 2px, or 4px where the letters of the two are of several sizes. Not compared: a text that is turned, skewed or written vertically (also one without blocks), a form control's, the lines a line clamp leaves out, and how high the first line is. A line height of its own on part of a text that is one row moves no other line, and gets no row. Where the design leaves the line height to the font and the page sets one, it is listed under unverifiable unless the design's box tells how high a line is.",
   "Of the parts of a text, only a colour, a size or a weight that the design gives all of it is compared: not another family, slant, letter spacing, case or underline on one part. A text the design itself has in several colours, sizes or weights is compared in its first part's, and the others are listed under not comparable. A gap between two words that something else than white space makes is compared with the design's spaces, within half a space or 2px: not on a line that is read in both directions, a line stretched to its box, a text cut off with an ellipsis, a turned one, a form control's, or across an icon.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned overlay painting over it is not seen \u2014 when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no painter (compared as transparent).",
@@ -8507,7 +8527,8 @@ function readNode(cx, spec, m, matchedBy) {
   const inline = CONTAINER_TYPES.has(spec.type) && typeof got.display === "string" && got.display.trim() === "inline" && !captured;
   const textDiffers = isText && spec.text !== void 0 && typeof got.text === "string" && !renderedText(spec.text, spec.textCase, got.text, got.textTransform, cx.expectation.capture === true ? normText : (t) => normText(dropNoWidth(t))).same;
   const firstDelta = deltas.length;
-  return { spec, m, matchedBy, rawMatch, base, got, measuredIn, state, st, um, gapNull, zeroAtRest, stateWhy, isText, container, tb, tagLc, table, onLeaf, assetLeaf, leafWhy, rowTag, inline, textDiffers, firstDelta };
+  const letters = isText && cx.expectation.capture !== true && spec.text !== void 0 ? lettersOf(spec, designBreaks(String(spec.text)), isTextLines(got.textLines) ? got.textLines : void 0, tb) : spec, wideInk = letters === "unread";
+  return { spec: letters === "unread" ? spec : letters, wideInk, m, matchedBy, rawMatch, base, got, measuredIn, state, st, um, gapNull, zeroAtRest, stateWhy, isText, container, tb, tagLc, table, onLeaf, assetLeaf, leafWhy, rowTag, inline, textDiffers, firstDelta };
 }
 var SHAPES_OF = /* @__PURE__ */ new Map();
 for (const p of PROPERTIES) for (const s of p.shapes) getOrInit(SHAPES_OF, s.spec, () => []).push({ p, s });
@@ -8894,6 +8915,11 @@ var COMPARE = {
     const ink = n.isText ? n.tb?.ink : void 0, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : void 0;
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
     if (bad && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && isTextLines(got.textLines) && boxHolds(spec, designBreaks(String(spec.text)), fitBlocks(designBreaks(String(spec.text)), got.textLines, "").lines, { x: got.x, w: got.width }, TOLERANCE.position, s.spec)) bad = null;
+    if (bad && n.wideInk && (s.spec === "x" ? spec.positionFrom : s.spec === "width" ? spec.widthFrom : void 0) === "renderBox") {
+      cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${String(have)}px: the design's ink can hold the wide spaces at the ends of its lines, and how wide those are on the page was not read \u2014 check it by eye` });
+      cx.fieldsChecked--;
+      return;
+    }
     if (bad && spec.list && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && num(want)) {
       const ink2 = s.spec === "x" ? spec.positionFrom === "renderBox" : spec.widthFrom === "renderBox", box = s.spec === "x" ? got.x : got.width;
       if (ink2) {
@@ -9126,7 +9152,7 @@ function textEnds(cx, n, designText) {
       return;
     }
     const edges = (t) => JSON.stringify(t.split("\n").map((l) => [spec.align === "right" && !lines.rtl ? "" : leadOf(l), spec.align === "left" && !lines.rtl ? "" : tailOf(l)].map((x) => x.replace(/\u00a0/g, " "))));
-    if (edges(D.body) !== edges(P.body)) {
+    if (![D.body, ...D.after ? [] : [D.body.replace(/ +$/, "")]].some((t) => edges(t) === edges(P.body))) {
       spaceRow(`its lines ${judged.want.length ? `start ${judged.got.join(", ")}px in on the page, and ${judged.want.join(", ")}px in the design` : "are indented in the design and not on the page"} (spaces a line starts with show only if white-space is pre, pre-wrap or break-spaces, or they are &nbsp;)`);
       return;
     }
@@ -9134,12 +9160,12 @@ function textEnds(cx, n, designText) {
     cx.push(spec, "line starts", "medium", { want: judged.want, got: judged.got, delta: r2(delta) }, {
       unit: "px",
       ...matchedByOf(n),
-      note: `${lines.inline ? "an icon or another element inside the text takes room in its line, which moves the words of a centred or right-aligned one; or else, " : ""}${spec.align === "left" ? "where each line starts" : spec.align === "right" ? "where each line ends" : "the middle of each line"}, from the least of them: a text-indent, a padding or margin of some of its words, or another text-align moves lines of this text that the design has ${spec.align === "left" ? "at its left edge" : spec.align === "right" ? "at its right edge" : "centred"}`
+      note: `${!D.after && spec.align !== "left" && / $/.test(P.body) ? "the spaces the page keeps at the end of the text move its last line, which Figma's do not (leave them out); or else, " : ""}${lines.inline ? "an icon or another element inside the text takes room in its line, which moves the words of a centred or right-aligned one; or else, " : ""}${spec.align === "left" ? "where each line starts" : spec.align === "right" ? "where each line ends" : "the middle of each line"}, from the least of them: a text-indent, a padding or margin of some of its words, or another text-align moves lines of this text that the design has ${spec.align === "left" ? "at its left edge" : spec.align === "right" ? "at its right edge" : "centred"}`
     });
     endRows();
   } };
 }
-var isTextLines = (x) => isJsonObject(x) && typeof x.shown === "string" && (x.at === void 0 || Array.isArray(x.at) && x.at.every((v) => v === null || typeof v === "number")) && (x.last === void 0 || Array.isArray(x.last) && x.last.every((v) => v === null || num(v))) && [x.lead, x.tail, x.spaces, x.tailSpaces].every((l) => l === void 0 || Array.isArray(l) && l.every(num)) && (x.blocks === void 0 || Array.isArray(x.blocks) && x.blocks.every(num)) && (x.steps === void 0 || Array.isArray(x.steps) && x.steps.every((b) => isJsonObject(b) && num(b.line) && num(b.step) && [b.natural, b.high].every((v) => v === void 0 || num(v))));
+var isTextLines = (x) => isJsonObject(x) && typeof x.shown === "string" && (x.at === void 0 || Array.isArray(x.at) && x.at.every((v) => v === null || typeof v === "number")) && (x.last === void 0 || Array.isArray(x.last) && x.last.every((v) => v === null || num(v))) && [x.lead, x.tail, x.spaces, x.tailSpaces, x.wide].every((l) => l === void 0 || Array.isArray(l) && l.every(num)) && (x.wide === void 0 || Array.isArray(x.wide) && x.wide.length === 2) && (x.design === void 0 || Array.isArray(x.design) && x.design.every((d) => Array.isArray(d) && d.every(num))) && (x.lastWidth === void 0 || Array.isArray(x.lastWidth) && x.lastWidth.every((v) => v === null || num(v))) && (x.blocks === void 0 || Array.isArray(x.blocks) && x.blocks.every(num)) && (x.steps === void 0 || Array.isArray(x.steps) && x.steps.every((b) => isJsonObject(b) && num(b.line) && num(b.step) && [b.natural, b.high].every((v) => v === void 0 || num(v))));
 function compareSteps(cx, n, designText) {
   const lines = n.got.textLines;
   if (cx.expectation.capture === true || !isTextLines(lines) || !lines.steps?.length || normText(lines.shown) !== normText(String(n.got.text))) return false;
@@ -9149,7 +9175,7 @@ function compareSteps(cx, n, designText) {
     if (which.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: field2, expected: null, why: `${why} between ${[...new Set(which.map(nth))].slice(0, 5).join(", ")}${which.length > 5 ? " and more" : ""} \u2014 check that by eye` });
   };
   cx.fieldsChecked++;
-  byEye("text (room between lines)", unknown.filter((u) => u.why === "spacing"), "these list items have a paragraph spacing in Figma and another list spacing, and the export does not say which is drawn");
+  byEye("text (room between lines)", unknown.filter((u) => u.why === "spacing"), "one of two lines is a list item and the other is not, and the list spacing is not the paragraph spacing: the export does not say which Figma draws");
   byEye("text (line height)", unknown.filter((u) => u.why === "height"), "the design leaves the height of a line to the font, the page sets another, and the export does not say how far apart Figma draws the lines");
   if (!off.length) return false;
   cx.push(n.spec, "text", "low", { want: designText, got: lines.shown, delta: null }, { note: `the words are the same, but a line is higher or lower than in the design (by a line height of its own, an empty line, a margin, the paragraph spacing, a word raised or lowered${lines.inline ? ", an icon in it" : ""}): from middle to middle, ${off.slice(0, 5).map((o) => `${nth(o)} are ${o.got}px apart on the page and ${o.want}px in the design`).join("; ")}${off.length > 5 ? `; and ${off.length - 5} more` : ""} (lines counted without the empty ones)` });

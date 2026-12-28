@@ -16,7 +16,8 @@ declare const scrollY: number;
 declare function getComputedStyle(el: PageElement, pseudo?: string | null): PageStyle;
 
 export interface LinesItem { path: string; words: string; /** absent: where its lines start is not read */ align?: TextAlign; /** the words are a field's placeholder */ hint?: true;
-  /** the design leaves the height of a line of it to the font */ auto?: true }
+  /** the design leaves the height of a line of it to the font */ auto?: true;
+  /** px each line of `words` is indented by its paragraph's own setting */ indents?: readonly number[] }
 /** `wordSpacing`, px: of the gaps between its words that show it, the largest; absent when there is none */
 export interface LinesRead { lines: TextLines | null; wordSpacing?: number;
   /** a text in blocks: its words with a line break where one block is drawn below another. Also one whose words something else than
@@ -134,17 +135,19 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     return e;
   };
   const HIDDEN = [["display", "block"], ["position", "absolute"], ["visibility", "hidden"], ["white-space", "pre"], ["width", "max-content"]] as const;
-  const spaceIn = (e: PageElement): number => {
-    const font = fontOf(e), key = JSON.stringify(font), known = widths.get(key);
+  const widthIn = (e: PageElement, text: string): number => {
+    if (text === "") return 0;
+    const font = fontOf(e), key = JSON.stringify([text, font]), known = widths.get(key);
     if (known !== undefined) return known;
     const line = plainOf("dt-spaces", [...HIDDEN, ...font]);
-    line.textContent = " ".repeat(50);
+    line.textContent = text;
     document.documentElement.prepend(line);
-    const wide = (parseFloat(getComputedStyle(line).getPropertyValue("width")) || 0) / 50;
+    const wide = parseFloat(getComputedStyle(line).getPropertyValue("width")) || 0;
     line.remove();
     widths.set(key, wide);
     return wide;
   };
+  const spaceIn = (e: PageElement): number => widthIn(e, " ".repeat(50)) / 50;
   /** the room from `el` to the element before (or after) it that takes part in the page's flow, its parents' too */
   const gapTo = (el: PageElement, before: boolean): number | null => {
     const box = el.getBoundingClientRect();
@@ -429,6 +432,29 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     return out;
   };
 
+  /** The white space the design's lines start and end with, when some of it is not plain (types.ts TextLines.design), and how much further
+   *  out than its letters the wide spaces among it are in the design's ink (`wide`). null: the page has other lines */
+  const designEnds = (item: LinesItem, drawn: readonly Row[][], rtl: boolean, scale: number): Pick<TextLines, "design" | "wide"> | null => {
+    const all = item.words.split(/[\n\u2028\u2029]/), at = all.flatMap((l, i) => (/\S/.test(l) ? [i] : [])), WIDE = /[\u1680\u2000-\u200a\u202f\u205f]/; // (not U+3000: Figma's ink starts after it)
+    const ends = at.map((i) => { const l = all[i] ?? "", tail = /\s*$/.exec(l)?.[0] ?? ""; return { lead: /^\s*/.exec(l)?.[0] ?? "", tail: i === all.length - 1 ? tail.replace(/ +$/, "") : tail }; });
+    if (!ends.some((e) => /[^\S \u00a0]/.test(e.lead + e.tail)) || ends.length !== drawn.length) return null;
+    // (a tab is one space wide where Figma was measured)
+    const design: Array<[number, number]> = [], wideIn = (e: PageElement | undefined, t: string): number => (e ? widthIn(e, t.replace(/\t/g, " ")) * scale : 0);
+    let left = Infinity, right = -Infinity, inkLeft = Infinity, inkRight = -Infinity;
+    for (const [k, rows] of drawn.entries()) {
+      const { lead = "", tail = "" } = ends[k] ?? {}, by = rows[0]?.words[0]?.by, to = rows.at(-1)?.words.at(-1)?.by, from = lead.search(WIDE), last = Array.from(tail).findLastIndex((c) => WIDE.test(c));
+      design.push([r2(wideIn(by, lead)), r2(wideIn(to, tail))]);
+      for (const [j, w] of rows.entries()) {
+        const first = j === 0, end = j === rows.length - 1, width = w.r - w.l, a = first ? wideIn(by, lead) + (item.indents?.[at[k] ?? 0] ?? 0) * scale : 0, b = end ? wideIn(to, tail) : 0;
+        const [l, r] = rtl ? [b, a] : [a, b], x = item.align === "left" ? l : item.align === "right" ? -r - width : (l - r - width) / 2;
+        // (such a space is a point there, where it starts: at its left)
+        const ahead = first && from >= 0 ? wideIn(by, lead.slice(rtl ? from + 1 : from)) : 0, after = end && last >= 0 ? wideIn(to, tail.slice(0, rtl ? last + 1 : last)) : 0;
+        left = Math.min(left, x); right = Math.max(right, x + width);
+        inkLeft = Math.min(inkLeft, x - (rtl ? after : ahead)); inkRight = Math.max(inkRight, x + width + (rtl ? ahead : after));
+      }
+    }
+    return { design, ...(ends.some((e) => WIDE.test(e.lead + e.tail)) ? { wide: [r2(left - Math.min(left, inkLeft)), r2(Math.max(right, inkRight) - right)] } : {}) };
+  };
   /** the lines of `el`; of a text whose places are not compared (`item.align` absent), only how far apart they are */
   const linesOf = (item: LinesItem, el: PageElement, inBlocks: ReturnType<typeof blockLines>): TextLines | null => {
     if (inBlocks === "turned") return { shown: "", unread: "turned", blocks: [] };
@@ -448,12 +474,12 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     for (const c of chars) { if (c.ch === "\n") { const next: Shown[] = []; lines.push(next); if (blocks?.cuts.has(c)) cut.add(next); } else lines[lines.length - 1]?.push(c); }
     const between: number[] = [], drawn: Row[][] = [];
     const place = (w: Row): number => (item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2);
-    const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [], last: Array<number | null> = [], spaces: number[] = [], tailSpaces: number[] = [], reach: Array<[number, number | null, number] | null> = [], leadAbove: number[] = [], tailBelow: number[] = [];
+    const first: Array<number | null> = [], lead: number[] = [], tail: number[] = [], others: number[] = [], last: Array<number | null> = [], lastWidth: Array<number | null> = [], spaces: number[] = [], tailSpaces: number[] = [], reach: Array<[number, number | null, number] | null> = [], leadAbove: number[] = [], tailBelow: number[] = [];
     const space = r2(spaceIn(of) * scale);
     let top: number | null = null, left = Infinity;
     for (const line of lines) {
       const from = line.findIndex(isLetter), to = line.findLastIndex(isLetter);
-      if (from < 0) { first.push(null); lead.push(0); tail.push(0); spaces.push(space); tailSpaces.push(space); last.push(null); reach.push(null); continue; }
+      if (from < 0) { first.push(null); lead.push(0); tail.push(0); spaces.push(space); tailSpaces.push(space); last.push(null); lastWidth.push(null); reach.push(null); continue; }
       for (const [list, c] of [[spaces, line[from]], [tailSpaces, line[to]]] as const) list.push(c && c.by !== of ? r2(spaceIn(c.by) * scale) : space);
       const width = (list: readonly Shown[]): number => boxes(list.filter((c) => c.ch !== OBJECT)).reduce((w, r) => w + r.width, 0);
       lead.push(r2(width(line.slice(0, from))));
@@ -491,6 +517,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       if (lowest && behind && behind.top >= (lowest.top + lowest.bottom) / 2 && behind.bottom > lowest.bottom) tailBelow.push(first.length);
       const end = more.pop();
       last.push(end ? place(end) : null);
+      lastWidth.push(end ? r2(end.r - end.l) : null);
       if (!a) { first.push(null); continue; }
       top ??= over + scrollY - input.frame.y;
       for (const w of rows) left = Math.min(left, w.l);
@@ -514,9 +541,9 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     }
     const open = /^\s*\n|\n\s*$/.test(shown) || /^\s*[\n\u2028]|[\n\u2028]\s*$/.test(item.words), box = el.getBoundingClientRect(), margin = (k: string): number => r2((parseFloat(css(el, k)) || 0) * scale);
     return {
-      shown, space, ...apart, ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true as const } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
+      shown, space, ...apart, ...designEnds(item, drawn, rtl, scale), ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true as const } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
       ...(open && top !== null ? { above: { inner: r2(top + input.frame.y - scrollY - box.top), margin: margin("margin-top"), gap: gapTo(el, true) }, below: { margin: margin("margin-bottom"), gap: gapTo(el, false) } } : {}),
-      ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(leadAbove.length ? { leadAbove } : {}), ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { last: last.map((x) => (x === null ? null : r2(x - least))), ...(indent ? { indent } : {}) } : {}), ...(others.length ? { wraps: r2(Math.max(...others) - least) } : {}), } : {}), ...(rtl ? { rtl: true as const } : {}), ...(tailBelow.length ? { tailBelow } : {}), ...(held ? { held } : {}),
+      ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(leadAbove.length ? { leadAbove } : {}), ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { last: last.map((x) => (x === null ? null : r2(x - least))), ...(item.align !== (rtl ? "right" : "left") ? { lastWidth } : {}), ...(indent ? { indent } : {}) } : {}), ...(others.length ? { wraps: r2(Math.max(...others) - least) } : {}), } : {}), ...(rtl ? { rtl: true as const } : {}), ...(tailBelow.length ? { tailBelow } : {}), ...(held ? { held } : {}),
       ...(top !== null ? { top: r2(top), x: r2(left + scrollX - input.frame.x) } : {}),
     };
   };

@@ -124,8 +124,8 @@ function isPlaceholder(n: IrNode): boolean {
 const indentedInk = (n: IrNode): boolean => n.type === "TEXT" && typeof n.text === "string" && (/^\s+\S/.test(n.text) || (/\S/.test(n.text) && indentsFirst(n)) || spacedInBox(n, n.text)) && num(n.renderBox?.x) && num(n.renderBox?.w)
   && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration && !(n.runs ?? []).some((r) => r.font?.decoration);
 /** a centred or right-aligned text with white space at the ends of any line: its box holds that too, and a page that makes the room another
- *  way does not. (Plain spaces after a line are not in the box, and a left-aligned text starts at its box whatever a later line does) */
-const spacedInBox = (n: IrNode, text: string): boolean => (n.font?.align === "center" || n.font?.align === "right") && /(^|[\n\u2028\u2029])[^\S\n\u2028\u2029]+\S|\S\s*[^\S \n\u2028\u2029] *($|[\n\u2028\u2029])/.test(text);
+ *  way does not. (Plain spaces at the end of the whole text are not in the box, and a left-aligned text starts at its box whatever a later line does) */
+const spacedInBox = (n: IrNode, text: string): boolean => (n.font?.align === "center" || n.font?.align === "right") && /(^|[\n\u2028\u2029])[^\S\n\u2028\u2029]+\S|\S[^\S\n\u2028\u2029]+[\n\u2028\u2029]|\S\s*[^\S \n\u2028\u2029] *$/.test(text);
 /** its first paragraph is indented by its own setting */
 const indentsFirst = (n: IrNode): boolean => ((n.font?.paragraphIndent ?? n.runs?.[0]?.paragraphIndent) || 0) > 0;
 interface FramePos { x: number; y?: number; source: "box" | "renderBox" }
@@ -352,9 +352,9 @@ function expectLineGaps({ n, spec, placeholder }: NodeSpecCtx): void {
   for (const [i, part] of text.split(/([\n\u2028\u2029])/).entries()) {
     const r = own[at], next = own[at + 1];
     if (i % 2 === 1) {
-      // (a soft break stays in its paragraph; list items have a spacing of their own, and which one Figma uses when both are set is not told)
-      const apart = r?.paragraphSpacing ?? font.paragraphSpacing ?? 0, items = font.listSpacing ?? 0, listed = runs.length ? !!r?.list && !!(next ?? r).list : !!n.list;
-      if (part === "\n" && listed && apart !== 0 && apart !== items) sum = null;
+      // (a soft break stays in its paragraph; between list items Figma draws the list spacing only; between one and a paragraph, which is not known)
+      const apart = r?.paragraphSpacing ?? font.paragraphSpacing ?? 0, items = font.listSpacing ?? 0, listed = runs.length ? !!r?.list : !!n.list;
+      if (part === "\n" && runs.length && listed !== !!(next ?? r)?.list && apart !== items) sum = null;
       else if (part === "\n" && sum) sum[0] += listed ? items : apart;
     } else if (part.trim() !== "") {
       if (began) gaps.push(sum && [r2(sum[0]), sum[1]]);
@@ -380,11 +380,13 @@ function expectLineGaps({ n, spec, placeholder }: NodeSpecCtx): void {
   const spaced = (font.paragraphSpacing ?? 0) !== 0 || (font.listSpacing ?? 0) !== 0;
   if (spec.lineHeight === undefined && n.autoResize === "width_and_height" && num(n.box?.h) && !runs.length && !spaced && !font.leadingTrim) spec.lineAuto = r2(n.box.h / text.split(/[\n\u2028\u2029]/).length);
 }
-/** how the text's lines start: its alignment, its paragraphs' indents, and empty lines at its ends (text-lines.ts). A list's
- *  lines start further in than their characters say */
+/** how the text's lines start: its alignment, its paragraphs' indents, and empty lines at its ends (text-lines.ts). The words of a list
+ *  start further in than their characters say: all as far, when every line is an item of one kind and level and is left-aligned */
 function expectLines({ n, spec, placeholder }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
   const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
-  if (n.type !== "TEXT" || text === undefined || placeholder || !font || font.hangingPunctuation || [n, ...runs].some((r) => r?.list || r?.indent)) return;
+  if (n.type !== "TEXT" || text === undefined || placeholder || !font || font.hangingPunctuation) return;
+  const listed = [n, ...runs].some((r) => r?.list || r?.indent), items = runs.length ? runs : [n];
+  if (listed && (new Set(items.map((r) => `${String(r?.list)} ${String(r?.indent)}`)).size > 1 || !items[0]?.list || (font.align ?? "left") !== "left" || font.paragraphIndent || runs.some((r) => r?.paragraphIndent) || /^\s*[\n\u2028\u2029]|[\n\u2028\u2029]\s*$/.test(text))) return;
   spec.align = font.align === "center" || font.align === "right" ? font.align : "left";
   // (a line after a soft break goes on with the paragraph)
   // (one entry a UTF-16 unit, as `at` counts: an emoji is two)
@@ -410,6 +412,7 @@ function expectLines({ n, spec, placeholder }: NodeSpecCtx, frame: ExpectContext
     }
     at += part.length;
   }
+  if (listed) return;
   if (indents.some((x) => x !== 0)) spec.lineIndents = indents;
   if (n.autoResize !== "width_and_height" && num(n.box?.w)) spec.lineRoom = n.box.w;
   // (as many lines as its box is high, where that follows them)

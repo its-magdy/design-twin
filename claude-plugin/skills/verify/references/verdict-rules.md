@@ -166,7 +166,14 @@ its alignment:
 - A line in another place because of the spaces it starts with, or ends with where they move it, is a low `text` row. How the page
   makes the room does not matter: a padding, a margin or a `text-indent` as wide as the design's spaces is right.
 - A line moved by a style alone (a `text-indent`, a padding, another `text-align`) is a medium `line starts` row.
-- A tab, or a wide space the page has not, has a width in Figma that is not known: `line starts` is `unverifiable` then.
+- In Figma, plain spaces before a line break move a centred or right-aligned line, in a box that hugs the text and in a fixed one. Plain spaces
+  at the end of the whole text move nothing, so a page that keeps them there and is moved by them has a row. No-break and wide spaces always count.
+  Where a line has no room for all the spaces after it, and that decides, `line starts` is `unverifiable`.
+- A wide space (an em space, a thin space, U+3000) is as wide as the page's font draws it. Figma's ink holds most of them: `x` and `width` are
+  compared with the place and width of the letters, so a page without the space has an `x` row. A hand-written probe does not tell how wide they
+  are: `x` and `width` are `unverifiable` where they differ.
+- A tab is right where the page draws it as wide as one space, which is what was measured in Figma. Lost before a line, it is a low `text` row; as
+  wide as anything else, `line starts` is `unverifiable`. In a text on one line `x` tells.
 - An empty line before or after the words is a low `text` row when the page has it not, unless the place or the height shows that
   something else makes the room: a padding, or a margin beyond the design's own gap. Where the export does not say how high that line is, it is `unverifiable`. A browser draws no line for the last line break of a text.
 - A line break is right however the page makes it: a `<br>`, a kept `\n`, or a block (`<p>`, `<div>`, a list item) drawn below the
@@ -184,10 +191,10 @@ its alignment:
   high; `font-size of …`, `font-weight of …`: medium). Where the design has several, only the first part is compared, and the others are listed as not comparable.
 - A gap between two words that a padding, a margin or a flex `gap` makes is right when it is as wide as the design's spaces, within half
   a space (at least 2px). Another is a low `text` row, also on a line that is not the widest.
-- A text in blocks that is turned, written vertically or over 50,000 characters is `unverifiable` as `text (line breaks)`. So is the room
-  between list items with both a list spacing and another paragraph spacing, as `text (room between lines)`.
+- A text in blocks that is turned, written vertically or over 50,000 characters is `unverifiable` as `text (line breaks)`. List items are apart by the
+  list spacing, not the paragraph spacing. The room between an item and a paragraph beside it is `unverifiable` as `text (room between lines)` when the two spacings differ.
 - A list's box and ink in Figma hold its markers. Its `x` and `width` pass when the page's element has the design's box; read from
-  the ink they are `unverifiable` when they differ. Where its lines start is not compared.
+  the ink they are `unverifiable` when they differ. Its items must start as far in as each other when all are of one kind and level and left-aligned; how far that is from its box, and any other list's line starts, are not compared.
 - Spaces are as wide as in the font of the words beside them, also when these are of another size than the rest.
 - Where a line wraps, the spaces before it are in its first row and those after it in its last. On a right-aligned line they move no
   letter, but leave less room before the first break: another break is a low `text` row, and `line breaks` is `unverifiable` when

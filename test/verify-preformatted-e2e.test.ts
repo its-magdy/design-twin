@@ -38,6 +38,14 @@ const HINT = (css: string): string => `<style>input::placeholder{color:#123}</st
 const LINE = { family: FAMILY, size: 20, weightValue: 400, lineHeight: { value: 20, unit: "px" }, color: "#112233", align: "left" };
 const SPACED = (paragraphSpacing: number, more: Record<string, unknown> = {}): Record<string, unknown> => ({ font: { ...LINE, paragraphSpacing }, ...more });
 const LISTED = (font: Record<string, unknown>): Record<string, unknown> => ({ font: { ...LINE, ...font }, list: "unordered", renderBox: { x: FRAME.x + 9, y: 0, w: 56, h: 34 } });
+/** a text as Figma 2026-12 exports it (Arial 16/24): its box's size, and where its ink starts and how wide that is */
+const LIVE = (w: number, h: number, ink: number, inkW: number, more: Record<string, unknown> = {}): Pick<Case, "at" | "left" | "more"> => {
+  const { font, ...rest } = more;
+  return { at: 0, left: 0, more: { font: { ...LINE, family: "Arial", size: 16, lineHeight: { value: 24, unit: "px" }, ...(isJsonObject(font) ? font : {}) }, box: { x: FRAME.x, y: 0, w, h }, renderBox: { x: FRAME.x + ink, y: 0, w: inkW, h: h - 12 }, ...rest } };
+};
+const ARIAL = "font:16px/24px Arial;white-space:pre", MID = `${ARIAL};text-align:center`, END = `${ARIAL};text-align:right`;
+const HUGGED = { autoResize: "width_and_height" }, CENTRE = { font: { align: "center" } }, RIGHT = { font: { align: "right" } };
+const ITEMS = (gap: number, last = ""): string => `<ul style="margin:0;padding:0 0 0 24px"><li>alpha</li><li style="margin-top:${gap}px">beta</li><li style="margin-top:${gap}px;${last}">gamma</li></ul>`;
 const CASES: Record<string, Case> = {
   // the design holds the letters only, where the page draws them
   pre: { text: "one", at: 48, left: 0, css: "white-space:pre", html: "    one", wrong: { left: 20, rows: ["x 48→68"] } },
@@ -276,9 +284,9 @@ Object.assign(CASES, {
   blocksKept: { text: "one\ntwo six", at: 0, left: 0, css: "", html: "<div style='white-space:pre-wrap'>one</div>\n<div> <b>two</b> <i style='font-style:normal'>six</i> </div>", wrong: { html: "<div style='white-space:pre-wrap'>  one</div>\n<div><b>two</b> six</div>", rows: ["text"] } },
   // …side by side it is one line, as before
   blocksPrice: { text: "$49", at: 0, left: 0, css: "display:flex", html: "<div>$</div><div>49</div>", wrong: { css: "", rows: ["text"] } },
-  // …what is not read says so (`byEye` below): a turned text, and list items with two spacings
+  // …what is not read says so (`byEye` below): a turned text, and a list item beside a paragraph where their spacings differ
   blocksTurned: { text: "one\ntwo", at: 0, left: 0, css: "transform:rotate(180deg)", html: "<div>one</div><div>two</div>", wrong: { html: "<div>one</div><div>twx</div>", rows: ["text"] } },
-  blocksListBoth: { text: "one\ntwo", at: 0, fixed: 300, more: LISTED({ listSpacing: 8, paragraphSpacing: 12 }), left: 0, css: "", html: "<ul style='margin:0;padding:0 0 0 30px'><li style='margin-bottom:8px'>one</li><li>two</li></ul>" },
+  blocksListBoth: { text: "one\ntwo", at: 0, fixed: 300, more: { ...LISTED({ listSpacing: 8, paragraphSpacing: 12 }), list: undefined, runs: [{ text: "one\n", list: "unordered", font: LINE }, { text: "two", font: LINE }] }, left: 0, css: "", html: "<ul style='margin:0;padding:0 0 0 30px'><li style='margin-bottom:8px'>one</li><li>two</li></ul>" },
   // ---- how far down each line is: by the design's line height, empty lines and paragraph spacing, whatever the page makes it with
   linesOwnHeight: { text: "one\ntwo\nsix", at: 0, left: 0, css: "", html: "<div>one</div><div>two</div><div>six</div>", wrong: { html: "<div>one</div><div>two</div><div style='line-height:60px'>six</div>", rows: ["text"] } },
   linesOwnHeightBr: { text: "one\ntwo\nsix", at: 0, left: 0, css: "", html: "one<br>two<br><span>six</span>", wrong: { html: "one<br>two<br><span style='line-height:60px'>six</span>", rows: ["text"] } },
@@ -313,6 +321,31 @@ Object.assign(CASES, {
   // (no word is where a cut-off text's boxes say)
   gapCut: { text: "aaaa bbbb cccc dddd", at: 0, fixed: 120, more: { autoResize: "truncate", box: { x: FRAME.x, y: 0, w: 120, h: 20 } }, left: 0, css: "width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", html: "aaaa bbbb cccc dddd" },
   gapBothWays: { text: "ab \u05d0\u05d1 \u05d2\u05d3 12 cd\nsix", at: 0, fixed: 300, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 161, h: 34 } }, left: 0, css: "", html: "ab \u05d0\u05d1 \u05d2\u05d3 12 cd<br>six" },
+  // ---- as measured in Figma: plain spaces before a line break move a centred or right-aligned line, in a hugging and in a fixed box
+  liveCentred: { text: "middle line    \nab", ...LIVE(95, 48, 1.37, 74.84, CENTRE), css: `${MID};width:95px`, html: "middle line    \nab", wrong: { html: "middle line\nab", rows: ["text", "x"] } },
+  liveRight: { text: "middle line    \nab", ...LIVE(95, 48, 1.68, 92.66, RIGHT), css: `${END};width:95px`, html: "middle line    \nab", wrong: { html: "middle line\nab", rows: ["text", "x", "width"] } },
+  liveCentredPadded: { text: "middle line    \nab", ...LIVE(95, 48, 1.37, 74.84, CENTRE), css: `${MID};width:95px`, html: '<span style="padding-right:17.8px">middle line</span>\nab', wrong: { html: '<span style="padding-right:6px">middle line</span>\nab', rows: ["text", "x"] } },
+  liveRightPadded: { text: "middle line    \nab", ...LIVE(95, 48, 1.68, 92.66, RIGHT), css: `${END};width:95px`, html: '<span style="padding-right:17.8px">middle line</span>\nab', wrong: { html: '<span style="padding-right:6px">middle line</span>\nab', rows: ["text", "x", "width"] } },
+  liveCentredFixed: { text: "abc    \nab", fixed: 300, ...LIVE(300, 48, 128.77, 29.48, CENTRE), css: `${MID};width:300px`, html: "abc    \nab", wrong: { html: "abc\nab", rows: ["text", "x", "width"] } },
+  liveRightFixed: { text: "abc    \nab", fixed: 300, ...LIVE(300, 48, 256.95, 42.38, RIGHT), css: `${END};width:300px`, html: "abc    \nab", wrong: { html: "abc\nab", rows: ["text", "x", "width"] } },
+  // …a line after the first, and one that wraps
+  liveLater: { text: "middle line\nab    \nab", ...LIVE(77, 72, 1.27, 74.84, CENTRE), css: `${MID};width:77px`, html: "middle line\nab    \nab", wrong: { html: "middle line\nab\nab", rows: ["text"] } },
+  liveWrapped: { text: "middle line ab    \nab", fixed: 90, ...LIVE(90, 72, 7, 74.84, CENTRE), css: "font:16px/24px Arial;white-space:pre-wrap;text-align:center;width:90px", html: "middle line ab    \nab", wrong: { html: "middle line ab\nab", rows: ["text"] } },
+  // …and those at the end of the whole text move nothing: a page that is moved by them is wrong
+  liveCentredEnd: { text: "ab\nmiddle line    ", ...LIVE(77, 48, 1.27, 74.84, CENTRE), css: `${MID};width:77px`, html: "ab\nmiddle line", wrong: { css: `${MID};width:95px`, html: "ab\nmiddle line    ", rows: ["lines"] } },
+  // ---- an em space or a thin space at the start is in Figma's ink, U+3000 is not: `x` and `width` are the letters'
+  liveEm: { text: "\u2003one\u2003", ...LIVE(59, 24, 0, 42.72, HUGGED), css: ARIAL, html: "&#x2003;one&#x2003;", wrong: { html: "one", rows: ["x"] } },
+  liveThin: { text: "\u2009one\u2009", ...LIVE(34, 24, 0, 29.92, HUGGED), css: ARIAL, html: "&#x2009;one&#x2009;", wrong: { html: "one", rows: ["x"] } },
+  liveIdeographic: { text: "\u3000one\u3000", ...LIVE(59, 24, 16.53, 25.52, HUGGED), css: ARIAL, html: "&#x3000;one&#x3000;", wrong: { html: "one", rows: ["x"] } },
+  liveEmPadded: { text: "\u2003one\u2003", ...LIVE(59, 24, 0, 42.72, HUGGED), css: `${ARIAL};padding-left:16px`, html: "one", wrong: { css: `${ARIAL};padding-left:4px`, rows: ["x"] } },
+  // (a line without one that starts further out tells the ink's left)
+  liveEmLater: { text: "\u2003\u2003ab\nmiddle line", ...LIVE(77, 48, 0, 75.8, HUGGED), css: ARIAL, html: "&#x2003;&#x2003;ab\nmiddle line", wrong: { html: "&#x2003;ab\nmiddle line", rows: ["text"] } },
+  liveEmCentred: { text: "\u2003ab\nmiddle line", ...LIVE(77, 48, 0.9, 74.84, CENTRE), css: `${MID};width:77px`, html: "&#x2003;ab\nmiddle line", wrong: { html: "ab\nmiddle line", rows: ["text"] } },
+  // ---- list items are apart by the list spacing, whatever the paragraph spacing is, and all start as far in
+  liveList: { text: "alpha\nbeta\ngamma", ...LIVE(78, 80, 10.05, 66.64, { ...HUGGED, font: { paragraphSpacing: 16, listSpacing: 4 }, list: "unordered", indent: 1 }), css: ARIAL, html: ITEMS(4), wrong: { html: ITEMS(16), rows: ["text"] } },
+  liveListIn: { text: "alpha\nbeta\ngamma", ...LIVE(78, 80, 10.05, 66.64, { ...HUGGED, font: { paragraphSpacing: 16, listSpacing: 4 }, list: "unordered", indent: 1 }), css: `${ARIAL};width:78px`, html: ITEMS(4), wrong: { html: ITEMS(4, "margin-left:-12px"), rows: ["lines"] } },
+  // (items of two levels: how far in the second starts is not known)
+  liveListLevels: { text: "alpha\nbeta", ...LIVE(300, 48, 10.05, 66.64, { font: {}, runs: [{ text: "alpha\n", list: "unordered", indent: 1, font: {} }, { text: "beta", list: "unordered", indent: 2, font: {} }] }), fixed: 300, css: ARIAL, html: '<ul style="margin:0;padding:0 0 0 24px"><li>alpha</li><ul style="margin:0;padding:0 0 0 24px"><li>beta</li></ul></ul>' },
   // (longer than the 20,000 characters it once stopped at)
   longText: { text: `  sun\n${"ab ".repeat(7000)}ab`, at: 0, fixed: 300, more: { autoResize: undefined, box: { x: FRAME.x, y: 0, w: 300, h: 40 }, renderBox: { x: FRAME.x + 1, y: 0, w: 274, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:300px;height:40px;overflow:hidden", html: `  sun\n${"ab ".repeat(7000)}ab`, wrong: { html: `sun\n${"ab ".repeat(7000)}ab`, rows: ["text"] } },
 } satisfies Record<string, Case>);
@@ -377,7 +410,7 @@ const judge = async (v: string): Promise<Judged | number> => {
     // (`nbsp`: only the kind of a space; `lines`: where one of its lines starts)
     const field = d.field === "text (invisible character)" ? "nbsp" : d.field === "line starts" ? "lines" : String(d.field).replace(/ \(.*/, ""), id = String(d.nodeId);
     if ((id === idOf("stroked") && field.startsWith("border"))) continue;
-    rows.set(id, [...(rows.get(id) ?? []), field === "x" || field === "width" ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
+    rows.set(id, [...(rows.get(id) ?? []), !names[Number(id.slice(3)) - 2]?.startsWith("live") && (field === "x" || field === "width") ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
   }
   return { byEye: list(r?.unverifiable).map((n) => `${String(n.nodeId)} ${String(n.field)}`), rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => !OTHER_WORDS.map(idOf).includes(String(n.nodeId))).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
     textBox: new Map(list(m?.nodes).map((n) => [String(n.nodeId), isJsonObject(n.styles) ? n.styles.textBox : undefined])) };

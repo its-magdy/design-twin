@@ -2307,17 +2307,19 @@ function measureTextLines(input) {
     return e;
   };
   const HIDDEN = [["display", "block"], ["position", "absolute"], ["visibility", "hidden"], ["white-space", "pre"], ["width", "max-content"]];
-  const spaceIn = (e) => {
-    const font = fontOf(e), key = JSON.stringify(font), known = widths.get(key);
+  const widthIn = (e, text) => {
+    if (text === "") return 0;
+    const font = fontOf(e), key = JSON.stringify([text, font]), known = widths.get(key);
     if (known !== void 0) return known;
     const line = plainOf("dt-spaces", [...HIDDEN, ...font]);
-    line.textContent = " ".repeat(50);
+    line.textContent = text;
     document.documentElement.prepend(line);
-    const wide = (parseFloat(getComputedStyle(line).getPropertyValue("width")) || 0) / 50;
+    const wide = parseFloat(getComputedStyle(line).getPropertyValue("width")) || 0;
     line.remove();
     widths.set(key, wide);
     return wide;
   };
+  const spaceIn = (e) => widthIn(e, " ".repeat(50)) / 50;
   const gapTo = (el, before) => {
     const box = el.getBoundingClientRect();
     for (let e = el, up = dt.parent(e); up; e = up, up = dt.parent(e)) {
@@ -2627,6 +2629,30 @@ function measureTextLines(input) {
     }
     return out;
   };
+  const designEnds = (item, drawn, rtl, scale) => {
+    const all = item.words.split(/[\n\u2028\u2029]/), at = all.flatMap((l, i) => /\S/.test(l) ? [i] : []), WIDE = /[\u1680\u2000-\u200a\u202f\u205f]/;
+    const ends = at.map((i) => {
+      const l = all[i] ?? "", tail = /\s*$/.exec(l)?.[0] ?? "";
+      return { lead: /^\s*/.exec(l)?.[0] ?? "", tail: i === all.length - 1 ? tail.replace(/ +$/, "") : tail };
+    });
+    if (!ends.some((e) => /[^\S \u00a0]/.test(e.lead + e.tail)) || ends.length !== drawn.length) return null;
+    const design = [], wideIn = (e, t) => e ? widthIn(e, t.replace(/\t/g, " ")) * scale : 0;
+    let left = Infinity, right = -Infinity, inkLeft = Infinity, inkRight = -Infinity;
+    for (const [k, rows] of drawn.entries()) {
+      const { lead = "", tail = "" } = ends[k] ?? {}, by = rows[0]?.words[0]?.by, to = rows.at(-1)?.words.at(-1)?.by, from = lead.search(WIDE), last = Array.from(tail).findLastIndex((c) => WIDE.test(c));
+      design.push([r2(wideIn(by, lead)), r2(wideIn(to, tail))]);
+      for (const [j, w] of rows.entries()) {
+        const first = j === 0, end = j === rows.length - 1, width = w.r - w.l, a = first ? wideIn(by, lead) + (item.indents?.[at[k] ?? 0] ?? 0) * scale : 0, b = end ? wideIn(to, tail) : 0;
+        const [l, r] = rtl ? [b, a] : [a, b], x = item.align === "left" ? l : item.align === "right" ? -r - width : (l - r - width) / 2;
+        const ahead = first && from >= 0 ? wideIn(by, lead.slice(rtl ? from + 1 : from)) : 0, after = end && last >= 0 ? wideIn(to, tail.slice(0, rtl ? last + 1 : last)) : 0;
+        left = Math.min(left, x);
+        right = Math.max(right, x + width);
+        inkLeft = Math.min(inkLeft, x - (rtl ? after : ahead));
+        inkRight = Math.max(inkRight, x + width + (rtl ? ahead : after));
+      }
+    }
+    return { design, ...ends.some((e) => WIDE.test(e.lead + e.tail)) ? { wide: [r2(left - Math.min(left, inkLeft)), r2(Math.max(right, inkRight) - right)] } : {} };
+  };
   const linesOf = (item, el, inBlocks) => {
     if (inBlocks === "turned") return { shown: "", unread: "turned", blocks: [] };
     const blocks = inBlocks && flat(wordsOf(inBlocks.chars)) === flat(item.words) ? inBlocks : null;
@@ -2649,7 +2675,7 @@ function measureTextLines(input) {
     }
     const between = [], drawn = [];
     const place = (w) => item.align === "left" ? w.l : item.align === "right" ? w.r : (w.l + w.r) / 2;
-    const first = [], lead = [], tail = [], others = [], last = [], spaces = [], tailSpaces = [], reach = [], leadAbove = [], tailBelow = [];
+    const first = [], lead = [], tail = [], others = [], last = [], lastWidth = [], spaces = [], tailSpaces = [], reach = [], leadAbove = [], tailBelow = [];
     const space = r2(spaceIn(of) * scale);
     let top = null, left = Infinity;
     for (const line of lines) {
@@ -2661,6 +2687,7 @@ function measureTextLines(input) {
         spaces.push(space);
         tailSpaces.push(space);
         last.push(null);
+        lastWidth.push(null);
         reach.push(null);
         continue;
       }
@@ -2716,6 +2743,7 @@ function measureTextLines(input) {
       if (lowest && behind && behind.top >= (lowest.top + lowest.bottom) / 2 && behind.bottom > lowest.bottom) tailBelow.push(first.length);
       const end = more.pop();
       last.push(end ? place(end) : null);
+      lastWidth.push(end ? r2(end.r - end.l) : null);
       if (!a) {
         first.push(null);
         continue;
@@ -2743,11 +2771,12 @@ function measureTextLines(input) {
       shown,
       space,
       ...apart,
+      ...designEnds(item, drawn, rtl, scale),
       ...[...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {},
       ...new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true } : {},
       ...chars.some((c) => c.ch === OBJECT) ? { inline: true } : {},
       ...open && top !== null ? { above: { inner: r2(top + input.frame.y - scrollY - box.top), margin: margin("margin-top"), gap: gapTo(el, true) }, below: { margin: margin("margin-bottom"), gap: gapTo(el, false) } } : {},
-      ...several2 ? { at: first.map((x) => x === null ? null : r2(x - least)), lead, tail, ...leadAbove.length ? { leadAbove } : {}, ...item.align !== (rtl ? "right" : "left") ? { reach } : {}, ...ends.length ? { last: last.map((x) => x === null ? null : r2(x - least)), ...indent ? { indent } : {} } : {}, ...others.length ? { wraps: r2(Math.max(...others) - least) } : {} } : {},
+      ...several2 ? { at: first.map((x) => x === null ? null : r2(x - least)), lead, tail, ...leadAbove.length ? { leadAbove } : {}, ...item.align !== (rtl ? "right" : "left") ? { reach } : {}, ...ends.length ? { last: last.map((x) => x === null ? null : r2(x - least)), ...item.align !== (rtl ? "right" : "left") ? { lastWidth } : {}, ...indent ? { indent } : {} } : {}, ...others.length ? { wraps: r2(Math.max(...others) - least) } : {} } : {},
       ...rtl ? { rtl: true } : {},
       ...tailBelow.length ? { tailBelow } : {},
       ...held ? { held } : {},
@@ -12817,7 +12846,7 @@ async function readLines(page, items) {
   const frames = /* @__PURE__ */ new Map();
   for (const { spec, path: p, styles, frame } of items) {
     const words = spec.text ?? spec.placeholderText;
-    if (styles && words !== void 0) frames.set(frame, [...frames.get(frame) ?? [], { item: { path: p, words, ...spec.align !== void 0 && styles.textBox ? { align: spec.align } : {}, ...spec.placeholder === true ? { hint: true } : {}, ...spec.lineHigh ? spec.lineHigh.includes(null) ? { auto: true } : {} : spec.lineHeight === void 0 ? { auto: true } : {} }, styles }]);
+    if (styles && words !== void 0) frames.set(frame, [...frames.get(frame) ?? [], { item: { path: p, words, ...spec.align !== void 0 && styles.textBox ? { align: spec.align } : {}, ...spec.lineIndents ? { indents: spec.lineIndents } : {}, ...spec.placeholder === true ? { hint: true } : {}, ...spec.lineHigh ? spec.lineHigh.includes(null) ? { auto: true } : {} : spec.lineHeight === void 0 ? { auto: true } : {} }, styles }]);
   }
   for (const [frame, list] of frames) {
     const read2 = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });

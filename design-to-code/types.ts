@@ -1025,6 +1025,13 @@ export interface TextLines {
   wraps?: number;
   /** a line wraps: where the last row of each is, which holds the white space the line ends with; null, a line of one row */
   last?: Array<number | null>;
+  /** …and how wide its letters are */
+  lastWidth?: Array<number | null>;
+  /** The design has other white space than plain and no-break spaces at the end of a line: how wide the page's font draws what each line with
+   *  letters starts and ends with in the design (a tab as a space; without the plain spaces its last line ends with, which move nothing) */
+  design?: Array<[number, number]>;
+  /** …and how much further out than the letters, left and right, the design's ink is when it holds the wide spaces among them */
+  wide?: [number, number];
   /** how wide each line's first row is, and would be with the next row's first word too (null: there is none), and how many words it has */
   reach?: Array<[number, number | null, number] | null>;
   /** the lines whose leading white space is on a row of its own, above their first letter: there was no room beside it */
