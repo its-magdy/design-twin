@@ -524,7 +524,6 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       if (opts.grows && type === "TEXT") fields.textAutoResize = "NONE"; // a resize fixes the box, as in Figma
       if (lay) {
         if (!group) { fields.layoutSizingHorizontal = "FIXED"; fields.layoutSizingVertical = "FIXED"; }
-        if (isNode(fields.targetAspectRatio)) fields.targetAspectRatio = { x: w, y: h };
         lay.resize(n, w, h);
       } else { fields.width = w; fields.height = h; }
       if (isNode(fields.boundVariables)) { const b = { ...fields.boundVariables }; delete b.width; delete b.height; fields.boundVariables = b; }
@@ -553,7 +552,7 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
     if (type === "COMPONENT") {
       // A variant's values are read from its name, as Figma reads them (null outside a set).
       Object.defineProperty(fields, "variantProperties", { enumerable: false, configurable: true, get: () => variantPropertiesOf(String(fields.name), parentOf(fields)) });
-      fields.createInstance = () => node("INSTANCE", n);
+      fields.createInstance = () => { const i = node("INSTANCE", n); lay?.locks(i, n); return i; };
       fields.getInstancesAsync = async () => made.filter((m) => !m.removed && m.type === "INSTANCE" && m.mainComponent === n);
     }
     if (type === "COMPONENT_SET") Object.defineProperty(fields, "defaultVariant", { enumerable: false, configurable: true, get: () => kids(n).find((k) => k.type === "COMPONENT") ?? null });

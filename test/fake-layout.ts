@@ -12,6 +12,8 @@
 // worked out from the component again when it is resized itself (a pixel more and back does it, measured in Figma). Step by step, a
 // text there that wraps otherwise keeps its top; worked out again, it grows from the edge or middle it is aligned on (measured: one
 // aligned on the bottom, two lines high in the component and one in the instance, then ends a line lower).
+// Locked proportions: one that fills along one side has the other by them, and a resize locks a layer to its new size. An instance
+// has its component's until then; from then on they are its own, and what its component is locked to does not reach it (measured).
 import type { FakeNode } from "./fake-figma.ts";
 
 const MIN_SIDE = 1;
@@ -32,6 +34,8 @@ export interface FakeLayout {
   left(from: FakeNode): void;
   /** `n`, in an instance, is where it is now in a component as large as `main` */
   inside(n: FakeNode, main: { width: number; height: number }): void;
+  /** `n`, an instance of `main`, is locked to the proportions that one is locked to, until it has its own */
+  locks(n: FakeNode, main: FakeNode): void;
 }
 /** `raw`: a node's own fields, behind the proxy a write goes through; `grow`: a text's box follows its words again. */
 export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) => void): FakeLayout {
@@ -53,6 +57,8 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
   };
   /** The auto-layout gives `c`, which fills along the axes `on`, the size `to`. */
   const fill = (c: FakeNode, to: Record<Axis, number>, on: readonly Axis[]): void => {
+    const lock = raw(c).targetAspectRatio as Record<Axis, number> | null | undefined, one = on.length === 1 ? on[0] : undefined;
+    if (lock && one) { const by: Axis = one === "x" ? "y" : "x"; to = { ...to, [by]: (to[one] * lock[by]) / lock[one] }; }
     const other = (k: Axis): boolean => Math.abs(num(c, SIDE[k].size) - to[k]) > 0.001;
     const own = c.layoutMode === "VERTICAL" ? { x: "counterAxisSizingMode", y: "primaryAxisSizingMode" } : { x: "primaryAxisSizingMode", y: "counterAxisSizingMode" };
     for (const k of on) if (other(k) && (c.layoutMode === "HORIZONTAL" || c.layoutMode === "VERTICAL") && c[own[k]] === "AUTO") raw(c)[own[k]] = "FIXED";
@@ -232,7 +238,11 @@ export function fakeLayout(raw: (n: FakeNode) => FakeNode, grow: (n: FakeNode) =
   };
   return {
     changed(n) { if (flex(n)) arrange(n); climb(n); },
-    resize(n, w, h) { size(n, w, h); again(n); climb(n); },
+    resize(n, w, h) { if (isNode(raw(n).targetAspectRatio)) raw(n).targetAspectRatio = { x: w, y: h }; size(n, w, h); again(n); climb(n); },
+    locks(n, main) {
+      let own: unknown;
+      Object.defineProperty(raw(n), "targetAspectRatio", { enumerable: true, configurable: true, get: () => own ?? raw(main).targetAspectRatio ?? null, set: (v: unknown) => { own = v; } });
+    },
     inside(n, main) { born.set(raw(n), { at: { x: num(n, "x"), y: num(n, "y"), width: num(n, "width"), height: num(n, "height") }, main: { x: main.width, y: main.height } }); },
     left(from) { if (isGroup(from)) regroup(from); else if (flex(from)) arrange(from); climb(from); },
   };

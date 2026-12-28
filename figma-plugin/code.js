@@ -23119,6 +23119,8 @@
       this.stood = /* @__PURE__ */ new Map();
       /** Instances that could not be sized again as they were (reworked). */
       this.stuck = /* @__PURE__ */ new Map();
+      /** Instances whose locked proportions a resize of the put-back made their own, with the ones they had. */
+      this.relocked = /* @__PURE__ */ new Map();
       /** Groups that fill in which the designer changed something once the batch had begun. */
       this.touched = /* @__PURE__ */ new Set();
       /** How the layers in a group read before the reading under way. */
@@ -23693,6 +23695,17 @@
       const home = n.parent === l.parent;
       return l.keys.filter((k, i) => (home || k !== "layoutPositioning") && !(said2 && said2.has(k)) && !same2(getF7(n, k), l.base[i]));
     }
+    /** `resize` sizes `n`: Figma then locks an instance with locked proportions to its new size, as an override of its own, which a
+     *  plugin cannot take off alone. Its numbers tell: the proportions themselves can be the same. */
+    relock(n, resize) {
+      const was = n.type === "INSTANCE" ? n.targetAspectRatio : null;
+      try {
+        resize();
+      } finally {
+        const now = was && n.targetAspectRatio;
+        if (was && now && !(near6(now.x, was.x) && near6(now.y, was.y)) && !this.relocked.has(n)) this.relocked.set(n, was);
+      }
+    }
     /** A layer that fills a frame that hugs takes what the frame has left, and the frame stays as it is while it does: one that
      *  came back to a frame grown smaller without it leaves both too small. The same across, where every layer fills. So such
      *  layers are given their old size first, which the frame hugs, and fill again then. */
@@ -23711,7 +23724,9 @@
           for (const [c] of filled) {
             const was = this.given.get(c).size;
             Reflect.set(c, k, main ? 0 : "INHERIT");
-            resizeTo(c, side2 === "width" ? { width: was.width, height: c.height } : { width: c.width, height: was.height });
+            this.relock(c, () => {
+              resizeTo(c, side2 === "width" ? { width: was.width, height: c.height } : { width: c.width, height: was.height });
+            });
           }
           for (const [c, v] of filled) Reflect.set(c, k, v);
           if (near6(n[side2], had[side2])) continue;
@@ -23759,26 +23774,28 @@
         any = true;
         i.tries++;
         if (i.tries > 2 && (!other || !filled.some((v) => v) || "targetAspectRatio" in n && n.targetAspectRatio)) continue;
-        try {
-          n.resize(...other ? [other.width, other.height] : [width + 1, height + 1]);
-          if (i.tries < 3 || !other) n.resize(width, height);
-          else if (!filled.every((v) => v)) n.resize(filled[0] ? other.width : width, filled[1] ? other.height : height);
-        } catch {
-        }
-        const again = () => {
-          for (const [k, v] of modes) try {
-            if ((v === "FILL" || v === "HUG") && getF7(n, k) !== v) Reflect.set(n, k, v);
-          } catch {
-          }
-        };
-        again();
-        if (i.tries > 2 && modes.some(([k, v]) => v === "FILL" && getF7(n, k) !== v)) {
+        this.relock(n, () => {
           try {
-            n.resize(width, height);
+            n.resize(...other ? [other.width, other.height] : [width + 1, height + 1]);
+            if (i.tries < 3 || !other) n.resize(width, height);
+            else if (!filled.every((v) => v)) n.resize(filled[0] ? other.width : width, filled[1] ? other.height : height);
           } catch {
           }
+          const again = () => {
+            for (const [k, v] of modes) try {
+              if ((v === "FILL" || v === "HUG") && getF7(n, k) !== v) Reflect.set(n, k, v);
+            } catch {
+            }
+          };
           again();
-        }
+          if (i.tries > 2 && modes.some(([k, v]) => v === "FILL" && getF7(n, k) !== v)) {
+            try {
+              n.resize(width, height);
+            } catch {
+            }
+            again();
+          }
+        });
         if (!sameSize(n, to) || modes.some(([k, v]) => getF7(n, k) !== v)) this.stuck.set(n, to);
         else this.stuck.delete(n);
       }
@@ -23871,7 +23888,9 @@
                 if (fills.length) loose2.set(top, fills.map(([k, v]) => [k, v]));
                 for (const [k, , not] of fills) Reflect.set(top, k, not);
               }
-              put2(h.n, this.goal(h, readBox(h.n, h.base)), keys2);
+              this.relock(h.n, () => {
+                put2(h.n, this.goal(h, readBox(h.n, h.base)), keys2);
+              });
               failed.delete(h);
             } catch (e) {
               failed.set(h, errMsg(e));
@@ -23913,6 +23932,8 @@
       }
       for (const n of wry) if (inDocument(n)) lost.push("the layers in " + label11(n) + " could not all be put back in their place");
       for (const [n, was] of this.stuck) if (inDocument(n) && !lost.some((x) => x.indexOf(label11(n)) >= 0) && !here.some((h) => h.n === n && off(h).length)) lost.push("the size of " + label11(n) + " could not be put back" + (sameSize(n, was) ? ": it no longer fills or hugs" : ""));
+      const ratio = (v) => "(" + [v.x, v.y].map((x) => Math.round(x * 100) / 100).join(":") + ")";
+      for (const [n, was] of this.relocked) if (inDocument(n) && n.targetAspectRatio) lost.push(label11(n) + " is not quite as it was: it is locked to the proportions of its size " + ratio(n.targetAspectRatio) + ", not to the ones it had " + ratio(was) + ", so its lock is now its own and no longer follows its component");
       const theirs = /* @__PURE__ */ new Map();
       together(() => {
         for (const h of here) {

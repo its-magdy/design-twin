@@ -535,7 +535,8 @@ screens.
     an instance keeps its top as its auto-layout sizes the instance, and the edge its words are aligned on as the instance is resized, so one with
     another number of lines than in the component ended a line lower: the instance then goes to its component's size, and from there its
     auto-layout gives it its own (not measured in Figma yet); not one with locked proportions, which would end as its component's, and one that cannot fill again gets its
-    old size. A layer in it that is still not where it was, whatever holds it, or no
+    old size. A resize also locks an instance with locked proportions to its own size, so that it no longer follows its component's lock (measured;
+    a plugin cannot take that override off alone): the instance is named. A layer in it that is still not where it was, whatever holds it, or no
     longer follows its words, has the instance named, unless the component or a hand edit says so now. Last, the layout fields, the order of the layers and the sizes read before the batch are
     compared with the file, and what is not back is named. A size Figma works out is compared only where everything it follows
     from (a frame's layers and gaps, a text's words) is as it was: another one follows from what somebody did there. Order and

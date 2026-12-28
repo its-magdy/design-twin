@@ -1127,6 +1127,32 @@ export const cases: Case[] = [{
       ok(`[PUTBACK] such an instance that fills ${across ? "across" : "both ways"}, ${what === "locked" ? "its proportions locked: they stay" : what + " refused from the " + from + ". time on: it is as large as before"}, and it is named (${JSON.stringify([names(r), i.width, i.height, raw.targetAspectRatio, times])})`,
         i.width === 300 && i.height === high && names(r) === want && (what === "locked" ? JSON.stringify(raw.targetAspectRatio) === JSON.stringify({ x: 300, y: high }) : times >= from));
     }
+    // Its component's proportions are locked: the resize that brings its layers back locks the instance to its own size, for good.
+    for (const how of ["failed", "preview"]) for (const [what, ratio, wide] of [["locked", { x: 100, y: 50 }, 5], ["locked", { x: 100, y: 50 }, 250], ["a text a line lower", { x: 100, y: 50 }, 5], ["its own size's", { x: 300, y: 150 }, 5], ["unlocked", null, 5]] as const) {
+      const w = await scene(how === "preview" ? { extra: { reviewer: "real" } } : {}), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), i = instance(w, f, "MAX"), main = w.raw(i).mainComponent as FakeNode, mark = kids(i)[0] as FakeNode;
+      if (what === "a text a line lower") w.inInstance(text(w, w.screen, { characters: "alpha beta gamma", lineHeight: { unit: "PIXELS", value: 15 }, size: [60, 30], textAlignVertical: "BOTTOM", x: 5, y: 20, constraints: { horizontal: "STRETCH", vertical: "MIN" } }), i, main);
+      w.raw(main).targetAspectRatio = ratio;
+      fixed(f, 300, 200); i.layoutSizingHorizontal = "FILL";
+      const high = ratio ? 150 : 50, box = (): unknown => [i.width, i.height, i.layoutSizingHorizontal, mark.x, mark.y, mark.width, mark.height, w.raw(mark).relativeTransform], was = JSON.stringify(box()), held = (): string => JSON.stringify(i.targetAspectRatio);
+      if (i.height !== high || mark.width !== 230 || held() !== JSON.stringify(ratio)) throw new Error("not so to begin with: " + JSON.stringify([was, held()]));
+      const ops = [patch(f, { box: { w: wide } }), ...(how === "failed" ? [w.bad] : [patch(main, { opacity: 0.5 })])] as WriteOp[], reply = w.api.applyWrites(ops);
+      if (how === "preview") {
+        const until = async (on: () => boolean): Promise<void> => { for (let k = 0; k < 400 && !on(); k++) await new Promise((r) => setTimeout(r, 0)); };
+        const press = async (action: string): Promise<void> => { await w.send({ type: "review-answer", id: [...w.posted].reverse().find((m) => m.type === "review")?.id, action }); };
+        await until(() => w.posted.some((m) => m.type === "review"));
+        await press("preview");
+        await until(() => w.posted.some((m) => m.type === "review-state" && m.state === "previewing"));
+        if (f.width !== wide) throw new Error("the preview does not show the write");
+        await press("reject");
+      }
+      const error = String((await reply).error), own = wide === 5 && ratio?.x === 100, lower = `the layers in 'Item' (${id(i)}) could not all be put back in their place`;
+      const said = `'Item' (${id(i)}) is not quite as it was: it is locked to the proportions of its size (300:150), not to the ones it had (100:50), so its lock is now its own and no longer follows its component`;
+      const now = held();
+      w.raw(main).targetAspectRatio = { x: 100, y: 25 };
+      const follows = held() === JSON.stringify({ x: 100, y: 25 });
+      ok(`[PUTBACK] ${how === "preview" ? "a preview put back: " : ""}an instance that fills a row made ${wide} wide, ${what}: its layers are as before, and it is ${own ? "named once for the lock it has now" : "not named for its lock"} (${JSON.stringify([error, now, box(), was])})`,
+        JSON.stringify(box()) === was && now === JSON.stringify(own ? { x: 300, y: 150 } : ratio) && error.split(said).length === (own ? 2 : 1) && error.includes("its lock is") === own && error.includes(lower) === (what === "a text a line lower") && (what === "its own size's" || follows === !own));
+    }
     // One held at both edges both ways, higher or lower than its component would have it now: that nobody changed, so it is no edit.
     for (const [box, typed] of [[{ w: 5, h: 7 }, false], [{ w: 5, h: 7 }, true]] as const) {
       const w = await scene(), f = w.layer("FRAME", "Bar", { layoutMode: "HORIZONTAL" }, w.screen), i = instance(w, f), main = w.raw(i).mainComponent as FakeNode;
