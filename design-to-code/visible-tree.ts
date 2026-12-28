@@ -21,6 +21,7 @@
 // so it is not in `backdrop`; a caller that measures what renders passes both colours through `throughLayers`.
 import { parseHex, compositeOver } from "./color.ts";
 import type { Rgba } from "./color.ts";
+import { isClear } from "./text-runs.ts";
 import type { Box, IrNode, Paint, PlanHiddenRoot } from "./types.ts";
 
 /**
@@ -80,7 +81,7 @@ function paintOver(base: Backdrop, n: IrNode): Backdrop {
   if (!fills.length) return nodeTok ? { ...base, token: nodeTok } : base;
   let { color, complex, token } = base;
   for (const f of fills) {
-    if (f.opacity === 0 || f.visible === false) continue; // paints nothing
+    if (isClear(f)) continue; // paints nothing (a gradient of fully transparent colours too)
     if (f.type !== "solid") { complex = true; token = null; continue; }
     const c = parseHex(f.color);
     const tok = paintToken(f) ?? (fills.length === 1 ? nodeTok : null);
@@ -148,7 +149,7 @@ function paintLayer(base: Painted, n: IrNode, tokenColor?: (token: string) => Rg
   const lt = !fills.length && nodeTok && tokenColor ? tokenColor(nodeTok) : null;
   if (lt && lt.a > 0) { color = compositeOver(lt, color); painted = true; if (lt.a >= 1) complex = false; }
   for (const f of fills) {
-    if (f.opacity === 0 || f.visible === false) continue;
+    if (isClear(f)) continue;
     if (f.type !== "solid") { complex = true; painted = true; continue; }
     const c = parseHex(f.color);
     if (!c || c.a <= 0) continue;

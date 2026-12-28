@@ -458,6 +458,71 @@ function contrastRatio(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+// design-to-code/text-runs.ts
+var BLANK = /^[\s\u200b-\u200d\u2060\ufeff]*$/;
+var oneName = (t) => {
+  const n = Array.isArray(t) && t.length === 1 ? t[0] : t;
+  return typeof n === "string" && n ? n : null;
+};
+function paintOf(r, font) {
+  let solids = [], byEye = false, token = null;
+  const stack = Array.isArray(r.fills) && r.fills.length > 0;
+  const paints = stack ? r.fills ?? [] : font.color ? [{ type: "solid", color: font.color }] : [];
+  for (const p of paints) {
+    if (!p || p.visible === false || p.opacity === 0) continue;
+    if (p.type !== "solid") {
+      byEye = true;
+      continue;
+    }
+    const c = parseHex(p.color);
+    if (!c || c.a <= 0) continue;
+    const under = solids[0];
+    if (p.blend) byEye = true;
+    else if (c.a >= 1) {
+      solids = [c];
+      byEye = false;
+      token = stack ? oneName(p.tokens?.color) : oneName(r.tokens?.fills);
+    } else if (solids.length === 1 && under && under.a >= 1) {
+      solids = [compositeOver(c, under)];
+      token = null;
+    } else {
+      token = solids.length ? null : stack ? oneName(p.tokens?.color) : oneName(r.tokens?.fills);
+      solids.push(c);
+    }
+  }
+  return { solids, byEye, token: byEye ? null : token };
+}
+function drawnRuns(n) {
+  const out = [];
+  for (const r of Array.isArray(n.runs) ? n.runs : []) {
+    if (!r || typeof r.text !== "string" || BLANK.test(r.text)) continue;
+    const font = r.font || {};
+    const paint = paintOf(r, font);
+    if (!paint.byEye && !paint.solids.length && font.color) continue;
+    out.push({ text: r.text, font, ...paint, key: paint.byEye ? JSON.stringify(r.fills) : paint.solids.map(formatHex).join() });
+  }
+  return out;
+}
+var isClear = (p) => !p || p.visible === false || p.opacity === 0 || (p.type === "solid" ? parseHex(p.color)?.a === 0 : p.type === "gradient" && Array.isArray(p.stops) && p.stops.length > 0 && p.stops.every((s) => parseHex(s?.color)?.a === 0));
+function unseenText(n) {
+  const layer = Array.isArray(n.fills) ? n.fills : [];
+  const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ ...ifDefined("text", n.text), ...ifDefined("font", n.font) }];
+  const worded = runs.filter((r) => typeof r?.text !== "string" || !BLANK.test(r.text));
+  const clear = (r) => {
+    const color = r?.font?.color;
+    const solids = layer.filter((p) => p?.type === "solid");
+    const stack = Array.isArray(r?.fills) && r.fills.length ? r.fills : (solids.length ? solids.some((p) => p.color === color) : color === void 0) ? layer : [];
+    return stack.length ? stack.every(isClear) : parseHex(color)?.a === 0;
+  };
+  return !worded.length ? "blank" : worded.every(clear) ? "clear" : null;
+}
+function colouredRuns(n) {
+  const runs = drawnRuns(n);
+  const paints = new Set(runs.map((r) => r.key));
+  if (runs[0]?.key !== "") paints.delete("");
+  return paints.size > 1 ? runs : null;
+}
+
 // design-to-code/visible-tree.ts
 var hiddenSelf = (node) => !!(node && typeof node === "object" && "hidden" in node && node.hidden);
 var isHidden = (node, ancestorHidden) => !!ancestorHidden || hiddenSelf(node);
@@ -476,7 +541,7 @@ function paintOver(base, n) {
   if (!fills.length) return nodeTok ? { ...base, token: nodeTok } : base;
   let { color, complex, token } = base;
   for (const f of fills) {
-    if (f.opacity === 0 || f.visible === false) continue;
+    if (isClear(f)) continue;
     if (f.type !== "solid") {
       complex = true;
       token = null;
@@ -529,7 +594,7 @@ function paintLayer(base, n, tokenColor) {
     if (lt.a >= 1) complex = false;
   }
   for (const f of fills) {
-    if (f.opacity === 0 || f.visible === false) continue;
+    if (isClear(f)) continue;
     if (f.type !== "solid") {
       complex = true;
       painted = true;
@@ -1713,71 +1778,6 @@ function findingIds(findings) {
   });
 }
 
-// design-to-code/text-runs.ts
-var BLANK = /^[\s\u200b-\u200d\u2060\ufeff]*$/;
-var oneName = (t) => {
-  const n = Array.isArray(t) && t.length === 1 ? t[0] : t;
-  return typeof n === "string" && n ? n : null;
-};
-function paintOf(r, font) {
-  let solids = [], byEye = false, token = null;
-  const stack = Array.isArray(r.fills) && r.fills.length > 0;
-  const paints = stack ? r.fills ?? [] : font.color ? [{ type: "solid", color: font.color }] : [];
-  for (const p of paints) {
-    if (!p || p.visible === false || p.opacity === 0) continue;
-    if (p.type !== "solid") {
-      byEye = true;
-      continue;
-    }
-    const c = parseHex(p.color);
-    if (!c || c.a <= 0) continue;
-    const under = solids[0];
-    if (p.blend) byEye = true;
-    else if (c.a >= 1) {
-      solids = [c];
-      byEye = false;
-      token = stack ? oneName(p.tokens?.color) : oneName(r.tokens?.fills);
-    } else if (solids.length === 1 && under && under.a >= 1) {
-      solids = [compositeOver(c, under)];
-      token = null;
-    } else {
-      token = solids.length ? null : stack ? oneName(p.tokens?.color) : oneName(r.tokens?.fills);
-      solids.push(c);
-    }
-  }
-  return { solids, byEye, token: byEye ? null : token };
-}
-function drawnRuns(n) {
-  const out = [];
-  for (const r of Array.isArray(n.runs) ? n.runs : []) {
-    if (!r || typeof r.text !== "string" || BLANK.test(r.text)) continue;
-    const font = r.font || {};
-    const paint = paintOf(r, font);
-    if (!paint.byEye && !paint.solids.length && font.color) continue;
-    out.push({ text: r.text, font, ...paint, key: paint.byEye ? JSON.stringify(r.fills) : paint.solids.map(formatHex).join() });
-  }
-  return out;
-}
-var isClear = (p) => !p || p.visible === false || p.opacity === 0 || (p.type === "solid" ? parseHex(p.color)?.a === 0 : p.type === "gradient" && Array.isArray(p.stops) && p.stops.length > 0 && p.stops.every((s) => parseHex(s?.color)?.a === 0));
-function unseenText(n) {
-  const layer = Array.isArray(n.fills) ? n.fills : [];
-  const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ ...ifDefined("text", n.text), ...ifDefined("font", n.font) }];
-  const worded = runs.filter((r) => typeof r?.text !== "string" || !BLANK.test(r.text));
-  const clear = (r) => {
-    const color = r?.font?.color;
-    const solids = layer.filter((p) => p?.type === "solid");
-    const stack = Array.isArray(r?.fills) && r.fills.length ? r.fills : (solids.length ? solids.some((p) => p.color === color) : color === void 0) ? layer : [];
-    return stack.length ? stack.every(isClear) : parseHex(color)?.a === 0;
-  };
-  return !worded.length ? "blank" : worded.every(clear) ? "clear" : null;
-}
-function colouredRuns(n) {
-  const runs = drawnRuns(n);
-  const paints = new Set(runs.map((r) => r.key));
-  if (runs[0]?.key !== "") paints.delete("");
-  return paints.size > 1 ? runs : null;
-}
-
 // design-to-code/control-kind.ts
 var TOGGLE_WORD = /\b(checkbox|check box|radio|switch|toggle)\b/i;
 function controlKind(name) {
@@ -2743,6 +2743,14 @@ function labelProposals(rekey, visible, map, siblings) {
   return out.map((p, i) => ({ p, i })).sort((a, b) => rank(a.p) - rank(b.p) || (b.p.sharedWith || 0) - (a.p.sharedWith || 0) || a.i - b.i).map((x) => x.p);
 }
 var MIN_CONTRAST = 4.5;
+function staysHidden(vars) {
+  const alwaysHides = (bound, hides) => {
+    const v = typeof bound === "string" ? vars.target(bound) : null, own = Object.keys(v?.values ?? {});
+    return bound === void 0 || v !== null && !v.extensions && own.length > 0 && own.every((mode) => hides(v, mode));
+  };
+  const staysFaded = (n) => layerOpacity(n) <= 0 && alwaysHides(n.tokens?.opacity, (v, mode) => (vars.number(v, { mode, fallback: "none" }) ?? 1) <= 0);
+  return { alwaysHides, staysFaded };
+}
 function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
   if (![variables, tokens].some((d) => (d && d.variables || []).length)) return;
   const vars = variableResolver([variables, tokens]);
@@ -2760,11 +2768,7 @@ function contrastPerMode(screens, variables, tokens, push, resolvedModes) {
   for (const m of rendered) modes.delete(m);
   if (!modes.size) return;
   if (!rendered.size) return;
-  const alwaysHides = (bound, hides) => {
-    const v = typeof bound === "string" ? vars.target(bound) : null, own = Object.keys(v?.values ?? {});
-    return bound === void 0 || v !== null && !v.extensions && own.length > 0 && own.every((mode) => hides(v, mode));
-  };
-  const staysFaded = (n) => layerOpacity(n) <= 0 && alwaysHides(n.tokens?.opacity, (v, mode) => (vars.number(v, { mode, fallback: "none" }) ?? 1) <= 0);
+  const { alwaysHides, staysFaded } = staysHidden(vars);
   const staysBlank = (n) => alwaysHides(n.tokens?.characters, (v, mode) => {
     const x = v.values?.[mode];
     return typeof x === "string" && !x.trim();
@@ -2857,20 +2861,74 @@ function strictestFont(n) {
   const among = stated.length ? stated : shown;
   return (among.find((r) => !isLargeText(r.font)) ?? among[0])?.font ?? n.font;
 }
-function colourBindings(n) {
+var strokeWidth = (n) => {
+  const sides = [n.strokes?.weight, ...Object.values(n.strokes?.weights || {})].filter((x) => typeof x === "number");
+  return sides.length ? Math.max(...sides) : null;
+};
+var clearHex = (c) => parseHex(c)?.a === 0;
+function shownStrokes(n) {
+  const colours = [...n.strokes?.colors ?? []], others = [...n.strokes?.paints ?? []], out = [];
+  for (const kind of n.strokes?.order ?? [...colours.map(() => "color"), ...others.map(() => "paint")]) {
+    if (kind === "color") {
+      const c = colours.shift();
+      if (c === void 0 || clearHex(c)) continue;
+      if ((parseHex(c)?.a ?? 0) >= 1) out.length = 0;
+      out.push(c);
+    } else {
+      const p = others.shift();
+      if (p && !isClear(p)) out.push(null);
+    }
+  }
+  return out;
+}
+var strokeStated = (n) => (n.strokes?.colors ?? []).length + (n.strokes?.paints ?? []).length > 0;
+var coloursOf = (n, value) => value ? (n.strokes?.colors ?? []).filter((c) => {
+  const x = parseHex(c);
+  return !!x && x.r === value.r && x.g === value.g && x.b === value.b;
+}) : [];
+function strokeToken(n, resolve) {
+  const names = [...new Set([n.tokens?.strokes].flat())].filter((x) => typeof x === "string" && x !== ""), only = names.length === 1 ? names[0] ?? null : null;
+  if (!names.length || !((strokeWidth(n) ?? 0) > 0)) return null;
+  const stack = shownStrokes(n);
+  if (!stack.length) return strokeStated(n) ? null : only;
+  if ((n.strokes?.colors ?? []).length + (n.strokes?.paints ?? []).length < 2) return only;
+  const [shown] = stack;
+  const given = names.filter((x) => coloursOf(n, resolve(x)).some((c) => stack.includes(c)));
+  if (stack.length === 1 && shown !== null && given.length) return given[0] ?? null;
+  return only !== null && (given.length > 0 || !coloursOf(n, resolve(only)).length) ? only : null;
+}
+function seenPaints(paints) {
+  const top = paints.findLastIndex((p) => p.type === "solid" && !p.blend && !isClear(p) && (parseHex(p.color)?.a ?? 0) >= 1);
+  return new Set(paints.filter((p, i) => i >= top && !isClear(p)));
+}
+function colourBindings(n, resolve, unhides, staysBlank) {
   const out = [];
   const add = (x) => {
     for (const s of Array.isArray(x) ? x : [x]) if (typeof s === "string" && s && !out.includes(s)) out.push(s);
   };
-  for (const [k, v] of Object.entries(n.tokens || {})) if (/fill|stroke/i.test(k)) add(v);
-  for (const f of n.fills || []) add(f && f.tokens && f.tokens.color);
-  add((n.textTokens || {}).fills);
-  for (const r of Array.isArray(n.runs) ? n.runs : []) {
-    add(r?.tokens?.fills);
-    for (const p of Array.isArray(r?.fills) ? r.fills : []) {
-      add(p?.tokens?.color);
-      if (p?.type === "gradient") for (const s of Array.isArray(p.stops) ? p.stops : []) add(s?.tokens?.color);
+  const addClear = (x) => add([x].flat().filter((s) => typeof s === "string" && unhides(s)));
+  const text = n.type === "TEXT", unseen = text ? unseenText(n) : null;
+  if (unseen === "blank" && staysBlank(n)) return out;
+  const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
+  const seen = seenPaints(fills), stack = shownStrokes(n);
+  const shown = new Set([...seen].flatMap(paintTokens)), others = new Set(fills.filter((f) => !seen.has(f)).flatMap(paintTokens));
+  const faded = (name) => unseen === "clear" || !text && fills.length > 0 && !seen.size || others.has(name) && !shown.has(name);
+  for (const [k, v] of Object.entries(n.tokens || {})) {
+    if (/stroke/i.test(k) && strokeWidth(n) !== 0) for (const name of [v].flat()) {
+      const of = coloursOf(n, resolve(name));
+      (strokeStated(n) && !stack.length || of.length > 0 && !of.some((c) => stack.includes(c)) ? addClear : add)(name);
     }
+    else if (/fill/i.test(k)) for (const name of [v].flat()) (faded(name) ? addClear : add)(name);
+  }
+  for (const f of fills) (unseen === "clear" || !seen.has(f) ? addClear : add)(f.tokens?.color);
+  (unseen === "clear" ? addClear : add)((n.textTokens || {}).fills);
+  for (const r of Array.isArray(n.runs) ? n.runs : []) {
+    if (!r) continue;
+    const why = unseenText({ ...n, text: r.text, runs: [r] });
+    if (why === "blank") continue;
+    (why === "clear" ? addClear : add)(r.tokens?.fills);
+    const paints = (Array.isArray(r.fills) ? r.fills : []).filter(Boolean), on = seenPaints(paints);
+    for (const p of paints) (on.has(p) ? add : addClear)(paintTokens(p));
   }
   return out;
 }
@@ -2884,15 +2942,24 @@ function mixedModeBindings(screens, variables, tokens, push) {
       const keyed = v.collectionKey ? colls.find((c) => c.key === v.collectionKey && Array.isArray(c.modes)) : void 0;
       if (keyed) return keyed;
       const named = colls.filter((c) => c.name === v.collection && Array.isArray(c.modes));
-      const modes = Object.keys(v.values || {});
-      return named.find((c) => modes.every((m) => c.modes.includes(m))) ?? named[0];
+      const modes2 = Object.keys(v.values || {});
+      return named.find((c) => modes2.every((m) => c.modes.includes(m))) ?? named[0];
     };
+    const vars = variableResolver([s.vars || null, variables, tokens]), { alwaysHides, staysFaded } = staysHidden(vars);
+    const staysBlank = (n) => alwaysHides(n.tokens?.characters, (v, mode) => {
+      const x = v.values?.[mode];
+      return typeof x === "string" && !x.trim();
+    });
+    const modes = [...new Set(colls.flatMap((c) => c.modes || []))];
     for (const root of screenRoots(s.doc)) {
       const rm = root.resolvedModes;
       if (!rm) continue;
       const use = /* @__PURE__ */ new Map();
-      walkVisible(root, (n) => {
-        for (const name of colourBindings(n)) {
+      const resolve = (name) => vars.colour(vars.target(name), { byCollection: rm, fallback: "default" });
+      const unhides = (name) => resolve(name)?.a === 0 && modes.some((mode) => (vars.colour(vars.target(name), { mode, fallback: "none" })?.a ?? 0) > 0);
+      walkVisible(root, (n, ctx) => {
+        if (staysFaded(n) || ctx.ancestors.some((a) => staysFaded(a.node))) return;
+        for (const name of colourBindings(n, resolve, unhides, staysBlank)) {
           const v = defs.get(name);
           if (!v || v.type !== "COLOR") continue;
           const c = collOf(v);
@@ -2980,25 +3047,20 @@ function contrastRendered(screens, variables, tokens, push) {
       };
       walkVisible(root, (n, ctx) => {
         if (isDisabledVariant(n) || ctx.ancestors.some((a) => isDisabledVariant(a.node))) return;
+        if (layerOpacity(n) <= 0 || ctx.ancestors.some((a) => layerOpacity(a.node) <= 0)) return;
         const above = ctx.backdrop.token;
         if (n.type === "TEXT") {
-          if (unseenText(n) !== null || layerOpacity(n) <= 0 || ctx.ancestors.some((a) => layerOpacity(a.node) <= 0)) return;
+          if (unseenText(n) !== null) return;
           for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: strictestFont(n) }])
             if (fg && above) check("text", fg, above, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
         } else if (n.type !== "LINE") {
-          const st = n.tokens && n.tokens.strokes;
-          const w = n.strokes ? Math.max(n.strokes.weight || 0, ...Object.values(n.strokes.weights || {}).map((x) => x || 0)) : 0;
-          const colours = n.strokes && n.strokes.colors || [];
-          const painted = !colours.length || colours.some((c) => {
-            const x = parseHex(c);
-            return !x || x.a > 0;
-          });
+          const st = strokeToken(n, resolve);
           const frames = [...ctx.ancestors, { node: n, hidden: false, backdrop: ctx.backdrop, beneath: ctx.beneath }];
-          const outer = typeof st === "string" && st && w > 0 && painted ? outermostControl(frames.slice(-4).reverse().map((f) => f.node)) : -1;
+          const outer = st !== null ? outermostControl(frames.slice(-4).reverse().map((f) => f.node)) : -1;
           const inside2 = outer < 0 ? [] : frames.slice(frames.length - 1 - outer);
           const outside = inside2[0]?.backdrop.token ?? null;
           const bg = outside ? resolve(outside) : null;
-          if (typeof st === "string" && outside && bg) {
+          if (st !== null && outside && bg) {
             const inner = paintedInside(bg, inside2, resolve);
             const rescued = !!inner && contrastRatio(inner.color, bg) >= NON_TEXT_CONTRAST;
             if (!rescued && !(inner && inner.complex)) check("non-text", st, outside, NON_TEXT_CONTRAST, n.id);

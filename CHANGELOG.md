@@ -108,6 +108,12 @@ list of merged PRs.
 - Cross-check no longer lists a token pair for a text that draws nothing: one of only spaces, a fully transparent one, or
   one in a layer at opacity 0 (`token-pair-contrast`, `derived-mode-contrast`). The audit already left these out. Text
   that shows, however faint, keeps its pair, and so does text that a variable hides only in the mode drawn.
+- Cross-check no longer reports a border, fill or text nobody can see (#506). A control's border in a layer at opacity 0
+  is no token pair (`token-pair-contrast`), nor is one whose paint is fully transparent or lies under an opaque one. The
+  variables of what draws nothing no longer count as colours in another mode (`mixed-mode-bindings`): paints and layers at
+  opacity 0, borders without a width, texts of only spaces. What shows, however faint, is reported as before, and what a
+  variable hides only in the mode drawn still counts there. A border with several bound paints, which was never judged, now
+  goes by the one on top, and a gradient of fully transparent colours no longer hides a pair, here or in the audit.
 - Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
   size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
   0.1 seconds.

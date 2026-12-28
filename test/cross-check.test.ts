@@ -1337,4 +1337,110 @@ console.log("cross-check — each colour of a text in several colours is read:")
   ok("[unseen] an opacity variable that another screen drew above 0", two.findings.find((f) => f.code === "derived-mode-contrast")?.pairs?.[0]?.fg === "Dim");
 }
 
+// ---------------------------------------------------------------- a border or a fill nobody can see (#506)
+console.log("cross-check — a border, fill or text that draws nothing is reported by no check, a faint one still is:");
+{
+  // the page and its title are Dark, the kit's variables render Light: whatever binds one and shows is a mix
+  const vars = tokens({
+    collections: [
+      { name: "Theme", key: "a", modes: ["Dark", "Light"], default: "Dark" }, { name: "Kit", key: "b", modes: ["Light", "Dark"], default: "Light" },
+      { name: "Show", key: "c", modes: ["Off", "On"], default: "Off" },
+    ],
+    variables: [
+      { name: "Page", collection: "Theme", key: "a1", type: "COLOR", values: { Dark: "#121319", Light: "#ffffff" } },
+      { name: "Main", collection: "Theme", key: "a2", type: "COLOR", values: { Dark: "#ffffff", Light: "#121319" } },
+      { name: "Line", collection: "Kit", key: "b1", type: "COLOR", values: { Light: "#2a2a30", Dark: "#d0d0d8" } },
+      { name: "Bright", collection: "Kit", key: "b2", type: "COLOR", values: { Light: "#eeeeee", Dark: "#222222" } },
+      { name: "Never", collection: "Kit", key: "b3", type: "COLOR", values: { Light: "#2a2a3000", Dark: "#d0d0d800" } },
+      { name: "OnlyDark", collection: "Kit", key: "b4", type: "COLOR", values: { Light: "#2a2a3000", Dark: "#d0d0d8" } },
+      { name: "ViaNever", collection: "Kit", key: "b5", type: "COLOR", values: { Light: { aliasOf: "Never" }, Dark: { aliasOf: "Never" } } },
+      { name: "Fade", collection: "Show", key: "c1", type: "FLOAT", values: { Off: 0, On: 100 } },
+      { name: "Gone", collection: "Show", key: "c2", type: "FLOAT", values: { Off: 0, On: 0 } },
+    ],
+  });
+  type Strokes = NonNullable<NodeInput["strokes"]>;
+  type Fills = NonNullable<NodeInput["fills"]>;
+  const solid = (color: string, token?: string): Fills[number] => ({ type: "solid", color, ...(token ? { tokens: { color: token } } : {}) });
+  const grad = (a: string, b: string, token?: string, opacity?: number): Fills[number] => ({ type: "gradient", kind: "GRADIENT_LINEAR", stops: [{ pos: 0, color: a, ...(token ? { tokens: { color: token } } : {}) }, { pos: 1, color: b }], ...(opacity === undefined ? {} : { opacity }) });
+  const field = (strokes: Partial<Strokes> = {}, extra: Partial<NodeInput> = {}): NodeInput =>
+    ({ type: "FRAME", id: "2:1", name: "Input", tokens: { strokes: "Line" }, strokes: { ...(strokes.paints ? {} : { colors: ["#2a2a30"] }), ...(strokes.weights ? {} : { weight: 1 }), align: "inside", ...strokes }, ...extra });
+  const box = (extra: Partial<NodeInput> = {}, kids: NodeInput[] = []): NodeInput => ({ type: "FRAME", id: "3:1", name: "Group", children: kids, ...extra });
+  const words = (extra: Partial<NodeInput> = {}): NodeInput => ({ type: "TEXT", id: "2:1", name: "Label", text: "Hello", font: { family: "Inter", size: 14, color: "#2a2a30" }, fills: [solid("#2a2a30", "Line")], tokens: { fills: "Line" }, ...extra });
+  const parts = (extra: Partial<NodeInput>): NodeInput => ({ type: "TEXT", id: "2:1", name: "Label", font: { family: "Inter", size: 14, color: "#2a2a30" }, ...extra });
+  // "pair": a token pair is reported; "mix": the kit's variables are counted
+  const go = (n: NodeInput): string => {
+    const title: NodeInput = { type: "TEXT", id: "9:1", name: "Title", text: "Log", font: { family: "Inter", size: 14, color: "#ffffff" }, tokens: { fills: "Main" } };
+    const r = crossCheck({ variables: vars, screens: [{ label: "S", doc: screenExport([{ type: "FRAME", id: "1:1", name: "S", resolvedModes: { Theme: "Dark", Kit: "Light", Show: "Off" }, tokens: { fills: "Page" }, fills: [solid("#121319", "Page")], children: [title, n] }], { screen: "S" }) }] });
+    const pair = r.findings.find((f) => f.code === "token-pair-contrast")?.tokenPairs?.map((p) => p.fg).join();
+    return [...(pair ? [`pair ${pair}`] : []), ...(has(r, "mixed-mode-bindings") ? ["mix"] : [])].join(", ") || "none";
+  };
+  const is = (what: string, n: NodeInput, want: string): void => { const got = go(n); ok(`[invisible] ${what} (${got})`, got === want); };
+  const all = "pair Line, mix";
+
+  is("a border that shows", field(), all);
+  is("…on a layer at opacity 0", field({}, { opacity: 0 }), "none");
+  is("…on one at 5%", field({}, { opacity: 0.05 }), all);
+  is("…in a layer at opacity 0", box({ opacity: 0 }, [field()]), "none");
+  is("…two layers in", box({ opacity: 0 }, [box({ id: "3:2" }, [field()])]), "none");
+  is("…in one at 5%", box({ opacity: 0.05 }, [field()]), all);
+  is("…hidden", field({}, { hidden: true }), "none");
+  is("…in a hidden layer", box({ hidden: true }, [field()]), "none");
+  is("…its colour fully transparent", field({ colors: ["#2a2a3000"] }), "none");
+  is("…its colour at 5%", field({ colors: ["#2a2a300d"] }), all);
+  is("…without a width", field({ weight: 0 }), "none");
+  is("…without a width on any side", field({ weights: { top: 0, right: 0, bottom: 0, left: 0 } }), "none");
+  is("…with one on one side only", field({ weights: { top: 0, right: 0, bottom: 1, left: 0 } }), all);
+  is("…a hair wide", field({ weight: 0.1 }), all);
+  is("…its variable transparent in every mode", field({ colors: ["#2a2a3000"] }, { tokens: { strokes: "Never" } }), "none");
+  is("…through another variable", field({ colors: ["#2a2a3000"] }, { tokens: { strokes: "ViaNever" } }), "none");
+  // (the mode is what hides it: which mode it is in still counts, and no pair is drawn)
+  is("…its variable transparent in this mode only", field({ colors: ["#2a2a3000"] }, { tokens: { strokes: "OnlyDark" } }), "mix");
+  is("…on a layer whose opacity a variable makes 0 in this mode only", field({}, { opacity: 0, tokens: { strokes: "Line", opacity: "Fade" } }), "mix");
+  is("…or in every mode", field({}, { opacity: 0, tokens: { strokes: "Line", opacity: "Gone" } }), "none");
+
+  // a gradient, a stack of paints
+  is("a gradient border whose colours are fully transparent", field({ paints: [grad("#2a2a3000", "#2a2a3000", "Line")] }), "none");
+  is("…or that is at opacity 0", field({ paints: [grad("#2a2a30", "#2a2a30", "Line", 0)] }), "none");
+  is("…or at 5%", field({ paints: [grad("#2a2a30", "#2a2a30", "Line", 0.05)] }), all);
+  is("a transparent bound border under a raw one", field({ colors: ["#2a2a3000", "#eeeeee"] }), "none");
+  is("a bound border under an opaque raw one", field({ colors: ["#2a2a30", "#eeeeee"] }), "none");
+  is("…under a see-through one", field({ colors: ["#2a2a30", "#eeeeee40"] }), all);
+  is("…over it, it is one", field({ colors: ["#eeeeee", "#2a2a30"] }), all);
+  is("two bound borders: the one on top is the pair", field({ colors: ["#eeeeee", "#2a2a30"] }, { tokens: { strokes: ["Bright", "Line"] } }), all);
+  is("…not the one under it", field({ colors: ["#2a2a30", "#eeeeee"] }, { tokens: { strokes: ["Line", "Bright"] } }), "mix");
+  is("…nor a transparent one on top of it", field({ colors: ["#2a2a30", "#eeeeee00"] }, { tokens: { strokes: ["Line", "Bright"] } }), all);
+  is("one variable on two paints", field({ colors: ["#2a2a30", "#2a2a30"] }, { tokens: { strokes: ["Line", "Line"] } }), all);
+
+  // fills
+  const filled = (...fills: Fills): NodeInput => box({ fills });
+  is("a fill that shows", filled(solid("#2a2a30", "Line")), "mix");
+  is("…fully transparent", filled(solid("#2a2a3000", "Line")), "none");
+  is("…fully transparent, named on the layer too", { ...filled(solid("#2a2a3000", "Line")), tokens: { fills: "Line" } }, "none");
+  is("…named on the layer only", { ...filled(solid("#2a2a3000")), tokens: { fills: "Line" } }, "none");
+  is("…at 5%", { ...filled(solid("#2a2a300d", "Line")), tokens: { fills: "Line" } }, "mix");
+  is("…on a layer at opacity 0", { ...filled(solid("#2a2a30", "Line")), opacity: 0 }, "none");
+  is("…beside a transparent one", { ...filled(solid("#eeeeee00", "Bright"), solid("#2a2a30", "Line")), tokens: { fills: ["Bright", "Line"] } }, "mix");
+  is("…under an opaque raw one", { ...filled(solid("#2a2a30", "Line"), solid("#eeeeee")), tokens: { fills: "Line" } }, "none");
+  is("…under a see-through one", { ...filled(solid("#2a2a30", "Line"), solid("#eeeeee40")), tokens: { fills: "Line" } }, "mix");
+  is("…under a blended one", filled(solid("#2a2a30", "Line"), { ...solid("#eeeeee"), blend: "multiply" }), "mix");
+  is("a gradient's stops, at opacity 0", filled(grad("#2a2a30", "#eeeeee", "Line", 0)), "none");
+  is("…in a layer whose variable is transparent in this mode only", { ...filled(solid("#2a2a3000", "OnlyDark")), tokens: { fills: "OnlyDark" } }, "mix");
+  // …one that hides nothing of what is under it, nor marks a control's edge
+  is("a border on a control with a fully transparent gradient", field({}, { fills: [grad("#ffffff00", "#ffffff00")] }), all);
+  is("…with one that shows it is not known", field({}, { fills: [grad("#ffffff80", "#ffffff00")] }), "mix");
+  is("a text on a fully transparent gradient", { ...filled(grad("#ffffff00", "#ffffff00")), children: [words()] }, all);
+
+  // texts
+  is("a text that shows", words(), all);
+  is("…at opacity 0", words({ opacity: 0 }), "none");
+  is("…at 5%", words({ opacity: 0.05 }), all);
+  is("…in a layer at opacity 0", box({ opacity: 0 }, [words()]), "none");
+  is("…fully transparent", words({ font: { family: "Inter", size: 14, color: "#2a2a3000" }, fills: [solid("#2a2a3000", "Line")] }), "none");
+  is("…of spaces", words({ text: " \u00a0 " }), "none");
+  is("…with its one bound part transparent", parts({ text: "ab", runs: [{ text: "a", font: { size: 14, color: "#2a2a3000" }, tokens: { fills: "Line" } }, { text: "b", font: { size: 14, color: "#ffffff" } }] }), "none");
+  is("…with its one bound part spaces", parts({ text: "  b", runs: [{ text: "  ", font: { size: 14, color: "#2a2a30" }, tokens: { fills: "Line" } }, { text: "b", font: { size: 14, color: "#ffffff" } }] }), "none");
+  is("…with a bound paint under an opaque one in a part", parts({ text: "ab", runs: [{ text: "a", font: { size: 14 }, fills: [solid("#2a2a30", "Line"), solid("#ffffff")] }, { text: "b", font: { size: 14, color: "#ffffff" } }] }), "none");
+  is("…with its one bound part shown", parts({ text: "ab", runs: [{ text: "a", font: { size: 14, color: "#2a2a30" }, tokens: { fills: "Line" } }, { text: "b", font: { size: 14, color: "#ffffff" } }] }), all);
+}
+
 report();

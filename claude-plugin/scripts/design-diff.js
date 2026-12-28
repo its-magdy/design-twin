@@ -973,6 +973,9 @@ function docOrExit(r) {
   exitCli(2);
 }
 
+// design-to-code/text-runs.ts
+var isClear = (p) => !p || p.visible === false || p.opacity === 0 || (p.type === "solid" ? parseHex(p.color)?.a === 0 : p.type === "gradient" && Array.isArray(p.stops) && p.stops.length > 0 && p.stops.every((s) => parseHex(s?.color)?.a === 0));
+
 // design-to-code/visible-tree.ts
 var hiddenSelf = (node) => !!(node && typeof node === "object" && "hidden" in node && node.hidden);
 var isHidden = (node, ancestorHidden) => !!ancestorHidden || hiddenSelf(node);
@@ -991,7 +994,7 @@ function paintOver(base, n) {
   if (!fills.length) return nodeTok ? { ...base, token: nodeTok } : base;
   let { color, complex, token } = base;
   for (const f of fills) {
-    if (f.opacity === 0 || f.visible === false) continue;
+    if (isClear(f)) continue;
     if (f.type !== "solid") {
       complex = true;
       token = null;
