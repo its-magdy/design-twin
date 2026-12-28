@@ -2,7 +2,8 @@
 // between the real `verify-screen --expect` and `--compare`, on one invented screen built right and wrong. The spaces a line
 // starts or ends with are no part of its letters, in the design's ink and on the page: the right page has no x or width row, and a
 // text that is shifted, or indented by another amount, has one. Every letter of the font is 12px wide at 20px, its ink 1px in.
-// No font of the machine draws any of it: each family here is a web font made below, with every character the cases use.
+// No font of the machine draws any of it: each family here is a web font made below, with every character the cases use, and
+// `text-rendering:geometricPrecision` has Linux draw its letters as wide as it says, as macOS and Windows do, not in whole pixels.
 //
 // needs the repo's devDependency playwright (+ chromium). Locally an unavailable renderer prints SKIPPED; in CI (CI=true) that
 // is a failure.  Run with:  bun test/verify-preformatted-e2e.test.ts
@@ -455,7 +456,7 @@ const FONTS = new Map([["/reed.ttf", boxFont(FAMILY, REED)], ["/arial.ttf", boxF
 const page = (wrong: boolean): string => `<!doctype html><meta charset="utf-8"><style>@font-face{font-family:"${FAMILY}";src:url(/reed.ttf)}
 @font-face{font-family:Arial;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}
 @font-face{font-family:Arial;src:url(/tall.ttf);unicode-range:U+1F389,U+65E5,U+672C;ascent-override:120%;descent-override:40%}
-body{margin:0}.t{position:absolute;margin:0;font:400 20px/20px "${FAMILY}";color:#123}.t b{font-weight:inherit}</style>
+body{margin:0;text-rendering:geometricPrecision}.t{position:absolute;margin:0;font:400 20px/20px "${FAMILY}";color:#123}.t b{font-weight:inherit}</style>
 <div data-dt-node="80:1" style="position:relative;width:600px;height:${names.length * H}px;background:#fff">${Object.entries(CASES).map(([name, c]) => {
   const b = wrong ? { ...c, ...c.wrong } : c;
   const id = `data-dt-node="${idOf(name)}"`, field = b.html.includes("<input "); // (a placeholder's layer is the field)

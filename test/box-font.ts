@@ -1,7 +1,8 @@
 // A TrueType font made in memory: every printable ASCII character is the same 500×700 box. For tests that need a web font a
 // browser really loads (its sanitizer refuses a file with a missing or malformed table), with a name of the test's choosing.
 // `glyphs`: other characters, or other widths: [advance, left, right] in thousandths of the size, nothing drawn when left is right. What the
-// font does not hold is drawn with a font of the machine, as wide as that one has it.
+// font does not hold is drawn with a font of the machine, as wide as that one has it. Linux draws a web font with whole-pixel letters
+// unless the page asks for `text-rendering:geometricPrecision`, so a page with such widths has to.
 const u16 = (...v: number[]): Buffer => { const b = Buffer.alloc(v.length * 2); v.forEach((x, i) => b.writeUInt16BE(x & 0xffff, i * 2)); return b; };
 const u32 = (...v: number[]): Buffer => { const b = Buffer.alloc(v.length * 4); v.forEach((x, i) => b.writeUInt32BE(x >>> 0, i * 4)); return b; };
 const sum = (b: Buffer): number => { const p = Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4)]); let s = 0; for (let i = 0; i < p.length; i += 4) s = (s + p.readUInt32BE(i)) >>> 0; return s; };
@@ -37,9 +38,12 @@ export function boxFont(family: string, glyphs: Readonly<Record<string, readonly
     hhea: Buffer.concat([u32(0x10000), u16(800, -200, 0, widest, xMin, Math.min(...all.map(([w, , right]) => w - right)), xMax, 1, 0, 0, 0, 0, 0, 0, 0, all.length)]),
     hmtx: u16(...all.flatMap(([w, left]) => [w, left])),
     loca: u32(...starts),
-    maxp: Buffer.concat([u32(0x10000), u16(all.length, 4, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0)]),
+    maxp: Buffer.concat([u32(0x10000), u16(all.length, 4, 1, 0, 0, 2, 0, 0, 0, 0, extra.length ? 1 : 0, 0, 0, 0)]),
     name: Buffer.concat([u16(0, names.length, 6 + names.length * 12), ...records, ...names]),
     post: u32(0x30000, 0, 0, 0, 0, 0, 0, 0),
+    // instructions that do nothing (push a 0, pop it). FreeType reshapes and widens the letters of a font that has none (its
+    // auto-hinter, for which up to 7 bytes are none), also where a canvas measures them, which no text-rendering reaches
+    ...(extra.length ? { prep: Buffer.from([0xb0, 0, 0x21, 0xb0, 0, 0x21, 0xb0, 0, 0x21]) } : {}),
   };
   const tags = Object.keys(tables).sort(), n = tags.length;
   let offset = 12 + n * 16;
