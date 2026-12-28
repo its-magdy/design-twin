@@ -735,9 +735,10 @@ missing file could have too, is refused in these cases:
   answers.
 - Another bridge ended and one of its files has not connected again. The request first waits 3.5 s for it. After that it
   is refused until the file is back, or for 3 minutes 10 seconds: a plugin window that has been hidden for 5 minutes gets
-  one timer a minute, so it needs up to 3 minutes for the three ports.
-- Another bridge has files and uses a different token, or is an older version that cannot show which one it uses (see
-  "Two bridges" below).
+  one timer a minute, so it needs up to 3 minutes for the three ports. A plugin that was closed and opened again counts as
+  that file when its name can mean only one: one missing file and one new window have it.
+- Another bridge has files and is an older version that cannot show which token it uses (see "Two bridges" below). One that
+  is known to use a different token is listed in the notes and refuses nothing: its files can never be on this bridge.
 
 The refusal names the reason, and so do `--list-clients` and `figma_list_clients` (`notes` in the JSON). A connId or
 fileKey that is listed always works.

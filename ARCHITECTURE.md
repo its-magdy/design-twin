@@ -98,10 +98,12 @@ one that names no file is refused when there are several, and the settle counts 
 **A request goes to the file it was meant for, or is refused.** Four things hold that up:
 - Connection ids are drawn anew for every bridge (`server-core.ts` `newConnIds`), so an id never names another file.
 - `bridge/src/bridge-memory.ts` keeps what a process has seen of each bridge. The files of one that ended count as
-  missing until the same plugin instance is back, or for `LOST_FILE_MS`. An id whose connection ended is followed to the
-  same plugin instance and to nothing else.
-- While a file is missing, or a bridge is silent, has another token or is too old to prove its own, a request that could
-  mean one of those files is refused (`all-bridges.ts`). What is resolved is sent by connection id, with what the caller
+  missing until the same plugin instance is back, or for `LOST_FILE_MS`. A plugin that was opened again is a new instance:
+  it counts as the lost file when it is the only new window, and that the only lost file, with the name. An id whose
+  connection ended is followed to the same plugin instance and to nothing else.
+- While a file is missing, or a bridge is silent or too old to prove its token, a request that could mean one of those
+  files is refused (`all-bridges.ts`). A bridge known to have another token is only named: no window can log in to both.
+  What is resolved is sent by connection id, with what the caller
   asked for beside it (`asked`).
 - The process that holds a bridge checks requests from others against its own memory (`guardServed`), so an older command,
   or one that has just started, is refused too.

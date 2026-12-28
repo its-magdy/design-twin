@@ -2,7 +2,8 @@
 // id stood for. all-bridges.ts decides by it when the bridges that answer NOW are not the whole picture:
 //
 //   - a bridge that has ended leaves its files on their way to another one. Until one has connected again (told by the
-//     plugin's own instance id, or its fileKey) or LOST_FILE_MS are over, it may be the file a request means;
+//     plugin's own instance id, or its fileKey; a plugin that was opened again has a new id and often no fileKey, so then
+//     by its name, when that can mean only one: back() below) or LOST_FILE_MS are over, it may be the file a request means;
 //   - a connection id lives as long as its connection. The file behind one listed earlier is found again by the plugin's
 //     instance id and nothing else: a file name is no proof, two files can share one.
 //
@@ -27,8 +28,44 @@ export function bridgeMemory(clock: Clock, lostMs = LOST_FILE_MS) {
   const last = new Map<number, { run: string; pid: number | null; rows: readonly ClientRow[] }>();
   let lost: Lost[] = [];
   const ids = new Map<string, ClientRow>();
+  // Every plugin window by its instance id: when it was first connected, and whether it already stands for a lost file.
+  const windows = new Map<string, { since: number; taken: boolean }>();
 
+  function meet(rows: readonly ClientRow[]): void {
+    for (const r of rows) if (r.instanceId && !windows.has(r.instanceId)) windows.set(r.instanceId, { since: r.connectedAt, taken: false });
+  }
+  /** Take the lost files that are open again out of `lost`. `used`: the files requests can go to; `others`: those on a
+   *  bridge that is not used, where only the very same window counts. */
+  function back(used: readonly ClientRow[], others: readonly ClientRow[] = []): void {
+    meet(used);
+    meet(others);
+    lost = lost.filter(({ row }) => !(row && [...used, ...others].some((p) => sameFile(row, p))));
+    // A window that was never seen while `row` was there. One that was is another file, on a new connection or not.
+    const newer = (row: ClientRow) => used.filter((p) => {
+      const w = p.instanceId ? windows.get(p.instanceId) : undefined;
+      return !!p.file && !!w && !w.taken && w.since > row.connectedAt + row.uptimeMs;
+    });
+    const take = (l: Lost, p: ClientRow): void => {
+      const w = windows.get(p.instanceId ?? "");
+      if (w) w.taken = true;
+      lost = lost.filter((x) => x !== l);
+    };
+    for (const l of lost) {
+      if (!l.row?.file) continue;
+      const name = l.row.file;
+      const [now, ...more] = newer(l.row).filter((p) => p.file === name);
+      // Two of one name on either side could be either file; a fileKey on only one side is a sign of another file.
+      if (now && !more.length && !now.fileKey && !l.row.fileKey && lost.filter((x) => x.row?.file === name).length === 1) take(l, now);
+    }
+    // One lost before it said its file has nothing to be known by: the next new window that says its own stands for it.
+    for (const l of lost) {
+      const [now] = l.row && !l.row.file ? newer(l.row) : [];
+      if (now) take(l, now);
+    }
+  }
   function gone(port: number, rows: readonly ClientRow[]): void {
+    // What was back until now is not lost twice.
+    back([...last.values()].flatMap((b) => b.rows));
     for (const row of rows) lost.push({ port, row, at: clock.now() });
   }
   /** The bridge on `port` answered: `run` tells it from the next one there. Another run than before: that one ended. */
@@ -36,6 +73,7 @@ export function bridgeMemory(clock: Clock, lostMs = LOST_FILE_MS) {
     const was = last.get(port);
     if (was && was.run !== run) gone(port, was.rows);
     last.set(port, { run, pid, rows });
+    meet(rows);
     for (const r of rows) if (!ids.has(r.connId)) remember(r);
   }
   function remember(r: ClientRow): void {
@@ -46,19 +84,20 @@ export function bridgeMemory(clock: Clock, lostMs = LOST_FILE_MS) {
   /** Nothing answers on `port` any more. `unknown`: something was there whose files were never known. */
   function ended(port: number, unknown = false): void {
     const was = last.get(port);
-    last.delete(port);
     if (was) gone(port, was.rows);
     else if (unknown) lost.push({ port, row: null, at: clock.now() });
+    last.delete(port);
   }
   return {
     saw, ended,
     /** The rows a person or an agent has been shown: from now on these ids mean them. */
     shown(rows: readonly ClientRow[]): void { rows.forEach(remember); },
     lastOf: (port: number) => last.get(port) ?? null,
-    /** The files still missing, with `present` the ones connected somewhere now. */
-    missing(present: readonly ClientRow[]): readonly Lost[] {
+    /** The files still missing, with the ones connected now: `used` and `others` as in back(). */
+    missing(used: readonly ClientRow[], others: readonly ClientRow[] = []): readonly Lost[] {
       const now = clock.now();
-      lost = lost.filter(({ row, at }) => now - at < lostMs && !(row && present.some((p) => sameFile(row, p))));
+      lost = lost.filter(({ at }) => now - at < lostMs);
+      back(used, others);
       return lost;
     },
     /** The connection `id` stood for when it was listed, or null when it never was here. */

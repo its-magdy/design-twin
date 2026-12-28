@@ -170,6 +170,91 @@ void (async () => {
     check("a new bridge on a port means the one before it has ended", m.missing([beta]).length === 1);
   }
 
+  console.log("\na file whose plugin was opened again, after its bridge has ended:");
+  {
+    const back = (o: { fileKey?: string; on?: number } = {}): FakePlugin => {
+      const p = fakePlugin(at(o.on ?? 8787), { token: TOKEN, hello: { instanceId: "i-again", file: "Alpha", pluginVersion: BRIDGE_VERSION, ...(o.fileKey ? { fileKey: o.fileKey } : {}) }, on: { write: () => { landed.push("Alpha again"); return wrote; } } });
+      plugins.push(p);
+      return p;
+    };
+    await start();
+    const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8787, { settleMs: 0 });
+    await a.h.upstream(); await shared(a);
+    const alpha = file(8787, "Alpha");
+    await alpha.opened;
+    const id = await idOf(b, "Alpha");
+    a.h.release(); alpha.stop();
+    await b.h.upstream();
+    await back().opened;
+    check("the only open file is used without a name, and by its name", await write(b) === "" && await write(b, "Alpha") === "" && landed.join() === "Alpha again,Alpha again");
+    check("…nothing is said to be missing", (await b.route.listing()).sure);
+    check("…and the id of the old window still names only that window", /has ended/.test(await write(b, id)) && landed.length === 2);
+
+    const row = (connId: string, file: string | null, instanceId: string | null, connectedAt: number, fileKey: string | null = null) => clientRow({ connId, file, instanceId, connectedAt, uptimeMs: 1000 - Math.min(connectedAt, 1000), fileKey });
+    /** A bridge with `rows`, seen last at 1000, has ended. */
+    const lost = (...rows: Array<ReturnType<typeof row>>) => { const m = bridgeMemory(fakeClock()); m.saw(8788, "1", 1, rows); m.ended(8788); return m; };
+    const one = row("c1", "Beta", "i-1", 10), again = row("c9", "Beta", "i-9", 2000);
+    check("one lost and one newer window with that name: it is back", lost(one).missing([again]).length === 0);
+    check("two lost files with that name, one newer window: both stay missing", lost(one, row("c2", "Beta", "i-2", 20)).missing([again]).length === 2);
+    check("one lost, two newer windows with that name: it stays missing", lost(one).missing([again, row("c8", "Beta", "i-8", 2100)]).length === 1);
+    check("a window that was open beside it is not it", lost(one).missing([row("c3", "Beta", "i-3", 500)]).length === 1);
+    check("a name that only looks alike is not it", lost(one).missing([row("c9", "beta", "i-9", 2000)]).length === 1);
+    check("a file key that differs, or that only one has, is not it", lost(row("c1", "Beta", "i-1", 10, "K1")).missing([row("c9", "Beta", "i-9", 2000, "K2")]).length === 1 && lost(one).missing([row("c9", "Beta", "i-9", 2000, "K2")]).length === 1);
+    check("nor is a window on a bridge that is not used", lost(one).missing([], [again]).length === 1 && lost(one).missing([], [row("c9", "Beta", "i-1", 2000)]).length === 0);
+    {
+      // Both were open; one is only on a new connection.
+      const m = bridgeMemory(fakeClock());
+      m.saw(8787, "1", 1, [row("c3", "Beta", "i-3", 500)]);
+      m.saw(8788, "1", 1, [one]);
+      m.ended(8787); m.ended(8788);
+      check("a window seen before, on a new connection, is itself and no other", m.missing([row("c9", "Beta", "i-3", 2000)]).map((l) => l.row?.instanceId).join() === "i-1");
+    }
+    {
+      const m = bridgeMemory(fakeClock());
+      m.saw(8787, "1", 1, [row("c3", "Beta", "i-3", 500)]);
+      m.saw(8788, "1", 1, [one]);
+      m.ended(8788);
+      const first = m.missing([again]).length;
+      m.ended(8787);
+      check("one newer window stands for one lost file, not for the next one too", first === 0 && m.missing([again]).map((l) => l.row?.instanceId).join() === "i-3");
+    }
+    {
+      const m = lost(one);
+      m.saw(8788, "2", 1, [again]);
+      m.ended(8788);
+      check("opened again and lost again before anyone asked: one file, not two", m.missing([]).length === 1 && m.missing([row("c10", "Beta", "i-10", 5000)]).length === 0);
+    }
+    const nameless = row("c2", null, null, 990);
+    check("a window lost before it said its file: missing until a newer window has said its own", lost(nameless).missing([]).length === 1 && lost(nameless).missing([row("c9", null, null, 2000)]).length === 1 && lost(nameless).missing([again]).length === 0);
+    check("…not when the file beside it comes back", lost(one, nameless).missing([row("c9", "Beta", "i-1", 2000)]).length === 1);
+    check("…and one newer window does not stand for two of them, or for one and a named file", lost(nameless, row("c3", null, null, 991)).missing([again]).length === 1 && lost(nameless, one).missing([again]).length === 1);
+
+    // Two windows on files of one name, both open.
+    await start();
+    const c = proc("session", 8787, { settleMs: 0 }), d = proc("session", 8788, { settleMs: 0 });
+    await c.h.upstream(); await d.h.upstream(); await shared(d);
+    await back().opened;
+    const gone = file(8788, "Alpha");
+    await gone.opened;
+    await files(c);
+    d.h.release(); gone.stop();
+    const err = await write(c, "Alpha");
+    check("a second file with the same name is still in doubt, and the message says so", landed.length === 0 && /not certain/.test(err) && /same name/.test(err) && /connId/.test(err) && await write(c, await idOf(c, "Alpha")) === "" && landed.join() === "Alpha again");
+  }
+  {
+    await start();
+    const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8787, { settleMs: 0 });
+    await a.h.upstream(); await shared(a);
+    const w = fakePlugin(at(8787), { token: TOKEN, hello: false });
+    plugins.push(w);
+    await w.opened;
+    const seen = await b.route.listClients();
+    a.h.release(); w.stop();
+    await b.h.upstream();
+    await file(8787, "Alpha").opened;
+    check("a window lost before it said its file does not block the one that says it next", seen.length === 1 && await write(b) === "" && landed.join() === "Alpha");
+  }
+
   console.log("\na bridge that does not answer:");
   {
     await start();
@@ -227,9 +312,12 @@ void (async () => {
     check("a session with another token sees no file of the other port's bridge, and is told of that bridge", mine.clients.length === 0 && mine.notes.some((n) => /port 8787.*different bridge token/.test(n) && !/Alpha/.test(n)));
     check("…and reaches none, by name or by id", /not connected|no connected/.test(await write(other, "Alpha")) && /no connected/.test(await write(other, await idOf(a, "Alpha"))) && landed.length === 0);
     await open(8788, "Beta", { token: "another-token", on: { write: () => { landed.push("Beta"); return wrote; } } }).opened;
-    const err = await write(other);
-    check("a request that names no file is refused while that bridge has one", landed.length === 0 && /not certain/.test(err) && /different bridge token/.test(err) && /same token/.test(err));
-    check("its own file is reached by name", await write(other, "Beta") === "" && landed.join() === "Beta");
+    check("a request that names no file goes to its own file: no window can be on both", await write(other) === "" && landed.join() === "Beta");
+    check("…from the other session too", await write(a) === "" && landed.join() === "Beta,Alpha");
+    check("its own file is reached by name", await write(other, "Beta") === "" && landed.join() === "Beta,Alpha,Beta");
+    const both = await other.route.listing();
+    check("the listing still names that bridge, as something that leaves no doubt", both.sure && both.notes.some((n) => /port 8787.*different bridge token/.test(n)));
+    check("…and so does the refusal of a file that is not here", /no connected Figma file matches 'Alpha'[\s\S]*different bridge token/.test(await write(other, "Alpha")));
 
     const right = daemonSide(settingsAt(8787), true);
     check("a bridge proves its token to one that has it, and to nobody else", await right.sameToken(TOKEN) === true && await right.sameToken("another-token") === false);
@@ -241,6 +329,9 @@ void (async () => {
     // doctor's look, on a port of its own.
     const seen = await bridgeObserver({ ...settingsAt(await freePort()), peers: [8787, 8788] }).holder();
     check("dtwin doctor sees the files of the bridge with its token, and names the other bridge", "via" in seen && seen.via === "daemon" && (seen.status.clients ?? []).map((c) => c.file).join() === "Alpha" && (seen.beside ?? []).some((n) => /port 8788/.test(n)));
+
+    other.h.release();
+    check("once that bridge has ended, its files are not missed", await write(a) === "" && landed.join() === "Beta,Alpha,Beta,Alpha" && (await a.route.listing()).sure);
   }
   {
     await start();

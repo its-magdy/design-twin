@@ -9,8 +9,9 @@
 //
 // THE RULE: a request goes to the file it was meant for, or it is refused with what to do about it. So the files seen now
 // are only half of the answer; the other half is what is known to be missing from them (Doubt):
-//   - a bridge that is there but does not answer, uses another token, or is too old to show that it has the same one
-//     (Hidden, from the holder's look at the other ports);
+//   - a bridge that is there but does not answer, or is too old to show that it has the same token (Hidden, from the
+//     holder's look at the other ports). One that is known to use another token is named and leaves no doubt: a plugin
+//     window can log in only to the bridge with its own token, so no file of this one can be there;
 //   - the files of a bridge that has ended, until they are back (bridge-memory.ts).
 // While one of those may be the file a request means — any of them, for a request that names none — nothing is sent. A
 // connection id or a fileKey that is here names one file whatever else is missing, and is served at once.
@@ -96,7 +97,7 @@ export function acrossBridges({ primary, port, around, memory, clock = systemClo
     return { seen, rows: seen.flatMap((s) => s.view.clients), hidden: [...hidden, ...next] };
   }
   // The files that have not come back, with every file that is known to be open somewhere left out.
-  const missingNow = (l: Look) => memory.missing([...l.rows, ...l.hidden.flatMap((h) => h.rows ?? [])]);
+  const missingNow = (l: Look) => memory.missing(l.rows, l.hidden.flatMap((h) => h.rows ?? []));
   // Could `row` be the file `target` means? One that has not said its name could be any.
   const couldBe = (row: ClientRow | null, target: string): boolean => target === "" || !row?.file || matchTarget([row], target).length > 0;
   const naming = (rows: ClientRow[]): boolean => rows.some((r) => !r.identified && r.uptimeMs < IDENTIFY_GRACE_MS);
@@ -148,26 +149,29 @@ export function acrossBridges({ primary, port, around, memory, clock = systemClo
     }, signal);
   }
 
-  // Everything missing that could be the file `t` means, in words. `t` "" is any file.
-  function doubts(l: Look, t: string): string[] {
+  // Everything missing that could be the file `t` means, in words. `t` "" is any file. `all`: with the files behind another
+  // token, which are never the one meant but may be the one looked for.
+  function doubts(l: Look, t: string, all = false): string[] {
     const here = (row: ClientRow): boolean => l.rows.some((r) => sameFile(r, row));
-    const hidden = l.hidden.filter((h) => (h.rows ? h.rows.some((r) => !here(r) && couldBe(r, t)) : true));
+    const hidden = l.hidden.filter((h) => (all || h.why !== "token") && (h.rows ? h.rows.some((r) => !here(r) && couldBe(r, t)) : true));
     return [...hidden.map((h) => hiddenNote(h, !serving)), ...missingNotes(l, t)];
   }
   function missingNotes(l: Look, t: string): string[] {
     const missing = missingNow(l).filter(({ row }) => couldBe(row, t));
     if (!missing.length) return [];
     const files = missing.map(({ row }) => row).filter((r) => r !== null), all = !serving && files.length === missing.length;
-    return [`${all ? listed(files) : "A Figma file"} was open on a dtwin bridge that has ended (port ${[...new Set(missing.map((m) => m.port))].join(", ")}) and has not connected again. ` +
+    const twin = files.some((f) => l.rows.some((r) => !!r.file && r.file === f.file));
+    return [`${all ? listed(files) : "A Figma file"} was open on a dtwin bridge that has ended (port ${[...new Set(missing.map((m) => m.port))].join(", ")}) and has not connected again. ${twin ? "The one with the same name that is listed may be another file. " : ""}` +
           `A plugin window behind another tab can take up to ${Math.ceil(LOST_FILE_MS / 60_000) - 1} minutes to; bring it to the front, or, if it is closed, wait that long.`];
   }
 
   const withNotes = (e: Error, notes: readonly string[]): Error => (notes.length ? new Error([e.message, ...notes].join("\n")) : e);
-  const unsure = (l: Look, notes: readonly string[]): Error => {
+  const unsure = (l: Look, t: string, notes: readonly string[]): Error => {
     if (!serving) memory.shown(l.rows);
     const here = l.rows.map((e) => `  ${e.connId}  ${JSON.stringify(e.file || "(unidentified)")}${e.fileKey ? "  fileKey " + e.fileKey : ""}`).join("\n");
     return new Error(`it is not certain which Figma file this is for, so nothing was sent. Connected here:\n${here}\nBut another file may be meant:\n${notes.map((n) => "  " + n).join("\n")}\n` +
-      `To use a file that is listed here, say which one: ${pickClient}. A connId or fileKey is never in doubt.`);
+      (t === "" ? `To use a file that is listed here, say which one: ${pickClient}. A connId or fileKey is never in doubt.`
+        : `The name ${JSON.stringify(t)} may mean either. To use a file that is listed here, give its connId or fileKey: those are never in doubt.`));
   };
 
   // The one row `t` means, or the refusal.
@@ -181,13 +185,13 @@ export function acrossBridges({ primary, port, around, memory, clock = systemClo
       if (!serving) memory.shown(rows);
       const now = rows.length ? `Connected now:\n${rows.map((e) => `  ${e.connId}  ${JSON.stringify(e.file || "(unidentified)")}`).join("\n")}\n` : "Nothing is connected now. ";
       throw withNotes(new Error(`no connected Figma file matches '${t}'${was && !serving ? `: that connection, to ${JSON.stringify(was.file || "(unidentified)")}, has ended` : ""}, so nothing was sent. ` +
-        `An id lasts as long as its connection. ${now}${sentence("list the files again (`dtwin list clients`, figma_list_clients) and use an id from there, or the file name")}`), doubts(l, ""));
+        `An id lasts as long as its connection. ${now}${sentence("list the files again (`dtwin list clients`, figma_list_clients) and use an id from there, or the file name")}`), doubts(l, "", true));
     }
     const p = presence(rows, t);
     if (p.kind === "ambiguous" && !serving) memory.shown(rows);
     const notes = doubts(l, t);
-    if (p.kind !== "one") throw withNotes(refusal(rows, t), notes);
-    if (notes.length) throw unsure(l, notes);
+    if (p.kind !== "one") throw withNotes(refusal(rows, t), doubts(l, t, true));
+    if (notes.length) throw unsure(l, t, notes);
     return p.row;
   }
 
@@ -198,7 +202,7 @@ export function acrossBridges({ primary, port, around, memory, clock = systemClo
       const back = (l: Look): number => Math.max(0, ...missingNow(l).filter(({ row }) => couldBe(row, t)).map(({ at }) => at + SETTLE_MS - clock.now()));
       const l = await until((n) => exact(t, n.rows) !== null || back(n) <= 0, () => Infinity, o.signal);
       const notes = exact(t, l.rows) ? [] : missingNotes(l, t);
-      if (notes.length) throw unsure(l, notes);
+      if (notes.length) throw unsure(l, t, notes);
     }
     return primary.request(cmd, args, o);
   }
@@ -242,7 +246,7 @@ export function acrossBridges({ primary, port, around, memory, clock = systemClo
       if (primary.kind !== "own") return primary.awaitClient(target, waitMs);
       const l = await awaited(target ?? "", waitMs);
       const own = await primary.awaitClient(target, 0);
-      return { everConnected: l.rows.length > 0 || (own?.everConnected ?? false), notes: doubts(l, "") };
+      return { everConnected: l.rows.length > 0 || (own?.everConnected ?? false), notes: doubts(l, "", true) };
     },
     listing,
     listClients: async () => (await listing()).clients,

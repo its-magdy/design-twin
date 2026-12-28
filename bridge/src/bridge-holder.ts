@@ -372,9 +372,10 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     }
     silent.delete(port);
     const view = statusView(status);
-    memory.saw(port, runOf(view), view.pid ?? null, view.clients);
     // The settings' own port is shared by everybody who names it, as it always was; the others by the same token only.
     const same = port === settings.port || await sameTokenAt(d, port, view.run);
+    // The files behind another token never were within reach, so they are not missed when that bridge ends.
+    memory.saw(port, runOf(view), view.pid ?? null, same === false ? [] : view.clients);
     if (same !== true) return { port, pid: view.pid ?? null, why: same === false ? "token" : view.run === undefined ? "older" : "silent", rows: view.clients };
     return { port, up: peerUpstream(d, port), view };
   }
