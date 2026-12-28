@@ -214,18 +214,22 @@ const sameFont = (a: Omit<BindTextStyle, "ref" | "name">, b: Omit<BindTextStyle,
 
 /** The fields of a run's font a text style's text cannot differ in (tree-spec.ts: over a style they set nothing). */
 const RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"] as const;
-/** White space with a spacing of its own and nothing else: word spacing, or the room a line that fills its box needs. */
-const SPACED = (r: TreeRun): boolean => r.textStyle === undefined && r.font !== undefined && r.font.letterSpacing !== undefined && Object.keys(r.font).length === 1 && /^\s+$/.test(r.text);
+/** Characters with a spacing or a line height of their own and nothing else: word spacing, the room beside a word, what a line that fills its box needs, or the
+ *  height a line has from a word of another font. (A run's font says its case and decoration whole: the text's own again.) */
+const SPACED = (r: TreeRun, font: TreeFont): boolean => r.textStyle === undefined && r.font !== undefined && (r.font.letterSpacing !== undefined || r.font.lineHeight !== undefined) &&
+  Object.entries(r.font).every(([k, v]) => k === "letterSpacing" || k === "lineHeight" || (k === "case" && v === font.case) || (k === "decoration" && v === (font.decoration ?? "none")));
 /** Whether the runs of a text in `font` keep their look once it has a text style equal to `font`: none is in another family,
  *  size, line height, spacing or case. (A run's font says its spacing and case whole: left out, they are the default.) */
 function runsFit(runs: readonly TreeRun[], font: TreeFont, spaced = false): boolean {
   const base = textFont({ ...font });
   // (a paragraph's indent is a style's too: set over one, it takes the paragraph out of it)
   if (runs.some((r) => r.paragraphIndent)) return false;
+  // (letters all spaced otherwise than the style's are in no text of it)
+  if (spaced && !runs.some((r) => r.text.trim() !== "" && !SPACED(r, font))) return false;
   return runs.every((r) => {
     if (!r.font || r.textStyle !== undefined) return true;
-    // (`spaced`: white space may differ in its spacing, which then is all of it that is not the style's)
-    if (spaced && SPACED(r)) return true;
+    // (`spaced`: some may differ in their spacing, which then are all of it that is not the style's)
+    if (spaced && SPACED(r, font)) return true;
     const own: Record<string, unknown> = { ...font, ...r.font };
     if (r.font.letterSpacing === undefined) delete own.letterSpacing;
     if (r.font.case === undefined) delete own.case;
@@ -350,8 +354,8 @@ export function bindSpec(spec: TreeNodeSpec, table: BindTable): { spec: TreeNode
           const hits = table.textStyles.filter((s) => sameFont(s, want));
           const one = hits[0];
           if (hits.length === 1 && one && n.runs && !runsFit(n.runs, font || {}) && runsFit(n.runs, font || {}, true)) {
-            // the words have the style, each run its own; the spaces between them that are wider or narrower keep their spacing
-            for (const r of n.runs) if (!SPACED(r) && r.textStyle === undefined) {
+            // the words have the style, each run its own; what is only spaced otherwise keeps its spacing
+            for (const r of n.runs) if (!SPACED(r, font || {}) && r.textStyle === undefined) {
               r.textStyle = one.ref;
               if (r.font) { for (const k of RUN_FIELDS) delete r.font[k]; if (!Object.keys(r.font).length) delete r.font; }
             }

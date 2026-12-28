@@ -13608,13 +13608,17 @@
   var near3 = (a, b) => Math.abs(a - b) < NUMBER_TOLERANCE;
   var sameFont = (a, b) => a.family === b.family && a.style === b.style && near3(a.size, b.size) && (a.lineHeight === null ? b.lineHeight === null : b.lineHeight !== null && near3(a.lineHeight, b.lineHeight)) && near3(a.letterSpacing, b.letterSpacing) && a.textCase === b.textCase && a.decoration === b.decoration;
   var RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"];
-  var SPACED = (r) => r.textStyle === void 0 && r.font !== void 0 && r.font.letterSpacing !== void 0 && Object.keys(r.font).length === 1 && /^\s+$/.test(r.text);
+  var SPACED = (r, font) => r.textStyle === void 0 && r.font !== void 0 && (r.font.letterSpacing !== void 0 || r.font.lineHeight !== void 0) && Object.entries(r.font).every(([k, v]) => {
+    var _a;
+    return k === "letterSpacing" || k === "lineHeight" || k === "case" && v === font.case || k === "decoration" && v === ((_a = font.decoration) != null ? _a : "none");
+  });
   function runsFit(runs, font, spaced = false) {
     const base2 = textFont({ ...font });
     if (runs.some((r) => r.paragraphIndent)) return false;
+    if (spaced && !runs.some((r) => r.text.trim() !== "" && !SPACED(r, font))) return false;
     return runs.every((r) => {
       if (!r.font || r.textStyle !== void 0) return true;
-      if (spaced && SPACED(r)) return true;
+      if (spaced && SPACED(r, font)) return true;
       const own4 = { ...font, ...r.font };
       if (r.font.letterSpacing === void 0) delete own4.letterSpacing;
       if (r.font.case === void 0) delete own4.case;
@@ -13720,7 +13724,7 @@
             const hits = table.textStyles.filter((s) => sameFont(s, want));
             const one = hits[0];
             if (hits.length === 1 && one && n.runs && !runsFit(n.runs, font || {}) && runsFit(n.runs, font || {}, true)) {
-              for (const r of n.runs) if (!SPACED(r) && r.textStyle === void 0) {
+              for (const r of n.runs) if (!SPACED(r, font || {}) && r.textStyle === void 0) {
                 r.textStyle = one.ref;
                 if (r.font) {
                   for (const k of RUN_FIELDS) delete r.font[k];
