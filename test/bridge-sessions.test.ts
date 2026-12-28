@@ -85,7 +85,8 @@ function open(port: number, file: string, o: { on?: Handlers; token?: string; re
   return p;
 }
 const errOf = async (p: Promise<unknown>): Promise<string> => { try { await p; return ""; } catch (e) { return e instanceof Error ? e.message : String(e); } };
-const fileOf = async (p: Proc, target?: string): Promise<string | null> => (await p.route.request("ping", {}, target === undefined ? {} : { target })).reply.file;
+/** The file that answers a ping, or the error: a check then fails by name instead of ending the suite. */
+const fileOf = (p: Proc, target?: string): Promise<string | null> => p.route.request("ping", {}, target === undefined ? {} : { target }).then((r) => r.reply.file, (e: unknown) => String(e));
 const files = async (p: Proc): Promise<string> => (await p.route.listClients()).map((r) => r.file).sort().join(",");
 const until = async (fn: () => boolean, ms = 5000): Promise<boolean> => { for (const t0 = performance.now(); performance.now() - t0 < ms; await sleep(10)) if (fn()) return true; return fn(); };
 
@@ -121,9 +122,10 @@ void (async () => {
     await c.h.upstream();
     const s = proc("serve");
     const up = s.h.upstream();
+    up.catch(() => { /* checked below */ });
     check("one-shot, then serve: serve waits for the command", await until(() => s.logs.some((l) => /another dtwin command .* starting when it is done/.test(l))) && s.h.held().kind === "none");
     c.h.release();
-    check("…and starts when it has ended", (await up).kind === "own");
+    check("…and starts when it has ended", await up.then((u) => u.kind === "own", () => false));
   }
 
   console.log("\na port held by another program:");
@@ -137,8 +139,12 @@ void (async () => {
     }
     const b = proc("session", 8788);
     await b.h.upstream();
+    await until(() => { const h = b.h.held(); return h.kind === "own" && h.sock !== null; });
+    const early = proc("one-shot");
+    const kind = await early.h.upstream().then((u) => u.kind, (e: unknown) => String(e));
+    check(`…but with a bridge up on another port a command uses that one, before any file is on it (got ${kind})`, kind === "daemon");
     await open(8788, "Beta").opened;
-    check("…but a command still works when a bridge is up on another port", await fileOf(proc("one-shot")) === "Beta" && await fileOf(proc("session")) === "Beta");
+    check("…and every command and session works through it", await fileOf(proc("one-shot")) === "Beta" && await fileOf(proc("session")) === "Beta");
   }
   {
     await fresh();
@@ -254,11 +260,11 @@ void (async () => {
     await until(() => { const h = a.h.held(); return h.kind === "own" && h.sock !== null; });
     let hang = true;
     const p = open(8787, "Alpha", { redialMs: 50, on: { ping: () => (hang ? HANG : { pong: true, page: "Home", file: "Alpha" }) } });
-    const asked = b.route.request("ping", {});
+    const asked = fileOf(b);
     check("(a second session reads through a command's bridge)", await until(() => p.commands("ping").length === 1));
     hang = false;
     a.h.release();
-    check("the command ends: the other session's read is asked again, and answered", (await asked).reply.file === "Alpha" && b.h.held().kind === "own");
+    check("the command ends: the other session's read is asked again, and answered", await asked === "Alpha" && b.h.held().kind === "own");
   }
   const wrote = malformed<WriteReply>({ applied: 1 });
   {
@@ -291,7 +297,7 @@ void (async () => {
     const asked = errOf(b.route.request("write", malformed({ ops: [] })));
     await until(() => p.commands("write").length === 1);
     a.h.release();
-    const err = await asked;
+    const err = await Promise.race([asked, sleep(5000).then(() => "no answer")]);
     check("a change whose bridge is lost is never sent twice, and the error says to look first", /look at the file before you send it again/.test(err) && p.commands("write").length === 1);
   }
 
