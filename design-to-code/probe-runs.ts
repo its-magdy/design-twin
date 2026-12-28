@@ -7,6 +7,7 @@
 // found the runs for the capture (probe-capture.ts walkCapture) finds them again here: the characters, the box of their
 // Range and the style of each part, as the page draws them now. Never looked for by their words.
 import { normText } from "./probe-match.ts";
+import { spacedParts, spacesOf } from "./text-spacing.ts";
 import type { WalkEl, WalkOutput, WalkRun } from "./probe-capture.ts";
 import type { PageDocument, PageWindow } from "./page-dom.ts";
 import type { MeasuredNode, TextPart, WalkCount } from "./types.ts";
@@ -37,6 +38,13 @@ export function runsByPath(root: WalkEl | null): Map<string, WalkRun[]> {
 export function mixedTops(root: WalkEl | null): Map<string, number> {
   const out = new Map<string, number>();
   const walk = (e: WalkEl): void => { if (e.text?.styles?.box) out.set(e.path, e.text.styles.box.y); for (const c of e.children) if (c.kind === "el") walk(c); };
+  if (root) walk(root);
+  return out;
+}
+/** The texts of the walk that are an element's whole, by its path. */
+export function textsByPath(root: WalkEl | null): Map<string, NonNullable<WalkEl["text"]>> {
+  const out = new Map<string, NonNullable<WalkEl["text"]>>();
+  const walk = (e: WalkEl): void => { if (e.text) out.set(e.path, e.text); for (const c of e.children) if (c.kind === "el") walk(c); };
   if (root) walk(root);
   return out;
 }
@@ -75,20 +83,49 @@ export function sideBearings(letters: EdgeLetter[]): Array<{ start: number; end:
 /** A text-transform as Figma's text case. */
 export const caseOf = (transform: string): string => ({ uppercase: "upper", lowercase: "lower", capitalize: "title" })[transform] ?? "";
 
+type Part = TextPart & { path?: string };
+/** What of a text partsOf reads. */
+type Styled = Pick<WalkRun, "text" | "lines"> & Partial<Pick<WalkRun, "styles" | "space" | "marker" | "own">>;
+/** The spaces between a text's words, and its first line's indent, as the page draws them. */
+export function spacingOf(run: Styled, own: Part): Pick<NonNullable<MeasuredNode["styles"]>, "spaces" | "indent"> {
+  return { spaces: spacesOf(cutParts(run, own)), indent: { px: run.space?.indent ?? 0, ...(run.lines <= 1 ? { oneLine: true as const } : {}) } };
+}
+/** A row measured on an element that is one text, where the page draws some of it in a way its own elements do not say: a first
+ *  letter or line by a rule, room between its words. The walk's parts are what the capture wrote. */
+export function asDrawnText(node: MeasuredNode, text: NonNullable<WalkEl["text"]>, path: string): void {
+  const s = node.styles, own = s?.parts?.find((p) => p.path === path) ?? s?.parts?.[0];
+  if (!s || !own) return;
+  const words = text.styles ? text.styles.parts.map((p) => p.text).join("") : text.drawn ?? (typeof s.text === "string" ? s.text : s.parts?.map((p) => p.text).join("") ?? ""), run: Styled = { ...text, text: words };
+  Object.assign(s, spacingOf(run, own));
+  if (!text.styles?.fonts.some((f) => f.rule || f.wordSpacing) && !text.space?.gaps && !text.space?.words) return;
+  s.parts = partsOf(run, own);
+  const first = s.parts[0], um = node.unmeasured ?? {};
+  if (!first) return;
+  const lead = { color: first.color, fontSize: first.size, fontWeight: first.weight, fontFamily: first.family, lineHeight: first.lineHeight, letterSpacing: first.letterSpacing };
+  for (const [k, v] of Object.entries(lead)) if (v !== undefined && v !== null) { Object.assign(s, { [k]: v }); delete um[k]; }
+  if (first.case !== undefined) s.textTransform = ({ upper: "uppercase", lower: "lowercase", title: "capitalize" } as Record<string, string>)[first.case] ?? "none";
+}
+
 /** A run's characters by style. `own`: the style of the element it is a run of (its row's one part, measured with
  *  MeasureItem.element). */
-export function partsOf(run: WalkRun, own: TextPart & { path?: string }): Array<TextPart & { path?: string }> {
+export function partsOf(run: Styled, own: Part): Part[] {
   if (run.marker) return [{ ...own, text: run.text, color: run.marker.color || own.color || null, decoration: "", case: "" }];
-  const st = run.styles;
-  if (!st) return [{ ...own, text: run.text }];
-  return st.parts.filter((p) => p.text.trim() !== "").map((p) => {
-    const f = p.font === undefined ? undefined : st.fonts[p.font];
-    if (!f) return { ...own, text: p.text };
+  return cutParts(run, own).filter((p) => p.text.trim() !== "");
+}
+/** …its white space too, each with the room after it as letter spacing, as the capture writes it. */
+function cutParts(run: Styled, element: Part): Part[] {
+  // (its font is asked of the element whose own characters these are: a block beside them has the text's element for its own)
+  const mine = run.styles ? run.styles.own[0] : run.own?.[0], own: Part = mine === undefined ? element : { ...element, path: mine };
+  const st = run.styles, ruled = st?.fonts.some((f) => f.rule) ? { ruled: true as const } : {};
+  const all = (st?.parts ?? [{ text: run.text }]).map((p: { text: string; font?: number }): Part & { wordSpacing?: number } => {
+    const f = p.font === undefined ? undefined : st?.fonts[p.font];
+    if (!f) return { ...own, ...ruled, text: p.text, wordSpacing: run.space?.words ?? 0 };
     // (a floating first letter is styled by a rule, no element: `paths` is empty. In its element's font it is drawn as that is;
     // in one of its own, by the font it asks for, as the capture writes it)
-    const at = f.paths[0] ?? (f.face ? undefined : own.path);
-    return { text: p.text, color: f.color, size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, letterSpacing: f.letterSpacing, ...(f.lineHeight !== null ? { lineHeight: f.lineHeight } : {}), case: caseOf(f.transform), ...(at !== undefined ? { path: at } : {}) };
+    const at = f.paths[0] ?? (f.face && !(f.rule && f.family === own.family) ? undefined : own.path);
+    return { wordSpacing: f.wordSpacing ?? 0, ...ruled, text: p.text, color: f.color, size: f.size, weight: f.weight, italic: /italic|oblique/.test(f.style), decoration: f.decoration, family: f.family, letterSpacing: f.letterSpacing, ...(f.lineHeight !== null ? { lineHeight: f.lineHeight } : {}), case: caseOf(f.transform), ...(at !== undefined ? { path: at } : {}) };
   });
+  return spacedParts(all.map((p) => ({ text: p.text, font: p })), run.space, own).map(({ text, font }) => { const { wordSpacing: _w, ...p } = { wordSpacing: 0, ...(font ?? own) }; return { ...p, text }; });
 }
 
 /** The letters a run's box starts and ends with, each in the font it is drawn in. */
@@ -123,6 +160,8 @@ export function asRun(node: MeasuredNode, run: WalkRun, parts: Array<TextPart & 
   const f = run.styles?.parts.find((p) => p.text.trim() !== "")?.font, font = f === undefined ? undefined : run.styles?.fonts[f];
   if (font) { set("lineHeight", font.lineHeight); set("letterSpacing", font.letterSpacing); if (font.transform) s.textTransform = font.transform; }
   if (run.marker) s.textTransform = "none";
+  // (with the room after them, as the capture writes it)
+  if (run.space && first) set("letterSpacing", first.letterSpacing);
   s.parts = parts;
   if (Object.keys(um).length) node.unmeasured = um;
   else delete node.unmeasured;

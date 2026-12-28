@@ -5428,7 +5428,7 @@ var FONT_RULES = {
   openType: NOT_YET,
   openTypeOff: NOT_YET,
   paragraphSpacing: NOT_YET,
-  paragraphIndent: NOT_YET,
+  paragraphIndent: refuse("give it on the paragraph's runs (`runs[].paragraphIndent`)"),
   listSpacing: NOT_YET,
   leadingTrim: NOT_YET,
   textWrap: NOT_YET,
@@ -5478,7 +5478,7 @@ var RUN_RULES = {
   },
   textWrap: NOT_YET,
   paragraphSpacing: NOT_YET,
-  paragraphIndent: NOT_YET,
+  paragraphIndent: nonNeg,
   // The read writes it on a styled run: what differs from the style, which the run's own font says. Accepted, sets nothing.
   textStyleOverrides: (v) => Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the run's font, and sets nothing)"
 };
@@ -6290,6 +6290,26 @@ function firstColour(n) {
   return (first ? first.font : n.font)?.color;
 }
 
+// design-to-code/text-spacing.ts
+var r22 = (n) => Math.round(n * 100) / 100;
+function spacesOf(parts) {
+  const out = [];
+  let sum = 0, n = 0, broken = false, any = false;
+  for (const p of parts) for (const ch of p.text.split("")) {
+    if (/\s/.test(ch)) {
+      sum += p.letterSpacing ?? 0;
+      n++;
+      broken ||= ch === "\n";
+      continue;
+    }
+    if (any && n) out.push(broken ? null : r22(sum / n));
+    any = true;
+    sum = n = 0;
+    broken = false;
+  }
+  return out;
+}
+
 // design-to-code/verify-expect.ts
 function paintsShown(fills) {
   const shown = fills.filter((p) => !!p && p.visible !== false);
@@ -6527,6 +6547,9 @@ function expectParts({ n, spec }) {
   if (n.type !== "TEXT" || typeof n.text !== "string") return;
   const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ text: n.text, ...ifDefined("font", n.font) }];
   const drawn = drawnRuns(n);
+  spec.spaces = spacesOf(runs.map((r) => ({ text: r.text ?? "", ...ifDefined("letterSpacing", spacingPx(r.font ?? {})) })));
+  const indent2 = n.font?.paragraphIndent ?? runs[0]?.paragraphIndent;
+  if (indent2) spec.indent = indent2;
   spec.parts = runs.flatMap((r) => {
     if (typeof r?.text !== "string" || !r.text.trim()) return [];
     const f = r.font ?? {}, w = fontWeightOf(f), paint = drawn.find((d) => d.text === r.text && d.font === r.font);
@@ -8652,7 +8675,7 @@ var COMPARE = {
     }
     const over = axis ? spec.nominalOverflow?.[axis] : void 0;
     const overNote = over ? `the design's content overflows its fixed box; ${s.spec}:${over.nominal} with visible overflow reproduces it (the design shows ${over.content}px)` : void 0;
-    const inside2 = s.spec === "width" && n.isText ? n.tb?.room : void 0, roomNote = num(inside2) ? `the page gives words inside this text ${inside2}px of padding, border or margin of their own, which a text in Figma cannot have` : void 0;
+    const inside2 = s.spec === "width" && n.isText ? n.tb?.room : void 0, roomNote = num(inside2) ? `the page gives words inside this text ${inside2}px of padding, border or margin of their own, which a text in Figma has only as spacing of the letters beside them` : void 0;
     const oneStep = p.colour === true && oneStepColour(bad.want, bad.got);
     cx.push(spec, s.label, oneStep ? "low" : p.high ? "high" : "medium", bad, {
       ...ifDefined("unit", p.unit),
@@ -8902,7 +8925,26 @@ function compareParts(cx, n, want, sameWords) {
     if (!signs) one("italic", w.italic === true, h.italic === true, w.italic === true === (h.italic === true), "medium");
     one("text decoration", w.decoration ?? "", h.decoration ?? "", (w.decoration ?? "") === (h.decoration ?? ""), "medium");
   });
+  compareSpaces(cx, n);
 }
+function compareSpaces(cx, n) {
+  const { spec, got } = n, want = spec.spaces, have = got.spaces, words = String(spec.text ?? "").trim().split(/\s+/);
+  if (want && Array.isArray(have) && want.length === have.length) {
+    let told = 0;
+    want.forEach((w, i) => {
+      const h = have[i];
+      if (w === null || !num(h)) return;
+      cx.fieldsChecked++;
+      const off = Math.abs(w - h);
+      if (off > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off) }, { unit: "px", note: "px more than the font's own space", ...matchedByOf(n) });
+    });
+  }
+  const indent2 = got.indent, by = spec.indent ?? 0;
+  if (!indent2 || indent2.oneLine && by === 0) return;
+  cx.fieldsChecked++;
+  if (Math.abs(by - indent2.px) > TOLERANCE.position) cx.push(spec, "first line's indent", "medium", { want: by, got: indent2.px, delta: r2(Math.abs(by - indent2.px)) }, { unit: "px", ...matchedByOf(n) });
+}
+var SPACE_TOLERANCE = 0.3;
 function viewportOf(measured) {
   const ok2 = (w, h) => num(w) && num(h) && w > 0 && h > 0 ? { w, h } : null;
   const page = measured.page;

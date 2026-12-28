@@ -48,7 +48,8 @@ import { checkTree } from "../bridge/src/tree-check.ts";
 import { mapImagePaints } from "../bridge/src/image-spec.ts";
 import { formatHex } from "../bridge/src/hex-color.ts";
 import { parseCssColor } from "./color.ts";
-import type { WalkMedia } from "./probe-capture.ts";
+import type { WalkMedia, WalkSpace } from "./probe-capture.ts";
+import { spacedParts } from "./text-spacing.ts";
 
 // ---------------------------------------------------------------- what capture-page.ts hands over
 /** Page coordinates, px. */
@@ -62,6 +63,8 @@ export interface CapFont {
   /** px; null for `normal` (Figma's auto) */
   lineHeight: number | null;
   letterSpacing: number;
+  /** px more after each space of a run in it (a text's own: CapText.space) */
+  wordSpacing?: number;
   /** a CSS colour, rgb()/rgba() */
   color: string;
   textAlign: string;
@@ -93,6 +96,8 @@ export interface CapText {
   font: CapFont;
   /** its characters by font, in order, when inline children are styled otherwise (`font` absent: the text's own) */
   runs?: Array<{ text: string; font?: CapFont }>;
+  /** the room in it that is no character's */
+  space?: WalkSpace;
   /** where its lines start and how high they are, when a run's size makes one higher than the text's own */
   box?: { y: number; h: number };
   /** something of its inline children's styles is not in `runs` */
@@ -392,16 +397,34 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
   };
   /** A text's font and, when its characters are in several, its runs over it. The font is the text's own, or the first run's
    *  when the text's own draws no character: a font nothing shows must not be one the file needs. */
-  const fontsOf = (t: CapText, at: string): { font: TreeFont; runs?: TreeRun[] } => {
-    if (!t.runs || t.runs.length > MAX_TEXT_RUNS) return { font: fontOf(t.font, at) };
-    const inked = t.runs.filter((r) => r.text.trim() !== "");
+  const fontsOf = (t: CapText, at: string, indent = 0): { font: TreeFont; runs?: TreeRun[] } => {
+    const styled = t.runs && t.runs.length <= MAX_TEXT_RUNS ? t.runs : [{ text: t.text }];
+    // (what stands between two characters is spacing after the first; a text with too many words for that keeps its styles)
+    let parts = spacedParts(styled, t.space, t.font);
+    if (parts.length + (indent ? 1 : 0) > MAX_TEXT_RUNS) { approx("word-spacing", at); parts = spacedParts(styled, t.space?.gaps && styled.length + 2 * t.space.gaps.length < MAX_TEXT_RUNS ? { gaps: t.space.gaps } : undefined, { ...t.font, wordSpacing: 0 }, true); }
+    const out = runsOver(parts, t, at);
+    if (!indent) return out;
+    // the first paragraph's, up to its line break
+    let open = true;
+    const runs = (out.runs ?? [{ text: t.text }]).flatMap((r): TreeRun[] => {
+      if (!open) return [r];
+      const cut = r.text.indexOf("\n") + 1;
+      if (!cut) return [{ ...r, paragraphIndent: r2(indent) }];
+      open = false;
+      return [{ ...r, text: r.text.slice(0, cut), paragraphIndent: r2(indent) }, ...(cut < r.text.length ? [{ ...r, text: r.text.slice(cut) }] : [])];
+    });
+    return { font: out.font, runs };
+  };
+  const runsOver = (parts: NonNullable<CapText["runs"]>, t: CapText, at: string): { font: TreeFont; runs?: TreeRun[] } => {
+    if (parts.length < 2 && !parts.some((r) => r.font)) return { font: fontOf(t.font, at) };
+    const inked = parts.filter((r) => r.text.trim() !== "");
     const base = inked.every((r) => r.font) ? inked[0]?.font ?? t.font : t.font;
     // white space in the text's own font: that font's look, in the face of the one that is used
     const own = base === t.font ? t.font : { ...t.font, family: base.family, weight: base.weight, italic: base.italic };
     const font = fontOf(base, at);
     const runs: TreeRun[] = [];
     let before = "";
-    for (const r of t.runs) {
+    for (const r of parts) {
       const over = overFont(font, fontOf(r.font ?? own, at)), key = JSON.stringify(over), last = runs[runs.length - 1];
       if (last && key === before) last.text += r.text; else runs.push({ text: r.text, ...(over ? { font: over } : {}) });
       before = key;
@@ -431,7 +454,10 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     if (t.spread) approx("justified-line", at);
     if (t.unsure) approx("float-text", at);
     if (t.hyphen) approx("hyphen", at);
-    const n: TreeNodeSpec = { text: t.text, ...fontsOf(t, at) };
+    if (t.space?.lost) approx("inline-gap", at);
+    // one line that hugs stands where its first letter is; any other has its indent
+    const alone = t.lines <= 1 && t.text.indexOf("\n") < 0 && !inFlex && t.cut === undefined && !t.control, indent = t.control || (alone && alignOf(t.font) === "left" && !fill) ? 0 : t.space?.indent ?? 0;
+    const n: TreeNodeSpec = { text: t.text, ...fontsOf(t, at, indent) };
     if (t.control) {
       // a control's string: its content box, centred, cut off at the end
       n.box = { w: r2(Math.max(1, box.w)), h: r2(Math.max(1, box.h)) };
@@ -476,7 +502,7 @@ export function captureSpec(doc: CaptureDoc): CaptureResult {
     // side they leave open, on both when they are centred. In a flow the box keeps its width.
     const full = t.lines > 1 && !t.unwrapped && !inFlex && near(box.w, t.rect.w);
     const spare = full ? Math.max(0, t.rect.w - box.w) + (box.w - t.rect.w > 0.02 ? SPARE : SPARE_TIGHT) : 0, align = alignOf(t.font);
-    const w = hug ? t.rect.w : box.w + spare;
+    const w = hug ? t.rect.w + (single ? indent : 0) : box.w + spare;
     n.box = { w: r2(Math.max(1, w)), h: r2(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
     if (!inFlex && origin) {

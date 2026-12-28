@@ -705,6 +705,9 @@ export interface VerifySpec {
   colorOf?: string;
   /** a capture check: the text's characters by style, in order (one part when it has one), each compared where the page draws it */
   parts?: TextPart[];
+  /** a captured text's spaces between its words (as measured: MeasuredStyles), and its first line's indent, px */
+  spaces?: Array<number | null>;
+  indent?: number;
   /** a capture check: what this frame does not paint, so that what the page paints there is a difference (`radius`: it is
    *  painted, with square corners; `picture`: it holds none) */
   /** …and where this text's first line starts, frame-relative (its layer's box, placed at its top) */
@@ -955,6 +958,11 @@ export interface MeasuredStyles {
   fontDrawn?: FontDrawn | null;
   /** a capture check: the text's characters by the element that styles them (`path`), as the page draws them */
   parts?: Array<TextPart & { path?: string }>;
+  /** a captured text's spaces between its words: the letter spacing of each on average, px, with the padding, margin and border the
+   *  page has there (null: a line break) */
+  spaces?: Array<number | null>;
+  /** px its first line starts in from where its lines do; `oneLine`: it has no other, so where it starts says it */
+  indent?: { px: number; oneLine?: true };
   /** getComputedStyle(el).display */
   display?: string | null;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
@@ -970,7 +978,9 @@ export interface MeasuredStyles {
  *  or the page's (probe-page.ts). `color` null: no one colour (a gradient, a picture). */
 export interface TextPart { text: string; color?: string | null; family?: string; size?: number; weight?: number; italic?: boolean; decoration?: string;
   /** px; and how its letters are cased when drawn ("upper", "lower", "title", "" as written) */
-  letterSpacing?: number; lineHeight?: number; case?: string }
+  letterSpacing?: number; lineHeight?: number; case?: string;
+  /** drawn by a ::first-letter or ::first-line rule, or beside such letters: its weight and slant are its style's, not a face's */
+  ruled?: true }
 /** nodes[] of measured.json: `{nodeId, styles}` (canonical) or the styles flat on the row (older probes). */
 export interface MeasuredNode extends MeasuredStyles {
   nodeId: string;

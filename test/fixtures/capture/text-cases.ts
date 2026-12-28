@@ -1,0 +1,140 @@
+// The text of an ordinary page, a small case each: what a page capture must bring into Figma as the browser draws it
+// (test/capture-text.test.ts draws each capture back and compares it letter by letter; the live check of a capture writes the
+// same page into Figma). Invented words only. `sheet` is the page they stand on, each in a box of its own.
+
+/** Words that wrap whatever font draws them. */
+export const LONG = "Words that go on over several lines, whatever font this machine draws them with, and then some more of them";
+export const SHORT = "A short line";
+const W = "width:200px;";
+const p = (style: string, html = LONG, cls = ""): string => `<p${cls ? ` class="${cls}"` : ""} style="margin:0;${style}">${html}</p>`;
+const code = (html: string, style = "padding:2px 6px"): string => `<code style="font:14px/20px 'Courier New';background:#f3f4f6;${style}">${html}</code>`;
+
+/** The rules the cases share. */
+export const TEXT_CSS = `*{box-sizing:border-box}body{margin:0;font:16px/20px Arial;color:#18181b;background:#fff}
+.fl::first-letter{font-size:32px;color:#b91c1c;font-weight:700}.fs::first-letter{color:#b91c1c;font-weight:700}.fn::first-line{color:#1d4ed8;font-weight:700}
+.fu::first-line{text-transform:uppercase;letter-spacing:1px}.il::first-letter{-webkit-initial-letter:3;initial-letter:3;color:#b91c1c;margin-right:6px}.i2::first-letter{-webkit-initial-letter:2;initial-letter:2}
+.pad::first-letter{padding-right:8px;color:#1d4ed8}`;
+
+/** [name, its html]. */
+export const TEXT_CASES: ReadonlyArray<readonly [string, string]> = [
+  // ---- paragraphs, headings, lists, links
+  ["paragraph", p(W)],
+  ["heading over a paragraph", `<h2 style="margin:0 0 8px;font:bold 22px/28px Arial;${W}">A heading on two lines here</h2>${p(W)}`],
+  ["bulleted list", `<ul style="margin:0;padding-left:24px;${W}"><li>${SHORT}</li><li>${LONG}</li><li>With <b>bold</b> in it</li></ul>`],
+  ["numbered list", `<ol style="margin:0;padding-left:28px;${W}"><li>${SHORT}</li><li>${LONG}</li></ol>`],
+  ["link in the words", p(W, `Read <a href="#a">the whole guide</a> before you start with any of it`)],
+  ["link with padding", p(W, `Read <a href="#a" style="padding:0 5px;border-bottom:2px solid #1d4ed8">the guide</a> before you start with any of it`)],
+  // ---- bold and code inside text
+  ["bold and italic in the words", p(W, `Words <b>that go on</b> over <i>several lines</i>, whatever <b><i>font this</i></b> machine draws them with`)],
+  ["code without padding", p(W, `Run ${code("bun install", "")} first, then start it again`)],
+  ["code with padding", p(W, `Run ${code("bun install")} first, then ${code("bun start")} to see it run`)],
+  ["code with padding, one line", p("", `Run ${code("bun install")} first`)],
+  ["code starts the text", p(W, `${code("bun install")} comes first, and then the rest of the words`)],
+  ["code ends the text", p("", `First run ${code("bun install")}`)],
+  ["kbd with a border and a margin", p("", `Press <kbd style="font:12px/16px 'Courier New';border:1px solid #888;padding:1px 5px;margin:0 3px">Esc</kbd> to leave`)],
+  ["mark with padding", p(W, `Some words with <mark style="padding:0 4px">a highlighted part of them</mark> that goes on after it`)],
+  ["mark that starts a line", p(W, `Some words before it, <mark style="padding:0 6px">highlighted parts</mark> that go on after it`)],
+  ["padding in padding", p(W, `Words <b style="padding:0 5px">bold <i style="padding:0 3px">and slanted</i></b> then plain ones again until it wraps`)],
+  ["code with padding, right to left", p(`direction:rtl`, `\u05de\u05d9\u05dc\u05d9\u05dd <span style="padding:0 6px">\u05d1\u05e9\u05d5\u05e8\u05d4</span> \u05d0\u05d7\u05ea`)],
+  ["padding touching a word", p("", `a<span style="padding:0 6px;background:#fde68a">b</span>c and <span style="margin-left:-3px">closer</span>`)],
+  ["code beside a block", `<div style="${W}">Run ${code("this")} now<div style="background:#eee">The block</div></div>`],
+  // ---- spacing
+  ["letter spacing", p(`${W}letter-spacing:2px`)],
+  ["negative letter spacing", p(`${W}letter-spacing:-0.5px`)],
+  ["word spacing", p(`${W}word-spacing:8px`)],
+  ["negative word spacing", p(`${W}word-spacing:-2px`)],
+  ["word and letter spacing, a bold word", p(`${W}word-spacing:5px;letter-spacing:1px`, `Words <b>that go</b> on over several lines, whatever font this machine draws`)],
+  ["word spacing on a part", p(W, `Words that <span style="word-spacing:10px">go on over several</span> lines, whatever font this machine draws`)],
+  ["word spacing, centred", p(`${W}word-spacing:8px;text-align:center`)],
+  ["word spacing, one line in a row", `<div style="display:flex;gap:10px"><span style="word-spacing:6px">One two three</span><span>After it</span></div>`],
+  // ---- indents
+  ["indent", p(`${W}text-indent:40px`)],
+  ["indent as a percentage", p(`${W}text-indent:10%`)],
+  ["indent, one line", p(`${W}text-indent:40px`, SHORT)],
+  ["indent and a line break", p(`${W}text-indent:30px`, `First of them<br>Second line, which goes on over more than one`)],
+  ["hanging indent", `<div style="padding-left:24px;${W}text-indent:-24px">${LONG}</div>`],
+  ["indent in a row", `<div style="display:flex;${W}">${p("flex:1;text-indent:30px")}</div>`],
+  ["indent, painted", p(`${W}background:#fef3c7;padding:8px;text-indent:30px`)],
+  ["indent inherited", `<div style="text-indent:24px;${W}">${p("")}${p("", SHORT)}</div>`],
+  ["indent, centred", p(`${W}text-indent:40px;text-align:center`)],
+  ["indent, at the right", p(`${W}text-indent:-20px;text-align:right`)],
+  ["indent, justified", p(`${W}text-indent:30px;text-align:justify`)],
+  ["indent beside a block", `<div style="${W}text-indent:30px">${LONG}<div style="background:#eee">The block</div></div>`],
+  ["indent, bold first word", p(`${W}text-indent:30px`, `<b>Words</b> that go on over several lines, whatever font this machine draws`)],
+  ["indent, right to left", p(`${W}direction:rtl;text-indent:30px`, "\u05de\u05d9\u05dc\u05d9\u05dd \u05d1\u05e9\u05d5\u05e8\u05d4 \u05d0\u05d7\u05ea ".repeat(5))],
+  ["hanging indent, one line", `<div style="padding-left:24px;${W}text-indent:-24px">${SHORT}</div>`],
+  ["hanging indent in a list", `<ul style="margin:0;padding:0;list-style:none;${W}"><li style="padding-left:20px;text-indent:-20px">1. ${LONG}</li><li style="padding-left:20px;text-indent:-20px">2. ${SHORT}</li></ul>`],
+  ["indent, centred, one line", p(`${W}text-indent:40px;text-align:center`, SHORT)],
+  ["indent, an icon first", p(`${W}text-indent:20px`, `<svg width="16" height="16"><rect width="16" height="16" fill="#16a34a"/></svg> ${LONG}`)],
+  ["indent beside a float", `<div style="${W}"><div style="float:right;width:60px;height:30px;background:#c7d2fe"></div>${p("text-indent:24px")}</div>`],
+  // ---- tabs and spaces that are kept
+  ["preformatted lines", `<pre style="margin:0;font:13px/18px 'Courier New'">if (a) {\n  go(a);\n\tstop();\n}</pre>`],
+  ["tabs in columns", `<pre style="margin:0;font:13px/18px 'Courier New';tab-size:4">a\tone\nbbb\ttwo</pre>`],
+  ["pre-wrap", p(`${W}white-space:pre-wrap`, `Two  spaces   three\n  and an indented line that goes on`)],
+  ["no-break spaces", p("", `10&nbsp;000&nbsp;&nbsp;km`)],
+  // ---- first letter, first line
+  ["first letter, bigger", p(W, LONG, "fl")],
+  ["first letter, one line", p("", SHORT, "fl")],
+  ["first letter, colour only", p(W, LONG, "fs")],
+  ["first letter with padding", p(W, LONG, "pad")],
+  ["first letter by a rule on the box around", `<div class="fs" style="${W}">${p("")}${p("", SHORT)}</div>`],
+  ["first letter in quotes", p(W, `\u201c${LONG}`, "fl")],
+  ["first letter in a bold word", p(W, `<b>Words</b> that go on over several lines, whatever font`, "fs")],
+  ["first letter beside a block", `<div class="fs" style="${W}">${LONG}<div>The block</div></div>`],
+  ["initial letter", p(W, LONG + " so that they reach further down", "il")],
+  ["initial letter, two lines", p(W, LONG, "i2")],
+  ["first line", p(W, LONG, "fn")],
+  ["first line, one line", p("", SHORT, "fn")],
+  ["first line in capitals", p(W, LONG, "fu")],
+  ["first line, a link in it", p(W, `Words <a href="#a">that go on</a> over several lines, whatever font this machine draws`, "fn")],
+  ["first line by a rule on the box around", `<div class="fn" style="${W}">${p("")}${p("", SHORT)}</div>`],
+  ["first line and first letter", p(W, LONG, "fn fs")],
+  // ---- case, lines
+  ["capitals", p(`${W}text-transform:uppercase`)],
+  ["capitalised", p(`${W}text-transform:capitalize`)],
+  ["underlined, struck", p(W, `<u>Underlined words</u> and <s>struck ones</s>, then plain ones again`)],
+  // ---- alignment
+  ["centred", p(`${W}text-align:center`)],
+  ["at the right", p(`${W}text-align:right`)],
+  ["justified", p(`${W}text-align:justify`)],
+  ["code with padding, centred", p(`${W}text-align:center`, `Run ${code("bun install")} first, then start it again and see`)],
+  ["code with padding, at the right", p(`${W}text-align:right`, `Run ${code("bun install")} first, then start it again and see`)],
+  // ---- wrapping
+  ["line breaks", p(W, `One line<br>Two lines<br>Three lines`)],
+  ["balanced", p(`${W}text-wrap:balance`)],
+  ["balanced, centred", p(`${W}text-wrap:balance;text-align:center`)],
+  ["pretty", p(`${W}text-wrap:pretty`, LONG + " it")],
+  ["words the page hyphenates", p(`width:120px;hyphens:auto`, "Extraordinary misunderstandings of incomprehensible responsibilities everywhere")],
+  ["soft hyphens", p(`width:120px`, "Some ex&shy;traor&shy;di&shy;nary mis&shy;under&shy;stand&shy;ings here")],
+  ["a word that breaks", p(`width:90px;overflow-wrap:anywhere`, "Incomprehensibilities")],
+  // ---- one line in a tight box or row
+  ["button", `<button style="border:0;background:#e5e7eb;padding:8px 16px;font:14px/20px Arial">Save changes</button>`],
+  ["pills in a row", `<div style="display:flex;gap:8px">${["One", "Two words", "Three"].map((t) => `<span style="background:#e0e7ff;border-radius:9px;padding:2px 8px;font:12px/16px Arial">${t}</span>`).join("")}</div>`],
+  ["label and value", `<div style="display:flex;justify-content:space-between;${W}"><span>Label</span><b>12 items</b></div>`],
+  // ---- text beside blocks
+  ["plain text over a longer bold block", `<div>Short<h2 style="margin:0;font:bold 18px/24px Arial">A very long bold heading below it</h2></div>`],
+  ["…in an inline element of its own", `<div><span>Short</span><h2 style="margin:0;font:bold 18px/24px Arial">A very long bold heading below it</h2></div>`],
+  ["…after the block, in italic around it", `<div style="font-style:italic"><div style="font-style:normal">An upright block that is longer than it</div>Slanted</div>`],
+  ["…in a box without a box", `<div><span style="display:contents;color:#b91c1c;font-weight:700">Bold red</span><div>A much longer block of plain words below</div></div>`],
+  // ---- words that do not show
+  ["hidden word", p("", `Shown <span style="visibility:hidden">not shown</span> words`)],
+  ["transparent word", p("", `Shown <span style="opacity:0">not shown</span> words`)],
+  ["see-through colour", p("", `Shown <span style="color:transparent">not shown</span> words`)],
+  ["hidden word first", p("", `<span style="visibility:hidden">Not</span> shown at first`)],
+  ["hidden word in wrapped text", p(W, `Words <span style="visibility:hidden">that go</span> on over several lines, whatever font this machine draws`)],
+  ["hidden words over a line's end", p(W, `Words that go on <span style="visibility:hidden">over several lines, whatever</span> font this machine draws them with`)],
+  // ---- another size than its style says
+  ["zoom", `<div style="zoom:1.5;width:180px">${p("letter-spacing:1px", LONG.slice(0, 60))}</div>`],
+  ["zoom, painted", `<p style="margin:0;zoom:1.5;width:120px;padding:6px 10px;border:2px solid #1d4ed8;border-radius:6px;background:#dbeafe">${SHORT}</p>`],
+  ["zoom in a zoom", `<div style="zoom:2;width:140px"><div style="zoom:.75">${p("word-spacing:4px;text-indent:20px", LONG.slice(0, 60))}</div></div>`],
+  ["zoom, a row", `<div style="zoom:1.25;display:flex;gap:8px;padding:4px"><b>One</b><span>Two</span></div>`],
+  ["zoom, code with padding", `<div style="zoom:1.25">${p("", `Run ${code("bun install")} first`)}</div>`],
+  ["zoom, a list", `<ul style="zoom:1.25;margin:0;padding-left:24px"><li>${SHORT}</li><li>Another</li></ul>`],
+  ["scale", `<div style="scale:1.25;transform-origin:0 0;width:180px">${p("letter-spacing:1px", LONG.slice(0, 60))}</div>`],
+  ["transform: scale", `<p style="margin:0;transform:scale(1.5);transform-origin:0 0;width:120px;padding:6px 10px;border:2px solid #1d4ed8;background:#dbeafe">${SHORT}</p>`],
+];
+
+export const COLUMNS = 4, CELL_W = 360, CELL_H = 230, SHEET_W = 1500;
+/** The page some of the cases stand on. */
+export const sheet = (cases: typeof TEXT_CASES = TEXT_CASES): string => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Text</title><style>${TEXT_CSS}</style><body>` +
+  cases.map(([, html], i) => `<section style="position:absolute;left:${20 + (i % COLUMNS) * CELL_W}px;top:${20 + Math.floor(i / COLUMNS) * CELL_H}px;width:300px">${html}</section>`).join("\n") + "</body></html>";

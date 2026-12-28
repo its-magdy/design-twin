@@ -424,6 +424,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
   const dt = window.__dt;
   dt.calm(true);
   dt.maskedText();
+  // (a style's lengths as they are drawn: under CSS zoom or a scale the computed ones are smaller than the boxes)
+  const sizes = dt.sizes(), getComputedStyle = sizes.style;
   const px = (v: string): number | null => { const n = parseFloat(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null; };
   const r2 = (n: number): number => Math.round(n * 100) / 100;
   const pageRect = (r: PageRect): Rect => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -503,7 +505,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       }
     };
     walk(el);
-    return out.filter((p) => p.n === null || /^(visible)?$/.test(getComputedStyle(p.by).getPropertyValue("visibility").trim()));
+    return out.filter((p) => p.n === null || dt.inks(p.by, getComputedStyle(p.by)));
   };
   /** what those say, as the page shows it (dt.shownText, without what does not show) */
   const wordsOf = (pieces: readonly Piece[], el: PageElement): string =>
@@ -737,7 +739,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         // cut off by the element's own ellipsis: what shows ends where its content box does, or up to a letter before
         let cut = false;
         if (item.whole && cs.getPropertyValue("text-overflow").trim().endsWith("ellipsis") && cs.getPropertyValue("overflow-x").trim() !== "visible" && el.scrollWidth > el.clientWidth && cs.getPropertyValue("direction").trim() !== "rtl") {
-          const edge = rect.x + el.clientLeft + el.clientWidth - (px(cs.getPropertyValue("padding-right")) ?? 0);
+          const edge = rect.x + (el.clientLeft + el.clientWidth) * sizes.of(el) - (px(cs.getPropertyValue("padding-right")) ?? 0);
           if (right > edge + 1 && left < edge) { right = edge; cut = true; }
         }
         // room the inline elements in the text take beside their words: a text in Figma has none

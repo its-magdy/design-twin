@@ -39,14 +39,30 @@ export interface WalkFont {
   /** px, the element's own at least (a line is as high as its highest part); null: the element's is `normal` */
   lineHeight: number | null;
   letterSpacing: number;
+  /** px more after each space (absent: none) */
+  wordSpacing?: number;
   color: string;
   transform: string;
+  /** a first letter's or a first line's (::first-letter, ::first-line): a rule's, no element's */
+  rule?: true;
   /** the lines drawn on it: its own and those of the inline elements around it, which do not inherit */
   decoration: string;
 }
 /** A text in more than one style: its characters in order, `font` an index into `fonts` (absent: the element's own font;
  *  `own`: the first few elements whose characters that draws). `box`: where its lines start and how high they are, when a part's size makes a line higher than the element's own. */
 export interface WalkStyles { parts: Array<{ text: string; font?: number }>; fonts: WalkFont[]; own: string[]; box?: { y: number; h: number } }
+/** The room in a text that is no character's: what a text in Figma has as spacing after a letter, or as its first line's indent. */
+export interface WalkSpace {
+  /** [the character it follows, px]: the padding, margin and border of the inline elements in the text, and the words in it
+   *  that do not show */
+  gaps?: Array<[number, number]>;
+  /** px its first line starts in from where its lines do (text-indent, and what an inline element has before its first letter) */
+  indent?: number;
+  /** some of it is at the start of a line the page wraps, where no character stands before it */
+  lost?: true;
+  /** px more after each space of the element's own font (word-spacing) */
+  words?: number;
+}
 /** A run of text beside an element's box children (an anonymous box's text): its shown text, its Range box, its lines. */
 export interface WalkRun {
   kind: "run"; text: string; rect: WalkRect; lines: number;
@@ -60,6 +76,9 @@ export interface WalkRun {
   styles?: WalkStyles;
   /** an inline element in it is styled in a way `styles` does not say */
   mixed?: true;
+  space?: WalkSpace;
+  /** the first few elements whose own characters it holds, when they are all in the element's font */
+  own?: string[];
   /** the page spreads its last line's words to both edges: its text goes on below, in another run */
   spread?: true;
   /** a float beside it takes room the walk could not work out */
@@ -123,7 +142,7 @@ export interface WalkEl {
    *  none) — the measured `text` (the verify runtime's shownText) counts that content; absent, the measured text is it. `cut`: it is cut off with an ellipsis (text-overflow, line-clamp),
    *  after this many lines. `unwrapped`, `room`, `unsure`, `over`: as a run's. A text that a float beside only some of its lines divides
    *  is not here: it is the element's children, a run for each width */
-  text: { rect: WalkRect; lines: number; unwrapped?: true; room?: LineRoom; styles?: WalkStyles; mixed?: true; drawn?: string; cut?: number; unsure?: true; over?: true } | null;
+  text: { rect: WalkRect; lines: number; unwrapped?: true; room?: LineRoom; styles?: WalkStyles; mixed?: true; space?: WalkSpace; own?: string[]; drawn?: string; cut?: number; unsure?: true; over?: true } | null;
   /** a text field, a textarea, a select or an option of a list box: the string it shows (its value, its label, or its
    *  placeholder; dots for one it hides); `multiline`: a textarea, whose line breaks and spaces show
    *  (`unwrapped`: it wraps none); `hint`: what the ::placeholder's own style says */
@@ -183,6 +202,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
   const dt = window.__dt;
   // (what CSS masks is read as the dots it shows: its own characters reach nothing here)
   const masks = dt.maskedText();
+  // (a style's lengths as they are drawn: under CSS zoom or a scale the computed ones are smaller than the boxes)
+  const sizes = dt.sizes(), getComputedStyle = sizes.style;
   const pathOf = dt.paths();
   const r2 = (n: number): number => Math.round(n * 100) / 100;
   const pageRect = (r: PageRect): WalkRect => ({ x: r2(r.x + scrollX), y: r2(r.y + scrollY), w: r2(r.width), h: r2(r.height) });
@@ -412,7 +433,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const end = endOf(nodes, style, to) || to;
     if (end) range.setEnd(end.node, end.offset);
     let r = range.getBoundingClientRect();
-    if (floats.size) {
+    if (floats.size || hyphened) {
       const own = rectsOf(nodes, range, hyphened).filter((b) => b.width > 0 && b.height > 0), x = Math.min(...own.map((b) => b.left)), y = Math.min(...own.map((b) => b.top));
       const right = Math.max(...own.map((b) => b.right)), bottom = Math.max(...own.map((b) => b.bottom));
       if (own.length) r = { x, y, left: x, top: y, right, bottom, width: right - x, height: bottom - y };
@@ -468,7 +489,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     return nodes.some((n) => wraps(n, style)) || !seen;
   };
   const collapse = (s: string): string => s.replace(/\s+/g, " ");
-  const visible = (s: PageStyle): boolean => { const v = s.getPropertyValue("visibility").trim(); return v !== "hidden" && v !== "collapse"; };
+  /** its own characters show: not hidden, nor in a see-through colour */
+  const visible = (s: PageStyle): boolean => { const of = sizes.owner(s); return of === null || dt.inks(of, s); };
   // Text as the page DRAWS it, from `start` up to `to`: no space is added at an inline element's edges
   // (<span>$</span><span>100</span> reads "$100"); an inline element at display none or opacity 0 draws nothing inside it;
   // visibility hidden hides its own characters, but a descendant that says visibility: visible shows (`shown`: nothing
@@ -557,8 +579,18 @@ export function walkCapture(input: WalkInput): WalkOutput {
   // several spaces) from the first of the page's. `mixed`: something of a style is not in `styles` — a text moved off its
   // line's baseline or place, a line over it, a gradient in its letters, a line under blanks alone, or (no `styles` then)
   // characters that are not found.
-  const stylesOf = (owner: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, text: string): { styles?: WalkStyles; mixed?: true } => {
-    if (!nodes.some((n) => n.nodeType === 1 && !/^w?br$/i.test((n as PageElement).tagName))) return {};
+  // `space`: the room between two characters that is neither's (WalkSpace). A first letter and a first line are drawn as their
+  // rules say (::first-letter, ::first-line): fonts of their own. An element without a box (display: contents) is drawn in the
+  // one around it, whose text this is then: its style is one of the parts.
+  const stylesOf = (owner: PageElement, nodes: readonly PageNode[], written: PageStyle, start: Place | null, to: Place | null, text: string): { styles?: WalkStyles; mixed?: true; space?: WalkSpace } => {
+    const host = written.getPropertyValue("display").trim() === "contents" ? boxAround(owner) : null, style = host ? getComputedStyle(host) : written;
+    takingAll();
+    const first = start ?? startOf(nodes, written, null), bare = first && startOf(nodes, written, first, true), at = (p: Place | undefined): boolean => p !== undefined && bare !== null && p.offset === bare.offset;
+    const headed = bare ? heads.get(bare.node) : undefined, head = at(headed?.from) ? headed : undefined;
+    const ruled = bare ? firstLines.get(bare.node) : undefined, rules = at(ruled?.from) ? ruled?.rules ?? [] : [];
+    const lineTo = rules.length ? secondLine(nodes, written, bare) : null;
+    const words = px(written, "word-spacing"), spaced = words ? { space: { words } } : {};
+    if (!host && !head && !rules.length && !nodes.some((n) => n.nodeType === 1 && !/^w?br$/i.test((n as PageElement).tagName))) return spaced;
     const get = (s: PageStyle, p: string): string => s.getPropertyValue(p).trim();
     const height = (s: PageStyle): number | null => pxOrNull(get(s, "line-height") === "normal" ? "" : get(s, "line-height")) || null;
     const strut = height(style), size = parseFloat(get(style, "font-size"));
@@ -570,14 +602,32 @@ export function walkCapture(input: WalkInput): WalkOutput {
         paths: [], face: ["font-family", "font-weight", "font-style"].some((p) => get(s, p) !== get(style, p)),
         family: get(s, "font-family"), size: parseFloat(get(s, "font-size")), weight: parseFloat(get(s, "font-weight")), style: get(s, "font-style"),
         lineHeight: strut === null ? null : Math.max(strut, own || 0), letterSpacing: parseFloat(get(s, "letter-spacing")) || 0,
-        color: get(s, "color"), transform: get(s, "text-transform"), decoration: deco.join(" "),
+        ...(px(s, "word-spacing") ? { wordSpacing: px(s, "word-spacing") } : {}), color: get(s, "color"), transform: get(s, "text-transform"), decoration: deco.join(" "),
       };
     };
+    /** the fonts the page draws a letter in by a rule */
+    const ruledFonts = new Set<WalkFont>(), shownIn = new Set<WalkFont>();
+    /** the place of a font among `fonts` (-1: the text's own) */
+    const placeOf = (f: WalkFont, rule = false): number => {
+      const key = JSON.stringify(f), own = known.get(key);
+      if (own === -1) return own;
+      const had = known.get(rule ? "rule" + key : key);
+      if (had !== undefined) return had;
+      if (rule) { f.rule = true; ruledFonts.add(f); }
+      fonts.push(f);
+      known.set(rule ? "rule" + key : key, fonts.length - 1);
+      return fonts.length - 1;
+    };
+    /** a style as the first line draws it: what the ::first-line rules around it change, where it has that from them */
+    const onLine = (s: PageStyle): PageStyle => ({ getPropertyValue: (p) => rules.reduce((v, r) => { const own = r.own.getPropertyValue(p), line = r.line.getPropertyValue(p); return line !== own && s.getPropertyValue(p) === own && p !== "text-decoration-line" ? line : v; }, s.getPropertyValue(p)) });
+    const underLine = rules.flatMap((r) => lines(r.line, []));
     const fonts: WalkFont[] = [], ownPaths: string[] = [], known = new Map<string, number>([[JSON.stringify(fontOf(style, none)), -1]]);
     // the page's characters, and which text node, element and font each stretch of them is of
     let all = "", on = !start, done = false, lost = false;
     // `moved`: off the line's baseline or its place; `odd`: drawn in a way no font says
-    interface Drawn { font: number; e: PageElement; deco: string[]; moved: boolean; odd: boolean }
+    interface Drawn { font: number; e: PageElement; s: PageStyle; deco: string[]; moved: boolean; odd: boolean; after?: boolean }
+    /** words that do not show were read since the last that do */
+    let unseen = false;
     const stretches: Array<Drawn & { end: number; node: PageNode | null; from: number }> = [];
     const offset = (s: PageStyle, sameSize: boolean): boolean => {
       const v = get(s, "vertical-align"), shift = (p: string): boolean => Math.abs(parseFloat(get(s, p)) || 0) > 0;
@@ -591,9 +641,22 @@ export function walkCapture(input: WalkInput): WalkOutput {
         if (start && n === start.node) on = true;
         if (!on) return;
         if (to && n === to.node) done = true;
-        if (!shown) return;
-        all += v.slice(from, to && n === to.node ? to.offset : v.length);
-        stretches.push({ ...d, end: all.length, node: n, from });
+        const end = to && n === to.node ? to.offset : v.length;
+        if (lineTo && n === lineTo.node && lineTo.offset <= from) inLine = false;
+        if (!shown) { if (lineTo && n === lineTo.node) inLine = false; if (v.slice(from, end).trim()) unseen = true; return; }
+        // (cut where the first letter and the first line end)
+        const isHead = head !== undefined && n === head.from.node, cuts = [isHead ? head.to.offset : end, inLine && lineTo && n === lineTo.node ? lineTo.offset : end, end].filter((c) => c > from && c <= end).sort((a, b) => a - b);
+        let begin = from;
+        for (const c of new Set(cuts)) {
+          const letter = isHead && begin < head.to.offset && c <= head.to.offset;
+          if (lineTo && n === lineTo.node && begin >= lineTo.offset) inLine = false;
+          const drawn = letter ? getComputedStyle(head.rule, "::first-letter") : d.s, onFirst = inLine && rules.length > 0;
+          const font = letter || onFirst ? placeOf(fontOf(onFirst ? onLine(drawn) : drawn, ["underline", "line-through"].filter((l) => d.deco.includes(l) || (letter && lines(drawn, []).includes(l)) || (onFirst && underLine.includes(l)))), true) : d.font;
+          all += v.slice(begin, c);
+          stretches.push({ ...d, font, end: all.length, node: n, from: begin, ...(unseen ? { after: true } : {}) });
+          if (v.slice(begin, c).trim()) unseen = false;
+          begin = c;
+        }
         if (v.trim() && (d.moved || d.odd)) lost = true;
         return;
       }
@@ -603,55 +666,60 @@ export function walkCapture(input: WalkInput): WalkOutput {
         if (on) { all += "\n"; stretches.push({ ...d, end: all.length, node: null, from: 0 }); }
         return;
       }
-      const under = lines(own, d.deco), f = fontOf(own, under), key = JSON.stringify(f);
-      let at = known.get(key);
-      if (at === undefined) { at = fonts.length; fonts.push(f); known.set(key, at); }
+      const under = lines(own, d.deco), f = fontOf(own, under), at = placeOf(f);
       const shows = shown && !fades(own);
       const now: Drawn = {
-        font: at, e: c, deco: under, moved: d.moved || offset(own, f.size === parseFloat(get(getComputedStyle(d.e), "font-size")) && own.getPropertyValue("line-height") === getComputedStyle(d.e).getPropertyValue("line-height")),
+        font: at, e: c, s: own, deco: under, moved: d.moved || offset(own, f.size === parseFloat(get(getComputedStyle(d.e), "font-size")) && own.getPropertyValue("line-height") === getComputedStyle(d.e).getPropertyValue("line-height")),
         odd: d.odd || /overline/.test(get(own, "text-decoration-line")) || /text/.test(get(own, "background-clip") + get(own, "-webkit-background-clip")),
       };
       for (const k of inner(c)) read(k, now, shows && (k.nodeType !== 3 || visible(own)));
     };
-    for (const n of nodes) read(n, { font: -1, e: owner, deco: none, moved: false, odd: false }, n.nodeType !== 3 || visible(style));
-    if (!fonts.length) return lost ? { mixed: true } : {};
+    let inLine = rules.length > 0;
+    for (const n of nodes) read(n, { font: host ? placeOf(fontOf(written, lines(written, none))) : -1, e: owner, s: written, deco: host ? lines(written, none) : none, moved: false, odd: false }, n.nodeType !== 3 || visible(written));
 
     const parts: Array<{ text: string; font: number }> = [];
     const blank = (c: string | undefined): boolean => c !== undefined && c.trim() === "";
     let j = 0, k = 0, font = -1, seen: (typeof stretches)[number] | null = null;
+    // which of the page's characters each of the text's is (-1: none, a space put in)
+    const spots: number[] = [];
     // the font of the page's next character
     const next = (): number => {
       while ((stretches[k] || { end: Infinity }).end <= j) k++;
       const st = stretches[k], f = st && fonts[st.font], paths = f ? f.paths : ownPaths;
       if (st && st.node && st !== seen && !blank(all[j])) {
         seen = st;
-        if (paths.length < 8) { const p = pathOf(st.e); if (!paths.includes(p)) paths.push(p); }
+        if (f) shownIn.add(f);
+        if (!(f && ruledFonts.has(f)) && paths.length < 8) { const p = pathOf(st.e); if (!paths.includes(p)) paths.push(p); }
       }
       j++;
       return st ? st.font : -1;
     };
     for (let i = 0; i < text.length; i++) {
       const c = text[i] || "";
+      spots.push(-1);
       if (!blank(c)) {
         while (blank(all[j])) j++;
-        if (all[j] !== c) return { mixed: true };
+        if (all[j] !== c) return { mixed: true, ...spaced };
+        spots[i] = j;
         font = next();
       } else if (c === "\n") {
         let b = j;
         while (blank(all[b]) && all[b] !== "\n") b++;
         if (all[b] === "\n") { j = b; font = next(); }
-      } else if (blank(all[j])) font = next();
+      } else if (blank(all[j])) { spots[i] = j; font = next(); }
       const last = parts[parts.length - 1];
       if (last && last.font === font) last.text += c; else parts.push({ text: c, font });
     }
-    if (all.slice(j).trim()) return { mixed: true };
+    if (all.slice(j).trim()) return { mixed: true, ...spaced };
 
+    const { gaps, lost: atStart } = gapsIn(owner, written, stretches, spots, text);
+    const between = words || gaps.length || atStart ? { space: { ...(words ? { words } : {}), ...(gaps.length ? { gaps } : {}), ...(atStart ? { lost: true as const } : {}) } } : {};
     // a font that draws only white space is the element's own: nothing of it shows but a line under it
-    const drawn = (f: number): boolean => f >= 0 && (fonts[f] || { paths: [] }).paths.length > 0;
+    const drawn = (f: number): boolean => { const own = fonts[f]; return own !== undefined && shownIn.has(own); };
     lost = lost || parts.some((p) => p.font >= 0 && !drawn(p.font) && (fonts[p.font] || { decoration: "" }).decoration !== none.join(" "));
-    const used = fonts.filter((f) => f.paths.length > 0);
+    const used = fonts.filter((f) => shownIn.has(f));
     const mixed = lost ? { mixed: true as const } : {};
-    if (!used.length) return mixed;
+    if (!used.length) return { ...mixed, ...between };
     const out: WalkStyles = { parts: [], fonts: used, own: ownPaths };
     for (const p of parts) {
       const f = fonts[p.font], own = f && drawn(p.font) ? { font: used.indexOf(f) } : {}, last = out.parts[out.parts.length - 1];
@@ -685,7 +753,78 @@ export function walkCapture(input: WalkInput): WalkOutput {
       }
       if (bottom > top) out.box = { y: r2(top + scrollY), h: r2(bottom - top) };
     }
-    return { styles: out, ...mixed };
+    return { styles: out, ...mixed, ...between };
+  };
+  /** How wide the sides of an inline element are, on one side of its words. */
+  const sidesOf = (s: PageStyle, side: "left" | "right"): number => px(s, "margin-" + side) + px(s, "padding-" + side) + px(s, `border-${side}-width`);
+  /** The room between two characters of a text that is neither's: what the page has there and a text in Figma has not. Read
+   *  where the element, or its first letter, changes. Before a line the page wraps no character has it (`lost`): it goes after
+   *  that line's first word, so that all but that word stands where it does on the page and the line ends where it ends. */
+  const gapsIn = (owner: PageElement, style: PageStyle, stretches: ReadonlyArray<{ end: number; node: PageNode | null; from: number; e: PageElement; after?: boolean }>, spots: readonly number[], text: string): { gaps: Array<[number, number]>; lost: boolean } => {
+    const gaps: Array<[number, number]> = [], range = document.createRange();
+    const early = new Map<number, number>();
+    let lost = false, k = 0;
+    const stretchAt = (j: number): number => { while (k > 0 && (stretches[k - 1]?.end ?? 0) > j) k--; while ((stretches[k]?.end ?? Infinity) <= j) k++; return k; };
+    /** the box of the page's character `j`, or of the first after it, before `end`, that has one (white space collapses) */
+    const boxAt = (j: number, end: number): PageRect | null => {
+      for (let i = j; i < end; i++) {
+        const at = stretchAt(i), st = stretches[at];
+        if (!st?.node) continue;
+        const offset = st.from + i - (stretches[at - 1]?.end ?? 0);
+        range.setStart(st.node, offset);
+        range.setEnd(st.node, offset + 1);
+        const r = Array.from(range.getClientRects()).filter((q) => q.width > 0).pop();
+        if (r) return r;
+      }
+      return null;
+    };
+    /** the sides of the inline elements `e` is in, up to one that `other` is in too */
+    const between = (e: PageElement, other: PageElement, side: "left" | "right"): number => {
+      let sum = 0;
+      for (let at: PageElement | null = e; at && at !== owner && !dt.within(other, at); at = dt.parent(at)) sum += sidesOf(getComputedStyle(at), side);
+      return r2(sum);
+    };
+    const { align } = sideOf(style), rtl = style.getPropertyValue("direction").trim() === "rtl", RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/;
+    for (let i = 1; i < spots.length; i++) {
+      const a = spots[i - 1] ?? -1, z = spots[i] ?? -1;
+      if (a < 0 || z < 0 || text[i - 1] === "\n") continue;
+      const from = stretches[stretchAt(a)], on = stretches[stretchAt(z)];
+      if (!from || !on || from === on || !from.node || !on.node) continue;
+      // (a space at the end of a line the page wraps has no box: then its last letter's says where the line is)
+      const left = boxAt(a, z), right = boxAt(z, z + 1), ends = between(from.e, on.e, "right");
+      // (the end of an element at a line's end: no letter after it shows it, but the line has less room for the next word)
+      const closes = (): void => { let w = i - 1; while (w > 0 && !(text[w] ?? "").trim()) w--; if (Math.abs(ends) > 0.1) early.set(w, ends); };
+      if (!right) { closes(); continue; }
+      const before = left ?? (i > 1 && (spots[i - 2] ?? -1) >= 0 ? boxAt(spots[i - 2] ?? 0, z) : null);
+      const same = before !== null && Math.min(before.bottom, right.bottom) - Math.max(before.top, right.top) > Math.min(before.height, right.height) / 3 && (rtl || RTL.test(text) || right.left > before.left);
+      if (same && left) {
+        const gap = r2(Math.max(right.left - left.right, left.left - right.right));
+        if (Math.abs(gap) > 0.1) gaps.push([i - 1, gap]);
+      } else if (!same) {
+        // the line starts with it: no character stands before it
+        const around = on.after && !rtl ? blockOf(owner) : null, room = around?.known && !takingAll().some((f) => f.right > around.left && f.left < around.right && f.top < right.bottom + scrollY && f.bottom > (before ?? right).top + scrollY) ? around : null, block = align === "left" ? room : null;
+        const own = on.e !== owner && !dt.within(from.e, on.e) ? between(on.e, from.e, "left") : block ? right.left + scrollX - block.left : 0;
+        if (left) closes();
+        // (words that do not show took up the end of the line before: the next one that does had no room there)
+        if (room && before) {
+          let w = i - 1;
+          while (w > 0 && !(text[w] ?? "").trim()) w--;
+          const full = room.right - scrollX - before.right - 1;
+          lost = true;
+          if (full > 0.5) early.set(w, full);
+        }
+        if (Math.abs(own) > 0.5) lost = true;
+        if (Math.abs(own) > 0.5) {
+          let w = i + 1;
+          while (w < spots.length && !SPACE.test(text[w] ?? "")) w++;
+          const a = spots[w] ?? -1, z = spots[w + 1] ?? -1, next = a >= 0 && z >= 0 ? boxAt(z, z + 1) : null;
+          // (a word by itself on the line: its last letter keeps the next one off it)
+          if (next) early.set(Math.abs((next.top + next.bottom) / 2 - (right.top + right.bottom) / 2) < right.height / 2 ? w : w - 1, own);
+        }
+      }
+    }
+    for (const [i, by] of early) { const had = gaps.find((g) => g[0] === i); if (had) had[1] = r2(had[1] + by); else gaps.push([i, r2(by)]); }
+    return { gaps: gaps.sort((a, b) => a[0] - b[0]), lost };
   };
   const paintsInline = (e: PageElement): boolean => Array.from(e.querySelectorAll("*")).some((c) => {
     const s = getComputedStyle(c);
@@ -906,7 +1045,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const bgImage = get("background-image");
     if (/gradient\(/.test(bgImage)) dropped.push("gradient");
     if (!media && (pseudoContent(e, "::before") || pseudoContent(e, "::after"))) dropped.push("pseudo-element");
-    if (get("transform") !== "none" && get("transform") !== "") dropped.push("transform");
+    // (an even scale enlarges all that is in the box: sizes)
+    const scaled = dt.evenScale(cs);
+    if (display !== "inline" && (scaled === null || scaled === 1) && ["transform", "scale", "rotate"].some((p) => !/^(none|)$/.test(get(p)))) dropped.push("transform");
     if ((get("filter") !== "none" && get("filter") !== "") || (get("backdrop-filter") !== "none" && get("backdrop-filter") !== "")) dropped.push("filter");
     // (these two are inherited: said where they start)
     const above = e.parentElement ? getComputedStyle(e.parentElement) : null, starts = (p: string): boolean => !above || above.getPropertyValue(p).trim() !== get(p);
@@ -1114,8 +1255,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     // an option a list box is scrolled past does not show, and there can be hundreds: only what shows of the list is taken
     const list = tag === "option" || tag === "optgroup" ? listBoxOf(e) : null;
     if (list) {
-      const b = pageRect(list.getBoundingClientRect()), top = b.y + list.clientTop, left = b.x + list.clientLeft;
-      if (r.y + r.h <= top + 0.5 || r.y >= top + list.clientHeight - 0.5 || r.x + r.w <= left || r.x >= left + list.clientWidth) { skip("scrolled out of a list box"); return; }
+      const b = pageRect(list.getBoundingClientRect()), k = sizes.of(list), top = b.y + list.clientTop * k, left = b.x + list.clientLeft * k;
+      if (r.y + r.h <= top + 0.5 || r.y >= top + list.clientHeight * k - 0.5 || r.x + r.w <= left || r.x >= left + list.clientWidth * k) { skip("scrolled out of a list box"); return; }
     }
     // a box collapsed to nothing that clips (height: 0; overflow: hidden): none of its content shows but what it does not clip
     const cutsOff = (axis: string): boolean => display !== "inline" && tag !== "body" && cs.getPropertyValue("overflow-" + axis).trim() !== "visible";
@@ -1156,20 +1297,20 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const nodes = Array.from(e.childNodes);
       const inlineOnly = Array.from(e.children).every(isInline);
       const start = !el.control && inlineOnly ? startOf(nodes, cs, null) : null;
-      const drawn = !el.control && inlineOnly && hidesSome(e) ? (start ? drawnText(nodes, cs, start, null) : "") : null;
+      const drawn = !el.control && inlineOnly && (!visible(cs) || hidesSome(e)) ? (start ? drawnText(nodes, cs, start, null) : "") : null;
       const shown = el.control ? "" : drawn ?? dt.shownText(e);
       if (!el.control && shown && inlineOnly) {
         const box = rangeBox(nodes, cs, start), cutAt = cutAfter(e);
         // a float beside some of its lines only: a text for each width they have
-        const beside = box && start && cutAt === null ? besideFloats(e, nodes, cs, start, null) : null, only = beside && beside.parts.length === 1 ? beside.parts[0] : undefined;
+        const indent = start ? indentOf(e, nodes, cs, start, false) : undefined, beside = box && start && cutAt === null ? besideFloats(e, nodes, cs, start, null, false, indent) : null, only = beside && beside.parts.length === 1 ? beside.parts[0] : undefined;
         if (box && beside && (beside.parts.length > 1 || only?.letter)) {
           for (const part of beside.parts) addRun(e, cs, nodes, part, false, el.children, 0, true);
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         } else if (box) {
           const tabbed = beside && start && (e.textContent || "").includes("\t") ? drawnText(nodes, cs, start, null, true) : null;
-          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null, only?.room)
+          const wrapped = softWraps(nodes, cs, start), { rect, room } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null, only?.room, indent?.inText ? indent.by + indent.lead : 0)
             : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(cs, box.rect, only?.room) : null };
-          el.text = { rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown), ...(drawn !== null || (tabbed !== null && tabbed !== shown) ? { drawn: tabbed ?? shown } : {}), ...(cutAt !== null ? { cut: cutAt } : {}), ...(beside?.unsure ? { unsure: true as const } : {}), ...(beside?.over || only?.over ? { over: true as const } : {}) };
+          el.text = { rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown), indent?.inText ? r2(indent.by + indent.lead) : 0, indent !== undefined && !indent.inText && Math.abs(indent.lead) > 0.5 && box.lines > 1), ...(drawn !== null || (tabbed !== null && tabbed !== shown) ? { drawn: tabbed ?? shown } : {}), ...(cutAt !== null ? { cut: cutAt } : {}), ...(beside?.unsure ? { unsure: true as const } : {}), ...(beside?.over || only?.over ? { over: true as const } : {}) };
           if (e.children.length && paintsInline(e)) el.dropped.push("inline-paint");
         }
       } else if (!el.control) kids(e, el.children);
@@ -1252,7 +1393,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
    *  where the last letter to the right ends (viewport): a space that hangs past the edge is not counted. Its first 400 words
    *  are read, a layout query each (`all`: there are no more). `partly`: something else is on the first line. A line that ends
    *  at a break of its own, or inside a word, says nothing. */
-  const filled = (nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, partly: boolean): { less: number; right: number; all: boolean } => {
+  const filled = (nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, partly: boolean, indent = 0): { less: number; right: number; all: boolean } => {
     const range = document.createRange(), rtl = style.getPropertyValue("direction").trim() === "rtl";
     let on = !start, words = 0, spaced = true, ended = false, less = Infinity, right = -Infinity;
     let line: { l: number; r: number; top: number; bottom: number } | null = null;
@@ -1294,7 +1435,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
             if (spaced) pad = 0;
             line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
           } else {
-            before = line && spaced && (ended || !partly) ? line.r - line.l + pad + space * gap : null;
+            before = line && spaced && (ended || !partly) ? line.r - line.l + pad + space * gap + (ended ? 0 : indent) : null;
             if (line) ended = true;
             if (spaced) pad = 0;
             line = { l: r.left, r: r.right, top: r.top, bottom: r.bottom };
@@ -1318,8 +1459,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
   };
   /** A wrapped text's box and its room, when it is known and the page filled its lines to it (else its box as it is). `given`:
    *  the room it has beside a float (besideFloats). */
-  const roomed = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null, given?: LineRoom): { rect: WalkRect; room?: LineRoom } => {
-    const lines = filled(nodes, style, start, to, before !== null);
+  const roomed = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place | null, to: Place | null, rect: WalkRect, before: ReadonlyArray<{ rect: WalkRect }> | null, given?: LineRoom, indent = 0): { rect: WalkRect; room?: LineRoom } => {
+    const lines = filled(nodes, style, start, to, before !== null, indent);
     // spaces that are kept hang past the edge at a line's end: they are not what the lines need
     const w = r2(lines.right + scrollX - rect.x);
     const drawn = dt.whiteSpace(style).spaces && lines.all && w > 0 && w < rect.w ? { ...rect, w } : rect;
@@ -1370,7 +1511,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const get = (p: string): string => s.getPropertyValue(p).trim();
     const rtl = get("direction") === "rtl", r = b.getBoundingClientRect(), bl = px(s, "border-left-width"), br = px(s, "border-right-width");
     // what is left is a scroll bar's, or the box is drawn at another size than it is laid out
-    const rest = r.width - bl - br - b.clientWidth, bar = rest > 1 ? rest : 0;
+    const rest = r.width - bl - br - b.clientWidth * sizes.of(b), bar = rest > 1 ? rest : 0;
     const known = !/^(vertical|sideways)/.test(get("writing-mode")) && /^(auto|)$/.test(get("column-count")) && /^(auto|)$/.test(get("column-width")) && b.getClientRects().length === 1 &&
       rest >= -1 && !(bar && !/auto|scroll/.test(get("overflow-y")));
     return { b, s, r, rtl, known, left: r.left + scrollX + bl + px(s, "padding-left") + (rtl ? bar : 0), right: r.right + scrollX - br - px(s, "padding-right") - (rtl ? 0 : bar) };
@@ -1402,7 +1543,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
   };
   const takingOf = (f: PageElement): Taking | null => {
     if (!f.getClientRects().length) return null;
-    const s = getComputedStyle(f), get = (p: string): string => s.getPropertyValue(p).trim(), r = f.getBoundingClientRect(), up = boxAround(f);
+    const s = sizes.style(f, null, true), k = sizes.of(f, true), get = (p: string): string => s.getPropertyValue(p).trim(), r = f.getBoundingClientRect(), up = boxAround(f);
     let x = r.left, y = r.top, w = r.width, h = r.height, known = /^(none|)$/.test(get("scale")) && /^(none|)$/.test(get("rotate"));
     const t = get("transform"), m = /^matrix\(([^)]*)\)$/.exec(t);
     if (m) {
@@ -1411,8 +1552,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const more = (p: string[]): number => (get("box-sizing") === "border-box" ? 0 : p.reduce((n, k) => n + px(s, "padding-" + k) + px(s, `border-${k}-width`), 0));
       if (a !== 1 || b !== 0 || c !== 0 || d !== 1) { w = px(s, "width") + more(["left", "right"]); h = px(s, "height") + more(["top", "bottom"]); }
       const dx = w / 2 - ox, dy = h / 2 - oy;
-      x = r.left + r.width / 2 - ox - (a * dx + c * dy) - e;
-      y = r.top + r.height / 2 - oy - (b * dx + d * dy) - g;
+      x = r.left + r.width / 2 - ox - (a * dx + c * dy) - e * k;
+      y = r.top + r.height / 2 - oy - (b * dx + d * dy) - g * k;
     } else if (t !== "none" && t !== "") known = false;
     const by = get("translate");
     if (!/^(none|)$/.test(by)) {
@@ -1432,13 +1573,21 @@ export function walkCapture(input: WalkInput): WalkOutput {
     };
   };
   /** A first letter that floats by the ::first-letter rule of `rule`, itself or a block it is the first line of: its characters
-   *  (with the signs beside it), its room, and its own box. */
-  interface Cap { from: Place; to: Place; rule: PageElement; taking: Taking }
+   *  (with the signs beside it), its room, and its own box. One the page enlarges over several lines (initial-letter) stands
+   *  like one that floats; `size`, `rect`: how it is drawn then, which its style does not say. */
+  interface Cap { from: Place; to: Place; rule: PageElement; taking: Taking; size?: number; rect?: WalkRect }
   const caps = new Map<PageNode, Cap>();
-  const capOf = (e: PageElement): Cap | null => {
-    const s = getComputedStyle(e, "::first-letter"), v = s.getPropertyValue("float").trim(), own = getComputedStyle(e), FLOW = /^(block|list-item|flow-root)$/;
-    if (/^(none|)$/.test(v) || !/^(block|list-item|flow-root|inline-block|table-cell|table-caption)$/.test(own.getPropertyValue("display").trim())) return null;
-    // its first character in the flow
+  /** A first letter in the line, in a style of its own. */
+  interface Head { from: Place; to: Place; rule: PageElement }
+  const heads = new Map<PageNode, Head>();
+  /** What the ::first-line rules change in the line that starts there, the outermost first: a style without and with the rule. */
+  const firstLines = new Map<PageNode, { from: Place; rules: Array<{ own: PageStyle; line: PageStyle }> }>();
+  const LOOK = ["font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "word-spacing", "color", "text-transform"];
+  /** A pseudo-element of the element's own words is drawn otherwise than they are. */
+  const otherwise = (own: PageStyle, by: PageStyle): boolean => LOOK.some((p) => by.getPropertyValue(p) !== own.getPropertyValue(p)) || !/^(none|)$/.test(by.getPropertyValue("text-decoration-line").trim());
+  const FLOW = /^(block|list-item|flow-root)$/, HOLDS = /^(block|list-item|flow-root|inline-block|table-cell|table-caption)$/;
+  /** The first character in the flow of `e`, and the block its line is in; null: it is not in the first line of `e`. */
+  const firstOf = (e: PageElement): { from: Place; around: PageElement; block: Block } | null => {
     const firstIn = (n: PageNode): Place | null => {
       if (n.nodeType === 3) { const at = (n.nodeValue || "").search(/\S/); return at < 0 ? null : { node: n, offset: at }; }
       if (n.nodeType !== 1) return null;
@@ -1448,15 +1597,25 @@ export function walkCapture(input: WalkInput): WalkOutput {
       return null;
     };
     const from = firstIn(e), around = from ? dt.parent(from.node as PageElement) : null, block = around ? blockOf(around) : null;
-    if (!from || !block) return null;
+    if (!from || !around || !block) return null;
     for (let b: PageElement | null = block.b; b !== e; b = boxAround(b)) if (!b || !FLOW.test(getComputedStyle(b).getPropertyValue("display").trim())) return null;
+    return { from, around, block };
+  };
+  const capOf = (e: PageElement): Cap | Head | null => {
+    const s = getComputedStyle(e, "::first-letter"), v = s.getPropertyValue("float").trim(), own = getComputedStyle(e);
+    if (!HOLDS.test(own.getPropertyValue("display").trim())) return null;
+    const floating = !/^(none|)$/.test(v), [lines = NaN, sinks = lines] = s.getPropertyValue("initial-letter").trim().replace("raise", "1").split(/\s+/).map(parseFloat), initial = !floating && lines > 1;
+    if (!floating && !initial && !otherwise(own, s) && !["left", "right"].some((k) => sidesOf(s, k as "left") !== 0)) return null;
+    const at = firstOf(e);
+    if (!at) return null;
+    const { from, around, block } = at;
     // Chromium draws the letter, with the signs beside it, as a box of its own; without one the first box is the line
     const text = from.node.nodeValue || "", range = document.createRange();
-    const boxes = (at: number, to: number): PageRect[] => { range.setStart(from.node, at); range.setEnd(from.node, to); return Array.from(range.getClientRects()).filter((q) => q.width > 0 && q.height > 0); };
+    const boxes = (a: number, z: number): PageRect[] => { range.setStart(from.node, a); range.setEnd(from.node, z); return Array.from(range.getClientRects()).filter((q) => q.width > 0 && q.height > 0); };
     const [r] = boxes(from.offset, text.length);
     if (!r) return null;
     // (two boxes where signs run the other way, in right-to-left text: then it is what is as high)
-    const sized = s.getPropertyValue("font-size") !== (around ? getComputedStyle(around) : own).getPropertyValue("font-size");
+    const sized = s.getPropertyValue("font-size") !== getComputedStyle(around).getPropertyValue("font-size");
     let left = r.left, right = r.right;
     let end = from.offset;
     for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(from.offset, from.offset + 80))) {
@@ -1472,9 +1631,29 @@ export function walkCapture(input: WalkInput): WalkOutput {
     // undoes it: the letter is not as high as the rule's font then
     const pen = document.createElement("canvas").getContext("2d");
     if (!pen) return null;
-    pen.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => s.getPropertyValue(p)).join(" ");
+    const penOf = (of: PageStyle, size: string): void => { pen.font = [of.getPropertyValue("font-style"), of.getPropertyValue("font-weight"), size, of.getPropertyValue("font-family")].join(" "); };
+    const upper = s.getPropertyValue("text-transform").trim() === "uppercase" ? letters.toUpperCase() : letters;
+    if (initial) {
+      // its capitals reach from the first of its lines to the baseline of the last; its ink starts at the edge
+      const capital = (of: PageStyle): number => { penOf(of, "1000px"); return (pen.measureText("H").actualBoundingBoxAscent ?? 716) / 1000; };
+      const [beside] = boxes(end, text.length), lh = px(block.s, "line-height") || (beside ?? r).height, size = ((lines - 1) * lh + px(block.s, "font-size") * capital(block.s)) / capital(s);
+      penOf(block.s, block.s.getPropertyValue("font-size"));
+      const plain = pen.measureText("H"), rise = Math.round(plain.fontBoundingBoxAscent ?? 0), high = rise + Math.round(plain.fontBoundingBoxDescent ?? 0);
+      const lineTop = beside ? beside.top - Math.floor((lh - high) / 2) : block.r.top + px(block.s, "border-top-width") + px(block.s, "padding-top");
+      const base = lineTop + Math.floor((lh - high) / 2) + rise + (Math.max(1, Math.floor(sinks)) - 1) * lh;
+      penOf(s, `${size}px`);
+      const m = pen.measureText(upper), ink = { left: -(m.actualBoundingBoxLeft ?? 0), right: m.actualBoundingBoxRight ?? m.width };
+      if (Math.abs(ink.right - ink.left - r.width) > 2) return null;
+      const drawn = { left: r.left + ink.left + scrollX, right: r.left + ink.right + scrollX, top: base - (m.actualBoundingBoxAscent ?? size) + scrollY, bottom: base + scrollY };
+      return {
+        from, to: { node: from.node, offset: end }, rule: e, size: r2(size), rect: { x: r2(r.left + scrollX), y: r2(base - (m.fontBoundingBoxAscent ?? size) + scrollY), w: r2(m.width), h: r2((m.fontBoundingBoxAscent ?? size) + (m.fontBoundingBoxDescent ?? 0)) },
+        taking: { left: drawn.left - sidesOf(s, "left"), right: drawn.right + sidesOf(s, "right"), top: lineTop + scrollY, bottom: lineTop + Math.max(1, Math.floor(sinks)) * lh + scrollY, side: block.rtl ? "right" : "left", shape: false, known: true, holder: holderOf(block.b), of: block.b, drawn },
+      };
+    }
+    penOf(s, s.getPropertyValue("font-size"));
     const m = pen.measureText(text.slice(from.offset, end));
     if (Math.abs(Math.round(m.fontBoundingBoxAscent ?? 0) + Math.round(m.fontBoundingBoxDescent ?? 0) - r.height) > 2) return null;
+    if (!floating) return { from, to: { node: from.node, offset: end }, rule: e };
     const edge = (side: string): number => px(s, "padding-" + side) + px(s, `border-${side}-width`);
     const high = parseFloat(s.getPropertyValue("line-height")) || r.height, y = r.top + scrollY - Math.floor((high - r.height) / 2);
     const box = { left: left + scrollX - edge("left"), right: right + scrollX + edge("right"), top: y - edge("top"), bottom: y + high + edge("bottom") };
@@ -1482,6 +1661,85 @@ export function walkCapture(input: WalkInput): WalkOutput {
       from, to: { node: from.node, offset: end }, rule: e,
       taking: { left: box.left - px(s, "margin-left"), right: box.right + px(s, "margin-right"), top: box.top - px(s, "margin-top"), bottom: box.bottom + px(s, "margin-bottom"), side: sideOfFloat(v, block.b), shape: false, known: true, holder: holderOf(block.b), of: block.b, drawn: box },
     };
+  };
+  /** Where the second line of a text starts: the first character lower than the line that starts at `start`, and back over it. */
+  const secondLine = (nodes: readonly PageNode[], style: PageStyle, start: Place | null): Place | null => {
+    const range = document.createRange(), rtl = style.getPropertyValue("direction").trim() === "rtl";
+    let on = !start, last: PageRect | null = null, broke = false, out: Place | null = null;
+    const read = (n: PageNode, s: PageStyle): boolean => {
+      if (n.nodeType === 3) {
+        const v = n.nodeValue || "", { breaks } = dt.whiteSpace(s);
+        for (let i = 0; i < v.length; i++) {
+          if (start && n === start.node && i >= start.offset) on = true;
+          if (!on) continue;
+          if (breaks && v[i] === "\n") { broke = true; continue; }
+          if (!(v[i] || "").trim()) continue;
+          range.setStart(n, i);
+          range.setEnd(n, i + 1);
+          const r = Array.from(range.getClientRects()).filter((q) => q.width > 0).pop();
+          if (!r) continue;
+          if (broke || (last && (r.top + r.bottom) / 2 > last.bottom - 1 && (rtl || last.right - r.left > Math.min(r.width, last.width) / 2))) { out = { node: n, offset: i }; return true; }
+          if (!last || r.bottom >= last.bottom || r.left > last.left) last = { ...r, left: r.left, right: r.right, top: r.top, bottom: Math.max(r.bottom, last && r.left > last.left ? Math.min(last.bottom, r.bottom + 1) : r.bottom), width: r.width, height: r.height };
+        }
+        return false;
+      }
+      if (n.nodeType !== 1) return false;
+      const own = getComputedStyle(n as PageElement);
+      if (own.getPropertyValue("display").trim() === "none") return false;
+      if ((n as PageElement).tagName.toLowerCase() === "br") { if (on) broke = true; return false; }
+      return inner(n).some((c) => read(c, own));
+    };
+    nodes.some((n) => read(n, style));
+    return out;
+  };
+  /** The first line's indent of a text of `e` that starts at `start`. `by`: text-indent's, px, when it is in its block's first
+   *  line; `lead`: what is before its first letter there (the padding of an inline element, a word that does not show).
+   *  `inText`: a text in Figma can have it (an indent of its paragraph, to the right of where its lines start); otherwise the
+   *  first line is a text of its own. */
+  interface Indent { by: number; lead: number; inText: boolean }
+  const indentOf = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place, gap: boolean): Indent => {
+    const block = blockOf(e), { align } = sideOf(style), rtl = style.getPropertyValue("direction").trim() === "rtl", none = { by: 0, lead: 0, inText: false };
+    if (!block || gap) return none;
+    const set = block.s.getPropertyValue("text-indent").trim(), first = /^0(px|%)?$|^$/.test(set) ? null : firstOf(block.b);
+    let by = 0;
+    // (only the first line of the block has it, not one after a block or an icon in it)
+    if (first && nodes.some((n) => n === first.from.node || (n.nodeType === 1 && dt.within(dt.parent(first.from.node as PageElement), n as PageElement))) && !leadsWithBox(block.b, first.from.node))
+      for (const [, sign = "", n = "0", unit] of set.matchAll(/(- |-)?([\d.]+)(px|%)/g)) by += (sign ? -1 : 1) * (unit === "%" ? parseFloat(n) / 100 * (block.right - block.left) : parseFloat(n));
+    // where its first letter is, from where the line starts
+    const range = document.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(start.node, start.offset + 1);
+    const letter = Array.from(range.getClientRects()).filter((q) => q.width > 0).pop();
+    let lead = 0;
+    if (letter) for (const n of nodes) {
+      if (n.nodeType !== 3 && n.nodeType !== 1) continue;
+      const s = n.nodeType === 1 ? getComputedStyle(n as PageElement) : null;
+      if (s && /absolute|fixed/.test(s.getPropertyValue("position"))) continue;
+      if (n.nodeType === 3) range.selectNodeContents(n);
+      const r = Array.from(n.nodeType === 1 ? (n as PageElement).getClientRects() : range.getClientRects()).find((q) => q.height > 0 && (q.width > 0 || n.nodeType === 1));
+      if (!r) continue;
+      if (Math.min(r.bottom, letter.bottom) - Math.max(r.top, letter.top) > 1) lead = rtl ? r.right + (s ? px(s, "margin-right") : 0) - letter.right : letter.left - r.left + (s ? px(s, "margin-left") : 0);
+      break;
+    }
+    const head = heads.get(start.node);
+    if (head && head.from.offset === start.offset) lead += sidesOf(getComputedStyle(head.rule, "::first-letter"), rtl ? "right" : "left");
+    lead = Math.abs(lead) > 0.1 ? lead : 0;
+    return { by, lead, inText: by + lead > 0 && align === "left" && !rtl };
+  };
+  /** Something without letters stands before the first of them in a block (a picture, an icon, an empty box). */
+  const leadsWithBox = (b: PageElement, first: PageNode): boolean => {
+    let found: boolean | null = null;
+    const read = (n: PageNode): void => {
+      if (found !== null) return;
+      if (n === first) { found = false; return; }
+      if (n.nodeType !== 1) return;
+      const c = n as PageElement, s = getComputedStyle(c), display = s.getPropertyValue("display").trim();
+      if (display === "none" || /absolute|fixed/.test(s.getPropertyValue("position"))) return;
+      if (REPLACED.test(c.tagName.toLowerCase()) || /^inline-/.test(display)) { found = true; return; }
+      for (const k of inner(c)) read(k);
+    };
+    for (const n of inner(b)) read(n);
+    return found === true;
   };
   /** The room every float of the page takes, read once, when a text first asks. A ::before that floats has its size in its style,
    *  and stands at the start of its element's content, beside the floats already there. */
@@ -1492,9 +1750,11 @@ export function walkCapture(input: WalkInput): WalkOutput {
     for (const e of everything(document)) {
       const t = floats.has(e) ? takingOf(e) : null;
       if (t) out.push(t);
-      const cap = capOf(e);
       // (a rule on an inner block wins over one on a block around it)
-      if (cap) caps.set(cap.from.node, cap);
+      const cap = capOf(e);
+      if (cap) { if ("taking" in cap) caps.set(cap.from.node, cap); else { caps.delete(cap.from.node); heads.set(cap.from.node, cap); } }
+      const plain = getComputedStyle(e), line = getComputedStyle(e, "::first-line"), at = HOLDS.test(plain.getPropertyValue("display").trim()) && otherwise(plain, line) ? firstOf(e) : null;
+      if (at) firstLines.set(at.from.node, { from: at.from, rules: [...(firstLines.get(at.from.node)?.rules ?? []), { own: plain, line }] });
       const p = getComputedStyle(e, "::before"), get = (k: string): string => p.getPropertyValue(k).trim();
       if (/^(none|)$/.test(get("float")) || /^(none|normal|)$/.test(get("content")) || get("display") === "none" || /absolute|fixed/.test(get("position")) || !e.getClientRects().length) continue;
       const s = getComputedStyle(e);
@@ -1507,20 +1767,23 @@ export function walkCapture(input: WalkInput): WalkOutput {
       for (const o of out) if (o.holder === holder && o.top <= top && o.bottom > top + 0.5 && o.right > left && o.left < right) { if (o.side === "left") left = o.right; else right = o.left; }
       out.push({ ...(side === "left" ? { left, right: left + w } : { left: right - w, right }), top, bottom: top + h, side, shape: !/^(none|)$/.test(get("shape-outside")), known: true, holder, of: e, drawn: null });
     }
-    for (const cap of caps.values()) out.push(cap.taking);
+    for (const [n, cap] of caps) { heads.delete(n); out.push(cap.taking); }
     return (takings = out);
   };
   /** A part of a text: from one place to another, the room its lines have. `spread`: a justified line ends it that is not the
    *  text's last. `hyphen`, `hyphened`: a hyphen the page puts in is drawn at its end, or before its start. `letter`: it is the text's first letter, a float by its ::first-letter style. */
-  interface Part { from: Place; to: Place | null; room?: LineRoom; spread?: true; letter?: Cap; over?: true; hyphen?: true; hyphened?: true }
+  interface Part { from: Place; to: Place | null; room?: LineRoom; indent?: number; lost?: true; spread?: true; letter?: Cap; over?: true; hyphen?: true; hyphened?: true }
   /** The text of `nodes` (`e`'s, `style` its style) from `start` up to `to`, divided where floats beside its lines leave them
-   *  another width: a Figma text has one. Lines stay together while one box breaks them as the page does. null: no float is
+   *  another width: a Figma text has one. So does an `indent` its paragraph cannot have, and lines the page did not fill (balanced
+   *  ones) or ends with a hyphen it puts in: a width that breaks them alike, or a text for each. Lines stay together while one box breaks them as the page does. null: no float is
    *  beside it. `unsure`: one is, and what room it takes is not known. `over`: the page draws it over one. `gap`: it starts beside a box on its line. */
-  const besideFloats = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place, to: Place | null, gap = false): { parts: Part[]; unsure?: true; over?: true } | null => {
+  const besideFloats = (e: PageElement, nodes: readonly PageNode[], style: PageStyle, start: Place, to: Place | null, gap = false, indent: Indent = { by: 0, lead: 0, inText: false }): { parts: Part[]; unsure?: true; over?: true } | null => {
     const block = blockOf(e);
     if (!block || /(flex|grid)$|^(inline-)?table$|^table-(row|column|header|footer)/.test(block.s.getPropertyValue("display").trim())) return null;
     const all = takingAll(), cap = caps.get(start.node), letter = cap && startOf(nodes, style, start, true)?.offset === cap.from.offset ? cap : undefined;
-    if (!all.length) return null;
+    const even = /balance|pretty/.test(style.getPropertyValue("text-wrap-style") + " " + style.getPropertyValue("text-wrap")), aside = !indent.inText && Math.abs(indent.by) > 0.25;
+    const breaks = style.getPropertyValue("hyphens").trim() === "auto" || (style.getPropertyValue("hyphens").trim() !== "none" && nodes.some((n) => (n.textContent || "").includes("\u00ad"))), alone = even || aside || breaks;
+    if (!all.length && !alone) return null;
     const range = document.createRange(), holder = holderOf(block.b);
     const box = rangeBox(nodes, style, start, to);
     if (!box) return null;
@@ -1528,13 +1791,13 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const near = all.filter((f) => f.holder === holder && f.right > f.left + 0.25 && f.right > block.left + 0.25 && f.left < block.right - 0.25 && f.top < box.rect.y + box.rect.h + lh && f.bottom > box.rect.y - lh);
     // …and those it may be drawn over
     const laid = all.flatMap((f) => (f.holder === holder && f.drawn && f.drawn.right > box.rect.x + 1 && f.drawn.left < box.rect.x + box.rect.w - 1 && f.drawn.bottom > box.rect.y + 1 && f.drawn.top < box.rect.y + box.rect.h - 1 ? [f.drawn] : []));
-    if (!near.length && !laid.length) return null;
+    if (!near.length && !laid.length && !(alone && block.known)) return null;
     if (!block.known || near.some((f) => !f.known)) return near.some((f) => f.top < box.rect.y + box.rect.h && f.bottom > box.rect.y) ? { parts: [], unsure: true } : { parts: [] };
 
     // its characters in order (white space that does not show: only that there is some, and the line breaks in it), and their boxes
     interface Char { place: Place; c: string; gap: boolean; breaks: number }
     const chars: Char[] = [], rects: PageRect[] = [];
-    let on = false, done = false, blank = true, breaks = 0;
+    let on = false, done = false, blank = true, ended = 0;
     const read = (n: PageNode, s: PageStyle): void => {
       if (done) return;
       if (n.nodeType === 3) {
@@ -1543,9 +1806,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
         if (!on) return;
         for (let i = from; i < end; i++) {
           const c = v[i] || "";
-          if (ws.breaks && c === "\n") { breaks++; blank = true; continue; }
+          if (ws.breaks && c === "\n") { ended++; blank = true; continue; }
           const space = /[ \t\n\r\f]/.test(c);
-          if (!space || ws.spaces) { chars.push({ place: { node: n, offset: i }, c, gap: blank, breaks }); breaks = 0; }
+          if (!space || ws.spaces) { chars.push({ place: { node: n, offset: i }, c, gap: blank, breaks: ended }); ended = 0; }
           blank = space;
         }
         range.setStart(n, from);
@@ -1557,7 +1820,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       if (n.nodeType !== 1) return;
       const own = getComputedStyle(n as PageElement);
       if (own.getPropertyValue("display").trim() === "none") return;
-      if ((n as PageElement).tagName.toLowerCase() === "br") { if (on) { breaks++; blank = true; } return; }
+      if ((n as PageElement).tagName.toLowerCase() === "br") { if (on) { ended++; blank = true; } return; }
       for (const c of inner(n)) read(c, own);
     };
     for (const n of nodes) read(n, style);
@@ -1612,7 +1875,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     // the room of each line; null: it follows a shape, each line its own
     interface Room { lo: number; hi: number; shape: boolean }
     let touched = false;
-    const rooms = lines.map((q): Room => {
+    const rooms = lines.map((q, i): Room => {
       const down = boxOf(q), l = q.l + scrollX, r = q.r + scrollX, room: Room = { lo: block.left, hi: block.right, shape: false };
       for (const f of near) {
         if (f.top >= down.bottom - 0.25 || f.bottom <= down.top + 0.25) continue;
@@ -1621,8 +1884,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
         else if (f.side === "left" && f.right <= l + 1) { room.lo = Math.max(room.lo, f.right); touched = true; }
         else if (f.side === "right" && (f.left >= r - 1 || (spaces && f.left > l))) { room.hi = Math.min(room.hi, f.left); touched = true; }
       }
+      if (i === 0 && aside) { if (block.rtl) room.hi -= indent.by; else room.lo += indent.by; touched = true; }
       return room;
     });
+    if (even) touched = true;
     // beside an icon that is as high as they are, the lines start after it
     if (gap) for (const room of rooms) { if (align === "right") room.hi = Math.min(room.hi, Math.max(...lines.map((q) => q.r)) + scrollX); else room.lo = Math.max(room.lo, Math.min(...lines.map((q) => q.l)) + scrollX); }
     // a line pushed down below a float (a wide word, a clear), with nothing beside the space over it
@@ -1635,6 +1900,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
     });
     const over = lines.map((q) => laid.some((f) => Math.min(f.right, q.r + scrollX) - Math.max(f.left, q.l + scrollX) > 1 && Math.min(f.bottom, q.top + q.h + scrollY, boxOf(q).bottom) - Math.max(f.top, q.top + scrollY, boxOf(q).top) > 1));
     const crossed = (from: number, end: number): { over?: true } => (over.slice(from, end).includes(true) ? { over: true } : {});
+    /** A hyphen the page put in ends the line before this one. */
+    const parted = (i: number): boolean => { const k = startAt(i); rectAt(k); return hyphens.has(k); };
+    if (breaks && !touched) touched = lines.some((_, i) => i > 0 && parted(i));
     if (!touched && !pushed.includes(true)) return parts.length ? { parts: [...parts, { from: (chars[0] as Char).place, to, ...crossed(0, lines.length) }] } : { parts: [], ...crossed(0, lines.length) };
 
     /** How wide a line is from where its lines start (centred: by itself). */
@@ -1652,8 +1920,6 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const z = rectAt(j) ?? q, whole = Math.abs(z.top - q.top) <= q.height / 2 ? Math.max(z.right, q.right) - Math.min(z.left, q.left) : lines[i + 1] ? (lines[i + 1] as Line).r - (lines[i + 1] as Line).l : q.width;
       return reach(i) + whole + (at.gap ? 0.2 * (parseFloat(style.getPropertyValue("font-size")) || 16) : 0);
     };
-    /** A hyphen the page put in ends the line before this one. */
-    const parted = (i: number): boolean => { const k = startAt(i); rectAt(k); return hyphens.has(k); };
     interface Group { from: number; end: number; lo: number; hi: number; shape: boolean }
     const groups: Group[] = [];
     const wide = (g: { lo: number; hi: number }): number => g.hi - g.lo;
@@ -1688,7 +1954,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     });
     // a word the page parts with a hyphen: Figma puts none in, and would keep the word whole on one line, one line more than the
     // part has room for. Its line ends a text
-    if (out.length > 1 || letter) for (let k = 0; k < out.length; k++) {
+    if (out.length > 1 || letter || breaks) for (let k = 0; k < out.length; k++) {
       const g = out[k] as Group;
       for (let i = g.from + 1; i < g.end; i++) if (parted(i)) { out.splice(k, 1, { ...g, end: i }, { ...g, from: i }); break; }
     }
@@ -1697,6 +1963,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
       const room: LineRoom = { x: r2(g.lo), w: r2(wide(g)), ...(g.lo > block.left + 0.5 || g.hi < block.right - 0.5 ? { float: true as const } : {}) };
       parts.push({ from: places[i] as Place, to: places[i + 1] ?? to, ...(g.shape ? {} : { room }), ...(justify && i < out.length - 1 && less(g.end - 1) !== Infinity ? { spread: true as const } : {}), ...(i < out.length - 1 && parted(g.end) ? { hyphen: true as const } : {}), ...(i > 0 && parted(g.from) ? { hyphened: true as const } : {}), ...crossed(g.from, g.end) });
     }
+    // the first line's own indent goes with it (a first letter that floats has none)
+    const lead = parts.find((q) => !q.letter);
+    if (lead && indent.inText) lead.indent = r2(indent.by + indent.lead); else if (lead && Math.abs(indent.lead) > 0.5) lead.lost = true;
     return { parts };
   };
   /** The space the lines of a text of `e` have across (`rect`: the text's box, page coordinates), no float beside it: the content
@@ -1781,6 +2050,22 @@ export function walkCapture(input: WalkInput): WalkOutput {
     if (!known || rect.x < left - 1 || end > right + 1) return null;
     return { x: r2(left), w: r2(right - left) };
   };
+  /** What stylesOf says of a text, with its first line's indent. */
+  const spacedBy = <T extends { space?: WalkSpace }>(said: T, indent: number, lost: boolean): T & { space?: WalkSpace } =>
+    indent || lost ? { ...said, space: { ...said.space, ...(indent ? { indent } : {}), ...(lost ? { lost: true as const } : {}) } } : said;
+  /** The first few elements whose own characters a run holds: its font is read from those, not from the blocks beside it. */
+  const ownOf = (e: PageElement, nodes: readonly PageNode[], start: Place, to: Place | null): { own?: string[] } => {
+    const own: string[] = [];
+    let on = false, done = false;
+    const read = (n: PageNode, by: PageElement): void => {
+      if (done || own.length >= 8) return;
+      if (n === start.node) on = true;
+      if (n.nodeType === 3) { if (on && (n.nodeValue || "").trim()) { const p = pathOf(by); if (!own.includes(p)) own.push(p); } if (to && n === to.node) done = true; }
+      else if (n.nodeType === 1) for (const c of inner(n)) read(c, n as PageElement);
+    };
+    for (const n of nodes) read(n, e);
+    return own.length && !(own.length === 1 && own[0] === pathOf(e)) ? { own } : {};
+  };
   /** One text of `e` (`own` its style) into `into`: the characters of `nodes` that `part` says. `gap`: it starts beside a box on
    *  its line, which `into` holds from `had` on. `measured`: its tabs are read from the page. */
   const addRun = (e: PageElement, own: PageStyle, nodes: readonly PageNode[], part: Omit<Part, "from"> & { from: Place | null }, gap: boolean, into: Array<WalkEl | WalkRun>, had: number, measured: boolean, by: { unsure?: true; over?: true } = {}): void => {
@@ -1803,15 +2088,15 @@ export function walkCapture(input: WalkInput): WalkOutput {
       return;
     }
     const line = gap ? into.slice(had).filter((o) => o.kind === "run" || !o.float) : null;
-    const wrapped = softWraps(nodes, own, start), { rect, room } = wrapped && box.lines > 1 ? roomed(e, nodes, own, start, to, box.rect, line, part.room) : { rect: box.rect, room: undefined };
-    const out: WalkRun = {
-      kind: "run", text, rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...stylesOf(e, nodes, own, start, to, text),
+    const wrapped = softWraps(nodes, own, start), { rect, room } = wrapped && box.lines > 1 ? roomed(e, nodes, own, start, to, box.rect, line, part.room, part.indent ?? 0) : { rect: box.rect, room: undefined };
+    const styles = stylesOf(e, nodes, own, start, to, text), out: WalkRun = {
+      kind: "run", text, rect, lines: box.lines, ...(styles.styles ? {} : ownOf(e, nodes, start, to)), ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...spacedBy(styles, part.indent ?? 0, part.lost === true && box.lines > 1),
       ...(part.spread ? { spread: true as const } : {}), ...(part.hyphen ? { hyphen: true as const } : {}), ...(by.unsure ? { unsure: true as const } : {}), ...(part.over || by.over ? { over: true as const } : {}),
     };
     // cut off by its parent's ellipsis: the part of the line that shows
     if (cutAfter(e) === 1 && box.lines === 1) {
       const r = e.getBoundingClientRect();
-      const edge = r2(r.left + e.clientLeft + e.clientWidth - px(own, "padding-right") + scrollX);
+      const edge = r2(r.left + (e.clientLeft + e.clientWidth) * sizes.of(e) - px(own, "padding-right") + scrollX);
       if (box.rect.x + box.rect.w > edge + 1 && edge - box.rect.x > 1) { out.rect = { ...box.rect, w: r2(edge - box.rect.x) }; out.cut = 1; }
     }
     count++;
@@ -1820,8 +2105,9 @@ export function walkCapture(input: WalkInput): WalkOutput {
   };
   /** A first letter that floats (a drop cap by ::first-letter), in the style that rule gives it. */
   const letterRun = (e: PageElement, cap: Cap, text: string, rect: WalkRect): WalkRun => {
+    if (cap.rect) rect = cap.rect;
     const s = getComputedStyle(cap.rule, "::first-letter"), own = getComputedStyle(e), get = (p: string): string => s.getPropertyValue(p).trim();
-    const high = parseFloat(get("line-height")) || null, lines = get("text-decoration-line").split(" ").filter((l) => l === "underline" || l === "line-through").join(" ");
+    const high = cap.rect ? cap.rect.h : parseFloat(get("line-height")) || null, lines = get("text-decoration-line").split(" ").filter((l) => l === "underline" || l === "line-through").join(" ");
     const face = ["font-family", "font-weight", "font-style"].some((p) => get(p) !== own.getPropertyValue(p).trim());
     const box = cap.taking.drawn ?? { left: rect.x, right: rect.x + rect.w, top: rect.y, bottom: rect.y + rect.h }, back = get("background-color");
     const [t = 0, r = 0, b = 0, l = 0] = ["top", "right", "bottom", "left"].map((k) => (get(`border-${k}-style`) === "none" ? 0 : px(s, `border-${k}-width`)));
@@ -1833,7 +2119,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       },
       styles: {
         parts: [{ text, font: 0 }], own: [], box: { y: r2(rect.y - (high === null ? 0 : Math.floor((high - rect.h) / 2))), h: high ?? rect.h },
-        fonts: [{ paths: [], face, family: get("font-family"), size: parseFloat(get("font-size")), weight: parseFloat(get("font-weight")), style: get("font-style"), lineHeight: high, letterSpacing: parseFloat(get("letter-spacing")) || 0, color: get("color"), transform: get("text-transform"), decoration: lines }],
+        fonts: [{ paths: [], face, family: get("font-family"), size: cap.size ?? parseFloat(get("font-size")), weight: parseFloat(get("font-weight")), style: get("font-style"), lineHeight: high, letterSpacing: parseFloat(get("letter-spacing")) || 0, color: get("color"), transform: get("text-transform"), decoration: lines }],
       },
     };
   };
@@ -1850,9 +2136,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
     /** A text from `from` up to `to`, one for each width the floats beside it leave its lines. `gap`: it starts beside a box on its line. */
     const add = (nodes: readonly PageNode[], from: Place | null, to: Place | null, gap: boolean): void => {
       const start = startOf(nodes, own, from);
-      const by = start ? besideFloats(e, nodes, own, start, to, gap) : null;
+      const indent = start && from === null ? indentOf(e, nodes, own, start, gap) : { by: 0, lead: 0, inText: false };
+      const by = start ? besideFloats(e, nodes, own, start, to, gap, indent) : null;
       if (by && by.parts.length) for (const [i, part] of by.parts.entries()) addRun(e, own, nodes, part, gap && i === 0, into, had, by.parts.length > 1 || part.room !== undefined);
-      else addRun(e, own, nodes, { from, to }, gap, into, had, gap, by ?? {});
+      else addRun(e, own, nodes, { from, to, ...(indent.inText ? { indent: r2(indent.by + indent.lead) } : Math.abs(indent.lead) > 0.5 ? { lost: true as const } : {}) }, gap, into, had, gap, by ?? {});
     };
     // floats the run's words go on past: they come after it
     const waiting: PageElement[] = [];

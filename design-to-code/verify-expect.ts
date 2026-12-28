@@ -23,6 +23,7 @@ import { ifDefined } from "../bridge/src/json-util.ts";
 import { formatHex, parseCssColor } from "./color.ts";
 import { colouredRuns, drawnRuns, firstColour } from "./text-runs.ts";
 import type { DrawnRun } from "./text-runs.ts";
+import { spacesOf } from "./text-spacing.ts";
 import { getOrInit } from "./map-util.ts";
 import { EXPORT_DIR } from "../bridge/src/project-layout.ts";
 import { resolveInside } from "../bridge/src/export-reader.ts";
@@ -389,6 +390,9 @@ function expectParts({ n, spec }: NodeSpecCtx): void {
   if (n.type !== "TEXT" || typeof n.text !== "string") return;
   const runs: Array<Partial<TextRun>> = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ text: n.text, ...ifDefined("font", n.font) }];
   const drawn = drawnRuns(n);
+  spec.spaces = spacesOf(runs.map((r) => ({ text: r.text ?? "", ...ifDefined("letterSpacing", spacingPx(r.font ?? {})) })));
+  const indent = n.font?.paragraphIndent ?? runs[0]?.paragraphIndent;
+  if (indent) spec.indent = indent;
   spec.parts = runs.flatMap((r): TextPart[] => {
     if (typeof r?.text !== "string" || !r.text.trim()) return [];
     const f = r.font ?? {}, w = fontWeightOf(f), paint = drawn.find((d) => d.text === r.text && d.font === r.font);

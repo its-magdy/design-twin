@@ -153,7 +153,7 @@ export interface PageCanvasContext {
   /** Chromium's own, in px (probe-control.ts) */
   letterSpacing?: string;
   wordSpacing?: string;
-  measureText(text: string): { width: number; actualBoundingBoxLeft?: number; actualBoundingBoxRight?: number; fontBoundingBoxAscent?: number; fontBoundingBoxDescent?: number };
+  measureText(text: string): { width: number; actualBoundingBoxLeft?: number; actualBoundingBoxRight?: number; actualBoundingBoxAscent?: number; fontBoundingBoxAscent?: number; fontBoundingBoxDescent?: number };
   clearRect(x: number, y: number, w: number, h: number): void;
   fillRect(x: number, y: number, w: number, h: number): void;
   getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> };
@@ -236,6 +236,15 @@ export interface PageAnimation {
   effect: { target: PageElement | null; pseudoElement: string | null; getComputedTiming(): { delay?: unknown; endTime?: unknown; direction?: string; iterations?: number }; getKeyframes(): Array<{ opacity?: string; transform?: string; translate?: string }> } | null;
   cancel(): void; finish(): void;
 }
+/** Styles in the px of the page's rectangles (page-runtime.ts sizes) */
+export interface PageSizes {
+  /** what an element's own lengths are multiplied by; `laid`: without its own transform, as it takes its room */
+  of(el: PageElement, laid?: boolean): number;
+  /** getComputedStyle, its lengths times that */
+  style(el: PageElement, pseudo?: string | null, laid?: boolean): PageStyle;
+  /** the element a style `style` gave is of */
+  owner(s: PageStyle): PageElement | null;
+}
 /** The probe's page-side runtime (page-runtime.ts), installed as window.__dt in every probe document: the one thing a
  *  page-side function may reference outside its own body. */
 export interface PageRuntime {
@@ -272,6 +281,12 @@ export interface PageRuntime {
   /** the text the page shows: `lines` keeps a shown line break as "\n", and the spaces of preformatted text; without, every
    *  run of white space is one space */
   shownText(el: PageElement, lines?: boolean): string;
+  /** computed lengths as they are drawn, under CSS zoom and an even scale (kept for one synchronous call) */
+  sizes(): PageSizes;
+  /** how much an element's own `scale` and `transform` enlarge it evenly (1: none); null when they turn, skew or stretch it */
+  evenScale(s: PageStyle): number | null;
+  /** does its text draw anything: it is not hidden, nor in a see-through colour with nothing else in its letters */
+  inks(el: PageElement, s: PageStyle): boolean;
   visible(el: PageElement, o?: PageVisibleOpts): boolean;
   /** the layout viewport (Playwright's click-point clip) */
   viewport(): { w: number; h: number };

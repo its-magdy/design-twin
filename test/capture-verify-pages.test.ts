@@ -38,6 +38,8 @@ const LONG = "A paragraph that goes on for long enough to be cut off by the page
 const FLOATED = "Words that go on over several lines, beside a float at first and then <b>below it</b>, where they have the whole width again.";
 /** the width of the ink Figma gave these (read live; Arial, 16 px), by how they start */
 const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75, "Run bun install": 155.19,
+  // (the page's own widths, less a px or two of side bearings: several lines)
+  "Words set far apart": 571, "An indented line": 591, "Some words before it": 181.5, "First letters are": 200.5, "Lines that start": 165, "etters this big": 142, "Zoomed words": 278.5,
   // (wrapped by a float: the widest line, less its side bearings)
   "Words that go on over": 215, "then below it": 293, "$12 /month": 111 };
 /** what a page masks by CSS, and how: its words may reach no file */
@@ -74,6 +76,10 @@ const cases: Record<string, Case> = {
   // what the browser draws itself: no border or corners of theirs in the style it computes
   controls: { css: ".c>*{display:block;margin:0 0 12px;width:240px;font:16px/20px Arial}", body: `<div class="c"><input value="Ada"><input placeholder="A hint"><input style="background:#fef3c7" value="Shaded"><textarea rows="2">Two lines</textarea><select><option>First choice</option></select><select size="2"><option>One</option><option>Two</option></select><button style="width:auto">Save</button><meter value=".4"></meter><progress value=".6"></progress><input type="checkbox" style="width:auto"></div>` },
   borders: { body: `<div style="border:2px dashed #1d4ed8;padding:8px">Dashed</div><div style="border:2px solid #1d4ed8;border-left-color:#b91c1c;padding:8px">Two colours</div><fieldset style="border:1px solid #6b7280"><legend>Legend</legend>Inside</fieldset><input style="width:120px;font:16px/20px Arial" value="A value that is much longer than its field">` },
+  // the room between words, a first line's indent, a first letter and line by their rules, sizes under zoom and scale
+  spacing: { css: "code{font:14px/20px 'Courier New';background:#f3f4f6;padding:2px 6px}", body: `<p>Run <code>bun install</code> first</p><p style="word-spacing:8px">Words set far apart, over more lines than the one that this box has room for at its width of six hundred</p><p>Shown <span style="visibility:hidden">not shown</span> words</p><p style="text-indent:40px">An indented line and what follows it, over more lines than the one that this box has room for at its width</p><p style="padding-left:24px;text-indent:-24px">A hanging line and what follows it, over more lines than the one that this box has room for at its width</p><p style="width:200px">Some words before it, <mark style="padding:0 6px">highlighted parts</mark> that go on</p>` },
+  rules: { css: ".fl::first-letter{font-size:32px;color:#b91c1c;font-weight:700}.fn::first-line{color:#1d4ed8;font-weight:700}.il::first-letter{initial-letter:3;margin-right:6px}", body: `<p class="fl">First letters are bigger here</p><p class="fn" style="width:200px">Lines that start a paragraph are blue and bold until they end</p><p class="fn">One line</p><p class="il" style="width:200px">Letters this big stand beside three lines of the text they are the first letter of</p><div>Plain<h2>A much longer bold heading below it</h2></div><div><span>Plainer</span><h2>A much longer bold heading below it</h2></div>` },
+  zoomed: { body: `<div style="zoom:1.5"><p style="letter-spacing:1px;width:200px">Zoomed words over more than one line of it</p><div style="border:2px solid #1d4ed8;padding:6px 10px;border-radius:6px">In a box</div><p style="zoom:.8">Smaller <b>again</b></p></div><div style="scale:1.25;transform-origin:0 0;width:200px"><p>Scaled words</p></div>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
@@ -124,13 +130,20 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
     if (s.strokesInLayout) out.strokesInLayout = true;
     if (s.layout) out.layout = { ...s.layout };
     if (text !== undefined) {
-      const font = fontOf(s.font), first = s.runs?.[0];
+      // (a run with a font says its spacing, case and lines whole)
+      const font = fontOf(s.font), { letterSpacing: _l, case: _c, decoration: _d, ...whole } = font, first = s.runs?.[0];
       out.text = text;
-      out.font = first ? { ...font, ...fontOf(first.font) } : font;
-      if (s.runs) out.runs = s.runs.map((r) => ({ text: r.text, font: { ...font, ...fontOf(r.font) } }));
+      out.font = first ? { ...(first.font ? whole : font), ...fontOf(first.font) } : font;
+      if (s.runs) out.runs = s.runs.map((r) => ({ text: r.text, font: { ...(r.font ? whole : font), ...fontOf(r.font) } }));
+      // (an indent every paragraph has is the node's)
+      const indents = s.runs?.map((r) => r.paragraphIndent ?? 0) ?? [0];
+      if (indents.some((v) => v !== indents[0])) out.runs?.forEach((r, i) => { if (indents[i]) r.paragraphIndent = indents[i]; });
+      else if (indents[0]) out.font.paragraphIndent = indents[0];
       out.autoResize = s.autoResize ?? "truncate";
       const ink = Object.entries(INK).find(([k]) => text.startsWith(k))?.[1];
-      if (ink !== undefined && out.box) out.renderBox = { x: (at?.x ?? 0) + 1, y: at?.y ?? 0, w: ink, h: 12 };
+      // (one line: with the room its spacing gives its words)
+      const room = text.startsWith("Run bun") ? (s.runs ?? []).reduce((n, r) => n + (r.font?.letterSpacing?.value ?? 0) * r.text.length, 0) : 0;
+      if (ink !== undefined && out.box) out.renderBox = { x: (at?.x ?? 0) + 1, y: at?.y ?? 0, w: ink + room, h: 12 };
       if (out.font?.color) out.fills = [{ type: "solid", color: out.font.color }];
     }
     const kids = (s.children ?? []).map((c) => node(c, at && typeof c.x === "number" && typeof c.y === "number" ? { x: at.x + c.x, y: at.y + c.y } : null));
@@ -189,6 +202,8 @@ async function e2e(): Promise<void> {
 
   const text = (all: IrNode[], t: string): IrNode => { const n = all.find((x) => x.text === t); if (!n) throw new Error(`no text '${t}' in the file: ${all.flatMap((x) => (x.text === undefined ? [] : [x.text])).join(" | ")}`); return n; };
   const runOf = (n: IrNode, t: string): NonNullable<IrNode["font"]> => { const r = n.runs?.find((x) => x.text.trim() === t); if (!r?.font) throw new Error(`no part '${t}' in '${n.text}'`); return r.font; };
+  const runAt = (n: IrNode, t: string): NonNullable<IrNode["font"]> => { const r = n.runs?.find((x) => x.text === t); if (!r?.font) throw new Error(`no part '${t}' in '${n.text}'`); return r.font; };
+  const starts = (all: IrNode[], t: string): IrNode => { const n = all.find((x) => x.text?.startsWith(t)); if (!n) throw new Error(`no text '${t}…' in the file`); return n; };
   /** wrong in the file, or a page changed since: [what, capture, page, edit, a field the difference is on, the layer's words] */
   const wrong: Array<[string, string, string, ((all: IrNode[]) => void) | undefined, RegExp, string?]> = [
     ["a styled part of another colour", "styled", "styled", (a) => { runOf(text(a, "49 per month"), "per month").color = "#ff0000"; }, /^color of 'per month'/, "49 per month"],
@@ -207,7 +222,22 @@ async function e2e(): Promise<void> {
     ["…without a fill", "floats", "floats", (a) => { const n = a.find((x) => x.name === "first-letter"); if (n) delete n.fills; }, /^background$/],
     ["a text the page cuts off, whole in the file", "cut", "cut", (a) => { const n = a.find((x) => x.text === LONG); if (n?.renderBox && n.box) { n.renderBox.w = 860; n.box.w = 900; } }, /^width/],
     ["a text with an emoji, much too narrow", "cut", "cut", (a) => { const n = a.find((x) => x.text?.startsWith("Emoji")); if (n?.renderBox) n.renderBox.w = 60; }, /^width/],
-    ["words that lost the padding the page gives them", "padded", "padded", undefined, /^width/, "Run bun install first"],
+    ["words that lost the padding the page gives them", "padded", "padded", (a) => { const n = text(a, "Run bun install first"); if (n.renderBox) n.renderBox.w -= 8; for (const r of n.runs ?? []) delete r.font?.letterSpacing; }, /^width/, "Run bun install first"],
+    ["…the space before them", "padded", "padded", (a) => { delete runAt(text(a, "Run bun install first"), " ").letterSpacing; }, /^space after 'Run'$/, "Run bun install first"],
+    ["word spacing lost", "spacing", "spacing", (a) => { const n = starts(a, "Words set far"); for (const r of n.runs ?? []) delete r.font?.letterSpacing; }, /^space after 'Words'$/],
+    ["a word that does not show, its room lost", "spacing", "spacing", (a) => { delete runAt(text(a, "Shown words"), " ").letterSpacing; }, /^space after 'Shown'$/, "Shown words"],
+    ["an indent lost", "spacing", "spacing", (a) => { const f = starts(a, "An indented").font; if (f) delete f.paragraphIndent; }, /^first line's indent$/],
+    ["…another one", "spacing", "spacing", (a) => { const f = starts(a, "An indented").font; if (f) f.paragraphIndent = 20; }, /^first line's indent$/],
+    ["a hanging line that does not hang", "spacing", "spacing", (a) => { const n = starts(a, "A hanging"); if (n.box) n.box.x = (n.box.x ?? 0) + 24; }, /^x /],
+    ["a first letter in the text's own size", "rules", "rules", (a) => { const n = starts(a, "First letters"); if (n.font) n.font.size = 16; if (n.runs?.[0]?.font) n.runs[0].font.size = 16; }, /^font-size/],
+    ["…its colour", "rules", "rules", (a) => { const n = starts(a, "First letters"); n.fills = [{ type: "solid", color: "#111827" }]; if (n.font) n.font.color = "#111827"; if (n.runs?.[0]?.font) n.runs[0].font.color = "#111827"; }, /^color/],
+    ["a first line as plain as the rest", "rules", "rules", (a) => { const n = starts(a, "Lines that"); delete n.runs; if (n.font) { n.font.weight = "Regular"; n.font.color = "#111827"; } n.fills = [{ type: "solid", color: "#111827" }]; }, /^(font-weight|color)/],
+    ["an initial letter of another size", "rules", "rules", (a) => { const n = text(a, "L"); if (n.font) n.font.size = 40; }, /^font-size$/, "L"],
+    ["plain text beside a bold block, bold", "rules", "rules", (a) => { const n = text(a, "Plain"); if (n.font) n.font.weight = "Bold"; }, /^font-weight/, "Plain"],
+    ["…in an element of its own", "rules", "rules", (a) => { const n = text(a, "Plainer"); if (n.font) n.font.weight = "Bold"; }, /^font-weight/, "Plainer"],
+    ["zoomed text at its unzoomed size", "zoomed", "zoomed", (a) => { const n = starts(a, "Zoomed words"); if (n.font) { n.font.size = 16; n.font.lineHeight = { unit: "px", value: 24 }; } }, /^font-size$/],
+    ["…scaled text", "zoomed", "zoomed", (a) => { const n = text(a, "Scaled words"); if (n.font) n.font.size = 16; }, /^font-size$/, "Scaled words"],
+    ["…its border", "zoomed", "zoomed", (a) => { const n = a.find((x) => x.strokes); if (n?.strokes) n.strokes.weight = 2; }, /^border-width/],
     ["a picture that lost its round corners", "effects", "effects", (a) => { const n = a.find((x) => x.name === "img"); if (n) delete n.radius; }, /^border-radius$/],
     ["a text moved down in the file", "divided", "divided", (a) => { const n = text(a, "Words beside a block"); if (n.box) n.box.y = (n.box.y ?? 0) + 6; }, /^y /, "Words beside a block"],
     ["a text without a colour", "words", "words", (a) => { const n = text(a, "Placeholder copy"); delete n.fills; if (n.font) delete n.font.color; }, /^color$/, "Placeholder copy"],
@@ -259,7 +289,7 @@ async function e2e(): Promise<void> {
     ["what a scroll loads, changed on the page", "swap", "swap-other", undefined, /^text$/, "Loaded now"],
   ];
   const since = ["shadow", "fill", "badge", "mark", "dashed"];
-  const right = names.filter((n) => n !== "gradient" && n !== "padded");
+  const right = names.filter((n) => n !== "gradient");
   const results = await pool(6, [...right.map((n) => async () => await verify(n)), ...wrong.map(([, cap, at, edit]) => async () => await verify(cap, at, edit)), async () => await verify("gradient"), async () => await verify("reveal", "reveal-never"), async () => await verify("divided", "divided-less"), 
     ...["words", "panel", "picture", "shadow"].map((w) => async () => await verify("effects", "effects-" + w)), async () => await verify("words", "words", (a) => { text(a, "Placeholder copy").hidden = true; }), async () => await verify("words", "words", (a) => { const n = a.find((x) => x.name === "button"); if (n) n.sourceTransform = { rotation: 10 }; }),
     ...since.map((w) => async () => await verify("boxes", "boxes-" + w))]);

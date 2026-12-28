@@ -1453,7 +1453,7 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     // a size whose design content overflows its fixed, unclipped box: still a delta (either size may be the intent), named
     const over = axis ? spec.nominalOverflow?.[axis] : undefined;
     const overNote = over ? `the design's content overflows its fixed box; ${s.spec}:${over.nominal} with visible overflow reproduces it (the design shows ${over.content}px)` : undefined;
-    const inside = s.spec === "width" && n.isText ? n.tb?.room : undefined, roomNote = num(inside) ? `the page gives words inside this text ${inside}px of padding, border or margin of their own, which a text in Figma cannot have` : undefined;
+    const inside = s.spec === "width" && n.isText ? n.tb?.room : undefined, roomNote = num(inside) ? `the page gives words inside this text ${inside}px of padding, border or margin of their own, which a text in Figma has only as spacing of the letters beside them` : undefined;
     const oneStep = p.colour === true && oneStepColour(bad.want, bad.got);
     cx.push(spec, s.label, oneStep ? "low" : p.high ? "high" : "medium", bad, {
       ...ifDefined("unit", p.unit), ...ifDefined("token", tokenFor(spec, s.spec)), ...(measuredIn !== "rest" ? { measuredIn } : {}), ...matchedByOf(n),
@@ -1730,7 +1730,30 @@ function compareParts(cx: CompareCtx, n: NodeCtx, want: readonly TextPart[], sam
     if (!signs) one("italic", w.italic === true, h.italic === true, (w.italic === true) === (h.italic === true), "medium");
     one("text decoration", w.decoration ?? "", h.decoration ?? "", (w.decoration ?? "") === (h.decoration ?? ""), "medium");
   });
+  compareSpaces(cx, n);
 }
+/** The room between a captured text's words, and where its first line starts: word spacing, and what the page has beside a word
+ *  (padding, a word that does not show), are letter spacing in the file, an indent its paragraph's. */
+function compareSpaces(cx: CompareCtx, n: NodeCtx): void {
+  const { spec, got } = n, want = spec.spaces, have = got.spaces, words = String(spec.text ?? "").trim().split(/\s+/);
+  if (want && Array.isArray(have) && want.length === have.length) {
+    let told = 0;
+    want.forEach((w, i) => {
+      const h = have[i];
+      if (w === null || !num(h)) return;
+      cx.fieldsChecked++;
+      const off = Math.abs(w - h);
+      if (off > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off) }, { unit: "px", note: "px more than the font's own space", ...matchedByOf(n) });
+    });
+  }
+  const indent = got.indent, by = spec.indent ?? 0;
+  // (one line alone stands where its first letter is: its x says it)
+  if (!indent || (indent.oneLine && by === 0)) return;
+  cx.fieldsChecked++;
+  if (Math.abs(by - indent.px) > TOLERANCE.position) cx.push(spec, "first line's indent", "medium", { want: by, got: indent.px, delta: r2(Math.abs(by - indent.px)) }, { unit: "px", ...matchedByOf(n) });
+}
+/** px a captured space may differ: both sides are rounded to a hundredth, and Figma keeps them so. */
+const SPACE_TOLERANCE = 0.3;
 /** the measured viewport's size: the page block's, else measured.viewport "WxH"; null when neither says */
 function viewportOf(measured: VerifyMeasured): { w: number; h: number } | null {
   const ok = (w: unknown, h: unknown): { w: number; h: number } | null => (num(w) && num(h) && w > 0 && h > 0 ? { w, h } : null);
