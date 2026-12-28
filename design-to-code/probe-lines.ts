@@ -419,7 +419,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       for (const [k, b] of own.entries()) {
         const a = rows[i - 1], at = i++;
         if (!a || hidden.has(a) || hidden.has(b)) continue;
-        const step = { line, ...(k ? { within: true as const } : {}), step: r2(b.mid - a.mid), ...(new Set([...sizes(a), ...sizes(b)]).size > 1 ? { mixed: true as const } : {}), ...(several ? { sizes: [sizeOf(a), sizeOf(b)] as [number, number], ...([a, b].some((r) => parseFloat(css(inlineOf(r.by, of).at(-1) ?? of, "font-size")) > sizeOf(r)) ? { strut: true as const } : {}) } : {}),
+        const step = { line, ...(k ? { within: true as const } : {}), step: r2(b.mid - a.mid), ...(new Set([...sizes(a), ...sizes(b)]).size > 1 ? { mixed: true as const } : {}), ...(several ? { sizes: [sizeOf(a), sizeOf(b)] as [number, number], ...((struts) => (struts.length ? { strut: Math.max(...struts) } : {}))([a, b].flatMap((r) => { const block = parseFloat(css(inlineOf(r.by, of).at(-1) ?? of, "font-size")); return block > sizeOf(r) ? [block] : []; })) } : {}),
           ...(free ? { natural: r2((free.mids[at] ?? 0) - (free.mids[at - 1] ?? 0)), high: r2(free.high), ...(isSet(a) || isSet(b) ? { set: true as const } : {}), ...(free.grown[at] || free.grown[at - 1] ? { grown: true as const } : {}) } : {}) };
         (k ? within : out).push(step);
       }

@@ -49,9 +49,10 @@ export interface StepOff { line: number; within?: true; want: number; got: numbe
 export function stepsOff(spec: VerifySpec, design: string, lines: TextLines, built: number | null, tolerance: number): { off: StepOff[]; unknown: Array<{ line: number; within?: true; why: "spacing" | "height" }> } {
   const want = lettered(design), off: StepOff[] = [], unknown: Array<{ line: number; within?: true; why: "spacing" | "height" }> = [];
   if (lettered(lines.shown).length !== want.length) return { off, unknown };
-  const highOf = (i: number, size?: number, strut?: true): [number, number] | null => {
+  const highOf = (i: number, size?: number, strut?: number): [number, number] | null => {
     const own = spec.lineHigh?.[i] && size !== undefined ? spec.sizeHigh?.[String(size)] : undefined;
-    return own ? [own[0], strut ? own[1] : own[0]] : spec.lineHigh ? spec.lineHigh[i] ?? null : spec.lineHeight === undefined ? null : [spec.lineHeight, spec.lineHeight];
+    // (in Figma a row is as high as its letters say; on a page at least as the font of their block does)
+    return own !== undefined ? [own, strut ? Math.max(own, spec.sizeHigh?.[String(strut)] ?? Math.max(...Object.values(spec.sizeHigh ?? {}))) : own] : spec.lineHigh ? spec.lineHigh[i] ?? null : spec.lineHeight === undefined ? null : [spec.lineHeight, spec.lineHeight];
   };
   for (const s of lines.steps ?? []) {
     const a = highOf(s.within ? s.line : s.line - 1, s.sizes?.[0], s.strut), b = highOf(s.line, s.sizes?.[1], s.strut), of = { line: s.line, ...(s.within ? { within: true as const } : {}) }, tol = (s.mixed ? 2 * tolerance : tolerance) + 0.01;

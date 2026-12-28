@@ -743,9 +743,8 @@ export interface VerifySpec {
   /** how high each line of `text` with letters is, px, the least and the most (which of its parts is on which row is not told); null: the
    *  font says. Absent: `lineHeight`, all of them */
   lineHigh?: Array<[number, number] | null>;
-  /** …and how high a line is whose largest letters are of this size, when that is the same everywhere in it: in Figma as they say, on a page at
-   *  least as high as the font of the block they are in */
-  sizeHigh?: Record<string, [number, number]>;
+  /** …and how high a line is whose largest letters are of this size, when that is the same everywhere in it */
+  sizeHigh?: Record<string, number>;
   /** the font says how high a line is, and its box how high that is */
   lineAuto?: number;
   /** its parts have several sizes, or one is a superscript or a subscript: `fontSize` is the first part's only */
@@ -1051,10 +1050,11 @@ export interface TextLines {
   blocks?: number[];
   /** How far the middle of the row that line `line` (of those with letters) starts with is below that of the last row of the line before it;
    *  `within`, of two rows of that line, where it wraps: the least and the most. `mixed`, their letters have several sizes; `sizes`, the
-   *  largest of each, when not all rows have the same, and `strut`, the block of one has a larger font than all its letters, which makes it higher. For a design that
+   *  largest of each, when not all rows have the same, and `strut`, the size of the block's font where that is larger than all letters
+   *  of a row, which makes it higher. For a design that
    *  leaves the height to the font: `natural`, how far a browser puts these rows apart by itself, `high`, one row, `set`, the page
    *  has a line-height, `grown`, letters from another font make a row higher */
-  steps?: Array<{ line: number; step: number; within?: true; mixed?: true; sizes?: [number, number]; strut?: true; natural?: number; high?: number; set?: true; grown?: true }>;
+  steps?: Array<{ line: number; step: number; within?: true; mixed?: true; sizes?: [number, number]; strut?: number; natural?: number; high?: number; set?: true; grown?: true }>;
   /** a text with empty lines at its ends: from its element's top to its first line, the element's top margin, and the room to the
    *  element before it; below it, its bottom margin and the room to the one after it. null: none is there */
   above?: { inner: number; margin: number; gap: number | null }; below?: { margin: number; gap: number | null };

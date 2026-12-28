@@ -374,10 +374,8 @@ function expectLineGaps({ n, spec, placeholder }: NodeSpecCtx): void {
   if (lines.some((l) => (l === null ? spec.lineHeight !== undefined : l[0] !== spec.lineHeight || l[1] !== spec.lineHeight))) {
     spec.lineHigh = lines;
     const by = Map.groupBy(runs.filter((q) => q?.text?.trim()), (q) => q.font?.size ?? font.size);
-    const known = [...by].flatMap(([size, of]) => { const highs = [...new Set(of.map(highOf))]; return num(size) && highs.length === 1 && num(highs[0]) ? [{ size: String(size), high: highs[0], letters: of.reduce((s, q) => s + (q.text ?? "").length, 0) }] : []; });
-    // (the block's font is the first part's, or the one most of the text has)
-    const block = Math.max(spec.lineHeight ?? 0, known.toSorted((a, b) => b.letters - a.letters)[0]?.high ?? 0);
-    if (known.length) spec.sizeHigh = Object.fromEntries(known.map((k) => [k.size, [k.high, Math.max(k.high, block)]]));
+    const known = [...by].flatMap(([size, of]) => { const highs = [...new Set(of.map(highOf))]; return num(size) && highs.length === 1 && num(highs[0]) ? [[String(size), highs[0]] as const] : []; });
+    if (known.length) spec.sizeHigh = Object.fromEntries(known);
   }
   const spaced = (font.paragraphSpacing ?? 0) !== 0 || (font.listSpacing ?? 0) !== 0;
   if (spec.lineHeight === undefined && n.autoResize === "width_and_height" && num(n.box?.h) && !runs.length && !spaced && !font.leadingTrim) spec.lineAuto = r2(n.box.h / text.split(/[\n\u2028\u2029]/).length);

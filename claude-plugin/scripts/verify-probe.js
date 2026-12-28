@@ -2610,7 +2610,10 @@ function measureTextLines(input) {
           ...k ? { within: true } : {},
           step: r2(b.mid - a.mid),
           ...(/* @__PURE__ */ new Set([...sizes(a), ...sizes(b)])).size > 1 ? { mixed: true } : {},
-          ...several2 ? { sizes: [sizeOf(a), sizeOf(b)], ...[a, b].some((r) => parseFloat(css(inlineOf(r.by, of).at(-1) ?? of, "font-size")) > sizeOf(r)) ? { strut: true } : {} } : {},
+          ...several2 ? { sizes: [sizeOf(a), sizeOf(b)], ...((struts) => struts.length ? { strut: Math.max(...struts) } : {})([a, b].flatMap((r) => {
+            const block = parseFloat(css(inlineOf(r.by, of).at(-1) ?? of, "font-size"));
+            return block > sizeOf(r) ? [block] : [];
+          })) } : {},
           ...free ? { natural: r2((free.mids[at] ?? 0) - (free.mids[at - 1] ?? 0)), high: r2(free.high), ...isSet(a) || isSet(b) ? { set: true } : {}, ...free.grown[at] || free.grown[at - 1] ? { grown: true } : {} } : {}
         };
         (k ? within : out).push(step);

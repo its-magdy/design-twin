@@ -6337,7 +6337,7 @@ function stepsOff(spec, design, lines, built, tolerance) {
   if (lettered(lines.shown).length !== want.length) return { off, unknown };
   const highOf = (i, size2, strut) => {
     const own = spec.lineHigh?.[i] && size2 !== void 0 ? spec.sizeHigh?.[String(size2)] : void 0;
-    return own ? [own[0], strut ? own[1] : own[0]] : spec.lineHigh ? spec.lineHigh[i] ?? null : spec.lineHeight === void 0 ? null : [spec.lineHeight, spec.lineHeight];
+    return own !== void 0 ? [own, strut ? Math.max(own, spec.sizeHigh?.[String(strut)] ?? Math.max(...Object.values(spec.sizeHigh ?? {}))) : own] : spec.lineHigh ? spec.lineHigh[i] ?? null : spec.lineHeight === void 0 ? null : [spec.lineHeight, spec.lineHeight];
   };
   for (const s of lines.steps ?? []) {
     const a = highOf(s.within ? s.line : s.line - 1, s.sizes?.[0], s.strut), b = highOf(s.line, s.sizes?.[1], s.strut), of = { line: s.line, ...s.within ? { within: true } : {} }, tol = (s.mixed ? 2 * tolerance : tolerance) + 0.01;
@@ -6670,10 +6670,9 @@ function expectLineGaps({ n, spec, placeholder }) {
     const by = Map.groupBy(runs.filter((q) => q?.text?.trim()), (q) => q.font?.size ?? font.size);
     const known = [...by].flatMap(([size2, of]) => {
       const highs = [...new Set(of.map(highOf))];
-      return num(size2) && highs.length === 1 && num(highs[0]) ? [{ size: String(size2), high: highs[0], letters: of.reduce((s, q) => s + (q.text ?? "").length, 0) }] : [];
+      return num(size2) && highs.length === 1 && num(highs[0]) ? [[String(size2), highs[0]]] : [];
     });
-    const block = Math.max(spec.lineHeight ?? 0, known.toSorted((a, b) => b.letters - a.letters)[0]?.high ?? 0);
-    if (known.length) spec.sizeHigh = Object.fromEntries(known.map((k) => [k.size, [k.high, Math.max(k.high, block)]]));
+    if (known.length) spec.sizeHigh = Object.fromEntries(known);
   }
   const spaced = (font.paragraphSpacing ?? 0) !== 0 || (font.listSpacing ?? 0) !== 0;
   if (spec.lineHeight === void 0 && n.autoResize === "width_and_height" && num(n.box?.h) && !runs.length && !spaced && !font.leadingTrim) spec.lineAuto = r2(n.box.h / text.split(/[\n\u2028\u2029]/).length);
