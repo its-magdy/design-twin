@@ -10389,6 +10389,10 @@
       consent2();
     };
   }
+  function putAt(parent, n, at3) {
+    const now = parent.children.indexOf(n);
+    if (now !== at3) parent.insertChild(now >= 0 && now < at3 ? at3 + 1 : at3, n);
+  }
 
   // src/effect-of.ts
   function effectOf(e) {
@@ -16077,7 +16081,7 @@
     if (wrong) throw new Error(wrong);
     const from = node.parent;
     if (!from || !("insertChild" in from)) throw new Error("node " + label6(node) + " has no parent to move it from");
-    const at3 = from.children.indexOf(node);
+    const under3 = from.children.slice(0, from.children.indexOf(node)).reverse();
     const w = watch(node);
     let left = null;
     let made2 = /* @__PURE__ */ new Set();
@@ -16088,8 +16092,8 @@
     w.add({ key: "place", label: "place", read: () => {
       if (left && inMade()) return "as moved";
       if (!left || node.parent !== parent) return node.parent ? node.parent.id : null;
-      const l = left, at4 = parent.children.indexOf(node);
-      return parent.children.every((c, i) => c === node || !l.beside.has(c) || l.before.has(c) === i < at4) ? "as moved" : "reordered";
+      const l = left, at3 = parent.children.indexOf(node);
+      return parent.children.every((c, i) => c === node || !l.beside.has(c) || l.before.has(c) === i < at3) ? "as moved" : "reordered";
     } });
     addSize(w, node);
     addPlace(w, node);
@@ -16103,7 +16107,7 @@
     };
     try {
       if (t.index === void 0) parent.appendChild(node);
-      else parent.insertChild(t.index, node);
+      else putAt(parent, node, t.index);
     } catch (e) {
       letGo2();
       throw e;
@@ -16123,7 +16127,8 @@
         w.decide(pass, [["place", "width"], ["place", "height"], ["place", "x"], ["place", "y"], ...props.map((k) => ["place", k])]);
         if (!w.kept("place")) {
           if (from.removed && !held2) throw new Error("the group " + group + " it was the last layer of is gone: Figma removes an empty group, and would not take a hidden layer to hold this one open");
-          from.insertChild(Math.min(at3, from.children.length - (node.parent && node.parent.id === from.id ? 1 : 0)), node);
+          const others = from.children.filter((c) => c !== node), next = under3.filter((c) => others.indexOf(c) >= 0)[0];
+          putAt(from, node, next ? others.indexOf(next) + 1 : 0);
           letGo2();
           const back = (k) => {
             const v = fieldTo(w, k);
@@ -18195,10 +18200,7 @@
       if (!childOf(n, parent)) continue;
       if (moves.has(n)) {
         const at3 = before ? parent.children.filter((c) => c !== n).indexOf(before) + 1 : 0;
-        if (parent.children[at3] !== n) {
-          parent.insertChild(at3, n);
-          if (parent.children[at3] !== n) parent.insertChild(at3 + 1, n);
-        }
+        putAt(parent, n, at3);
       }
       before = n;
     }

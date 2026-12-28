@@ -23,7 +23,8 @@
 // every other op of the batch has landed and every delete has been checked again: a batch never needs to undo one. The
 // batch is one undo step (decision 16), so the designer's Cmd-Z in Figma brings a deleted layer back.
 //
-// Plugin API facts this leans on (@figma/plugin-typings): insertChild(index, child) reparents (or reorders) a node;
+// Plugin API facts this leans on (@figma/plugin-typings): insertChild(index, child) reparents (or reorders) a node (what
+// the index counts within one parent: node-lookup.ts putAt);
 // appendChild adds it last; reparenting "is subject to many restrictions" and throws when Figma refuses it (the batch is
 // then put back); a node inside an instance cannot take new children; `locked` does not stop a plugin writing a node
 // (so the write refuses it itself); remove() takes the node and all of its children; under documentAccess
@@ -33,7 +34,7 @@ import { createdThisSession, layersTaken, markCreated } from "./session";
 import { changesBefore, leavesLayout } from "./patch";
 import { newRestorePass, type Change, type OpProblem } from "./write-batch";
 import { addPlace, addSize, addField, coordTo, fieldTo, inFlow, keptSentence, resizeTo, same, sizeTo, sizingField, sizingTo, watch } from "./kept";
-import { goneFrom, inDocument, nodeById, stillInDocument } from "./node-lookup";
+import { goneFrom, inDocument, nodeById, putAt, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 import { intoLocked, lockedAround } from "./locks";
 
@@ -370,7 +371,7 @@ export function applyMove(t: MoveTarget): Change {
   if (wrong) throw new Error(wrong);
   const from = node.parent;
   if (!from || !("insertChild" in from)) throw new Error("node " + label(node) + " has no parent to move it from");
-  const at = from.children.indexOf(node);
+  const under = from.children.slice(0, from.children.indexOf(node)).reverse(); // the layers below it, the nearest first
   // Where it is, its size and how that is decided (reparenting can change it: a FILL child leaving auto-layout becomes
   // fixed): each goes back only while it is what the move left (kept.ts). The place is its parent, and within the parent
   // it was moved in its order among the layers that were there: one added beside it since does not move it.
@@ -395,7 +396,7 @@ export function applyMove(t: MoveTarget): Change {
   const letGo = (): void => { if (held && !held.removed) held.remove(); };
   try {
     if (t.index === undefined) parent.appendChild(node);
-    else parent.insertChild(t.index, node);
+    else putAt(parent, node, t.index);
   } catch (e) { letGo(); throw e; }
   const put = parent.children.indexOf(node);
   left = { beside: new Set<BaseNode>(parent.children), before: new Set<BaseNode>(parent.children.slice(0, put)) };
@@ -413,7 +414,9 @@ export function applyMove(t: MoveTarget): Change {
       w.decide(pass, [["place", "width"], ["place", "height"], ["place", "x"], ["place", "y"], ...props.map((k) => ["place", k] as const)]);
       if (!w.kept("place")) {
         if (from.removed && !held) throw new Error("the group " + group + " it was the last layer of is gone: Figma removes an empty group, and would not take a hidden layer to hold this one open");
-        from.insertChild(Math.min(at, from.children.length - (node.parent && node.parent.id === from.id ? 1 : 0)), node);
+        // Right above the nearest layer that was below it, whatever was added or deleted since.
+        const others: BaseNode[] = from.children.filter((c) => c !== node), next = under.filter((c) => others.indexOf(c) >= 0)[0];
+        putAt(from, node, next ? others.indexOf(next) + 1 : 0);
         letGo();
         const back = (k: string): void => { const v = fieldTo(w, k); if (!same(Reflect.get(node, k), v)) Reflect.set(node, k, v); };
         for (const k of props) if (k === "constraints" || k === "layoutPositioning") back(k);

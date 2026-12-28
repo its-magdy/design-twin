@@ -47,7 +47,7 @@ import { componentKey, componentRootOf } from "../../bridge/src/component-spec.t
 import { arrangeVariants, componentReply, defsChange, existingComponent, leaveBound, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { addField, addSize, boundId, fieldTo, joined, keptSentence, quoted, resizeTo, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
-import { goneFrom, inDocument, nodeById, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
+import { goneFrom, inDocument, nodeById, putAt, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
 import { pageHolding } from "./places";
 import { matchByName } from "../../bridge/src/name-match.ts";
 import { idLike } from "../../bridge/src/place-spec.ts";
@@ -792,11 +792,7 @@ function arrange(parent: FrameNode, want: readonly SceneNode[], moves: ReadonlyS
     if (!childOf(n, parent)) continue;
     if (moves.has(n)) {
       const at: number = before ? parent.children.filter((c) => c !== n).indexOf(before) + 1 : 0;
-      if (parent.children[at] !== n) {
-        parent.insertChild(at, n);
-        // Moved towards the end, whether the index counts the place it leaves is not said by the typings: checked.
-        if (parent.children[at] !== n) parent.insertChild(at + 1, n);
-      }
+      putAt(parent, n, at);
     }
     before = n;
   }

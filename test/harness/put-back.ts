@@ -232,12 +232,20 @@ export const cases: Case[] = [{
     const on = (f: (w: Scene, p: ReturnType<typeof parts>) => unknown[]) => async () => { const w = await scene(); return failed(w, f(w, parts(w))); };
     await allBack("moves and new layers", [
       ["out of an auto-layout", on((w, p) => [move(p.b, w.screen)])], ["an absolute one out", on((w, p) => [move(p.abs, w.screen, 0)])], ["into an auto-layout, then sized", on((_w, p) => [move(p.group, p.row, 0), { op: "patch", nodeId: id(p.a), set: { box: { w: 3 } } }])],
-      ["reordered", on((_w, p) => [move(p.a, p.row, 2)])], ["to another page", on((w, p) => [move(p.a, w.pages.screens)])],
+      ["reordered", on((_w, p) => [move(p.a, p.row, 2)])], ["reordered to a place below", on((_w, p) => [move(p.abs, p.row, 0)])], ["…by one", on((_w, p) => [move(p.abs, p.row, 1)])], ["…twice", on((_w, p) => [move(p.abs, p.row, 0), move(p.a, p.row, 2)])], ["to another page", on((w, p) => [move(p.a, w.pages.screens)])],
       ["the last of a group", on((w, p) => [move(p.only, w.screen)])], ["…into the row", on((_w, p) => [move(p.only, p.row), { op: "setText", nodeId: id(p.only), text: FOUR }])],
       ["new layers", on((_w, p) => [{ op: "createFrame", parentId: id(p.row), name: "New", width: 90, height: 90 }, { op: "createText", parentId: id(p.group), text: "new words" }])],
       ["a new tree, and one updated", on(() => [{ op: "createTree", tree: { name: "New", children: [{ text: "x" }] } }])],
       ["prototype links", on((w, p) => [{ op: "setReactions", nodeId: id(p.a), reactions: [{ trigger: "on_click", actions: [{ type: "back" }] }] }, { op: "setFlowStart", nodeId: id(w.screen), name: "Start" }])],
     ]);
+    // The index is the layer's place once it is there, wherever in the same parent it came from.
+    const orders: string[] = [];
+    for (const [from, to] of [[0, 2], [0, 1], [2, 0], [2, 1], [1, 1], [1, 2]] as const) {
+      const o = await scene(), f = o.layer("FRAME", "F", {}, o.screen, ["a", "b", "c"].map((n) => o.layer("FRAME", n))), n = must(kids(f)[from], "a layer");
+      const done = await o.api.applyWrites([move(n, f, to)] as WriteOp[]);
+      if (!done.ok || kids(f).indexOf(n) !== to) orders.push(`${from} to ${to}: ${kids(f).map((x) => x.name).join("")} ${String(done.error)}`);
+    }
+    ok(`[PUTBACK] a layer moved within its parent ends at the index asked for (${orders.join("; ")})`, !orders.length);
     // …and in a batch that lands, the group goes with its last layer, as it does by hand.
     const w = await scene(), p = parts(w);
     const r = await w.api.applyWrites([move(p.only, w.screen)]);

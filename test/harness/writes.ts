@@ -173,10 +173,12 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
   };
   const insertInto = (n: FakeNode) => (at: number, c: FakeNode): void => {
     if (n.type === "INSTANCE" || String(n.id).startsWith("I")) throw new Error("in Figma: cannot add a child to an instance");
-    const old = parentOf(c);
+    const old = parentOf(c), here = kids(n).indexOf(c);
+    if (at < 0 || at > kids(n).length) throw new Error("in Figma: no index " + at + " among " + kids(n).length + " layers");
     if (old) old.children = kids(old).filter((k) => k !== c);
     const list = [...kids(n)];
-    list.splice(Math.min(at, list.length), 0, c);
+    // The index counts the layer where it still is (measured in Figma: a, b, c, d; insertChild(3, a) gives b, c, a, d).
+    list.splice(here >= 0 && here < at ? at - 1 : at, 0, c);
     n.children = list;
     c.parent = n;
     // Out of auto-layout, a FILL child becomes fixed (as in Figma).
