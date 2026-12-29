@@ -811,6 +811,14 @@ await group("a newer export that is missing beside an older one (#376)", () => {
       && rows(dir).some((r) => r.file === A) && said(project).byNode.read);
     check("…once: neither the next single pull nor the next page pull repeats it", third(dir).length === 0 && other(dir).length === 0);
   }
+  { // …and the pull that takes that row out is of another Figma file (no file keys: one directory): no file was written over
+    const { dir } = renamed(true);
+    for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(dir, rel);
+    fs.rmSync(path.join(dir, B));
+    const all = pull(dir, { id: "30:1", name: "Third", ...ZETA }, { at: LATER, file: "Website" }).warnings;
+    check(`…and another Figma file's single pull into that page says no screen file was replaced: none was (got ${JSON.stringify(all)})`,
+      !all.some((l) => l.includes("another Figma file")) && about(all).length === 1 && !!about(all)[0]?.startsWith("UNDATED:"));
+  }
   { // …and nothing is said when the pull at hand is of that screen
     const { dir } = renamed(true);
     for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(dir, rel);

@@ -1182,14 +1182,16 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   // …and the rows of this page whose file is gone beside an export of their screen that is on disk (prior.leftPages):
   // out of the index with this pull, as a walk takes them, so that what is said of them below is said once.
   const left = new Set(prior.leftPages.map((l) => l.file));
-  const isOver = (l: unknown): boolean => isRecord(l) && typeof l.file === "string" && (same(l.file, entry.file) || left.has(l.file));
+  const isWritten = (l: unknown): boolean => isRecord(l) && typeof l.file === "string" && same(l.file, entry.file);
+  const isOver = (l: unknown): boolean => isWritten(l) || (isRecord(l) && typeof l.file === "string" && left.has(l.file));
   const without = (doc: Record<string, unknown> | null): Record<string, unknown> | null => {
     const layers: unknown[] | null = doc && Array.isArray(doc.layers) ? doc.layers : null;
     return layers ? { ...doc, layers: layers.filter((l) => !isOver(l)) } : doc;
   };
   const pageBefore = prior.pageIndex(paths.dir);
   const rowsBefore: unknown[] = pageBefore && Array.isArray(pageBefore.layers) ? pageBefore.layers : [];
-  const over = rowsBefore.find(isOver);
+  // Only the row of the file written over: a row that leaves because its file is gone was replaced by nothing.
+  const over = rowsBefore.find(isWritten);
   if (isRecord(over) && over.sourceFile && entry.sourceFile && !sameFigmaFile(over, entry)) w.add(otherFileLine([entry.file]));
   const others = withoutScreen(prior, entry, paths.dir);
   // the root's page entries follow the indexes that lose a row
