@@ -85,8 +85,8 @@ export async function ownFamilies<K>(context: BrowserContext, page: Page, groups
 
 /** One font Chromium drew an element's text with (CDP CSS.PlatformFontUsage); `isCustomFont`: from an @font-face. */
 export interface PlatformFont { familyName: string; postScriptName: string; isCustomFont: boolean; glyphCount: number }
-/** every font each element's text is drawn with, by path (an element CDP cannot find is left out) */
-export async function platformFonts(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, PlatformFont[]>> {
+/** every font each element's text is drawn with, by path (an element CDP cannot find is left out). `within`: the paths are those in this element's shadow root */
+export async function platformFonts(context: BrowserContext, page: Page, paths: readonly string[], within?: string): Promise<Map<string, PlatformFont[]>> {
   const out = new Map<string, PlatformFont[]>();
   if (!paths.length) return out;
   const s = await context.newCDPSession(page);
@@ -94,9 +94,16 @@ export async function platformFonts(context: BrowserContext, page: Page, paths: 
     await s.send("DOM.enable");
     await s.send("CSS.enable");
     const doc = await s.send("DOM.getDocument", { depth: 0 });
+    let from = doc.root.nodeId;
+    if (within !== undefined) {
+      const host = await s.send("DOM.querySelector", { nodeId: from, selector: within });
+      const root = host.nodeId ? (await s.send("DOM.describeNode", { nodeId: host.nodeId, depth: 1 })).node.shadowRoots?.[0] : undefined;
+      if (!root) return out;
+      from = (await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [root.backendNodeId] })).nodeIds[0] ?? 0;
+    }
     for (const p of paths) {
       try {
-        const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
+        const q = await s.send("DOM.querySelector", { nodeId: from, selector: p });
         if (!q.nodeId) continue;
         const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
         out.set(p, f.fonts);

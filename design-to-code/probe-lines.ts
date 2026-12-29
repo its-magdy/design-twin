@@ -21,7 +21,7 @@ export interface LinesItem { path: string; words: string; /** absent: where its 
   room?: number;
   /** its wide spaces were not measured in Figma (types.ts VerifySpec.wideUnknown) */ odd?: true;
   /** the design has it in several styles: its parts are said also when the page has one style for all */ runs?: true;
-  /** …with several line heights: what makes each of its rows as high as it is, is read too */ heights?: true;
+  /** …with several line heights or sizes: what makes each of its rows as high as it is, is read too */ heights?: true;
   /** the design cuts it off itself, so words cut off on the page are no difference */ cut?: true;
   /** a layer around it cuts it off: those that do not show there either are none (types.ts VerifySpec.clipped) */ clipped?: NonNullable<VerifySpec["clipped"]>;
   /** px each line of `words` is indented by its paragraph's own setting */ indents?: readonly number[] }

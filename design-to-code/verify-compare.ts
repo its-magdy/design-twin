@@ -1169,7 +1169,7 @@ function checkProperties(cx: CompareCtx, n: NodeCtx): void {
       cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: s.label, expected: want, why: "the expectation was written by an older version, which has only the first part of a text in several styles \u2014 run verify-screen --expect again" });
       continue;
     }
-    if (s.spec === "lineHeight" && n.looks?.letters[0] && num(n.looks.letters[0].have.lineHeight) && lineRight(n, n.looks.letters[0], n.looks)) { cx.tally(s.census, n.got[s.measured] !== undefined); cx.fieldsChecked++; continue; }
+    if (s.spec === "lineHeight" && n.looks?.letters[0] && num(n.looks.letters[0].have.lineHeight) && linesWrong(n, n.looks).get(n.looks.letters[0]) !== null) { cx.tally(s.census, n.got[s.measured] !== undefined); cx.fieldsChecked++; continue; }
     // (a text judged letter by letter: compareLooks)
     if (n.looks && (s.spec === "color" || s.spec === "fontSize" || s.spec === "fontWeight")) { cx.tally(s.census, n.got[s.measured] !== undefined); continue; }
     const a: At = { cx, n, p, s, r: readShape(n, s) };
@@ -1805,13 +1805,13 @@ function compareStyled(cx: CompareCtx, n: NodeCtx): void {
   partRows(cx, n, [...found.values()], (field) => `the design has one ${field} for all of this text`);
 }
 /** a difference that parts of a text have: `text`, the first of its `parts` */
-interface Differs { field: string; text: string; severity: DeltaSeverity; want: JsonValue; have: JsonValue; parts: number; /** from the text's first letter on: the row is the text's own */ first?: true }
+interface Differs { field: string; text: string; severity: DeltaSeverity; want: JsonValue; have: JsonValue; parts: number; /** from the text's first letter on: the row is the text's own */ first?: true; /** …what it says, if not what all of its field do */ note?: string }
 /** A row for each, the gravest first. Of more than 5 of one field, the last row is for all that are left, so that none of them goes unsaid. */
 function partRows(cx: CompareCtx, n: NodeCtx, found: readonly Differs[], why: (field: string) => string): void {
   const rank = { high: 0, medium: 1, low: 2 };
   for (const [field, list] of Map.groupBy(found, (d) => d.field)) {
     const all = list.toSorted((a, b) => rank[a.severity] - rank[b.severity]), shown = all.length > 5 ? all.slice(0, 4) : all, rest = all.slice(shown.length), [next] = rest;
-    for (const d of shown) cx.push(n.spec, d.first ? field : `${field} of '${d.text.slice(0, 40)}'`, d.severity, { want: d.want, got: d.have, delta: null }, { ...matchedByOf(n), note: `${why(field)}${d.parts > 1 ? `; ${d.parts - 1} more part(s) of it are drawn so` : ""}` });
+    for (const d of shown) cx.push(n.spec, d.first ? field : `${field} of '${d.text.slice(0, 40)}'`, d.severity, { want: d.want, got: d.have, delta: null }, { ...matchedByOf(n), note: `${d.note ?? why(field)}${d.parts > 1 ? `; ${d.parts - 1} more part(s) of it are drawn so` : ""}` });
     if (next) cx.push(n.spec, `${field} of ${rest.reduce((s, d) => s + d.parts, 0)} more parts`, next.severity, { want: next.want, got: `${rest.slice(0, 5).map((d) => String(d.have)).join(", ")}${rest.length > 5 ? ` and ${rest.length - 5} more` : ""}`, delta: null }, { ...matchedByOf(n), note: `${why(field)}; from '${next.text.slice(0, 40)}' on, parts of it are drawn in ${rest.length} more` });
   }
 }
@@ -1824,7 +1824,8 @@ interface Letters { text: string; from: number; part: number; want: TextLook & {
 /** A text judged letter by letter: the design has it in several styles, or something of it is see-through, by its colour or by an opacity, which
  *  look the same. `kind`: "right", each letter is as see-through as designed, whatever makes it so; "own", it would be, but for the
  *  opacity of the text's element; "parts", some are not. `even`: all are off by the same, which what is around them may make up for. */
-interface Looks { letters: Letters[]; /** the text has letters or digits, not signs alone */ worded: boolean; kind: "right" | "own" | "parts"; even?: { want: number; got: number } }
+interface Looks { letters: Letters[]; /** the text has letters or digits, not signs alone */ worded: boolean; kind: "right" | "own" | "parts"; even?: { want: number; got: number };
+  /** whose line height is not right (linesWrong) */ linesWrong?: ReadonlyMap<Letters, LineOff | null> }
 const alphaOf = (c: string | null | undefined): number => (c === "transparent" ? 0 : parseHex(c ?? null)?.a ?? 1);
 const sameHue = (a: string, b: string): boolean => a.slice(0, 7) === b.slice(0, 7);
 /** only emoji, which have colours of their own (a star or a heart that is a plain sign has the text's) */
@@ -1876,10 +1877,10 @@ const lookOf = (color: string, o: number): string => { const c = parseHex(color)
 /** The differences of a text judged letter by letter: the size, the weight and the colour of each part of the design, at that part's letters. */
 function compareLooks(cx: CompareCtx, n: NodeCtx, looks: Looks): void {
   const found = new Map<string, Differs>(), rank = { high: 0, medium: 1, low: 2 };
-  const row = (field: string, l: Letters, severity: DeltaSeverity, want: JsonValue, have: JsonValue): void => {
+  const row = (field: string, l: Letters, severity: DeltaSeverity, want: JsonValue, have: JsonValue, note?: string): void => {
     const key = `${field} ${l.part} ${String(have)}`, known = found.get(key);
     // (the text's first letters are what its element's own row would be about)
-    if (known) { known.parts++; if (rank[severity] < rank[known.severity]) known.severity = severity; } else found.set(key, { field, text: l.text, severity, want, have, parts: 1, ...(l.from === 0 ? { first: true as const } : {}) });
+    if (known) { known.parts++; if (rank[severity] < rank[known.severity]) known.severity = severity; } else found.set(key, { field, text: l.text, severity, want, have, parts: 1, ...(l.from === 0 ? { first: true as const } : {}), ...ifDefined("note", note) });
   };
   const top = (l: Letters): DeltaSeverity => (l.from === 0 ? "high" : "medium"), bySize = !n.spec.sizes || !!n.spec.runs;
   cx.fieldsChecked++;
@@ -1893,12 +1894,15 @@ function compareLooks(cx: CompareCtx, n: NodeCtx, looks: Looks): void {
   const later = (field: string, l: Letters, want: JsonValue | undefined, have: JsonValue | undefined, want0: JsonValue | undefined, have0: JsonValue | undefined): void => {
     if (want !== undefined && have !== undefined && have !== null && l !== head && !(want === want0 && have === have0)) row(field, l, "medium", want, have);
   };
+  const lines = linesWrong(n, looks);
   let unread = false;
   for (const l of looks.letters) {
     const { want, have } = l, signs = !/[\p{L}\p{N}]/u.test(l.text) && looks.worded, family = laid("family", l), spacing = laid("letterSpacing", l);
     if (typeof have.family === "string" && !/^[^\p{L}\p{N}]*$/u.test(l.text) && family !== undefined && normFamily(family) !== normFamily(have.family)) later("font-family", l, normFamily(family), normFamily(have.family), normFamily(head ? laid("family", head) : null), normFamily(head?.have.family));
-    if (l !== head && have.lineHeight === null && head?.have.lineHeight !== null && !unread && !lineRight(n, l, looks)) { unread = true; cx.gap(n.spec, "line-height", `line-height: normal on '${l.text.slice(0, 40)}' \u2014 its pixel value depends on the font's metrics`); }
-    else if (!lineRight(n, l, looks)) later("line-height", l, laid("lineHeight", l), have.lineHeight, ...(head && !lineRight(n, head, looks) ? [laid("lineHeight", head), head.have.lineHeight] as const : [undefined, undefined] as const));
+    const line = lines.get(l);
+    if (line) row("line-height", l, "medium", line.want, line.have, line.note);
+    else if (l !== head && have.lineHeight === null && head?.have.lineHeight !== null && !unread && lines.has(l)) { unread = true; cx.gap(n.spec, "line-height", `line-height: normal on '${l.text.slice(0, 40)}' \u2014 its pixel value depends on the font's metrics`); }
+    else if (lines.has(l)) later("line-height", l, laid("lineHeight", l), have.lineHeight, ...(head && lines.has(head) ? [laid("lineHeight", head), head.have.lineHeight] as const : [undefined, undefined] as const));
     if (num(spacing) && num(have.letterSpacing) && Math.abs(spacing - have.letterSpacing) > TOLERANCE.letterSpacing) later("letter-spacing", l, spacing, have.letterSpacing, head && laid("letterSpacing", head), head?.have.letterSpacing);
     if (bySize && num(want.size) && Math.abs(want.size - have.size) > TOLERANCE.fontSize) row("font-size", l, top(l), want.size, have.size);
     if (num(want.weight) && !signs && want.weight !== have.weight) row("font-weight", l, top(l), want.weight, have.weight);
@@ -1916,42 +1920,77 @@ function compareLooks(cx: CompareCtx, n: NodeCtx, looks: Looks): void {
   }
   partRows(cx, n, [...found.values()], (field) => (field === "opacity" ? "how see-through these letters look, by their colour and by the opacity on them, on the text and in it" : n.spec.runs ? `the design's own ${field} of this part` : `the design has one ${field} for all of this text`));
 }
-/** Are all rows with these letters drawn as high, and their letters as far down in them, as if each part had the design's own line height? null: not known */
-function rowsRight(n: NodeCtx, l: Letters, looks: Looks): boolean | null {
-  const rows = n.got.styledRows, count = (x: Letters): number => lettersIn(x.text).length;
-  if (!isStyledRows(rows) || rows.reduce((s, r) => s + r.at.reduce((k, [m]) => k + m, 0), 0) !== looks.letters.reduce((s, x) => s + count(x), 0)) return null;
-  let at = 0, unknown = false;
-  for (const r of rows) {
-    let top = Infinity, bottom = -Infinity, known = r.high !== null;
-    const mine: number[] = [];
-    for (const [m, mid] of r.at) {
-      for (const x of looks.letters) if (x.from < at + m && x.from + count(x) > at) {
-        if (x === l) mine.push(mid);
-        if (num(x.want.lineHeight)) { top = Math.min(top, mid - x.want.lineHeight / 2); bottom = Math.max(bottom, mid + x.want.lineHeight / 2); } else known = false;
-      }
-      at += m;
-    }
+/** A row of the page: its letters, how far down their middle is, and from where to where its line is: drawn, and with the design's own line heights */
+interface DrawnRow { on: Array<{ l: Letters; mid: number }>; /** null: its own height, or a part's in the design, is not known */ line: DrawnLine | null }
+/** `least`: how high it can be too, as Figma draws it: where all parts of the text have one line height, a browser makes the line of letters of several sizes higher than that */
+interface DrawnLine { want: readonly [number, number]; high: readonly [number, number]; least?: number }
+/** the line height the design has for a part: its own, or the text's where it says one for all */
+const highIn = (n: NodeCtx, l: Letters): number | undefined => (severalHigh(n) ? l.want.lineHeight : n.spec.lineHeight);
+const severalHigh = (n: NodeCtx): boolean => (n.spec.runs ?? []).some((r) => r.lineHeight !== undefined);
+/** null: not known */
+function drawnRows(n: NodeCtx, looks: Looks): DrawnRow[] | null {
+  const rows = n.got.styledRows, ends: Array<{ l: Letters; end: number }> = looks.letters.map((l) => ({ l, end: l.from + lettersIn(l.text).length }));
+  if (!isStyledRows(rows) || rows.reduce((s, r) => s + r.at.reduce((k, [m]) => k + m, 0), 0) !== ends.reduce((s, x) => s + x.end - x.l.from, 0)) return null;
+  let at = 0;
+  return rows.map((r) => {
+    const on: DrawnRow["on"] = [];
+    for (const [m, mid] of r.at) { for (const { l, end } of ends) if (l.from < at + m && end > at) on.push({ l, mid }); at += m; }
+    const reach = on.flatMap(({ l, mid }) => { const high = highIn(n, l); return num(high) ? [{ mid, half: high / 2 }] : []; });
+    return { on, line: r.high && reach.length === on.length ? { high: r.high, want: [Math.min(...reach.map((x) => x.mid - x.half)), Math.max(...reach.map((x) => x.mid + x.half))], ...(severalHigh(n) ? {} : ifDefined("least", n.spec.lineHeight)) } : null };
+  });
+}
+/** Is a row as high as designed, and the letters as far down in it? `up`, `down`: px its line can start and end elsewhere */
+const rowRight = ({ high, want, least }: DrawnLine, up: number, down: number): boolean => {
+  const top = want[0] - high[0], bottom = high[1] - want[1], whole = TOLERANCE.lineHeight;
+  return top <= up && bottom <= down && top + bottom <= whole && ((top >= -up && bottom >= -down && top + bottom >= -whole) || (least !== undefined && high[1] - high[0] >= least - whole));
+};
+/** px that a line height makes a row reach further than designed, above it and below */
+const reachOver = (high: number, mid: number, [top, bottom]: DrawnLine["want"]): number => Math.max(0, top - mid + high / 2) + Math.max(0, mid + high / 2 - bottom);
+/** Are all rows with these letters drawn as if each part had the design's own line height, or is what is off the other letters' doing? null: not known */
+function rowsRight(l: Letters, half: number, rows: readonly DrawnRow[]): boolean | null {
+  let unknown = false;
+  const whole = TOLERANCE.lineHeight, { lineHeight: high } = l.have;
+  for (const { on, line } of rows) {
+    const mine = on.filter((x) => x.l === l).map((x) => x.mid);
     if (!mine.length) continue;
+    if (!line) { unknown = true; continue; }
     // (a line height is half above its letters' middle and half below: one that is off by more than its tolerance moves the edge of the row
     // that it sets by more than half of that)
-    const half = (l.want.lineHeight ?? 0) / 2, whole = TOLERANCE.lineHeight, up = mine.some((mid) => mid - half <= top) ? whole / 2 : whole, down = mine.some((mid) => mid + half >= bottom) ? whole / 2 : whole;
-    if (!known || r.high === null) unknown = true;
-    else if (Math.abs(r.high[0] - top) > up || Math.abs(r.high[1] - bottom) > down || Math.abs(r.high[1] - r.high[0] - (bottom - top)) > whole) {
-      // (a row that only its other letters make too high is no difference of these)
-      const { lineHeight: high } = l.have, over = num(high) && num(l.want.lineHeight) && high > l.want.lineHeight ? Math.max(...mine.map((mid) => Math.max(0, top - mid + high / 2) + Math.max(0, mid + high / 2 - bottom))) : Infinity;
-      if (over > Math.min(up, down)) return false;
-    }
+    const up = mine.some((mid) => mid - half <= line.want[0]) ? whole / 2 : whole, down = mine.some((mid) => mid + half >= line.want[1]) ? whole / 2 : whole;
+    // (a row that only its other letters make too high is no difference of these)
+    if (!rowRight(line, up, down) && !(num(high) && high > 2 * half && Math.max(...mine.map((mid) => reachOver(high, mid, line.want))) <= Math.min(up, down))) return false;
   }
   return unknown ? null : true;
+}
+/** what a part's line-height row says that is there for the line it is on */
+interface LineOff { want: number; have: number; note: string }
+/** The parts of a text that have a line-height row: those whose own is not right (lineRight; null), and for each line that is drawn otherwise than designed
+ *  and has none of these on it, the part that does the most of it. Each part alone can be off by less than counts, or be excused by the higher ones
+ *  beside it, and what is around them can make the line higher (then the row is about the line's own height). */
+function linesWrong(n: NodeCtx, looks: Looks): ReadonlyMap<Letters, LineOff | null> {
+  if (looks.linesWrong) return looks.linesWrong;
+  const rows = drawnRows(n, looks), whole = TOLERANCE.lineHeight;
+  const wrong = new Map<Letters, LineOff | null>(looks.letters.filter((l) => !lineRight(n, l, looks, rows)).map((l) => [l, null]));
+  for (const { on, line } of rows ?? []) {
+    const [first] = on;
+    if (!line || !first || rowRight(line, whole, whole) || on.some(({ l }) => wrong.has(l))) continue;
+    const { high, want } = line, by = on.flatMap(({ l, mid }) => {
+      const a = highIn(n, l), b = l.have.lineHeight;
+      return num(a) && num(b) && Math.abs(a - b) > whole ? [{ l, want: a, have: b, by: b > a ? reachOver(b, mid, want) : reachOver(a, mid, high) }] : [];
+    });
+    const most = by.reduce((a, x) => (a.by >= x.by ? a : x), by[0] ?? { l: first.l, want: r2(want[1] - want[0]), have: r2(high[1] - high[0]), by: 0 }), lower = r2(want[0] - high[0]);
+    wrong.set(most.l, { want: most.want, have: most.have, note: `the line with these words is ${r2(high[1] - high[0])}px high on the page and ${r2(want[1] - want[0])}px in the design${lower ? `, and they are ${Math.abs(lower)}px ${lower > 0 ? "further down" : "higher up"} in it` : ""}: the line heights of all its parts, and that of the element around them, make it so together` });
+  }
+  return (looks.linesWrong = wrong);
 }
 const isStyledRows = (x: unknown): x is StyledRow[] => Array.isArray(x) && x.every((r) => isJsonObject(r) && Array.isArray(r.at) && r.at.every((a) => Array.isArray(a) && a.length === 2 && a.every(num)) && (r.high === null || (Array.isArray(r.high) && r.high.length === 2 && r.high.every(num))));
 /** Are these letters' lines as high as designed? Beside higher letters a line is as high as those, which are judged for it, where the page wraps none
  *  of its lines. So is a part with a lower line height in the design, where every row it is on is as high as the design's
- *  parts make it, or where it has that line height on the page too (compareSteps judges how far apart its lines then are). */
-function lineRight(n: NodeCtx, l: Letters, looks: Looks): boolean {
-  const runs = n.spec.runs ?? [], several = runs.some((r) => r.lineHeight !== undefined), want = several ? l.want.lineHeight : n.spec.lineHeight, { lineOwn } = l.have, high = l.have.lineHeight === null ? 0 : l.have.lineHeight, same = (a: number, b: number): boolean => Math.abs(a - b) <= TOLERANCE.lineHeight;
+ *  parts make it, or where it has that line height on the page too. A line that is drawn otherwise all the same has its row by linesWrong. */
+function lineRight(n: NodeCtx, l: Letters, looks: Looks, rows: readonly DrawnRow[] | null): boolean {
+  const several = severalHigh(n), want = highIn(n, l), { lineOwn } = l.have, high = l.have.lineHeight === null ? 0 : l.have.lineHeight, same = (a: number, b: number): boolean => Math.abs(a - b) <= TOLERANCE.lineHeight;
   if (!num(want) || !num(high) || same(want, high)) return true;
-  if (several && rowsRight(n, l, looks)) return true;
+  if (rows && rowsRight(l, want / 2, rows)) return true;
   const lines = isTextLines(n.got.textLines) ? n.got.textLines : undefined, end = (x: Letters): number => x.from + lettersIn(x.text).length;
   if (high < want && !lines?.last?.some((x) => x !== null)) {
     let at = 0;

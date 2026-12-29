@@ -10103,7 +10103,7 @@ async function ownFamilies(context, page, groups) {
   }
   return out;
 }
-async function platformFonts(context, page, paths) {
+async function platformFonts(context, page, paths, within2) {
   const out = /* @__PURE__ */ new Map();
   if (!paths.length) return out;
   const s = await context.newCDPSession(page);
@@ -10111,9 +10111,16 @@ async function platformFonts(context, page, paths) {
     await s.send("DOM.enable");
     await s.send("CSS.enable");
     const doc = await s.send("DOM.getDocument", { depth: 0 });
+    let from = doc.root.nodeId;
+    if (within2 !== void 0) {
+      const host = await s.send("DOM.querySelector", { nodeId: from, selector: within2 });
+      const root = host.nodeId ? (await s.send("DOM.describeNode", { nodeId: host.nodeId, depth: 1 })).node.shadowRoots?.[0] : void 0;
+      if (!root) return out;
+      from = (await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [root.backendNodeId] })).nodeIds[0] ?? 0;
+    }
     for (const p of paths) {
       try {
-        const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
+        const q = await s.send("DOM.querySelector", { nodeId: from, selector: p });
         if (!q.nodeId) continue;
         const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
         out.set(p, f.fonts);

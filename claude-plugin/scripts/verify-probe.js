@@ -430,7 +430,7 @@ async function ownFamilies(context, page, groups) {
   }
   return out;
 }
-async function platformFonts(context, page, paths) {
+async function platformFonts(context, page, paths, within) {
   const out = /* @__PURE__ */ new Map();
   if (!paths.length) return out;
   const s = await context.newCDPSession(page);
@@ -438,9 +438,16 @@ async function platformFonts(context, page, paths) {
     await s.send("DOM.enable");
     await s.send("CSS.enable");
     const doc = await s.send("DOM.getDocument", { depth: 0 });
+    let from = doc.root.nodeId;
+    if (within !== void 0) {
+      const host = await s.send("DOM.querySelector", { nodeId: from, selector: within });
+      const root = host.nodeId ? (await s.send("DOM.describeNode", { nodeId: host.nodeId, depth: 1 })).node.shadowRoots?.[0] : void 0;
+      if (!root) return out;
+      from = (await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [root.backendNodeId] })).nodeIds[0] ?? 0;
+    }
     for (const p of paths) {
       try {
-        const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
+        const q = await s.send("DOM.querySelector", { nodeId: from, selector: p });
         if (!q.nodeId) continue;
         const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
         out.set(p, f.fonts);
@@ -512,117 +519,155 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
   return own.length ? null : { family: by, why: "missing" };
 }
 
+// bridge/src/json-util.ts
+function isRecord(x) {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+function isUnknownArray(x) {
+  return Array.isArray(x);
+}
+function isStringArray(x) {
+  return Array.isArray(x) && x.every((v) => typeof v === "string");
+}
+function ifDefined(key, v) {
+  const o = {};
+  if (v !== void 0) o[key] = v;
+  return o;
+}
+function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") {
+    const entries = Object.entries(v).filter(([, x]) => x !== void 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    return `{${entries.map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`).join(",")}}`;
+  }
+  return JSON.stringify(v ?? null);
+}
+
 // design-to-code/probe-signs.ts
 var REACH = [[/^\p{Emoji_Presentation}|\ufe0f/u, [0.6, 1.4]], [/^\p{Extended_Pictographic}/u, [0.4, 1.4]], [/^\p{S}/u, [0.4, 1.2]]];
 var reachOf = (sign) => REACH.find(([re]) => re.test(sign))?.[1] ?? [0.1, 1];
 function setTexts(items) {
-  const dt = window.__dt, host = document.createElement("dt-set");
-  const put = (e, style) => {
-    for (const [k2, v] of Object.entries(style)) e.style.setProperty(k2, v, "important");
-    return e;
-  };
-  put(host, { all: "initial", display: "block", position: "absolute", top: "0", left: "0", visibility: "hidden" });
-  document.documentElement.append(host);
-  const k = host.currentCSSZoom || 1, first = (stack) => /^\s*("[^"]*"|'[^']*'|[^,]*)/.exec(stack)?.[1]?.replace(/["']/g, "").trim().toLowerCase() ?? "";
-  let nth = 0;
-  return items.map((item) => {
-    const el = dt.find(item.path);
-    if (!el) return null;
-    const by = [];
-    const walk = (e) => {
-      let i = 0;
-      for (const n of Array.from(e.childNodes)) {
-        if (n.nodeType === 3) for (const ch of (n.nodeValue || "").replace(/\s+/g, "")) by.push({ ch: ch.toLowerCase(), e });
-        const c = n.nodeType === 1 ? e.children[i++] : void 0;
-        if (c && !/^(script|style|template|noscript|svg)$/i.test(c.tagName) && getComputedStyle(c).getPropertyValue("display").trim() !== "none") walk(c);
-      }
+  try {
+    const dt = window.__dt, host = document.createElement("dt-set"), root = host.attachShadow({ mode: "closed" });
+    const put = (e, style) => {
+      for (const [k2, v] of Object.entries(style)) e.style.setProperty(k2, v, "important");
+      return e;
     };
-    walk(el);
-    const bare = (t) => t.replace(/\s+/g, "").toLowerCase();
-    if (!by.length || by.map((b) => b.ch).join("") !== bare(item.parts.map((p) => p.text).join(""))) return null;
-    const box = put(document.createElement("div"), { all: "initial", display: "block", "white-space": "pre-wrap", "line-height": "3", width: item.room === void 0 ? "max-content" : `${item.room}px` });
-    host.append(box);
-    const lines = [], signs = [], signOf = /* @__PURE__ */ new Map(), spacingOf2 = /* @__PURE__ */ new Map(), known = /* @__PURE__ */ new Map();
-    const pieces = [];
-    const newLine = () => {
-      pieces.push([]);
-    };
-    newLine();
-    let at = 0;
-    for (const p of item.parts) for (const [i, line] of p.text.split("\n").entries()) {
-      if (i) newLine();
-      let last = null;
-      for (const { segment: g } of new Intl.Segmenter().segment(line)) {
-        const e = by[Math.min(at, by.length - 1)]?.e ?? el, sign = !/[\p{L}\p{N}\s\x21-\x7e]/u.test(g);
-        at += Array.from(g.replace(/\s+/g, "")).length;
-        if (last && !sign && (last.of === e || !g.trim())) {
-          last.text += g;
-          last.e.textContent = last.text;
-          continue;
+    put(host, { all: "initial", display: "flex", position: "absolute", top: "0", left: "0", visibility: "hidden" });
+    const all = put(document.createElement("div"), { all: "initial", display: "block", visibility: "hidden" }), first = (stack) => /^\s*("[^"]*"|'[^']*'|[^,]*)/.exec(stack)?.[1]?.replace(/["']/g, "").trim().toLowerCase() ?? "";
+    let nth = 0;
+    const made = items.map((item) => {
+      const el = dt.find(item.path);
+      if (!el) return null;
+      const by = [];
+      const walk = (e) => {
+        let i = 0;
+        for (const n of Array.from(e.childNodes)) {
+          if (n.nodeType === 3) for (const ch of (n.nodeValue || "").replace(/\s+/g, "")) by.push({ ch: ch.toLowerCase(), e });
+          const c = n.nodeType === 1 ? e.children[i++] : void 0;
+          if (c && !/^(script|style|template|noscript|svg)$/i.test(c.tagName) && getComputedStyle(c).getPropertyValue("display").trim() !== "none") walk(c);
         }
-        const s = getComputedStyle(e), get = (key2) => s.getPropertyValue(key2).trim(), stack = get("font-family"), own = p.family ?? item.family;
-        const family = first(stack) === first(own) ? stack : `${p.family === void 0 ? own : JSON.stringify(p.family)}, ${stack}`, weight = String(p.weight ?? get("font-weight"));
-        const span = put(document.createElement("span"), {
-          all: "initial",
-          "white-space": "inherit",
-          "line-height": "inherit",
-          "font-family": family,
-          "font-size": `${p.size}px`,
-          "font-weight": weight,
-          "letter-spacing": `${p.spacing}px`,
-          "text-transform": item.case ?? "none",
-          "text-rendering": get("text-rendering") || "auto",
-          "-webkit-locale": get("-webkit-locale") || "auto",
-          ...item.ownFace ? { "font-style": get("font-style"), "font-variant": get("font-variant"), "font-feature-settings": get("font-feature-settings") } : {}
-        });
-        span.textContent = g;
-        spacingOf2.set(span, p.spacing);
-        pieces[pieces.length - 1]?.push(span);
-        last = sign ? null : { e: span, of: e, text: g };
-        if (!sign) continue;
-        const key = JSON.stringify([g, family, weight]);
-        let n = known.get(key);
-        if (n === void 0) {
-          known.set(key, n = nth++);
-          signs.push({ nth: n, text: g });
-          span.setAttribute("n", String(n));
+      };
+      walk(el);
+      const bare = (t) => t.replace(/\s+/g, "").toLowerCase();
+      if (!by.length || by.map((b) => b.ch).join("") !== bare(item.parts.map((p) => p.text).join(""))) return null;
+      const box = put(document.createElement("div"), { all: "initial", display: "block", "white-space": "pre-wrap", "line-height": "3", width: item.room === void 0 ? "max-content" : `${item.room}px` });
+      all.append(box);
+      const signs = [], signOf = /* @__PURE__ */ new Map(), spacingOf2 = /* @__PURE__ */ new Map(), known = /* @__PURE__ */ new Map();
+      const pieces = [];
+      const newLine = () => {
+        pieces.push([]);
+      };
+      newLine();
+      let at = 0;
+      for (const p of item.parts) for (const [i, line] of p.text.split("\n").entries()) {
+        if (i) newLine();
+        let last = null;
+        for (const { segment: g } of new Intl.Segmenter().segment(line)) {
+          const e = by[Math.min(at, by.length - 1)]?.e ?? el, sign = !/[\p{L}\p{N}\s\x21-\x7e]/u.test(g);
+          at += Array.from(g.replace(/\s+/g, "")).length;
+          if (last && !sign && (last.of === e || !g.trim())) {
+            last.text += g;
+            last.e.textContent = last.text;
+            continue;
+          }
+          const s = getComputedStyle(e), get = (key2) => s.getPropertyValue(key2).trim(), stack = get("font-family"), own = p.family ?? item.family;
+          const family = first(stack) === first(own) ? stack : `${p.family === void 0 ? own : JSON.stringify(p.family)}, ${stack}`, weight = String(p.weight ?? get("font-weight"));
+          const span = put(document.createElement("span"), {
+            all: "initial",
+            "white-space": "inherit",
+            "line-height": "inherit",
+            "font-family": family,
+            "font-size": `${p.size}px`,
+            "font-weight": weight,
+            "letter-spacing": `${p.spacing}px`,
+            "text-transform": item.case ?? "none",
+            "text-rendering": get("text-rendering") || "auto",
+            "-webkit-locale": get("-webkit-locale") || "auto",
+            ...item.ownFace ? { "font-style": get("font-style") } : {},
+            ...item.ownFace === true ? { "font-variant": get("font-variant"), "font-feature-settings": get("font-feature-settings") } : {}
+          });
+          span.textContent = g;
+          spacingOf2.set(span, p.spacing);
+          pieces[pieces.length - 1]?.push(span);
+          last = sign ? null : { e: span, of: e, text: g };
+          if (!sign) continue;
+          const key = JSON.stringify([g, family, weight]);
+          let n = known.get(key);
+          if (n === void 0) {
+            known.set(key, n = nth++);
+            signs.push({ nth: n, text: g });
+            span.setAttribute("n", String(n));
+          }
+          signOf.set(span, { nth: n, size: p.size, w: 0 });
         }
-        signOf.set(span, { nth: n, size: p.size, w: 0 });
       }
-    }
-    for (const [i, spans] of pieces.entries()) {
-      const line = put(document.createElement("div"), { all: "initial", display: "block", "white-space": "inherit", "line-height": "inherit", "text-indent": `${item.indents?.[i] ?? 0}px` });
-      for (const s of spans) line.append(s);
-      lines.push(line);
-    }
-    for (const l of lines) box.append(l);
-    const rows = [], range = document.createRange();
-    for (const spans of pieces) {
-      let row = null;
-      for (const span of spans) {
-        const n = span.childNodes[0], spacing = spacingOf2.get(span) ?? 0, sign = signOf.get(span);
-        if (!n) continue;
-        for (const w of (n.nodeValue || "").matchAll(/\S+/g)) {
-          range.setStart(n, w.index);
-          range.setEnd(n, w.index + w[0].length);
-          for (const q of Array.from(range.getClientRects())) {
-            if (q.width <= 0) continue;
-            const right = q.right / k - spacing;
-            if (!row || (q.top + q.bottom) / 2 > row.bottom) rows.push(row = { l: q.left / k, r: right, bottom: q.bottom, signs: [] });
-            row.l = Math.min(row.l, q.left / k);
-            row.r = Math.max(row.r, right);
-            row.bottom = Math.max(row.bottom, q.bottom);
-            if (sign) row.signs.push({ ...sign, w: q.width / k - spacing });
+      for (const [i, spans] of pieces.entries()) {
+        const line = put(document.createElement("div"), { all: "initial", display: "block", "white-space": "inherit", "line-height": "inherit", "text-indent": `${item.indents?.[i] ?? 0}px` });
+        for (const s of spans) line.append(s);
+        box.append(line);
+      }
+      return { pieces, signs, signOf, spacingOf: spacingOf2 };
+    });
+    root.append(all);
+    document.documentElement.append(host);
+    const k = host.currentCSSZoom || 1;
+    return made.map((text) => {
+      if (!text) return null;
+      const { pieces, signs, signOf, spacingOf: spacingOf2 } = text;
+      const rows = [], range = document.createRange();
+      for (const spans of pieces) {
+        let row = null;
+        for (const span of spans) {
+          const n = span.childNodes[0], spacing = spacingOf2.get(span) ?? 0, sign = signOf.get(span);
+          if (!n) continue;
+          for (const w of (n.nodeValue || "").matchAll(/\S+/g)) {
+            range.setStart(n, w.index);
+            range.setEnd(n, w.index + w[0].length);
+            for (const q of Array.from(range.getClientRects())) {
+              if (q.width <= 0) continue;
+              const right = q.right / k - spacing;
+              if (!row || (q.top + q.bottom) / 2 > row.bottom) rows.push(row = { l: q.left / k, r: right, bottom: q.bottom, signs: [] });
+              row.l = Math.min(row.l, q.left / k);
+              row.r = Math.max(row.r, right);
+              row.bottom = Math.max(row.bottom, q.bottom);
+              if (sign) row.signs.push({ ...sign, w: q.width / k - spacing });
+            }
           }
         }
       }
-    }
-    const left = Math.min(...rows.map((r) => r.l));
-    return rows.length ? { rows: rows.map((r) => ({ w: r.r - left, signs: r.signs })), signs } : null;
-  });
+      const left = Math.min(...rows.map((r) => r.l));
+      return rows.length ? { rows: rows.map((r) => ({ w: r.r - left, signs: r.signs })), signs } : null;
+    });
+  } catch {
+    return items.map(() => null);
+  }
 }
 function unsetTexts() {
-  for (const e of Array.from(document.querySelectorAll("dt-set"))) e.remove();
+  try {
+    for (const e of Array.from(document.querySelectorAll("dt-set"))) e.remove();
+  } catch {
+  }
 }
 function reachOfSigns(set, foreign, family) {
   const text = new Map(set.signs.map((s) => [s.nth, s.text])), r22 = (v) => Math.round(v * 100) / 100;
@@ -636,14 +681,14 @@ function reachOfSigns(set, foreign, family) {
 function setItem(spec, path18, family) {
   const parts = (spec.runs ?? [{ text: spec.text ?? "" }]).map((r) => ({ text: r.text.replace(/\r\n?|[\u2028\u2029]/g, "\n"), size: r.size ?? (spec.runs ? void 0 : spec.fontSize), ...(r.weight ?? spec.fontWeight) === void 0 ? {} : { weight: r.weight ?? spec.fontWeight }, spacing: r.letterSpacing ?? spec.letterSpacing ?? 0, ...r.family === void 0 ? {} : { family: r.family } }));
   if (spec.list || !parts.every((p) => p.size !== void 0) || parts.reduce((s, p) => s + p.text.length, 0) > 5e3) return null;
-  return { path: path18, parts, family, ...spec.lineRoom === void 0 ? {} : { room: spec.lineRoom }, ...spec.lineIndents ? { indents: spec.lineIndents } : {}, ...spec.textCase ? { case: { upper: "uppercase", lower: "lowercase", title: "capitalize" }[spec.textCase] } : {}, ...spec.ownFace ? { ownFace: true } : {} };
+  return { path: path18, parts, family, ...spec.lineRoom === void 0 ? {} : { room: spec.lineRoom }, ...spec.lineIndents ? { indents: spec.lineIndents } : {}, ...spec.textCase ? { case: { upper: "uppercase", lower: "lowercase", title: "capitalize" }[spec.textCase] } : {}, ...ifDefined("ownFace", spec.ownFace) };
 }
 async function signsOf(page, texts) {
   const items = texts.map((t) => setItem(t.spec, t.path, t.stack)), asked = items.filter((i) => i !== null);
   if (!asked.length) return texts.map(() => null);
   try {
-    const set = await page.evaluate(setTexts, asked), all = set.flatMap((s) => s?.signs ?? []), pathOf = (nth) => `dt-set [n="${nth}"]`;
-    const drawn = await platformFonts(page.context(), page, all.map((s) => pathOf(s.nth)));
+    const set = await page.evaluate(setTexts, asked), all = set.flatMap((s) => s?.signs ?? []), pathOf = (nth) => `[n="${nth}"]`;
+    const drawn = await platformFonts(page.context(), page, all.map((s) => pathOf(s.nth)), "dt-set:last-of-type");
     let at = 0;
     return texts.map((t, i) => {
       const read2 = items[i] ? set[at++] : null, by = (nth) => (drawn.get(pathOf(nth)) ?? []).map((d) => d.familyName);
@@ -6607,32 +6652,6 @@ async function scrollThrough(arg) {
 // design-to-code/content-hash.ts
 import fs from "node:fs";
 import path from "node:path";
-
-// bridge/src/json-util.ts
-function isRecord(x) {
-  return typeof x === "object" && x !== null && !Array.isArray(x);
-}
-function isUnknownArray(x) {
-  return Array.isArray(x);
-}
-function isStringArray(x) {
-  return Array.isArray(x) && x.every((v) => typeof v === "string");
-}
-function ifDefined(key, v) {
-  const o = {};
-  if (v !== void 0) o[key] = v;
-  return o;
-}
-function canonical(v) {
-  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
-  if (v && typeof v === "object") {
-    const entries = Object.entries(v).filter(([, x]) => x !== void 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-    return `{${entries.map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`).join(",")}}`;
-  }
-  return JSON.stringify(v ?? null);
-}
-
-// design-to-code/content-hash.ts
 function fileHashes(files, cwd, cached) {
   const out = {};
   for (const rel of isUnknownArray(files) ? files.map(String) : []) {
@@ -14336,7 +14355,7 @@ async function readLines(page, items, state = false) {
   const frames = /* @__PURE__ */ new Map();
   for (const { spec, path: p, styles, frame } of items) {
     const words = spec.text ?? spec.placeholderText;
-    if (styles && words !== void 0) frames.set(frame, [...frames.get(frame) ?? [], { item: { path: p, words, ...spec.align !== void 0 && styles.textBox ? { align: spec.align } : {}, ...spec.lineIndents ? { indents: spec.lineIndents } : {}, ...spec.placeholder === true ? { hint: true } : {}, ...spec.lineRoom !== void 0 ? { room: spec.lineRoom } : {}, ...spec.wideUnknown ? { odd: true } : {}, ...spec.truncates ? { cut: true } : {}, ...spec.runs ? { runs: true } : {}, ...spec.runs?.some((r) => r.lineHeight !== void 0) ? { heights: true } : {}, ...spec.clipped ? { clipped: spec.clipped } : {}, ...spec.lineHigh ? spec.lineHigh.includes(null) ? { auto: true } : {} : spec.lineHeight === void 0 ? { auto: true } : {} }, styles }]);
+    if (styles && words !== void 0) frames.set(frame, [...frames.get(frame) ?? [], { item: { path: p, words, ...spec.align !== void 0 && styles.textBox ? { align: spec.align } : {}, ...spec.lineIndents ? { indents: spec.lineIndents } : {}, ...spec.placeholder === true ? { hint: true } : {}, ...spec.lineRoom !== void 0 ? { room: spec.lineRoom } : {}, ...spec.wideUnknown ? { odd: true } : {}, ...spec.truncates ? { cut: true } : {}, ...spec.runs ? { runs: true } : {}, ...spec.runs?.some((r) => r.lineHeight !== void 0) || spec.lineHeight !== void 0 && new Set(spec.runs?.map((r) => r.size)).size > 1 ? { heights: true } : {}, ...spec.clipped ? { clipped: spec.clipped } : {}, ...spec.lineHigh ? spec.lineHigh.includes(null) ? { auto: true } : {} : spec.lineHeight === void 0 ? { auto: true } : {} }, styles }]);
   }
   for (const [frame, list] of frames) {
     const read2 = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });

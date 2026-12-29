@@ -106,6 +106,7 @@ export interface PageElement extends PageNode {
   scrollTop: number;
   style: PageInlineStyle;
   shadowRoot?: PageShadowRoot | null;
+  attachShadow(opts: { mode: "closed" }): { append(node: PageElement): void };
   getRootNode?(): { host?: PageElement; children?: ArrayLike<PageElement> } | null;
   getAnimations?(opts?: { subtree?: boolean }): Array<PageAnimation & { finished: Promise<unknown> }>;
   getAttribute(name: string): string | null;

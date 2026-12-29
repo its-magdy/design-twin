@@ -157,7 +157,8 @@ Three things make a width, and the `x` of a centred or right-aligned text, `unve
   the design's text once more in the design's sizes, weights and letter spacing, hidden, and measures it. Only a text that is as wide as that (within
   0.5px) is `unverifiable`, and only as far as another font can draw the signs of the line that sets the width: a symbol 0.4 to 1.2 of its own font
   size wide, an emoji 0.6 to 1.4, a dash, a dot or a quote 0.1 to 1. A margin, an icon, a letter or word spacing, or a size that is not
-  the design's keeps its row. What stays hidden is a sign drawn with the wrong font.
+  the design's keeps its row, and so does a page rule such as `p::first-letter`, which does not reach the probe's text. Where a script of the page has replaced
+  what the probe needs for this (`Intl.Segmenter`, `Element.append`), nothing is excused. What stays hidden is a sign drawn with the wrong font.
 - The browser draws the letters whole pixels wide because of the machine's font hinting (Linux; the probe starts Chromium without it, which a
   Chrome of its own, `--browser-path`, and system fonts can ignore), and with the font's own widths the text would be right.
 
@@ -221,7 +222,10 @@ its alignment:
   part's letters, whichever element holds them; what is wrong from the first letter on is the text's own row (`font-size`, high). A line is as high as its highest
   part, so a lower line height beside it is no difference, nor is a lower part that takes the height of the line around it.
   A part that sets where its line starts or ends in the design is judged at its own line height, also where the line then is hardly lower.
-  Where that makes a row of the page higher that holds only the lower part, it is one (`line-height of …`). Letters filled with a gradient or an image where the design has one colour have a high `color` row. A hand-written probe reads
+  Where that makes a row of the page higher that holds only the lower part, it is one (`line-height of …`). Each line is also judged as it is drawn: when
+  its height, or how far down in it the words are, is off by more than 2px and none of its parts has a row yet, the part that does the most of it has one. So the
+  line height of the element around the parts counts too: a line of small letters in a block of a larger font is drawn too high (put the size on the block, or
+  `display: block` on the part). Where all parts have one line height, a line can be as high as that, as in Figma, or as high as a browser makes it. Letters filled with a gradient or an image where the design has one colour have a high `color` row. A hand-written probe reads
   no letters (`styledParts`): then only the first part's size and colour are compared, and the others are `unverifiable` (`font sizes`, `font weights`, `text colours` …).
   An expectation from an older version has only the first part: such a text is `unverifiable`, and the verdict is `incomplete` until `--expect` is run again.
   Of more than five colours (or sizes, or weights) that differ, the first four have a row each and the fifth row is for all the others (`color of 20 more parts`).

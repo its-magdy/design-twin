@@ -839,7 +839,10 @@ function expectUncompared({ n, spec, skip, paints, capture }: NodeSpecCtx): void
   if (capture) return; // (the slant and the lines: expectParts)
   // the node's font is its first run's: a run in the middle may carry the slant or the line on its own
   const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
-  if (typeof spec.text === "string" && /[^\p{L}\p{N}\s\x21-\x7e]/u.test(spec.text) && fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? "") || f.openType?.length || String(f.case).startsWith("small_caps"))) spec.ownFace = true;
+  if (typeof spec.text === "string" && /[^\p{L}\p{N}\s\x21-\x7e]/u.test(spec.text)) {
+    if (fonts.some((f) => f.openType?.length || String(f.case).startsWith("small_caps"))) spec.ownFace = true;
+    else if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) spec.ownFace = "slant";
+  }
   if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));
   for (const d of new Set(fonts.map((f) => f.decoration))) if (d) skip("text decoration", d, byEye(`the ${d} (text-decoration) is`));
 }

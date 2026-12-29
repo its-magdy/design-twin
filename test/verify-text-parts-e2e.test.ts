@@ -39,7 +39,7 @@ const SIGN = "\u2726", SIGN_DESIGN = [1100, 60, 1040] as const, SIGN_PAGE = [800
 const metrics = (ch: string): readonly [number, number, number] => (ch === SIGN ? SIGN_DESIGN : GLYPHS[ch] ?? [600, 50, 550]);
 
 // ---- the cases
-interface Part { t: string; size?: number; weight?: number; color?: string; spacing?: number; family?: string; high?: number }
+interface Part { t: string; size?: number; weight?: number; color?: string; spacing?: number; family?: string; high?: number; slant?: true }
 interface Case {
   /** the design's parts (Arial 16/40 #111111 where they do not say) */
   parts: Part[];
@@ -91,6 +91,15 @@ const CASES: Record<string, Case> = {
   higherPart: { parts: [{ t: "one ", high: 24 }, { t: "two", size: 32, high: 32 }], css: "line-height:24px", right: [`one ${span("font-size:32px;line-height:32px", "two")}`, `one ${span("font-size:32px;line-height:30px", "two")}`], wrong: [[`one ${span("font-size:32px;line-height:28px", "two")}`, "line-height of 'two'"], [`one ${span("font-size:32px;line-height:36px", "two")}`, "line-height of 'two'"], [`one ${span("font-size:32px", "two")}`, "line-height of 'two'"]] },
   higherLast: { parts: [{ t: "one ", high: 24 }, { t: "two", size: 12, high: 16 }, { t: " men ", high: 24 }, { t: "two", size: 20, high: 28 }], css: "line-height:24px", right: [`one ${span("font-size:12px", "two")} men ${span("font-size:20px;line-height:28px", "two")}`], wrong: [[`one ${span("font-size:12px", "two")} men ${span("font-size:20px", "two")}`, "line-height of 'two'"]] },
   lowerRaises: { parts: [{ t: "one ", size: 32, high: 48 }, { t: "two", high: 24 }], css: "font-size:32px;line-height:48px", right: [`one ${span("font-size:16px;line-height:24px", "two")}`, `one ${span("font-size:16px;line-height:1.5", "two")}`], wrong: [[`one ${span("font-size:16px", "two")}`, "line-height of 'two'"]] },
+  // …no part is far off by itself, or is excused by a higher one beside it, and together, or with what is around them, they make the line higher or lower
+  linePushed: { parts: [{ t: "two ", size: 20, high: 20 }, { t: "men ", high: 28 }, { t: "one", size: 10, high: 20 }], css: "line-height:20px", right: [`${span("font-size:20px", "two ")}${span("line-height:28px", "men ")}${span("font-size:10px", "one")}`],
+    wrong: [[{ html: `${span("font-size:20px", "two ")}men ${span("font-size:10px", "one")}`, css: "line-height:28px" }, "line-height of 'one'"], [{ html: `${span("font-size:20px;line-height:20px", "two ")}${span("font-size:16px;line-height:28px", "men ")}${span("font-size:10px", "one")}`, css: "line-height:24px;font-size:40px" }, "line-height"]] },
+  linePushedSecond: { parts: [{ t: "one\n", high: 24 }, { t: "two ", size: 20, high: 20 }, { t: "men ", high: 28 }, { t: "one", size: 10, high: 20 }], css: "line-height:20px", right: [`${span("line-height:24px", "one")}<br>${span("font-size:20px", "two ")}${span("line-height:28px", "men ")}${span("font-size:10px", "one")}`],
+    wrong: [[{ html: `${span("line-height:24px", "one")}<br>${span("font-size:20px;line-height:28px", "two ")}${span("line-height:28px", "men ")}${span("font-size:10px;line-height:28px", "one")}` }, "line-height of 'one'", "text"]] },
+  lineAround: { parts: [{ t: "one ", size: 10, high: 15 }, { t: "two", size: 12, high: 18 }], css: "line-height:1.5", right: [{ html: `one ${span("font-size:12px", "two")}`, css: "font-size:10px" }], wrong: [[`${span("font-size:10px", "one ")}${span("font-size:12px", "two")}`, "line-height", "line-height of 'two'"]] },
+  // …with one line height for all parts, a line is right as high as Figma makes it and as a browser does
+  lineSame: { parts: [{ t: "two ", size: 20, high: 28 }, { t: "men ", high: 28 }, { t: "one", size: 10, high: 28 }], css: "line-height:28px", right: [`${span("font-size:20px", "two ")}men ${span("font-size:10px", "one")}`, `${span("font-size:20px", "two ")}${span("line-height:20px", "men ")}${span("font-size:10px;line-height:20px", "one")}`],
+    wrong: [[{ html: `${span("font-size:20px", "two ")}${span("font-size:16px", "men ")}${span("font-size:10px", "one")}`, css: "font-size:60px" }, "line-height"]] },
   laterSpacing: { parts: [{ t: "one ", spacing: 3 }, { t: "two" }], room: 200, css: "width:200px", wrong: [[{ html: "one two", css: "letter-spacing:3px" }, "letter-spacing of 'two'", "width"]] },
   // ---- the words in a block of their own
   inBlock: { parts: [{ t: "one ", weight: 700 }, { t: "two", color: "#cc0000" }], right: [`<p style="margin:0"><b>one </b>${span(RED, "two")}</p>`, `<ul style="margin:0;padding:0;list-style:none"><li><b>one </b>${span(RED, "two")}</li></ul>`], wrong: [["<p style='margin:0'><b>one </b>two</p>", "color of 'two'"], [`<p style="margin:0">one ${span(RED, "two")}</p>`, "font-weight"], [`<p style="margin:0"><b>one </b>${span(`${RED};opacity:.3`, "two")}</p>`, "opacity of 'two'"]] },
@@ -113,6 +122,10 @@ const CASES: Record<string, Case> = {
   // …which excuses nothing the page itself does to the rest of the text, however little, nor a sign of another size
   signHug: { parts: [{ t: `two men ${SIGN}` }], css: SIGNS, byEye: [[`two men ${SIGN}`, "width"], [`two men ${span("font-family:Signs", SIGN)}`, "width"]],
     wrong: [[`two ${span("margin-left:1.5px", "men")} ${SIGN}`, "width"], [`two men ${span("margin-left:3px", SIGN)}`, "width", "text"], [`two men <svg width="8" height="8"></svg>${SIGN}`, "width"], [`two men ${span("font-size:24px", SIGN)}`, "width", `font-size of '${SIGN}'`], [{ html: `two men ${SIGN}`, css: "font-variant:small-caps" }, "width"], [{ html: `two men ${SIGN}`, css: "font-size:15.6px" }, "width"]] },
+  // …nor the page's own CSS for any block (`page` below), which also a text of the probe's own would have
+  signCap: { parts: [{ t: `two men ${SIGN}` }], css: SIGNS, wrong: [[`<div>two men ${SIGN}</div>`, "width"]] },
+  // …nor font features that the design has not, also where it has a slant
+  signSlanted: { parts: [{ t: "two men two " }, { t: `on ${SIGN}`, slant: true }], css: SIGNS, byEye: [[`two men two <i>on ${SIGN}</i>`, "width"]], wrong: [[`two men two <i style="font-variant:small-caps">on ${SIGN}</i>`, "width"]] },
   signSpaced: { parts: [{ t: `${SIGN} men two men two men two`, spacing: -0.2 }], css: `${SIGNS};letter-spacing:-.2px`, byEye: [[`${SIGN} men two men two men two`, "width"]], wrong: [[{ html: `${SIGN} men two men two men two`, css: "letter-spacing:-.4px" }, "width"]] },
   // …nor do the signs of its other lines, or of its larger part
   signList: { parts: [{ t: `${SIGN} men two men two\n${SIGN} two\n${SIGN} men\n${SIGN} one` }], css: SIGNS, byEye: [[`${SIGN} men two men two<br>${SIGN} two<br>${SIGN} men<br>${SIGN} one`, "width"]],
@@ -189,7 +202,7 @@ const SHOWN: Shown[] = Object.entries(CASES).flatMap(([name, c]) => [...(c.right
   ...(["wrong", "byEye"] as const).flatMap((kind) => (c[kind] ?? []).map(([page, ...rows]): Shown => ({ name, c, page, kind, rows })))]);
 const idOf = (i: number): string => `80:${i + 2}`;
 const fontOf = (c: Case, p: Part): Record<string, unknown> => ({ family: p.family ?? c.family ?? "Arial", size: p.size ?? 16, weight: p.weight === 700 ? "Bold" : "Regular", weightValue: p.weight ?? 400, lineHeight: { value: p.high ?? 40, unit: "px" }, color: p.color ?? "#111111",
-  ...(p.spacing ? { letterSpacing: { value: p.spacing, unit: "px" } } : {}), align: c.align ?? "left", ...(c.more?.decoration ? { decoration: c.more.decoration } : {}) });
+  ...(p.slant ? { fontStyle: "italic" } : {}), ...(p.spacing ? { letterSpacing: { value: p.spacing, unit: "px" } } : {}), align: c.align ?? "left", ...(c.more?.decoration ? { decoration: c.more.decoration } : {}) });
 const node = ({ c, name }: Shown, i: number): Record<string, unknown> => {
   const letters = c.parts.flatMap((p) => Array.from(p.t, (ch) => ({ ch, size: (p.size ?? 16) * wide(c) / 1000, gap: p.spacing ?? 0 })));
   const lines: Array<typeof letters> = [[]];
@@ -219,8 +232,10 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-29T00:00:00Z", sc
 
 // ---- the page
 const FONT = boxFont("Arial", GLYPHS), FONT_SIGNS = boxFont("Signs", { [SIGN]: SIGN_PAGE });
-const page = (): string => `<!doctype html><meta charset="utf-8"><style>${["Arial", "Other"].map((f) => `@font-face{font-family:${f};font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}`).join("\n")}@font-face{font-family:Signs;src:url(/signs.ttf)}
-body{margin:0}.t{margin:0;width:max-content;font:400 16px/40px Arial;color:#111}.at{position:absolute;left:0;width:200px}</style>
+/** a script of the page that replaces what the probe's own text of a sign is made with */
+let broken = "";
+const page = (): string => `<!doctype html><meta charset="utf-8">${broken && `<script>${broken}</script>`}<style>${["Arial", "Other"].map((f) => `@font-face{font-family:${f};font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}`).join("\n")}@font-face{font-family:Signs;src:url(/signs.ttf)}
+body{margin:0}div:not(.t):not(.at):not([data-dt-node])::first-letter{font-size:40px}.t{margin:0;width:max-content;font:400 16px/40px Arial;color:#111}.at{position:absolute;left:0;width:200px}</style>
 <div data-dt-node="80:1" style="position:relative;width:600px;height:${SHOWN.length * H}px;background:#fff">${SHOWN.map(({ c, page: p }, i) => {
   const b = typeof p === "string" ? { html: p } : p;
   if (c.group?.into) return `<div class="t at" data-dt-node="81:${i + 2}" style="top:${i * H}px;width:200px;background:#eee;${b.css ?? ""}">${b.html}</div>`;
@@ -259,6 +274,20 @@ if (r !== null) {
   // A canvas does not kern across a space and the page does: no sign that the machine draws letters whole pixels wide (textBox.exact)
   const kerned = list(m?.nodes).find((n) => n.nodeId === idOf(SHOWN.length - 1)), box = isJsonObject(kerned?.styles) && isJsonObject(kerned.styles.textBox) ? kerned.styles.textBox : null;
   check(`kerned letters are not taken for letters of whole pixels (${JSON.stringify(box)})`, box !== null && box.exact === undefined);
+
+  // a page whose scripts have replaced what the design's text is set again with: how wide its signs can be is not measured, and the width keeps its row
+  const all = readJsonOrNull(exp, isJsonObject), sign = SHOWN.findIndex((s) => s.name === "signHug" && s.kind === "byEye"), few = path.join(tmp, "few", path.basename(exp));
+  fs.mkdirSync(path.dirname(few));
+  fs.writeFileSync(few, JSON.stringify({ ...all, nodes: list(all?.nodes).filter((n) => n.nodeId === "80:1" || n.nodeId === idOf(sign)) }));
+  for (const [what, script] of [["nothing", ""], ["Intl.Segmenter", "Intl.Segmenter = function () { throw new Error('gone'); };"], ["Element.append", "Element.prototype.append = function () { throw new Error('gone'); };"]] as const) {
+    broken = script;
+    const again = await runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", few, "--url", `http://127.0.0.1:${port}/`, "--out", path.dirname(few) + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
+    runSync(process.execPath, [VS, "--compare", few, few.replace(".expected.", ".measured."), "--out", path.dirname(few)], { cwd: tmp });
+    const got = readJsonOrNull(few.replace(".expected.", ".report."), isJsonObject), rows = list(got?.deltas).map((d) => short(d.field));
+    check(`a page that replaces ${what}: a sign's width ${script ? "has its row" : "is by eye"} (exit ${again.status}${again.status === 0 ? "" : ` ${again.stderr.slice(-300)}`}; ${rows.join(", ") || "none"})`, again.status === 0 && got !== null && rows.includes("width") === (script !== ""));
+    fs.rmSync(few.replace(".expected.", ".report."), { force: true });
+  }
+  broken = "";
 
   // an expectation of before each part was in it, against what is measured now: a text in several styles is not judged by its first part, and it is said
   const old = readJsonOrNull(exp, isJsonObject), oldFile = path.join(verifyDir, "Marsh_Sign__80_1.expected.json");

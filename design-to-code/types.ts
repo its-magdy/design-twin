@@ -726,7 +726,7 @@ export interface VerifySpec {
   placeholderText?: string;
   placeholderColor?: string | null;
   /** some of a text with signs is slanted, in small capitals or has font features, which no field compares */
-  ownFace?: true;
+  ownFace?: true | "slant";
   /** Figma's text case on a TEXT node (font.case); `text` keeps the stored string — compare the rendered one */
   textCase?: "upper" | "lower" | "title";
   /** how a TEXT's lines are aligned: where each starts is then compared (text-lines.ts). Absent: a list, a placeholder, a captured text */
@@ -1045,7 +1045,7 @@ export interface MeasuredStyles {
   wordGaps?: WordGap[];
   /** the parts of a text, when it has more than one colour, size, weight or opacity, or the design has (probe-lines.ts) */
   styledParts?: StyledPart[];
-  /** …and its rows, when the design has several line heights in it (probe-lines.ts) */
+  /** …and its rows, when the design has several line heights or sizes in it (probe-lines.ts) */
   styledRows?: StyledRow[];
   /** where a text's lines start, and the white space at its ends (probe-lines.ts) */
   textLines?: TextLines;

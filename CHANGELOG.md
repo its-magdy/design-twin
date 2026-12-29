@@ -208,7 +208,8 @@ list of merged PRs.
   - On Linux, a text in a web font (`width`, `x`): the probe starts Chromium so that letters have the font's own widths, not
     whole pixels (#550). `capture-page` starts it so too.
   - A text with a sign its font does not hold (a star, an emoji), which each machine draws with another font: a `width` or `x` that
-    only this can explain is listed to check by eye. Anything else that makes the text wider or narrower keeps its row.
+    only this can explain is listed to check by eye. Anything else that makes the text wider or narrower keeps its row, also
+    the page's `::first-letter`, and any width on a page whose scripts replace what the probe measures this with.
 
   The width of a text, and where a centred or right-aligned one starts, is now listed to check by eye where nobody can say whether
   it is a difference. That is where the machine draws it with another font than the page names and other letters alone can make the
@@ -216,9 +217,10 @@ list of merged PRs.
   the machine's font hinting do, and where Figma's box may be the pixel too wide and the export does not say how wide the letters are.
 
   It also compares each part of a text in several styles (size, weight, colour, family, line height, letter spacing), where it
-  looked at one part only, and letters filled with a gradient where the design has one colour are a `color` row. This can fail a screen that
-  passed before. Run `verify-screen --expect` again: with an expectation of an older version such a text is not judged, and
-  the verdict is `incomplete` and says so.
+  looked at one part only. A line that its parts and the element around them together make more than 2px higher or lower than
+  designed has a `line-height` row, and letters filled with a gradient where the design has one colour are a `color` row. This can
+  fail a screen that passed before. Run `verify-screen --expect` again: with an expectation of an older version such a text is not
+  judged, and the verdict is `incomplete` and says so.
 - Cross-check no longer reports a border, fill or text nobody can see (#506). A control's border in a layer at opacity 0
   is no token pair (`token-pair-contrast`), nor is one whose paint is fully transparent or lies under an opaque one. The
   variables of what draws nothing no longer count as colours in another mode (`mixed-mode-bindings`): paints and layers at

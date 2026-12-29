@@ -7281,7 +7281,10 @@ function expectUncompared({ n, spec, skip, paints, capture }) {
   }
   if (capture) return;
   const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
-  if (typeof spec.text === "string" && /[^\p{L}\p{N}\s\x21-\x7e]/u.test(spec.text) && fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? "") || f.openType?.length || String(f.case).startsWith("small_caps"))) spec.ownFace = true;
+  if (typeof spec.text === "string" && /[^\p{L}\p{N}\s\x21-\x7e]/u.test(spec.text)) {
+    if (fonts.some((f) => f.openType?.length || String(f.case).startsWith("small_caps"))) spec.ownFace = true;
+    else if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) spec.ownFace = "slant";
+  }
   if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));
   for (const d of new Set(fonts.map((f) => f.decoration))) if (d) skip("text decoration", d, byEye(`the ${d} (text-decoration) is`));
 }
@@ -8944,7 +8947,7 @@ function checkProperties(cx, n) {
       cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: s.label, expected: want, why: "the expectation was written by an older version, which has only the first part of a text in several styles \u2014 run verify-screen --expect again" });
       continue;
     }
-    if (s.spec === "lineHeight" && n.looks?.letters[0] && num(n.looks.letters[0].have.lineHeight) && lineRight(n, n.looks.letters[0], n.looks)) {
+    if (s.spec === "lineHeight" && n.looks?.letters[0] && num(n.looks.letters[0].have.lineHeight) && linesWrong(n, n.looks).get(n.looks.letters[0]) !== null) {
       cx.tally(s.census, n.got[s.measured] !== void 0);
       cx.fieldsChecked++;
       continue;
@@ -9551,7 +9554,7 @@ function partRows(cx, n, found, why) {
   const rank = { high: 0, medium: 1, low: 2 };
   for (const [field2, list] of Map.groupBy(found, (d) => d.field)) {
     const all = list.toSorted((a, b) => rank[a.severity] - rank[b.severity]), shown = all.length > 5 ? all.slice(0, 4) : all, rest = all.slice(shown.length), [next] = rest;
-    for (const d of shown) cx.push(n.spec, d.first ? field2 : `${field2} of '${d.text.slice(0, 40)}'`, d.severity, { want: d.want, got: d.have, delta: null }, { ...matchedByOf(n), note: `${why(field2)}${d.parts > 1 ? `; ${d.parts - 1} more part(s) of it are drawn so` : ""}` });
+    for (const d of shown) cx.push(n.spec, d.first ? field2 : `${field2} of '${d.text.slice(0, 40)}'`, d.severity, { want: d.want, got: d.have, delta: null }, { ...matchedByOf(n), note: `${d.note ?? why(field2)}${d.parts > 1 ? `; ${d.parts - 1} more part(s) of it are drawn so` : ""}` });
     if (next) cx.push(n.spec, `${field2} of ${rest.reduce((s, d) => s + d.parts, 0)} more parts`, next.severity, { want: next.want, got: `${rest.slice(0, 5).map((d) => String(d.have)).join(", ")}${rest.length > 5 ? ` and ${rest.length - 5} more` : ""}`, delta: null }, { ...matchedByOf(n), note: `${why(field2)}; from '${next.text.slice(0, 40)}' on, parts of it are drawn in ${rest.length} more` });
   }
 }
@@ -9614,12 +9617,12 @@ var lookOf = (color, o) => {
 };
 function compareLooks(cx, n, looks) {
   const found = /* @__PURE__ */ new Map(), rank = { high: 0, medium: 1, low: 2 };
-  const row = (field2, l, severity, want, have) => {
+  const row = (field2, l, severity, want, have, note) => {
     const key = `${field2} ${l.part} ${String(have)}`, known = found.get(key);
     if (known) {
       known.parts++;
       if (rank[severity] < rank[known.severity]) known.severity = severity;
-    } else found.set(key, { field: field2, text: l.text, severity, want, have, parts: 1, ...l.from === 0 ? { first: true } : {} });
+    } else found.set(key, { field: field2, text: l.text, severity, want, have, parts: 1, ...l.from === 0 ? { first: true } : {}, ...ifDefined("note", note) });
   };
   const top = (l) => l.from === 0 ? "high" : "medium", bySize = !n.spec.sizes || !!n.spec.runs;
   cx.fieldsChecked++;
@@ -9632,14 +9635,17 @@ function compareLooks(cx, n, looks) {
   const later = (field2, l, want, have, want0, have0) => {
     if (want !== void 0 && have !== void 0 && have !== null && l !== head && !(want === want0 && have === have0)) row(field2, l, "medium", want, have);
   };
+  const lines = linesWrong(n, looks);
   let unread = false;
   for (const l of looks.letters) {
     const { want, have } = l, signs = !/[\p{L}\p{N}]/u.test(l.text) && looks.worded, family = laid("family", l), spacing = laid("letterSpacing", l);
     if (typeof have.family === "string" && !/^[^\p{L}\p{N}]*$/u.test(l.text) && family !== void 0 && normFamily(family) !== normFamily(have.family)) later("font-family", l, normFamily(family), normFamily(have.family), normFamily(head ? laid("family", head) : null), normFamily(head?.have.family));
-    if (l !== head && have.lineHeight === null && head?.have.lineHeight !== null && !unread && !lineRight(n, l, looks)) {
+    const line = lines.get(l);
+    if (line) row("line-height", l, "medium", line.want, line.have, line.note);
+    else if (l !== head && have.lineHeight === null && head?.have.lineHeight !== null && !unread && lines.has(l)) {
       unread = true;
       cx.gap(n.spec, "line-height", `line-height: normal on '${l.text.slice(0, 40)}' \u2014 its pixel value depends on the font's metrics`);
-    } else if (!lineRight(n, l, looks)) later("line-height", l, laid("lineHeight", l), have.lineHeight, ...head && !lineRight(n, head, looks) ? [laid("lineHeight", head), head.have.lineHeight] : [void 0, void 0]);
+    } else if (lines.has(l)) later("line-height", l, laid("lineHeight", l), have.lineHeight, ...head && lines.has(head) ? [laid("lineHeight", head), head.have.lineHeight] : [void 0, void 0]);
     if (num(spacing) && num(have.letterSpacing) && Math.abs(spacing - have.letterSpacing) > TOLERANCE.letterSpacing) later("letter-spacing", l, spacing, have.letterSpacing, head && laid("letterSpacing", head), head?.have.letterSpacing);
     if (bySize && num(want.size) && Math.abs(want.size - have.size) > TOLERANCE.fontSize) row("font-size", l, top(l), want.size, have.size);
     if (num(want.weight) && !signs && want.weight !== have.weight) row("font-weight", l, top(l), want.weight, have.weight);
@@ -9665,38 +9671,66 @@ function compareLooks(cx, n, looks) {
   }
   partRows(cx, n, [...found.values()], (field2) => field2 === "opacity" ? "how see-through these letters look, by their colour and by the opacity on them, on the text and in it" : n.spec.runs ? `the design's own ${field2} of this part` : `the design has one ${field2} for all of this text`);
 }
-function rowsRight(n, l, looks) {
-  const rows = n.got.styledRows, count2 = (x) => lettersIn(x.text).length;
-  if (!isStyledRows(rows) || rows.reduce((s, r) => s + r.at.reduce((k, [m]) => k + m, 0), 0) !== looks.letters.reduce((s, x) => s + count2(x), 0)) return null;
-  let at = 0, unknown = false;
-  for (const r of rows) {
-    let top = Infinity, bottom = -Infinity, known = r.high !== null;
-    const mine = [];
+var highIn = (n, l) => severalHigh(n) ? l.want.lineHeight : n.spec.lineHeight;
+var severalHigh = (n) => (n.spec.runs ?? []).some((r) => r.lineHeight !== void 0);
+function drawnRows(n, looks) {
+  const rows = n.got.styledRows, ends = looks.letters.map((l) => ({ l, end: l.from + lettersIn(l.text).length }));
+  if (!isStyledRows(rows) || rows.reduce((s, r) => s + r.at.reduce((k, [m]) => k + m, 0), 0) !== ends.reduce((s, x) => s + x.end - x.l.from, 0)) return null;
+  let at = 0;
+  return rows.map((r) => {
+    const on = [];
     for (const [m, mid] of r.at) {
-      for (const x of looks.letters) if (x.from < at + m && x.from + count2(x) > at) {
-        if (x === l) mine.push(mid);
-        if (num(x.want.lineHeight)) {
-          top = Math.min(top, mid - x.want.lineHeight / 2);
-          bottom = Math.max(bottom, mid + x.want.lineHeight / 2);
-        } else known = false;
-      }
+      for (const { l, end } of ends) if (l.from < at + m && end > at) on.push({ l, mid });
       at += m;
     }
+    const reach = on.flatMap(({ l, mid }) => {
+      const high = highIn(n, l);
+      return num(high) ? [{ mid, half: high / 2 }] : [];
+    });
+    return { on, line: r.high && reach.length === on.length ? { high: r.high, want: [Math.min(...reach.map((x) => x.mid - x.half)), Math.max(...reach.map((x) => x.mid + x.half))], ...severalHigh(n) ? {} : ifDefined("least", n.spec.lineHeight) } : null };
+  });
+}
+var rowRight = ({ high, want, least }, up, down) => {
+  const top = want[0] - high[0], bottom = high[1] - want[1], whole = TOLERANCE.lineHeight;
+  return top <= up && bottom <= down && top + bottom <= whole && (top >= -up && bottom >= -down && top + bottom >= -whole || least !== void 0 && high[1] - high[0] >= least - whole);
+};
+var reachOver = (high, mid, [top, bottom]) => Math.max(0, top - mid + high / 2) + Math.max(0, mid + high / 2 - bottom);
+function rowsRight(l, half, rows) {
+  let unknown = false;
+  const whole = TOLERANCE.lineHeight, { lineHeight: high } = l.have;
+  for (const { on, line } of rows) {
+    const mine = on.filter((x) => x.l === l).map((x) => x.mid);
     if (!mine.length) continue;
-    const half = (l.want.lineHeight ?? 0) / 2, whole = TOLERANCE.lineHeight, up = mine.some((mid) => mid - half <= top) ? whole / 2 : whole, down = mine.some((mid) => mid + half >= bottom) ? whole / 2 : whole;
-    if (!known || r.high === null) unknown = true;
-    else if (Math.abs(r.high[0] - top) > up || Math.abs(r.high[1] - bottom) > down || Math.abs(r.high[1] - r.high[0] - (bottom - top)) > whole) {
-      const { lineHeight: high } = l.have, over = num(high) && num(l.want.lineHeight) && high > l.want.lineHeight ? Math.max(...mine.map((mid) => Math.max(0, top - mid + high / 2) + Math.max(0, mid + high / 2 - bottom))) : Infinity;
-      if (over > Math.min(up, down)) return false;
+    if (!line) {
+      unknown = true;
+      continue;
     }
+    const up = mine.some((mid) => mid - half <= line.want[0]) ? whole / 2 : whole, down = mine.some((mid) => mid + half >= line.want[1]) ? whole / 2 : whole;
+    if (!rowRight(line, up, down) && !(num(high) && high > 2 * half && Math.max(...mine.map((mid) => reachOver(high, mid, line.want))) <= Math.min(up, down))) return false;
   }
   return unknown ? null : true;
 }
+function linesWrong(n, looks) {
+  if (looks.linesWrong) return looks.linesWrong;
+  const rows = drawnRows(n, looks), whole = TOLERANCE.lineHeight;
+  const wrong = new Map(looks.letters.filter((l) => !lineRight(n, l, looks, rows)).map((l) => [l, null]));
+  for (const { on, line } of rows ?? []) {
+    const [first] = on;
+    if (!line || !first || rowRight(line, whole, whole) || on.some(({ l }) => wrong.has(l))) continue;
+    const { high, want } = line, by = on.flatMap(({ l, mid }) => {
+      const a = highIn(n, l), b = l.have.lineHeight;
+      return num(a) && num(b) && Math.abs(a - b) > whole ? [{ l, want: a, have: b, by: b > a ? reachOver(b, mid, want) : reachOver(a, mid, high) }] : [];
+    });
+    const most = by.reduce((a, x) => a.by >= x.by ? a : x, by[0] ?? { l: first.l, want: r2(want[1] - want[0]), have: r2(high[1] - high[0]), by: 0 }), lower = r2(want[0] - high[0]);
+    wrong.set(most.l, { want: most.want, have: most.have, note: `the line with these words is ${r2(high[1] - high[0])}px high on the page and ${r2(want[1] - want[0])}px in the design${lower ? `, and they are ${Math.abs(lower)}px ${lower > 0 ? "further down" : "higher up"} in it` : ""}: the line heights of all its parts, and that of the element around them, make it so together` });
+  }
+  return looks.linesWrong = wrong;
+}
 var isStyledRows = (x) => Array.isArray(x) && x.every((r) => isJsonObject(r) && Array.isArray(r.at) && r.at.every((a) => Array.isArray(a) && a.length === 2 && a.every(num)) && (r.high === null || Array.isArray(r.high) && r.high.length === 2 && r.high.every(num)));
-function lineRight(n, l, looks) {
-  const runs = n.spec.runs ?? [], several2 = runs.some((r) => r.lineHeight !== void 0), want = several2 ? l.want.lineHeight : n.spec.lineHeight, { lineOwn } = l.have, high = l.have.lineHeight === null ? 0 : l.have.lineHeight, same = (a, b) => Math.abs(a - b) <= TOLERANCE.lineHeight;
+function lineRight(n, l, looks, rows) {
+  const several2 = severalHigh(n), want = highIn(n, l), { lineOwn } = l.have, high = l.have.lineHeight === null ? 0 : l.have.lineHeight, same = (a, b) => Math.abs(a - b) <= TOLERANCE.lineHeight;
   if (!num(want) || !num(high) || same(want, high)) return true;
-  if (several2 && rowsRight(n, l, looks)) return true;
+  if (rows && rowsRight(l, want / 2, rows)) return true;
   const lines = isTextLines(n.got.textLines) ? n.got.textLines : void 0, end = (x) => x.from + lettersIn(x.text).length;
   if (high < want && !lines?.last?.some((x) => x !== null)) {
     let at = 0;
