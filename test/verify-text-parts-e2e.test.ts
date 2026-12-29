@@ -256,11 +256,15 @@ if (MAC) Object.assign(CASES, {
   // …and the system's cut is the font where another one draws only what it does not hold (an emoji), or only the element's `::after`
   systemEmoji: { parts: [{ t: "two men \u{1F389}" }], family: "SF Pro Text", room: 200, css: `width:200px;${SYSTEM}`, byEye: [["two men \u{1F389}"]] },
   systemAfter: { parts: [{ t: "two men" }], family: "SF Pro Text", room: 200, css: `width:200px;${SYSTEM};--after:1`, byEye: [["two men"]] },
+  // …also where the emoji font draws an emoji in pieces, having no one glyph for it (two joined by U+200D that no font joins: 2 glyphs for one emoji). That
+  // is nothing a serif gets: one that draws the letters beside it, with the arrow from the system's cut, is not the design's font
+  systemPieces: { parts: [{ t: "two men \u{1F389}\u200d\u{1F389}" }], family: "SF Pro Text", room: 200, css: `width:200px;${SYSTEM}`, byEye: [["two men \u{1F389}\u200d\u{1F389}"]] },
+  systemPiecesWrong: { parts: [{ t: "two men \u2192 \u{1F389}\u200d\u{1F389}" }], family: "SF Pro Text", room: 200, css: "width:200px;font-family:'SF Pro Text',Times,system-ui", byEye: [["two men \u2192 \u{1F389}\u200d\u{1F389}"]] },
 } satisfies Record<string, Case>);
 // (a Mac that has SF Pro installed may draw it for that name whatever follows in the stack: these pages are then right ones, and the cases are left out)
 const fontsIn = (dir: string): string[] => { try { return fs.readdirSync(dir); } catch { return []; } };
 const SF_HERE = MAC && ["/Library/Fonts", path.join(os.homedir(), "Library", "Fonts")].some((dir) => fontsIn(dir).some((f) => /^SF-?Pro/i.test(f)));
-if (SF_HERE) { for (const name of ["systemFirstWrong", "systemLaterWrong", "systemWeb", "systemLaterWeb", "systemStars"]) Reflect.deleteProperty(CASES, name); console.log("  (systemFirstWrong, systemLaterWrong, systemWeb, systemLaterWeb, systemStars left out: this Mac has SF Pro installed)"); }
+if (SF_HERE) { for (const name of ["systemFirstWrong", "systemLaterWrong", "systemWeb", "systemLaterWeb", "systemStars", "systemPiecesWrong"]) Reflect.deleteProperty(CASES, name); console.log("  (systemFirstWrong, systemLaterWrong, systemWeb, systemLaterWeb, systemStars, systemPiecesWrong left out: this Mac has SF Pro installed)"); }
 // (the last one: letters a font kerns, in a font of the machine)
 CASES.kerned = { parts: [{ t: "AVATAR To Wa. fi ffl", size: 40 }], css: "font:40px/40px 'Times New Roman',serif", byEye: [["AVATAR To Wa. fi ffl"]] };
 /** the family of a design nobody has: its letters are half as wide again */
@@ -335,7 +339,7 @@ const EACH: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: 
   ["noFont", "byEye", "incomplete", "Not Here", "Arial"], ["noFontWraps", "right", "incomplete", "Not Here", "Arial"], ["laterMissing", "byEye", "incomplete", "Not Here", "Arial"], ["laterFailed", "wrong", "incomplete"],
   ["firstOther", "byEye", "incomplete", "Not Here", "Moss"], ["wrapCut", "byEye", "incomplete", "Moss Mono", "Moss"], ["wrapFace", "right", "pass"], ["laterOther", "byEye", "incomplete", "Not Here", "Moss"],
   ...(MAC ? [["systemFirst", "byEye", "pass"], ["systemLater", "byEye", "pass"], ["systemFirstWrong", "byEye", "incomplete", "SF Pro Text", "Times"], ["systemLaterWrong", "wrong", "incomplete", "SF Pro Text", "Times"],
-    ["systemWeb", "byEye", "incomplete", "SF Pro Text", "Moss, .SF NS"], ["systemLaterWeb", "wrong", "incomplete", "SF Pro Text", "Moss, .SF NS"], ["systemStars", "byEye", "incomplete", "SF Pro Text", ".SF NS, Moss"],["systemEmoji", "byEye", "pass"], ["systemAfter", "byEye", "pass"]] as const : [])], ALONE = EACH.filter(([name]) => name in CASES);
+    ["systemWeb", "byEye", "incomplete", "SF Pro Text", "Moss, .SF NS"], ["systemLaterWeb", "wrong", "incomplete", "SF Pro Text", "Moss, .SF NS"], ["systemStars", "byEye", "incomplete", "SF Pro Text", ".SF NS, Moss"],["systemEmoji", "byEye", "pass"], ["systemAfter", "byEye", "pass"], ["systemPieces", "byEye", "pass"], ["systemPiecesWrong", "byEye", "incomplete", "SF Pro Text", "Times, Apple Color Emoji, .SF NS"]] as const : [])], ALONE = EACH.filter(([name]) => name in CASES);
 // (one text of it on the pages with a script, and these, each with its own copy of the expectation; all at once, as each starts its own browser)
 const all = readJsonOrNull(exp, isJsonObject), first = (name: string, kind: string): number => SHOWN.findIndex((s) => s.name === name && s.kind === kind), pool = limit(poolSize()), whole = pool(() => probe(exp, 0));
 const few = [...BROKEN.map((_, page) => ({ page, sign: first("signHug", "byEye") })), ...ALONE.map(([name, kind]) => ({ page: 0, sign: first(name, kind) }))].map(({ page: n, sign }, at) => {

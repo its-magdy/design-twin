@@ -1034,6 +1034,13 @@ const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
     ["the system's cut draws all of it", mix("two men two \u2192", false, at(".SF NS", false, 13)), "missing system: .SF NS"],
     ["…all but more emoji than letters", mix("A \u{1F389}\u{1F389}\u{1F389}", false, at("Apple Color Emoji", false, 3), at(".SF NS", false, 2)), "missing system: Apple Color Emoji, .SF NS"],
     ["…all but a keycap and a flag", mix("go 1\ufe0f\u20e3 \u{1F1EA}\u{1F1EC}", false, at(".SF NS", false, 4), at("Apple Color Emoji", false, 2)), "missing system: .SF NS, Apple Color Emoji"],
+    // (an emoji the machine's emoji font has no one glyph for is drawn in pieces: two joined emoji in 2 glyphs, a flag of a region in 6, a pair with skin tones in 3)
+    ["…all but two joined emoji the emoji font draws in two glyphs", mix("two men \u{1F389}\u200d\u{1F389}", false, at(".SF NS", false, 8), at("Apple Color Emoji", false, 2)), "missing system: .SF NS, Apple Color Emoji"],
+    ["…all but the flag of a region the emoji font lacks", mix("two men \u{1F3F4}\u{E0075}\u{E0073}\u{E0074}\u{E0078}\u{E007F}", false, at(".SF NS", false, 8), at("Apple Color Emoji", false, 6)), "missing system: .SF NS, Apple Color Emoji"],
+    ["…all but a pair with skin tones that falls apart", mix("Save \u{1F468}\u{1F3FB}\u200d\u{1FAF2}\u200d\u{1F468}\u{1F3FF}", false, at(".SF NS", false, 5), at("Apple Color Emoji", false, 3)), "missing system: .SF NS, Apple Color Emoji"],
+    // (…which gives a font for letters nothing: a serif that draws the words beside such an emoji, in pieces or whole, with one arrow from the cut)
+    ["a serif draws the letters beside two joined emoji in two glyphs", mix("two men \u2192 \u{1F389}\u200d\u{1F389}", false, at("Times", false, 9), at("Apple Color Emoji", false, 2), at(".SF NS", false, 1)), "missing: Times, Apple Color Emoji, .SF NS"],
+    ["a serif draws the letters beside a family of four in one glyph", mix("Go \u2192 \u{1F9D1}\u200d\u{1F9D1}\u200d\u{1F9D2}\u200d\u{1F9D2}", false, at("Times", false, 4), at(".SF NS", false, 1), at("Apple Color Emoji", false, 1)), "missing: Times, .SF NS, Apple Color Emoji"],
     ["…all but the words of another script", mix("\u0645\u0631\u062d\u0628\u0627 \u0628\u0643 ok go", false, at(".SF Arabic", false, 9), at(".SF NS", false, 7)), "missing system: .SF Arabic, .SF NS"],
     ["…all but an ideographic space", mix("Save \u3000", false, at(".SF NS", false, 5), at("PingFang SC", false, 1)), "missing system: .SF NS, PingFang SC"],
     // (beside a web font of the page nobody can say which of the two drew the letters: the cut draws the stars here, and the web font the digits after them)

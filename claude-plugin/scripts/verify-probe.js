@@ -543,6 +543,14 @@ function glyphsOfOthers(text) {
   for (const { segment: s } of new Intl.Segmenter().segment(text)) if (!/^(?:[\t\n\f\r ]+|[\x21-\x7e])$/.test(s)) n += /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s) ? 1 : Array.from(s).length * (/[\p{L}\p{M}]/u.test(s) ? 2 : 1);
   return n;
 }
+function emojiInPieces(text, drawn) {
+  let whole = 0, pieces = 0;
+  for (const { segment: s } of new Intl.Segmenter().segment(text)) if (/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s)) {
+    whole++;
+    pieces += Array.from(s.replace(/[\u200d\ufe0e\ufe0f]/g, "")).length;
+  }
+  return Math.min(Math.max(0, drawn - whole), pieces - whole);
+}
 function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal", whole = false) {
   const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
   const want = plain(family), css = normFamily(family) ?? "";
@@ -560,7 +568,8 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
   if (others.length < fonts.length) return null;
   const cut = (d) => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName));
-  const system = others.some(cut) && (whole || !others.some((d) => d.isCustomFont && !cut(d)) && others.reduce((s, d) => s + (cut(d) ? 0 : d.glyphCount), 0) <= glyphsOfOthers(text));
+  const beside = others.filter((d) => !cut(d)), glyphs = (of) => of.reduce((s, d) => s + d.glyphCount, 0);
+  const system = others.some(cut) && (whole || !beside.some((d) => d.isCustomFont) && glyphs(beside) - emojiInPieces(text, glyphs(beside.filter((d) => /\bemoji\b/i.test(d.familyName)))) <= glyphsOfOthers(text));
   const missing = { family: by, why: "missing", ...system ? { fine: "system" } : {} };
   if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };

@@ -216,6 +216,14 @@ function glyphsOfOthers(text: string): number {
   for (const { segment: s } of new Intl.Segmenter().segment(text)) if (!/^(?:[\t\n\f\r ]+|[\x21-\x7e])$/.test(s)) n += /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s) ? 1 : Array.from(s).length * (/[\p{L}\p{M}]/u.test(s) ? 2 : 1);
   return n;
 }
+/** How many of the glyphs an emoji font of the machine drew are pieces of emoji it has no one glyph for (two emoji joined by U+200D that no font joins, a
+ *  flag of a region it lacks, a sequence newer than it): such an emoji counts as the one glyph it would be. No more than its emoji have characters that
+ *  draw something (a joiner and a selector draw nothing), and only what the emoji font itself drew: a font for letters gets nothing from it. */
+function emojiInPieces(text: string, drawn: number): number {
+  let whole = 0, pieces = 0;
+  for (const { segment: s } of new Intl.Segmenter().segment(text)) if (/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s)) { whole++; pieces += Array.from(s.replace(/[\u200d\ufe0e\ufe0f]/g, "")).length; }
+  return Math.min(Math.max(0, drawn - whole), pieces - whole);
+}
 /** Is a text whose CSS names `family` first drawn with another font, and why? null: it is drawn with it, or nothing says it is
  *  not — a face that loaded, or was never asked for, but holds none of these characters (an arrow, another script) is no
  *  fault of the page. `faces`: the page's @font-face rules (document.fonts). A web font's own name in the file need not be the
@@ -240,7 +248,9 @@ export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], dra
   // some of these characters: which of the two drew the letters is not known (five stars from the cut, and the digits after them from the web font).
   // (`whole`: nobody can say which font drew which piece.)
   const cut = (d: PlatformFont): boolean => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName));
-  const system = others.some(cut) && (whole || (!others.some((d) => d.isCustomFont && !cut(d)) && others.reduce((s, d) => s + (cut(d) ? 0 : d.glyphCount), 0) <= glyphsOfOthers(text)));
+  // (An emoji the machine's emoji font draws in pieces is one glyph of these, as where it draws it whole.)
+  const beside = others.filter((d) => !cut(d)), glyphs = (of: readonly PlatformFont[]): number => of.reduce((s, d) => s + d.glyphCount, 0);
+  const system = others.some(cut) && (whole || (!beside.some((d) => d.isCustomFont) && glyphs(beside) - emojiInPieces(text, glyphs(beside.filter((d) => /\bemoji\b/i.test(d.familyName)))) <= glyphsOfOthers(text)));
   const missing: FontDrawn = { family: by, why: "missing", ...(system ? { fine: "system" as const } : {}) };
   if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   // no web font drew any of it: the face of this weight or style failed although another loaded

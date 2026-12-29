@@ -297,7 +297,9 @@ Icon glyphs after the designed words (a sort caret, an arrow, an icon font's cha
   the stack gives. Look at them by eye. The cut has to draw the text itself: a font of the machine beside it may draw only what a font can lack (an emoji, an arrow,
   letters of another script). Where a serif draws the letters and the cut only an arrow, the verdict is `incomplete` and names both fonts. It is the same wherever
   a web font of the page draws some of the text's own characters beside the cut, also only an emoji or a sign: which of the two drew the letters is not known.
-  A wrong page can still pass where a font of the machine draws no more glyphs than the text has characters that are not ASCII. SF Mono and SF Pro Rounded have no such cut in Chromium, which does not know `ui-monospace` or `ui-rounded` and draws
+  The fonts of the machine beside the cut may draw, together, one glyph for each emoji, sign or space that is not ASCII and two for each letter or mark that is
+  not ASCII, and none of an ASCII character; an emoji that the machine's emoji font draws in pieces, having no one glyph for it, counts as one. A wrong page
+  can still pass where another font of the machine draws no more glyphs than that (a text in Cyrillic or Greek with one sign from the cut, a key hint). SF Mono and SF Pro Rounded have no such cut in Chromium, which does not know `ui-monospace` or `ui-rounded` and draws
   the next font it finds: they count as any other font that is not there.
 - The font drawn is the family when its name differs from the CSS one only by a weight, a slant or "Variable" (`Kelp Medium` drawn with `Kelp`). A name
   that adds a cut is another font, whose letters are not the design's: `Kelp Mono` drawn with `Kelp`, a condensed, rounded or display cut drawn with the plain one.
