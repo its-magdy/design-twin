@@ -703,7 +703,7 @@ export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: id
 // is "silent", never "none": it holds the socket, whatever it is.
 
 /** What holds `sock`: "live" — a daemon that answered (and, handshaking, proved the token); "none" — nothing, a stale
- *  file, or (not handshaking) something that hung up or answered as no daemon does; "silent" — something that accepted
+ *  file, a daemon that says it has shut down, or (not handshaking) something that hung up or answered as no daemon does; "silent" — something that accepted
  *  the connection and had not answered when the time ran out: a busy daemon, or no daemon at all; "foreign" —
  *  handshaking, something that hung up or did not prove the token (a squatter). */
 export type ProbeResult = "live" | "none" | "silent" | "foreign";
@@ -785,7 +785,10 @@ function ask(sock: string, auth: IpcAuth | null, cmd: Asked, timeoutMs: number, 
       let parsed: unknown;
       try { parsed = JSON.parse(line) as unknown; } catch { return finish(failed()); }
       const reply = parseDaemonReply(parsed);
-      if (reply) finish("live", reply); else finish(failed());
+      if (!reply) return finish(failed());
+      // One that has shut down still answers a connection it took before that, and says so: there is no daemon any more.
+      if (!reply.ok && reply.gone === "before") return finish("none");
+      finish("live", reply);
     });
     if (!auth) {
       conn.on("data", onFrame);

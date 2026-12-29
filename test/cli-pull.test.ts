@@ -254,7 +254,8 @@ try {
     const env2 = own("h2");
     const all = await Promise.all([1, 2, 3, 4].map(() => runDtwin(["whoami", "--timeout", "30"], { cwd: dir, env: env2, timeoutMs: 40_000 })));
     plugin.stop();
-    check(`four commands started together all answer (exits ${all.map((r) => r.status).join(", ")})`, all.every((r) => r.status === 0 && /App Alpha/.test(r.stdout)));
+    const failed = all.filter((r) => r.status !== 0).map((r) => `; one said: ${r.stderr.trim().split("\n").at(-1) ?? ""}`).join("");
+    check(`four commands started together all answer (exits ${all.map((r) => r.status).join(", ")}${failed})`, all.every((r) => r.status === 0 && /App Alpha/.test(r.stdout)));
   }
 
   // `dtwin serve` says how long it holds the port, and which one: FIGMA_BRIDGE_PORT's, never a fixed number (#432). On
