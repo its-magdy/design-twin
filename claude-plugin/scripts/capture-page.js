@@ -4129,19 +4129,26 @@ function measureElements(input) {
         const exactly = (of, w) => {
           const pen = document.createElement("canvas").getContext("2d");
           if (!pen || pen.textRendering === void 0) return null;
+          const wide = (t, how) => {
+            pen.textRendering = how;
+            return pen.measureText(t).width;
+          };
           const lines = [{ drawn: 0, own: 0 }];
           for (const { n, by } of of) {
-            const bs = getComputedStyle2(by), v = n?.nodeValue || "", exact = bs.getPropertyValue("text-rendering").trim() === "geometricPrecision";
+            const bs = getComputedStyle2(by), v = n?.nodeValue || "";
             if (n === null) lines.push({ drawn: 0, own: 0 });
             pen.font = bs.getPropertyValue("font") || ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" ");
+            const each = [...new Set(v.replace(/\s+/g, ""))].slice(0, 100).map((ch) => [wide(ch, "auto"), wide(ch, "geometricPrecision")]);
+            const whole2 = bs.getPropertyValue("text-rendering").trim() !== "geometricPrecision" && each.some(([x, y]) => Math.abs(x - y) > 0.01) && each.every(([x, y]) => Math.abs(x - y) <= 0.01 || Math.abs(x - Math.round(x)) < 0.01);
             for (const [i, l] of (readStyle(by).kept ? v.split(/\r\n?|\n/) : [v]).entries()) {
               if (i) lines.push({ drawn: 0, own: 0 });
               const at2 = lines[lines.length - 1], t = l.replace(/\s+/g, " ").slice(0, 2e3);
               if (!at2 || !t.trim()) continue;
-              pen.textRendering = exact ? "geometricPrecision" : "auto";
-              at2.drawn += pen.measureText(t).width;
-              pen.textRendering = "geometricPrecision";
-              at2.own += pen.measureText(t).width;
+              for (const word of t.split(/( )/)) if (word) {
+                const own4 = wide(word, "geometricPrecision");
+                at2.own += own4;
+                at2.drawn += whole2 ? wide(word, "auto") : own4;
+              }
             }
           }
           const { drawn, own: own3 } = lines.reduce((x, l) => l.drawn > x.drawn ? l : x), more = drawn > 0 ? (own3 - drawn) * Math.min(1, w / drawn) : 0;
@@ -4268,6 +4275,11 @@ function measureElements(input) {
         }
         if (Number.isFinite(left)) {
           const after = judged ? px(getComputedStyle2(last?.by ?? typo).getPropertyValue("letter-spacing")) ?? 0 : 0, exact = judged ? exactly(pieces, right - left - after) : null;
+          const asked = (e) => {
+            const s = getComputedStyle2(e);
+            return `${s.getPropertyValue("font-family")} ${s.getPropertyValue("letter-spacing")}`;
+          };
+          const several = judged && new Set(pieces.filter((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "").map((p) => asked(p.by))).size > 1;
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
           let ink;
           if (pen) {
@@ -4298,6 +4310,8 @@ function measureElements(input) {
           textBox = {
             x: r23(left - fr.x),
             w: r23(right - left - after),
+            ...after ? { after } : {},
+            ...several ? { several: true } : {},
             ...exact !== null ? { exact } : {},
             ...ink ? { ink } : {},
             ...unwrapped ? { unwrapped } : {},
@@ -4661,7 +4675,11 @@ function measureElements(input) {
         }
         case "lineHeight": {
           const own2 = (partCs ?? typoCs).getPropertyValue("line-height"), around = cs.getPropertyValue("line-height");
-          const v = (item.whole ? typo !== el : partHolder !== null && partHolder !== el && typo === el) && own2 !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own2) ? around : own2;
+          let v = item.whole && typo !== el && own2 !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own2) ? around : own2;
+          for (let e = partHolder; e && v !== "normal"; e = e === el || !/^(inline|contents)$/.test(getComputedStyle2(e).getPropertyValue("display").trim()) ? null : e.parentElement) {
+            const high = getComputedStyle2(e).getPropertyValue("line-height");
+            if (parseFloat(high) > parseFloat(v)) v = high;
+          }
           put2(k, v === "normal" ? null : px(v), "line-height: normal \u2014 its pixel value depends on the font's metrics");
           break;
         }

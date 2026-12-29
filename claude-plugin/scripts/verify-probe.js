@@ -1004,19 +1004,26 @@ function measureElements(input) {
         const exactly = (of, w) => {
           const pen = document.createElement("canvas").getContext("2d");
           if (!pen || pen.textRendering === void 0) return null;
+          const wide = (t, how) => {
+            pen.textRendering = how;
+            return pen.measureText(t).width;
+          };
           const lines = [{ drawn: 0, own: 0 }];
           for (const { n, by } of of) {
-            const bs = getComputedStyle2(by), v = n?.nodeValue || "", exact = bs.getPropertyValue("text-rendering").trim() === "geometricPrecision";
+            const bs = getComputedStyle2(by), v = n?.nodeValue || "";
             if (n === null) lines.push({ drawn: 0, own: 0 });
             pen.font = bs.getPropertyValue("font") || ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" ");
+            const each = [...new Set(v.replace(/\s+/g, ""))].slice(0, 100).map((ch) => [wide(ch, "auto"), wide(ch, "geometricPrecision")]);
+            const whole2 = bs.getPropertyValue("text-rendering").trim() !== "geometricPrecision" && each.some(([x, y]) => Math.abs(x - y) > 0.01) && each.every(([x, y]) => Math.abs(x - y) <= 0.01 || Math.abs(x - Math.round(x)) < 0.01);
             for (const [i, l] of (readStyle(by).kept ? v.split(/\r\n?|\n/) : [v]).entries()) {
               if (i) lines.push({ drawn: 0, own: 0 });
               const at = lines[lines.length - 1], t = l.replace(/\s+/g, " ").slice(0, 2e3);
               if (!at || !t.trim()) continue;
-              pen.textRendering = exact ? "geometricPrecision" : "auto";
-              at.drawn += pen.measureText(t).width;
-              pen.textRendering = "geometricPrecision";
-              at.own += pen.measureText(t).width;
+              for (const word of t.split(/( )/)) if (word) {
+                const own3 = wide(word, "geometricPrecision");
+                at.own += own3;
+                at.drawn += whole2 ? wide(word, "auto") : own3;
+              }
             }
           }
           const { drawn, own: own2 } = lines.reduce((x, l) => l.drawn > x.drawn ? l : x), more = drawn > 0 ? (own2 - drawn) * Math.min(1, w / drawn) : 0;
@@ -1143,6 +1150,11 @@ function measureElements(input) {
         }
         if (Number.isFinite(left)) {
           const after = judged ? px(getComputedStyle2(last?.by ?? typo).getPropertyValue("letter-spacing")) ?? 0 : 0, exact = judged ? exactly(pieces, right - left - after) : null;
+          const asked = (e) => {
+            const s = getComputedStyle2(e);
+            return `${s.getPropertyValue("font-family")} ${s.getPropertyValue("letter-spacing")}`;
+          };
+          const several2 = judged && new Set(pieces.filter((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "").map((p) => asked(p.by))).size > 1;
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
           let ink;
           if (pen) {
@@ -1173,6 +1185,8 @@ function measureElements(input) {
           textBox = {
             x: r22(left - fr.x),
             w: r22(right - left - after),
+            ...after ? { after } : {},
+            ...several2 ? { several: true } : {},
             ...exact !== null ? { exact } : {},
             ...ink ? { ink } : {},
             ...unwrapped ? { unwrapped } : {},
@@ -1536,7 +1550,11 @@ function measureElements(input) {
         }
         case "lineHeight": {
           const own = (partCs ?? typoCs).getPropertyValue("line-height"), around = cs.getPropertyValue("line-height");
-          const v = (item.whole ? typo !== el : partHolder !== null && partHolder !== el && typo === el) && own !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own) ? around : own;
+          let v = item.whole && typo !== el && own !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own) ? around : own;
+          for (let e = partHolder; e && v !== "normal"; e = e === el || !/^(inline|contents)$/.test(getComputedStyle2(e).getPropertyValue("display").trim()) ? null : e.parentElement) {
+            const high = getComputedStyle2(e).getPropertyValue("line-height");
+            if (parseFloat(high) > parseFloat(v)) v = high;
+          }
           put(k, v === "normal" ? null : px(v), "line-height: normal \u2014 its pixel value depends on the font's metrics");
           break;
         }
@@ -2867,7 +2885,10 @@ function measureTextLines(input) {
       first.push(place(a));
       others.push(...rest.map(placeIn));
     }
-    const read3 = item.align !== void 0 ? rowEndsOf(item, drawn, scale) : null, rowEnds = read3?.rows ?? null, soft = softOf(drawn, rowEnds, nths, placeIn, scale), level = others.filter((x) => !soft.some((s) => s.at === x));
+    let block = of;
+    while (block && /^(inline|contents)$/.test(css(block, "display"))) block = dt.parent(block);
+    const s = block && last.some((x) => x !== null) ? getComputedStyle(block) : null, wrapIn = block && s ? r22((block.clientWidth - (parseFloat(s.getPropertyValue("padding-left")) || 0) - (parseFloat(s.getPropertyValue("padding-right")) || 0)) * scale) : null;
+    const read3 = item.align !== void 0 ? rowEndsOf(item, drawn, scale) : null, rowEnds = read3?.rows ?? null, soft = softOf(drawn, rowEnds, nths, placeIn, scale), level = others.filter((x) => !soft.some((s2) => s2.at === x));
     const steps = stepsOf(drawn, item, of, scale), apart = { ...blocks ? { blocks: between } : {}, ...steps.length ? { steps } : {} };
     if (item.align === void 0) return blocks || steps.length ? { shown, ...apart } : null;
     const at = first.filter((x) => x !== null), ends = last.filter((x) => x !== null), least = Math.min(...at, ...others, ...ends);
@@ -2892,7 +2913,7 @@ function measureTextLines(input) {
       ...new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true } : {},
       ...chars.some((c) => c.ch === OBJECT) ? { inline: true } : {},
       ...open && top !== null ? { above: { inner: r22(top + input.frame.y - scrollY - box.top), margin: margin("margin-top"), gap: gapTo(el, true) }, below: { margin: margin("margin-bottom"), gap: gapTo(el, false) } } : {},
-      ...several2 ? { at: first.map((x) => x === null ? null : r22(x - least)), lead, tail, ...leadAbove.length ? { leadAbove } : {}, ...item.align !== (rtl ? "right" : "left") ? { reach } : {}, ...ends.length ? { last: last.map((x) => x === null ? null : r22(x - least)), ...item.align !== (rtl ? "right" : "left") ? { lastWidth } : {}, ...indent ? { indent } : {} } : {}, ...level.length ? { wraps: r22(Math.max(...level) - least) } : {}, ...soft.length ? { soft: soft.map((s) => s.at === void 0 ? s : { ...s, at: r22(s.at - least) }) } : {} } : {},
+      ...several2 ? { at: first.map((x) => x === null ? null : r22(x - least)), lead, tail, ...leadAbove.length ? { leadAbove } : {}, ...item.align !== (rtl ? "right" : "left") ? { reach } : {}, ...ends.length ? { ...wrapIn !== null ? { wrapIn } : {}, last: last.map((x) => x === null ? null : r22(x - least)), ...item.align !== (rtl ? "right" : "left") ? { lastWidth } : {}, ...indent ? { indent } : {} } : {}, ...level.length ? { wraps: r22(Math.max(...level) - least) } : {}, ...soft.length ? { soft: soft.map((s2) => s2.at === void 0 ? s2 : { ...s2, at: r22(s2.at - least) }) } : {} } : {},
       ...rtl ? { rtl: true } : {},
       ...tailBelow.length ? { tailBelow } : {},
       ...held ? { held } : {},
@@ -3031,25 +3052,47 @@ function measureTextLines(input) {
     const [r = 0, g = 0, b = 0, a = 255] = Array.from(pen.getImageData(0, 0, 1, 1).data);
     return `rgba(${r}, ${g}, ${b}, ${Math.round(a / 255 * 1e3) / 1e3})`;
   };
+  const inkOf = (by) => {
+    const get = (k) => css(by, k), set = get("-webkit-text-fill-color"), fill2 = rgba(set === "" || set === "currentcolor" ? get("color") : set);
+    const alpha = fill2 === null || fill2 === "transparent" ? 0 : Number(/^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/.exec(fill2)?.[1] ?? 1);
+    if (alpha === 1) return fill2;
+    for (let e = by; e; e = dt.parent(e)) if (/text/.test(css(e, "-webkit-background-clip") + css(e, "background-clip")))
+      return alpha === 0 && /^(none)?$/.test(css(e, "background-image")) ? rgba(css(e, "background-color")) : null;
+    return fill2;
+  };
   const styledOf = (el, chars, always) => {
-    const looks = /* @__PURE__ */ new Map(), out = [], seen = /* @__PURE__ */ new Set();
+    const looks = /* @__PURE__ */ new Map(), out = [], seen = /* @__PURE__ */ new Set(), style = dt.sizes().style;
+    let filled = false, last;
     for (const c of chars) {
       if (!isLetter(c)) continue;
       let look = looks.get(c.by);
       if (!look) {
-        const s = getComputedStyle(c.by), get = (k) => s.getPropertyValue(k).trim();
-        const plain2 = !/text/.test(get("-webkit-background-clip") + get("background-clip")) && [get("color"), "", "currentcolor"].includes(get("-webkit-text-fill-color"));
-        let fade = 1;
+        const s = style(c.by), get = (k) => s.getPropertyValue(k).trim(), color = inkOf(c.by);
+        filled ||= color !== rgba(get("color"));
+        const lineAt = (e) => parseFloat(style(e).getPropertyValue("line-height")) || 0, own = lineAt(c.by);
+        let fade = 1, high = own;
+        for (let e = c.by; always && e && e !== el && /^(inline|contents)$/.test(css(e, "display")); ) {
+          e = dt.parent(e);
+          if (e) high = Math.max(high, lineAt(e));
+        }
         for (let e = c.by; e && e !== el; e = dt.parent(e)) if (css(e, "display") !== "contents") fade *= Number(css(e, "opacity") || 1);
-        look = { color: plain2 ? rgba(get("color")) : null, size: parseFloat(get("font-size")) || 0, weight: parseFloat(get("font-weight")) || 400, ...fade < 1 ? { opacity: Math.round(fade * 1e3) / 1e3 } : {} };
+        look = {
+          color,
+          size: r22(parseFloat(get("font-size")) || 0),
+          weight: parseFloat(get("font-weight")) || 400,
+          ...fade < 1 ? { opacity: Math.round(fade * 1e3) / 1e3 } : {},
+          ...always ? { family: get("font-family"), letterSpacing: r22(parseFloat(get("letter-spacing")) || 0), lineHeight: r22(high), ...own && high > own ? { lineOwn: r22(own) } : {} } : {}
+        };
+        if (always && !own && high < 1.6 * look.size) look.lineHeight = null;
         looks.set(c.by, look);
       }
-      const last = out[out.length - 1];
-      if (last && last.color === look.color && last.size === look.size && last.weight === look.weight && last.opacity === look.opacity) last.text += c.ch;
+      const part = out[out.length - 1];
+      if (part && last && JSON.stringify(last) === JSON.stringify(look)) part.text += c.ch;
       else out.push({ text: c.ch, ...look });
+      last = look;
       seen.add(JSON.stringify(look));
     }
-    return seen.size > 1 || always || out.some((p) => p.opacity !== void 0) ? out : void 0;
+    return seen.size > 1 || always || filled || out.some((p) => p.opacity !== void 0) ? out : void 0;
   };
   return input.items.map((item) => {
     const el = dt.find(item.path);
@@ -3057,7 +3100,9 @@ function measureTextLines(input) {
     const inBlocks = blockLines(el, item.words), lines = linesOf(item, el, inBlocks), wordSpacing = wordSpacingOf(el, item);
     const all = dt.controlText(el) !== null || lines?.unread || inBlocks === "turned" ? null : inBlocks ? inBlocks.chars : wordsFrom(el, flat(item.words))?.all, chars = !all || all.length > LONGEST ? null : inBlocks ? all : collapsed(all);
     const gaps = !chars || !/^(horizontal-tb)?$/.test(css(el, "writing-mode")) ? [] : apartOf(chars, item.words).filter((g) => g.want.length === g.have.length && !near(g)).toSorted((a, b) => Math.abs(b.off) - Math.abs(a.off)).slice(0, 5).map((g) => ({ words: g.text, off: r22(g.off) }));
-    const styled = chars ? styledOf(el, chars, item.runs === true) : void 0, unseen = unseenOf(el, item);
+    const inAny = chars || dt.controlText(el) !== null ? null : (read2(el, false, true) ?? []).filter(isLetter).filter((c) => c.ch !== EDGE), bare = (t) => flat(t).replace(/ /g, "");
+    const letters = chars ?? (inAny && inAny.length <= LONGEST && bare(wordsOf(inAny)) === bare(item.words) ? inAny : null);
+    const styled = letters ? styledOf(el, letters, item.runs === true) : void 0, unseen = unseenOf(el, item);
     const text = inBlocks === null || inBlocks === "turned" || lines?.unread ? void 0 : dt.showSpaces(inBlocks.chars.map((c) => c.ch === OBJECT ? "" : c.ch === "\n" ? "\uFDD0" : c.ch === "	" ? "\uFDD2" : c.ch === " " ? "\uFDD1" : c.ch).join(""), getComputedStyle(el));
     return { lines, ...text !== void 0 ? { text } : {}, ...gaps.length ? { gaps } : {}, ...styled ? { styled } : {}, ...unseen ? { unseen } : {}, ...wordSpacing ? { wordSpacing } : {} };
   });

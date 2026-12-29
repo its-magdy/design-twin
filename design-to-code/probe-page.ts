@@ -652,22 +652,25 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           if (!all.some((p) => p.by === el && p.n !== null && (p.n.nodeValue || "").trim())) styles.ownPart = partOf(el, "");
         }
         /** How wide `w` px of these pieces would be with their letters' own widths; null when they have them. A machine's font hinting can have the
-         *  browser draw each letter whole pixels wide, but where `text-rendering` asks for precision: a canvas tells how much that makes. */
+         *  browser draw each letter whole pixels wide, but where `text-rendering` asks for precision. A canvas tells: there the letters that by themselves
+         *  are not at their own width are whole pixels wide. (Only so: a canvas does not kern across a space and the page does, on every machine.) */
         const exactly = (of: readonly Piece[], w: number): number | null => {
           const pen = document.createElement("canvas").getContext("2d");
           if (!pen || pen.textRendering === undefined) return null;
+          const wide = (t: string, how: string): number => { pen.textRendering = how; return pen.measureText(t).width; };
           // (of a text on several lines, the widest one's; of one the page wraps, its share)
           const lines = [{ drawn: 0, own: 0 }];
           for (const { n, by } of of) {
-            const bs = getComputedStyle(by), v = n?.nodeValue || "", exact = bs.getPropertyValue("text-rendering").trim() === "geometricPrecision";
+            const bs = getComputedStyle(by), v = n?.nodeValue || "";
             if (n === null) lines.push({ drawn: 0, own: 0 });
             pen.font = bs.getPropertyValue("font") || ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" ");
+            const each = [...new Set(v.replace(/\s+/g, ""))].slice(0, 100).map((ch) => [wide(ch, "auto"), wide(ch, "geometricPrecision")] as const);
+            const whole = bs.getPropertyValue("text-rendering").trim() !== "geometricPrecision" && each.some(([x, y]) => Math.abs(x - y) > 0.01) && each.every(([x, y]) => Math.abs(x - y) <= 0.01 || Math.abs(x - Math.round(x)) < 0.01);
             for (const [i, l] of (readStyle(by).kept ? v.split(/\r\n?|\n/) : [v]).entries()) {
               if (i) lines.push({ drawn: 0, own: 0 });
               const at = lines[lines.length - 1], t = l.replace(/\s+/g, " ").slice(0, 2000);
               if (!at || !t.trim()) continue;
-              pen.textRendering = exact ? "geometricPrecision" : "auto"; at.drawn += pen.measureText(t).width;
-              pen.textRendering = "geometricPrecision"; at.own += pen.measureText(t).width;
+              for (const word of t.split(/( )/)) if (word) { const own = wide(word, "geometricPrecision"); at.own += own; at.drawn += whole ? wide(word, "auto") : own; }
             }
           }
           const { drawn, own } = lines.reduce((x, l) => (l.drawn > x.drawn ? l : x)), more = drawn > 0 ? (own - drawn) * Math.min(1, w / drawn) : 0;
@@ -788,6 +791,9 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         if (Number.isFinite(left)) {
           // A browser puts the letter spacing after the last letter of a line too; Figma's box and ink end without it.
           const after = judged ? px(getComputedStyle(last?.by ?? typo).getPropertyValue("letter-spacing")) ?? 0 : 0, exact = judged ? exactly(pieces, right - left - after) : null;
+          // (letters in another family or with another letter spacing than the first ones: what makes the text as wide as it is, is not one font)
+          const asked = (e: PageElement): string => { const s = getComputedStyle(e); return `${s.getPropertyValue("font-family")} ${s.getPropertyValue("letter-spacing")}`; };
+          const several = judged && new Set(pieces.filter((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "").map((p) => asked(p.by))).size > 1;
           // where the ink starts and ends: the first and the last character's side bearings, in the font the text is drawn in
           // (of a text in several styles: the letters at its two edges, each in its own)
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
@@ -818,7 +824,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
             const spaced = judged ? after : item.whole && !cut ? px(getComputedStyle(whole && last ? last.by : typo).getPropertyValue("letter-spacing")) ?? 0 : 0;
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop - spaced) };
           }
-          textBox = { x: r2(left - fr.x), w: r2(right - left - after), ...(exact !== null ? { exact } : {}), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}), ...(room > 0 ? { room: r2(room) } : {}), ...(top !== null ? { y: r2(top - fr.y) } : {}),
+          textBox = { x: r2(left - fr.x), w: r2(right - left - after), ...(after ? { after } : {}), ...(several ? { several: true as const } : {}), ...(exact !== null ? { exact } : {}), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}), ...(room > 0 ? { room: r2(room) } : {}), ...(top !== null ? { y: r2(top - fr.y) } : {}),
             ...(cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) };
         }
         else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
@@ -1178,8 +1184,13 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         case "fontWeight": { const w = parseFloat((partCs ?? typoCs).getPropertyValue("font-weight")); put(k, Number.isFinite(w) ? w : null, "no numeric font-weight"); break; }
         case "lineHeight": {
           const own = (partCs ?? typoCs).getPropertyValue("line-height"), around = cs.getPropertyValue("line-height");
-          // (a line is as high as its highest part: the element's own height is the least of it, where it has words of its own)
-          const v = (item.whole ? typo !== el : partHolder !== null && partHolder !== el && typo === el) && own !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own) ? around : own;
+          // (a line is as high as its highest part: the element's own height is the least of it)
+          let v = item.whole && typo !== el && own !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own) ? around : own;
+          // (…that of the block the words are in, and of what is between: probe-lines.ts styledOf reads each part's so)
+          for (let e = partHolder; e && v !== "normal"; e = e === el || !/^(inline|contents)$/.test(getComputedStyle(e).getPropertyValue("display").trim()) ? null : e.parentElement) {
+            const high = getComputedStyle(e).getPropertyValue("line-height");
+            if (parseFloat(high) > parseFloat(v)) v = high;
+          }
           put(k, v === "normal" ? null : px(v), "line-height: normal — its pixel value depends on the font's metrics"); break; }
         case "letterSpacing": { const v = (partCs ?? typoCs).getPropertyValue("letter-spacing"); put(k, v === "normal" ? 0 : px(v), "no computed letter-spacing"); break; }
         case "color": put(k, rgba((partCs ?? typoCs).getPropertyValue("color")), "no computed color"); break;

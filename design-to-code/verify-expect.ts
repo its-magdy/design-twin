@@ -519,6 +519,9 @@ function expectRuns(n: IrNode, spec: VerifySpec, raised: (f: Partial<FontSpec> |
     // (null: a gradient, an image, several see-through paints, or a part nobody can see)
     color: shownColour(drawnRuns({ ...n, runs: [r] })[0]) }));
   // (in another family, spacing or line height only: then the element's own is the first part's too)
+  // (the export leaves out a letter spacing of 0)
+  const more = (n.runs ?? []).map((r) => ({ family: r?.font?.family, lineHeight: lineHeightPx(r?.font?.lineHeight, r?.font?.size ?? n.font?.size) ?? undefined, letterSpacing: spacingPx(r?.font ?? {}) ?? 0 }));
+  for (const key of ["family", "lineHeight", "letterSpacing"] as const) if (new Set(more.flatMap((m, i) => (looks[i]?.text.trim() ? [m[key]] : []))).size > 1) for (const [i, l] of looks.entries()) Object.assign(l, ifDefined(key, more[i]?.[key]));
   const styles = (n.runs ?? []).flatMap((r, i) => (r?.text?.trim() ? [JSON.stringify([{ ...looks[i], text: "" }, r.font?.family, r.font?.letterSpacing, r.font?.lineHeight])] : []));
   if (new Set(styles).size > 1) spec.runs = looks;
 }
@@ -1464,6 +1467,7 @@ function expectationOf(bx: ExpectBuild, docs: ExpectInput[], plan: Pick<VerifyEx
   const files = docs.flatMap((d): ExportInput[] => (d.file === undefined ? [] : [{ ...ifDefined("nodeId", screenRoots(d.doc)[0]?.id), file: d.file, contentSha256: exportContentSha256(d.doc) }]));
   return {
     schema: EXPECTATION_SCHEMA,
+    textRuns: true,
     ...ifDefined("screen", bx.screen),
     ...ifDefined("exportedAt", bx.exportedAt),
     // the design's identity without the pull's timestamps, so a no-change

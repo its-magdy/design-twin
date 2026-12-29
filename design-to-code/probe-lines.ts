@@ -603,6 +603,10 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       first.push(place(a));
       others.push(...rest.map(placeIn));
     }
+    // (how wide the block is that a line wraps in)
+    let block: PageElement | null = of;
+    while (block && /^(inline|contents)$/.test(css(block, "display"))) block = dt.parent(block);
+    const s = block && last.some((x) => x !== null) ? getComputedStyle(block) : null, wrapIn = block && s ? r2((block.clientWidth - (parseFloat(s.getPropertyValue("padding-left")) || 0) - (parseFloat(s.getPropertyValue("padding-right")) || 0)) * scale) : null;
     const read = item.align !== undefined ? rowEndsOf(item, drawn, scale) : null, rowEnds = read?.rows ?? null, soft = softOf(drawn, rowEnds, nths, placeIn, scale), level = others.filter((x) => !soft.some((s) => s.at === x));
     const steps = stepsOf(drawn, item, of, scale), apart = { ...(blocks ? { blocks: between } : {}), ...(steps.length ? { steps } : {}) };
     if (item.align === undefined) return blocks || steps.length ? { shown, ...apart } : null;
@@ -623,7 +627,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     return {
       shown, space, ...apart, ...designEnds(item, drawn, rowEnds, rtl, scale, of), ...(read?.full ? { full: true as const } : {}), ...([...spaces, ...tailSpaces].some((w) => w !== space) ? { spaces, tailSpaces } : {}), ...(new Set([...new Set(chars.map((c) => c.by))].map((e) => css(e, "font-size"))).size > 1 ? { mixed: true as const } : {}), ...(chars.some((c) => c.ch === OBJECT) ? { inline: true as const } : {}),
       ...(open && top !== null ? { above: { inner: r2(top + input.frame.y - scrollY - box.top), margin: margin("margin-top"), gap: gapTo(el, true) }, below: { margin: margin("margin-bottom"), gap: gapTo(el, false) } } : {}),
-      ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(leadAbove.length ? { leadAbove } : {}), ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { last: last.map((x) => (x === null ? null : r2(x - least))), ...(item.align !== (rtl ? "right" : "left") ? { lastWidth } : {}), ...(indent ? { indent } : {}) } : {}), ...(level.length ? { wraps: r2(Math.max(...level) - least) } : {}), ...(soft.length ? { soft: soft.map((s) => (s.at === undefined ? s : { ...s, at: r2(s.at - least) })) } : {}), } : {}), ...(rtl ? { rtl: true as const } : {}), ...(tailBelow.length ? { tailBelow } : {}), ...(held ? { held } : {}),
+      ...(several ? { at: first.map((x) => (x === null ? null : r2(x - least))), lead, tail, ...(leadAbove.length ? { leadAbove } : {}), ...(item.align !== (rtl ? "right" : "left") ? { reach } : {}), ...(ends.length ? { ...(wrapIn !== null ? { wrapIn } : {}), last: last.map((x) => (x === null ? null : r2(x - least))), ...(item.align !== (rtl ? "right" : "left") ? { lastWidth } : {}), ...(indent ? { indent } : {}) } : {}), ...(level.length ? { wraps: r2(Math.max(...level) - least) } : {}), ...(soft.length ? { soft: soft.map((s) => (s.at === undefined ? s : { ...s, at: r2(s.at - least) })) } : {}), } : {}), ...(rtl ? { rtl: true as const } : {}), ...(tailBelow.length ? { tailBelow } : {}), ...(held ? { held } : {}),
       ...(top !== null ? { top: r2(top), x: r2(left + scrollX - input.frame.x) } : {}),
     };
   };
@@ -742,27 +746,43 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     const [r = 0, g = 0, b = 0, a = 255] = Array.from(pen.getImageData(0, 0, 1, 1).data);
     return `rgba(${r}, ${g}, ${b}, ${Math.round((a / 255) * 1000) / 1000})`;
   };
+  /** The colour an element's letters are drawn in; null when it is no one colour. Letters that are holes for a background show that. */
+  const inkOf = (by: PageElement): string | null => {
+    const get = (k: string): string => css(by, k), set = get("-webkit-text-fill-color"), fill = rgba(set === "" || set === "currentcolor" ? get("color") : set);
+    const alpha = fill === null || fill === "transparent" ? 0 : Number(/^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/.exec(fill)?.[1] ?? 1);
+    if (alpha === 1) return fill;
+    for (let e: PageElement | null = by; e; e = dt.parent(e)) if (/text/.test(css(e, "-webkit-background-clip") + css(e, "background-clip")))
+      return alpha === 0 && /^(none)?$/.test(css(e, "background-image")) ? rgba(css(e, "background-color")) : null;
+    return fill;
+  };
   /** the parts of a text drawn in other colours, sizes or weights, or faded by something between them and its element, when it has more than
-   *  one of them, or the design has */
+   *  one of them, or the design has (`always`: then with the rest of their typography) */
   const styledOf = (el: PageElement, chars: readonly Shown[], always: boolean): StyledPart[] | undefined => {
-    const looks = new Map<PageElement, Omit<StyledPart, "text">>(), out: StyledPart[] = [], seen = new Set<string>();
+    const looks = new Map<PageElement, Omit<StyledPart, "text">>(), out: StyledPart[] = [], seen = new Set<string>(), style = dt.sizes().style;
+    let filled = false, last: Omit<StyledPart, "text"> | undefined;
     for (const c of chars) {
       if (!isLetter(c)) continue;
       let look = looks.get(c.by);
       if (!look) {
-        const s = getComputedStyle(c.by), get = (k: string): string => s.getPropertyValue(k).trim();
-        // (a letter that is a hole for its background, or is filled by another property, has no one colour to read here)
-        const plain = !/text/.test(get("-webkit-background-clip") + get("background-clip")) && [get("color"), "", "currentcolor"].includes(get("-webkit-text-fill-color"));
-        let fade = 1;
+        const s = style(c.by), get = (k: string): string => s.getPropertyValue(k).trim(), color = inkOf(c.by);
+        filled ||= color !== rgba(get("color"));
+        // (a line is as high as the highest of what the letters are in, down from their block)
+        const lineAt = (e: PageElement): number => parseFloat(style(e).getPropertyValue("line-height")) || 0, own = lineAt(c.by);
+        let fade = 1, high = own;
+        for (let e: PageElement | null = c.by; always && e && e !== el && /^(inline|contents)$/.test(css(e, "display")); ) { e = dt.parent(e); if (e) high = Math.max(high, lineAt(e)); }
         for (let e: PageElement | null = c.by; e && e !== el; e = dt.parent(e)) if (css(e, "display") !== "contents") fade *= Number(css(e, "opacity") || 1);
-        look = { color: plain ? rgba(get("color")) : null, size: parseFloat(get("font-size")) || 0, weight: parseFloat(get("font-weight")) || 400, ...(fade < 1 ? { opacity: Math.round(fade * 1000) / 1000 } : {}) };
+        look = { color, size: r2(parseFloat(get("font-size")) || 0), weight: parseFloat(get("font-weight")) || 400, ...(fade < 1 ? { opacity: Math.round(fade * 1000) / 1000 } : {}),
+          ...(always ? { family: get("font-family"), letterSpacing: r2(parseFloat(get("letter-spacing")) || 0), lineHeight: r2(high), ...(own && high > own ? { lineOwn: r2(own) } : {}) } : {}) };
+        // (`normal`, 0 here, is a height of the font's: not known, unless a line around it is higher than any font's)
+        if (always && !own && high < 1.6 * look.size) look.lineHeight = null;
         looks.set(c.by, look);
       }
-      const last = out[out.length - 1];
-      if (last && last.color === look.color && last.size === look.size && last.weight === look.weight && last.opacity === look.opacity) last.text += c.ch; else out.push({ text: c.ch, ...look });
+      const part = out[out.length - 1];
+      if (part && last && JSON.stringify(last) === JSON.stringify(look)) part.text += c.ch; else out.push({ text: c.ch, ...look });
+      last = look;
       seen.add(JSON.stringify(look));
     }
-    return seen.size > 1 || always || out.some((p) => p.opacity !== undefined) ? out : undefined;
+    return seen.size > 1 || always || filled || out.some((p) => p.opacity !== undefined) ? out : undefined;
   };
   return input.items.map((item): LinesRead => {
     const el = dt.find(item.path);
@@ -771,7 +791,10 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     // the characters, when the letters are the design's and not too many
     const all = dt.controlText(el) !== null || lines?.unread || inBlocks === "turned" ? null : inBlocks ? inBlocks.chars : wordsFrom(el, flat(item.words))?.all, chars = !all || all.length > LONGEST ? null : inBlocks ? all : collapsed(all);
     const gaps = !chars || !/^(horizontal-tb)?$/.test(css(el, "writing-mode")) ? [] : apartOf(chars, item.words).filter((g) => g.want.length === g.have.length && !near(g)).toSorted((a, b) => Math.abs(b.off) - Math.abs(a.off)).slice(0, 5).map((g): WordGap => ({ words: g.text, off: r2(g.off) }));
-    const styled = chars ? styledOf(el, chars, item.runs === true) : undefined, unseen = unseenOf(el, item);
+    // (how letters look is told also where their lines are not read: words in one block of their own, turned ones)
+    const inAny = chars || dt.controlText(el) !== null ? null : (read(el, false, true) ?? []).filter(isLetter).filter((c) => c.ch !== EDGE), bare = (t: string): string => flat(t).replace(/ /g, "");
+    const letters = chars ?? (inAny && inAny.length <= LONGEST && bare(wordsOf(inAny)) === bare(item.words) ? inAny : null);
+    const styled = letters ? styledOf(el, letters, item.runs === true) : undefined, unseen = unseenOf(el, item);
     // (marked as dt.shownText marks it)
     const text = inBlocks === null || inBlocks === "turned" || lines?.unread ? undefined : dt.showSpaces(inBlocks.chars.map((c) => (c.ch === OBJECT ? "" : c.ch === "\n" ? "\uFDD0" : c.ch === "\t" ? "\uFDD2" : c.ch === " " ? "\uFDD1" : c.ch)).join(""), getComputedStyle(el));
     return { lines, ...(text !== undefined ? { text } : {}), ...(gaps.length ? { gaps } : {}), ...(styled ? { styled } : {}), ...(unseen ? { unseen } : {}), ...(wordSpacing ? { wordSpacing } : {}) };

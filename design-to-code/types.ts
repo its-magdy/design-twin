@@ -891,6 +891,8 @@ export interface VerifyExpectation {
   tolerance?: Record<string, number>;
   counts?: { nodes: number; instances: number; interactions: number; notComparable: number; hidden: { layers: number; nodes: number; specsSkipped: number; instancesSkipped: number; interactionsSkipped: number } };
   nodes: VerifySpec[];
+  /** a text in several styles has them all in `runs` (absent on an older expectation, which has its first part's only: such a text is not judged) */
+  textRuns?: true;
   /** the visible layers without a row (absent on an older expectation: then no opacity but a row's own is compared) */
   wrappers?: VerifyWrapper[];
   /** the design is a screen written from the page (verify-screen --expect --capture): each layer's element is known, and the
@@ -1002,6 +1004,10 @@ export interface MeasuredStyles {
    *  draws each line on one line, with the spaces it starts with (absent: it does not, or that is not known). Neither width has the letter
    *  spacing after the last letter, which a browser adds and Figma does not (a capture check's `w` has it) */
   textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number }; unwrapped?: boolean;
+    /** the letter spacing after the last letter, which moves a centred or right-aligned text on the page */
+    after?: number;
+    /** its letters are in several families, or have several letter spacings */
+    several?: true;
     /** the browser draws this text's letters whole pixels wide (a machine's font hinting): how wide it is with their own widths */
     exact?: number;
     /** a capture check: px of padding, border and margin its inline elements have, which a text in Figma cannot */
@@ -1046,10 +1052,12 @@ export type TextAlign = "left" | "center" | "right";
 /** two neighbouring words of a text, and how much further apart they are than the design's spaces between them, px */
 export interface WordGap { words: string; off: number }
 /** a part of a text in one style, without its white space; `color` null: no one colour; `opacity`: of all between its element and the
- *  text's, which is not in the colour (absent: 1) */
-export interface StyledPart { text: string; color: string | null; size: number; weight: number; opacity?: number }
-/** A part of a design's text: its words, and what the export states of it (`color` null: no one colour). */
-export interface TextLook { text: string; size?: number; weight?: number; color?: string | null }
+ *  text's, which is not in the colour (absent: 1). Of a text the design has in several styles also `family` (the CSS stack), `letterSpacing` and
+ *  `lineHeight`: how high the line is at least that it makes, with its block's (null: the font says), and `lineOwn`, its own when that is less */
+export interface StyledPart { text: string; color: string | null; size: number; weight: number; opacity?: number; family?: string; letterSpacing?: number; lineHeight?: number | null; lineOwn?: number }
+/** A part of a design's text: its words, and what the export states of it (`color` null: no one colour). `family`, `lineHeight` and `letterSpacing`
+ *  only where its parts differ in it: else the text's own is each part's. */
+export interface TextLook { text: string; size?: number; weight?: number; color?: string | null; family?: string; lineHeight?: number; letterSpacing?: number }
 /** What of a text cannot be seen although its element can: `shows`, the words that can; `parts`, the others, in order. "cut": its box, a clip path or
  *  the like leaves less than about half of them; "hidden": not drawn; "faded": `opacity`, that of all between them and the text's element */
 export interface UnseenText { shows: string; parts: Array<{ text: string; why: "cut" | "hidden" | "faded"; opacity?: number }> }
@@ -1066,6 +1074,8 @@ export interface TextLines {
   wraps?: number;
   /** a line wraps: where the last row of each is, which holds the white space the line ends with; null, a line of one row */
   last?: Array<number | null>;
+  /** …how wide the block is that it wraps in */
+  wrapIn?: number;
   /** …and how wide its letters are */
   lastWidth?: Array<number | null>;
   /** The design has other white space than plain and no-break spaces at the end of a line: how wide the page's font draws what each line with

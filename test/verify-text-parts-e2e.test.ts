@@ -35,7 +35,7 @@ const GLYPHS: Readonly<Record<string, readonly [number, number, number]>> = {
 const metrics = (ch: string): readonly [number, number, number] => GLYPHS[ch] ?? [600, 50, 550];
 
 // ---- the cases
-interface Part { t: string; size?: number; weight?: number; color?: string; spacing?: number }
+interface Part { t: string; size?: number; weight?: number; color?: string; spacing?: number; family?: string; high?: number }
 interface Case {
   /** the design's parts (Arial 16/40 #111111 where they do not say) */
   parts: Part[];
@@ -51,7 +51,7 @@ interface Case {
 /** the content; with `css`, more of the element's style; `around`, the style of an element around it */
 type Page = string | { html: string; css?: string; around?: string };
 const span = (css: string, words: string): string => `<span style="${css}">${words}</span>`;
-const BIG = "font-size:32px", BOLD = "font-weight:700", RED = "color:#c00";
+const BIG = "font-size:32px", BOLD = "font-weight:700", RED = "color:#c00", OTHER = "font-family:Other,Arial", GRADIENT = "background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent", LOST = "font-family:'Not Here',Arial";
 const CASES: Record<string, Case> = {
   // ---- size
   oneSize: { parts: [{ t: "one two" }], right: ["one two", span("", "one") + " two", `<b style="font-weight:400">one two</b>`], wrong: [[span(BIG, "one two"), "font-size", "width"], [`one ${span("font-size:20px", "two")}`, "font-size of 'two'", "width"]] },
@@ -66,12 +66,33 @@ const CASES: Record<string, Case> = {
     wrong: [[`one two ${span("", "three")}`, "font-size of 'two'", "width"], [`one ${span(BIG, "two three")}`, "font-size of 'three'", "width"]] },
   threeColours: { parts: [{ t: "one ", color: "#cc0000" }, { t: "two", color: "#0000cc" }, { t: " three" }], right: [`${span(RED, "one ")}${span("color:#00c", "two")} three`], wrong: [[`${span(RED, "one ")}${span("color:#00c", "two three")}`, "color of 'three'"], [`${span("color:transparent", "one ")}${span("color:#00c", "two")} three`, "text", "width", "x"]] },
   spacedFirst: { parts: [{ t: "one ", spacing: 3 }, { t: "two" }], right: [`${span("letter-spacing:3px", "one ")}two`], wrong: [[`${span("letter-spacing:1px", "one ")}two`, "letter-spacing", "width"]] },
+  // ---- the family, the line height and the letter spacing, which the first part can have right and the others not
+  laterFamily: { parts: [{ t: "one ", weight: 700 }, { t: "two men" }], room: 200, css: "width:200px", right: [`${span("font-weight:700;font-family:Arial", "one ")}two men`], wrong: [[{ html: `${span("font-weight:700;font-family:Arial", "one ")}two men`, css: OTHER }, "font-family of 'two men'"], [{ html: "<b>one </b>two men", css: OTHER }, "font-family"]] },
+  twoFamilies: { parts: [{ t: "one ", family: "Other" }, { t: "two men" }], room: 200, css: "width:200px", right: [`${span(OTHER, "one ")}two men`, { html: `one ${span("font-family:Arial", "two men")}`, css: OTHER }], wrong: [["one two men", "font-family"], [span(OTHER, "one two men"), "font-family of 'two men'"]] },
+  laterHeight: { parts: [{ t: "one\n", weight: 700 }, { t: "two\nmen" }], right: ["<b>one</b><br>two<br>men", { html: `${span("font-weight:700;line-height:40px", "one<br>")}${span("line-height:40px", "two<br>men")}`, css: "line-height:normal" }], wrong: [[{ html: `${span("font-weight:700;line-height:40px", "one")}<br>two<br>men`, css: "line-height:20px" }, "line-height of 'two men'", "text"], [{ html: `one ${"<br>"}two<br>${span("line-height:40px", "men")}`, css: "line-height:20px" }, "font-weight", "line-height", "text"]] },
+  // …only the first line has higher letters beside its low ones
+  laterLine: { parts: [{ t: "one " }, { t: "two", weight: 700 }, { t: "\nmen" }], wrong: [[{ html: `one ${span("font-weight:700;line-height:40px", "two")}<br>men`, css: "line-height:20px" }, "line-height of 'men'", "text"]] },
+  // …a line is as high as its highest part
+  twoHeights: { parts: [{ t: "one ", high: 20 }, { t: "two" }], right: [`${span("line-height:20px", "one ")}two`, { html: `one ${span("line-height:40px", "two")}`, css: "line-height:20px" }], wrong: [["one two", "line-height"], [{ html: "one two", css: "line-height:20px" }, "line-height of 'two'"], [`${span("line-height:20px", "one ")}${span("line-height:60px", "two")}`, "line-height of 'two'"]] },
+  laterSpacing: { parts: [{ t: "one ", spacing: 3 }, { t: "two" }], room: 200, css: "width:200px", wrong: [[{ html: "one two", css: "letter-spacing:3px" }, "letter-spacing of 'two'", "width"]] },
+  // ---- the words in a block of their own
+  inBlock: { parts: [{ t: "one ", weight: 700 }, { t: "two", color: "#cc0000" }], right: [`<p style="margin:0"><b>one </b>${span(RED, "two")}</p>`, `<ul style="margin:0;padding:0;list-style:none"><li><b>one </b>${span(RED, "two")}</li></ul>`], wrong: [["<p style='margin:0'><b>one </b>two</p>", "color of 'two'"], [`<p style="margin:0">one ${span(RED, "two")}</p>`, "font-weight"], [`<p style="margin:0"><b>one </b>${span(`${RED};opacity:.3`, "two")}</p>`, "opacity of 'two'"]] },
+  inBlockPlain: { parts: [{ t: "one two" }], right: ["<p style='margin:0'>one two</p>"], wrong: [[`<p style="margin:0">one ${span(RED, "two")}</p>`, "color of 'two'"]] },
+  // …on a page that is enlarged
+  enlarged: { parts: [{ t: "one ", weight: 700 }, { t: "two" }], right: [{ html: "<b>one </b>two", css: "zoom:2;font-size:8px;line-height:20px" }], wrong: [[{ html: "<b>one </b>two", css: "zoom:2" }, "font-size", "font-size of 'two'", "line-height", "width"]] },
   // ---- weight
   twoWeights: { parts: [{ t: "one ", weight: 700 }, { t: "two" }], right: [`<b>one </b>two`, `<b>one </b><span>two</span>`, { html: `one ${span("font-weight:400", "two")}`, css: BOLD }],
     wrong: [["one two", "font-weight"], [{ html: "one two", css: BOLD }, "font-weight of 'two'"], ["one <b>two</b>", "font-weight", "font-weight of 'two'"], [`${span("font-weight:600", "one ")}two`, "font-weight"]] },
   // ---- colour
   // …parts painted with gradients have none to compare, and the text its opacity all the same
-  noColour: { parts: [{ t: "one ", weight: 700 }, { t: "two" }], gradient: true, right: ["<b>one </b>two"], wrong: [[{ html: "<b>one </b>two", css: "opacity:.5" }, "opacity"], ["one two", "font-weight"]] },
+  noColour: { parts: [{ t: "one ", weight: 700 }, { t: "two" }], gradient: true, right: ["<b>one </b>two"], wrong: [[{ html: "<b>one </b>two", css: "opacity:.5" }, "opacity"], ["one two", "font-weight"], [`<b>one </b>${span("opacity:.3", "two")}`, "opacity of 'two'"]] },
+  noColourFaded: { parts: [{ t: "one ", weight: 700 }, { t: "two" }], gradient: true, opacity: 0.6, right: [{ html: "<b>one </b>two", css: "opacity:.6" }, span("opacity:.6", "<b>one </b>two")], wrong: [["<b>one </b>two", "opacity"], [`${span("opacity:.6", "<b>one </b>")}two`, "opacity of 'two'"]] },
+  emoji: { parts: [{ t: "one ", weight: 700 }, { t: "\u{1F389}" }], room: 200, more: { renderBox: { x: 300.5, y: 110, w: 50, h: 20 } }, css: "width:200px", right: ["<b>one </b>\u{1F389}", `<b>one </b>${span(RED, "\u{1F389}")}`], wrong: [[`<b>one </b>${span("opacity:.3", "\u{1F389}")}`, "opacity of '\u{1F389}'"]] },
+  // …a sign that is no emoji has the text's colour
+  star: { parts: [{ t: "two " , weight: 700 }, { t: "\u2605", color: "#cc0000" }], room: 200, more: { renderBox: { x: 300.3, y: 110, w: 47, h: 20 } }, css: "width:200px", right: [`<b>two </b>${span(RED, "\u2605")}`], wrong: [["<b>two </b>\u2605", "color of '\u2605'"]] },
+  // …and letters filled with a gradient, where the design has one colour, do not have it
+  gradientPart: { parts: [{ t: "one ", color: "#cc0000" }, { t: "two" }], right: [`${span("-webkit-text-fill-color:#c00", "one ")}two`, `${span("background:#c00;-webkit-background-clip:text;color:transparent", "one ")}two`], wrong: [[`${span(GRADIENT, "one ")}two`, "color"], [`${span(RED, "one ")}${span(GRADIENT, "two")}`, "color of 'two'"], [{ html: "one two", css: GRADIENT }, "color", "color of 'two'"]] },
+  gradientText: { parts: [{ t: "one two" }], right: [{ html: "one two", css: "-webkit-text-fill-color:#111;color:#c00" }], wrong: [[{ html: "one two", css: "-webkit-text-fill-color:#c00" }, "color"], [{ html: "one two", css: "background:linear-gradient(red,blue);-webkit-background-clip:text;-webkit-text-fill-color:transparent" }, "color"]] },
   oneColour: { parts: [{ t: "one two" }], right: ["one two"], wrong: [[{ html: "one two", css: RED }, "color"], [`one ${span(RED, "two")}`, "color of 'two'"], [{ html: "one two", css: "color:transparent" }, "color"], [`one ${span("color:transparent", "two")}`, "text", "width"], [{ html: "one two", css: "color:#11111199" }, "color"]] },
   twoColours: { parts: [{ t: "one ", color: "#cc0000" }, { t: "two" }], right: [`${span(RED, "one ")}two`, { html: `one ${span("color:#111", "two")}`, css: RED }], wrong: [["one two", "color"], [span(RED, "one two"), "color of 'two'"], [`${span(RED, "one ")}${span("color:#00c", "two")}`, "color of 'two'"]] },
   // …a see-through one: in the colour, or by an `opacity` on the text, a part of it or what is around it
@@ -106,12 +127,25 @@ const CASES: Record<string, Case> = {
   fixedTight: { parts: [{ t: "two men", size: 96, spacing: -4.8 }], room: 500, css: "font-size:96px;letter-spacing:-.05em", right: ["two men"], wrong: [[{ html: "two men", css: "letter-spacing:-.04em" }, "letter-spacing", "width"]] },
   filled: { parts: [{ t: "two men" }], room: 200, fill: true, css: "width:100%", right: ["two men"], wrong: [[span(BIG, "two men"), "font-size", "width"]] },
   middle: { parts: [{ t: "two men" }], room: 200, align: "center", css: "width:200px;text-align:center", right: ["two men"], wrong: [[{ html: "two men", css: "text-align:left" }, "x"]] },
+  // …centred or at the right with a letter spacing: a browser has it after the last letter too, which moves the others
+  spacedMiddle: { parts: [{ t: "two men", spacing: 6 }], room: 200, align: "center", css: "width:200px;text-align:center;letter-spacing:6px", right: ["two men", { html: "two men", css: "position:relative;left:3px" }], wrong: [[{ html: "two men", css: "position:relative;left:6px" }, "x"], [{ html: "two men", css: "text-align:left" }, "x"], [{ html: "two men", css: "width:214px" }, "x"]] },
+  spacedRight: { parts: [{ t: "two men", spacing: 6 }], room: 200, align: "right", css: "width:200px;text-align:right;letter-spacing:6px", right: ["two men"], wrong: [[{ html: "two men", css: "width:195px" }, "x"], [{ html: "two men", css: "text-align:center" }, "x"], [{ html: "two men", css: "letter-spacing:9px" }, "letter-spacing", "width", "x"]] },
   // ---- the font: a long word of a web font (#550), and fonts that are not there
   webFont: { parts: [{ t: "wwwwwwwwwwwwwww" }], right: ["wwwwwwwwwwwwwww"], wrong: [[{ html: "wwwwwwwwwwwwwww", css: "letter-spacing:.18px" }, "width"]] },
   webFontFixed: { parts: [{ t: "wwwwwwwwwwwwwww" }], room: 300, align: "right", css: "width:300px;text-align:right", right: ["wwwwwwwwwwwwwww"], wrong: [[{ html: "wwwwwwwwwwwwwww", css: "padding-right:9px;box-sizing:border-box" }, "x"]] },
   noFont: { parts: [{ t: "two men two men" }], family: "Not Here", css: "font-family:'Not Here',Arial", byEye: [[{ html: "two men two men", css: "font-size:16px" }, "font-family", "width"]], wrong: [[{ html: span("font-size:24px", "two men two men") }, "font-size"], [{ html: "two men two men", css: "position:relative;left:9px" }, "x"]] },
+  // …which explains only what other letters do: not a box they wrap in, a line break, a letter spacing, a gap, or where a line is set
+  noFontWrong: { parts: [{ t: "two men two men" }], family: "Not Here", css: LOST, byEye: [["two men two men", "width"], [{ html: "two men two men", css: "width:auto" }, "width"]],
+    wrong: [[{ html: "two men two men", css: "width:70px" }, "width"], ["<p style='margin:0;width:90px'>two men two men</p>", "width"], [{ html: "two men two men", css: "letter-spacing:1px" }, "width"], [`two men ${span("letter-spacing:1px", "two men")}`, "width"], [{ html: "two men two men", css: "word-spacing:3px" }, "width", "word-spacing"]] },
+  noFontLines: { parts: [{ t: "two men\ntwo men" }], family: "Not Here", css: LOST, byEye: [["two men<br>two men", "width"]], wrong: [["two men two men", "text", "width"]] },
+  noFontWraps: { parts: [{ t: "two men two men two men two men" }], family: "Not Here", room: 200, more: { box: { x: 300, y: 100, w: 200, h: 80 }, renderBox: { x: 301, y: 110, w: 189, h: 60 } }, css: `${LOST};width:200px`, right: ["two men two men two men two men"],
+    wrong: [[{ html: "two men two men two men two men", css: "width:120px" }, "width"], [{ html: "two men two men two men two men", css: "width:300px" }, "width"]] },
+  noFontCentre: { parts: [{ t: "two men" }], family: "Not Here", room: 200, align: "center", css: `${LOST};width:200px;text-align:center`, byEye: [["two men", "width", "x"]], wrong: [[{ html: "two men", css: "text-align:left" }, "x"], [{ html: "two men", css: "position:relative;left:4px" }, "x"], [{ html: "two men", css: "width:210px" }, "x"]] },
+  noFontRight: { parts: [{ t: "two men", spacing: 4 }], family: "Not Here", room: 200, align: "right", css: `${LOST};width:200px;text-align:right;letter-spacing:4px`, byEye: [["two men", "width", "x"]], wrong: [[{ html: "two men", css: "text-align:center" }, "x"], [{ html: "two men", css: "padding-right:14px;box-sizing:border-box" }, "x"]] },
   noFontMiddle: { parts: [{ t: "two men\ntwo" }], family: "Not Here", room: 200, align: "center", css: "font-family:'Not Here',Arial;width:200px;text-align:center", byEye: [["two men<br>two", "width", "x"]] },
 };
+// (the last one: letters a font kerns, in a font of the machine)
+CASES.kerned = { parts: [{ t: "AVATAR To Wa. fi ffl", size: 40 }], css: "font:40px/40px 'Times New Roman',serif", byEye: [["AVATAR To Wa. fi ffl"]] };
 /** the family of a design nobody has: its letters are half as wide again */
 const wide = (c: Case): number => (c.family ? 1.5 : 1);
 
@@ -121,7 +155,7 @@ interface Shown { name: string; c: Case; page: Page; kind: "right" | "wrong" | "
 const SHOWN: Shown[] = Object.entries(CASES).flatMap(([name, c]) => [...(c.right ?? []).map((page): Shown => ({ name, c, page, kind: "right", rows: [] })),
   ...(["wrong", "byEye"] as const).flatMap((kind) => (c[kind] ?? []).map(([page, ...rows]): Shown => ({ name, c, page, kind, rows })))]);
 const idOf = (i: number): string => `80:${i + 2}`;
-const fontOf = (c: Case, p: Part): Record<string, unknown> => ({ family: c.family ?? "Arial", size: p.size ?? 16, weight: p.weight === 700 ? "Bold" : "Regular", weightValue: p.weight ?? 400, lineHeight: { value: 40, unit: "px" }, color: p.color ?? "#111111",
+const fontOf = (c: Case, p: Part): Record<string, unknown> => ({ family: p.family ?? c.family ?? "Arial", size: p.size ?? 16, weight: p.weight === 700 ? "Bold" : "Regular", weightValue: p.weight ?? 400, lineHeight: { value: p.high ?? 40, unit: "px" }, color: p.color ?? "#111111",
   ...(p.spacing ? { letterSpacing: { value: p.spacing, unit: "px" } } : {}), align: c.align ?? "left", ...(c.more?.decoration ? { decoration: c.more.decoration } : {}) });
 const node = ({ c, name }: Shown, i: number): Record<string, unknown> => {
   const letters = c.parts.flatMap((p) => Array.from(p.t, (ch) => ({ ch, size: (p.size ?? 16) * wide(c) / 1000, gap: p.spacing ?? 0 })));
@@ -152,7 +186,7 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-29T00:00:00Z", sc
 
 // ---- the page
 const FONT = boxFont("Arial", GLYPHS);
-const page = (): string => `<!doctype html><meta charset="utf-8"><style>@font-face{font-family:Arial;font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}
+const page = (): string => `<!doctype html><meta charset="utf-8"><style>${["Arial", "Other"].map((f) => `@font-face{font-family:${f};font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}`).join("\n")}
 body{margin:0}.t{margin:0;width:max-content;font:400 16px/40px Arial;color:#111}.at{position:absolute;left:0;width:200px}</style>
 <div data-dt-node="80:1" style="position:relative;width:600px;height:${SHOWN.length * H}px;background:#fff">${SHOWN.map(({ c, page: p }, i) => {
   const b = typeof p === "string" ? { html: p } : p;
@@ -187,7 +221,24 @@ if (r !== null) {
     const said = `(got ${[...rows, ...eye.map((x) => `by eye: ${x}`), ...unread.map((x) => `not read: ${x}`)].join(", ") || "none"}; ${html.replaceAll("\n", "\\n")})`;
     if (s.kind === "right") check(`${s.name}: built right, no row ${said}`, rows.length + eye.length + unread.length === 0);
     else if (s.kind === "wrong") check(`${s.name}: built wrong, ${s.rows.join(" and ")} ${said}`, JSON.stringify(rows) === JSON.stringify([...s.rows].sort()));
-    else check(`${s.name}: ${s.rows.join(" and ")} to check by eye ${said}`, rows.length === 0 && s.rows.every((x) => eye.includes(x) || (x === "font-family" && eye.length > 0)));
+    else if (s.name !== "kerned") check(`${s.name}: ${s.rows.join(" and ")} to check by eye ${said}`, rows.length === 0 && s.rows.every((x) => eye.includes(x) || (x === "font-family" && eye.length > 0)));
+  }
+  // A canvas does not kern across a space and the page does: no sign that the machine draws letters whole pixels wide (textBox.exact)
+  const kerned = list(m?.nodes).find((n) => n.nodeId === idOf(SHOWN.length - 1)), box = isJsonObject(kerned?.styles) && isJsonObject(kerned.styles.textBox) ? kerned.styles.textBox : null;
+  check(`kerned letters are not taken for letters of whole pixels (${JSON.stringify(box)})`, box !== null && box.exact === undefined);
+
+  // an expectation of before each part was in it, against what is measured now: a text in several styles is not judged by its first part, and it is said
+  const old = readJsonOrNull(exp, isJsonObject), oldFile = path.join(verifyDir, "Marsh_Sign__80_1.expected.json");
+  if (old) {
+    delete old.textRuns;
+    for (const n of list(old.nodes)) if (Array.isArray(n.runs)) { const [first] = list(n.runs); if (first && n.color !== undefined) n.colorOf = first.text; delete n.runs; }
+    fs.writeFileSync(oldFile, JSON.stringify(old));
+    runSync(process.execPath, [VS, "--compare", oldFile, oldFile.replace(".expected.", ".measured."), "--out", verifyDir], { cwd: tmp });
+    const was = readJsonOrNull(oldFile.replace(".expected.", ".report."), isJsonObject), styled = (d: Record<string, unknown>): boolean => /^(color|font-|line-height|letter-spacing|opacity)/.test(String(d.field));
+    const several = SHOWN.flatMap((s, i) => (s.kind === "right" && s.c.parts.length > 1 ? [idOf(i)] : [])), bad = list(was?.deltas).filter((d) => styled(d) && several.includes(String(d.nodeId)));
+    check(`an older expectation: no row for the parts of a right text (${bad.slice(0, 3).map((d) => `${String(d.name)} ${String(d.field)}`).join(", ") || "none"})`, was !== null && several.length > 20 && bad.length === 0);
+    check("…and the verdict says to write it again", was?.verdict !== "pass" && Array.isArray(was?.why) && was.why.some((x) => /several styles were not judged.*--expect again/.test(String(x))));
+    check("…a text in one style is judged as ever", list(was?.deltas).some((d) => String(d.name).startsWith("oneColour") && d.field === "color"));
   }
 }
 finish();
