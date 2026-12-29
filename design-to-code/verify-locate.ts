@@ -97,6 +97,12 @@ function oneSource(rows: readonly IndexRow[]): boolean {
   return rows.every((r) => !r.sourceFile || sameSource(r, src) === true);
 }
 
+/** The page directories of an export, and a directory's file names, sorted; none when it cannot be listed. */
+const filesIn = (dir: string): string[] => { try { return fs.readdirSync(dir).sort(); } catch { return []; } };
+const pageDirsOf = (exportDir: string): string[] => {
+  try { return fs.readdirSync(path.join(exportDir, "pages"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(exportDir, "pages", d.name)).sort(); } catch { return []; }
+};
+
 // The screen export a plan describes: its `file` header (project-relative, or relative to
 // design/export as the index writes it), else its `nodeId`, else the node id in its `screen` stem or
 // its own filename, looked up in the export index. The export index has the last word on where a node's export is: when
@@ -179,6 +185,14 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
     staleFile = path.relative(cwd, hit.file).split(path.sep).join("/");
     row = newer;
     hit = unread(newer);
+  }
+  // found by its node alone, the row's file unread: another export of the node that is on disk (a row's or no row's —
+  // every screen file is `<Layer>__<id>.json`) is named as passed over, so that nothing says no other export is known
+  if (!hit.doc && staleFile === null && row) {
+    const unreadFile = hit.file, of = row;
+    const other = pageDirsOf(exportDir).flatMap((d) => filesIn(d).filter((n) => /\.json$/i.test(n) && nodeIdFromStem(n.slice(0, -5)) === of.id).map((n) => path.join(d, n)))
+      .find((f) => { const doc = sameFile(f, unreadFile) ? null : readJsonOrNull(f, isScreenDoc); return !!doc && sameSource(of, sourceOf(doc)) !== false; });
+    if (other) staleFile = path.relative(cwd, other).split(path.sep).join("/");
   }
   const root: IrNode | undefined = hit.doc ? screenRoots(hit.doc)[0] : undefined;
   const exp = hit.doc && screenExportOf(hit.doc);

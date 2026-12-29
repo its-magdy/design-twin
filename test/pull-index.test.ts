@@ -738,6 +738,8 @@ await group("a newer export that is missing beside an older one (#376)", () => {
       rows(dir, "pages/Zeta/index.json").some((r) => r.file === B) && lines.length === 1 && !!lines[0]?.includes(`'Tray' (10:1) ${B} (older: ${A})`) && lines[0].includes("dtwin pull --node"));
     const after = said(project);
     check(`${what}: …so every reader still names it, and none reads the older one (got ${JSON.stringify(after)})`, refused(after, B, A));
+    check(`${what}: …and a plan naming the node alone is told of the older file on disk, not that no other export is known (got ${JSON.stringify(after.byNode.text)})`,
+      after.byNode.text === `the export index files node 10:1 under design/export/${B}, which is missing or cannot be read, so design/export/${A} may be an older design and was not read — pull the screen again`);
     const handed = direct(A), notes = readScreenInputs([path.join(dir, A)]);
     check(`${what}: …and a command handed the older file itself is told so, with the file to pull again (got ${JSON.stringify(handed)})`,
       !!handed?.startsWith(`a newer export of this screen is indexed, ${B} (pulled ${NEW_AT}), but that file is missing; ${A} is an older design`) && handed.includes("dtwin pull --node 10:1")

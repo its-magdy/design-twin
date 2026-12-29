@@ -4003,6 +4003,20 @@ function oneSource(rows) {
   const src = { file: first.sourceFile, key: first.sourceFileKey || null };
   return rows.every((r) => !r.sourceFile || sameSource(r, src) === true);
 }
+var filesIn = (dir) => {
+  try {
+    return fs17.readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+};
+var pageDirsOf = (exportDir) => {
+  try {
+    return fs17.readdirSync(path17.join(exportDir, "pages"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path17.join(exportDir, "pages", d.name)).sort();
+  } catch {
+    return [];
+  }
+};
 function locateExport(plan, planFile, cwd, cache) {
   const exportDir = exportDirOf(cwd);
   const tryFile = (rel) => {
@@ -4074,6 +4088,14 @@ function locateExport(plan, planFile, cwd, cache) {
     staleFile = path17.relative(cwd, hit.file).split(path17.sep).join("/");
     row = newer;
     hit = unread(newer);
+  }
+  if (!hit.doc && staleFile === null && row) {
+    const unreadFile = hit.file, of = row;
+    const other = pageDirsOf(exportDir).flatMap((d) => filesIn(d).filter((n) => /\.json$/i.test(n) && nodeIdFromStem(n.slice(0, -5)) === of.id).map((n) => path17.join(d, n))).find((f) => {
+      const doc = sameFile(f, unreadFile) ? null : readJsonOrNull(f, isScreenDoc);
+      return !!doc && sameSource(of, sourceOf(doc)) !== false;
+    });
+    if (other) staleFile = path17.relative(cwd, other).split(path17.sep).join("/");
   }
   const root = hit.doc ? screenRoots(hit.doc)[0] : void 0;
   const exp = hit.doc && screenExportOf(hit.doc);
