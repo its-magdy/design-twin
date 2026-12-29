@@ -1198,7 +1198,18 @@ names each offending field by path, so a client without the skill can still corr
 **A batch is checked whole, and put back on failure as far as it can be.** Every op is checked before the first one runs (names, nodes, fonts, the fields each
 node has), and a batch with any problem is refused whole, every problem listed. Then each op keeps what it replaces:
 if one fails partway, everything the batch already did is put back — values restored, nodes it created removed, moved
-nodes returned to their parent and place — and listed as `restored`. Not all of it always comes back: once the
+nodes returned to their parent and place — and listed as `restored`. The layers it moved around those are put back too: a
+text that grew from the edge it is aligned on, layers a resized frame moved or mirrored by their constraints, a group whose last
+layer was moved out (a hidden stand-in holds it open until the batch lands or is put back; when a preview is kept, taking
+it out is one Undo more, which `undoSteps` counts), and the layers beside an instance whose component, or a layer inside
+it, changed size. A layer the designer moves meanwhile keeps its place and is named. One moved while a single op changed
+very many layers cannot always be told from the op's own changes, nor can an instance resized by hand while the batch
+changed its component and stretched it with its frame: it goes back, and the error says so. What Figma gives a plugin no way to put back
+is named in the error after the op that failed: OpenType features on a part of a text, the opacity of a part's
+variable colour, locked proportions other than the layer's size, a lock that an instance no longer takes from its component,
+an auto-layout in an instance that no longer hugs after a layer beside it was hidden, a change made by hand inside an instance that Figma
+dropped with a property's new value and does not take again, a group or boolean group that takes no stand-in (its last
+layer then stays where the move put it), layers Figma does not let be read, and any place or size Figma refuses. Not all of it always comes back: once the
 designer turns "Allow edits" off the plugin changes nothing more, not even to undo its own work (so putting back can
 also stop partway), a value that cannot be restored is named in the error, and a library item imported for the batch
 stays. Deletes run last, once everything else has landed, because a deleted node cannot be brought back. They are all
@@ -1570,7 +1581,7 @@ and the batch is put back as far as it can be.
 
 With a plugin connected, the dry run asks it what each source edit carries to (`writeImpact`, a read that needs no
 "Allow edits"): `affects.nodes` counts the layers that use the variable or style (directly, through an alias, or
-through a style bound to the variable), `affects.styles` and `affects.variables` the styles and aliases bound to a
+through a style bound to the variable; a text by the colours it shows, which can be other than its layer's own), `affects.styles` and `affects.variables` the styles and aliases bound to a
 variable, and `affects.instances` a main component's instances. A source edit the file refuses as it is now shows
 `refusedByFile` with the reason. With no plugin connected the preview says the counts are missing, rather than
 guessing. If a later op of the batch fails, a source edit is put back with the rest, as far as the batch can be (a

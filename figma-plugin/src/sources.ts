@@ -32,7 +32,7 @@ import { boundEffect, effectOf, effectUses } from "./effect-of";
 import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { leftoverPaint, type TextPaint } from "./text-paint";
 import { boundOpacityAgain, errMsg } from "./util";
-import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
+import { newRestorePass, RestoreStopped, type Change, type Note, type OpProblem, type RestorePass } from "./write-batch";
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { fontUnder, keptSentence, meaning, watch } from "./kept";
 import { nodeById } from "./node-lookup";
@@ -452,14 +452,14 @@ export function applyVariable(t: VariableTarget, consent: () => void): Change {
   const w = watch(v);
   const several = t.modes.length > 1;
   for (const m of t.modes) w.add({ key: "mode:" + m.modeId, label: several ? "value in mode '" + m.name + "'" : "value", read: () => v.valuesByMode[m.modeId] });
-  const restore = (allowed: () => boolean, _ours?: unknown, pass: RestorePass = newRestorePass()): string | undefined => {
+  const restore = (allowed: () => boolean, _ours?: unknown, pass: RestorePass = newRestorePass()): readonly Note[] | undefined => {
     w.decide(pass);
     for (const k of kept.slice().reverse()) {
       if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
       if (k.value !== undefined && !w.kept("mode:" + k.modeId)) v.setValueForMode(k.modeId, k.value);
     }
     const parts = w.finish(pass);
-    return parts.length ? keptSentence("the variable '" + v.name + "'", parts) : undefined;
+    return parts.length ? [keptSentence("the variable '" + v.name + "'", parts)] : undefined;
   };
   try {
     for (const m of t.modes) {
@@ -542,7 +542,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
   }
   const holder = (k: string): string => (k === "fontFamily" || k === "fontStyle" || k === "fontWeight" ? "fontName" : k);
   const mine = (k: string): boolean => !w.has(holder(k)) || !w.kept(holder(k));
-  const restore = (allowed: () => boolean, _ours?: unknown, pass: RestorePass = newRestorePass()): string | undefined => {
+  const restore = (allowed: () => boolean, _ours?: unknown, pass: RestorePass = newRestorePass()): readonly Note[] | undefined => {
     const check = (): void => { if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off"); };
     check();
     w.decide(pass);
@@ -565,7 +565,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
     if (mine("description")) putBack(st, "description", old.description);
     if (mine("name")) putBack(st, "name", old.name);
     const parts = w.finish(pass);
-    return parts.length ? keptSentence("the style '" + st.name + "'", parts) : undefined;
+    return parts.length ? [keptSentence("the style '" + st.name + "'", parts)] : undefined;
   };
   try {
     consent();
@@ -661,16 +661,17 @@ function boundIds(node: SceneNode, out: Set<string>, text: TextPaint | null = nu
     if (!text) walk(bound, 0);
     else if (bound && typeof bound === "object") for (const k of Object.keys(bound)) if (k !== "fills" && k !== "textRangeFills") walk(getF(bound, k), 1);
   } catch { /* a node without bindings */ }
-  if (text) for (const p of text.all) if ("gradientStops" in p) walk(p.gradientStops, 0);
   for (const k of ["fills", "strokes", "effects"]) {
     let list: unknown = null;
     try { list = k !== "fills" ? getF(node, k) : text ? text.all : own !== undefined ? own : getF(node, k); } catch { list = null; }
-    if (Array.isArray(list)) for (const p of list as unknown[]) if (p && typeof p === "object") walk(getF(p, "boundVariables"), 0);
+    if (Array.isArray(list)) for (const p of list as unknown[]) if (p && typeof p === "object") { walk(getF(p, "boundVariables"), 0); if (k !== "effects") walk(getF(p, "gradientStops"), 0); }
   }
 }
 /** Every variable id `node` (or one of its paints or effects) is bound to, a text by the paint it shows: a
  *  rule's `variable` kind (rules.ts). */
-export function boundVariableIds(node: SceneNode): Set<string> {
+export const boundVariableIds = (node: SceneNode): Set<string> => shownBindings(node).ids;
+/** …and, for a text whose own paint is left over, what its parts show (text-paint.ts). */
+function shownBindings(node: SceneNode): { ids: Set<string>; left: TextPaint | null } {
   const out = new Set<string>();
   let fills: unknown, left: TextPaint | null = null;
   try {
@@ -678,7 +679,7 @@ export function boundVariableIds(node: SceneNode): Set<string> {
     left = leftoverPaint(node, { fills });
   } catch { /* deleted since it was found: no fields to read, and the rule says it is gone */ }
   boundIds(node, out, left, fills);
-  return out;
+  return { ids: out, left };
 }
 /** Every variable id a style's fields or paints/effects are bound to. */
 function styleBoundIds(st: BaseStyle): Set<string> {
@@ -690,22 +691,65 @@ function styleBoundIds(st: BaseStyle): Set<string> {
     for (const k of Object.keys(v)) scan(getF(v, k));
   };
   scan(getF(st, "boundVariables"));
-  for (const k of ["paints", "effects", "layoutGrids"]) { const list = getF(st, k); if (Array.isArray(list)) for (const p of list as unknown[]) if (p && typeof p === "object") scan(getF(p, "boundVariables")); }
+  for (const k of ["paints", "effects", "layoutGrids"]) { const list = getF(st, k); if (Array.isArray(list)) for (const p of list as unknown[]) if (p && typeof p === "object") { scan(getF(p, "boundVariables")); scan(getF(p, "gradientStops")); } }
   return out;
 }
 
-/** The layers that use `style`; a lookup Figma refuses is said through `warn` (the count is then low), never a quiet 0. */
+/** The layers that use `style`; a lookup Figma refuses is said through `warn` (the count is then low), never a quiet 0. A text
+ *  whose parts were all given other colours can still name its old paint style, which it no longer shows: left out. */
 async function consumersOf(style: BaseStyle, nodes: Set<string>, warn: (m: string) => void): Promise<void> {
-  try { for (const c of await style.getStyleConsumersAsync()) nodes.add(c.node.id); } catch (e) {
+  try { for (const c of await style.getStyleConsumersAsync()) if (style.type !== "PAINT" || showsStyle(c, style.id)) nodes.add(c.node.id); } catch (e) {
     warn("the layers using the style '" + style.name + "' could not be read (" + errMsg(e) + "), so they are not counted");
   }
+}
+
+function showsStyle(c: StyleConsumers, id: string): boolean {
+  if (c.node.type !== "TEXT" || !c.fields || c.fields.some((f) => f !== "fillStyleId")) return true;
+  let left: TextPaint | null = null;
+  try { left = leftoverPaint(c.node); } catch { left = null; }
+  return !left || left.styleIds.indexOf(id) >= 0;
+}
+
+/** A layer bound to variables: their ids, and for a text whose own paint is left over the paint styles its parts show. */
+interface BoundLayer { id: string; ids: ReadonlySet<string>; styles: readonly string[] }
+type BoundLayers = (colours: boolean, warn: (m: string) => void) => Promise<readonly BoundLayer[]>;
+/** Every layer of the file bound to a variable, from one walk of each page. `colours`: a text is read by the colours it
+ *  shows, which can be other than its own fields say (#504). That is one more read of every text of the file, so only for a
+ *  colour variable: no other kind of value paints. */
+const boundLayers: BoundLayers = async (colours, warn) => {
+  const out: BoundLayer[] = [];
+  for (const page of figma.root.children) {
+    try {
+      await page.loadAsync();
+      page.findAll((n) => {
+        if (colours && (n.type === "TEXT" || n.type === "TEXT_PATH")) {
+          const { ids, left } = shownBindings(n);
+          if (ids.size || left) out.push({ id: n.id, ids, styles: left ? left.styleIds : [] });
+          return false;
+        }
+        const ids = new Set<string>();
+        boundIds(n, ids);
+        if (ids.size) out.push({ id: n.id, ids, styles: [] });
+        return false;
+      });
+    } catch (e) {
+      warn("page '" + page.name + "' could not be read (" + errMsg(e) + "), so its layers are not counted");
+    }
+  }
+  return out;
+};
+/** boundLayers for a dry run, which changes nothing: the file is walked once for all its edits of colours, and once for all
+ *  its other ones. */
+function boundOnce(): BoundLayers {
+  const had = new Map<boolean, Promise<readonly BoundLayer[]>>();
+  return (colours, warn) => { let p = had.get(colours); if (!p) { p = boundLayers(colours, warn); had.set(colours, p); } return p; };
 }
 
 /** What follows a change of each variable of `vars`: the variables that alias it (through any chain), the local styles
  *  bound to any of those, and every layer bound to one of them or using such a style. One read of the variable and style
  *  lists and one walk of each page serve the whole list (a create table changes many variables at once), each variable
  *  keeping its own count. `warn` gets pages that could not be read. */
-async function variablesImpact(vars: readonly Variable[], lookups: Lookups, graph: AliasGraph, warn: (m: string) => void, keeps?: ReadonlyArray<Set<string>>): Promise<WriteImpactCounts[]> {
+async function variablesImpact(vars: readonly Variable[], lookups: Lookups, graph: AliasGraph, warn: (m: string) => void, keeps?: ReadonlyArray<Set<string>>, layers: BoundLayers = boundLayers): Promise<WriteImpactCounts[]> {
   if (!vars.length) return [];
   const locals = await lookups.localVariables();
   // The aliases as the batch's earlier variable edits leave them (`graph`), else as the file has them.
@@ -723,24 +767,17 @@ async function variablesImpact(vars: readonly Variable[], lookups: Lookups, grap
   // Which changed variables each variable id carries.
   const carriers = new Map<string, Follow[]>();
   for (const f of follows) for (const id of f.ids) { const at = carriers.get(id); if (at) at.push(f); else carriers.set(id, [f]); }
+  const byStyle = new Map<string, Follow[]>();
   const local: BaseStyle[] = [...(await figma.getLocalPaintStylesAsync()), ...(await figma.getLocalTextStylesAsync()), ...(await figma.getLocalEffectStylesAsync()), ...(await figma.getLocalGridStylesAsync())];
   for (const st of local) {
     const hit = new Set<Follow>();
     for (const id of styleBoundIds(st)) for (const f of carriers.get(id) || []) hit.add(f);
     for (const f of hit) f.styles.push(st);
+    if (hit.size) byStyle.set(st.id, [...hit]);
   }
-  for (const page of figma.root.children) {
-    try {
-      await page.loadAsync();
-      page.findAll((n) => {
-        const b = new Set<string>();
-        boundIds(n, b);
-        for (const id of b) for (const f of carriers.get(id) || []) f.nodes.add(n.id);
-        return false;
-      });
-    } catch (e) {
-      warn("page '" + page.name + "' could not be read (" + errMsg(e) + "), so its layers are not counted");
-    }
+  for (const l of await layers(vars.some((v) => v.resolvedType === "COLOR"), warn)) {
+    for (const id of l.ids) for (const f of carriers.get(id) || []) f.nodes.add(l.id);
+    for (const id of l.styles) for (const f of byStyle.get(id) || []) f.nodes.add(l.id);
   }
   // A style bound to several changed variables is asked for its users once.
   const users = new Map<BaseStyle, Set<string>>();
@@ -752,8 +789,8 @@ async function variablesImpact(vars: readonly Variable[], lookups: Lookups, grap
   return follows.map((f) => ({ nodes: f.nodes.size, styles: f.styles.length, variables: f.ids.size - 1 }));
 }
 /** What follows a change of the variable `v` (variablesImpact for one). */
-async function variableImpact(v: Variable, lookups: Lookups, graph: AliasGraph, warn: (m: string) => void): Promise<WriteImpactCounts> {
-  const [counts] = await variablesImpact([v], lookups, graph, warn);
+async function variableImpact(v: Variable, lookups: Lookups, graph: AliasGraph, warn: (m: string) => void, layers: BoundLayers): Promise<WriteImpactCounts> {
+  const [counts] = await variablesImpact([v], lookups, graph, warn, undefined, layers);
   return counts || { nodes: 0, styles: 0, variables: 0 };
 }
 
@@ -844,6 +881,7 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
   const warn = (m: string): void => { if (warnings.indexOf(m) < 0) warnings.push(m); };
   const lookups = sourceLookups();
   const steps: WriteImpactStep[] = [];
+  const layers = boundOnce();
   // Each count reads the aliases the batch's earlier variable edits leave (an edit that makes B alias A carries A's
   // later change to B's layers); bindings other ops add or remove are not projected.
   const graph: AliasGraph = new Map();
@@ -910,7 +948,7 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
       if (op.op === "setVariable" && op.variable) {
         const found = await lookups.variable(op.variable);
         if ("error" in found) { steps.push({ index, op: op.op, problem: found.error }); continue; }
-        steps.push({ index, op: op.op, affects: await variableImpact(found.ok, lookups, graph, warn) });
+        steps.push({ index, op: op.op, affects: await variableImpact(found.ok, lookups, graph, warn, layers) });
         await projectAliases(op, found.ok, lookups, graph);
         continue;
       }

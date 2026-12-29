@@ -496,6 +496,55 @@ screens.
     back. Compared by what it means: a bound field by its variable, a styled paint by its style, a hugging or filling axis
     by its mode. A text is decided part by part (words, font, decoration, link, colour, lists: `text-merge.ts`), its old
     runs carried over the words the designer edited. Newest first, a part one change kept is kept by the older ones too.
+    What a change moves beside the parts it sets goes back last, once every change is back (#527,
+    `figma-plugin/src/around.ts`): before the batch, and again around each op, the place, turn and size of the layers it can move are read (the layer itself,
+    the ones its frame holds by constraints, the frames that hug it and their absolutely placed layers, the followers of a
+    number or text variable and of a text style, the instances of a main component), and after it. What is in an instance is
+    followed to the outermost instance it is in, and what is in a main component to every instance of it, and on from
+    there; who follows a variable is looked for once per batch. The layers are read again right before and after each
+    change and each await. A difference Figma's layout explains (the frame's new size and the layer's constraints, a text's
+    own growth) is never an edit of the designer's, nor is one across the op's own change; one across an await that the
+    layout does not explain is, stays, and is named: what a layer goes back to is how it was before the batch with each such
+    edit folded in as it is seen, whatever a later op then does to that layer.
+    A layer they put in another parent stays there and is named; its size is an edit only where it is not the one the batch, or
+    Figma's layout, had given it. A layer the batch moved goes back beside the nearest layer that nobody moved since
+    (`figma-plugin/src/structure.ts` unmoved); where the designer reordered the rest, that order is said to be theirs. An op reads all it can move at most 12 times; what it then cannot tell
+    goes back, and is said when it was not back by itself. Only what is not
+    Figma's to work out: a layer in an auto-layout flow, a side that hugs or fills and a layer in an instance are left
+    to it (but for the size of one in an instance that an op of the batch sets itself). An instance as large as its
+    component after an op changed that component followed it; one that is not is judged once the component is back: still
+    another size, it is the designer's, unless its frame's new size stretched it too, which cannot be told. A text drifts because it grows from its aligned edge in one resizing mode and shrinks in another. The changes
+    a designer made by hand inside an instance are read before a patch of its `props`, or before a layer leaves its main
+    component, and set again when they are gone. A group's last layer leaves a hidden stand-in behind, as Figma removes an
+    empty group; it goes when the batch lands (in the batch's own undo step), a preview is kept (a step of its own) or the
+    put-back is done, also when the layer itself was deleted. If Figma refuses it, the layer moves all the same. With
+    "Allow edits" off it stays, and the reply says where it is. What a plugin cannot set is said as not put back:
+    OpenType features of a part, the opacity of a part's bound colour, proportions other than the size's.
+    Measured in Figma, and what the put-back does about it: a layer that stretches past its other edge is mirrored and stays
+    so (its matrix is set back); auto-layout turned on also sets `strokesIncludedInLayout`, which Figma takes only while
+    there is an auto-layout (it goes back before the auto-layout does); an index within one parent counts the layer at its old place
+    (`node-lookup.ts` putAt); a frame that hugs keeps its size while a layer in it fills (that layer gets its old size first, then
+    fills again); a layer that fills while it still says that it hugs, or follows its words, no longer says so once its auto-layout
+    gave it another size (`textAutoResize`, both sizing modes: set again once the size is back; read as something else at the same size, it was changed by hand, and stays, but for exactly that across an await that itself
+    set that text's look, a style: Figma's own doing; on another layer it is by hand, but in the auto-layouts around a text that follows its words, where a hand edit in that very wait is undone and not named); a group that fills scales its
+    layers each time it is laid out (it does not fill while they go back; a layer in it more than 0.6 px from where the scaling has it was dragged, and stays). In an instance that its auto-layout made too small a
+    layer is mirrored too, and nothing can be set on that layer: the instance is resized by a pixel and back, so that Figma works it out from the
+    component again, by way of its component's size where a maximum width stops that (both measured: they work, and no override is
+    lost), and named when that did not bring it back, unless it is where its component has it now. Seen in Figma to stay as it is, and be
+    named: a stretched layer in an instance whose maximum width is its component's width, or whose height a variable gives. A text in
+    an instance keeps its top as its auto-layout sizes the instance, and the edge its words are aligned on as the instance is resized, so one with
+    another number of lines than in the component ended a line lower: the instance then goes to its component's size, and from there its
+    auto-layout gives it its own (not measured in Figma yet); not one with locked proportions, which would end as its component's, and one that cannot fill again gets its
+    old size. A resize also locks an instance with locked proportions to its own size, so that it no longer follows its component's lock (measured;
+    a plugin cannot take that override off alone): the instance is named, by its `overrides` where the numbers are the same. A layer hidden in an instance
+    and shown again can leave an auto-layout there no longer hugging, at the same size (measured, by hand too): it is named, as setting it back
+    would be an override. A layer in it that is still not where it was, whatever holds it, or no
+    longer follows its words, has the instance named, unless the component or a hand edit says so now. Last, the layout fields, the order of the layers and the sizes read before the batch are
+    compared with the file, and what is not back is named. A size Figma works out is compared only where everything it follows
+    from (a frame's layers and gaps, a text's words, not the layer's own size) is as it was: another one follows from what somebody did there. So
+    a row is named that hugs beside a fixed-size text filling it, given a text style and then words: Figma works its height out as words are set, not
+    as a style is, so the old words leave it as high as they were in the new style (measured). Order and
+    layout fields are compared only on the layers and parents the ops name.
     A text's fonts are loaded before it is changed. One already loaded is waited for again only once 100 ms have gone by
     (#433, #457, #466, `figma-plugin/src/fonts.ts`): each wait costs about 20 ms, but Figma takes a designer's edit, or "Allow edits"
     cleared, only while the plugin waits.

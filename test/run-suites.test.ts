@@ -360,8 +360,8 @@ console.log("OPTS=" + (process.env.BUN_OPTIONS ?? "<unset>") + " DOTENV=" + r.st
     && /^ {4}runs-on: \$\{\{ matrix\.os \|\| 'ubuntu-24\.04' \}\}$/m.test(wf));
   check("[ci] every leg blocks: none is `allow-failure` and the workflow has no continue-on-error (a failed continue-on-error job is a success to `needs`)",
     legs.every((l) => !l.allowFailure) && !/continue-on-error/.test(wf));
-  check("[ci] a leg ends after 20 min, only the quick (`--fast`) legs after 25 (a hung suite must not hold the job for the 6 h default)",
-    /^ {4}timeout-minutes: \$\{\{ matrix\.timeout \|\| 20 \}\}$/m.test(wf) && legs.filter((l) => l.timeout !== undefined).map((l) => `${l.leg}:${l.timeout}`).join(",") === "fast:25,fast-bun-1.4.2:25,fast-macos:25,fast-windows:25");
+  check("[ci] a leg ends after 20 min, only the quick (`--fast`) legs after 25, or 30 on macOS and Windows (a hung suite must not hold the job for the 6 h default)",
+    /^ {4}timeout-minutes: \$\{\{ matrix\.timeout \|\| 20 \}\}$/m.test(wf) && legs.filter((l) => l.timeout !== undefined).map((l) => `${l.leg}:${l.timeout}`).join(",") === "fast:25,fast-bun-1.4.2:25,fast-macos:30,fast-windows:30");
 
   const mirror = path.join(tmp, "mirror");
   fs.mkdirSync(mirror);

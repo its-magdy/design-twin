@@ -124,3 +124,10 @@ export function holding(n: BaseNode, consent: () => void, what = "node", prefix 
     consent();
   };
 }
+
+/** Put `n` into `parent` so that it is its layer number `at`, counted without `n`. Figma counts the index with `n` still at its
+ *  old place when it is in that parent already (measured: a, b, c, d; insertChild(3, a) gives b, c, a, d). */
+export function putAt(parent: BaseNode & ChildrenMixin, n: SceneNode, at: number): void {
+  const now = parent.children.indexOf(n);
+  if (now !== at) parent.insertChild(now >= 0 && now < at ? at + 1 : at, n);
+}

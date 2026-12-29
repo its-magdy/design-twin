@@ -42,7 +42,7 @@ import type { WriteOp } from "../../bridge/src/commands.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import { idLike, MAX_NEW_PAGES, MAX_NEW_SECTIONS, nodeIdLike, SECTION_PAD } from "../../bridge/src/place-spec.ts";
 import { asLeft, joined, stillAsShown } from "./card-guard";
-import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
+import { byHand, newRestorePass, RestoreStopped, type Change, type Note, type OpProblem, type RestorePass } from "./write-batch";
 import { inDocument, nodeById, noNode } from "./node-lookup";
 import { intoLocked, refuseIntoLocked } from "./locks";
 
@@ -563,7 +563,7 @@ export class Canvas {
  *  preview was up or the batch awaited) is left as it is, and said: one sentence per section, for the batch's reply.
  *  It is recorded on `pass` (the batch's put-back), so an older growth of the same side leaves it too, unsaid. */
 export interface Landed {
-  undo(pass?: RestorePass): string[];
+  undo(pass?: RestorePass): Note[];
   /** What of its growth is still in the file, said, for a node gone without its put-back (write-batch.ts Change.leaves):
    *  each section side it grew that is still the size it gave it (one the designer resized since is theirs). */
   left(): string[];
@@ -593,8 +593,8 @@ export function land(root: SceneNode, dest: Dest, spec: Pick<TreeNodeSpec, "x" |
   root.y = placed.y;
   // Each section around the node grows to hold what is in it, with its margin: the one it is in, then outwards.
   const grown: Array<{ s: SectionNode; w: number; h: number; toW: number; toH: number }> = [];
-  const undo = (pass: RestorePass = newRestorePass()): string[] => {
-    const kept: string[] = [];
+  const undo = (pass: RestorePass = newRestorePass()): Note[] => {
+    const kept: Note[] = [];
     for (const g of grown.slice().reverse()) {
       if (g.s.removed) continue;
       // A side it grew goes back only while it is still the size landing gave it — and not at all once a newer growth
@@ -608,8 +608,8 @@ export function land(root: SceneNode, dest: Dest, spec: Pick<TreeNodeSpec, "x" |
       if (keepH) held.add("height");
       if (held.size) pass.kept.set(g.s, held);
       if (keepW || keepH) {
-        kept.push("the section " + label(g.s) + " was resized after this batch grew it to " + g.toW + "×" + g.toH + ", so it keeps its " +
-          (keepW && keepH ? "size, " + g.s.width + "×" + g.s.height : keepW ? "width, " + g.s.width : "height, " + g.s.height));
+        kept.push(byHand("the section " + label(g.s) + " was resized after this batch grew it to " + g.toW + "×" + g.toH + ", so it keeps its " +
+          (keepW && keepH ? "size, " + g.s.width + "×" + g.s.height : keepW ? "width, " + g.s.width : "height, " + g.s.height)));
       }
     }
     return kept;

@@ -459,7 +459,8 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
    the plugin applies none of them until the designer ticks **Allow edits** in its window (see Security posture).
    A batch is checked whole and put back on failure as far as it can be (`figma-plugin/src/writes.ts`): every op is
    resolved against the file before the first runs, each op that changes the file returns a `Change` that can put it
-   back (`write-batch.ts`), and a failure partway puts those back, newest first. That is best effort: when the designer
+   back (`write-batch.ts`), and a failure partway puts those back, newest first, then the layers the batch moved beside
+   what it set (`around.ts`). That is best effort: when the designer
    turns Allow edits off mid-batch nothing is put back (the plugin changes nothing more, not even to undo its own
    work), a restore can stop partway or fail for one change, a library item imported for the batch stays, and deletes
    run last since a deleted node cannot be restored. `applied` lists the changes not put back and the deletes already run, not the imported library

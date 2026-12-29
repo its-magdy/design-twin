@@ -41,6 +41,7 @@ of any area included): run `bun figma-plugin/build.ts` after editing `src/`.
 cd figma-plugin && bun install && bun run typecheck && bun run build && cd ..   # after editing src/
 bun test/harness.ts                 # every area
 bun test/harness.ts library pages   # just those areas (the file names in test/harness/)
+env PUTBACK_FROM=1 PUTBACK_COUNT=5000 bun test/harness.ts put-back-random  # failed writes on more random screens
 ```
 
 Expected: every check passes (the run-suites summary has the count; exit 0). Any `✗ FAIL` prints which transform regressed.

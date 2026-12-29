@@ -86,6 +86,32 @@ list of merged PRs.
   "identified" line again, with the update note of an out-of-date plugin, and a window with a wrong token was named every
   30 seconds for as long as it was open. A line is written again only when what it says has changed, or when that window
   was away. A reconnect, another file, a rename and another plugin version are still written.
+- A `figma_write` batch that fails now leaves the design as it was before it, also around what it changed, and names
+  what is not back. A resized text could come back higher, lower or to the side. So could layers held to the edges of
+  a frame that was made small, layers beside an instance whose component changed, an absolutely placed layer that was
+  put in the auto-layout's flow, and a layer moved into a frame that was then resized and given auto-layout. A layer
+  that stretches with such a frame came back mirrored, layers moved within their frame came back in another order, and
+  a frame that hugs a layer which fills it came back too small. A text or a hugging frame that also fills its auto-layout
+  came back fixed, a layer in an instance came back mirrored, or a text in it a line lower, once its row had been too small for it, and the layers of a
+  stretched group came back up to half a pixel off. A text also stayed cut off or lost the variable of its
+  words or visibility, its name stopped following its words, an auto-layout grid lost its rows and columns, a group
+  was gone after its last layer was moved out, and changes made by hand inside an instance were lost when its variant
+  was switched. A preview that is put back does the same. A layer the batch itself moved is no longer taken for one
+  you moved, and one you move while the batch waits keeps its place and is named. The same for
+  a size, a fill, words or a resizing mode you change between two of its changes to that layer, and a size that only follows from your edit
+  (a row that hugs the text you typed in) is no longer reported as one that could not be put back. A layer you put in another frame or a group stays there
+  and is named, with the size it had before the batch. If you reorder layers the batch had moved some of, your order stays and is
+  named. What Figma lets no plugin put back
+  (for example OpenType features on a part of a text, or that an instance's locked proportions follow its component) is now
+  named in the error. Update the Figma plugin.
+- `figma_write` `move` with an `index` higher than the layer's own, in the same parent, now puts it there. It ended
+  one place too low. Update the Figma plugin.
+- Re-sending a design by key with its auto-layout and `strokesInLayout` left out no longer fails: Figma takes that
+  setting only on an auto-layout. Update the Figma plugin.
+- The dry run and the review card of a variable edit count the layers that show the variable. A text recoloured part by part
+  still counted for its old variable, and one whose parts were all given the variable could be left out. A
+  gradient that uses the variable counts too. The edit itself was right. A dry run of several variable edits reads the file
+  once for all its colour edits and once for the others, instead of once for each edit. Update the Figma plugin.
 - In `tokens.css` and `theme.css`, a section in a brand mode that does not override a variable no longer keeps the
   override of a brand section around it. It has the value it inherits from the parent collection, in the mode that
   collection is in there. When the parent has modes too, this needs a browser with `@scope`, and an older one shows the
