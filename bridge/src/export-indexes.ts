@@ -219,9 +219,9 @@ const asRow = (r: Record<string, unknown>): ScreenIndexRow => ({
 
 /** The other page indexes that list a screen `row` replaces (its page was renamed or it moved, so it has a new directory),
  *  without it: left there, its old row would come back once the new one is gone. Also without the rows that left for an
- *  export on disk (`prior.leftPages`), as a walk writes them. */
-export function withoutScreen(prior: PriorIndexes, row: ScreenIndexRow, ownDir: string): Array<{ path: string; data: { layers: unknown[] } }> {
-  const left = new Set(prior.leftPages.map((l) => l.file));
+ *  export on disk (`prior.leftPages`, and `gone`: missingBeside's undated ones), as a walk writes them. */
+export function withoutScreen(prior: PriorIndexes, row: ScreenIndexRow, ownDir: string, gone: readonly string[] = []): Array<{ path: string; data: { layers: unknown[] } }> {
+  const left = new Set([...prior.leftPages.map((l) => l.file), ...gone]);
   return prior.dirs.flatMap(({ dir }) => {
     const doc = dir === ownDir ? null : prior.pageIndex(dir);
     const before = rowsOf(doc), layers = before.filter((r) => !sameScreenRow(r, row) && !left.has(fileOf(r) ?? ""));
@@ -353,17 +353,22 @@ export function otherExports(prior: PriorIndexes, exists: (rel: string) => boole
   };
 }
 
-/** The rows of `prior`'s root whose file is not on disk while an older export of their screen is (#376), as a pull of one
- *  screen finds them: it leaves every row but its own, so it only says so. `own`: the row the pull writes. */
-export function missingBeside(prior: PriorIndexes, own: ScreenIndexRow, exists: (rel: string) => boolean, exportsOf: (id: string) => readonly ScreenFileOnDisk[]): MissingScreen[] {
+/** The rows of `prior`'s root whose file is not on disk while another export of their screen is (#376), as a pull of one
+ *  screen finds them. `own`: the row the pull writes. `missing`: that export is the older one by the dates — the pull
+ *  leaves the row, and only says so. `undated`: the row says no date, so which is older cannot be told (mergeWalk) — the
+ *  pull takes it out of the indexes (withoutScreen's `gone`) and says so. That other export is then a file no row
+ *  names: beside another ROW the dateless one is in `prior.undated` / `prior.leftPages` already, and not in the root. */
+export function missingBeside(prior: PriorIndexes, own: ScreenIndexRow, exists: (rel: string) => boolean, exportsOf: (id: string) => readonly ScreenFileOnDisk[]): { missing: MissingScreen[]; undated: UndatedScreen[] } {
   const beside = otherExports(prior, exists, exportsOf, (file) => file === own.file);
-  return rowsOf(prior.root).flatMap((row): MissingScreen[] => {
-    if (!isRecord(row)) return [];
+  const missing: MissingScreen[] = [], undated: UndatedScreen[] = [];
+  for (const row of rowsOf(prior.root)) {
+    if (!isRecord(row)) continue;
     const file = str(row.file), id = str(row.id);
-    if (file === null || id === null || file === own.file || sameScreenRow(row, own) || exists(file)) return [];
+    if (file === null || id === null || file === own.file || sameScreenRow(row, own) || exists(file)) continue;
     const other = beside(row, file, id);
-    return other?.older ? [{ name: str(row.name) ?? id, id, file, older: other.file }] : [];
-  });
+    if (other) (other.older ? missing : undated).push({ name: str(row.name) ?? id, id, file, older: other.file });
+  }
+  return { missing, undated };
 }
 
 export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes, exists: (rel: string) => boolean, oneFile: (a: string, b: string) => boolean,

@@ -1181,7 +1181,9 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   const same = oneFile(dir);
   // …and the rows of this page whose file is gone beside an export of their screen that is on disk (prior.leftPages):
   // out of the index with this pull, as a walk takes them, so that what is said of them below is said once.
-  const left = new Set(prior.leftPages.map((l) => l.file));
+  // …and the rows with no date whose file is gone beside an export no row names (beside.undated), for the same reason.
+  const beside = missingBeside(prior, entry, (rel) => fs.existsSync(path.join(dir, rel)), screenFilesOf(dir));
+  const left = new Set([...prior.leftPages.map((l) => l.file), ...beside.undated.map((u) => u.file)]);
   const isWritten = (l: unknown): boolean => isRecord(l) && typeof l.file === "string" && same(l.file, entry.file);
   const isOver = (l: unknown): boolean => isWritten(l) || (isRecord(l) && typeof l.file === "string" && left.has(l.file));
   const without = (doc: Record<string, unknown> | null): Record<string, unknown> | null => {
@@ -1193,7 +1195,7 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   // Only the row of the file written over: a row that leaves because its file is gone was replaced by nothing.
   const over = rowsBefore.find(isWritten);
   if (isRecord(over) && over.sourceFile && entry.sourceFile && !sameFigmaFile(over, entry)) w.add(otherFileLine([entry.file]));
-  const others = withoutScreen(prior, entry, paths.dir);
+  const others = withoutScreen(prior, entry, paths.dir, beside.undated.map((u) => u.file));
   // the root's page entries follow the indexes that lose a row
   const counts = new Map(others.map((f) => [f.path, f.data.layers.length]));
   const dirsBefore: unknown[] = prior.root && Array.isArray(prior.root.pageDirs) ? prior.root.pageDirs : [];
@@ -1203,9 +1205,10 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   };
   keepBroken(dir, [paths.index, ...others.map((f) => f.path), paths.rootIndex], prior, w);
   // Another screen's newest export that is not on disk beside an older one: this pull leaves its row, and says so too (#376).
-  for (const l of missingLines(missingBeside(prior, entry, (rel) => fs.existsSync(path.join(dir, rel)), screenFilesOf(dir)))) w.add(l);
-  // A row with no date that leaves: the root's own, and one its page's index held too. Not the node this pull writes.
-  const undated = [...prior.undated, ...prior.leftPages.filter((u) => u.undated && u.file !== entry.file && u.id !== entry.id)];
+  for (const l of missingLines(beside.missing)) w.add(l);
+  // A row with no date that leaves: the root's own, one its page's index held too, and one beside a file no row names.
+  // Not the node this pull writes.
+  const undated = [...prior.undated, ...prior.leftPages.filter((u) => u.undated && u.file !== entry.file && u.id !== entry.id), ...beside.undated];
   for (const l of undatedLines(undated.filter((u) => u.older !== entry.file))) w.add(l);
   const pageIndex = mergeScreenIndex(without(pageBefore), Object.assign({}, entry, { page: paths.page, pageId: paths.pageId }));
   // This page's index first: a pull stopped here leaves the screen listed twice (the newer file wins), never nowhere.

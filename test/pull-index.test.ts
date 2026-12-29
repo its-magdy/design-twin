@@ -811,6 +811,29 @@ await group("a newer export that is missing beside an older one (#376)", () => {
       && rows(dir).some((r) => r.file === A) && said(project).byNode.read);
     check("…once: neither the next single pull nor the next page pull repeats it", third(dir).length === 0 && other(dir).length === 0);
   }
+  // …and when the export on disk is in no index at all (a file no row names): a single screen's pull kept the row and
+  // said nothing, while a page pull said UNDATED
+  for (const into of [PREFS, ZETA]) {
+    const { dir } = renamed(false);
+    for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(dir, rel);
+    fs.rmSync(path.join(dir, B));
+    const all = pull(dir, { id: "30:1", name: "Third", ...into }, { at: LATER }).warnings, one = about(all);
+    check(`a row with no date, its file gone, beside an export no index names, a single pull into '${into.page}': it leaves both indexes, and the pull says so (got ${JSON.stringify([one, rows(dir).map((r) => r.file), rows(dir, "pages/Zeta/index.json").map((r) => r.file)])})`,
+      one.length === 1 && !!one[0]?.startsWith("UNDATED:") && !!one[0]?.includes(`'Tray' (10:1) ${B} (on disk: ${A})`) && !rows(dir).some((r) => r.file === B) && !rows(dir, "pages/Zeta/index.json").some((r) => r.file === B)
+      && rows(dir).some((r) => r.id === "30:1") && !all.some((l) => l.includes("another Figma file")));
+    check("…once: neither the next single pull nor the next page pull repeats it", third(dir).length === 0 && other(dir).length === 0);
+  }
+  { // …but a DATED row beside such a file stays, with MISSING, and a pull of the screen itself says nothing
+    const { dir } = renamed(false);
+    fs.rmSync(path.join(dir, B));
+    const one = third(dir);
+    check(`a dated row, its file gone, beside an export no index names: a single pull keeps it and says MISSING (got ${JSON.stringify(one)})`,
+      one.length === 1 && !!one[0]?.startsWith("MISSING:") && rows(dir).some((r) => r.file === B));
+    const own = renamed(false).dir;
+    for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(own, rel);
+    fs.rmSync(path.join(own, B));
+    check("…and with no date, a pull of the screen itself says nothing of it", about(pull(own, { id: "10:1", name: "Tray", ...ZETA }, { at: LATER }).warnings).length === 0 && third(own).length === 0);
+  }
   { // …and the pull that takes that row out is of another Figma file (no file keys: one directory): no file was written over
     const { dir } = renamed(true);
     for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(dir, rel);
