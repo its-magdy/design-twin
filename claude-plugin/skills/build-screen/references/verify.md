@@ -222,7 +222,7 @@ node, read straight off the export. Read those rows rather than retyping them in
 wrong text styles traced to exactly that — a component carrying the comment "heading 20/Semi Bold, subtitle
 16/Regular" which contradicted the export, and no later step re-read the node.
 
-A text in several sizes, weights or colours has one row, whose values are its first part's, with every part's own in `runs[]`: the probe
+A text in several sizes, weights, colours or other styles has one row, whose values are its first part's, with every part's own in `runs[]`: the probe
 compares each at its own letters. A gradient or image on a part is in `notComparable[]` as `gradient fill` / `image fill`: check it by eye.
 
 `--compare` has **no browser**: it diffs the measured computed styles against the spec with explicit tolerances and

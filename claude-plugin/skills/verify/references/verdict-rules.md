@@ -145,12 +145,15 @@ transparent, keeps the usual severity (high; medium for a border colour).
 Hug text (auto width) is compared box to box, tolerance 1px. Figma's box is whole pixels wide, and now and then one more than the
 words need, so a page whose letters' ink is as wide as the design's (within 0.5px) is right too. Where the export does not say how wide
 the ink is (an effect or a stroke is in its render bounds), or the measured file does not, a text up to 2px narrower than the box is `unverifiable`.
-A browser adds the letter spacing after the last letter too and Figma does not, so it is left out of the measured width.
+A browser adds the letter spacing after the last letter too and Figma does not, so it is left out of the measured width, and a centred or
+right-aligned text whose letters are where that puts them is right.
 
-Two things make a width, and the `x` of a centred or right-aligned text, `unverifiable` where they differ: a text that is not drawn with
-the font the CSS names first (the machine lacks it, or the web font was still loading), and letters the browser draws whole pixels wide
-because of the machine's font hinting (Linux; the probe starts Chromium without it, which a Chrome of its own, `--browser-path`, and
-system fonts can ignore) when that explains the difference. A difference it does not explain has its row.
+Two things make a width, and the `x` of a centred or right-aligned text, `unverifiable`, each only where it explains the difference:
+- The text is not drawn with the font the CSS names first (the machine lacks it, or the web font was still loading). That explains wider or narrower
+  letters. It does not explain, and these keep their row: a box to wrap in that is narrower or wider than the design's, other line breaks, a letter
+  spacing the design has not, another gap between words, and a centred text's middle or a right-aligned one's end somewhere else.
+- The browser draws the letters whole pixels wide because of the machine's font hinting (Linux; the probe starts Chromium without it, which a
+  Chrome of its own, `--browser-path`, and system fonts can ignore), and with the font's own widths the text would be right.
 
 Fixed- or fill-width text is compared by ink: the
 built text's width (`textBox`, a `Range` over its characters) against the design's rendered text width
@@ -208,9 +211,11 @@ its alignment:
   with an emoji or letters of another font. Where the page sets one, the design's place is known only from a box that hugs the text and has no such
   letters; else `text (line height)` is `unverifiable`.
 - A part of the text in another colour, size or weight than the design gives all of it has a row that names the part (`color of 'two'`:
-  high; `font-size of …`, `font-weight of …`: medium). Where the design itself has several parts, each one's size, weight and colour is compared at that part's
-  letters, whichever element holds them; what is wrong from the first letter on is the text's own row (`font-size`, high). A hand-written probe reads
-  no letters (`styledParts`): then only the first part's size and colour are compared, and the others are `unverifiable` (`font sizes`, `font weights`, `text colours`).
+  high; `font-size of …`, `font-weight of …`: medium). Where the design itself has several parts, each one's size, weight, colour, family, line height and letter spacing is compared at that
+  part's letters, whichever element holds them; what is wrong from the first letter on is the text's own row (`font-size`, high). A line is as high as its highest
+  part, so a lower line height beside it is no difference. Letters filled with a gradient or an image where the design has one colour have a high `color` row. A hand-written probe reads
+  no letters (`styledParts`): then only the first part's size and colour are compared, and the others are `unverifiable` (`font sizes`, `font weights`, `text colours` …).
+  An expectation from an older version has only the first part: such a text is `unverifiable`, and the verdict is `incomplete` until `--expect` is run again.
   Of more than five colours (or sizes, or weights) that differ, the first four have a row each and the fifth row is for all the others (`color of 20 more parts`).
 - Words of the text that are in the page but cannot be seen have a high `text` row that quotes them: cut off (`overflow: hidden` on a box of no or too little
   height or width, a `clip-path`, a visually hidden class), not drawn (`visibility`, `opacity: 0`, `display: none`, no size) or transparent. Part of a text that something
