@@ -40,7 +40,7 @@ interface Case {
   /** the design's parts (Arial 16/40 #111111 where they do not say) */
   parts: Part[];
   /** …its box: `room`, as wide as this; else it hugs, `wider` than the letters need when Figma made it so */
-  room?: number; fill?: true; wider?: number; align?: "center" | "right"; opacity?: number;
+  room?: number; fill?: true; wider?: number; gradient?: true; align?: "center" | "right"; opacity?: number;
   /** a layer around it: how see-through that is; `into`, it is painted and the page writes the text straight into its element */
   group?: { opacity?: number; into?: true }; family?: string; more?: Record<string, unknown>;
   /** the element's style, and its content on the pages: right ones, and wrong ones with the rows they have */
@@ -64,12 +64,15 @@ const CASES: Record<string, Case> = {
   lineByFont: { parts: [{ t: "Big ", size: 32 }, { t: "small" }], css: "line-height:1.25", right: [`${span(BIG, "Big ")}small`], wrong: [[{ html: `${span(BIG, "Big ")}small`, css: "line-height:1.6" }, "line-height"]] },
   smallFirst: { parts: [{ t: "one " }, { t: "two", size: 32 }, { t: " three" }], right: [`one ${span(BIG, "two")} three`, { html: `${span("font-size:16px", "one ")}two${span("font-size:16px", " three")}`, css: BIG }],
     wrong: [[`one two ${span("", "three")}`, "font-size of 'two'", "width"], [`one ${span(BIG, "two three")}`, "font-size of 'three'", "width"]] },
+  threeColours: { parts: [{ t: "one ", color: "#cc0000" }, { t: "two", color: "#0000cc" }, { t: " three" }], right: [`${span(RED, "one ")}${span("color:#00c", "two")} three`], wrong: [[`${span(RED, "one ")}${span("color:#00c", "two three")}`, "color of 'three'"], [`${span("color:transparent", "one ")}${span("color:#00c", "two")} three`, "text", "width", "x"]] },
   spacedFirst: { parts: [{ t: "one ", spacing: 3 }, { t: "two" }], right: [`${span("letter-spacing:3px", "one ")}two`], wrong: [[`${span("letter-spacing:1px", "one ")}two`, "letter-spacing", "width"]] },
   // ---- weight
   twoWeights: { parts: [{ t: "one ", weight: 700 }, { t: "two" }], right: [`<b>one </b>two`, `<b>one </b><span>two</span>`, { html: `one ${span("font-weight:400", "two")}`, css: BOLD }],
     wrong: [["one two", "font-weight"], [{ html: "one two", css: BOLD }, "font-weight of 'two'"], ["one <b>two</b>", "font-weight", "font-weight of 'two'"], [`${span("font-weight:600", "one ")}two`, "font-weight"]] },
   // ---- colour
-  oneColour: { parts: [{ t: "one two" }], right: ["one two"], wrong: [[{ html: "one two", css: RED }, "color"], [`one ${span(RED, "two")}`, "color of 'two'"]] },
+  // …parts painted with gradients have none to compare, and the text its opacity all the same
+  noColour: { parts: [{ t: "one ", weight: 700 }, { t: "two" }], gradient: true, right: ["<b>one </b>two"], wrong: [[{ html: "<b>one </b>two", css: "opacity:.5" }, "opacity"], ["one two", "font-weight"]] },
+  oneColour: { parts: [{ t: "one two" }], right: ["one two"], wrong: [[{ html: "one two", css: RED }, "color"], [`one ${span(RED, "two")}`, "color of 'two'"], [{ html: "one two", css: "color:transparent" }, "color"], [`one ${span("color:transparent", "two")}`, "text", "width"], [{ html: "one two", css: "color:#11111199" }, "color"]] },
   twoColours: { parts: [{ t: "one ", color: "#cc0000" }, { t: "two" }], right: [`${span(RED, "one ")}two`, { html: `one ${span("color:#111", "two")}`, css: RED }], wrong: [["one two", "color"], [span(RED, "one two"), "color of 'two'"], [`${span(RED, "one ")}${span("color:#00c", "two")}`, "color of 'two'"]] },
   // …a see-through one: in the colour, or by an `opacity` on the text, a part of it or what is around it
   see: { parts: [{ t: "one two", color: "#11111199" }], right: [{ html: "one two", css: "color:#11111199" }, { html: "one two", css: "opacity:.6" }, span("opacity:.6", "one two"), span("opacity:.6", "one") + span("opacity:.6", " two"), { html: "one two", css: "color:rgba(17,17,17,.75);opacity:.8" }, { html: "one two", around: "opacity:.6" }],
@@ -132,8 +135,8 @@ const node = ({ c, name }: Shown, i: number): Record<string, unknown> => {
   });
   const widest = Math.max(...drawn.map((d) => d.w)), w = c.room ?? Math.ceil(widest - 0.01) + (c.wider ?? 0), at = drawn.map((d) => (c.align === "right" ? w - d.w : c.align === "center" ? (w - d.w) / 2 : 0));
   const left = Math.min(...drawn.map((d, k) => (at[k] ?? 0) + d.from)), right = Math.max(...drawn.map((d, k) => (at[k] ?? 0) + d.to)), { decoration: _d, ...more } = c.more ?? {}, colours = new Set(c.parts.map((p) => p.color ?? "#111111"));
-  return { type: "TEXT", id: idOf(i), name: `${name} ${i}`, text: c.parts.map((p) => p.t).join(""), font: fontOf(c, c.parts[0] ?? { t: "" }), ...(c.parts.length > 1 ? { runs: c.parts.map((p) => ({ text: p.t, font: fontOf(c, p) })) } : {}),
-    ...(colours.size === 1 ? { fills: [{ type: "solid", color: [...colours][0] }] } : {}), ...(c.opacity === undefined ? {} : { opacity: c.opacity }), autoResize: c.room === undefined ? "width_and_height" : "height", ...(c.fill ? { widthMode: "fill" } : {}),
+  return { type: "TEXT", id: idOf(i), name: `${name} ${i}`, text: c.parts.map((p) => p.t).join(""), font: fontOf(c, c.parts[0] ?? { t: "" }), ...(c.parts.length > 1 ? { runs: c.parts.map((p) => ({ text: p.t, font: fontOf(c, p), ...(c.gradient ? { fills: [{ type: "gradient", kind: "GRADIENT_LINEAR", stops: [{ pos: 0, color: "#ff0000" }, { pos: 1, color: "#0000ff" }] }] } : {}) })) } : {}),
+    ...(colours.size === 1 && !c.gradient ? { fills: [{ type: "solid", color: [...colours][0] }] } : {}), ...(c.opacity === undefined ? {} : { opacity: c.opacity }), autoResize: c.room === undefined ? "width_and_height" : "height", ...(c.fill ? { widthMode: "fill" } : {}),
     box: { x: FRAME.x, y: FRAME.y + i * H, w, h: 40 * lines.length }, renderBox: { x: r2(FRAME.x + left - (more.effects ? 4 : 0)), y: FRAME.y + i * H, w: r2(right - left + (more.effects ? 8 : 0)), h: 40 * lines.length - 16 }, ...more };
 };
 /** …in the layer around it, when it has one */

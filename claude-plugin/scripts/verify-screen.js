@@ -9502,7 +9502,7 @@ var lettersIn = (t) => Array.from(t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]
 var alphaOf2 = (c) => c === "transparent" ? 0 : parseHex(c ?? null)?.a ?? 1;
 var sameHue = (a, b) => a.slice(0, 7) === b.slice(0, 7);
 var colourless = (t) => !/[^\p{Extended_Pictographic}\p{M}\u200d\s]/u.test(t);
-var coloured = (l) => typeof l.want.color === "string" && l.have.color !== null && l.have.color !== "transparent" && !colourless(l.text);
+var coloured = (l) => typeof l.want.color === "string" && l.have.color !== null && !l.have.hidden && !colourless(l.text);
 var asFaint = (l, wantO, haveO) => {
   const a = alphaOf2(l.want.color), b = alphaOf2(l.have.color);
   return near(wantO, haveO) ? l.want.color === l.have.color : near(a * wantO, b * haveO);
@@ -9517,9 +9517,10 @@ function readLooks(cx, spec, got, atRest) {
   const want = parts.map((p) => lettersIn(p.text)), have = all.map((p) => lettersIn(p.text));
   if (want.join("") !== have.join("") || want.join("") === "") return null;
   const wantO = spec.opacity ?? 1, haveO = isFades(got.fades) && got.fades.shared ? 1 : own, letters = [];
+  const told = isUnseen(got.unseen) && got.unseen.parts.some((p) => p.why === "hidden");
   for (let at = 0, i = 0, j = 0, a = 0, b = 0; i < want.length && j < have.length; ) {
     const w = want[i] ?? "", h = have[j] ?? "", n = Math.min(w.length - a, h.length - b), p = parts[i], q = all[j];
-    if (n > 0 && p && q) letters.push({ text: n === w.length ? p.text.trim() : w.slice(a, a + n), from: at, part: i, want: { ...p, o: wantO }, have: { size: q.size, weight: q.weight, color: q.color, o: haveO * (q.opacity ?? 1) } });
+    if (n > 0 && p && q) letters.push({ text: n === w.length ? p.text.trim() : w.slice(a, a + n), from: at, part: i, want: { ...p, o: wantO }, have: { size: q.size, weight: q.weight, color: q.color, o: haveO * (q.opacity ?? 1), ...told && q.color === "transparent" ? { hidden: true } : {} } });
     at += n;
     a += n;
     b += n;
@@ -9533,10 +9534,11 @@ function readLooks(cx, spec, got, atRest) {
     }
   }
   const judged = letters.filter(coloured), hues = judged.every((l) => sameHue(l.want.color ?? "", l.have.color ?? "")), first = judged[0];
+  if (!first) return { letters, kind: "own" };
   if (hues && judged.every((l) => asFaint(l, l.want.o, l.have.o))) return { letters, kind: "right" };
   if (hues && haveO > 0 && judged.every((l) => asFaint(l, 1, l.have.o / haveO))) return { letters, kind: "own", even: { want: wantO, got: haveO } };
-  const total = (l) => ({ want: alphaOf2(l.want.color) * l.want.o, got: alphaOf2(l.have.color) * l.have.o }), of = first && total(first);
-  const even = hues && of && of.got > 0 && judged.every((l) => {
+  const total = (l) => ({ want: alphaOf2(l.want.color) * l.want.o, got: alphaOf2(l.have.color) * l.have.o }), of = total(first);
+  const even = hues && of.got > 0 && judged.every((l) => {
     const t = total(l);
     return near(t.want * of.got, t.got * of.want);
   }) ? of : void 0;

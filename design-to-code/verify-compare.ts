@@ -1761,7 +1761,7 @@ const isUnseen = (x: unknown): x is NonNullable<MeasuredStyles["unseen"]> => isJ
 const lettersIn = (t: string): string => Array.from(t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").toLowerCase()).join("");
 /** Some letters of a text, in one style in the design and in one on the page. `o`: how see-through they are but for their colour, by the text's own
  *  opacity and (on the page) by what is between them and its element. */
-interface Letters { text: string; from: number; part: number; want: TextLook & { o: number }; have: { size: number; weight: number; color: string | null; o: number } }
+interface Letters { text: string; from: number; part: number; want: TextLook & { o: number }; have: { size: number; weight: number; color: string | null; o: number; /** nobody can see them, which has a row */ hidden?: true } }
 /** A text judged letter by letter: the design has it in several styles, or something of it is see-through, by its colour or by an opacity, which
  *  look the same. `kind`: "right", each letter is as see-through as designed, whatever makes it so; "own", it would be, but for the
  *  opacity of the text's element; "parts", some are not. `even`: all are off by the same, which what is around them may make up for. */
@@ -1770,7 +1770,7 @@ const alphaOf = (c: string | null | undefined): number => (c === "transparent" ?
 const sameHue = (a: string, b: string): boolean => a.slice(0, 7) === b.slice(0, 7);
 const colourless = (t: string): boolean => !/[^\p{Extended_Pictographic}\p{M}\u200d\s]/u.test(t);
 /** The letters whose colour can be compared: an emoji has its own, a hidden letter has a row for that, and some parts have no one colour */
-const coloured = (l: Letters): boolean => typeof l.want.color === "string" && l.have.color !== null && l.have.color !== "transparent" && !colourless(l.text);
+const coloured = (l: Letters): boolean => typeof l.want.color === "string" && l.have.color !== null && !l.have.hidden && !colourless(l.text);
 /** As faint as designed: by the same colour and opacity, or by both together where they are divided another way. */
 const asFaint = (l: Letters, wantO: number, haveO: number): boolean => {
   const a = alphaOf(l.want.color), b = alphaOf(l.have.color);
@@ -1789,18 +1789,21 @@ function readLooks(cx: CompareCtx, spec: VerifySpec, got: MeasuredStyles, atRest
   if (want.join("") !== have.join("") || want.join("") === "") return null;
   // (a text written straight into another layer's element: that one's opacity is judged there)
   const wantO = spec.opacity ?? 1, haveO = isFades(got.fades) && got.fades.shared ? 1 : own, letters: Letters[] = [];
+  const told = isUnseen(got.unseen) && got.unseen.parts.some((p) => p.why === "hidden");
   for (let at = 0, i = 0, j = 0, a = 0, b = 0; i < want.length && j < have.length;) {
     const w = want[i] ?? "", h = have[j] ?? "", n = Math.min(w.length - a, h.length - b), p = parts[i], q = all[j];
-    if (n > 0 && p && q) letters.push({ text: n === w.length ? p.text.trim() : w.slice(a, a + n), from: at, part: i, want: { ...p, o: wantO }, have: { size: q.size, weight: q.weight, color: q.color, o: haveO * (q.opacity ?? 1) } });
+    if (n > 0 && p && q) letters.push({ text: n === w.length ? p.text.trim() : w.slice(a, a + n), from: at, part: i, want: { ...p, o: wantO }, have: { size: q.size, weight: q.weight, color: q.color, o: haveO * (q.opacity ?? 1), ...(told && q.color === "transparent" ? { hidden: true as const } : {}) } });
     at += n; a += n; b += n;
     if (a >= w.length) { i++; a = 0; }
     if (b >= h.length) { j++; b = 0; }
   }
   const judged = letters.filter(coloured), hues = judged.every((l) => sameHue(l.want.color ?? "", l.have.color ?? "")), first = judged[0];
+  // (no colour to compare: the opacity is the element's own to say)
+  if (!first) return { letters, kind: "own" };
   if (hues && judged.every((l) => asFaint(l, l.want.o, l.have.o))) return { letters, kind: "right" };
   if (hues && haveO > 0 && judged.every((l) => asFaint(l, 1, l.have.o / haveO))) return { letters, kind: "own", even: { want: wantO, got: haveO } };
-  const total = (l: Letters): { want: number; got: number } => ({ want: alphaOf(l.want.color) * l.want.o, got: alphaOf(l.have.color) * l.have.o }), of = first && total(first);
-  const even = hues && of && of.got > 0 && judged.every((l) => { const t = total(l); return near(t.want * of.got, t.got * of.want); }) ? of : undefined;
+  const total = (l: Letters): { want: number; got: number } => ({ want: alphaOf(l.want.color) * l.want.o, got: alphaOf(l.have.color) * l.have.o }), of = total(first);
+  const even = hues && of.got > 0 && judged.every((l) => { const t = total(l); return near(t.want * of.got, t.got * of.want); }) ? of : undefined;
   return { letters, kind: "parts", ...ifDefined("even", even) };
 }
 /** the colour of some letters as faint as they look: with what makes them so beside the colour itself */
