@@ -207,3 +207,9 @@ export function contrastRatio(a: Rgba, b: Rgba): number {
   const hi = Math.max(la, lb), lo = Math.min(la, lb);
   return (hi + 0.05) / (lo + 0.05);
 }
+
+/** A CSS colour as an opacity (absent: none) leaves it: as given when that is all of it, or when it cannot be read. */
+export function fadedColor(css: string, opacity: number | undefined): string {
+  const c = opacity === undefined || opacity >= 1 ? null : parseCssColor(css);
+  return c && opacity !== undefined ? formatHex({ ...c, a: c.a * opacity }) : css;
+}

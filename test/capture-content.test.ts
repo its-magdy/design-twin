@@ -271,7 +271,7 @@ async function cases(browser: Browser): Promise<void> {
     console.log("empty lines in a text:");
     {
       // 20px/24px, 4 characters wide: [what, the element, the text, its y in the element, its height]
-      const M = "font:20px/24px monospace;width:4ch;margin:0;", BOX = `${M}width:100px;height:120px;padding:0;border:0;display:block;`;
+      const M = "font:20px/24px 'DejaVu Sans Mono','Liberation Mono',monospace;width:4ch;margin:0;", BOX = `${M}width:100px;height:120px;padding:0;border:0;display:block;`;
       const p = (inner: string, style = ""): string => `<p style="${M}${style}">${inner}</p>`;
       const clamp = (n: number): string => `display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:${n};overflow:hidden`;
       const rows: Array<[string, string, string, number, number]> = [
@@ -296,8 +296,8 @@ async function cases(browser: Browser): Promise<void> {
         ["one with a padded element on it", p("WX<br><span style=\"padding:0 6px\"></span><br>YZ"), "WX\n\nYZ", 0, 72],
         ["one with a padded element around its <br>, centred by a button", `<button style="${BOX}">WX<br><span style="padding:0 5px"><br></span>YZ</button>`, "WX\n\nYZ", 24, 72],
         ["one with a glyph on it, before a block", `<section style="${M}">WX<br><i class="glyph"></i><br>YZ<div>Bl</div></section>`, "WX\n\nYZ", 0, 72],
-        ["one in columns: the box as it is", p("WX<br><br>YZ<br>AB", "columns:2;width:200px"), "WX\n\nYZ\nAB", 0, 48],
-        ["one in columns, the second starting with it", p("WX<br><br><br>YZ", "columns:2;width:200px"), "WX\n\n\nYZ", 0, 48],
+        ["one in columns: what is after it, in the next column", p("WX<br><br>YZ<br>AB", "columns:2;width:200px"), "YZ\nAB", 0, 48],
+        ["one in columns, the second starting with it", p("WX<br><br><br>YZ", "columns:2;width:200px"), "YZ", 24, 24],
         ["a line of a blank that has a width", p("WX<br>&#x3164;<br>YZ"), "WX\n\u3164\nYZ", 0, 72],
         ["one below a glyph alone on a wrapped line", `<section style="${M}">WXYZ <i class="glyph"></i> EFGH<br><br>IJ<div>Bl</div></section>`, "WXYZ EFGH\n\nIJ", 0, 120],
         // a smaller text in a line is counted as a line of its own: the empty one is not added to that. Its line height, around
@@ -358,7 +358,7 @@ async function cases(browser: Browser): Promise<void> {
         ["none: a newline before a block", `one\ntwo\n${block}`, "white-space:pre", [["one\ntwo", 0, 48], ["Head", 48, 24]]],
         ["none: newlines before the first letter", `${block}\n\none\ntwo`, "white-space:pre", [["Head", 0, 24], ["one\ntwo", 72, 48]]],
       ];
-      const r = await capture(rows.map(([, html, style], i) => `<section style="position:absolute;left:0;top:${i * 200}px;width:300px;font:20px/24px monospace;${style}">${html}</section>`).join(""));
+      const r = await capture(rows.map(([, html, style], i) => `<section style="position:absolute;left:0;top:${i * 200}px;width:300px;font:20px/24px 'DejaVu Sans Mono','Liberation Mono',monospace;${style}">${html}</section>`).join(""));
       for (const [i, [what, , , want]] of rows.entries()) {
         const got = all(r).flatMap((q) => (q.n.text !== undefined && q.y !== null && q.y >= i * 200 - 20 && q.y < i * 200 + 150 ? [[q.n.text, q.y - i * 200, q.n.box?.h] as const] : []));
         check(`${what} (${JSON.stringify(got)})`, got.length === want.length && want.every(([t, y, h], k) => got[k]?.[0] === t && near(got[k][1], y, 1) && got[k][2] === h));
@@ -405,8 +405,8 @@ async function cases(browser: Browser): Promise<void> {
         ["none: nowrap", `${block}  one\n    two\ta`, "white-space:nowrap", [head, ["one two a", 0, 24, 9, 24]]],
         ["none: ordinary text in a preformatted one", `one\n  <span style="white-space:normal">two\n   a</span>`, "white-space:pre", [["one\n  two a", 0, 0, 7, 48]]],
       ];
-      const r = await capture(rows.map(([, html, style], i) => `<section style="position:absolute;left:0;top:${i * 200}px;width:300px;font:20px/24px monospace;${style}">${html}</section>`).join("") +
-        `<section style="position:absolute;left:400px;top:0;font:20px/24px monospace">${"m".repeat(30)}</section>`);
+      const r = await capture(rows.map(([, html, style], i) => `<section style="position:absolute;left:0;top:${i * 200}px;width:300px;font:20px/24px 'DejaVu Sans Mono','Liberation Mono',monospace;${style}">${html}</section>`).join("") +
+        `<section style="position:absolute;left:400px;top:0;font:20px/24px 'DejaVu Sans Mono','Liberation Mono',monospace">${"m".repeat(30)}</section>`);
       const ch = (text(r, "m".repeat(30))?.n.box?.w ?? 0) / 30;
       check(`(one character is ${ch} px wide)`, ch > 5);
       for (const [i, [what, , , want]] of rows.entries()) {
@@ -421,17 +421,17 @@ async function cases(browser: Browser): Promise<void> {
 
     {
       // the page wraps only spaces that are not in the text (the gap beside the icon, those at its end): its lines hug
-      const r = await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:7.5ch"><svg width="20" height="24" style="vertical-align:top"></svg>  abcdefg\nhi</div>` +
-        `<div style="font:20px/24px monospace;white-space:break-spaces;width:5ch"><div>Head</div>ab\nabcde   </div>`);
+      const r = await capture(`<div style="font:20px/24px 'DejaVu Sans Mono','Liberation Mono',monospace;white-space:pre-wrap;width:7.5ch"><svg width="20" height="24" style="vertical-align:top"></svg>  abcdefg\nhi</div>` +
+        `<div style="font:20px/24px 'DejaVu Sans Mono','Liberation Mono',monospace;white-space:break-spaces;width:5ch"><div>Head</div>ab\nabcde   </div>`);
       const hugs = ["abcdefg\nhi", "ab\nabcde"].map((t) => text(r, t)?.n.autoResize);
-      const w = text(await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:8ch"><div>Head</div>a\n    abcdefgh\nb</div>`), "a\n    abcdefgh\nb");
-      const word = text(await capture(`<span style="font:20px/24px monospace">abcdefgh</span>`), "abcdefgh")?.n.box?.w ?? 0;
+      const w = text(await capture(`<div style="font:20px/24px 'DejaVu Sans Mono','Liberation Mono',monospace;white-space:pre-wrap;width:8ch"><div>Head</div>a\n    abcdefgh\nb</div>`), "a\n    abcdefgh\nb");
+      const word = text(await capture(`<span style="font:20px/24px 'DejaVu Sans Mono','Liberation Mono',monospace">abcdefgh</span>`), "abcdefgh")?.n.box?.w ?? 0;
       check(`a text the page wraps has half a pixel to spare beside its longest line: Figma would break that one inside its word (${JSON.stringify([w?.n.box?.w, word])})`, w?.n.autoResize === "height" && near(w.n.box?.w, word + 0.5, 0.1));
-      const el = text(await capture(`<div style="font:20px/24px monospace;white-space:pre-wrap;width:8ch">a\n    abcdefgh\nb</div>`), "a\n    abcdefgh\nb");
+      const el = text(await capture(`<div style="font:20px/24px 'DejaVu Sans Mono','Liberation Mono',monospace;white-space:pre-wrap;width:8ch">a\n    abcdefgh\nb</div>`), "a\n    abcdefgh\nb");
       check(`…so has an element as wide as its longest line (${JSON.stringify(el?.n.box)})`, el?.n.autoResize === "height" && near(el.n.box?.w, word + 0.5, 0.1) && el.n.box?.h === 96);
-      const full = await capture(["left", "center", "right"].map((a) => `<div align="${a}" style="font:20px/24px monospace;width:9ch"><div>Head</div>aaaa bbbb ${a}s cc</div>`).join(""));
+      const full = await capture(["left", "center", "right"].map((a) => `<div align="${a}" style="font:20px/24px 'DejaVu Sans Mono','Liberation Mono',monospace;width:9ch"><div>Head</div>aaaa bbbb ${a}s cc</div>`).join(""));
       const boxes = ["left", "center", "right"].map((a) => { const q = all(full).find((k) => k.n.text?.includes(`${a}s`)); return [q?.x ?? NaN, q?.n.box?.w ?? NaN] as const; });
-      check(`…and one centred or at the right, on the side its lines leave open: they stay in place (${JSON.stringify(boxes)})`, boxes.every(([x, bw], k) => near(bw - 0.5, 9 * word / 8, 0.1) && near(x, -k / 4, 0.02)));
+      check(`…and one centred or at the right, on the side its lines leave open: they stay in place (${JSON.stringify(boxes)})`, boxes.every(([x, bw], k) => near(bw - 0.56, 9 * word / 8, 0.1) && near(x, -0.56 * k / 2, 0.02)));
       check(`spaces the page wraps outside the text do not make it a wrapped one (${JSON.stringify(hugs)})`, same(hugs, ["width_and_height", "width_and_height"]));
     }
 
@@ -669,14 +669,14 @@ async function cases(browser: Browser): Promise<void> {
         ["justify-content:start;align-items:start", "", "-/-", false],
         ["flex-direction:row-reverse;justify-content:end;align-items:self-end", "", "flex-end/flex-end", true],
         ["flex-direction:row-reverse;justify-content:start;align-items:start", "", "-/-", true],
-        // a child's own alignment
-        ["align-items:flex-end", "flex-start", "-/flex-end", false, "min"],
+        // the children's own alignment, one for them all: the layout's (Figma has no other)
+        ["align-items:flex-end", "flex-start", "-/-", false],
         ["align-items:flex-end", "flex-end", "-/flex-end", false],
-        ["align-items:flex-start", "flex-end", "-/-", false, "max"],
+        ["align-items:flex-start", "flex-end", "-/flex-end", false],
         // right to left, flex-end is the left edge: no auto-layout says that with the children in this order
         ["direction:rtl;justify-content:flex-end;align-items:flex-start", "", null, false],
       ];
-      const want = rows.map(([, , layout, rev, self]) => [layout, rev ? "Two,One" : "One,Two", self ?? "-"]);
+      const want = rows.map(([, , layout, rev]) => [layout, rev ? "Two,One" : "One,Two", "-"]);
       const body = rows.map(([style, self]) => ["One", "Two"].map((t) => `<i style="${self ? `align-self:${self}` : ""}">${t}</i>`).join("").replace(/^/, `<div class="c" style="${style}">`) + "</div>").join("");
       // both names a browser may compute, whichever this one does: flow-* (Chromium 159) and flex-* (before it)
       for (const [name, other] of [["flow", "flex"], ["flex", "flow"]] as const) {

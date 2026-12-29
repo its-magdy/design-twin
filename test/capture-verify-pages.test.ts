@@ -36,18 +36,25 @@ const REVEAL = `const o=new IntersectionObserver(es=>es.forEach(e=>{if(e.isInter
 const SWAP = `const s=document.getElementById('slot');new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)s.innerHTML='<p>Loaded now</p>'})).observe(s)`;
 const LONG = "A paragraph that goes on for long enough to be cut off by the page on its one line, with an ellipsis at the end of what shows.";
 const FLOATED = "Words that go on over several lines, beside a float at first and then <b>below it</b>, where they have the whole width again.";
+/** what a page masks by CSS, and how: its words may reach no file */
+const SECRET = "Quokka Zanzibar", MASK = "-webkit-text-security:disc", DOTS = "\u2022".repeat(SECRET.length), HEB = "\u05de\u05d9\u05dc\u05d9\u05dd";
 /** the width of the ink Figma gave these (read live; Arial, 16 px), by how they start */
 const INK: Record<string, number> = { [LONG.slice(0, 20)]: 194, "Emoji": 143.75, "Run bun install": 155.19,
+  // (the page's own widths, less a px or two of side bearings: several lines)
+  "Words set far apart": 571, "An indented line": 591, "Some words before it": 181.5, "First letters are": 200.5, "Lines that start": 165, "etters this big": 142, "Zoomed words": 278.5, "New plan": 65.5, "Name\nset in": 63.5, "Columned words": 119, "one of the two": 129.5, "Marked words": 145.5, "Words that a marker": 144.77, "One line\n": 131.5, "Covered words": 182, [`${DOTS} and`]: 174.5,
   // (wrapped by a float: the widest line, less its side bearings)
-  "Words that go on over": 215, "then below it": 293, "$12 /month": 111 };
-/** what a page masks by CSS, and how: its words may reach no file */
-const SECRET = "Quokka Zanzibar", MASK = "-webkit-text-security:disc", DOTS = "\u2022".repeat(SECRET.length);
+  "Words that go on over": 215, "then below it": 293, "$12 /month": 111,
+  "Then run install": 297,
+  // (in boxes wider than their words)
+  "Long words that": 183, "In a row": 58.5, "Cell\nlines": 31.5, "Other": 38.5, "More": 36, "Topmost": 64.5, "Newest": 51.5, "Terms": 118.5 };
 interface Case { body: string; css?: string; root?: string; script?: string; head?: string }
 const cases: Record<string, Case> = {
   styled: { body: `<p>49 <span style="color:#6b7280;font-size:14px">per month</span></p><p><b>Bold</b> starts this one</p><p>This one ends <b>bold</b></p><p><i>All</i> <b>styled</b></p><p>Outer <span>inner <b>deep <i>deeper</i></b></span></p><p><u>Partly</u> underlined <s>struck</s></p><p style="text-transform:uppercase">Upper <b>and bold</b></p><p style="font-weight:600">Semi bold</p><p>Run <code style="font:14px/20px 'Courier New'">bun install</code> first</p><p style="line-height:1.5"><small>Small first</small> then normal</p>` },
   links: { body: `<nav style="display:flex;gap:16px"><a href="#a">Home</a><a href="#b">About us</a></nav><p>Read <a href="#d">the full guide</a> before you start, or <a href="#e">ask us</a></p><h2>Heading <em>two</em></h2>` },
   words: { body: `<h2>Placeholder</h2><p>Placeholder copy</p><p>Set a <b>placeholder</b> here</p><button style="border:0;background:#eeeeee;font:14px/20px Arial">Clear placeholder</button>` },
   lists: { body: `<ul><li>First item</li><li>Second <b>bold</b> item</li><li>Fruit<ul><li>Apple</li></ul></li></ul><ol><li>One</li><li>Two</li></ol>` },
+  bullets: { body: `<ul style="margin:0;padding-left:24px;width:200px">${["A short line", "With <b>bold</b> in it", "Another of them", "And one more", "The last but one", "This is the last"].map((t) => `<li>${t}</li>`).join("")}</ul>` },
+  cloned: { css: "p{font:16px/20px Arial;width:160px}mark{padding:0 6px;-webkit-box-decoration-break:clone;box-decoration-break:clone}", body: `<p><mark>Words that a marker goes over, line by line</mark></p>` },
   divided: { body: `<div>Words beside a block<div style="background:#f3f4f6;padding:8px">The block</div>and <b>words</b> after it</div><p>${ICON} Icon in the line</p><p>Words with <span style="display:inline-block;background:#fee2e2;padding:0 6px">a badge</span> inside</p><button style="padding:8px 16px;background:#e5e7eb;border:0;font:14px/20px Arial">Save <b>all</b></button>` },
   images: { body: `<img src="${PNG}" width="120" height="120" alt=""><p>Below a picture</p>${ICON}<a href="#" style="background:#111827;color:#ffffff;padding:4px 8px"><img src="${PNG}" width="16" height="16" alt=""> Boxed link</a><div style="box-shadow:0 4px 12px rgba(0,0,0,.3);background:#ffffff">Shadowed</div><div style="transform:rotate(3deg);background:#fee2e2;width:100px">Turned</div>` },
   hidden: { css: ".sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}", body: `<p>Read more<span class="sr"> about the plan</span></p><p>Shown <span style="display:none">not shown</span> words</p>` },
@@ -69,11 +76,32 @@ const cases: Record<string, Case> = {
   bodyborder: { css: "body{border-top:4px solid #2563eb}", body: "<p>Under a line</p>" },
   effects: { body: `<p style="text-shadow:1px 1px 2px #888888">Shadowed <b>words</b></p><div style="clip-path:inset(0 10px 0 0);background:#dbeafe">Clipped</div><div style="mix-blend-mode:multiply;background:#fee2e2">Blended</div><img src="${PNG}" width="40" height="40" style="border-radius:8px" alt=""><div style="height:20px"></div><div style="height:20px;background:#eeeeee"></div>` },
   heights: { body: `<p>From <b style="font-size:32px">$49</b> per month</p><p style="line-height:normal">Now <b style="font-size:32px">$59</b></p><h1><span style="font-size:14px">NEW</span> Title</h1><p><sup>1</sup> A note</p><p>Then <span style="line-height:40px">higher</span></p><div><span style="font-size:36px;font-weight:700">$12</span> <span>/month</span></div><div><b>Bold</b> <span>not bold</span></div>` },
-  masked: { body: `<p>Card <span style="${MASK}">${SECRET}</span> of <b>yours</b></p><p>Bold <b style="${MASK};color:#1d4ed8">${SECRET}</b></p><div>Beside <span style="${MASK}">${SECRET}</span><div style="background:#f3f4f6;padding:8px">The block</div><i style="${MASK}">${SECRET}</i> after it</div><button style="padding:8px 16px;background:#e5e7eb;border:0;font:14px/20px Arial">Show <span style="${MASK}">${SECRET}</span></button><ul style="${MASK}"><li>${SECRET}</li></ul>` },
+  masked: { body: `<p>One line<br><b style="${MASK};padding:0 6px;opacity:.5">${SECRET}</b> after</p><div style="columns:2;width:400px">Covered words that go on over more lines than one of the two has room for <i style="${MASK};padding:0 4px">${SECRET}</i> and on into the next one</div><p dir="rtl">\u05de\u05d9\u05dc\u05d9\u05dd <b style="${MASK};padding:0 4px">${SECRET}</b> \u05de\u05d9\u05dc\u05d9\u05dd</p><p>Card <span style="${MASK}">${SECRET}</span> of <b>yours</b></p><p>Bold <b style="${MASK};color:#1d4ed8">${SECRET}</b></p><div>Beside <span style="${MASK}">${SECRET}</span><div style="background:#f3f4f6;padding:8px">The block</div><i style="${MASK}">${SECRET}</i> after it</div><button style="padding:8px 16px;background:#e5e7eb;border:0;font:14px/20px Arial">Show <span style="${MASK}">${SECRET}</span></button><ul style="${MASK}"><li>${SECRET}</li></ul>` },
   // (the button is as wide as its word: the ink Figma gives a centred one is not in this export)
   // what the browser draws itself: no border or corners of theirs in the style it computes
   controls: { css: ".c>*{display:block;margin:0 0 12px;width:240px;font:16px/20px Arial}", body: `<div class="c"><input value="Ada"><input placeholder="A hint"><input style="background:#fef3c7" value="Shaded"><textarea rows="2">Two lines</textarea><select><option>First choice</option></select><select size="2"><option>One</option><option>Two</option></select><button style="width:auto">Save</button><meter value=".4"></meter><progress value=".6"></progress><input type="checkbox" style="width:auto"></div>` },
   borders: { body: `<div style="border:2px dashed #1d4ed8;padding:8px">Dashed</div><div style="border:2px solid #1d4ed8;border-left-color:#b91c1c;padding:8px">Two colours</div><fieldset style="border:1px solid #6b7280"><legend>Legend</legend>Inside</fieldset><input style="width:120px;font:16px/20px Arial" value="A value that is much longer than its field">` },
+  // the room between words, a first line's indent, a first letter and line by their rules, sizes under zoom and scale
+  spacing: { css: "code{font:14px/20px 'Courier New';background:#f3f4f6;padding:2px 6px}", body: `<p>Run <code>bun install</code> first</p><p style="word-spacing:8px">Words set far apart, over more lines than the one that this box has room for at its width of six hundred</p><p>Shown <span style="visibility:hidden">not shown</span> words</p><p style="text-indent:40px">An indented line and what follows it, over more lines than the one that this box has room for at its width</p><p style="padding-left:24px;text-indent:-24px">A hanging line and what follows it, over more lines than the one that this box has room for at its width</p><p style="width:200px">Some words before it, <mark style="padding:0 6px">highlighted parts</mark> that go on</p>` },
+  rules: { css: ".fl::first-letter{font-size:32px;color:#b91c1c;font-weight:700}.fn::first-line{color:#1d4ed8;font-weight:700}.il::first-letter{initial-letter:3;margin-right:6px}", body: `<p class="fl">First letters are bigger here</p><p class="fn" style="width:200px">Lines that start a paragraph are blue and bold until they end</p><p class="fn">One line</p><p class="il" style="width:200px">Letters this big stand beside three lines of the text they are the first letter of</p><div>Plain<h2>A much longer bold heading below it</h2></div><div><span>Plainer</span><h2>A much longer bold heading below it</h2></div>` },
+  zoomed: { body: `<div style="zoom:1.5"><p style="letter-spacing:1px;width:200px">Zoomed words over more than one line of it</p><div style="border:2px solid #1d4ed8;padding:6px 10px;border-radius:6px">In a box</div><p style="zoom:.8">Smaller <b>again</b></p></div><div style="scale:1.25;transform-origin:0 0;width:200px"><p>Scaled words</p></div>` },
+  // what inline elements draw behind their words: a box for each line they are on
+  chips: { css: "code{font:14px/20px 'Courier New';background:#f3f4f6;padding:2px 6px;border-radius:4px}kbd{border:1px solid #6b7280;border-bottom-width:3px;border-radius:4px;padding:0 4px;font:14px/20px 'Courier New'}mark{background:#fde68a;color:inherit;padding:0 3px;border-radius:5px}",
+    body: `<p>Then <code>bun start</code> and <kbd>Esc</kbd></p><p style="width:200px">Long words <mark>that a marker went over, on more lines than one of</mark> these</p><div>Beside <mark>marked</mark><div style="background:#f3f4f6;padding:8px">The block</div></div><div style="display:flex;gap:8px"><p style="flex:1">In a <mark>row</mark></p><span>End</span></div><p>Faded <span style="background:linear-gradient(#dbeafe,#ffffff)">not one colour</span></p>` },
+  // words that run the other way, the ends of a centred line, lines after a break, see-through words, columns
+  ends: { css: ".k{background:#dbeafe;padding:2px 8px}", body: `<p>The word <b>\u05de\u05d9\u05dc\u05d9\u05dd</b> means <i style="padding:0 6px">\u05de\u05d9\u05dc\u05d9\u05dd</i> words</p><p dir="rtl"><span>\u05de\u05d9\u05dc\u05d9\u05dd</span></p><div style="display:flex"><span>\u05de\u05d9\u05dc\u05d9\u05dd</span></div><p style="text-align:center"><span class="k">New plan</span></p><p>Name<br><span style="margin-left:20px">set in</span><br><b class="k">padded</b></p><p>Words <span style="opacity:.5">half seen</span> here</p><div style="columns:2;column-gap:20px;width:300px">Columned words that go on over more lines than one of the two has room for, and on into the next one</div><p style="width:160px"><mark style="padding:0 6px;-webkit-box-decoration-break:clone;box-decoration-break:clone;color:inherit">Marked words on each line, all of them</mark></p>` },
+  // what a character that does not show, a frame's padding or a letter's spacing says of a line's ends; one see-through element round all of a text
+  sides: { css: "p{margin:0 0 8px}.k{background:#dbeafe;padding:2px 8px}", body: `<p style="width:200px">Some words before it, <mark style="padding:0 6px">highlighted parts</mark> that go on after it</p><div style="display:flex;flex-direction:column;width:240px;text-align:right"><b>Topmost</b><p><span class="k">Newest</span></p></div>` +
+    `<p><span style="opacity:.6">All of it is faded</span></p><p><span style="visibility:hidden">Not</span> shown at first</p><p style="width:120px;hyphens:manual">Some extra&shy;ordinary words</p><p style="text-align:center"><a href="#a" style="padding:0 12px">Terms</a><a href="#b" style="padding:0 12px">Privacy</a></p>` },
+  // text that just fills its box, its row or its cell: in a frame of its item's size
+  tight: { css: "p{margin:0}.t{width:min-content}.r{display:flex;flex-wrap:wrap;gap:8px;width:max-content}", body: `<div class="t" style="display:flex;flex-direction:column;gap:8px"><p>Paragraphs so incomprehensible that go on</p><p style="text-align:center">Centred so incomprehensible that go on</p></div><div class="r"><span>First one</span><span>Second one</span><b>Last one</b></div><div style="display:grid;grid-template-columns:repeat(2,max-content);gap:8px;width:max-content"><span>Cell<br>lines</span><span>Wider cell</span><span>Other</span><span>More</span></div><div class="t" style="display:flex;gap:8px;text-align:right">${ICON}Anonymous words</div>` },
+  // words all in inline elements, one of them styled as the text itself is; items their row or column does not align like the others
+  labels: { body: `<p><b>Total</b> <span style="margin-left:8px">$20</span></p><p><a href="#a">Home</a><span style="margin:0 8px">/</span><a href="#b">Docs</a></p><p><s style="color:#6b7280">$30</s> <span style="padding-left:6px">$20</span></p>` },
+  aligned: { css: ".a{display:flex;gap:8px}.a>*{margin:0}.w{padding:4px 8px;background:#dbeafe}", body: `<div class="a" style="flex-direction:column;align-items:flex-start"><span>First of them</span><span style="align-self:center">Centred one</span><p class="w" style="align-self:flex-end">In a box</p></div><div class="a" style="height:80px;align-items:flex-start"><span>First</span><span style="align-self:center">Middle one</span><p class="w" style="align-self:flex-end">Low one</p></div>` },
+  // rows of texts that hug: Figma rounds each up to a whole px, which adds up along the row
+  nav: { css: "nav{display:flex;gap:16px;margin:0 0 12px;font:14px/20px Arial}", body: ["", "justify-content:flex-end", "justify-content:center"].map((j) => `<nav style="${j}">${["Home", "Products", "Pricing", "Documentation", "About us", "Sign in"].map((t) => `<a href="#a">${t}</a>`).join("")}</nav>`).join("") },
+  // words in another font at the text's own size, which make the page's lines higher
+  same: { body: `<p style="width:300px;font:16px/1.5 Verdana">${Array.from({ length: 10 }, (_, i) => `Then run <code style="font-family:'Courier New';font-size:16px">${["install", "build", "start"][i % 3]}</code> once more, look at what it says and go on`).join(". ")}</p>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
@@ -83,6 +111,16 @@ const pages: Record<string, string> = Object.fromEntries(Object.entries(cases).m
 // the pages changed since their capture
 const now = (name: string, a: string, b: string): string => { const t = pages[name] ?? ""; if (!t.includes(a)) throw new Error(`no '${a}' in ${name}`); return t.replace(a, b); };
 pages["divided-now"] = now("divided", "Words beside a block", "Other words <i>here</i>");
+pages["chips-now"] = now("chips", "background:#f3f4f6;padding:2px", "background:#bbf7d0;padding:2px");
+pages["labels-now"] = now("labels", "<b>Total</b>", "<i>Total</i>");
+pages["labels-sep"] = now("labels", '<span style="margin:0 8px">/', '<span style="margin:0 8px;color:#1d4ed8">/');
+pages["aligned-right"] = now("aligned", 'center">Centred one', 'flex-end">Centred one');
+pages["aligned-top"] = now("aligned", 'center">Middle one', 'flex-start">Middle one');
+pages["aligned-box"] = now("aligned", 'flex-end">Low one', 'center">Low one');
+pages["nav-now"] = now("nav", '<a href="#a">About us', '<a href="#a" style="margin-left:6px">About us');
+pages["nav-less"] = now("nav", '<a href="#a">About us', '<a href="#a" style="margin-left:-4px">About us');
+pages["sides-now"] = now("sides", "opacity:.6", "opacity:.9");
+pages["sides-less"] = now("sides", 'class="k">Newest', 'style="background:#dbeafe">Newest');
 pages["divided-less"] = now("divided", "and <b>words</b> after it", "");
 pages["reveal-never"] = now("reveal", "classList.add('on')", "classList.add('off')");
 pages["swap-other"] = now("swap", "Loaded now", "Loaded wrong");
@@ -108,8 +146,17 @@ type RunFont = NonNullable<NonNullable<TreeNodeSpec["runs"]>[number]["font"]>;
 /** a font as the export states one */
 function fontOf(f: TreeNodeSpec["font"] | RunFont): NonNullable<IrNode["font"]> {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(f ?? {})) if (/^(family|weight|size|color|align|case|decoration|lineHeight|letterSpacing)$/.test(k) && v !== undefined) out[k] = v;
+  for (const [k, v] of Object.entries(f ?? {})) if (/^(family|weight|size|color|align|case|decoration|lineHeight|letterSpacing)$/.test(k) && v !== undefined && v !== "none") out[k] = v;
   return out;
+}
+/** the ink of the Hebrew word, and of the masked text with one at each end (101.5: its dots and spaces, in Arial): each system draws it in the font that has the
+ *  letters, so its width is read off the one that hugs it in the capture of "ends", less its side bearings */
+function hebrewInk(text: string): number | undefined {
+  if (!text.startsWith(HEB)) return undefined;
+  const find = (n: TreeNodeSpec): TreeNodeSpec | undefined => (n.text === HEB && n.autoResize === "width_and_height" ? n : n.children?.map(find).find((c) => c !== undefined));
+  const w = find(readJson("design/capture/ends@1280.json") as TreeNodeSpec)?.box?.w;
+  if (w === undefined) throw new Error("no Hebrew word that hugs in the capture of 'ends'");
+  return text === HEB ? w - 1 : 2 * (w - 1) + 101.5;
 }
 /** the export Figma gives of the written screen: ids in order, a placed layer's box in page space */
 function written(spec: TreeNodeSpec, prefix: string): IrNode {
@@ -123,21 +170,44 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
     if (s.strokes) out.strokes = { colors: (s.strokes.colors ?? []).flatMap((c) => (typeof c === "string" ? [c] : [])), align: "inside", ...(s.strokes.weights ? { weights: s.strokes.weights } : { weight: s.strokes.weight ?? 1 }) };
     if (s.strokesInLayout) out.strokesInLayout = true;
     if (s.layout) out.layout = { ...s.layout };
+    if (s.grow) out.widthMode = "fill"; else if (s.widthMode) out.widthMode = s.widthMode;
+    if (s.heightMode) out.heightMode = s.heightMode;
     if (text !== undefined) {
-      const font = fontOf(s.font), first = s.runs?.[0];
+      // (a run with a font says its spacing, case and lines whole)
+      const font = fontOf(s.font), { letterSpacing: _l, case: _c, decoration: _d, ...whole } = font, first = s.runs?.[0];
       out.text = text;
-      out.font = first ? { ...font, ...fontOf(first.font) } : font;
-      if (s.runs) out.runs = s.runs.map((r) => ({ text: r.text, font: { ...font, ...fontOf(r.font) } }));
+      out.font = first ? { ...(first.font ? whole : font), ...fontOf(first.font) } : font;
+      if (s.runs) out.runs = s.runs.map((r) => ({ text: r.text, font: { ...(r.font ? whole : font), ...fontOf(r.font) } }));
+      // (an indent every paragraph has is the node's)
+      const indents = s.runs?.map((r) => r.paragraphIndent ?? 0) ?? [0];
+      if (indents.some((v) => v !== indents[0])) out.runs?.forEach((r, i) => { if (indents[i]) r.paragraphIndent = indents[i]; });
+      else if (indents[0]) out.font.paragraphIndent = indents[0];
       out.autoResize = s.autoResize ?? "truncate";
-      const ink = Object.entries(INK).find(([k]) => text.startsWith(k))?.[1];
-      if (ink !== undefined && out.box) out.renderBox = { x: (at?.x ?? 0) + 1, y: at?.y ?? 0, w: ink, h: 12 };
+      const ink = hebrewInk(text) ?? Object.entries(INK).find(([k]) => text.startsWith(k))?.[1];
+      // (one line: with the room its spacing gives its words)
+      const room = text.startsWith("Run bun") ? (s.runs ?? []).reduce((n, r) => n + (r.font?.letterSpacing?.value ?? 0) * r.text.length, 0) : 0;
+      if (ink !== undefined && out.box) out.renderBox = { ...(text === "New plan" || text.startsWith("Terms") ? { x: 24 + (600 - ink - (s.runs?.at(-1)?.font?.letterSpacing?.value ?? 0)) / 2, y: 0 } : at ? { x: text.startsWith(HEB) ? at.x + (s.box?.w ?? 0) - ink : at.x + 1, y: at.y } : {}), w: ink + room, h: 12 } as NonNullable<IrNode["renderBox"]>;
       if (out.font?.color) out.fills = [{ type: "solid", color: out.font.color }];
     }
     const kids = (s.children ?? []).map((c) => node(c, at && typeof c.x === "number" && typeof c.y === "number" ? { x: at.x + c.x, y: at.y + c.y } : null));
     if (kids.length) out.children = kids;
     return out;
   };
-  return node(spec, { x: 0, y: 0 });
+  const root = node(spec, { x: 0, y: 0 });
+  // (Figma infers a layout for a frame that has none, and a text that hugs is a whole number of px wide)
+  for (const list of walk(root).filter((r) => /^(ul|ol|p)$/.test(r.name) && r.type === "FRAME" && !r.layout && (r.children?.length ?? 0) > 1)) {
+    list.layout = { display: "flex", flexDirection: "row", inferred: true };
+    for (const c of list.children ?? []) if (c.autoResize === "width_and_height" && c.box) c.box.w = Math.ceil(c.box.w);
+  }
+  // (a row of texts, each a whole number of px wide, and where their ink is)
+  for (const row of walk(root).filter((r) => r.name === "nav")) {
+    const kids = row.children ?? [], gap = Number(row.layout?.gap ?? 0), by = row.layout?.justifyContent;
+    for (const c of kids) if (c.box) c.box.w = Math.ceil(c.box.w);
+    const spare = (row.box?.w ?? 0) - kids.reduce((n, c) => n + (c.box?.w ?? 0), gap * (kids.length - 1));
+    let x = 24 + (by === "flex-end" ? spare : by === "center" ? spare / 2 : 0);
+    for (const c of kids) { const w = c.box?.w ?? 0; c.renderBox = { x: x + 1, y: 24, w: w - 2, h: 12 }; x += w + gap; }
+  }
+  return root;
 }
 const walk = (n: IrNode): IrNode[] => [n, ...(n.children ?? []).flatMap(walk)];
 const readJson = (f: string): unknown => { const v: unknown = JSON.parse(fs.readFileSync(path.join(project, f), "utf8")); return v; };
@@ -189,6 +259,8 @@ async function e2e(): Promise<void> {
 
   const text = (all: IrNode[], t: string): IrNode => { const n = all.find((x) => x.text === t); if (!n) throw new Error(`no text '${t}' in the file: ${all.flatMap((x) => (x.text === undefined ? [] : [x.text])).join(" | ")}`); return n; };
   const runOf = (n: IrNode, t: string): NonNullable<IrNode["font"]> => { const r = n.runs?.find((x) => x.text.trim() === t); if (!r?.font) throw new Error(`no part '${t}' in '${n.text}'`); return r.font; };
+  const runAt = (n: IrNode, t: string): NonNullable<IrNode["font"]> => { const r = n.runs?.find((x) => x.text === t); if (!r?.font) throw new Error(`no part '${t}' in '${n.text}'`); return r.font; };
+  const starts = (all: IrNode[], t: string): IrNode => { const n = all.find((x) => x.text?.startsWith(t)); if (!n) throw new Error(`no text '${t}…' in the file`); return n; };
   /** wrong in the file, or a page changed since: [what, capture, page, edit, a field the difference is on, the layer's words] */
   const wrong: Array<[string, string, string, ((all: IrNode[]) => void) | undefined, RegExp, string?]> = [
     ["a styled part of another colour", "styled", "styled", (a) => { runOf(text(a, "49 per month"), "per month").color = "#ff0000"; }, /^color of 'per month'/, "49 per month"],
@@ -207,7 +279,22 @@ async function e2e(): Promise<void> {
     ["…without a fill", "floats", "floats", (a) => { const n = a.find((x) => x.name === "first-letter"); if (n) delete n.fills; }, /^background$/],
     ["a text the page cuts off, whole in the file", "cut", "cut", (a) => { const n = a.find((x) => x.text === LONG); if (n?.renderBox && n.box) { n.renderBox.w = 860; n.box.w = 900; } }, /^width/],
     ["a text with an emoji, much too narrow", "cut", "cut", (a) => { const n = a.find((x) => x.text?.startsWith("Emoji")); if (n?.renderBox) n.renderBox.w = 60; }, /^width/],
-    ["words that lost the padding the page gives them", "padded", "padded", undefined, /^width/, "Run bun install first"],
+    ["words that lost the padding the page gives them", "padded", "padded", (a) => { const n = text(a, "Run bun install first"); if (n.renderBox) n.renderBox.w -= 8; for (const r of n.runs ?? []) delete r.font?.letterSpacing; }, /^width/, "Run bun install first"],
+    ["…the space before them", "padded", "padded", (a) => { delete runAt(text(a, "Run bun install first"), " ").letterSpacing; }, /^space after 'Run'$/, "Run bun install first"],
+    ["word spacing lost", "spacing", "spacing", (a) => { const n = starts(a, "Words set far"); for (const r of n.runs ?? []) delete r.font?.letterSpacing; }, /^space after 'Words'$/],
+    ["a word that does not show, its room lost", "spacing", "spacing", (a) => { delete runAt(text(a, "Shown words"), " ").letterSpacing; }, /^space after 'Shown'$/, "Shown words"],
+    ["an indent lost", "spacing", "spacing", (a) => { const f = starts(a, "An indented").font; if (f) delete f.paragraphIndent; }, /^first line's indent$/],
+    ["…another one", "spacing", "spacing", (a) => { const f = starts(a, "An indented").font; if (f) f.paragraphIndent = 20; }, /^first line's indent$/],
+    ["a hanging line that does not hang", "spacing", "spacing", (a) => { const n = starts(a, "A hanging"); if (n.box) n.box.x = (n.box.x ?? 0) + 24; }, /^x /],
+    ["a first letter in the text's own size", "rules", "rules", (a) => { const n = starts(a, "First letters"); if (n.font) n.font.size = 16; if (n.runs?.[0]?.font) n.runs[0].font.size = 16; }, /^font-size/],
+    ["…its colour", "rules", "rules", (a) => { const n = starts(a, "First letters"); n.fills = [{ type: "solid", color: "#111827" }]; if (n.font) n.font.color = "#111827"; if (n.runs?.[0]?.font) n.runs[0].font.color = "#111827"; }, /^color/],
+    ["a first line as plain as the rest", "rules", "rules", (a) => { const n = starts(a, "Lines that"); delete n.runs; if (n.font) { n.font.weight = "Regular"; n.font.color = "#111827"; } n.fills = [{ type: "solid", color: "#111827" }]; }, /^(font-weight|color)/],
+    ["an initial letter of another size", "rules", "rules", (a) => { const n = text(a, "L"); if (n.font) n.font.size = 40; }, /^font-size$/, "L"],
+    ["plain text beside a bold block, bold", "rules", "rules", (a) => { const n = text(a, "Plain"); if (n.font) n.font.weight = "Bold"; }, /^font-weight/, "Plain"],
+    ["…in an element of its own", "rules", "rules", (a) => { const n = text(a, "Plainer"); if (n.font) n.font.weight = "Bold"; }, /^font-weight/, "Plainer"],
+    ["zoomed text at its unzoomed size", "zoomed", "zoomed", (a) => { const n = starts(a, "Zoomed words"); if (n.font) { n.font.size = 16; n.font.lineHeight = { unit: "px", value: 24 }; } }, /^font-size$/],
+    ["…scaled text", "zoomed", "zoomed", (a) => { const n = text(a, "Scaled words"); if (n.font) n.font.size = 16; }, /^font-size$/, "Scaled words"],
+    ["…its border", "zoomed", "zoomed", (a) => { const n = a.find((x) => x.strokes); if (n?.strokes) n.strokes.weight = 2; }, /^border-width/],
     ["a picture that lost its round corners", "effects", "effects", (a) => { const n = a.find((x) => x.name === "img"); if (n) delete n.radius; }, /^border-radius$/],
     ["a text moved down in the file", "divided", "divided", (a) => { const n = text(a, "Words beside a block"); if (n.box) n.box.y = (n.box.y ?? 0) + 6; }, /^y /, "Words beside a block"],
     ["a text without a colour", "words", "words", (a) => { const n = text(a, "Placeholder copy"); delete n.fills; if (n.font) delete n.font.color; }, /^color$/, "Placeholder copy"],
@@ -235,6 +322,10 @@ async function e2e(): Promise<void> {
     ["a paragraph about a placeholder with other words", "words", "words", (a) => { text(a, "Placeholder copy").text = "Placeholder text"; }, /^text$/, "Placeholder text"],
     ["…in another colour", "words", "words", (a) => { const n = text(a, "Placeholder copy"); n.fills = [{ type: "solid", color: "#ff0000" }]; if (n.font) n.font.color = "#ff0000"; }, /^color$/, "Placeholder copy"],
     ["another list marker", "lists", "lists", (a) => { text(a, "\u2022").text = "\u2013"; }, /^text$/, "\u2013"],
+    ["an item of a list moved right in the file", "bullets", "bullets", (a) => { const n = text(a, "This is the last"); if (n.box) n.box.x = (n.box.x ?? 0) + 3; }, /^x /, "This is the last"],
+    ["…left, no more than the widths of those before it add up to", "bullets", "bullets", (a) => { const n = text(a, "This is the last"); if (n.box) n.box.x = (n.box.x ?? 0) - 3; }, /^x /, "This is the last"],
+    ["a space in padded words that the page has not", "cloned", "cloned", (a) => { const n = starts(a, "Words that a marker"), at = n.runs?.[0]; if (!at?.font) throw new Error("no parts"); n.runs?.splice(0, 1, { text: "Words", font: { ...at.font } }, { text: " ", font: { ...at.font, letterSpacing: { unit: "px", value: 6 } } }, { text: at.text.slice(6), font: { ...at.font } }); }, /^space after 'Words'$/],
+    ["…after a letter in the middle of a line", "cloned", "cloned", (a) => { const n = starts(a, "Words that a marker"), at = n.runs?.[0]; if (!at?.font) throw new Error("no parts"); n.runs?.splice(0, 1, { text: "Word", font: { ...at.font } }, { text: "s", font: { ...at.font, letterSpacing: { unit: "px", value: 6 } } }, { text: at.text.slice(5), font: { ...at.font } }); }, /^letter-spacing of 's'$/],
     ["another number in a list", "lists", "lists", (a) => { text(a, "2.").text = "3."; }, /^text$/, "3."],
     ["text beside a block with other words", "divided", "divided", (a) => { text(a, "Words beside a block").text = "Words beside a wall"; }, /^text$/, "Words beside a wall"],
     ["…of another colour", "divided", "divided", (a) => { const n = text(a, "Words beside a block"); n.fills = [{ type: "solid", color: "#ff0000" }]; if (n.font) n.font.color = "#ff0000"; }, /^color$/, "Words beside a block"],
@@ -250,6 +341,37 @@ async function e2e(): Promise<void> {
     ["…on a page given a background since", "root-nobg", "root-now", undefined, /^background$/],
     ["a --root screen on white where the page is dark", "root-dark", "root-dark", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#ffffff" }]; }, /^background$/],
     ["…on white where the page shows a tint", "root-tint", "root-tint", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#ffffff" }]; }, /^background$/],
+    ["a box behind words in another colour", "chips", "chips", (a) => { const n = a.find((x) => x.name === "code"); if (n) n.fills = [{ type: "solid", color: "#ff0000" }]; }, /^background$/],
+    ["…without its corners", "chips", "chips", (a) => { const n = a.find((x) => x.name === "code"); if (n) delete n.radius; }, /^border-radius/],
+    ["…without its border", "chips", "chips", (a) => { const n = a.find((x) => x.name === "kbd"); if (n) delete n.strokes; }, /^border-width/],
+    ["…moved off its words", "chips", "chips", (a) => { const n = a.find((x) => x.name === "code"); if (n?.box) n.box.x = (n.box.x ?? 0) + 20; }, /^x/],
+    ["…its second line's too narrow", "chips", "chips", (a) => { const n = a.filter((x) => x.name === "mark")[1]; if (n?.box) n.box.w -= 20; }, /^width$/],
+    ["…changed on the page", "chips", "chips-now", undefined, /^background$/],
+    // (what an earlier capture wrote round a word that runs the other way, and after a centred one: the file says so as it is)
+    ["the letters round a right-to-left word far apart", "ends", "ends", (a) => { const n = starts(a, "The word"), r = n.runs?.[0]; if (r?.font) { n.runs?.splice(0, 1, { text: "The word", font: { ...r.font } }, { text: " ", font: { ...r.font, letterSpacing: { unit: "px", value: 26.44 } } }); } }, /^space after 'word'$/],
+    ["a centred word with room after it alone", "ends", "ends", (a) => { const n = text(a, "New plan"); if (n.renderBox) n.renderBox.x = (n.renderBox.x ?? NaN) - 4; }, /^x /, "New plan"],
+    ["the indent of a line after a break lost", "ends", "ends", (a) => { const n = starts(a, "Name\nset"); for (const r of n.runs ?? []) delete r.paragraphIndent; }, /^indent after line break 1$/],
+    ["see-through words in their full colour", "ends", "ends", (a) => { runOf(text(a, "Words half seen here"), "half seen").color = "#111827"; }, /^color of 'half seen'/, "Words half seen here"],
+    ["words the page makes more see-through round all of a text", "sides", "sides-now", undefined, /^color/, "All of it is faded"],
+    ["the padding that keeps a word off the edge, gone from the page", "sides", "sides-less", undefined, /^(x |padding|width|x$)/],
+    ["a character that does not show, its room gone", "sides", "sides", (a) => { const n = starts(a, "Some words before"); if (n.runs) n.runs = n.runs.filter((r) => r.text !== "\u2060"); n.text = (n.text ?? "").replace("\u2060", ""); if (n.renderBox) n.renderBox.w -= 12; }, /^width/],
+    ["the first word's own look, changed", "labels", "labels-now", undefined, /^(font-weight|italic)/, "Total $20"],
+    ["a word between two links that is the text's own, in their colour now", "labels", "labels-sep", undefined, /^color/],
+    ["an item in the middle of its column, at its end now", "aligned", "aligned-right", undefined, /^x /, "Centred one"],
+    ["an item in the middle of its row, at its top now", "aligned", "aligned-top", undefined, /^y /, "Middle one"],
+    ["a box at the end of its row, in the middle now", "aligned", "aligned-box", undefined, /^y /],
+    ["a frame that aligns its item, aligned otherwise in the file", "aligned", "aligned", (a) => { const n = a.find((x) => x.name === "aligned"); if (n?.layout) n.layout.alignItems = "flex-end"; }, /^x /, "Centred one"],
+    // (more than the tolerance and the px each word before it is rounded up by, in any system's font: what the file has a word further on by is no fault)
+    ["an item of a row that is 6 px further on now", "nav", "nav-now", undefined, /^x /, "About us"],
+    ["…4 px less far", "nav", "nav-less", undefined, /^x /, "About us"],
+    ["…moved in the file", "nav", "nav", (a) => { const n = text(a, "Sign in"); if (n.renderBox) n.renderBox.x = (n.renderBox.x ?? 0) + 4; }, /^x /, "Sign in"],
+    ["…the other way", "nav", "nav", (a) => { const n = text(a, "Sign in"); if (n.renderBox) n.renderBox.x = (n.renderBox.x ?? 0) - 8; }, /^x /, "Sign in"],
+    ["a text with code of its own size, too low in the file", "same", "same", (a) => { const n = starts(a, "Then run"); if (n.box) n.box.y = (n.box.y ?? 0) + 9.5; }, /^y /],
+    ["a hyphen the page draws, gone", "sides", "sides", (a) => { const n = a.find((x) => x.text?.endsWith("-")); if (n) n.text = (n.text ?? "").slice(0, -1); }, /^text$/],
+    ["a text that fills its item, of other words", "tight", "tight", (a) => { text(a, "Second one").text = "Second two"; }, /^text$/, "Second two"],
+    ["…its item too wide", "tight", "tight", (a) => { const n = a.find((x) => x.children?.some((c) => c.text === "Second one")); if (n?.box) n.box.w += 12; }, /^width$/],
+    ["…on more lines than the page has", "tight", "tight", (a) => { const n = a.find((x) => x.children?.some((c) => c.text?.startsWith("Paragraphs"))); if (n?.box) n.box.h += 24; }, /^height$/],
+    ["…in another colour", "tight", "tight", (a) => { const n = text(a, "Anonymous words"); n.fills = [{ type: "solid", color: "#ff0000" }]; if (n.font) n.font.color = "#ff0000"; }, /^color$/, "Anonymous words"],
     ["a page on <body>'s colour where <html> has one", "bothbg", "bothbg", (a) => { const n = a[0]; if (n) n.fills = [{ type: "solid", color: "#dbeafe" }]; }, /^background$/],
     ["a masked text with one dot less", "masked", "masked", (a) => { const n = text(a, `Card ${DOTS} of yours`); n.text = `Card ${DOTS.slice(1)} of yours`; const r = n.runs?.[0]; if (r) r.text = r.text.replace(DOTS, DOTS.slice(1)); }, /^text$/, `Card ${DOTS.slice(1)} of yours`],
     ["a bar without its picture", "controls", "controls", (a) => { const n = a.find((x) => x.name === "meter"); if (n) delete n.fills; }, /^picture$/],
@@ -259,7 +381,7 @@ async function e2e(): Promise<void> {
     ["what a scroll loads, changed on the page", "swap", "swap-other", undefined, /^text$/, "Loaded now"],
   ];
   const since = ["shadow", "fill", "badge", "mark", "dashed"];
-  const right = names.filter((n) => n !== "gradient" && n !== "padded");
+  const right = names.filter((n) => n !== "gradient");
   const results = await pool(6, [...right.map((n) => async () => await verify(n)), ...wrong.map(([, cap, at, edit]) => async () => await verify(cap, at, edit)), async () => await verify("gradient"), async () => await verify("reveal", "reveal-never"), async () => await verify("divided", "divided-less"), 
     ...["words", "panel", "picture", "shadow"].map((w) => async () => await verify("effects", "effects-" + w)), async () => await verify("words", "words", (a) => { text(a, "Placeholder copy").hidden = true; }), async () => await verify("words", "words", (a) => { const n = a.find((x) => x.name === "button"); if (n) n.sourceTransform = { rotation: 10 }; }),
     ...since.map((w) => async () => await verify("boxes", "boxes-" + w))]);
@@ -274,6 +396,8 @@ async function e2e(): Promise<void> {
   const leaked = new RegExp(SECRET.split(" ").join("|"), "i"), files = fs.readdirSync(path.join(project, "design"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name));
   const leaks = [...files.filter((f) => leaked.test(f) || leaked.test(fs.readFileSync(f, "utf8"))), ...[...caps, ...results.map((c) => c.run)].flatMap((r) => (leaked.test(r.stdout + r.stderr) ? ["(printed)"] : []))];
   check(`a text the page masks is written and compared as its dots, and its words are in none of ${files.length} files (${leaks.slice(0, 5).join(", ")})`, leaks.length === 0 && files.some((f) => f.endsWith("masked@1280.json") && fs.readFileSync(f, "utf8").includes(DOTS)));
+  const cloned = results[right.indexOf("cloned")], kept = (cloned ? walk(cloned.root) : []).find((x) => x.text?.startsWith("Words that a marker"));
+  check(`the word a marker's padding keeps off a line has that room after it, at the end of the text (${JSON.stringify(kept?.runs?.slice(-1))})`, kept?.runs?.at(-1)?.text === "e\u2060" && kept.runs.at(-1)?.font?.letterSpacing?.value === 6);
   right.forEach((n, i) => { const c = results[i]; if (c) check(`${n}: written as captured, it passes (${told(c)})`, c.run.status === 0 && c.report?.verdict === "pass" && /^PASS /m.test(c.run.stdout)); });
   wrong.forEach(([what, , , , field, words], i) => {
     const c = results[right.length + i];
