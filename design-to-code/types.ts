@@ -701,10 +701,9 @@ export interface VerifySpec {
   lineHeight?: number;
   letterSpacing?: number;
   color?: string | null;
-  /** a text in several colours: `color` is its first part's, these words — the probe reads it where they are */
-  colorOf?: string;
-  /** …and a part of it is see-through: how many letters each part has, and its colour (null: no one colour, or none stated) */
-  runColors?: Array<[letters: number, color: string | null]>;
+  /** a text in several sizes, weights or colours: its parts in order, each compared at its own letters. (`fontSize`, `color`… are the first
+   *  part's: the probe reads them where that one's words are) */
+  runs?: TextLook[];
   /** a capture check: the text's characters by style, in order (one part when it has one), each compared where the page draws it */
   parts?: TextPart[];
   /** a captured text's spaces between its words (as measured: MeasuredStyles), and its first line's indent, px */
@@ -754,7 +753,7 @@ export interface VerifySpec {
   sizeHigh?: Record<string, number>;
   /** the font says how high a line is, and its box how high that is */
   lineAuto?: number;
-  /** its parts have several sizes, or one is a superscript or a subscript: `fontSize` is the first part's only */
+  /** its parts have several sizes, or one is a superscript or a subscript, which a font feature draws smaller */
   sizes?: true;
   /** `text` starts or ends with empty lines: the room the design leaves to the layer before it and after it, when its parent stacks them */
   gapAbove?: number; gapBelow?: number;
@@ -812,6 +811,11 @@ export interface VerifySpec {
   paintUnder?: string;
   /** `width` is the text's INK width (renderBox.w), compared with tolerance textInk */
   widthFrom?: "renderBox";
+  /** `width` is a box that hugs its words, in whole pixels and now and then one more than they need: how wide their ink is, which tells.
+   *  null: the export does not say (an effect or a stroke is in its render bounds) */
+  inkWidth?: number | null;
+  /** …that ink is a text decoration's, which runs from where the text starts to where it ends */
+  inkLined?: true;
   /** a fixed-width TEXT's box width (box.w) in a parent that hugs its width — the box sizes the parent, so the text's own
    *  (unpadded) element width is compared against it, field `width (text box)`, tolerance size */
   boxWidth?: number;
@@ -947,7 +951,8 @@ export interface Fades { in: string | null; by: Fader[];
   /** a text written straight into `in`'s element: its own opacity is that layer's */
   shared?: true }
 /** `path` names the element; `dt` its data-dt-node (or the page map's id) */
-export interface Fader { path: string; tag: string; opacity: number; dt?: string }
+/** `inner`: between a text's element and the one element that holds all its characters (styledParts has it too) */
+export interface Fader { path: string; tag: string; opacity: number; dt?: string; inner?: true }
 /** measured.wrappers: a layer of expectation.wrappers found on the page by its tag */
 export interface MeasuredWrapper { nodeId: string; path: string; tag: string; opacity: number; fades: Fades }
 export interface MeasuredStyles {
@@ -994,8 +999,11 @@ export interface MeasuredStyles {
   paintedBy?: PaintedBy | null;
   tag?: string | null;
   /** `ink`: the same for the glyphs' ink, by the first and last character's side bearings in the font drawn; `unwrapped`: the page
-   *  draws each line on one line, with the spaces it starts with (absent: it does not, or that is not known) */
+   *  draws each line on one line, with the spaces it starts with (absent: it does not, or that is not known). Neither width has the letter
+   *  spacing after the last letter, which a browser adds and Figma does not (a capture check's `w` has it) */
   textBox?: { x?: number | null; w?: number | null; ink?: { x: number; w: number }; unwrapped?: boolean;
+    /** the browser draws this text's letters whole pixels wide (a machine's font hinting): how wide it is with their own widths */
+    exact?: number;
     /** a capture check: px of padding, border and margin its inline elements have, which a text in Figma cannot */
     room?: number;
     /** a capture check: where its first line's box starts, frame-relative */
@@ -1019,7 +1027,7 @@ export interface MeasuredStyles {
   display?: string | null;
   /** a text's words that something else than white space keeps apart, or draws closer (probe-lines.ts) */
   wordGaps?: WordGap[];
-  /** the parts of a text, when it has more than one colour, size or weight (probe-lines.ts) */
+  /** the parts of a text, when it has more than one colour, size, weight or opacity, or the design has (probe-lines.ts) */
   styledParts?: StyledPart[];
   /** where a text's lines start, and the white space at its ends (probe-lines.ts) */
   textLines?: TextLines;
@@ -1037,11 +1045,14 @@ export interface MeasuredStyles {
 export type TextAlign = "left" | "center" | "right";
 /** two neighbouring words of a text, and how much further apart they are than the design's spaces between them, px */
 export interface WordGap { words: string; off: number }
-/** a part of a text in one style, without its white space; `color` null: no one colour */
-export interface StyledPart { text: string; color: string | null; size: number; weight: number }
+/** a part of a text in one style, without its white space; `color` null: no one colour; `opacity`: of all between its element and the
+ *  text's, which is not in the colour (absent: 1) */
+export interface StyledPart { text: string; color: string | null; size: number; weight: number; opacity?: number }
+/** A part of a design's text: its words, and what the export states of it (`color` null: no one colour). */
+export interface TextLook { text: string; size?: number; weight?: number; color?: string | null }
 /** What of a text cannot be seen although its element can: `shows`, the words that can; `parts`, the others, in order. "cut": its box, a clip path or
- *  the like leaves less than about half of them; "hidden": not drawn; "faded": `opacity`, that of all between them and the text's element, and `from`, how many letters are before them */
-export interface UnseenText { shows: string; parts: Array<{ text: string; why: "cut" | "hidden" | "faded"; opacity?: number; from?: number }> }
+ *  the like leaves less than about half of them; "hidden": not drawn; "faded": `opacity`, that of all between them and the text's element */
+export interface UnseenText { shows: string; parts: Array<{ text: string; why: "cut" | "hidden" | "faded"; opacity?: number }> }
 /** A text's lines on the page (probe-lines.ts). px; one entry a line (between line breaks), empty ones too. */
 export interface TextLines {
   /** the text as the page shows it, with the spaces and empty lines at its ends, a tab as a tab */

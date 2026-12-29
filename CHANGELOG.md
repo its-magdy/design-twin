@@ -189,7 +189,7 @@ list of merged PRs.
     with blocks and with `<br>`: a later line with a line height of its own, a paragraph spacing left out or added. Before, nothing said so. An emoji or
     letters of another font in a text whose line height is left to the font give no row; what cannot be known there is listed under `unverifiable`.
   - A part of a text in another colour, size or weight than the design gives all of it gets a row (`color of 'two'`). Before, only the
-    element's own were compared. Of more than five colours, sizes or weights, the last row is for all that are left and says how many. The later sizes of a text that has several in the design are listed as not compared.
+    element's own were compared. Of more than five colours, sizes or weights, the last row is for all that are left and says how many.
   - A gap between two words made by a padding, a margin or a flex `gap` that is not as wide as the design's spaces gets a low `text` row, also
     on a line that is not the widest. One about as wide as a space passes, also with no space in the markup.
   - The width of such a text is that of all its blocks, not of the first. A list gets no false `x` or `width` row for its markers.
@@ -198,6 +198,21 @@ list of merged PRs.
   - A CSS `word-spacing` on the page is a low `word-spacing` row, as Figma has none. On a line that is not the widest, nothing said so.
 
   Run `verify-screen --expect` again to get the new rows.
+- `verify-screen` no longer reports the size, width or colour of a text that is built right. These had a row:
+  - A text in several sizes whose element holds a later part's words itself (`font-size`, `line-height`, `letter-spacing`; #546).
+  - A text with a see-through colour that the page draws with `opacity`, or the other way round: on the text, on a part of it
+    or on what is around it.
+  - A text that hugs its words, where Figma's box is a pixel wider than they need (#551), and any text with a letter spacing
+    of more than about a pixel, which a browser adds after the last letter too.
+  - On Linux, a text in a web font (`width`, `x`): the probe starts Chromium so that letters have the font's own widths, not
+    whole pixels (#550). `capture-page` starts it so too.
+
+  The width of a text is now listed to check by eye, and is no difference, where the machine draws it with another font than
+  the page names, where only that machine's own whole-pixel letters make the difference, and where Figma's box may be the pixel
+  too wide and the export does not say how wide the letters are.
+
+  It also compares each part of a text in several sizes, weights or colours, where it looked at the first part only: a wrong
+  later part has a row, which can fail a screen that passed before. Run `verify-screen --expect` again to get these.
 - Cross-check no longer reports a border, fill or text nobody can see (#506). A control's border in a layer at opacity 0
   is no token pair (`token-pair-contrast`), nor is one whose paint is fully transparent or lies under an opaque one. The
   variables of what draws nothing no longer count as colours in another mode (`mixed-mode-bindings`): paints and layers at

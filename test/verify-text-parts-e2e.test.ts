@@ -1,0 +1,191 @@
+// End-to-end tests for how a text's size, width and colour are judged (#546, #550, #551): the BUILT verify-probe.js in a real chromium
+// between the real `verify-screen --expect` and `--compare`, on one invented screen. Each case is a design text and pages of it: built
+// right in the ordinary ways, which have no row, and built wrong in the same way, which have the rows named.
+//
+// The widths are as Figma 2026-12 makes them, checked on some 2900 texts of real exports against the same font files in Chromium: the ink
+// (`renderBox`) is the letters' own to within 0.3px, and a box that hugs them is that with its side bearings, WITHOUT the letter spacing
+// after the last letter, rounded up to a whole pixel (one text in a thousand has a pixel more: `one two three` here). No page sets
+// `text-rendering`: on Linux this suite fails when the browser is started so that it draws a web font's letters in whole pixels (#550).
+//
+// needs the repo's devDependency playwright (+ chromium). Locally an unavailable renderer prints SKIPPED; in CI (CI=true) that
+// is a failure.  Run with:  bun test/verify-text-parts-e2e.test.ts
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { runSync } from "../design-to-code/proc.ts";
+import { BEHAVIOUR_OFF_ENV } from "../design-to-code/verify-probe.ts";
+import { isJsonObject } from "../design-to-code/types.ts";
+import { readJsonOrNull } from "../bridge/src/read-json.ts";
+import { check, report } from "./assert.ts";
+import { runNode } from "./pool.ts";
+import { boxFont } from "./box-font.ts";
+
+const ROOT = path.join(import.meta.dirname, "..");
+/** (DT_TEST_SCRIPTS: another build's bundles, to see what these cases said there) */
+const SCRIPTS = process.env.DT_TEST_SCRIPTS ?? path.join(ROOT, "claude-plugin", "scripts");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dt-text-parts-e2e-"));
+
+/** Arial's own widths and ink ([advance, ink from, ink to], thousandths): not every machine has Arial, or one as wide */
+const GLYPHS: Readonly<Record<string, readonly [number, number, number]>> = {
+  a: [556, 36, 514], b: [556, 65, 515], c: [500, 39, 491], d: [556, 34, 484], e: [556, 37, 515], f: [278, 9, 313], g: [556, 32, 489], h: [556, 66, 488], i: [222, 66, 154], l: [222, 64, 152], m: [833, 66, 769],
+  n: [556, 66, 487], o: [556, 33, 519], p: [556, 66, 516], r: [333, 65, 347], s: [500, 31, 461], t: [278, 18, 271], u: [556, 64, 484], w: [722, 3, 714], y: [500, 6, 489], B: [667, 73, 628], T: [611, 21, 593], " ": [278, 0, 0],
+};
+const metrics = (ch: string): readonly [number, number, number] => GLYPHS[ch] ?? [600, 50, 550];
+
+// ---- the cases
+interface Part { t: string; size?: number; weight?: number; color?: string; spacing?: number }
+interface Case {
+  /** the design's parts (Arial 16/40 #111111 where they do not say) */
+  parts: Part[];
+  /** …its box: `room`, as wide as this; else it hugs, `wider` than the letters need when Figma made it so */
+  room?: number; fill?: true; wider?: number; align?: "center" | "right"; opacity?: number;
+  /** a layer around it: how see-through that is; `into`, it is painted and the page writes the text straight into its element */
+  group?: { opacity?: number; into?: true }; family?: string; more?: Record<string, unknown>;
+  /** the element's style, and its content on the pages: right ones, and wrong ones with the rows they have */
+  css?: string; right?: Page[]; wrong?: Array<[Page, ...string[]]>;
+  /** pages where a field cannot be judged, which are listed so */
+  byEye?: Array<[Page, ...string[]]>;
+}
+/** the content; with `css`, more of the element's style; `around`, the style of an element around it */
+type Page = string | { html: string; css?: string; around?: string };
+const span = (css: string, words: string): string => `<span style="${css}">${words}</span>`;
+const BIG = "font-size:32px", BOLD = "font-weight:700", RED = "color:#c00";
+const CASES: Record<string, Case> = {
+  // ---- size
+  oneSize: { parts: [{ t: "one two" }], right: ["one two", span("", "one") + " two", `<b style="font-weight:400">one two</b>`], wrong: [[span(BIG, "one two"), "font-size", "width"], [`one ${span("font-size:20px", "two")}`, "font-size of 'two'", "width"]] },
+  // #546: a later part's words sit in the element itself
+  twoSizes: { parts: [{ t: "Big ", size: 32 }, { t: "small" }],
+    right: [`${span(BIG, "Big ")}small`, span(BIG, "Big ") + span("", "small"), { html: `Big ${span("font-size:16px", "small")}`, css: BIG }, span(BIG, "Big") + " small".replace(" ", `${span(BIG, " ")}`), span(BIG, `Big ${span("font-size:16px", "small")}`)],
+    wrong: [[`${span("font-size:28px", "Big ")}small`, "font-size", "width"], ["Big small", "font-size", "width"], [{ html: "Big small", css: BIG }, "font-size of 'small'", "width"], [span(BIG, "Big ") + span("font-size:20px", "small"), "font-size of 'small'", "width"],
+      [`Big ${span(BIG, "small")}`, "font-size", "font-size of 'small'", "width"], [span(BIG, "Bi") + `g ${span("", "small")}`, "font-size of 'g'", "width"]] },
+  // …with a line height by the font's size, which the first part has and the element has not
+  lineByFont: { parts: [{ t: "Big ", size: 32 }, { t: "small" }], css: "line-height:1.25", right: [`${span(BIG, "Big ")}small`], wrong: [[{ html: `${span(BIG, "Big ")}small`, css: "line-height:1.6" }, "line-height"]] },
+  smallFirst: { parts: [{ t: "one " }, { t: "two", size: 32 }, { t: " three" }], right: [`one ${span(BIG, "two")} three`, { html: `${span("font-size:16px", "one ")}two${span("font-size:16px", " three")}`, css: BIG }],
+    wrong: [[`one two ${span("", "three")}`, "font-size of 'two'", "width"], [`one ${span(BIG, "two three")}`, "font-size of 'three'", "width"]] },
+  spacedFirst: { parts: [{ t: "one ", spacing: 3 }, { t: "two" }], right: [`${span("letter-spacing:3px", "one ")}two`], wrong: [[`${span("letter-spacing:1px", "one ")}two`, "letter-spacing", "width"]] },
+  // ---- weight
+  twoWeights: { parts: [{ t: "one ", weight: 700 }, { t: "two" }], right: [`<b>one </b>two`, `<b>one </b><span>two</span>`, { html: `one ${span("font-weight:400", "two")}`, css: BOLD }],
+    wrong: [["one two", "font-weight"], [{ html: "one two", css: BOLD }, "font-weight of 'two'"], ["one <b>two</b>", "font-weight", "font-weight of 'two'"], [`${span("font-weight:600", "one ")}two`, "font-weight"]] },
+  // ---- colour
+  oneColour: { parts: [{ t: "one two" }], right: ["one two"], wrong: [[{ html: "one two", css: RED }, "color"], [`one ${span(RED, "two")}`, "color of 'two'"]] },
+  twoColours: { parts: [{ t: "one ", color: "#cc0000" }, { t: "two" }], right: [`${span(RED, "one ")}two`, { html: `one ${span("color:#111", "two")}`, css: RED }], wrong: [["one two", "color"], [span(RED, "one two"), "color of 'two'"], [`${span(RED, "one ")}${span("color:#00c", "two")}`, "color of 'two'"]] },
+  // …a see-through one: in the colour, or by an `opacity` on the text, a part of it or what is around it
+  see: { parts: [{ t: "one two", color: "#11111199" }], right: [{ html: "one two", css: "color:#11111199" }, { html: "one two", css: "opacity:.6" }, span("opacity:.6", "one two"), span("opacity:.6", "one") + span("opacity:.6", " two"), { html: "one two", css: "color:rgba(17,17,17,.75);opacity:.8" }, { html: "one two", around: "opacity:.6" }],
+    wrong: [["one two", "color"], [{ html: "one two", css: "opacity:.3" }, "opacity"], [{ html: "one two", css: "color:#11111199;opacity:.6" }, "opacity"], [{ html: "one two", css: `${RED};opacity:.6` }, "color"], [`${span("opacity:.6", "one ")}two`, "color of 'two'"], [{ html: "one two", around: "opacity:.3" }, "color", "opacity (inherited)"]] },
+  seeLayer: { parts: [{ t: "one two" }], opacity: 0.6, right: [{ html: "one two", css: "opacity:.6" }, { html: "one two", css: "color:#11111199" }, span("opacity:.6", "one two"), { html: "one two", around: "opacity:.6" }],
+    wrong: [["one two", "opacity"], [{ html: "one two", css: "opacity:.4" }, "opacity"], [{ html: "one two", css: "color:#11111166" }, "opacity"], [{ html: `one ${span("opacity:.5", "two")}`, css: "opacity:.6" }, "opacity of 'two'"]] },
+  // the unfiled case: the first of several parts is see-through
+  seeFirst: { parts: [{ t: "one ", color: "#11111199" }, { t: "two" }], right: [`${span("color:#11111199", "one ")}two`, `${span("opacity:.6", "one ")}two`, `<em style="font-style:normal;opacity:.6">one </em><span>two</span>`, `${span("opacity:.8;color:rgba(17,17,17,.75)", "one ")}two`],
+    wrong: [["one two", "color"], [`${span("opacity:.3", "one ")}two`, "opacity"], [`${span(`opacity:.6;${RED}`, "one ")}two`, "color"], [span("opacity:.6", "one two"), "opacity of 'two'"], [{ html: "one two", css: "opacity:.6" }, "opacity of 'two'"], [`one ${span("opacity:.6", "two")}`, "color", "opacity of 'two'"]] },
+  seeLater: { parts: [{ t: "one " }, { t: "two", color: "#11111199" }], right: [`one ${span("color:#11111199", "two")}`, `one ${span("opacity:.6", "two")}`], wrong: [["one two", "color of 'two'"], [`one ${span("opacity:.3", "two")}`, "opacity of 'two'"], [`one ${span(`${RED};opacity:.6`, "two")}`, "color of 'two'"]] },
+  seeAll: { parts: [{ t: "one ", color: "#cc000099" }, { t: "two", color: "#11111199" }], right: [{ html: `${span(RED, "one ")}two`, css: "opacity:.6" }, { html: `${span(RED, "one ")}two`, around: "opacity:.6" }], wrong: [[`${span(RED, "one ")}two`, "color", "color of 'two'"], [{ html: `${span(RED, "one ")}two`, css: "opacity:.3" }, "opacity"]] },
+  seeBoth: { parts: [{ t: "one ", color: "#11111180" }, { t: "two" }], opacity: 0.5, right: [{ html: `${span("color:#11111180", "one ")}two`, css: "opacity:.5" }, { html: `${span("opacity:.5", "one ")}two`, css: "opacity:.5" }, `${span("opacity:.25", "one ")}${span("opacity:.5", "two")}`], wrong: [[`${span("opacity:.5", "one ")}two`, "opacity"], [{ html: "one two", css: "opacity:.5" }, "color"]] },
+  seeGroup: { parts: [{ t: "one two" }], group: { opacity: 0.6 }, right: [{ html: "one two", around: "opacity:.6" }, { html: "one two", css: "opacity:.6" }, { html: "one two", css: "color:#11111199" }, span("opacity:.6", "one two")], wrong: [["one two", "opacity (inherited)"], [{ html: "one two", css: "color:#11111133" }, "color", "opacity (inherited)"]] },
+  // …written straight into the element of the layer around it, whose own opacity would fade that too
+  seeInto: { parts: [{ t: "one two", color: "#11111199" }], group: { into: true }, right: [{ html: "one two", css: "color:#11111199" }, span("opacity:.6", "one two")], wrong: [["one two", "color"], [span("opacity:.3", "one two"), "opacity"]] },
+  // ---- width: a box that hugs its words
+  hug: { parts: [{ t: "two men" }], right: ["two men"], wrong: [[{ html: "two men", css: "word-spacing:-2.5px" }, "width", "word-spacing"], [{ html: "two men", css: "word-spacing:3px" }, "width", "word-spacing"]] },
+  // #551: a pixel more than the letters need, as Figma exports it
+  hugWider: { parts: [{ t: "one two three" }], wider: 1, right: ["one two three", span("", "one") + " two three", { html: "one two three", css: "white-space:pre" }], wrong: [[{ html: "one two three", css: "word-spacing:-.6px" }, "width", "word-spacing"], [{ html: "one two three", css: "word-spacing:1.4px" }, "width", "word-spacing"], [{ html: "one two three", css: "letter-spacing:-.15px" }, "width"]] },
+  hugWiderLines: { parts: [{ t: "ab\none two three\nab" }], wider: 1, css: "white-space:pre", right: ["ab\none two three\nab", "ab<br>one two three<br>ab"], wrong: [[{ html: "ab\none two three\nab", css: "word-spacing:-.6px" }, "width", "word-spacing"]] },
+  hugWiderParts: { parts: [{ t: "one ", weight: 700 }, { t: "two three" }], wider: 1, right: ["<b>one </b>two three"], wrong: [[{ html: "<b>one </b>two three", css: "word-spacing:-.6px" }, "width", "word-spacing"]] },
+  hugWiderLined: { parts: [{ t: "one two three" }], wider: 1, css: "text-decoration:underline", more: { decoration: "underline" }, right: ["one two three"], wrong: [[{ html: "one two three", css: "word-spacing:-.6px" }, "width", "word-spacing"]] },
+  // …with an effect, its ink is not its letters': a pixel less cannot be told from right, two can
+  hugWiderShadow: { parts: [{ t: "one two three" }], wider: 1, more: { effects: [{ type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 4 }, radius: 4 }] }, byEye: [["one two three", "width"]], wrong: [[{ html: "one two three", css: "word-spacing:-.6px" }, "width", "word-spacing"]] },
+  // …with letter spacing, which a browser puts after the last letter too
+  hugSpaced: { parts: [{ t: "two men", spacing: 3 }], css: "letter-spacing:3px", right: ["two men"], wrong: [[{ html: "two men", css: "letter-spacing:4px" }, "letter-spacing", "width"], [{ html: "two men", css: "letter-spacing:0" }, "letter-spacing", "width"]] },
+  hugTight: { parts: [{ t: "two men", size: 48, spacing: -1.92 }], css: "font-size:48px;letter-spacing:-.04em", right: ["two men"], wrong: [[{ html: "two men", css: "letter-spacing:-.02em" }, "letter-spacing", "width"]] },
+  // ---- …a box of a fixed width, or as wide as its parent: the ink is compared
+  fixed: { parts: [{ t: "two men" }], room: 200, css: "width:200px", right: ["two men", { html: "two men", css: "width:auto" }], wrong: [[{ html: "two men", css: "word-spacing:5px" }, "width", "word-spacing"]] },
+  fixedSpaced: { parts: [{ t: "two men", spacing: 5 }], room: 200, css: "width:200px;letter-spacing:5px", right: ["two men"], wrong: [[{ html: "two men", css: "letter-spacing:4px" }, "letter-spacing", "width"]] },
+  fixedTight: { parts: [{ t: "two men", size: 96, spacing: -4.8 }], room: 500, css: "font-size:96px;letter-spacing:-.05em", right: ["two men"], wrong: [[{ html: "two men", css: "letter-spacing:-.04em" }, "letter-spacing", "width"]] },
+  filled: { parts: [{ t: "two men" }], room: 200, fill: true, css: "width:100%", right: ["two men"], wrong: [[span(BIG, "two men"), "font-size", "width"]] },
+  middle: { parts: [{ t: "two men" }], room: 200, align: "center", css: "width:200px;text-align:center", right: ["two men"], wrong: [[{ html: "two men", css: "text-align:left" }, "x"]] },
+  // ---- the font: a long word of a web font (#550), and fonts that are not there
+  webFont: { parts: [{ t: "wwwwwwwwwwwwwww" }], right: ["wwwwwwwwwwwwwww"], wrong: [[{ html: "wwwwwwwwwwwwwww", css: "letter-spacing:.18px" }, "width"]] },
+  webFontFixed: { parts: [{ t: "wwwwwwwwwwwwwww" }], room: 300, align: "right", css: "width:300px;text-align:right", right: ["wwwwwwwwwwwwwww"], wrong: [[{ html: "wwwwwwwwwwwwwww", css: "padding-right:9px;box-sizing:border-box" }, "x"]] },
+  noFont: { parts: [{ t: "two men two men" }], family: "Not Here", css: "font-family:'Not Here',Arial", byEye: [[{ html: "two men two men", css: "font-size:16px" }, "font-family", "width"]], wrong: [[{ html: span("font-size:24px", "two men two men") }, "font-size"], [{ html: "two men two men", css: "position:relative;left:9px" }, "x"]] },
+  noFontMiddle: { parts: [{ t: "two men\ntwo" }], family: "Not Here", room: 200, align: "center", css: "font-family:'Not Here',Arial;width:200px;text-align:center", byEye: [["two men<br>two", "width", "x"]] },
+};
+/** the family of a design nobody has: its letters are half as wide again */
+const wide = (c: Case): number => (c.family ? 1.5 : 1);
+
+// ---- the design
+const FRAME = { x: 300, y: 100 }, H = 90, r2 = (v: number): number => Math.round(v * 100) / 100;
+interface Shown { name: string; c: Case; page: Page; kind: "right" | "wrong" | "byEye"; rows: string[] }
+const SHOWN: Shown[] = Object.entries(CASES).flatMap(([name, c]) => [...(c.right ?? []).map((page): Shown => ({ name, c, page, kind: "right", rows: [] })),
+  ...(["wrong", "byEye"] as const).flatMap((kind) => (c[kind] ?? []).map(([page, ...rows]): Shown => ({ name, c, page, kind, rows })))]);
+const idOf = (i: number): string => `80:${i + 2}`;
+const fontOf = (c: Case, p: Part): Record<string, unknown> => ({ family: c.family ?? "Arial", size: p.size ?? 16, weight: p.weight === 700 ? "Bold" : "Regular", weightValue: p.weight ?? 400, lineHeight: { value: 40, unit: "px" }, color: p.color ?? "#111111",
+  ...(p.spacing ? { letterSpacing: { value: p.spacing, unit: "px" } } : {}), align: c.align ?? "left", ...(c.more?.decoration ? { decoration: c.more.decoration } : {}) });
+const node = ({ c, name }: Shown, i: number): Record<string, unknown> => {
+  const letters = c.parts.flatMap((p) => Array.from(p.t, (ch) => ({ ch, size: (p.size ?? 16) * wide(c) / 1000, gap: p.spacing ?? 0 })));
+  const lines: Array<typeof letters> = [[]];
+  for (const l of letters) if (l.ch === "\n") lines.push([]); else lines.at(-1)?.push(l);
+  // where the ink of each line starts and ends, and how wide the line is without the spacing after its last letter
+  const drawn = lines.map((l) => {
+    const w = l.reduce((s, x) => s + metrics(x.ch)[0] * x.size + x.gap, 0) - (l.at(-1)?.gap ?? 0), [a, z] = [l[0], l.at(-1)];
+    const lined = c.more?.decoration !== undefined;
+    return { w, from: a && !lined ? metrics(a.ch)[1] * a.size : 0, to: z && !lined ? w - (metrics(z.ch)[0] - metrics(z.ch)[2]) * z.size : w };
+  });
+  const widest = Math.max(...drawn.map((d) => d.w)), w = c.room ?? Math.ceil(widest - 0.01) + (c.wider ?? 0), at = drawn.map((d) => (c.align === "right" ? w - d.w : c.align === "center" ? (w - d.w) / 2 : 0));
+  const left = Math.min(...drawn.map((d, k) => (at[k] ?? 0) + d.from)), right = Math.max(...drawn.map((d, k) => (at[k] ?? 0) + d.to)), { decoration: _d, ...more } = c.more ?? {}, colours = new Set(c.parts.map((p) => p.color ?? "#111111"));
+  return { type: "TEXT", id: idOf(i), name: `${name} ${i}`, text: c.parts.map((p) => p.t).join(""), font: fontOf(c, c.parts[0] ?? { t: "" }), ...(c.parts.length > 1 ? { runs: c.parts.map((p) => ({ text: p.t, font: fontOf(c, p) })) } : {}),
+    ...(colours.size === 1 ? { fills: [{ type: "solid", color: [...colours][0] }] } : {}), ...(c.opacity === undefined ? {} : { opacity: c.opacity }), autoResize: c.room === undefined ? "width_and_height" : "height", ...(c.fill ? { widthMode: "fill" } : {}),
+    box: { x: FRAME.x, y: FRAME.y + i * H, w, h: 40 * lines.length }, renderBox: { x: r2(FRAME.x + left - (more.effects ? 4 : 0)), y: FRAME.y + i * H, w: r2(right - left + (more.effects ? 8 : 0)), h: 40 * lines.length - 16 }, ...more };
+};
+/** …in the layer around it, when it has one */
+const layer = (s: Shown, i: number): Record<string, unknown> => {
+  const text = node(s, i), g = s.c.group;
+  return g ? { type: "FRAME", id: `81:${i + 2}`, name: `around ${i}`, ...(g.opacity === undefined ? {} : { opacity: g.opacity }), ...(g.into ? { fills: [{ type: "solid", color: "#eeeeee" }] } : {}), box: { x: FRAME.x, y: FRAME.y + i * H, w: 200, h: 40 }, children: [text] } : text;
+};
+const pageDir = path.join(tmp, "design", "export", "pages", "Marsh"), verifyDir = path.join(tmp, "design", "verify");
+for (const d of [pageDir, verifyDir]) fs.mkdirSync(d, { recursive: true });
+const screen = path.join(pageDir, "Marsh_Sign__80_1.json");
+fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-29T00:00:00Z", screen: "Marsh Sign", page: "Marsh", pageId: "9:0", nodeId: "80:1", sourceFile: "Marsh", nodes: [
+  { type: "FRAME", name: "Marsh Sign", id: "80:1", box: { ...FRAME, w: 600, h: SHOWN.length * H }, fills: [{ type: "solid", color: "#ffffff" }], children: SHOWN.map(layer) }] }));
+
+// ---- the page
+const FONT = boxFont("Arial", GLYPHS);
+const page = (): string => `<!doctype html><meta charset="utf-8"><style>@font-face{font-family:Arial;font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}
+body{margin:0}.t{margin:0;width:max-content;font:400 16px/40px Arial;color:#111}.at{position:absolute;left:0;width:200px}</style>
+<div data-dt-node="80:1" style="position:relative;width:600px;height:${SHOWN.length * H}px;background:#fff">${SHOWN.map(({ c, page: p }, i) => {
+  const b = typeof p === "string" ? { html: p } : p;
+  if (c.group?.into) return `<div class="t at" data-dt-node="81:${i + 2}" style="top:${i * H}px;width:200px;background:#eee;${b.css ?? ""}">${b.html}</div>`;
+  return `<div class="at" style="top:${i * H}px;${b.around ?? ""}"><div class="t" data-dt-node="${idOf(i)}" style="${c.css ?? ""};${b.css ?? ""}">${b.html}</div></div>`;
+}).join("")}</div>`;
+const server = http.createServer((req, res) => {
+  const font = (req.url ?? "").endsWith(".ttf");
+  res.writeHead(200, { "content-type": font ? "font/ttf" : "text/html; charset=utf-8" });
+  res.end(font ? FONT : page());
+});
+await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+const port = (server.address() as AddressInfo).port;
+const finish = (): void => { server.closeAllConnections(); server.close(); fs.rmSync(tmp, { recursive: true, force: true }); };
+
+console.log("the size, width and colour of texts — the built bundles in a real chromium:");
+const VS = path.join(SCRIPTS, "verify-screen.js"), ex = runSync(process.execPath, [VS, "--expect", screen, "--out", verifyDir], { cwd: tmp });
+if (ex.status !== 0) console.log(ex.stderr);
+const exp = path.join(verifyDir, "Marsh_Sign__80_1.expected.json");
+const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter(isJsonObject) : []);
+const run = await runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", exp, "--url", `http://127.0.0.1:${port}/`, "--out", verifyDir + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
+if (run.status === 3 && process.env.CI !== "true") { console.log("SKIPPED (the renderer is unavailable: verify-probe exited 3)"); finish(); process.exit(0); }
+if (run.status !== 0) console.log(run.stderr);
+runSync(process.execPath, [VS, "--compare", exp, exp.replace(".expected.", ".measured."), "--out", verifyDir], { cwd: tmp });
+const r = readJsonOrNull(exp.replace(".expected.", ".report."), isJsonObject), m = readJsonOrNull(exp.replace(".expected.", ".measured."), isJsonObject);
+check("the page was measured and compared", r !== null && m !== null);
+if (r !== null) {
+  const short = (field: unknown): string => String(field).replace(/^(width|x) \(.*\)$/, "$1");
+  const rowsOf = (key: string, id: string): string[] => list(r[key]).filter((d) => d.nodeId === id).map((d) => short(d.field)).sort();
+  for (const [i, s] of SHOWN.entries()) {
+    const id = idOf(i), rows = rowsOf("deltas", id), eye = rowsOf("unverifiable", id), unread = [...rowsOf("notMeasured", id), ...rowsOf("fieldsNotMeasured", id)], html = typeof s.page === "string" ? s.page : JSON.stringify(s.page);
+    const said = `(got ${[...rows, ...eye.map((x) => `by eye: ${x}`), ...unread.map((x) => `not read: ${x}`)].join(", ") || "none"}; ${html.replaceAll("\n", "\\n")})`;
+    if (s.kind === "right") check(`${s.name}: built right, no row ${said}`, rows.length + eye.length + unread.length === 0);
+    else if (s.kind === "wrong") check(`${s.name}: built wrong, ${s.rows.join(" and ")} ${said}`, JSON.stringify(rows) === JSON.stringify([...s.rows].sort()));
+    else check(`${s.name}: ${s.rows.join(" and ")} to check by eye ${said}`, rows.length === 0 && s.rows.every((x) => eye.includes(x) || (x === "font-family" && eye.length > 0)));
+  }
+}
+finish();
+report();

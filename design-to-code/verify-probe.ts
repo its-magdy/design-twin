@@ -97,6 +97,7 @@ import { exitFlushed, runCli } from "./proc.ts";
 import { openVerifySet, setFile } from "./verify-sets.ts";
 import { SCREEN_LOOK_CAP_MS, ScreenGate, settleMiss } from "./screen-gate.ts";
 import type { ScreenJudgement, ScreenMiss } from "./screen-gate.ts";
+import { ifDefined } from "../bridge/src/json-util.ts";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolveAxe, resolvePlaywright } from "./probe-browser.ts";
 
 // The project's Playwright, its launch and the init script live in probe-browser.ts (the page capture uses them too);
@@ -893,7 +894,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       spec.type === "TEXT" && typeof spec.text === "string" && spec.width !== undefined && !spec.widthFrom && /[^\S \r\n] *$/m.test(spec.text) ? { tailSpec: "box" } : {};
     const item = (spec: VerifySpec, m: Match): MeasureItem =>
       ({ nodeId: spec.nodeId, path: m.path, isText: spec.type === "TEXT", isPaint: isPaintSpec(spec), isPlaceholder: controlOf.has(spec.nodeId) ? controlOf.get(spec.nodeId)?.placeholder !== undefined : spec.placeholder === true, sharesWith: m.sharesWith ?? null,
-      ...(typeof spec.backgroundColor === "string" || spec.bare?.background ? { backgroundSpec: true } : {}), ...(spec.colorOf !== undefined ? { colourOf: spec.colorOf } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: spec.borderWidths } : {}), ...(spec.paintUnder !== undefined ? { layersSpec: true } : {}), ...(spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}),
+      ...(typeof spec.backgroundColor === "string" || spec.bare?.background ? { backgroundSpec: true } : {}), ...ifDefined("firstPart", spec.runs?.find((r) => r.text.trim() !== "")?.text), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: spec.borderWidths } : {}), ...(spec.paintUnder !== undefined ? { layersSpec: true } : {}), ...(spec.positionFrom === "renderBox" || spec.widthFrom || (typeof spec.inkWidth === "number" && !spec.inkLined) ? { inkSpec: true } : {}),
       ...(spec.type === "TEXT" && typeof spec.text === "string" ? { words: spec.text } : {}), ...(o.tags && spec.type !== "TEXT" && spec.type !== "INSTANCE" && m.textOf ? { element: true as const } : {}), ...(o.tags && spec.type === "TEXT" && m.matchedBy === "tag" && !controlOf.has(spec.nodeId) && (m.textOf || m.cand?.dt === spec.nodeId) ? (runOf.has(spec.nodeId) ? { element: true as const } : { whole: true as const }) : {}),
       ...indentOf(spec), ...tailOf(spec) });
     const frameOf = (spec: VerifySpec): ResolvedFrame | null | undefined => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
@@ -1103,7 +1104,7 @@ async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; pa
   const frames = new Map<Rect, Array<{ item: LinesItem; styles: MeasuredStyles }>>();
   for (const { spec, path: p, styles, frame } of items) {
     const words = spec.text ?? spec.placeholderText;
-    if (styles && words !== undefined) frames.set(frame, [...(frames.get(frame) ?? []), { item: { path: p, words, ...(spec.align !== undefined && styles.textBox ? { align: spec.align } : {}), ...(spec.lineIndents ? { indents: spec.lineIndents } : {}), ...(spec.placeholder === true ? { hint: true as const } : {}), ...(spec.lineRoom !== undefined ? { room: spec.lineRoom } : {}), ...(spec.wideUnknown ? { odd: true as const } : {}), ...(spec.truncates ? { cut: true as const } : {}), ...(spec.clipped ? { clipped: spec.clipped } : {}), ...(spec.lineHigh ? (spec.lineHigh.includes(null) ? { auto: true as const } : {}) : spec.lineHeight === undefined ? { auto: true as const } : {}) }, styles }]);
+    if (styles && words !== undefined) frames.set(frame, [...(frames.get(frame) ?? []), { item: { path: p, words, ...(spec.align !== undefined && styles.textBox ? { align: spec.align } : {}), ...(spec.lineIndents ? { indents: spec.lineIndents } : {}), ...(spec.placeholder === true ? { hint: true as const } : {}), ...(spec.lineRoom !== undefined ? { room: spec.lineRoom } : {}), ...(spec.wideUnknown ? { odd: true as const } : {}), ...(spec.truncates ? { cut: true as const } : {}), ...(spec.runs ? { runs: true as const } : {}), ...(spec.clipped ? { clipped: spec.clipped } : {}), ...(spec.lineHigh ? (spec.lineHigh.includes(null) ? { auto: true as const } : {}) : spec.lineHeight === undefined ? { auto: true as const } : {}) }, styles }]);
   }
   for (const [frame, list] of frames) {
     const read = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });

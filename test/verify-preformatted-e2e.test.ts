@@ -4,7 +4,7 @@
 // text that is shifted, or indented by another amount, has one. Every letter of the font is 12px wide at 20px, its ink 1px in.
 // No font of the machine draws any of it: each family here is a web font made below, with every character the cases use.
 // The `live…` cases, measured in Figma, have Arial's widths, which are no whole pixels: `text-rendering:geometricPrecision` has
-// Linux draw them as wide as the font says, as macOS and Windows do.
+// Linux draw them as wide as the font says, as macOS and Windows do, whatever the browser is started with (#550).
 //
 // needs the repo's devDependency playwright (+ chromium). Locally an unavailable renderer prints SKIPPED; in CI (CI=true) that
 // is a failure.  Run with:  bun test/verify-preformatted-e2e.test.ts
@@ -101,13 +101,13 @@ const CASES: Record<string, Case> = {
   // right to left: the spaces are on the right of the letters
   rtl: { text: "one", at: 164, left: 0, css: "white-space:pre;direction:rtl;width:248px", html: "    one", wrong: { html: "      one", rows: ["x 164→140"] } },
   // a width that is wrong
-  long: { text: "one", at: 48, left: 0, css: "white-space:pre", html: "    one", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["x 48→64", "width 36→48", "letter-spacing"] } },
+  long: { text: "one", at: 48, left: 0, css: "white-space:pre", html: "    one", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["x 48→64", "width 36→44", "letter-spacing"] } },
   // ---- white space a line ends with (#480): no part of the letters either
-  tail: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one   ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 34→48", "letter-spacing"] } },
+  tail: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one   ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 34→44", "letter-spacing"] } },
   // (a missing word: the text row, and then no width)
   tailNarrow: { text: "one two", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one two   ", wrong: { html: "one   ", rows: ["text"] } },
-  tailHug: { text: "one", at: 0, left: 0, css: "white-space:pre", html: "one   ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 36→48", "letter-spacing"] } },
-  tailPreWrap: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre-wrap", html: "one   ", wrong: { css: "white-space:pre-wrap;letter-spacing:-3px", rows: ["width 34→27", "letter-spacing"] } },
+  tailHug: { text: "one", at: 0, left: 0, css: "white-space:pre", html: "one   ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 36→44", "letter-spacing"] } },
+  tailPreWrap: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre-wrap", html: "one   ", wrong: { css: "white-space:pre-wrap;letter-spacing:-3px", rows: ["width 34→30", "letter-spacing"] } },
   tailBreakSpaces: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:break-spaces", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
   tailTab: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one\t", wrong: { left: 7, rows: ["x 0→7"] } },
   tailIcon: { text: "one", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: `one   ${SVG}`, wrong: { left: 7, rows: ["x 0→7"] } },
@@ -115,15 +115,15 @@ const CASES: Record<string, Case> = {
   tailBoth: { text: "one", at: 24, fixed: 300, left: 0, css: "white-space:pre", html: "  one   ", wrong: { html: "    one   ", rows: ["x 24→48"] } },
   // …the design's text has them too: Figma has them neither in its ink nor in a box that hugs it
   tailDesign: { text: "one   ", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one   ", wrong: { left: 7, rows: ["x 0→7"] } },
-  tailDesignHug: { text: "one   ", at: 0, left: 0, css: "white-space:pre", html: "one   ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 36→48", "letter-spacing"] } },
+  tailDesignHug: { text: "one   ", at: 0, left: 0, css: "white-space:pre", html: "one   ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 36→44", "letter-spacing"] } },
   tailDesignHugLines: { text: "one   \nabcd", at: 0, left: 0, css: "white-space:pre", html: "one   \nabcd", wrong: { left: 7, rows: ["x 0→7"] } },
   // …but for a no-break space and a tab, which are in the box that hugs it; the ink has neither
-  tailDesignNbsp: { text: "one\u00a0\u00a0", at: 0, left: 0, css: "white-space:pre", html: "one&nbsp;&nbsp;  ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 60→80", "letter-spacing"] } },
+  tailDesignNbsp: { text: "one\u00a0\u00a0", at: 0, left: 0, css: "white-space:pre", html: "one&nbsp;&nbsp;  ", wrong: { css: "white-space:pre;letter-spacing:4px", rows: ["width 60→76", "letter-spacing"] } },
   tailDesignTab: { text: "one\t", at: 0, left: 0, css: "white-space:pre;tab-size:1", html: "one\t", wrong: { left: 7, rows: ["x 0→7"] } },
   tailDesignNbspFixed: { text: "one\u00a0\u00a0", at: 0, fixed: 300, left: 0, css: "white-space:pre", html: "one&nbsp;&nbsp;", wrong: { left: 7, rows: ["x 0→7"] } },
   tailPageNbsp: { text: "one", at: 0, left: 0, css: "white-space:pre", html: "one&nbsp;&nbsp;", wrong: { left: 7, rows: ["x 0→7"] } },
   // …where the page wraps a line: the white space hangs there, one space too
-  tailWrapped: { text: "aaaa bbb cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb cccc", wrong: { css: "white-space:pre-wrap;width:100px;letter-spacing:-2px", rows: ["width 94→80", "letter-spacing"] } },
+  tailWrapped: { text: "aaaa bbb cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb cccc", wrong: { css: "white-space:pre-wrap;width:100px;letter-spacing:-2px", rows: ["width 94→82", "letter-spacing"] } },
   tailWrappedMore: { text: "aaaa bbb    cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 34 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "aaaa bbb    cccc", wrong: { left: 7, rows: ["x 0→7"] } },
   // …beside a line of a character without a width, which is no line to count
   tailWrappedBlank: { text: "\u200b\naaaa bbb cccc", at: 0, fixed: 100, more: { renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 54 } }, left: 0, css: "white-space:pre-wrap;width:100px", html: "&#x200b;\naaaa bbb cccc", wrong: { left: 7, rows: ["x 0→7"] } },
@@ -157,7 +157,7 @@ Object.assign(CASES, {
   firstLinePadded: { text: "  sun\nplanet", at: 0, left: 0, css: "", html: '<span style="padding-left:24px">sun</span><br>planet', wrong: { html: '<span style="padding-left:48px">sun</span><br>planet', rows: ["text", "width 70→84"] } },
   firstLineBlock: { text: "  sun\nplanet", at: 0, left: 0, css: "", html: '<span style="display:inline-block;margin-left:24px"> sun </span><br>planet', wrong: { html: '<span style="display:inline-block"> sun </span><br>planet', rows: ["text"] } },
   // …one row of words in several sizes, raised and lowered, is one row
-  sizes: { text: "$49 oz", at: 0, more: { runs: [["$", 10], ["49", 30], [" oz", 10]].map(([text, size]) => ({ text, font: { family: FAMILY, size, lineHeight: { value: 40, unit: "px" } } })), box: { x: FRAME.x, y: 0, w: 57, h: 40 }, font: { family: FAMILY, size: 10, weightValue: 400, lineHeight: { value: 40, unit: "px" }, color: "#112233", align: "left" } }, left: 0, css: "font-size:10px;line-height:40px", html: '<span style="vertical-align:16px">$</span><span style="font-size:30px">49</span><sup> oz</sup>', wrong: { html: '<span style="vertical-align:16px">$</span><span style="font-size:30px">49</span><br>oz', rows: ["text", "width 57→42"] } },
+  sizes: { text: "$49 oz", at: 0, more: { runs: [["$", 10], ["49", 30], [" oz", 10]].map(([text, size]) => ({ text, font: { family: FAMILY, size, lineHeight: { value: 40, unit: "px" } } })), box: { x: FRAME.x, y: 0, w: 60, h: 40 }, font: { family: FAMILY, size: 10, weightValue: 400, lineHeight: { value: 40, unit: "px" }, color: "#112233", align: "left" } }, left: 0, css: "font-size:10px;line-height:40px", html: '<span style="vertical-align:16px">$</span><span style="font-size:30px">49</span><sup style="font-size:10px"> oz</sup>', wrong: { html: '<span style="vertical-align:16px">$</span><span style="font-size:30px">49</span><br>oz', rows: ["text", "width 60→42"] } },
   secondLinePadded: { text: "sun\n  planet", at: 0, left: 0, css: "", html: 'sun<br><span style="margin-left:24px">planet</span>', wrong: { html: "sun<br>planet", rows: ["text", "width 96→72"] } },
   firstLineIndent: { text: "  sun\nplanet", at: 0, left: 0, css: "text-indent:24px", html: "sun<br>planet", wrong: { css: "text-indent:0", rows: ["text"] } },
   indentWrong: { text: "sun\nplanet", at: 0, left: 0, css: "", html: "sun<br>planet", wrong: { css: "text-indent:24px", rows: ["lines"] } },
@@ -214,8 +214,8 @@ Object.assign(CASES, {
   tabular: { text: "  su\nabc", at: 0, more: { box: { x: FRAME.x, y: 0, w: 96, h: 80 }, renderBox: { x: FRAME.x + 2, y: 0, w: 92, h: 68 }, font: { family: FAMILY, size: 40, weightValue: 400, lineHeight: { value: 40, unit: "px" }, color: "#112233", align: "left" } }, left: 0, css: "font-size:40px;line-height:40px;font-variant-numeric:tabular-nums", html: '<span style="padding-left:48px">su</span><br>abc', wrong: { html: '<span style="padding-left:24px">su</span><br>abc', rows: ["text", "width 92→72"] } },
   tabularLarge: { text: "  one", at: 0, more: { box: { x: FRAME.x, y: 0, w: 300, h: 100 }, renderBox: { x: FRAME.x + 125, y: 0, w: 170, h: 70 }, font: { family: FAMILY, size: 100, weightValue: 400, lineHeight: { value: 100, unit: "px" }, color: "#112233", align: "left" } }, left: 0, css: "white-space:pre;font-size:100px;line-height:100px;font-variant-numeric:tabular-nums", html: "  one", wrong: { left: 10, rows: ["x 125→130"] } },
   noKerning: { text: "  sun\nplanet", at: 0, left: 0, css: "font-kerning:none", html: '<span style="padding-left:24px">sun</span><br>planet', wrong: { html: '<span style="padding-left:6px">sun</span><br>planet', rows: ["text"] } },
-  largeLine: { text: "  su\nplanet", at: 0, more: { box: { x: FRAME.x, y: 0, w: 96, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 54 }, runs: [{ text: "  su\n", font: { family: FAMILY, size: 40, lineHeight: { value: 40, unit: "px" } } }, { text: "planet", font: { family: FAMILY, size: 20 } }] }, left: 0, css: "", html: '<span style="font-size:40px;line-height:40px;padding-left:48px">su</span><br>planet', wrong: { html: '<span style="font-size:40px;line-height:40px;padding-left:24px">su</span><br>planet', rows: ["text", "width 94→72"] } },
-  smallSpaces: { text: "  su\nplanet", at: 0, more: { box: { x: FRAME.x, y: 0, w: 72, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 70, h: 54 }, runs: [{ text: "  ", font: { family: FAMILY, size: 20 } }, { text: "su\n", font: { family: FAMILY, size: 40, lineHeight: { value: 40, unit: "px" } } }, { text: "planet", font: { family: FAMILY, size: 20 } }] }, left: 0, css: "", html: '<span style="font-size:40px;line-height:40px;padding-left:24px">su</span><br>planet', wrong: { html: '<span style="font-size:40px;line-height:40px;padding-left:48px">su</span><br>planet', rows: ["text", "width 70→96"] } },
+  largeLine: { text: "  su\nplanet", at: 0, more: { font: { ...LINE, size: 40, lineHeight: { value: 40, unit: "px" } }, box: { x: FRAME.x, y: 0, w: 96, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 94, h: 54 }, runs: [{ text: "  su\n", font: { family: FAMILY, size: 40, lineHeight: { value: 40, unit: "px" } } }, { text: "planet", font: { family: FAMILY, size: 20, lineHeight: { value: 20, unit: "px" } } }] }, left: 0, css: "", html: '<span style="font-size:40px;line-height:40px;padding-left:48px">su</span><br>planet', wrong: { html: '<span style="font-size:40px;line-height:40px;padding-left:24px">su</span><br>planet', rows: ["text", "width 94→72"] } },
+  smallSpaces: { text: "  su\nplanet", at: 0, more: { box: { x: FRAME.x, y: 0, w: 72, h: 60 }, renderBox: { x: FRAME.x + 1, y: 0, w: 70, h: 54 }, runs: [{ text: "  ", font: { family: FAMILY, size: 20 } }, { text: "su\n", font: { family: FAMILY, size: 40, lineHeight: { value: 40, unit: "px" } } }, { text: "planet", font: { family: FAMILY, size: 20, lineHeight: { value: 20, unit: "px" } } }] }, left: 0, css: "", html: '<span style="font-size:40px;line-height:40px;padding-left:24px">su</span><br>planet', wrong: { html: '<span style="font-size:40px;line-height:40px;padding-left:48px">su</span><br>planet', rows: ["text", "width 70→96"] } },
   // ---- the room of the spaces of any line made with a padding, where the lines are centred, right-aligned or end with one
   rightPadded: { text: "abcd\n   abcdefg", at: 0, align: "right", left: 0, css: "text-align:right", html: 'abcd<br><span style="padding-left:36px">abcdefg</span>', wrong: { html: "abcd<br>abcdefg", rows: ["x 37→0"] } },
   centrePadded: { text: "abcd\n   abcdefg", at: 0, align: "center", left: 0, css: "text-align:center", html: 'abcd<br><span style="padding-left:36px">abcdefg</span>', wrong: { html: 'abcd<br><span style="padding-left:12px">abcdefg</span>', rows: ["text", "x 37→12"] } },
@@ -483,6 +483,8 @@ const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ?
 const OTHER_WORDS = ["tailNarrow", "zeroWidth", "partOut", "blocks", "blocksReversed", "blocksPlaced", "blocksNested", "blocksMissing", "blocksWord", "blocksListRow", "blocksPrice", "blocksTurned", "unseenHelper"];
 // (81: the frames that clip a text, which have no element here)
 interface Judged { byEye: string[]; rows: Map<string, string[]>; unread: string[]; textBox: Map<string, unknown> }
+/** (Linux has these letters some hundredths of a pixel off the font's widths) */
+const tenth = (v: unknown): string => String(typeof v === "number" ? Math.round(v * 10) / 10 : v);
 const judge = async (v: string): Promise<Judged | number> => {
   const dir = path.join(verifyDir, v), exp = path.join(dir, path.basename(expected));
   fs.mkdirSync(dir, { recursive: true });
@@ -496,7 +498,7 @@ const judge = async (v: string): Promise<Judged | number> => {
     // (`nbsp`: only the kind of a space; `lines`: where one of its lines starts)
     const field = d.field === "text (invisible character)" ? "nbsp" : d.field === "line starts" ? "lines" : String(d.field).replace(/ \(.*/, ""), id = String(d.nodeId);
     if ((id === idOf("stroked") && field.startsWith("border"))) continue;
-    rows.set(id, [...(rows.get(id) ?? []), !names[Number(id.slice(3)) - 2]?.startsWith("live") && (field === "x" || field === "width") ? `${field} ${String(d.expected)}→${String(d.actual)}` : field]);
+    rows.set(id, [...(rows.get(id) ?? []), !names[Number(id.slice(3)) - 2]?.startsWith("live") && (field === "x" || field === "width") ? `${field} ${tenth(d.expected)}→${tenth(d.actual)}` : field]);
   }
   return { byEye: list(r?.unverifiable).map((n) => `${String(n.nodeId)} ${String(n.field)}`), rows, unread: r === null ? ["no report"] : [...list(r.notMeasured), ...list(r.fieldsNotMeasured).filter((n) => !String(n.field).startsWith("border"))].filter((n) => !OTHER_WORDS.map(idOf).includes(String(n.nodeId)) && !String(n.nodeId).startsWith("81:")).map((n) => `${String(n.nodeId)} ${String(n.field ?? "")}`),
     textBox: new Map(list(m?.nodes).map((n) => [String(n.nodeId), isJsonObject(n.styles) ? n.styles.textBox : undefined])) };

@@ -20,6 +20,7 @@ export interface LinesItem { path: string; words: string; /** absent: where its 
   /** how wide the design's box is that it wraps in */
   room?: number;
   /** its wide spaces were not measured in Figma (types.ts VerifySpec.wideUnknown) */ odd?: true;
+  /** the design has it in several styles: its parts are said also when the page has one style for all */ runs?: true;
   /** the design cuts it off itself, so words cut off on the page are no difference */ cut?: true;
   /** a layer around it cuts it off: those that do not show there either are none (types.ts VerifySpec.clipped) */ clipped?: NonNullable<VerifySpec["clipped"]>;
   /** px each line of `words` is indented by its paragraph's own setting */ indents?: readonly number[] }
@@ -726,7 +727,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
       const b = bits[i] as Bit, fade = looks.get(b.by)?.fade;
       let j = i + 1;
       while (j < bits.length && bits[j]?.why === b.why && (b.why !== "faded" || looks.get((bits[j] as Bit).by)?.fade === fade)) j++;
-      if (b.why) parts.push({ text: join(bits.slice(i, j)), why: b.why, ...(b.why === "faded" && fade !== undefined ? { opacity: fade, from: said(bits.slice(0, i)).length } : {}) });
+      if (b.why) parts.push({ text: join(bits.slice(i, j)), why: b.why, ...(b.why === "faded" && fade !== undefined ? { opacity: fade } : {}) });
       i = j;
     }
     return { shows: join(shows), parts };
@@ -741,8 +742,9 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     const [r = 0, g = 0, b = 0, a = 255] = Array.from(pen.getImageData(0, 0, 1, 1).data);
     return `rgba(${r}, ${g}, ${b}, ${Math.round((a / 255) * 1000) / 1000})`;
   };
-  /** the parts of a text drawn in other colours, sizes or weights, when it has more than one of them */
-  const styledOf = (chars: readonly Shown[]): StyledPart[] | undefined => {
+  /** the parts of a text drawn in other colours, sizes or weights, or faded by something between them and its element, when it has more than
+   *  one of them, or the design has */
+  const styledOf = (el: PageElement, chars: readonly Shown[], always: boolean): StyledPart[] | undefined => {
     const looks = new Map<PageElement, Omit<StyledPart, "text">>(), out: StyledPart[] = [], seen = new Set<string>();
     for (const c of chars) {
       if (!isLetter(c)) continue;
@@ -751,14 +753,16 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
         const s = getComputedStyle(c.by), get = (k: string): string => s.getPropertyValue(k).trim();
         // (a letter that is a hole for its background, or is filled by another property, has no one colour to read here)
         const plain = !/text/.test(get("-webkit-background-clip") + get("background-clip")) && [get("color"), "", "currentcolor"].includes(get("-webkit-text-fill-color"));
-        look = { color: plain ? rgba(get("color")) : null, size: parseFloat(get("font-size")) || 0, weight: parseFloat(get("font-weight")) || 400 };
+        let fade = 1;
+        for (let e: PageElement | null = c.by; e && e !== el; e = dt.parent(e)) if (css(e, "display") !== "contents") fade *= Number(css(e, "opacity") || 1);
+        look = { color: plain ? rgba(get("color")) : null, size: parseFloat(get("font-size")) || 0, weight: parseFloat(get("font-weight")) || 400, ...(fade < 1 ? { opacity: Math.round(fade * 1000) / 1000 } : {}) };
         looks.set(c.by, look);
       }
       const last = out[out.length - 1];
-      if (last && last.color === look.color && last.size === look.size && last.weight === look.weight) last.text += c.ch; else out.push({ text: c.ch, ...look });
+      if (last && last.color === look.color && last.size === look.size && last.weight === look.weight && last.opacity === look.opacity) last.text += c.ch; else out.push({ text: c.ch, ...look });
       seen.add(JSON.stringify(look));
     }
-    return seen.size > 1 ? out : undefined;
+    return seen.size > 1 || always || out.some((p) => p.opacity !== undefined) ? out : undefined;
   };
   return input.items.map((item): LinesRead => {
     const el = dt.find(item.path);
@@ -767,7 +771,7 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     // the characters, when the letters are the design's and not too many
     const all = dt.controlText(el) !== null || lines?.unread || inBlocks === "turned" ? null : inBlocks ? inBlocks.chars : wordsFrom(el, flat(item.words))?.all, chars = !all || all.length > LONGEST ? null : inBlocks ? all : collapsed(all);
     const gaps = !chars || !/^(horizontal-tb)?$/.test(css(el, "writing-mode")) ? [] : apartOf(chars, item.words).filter((g) => g.want.length === g.have.length && !near(g)).toSorted((a, b) => Math.abs(b.off) - Math.abs(a.off)).slice(0, 5).map((g): WordGap => ({ words: g.text, off: r2(g.off) }));
-    const styled = chars ? styledOf(chars) : undefined, unseen = unseenOf(el, item);
+    const styled = chars ? styledOf(el, chars, item.runs === true) : undefined, unseen = unseenOf(el, item);
     // (marked as dt.shownText marks it)
     const text = inBlocks === null || inBlocks === "turned" || lines?.unread ? undefined : dt.showSpaces(inBlocks.chars.map((c) => (c.ch === OBJECT ? "" : c.ch === "\n" ? "\uFDD0" : c.ch === "\t" ? "\uFDD2" : c.ch === " " ? "\uFDD1" : c.ch)).join(""), getComputedStyle(el));
     return { lines, ...(text !== undefined ? { text } : {}), ...(gaps.length ? { gaps } : {}), ...(styled ? { styled } : {}), ...(unseen ? { unseen } : {}), ...(wordSpacing ? { wordSpacing } : {}) };

@@ -153,6 +153,8 @@ export interface PageCanvasContext {
   /** Chromium's own, in px (probe-control.ts) */
   letterSpacing?: string;
   wordSpacing?: string;
+  /** Chromium's too: "geometricPrecision" measures letters at their own widths, whatever the machine's hinting makes of them */
+  textRendering?: string;
   measureText(text: string): { width: number; actualBoundingBoxLeft?: number; actualBoundingBoxRight?: number; actualBoundingBoxAscent?: number; fontBoundingBoxAscent?: number; fontBoundingBoxDescent?: number };
   clearRect(x: number, y: number, w: number, h: number): void;
   fillRect(x: number, y: number, w: number, h: number): void;

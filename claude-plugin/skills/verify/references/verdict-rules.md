@@ -142,7 +142,17 @@ transparent, keeps the usual severity (high; medium for a border colour).
 
 ## Text width
 
-Hug text (auto width) is compared box to box, tolerance 1px. Fixed- or fill-width text is compared by ink: the
+Hug text (auto width) is compared box to box, tolerance 1px. Figma's box is whole pixels wide, and now and then one more than the
+words need, so a page whose letters' ink is as wide as the design's (within 0.5px) is right too. Where the export does not say how wide
+the ink is (an effect or a stroke is in its render bounds), or the measured file does not, a text up to 2px narrower than the box is `unverifiable`.
+A browser adds the letter spacing after the last letter too and Figma does not, so it is left out of the measured width.
+
+Two things make a width, and the `x` of a centred or right-aligned text, `unverifiable` where they differ: a text that is not drawn with
+the font the CSS names first (the machine lacks it, or the web font was still loading), and letters the browser draws whole pixels wide
+because of the machine's font hinting (Linux; the probe starts Chromium without it, which a Chrome of its own, `--browser-path`, and
+system fonts can ignore) when that explains the difference. A difference it does not explain has its row.
+
+Fixed- or fill-width text is compared by ink: the
 built text's width (`textBox`, a `Range` over its characters) against the design's rendered text width
 (`renderBox.w`), tolerance 3px, labelled `width (text ink)` — the Figma box of a fixed-width text is listed under
 `notComparable`, except where that box sizes its parent: a fixed-width text in a parent that hugs its width (truncated or not) carries
@@ -198,12 +208,15 @@ its alignment:
   with an emoji or letters of another font. Where the page sets one, the design's place is known only from a box that hugs the text and has no such
   letters; else `text (line height)` is `unverifiable`.
 - A part of the text in another colour, size or weight than the design gives all of it has a row that names the part (`color of 'two'`:
-  high; `font-size of …`, `font-weight of …`: medium). Where the design has several, only the first part is compared, and the others are listed as not comparable.
+  high; `font-size of …`, `font-weight of …`: medium). Where the design itself has several parts, each one's size, weight and colour is compared at that part's
+  letters, whichever element holds them; what is wrong from the first letter on is the text's own row (`font-size`, high). A hand-written probe reads
+  no letters (`styledParts`): then only the first part's size and colour are compared, and the others are `unverifiable` (`font sizes`, `font weights`, `text colours`).
   Of more than five colours (or sizes, or weights) that differ, the first four have a row each and the fifth row is for all the others (`color of 20 more parts`).
 - Words of the text that are in the page but cannot be seen have a high `text` row that quotes them: cut off (`overflow: hidden` on a box of no or too little
   height or width, a `clip-path`, a visually hidden class), not drawn (`visibility`, `opacity: 0`, `display: none`, no size) or transparent. Part of a text that something
-  inside it fades has a medium `opacity of 'two'` row; where the design has several colours in the text, `opacity (parts)` is `unverifiable`. But a part
-  whose colour is see-through in the design may have that colour with an `opacity` as low; another opacity has the row.
+  inside it fades has a medium `opacity of 'two'` row.
+- See-through text is right however the page makes it so: in the colour, or by an `opacity` on the text, on a part of it or on what is around it, as long as
+  each letter has the design's colour and is as faint as it is there with the layer's own opacity. Twice as faint, or not at all, has a `color` or an `opacity` row.
   Not told: what a box around the text's own element cuts off, what lies over it. A text with its own truncation in the design (an ellipsis, a number of
   lines) may be cut off anywhere. One that runs past the edge of a frame that clips its content may be cut off where that frame does it: words the
   design shows still have the row. Where the text is in that frame is not always known (a grid, a wrapping list): one larger than the frame may then be cut off anywhere.

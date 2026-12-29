@@ -17,7 +17,7 @@ import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import { normColor, normWeight, normFamily, lineHeightPx, fontWeightOf, FIELDS } from "../design-to-code/verify-shared.ts";
 import { audit } from "../design-to-code/audit.ts";
 import type { ExpectInput } from "../design-to-code/verify-expect.ts";
-import type { FontSpec, MeasuredNode, MeasuredStyles, Paint, ScreenExport, VerifyMeasured } from "../design-to-code/types.ts";
+import type { FontDrawn, FontSpec, MeasuredNode, MeasuredStyles, Paint, ScreenExport, VerifyMeasured } from "../design-to-code/types.ts";
 import { codeOfFiles, malformed, must, readFixture, screenExport } from "./fixtures.ts";
 import { isJsonObject } from "../design-to-code/types.ts";
 import type { NodeInput } from "./fixtures.ts";
@@ -117,8 +117,8 @@ console.log("verify-screen — the spec as data:");
   ok("[expect] with no weightValue the applied wght axis is the weight (650), not the 'Regular' name", at("4:3").fontWeight === 650);
   ok("[expect] with neither, the style name decides — 'Semibold Italic' is 600", at("4:4").fontWeight === 600);
   ok("[expect] a weightValue outside CSS's 1–1000 is not a weight — the style name decides (Bold → 700)", at("4:5").fontWeight === 700);
-  ok("[expect] mixed runs of different weights state no single node weight: no fontWeight, a font-weight notComparable row",
-    !("fontWeight" in at("4:6")) && exp.notComparable.some((g) => g.nodeId === "4:6" && g.field === "font-weight" && /700.*400/.test(g.why)));
+  ok("[expect] mixed runs of different weights state no single node weight: no fontWeight, and each run's own",
+    !("fontWeight" in at("4:6")) && JSON.stringify(at("4:6").runs?.map((r) => r.weight)) === "[700,400]" && !exp.notComparable.some((g) => g.nodeId === "4:6" && g.field === "font-weight"));
   ok("[expect] mixed runs that share one weight keep it (700)", at("4:7").fontWeight === 700 && !exp.notComparable.some((g) => g.nodeId === "4:7"));
 }
 {
@@ -568,9 +568,16 @@ console.log("verify-screen — text:");
     ok(`[parts] a faded part has a row, and is left to check by eye beside designed colours (got ${faint(false)}, ${faint(true)})`, faint(false) === "medium opacity of 'two'" && faint(true) === "not checked opacity (parts)");
     // …unless the design's colour of that part is see-through, and the page's is the same colour
     const through = (opacity: number, colour: string): string => { const r = compare(buildExpectation([doc([{ ...textNode("6:7", "Faint", "one two", f12), fills: [{ type: "solid", color: "#112233" }], runs: [{ text: "one ", font: { ...f12, color: "#112233" } }, { text: "two", font: { ...f12, color: "#11223366" } }] }])]),
-      measured([{ nodeId: "6:7", styles: { text: "one two", color: "rgb(17, 34, 51)", opacity: 1, styledParts: [{ text: "one", color: "rgb(17, 34, 51)", size: 12, weight: 400 }, { text: "two", color: colour, size: 12, weight: 400 }], unseen: { shows: "one two", parts: [{ text: "two", why: "faded", opacity, from: 3 }] } } }])); return [...r.deltas.filter((d) => /^opacity/.test(d.field)).map((d) => `${String(d.expected)}→${String(d.actual)}`), ...r.unverifiable.filter((u) => /^opacity/.test(u.field)).map((u) => `not checked ${u.field}`)].join(); };
-    for (const [what, opacity, colour, want] of [["as faint", 0.4, "rgb(17, 34, 51)", ""], ["fainter", 0.2, "rgb(17, 34, 51)", "0.4→0.2"], ["faint twice", 0.4, "rgba(17, 34, 51, 0.4)", "0.4→0.16"], ["in another colour", 0.2, "rgb(200, 34, 51)", "not checked opacity (parts)"]] as const)
+      measured([{ nodeId: "6:7", styles: { text: "one two", color: "rgb(17, 34, 51)", opacity: 1, styledParts: [{ text: "one", color: "rgb(17, 34, 51)", size: 12, weight: 400 }, { text: "two", color: colour, size: 12, weight: 400, opacity }], unseen: { shows: "one two", parts: [{ text: "two", why: "faded", opacity }] } } }])); return [...r.deltas.filter((d) => /^(opacity|color)/.test(d.field)).map((d) => `${String(d.expected)}→${String(d.actual)}`), ...r.unverifiable.filter((u) => /^opacity/.test(u.field)).map((u) => `not checked ${u.field}`)].join(); };
+    for (const [what, opacity, colour, want] of [["as faint", 0.4, "rgb(17, 34, 51)", ""], ["fainter", 0.2, "rgb(17, 34, 51)", "0.4→0.2"], ["faint twice", 0.4, "rgba(17, 34, 51, 0.4)", "0.4→0.16"], ["in another colour", 0.2, "rgb(200, 34, 51)", "#11223366→#c8223333"]] as const)
       ok(`[parts] a part of a see-through colour made with an opacity, ${what}: ${want || "none"} (got ${through(opacity, colour)})`, through(opacity, colour) === want);
+    // a machine whose font hinting makes letters whole pixels wide (`exact`: with their own widths): only what that explains is left to check by eye
+    const hinted = (box: Record<string, unknown>, fontDrawn?: FontDrawn): string => { const r = compare(buildExpectation([doc([{ ...textNode("6:7", "Hinted", "one two", { ...f12, family: "Inter" }), autoResize: "width_and_height", box: { x: 0, y: 0, w: 100, h: 20 }, renderBox: { x: 1, y: 4, w: 98.4, h: 9 } }])]),
+      measured([{ nodeId: "6:7", styles: { text: "one two", textBox: box, fontFamily: "Inter", ...(fontDrawn ? { fontDrawn } : {}) } }])); return [...r.deltas.filter((d) => /^(width|x)\b/.test(d.field)).map((d) => `${d.field} ${String(d.actual)}`), ...r.unverifiable.filter((u) => /^(width|x)\b/.test(u.field)).map((u) => `not checked ${u.field}`)].join(); };
+    for (const [what, got, want] of [["whole-pixel letters", hinted({ x: 0, w: 105, ink: { x: 1, w: 104 }, exact: 99.6 }), "not checked width"], ["…wrong all the same", hinted({ x: 0, w: 112, ink: { x: 1, w: 111 }, exact: 106 }), "width 112"], ["…that hide it", hinted({ x: 0, w: 100, ink: { x: 1, w: 99 }, exact: 95 }), ""],
+      ["a pixel short, the ink the same", hinted({ x: 0, w: 98.9, ink: { x: 1, w: 98.2 } }), ""], ["…and not the same", hinted({ x: 0, w: 98.9, ink: { x: 1, w: 97.8 } }), "width 98.9"], ["…and not measured", hinted({ x: 0, w: 98.9 }), "not checked width"], ["three pixels short", hinted({ x: 0, w: 97 }), "width 97"],
+      ["a font still loading", hinted({ x: 0, w: 120 }, { family: "Times", why: "loading" }), "not checked width"], ["one that failed", hinted({ x: 0, w: 120 }, { family: "Times", why: "failed" }), "width 120"]] as const)
+      ok(`[width] ${what}: ${want || "none"} (got ${got || "none"})`, got === want);
     // …and words hidden at rest in a text the design draws hovered are not said to be missing; one that hides them there is wrong
     const inHover = (hover: MeasuredStyles | null): number => compare(buildExpectation([doc([{ type: "FRAME", id: "6:8", name: "Row", props: { State: "Hover" }, box: { x: 0, y: 0, w: 90, h: 20 }, children: [textNode("6:9", "Tip", "one two", f12)] }])]),
       measured([{ nodeId: "6:9", styles: { text: "one two", unseen: { shows: "one", parts: [{ text: "two", why: "hidden" }] } }, ...(hover ? { states: { hover: { styles: hover } } } : {}) }])).deltas.filter((d) => d.nodeId === "6:9" && d.field === "text").length;
