@@ -155,6 +155,59 @@ list of merged PRs.
 - Cross-check no longer lists a token pair for a text that draws nothing: one of only spaces, a fully transparent one, or
   one in a layer at opacity 0 (`token-pair-contrast`, `derived-mode-contrast`). The audit already left these out. Text
   that shows, however faint, keeps its pair, and so does text that a variable hides only in the mode drawn.
+- `verify-screen` reads the white space at the ends of a text, and of its lines, as it is drawn:
+  - A text that ends or starts with a no-break space no longer gets a low `text (invisible character)` row when the page has the
+    same one (#517). Nor does one with a no-break space between its words. The no-break and wide spaces a page has at the ends
+    of a text no longer count as part of its letters, so they give no false `x` or `width` row.
+  - A page that indents only the first line of a text gets a row (#524), by spaces (low `text`) or by a `text-indent` or a padding
+    (medium, a new field `line starts`). So does a line of a centred or right-aligned text that spaces after it move, and a text
+    of several lines with another `text-align`.
+  - Spaces of a centred or right-aligned text are judged by what they do in Figma: those a line starts with, those before a line break, and no-break and wide ones where a
+    row wraps all take room; plain ones where a row wraps, or at the end of the whole text, do not. A page without them gets a row, and one that has them no false `x` or `width` row.
+  - Em spaces with no room at the end of a row start the next row in Figma. A page where they do not gets a `line starts` row.
+  - What was not measured in Figma is listed under `unverifiable`, with the reason, where only that decides: how wide it draws other wide spaces, or any in another font than Arial,
+    spaces at the ends of Arabic lines, and no-break or wide spaces that do not fit in their row.
+  - Words that are in the page but that nobody can see get a high `text` row that quotes them: a later block or line that is cut off, clipped,
+    visually hidden, transparent or not drawn. One that something inside the text fades gets a medium `opacity of 'two'` row.
+    Words that a frame around the text cuts off in the design too get none, and a part with a see-through colour in the design may be made with an `opacity`.
+  - A text that hugs its words, with a line of only spaces that is the widest, no longer gets false `width` and `x` rows on the right page.
+  - A text that starts or ends with an em space or a thin space, wraps after em spaces or has a line of nothing else no longer gets false `x` and `width` rows on the right page.
+    A page without the space before a word gets one `x` row, with where the letters should start.
+  - List items are compared with the list spacing, not the paragraph spacing, and an item further in than the others gets a medium
+    `line starts` row.
+  - A page that makes the room of the design's spaces another way, with a padding, a margin or a `text-indent`, gets no false `text` row, and
+    a paragraph with its own indent in Figma no false `x` row. A tab the page keeps is no difference where it is as wide as a space, as in Figma; else it is listed under `unverifiable`.
+  - A centred or right-aligned text whose later line starts with spaces, built with a padding, gets no false `x` and `width` rows.
+  - A line that wraps is judged row by row: the spaces before it are in its first row, those after it in its last. A page whose spaces
+    fill a row of their own, or leave other room so that a right-aligned line wraps at other words, gets a low `text` row.
+  - An empty line at the start or the end of a text that the page leaves out, or adds, is a low `text` row. Before, nothing said so.
+    A padding or a margin as high makes up for it.
+  - A text with line breaks that the page builds with blocks (`<p>`, `<div>`, list items) no longer gets a false `text` row. A block drawn
+    below another is a line break like a `<br>`, and an empty line or a paragraph spacing can be a margin, a `gap` or an empty block as high.
+    Blocks side by side and a break or block too many get a row. What is not read, such as a turned text in blocks, is listed under `unverifiable`.
+  - A line that is higher or lower than the design's line height, empty lines and paragraph or list spacing put it gets a low `text` row,
+    with blocks and with `<br>`: a later line with a line height of its own, a paragraph spacing left out or added. Before, nothing said so. An emoji or
+    letters of another font in a text whose line height is left to the font give no row; what cannot be known there is listed under `unverifiable`.
+  - A part of a text in another colour, size or weight than the design gives all of it gets a row (`color of 'two'`). Before, only the
+    element's own were compared. Of more than five colours, sizes or weights, the last row is for all that are left and says how many. The later sizes of a text that has several in the design are listed as not compared.
+  - A gap between two words made by a padding, a margin or a flex `gap` that is not as wide as the design's spaces gets a low `text` row, also
+    on a line that is not the widest. One about as wide as a space passes, also with no space in the markup.
+  - The width of such a text is that of all its blocks, not of the first. A list gets no false `x` or `width` row for its markers.
+  - A text of more than 50,000 characters is not read line by line, and is listed under `unverifiable`.
+  - A character without a width (U+200B, a soft hyphen) on one side only is a low row. It was a high one, a change of the copy.
+  - A CSS `word-spacing` on the page is a low `word-spacing` row, as Figma has none. On a line that is not the widest, nothing said so.
+
+  Run `verify-screen --expect` again to get the new rows.
+- Cross-check no longer reports a border, fill or text nobody can see (#506). A control's border in a layer at opacity 0
+  is no token pair (`token-pair-contrast`), nor is one whose paint is fully transparent or lies under an opaque one. The
+  variables of what draws nothing no longer count as colours in another mode (`mixed-mode-bindings`): paints and layers at
+  opacity 0, borders without a width, texts of only spaces. What shows, however faint, is reported as before, and what a
+  variable hides only in the mode drawn still counts there. A border with several bound paints, which was never judged, now
+  goes by the one on top, and a gradient of fully transparent colours no longer hides a pair, here or in the audit.
+  Nor does the screen use a variable that only such paint binds: a value that differs from the design system's is a warning to confirm
+  there, not a `token-name-collision` blocker, as on a hidden layer, unless the design system's value would make the paint show. It is
+  not listed as missing (`token-absent-from-design-system`, `unresolvable-token`), and a text nobody can see adds no font or text style.
+  For a fill or a border that is switched off in Figma, make an export from 0.3.1 again: it still names the variable.
 - Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
   size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
   0.1 seconds.

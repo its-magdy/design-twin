@@ -78,6 +78,8 @@ hover = hover/hovered. Focus and loading are still worth asking about even when 
   A text with one variable in several sizes is judged there at its strictest part too. A text that draws nothing (only
   spaces, fully transparent, or in a layer at opacity 0) is no pair; `derived-mode-contrast` still judges it when a
   variable is what hides it, as it may show in a mode nobody drew.
+  A control's border is judged the same way: none that is fully transparent, without a width, under an opaque paint, or in a
+  layer at opacity 0. `mixed-mode-bindings` does not count what draws nothing either, unless a variable hides it in this mode only.
   Contrast ignores blend modes, text shadows, and overlapping siblings inside auto layout. White text in a component whose background is an instance-level override may be
   mis-composited — check the screenshot.
 - **Touch targets** use the visual `box`; a 24px icon inside a padded 44pt row is fine if the row is the

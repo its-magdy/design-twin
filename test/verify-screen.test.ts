@@ -289,8 +289,7 @@ console.log("verify-screen — text:");
       return rows.length === 1 && d !== undefined && d.expected === "Save\\u00a0changes now" && d.actual === "Save changes now";
     })());
   const noteOf = (id: string): string => must(rep.deltas.find((x) => x.nodeId === id && /invisible/.test(x.field))?.note, `${id} invisible-character note`);
-  ok("[text] a designed NBSP the build carries too stays a low row and says to decide deliberately",
-    rep.deltas.some((x) => x.nodeId === "2:6" && /invisible/.test(x.field) && x.severity === "low") && /decide deliberately/.test(noteOf("2:6")) && !/ordinary space/.test(noteOf("2:6")));
+  ok("[text] a designed NBSP the build carries at the same place is no difference: no row (#517)", !rep.deltas.some((x) => x.nodeId === "2:6" && /^text/.test(x.field)));
   ok("[text] a designed NBSP the build spells as a plain space stays a low row and says the ordinary space is fine unless it was meant to keep the words on one line",
     rep.deltas.some((x) => x.nodeId === "2:4" && /invisible/.test(x.field) && x.severity === "low") && /ordinary space/.test(noteOf("2:4")) && /one line/.test(noteOf("2:4")) && !/decide deliberately/.test(noteOf("2:4")));
   ok("[placeholder] the specs under test carry placeholderText", exp.nodes.filter((s) => s.placeholderText !== undefined).length === 2);
@@ -446,6 +445,167 @@ console.log("verify-screen — text:");
     }
     ok(`[text] indented lines — a wide space (U+3000) is no indentation: a row (got ${JSON.stringify(wide.map((d) => [d.severity, d.note]))})`, wide.length === 1);
     ok("[text] indented lines — another word in them stays HIGH", word.length === 1 && word[0]?.severity === "high");
+  }
+  {
+    // where each line starts, as the built-in probe reads it (textLines): the white space at a line's start by its place, a tab or a
+    // wide space as unknown, a move without a character by a row of its own. [what, the design's text and more, the page's lines, the rows]
+    type Lines = NonNullable<MeasuredStyles["textLines"]>;
+    const f12 = { ...f, lineHeight: { value: 20, unit: "px" as const } };
+    const go = (text: string, more: Partial<NodeInput>, lines: Lines, styles: MeasuredStyles = {}): string => {
+      const node: NodeInput = { ...textNode("6:1", "Lines", text, { ...f12, ...more.font }), autoResize: "height", box: { x: 10, y: 10, w: 300, h: 40 }, renderBox: { x: 11, y: 12, w: 70, h: 34 }, ...{ ...more, font: { ...f12, ...more.font } } };
+      const exp = buildExpectation([{ ...doc([]), doc: screenExport([{ type: "FRAME", id: "1:1", name: "Checkout", box: { x: 0, y: 0, w: 600, h: 600 }, children: [node] }], { exportedAt: "2026-09-22T00:00:00Z", screen: "Checkout" }) }]);
+      const r = compare(exp, measured([{ nodeId: "6:1", styles: { text: lines.shown.trim().replace(/\t/g, "        "), textBox: { x: 10, w: 72, ink: { x: 11, w: 70 } }, textLines: { space: 5, x: 10, ...lines }, ...styles } }]));
+      return [...r.deltas.filter((d) => d.nodeId === "6:1" && /^(text|line starts)/.test(d.field)).map((d) => `${d.severity} ${d.field}`), ...r.unverifiable.filter((u) => u.nodeId === "6:1" && /^(line starts|x \(first|text \(empty)/.test(u.field)).map((u) => `not checked ${u.field}`)].join(", ") || "none";
+    };
+    const at = (shown: string, xs: Array<number | null>, lead: number[] = xs.map(() => 0), tail: number[] = xs.map(() => 0), more: Partial<Lines> = {}): Lines => ({ shown, at: xs, lead, tail, ...more });
+    const centre: Partial<NodeInput> = { font: { align: "center" } }, arial: Partial<NodeInput> = { font: { align: "center", family: "Arial" } };
+    const cases: Array<[string, string, Partial<NodeInput>, Lines, string]> = [
+      ["the same", "one\ntwo", {}, at("one\ntwo", [0, 0]), "none"],
+      ["the first further in by spaces (#524)", "one\ntwo", {}, at("  one\ntwo", [10, 0], [10, 0]), "low text"],
+      ["…by the design's too", "  one\ntwo", {}, at("  one\ntwo", [10, 0], [10, 0]), "none"],
+      ["…in the design by spaces, on the page by a padding", "  one\ntwo", {}, at("one\ntwo", [10, 0]), "none"],
+      ["…by another amount", "  one\ntwo", {}, at("one\ntwo", [20, 0]), "low text"],
+      ["…on the page by a style alone", "one\ntwo", {}, at("one\ntwo", [20, 0]), "medium line starts"],
+      ["…also beside another gap in the words", "one  six\ntwo", {}, at("one six\ntwo", [20, 0]), "medium line starts, low text"],
+      ["a pixel off is a rounding", "one\ntwo", {}, at("one\ntwo", [1, 0]), "none"],
+      ["the design's tab, on the page a padding", "\tone\ntwo", {}, at("one\ntwo", [28, 0]), "not checked line starts"],
+      ["…lost", "\tone\ntwo", {}, at("one\ntwo", [0, 0]), "low text"],
+      ["…before every line, whose x says the rest", "\tone\n\ttwo", {}, at("one\ntwo", [0, 0]), "none"],
+      ["a row that goes on, further in", "one two", {}, at("one two", [0], [0], [0], { wraps: 12 }), "medium line starts"],
+      ["…and level", "one two", {}, at("one two", [0], [0], [0], { wraps: 0 }), "none"],
+      ["a paragraph's indent the page has not", "one two", { font: { paragraphIndent: 24 } }, at("one two", [0], [0], [0], { wraps: 0 }), "medium line starts"],
+      ["…not after a soft break", "one\u2028two", { font: { paragraphIndent: 24 } }, at("one\ntwo", [24, 0]), "none"],
+      ["…but after a line break", "one\ntwo", { font: { paragraphIndent: 24 } }, at("one\ntwo", [24, 0]), "medium line starts"],
+      ["centred lines", "one\ntwelve", centre, at("one\ntwelve", [0, 0]), "none"],
+      ["…one of them not", "one\ntwelve", centre, at("one\ntwelve", [0, 12]), "medium line starts"],
+      ["…moved by spaces after it", "one\ntwelve", centre, at("one  \ntwelve", [0, 5], [0, 0], [10, 0]), "low text"],
+      ["…the design's own spaces before a line break, which move it", "one  \ntwelve", centre, at("one  \ntwelve", [0, 5], [0, 0], [10, 0]), "none"],
+      ["…and the page has none", "one  \ntwelve", centre, at("one\ntwelve", [0, 0]), "low text"],
+      ["…those at the end of the whole text move nothing", "one\ntwelve  ", centre, at("one\ntwelve", [0, 0]), "none"],
+      ["…and the page's move it", "one\ntwelve  ", centre, at("one\ntwelve  ", [5, 0], [0, 0], [0, 10]), "medium line starts"],
+      ["…not the end when an empty line follows", "one\ntwelve  \n", { ...centre, autoResize: "truncate" }, at("one\ntwelve", [0, 0]), "low text"],
+      ["…and is off otherwise", "one\ntwelve  \n", { ...centre, autoResize: "truncate" }, at("one\ntwelve", [20, 0]), "low text"],
+      ["spaces a centred line starts with, as many on the page", "one\n  twelve", centre, at("one\n  twelve", [0, 5], [0, 10]), "none"],
+      ["…none", "one\n  twelve", centre, at("one\ntwelve", [0, 0]), "low text"],
+      ["…and off otherwise", "one\n  twelve", centre, at("one\ntwelve", [0, 20]), "low text"],
+      ["an em space where a centred line wraps, which moves the row", "one\u2003twelve", arial, at("one\u2003twelve", [0], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 16 }] }), "none"],
+      ["…or not", "one\u2003twelve", arial, at("one\u2003twelve", [0], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 16 }] }), "medium line starts"],
+      ["…in the middle of it", "one two\u2003twelve", arial, at("one two\u2003twelve", [8], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, at: 0, lead: 0, tail: 16 }] }), "none"],
+      ["…at the start of the next row", "one \u2003twelve", arial, at("one \u2003twelve", [0], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, last: true, lead: 16, tail: 0 }] }), "none"],
+      ["…in a font it was not measured in", "one\u2003twelve", centre, at("one\u2003twelve", [0], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 16 }] }), "not checked line starts"],
+      ["…whose page has no room for it", "one\u2003twelve", centre, at("one\u2003twelve", [0], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 16 }] }), "medium line starts"],
+      ["no-break spaces with no room in a row, where Figma was not measured, on this row", "one\u00a0 twelve", arial, at("one\u00a0 twelve", [0], [0], [0], { last: [8], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 0, or: [0, 16] }, { line: 0, last: true, lead: 30, tail: 0, or: [0, 0] }] }), "not checked line starts"],
+      ["…and wrong on either", "one\u00a0 twelve", arial, at("one\u00a0 twelve", [40], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, lead: 0, tail: 0, or: [0, 16] }, { line: 0, last: true, lead: 20, tail: 0, or: [0, 0] }] }), "medium line starts"],
+      ["a row the page ends at a wide space where Figma ends none", "one\u2003twelve", {}, at("one\u2003twelve", [0], [0], [0], { last: [0], lastWidth: [30], soft: [{ line: 0, last: true, lead: 0, tail: 0, elsewhere: true }] }), "low text"],
+      ["spaces before a line break of a centred Arabic text, which nobody measured", "\u0627\u0628  \ntwelve", centre, at("\u0627\u0628  \ntwelve", [5, 0], [0, 0], [0, 0], { rtl: true, tail: [10, 0] }), "not checked line starts"],
+      ["…lost", "\u0627\u0628  \ntwelve", centre, at("\u0627\u0628\ntwelve", [0, 0], [0, 0], [0, 0], { rtl: true }), "not checked line starts"],
+      ["…off either way", "\u0627\u0628  \ntwelve", centre, at("\u0627\u0628\ntwelve", [30, 0], [0, 0], [0, 0], { rtl: true }), "low text"],
+      ["…without such spaces", "\u0627\u0628\ntwelve", centre, at("\u0627\u0628\ntwelve", [0, 0], [0, 0], [0, 0], { rtl: true }), "none"],
+      ["plain spaces after a no-break one at the end of the text, which alone counts", "one\ntwelve\u00a0  ", centre, at("one\ntwelve\u00a0", [2.5, 0], [0, 0], [0, 5]), "none"],
+      ["…a line with no room for them all, moved by those that fit", "one\ntwelve  ab  \nx", { ...centre, box: { x: 10, y: 10, w: 80, h: 60 } }, at("one\ntwelve  ab  \nx", [2, 0, 2], [0, 0, 0], [0, 10, 0], { reach: [[20, null, 1], [76, null, 2], [5, null, 1]] }), "none"],
+      ["…by none", "one\ntwelve  ab  \nx", { ...centre, box: { x: 10, y: 10, w: 90, h: 60 } }, at("one\ntwelve  ab  \nx", [0, 0, 0], [0, 0, 0], [0, 10, 0], { reach: [[20, null, 1], [84, null, 2], [5, null, 1]] }), "not checked line starts"],
+      ["an em space as wide as the page's font has it, on the page a padding", "\u2003one\ntwo", { font: { family: "Arial" } }, at("one\ntwo", [12, 0], [0, 0], [0, 0], { design: [[12, 0], [0, 0]], wide: [0, 0] }), "none"],
+      ["…by another amount", "\u2003one\ntwo", { font: { family: "Arial" } }, at("one\ntwo", [24, 0], [0, 0], [0, 0], { design: [[12, 0], [0, 0]], wide: [0, 0] }), "low text"],
+      ["a tab as wide as a space", "\tone\ntwo", {}, at("\tone\ntwo", [5, 0], [5, 0], [0, 0], { design: [[5, 0], [0, 0]] }), "none"],
+      ["…the same tab, wider: said not to be known", "\tone\ntwo", {}, at("\tone\ntwo", [35, 0], [35, 0], [0, 0], { design: [[5, 0], [0, 0]] }), "not checked line starts"],
+      ["…its no-break spaces lost", "one\u00a0\u00a0\ntwelve", centre, at("one\ntwelve", [0, 0]), "low text, low text (invisible character)"],
+      ["a list's items start as far in as each other", "one\ntwo", { list: "unordered", indent: 1 }, at("one\ntwo", [0, 0]), "none"],
+      ["…one of them not", "one\ntwo", { list: "unordered", indent: 1 }, at("one\ntwo", [0, 12]), "medium line starts"],
+      ["an empty line before it", "\none", {}, { shown: "one", top: 10 }, "low text"],
+      ["…which a padding makes up for", "\none", {}, { shown: "one", top: 30 }, "none"],
+      ["…where the export does not say how high", "\none", { box: { w: 300, h: 40 } }, { shown: "\none", top: 30 }, "none"],
+      ["one after it", "one\n", {}, { shown: "one" }, "low text"],
+      ["…that changes no box", "one\n", { autoResize: "truncate" }, { shown: "one" }, "none"],
+      ["one after it the design has not", "one", {}, { shown: "one\n" }, "low text"],
+      ["a tab in the words", "one\ttwo", {}, { shown: "one\ttwo" }, "none"],
+      ["…that collapsed", "one\ttwo", {}, { shown: "one two" }, "low text"],
+      ["a character without a width", "one\u200b", {}, { shown: "one" }, "low text"],
+      ["…the same on both sides", "one\u200b", {}, { shown: "one\u200b" }, "none"],
+      ["no-break spaces at its end (#517)", "one\u00a0\u00a0", {}, { shown: "one\u00a0\u00a0" }, "none"],
+      ["…fewer", "one\u00a0\u00a0", {}, { shown: "one\u00a0" }, "low text (invisible character)"],
+      ["…none", "one\u00a0\u00a0", {}, { shown: "one" }, "low text (invisible character)"],
+    ];
+    // two paragraphs, only the second with an indent of its own, after a line of characters that are two UTF-16 units each
+    const signs = "\u{1f600}".repeat(4), indented = (own: number): Partial<NodeInput> => ({ runs: [{ text: `${signs}\n`, font: f12 }, { text: "sun\nmoon", font: f12, paragraphIndent: own }] });
+    const fixed = (h: number, valign: "center" | "bottom"): Partial<NodeInput> => ({ autoResize: "truncate", box: { x: 10, y: 10, w: 300, h }, renderBox: { x: 11, y: 12, w: 70, h: 14 }, font: { valign } });
+    cases.push(
+      ["an indent of later paragraphs, after emoji", `${signs}\nsun\nmoon`, indented(24), at(`${signs}\nsun\nmoon`, [0, 24, 24]), "none"],
+      ["…one of them lost", `${signs}\nsun\nmoon`, indented(24), at(`${signs}\nsun\nmoon`, [0, 24, 0]), "medium line starts"],
+      ["a space as wide as in the line's own font", "  one\ntwo", {}, at("one\ntwo", [20, 0], [0, 0], [0, 0], { spaces: [10, 5], tailSpaces: [10, 5] }), "none"],
+      ["…and the page as if it were the text's", "  one\ntwo", {}, at("one\ntwo", [10, 0], [0, 0], [0, 0], { spaces: [10, 5], tailSpaces: [10, 5] }), "low text"],
+      ["an empty line before words in the middle of a box", "\none", fixed(60, "center"), { shown: "one", top: 40 }, "none"],
+      ["…and the page's are higher", "\none", fixed(60, "center"), { shown: "one", top: 30 }, "low text"],
+      ["…at the bottom of it", "\none", fixed(60, "bottom"), { shown: "one", top: 50 }, "none"],
+      ["one after them raises them there", "one\n", fixed(60, "center"), { shown: "one", top: 20 }, "none"],
+      ["…and not on the page", "one\n", fixed(60, "center"), { shown: "one", top: 30 }, "low text"],
+      ["an empty line whose height the export does not say, made with a padding", "\none", { font: { lineHeight: { value: 0, unit: "auto" } }, box: { w: 300, h: 40 } }, { shown: "one", top: 30, above: { inner: 20, margin: 0, gap: null }, below: { margin: 0, gap: null } }, "not checked text (empty lines)"],
+      ["…and not made at all", "\none", { font: { lineHeight: { value: 0, unit: "auto" } }, box: { w: 300, h: 40 } }, { shown: "one", top: 10, above: { inner: 0, margin: 0, gap: null }, below: { margin: 0, gap: null } }, "low text"],
+      ["an empty line on the page only, before right-aligned lines that are not where the design has them", "   one\n two", { font: { align: "right" }, renderBox: { x: 40, y: 12, w: 40, h: 34 } }, at("\none\n two", [null, 0, 0], [0, 0, 5]), "low text"],
+      ["blocks with an empty line's room between them, whose height the export does not say", "one\n\ntwo", { font: { lineHeight: { value: 0, unit: "auto" } } }, at("one\ntwo", [0, 0], [0, 0], [0, 0], { blocks: [1], steps: [{ line: 1, step: 48, natural: 24, high: 24 }] }), "none"],
+      ["…with less", "one\n\ntwo", { font: { lineHeight: { value: 0, unit: "auto" } } }, at("one\ntwo", [0, 0], [0, 0], [0, 0], { blocks: [1], steps: [{ line: 1, step: 34, natural: 24, high: 24 }] }), "low text"],
+      ["blocks as far apart as the first paragraph's own spacing", "one\ntwo", { runs: [{ text: "one\n", font: f12, paragraphSpacing: 9 }, { text: "two", font: f12 }] }, at("one\ntwo", [0, 0], [0, 0], [0, 0], { blocks: [1], steps: [{ line: 1, step: 29 }] }), "none"],
+      ["…with no room", "one\ntwo", { runs: [{ text: "one\n", font: f12, paragraphSpacing: 9 }, { text: "two", font: f12 }] }, at("one\ntwo", [0, 0], [0, 0], [0, 0], { blocks: [1], steps: [{ line: 1, step: 20 }] }), "low text"],
+      ["a later line's indent, after blocks an empty line apart", "one\n\n  two", {}, at("one\ntwo", [0, 10], [0, 0], [0, 0], { blocks: [1], steps: [{ line: 1, step: 40 }] }), "none"],
+      ["list items in blocks", "one\ntwo", { list: "unordered", font: { listSpacing: 6 } }, { shown: "one\ntwo", blocks: [1], steps: [{ line: 1, step: 26 }] }, "none"],
+      ["spaces after the words, on a row of their own", "one  ", {}, { shown: "one  ", tailBelow: [0] }, "low text"],
+    );
+    for (const [what, text, more, lines, want] of cases) { const got = go(text, more, lines); ok(`[lines] ${what}: ${want} (got ${got})`, got === want); }
+    // a row for the white space names the end of the line it is at
+    const noteFor = (text: string, lines: Lines): string => compare(buildExpectation([doc([{ ...textNode("6:5", "Note", text, { ...f12, align: "center" }), autoResize: "height", box: { x: 10, y: 10, w: 300, h: 40 }, renderBox: { x: 11, y: 12, w: 70, h: 34 } }])]),
+      measured([{ nodeId: "6:5", styles: { text: lines.shown.trim(), textBox: { x: 10, w: 72 }, textLines: { space: 5, x: 10, ...lines } } }])).deltas.find((d) => d.field === "text")?.note ?? "";
+    const ended = noteFor("one  \ntwelve", at("one\ntwelve", [0, 0])), started = noteFor("one\n  twelve", at("one\ntwelve", [0, 20]));
+    ok(`[lines] spaces lost at a line's end are said to be there (${ended.slice(-120)})`, /spaces a line ends with/.test(ended) && !/starts with/.test(ended));
+    ok("[lines] …and at its start", /spaces a line starts with/.test(started) && !/ends with/.test(started));
+    // many parts in as many colours: 5 rows at most, the last for all the rest, the gravest first
+    const parts = (n: number, extra: Array<{ text: string; color: string; size: number; weight: number }> = []): Array<{ field: string; severity: string; actual: unknown }> => compare(buildExpectation([doc([{ ...textNode("6:6", "Parts", "a".repeat(n + 1), f12), fills: [{ type: "solid", color: "#112233" }] }])]),
+      measured([{ nodeId: "6:6", styles: { text: "a".repeat(n + 1), color: "#111111", styledParts: [...extra, { text: "a", color: "#111111", size: 14, weight: 400 }, ...Array.from({ length: n }, (_, i) => ({ text: `a${i}`, color: `rgb(${200 - i * 5}, ${i * 5}, 90)`, size: 14, weight: 400 }))] } }])).deltas.filter((d) => d.field.startsWith("color of")).map((d) => ({ field: d.field, severity: d.severity, actual: d.actual }));
+    ok("[parts] five colours have a row each", parts(5).length === 5 && !parts(5).some((r) => /more parts/.test(r.field)));
+    const many = parts(24);
+    ok(`[parts] 24 have five, the last for the 20 left (${JSON.stringify(many.at(-1))})`, many.length === 5 && many.at(-1)?.field === "color of 20 more parts" && many.at(-1)?.severity === "high" && /and 15 more$/.test(String(many.at(-1)?.actual)));
+    // a part the page fades, in a design with a colour for each part, which can be as see-through
+    const faint = (runs: boolean): string => { const r = compare(buildExpectation([doc([{ ...textNode("6:7", "Faint", "one two", f12), fills: [{ type: "solid", color: "#112233" }], ...(runs ? { runs: [{ text: "one ", font: { ...f12, color: "#112233" } }, { text: "two", font: { ...f12, color: "#11223366" } }] } : {}) }])]),
+      measured([{ nodeId: "6:7", styles: { text: "one two", opacity: 1, unseen: { shows: "one two", parts: [{ text: "two", why: "faded", opacity: 0.4 }] } } }])); return [...r.deltas.filter((d) => /^opacity/.test(d.field)).map((d) => `${d.severity} ${d.field}`), ...r.unverifiable.filter((u) => /^opacity/.test(u.field)).map((u) => `not checked ${u.field}`)].join(); };
+    ok(`[parts] a faded part has a row, and is left to check by eye beside designed colours (got ${faint(false)}, ${faint(true)})`, faint(false) === "medium opacity of 'two'" && faint(true) === "not checked opacity (parts)");
+    // …unless the design's colour of that part is see-through, and the page's is the same colour
+    const through = (opacity: number, colour: string): string => { const r = compare(buildExpectation([doc([{ ...textNode("6:7", "Faint", "one two", f12), fills: [{ type: "solid", color: "#112233" }], runs: [{ text: "one ", font: { ...f12, color: "#112233" } }, { text: "two", font: { ...f12, color: "#11223366" } }] }])]),
+      measured([{ nodeId: "6:7", styles: { text: "one two", color: "rgb(17, 34, 51)", opacity: 1, styledParts: [{ text: "one", color: "rgb(17, 34, 51)", size: 12, weight: 400 }, { text: "two", color: colour, size: 12, weight: 400 }], unseen: { shows: "one two", parts: [{ text: "two", why: "faded", opacity, from: 3 }] } } }])); return [...r.deltas.filter((d) => /^opacity/.test(d.field)).map((d) => `${String(d.expected)}→${String(d.actual)}`), ...r.unverifiable.filter((u) => /^opacity/.test(u.field)).map((u) => `not checked ${u.field}`)].join(); };
+    for (const [what, opacity, colour, want] of [["as faint", 0.4, "rgb(17, 34, 51)", ""], ["fainter", 0.2, "rgb(17, 34, 51)", "0.4→0.2"], ["faint twice", 0.4, "rgba(17, 34, 51, 0.4)", "0.4→0.16"], ["in another colour", 0.2, "rgb(200, 34, 51)", "not checked opacity (parts)"]] as const)
+      ok(`[parts] a part of a see-through colour made with an opacity, ${what}: ${want || "none"} (got ${through(opacity, colour)})`, through(opacity, colour) === want);
+    // …and words hidden at rest in a text the design draws hovered are not said to be missing; one that hides them there is wrong
+    const inHover = (hover: MeasuredStyles | null): number => compare(buildExpectation([doc([{ type: "FRAME", id: "6:8", name: "Row", props: { State: "Hover" }, box: { x: 0, y: 0, w: 90, h: 20 }, children: [textNode("6:9", "Tip", "one two", f12)] }])]),
+      measured([{ nodeId: "6:9", styles: { text: "one two", unseen: { shows: "one", parts: [{ text: "two", why: "hidden" }] } }, ...(hover ? { states: { hover: { styles: hover } } } : {}) }])).deltas.filter((d) => d.nodeId === "6:9" && d.field === "text").length;
+    ok(`[parts] hidden until the hover the design draws: only the hover counts (got ${inHover(null)}, ${inHover({ text: "one two", unseen: null })}, ${inHover({ text: "one two", unseen: { shows: "one", parts: [{ text: "two", why: "cut" }] } })})`, inHover(null) === 0 && inHover({ text: "one two", unseen: null }) === 0 && inHover({ text: "one two", unseen: { shows: "one", parts: [{ text: "two", why: "cut" }] } }) === 1);
+    ok("[lines] a text too long to be read is said not to be checked", go("  one\ntwo", {}, { shown: "", unread: "long" }, { text: "one\ntwo" }) === "not checked line starts");
+    // an empty line made with a margin, in a column whose own gap the margin may be too
+    const column = (gap: number, below: NonNullable<Lines["below"]>): string => {
+      const text: NodeInput = { ...textNode("6:1", "Lines", "one\n", f12), autoResize: "height", box: { w: 300, h: 40 } };
+      const exp = buildExpectation([{ ...doc([]), doc: screenExport([{ type: "FRAME", id: "1:1", name: "Checkout", box: { x: 0, y: 0, w: 600, h: 600 }, layout: { display: "flex", flexDirection: "column", gap }, children: [text, { ...textNode("6:2", "After", "two", f12), box: { w: 300, h: 20 } }] }], { exportedAt: "2026-09-22T00:00:00Z", screen: "Checkout" }) }]);
+      const r = compare(exp, measured([{ nodeId: "6:1", styles: { text: "one", height: 20, textLines: { shown: "one", top: 0, above: { inner: 0, margin: 0, gap: null }, below } } }]));
+      return r.deltas.filter((d) => d.nodeId === "6:1" && d.field === "text").map((d) => d.severity).join() || "none";
+    };
+    ok("[lines] an empty line after the words made with a margin, no gap: no row", column(0, { margin: 20, gap: 20 }) === "none");
+    ok("[lines] …the margin is only the design's own gap: a LOW row", column(20, { margin: 20, gap: 20 }) === "low");
+    ok("[lines] …it is both: no row", column(20, { margin: 40, gap: 40 }) === "none");
+    const iconNote = compare(buildExpectation([doc([{ ...textNode("6:3", "Icon", "one two", { ...f12, align: "center" }), autoResize: "height", box: { x: 10, y: 10, w: 40, h: 40 }, renderBox: { x: 11, y: 12, w: 30, h: 34 } }])]),
+      measured([{ nodeId: "6:3", styles: { text: "one two", textBox: { x: 10, w: 32 }, textLines: { shown: "one two", at: [0], lead: [0], tail: [0], last: [8], inline: true } } }])).deltas.find((d) => d.field === "line starts")?.note ?? "";
+    ok(`[lines] a row moved by an icon in it is named so first (${iconNote.slice(0, 60)})`, /^an icon or another element inside the text takes room/.test(iconNote));
+    const noPlace = compare(buildExpectation([doc([textNode("6:2", "Word", "  one", f)])]), measured([{ nodeId: "6:2", styles: { text: "one", textBox: { x: 0, w: 36 }, textLines: { shown: "one", x: 0, space: 5 } } }]));
+    ok("[lines] other spaces before one line, and no x in the export: said not to be checked", noPlace.unverifiable.some((u) => u.nodeId === "6:2" && u.field === "x (first letter)") && !noPlace.deltas.some((d) => d.field === "text"));
+    const words = (wordSpacing: unknown): string => compare(buildExpectation([doc([textNode("6:2", "Word", "one two", f)])]), measured([{ nodeId: "6:2", styles: { text: "one two", ...Object.fromEntries([["wordSpacing", wordSpacing]]) } }])).deltas.filter((d) => d.field === "word-spacing").map((d) => `${d.severity} ${String(d.expected)}→${String(d.actual)}`).join() || "none";
+    ok("[words] a word-spacing on the page is a LOW row, as a number or as px", words(10) === "low 0→10" && words("-2px") === "low 0→-2");
+    ok("[words] …none, one too small to see, and one that is no number are not", [undefined, 0, 0.1, "normal", null].every((x) => words(x) === "none"));
+    // the design's ink with an em space in it (it starts there), or without: the letters', by the ink's width
+    const inkOf = (x: number, w: number, page: number, lines: Partial<Lines> | null): string => {
+      const node: NodeInput = { ...textNode("6:4", "Wide", "\u2003one", f12), autoResize: "width_and_height", box: { x: 10, y: 10, w: 48, h: 20 }, renderBox: { x, y: 12, w, h: 14 } };
+      const exp = buildExpectation([{ ...doc([]), doc: screenExport([{ type: "FRAME", id: "1:1", name: "Checkout", box: { x: 0, y: 0, w: 600, h: 600 }, children: [node] }], { exportedAt: "2026-09-22T00:00:00Z", screen: "Checkout" }) }]);
+      const r = compare(exp, measured([{ nodeId: "6:4", styles: { text: "one", textBox: { x: page, w: 36, ink: { x: page + 1, w: 34 } }, ...(lines ? { textLines: { shown: "\u2003one", x: page, space: 5, ...lines } } : {}) } }]));
+      return [...r.deltas.filter((d) => /^(x|width)/.test(d.field)).map((d) => `${d.field.split(" ")[0]} ${String(d.expected)}→${String(d.actual)}`), ...r.unverifiable.filter((u) => /^(x|width)/.test(u.field)).map((u) => `not checked ${u.field.split(" ")[0]}`)].join(", ") || "none";
+    };
+    const em: Partial<Lines> = { design: [[12, 0]], wide: [12, 0] };
+    ok("[lines] an ink that starts at the em space: the letters' place, and a page without the space has an x row", inkOf(10, 48, 22, em) === "none" && inkOf(10, 48, 10, em) === "x 22→10");
+    ok("[lines] …one that starts at the letters is taken as it is", inkOf(23, 34, 22, em) === "none" && inkOf(23, 34, 10, em) === "x 23→10");
+    ok(`[lines] …how wide the space is was not read: said not to be checked (got ${inkOf(10, 48, 22, null)})`, inkOf(10, 48, 22, null) === "not checked width, not checked x" || inkOf(10, 48, 22, null) === "not checked x, not checked width");
+    ok("[lines] a textLines block that is not the probe's is ignored", go("one\ntwo", {}, { shown: "one\ntwo" }, Object.fromEntries([["textLines", { shown: "one\ntwo", at: "x" }]])) === "none");
   }
   // the report's markdown: a text row's cells show the whitespace (\n, · per extra space, escapes for other spaces)
   // and carry the row's advice, and a designed newline cannot split the table row
