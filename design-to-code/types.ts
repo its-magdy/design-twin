@@ -735,6 +735,8 @@ export interface VerifySpec {
   linesWrap?: true;
   /** how wide the box is that `text` wraps in, when it does not hug it */
   lineRoom?: number;
+  /** …and where that box starts, frame-relative, of a centred or right-aligned text */
+  lineRoomX?: number;
   /** `text` starts with empty lines: where its first words' line is, frame-relative, when the export tells */
   firstLineTop?: number;
   /** …and how far from its box's top. Both also when it ends with empty lines that raise the words of a box of a fixed height */
@@ -946,6 +948,8 @@ export type MeasuredAsset = { from: "img" | "svg" | "css" | "none"; src?: string
 /** `failed`: the page's @font-face for the family did not load; `loading`: it had not yet; `missing`: the page declares none
  *  and the machine that measured has no such font. */
 export interface FontDrawn { family: string; why: "failed" | "loading" | "missing" }
+/** `signs`: how many characters of a text that are no letters are drawn with another font (`family`), as its own does not hold them */
+export interface OtherFont { family: string; signs: number }
 /** What fades a measured layer besides its own element: every see-through element (opacity below 1) around it, nearest first, up
  *  to the nearest measured layer it sits in (`in`, null: none — then up to the top of the page, or of the top layer it is
  *  painted in), and the ones between it and its text's own characters. */
@@ -1018,6 +1022,8 @@ export interface MeasuredStyles {
     slack?: { x?: number; w?: number; why: string } } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
   fontDrawn?: FontDrawn | null;
+  /** some signs in the text are drawn with another font than its letters (probe-fonts.ts) */
+  otherFont?: OtherFont | null;
   /** a capture check: the text's characters by the element that styles them (`path`), as the page draws them */
   parts?: Array<TextPart & { path?: string }>;
   /** the element's own style, when none of its text's words are its own (they are all in inline elements): asDrawnText takes it, no report has it */
@@ -1035,6 +1041,8 @@ export interface MeasuredStyles {
   wordGaps?: WordGap[];
   /** the parts of a text, when it has more than one colour, size, weight or opacity, or the design has (probe-lines.ts) */
   styledParts?: StyledPart[];
+  /** …and its rows, when the design has several line heights in it (probe-lines.ts) */
+  styledRows?: StyledRow[];
   /** where a text's lines start, and the white space at its ends (probe-lines.ts) */
   textLines?: TextLines;
   /** the parts of a text that something inside its element hides or fades (probe-lines.ts); null: in this state none is */
@@ -1055,6 +1063,9 @@ export interface WordGap { words: string; off: number }
  *  text's, which is not in the colour (absent: 1). Of a text the design has in several styles also `family` (the CSS stack), `letterSpacing` and
  *  `lineHeight`: how high the line is at least that it makes, with its block's (null: the font says), and `lineOwn`, its own when that is less */
 export interface StyledPart { text: string; color: string | null; size: number; weight: number; opacity?: number; family?: string; letterSpacing?: number; lineHeight?: number | null; lineOwn?: number }
+/** A row of a text as the page draws it, px down from the middle of its first letters: `at`, how many letters (without white space) in a row have
+ *  their middle where, and `high`, where its line starts and ends (null: not known) */
+export interface StyledRow { at: Array<[number, number]>; high: [number, number] | null }
 /** A part of a design's text: its words, and what the export states of it (`color` null: no one colour). `family`, `lineHeight` and `letterSpacing`
  *  only where its parts differ in it: else the text's own is each part's. */
 export interface TextLook { text: string; size?: number; weight?: number; color?: string | null; family?: string; lineHeight?: number; letterSpacing?: number }

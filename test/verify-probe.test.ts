@@ -25,7 +25,7 @@ import { buildPool, census, chooseMatch, claimOnce, isMatch, resolveFrame, shape
 import * as PM from "../design-to-code/probe-match.ts";
 import * as PP from "../design-to-code/probe-page.ts";
 import type * as PF from "../design-to-code/probe-fonts.ts";
-import { fontNotDrawn, type PlatformFont } from "../design-to-code/probe-fonts.ts";
+import { fontNotDrawn, otherFont, type PlatformFont } from "../design-to-code/probe-fonts.ts";
 import * as VP from "../design-to-code/verify-probe.ts";
 import * as SG from "../design-to-code/screen-gate.ts";
 import type { Match, MatchPool, NoMatch, ResolvedFrame } from "../design-to-code/probe-match.ts";
@@ -1000,6 +1000,10 @@ const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
   t("[font] the subset for one of its characters failed, the rest loaded → failed; a failed subset for other characters is no fault", () => why([part("loaded", "U+41"), part("error", "U+42")], at("Inner", true, 1), at("Moss", true, 1)) === "failed"
     && why([part("loaded", "U+0-7F"), part("error", "U+4??")], at("Inner", true)) === null && why([part("loaded", "U+30-39"), part("error", "U+4??")], at("Arial")) === null);
   const heavy = (status: string, weight: string): PF.DeclaredFace => ({ ...face(status), weight });
+  // (signs its font does not hold, which another draws: not letters, and not the font's own signs)
+  const signs = (text: string, ...drawn: PlatformFont[]): string => { const o = otherFont("Kelp Sans", drawn, text); return o ? `${o.family} ${o.signs}` : "none"; };
+  for (const [what, got, want] of [["a star", signs("AB \u2605", at("Kelp Sans", true, 3), at("Moss", false, 1)), "Moss 1"], ["more stars than letters", signs("A \u2605\u2605\u2605", at("Moss", false, 3), at("Inner", true, 2)), "Moss 3"], ["letters", signs("AB \u4e00", at("Kelp Sans", true, 3), at("Moss", false, 1)), "none"], ["its own star", signs("AB \u2605", at("Kelp Sans", true, 4)), "none"]] as const)
+    t(`[font] signs drawn with another font, ${what}: ${want} (got ${got})`, () => got === want);
   const at400 = (w: number, ...faces: PF.DeclaredFace[]): string | null => fontNotDrawn("Kelp Sans", faces, [at("Inner", true, 1), at("Moss", true, 1)], "AB", w)?.why ?? null;
   t("[font] the face of the text's own weight decides (the nearest when there is none), not another weight's that loaded or failed", () => at400(400, heavy("error", "400"), heavy("loaded", "700")) === "failed" && at400(400, heavy("loaded", "normal"), heavy("error", "bold")) === null
     && at400(400, heavy("error", "500"), heavy("loaded", "300")) === "failed" && at400(600, heavy("error", "700"), heavy("loaded", "500")) === "failed" && at400(300, heavy("error", "200"), heavy("loaded", "400")) === "failed" && at400(450, heavy("loaded", "100 900"), heavy("error", "500")) === null);

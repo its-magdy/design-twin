@@ -2,7 +2,7 @@
 // page capture writes into its spec (capture-page.ts), and what a capture check measures a text by (verify-probe --tags),
 // so a page whose CSS family is missing from the browser (Arial drawn as Liberation Sans on Linux) is read as it draws.
 import type { BrowserContext, Page } from "playwright";
-import type { FontDrawn } from "./types.ts";
+import type { FontDrawn, OtherFont } from "./types.ts";
 import { normFamily } from "./verify-shared.ts";
 
 /** The face Chromium drew a text with: its family, and its PostScript name (which names its style). */
@@ -143,6 +143,14 @@ function facesOfWeight(faces: readonly DeclaredFace[], weight: number | null): r
   };
   const best = Math.min(...faces.map(rank));
   return faces.filter((f) => rank(f) === best);
+}
+/** The signs of a text (no letters or digits) that its font does not hold, so that another draws them: how many, and which. How wide they are is that
+ *  font's, and the design has them in one of the machine Figma ran on. null: there are none, or letters are drawn so too. */
+export function otherFont(family: string, drawn: readonly PlatformFont[], text: string): OtherFont | null {
+  const fonts = drawn.filter((d) => d.familyName), want = plain(family), signs = Array.from(new Intl.Segmenter().segment(text), (s) => s.segment).filter((s) => !/[\p{L}\p{N}\s\x21-\x7e]/u.test(s)).length;
+  const own = fonts.find((d) => plain(d.familyName) === want) ?? fonts.find((d) => d.isCustomFont) ?? [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+  const others = fonts.filter((d) => d.familyName !== own?.familyName), drawnBy = others.reduce((s, d) => s + d.glyphCount, 0);
+  return drawnBy > 0 && drawnBy <= signs ? { family: [...new Set(others.map((d) => d.familyName))].join(", "), signs: drawnBy } : null;
 }
 /** Is a text whose CSS names `family` first drawn with another font, and why? null: it is drawn with it, or nothing says it is
  *  not — a face that loaded, or was never asked for, but holds none of these characters (an arrow, another script) is no

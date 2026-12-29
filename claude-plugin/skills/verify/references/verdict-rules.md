@@ -148,10 +148,13 @@ the ink is (an effect or a stroke is in its render bounds), or the measured file
 A browser adds the letter spacing after the last letter too and Figma does not, so it is left out of the measured width, and a centred or
 right-aligned text whose letters are where that puts them is right.
 
-Two things make a width, and the `x` of a centred or right-aligned text, `unverifiable`, each only where it explains the difference:
+Three things make a width, and the `x` of a centred or right-aligned text, `unverifiable`, each only where it explains the difference:
 - The text is not drawn with the font the CSS names first (the machine lacks it, or the web font was still loading). That explains wider or narrower
   letters. It does not explain, and these keep their row: a box to wrap in that is narrower or wider than the design's, other line breaks, a letter
-  spacing the design has not, another gap between words, and a centred text's middle or a right-aligned one's end somewhere else.
+  spacing the design has not, another gap between words, and a centred text's middle or a right-aligned one's end somewhere else (also of a text
+  with a shadow or a stroke: its box in the design says where they are).
+- A sign in the text that its font does not hold (a star, an arrow, an emoji) is drawn with another font, here and in Figma. That explains up to three quarters of
+  the font size for each such sign, with the same exceptions.
 - The browser draws the letters whole pixels wide because of the machine's font hinting (Linux; the probe starts Chromium without it, which a
   Chrome of its own, `--browser-path`, and system fonts can ignore), and with the font's own widths the text would be right.
 
@@ -213,7 +216,8 @@ its alignment:
 - A part of the text in another colour, size or weight than the design gives all of it has a row that names the part (`color of 'two'`:
   high; `font-size of …`, `font-weight of …`: medium). Where the design itself has several parts, each one's size, weight, colour, family, line height and letter spacing is compared at that
   part's letters, whichever element holds them; what is wrong from the first letter on is the text's own row (`font-size`, high). A line is as high as its highest
-  part, so a lower line height beside it is no difference. Letters filled with a gradient or an image where the design has one colour have a high `color` row. A hand-written probe reads
+  part, so a lower line height beside it is no difference, nor is a lower part that takes the height of the line around it.
+  Where that makes a row of the page higher that holds only the lower part, it is one (`line-height of …`). Letters filled with a gradient or an image where the design has one colour have a high `color` row. A hand-written probe reads
   no letters (`styledParts`): then only the first part's size and colour are compared, and the others are `unverifiable` (`font sizes`, `font weights`, `text colours` …).
   An expectation from an older version has only the first part: such a text is `unverifiable`, and the verdict is `incomplete` until `--expect` is run again.
   Of more than five colours (or sizes, or weights) that differ, the first four have a row each and the fifth row is for all the others (`color of 20 more parts`).

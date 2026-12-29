@@ -6937,7 +6937,10 @@ function expectLines({ n, spec, placeholder }, frame) {
   }
   if (listed4) return;
   if (indents.some((x) => x !== 0)) spec.lineIndents = indents;
-  if (n.autoResize !== "width_and_height" && num(n.box?.w)) spec.lineRoom = n.box.w;
+  if (n.autoResize !== "width_and_height" && num(n.box?.w)) {
+    spec.lineRoom = n.box.w;
+    if (spec.align !== "left" && num(n.box.x) && num(frame?.x)) spec.lineRoomX = r2(n.box.x - frame.x);
+  }
   if (n.autoResize === "height" && num(n.box?.h) && spec.lineHeight !== void 0 && spec.lineHeight > 0 && !font.paragraphSpacing && !runs.length && Math.round(n.box.h / spec.lineHeight) > indents.length) spec.linesWrap = true;
   const { before, after, body } = splitEnds(text);
   const hugs = n.autoResize === "height" || n.autoResize === "width_and_height", h = n.box?.h, high = spec.lineHeight ?? (n.autoResize === "width_and_height" && num(h) && !runs.length && !font.paragraphSpacing ? h / indents.length : void 0);
@@ -7929,6 +7932,8 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   "fades",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
   "fontDrawn",
+  // …and the one its signs are drawn with, which its own does not hold (an optional key)
+  "otherFont",
   // a captured text's characters by style (an optional key)
   "parts",
   // where a text's lines start, and the white space at its ends (an optional key)
@@ -7938,6 +7943,7 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   // the gaps between them that something else makes, the parts of it in another style, and those nobody can see (optional keys)
   "wordGaps",
   "styledParts",
+  "styledRows",
   "unseen",
   // free text, never read for a judgement — tolerated on either level
   "note",
@@ -9158,9 +9164,16 @@ function fontMakes(n, across, want, have) {
   if (across !== null) {
     const inked = spec.positionFrom === "renderBox", wide = inked ? spec.widthFrom === "renderBox" ? spec.width : spec.inkWidth : spec.widthFrom ? void 0 : spec.width;
     const at = inked && tb?.ink ? tb.ink : { x: have, w: tb?.w };
-    if (!num(wide) || !num(at.w)) return true;
-    const off = at.x + at.w * across - (want + wide * across), near2 = TOLERANCE.position + (inked ? 0.05 * (spec.fontSize ?? 16) : 0);
-    return [0, num(tb?.after) ? tb.after * across : 0].some((more) => Math.abs(off + more) <= near2);
+    const ends = [...num(wide) ? [{ x: want + wide * across, by: at }] : [], ...num(spec.lineRoom) && num(spec.lineRoomX) ? [{ x: spec.lineRoomX + spec.lineRoom * across, by: { x: have, w: tb?.w } }] : []];
+    const near2 = TOLERANCE.position + (inked ? 0.05 * (spec.fontSize ?? 16) : 0), after = [0, num(tb?.after) ? tb.after * across : 0];
+    return ends.some(({ x, by }) => {
+      if (num(by.w)) {
+        const off = by.x + by.w * across - x;
+        return after.some((more) => Math.abs(off + more) <= near2);
+      }
+      const w = (x - by.x) / across;
+      return w > 0 && !(num(wide) && (w > 3 * wide || wide > 3 * w)) && !(num(spec.lineRoom) && w > spec.lineRoom - near2);
+    });
   }
   if (isWordGaps(got.wordGaps) && got.wordGaps.length || got.wordSpacing !== void 0 && cssPx(got.wordSpacing) !== 0) return false;
   const spaced = (n.looks?.letters ?? []).filter((l) => l.have.letterSpacing !== void 0).map((l) => [l.want.letterSpacing ?? spec.letterSpacing ?? 0, l.have.letterSpacing ?? 0]), own = cssPx(got.letterSpacing);
@@ -9172,6 +9185,11 @@ function fontMakes(n, across, want, have) {
   if (num(room) && spec.lineRoom !== void 0 && (wraps || spec.linesWrap) && have > room + TOLERANCE.textInk) return false;
   return have <= 3 * want && want <= 3 * have;
 }
+function signsMake(n, across, want, have) {
+  const by = isOtherFont(n.got.otherFont) ? n.got.otherFont : void 0, size2 = Math.max(...[n.spec.fontSize, ...(n.spec.runs ?? []).map((r) => r.size)].filter(num));
+  return by !== void 0 && Number.isFinite(size2) && Math.abs(want - have) <= 0.75 * size2 * by.signs * (across ?? 1) && fontMakes(n, across, want, have);
+}
+var isOtherFont = (x) => isJsonObject(x) && typeof x.family === "string" && num(x.signs);
 function fontsNotDrawnRows(cx) {
   for (const f of cx.fontsNotDrawn.values()) cx.unverifiable.push({
     nodeId: f.spec.nodeId,
@@ -9221,7 +9239,7 @@ var COMPARE = {
     if (bad && n.isText && s.read === "textBox" && cx.expectation.capture !== true && num(want) && num(have)) {
       const fd = got.fontDrawn, more = num(n.tb?.exact) && num(n.tb.w) ? n.tb.exact - n.tb.w : 0;
       const byOwn = have + (s.spec === "width" ? more : -more * across), inkBy = num(axisInk) ? axisInk + byOwn - have : byOwn;
-      const why = across && isJsonObject(fd) && (fd.why === "missing" || fd.why === "loading") && fontMakes(n, s.spec === "x" ? across : null, want, have) ? `the text is drawn with ${String(fd.family)}, as ${fd.why === "loading" ? "the web font was still loading when measured" : "the machine that measured has not the font the CSS names"}` : across && more !== 0 && (want >= Math.min(byOwn, inkBy) - (s.tol ?? 0) && want <= Math.max(byOwn, inkBy) + (s.tol ?? 0) || inkRight(more)) ? `this browser draws the letters whole pixels wide (the machine's font hinting), and with their own widths it would be about ${r2(byOwn)}px` : s.spec === "width" && spec.inkWidth !== void 0 && (spec.inkWidth === null || !(spec.inkLined === true || num(ink?.w))) && want - have > 0 && want - have <= 2 * TOLERANCE.size ? `the design's box hugs the words in whole pixels and can be one wider than they need, and ${spec.inkWidth === null ? "the export does not say how wide their ink is" : "the page's ink was not measured"}` : void 0;
+      const why = across && isJsonObject(fd) && (fd.why === "missing" || fd.why === "loading") && fontMakes(n, s.spec === "x" ? across : null, want, have) ? `the text is drawn with ${String(fd.family)}, as ${fd.why === "loading" ? "the web font was still loading when measured" : "the machine that measured has not the font the CSS names"}` : across && isOtherFont(got.otherFont) && signsMake(n, s.spec === "x" ? across : null, want, have) ? `the text's font does not hold ${got.otherFont.signs === 1 ? "a sign" : "signs"} in it, drawn with ${got.otherFont.family} here and with a font of its own machine in Figma, which can be as much wider or narrower` : across && more !== 0 && (want >= Math.min(byOwn, inkBy) - (s.tol ?? 0) && want <= Math.max(byOwn, inkBy) + (s.tol ?? 0) || inkRight(more)) ? `this browser draws the letters whole pixels wide (the machine's font hinting), and with their own widths it would be about ${r2(byOwn)}px` : s.spec === "width" && spec.inkWidth !== void 0 && (spec.inkWidth === null || !(spec.inkLined === true || num(ink?.w))) && want - have > 0 && want - have <= 2 * TOLERANCE.size ? `the design's box hugs the words in whole pixels and can be one wider than they need, and ${spec.inkWidth === null ? "the export does not say how wide their ink is" : "the page's ink was not measured"}` : void 0;
       if (why !== void 0) {
         cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${r2(have)}px: ${why} \u2014 check it by eye` });
         cx.fieldsChecked--;
@@ -9643,9 +9661,37 @@ function compareLooks(cx, n, looks) {
   }
   partRows(cx, n, [...found.values()], (field2) => field2 === "opacity" ? "how see-through these letters look, by their colour and by the opacity on them, on the text and in it" : n.spec.runs ? `the design's own ${field2} of this part` : `the design has one ${field2} for all of this text`);
 }
+function rowsRight(n, l, looks) {
+  const rows = n.got.styledRows, count2 = (x) => lettersIn(x.text).length;
+  if (!isStyledRows(rows) || rows.reduce((s, r) => s + r.at.reduce((k, [m]) => k + m, 0), 0) !== looks.letters.reduce((s, x) => s + count2(x), 0)) return null;
+  let at = 0, unknown = false;
+  for (const r of rows) {
+    let top = Infinity, bottom = -Infinity, known = r.high !== null;
+    const mine = [];
+    for (const [m, mid] of r.at) {
+      for (const x of looks.letters) if (x.from < at + m && x.from + count2(x) > at) {
+        if (x === l) mine.push(mid);
+        if (num(x.want.lineHeight)) {
+          top = Math.min(top, mid - x.want.lineHeight / 2);
+          bottom = Math.max(bottom, mid + x.want.lineHeight / 2);
+        } else known = false;
+      }
+      at += m;
+    }
+    if (!mine.length) continue;
+    if (!known || r.high === null) unknown = true;
+    else if (Math.abs(r.high[0] - top) > TOLERANCE.lineHeight || Math.abs(r.high[1] - r.high[0] - (bottom - top)) > TOLERANCE.lineHeight) {
+      const { lineHeight: high } = l.have, over = num(high) && num(l.want.lineHeight) && high > l.want.lineHeight ? Math.max(...mine.map((mid) => Math.max(0, top - mid + high / 2) + Math.max(0, mid + high / 2 - bottom))) : Infinity;
+      if (over > TOLERANCE.lineHeight) return false;
+    }
+  }
+  return unknown ? null : true;
+}
+var isStyledRows = (x) => Array.isArray(x) && x.every((r) => isJsonObject(r) && Array.isArray(r.at) && r.at.every((a) => Array.isArray(a) && a.length === 2 && a.every(num)) && (r.high === null || Array.isArray(r.high) && r.high.length === 2 && r.high.every(num)));
 function lineRight(n, l, looks) {
   const runs = n.spec.runs ?? [], several2 = runs.some((r) => r.lineHeight !== void 0), want = several2 ? l.want.lineHeight : n.spec.lineHeight, { lineOwn } = l.have, high = l.have.lineHeight === null ? 0 : l.have.lineHeight, same = (a, b) => Math.abs(a - b) <= TOLERANCE.lineHeight;
   if (!num(want) || !num(high) || same(want, high)) return true;
+  if (several2 && rowsRight(n, l, looks)) return true;
   const lines = isTextLines(n.got.textLines) ? n.got.textLines : void 0, end = (x) => x.from + lettersIn(x.text).length;
   if (high < want && !lines?.last?.some((x) => x !== null)) {
     let at = 0;

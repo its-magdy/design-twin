@@ -207,10 +207,12 @@ list of merged PRs.
   - A text whose colour is set with `-webkit-text-fill-color`, or as a one-colour background cut to the letters.
   - On Linux, a text in a web font (`width`, `x`): the probe starts Chromium so that letters have the font's own widths, not
     whole pixels (#550). `capture-page` starts it so too.
+  - A text with a sign its font does not hold (a star, an emoji), which each machine draws with another font: a `width` or `x` that
+    this can explain is listed to check by eye.
 
   The width of a text, and where a centred or right-aligned one starts, is now listed to check by eye where nobody can say whether
   it is a difference. That is where the machine draws it with another font than the page names and other letters alone can make the
-  difference (not a box it wraps in that is too narrow, a lost line break or another alignment), where only the whole-pixel letters of
+  difference (not a box it wraps in that is too narrow, a lost line break or another alignment, also of a text with a shadow), where only the whole-pixel letters of
   the machine's font hinting do, and where Figma's box may be the pixel too wide and the export does not say how wide the letters are.
 
   It also compares each part of a text in several styles (size, weight, colour, family, line height, letter spacing), where it

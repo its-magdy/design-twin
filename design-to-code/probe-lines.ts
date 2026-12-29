@@ -7,7 +7,7 @@
 //
 // measureTextLines runs in the page: SELF-CONTAINED but for window.__dt (page-runtime.ts), as probe-page.ts explains.
 import type { PageCanvasContext, PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
-import type { StyledPart, TextAlign, TextLines, UnseenText, VerifySpec, WordGap } from "./types.ts";
+import type { StyledPart, StyledRow, TextAlign, TextLines, UnseenText, VerifySpec, WordGap } from "./types.ts";
 
 declare const document: PageDocument;
 declare const window: PageWindow;
@@ -21,6 +21,7 @@ export interface LinesItem { path: string; words: string; /** absent: where its 
   room?: number;
   /** its wide spaces were not measured in Figma (types.ts VerifySpec.wideUnknown) */ odd?: true;
   /** the design has it in several styles: its parts are said also when the page has one style for all */ runs?: true;
+  /** …with several line heights: what makes each of its rows as high as it is, is read too */ heights?: true;
   /** the design cuts it off itself, so words cut off on the page are no difference */ cut?: true;
   /** a layer around it cuts it off: those that do not show there either are none (types.ts VerifySpec.clipped) */ clipped?: NonNullable<VerifySpec["clipped"]>;
   /** px each line of `words` is indented by its paragraph's own setting */ indents?: readonly number[] }
@@ -29,7 +30,7 @@ export interface LinesRead { lines: TextLines | null; wordSpacing?: number;
   /** a text in blocks: its words with a line break where one block is drawn below another. Also one whose words something else than
    *  white space keeps apart (a padding, a margin, a `gap`), about as far as the design's spaces: with those */
   text?: string;
-  gaps?: WordGap[]; styled?: StyledPart[]; unseen?: UnseenText }
+  gaps?: WordGap[]; styled?: StyledPart[]; rows?: StyledRow[]; unseen?: UnseenText }
 
 /** In the page: each text's lines, or null when they are not read (a form control's, a turned text's, one whose words are not
  *  the design's), or have nothing to say: one line without white space at its ends, whose place textBox.x is. */
@@ -784,6 +785,61 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     }
     return seen.size > 1 || always || filled || out.some((p) => p.opacity !== undefined) ? out : undefined;
   };
+  /** The rows these letters are drawn on, and from where to where the line of each is: a line holds, around the middle of its letters, the line height of
+   *  every element they are in up to their block, each at that element's own baseline. `high` null: not known (`line-height: normal`, letters raised or lowered, an inline box higher than its line) */
+  const rowsOf = (el: PageElement, chars: readonly Shown[]): StyledRow[] | undefined => {
+    if (scaleOf(el) === null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return undefined;
+    const sizes = dt.sizes(), canvas = document.createElement("canvas").getContext("2d");
+    /** px the middle of an element's letters is above their baseline */
+    const middleOf = (e: PageElement): number => {
+      if (!canvas) return 0;
+      canvas.font = css(e, "font") || ["font-style", "font-weight", "font-size", "font-family"].map((k) => css(e, k)).join(" ");
+      const m = canvas.measureText("x");
+      return (((m.fontBoundingBoxAscent ?? 0) - (m.fontBoundingBoxDescent ?? 0)) / 2) * sizes.of(e);
+    };
+    interface Reach { own: number; top: number; bottom: number; /** (a height of the font's: at most so much) */ most: number; block: boolean }
+    const known = new Map<PageElement, Reach>();
+    const reachOf = (by: PageElement): Reach => {
+      const had = known.get(by);
+      if (had) return had;
+      const own = middleOf(by), out: Reach = { own, top: Infinity, bottom: -Infinity, most: 0, block: false };
+      for (let e: PageElement | null = by; e; e = dt.parent(e)) {
+        const s = sizes.style(e), get = (k: string): string => s.getPropertyValue(k).trim(), show = get("display"), line = get("line-height"), inline = /^(inline|ruby)/.test(show);
+        if (show !== "contents") {
+          const at = own - middleOf(e), half = parseFloat(line) / 2;
+          if (Number.isFinite(half)) { out.top = Math.min(out.top, at - half); out.bottom = Math.max(out.bottom, at + half); }
+          else out.most = Math.max(out.most, Math.abs(at) + 0.8 * (parseFloat(get("font-size")) || 0));
+        }
+        if (show !== "contents" && (!inline || (e === el && show !== "inline"))) { out.block = true; break; }
+        // (a padding of such a box, or a line more in it)
+        if (inline && show !== "inline" && e.getBoundingClientRect().height > (parseFloat(line) || 0) + 2) out.most = Infinity;
+        if (inline && !/^(baseline|0px)?$/.test(get("vertical-align"))) break;
+      }
+      known.set(by, out);
+      return out;
+    };
+    interface Row { base: number; at: Array<[number, number]>; first: number; t: number; b: number; top: number; bottom: number; most: [number, number]; block: boolean; by: PageElement }
+    const rows: Row[] = [];
+    for (const c of chars) {
+      if (!isLetter(c) || !c.n || /^[\u200b-\u200f\u2060\ufeff\u00ad\udc00-\udfff]$/.test(c.ch)) continue;
+      const [q] = boxes([c]), last = rows[rows.length - 1];
+      // (half an emoji, or a letter drawn with the one before it, has no box of its own)
+      if (!q) { const run = last?.at[last.at.length - 1]; if (!run) return undefined; run[0]++; continue; }
+      const mid = (q.top + q.bottom) / 2, r = reachOf(c.by), base = mid + r.own, low = q.bottom - q.top < (last ? last.b - last.t : 0);
+      // (on the same row as the letter before: the middle of the lower of the two is beside the other)
+      const same = last !== undefined && (low ? mid > last.t && mid < last.b : (last.t + last.b) / 2 > q.top && (last.t + last.b) / 2 < q.bottom);
+      const row: Row = same ? last : { base, at: [], first: mid, t: q.top, b: q.bottom, top: Infinity, bottom: -Infinity, most: [0, 0], block: false, by: c.by };
+      if (!same) rows.push(row);
+      const off = r2(mid - row.first), run = row.at[row.at.length - 1];
+      if (run && run[1] === off && row.by === c.by) run[0]++; else row.at.push([1, off]);
+      row.by = c.by;
+      if (!low) { row.t = q.top; row.b = q.bottom; }
+      row.top = Math.min(row.top, off + r.top); row.bottom = Math.max(row.bottom, off + r.bottom); row.block ||= r.block;
+      if (Math.abs(base - row.base) > 2) row.most = [-Infinity, Infinity];
+      if (r.most) row.most = [Math.min(row.most[0], off - r.most), Math.max(row.most[1], off + r.most)];
+    }
+    return rows.map((r) => ({ at: r.at, high: r.block && r.top < r.bottom && r.most[0] >= r.top && r.most[1] <= r.bottom ? [r2(r.top), r2(r.bottom)] : null }));
+  };
   return input.items.map((item): LinesRead => {
     const el = dt.find(item.path);
     if (!el) return { lines: null };
@@ -794,9 +850,9 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     // (how letters look is told also where their lines are not read: words in one block of their own, turned ones)
     const inAny = chars || dt.controlText(el) !== null ? null : (read(el, false, true) ?? []).filter(isLetter).filter((c) => c.ch !== EDGE), bare = (t: string): string => flat(t).replace(/ /g, "");
     const letters = chars ?? (inAny && inAny.length <= LONGEST && bare(wordsOf(inAny)) === bare(item.words) ? inAny : null);
-    const styled = letters ? styledOf(el, letters, item.runs === true) : undefined, unseen = unseenOf(el, item);
+    const styled = letters ? styledOf(el, letters, item.runs === true) : undefined, rows = letters && item.heights ? rowsOf(el, letters) : undefined, unseen = unseenOf(el, item);
     // (marked as dt.shownText marks it)
     const text = inBlocks === null || inBlocks === "turned" || lines?.unread ? undefined : dt.showSpaces(inBlocks.chars.map((c) => (c.ch === OBJECT ? "" : c.ch === "\n" ? "\uFDD0" : c.ch === "\t" ? "\uFDD2" : c.ch === " " ? "\uFDD1" : c.ch)).join(""), getComputedStyle(el));
-    return { lines, ...(text !== undefined ? { text } : {}), ...(gaps.length ? { gaps } : {}), ...(styled ? { styled } : {}), ...(unseen ? { unseen } : {}), ...(wordSpacing ? { wordSpacing } : {}) };
+    return { lines, ...(text !== undefined ? { text } : {}), ...(gaps.length ? { gaps } : {}), ...(styled ? { styled } : {}), ...(rows?.length ? { rows } : {}), ...(unseen ? { unseen } : {}), ...(wordSpacing ? { wordSpacing } : {}) };
   });
 }

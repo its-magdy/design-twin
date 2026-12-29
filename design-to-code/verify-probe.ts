@@ -55,7 +55,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
-import { fontNotDrawn, platformFonts, renderedFamilies, drawnWeight, faceStyle, ownFamilies } from "./probe-fonts.ts";
+import { fontNotDrawn, otherFont, platformFonts, renderedFamilies, drawnWeight, faceStyle, ownFamilies } from "./probe-fonts.ts";
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
 import { controlsOf, hiddenValues, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
@@ -1104,11 +1104,11 @@ async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; pa
   const frames = new Map<Rect, Array<{ item: LinesItem; styles: MeasuredStyles }>>();
   for (const { spec, path: p, styles, frame } of items) {
     const words = spec.text ?? spec.placeholderText;
-    if (styles && words !== undefined) frames.set(frame, [...(frames.get(frame) ?? []), { item: { path: p, words, ...(spec.align !== undefined && styles.textBox ? { align: spec.align } : {}), ...(spec.lineIndents ? { indents: spec.lineIndents } : {}), ...(spec.placeholder === true ? { hint: true as const } : {}), ...(spec.lineRoom !== undefined ? { room: spec.lineRoom } : {}), ...(spec.wideUnknown ? { odd: true as const } : {}), ...(spec.truncates ? { cut: true as const } : {}), ...(spec.runs ? { runs: true as const } : {}), ...(spec.clipped ? { clipped: spec.clipped } : {}), ...(spec.lineHigh ? (spec.lineHigh.includes(null) ? { auto: true as const } : {}) : spec.lineHeight === undefined ? { auto: true as const } : {}) }, styles }]);
+    if (styles && words !== undefined) frames.set(frame, [...(frames.get(frame) ?? []), { item: { path: p, words, ...(spec.align !== undefined && styles.textBox ? { align: spec.align } : {}), ...(spec.lineIndents ? { indents: spec.lineIndents } : {}), ...(spec.placeholder === true ? { hint: true as const } : {}), ...(spec.lineRoom !== undefined ? { room: spec.lineRoom } : {}), ...(spec.wideUnknown ? { odd: true as const } : {}), ...(spec.truncates ? { cut: true as const } : {}), ...(spec.runs ? { runs: true as const } : {}), ...(spec.runs?.some((r) => r.lineHeight !== undefined) ? { heights: true as const } : {}), ...(spec.clipped ? { clipped: spec.clipped } : {}), ...(spec.lineHigh ? (spec.lineHigh.includes(null) ? { auto: true as const } : {}) : spec.lineHeight === undefined ? { auto: true as const } : {}) }, styles }]);
   }
   for (const [frame, list] of frames) {
     const read = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });
-    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.text !== undefined) l.styles.text = r.text; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; if (r?.gaps) l.styles.wordGaps = r.gaps; if (r?.styled) l.styles.styledParts = r.styled; if (r?.unseen || state) l.styles.unseen = r?.unseen ?? null; }
+    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.text !== undefined) l.styles.text = r.text; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; if (r?.gaps) l.styles.wordGaps = r.gaps; if (r?.styled) l.styles.styledParts = r.styled; if (r?.rows) l.styles.styledRows = r.rows; if (r?.unseen || state) l.styles.unseen = r?.unseen ?? null; }
   }
 }
 
@@ -1125,6 +1125,7 @@ async function readFontsDrawn(page: Page, items: ReadonlyArray<{ spec: VerifySpe
     const found = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(t.family))
       .flatMap((r) => fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
     t.styles.fontDrawn = found.find((d) => d.why === "failed") ?? found[0] ?? null;
+    t.styles.otherFont = found.length ? null : otherFont(t.family, drawn.get(t.path) ?? [], (runs[i] ?? []).map((r) => r.text).join(" "));
   }
 }
 

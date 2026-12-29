@@ -461,7 +461,10 @@ function expectLines({ n, spec, placeholder }: NodeSpecCtx, frame: ExpectContext
   }
   if (listed) return;
   if (indents.some((x) => x !== 0)) spec.lineIndents = indents;
-  if (n.autoResize !== "width_and_height" && num(n.box?.w)) spec.lineRoom = n.box.w;
+  if (n.autoResize !== "width_and_height" && num(n.box?.w)) {
+    spec.lineRoom = n.box.w;
+    if (spec.align !== "left" && num(n.box.x) && num(frame?.x)) spec.lineRoomX = r2(n.box.x - frame.x);
+  }
   // (as many lines as its box is high, where that follows them)
   if (n.autoResize === "height" && num(n.box?.h) && spec.lineHeight !== undefined && spec.lineHeight > 0 && !font.paragraphSpacing && !runs.length && Math.round(n.box.h / spec.lineHeight) > indents.length) spec.linesWrap = true;
   const { before, after, body } = splitEnds(text);
