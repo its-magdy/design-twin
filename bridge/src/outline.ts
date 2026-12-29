@@ -81,6 +81,11 @@ const SECTION_ROW = new Set(["type", "name", "id", "children", "box", "text"]);
 const LAYOUT_TEXT_CHARS = 40;
 const AUTO_NAME = /^(Frame|Group|Rectangle|Ellipse|Vector|Line|Text|Instance|Component|Polygon|Star|Slice|Section) \d+$/;
 
+// A root that lies on its page: the header's `page=` already names the holder, so the line does not say it again (a read
+// after a write is mostly screens on a page, and the repeat was paid on every one). Any other holder is on the line.
+const saidInHeader = (key: string, value: unknown): boolean =>
+  key === "parent" && typeof value === "object" && value !== null && "type" in value && value.type === "PAGE";
+
 const isShownAt = (key: string, level: OutlineLevel): boolean => {
   const at = (NODE_FIELDS as Record<string, Shown | undefined>)[key];
   return at === "layout" ? level !== "sections" : at === "full" ? level === "full" : false;
@@ -210,7 +215,7 @@ function nodeParts(n: IrNode, level: OutlineLevel): Part[] {
   }
 
   for (const [key, value] of Object.entries(n)) {
-    if (SPECIAL.has(key) || value === undefined || !isShownAt(key, level)) continue;
+    if (SPECIAL.has(key) || value === undefined || !isShownAt(key, level) || saidInHeader(key, value)) continue;
     parts.push(value === true ? key : key + "=" + flow(value));
   }
   return parts;
@@ -219,7 +224,7 @@ function nodeParts(n: IrNode, level: OutlineLevel): Part[] {
 /** Every field of `n` not on its line at this level, added to `missing`. */
 function countMissing(n: IrNode, level: OutlineLevel, missing: Map<string, number>): void {
   for (const [key, value] of Object.entries(n)) {
-    if (value === undefined || isShownAt(key, level) || (level === "sections" && SECTION_ROW.has(key))) continue;
+    if (value === undefined || isShownAt(key, level) || saidInHeader(key, value) || (level === "sections" && SECTION_ROW.has(key))) continue;
     missing.set(key, (missing.get(key) ?? 0) + 1);
   }
 }

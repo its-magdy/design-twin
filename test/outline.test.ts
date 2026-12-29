@@ -52,6 +52,11 @@ console.log("\nvalues on a line stay unambiguous:");
   check("…and the vectors at 0% opacity, apart from the fallbacks (which are 0 here and not shown)", counts.includes("assetsGeometryFaded=4") && !counts.includes("assetsGeometry="));
   const held = full(source([{ type: "FRAME", name: "F", id: "1:1", parent: { id: "0:9", type: "SECTION", name: "Flows" } }])).text;
   check("a pulled layer's holder is on its line at the full level", held.includes('parent={id:"0:9",type:SECTION,name:Flows}'));
+  const onItsPage: OutlineSource = { screen: { page: "Home", nodes: [{ type: "FRAME", name: "F", id: "1:1", parent: { id: "0:1", type: "PAGE", name: "Home" },
+    children: [1, 2, 3, 4, 5, 6].map((i) => ({ type: "TEXT", name: "T" + i, id: "1:1" + i, text: "x", font: { family: "Inter", weight: "Regular", size: 10 + i }, fills: [{ type: "solid" as const, color: "#00000" + i }], radius: i, rotation: i })) }] } };
+  const pageFull = full(onItsPage), pageLayout = screenOutline(onItsPage, { limit: pageFull.text.length - 1, more });
+  check("…and a layer on its page says the page once, in the header: no `parent` on its line", pageFull.level === "full" && pageFull.text.includes('page="Home"') && !pageFull.text.includes("parent"));
+  check("…nor in the layout level's \"Not shown\" line", pageLayout?.level === "layout" && pageLayout.text.includes("Not shown") && !pageLayout.text.includes("parent"));
 }
 
 console.log("\nhoisting:");
