@@ -4116,7 +4116,8 @@ function measureElements(input) {
         if (own2.mixed) res.textFromMixed = true;
         if (controlText2(typo) !== null) textBoxWhy = `its text is a form control's (<${typo.tagName.toLowerCase()}>), which draws its value itself: no Range reaches its characters`;
         const all = item.whole || item.words !== void 0 ? piecesOf(el) : [];
-        const whole = item.whole === true || own2.mixed && item.words !== void 0 && flatWords(wordsOf(all, el)) === flatWords(item.words);
+        const packed = (t) => input.capture || input.mapped ? flatWords(t) : t.replace(/\s+/g, "").toLowerCase();
+        const whole = item.whole === true || own2.mixed && item.words !== void 0 && packed(wordsOf(all, el)) === packed(item.words);
         const pieces = controlText2(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).filter((n) => n.nodeType === 3).map((n) => ({ n, by: typo }));
         if (item.whole) {
           shownWords = wordsOf(all, el);
@@ -4125,6 +4126,7 @@ function measureElements(input) {
         }
         let left = Infinity, right = -Infinity, words = "";
         let first = null, last = null;
+        const lineIn = (letters, tails) => letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
         const styleOf = /* @__PURE__ */ new Map();
         const readStyle = (by) => {
           const known = styleOf.get(by);
@@ -4140,10 +4142,13 @@ function measureElements(input) {
             if (/^inline-/.test(get("display")) || !/^(none)?$/.test(get("float")) || /^(absolute|fixed)$/.test(get("position"))) break;
           }
           const tails = (kept || item.indentSpec === "ink") && !decorated;
-          const lineOf = letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
-          const read = { kept, letters, tails, lineOf };
+          const read = { kept, letters, tails, decorated, lineOf: lineIn(letters, tails) };
           styleOf.set(by, read);
           return read;
+        };
+        const drawnEnds = (read, v) => {
+          const letters = read.letters || item.indentSpec === void 0 && /(?:^|[\r\n])[ \t\f]*[^\S \t\r\n\f]/.test(v), tails = read.tails || !read.decorated && /[^\S \t\r\n\f][ \t\f]*(?:$|[\r\n])/.test(v);
+          return letters === read.letters && tails === read.tails ? read : { ...read, letters, tails, lineOf: lineIn(letters, tails) };
         };
         const starts = [];
         let unwrapped = !own2.mixed, lineEnd = true;
@@ -4160,7 +4165,7 @@ function measureElements(input) {
           if (n === null) continue;
           const v = n.nodeValue || "";
           if (!v.trim()) continue;
-          const { letters, tails, lineOf } = readStyle(by);
+          const read = readStyle(by), { letters, tails, lineOf } = read.kept || input.capture || input.mapped ? read : drawnEnds(read, v);
           const indented = letters && (item.indentSpec === "ink" || /(?:^|[\r\n])[^\S\r\n]/.test(v));
           if (!indented) unwrapped = false;
           const whole2 = document.createRange();
@@ -4243,8 +4248,9 @@ function measureElements(input) {
           if (pen) {
             const bearings = (by, text) => {
               const bs = getComputedStyle2(by), tt = bs.getPropertyValue("text-transform").trim(), cased = (t) => tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t;
+              const font = bs.getPropertyValue("font") || (input.capture || input.mapped ? "" : ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" "));
               const inFont = (ch) => {
-                pen.font = bs.getPropertyValue("font");
+                pen.font = font;
                 return pen.measureText(ch);
               };
               return { chars: Array.from(cased(text.trim())), start: (ch) => -(inFont(Array.from(cased(ch))[0] ?? "").actualBoundingBoxLeft ?? 0), stop: (ch) => {

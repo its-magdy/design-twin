@@ -12,7 +12,7 @@
 //
 // A value is compared as what it means, not as it reads (`meaning`): a field bound to a variable by the variable alone,
 // as its raw value follows the variable's.
-import type { RestorePass } from "./write-batch";
+import { byHand, type Note, type RestorePass } from "./write-batch";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const getF = (n: object, k: string): unknown => Reflect.get(n, k);
@@ -125,7 +125,8 @@ export function watch(on: object): Watch {
         // Never settled (a write that failed partway, put back at once): all of it is its own.
         if (!h.after) continue;
         const v = seen(h, now);
-        if (v !== h.after.v && !(left && left.get(h.part.key) === v)) { keep(h, v !== seen(h, h.was) && h.part.label !== undefined); h.back = v === seen(h, h.was); }
+        const newer = left && left.get(h.part.key);
+        if (v !== h.after.v && !(newer && newer.v === v && newer.was === h.after.v) && !(pass.ours && pass.ours(on, h.part.key))) { keep(h, v !== seen(h, h.was) && h.part.label !== undefined); h.back = v === seen(h, h.was); }
       }
       for (const [a, b] of ties) { const x = parts.get(a), y = parts.get(b); if (x && y && x.kept && !x.back) keep(y, false); }
       for (const h of parts.values()) {
@@ -142,10 +143,10 @@ export function watch(on: object): Watch {
       const out: string[] = [];
       const labels = new Set<string>();
       let left = pass.left.get(on);
-      if (!left) { left = new Map<string, string>(); pass.left.set(on, left); }
+      if (!left) { left = new Map<string, { v: string; was: string }>(); pass.left.set(on, left); }
       for (const h of parts.values()) {
         const v = seen(h, h.part.read());
-        left.set(h.part.key, v);
+        left.set(h.part.key, { v, was: seen(h, h.was) });
         const label = h.part.label;
         if (!h.said || label === undefined || labels.has(label)) continue;
         labels.add(label);
@@ -164,9 +165,7 @@ const listed = (parts: readonly string[]): string => {
   return own.length > 1 ? own.slice(0, -1).join(", ") + " and " + own[own.length - 1] : own.join("");
 };
 /** The sentence for the parts of `who` a put-back kept: "'Title' (1:2) keeps its text “Pay now”, changed since". */
-export const keptSentence = (who: string, parts: readonly string[]): string => who + " keeps " + listed(parts) + ", changed since";
-/** Several sentences as the one a restore returns (nothing when there is none). */
-export const joined = (sentences: readonly string[]): string | undefined => (sentences.length ? sentences.join("; ") : undefined);
+export const keptSentence = (who: string, parts: readonly string[]): Note => byHand(who + " keeps " + listed(parts) + ", changed since");
 
 /** A few characters of a text, quoted. */
 export const quoted = (s: unknown): string => { const t = String(s); return "“" + (t.length > 40 ? t.slice(0, 39) + "…" : t) + "”"; };
@@ -203,9 +202,23 @@ export function sizeTo(w: Watch, n: SceneNode): { width: number; height: number 
   };
   return { width: of("width"), height: of("height") };
 }
+/** Give `n` the size `to`. A resize fixes both sides and a text's box: how a side it did not change is decided, and the
+ *  text's resizing, are as they were after it. */
+export function resizeTo(n: SceneNode, to: { width: number; height: number }): void {
+  if ((n.width === to.width && n.height === to.height) || !("resize" in n)) return;
+  const auto = n.type === "TEXT" ? n.textAutoResize : null;
+  const sides = (["width", "height"] as const).filter((k) => n[k] === to[k]).map((k) => [sizingField(k), getF(n, sizingField(k))] as const);
+  n.resize(to.width, to.height);
+  if (n.type === "TEXT" && auto !== null && n.textAutoResize !== auto) n.textAutoResize = auto;
+  for (const [k, v] of sides) if ((v === "FILL" || v === "HUG") && getF(n, k) !== v) Reflect.set(n, k, v);
+}
 /** The sizing mode `w` puts the axis `k` back to (undefined: the node has none). */
 export const sizingTo = (w: Watch, k: AxisKey): unknown => (w.to(k) as Axis).sizing;
 export const sizingField = (k: AxisKey): "layoutSizingHorizontal" | "layoutSizingVertical" => SIZING_OF[k];
+
+/** Whether `n` is where its layers are, and as large as they are. */
+export const isGroup = (n: BaseNode | null): boolean => !!n && GROUPS.indexOf(n.type) >= 0; // its type read once: a call into Figma
+const GROUPS: readonly string[] = ["GROUP", "BOOLEAN_OPERATION", "TRANSFORM_GROUP"];
 
 /** `n`'s x or y: in its parent's auto-layout flow the layout sets it, so only outside one is it anyone's change. */
 interface Coord { v: number; flows: boolean }

@@ -23,17 +23,18 @@
 // every other op of the batch has landed and every delete has been checked again: a batch never needs to undo one. The
 // batch is one undo step (decision 16), so the designer's Cmd-Z in Figma brings a deleted layer back.
 //
-// Plugin API facts this leans on (@figma/plugin-typings): insertChild(index, child) reparents (or reorders) a node;
+// Plugin API facts this leans on (@figma/plugin-typings): insertChild(index, child) reparents (or reorders) a node (what
+// the index counts within one parent: node-lookup.ts putAt);
 // appendChild adds it last; reparenting "is subject to many restrictions" and throws when Figma refuses it (the batch is
 // then put back); a node inside an instance cannot take new children; `locked` does not stop a plugin writing a node
 // (so the write refuses it itself); remove() takes the node and all of its children; under documentAccess
 // "dynamic-page" a page must be loaded (loadAsync) before a node is appended to it.
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
-import { createdThisSession, layersTaken } from "./session";
+import { createdThisSession, layersTaken, markCreated } from "./session";
 import { changesBefore, leavesLayout } from "./patch";
-import { newRestorePass, type Change, type OpProblem } from "./write-batch";
-import { addPlace, addSize, coordTo, keptSentence, sizeTo, sizingField, sizingTo, watch } from "./kept";
-import { goneFrom, inDocument, nodeById, stillInDocument } from "./node-lookup";
+import { newRestorePass, type Change, type Note, type OpProblem } from "./write-batch";
+import { addPlace, addSize, addField, coordTo, fieldTo, inFlow, isGroup, keptSentence, resizeTo, same, sizeTo, sizingField, sizingTo, watch } from "./kept";
+import { goneFrom, inDocument, nodeById, putAt, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 import { intoLocked, lockedAround } from "./locks";
 
@@ -334,6 +335,52 @@ export async function structureImpact(ops: readonly WriteOp[]): Promise<Array<{ 
   return out;
 }
 
+/** What a layer keeps of its place in an auto-layout, and its constraints: another parent can change them. */
+const PLACE_PROPS = ["layoutPositioning", "layoutGrow", "layoutAlign", "constraints"] as const;
+/** Whether `from` goes once `node` leaves it: Figma removes a group with its last layer. */
+const lastOf = (from: BaseNode & ChildrenMixin): boolean => (from.type === "GROUP" || from.type === "BOOLEAN_OPERATION") && from.children.length === 1;
+/** Nothing brings such a group back: so a hidden stand-in holds `from` open once its last layer leaves it, until the batch
+ *  has landed (the group then goes, as it does by hand) or the put-back is done. Null when Figma refuses one there: the
+ *  layer moves all the same, and the group cannot be brought back. */
+function standIn(from: BaseNode & ChildrenMixin, node: SceneNode): SceneNode | null {
+  let s: FrameNode | null = null;
+  try {
+    s = figma.createFrame();
+    markCreated(s);
+    s.name = "Held open by Design Twin";
+    s.visible = false;
+    s.fills = [];
+    from.appendChild(s);
+    s.resize(Math.max(node.width, 0.01), Math.max(node.height, 0.01));
+    s.x = node.x;
+    s.y = node.y;
+    return s;
+  } catch {
+    if (s && !s.removed) s.remove();
+    return null;
+  }
+}
+
+/** The layers of `now` in the order `left` had them, `through` among them: all but the fewest that were moved since. */
+function unmoved(left: readonly BaseNode[], now: readonly BaseNode[], through: BaseNode | null): ReadonlySet<BaseNode> {
+  const at = new Map<BaseNode, number>();
+  left.forEach((c, i) => { at.set(c, i); });
+  let list = now.map((c) => [c, at.get(c)] as const).filter((x): x is readonly [BaseNode, number] => x[1] !== undefined);
+  const mid = list.findIndex(([c]) => c === through), own = mid >= 0 ? (list[mid] as readonly [BaseNode, number])[1] : 0;
+  if (mid >= 0) list = list.filter(([, v], i) => i === mid || i < mid === v < own);
+  // The longest run of them that still goes up: `ends[k]` is where the best one of k + 1 layers ends, `prev` the layer before each.
+  const ends: number[] = [], prev: number[] = [], value = (i: number): number => (list[i] as readonly [BaseNode, number])[1];
+  list.forEach(([, v], i) => {
+    let lo = 0, hi = ends.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (value(ends[m] as number) < v) lo = m + 1; else hi = m; }
+    prev[i] = lo ? ends[lo - 1] as number : -1;
+    ends[lo] = i;
+  });
+  const out = new Set<BaseNode>();
+  for (let i = ends.length ? ends[ends.length - 1] as number : -1; i >= 0; i = prev[i] as number) out.add((list[i] as readonly [BaseNode, number])[0]);
+  return out;
+}
+
 /** Move a resolved node, keeping where it was. */
 export function applyMove(t: MoveTarget): Change {
   const { node, parent } = t;
@@ -344,27 +391,44 @@ export function applyMove(t: MoveTarget): Change {
   if (wrong) throw new Error(wrong);
   const from = node.parent;
   if (!from || !("insertChild" in from)) throw new Error("node " + label(node) + " has no parent to move it from");
-  const at = from.children.indexOf(node);
+  const under = from.children.slice(0, from.children.indexOf(node)).reverse(); // the layers below it, the nearest first
+  const over = from.children.slice(from.children.indexOf(node) + 1);
   // Where it is, its size and how that is decided (reparenting can change it: a FILL child leaving auto-layout becomes
   // fixed): each goes back only while it is what the move left (kept.ts). The place is its parent, and within the parent
   // it was moved in its order among the layers that were there: one added beside it since does not move it.
   const w = watch(node);
+  let passed = 0; // how many of them it is on the other side of since
   let left: { beside: ReadonlySet<BaseNode>; before: ReadonlySet<BaseNode> } | null = null; // the layers it was put among, and after
   // Inside a layer the batch itself made (its put-back is taking that one back): no place to keep, so it goes home.
   let made: ReadonlySet<string> = new Set<string>();
   const inMade = (): boolean => { for (let p: BaseNode | null = node.parent; p; p = p.parent) if (made.has(p.id)) return true; return false; };
   w.add({ key: "place", label: "place", read: () => {
+    passed = 0;
     if (left && inMade()) return "as moved";
     if (!left || node.parent !== parent) return node.parent ? node.parent.id : null;
-    const l = left, at = parent.children.indexOf(node);
-    return parent.children.every((c, i) => c === node || !l.beside.has(c) || l.before.has(c) === (i < at)) ? "as moved" : "reordered";
+    const l = left, at = parent.children.indexOf(node), others = parent.children.filter((c) => c !== node && l.beside.has(c)), here = new Set<BaseNode>(others);
+    // The others are in another order among themselves: it is one of those that was moved past it.
+    if ([...l.beside].filter((c) => here.has(c)).some((c, i) => c !== others[i])) return "as moved";
+    // Past one of them alone, which of the two was moved is not plain: in another frame than its own it goes home all the same.
+    passed = parent.children.filter((c, i) => c !== node && l.beside.has(c) && l.before.has(c) !== (i < at)).length;
+    return passed > (parent === from ? 0 : 1) ? "reordered" : "as moved";
   } });
-  addSize(w, node);
+  const sized = !isGroup(node); // a group is as large as its layers, which around.ts puts back
+  if (sized) addSize(w, node);
   addPlace(w, node);
-  if (t.index === undefined) parent.appendChild(node);
-  else parent.insertChild(t.index, node);
+  const props = PLACE_PROPS.filter((k) => k in node);
+  for (const k of props) addField(w, node, k, "place");
+  const last = parent.id !== from.id && lastOf(from);
+  const held = last ? standIn(from, node) : null;
+  const group = isGroup(from) ? label(from) : "";
+  const letGo = (): void => { if (held && !held.removed) held.remove(); };
+  try {
+    if (t.index === undefined) parent.appendChild(node);
+    else putAt(parent, node, t.index);
+  } catch (e) { letGo(); throw e; }
   const put = parent.children.indexOf(node);
   left = { beside: new Set<BaseNode>(parent.children), before: new Set<BaseNode>(parent.children.slice(0, put)) };
+  const behind = from.removed ? [] : from.children.slice(); // the layers it was taken from, as the move left them
   w.settle();
   const applied: AppliedWrite = { id: node.id, parentId: parent.id };
   return {
@@ -372,27 +436,50 @@ export function applyMove(t: MoveTarget): Change {
     kind: "moved node",
     what: "the move of " + label(node),
     on: node,
+    ...(held ? { landed: letGo, aside: () => (held.removed ? null : "the group " + group + " is held open by a hidden layer '" + held.name + "' (" + held.id + "): delete it, and the empty group goes with it") } : {}),
     restore(_allowed, ours, pass = newRestorePass()) {
       made = ours;
-      // Moved somewhere else by the designer since: it stays there, with its size and position.
-      w.decide(pass, [["place", "width"], ["place", "height"], ["place", "x"], ["place", "y"]]);
+      // Moved somewhere else by the designer since: it stays there, with its size and position, but for what of those is
+      // the batch's (around.ts puts it back).
+      w.decide(pass, [...(["width", "height", "x", "y"] as const).filter((k) => !(pass.ours && pass.ours(node, k))).map((k) => ["place", k] as const), ...props.map((k) => ["place", k] as const)]);
+      const orders: Note[] = [];
+      const ordered = (p: BaseNode): void => {
+        const said = pass.kept.get(p) || new Set<string>();
+        if (!said.has("layer order")) orders.push(keptSentence(label(p), ["layer order"]));
+        pass.kept.set(p, said.add("layer order"));
+      };
+      if (passed && !w.kept("place")) ordered(parent);
       if (!w.kept("place")) {
-        from.insertChild(Math.min(at, from.children.length - (node.parent && node.parent.id === from.id ? 1 : 0)), node);
-        const to = sizeTo(w, node);
-        if ((node.width !== to.width || node.height !== to.height) && "resize" in node) node.resize(to.width, to.height);
+        if (from.removed && !last) throw new Error("the group " + group + " is gone: its other layers were taken out of it meanwhile, and Figma removes an empty group");
+        if (from.removed && !held) throw new Error("the group " + group + " it was the last layer of is gone: Figma removes an empty group, and would not take a hidden layer to hold this one open");
+        // Right above the nearest layer that was below it, or below the one that was above it, whatever was added or deleted
+        // since. One the designer put elsewhere among them says nothing of its place; which one they moved is not always
+        // plain (two that changed places), so their order is said.
+        const now = from.children, was = new Set<BaseNode>(behind), stay = unmoved(behind, now, from === parent ? node : null);
+        const others: BaseNode[] = now.filter((c) => c !== node);
+        // One they grouped is where that group is.
+        const spot = (c: BaseNode): BaseNode | null => { if (stay.has(c)) return c; let p: BaseNode | null = c.removed || c.parent === from ? null : c.parent; while (p && p.parent !== from) p = p.parent; return p && isGroup(p) && !was.has(p) && p !== node ? p : null; };
+        const first = (list: readonly BaseNode[]): BaseNode | null => { for (const c of list) { const s = spot(c); if (s) return s; } return null; }, next = first(under), above = first(over);
+        if (now.filter((c) => was.has(c)).length > stay.size) ordered(from);
+        putAt(from, node, next ? others.indexOf(next) + 1 : above ? others.indexOf(above) : 0);
+        letGo();
+        const back = (k: string): void => { const v = fieldTo(w, k); if (!same(Reflect.get(node, k), v)) Reflect.set(node, k, v); };
+        for (const k of props) if (k === "constraints" || k === "layoutPositioning") back(k);
+        if (sized) resizeTo(node, sizeTo(w, node));
         const inFlex = !!node.parent && "layoutMode" in node.parent && node.parent.layoutMode !== "NONE";
         const ownFlex = "layoutMode" in node && node.layoutMode !== "NONE";
         const fits = (m: string): boolean => (m === "FILL" ? inFlex : m === "HUG" ? ownFlex || node.type === "TEXT" : inFlex || ownFlex);
-        for (const k of ["width", "height"] as const) {
+        if (sized) for (const k of ["width", "height"] as const) {
           const mode = sizingTo(w, k), f = sizingField(k);
           if (typeof mode === "string" && Reflect.get(node, f) !== mode && fits(mode)) Reflect.set(node, f, mode);
         }
+        for (const k of props) if (inFlex && k !== "constraints" && k !== "layoutPositioning") back(k);
         const x = coordTo(w, "x"), y = coordTo(w, "y");
-        if (node.x !== x) node.x = x;
-        if (node.y !== y) node.y = y;
-      }
+        if (!inFlow(node) && node.x !== x) node.x = x;
+        if (!inFlow(node) && node.y !== y) node.y = y;
+      } else letGo();
       const parts = w.finish(pass);
-      return parts.length ? keptSentence(label(node), parts) : undefined;
+      return [...(parts.length ? [keptSentence(label(node), parts)] : []), ...orders];
     },
   };
 }

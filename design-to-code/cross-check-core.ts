@@ -33,7 +33,7 @@ import { findingIds } from "./finding-id.ts";
 // Every walk here is visible-tree.ts's walkVisible: a layer with `hidden: true` and its whole subtree are skipped,
 // and the contrast checks read the backdrop it works out (the same one the audit reads).
 import { layerOpacity, paintedInside, walkVisible } from "./visible-tree.ts";
-import { colouredRuns, drawnRuns, unseenText } from "./text-runs.ts";
+import { colouredRuns, drawnRuns, isClear, unseenText } from "./text-runs.ts";
 import type { DrawnRun } from "./text-runs.ts";
 import { outermostControl, isDisabledLayer } from "./control-kind.ts";
 import { parseHex, contrastRatio, compositeOver } from "./color.ts";
@@ -122,13 +122,15 @@ interface CrossCheckCtx {
   notChecked: string[];
   push: Push;
   usedTokenNames: Map<string, UsedAt[]>;
+  /** the variables whose own value is why a paint or a border does not show, where another value would show it */
+  hidingTokens: Map<string, UsedAt[]>;
   instances: ScreenInstance[];
   fonts: Map<string, number>;
   textStyles: Map<string, number>;
   resolvedModes: Map<string, Set<string>>;
   visible: ReturnType<typeof visibleInstances>;
 }
-type ScreenUsage = Pick<CrossCheckCtx, "usedTokenNames" | "instances" | "fonts" | "textStyles" | "resolvedModes" | "visible">;
+type ScreenUsage = Pick<CrossCheckCtx, "usedTokenNames" | "hidingTokens" | "instances" | "fonts" | "textStyles" | "resolvedModes" | "visible">;
 interface ForeignPatch { foreign: Array<{ name: string; key?: string }>; head: string; tail: string; at: number }
 interface Provenance { dsCollByKey: Map<string, VariableCollection>; screenColls: VariableCollection[]; foreignPatch: ForeignPatch | null }
 interface ScreenVars {
@@ -155,7 +157,7 @@ function crossCheck(input: CrossCheckInput): CrossCheckReport {
   const findings: CrossCheckFinding[] = [];
   const notChecked: string[] = [];
   const push: Push = (severity: Severity, code: CrossCheckFindingCode, message: string, extra?: PushExtra): void => { findings.push(Object.assign({ severity, code, message }, extra || {})); };
-  const usage = screenUsage(screens);
+  const usage = screenUsage(screens, variables, tokens);
   const cc: CrossCheckCtx = { input, screens, variables, tokens, components, componentsLibrary, stylesText, catFile, LIST_LIBRARIES, EXPORT_LIBRARY, findings, notChecked, push, ...usage };
 
   // What Figma could not read was never compared with anything: a gap in the input, never a clean result.
@@ -252,15 +254,16 @@ function tokenBindings(n: IrNode): Array<[string, string]> {
 }
 
 // ---------------------------------------------------------------- what the screens actually use
-function screenUsage(screens: CrossCheckScreen[]): ScreenUsage {
+function screenUsage(screens: CrossCheckScreen[], variables: TokensDoc | null, tokens: TokensDoc | null): ScreenUsage {
   const usedTokenNames = new Map<string, UsedAt[]>(); // name -> [{screen, nodeId, field}]
+  const hidingTokens = new Map<string, UsedAt[]>();
   const instances: ScreenInstance[] = []; // { screen, nodeId, name, key, setKey, setName, propNames }
   const fonts = new Map<string, number>(); // family -> count
   const textStyles = new Map<string, number>(); // style name -> count
   const resolvedModes = new Map<string, Set<string>>(); // collection name -> Set(mode)
 
   for (const s of screens) {
-    const label = s.label || screenExportOf(s.doc)?.screen || "screen";
+    const label = s.label || screenExportOf(s.doc)?.screen || "screen", seen = seenReader(s, variables, tokens);
     for (const root of screenRoots(s.doc)) {
       if (root && root.resolvedModes) {
         for (const [coll, mode] of Object.entries(root.resolvedModes)) {
@@ -268,12 +271,17 @@ function screenUsage(screens: CrossCheckScreen[]): ScreenUsage {
         }
       }
       // Visible layers only: a token bound on a layer the designer switched off is not built, so it is not
-      // a token the build has to resolve (the same rule as audit.ts and verify-expect.ts).
-      walkVisible(root, (n) => {
+      // a token the build has to resolve (the same rule as audit.ts and verify-expect.ts). Nor is one that only paints what
+      // nobody can see (#506); a spacing or a size still takes its room there.
+      walkVisible(root, (n, ctx) => {
+        const shows = seen(n, ctx.ancestors, root.resolvedModes);
         for (const [field, name] of tokenBindings(n)) {
-          const at = getOrInit(usedTokenNames, name, () => []);
+          const binds = shows.binds(field, name);
+          if (!binds && !shows.hides(field, name)) continue;
+          const at = getOrInit(binds ? usedTokenNames : hidingTokens, name, () => []);
           if (!at.some((u) => u.screen === label && u.nodeId === n.id && u.field === field)) at.push({ screen: label, nodeId: n.id, field });
         }
+        if (!shows.words) return;
         if (n.font && n.font.family) fonts.set(n.font.family, (fonts.get(n.font.family) || 0) + 1);
         const ts = n.styles && n.styles.text;
         if (ts) textStyles.set(ts, (textStyles.get(ts) || 0) + 1);
@@ -292,7 +300,7 @@ function screenUsage(screens: CrossCheckScreen[]): ScreenUsage {
       instances.push({ screen: label, nodeId: i.nodeId, name: i.layer, ...ifDefined("key", i.key), ...ifDefined("setKey", i.setKey), setName: i.name, propNames: Object.keys(i.props || {}) });
     }
   });
-  return { usedTokenNames, instances, fonts, textStyles, resolvedModes, visible };
+  return { usedTokenNames, hidingTokens, instances, fonts, textStyles, resolvedModes, visible };
 }
 
 // ---------------------------------------------------------------- (a) collections from elsewhere
@@ -544,7 +552,10 @@ function foreignNameMap(cc: CrossCheckCtx, { dsCollByKey, screenColls, foreignPa
 }
 
 function nameCollisions(cc: CrossCheckCtx, vars: ScreenVars): void {
-  const { tokens, usedTokenNames, push } = cc;
+  const { tokens, usedTokenNames, hidingTokens, push } = cc;
+  // where a layer uses `name`: also one that it hides here, and would not with the design system's value
+  const showsWith = (dv: Variable): boolean => !Object.values(dv.values ?? {}).every((x) => (typeof x === "number" ? x <= 0 : typeof x === "string" && parseHex(x)?.a === 0));
+  const usedAt = (name: string, dv: Variable): UsedAt[] => (usedTokenNames.get(name) ?? (showsWith(dv) ? hidingTokens.get(name) : undefined) ?? []).slice(0, 3);
   const { dsVarsByName, varScope, screenVarsByName, screenVarByName, shortKey, fromWhere } = vars;
   if (tokens && screenVarByName.size) {
     const collisions: Collision[] = [], missing: Array<{ name: string; near: string | null }> = [];
@@ -563,7 +574,7 @@ function nameCollisions(cc: CrossCheckCtx, vars: ScreenVars): void {
       for (const sv of list) {
         const { same, dv } = compareToDesignSystem(sv, twins);
         if (same === false) {
-          collisions.push({ name, ...ifDefined("key", sv.key), twins: list, sv, screen: flatten(sv), designSystem: flatten(dv), usedAt: (usedTokenNames.get(name) || []).slice(0, 3) });
+          collisions.push({ name, ...ifDefined("key", sv.key), twins: list, sv, screen: flatten(sv), designSystem: flatten(dv), usedAt: usedAt(name, dv) });
         }
       }
     }
@@ -581,7 +592,7 @@ function nameCollisions(cc: CrossCheckCtx, vars: ScreenVars): void {
         for (const cand of itself.length ? itself : near) {
           const { same, dv } = compareToDesignSystem(sv, cand.twins);
           if (same === false) {
-            collisions.push({ name, ...ifDefined("key", sv.key), twins: list, sv, alsoKnownAs: cand.name, screen: flatten(sv), designSystem: flatten(dv), usedAt: (usedTokenNames.get(name) || []).slice(0, 3) });
+            collisions.push({ name, ...ifDefined("key", sv.key), twins: list, sv, alsoKnownAs: cand.name, screen: flatten(sv), designSystem: flatten(dv), usedAt: usedAt(name, dv) });
           }
         }
       }
@@ -1112,6 +1123,16 @@ function labelProposals(rekey: MatchResult, visible: ReturnType<typeof visibleIn
 // over-reporting a heading is far cheaper than missing an unreadable nav label.
 const MIN_CONTRAST = 4.5;
 
+/** Whether something that draws nothing in the mode drawn does so in every mode: nothing a variable decides hides it, or every
+ *  value of that variable is known and hides it. */
+function staysHidden(vars: ReturnType<typeof variableResolver>): { alwaysHides: (bound: unknown, hides: (v: Variable, mode: string) => boolean) => boolean; staysFaded: (n: IrNode) => boolean } {
+  const alwaysHides = (bound: unknown, hides: (v: Variable, mode: string) => boolean): boolean => {
+    const v = typeof bound === "string" ? vars.target(bound) : null, own = Object.keys(v?.values ?? {});
+    return bound === undefined || (v !== null && !v.extensions && own.length > 0 && own.every((mode) => hides(v, mode)));
+  };
+  const staysFaded = (n: IrNode): boolean => layerOpacity(n) <= 0 && alwaysHides(n.tokens?.opacity, (v, mode) => (vars.number(v, { mode, fallback: "none" }) ?? 1) <= 0);
+  return { alwaysHides, staysFaded };
+}
 
 function contrastPerMode(screens: CrossCheckScreen[], variables: TokensDoc | null, tokens: TokensDoc | null, push: Push, resolvedModes: Map<string, Set<string>>): void {
   if (![variables, tokens].some((d) => (d && d.variables || []).length)) return;
@@ -1137,12 +1158,8 @@ function contrastPerMode(screens: CrossCheckScreen[], variables: TokensDoc | nul
   if (!rendered.size) return; // nothing was resolved at all: no basis for calling any mode "derived"
 
   // A text that draws nothing is no pair, unless a variable is what hides it: in a mode nobody drew it may show. So one
-  // that a variable hides is left out only when that variable's every value is known and hides it.
-  const alwaysHides = (bound: unknown, hides: (v: Variable, mode: string) => boolean): boolean => {
-    const v = typeof bound === "string" ? vars.target(bound) : null, own = Object.keys(v?.values ?? {});
-    return bound === undefined || (v !== null && !v.extensions && own.length > 0 && own.every((mode) => hides(v, mode)));
-  };
-  const staysFaded = (n: IrNode): boolean => layerOpacity(n) <= 0 && alwaysHides(n.tokens?.opacity, (v, mode) => (vars.number(v, { mode, fallback: "none" }) ?? 1) <= 0);
+  // that a variable hides is left out only when that variable's every value is known and hides it (staysHidden).
+  const { alwaysHides, staysFaded } = staysHidden(vars);
   const staysBlank = (n: IrNode): boolean => alwaysHides(n.tokens?.characters, (v, mode) => { const x = v.values?.[mode]; return typeof x === "string" && !x.trim(); });
   const clearsText = (name: string, drawnIn: Record<string, string>): boolean =>
     vars.colour(vars.target(name), { byCollection: drawnIn, fallback: "default" })?.a === 0 || [...everyMode].some((m) => resolve(name, m)?.a === 0);
@@ -1262,20 +1279,81 @@ function strictestFont(n: IrNode): FontSpec | undefined {
   const among = stated.length ? stated : shown;
   return (among.find((r) => !isLargeText(r.font)) ?? among[0])?.font ?? n.font;
 }
-// Every COLOUR binding on a node, for the mixed-mode check: fill / stroke keys of `tokens`, bound fill paints, text fills
-// (whole or per run, a run's gradient stops too).
-function colourBindings(n: IrNode): string[] {
+// ---- a border, as it shows
+/** The width of a layer's border, its widest side's; null when it states none. */
+const strokeWidth = (n: IrNode): number | null => {
+  const sides = [n.strokes?.weight, ...Object.values(n.strokes?.weights || {})].filter((x): x is number => typeof x === "number");
+  return sides.length ? Math.max(...sides) : null;
+};
+const clearHex = (c: string): boolean => parseHex(c)?.a === 0;
+/** The paints of a layer's border that show, bottom first (the topmost opaque colour covers what is under it): a colour, or null
+ *  for one that is no solid. */
+function shownStrokes(n: IrNode): Array<string | null> {
+  const colours = [...(n.strokes?.colors ?? [])], others = [...(n.strokes?.paints ?? [])], out: Array<string | null> = [];
+  for (const kind of n.strokes?.order ?? [...colours.map(() => "color"), ...others.map(() => "paint")]) {
+    if (kind === "color") { const c = colours.shift(); if (c === undefined || clearHex(c)) continue; if ((parseHex(c)?.a ?? 0) >= 1) out.length = 0; out.push(c); }
+    else { const p = others.shift(); if (p && !isClear(p)) out.push(null); }
+  }
+  return out;
+}
+/** Does a layer state what its border is painted with? */
+const strokeStated = (n: IrNode): boolean => (n.strokes?.colors ?? []).length + (n.strokes?.paints ?? []).length > 0;
+/** Of the solid colours of a layer's border, the ones the variable gave, by its value in the mode drawn (the export names a
+ *  border's variables on the layer, not on each paint). */
+const coloursOf = (n: IrNode, value: Rgba | null): string[] =>
+  (value ? (n.strokes?.colors ?? []).filter((c) => { const x = parseHex(c); return !!x && x.r === value.r && x.g === value.g && x.b === value.b; }) : []);
+/** The variable of the border a layer shows; null when it shows none, or one no single variable gives: the paint on top is
+ *  raw, or several show. A variable whose value matches none of the colours counts when it is the only one named. */
+function strokeToken(n: IrNode, resolve: (name: string) => Rgba | null): string | null {
+  const names = [...new Set([n.tokens?.strokes].flat())].filter((x): x is string => typeof x === "string" && x !== ""), only = names.length === 1 ? names[0] ?? null : null;
+  if (!names.length || !((strokeWidth(n) ?? 0) > 0)) return null;
+  const stack = shownStrokes(n);
+  if (!stack.length) return strokeStated(n) ? null : only;
+  if ((n.strokes?.colors ?? []).length + (n.strokes?.paints ?? []).length < 2) return only;
+  const [shown] = stack;
+  const given = names.filter((x) => coloursOf(n, resolve(x)).some((c) => stack.includes(c)));
+  if (stack.length === 1 && shown !== null && given.length) return given[0] ?? null;
+  return only !== null && (given.length > 0 || !coloursOf(n, resolve(only)).length) ? only : null;
+}
+
+/** The paints of a stack (bottom first) that show: not fully transparent, nor under an opaque solid. */
+function seenPaints(paints: readonly Paint[]): Set<Paint> {
+  const top = paints.findLastIndex((p) => p.type === "solid" && !p.blend && !isClear(p) && (parseHex(p.color)?.a ?? 0) >= 1);
+  return new Set(paints.filter((p, i) => i >= top && !isClear(p)));
+}
+
+// Every COLOUR binding on a node that shows, for the mixed-mode check: fill / stroke keys of `tokens`, bound fill paints, text
+// fills (whole or per run, a run's gradient stops too). Not a paint that is fully transparent or under an opaque one, a border
+// without a width, or a text (or a part of one) that is only spaces. `unhides`: this variable is itself what makes a paint transparent, and shows it in
+// another mode, so which mode it is in still counts.
+function colourBindings(n: IrNode, resolve: (name: string) => Rgba | null, unhides: (name: string) => boolean, staysBlank: (n: IrNode) => boolean, noBorder: (n: IrNode) => boolean): string[] {
   const out: string[] = [];
   const add = (x: unknown): void => { for (const s of Array.isArray(x) ? x : [x]) if (typeof s === "string" && s && !out.includes(s)) out.push(s); };
-  for (const [k, v] of Object.entries(n.tokens || {})) if (/fill|stroke/i.test(k)) add(v);
-  for (const f of n.fills || []) add(f && f.tokens && f.tokens.color);
-  add((n.textTokens || {}).fills);
-  for (const r of Array.isArray(n.runs) ? n.runs : []) {
-    add(r?.tokens?.fills);
-    for (const p of Array.isArray(r?.fills) ? r.fills : []) {
-      add(p?.tokens?.color);
-      if (p?.type === "gradient") for (const s of Array.isArray(p.stops) ? p.stops : []) add(s?.tokens?.color);
+  const addClear = (x: unknown): void => add([x].flat().filter((s) => typeof s === "string" && unhides(s)));
+  const text = n.type === "TEXT", unseen = text ? unseenText(n) : null;
+  if (unseen === "blank" && staysBlank(n)) return out;
+  const fills = (Array.isArray(n.fills) ? n.fills : []).filter(Boolean);
+  const seen = seenPaints(fills), stack = shownStrokes(n);
+  // the names only the fills that do not show have
+  const shown = new Set([...seen].flatMap(paintTokens)), others = new Set(fills.filter((f) => !seen.has(f)).flatMap(paintTokens));
+  const faded = (name: string): boolean => unseen === "clear" || (!text && fills.length > 0 && !seen.size) || (others.has(name) && !shown.has(name));
+  for (const [k, v] of Object.entries(n.tokens || {})) {
+    if (/^stroke\w*Weight$/.test(k)) continue;
+    if (/stroke/i.test(k) && !noBorder(n)) for (const name of [v].flat()) {
+      const of = coloursOf(n, resolve(name));
+      ((strokeStated(n) && !stack.length) || (of.length > 0 && !of.some((c) => stack.includes(c))) ? addClear : add)(name);
     }
+    else if (/fill/i.test(k)) for (const name of [v].flat()) (faded(name) ? addClear : add)(name);
+  }
+  for (const f of fills) (unseen === "clear" || !seen.has(f) ? addClear : add)(f.tokens?.color);
+  (unseen === "clear" ? addClear : add)((n.textTokens || {}).fills);
+  for (const r of Array.isArray(n.runs) ? n.runs : []) {
+    if (!r) continue;
+    const why = unseenText({ ...n, text: r.text, runs: [r] });
+    if (why === "blank") continue;
+    (why === "clear" ? addClear : add)(r.tokens?.fills);
+    const paints = (Array.isArray(r.fills) ? r.fills : []).filter(Boolean), on = seenPaints(paints);
+    for (const p of paints) (on.has(p) ? add : addClear)(paintTokens(p));
   }
   return out;
 }
@@ -1292,6 +1370,38 @@ function colourBindings(n: IrNode): string[] {
 // most 20 tokens and 8 nodes each.
 /** One bound colour collection on one screen root: the mode it resolves in and what binds it. */
 interface ModeUse { coll: VariableCollection; mode: string; count: number; tokens: string[]; nodes: string[]; samples: string[] }
+/** Whether what a layer binds shows: `binds`, for one of its bindings (tokenBindings), `words`, for its text, `colours`, the colour variables that do. */
+interface Seen { colours: string[]; words: boolean; binds: (field: string, name: string) => boolean;
+  /** …it does not show because of this variable's own value */ hides: (field: string, name: string) => boolean }
+/** Reads what shows on a screen's layers. What a variable hides only in the mode drawn counts as shown. */
+function seenReader(s: CrossCheckScreen, variables: TokensDoc | null, tokens: TokensDoc | null): (n: IrNode, ancestors: readonly { node: IrNode }[], modes: Record<string, string> | undefined) => Seen {
+  const vars = variableResolver([s.vars || null, variables, tokens]), { alwaysHides, staysFaded } = staysHidden(vars);
+  const staysBlank = (n: IrNode): boolean => alwaysHides(n.tokens?.characters, (v, mode) => { const x = v.values?.[mode]; return typeof x === "string" && !x.trim(); });
+  const everyMode = [...new Set([s.vars, variables, tokens].flatMap((d) => (d?.collections ?? []).flatMap((c) => c.modes || [])))];
+  return (n, ancestors, modes) => {
+    // (the modes pinned on the layers down to this one)
+    const byCollection = [...ancestors.map((a) => a.node), n].reduce<Record<string, string>>((m, l) => (l.variableModes ? { ...m, ...l.variableModes } : m), modes || {});
+    const resolve = (name: string): Rgba | null => vars.colour(vars.target(name), { byCollection, fallback: "default" });
+    const unhides = (name: string): boolean => resolve(name)?.a === 0 && everyMode.some((mode) => (vars.colour(vars.target(name), { mode, fallback: "none" })?.a ?? 0) > 0);
+    // no border: none of a width, or none the export states (it leaves out one without a width, or whose paints are switched off)
+    const noBorder = (l: IrNode): boolean => {
+      if (l.strokes && strokeWidth(l) !== 0) return false;
+      const widths = Object.entries(l.tokens ?? {}).flatMap(([k, v]) => (/^stroke\w*Weight$/.test(k) ? [v].flat() : []));
+      return !widths.some((w) => (vars.number(vars.target(w), { byCollection, fallback: "default" }) ?? 0) <= 0 && !alwaysHides(w, (v, mode) => (vars.number(v, { mode, fallback: "none" }) ?? 1) <= 0));
+    };
+    const faded = staysFaded(n) || ancestors.some((a) => staysFaded(a.node));
+    const colours = faded ? [] : colourBindings(n, resolve, unhides, staysBlank, noBorder), shown = new Set<unknown>(colours);
+    const unseen = n.type === "TEXT" ? unseenText(n) : null;
+    if (!faded && unseen !== "clear") for (const p of [...seenPaints((Array.isArray(n.fills) ? n.fills : []).filter(Boolean)), ...(noBorder(n) ? [] : (n.strokes?.paints ?? []).filter((x) => x && !isClear(x)))]) for (const t of [...paintTokens(p), ...Object.values(p.tokens ?? {}).flat()]) shown.add(t);
+    const border = !faded && !noBorder(n) && (shownStrokes(n).length > 0 || !strokeStated(n) || [n.tokens?.strokes].flat().some((x) => shown.has(x)));
+    const effects = new Set<unknown>(faded ? [] : (n.effects ?? []).filter(Boolean).flatMap((e) => { const of = Object.values(e.tokens ?? {}).flat(); return "color" in e && typeof e.color === "string" && clearHex(e.color) && !of.some((x) => typeof x === "string" && unhides(x)) ? [] : of; }));
+    return {
+      colours, words: !faded && !(unseen === "blank" && staysBlank(n)) && !(unseen === "clear" && !colours.length),
+      binds: (field, name) => (/^(fills|strokes|textRangeFills)$/.test(field) ? shown.has(name) : field === "effects" ? effects.has(name) : /^stroke\w*Weight$/.test(field) ? border || n.strokesInLayout === true || (!faded && (!n.strokes || strokeWidth(n) === 0) && !noBorder(n)) : true),
+      hides: (field, name) => !faded && (/^(fills|strokes|textRangeFills|effects)$/.test(field) ? resolve(name)?.a === 0 : /^stroke\w*Weight$/.test(field) && (vars.number(vars.target(name), { byCollection, fallback: "default" }) ?? 1) <= 0),
+    };
+  };
+}
 function mixedModeBindings(screens: CrossCheckScreen[], variables: TokensDoc | null, tokens: TokensDoc | null, push: Push): void {
   for (const s of screens) {
     const label = s.label || screenExportOf(s.doc)?.screen || "screen";
@@ -1307,12 +1417,13 @@ function mixedModeBindings(screens: CrossCheckScreen[], variables: TokensDoc | n
       const modes = Object.keys(v.values || {});
       return named.find((c) => modes.every((m) => c.modes.includes(m))) ?? named[0];
     };
+    const seen = seenReader(s, variables, tokens);
     for (const root of screenRoots(s.doc)) {
       const rm = root.resolvedModes;
       if (!rm) continue;
       const use = new Map<string, ModeUse>();
-      walkVisible(root, (n) => {
-        for (const name of colourBindings(n)) {
+      walkVisible(root, (n, ctx) => {
+        for (const name of seen(n, ctx.ancestors, rm).colours) {
           const v = defs.get(name);
           if (!v || v.type !== "COLOR") continue;
           const c = collOf(v);
@@ -1382,7 +1493,8 @@ function mixedModeBindings(screens: CrossCheckScreen[], variables: TokensDoc | n
 // the node. It is known only while every fill between it and the node is a token-bound opaque solid: a
 // gradient / image / raw or translucent fill in between makes it unknown and the pair is not judged (the
 // audit's contrast-manual / low-contrast cover it). Disabled variants (control-kind.ts isDisabledLayer, and
-// everything inside them) are exempt under both SCs. LINE nodes (dividers) and transparent strokes are not checked.
+// everything inside them) are exempt under both SCs. LINE nodes (dividers) are not checked, nor is a border that draws nothing
+// (fully transparent, no width, in a layer at opacity 0).
 const LARGE_TEXT_PX = 24, LARGE_BOLD_TEXT_PX = 18.66, NON_TEXT_CONTRAST = 3;
 function isLargeText(f: FontSpec | undefined): boolean {
   const size = f && typeof f.size === "number" ? f.size : 0;
@@ -1428,25 +1540,25 @@ function contrastRendered(screens: CrossCheckScreen[], variables: TokensDoc | nu
       // visible-tree.ts: `ctx.backdrop.token` is the backdrop token around n (null = unknown), the ancestors' frames carry theirs.
       walkVisible(root, (n, ctx) => {
         if (isDisabledVariant(n) || ctx.ancestors.some((a) => isDisabledVariant(a.node))) return;
+        // what draws nothing is no pair, as in the audit: a layer at opacity 0, or in one, and a text of spaces or without a colour
+        if (layerOpacity(n) <= 0 || ctx.ancestors.some((a) => layerOpacity(a.node) <= 0)) return;
         const above = ctx.backdrop.token;
         if (n.type === "TEXT") {
-          // a text that draws nothing is no pair, as in the audit
-          if (unseenText(n) !== null || layerOpacity(n) <= 0 || ctx.ancestors.some((a) => layerOpacity(a.node) <= 0)) return;
+          if (unseenText(n) !== null) return;
           for (const { fg, font } of runTokens(n) ?? [{ fg: textToken(n), font: strictestFont(n) }])
             if (fg && above) check("text", fg, above, isLargeText(font) ? NON_TEXT_CONTRAST : MIN_CONTRAST, n.id);
         } else if (n.type !== "LINE") {
-          const st = n.tokens && n.tokens.strokes;
-          const w = n.strokes ? Math.max(n.strokes.weight || 0, ...Object.values(n.strokes.weights || {}).map((x) => x || 0)) : 0;
-          const colours = (n.strokes && n.strokes.colors) || [];
-          const painted = !colours.length || colours.some((c) => { const x = parseHex(c); return !x || x.a > 0; });
+          // (the modes pinned on the layers down to this one say which paint a variable gave)
+          const byCollection = [...ctx.ancestors.map((a) => a.node), n].reduce<Record<string, string>>((m, l) => (l.variableModes ? { ...m, ...l.variableModes } : m), req.byCollection);
+          const st = strokeToken(n, (name) => vars.colour(vars.target(name), { byCollection, fallback: "default" }));
           // The colour outside the control is the backdrop under its OUTERMOST layer (the fill may sit on the
           // instance and the border on an inner frame); the fills from that layer down to n may draw the boundary.
           const frames = [...ctx.ancestors, { node: n, hidden: false, backdrop: ctx.backdrop, beneath: ctx.beneath }];
-          const outer = typeof st === "string" && st && w > 0 && painted ? outermostControl(frames.slice(-4).reverse().map((f) => f.node)) : -1;
+          const outer = st !== null ? outermostControl(frames.slice(-4).reverse().map((f) => f.node)) : -1;
           const inside = outer < 0 ? [] : frames.slice(frames.length - 1 - outer);
           const outside = inside[0]?.backdrop.token ?? null;
           const bg = outside ? resolve(outside) : null;
-          if (typeof st === "string" && outside && bg) {
+          if (st !== null && outside && bg) {
             // what the control paints inside, from its outermost layer down to n (and the siblings stacked under each
             // inner layer), over the backdrop — the rendered hex (the exported mode's value); a gradient / image in
             // there leaves the rescue unknown: no row

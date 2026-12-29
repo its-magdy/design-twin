@@ -59,6 +59,8 @@ import { fontNotDrawn, platformFonts, renderedFamilies, drawnWeight, faceStyle, 
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
 import { controlsOf, hiddenValues, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
+import { measureTextLines } from "./probe-lines.ts";
+import type { LinesItem } from "./probe-lines.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough, walkCapture } from "./probe-capture.ts";
 import type { InlineBox, WalkRun } from "./probe-capture.ts";
@@ -884,7 +886,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       if (spec.type !== "TEXT" || typeof spec.text !== "string" || !/^[^\S\r\n]+\S/m.test(spec.text)) return {};
       const first = /^\s/.test(spec.text);
       if ((first && spec.positionFrom === "box") || (spec.width !== undefined && !spec.widthFrom)) return { indentSpec: "box" };
-      return first ? { indentSpec: "ink" } : {};
+      return first || (spec.align !== undefined && spec.align !== "left" && spec.positionFrom === "renderBox" && spec.widthFrom === "renderBox") ? { indentSpec: "ink" } : {};
     };
     // …and one whose width is its box's, with a no-break space or a tab at the end of a line, with that: Figma's box has it
     const tailOf = (spec: VerifySpec): Pick<MeasureItem, "tailSpec"> =>
@@ -917,6 +919,8 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const pad = ends ? nodes.get(nodeId)?.styles?.padding : undefined;
       if (ends && Array.isArray(pad) && typeof pad[1] === "number" && typeof pad[3] === "number") { pad[1] = Math.round((pad[1] + ends[1]) * 100) / 100; pad[3] = Math.round((pad[3] + ends[0]) * 100) / 100; }
     }
+    if (!o.tags) await readLines(page, matches.flatMap(({ spec, m }) => (isMatch(m) ? [{ spec, path: m.path, styles: nodes.get(spec.nodeId)?.styles, frame: frameRectOf(spec) }] : [])));
+
     // (a text whose words are of several heights starts where the walk says)
     const tops = mixedTops(walked?.root ?? null), drawnTexts = textsByPath(walked?.root ?? null);
     for (const { spec, m } of matches) {
@@ -1001,6 +1005,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
             // (a font only this state asks for starts to load now)
             await Promise.race([page.evaluate("document.fonts.ready.then(() => true)"), sleep(APPEAR_MS, undefined, { ref: false })]);
             await readFontsDrawn(page, [{ spec, path: m.path, styles: shaped.styles }]);
+            await readLines(page, [{ spec, path: m.path, styles: shaped.styles, frame: frameRectOf(spec) }], true);
           }
           node.states = { [state]: { styles: shaped.styles || {}, ...(shaped.unmeasured ? { unmeasured: shaped.unmeasured } : {}) } };
         }
@@ -1090,6 +1095,19 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     if (errorKind(e, page) === "gone") throw gone(e);
     if (errorKind(e) === "navigated") throw new NavigatedError(firstLine(e));
     throw e;
+  }
+}
+
+/** Where each text's lines start on the page (probe-lines.ts), as its styles' textLines, its wordSpacing and wordGaps, its styledParts and what of it is unseen (`state`: null when nothing is, so that the resting one is not taken for it); its `text` with the line breaks its blocks make. */
+async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; path: string; styles: MeasuredStyles | undefined; frame: Rect }>, state = false): Promise<void> {
+  const frames = new Map<Rect, Array<{ item: LinesItem; styles: MeasuredStyles }>>();
+  for (const { spec, path: p, styles, frame } of items) {
+    const words = spec.text ?? spec.placeholderText;
+    if (styles && words !== undefined) frames.set(frame, [...(frames.get(frame) ?? []), { item: { path: p, words, ...(spec.align !== undefined && styles.textBox ? { align: spec.align } : {}), ...(spec.lineIndents ? { indents: spec.lineIndents } : {}), ...(spec.placeholder === true ? { hint: true as const } : {}), ...(spec.lineRoom !== undefined ? { room: spec.lineRoom } : {}), ...(spec.wideUnknown ? { odd: true as const } : {}), ...(spec.truncates ? { cut: true as const } : {}), ...(spec.clipped ? { clipped: spec.clipped } : {}), ...(spec.lineHigh ? (spec.lineHigh.includes(null) ? { auto: true as const } : {}) : spec.lineHeight === undefined ? { auto: true as const } : {}) }, styles }]);
+  }
+  for (const [frame, list] of frames) {
+    const read = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });
+    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.text !== undefined) l.styles.text = r.text; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; if (r?.gaps) l.styles.wordGaps = r.gaps; if (r?.styled) l.styles.styledParts = r.styled; if (r?.unseen || state) l.styles.unseen = r?.unseen ?? null; }
   }
 }
 

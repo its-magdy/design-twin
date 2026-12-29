@@ -703,6 +703,8 @@ export interface VerifySpec {
   color?: string | null;
   /** a text in several colours: `color` is its first part's, these words — the probe reads it where they are */
   colorOf?: string;
+  /** …and a part of it is see-through: how many letters each part has, and its colour (null: no one colour, or none stated) */
+  runColors?: Array<[letters: number, color: string | null]>;
   /** a capture check: the text's characters by style, in order (one part when it has one), each compared where the page draws it */
   parts?: TextPart[];
   /** a captured text's spaces between its words (as measured: MeasuredStyles), and its first line's indent, px */
@@ -726,6 +728,48 @@ export interface VerifySpec {
   placeholderColor?: string | null;
   /** Figma's text case on a TEXT node (font.case); `text` keeps the stored string — compare the rendered one */
   textCase?: "upper" | "lower" | "title";
+  /** how a TEXT's lines are aligned: where each starts is then compared (text-lines.ts). Absent: a list, a placeholder, a captured text */
+  align?: TextAlign;
+  /** px each line of `text` is indented by its paragraph's own setting, when any is */
+  lineIndents?: number[];
+  /** Figma wraps a line of `text`: it goes on at the box's edge */
+  linesWrap?: true;
+  /** how wide the box is that `text` wraps in, when it does not hug it */
+  lineRoom?: number;
+  /** `text` starts with empty lines: where its first words' line is, frame-relative, when the export tells */
+  firstLineTop?: number;
+  /** …and how far from its box's top. Both also when it ends with empty lines that raise the words of a box of a fixed height */
+  firstLineIn?: number;
+  /** `text` ends with empty lines: the height of its box with them; null, a box of a fixed height, which they do not change */
+  linesHeight?: number | null;
+  /** it is a list, or has one: Figma draws its markers inside its box, so its box and ink start further out than its letters */
+  list?: true;
+  /** what is between each line of `text` with letters and the one before it: px (its paragraph spacing, empty lines of a known height),
+   *  and how many more empty lines; null, not known. Absent: nothing but its empty lines */
+  lineGaps?: Array<[number, number] | null>;
+  /** how high each line of `text` with letters is, px, the least and the most (which of its parts is on which row is not told); null: the
+   *  font says. Absent: `lineHeight`, all of them */
+  lineHigh?: Array<[number, number] | null>;
+  /** …and how high a line is whose largest letters are of this size, when that is the same everywhere in it */
+  sizeHigh?: Record<string, number>;
+  /** the font says how high a line is, and its box how high that is */
+  lineAuto?: number;
+  /** its parts have several sizes, or one is a superscript or a subscript: `fontSize` is the first part's only */
+  sizes?: true;
+  /** `text` starts or ends with empty lines: the room the design leaves to the layer before it and after it, when its parent stacks them */
+  gapAbove?: number; gapBelow?: number;
+  /** it hugs its words, but a line of only white space can be the widest: its box says nothing of its letters */
+  blankLine?: true;
+  /** it has wide spaces whose width or line breaks were not measured in Figma (text-lines.ts wideUnknown) */
+  wideUnknown?: true;
+  /** the design cuts it off (an ellipsis, a number of lines): what it does not show the page need not show either */
+  truncates?: true;
+  /** a layer around it that clips its content ends before the text does: from where to where it shows, px from the start of its box (across, when it
+   *  is centred or right-aligned: from the middle or the end), null at an end that is not clipped. [0, 0]: not known, as where it is in that layer is not */
+  clipped?: { x?: [number | null, number | null]; y?: [number | null, number | null] };
+  /** what the plain spaces each line starts and ends with are worth in spaces of the letter beside them, when a part of
+   *  another size has them; null: not known, its font or its letter spacing is another too */
+  lineSpaces?: Array<[number | null, number | null]>;
   /** the node whose drawn state this spec inherits (the owner — hover the owner, not this node); absent = itself */
   drawnStateFrom?: string;
   borderColor?: string | null;
@@ -912,6 +956,8 @@ export interface MeasuredStyles {
   fontWeight?: number | string | null;
   lineHeight?: number | string | null;
   letterSpacing?: number | null;
+  /** px; optional: only of a text whose words it moves apart or together (Figma has none) */
+  wordSpacing?: number;
   color?: string | null;
   backgroundColor?: string | null;
   fill?: string | null;
@@ -971,6 +1017,14 @@ export interface MeasuredStyles {
     more?: Array<[number, number]> };
   /** getComputedStyle(el).display */
   display?: string | null;
+  /** a text's words that something else than white space keeps apart, or draws closer (probe-lines.ts) */
+  wordGaps?: WordGap[];
+  /** the parts of a text, when it has more than one colour, size or weight (probe-lines.ts) */
+  styledParts?: StyledPart[];
+  /** where a text's lines start, and the white space at its ends (probe-lines.ts) */
+  textLines?: TextLines;
+  /** the parts of a text that something inside its element hides or fades (probe-lines.ts); null: in this state none is */
+  unseen?: UnseenText | null;
   /** where borderWidth/borderColor were read when the element draws no real border (a ring) */
   strokeFrom?: "border" | "box-shadow" | "outline";
   /** the ring's side of the box (centre: an outline at offset −width/2, straddling the edge) — only when strokeFrom is not "border" */
@@ -979,6 +1033,82 @@ export interface MeasuredStyles {
   rotate?: string | null;
   visible?: boolean | null;
   [key: string]: unknown;
+}
+export type TextAlign = "left" | "center" | "right";
+/** two neighbouring words of a text, and how much further apart they are than the design's spaces between them, px */
+export interface WordGap { words: string; off: number }
+/** a part of a text in one style, without its white space; `color` null: no one colour */
+export interface StyledPart { text: string; color: string | null; size: number; weight: number }
+/** What of a text cannot be seen although its element can: `shows`, the words that can; `parts`, the others, in order. "cut": its box, a clip path or
+ *  the like leaves less than about half of them; "hidden": not drawn; "faded": `opacity`, that of all between them and the text's element, and `from`, how many letters are before them */
+export interface UnseenText { shows: string; parts: Array<{ text: string; why: "cut" | "hidden" | "faded"; opacity?: number; from?: number }> }
+/** A text's lines on the page (probe-lines.ts). px; one entry a line (between line breaks), empty ones too. */
+export interface TextLines {
+  /** the text as the page shows it, with the spaces and empty lines at its ends, a tab as a tab */
+  shown: string;
+  /** where each line's letters start (in a right-aligned design: end, a centred one: have their middle), from the least of all
+   *  rows; null, a line without letters. Absent: the text is one row */
+  at?: Array<number | null>;
+  /** how wide the white space is that each line starts and ends with, as drawn */
+  lead?: number[]; tail?: number[];
+  /** a line wraps: the furthest place of a row that goes on (with `last`: of one between a line's first and last) */
+  wraps?: number;
+  /** a line wraps: where the last row of each is, which holds the white space the line ends with; null, a line of one row */
+  last?: Array<number | null>;
+  /** …and how wide its letters are */
+  lastWidth?: Array<number | null>;
+  /** The design has other white space than plain and no-break spaces at the end of a line: how wide the page's font draws what each line with
+   *  letters starts and ends with in the design (a tab as a space; without the plain spaces its last line ends with, which move nothing) */
+  design?: Array<[number, number]>;
+  /** …and how much further out than the letters, left and right, the design's ink is, which holds the wide spaces among them, where its rows wrap and in its lines without letters */
+  wide?: [number, number];
+  /** …not told: where the design draws them is not known */
+  wideUnread?: true;
+  /** in the design a line has no room for the no-break or wide spaces it ends with */
+  full?: true;
+  /** how wide each line's first row is, and would be with the next row's first word too (null: there is none), and how many words it has; `after`: how wide the no-break and wide
+   *  spaces are that the design has after that next word */
+  reach?: Array<[first: number, more: number | null, words: number, after?: number] | null>;
+  /** the lines whose leading white space is on a row of its own, above their first letter: there was no room beside it */
+  leadAbove?: number[];
+  /** …and those whose last white space is on one below their last letter */
+  tailBelow?: number[];
+  /** The rows of a line that wraps which, in the design, end or start with white space that takes room there (no-break and wide spaces), and how wide it is
+   *  at each side: a line's first row, its last one (`last`), or, with `at` (its place), one between them, which is then not in `wraps`. `or`: the same
+   *  when Figma does the other of two things that were not told apart; `carried`: the row before has no room for the spaces this one starts
+   *  with; `elsewhere`: the design does not wrap before this row, but at another word */
+  soft?: Array<{ line: number; at?: number; last?: true; lead: number; tail: number; or?: [lead: number, tail: number]; carried?: true; elsewhere?: true }>;
+  /** the text's own text-indent, px */
+  indent?: number;
+  /** a text with white space at the ends of its lines: the box of all it holds, with that and the padding of its words (x, width) */
+  held?: [number, number];
+  /** how wide one space is, in the text's own font */
+  space?: number;
+  /** …in the font of each line's first letter, and of its last, when one of them is another */
+  spaces?: number[]; tailSpaces?: number[];
+  /** its characters have more than one size */
+  mixed?: true;
+  /** an icon, a picture or another element is inside the text */
+  inline?: true;
+  /** not read, `shown` is empty: it is longer than the probe reads, or (one in blocks) turned or written vertically */
+  unread?: "long" | "turned";
+  /** its words are in blocks of their own (<p>, <div>, list items): which of the lines with letters (0, the first) start below another
+   *  block's. The empty lines between blocks are in the room between them (`steps`), not in `shown` */
+  blocks?: number[];
+  /** How far the middle of the row that line `line` (of those with letters) starts with is below that of the last row of the line before it;
+   *  `within`, of two rows of that line, where it wraps: the least and the most. `mixed`, their letters have several sizes; `sizes`, the
+   *  largest of each, when not all rows have the same, and `strut`, the size of the block's font where that is larger than all letters
+   *  of a row, which makes it higher. For a design that
+   *  leaves the height to the font: `natural`, how far a browser puts these rows apart by itself, `high`, one row, `set`, the page
+   *  has a line-height, `grown`, letters from another font make a row higher */
+  steps?: Array<{ line: number; step: number; within?: true; mixed?: true; sizes?: [number, number]; strut?: number; natural?: number; high?: number; set?: true; grown?: true }>;
+  /** a text with empty lines at its ends: from its element's top to its first line, the element's top margin, and the room to the
+   *  element before it; below it, its bottom margin and the room to the one after it. null: none is there */
+  above?: { inner: number; margin: number; gap: number | null }; below?: { margin: number; gap: number | null };
+  /** it is read right to left */
+  rtl?: true;
+  /** where the first line with letters starts, and the leftmost letter of all, frame-relative */
+  top?: number; x?: number;
 }
 /** Some of a text's characters and the style they are drawn in: the design's (verify-expect.ts, only what the export states)
  *  or the page's (probe-page.ts). `color` null: no one colour (a gradient, a picture). */

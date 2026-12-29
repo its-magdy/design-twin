@@ -109,6 +109,53 @@ export const cases: Case[] = [{
     ok(`[KEEP] …and the frame; the reply is the plain refusal (${String(r.error)})`, named(w, "Row").layoutMode === "NONE" && named(w, "Row").opacity === 1 && r.refused === "rejected" && !/keeps|kept/.test(r.error ?? ""));
   },
 }, {
+  name: "Put back: what is not quite back though nobody edited it is never called the designer's change; each kind has its own list (#527)",
+  async run() {
+    /** A box, and a frame locked to other proportions than its size's, which a plugin cannot set again. */
+    const locked = async (): Promise<{ w: World; box: FakeNode }> => {
+      const w = await reviewed({ grows: true, layout: true });
+      await send(w, [{ op: "createTree", tree: { name: "S", box: { w: 400, h: 400 }, children: [{ name: "Locked", box: { w: 120, h: 60 } }, { name: "Box", box: { w: 40, h: 40 } }, { name: "T", text: "One" }] } }]);
+      const f = w.raw(named(w, "Locked"));
+      Object.assign(f, { targetAspectRatio: { x: 3, y: 1 }, lockAspectRatio() { f.targetAspectRatio = { x: f.width, y: f.height }; }, unlockAspectRatio() { f.targetAspectRatio = null; } });
+      await w.send({ type: "set-review-writes", on: true });
+      return { w, box: named(w, "Box") };
+    };
+    const off = "'Locked' \\([^)]*\\) is not quite as it was: it is locked to [^:.]*\\(3:1\\), which a plugin cannot set", kept = "'Box' \\([^)]*\\) keeps its opacity, changed since";
+    const only = `, but not everything is quite as it was: ${off}\\.$`, both = (keeping: string): string => `, but ${keeping}: ${kept}\\. Not everything else is quite as it was: ${off}\\.$`;
+    const ops = [rule("Locked", { box: { w: 10 } }), rule("Box", { opacity: 0.5 })];
+    for (const finish of ["put-back", "reject"]) for (const what of ["nobody edits", "an edit too", "only an edit"]) {
+      const { w, box } = await locked();
+      const { r, said } = await previewed(w, what === "only an edit" ? ops.slice(1) : ops, () => { if (what !== "nobody edits") box.opacity = 0.3; }, finish);
+      const card = "^Design Twin put the preview back" + (what === "nobody edits" ? only : what === "an edit too" ? both("kept what you changed since") : `, but kept what you changed since: ${kept}\\.$`);
+      const reply = what === "only an edit" ? `^The preview of this write could not all be put back: ${kept}\\.$` : "^The preview of this write was put back" + (what === "nobody edits" ? only : both("what the designer changed since was kept"));
+      ok(`[NOTES] ${finish}, ${what}: the designer is told so (${JSON.stringify(said)})`, said.length === 1 && new RegExp(card).test(String(said[0])));
+      ok(`[NOTES] …and the agent (${String(r.error)})`, !r.ok && !r.applied.length && new RegExp(reply).test(r.error ?? ""));
+    }
+    // The approved write stopped by words typed as it ran: what had run is taken back, and the card shown anew says how.
+    for (const edits of [false, true]) {
+      const { w, box } = await locked();
+      const { reply, card } = await carded(w, [...ops, rule("T", { text: "Two" })]);
+      const load = w.figma.loadFontAsync;
+      let on = false;
+      w.figma.loadFontAsync = async (f) => { if (!on && /keepText/.test(new Error().stack ?? "")) { on = true; named(w, "T").characters = "Mine"; if (edits) box.opacity = 0.3; } return load?.(f); };
+      await press(w, card, "apply");
+      const note = String(stateOf(w)?.note);
+      ok(`[NOTES] a write stopped as it ran, ${edits ? "an edit kept too" : "nothing else edited"}: the card says what is not quite back (${note})`, on && new RegExp(" What had started was taken back" + (edits ? both("kept what you changed since") : only)).test(note));
+      await press(w, card, "reject");
+      await reply;
+    }
+  },
+}, {
+  name: "Put back: a layer the write changed, moved by hand meanwhile, stays there and is named, though the write never moved it (#527)",
+  async run() {
+    const w = await reviewed();
+    await send(w, [{ op: "createTree", tree: { name: "S", box: { w: 400, h: 400 }, children: [{ text: "One", name: "T", x: 10, y: 20 }, { name: "Box", box: { w: 40, h: 40 }, x: 90, y: 90 }] } }]);
+    const t = named(w, "T"), box = named(w, "Box");
+    const { r, said } = await previewed(w, [rule("T", { text: "Three" }), rule("Box", { box: { w: 60, h: 60 } })], () => { t.x = 60; t.y = 50; });
+    ok(`[KEEP] the text stays at 60, 50 with its old words, the box goes back; the reply and the designer's line name the place (${[t.x, t.y, t.characters, box.width].join()}; ${String(r.error)})`,
+      t.x === 60 && t.y === 50 && t.characters === "One" && box.width === 40 && /'T' \(n:\d+\) keeps its position, changed since/.test(r.error ?? "") && !/'Box'/.test(r.error ?? "") && said.some((x) => /keeps its position/.test(x)));
+  },
+}, {
   name: "Put back: a colour the designer gave part of a text, and a word they typed in a text of two colours (#285)",
   async run() {
     const w = await reviewed({ rich: true });

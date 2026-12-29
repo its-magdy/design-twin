@@ -30,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The suites alone take over 18 min on Linux and the whole job up to 20, so the two Linux fast legs get 25, not the usual 20.
+          # The whole job takes 18-20 min on this image, so both Linux quick legs get 25 min, not the usual 20.
           - leg: fast
             timeout: 25
             suites: --fast
@@ -41,14 +41,14 @@ jobs:
             timeout: 25
             suites: --fast
           # the same quick suites on macOS (Apple silicon) — where Bun's child-process bugs show (see spawn-stress.yml).
-          # The whole job takes 20-26 min there, by the runner, so this leg gets 30.
+          # The whole job takes 24 min and more there, so this leg gets 30.
           - leg: fast-macos
             os: macos-15
             timeout: 30
             suites: --fast
           # the same quick suites on Windows — where the dtwin daemon is a named pipe behind a token handshake
           # (daemon-sock drives it end to end; the raw-socket daemon checks in bridge / mcp-lifecycle are POSIX's).
-          # The whole job takes 20-26 min there and varies a lot between runners, so this leg gets 30 too.
+          # The suites alone take 14-16 min there and vary a lot between runners, so this leg gets 30 min, not the usual 20.
           - leg: fast-windows
             os: windows-latest
             timeout: 30

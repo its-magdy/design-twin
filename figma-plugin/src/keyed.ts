@@ -46,8 +46,8 @@ import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, pl
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
 import { arrangeVariants, componentReply, defsChange, existingComponent, leaveBound, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { addField, addSize, boundId, fieldTo, joined, keptSentence, quoted, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
-import { goneFrom, inDocument, nodeById, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
+import { addField, addSize, boundId, fieldTo, keptSentence, quoted, resizeTo, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
+import { goneFrom, inDocument, nodeById, putAt, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
 import { pageHolding } from "./places";
 import { matchByName } from "../../bridge/src/name-match.ts";
 import { idLike } from "../../bridge/src/place-spec.ts";
@@ -681,8 +681,7 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
       // is set even when equal: a size limit set raw unbinds its variable, which the binding below then puts back.
       for (const k of kept.slice().reverse()) if (!w.kept(k) && (k !== "clipsContent" || Reflect.get(n, k) !== fieldTo(w, k))) Reflect.set(n, k, fieldTo(w, k));
       if (limits) {
-        const to = sizeTo(w, n);
-        if ((n.width !== to.width || n.height !== to.height) && "resize" in n) n.resize(to.width, to.height);
+        resizeTo(n, sizeTo(w, n));
         for (const k of ["width", "height"] as const) { const v = sizingTo(w, k); if (v !== undefined && Reflect.get(n, sizingField(k)) !== v) Reflect.set(n, sizingField(k), v); }
       }
       // Each variable looked up is an await: the node removed meanwhile has nothing left to bind back, and its fields
@@ -697,7 +696,7 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
         n.setBoundVariable(k, v);
       }
       const parts = w.finish(pass);
-      return parts.length ? keptSentence(label(n), parts) : undefined;
+      return parts.length ? [keptSentence(label(n), parts)] : undefined;
     },
   });
   const put = (k: string, v: unknown): void => {
@@ -725,7 +724,7 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
         const v = ref !== undefined ? variables.get(ref) : undefined;
         if (v && boundId(n, k) !== v.id) n.setBoundVariable(k, v);
       }
-    } else if (f === "strokesInLayout") put("strokesIncludedInLayout", s.strokesInLayout === true);
+    } else if (f === "strokesInLayout" && "layoutMode" in n && n.layoutMode !== "NONE") put("strokesIncludedInLayout", s.strokesInLayout === true);
     else if ((f === "x" || f === "y") && s[f] !== undefined && (onPage || !inFlex || s.absolute === true)) put(f, s[f]);
   }
   w.settle();
@@ -757,14 +756,9 @@ async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () 
       const text = await back(allowed, ours, pass);
       stillToRestore(n);
       for (const k of ["textAlignHorizontal", "textAlignVertical"] as const) if (w.has(k) && !w.kept(k) && n[k] !== fieldTo(w, k)) Reflect.set(n, k, fieldTo(w, k));
-      const size = sizeTo(w, n);
-      if (n.width !== size.width || n.height !== size.height) {
-        const auto = n.textAutoResize; // a resize fixes the box
-        n.resize(size.width, size.height);
-        if (n.textAutoResize !== auto) n.textAutoResize = auto;
-      }
+      resizeTo(n, sizeTo(w, n));
       const parts = w.finish(pass);
-      return joined([...(text ? [text] : []), ...(parts.length ? [keptSentence(label(n), parts)] : [])]);
+      return [...text, ...(parts.length ? [keptSentence(label(n), parts)] : [])];
     },
   });
   const differs = (k: keyof TreeFont): boolean => JSON.stringify(from[k]) !== JSON.stringify(to[k]);
@@ -798,11 +792,7 @@ function arrange(parent: FrameNode, want: readonly SceneNode[], moves: ReadonlyS
     if (!childOf(n, parent)) continue;
     if (moves.has(n)) {
       const at: number = before ? parent.children.filter((c) => c !== n).indexOf(before) + 1 : 0;
-      if (parent.children[at] !== n) {
-        parent.insertChild(at, n);
-        // Moved towards the end, whether the index counts the place it leaves is not said by the typings: checked.
-        if (parent.children[at] !== n) parent.insertChild(at + 1, n);
-      }
+      putAt(parent, n, at);
     }
     before = n;
   }
@@ -831,7 +821,7 @@ function applyOrder(o: ChildOrder<SceneNode>, built: readonly SceneNode[], repla
     what: "the order of the layers in " + label(parent),
     on: parent,
     restore() {
-      if (reordered()) return keptSentence(label(parent), ["layer order"]);
+      if (reordered()) return [keptSentence(label(parent), ["layer order"])];
       putBack();
       return undefined;
     },
@@ -931,8 +921,8 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     if (guarded() && inDocument(b.parent)) {
       const now = (b.parent as FrameNode).children.filter((c) => beside.indexOf(c) >= 0);
       if (beside.filter((c) => now.indexOf(c) >= 0).some((c, k) => c !== now[k])) throw new ShownChanged(label(b.parent) + " changed while the write was being applied");
-      backFrom(b.parent, ["order", "order " + b.parent.id, "+"]);
     }
+    if (inDocument(b.parent)) backFrom(b.parent, ["order", "order " + b.parent.id, "+"]);
     // What the designer had changed by hand on the text this one replaces, and the new spec does not change, goes with it.
     const c = u.carried.get(i);
     const old = b.replaces;
