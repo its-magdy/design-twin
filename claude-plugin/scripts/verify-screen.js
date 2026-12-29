@@ -7936,6 +7936,7 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   "fades",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
   "fontDrawn",
+  "partFonts",
   // …and the one its signs are drawn with, which its own does not hold (an optional key)
   "otherFont",
   // a captured text's characters by style (an optional key)
@@ -8692,6 +8693,7 @@ function compareSpec(cx, spec) {
   checkProperties(cx, n);
   if (n.looks) compareLooks(cx, n, n.looks);
   compareRaised(cx, n);
+  partFonts(cx, n);
   comparePaintless(cx, n);
   compareTop(cx, n);
   checkPlacement(cx, n);
@@ -9151,19 +9153,29 @@ function sharedLine(cx, n, i, want, have, tol) {
 }
 var spannedLine = (cx, n, i, want, tol) => cx.expectation.capture === true && n.tagLc === "tr" && isSharedEdges(n.got.sharedEdges) && (n.got.sharedEdges[i] ?? []).some((e) => e.line !== null && Math.abs(e.line - want) <= tol) && (n.got.sharedEdges[i] ?? []).some((e) => e.line === 0);
 function fontAsDrawn(cx, n, s, want) {
-  const fd = n.got.fontDrawn;
-  if (!isJsonObject(fd) || typeof fd.family !== "string") return;
-  if (fd.why === "failed") {
-    cx.push(n.spec, s.label, "medium", { want, got: fd.family, delta: null }, { note: "the CSS names the designed font first, but its @font-face file did not load, so the text is drawn with another", ...matchedByOf(n) });
-    return;
+  if (notDrawn(cx, n, s.label, s.label, want, n.got.fontDrawn)) cx.fieldsChecked--;
+}
+function partFonts(cx, n) {
+  const parts = n.got.partFonts;
+  if (cx.expectation.capture === true || !Array.isArray(parts)) return;
+  for (const p of parts) if (isJsonObject(p) && typeof p.want === "string") {
+    const text = n.spec.runs?.find((r) => normFamily(r.family) === normFamily(p.want))?.text.trim().slice(0, 40) ?? "";
+    notDrawn(cx, n, "font-family", `font-family of '${text}'`, p.want, p.drawn);
   }
-  if (fd.why !== "loading" && fd.why !== "missing") return;
-  cx.fieldsChecked--;
-  const key = `${normFamily(want)}\0${fd.why}`, row = cx.fontsNotDrawn.get(key);
+}
+function notDrawn(cx, n, label, field2, want, fd) {
+  if (!isJsonObject(fd) || typeof fd.family !== "string") return false;
+  if (fd.why === "failed") {
+    cx.push(n.spec, field2, "medium", { want, got: fd.family, delta: null }, { note: "the CSS names the designed font first, but its @font-face file did not load, so the text is drawn with another", ...matchedByOf(n) });
+    return false;
+  }
+  if (fd.why !== "loading" && fd.why !== "missing") return false;
+  const fine = fd.fine === "signs" || fd.fine === "system" ? fd.fine : void 0, key = `${normFamily(want)}\0${fine ?? fd.why}`, row = cx.fontsNotDrawn.get(key), drawn = fd.family.split(", ");
   if (row) {
     row.more++;
-    row.drawn.add(fd.family);
-  } else cx.fontsNotDrawn.set(key, { spec: n.spec, label: s.label, want, drawn: /* @__PURE__ */ new Set([fd.family]), why: fd.why, more: 0 });
+    for (const f of drawn) row.drawn.add(f);
+  } else cx.fontsNotDrawn.set(key, { spec: n.spec, label, want, drawn: new Set(drawn), why: fd.why, ...ifDefined("fine", fine), more: 0 });
+  return true;
 }
 function fontMakes(n, across, want, have, signs = false) {
   const { spec, got, tb } = n, lines = isTextLines(got.textLines) ? got.textLines : void 0;
@@ -9205,7 +9217,7 @@ function fontsNotDrawnRows(cx) {
     name: f.spec.name,
     field: f.label,
     expected: f.want,
-    why: `the CSS names it first, but this text${f.more ? ` and ${f.more} more` : ""} ${f.more ? "are" : "is"} drawn with ${[...f.drawn].join(", ")}: ${f.why === "loading" ? "the web font was still loading when measured \u2014 measure again" : "the page declares no @font-face for it (did its font stylesheet load?) and the machine that measured has no such font \u2014 load the font, or check on one that has it"}`
+    why: `the CSS names it first, but this text${f.more ? ` and ${f.more} more` : ""} ${f.more ? "are" : "is"} drawn with ${[...f.drawn].join(", ")}: ${f.why === "loading" ? "the web font was still loading when measured \u2014 measure again" : f.fine === "signs" ? "the machine that measured has that font, which does not hold these characters or goes by another name there \u2014 compare them by eye" : f.fine === "system" ? "the system's own cut of that font, which can be another version of it" : "the page declares no @font-face for it (did its font stylesheet load?) and the machine that measured has no such font \u2014 load the font, or check on one that has it"}`
   });
 }
 var COMPARE = {
@@ -9248,7 +9260,7 @@ var COMPARE = {
     if (bad && n.isText && s.read === "textBox" && cx.expectation.capture !== true && num(want) && num(have)) {
       const fd = got.fontDrawn, more = num(n.tb?.exact) && num(n.tb.w) ? n.tb.exact - n.tb.w : 0;
       const byOwn = have + (s.spec === "width" ? more : -more * across), inkBy = num(axisInk) ? axisInk + byOwn - have : byOwn;
-      const why = across && isJsonObject(fd) && (fd.why === "missing" || fd.why === "loading") && fontMakes(n, s.spec === "x" ? across : null, want, have) ? `the text is drawn with ${String(fd.family)}, as ${fd.why === "loading" ? "the web font was still loading when measured" : "the machine that measured has not the font the CSS names"}` : across && isOtherFont(got.otherFont) && signsMake(n, s.spec === "x" ? across : null, want, have, s.tol ?? 0) ? `the text's font does not hold ${got.otherFont.signs === 1 ? "a sign" : "signs"} in it, drawn with ${got.otherFont.family} here and with a font of its own machine in Figma, which can be as much wider or narrower (the rest of the text is as wide as designed)` : across && more !== 0 && (want >= Math.min(byOwn, inkBy) - (s.tol ?? 0) && want <= Math.max(byOwn, inkBy) + (s.tol ?? 0) || inkRight(more)) ? `this browser draws the letters whole pixels wide (the machine's font hinting), and with their own widths it would be about ${r2(byOwn)}px` : s.spec === "width" && spec.inkWidth !== void 0 && (spec.inkWidth === null || !(spec.inkLined === true || num(ink?.w))) && want - have > 0 && want - have <= 2 * TOLERANCE.size ? `the design's box hugs the words in whole pixels and can be one wider than they need, and ${spec.inkWidth === null ? "the export does not say how wide their ink is" : "the page's ink was not measured"}` : void 0;
+      const why = across && isJsonObject(fd) && (fd.why === "missing" || fd.why === "loading") && fontMakes(n, s.spec === "x" ? across : null, want, have) ? `the text is drawn with ${String(fd.family)}, as ${fd.why === "loading" ? "the web font was still loading when measured" : fd.fine === "signs" ? "the font the CSS names does not hold these characters, or goes by another name there" : fd.fine === "system" ? "the system's own cut of the font the CSS names" : "the machine that measured has not the font the CSS names"}` : across && isOtherFont(got.otherFont) && signsMake(n, s.spec === "x" ? across : null, want, have, s.tol ?? 0) ? `the text's font does not hold ${got.otherFont.signs === 1 ? "a sign" : "signs"} in it, drawn with ${got.otherFont.family} here and with a font of its own machine in Figma, which can be as much wider or narrower (the rest of the text is as wide as designed)` : across && more !== 0 && (want >= Math.min(byOwn, inkBy) - (s.tol ?? 0) && want <= Math.max(byOwn, inkBy) + (s.tol ?? 0) || inkRight(more)) ? `this browser draws the letters whole pixels wide (the machine's font hinting), and with their own widths it would be about ${r2(byOwn)}px` : s.spec === "width" && spec.inkWidth !== void 0 && (spec.inkWidth === null || !(spec.inkLined === true || num(ink?.w))) && want - have > 0 && want - have <= 2 * TOLERANCE.size ? `the design's box hugs the words in whole pixels and can be one wider than they need, and ${spec.inkWidth === null ? "the export does not say how wide their ink is" : "the page's ink was not measured"}` : void 0;
       if (why !== void 0) {
         cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${r2(have)}px: ${why} \u2014 check it by eye` });
         cx.fieldsChecked--;
@@ -10695,6 +10707,9 @@ function verdictOf(cx, g) {
   reasons.push(...plan.reasons);
   if (legacy2) reasons.push(`the expectation is ${expectation.schema || "unversioned"}, which predates hidden-layer filtering \u2014 regenerate it with --expect before trusting any number here`);
   if (cx.outdated.size) reasons.push(`${cx.outdated.size} text(s) in several styles were not judged: the expectation was written by an older version, which has only the first part's style \u2014 run verify-screen --expect again`);
+  if (expectation.capture !== true) {
+    for (const f of cx.fontsNotDrawn.values()) if (!f.fine) reasons.push(`${f.more + 1} text(s) are not drawn with the design's font ${String(f.want)} but with ${[...f.drawn].join(", ")}: ${f.why === "loading" ? "the web font was still loading \u2014 measure again" : "the page declares no @font-face for it and the machine that measured has no such font \u2014 load it on the page, or measure on a machine that has it"}`);
+  }
   if (staticOnly) reasons.push(`not rendered \u2014 the probe reported static-only${measured.reason ? ` (${measured.reason})` : ""}`);
   if (noRender) reasons.push("no screenshot of this render exists on disk \u2014 nothing ties these numbers to a picture (write design/verify/<Layer>__<id>.png and list it in artifacts)");
   for (const f of fieldsNeverMeasured) reasons.push(`field '${f.field}' was present on 0 of the ${f.expectedOn} measured node(s) whose spec states it${f.probeSent ? ` (the probe sent '${f.probeSent.join("', '")}' \u2014 the canonical key is '${f.field}')` : ""}`);

@@ -12,7 +12,7 @@ import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import { publishStaged } from "../design-to-code/verify-run.ts";
 import { isVerifyReport } from "../design-to-code/doc-guards.ts";
 import type { ExpectInput, ExpectOptions } from "../design-to-code/verify-expect.ts";
-import type { BuildIdentity, CodeInputs, VerifyReport, FontSpec, IndexRow, JsonValue, MeasuredNode, MeasuredStyles, NotComparable, Plan, VerifyDelta, VerifyMeasured, VerifyReportV2, VerifySpec } from "../design-to-code/types.ts";
+import type { BuildIdentity, CodeInputs, FontDrawn, VerifyReport, FontSpec, IndexRow, JsonValue, MeasuredNode, MeasuredStyles, NotComparable, Plan, VerifyDelta, VerifyMeasured, VerifyReportV2, VerifySpec } from "../design-to-code/types.ts";
 import { screenExport } from "./fixtures.ts";
 import type { NodeInput } from "./fixtures.ts";
 import { check, report } from "./assert.ts";
@@ -71,6 +71,10 @@ console.log("Design values nothing compares are listed:");
   const e = expect1([text("7:1", "One", "a", TXT), text("7:2", "Two", "b", TXT), text("7:3", "Three", "c", TXT)]);
   const drawn = (id: string, family: string | null): MeasuredNode => node(id, { fontFamily: "Inter, serif", fontDrawn: family === null ? null : { family, why: "missing" } });
   const rows = compare(e, measured([drawn("7:1", "Times"), drawn("7:2", "Arial"), drawn("7:3", null)])).unverifiable.filter((u) => u.field === "font-family");
+  // (…and that alone keeps the page from passing, whatever the widths are, unless the font is no fault of it)
+  const said = (why: FontDrawn["why"], fine?: FontDrawn["fine"]): string => { const r = compare(e, measured(["7:1", "7:2", "7:3"].map((id) => node(id, { fontFamily: "Inter, serif", fontDrawn: { family: "Times", why, ...(fine ? { fine } : {}) } })))); return r.why.filter((w) => /design's font/.test(w)).join("; ") || "nothing"; };
+  for (const [what, got, want] of [["missing", said("missing"), /^3 text\(s\) are not drawn with the design's font inter but with Times: the page declares no @font-face/i], ["still loading", said("loading"), /^3 text\(s\) .* still loading .* measure again$/], ["without these signs", said("missing", "signs"), /^nothing$/], ["the system's own cut", said("missing", "system"), /^nothing$/]] as const)
+    check(`[verdict] what keeps a page from passing, its font ${what} (got ${got})`, want.test(got));
   check(`a font no text could be drawn with: one row, with the count and every font drawn instead (${rows.map((r) => r.why).join(" | ")})`, rows.length === 1 && /and 1 more are drawn with Times, Arial:/.test(rows[0]?.why ?? ""));
 }
 

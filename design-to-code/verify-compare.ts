@@ -28,7 +28,7 @@ import type {
   MeasuredNode, MeasuredStyles, InferredRow, PageOverflowCoverage, PaintedBy, ProbeFrame, ReportBehaviour,
   ReportVisual, VerifyDelta, VerifyCoverageV2, VerifyInteraction, VerifyInteractionResult, VerifyMeasured, VerifyAgainst, VerifyReport, VerifyReportV2,
   VerifyRootFrame, VerifySpec, VerifyVerdict,
-  Fader, Fades, MeasuredControl, MeasuredWrapper, OtherFont, RaisedPart, StyledRow, TextLook, TextPart, VerifyWrapper } from "./types.ts";
+  Fader, Fades, FontDrawn, MeasuredControl, MeasuredWrapper, OtherFont, RaisedPart, StyledRow, TextLook, TextPart, VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { unjoined } from "./text-spacing.ts";
 import { getOrInit } from "./map-util.ts";
@@ -62,7 +62,7 @@ const KNOWN_STYLE_KEYS = new Set([
   // what fades it from around (an optional key)
   "fades",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
-  "fontDrawn",
+  "fontDrawn", "partFonts",
   // …and the one its signs are drawn with, which its own does not hold (an optional key)
   "otherFont",
   // a captured text's characters by style (an optional key)
@@ -617,7 +617,7 @@ interface CompareCtx extends MeasuredIndex {
   matchedByCensus: Record<string, number>; typographyOn: Map<string, string>; matchKind: Map<string, string>; matchCapOf: Map<string, DeltaSeverity>;
   absentGaps: Set<string>; placementGaps: Map<string, { absent: boolean; why: string }>; undrawnStates: Array<{ spec: VerifySpec; state: string }>;
   /** texts whose first CSS family is not the one drawn, by family (fontAsDrawn) */
-  fontsNotDrawn: Map<string, { spec: VerifySpec; label: string; want: JsonValue; drawn: Set<string>; why: "loading" | "missing"; more: number }>;
+  fontsNotDrawn: Map<string, { spec: VerifySpec; label: string; want: JsonValue; drawn: Set<string>; why: "loading" | "missing"; fine?: "signs" | "system"; more: number }>;
   paintedVia: Array<{ nodeId: string; how: string }>; lineBoxWhyOf: Map<string, string>;
   gap: (spec: Pick<VerifySpec, "nodeId" | "name">, field: string, why: string, absent?: boolean) => number;
   push: (spec: Pick<VerifySpec, "nodeId" | "name" | "path">, field: string, severity: DeltaSeverity, bad: Bad, extra?: Partial<VerifyDelta>) => number;
@@ -890,6 +890,7 @@ function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
   checkProperties(cx, n);
   if (n.looks) compareLooks(cx, n, n.looks);
   compareRaised(cx, n);
+  partFonts(cx, n);
   comparePaintless(cx, n);
   compareTop(cx, n);
   checkPlacement(cx, n);
@@ -1409,19 +1410,32 @@ const spannedLine = (cx: CompareCtx, n: NodeCtx, i: number, want: number, tol: n
   cx.expectation.capture === true && n.tagLc === "tr" && isSharedEdges(n.got.sharedEdges) && (n.got.sharedEdges[i] ?? []).some((e) => e.line !== null && Math.abs(e.line - want) <= tol) && (n.got.sharedEdges[i] ?? []).some((e) => e.line === 0);
 /** The stack names the design's family first: is the text drawn with it? A web font that did not load is a delta (every
  *  visitor sees the fallback); one the page does not declare and this machine lacks may be a system font of another
- *  platform, so it is unverifiable — one row per family, however many texts use it. */
+ *  platform, so it is unverifiable — one row per family, however many texts use it — and the verdict is no pass (verdictOf): nothing that depends on
+ *  the letters could be compared. */
 function fontAsDrawn(cx: CompareCtx, n: NodeCtx, s: PropertyShape, want: JsonValue): void {
-  const fd: unknown = n.got.fontDrawn;
-  if (!isJsonObject(fd) || typeof fd.family !== "string") return;
-  if (fd.why === "failed") {
-    cx.push(n.spec, s.label, "medium", { want, got: fd.family, delta: null }, { note: "the CSS names the designed font first, but its @font-face file did not load, so the text is drawn with another", ...matchedByOf(n) });
-    return;
+  if (notDrawn(cx, n, s.label, s.label, want, n.got.fontDrawn)) cx.fieldsChecked--; // the stack is right; what is drawn is not known to be
+}
+/** …and are its later parts that the design has in another family drawn with that? */
+function partFonts(cx: CompareCtx, n: NodeCtx): void {
+  const parts: unknown = n.got.partFonts;
+  if (cx.expectation.capture === true || !Array.isArray(parts)) return;
+  for (const p of parts) if (isJsonObject(p) && typeof p.want === "string") {
+    const text = n.spec.runs?.find((r) => normFamily(r.family) === normFamily(p.want))?.text.trim().slice(0, 40) ?? "";
+    notDrawn(cx, n, "font-family", `font-family of '${text}'`, p.want, p.drawn);
   }
-  if (fd.why !== "loading" && fd.why !== "missing") return;
-  cx.fieldsChecked--; // the stack is right; what is drawn is not known to be
-  const key = `${normFamily(want)}\u0000${fd.why}`, row = cx.fontsNotDrawn.get(key);
-  if (row) { row.more++; row.drawn.add(fd.family); }
-  else cx.fontsNotDrawn.set(key, { spec: n.spec, label: s.label, want, drawn: new Set([fd.family]), why: fd.why, more: 0 });
+}
+/** a row, or (true) listed as not drawn with it (`label`) */
+function notDrawn(cx: CompareCtx, n: NodeCtx, label: string, field: string, want: JsonValue, fd: unknown): boolean {
+  if (!isJsonObject(fd) || typeof fd.family !== "string") return false;
+  if (fd.why === "failed") {
+    cx.push(n.spec, field, "medium", { want, got: fd.family, delta: null }, { note: "the CSS names the designed font first, but its @font-face file did not load, so the text is drawn with another", ...matchedByOf(n) });
+    return false;
+  }
+  if (fd.why !== "loading" && fd.why !== "missing") return false;
+  const fine: FontDrawn["fine"] = fd.fine === "signs" || fd.fine === "system" ? fd.fine : undefined, key = `${normFamily(want)}\u0000${fine ?? fd.why}`, row = cx.fontsNotDrawn.get(key), drawn = fd.family.split(", ");
+  if (row) { row.more++; for (const f of drawn) row.drawn.add(f); }
+  else cx.fontsNotDrawn.set(key, { spec: n.spec, label, want, drawn: new Set(drawn), why: fd.why, ...ifDefined("fine", fine), more: 0 });
+  return true;
 }
 /** Can the letters of another font than the design's make this difference in a text's width, or (`across`: how much of the room beside it is on its left)
  *  in where it starts? They can be wider or narrower, and wrap where the design's do not. They do not move a centred text's middle or a
@@ -1470,6 +1484,8 @@ const isOtherFont = (x: unknown): x is OtherFont => isJsonObject(x) && typeof x.
 function fontsNotDrawnRows(cx: CompareCtx): void {
   for (const f of cx.fontsNotDrawn.values()) cx.unverifiable.push({ nodeId: f.spec.nodeId, name: f.spec.name, field: f.label, expected: f.want,
     why: `the CSS names it first, but this text${f.more ? ` and ${f.more} more` : ""} ${f.more ? "are" : "is"} drawn with ${[...f.drawn].join(", ")}: ${f.why === "loading" ? "the web font was still loading when measured — measure again"
+      : f.fine === "signs" ? "the machine that measured has that font, which does not hold these characters or goes by another name there — compare them by eye"
+      : f.fine === "system" ? "the system's own cut of that font, which can be another version of it"
       : "the page declares no @font-face for it (did its font stylesheet load?) and the machine that measured has no such font — load the font, or check on one that has it"}` });
 }
 /** The comparers, one per kind: each counts what it checks and pushes its deltas. */
@@ -1528,7 +1544,7 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     if (bad && n.isText && s.read === "textBox" && cx.expectation.capture !== true && num(want) && num(have)) {
       const fd: unknown = got.fontDrawn, more = num(n.tb?.exact) && num(n.tb.w) ? n.tb.exact - n.tb.w : 0;
       const byOwn = have + (s.spec === "width" ? more : -more * across), inkBy = num(axisInk) ? axisInk + byOwn - have : byOwn;
-      const why = across && isJsonObject(fd) && (fd.why === "missing" || fd.why === "loading") && fontMakes(n, s.spec === "x" ? across : null, want, have) ? `the text is drawn with ${String(fd.family)}, as ${fd.why === "loading" ? "the web font was still loading when measured" : "the machine that measured has not the font the CSS names"}`
+      const why = across && isJsonObject(fd) && (fd.why === "missing" || fd.why === "loading") && fontMakes(n, s.spec === "x" ? across : null, want, have) ? `the text is drawn with ${String(fd.family)}, as ${fd.why === "loading" ? "the web font was still loading when measured" : fd.fine === "signs" ? "the font the CSS names does not hold these characters, or goes by another name there" : fd.fine === "system" ? "the system's own cut of the font the CSS names" : "the machine that measured has not the font the CSS names"}`
         : across && isOtherFont(got.otherFont) && signsMake(n, s.spec === "x" ? across : null, want, have, s.tol ?? 0) ? `the text's font does not hold ${got.otherFont.signs === 1 ? "a sign" : "signs"} in it, drawn with ${got.otherFont.family} here and with a font of its own machine in Figma, which can be as much wider or narrower (the rest of the text is as wide as designed)`
         : across && more !== 0 && ((want >= Math.min(byOwn, inkBy) - (s.tol ?? 0) && want <= Math.max(byOwn, inkBy) + (s.tol ?? 0)) || inkRight(more)) ? `this browser draws the letters whole pixels wide (the machine's font hinting), and with their own widths it would be about ${r2(byOwn)}px`
         // (no more than the pixel that Figma's box can have too many)
@@ -3049,6 +3065,8 @@ function verdictOf(
   reasons.push(...plan.reasons);
   if (legacy) reasons.push(`the expectation is ${expectation.schema || "unversioned"}, which predates hidden-layer filtering — regenerate it with --expect before trusting any number here`);
   if (cx.outdated.size) reasons.push(`${cx.outdated.size} text(s) in several styles were not judged: the expectation was written by an older version, which has only the first part's style \u2014 run verify-screen --expect again`);
+  if (expectation.capture !== true) for (const f of cx.fontsNotDrawn.values()) if (!f.fine) reasons.push(`${f.more + 1} text(s) are not drawn with the design's font ${String(f.want)} but with ${[...f.drawn].join(", ")}: ${f.why === "loading" ? "the web font was still loading \u2014 measure again"
+    : "the page declares no @font-face for it and the machine that measured has no such font \u2014 load it on the page, or measure on a machine that has it"}`);
   if (staticOnly) reasons.push(`not rendered — the probe reported static-only${measured.reason ? ` (${measured.reason})` : ""}`);
   if (noRender) reasons.push("no screenshot of this render exists on disk — nothing ties these numbers to a picture (write design/verify/<Layer>__<id>.png and list it in artifacts)");
   for (const f of fieldsNeverMeasured) reasons.push(`field '${f.field}' was present on 0 of the ${f.expectedOn} measured node(s) whose spec states ` +

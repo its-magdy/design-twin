@@ -467,6 +467,7 @@ var STAND_INS = {
   times: ["liberationserif", "tinos", "timesnewroman", "nimbusroman"],
   couriernew: ["liberationmono", "cousine", "courier"]
 };
+var SYSTEM_CUTS = { sfpro: "sfns", sfprotext: "sfns", sfprodisplay: "sfns", sfmono: "sfnsmono", sfprorounded: "sfnsrounded" };
 var GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/;
 var covers = (f, cp) => !f.unicodeRange || f.unicodeRange.split(",").some((r) => {
   const m = /^\s*u\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(r), from = m?.[1];
@@ -516,8 +517,9 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
   if (fonts.some((d) => d.isCustomFont)) return own.length ? null : { family: by, why: "missing" };
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
   if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };
-  return own.length ? null : { family: by, why: "missing" };
+  return own.length ? null : { family: by, why: "missing", ...others.some((d) => plain(d.familyName) === SYSTEM_CUTS[want]) ? { fine: "system" } : {} };
 }
+var onMachine = (drawn, text) => /[A-Za-z0-9]/.test(text) ? null : { ...drawn, fine: "signs" };
 
 // bridge/src/json-util.ts
 function isRecord(x) {
@@ -1994,6 +1996,19 @@ function declaredFonts(paths) {
       return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim() }] : [];
     });
   }) };
+}
+function installedFonts(families) {
+  try {
+    const g = document.createElement("canvas").getContext("2d"), words = "Hamburgefonstiv 0123 WMil";
+    if (!g) return [];
+    const wide = (font) => {
+      g.font = `100px ${font}`;
+      return g.measureText(words).width;
+    };
+    return families.filter((f) => ["monospace", "serif"].some((other) => Math.abs(wide(`"${f.replace(/["\\]/g, "\\$&")}", ${other}`) - wide(other)) > 0.5));
+  } catch {
+    return [];
+  }
 }
 function freeHoverPoint(arg) {
   const INTERACTIVE = "a, button, input, select, textarea, [role=button], [role=link], [role=checkbox], [tabindex]:not([tabindex='-1'])";
@@ -14445,17 +14460,30 @@ async function readLines(page, items, state = false) {
   }
 }
 async function readFontsDrawn(page, items) {
-  const texts = items.flatMap(({ spec, path: p, styles }) => spec.type === "TEXT" && spec.fontFamily !== void 0 && typeof styles.fontFamily === "string" && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ spec, family: spec.fontFamily, path: p, styles }] : []);
+  const texts = items.flatMap(({ spec, path: p, styles }) => {
+    if (spec.type !== "TEXT") return [];
+    const main2 = spec.fontFamily !== void 0 && typeof styles.fontFamily === "string" && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? spec.fontFamily : void 0;
+    const later = [...new Map((spec.runs ?? []).flatMap((r) => r.family !== void 0 && normFamily(r.family) !== normFamily(spec.fontFamily) ? [[normFamily(r.family), r.family]] : [])).values()];
+    return main2 !== void 0 || later.length ? [{ spec, main: main2, later, path: p, styles }] : [];
+  });
   if (!texts.length) return;
   const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
   const { faces, runs } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  const read2 = texts.map((t, i) => (t.main === void 0 ? t.later : [t.main, ...t.later]).map((family) => {
+    const own = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(family)), found = own.flatMap((r) => fontNotDrawn(family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
+    return { family, text: own.map((r) => r.text).join(" "), by: found.find((d) => d.why === "failed") ?? found[0] ?? null };
+  }));
+  const missing = [...new Set(read2.flat().flatMap((f) => f.by?.why === "missing" && !f.by.fine ? [f.family] : []))], here = new Set(missing.length ? await page.evaluate(installedFonts, missing) : []);
   const signed = [];
   for (const [i, t] of texts.entries()) {
-    const found = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(t.family)).flatMap((r) => fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
-    t.styles.fontDrawn = found.find((d) => d.why === "failed") ?? found[0] ?? null;
+    const judged = (read2[i] ?? []).map((f) => ({ want: f.family, drawn: f.by?.why === "missing" && !f.by.fine && here.has(f.family) ? onMachine(f.by, f.text) : f.by }));
+    if (t.later.length) t.styles.partFonts = judged.slice(t.main === void 0 ? 0 : 1).flatMap((f) => f.drawn ? [{ want: f.want, drawn: f.drawn }] : []);
+    if (t.main === void 0) continue;
+    const by = judged[0]?.drawn ?? null;
+    t.styles.fontDrawn = by;
     t.styles.otherFont = null;
-    const families = found.length ? [] : signFonts(t.family, drawn.get(t.path) ?? [], (runs[i] ?? []).map((r) => r.text).join(" "));
-    if (families.length && t.styles.textBox) signed.push({ ...t, stack: String(t.styles.fontFamily), families });
+    const families = by ? [] : signFonts(t.main, drawn.get(t.path) ?? [], (runs[i] ?? []).map((r) => r.text).join(" "));
+    if (families.length && t.styles.textBox) signed.push({ spec: t.spec, path: t.path, styles: t.styles, stack: String(t.styles.fontFamily), families });
   }
   for (const [i, by] of (await signsOf(page, signed)).entries()) {
     const t = signed[i];

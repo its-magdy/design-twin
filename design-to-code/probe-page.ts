@@ -1402,6 +1402,17 @@ export function declaredFonts(paths: string[]): { faces: Array<{ family: string;
   }) };
 }
 
+/** In the page: which of these families the machine has: letters set with one are not as wide as those of each font it falls back to. (None where
+ *  a script of the page has replaced what this takes.) SELF-CONTAINED. */
+export function installedFonts(families: string[]): string[] {
+  try {
+    const g = document.createElement("canvas").getContext("2d"), words = "Hamburgefonstiv 0123 WMil";
+    if (!g) return [];
+    const wide = (font: string): number => { g.font = `100px ${font}`; return g.measureText(words).width; };
+    return families.filter((f) => ["monospace", "serif"].some((other) => Math.abs(wide(`"${f.replace(/["\\]/g, "\\$&")}", ${other}`) - wide(other)) > 0.5));
+  } catch { return []; }
+}
+
 // ---------------------------------------------------------------- owner hover
 /** Where to hover the owner of a drawn state (`owner`, e.g. the row) so that IT is hovered and the measured element
  *  (`avoid`, a control inside it) is not: the first of the owner's 4 corners (inset 3px), 4 edge midpoints (inset 3px),

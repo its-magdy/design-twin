@@ -122,6 +122,8 @@ const STAND_INS: Readonly<Record<string, readonly string[]>> = {
   arial: ["liberationsans", "arimo", "helvetica"], helvetica: ["liberationsans", "arimo", "arial", "nimbussans", "texgyreheros"],
   timesnewroman: ["liberationserif", "tinos", "times"], times: ["liberationserif", "tinos", "timesnewroman", "nimbusroman"], couriernew: ["liberationmono", "cousine", "courier"],
 };
+/** What Chromium calls a system font on its own machine, which the design has under the name it is installed by: the same font, but maybe another version */
+const SYSTEM_CUTS: Readonly<Record<string, string>> = { sfpro: "sfns", sfprotext: "sfns", sfprodisplay: "sfns", sfmono: "sfnsmono", sfprorounded: "sfnsrounded" };
 /** CSS's own family names: the platform picks the font, so whichever it draws is right. */
 const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/;
 /** One @font-face of the page (FontFace): its family, the characters it is for, and whether its file loaded. */
@@ -181,5 +183,8 @@ export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], dra
   // no web font drew any of it: the face of this weight or style failed although another loaded
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
   if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };
-  return own.length ? null : { family: by, why: "missing" };
+  return own.length ? null : { family: by, why: "missing", ...(others.some((d) => plain(d.familyName) === SYSTEM_CUTS[want]) ? { fine: "system" as const } : {}) };
 }
+/** …and when the machine has that font after all? Any font for text holds these letters, so they are drawn with it, under another name of it (its own in
+ *  another language, or that of a font just as wide which the system has for it): null. A text without them can be of characters it does not hold. */
+export const onMachine = (drawn: FontDrawn, text: string): FontDrawn | null => (/[A-Za-z0-9]/.test(text) ? null : { ...drawn, fine: "signs" });

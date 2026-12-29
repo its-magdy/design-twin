@@ -948,8 +948,9 @@ export type MeasuredAsset = { from: "img" | "svg" | "css" | "none"; src?: string
   /** an inline <svg>'s markup, on its way from the page to the probe only (never written to the measured file) */
   markup?: string };
 /** `failed`: the page's @font-face for the family did not load; `loading`: it had not yet; `missing`: the page declares none
- *  and the machine that measured has no such font. */
-export interface FontDrawn { family: string; why: "failed" | "loading" | "missing" }
+ *  and the machine that measured has no such font. `fine`, a missing one that is no fault: "signs", the machine has it, and it does not hold these
+ *  characters (an arrow, another script), or goes by another name; "system", it is drawn with the system's own cut of it. */
+export interface FontDrawn { family: string; why: "failed" | "loading" | "missing"; fine?: "signs" | "system" }
 /** Characters of a text that are no letters are drawn with another font (`family`), as its own does not hold them: `signs`, how many on the line that sets its
  *  width; `as`, px: how wide it is with the design's sizes, weights and spacing on this page; `from`, `to`: and at least and at most, with
  *  those signs drawn as another machine can have them (probe-signs.ts) */
@@ -1026,6 +1027,8 @@ export interface MeasuredStyles {
     slack?: { x?: number; w?: number; why: string } } | null;
   /** the text is NOT drawn with the first family of its stack: the family Chromium drew it with, and why (probe-fonts.ts) */
   fontDrawn?: FontDrawn | null;
+  /** …and the later parts that the design has in another family (`want`) and the CSS too, which are not drawn with that one. */
+  partFonts?: Array<{ want: string; drawn: FontDrawn }>;
   /** some signs in the text are drawn with another font than its letters (probe-fonts.ts) */
   otherFont?: OtherFont | null;
   /** a capture check: the text's characters by the element that styles them (`path`), as the page draws them */

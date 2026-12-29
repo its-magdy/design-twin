@@ -55,9 +55,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
-import { fontNotDrawn, signFonts, platformFonts, renderedFamilies, drawnWeight, faceStyle, ownFamilies } from "./probe-fonts.ts";
+import { fontNotDrawn, onMachine, signFonts, platformFonts, renderedFamilies, drawnWeight, faceStyle, ownFamilies } from "./probe-fonts.ts";
 import { signsOf } from "./probe-signs.ts";
-import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
+import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, installedFonts, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
 import { controlsOf, hiddenValues, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
 import { measureTextLines } from "./probe-lines.ts";
@@ -1113,23 +1113,34 @@ async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; pa
   }
 }
 
-/** Say on each text's styles (fontDrawn) when it is not drawn with the design's font although its CSS names that first — null
- *  when it is, so a state's own reading replaces the resting one. */
+/** Say on each text's styles (fontDrawn; partFonts for its parts in other families) when it is not drawn with the design's font although its CSS names
+ *  that first — null when it is, so a state's own reading replaces the resting one. */
 async function readFontsDrawn(page: Page, items: ReadonlyArray<{ spec: VerifySpec; path: string; styles: MeasuredStyles }>): Promise<void> {
-  const texts = items.flatMap(({ spec, path: p, styles }) => (spec.type === "TEXT" && spec.fontFamily !== undefined && typeof styles.fontFamily === "string"
-    && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ spec, family: spec.fontFamily, path: p, styles }] : []));
+  const texts = items.flatMap(({ spec, path: p, styles }) => {
+    if (spec.type !== "TEXT") return [];
+    const main = spec.fontFamily !== undefined && typeof styles.fontFamily === "string" && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? spec.fontFamily : undefined;
+    const later = [...new Map((spec.runs ?? []).flatMap((r) => (r.family !== undefined && normFamily(r.family) !== normFamily(spec.fontFamily) ? [[normFamily(r.family), r.family] as const] : []))).values()];
+    return main !== undefined || later.length ? [{ spec, main, later, path: p, styles }] : [];
+  });
   if (!texts.length) return;
   const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
   const { faces, runs } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  // each piece asks for its own weight and slant (an <i> in an upright text); a piece in another family is not this font of the design's
+  const read = texts.map((t, i) => (t.main === undefined ? t.later : [t.main, ...t.later]).map((family) => {
+    const own = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(family)), found = own.flatMap((r) => fontNotDrawn(family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
+    return { family, text: own.map((r) => r.text).join(" "), by: found.find((d) => d.why === "failed") ?? found[0] ?? null };
+  }));
+  const missing = [...new Set(read.flat().flatMap((f) => (f.by?.why === "missing" && !f.by.fine ? [f.family] : [])))], here = new Set(missing.length ? await page.evaluate(installedFonts, missing) : []);
   const signed: Array<{ spec: VerifySpec; path: string; styles: MeasuredStyles; stack: string; families: string[] }> = [];
   for (const [i, t] of texts.entries()) {
-    // each piece asks for its own weight and slant (an <i> in an upright text); a piece in another family is not the design's font
-    const found = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(t.family))
-      .flatMap((r) => fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
-    t.styles.fontDrawn = found.find((d) => d.why === "failed") ?? found[0] ?? null;
+    const judged = (read[i] ?? []).map((f) => ({ want: f.family, drawn: f.by?.why === "missing" && !f.by.fine && here.has(f.family) ? onMachine(f.by, f.text) : f.by }));
+    if (t.later.length) t.styles.partFonts = judged.slice(t.main === undefined ? 0 : 1).flatMap((f) => (f.drawn ? [{ want: f.want, drawn: f.drawn }] : []));
+    if (t.main === undefined) continue;
+    const by = judged[0]?.drawn ?? null;
+    t.styles.fontDrawn = by;
     t.styles.otherFont = null;
-    const families = found.length ? [] : signFonts(t.family, drawn.get(t.path) ?? [], (runs[i] ?? []).map((r) => r.text).join(" "));
-    if (families.length && t.styles.textBox) signed.push({ ...t, stack: String(t.styles.fontFamily), families });
+    const families = by ? [] : signFonts(t.main, drawn.get(t.path) ?? [], (runs[i] ?? []).map((r) => r.text).join(" "));
+    if (families.length && t.styles.textBox) signed.push({ spec: t.spec, path: t.path, styles: t.styles, stack: String(t.styles.fontFamily), families });
   }
   for (const [i, by] of (await signsOf(page, signed)).entries()) { const t = signed[i]; if (t) t.styles.otherFont = by; }
 }

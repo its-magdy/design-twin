@@ -75,6 +75,9 @@ const CASES: Record<string, Case> = {
   // ---- the family, the line height and the letter spacing, which the first part can have right and the others not
   laterFamily: { parts: [{ t: "one ", weight: 700 }, { t: "two men" }], room: 200, css: "width:200px", right: [`${span("font-weight:700;font-family:Arial", "one ")}two men`], wrong: [[{ html: `${span("font-weight:700;font-family:Arial", "one ")}two men`, css: OTHER }, "font-family of 'two men'"], [{ html: "<b>one </b>two men", css: OTHER }, "font-family"]] },
   twoFamilies: { parts: [{ t: "one ", family: "Other" }, { t: "two men" }], room: 200, css: "width:200px", right: [`${span(OTHER, "one ")}two men`, { html: `one ${span("font-family:Arial", "two men")}`, css: OTHER }], wrong: [["one two men", "font-family"], [span(OTHER, "one two men"), "font-family of 'two men'"]] },
+  // …and where the font of that later part is not there, or its file is not
+  laterMissing: { parts: [{ t: "one " }, { t: "two men", family: "Not Here" }], room: 200, css: "width:200px", byEye: [[`one ${span(LOST, "two men")}`, "font-family"]] },
+  laterFailed: { parts: [{ t: "one " }, { t: "two men", family: "Gone" }], room: 200, css: "width:200px", wrong: [[`one ${span("font-family:Gone,Arial", "two men")}`, "font-family of 'two men'"]] },
   laterHeight: { parts: [{ t: "one\n", weight: 700 }, { t: "two\nmen" }], right: ["<b>one</b><br>two<br>men", { html: `${span("font-weight:700;line-height:40px", "one<br>")}${span("line-height:40px", "two<br>men")}`, css: "line-height:normal" }], wrong: [[{ html: `${span("font-weight:700;line-height:40px", "one")}<br>two<br>men`, css: "line-height:20px" }, "line-height of 'two men'", "text"], [{ html: `one ${"<br>"}two<br>${span("line-height:40px", "men")}`, css: "line-height:20px" }, "font-weight", "line-height", "text"]] },
   // …only the first line has higher letters beside its low ones
   laterLine: { parts: [{ t: "one " }, { t: "two", weight: 700 }, { t: "\nmen" }], wrong: [[{ html: `one ${span("font-weight:700;line-height:40px", "two")}<br>men`, css: "line-height:20px" }, "line-height of 'men'", "text"]] },
@@ -195,6 +198,8 @@ const CASES: Record<string, Case> = {
   webFont: { parts: [{ t: "wwwwwwwwwwwwwww" }], right: ["wwwwwwwwwwwwwww"], wrong: [[{ html: "wwwwwwwwwwwwwww", css: "letter-spacing:.18px" }, "width"]] },
   webFontFixed: { parts: [{ t: "wwwwwwwwwwwwwww" }], room: 300, align: "right", css: "width:300px;text-align:right", right: ["wwwwwwwwwwwwwww"], wrong: [[{ html: "wwwwwwwwwwwwwww", css: "padding-right:9px;box-sizing:border-box" }, "x"]] },
   noFont: { parts: [{ t: "two men two men" }], family: "Not Here", css: "font-family:'Not Here',Arial", byEye: [[{ html: "two men two men", css: "font-size:16px" }, "font-family", "width"]], wrong: [[{ html: span("font-size:24px", "two men two men") }, "font-size"], [{ html: "two men two men", css: "position:relative;left:9px" }, "x"]] },
+  // (a font the machine has, and a sign it does not hold: no fault of the page)
+  signHere: { parts: [{ t: SIGN }], family: "Times New Roman", room: 200, css: "width:200px;font-family:'Times New Roman'", byEye: [[SIGN, "font-family"]] },
   // …which explains only what other letters do: not a box they wrap in, a line break, a letter spacing, a gap, or where a line is set
   noFontWrong: { parts: [{ t: "two men two men" }], family: "Not Here", css: LOST, byEye: [["two men two men", "width"], [{ html: "two men two men", css: "width:auto" }, "width"]],
     wrong: [[{ html: "two men two men", css: "width:70px" }, "width"], ["<p style='margin:0;width:90px'>two men two men</p>", "width"], [{ html: "two men two men", css: "letter-spacing:1px" }, "width"], [`two men ${span("letter-spacing:1px", "two men")}`, "width"], [{ html: "two men two men", css: "word-spacing:3px" }, "width", "word-spacing"]] },
@@ -253,7 +258,7 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-29T00:00:00Z", sc
 const FONT = boxFont("Arial", GLYPHS), FONT_SIGNS = boxFont("Signs", { [SIGN]: SIGN_PAGE });
 /** scripts of the page that replace what the probe's own text of a sign is made with: `/1` and `/2` are the page with each */
 const BROKEN = [["nothing", ""], ["Intl.Segmenter", "Intl.Segmenter = function () { throw new Error('gone'); };"], ["Element.append", "Element.prototype.append = function () { throw new Error('gone'); };"]] as const;
-const page = (broken = ""): string => `<!doctype html><meta charset="utf-8">${broken && `<script>${broken}</script>`}<style>${["Arial", "Other"].map((f) => `@font-face{font-family:${f};font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}`).join("\n")}@font-face{font-family:Signs;src:url(/signs.ttf)}
+const page = (broken = ""): string => `<!doctype html><meta charset="utf-8">${broken && `<script>${broken}</script>`}<style>${["Arial", "Other"].map((f) => `@font-face{font-family:${f};font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}`).join("\n")}@font-face{font-family:Signs;src:url(/signs.ttf)}@font-face{font-family:Gone;src:url(/gone)}
 body{margin:0}div:not(.t):not(.at):not([data-dt-node])::first-letter{font-size:40px}.t{margin:0;width:max-content;font:400 16px/40px Arial;color:#111}.at{position:absolute;left:0;width:200px}</style>
 <div data-dt-node="80:1" style="position:relative;width:600px;height:${SHOWN.length * H}px;background:#fff">${SHOWN.map(({ c, page: p }, i) => {
   const b = typeof p === "string" ? { html: p } : p;
@@ -262,6 +267,7 @@ body{margin:0}div:not(.t):not(.at):not([data-dt-node])::first-letter{font-size:4
 }).join("")}</div>`;
 const server = http.createServer((req, res) => {
   const font = (req.url ?? "").endsWith(".ttf");
+  if (req.url === "/gone") { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { "content-type": font ? "font/ttf" : "text/html; charset=utf-8" });
   res.end(font ? ((req.url ?? "").includes("signs") ? FONT_SIGNS : FONT) : page(BROKEN[Number((req.url ?? "").slice(1))]?.[1]));
 });
@@ -275,13 +281,15 @@ if (ex.status !== 0) console.log(ex.stderr);
 const exp = path.join(verifyDir, "Marsh_Sign__80_1.expected.json");
 const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter(isJsonObject) : []);
 const probe = (expected: string, at: number): Promise<Run> => runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", expected, "--url", `http://127.0.0.1:${port}/${at}`, "--out", path.dirname(expected) + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
-// (one text of it on the pages with a script, each with its own copy of the expectation; all at once, as each starts its own browser)
-const all = readJsonOrNull(exp, isJsonObject), sign = SHOWN.findIndex((s) => s.name === "signHug" && s.kind === "byEye"), pool = limit(poolSize()), whole = pool(() => probe(exp, 0));
-const few = BROKEN.map((_, at) => {
+/** what is said of one text by itself: only its values to check by eye do not keep a page from passing, a font that is not the design's does */
+const ALONE = [["hug", "right", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["emojiPaint", "wrong", "incomplete"], ["noFont", "byEye", "incomplete"], ["noFontWraps", "right", "incomplete"], ["laterMissing", "byEye", "incomplete"], ["laterFailed", "wrong", "incomplete"]] as const;
+// (one text of it on the pages with a script, and these, each with its own copy of the expectation; all at once, as each starts its own browser)
+const all = readJsonOrNull(exp, isJsonObject), first = (name: string, kind: string): number => SHOWN.findIndex((s) => s.name === name && s.kind === kind), pool = limit(poolSize()), whole = pool(() => probe(exp, 0));
+const few = [...BROKEN.map((_, page) => ({ page, sign: first("signHug", "byEye") })), ...ALONE.map(([name, kind]) => ({ page: 0, sign: first(name, kind) }))].map(({ page: n, sign }, at) => {
   const file = path.join(tmp, `few${at}`, path.basename(exp));
   fs.mkdirSync(path.dirname(file));
   fs.writeFileSync(file, JSON.stringify({ ...all, nodes: list(all?.nodes).filter((n) => n.nodeId === "80:1" || n.nodeId === idOf(sign)) }));
-  return { file, ran: pool(() => probe(file, at)) };
+  return { file, ran: pool(() => probe(file, n)) };
 });
 const run = await whole, again = await Promise.all(few.map((f) => f.ran));
 if (run.status === 3 && process.env.CI !== "true") { console.log("SKIPPED (the renderer is unavailable: verify-probe exited 3)"); finish(); process.exit(0); }
@@ -309,6 +317,13 @@ if (r !== null) {
     runSync(process.execPath, [VS, "--compare", file, file.replace(".expected.", ".measured."), "--out", path.dirname(file)], { cwd: tmp });
     const got = readJsonOrNull(file.replace(".expected.", ".report."), isJsonObject), rows = list(got?.deltas).map((d) => short(d.field));
     check(`a page that replaces ${what}: a sign's width ${script ? "has its row" : "is by eye"} (exit ${ran?.status}${ran?.status === 0 ? "" : ` ${ran?.stderr.slice(-300)}`}; ${rows.join(", ") || "none"})`, ran?.status === 0 && got !== null && rows.includes("width") === (script !== ""));
+  }
+
+  for (const [i, [name, kind, want]] of ALONE.entries()) {
+    const at = BROKEN.length + i, file = few[at]?.file ?? "", ran = again[at], done = runSync(process.execPath, [VS, "--compare", file, file.replace(".expected.", ".measured."), "--out", path.dirname(file)], { cwd: tmp });
+    const got = readJsonOrNull(file.replace(".expected.", ".report."), isJsonObject), why = Array.isArray(got?.why) ? got.why.map(String) : [], font = name.startsWith("noFont") || name === "laterMissing";
+    check(`${name} (${kind}) by itself: ${want}${font ? ", which names the font" : ""} (got ${String(got?.verdict)}, exit ${done.status}; ${why.join("; ") || "no reason"})`, ran?.status === 0 && got?.verdict === want && done.status === (want === "pass" ? 0 : 1)
+      && why.some((w) => /1 text\(s\) are not drawn with the design's font not here but with .*no @font-face/i.test(w)) === font);
   }
 
   // an expectation of before each part was in it, against what is measured now: a text in several styles is not judged by its first part, and it is said

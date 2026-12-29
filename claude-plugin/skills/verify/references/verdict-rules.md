@@ -49,6 +49,9 @@ report's `inputs.code` is the code that was measured. Not seen: a preview or sta
 length); `fieldsNotMeasured` lists values a measured node did not report. Both block the pass. Silence is not
 evidence.
 
+`unverifiable` lists values the method cannot judge, to check by eye. These do not change the verdict: the headline counts them, and a page with nothing else
+open is a `pass`. One thing listed there also has a reason of its own in the verdict: a text that is not drawn with the design's font.
+
 A tagged layer that is rendered but does not show is not measured either: it or an element above it is at `opacity: 0`, or
 it sits in a collapsed box that clips it (`height: 0; overflow: hidden`). The reason starts with `hidden:`. The probe first
 waits up to 2 seconds for one that is still fading in, then scrolls the page through once for one that shows only when
@@ -149,7 +152,7 @@ A browser adds the letter spacing after the last letter too and Figma does not, 
 right-aligned text whose letters are where that puts them is right.
 
 Three things make a width, and the `x` of a centred or right-aligned text, `unverifiable`, each only where it explains the difference:
-- The text is not drawn with the font the CSS names first (the machine lacks it, or the web font was still loading). That explains wider or narrower
+- The text is not drawn with the font the CSS names first (the machine lacks it, or the web font was still loading; the verdict is then `incomplete`, see *Text: extra characters, and the font it is drawn with*). That explains wider or narrower
   letters. It does not explain, and these keep their row: a box to wrap in that is narrower or wider than the design's, other line breaks, a letter
   spacing the design has not, another gap between words, and a centred text's middle or a right-aligned one's end somewhere else (also of a text
   with a shadow or a stroke: its box in the design says where they are).
@@ -279,8 +282,12 @@ Icon glyphs after the designed words (a sort caret, an arrow, an icon font's cha
 `font-family` compares the first family of the CSS stack, then the font Chromium really drew:
 
 - The page's `@font-face` for that family did not load: a `font-family` delta (medium) that names the font drawn instead.
-- The page declares no `@font-face` for it and the measuring machine has no such font: `unverifiable`, one row per family.
-  Either its stylesheet did not load, or it is another platform's system font. Check which.
+- The page declares no `@font-face` for it and the measuring machine has no such font: `unverifiable`, one row per family, and the verdict
+  is `incomplete` and names the font: nothing that depends on the letters could be compared. Either its stylesheet did not load, or it is another
+  platform's system font. Load the font on the page, or measure on a machine that has it. A web font that was still loading is the same: measure again.
+- Two of these are no fault of the page and leave the verdict alone: the machine has the font and it does not hold the text's characters (a text of only an arrow
+  or an emoji, another script) or goes by another name there, and macOS draws SF Pro or SF Mono with its own cut of it. Look at them by eye.
+- A part of a text that the design has in a family of its own is judged by that one the same way. A hand-written probe tells none of this.
 
 ## Values a layer cannot show
 

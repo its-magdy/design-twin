@@ -216,6 +216,8 @@ list of merged PRs.
   it is a difference. That is where the machine draws it with another font than the page names and other letters alone can make the
   difference (not a box it wraps in that is too narrow, a lost line break or another alignment, also of a text with a shadow), where only the whole-pixel letters of
   the machine's font hinting do, and where Figma's box may be the pixel too wide and the export does not say how wide the letters are.
+  A page with a text that is not drawn with the design's font (the page does not load it and the machine has not got it, or it was still loading) does not pass: the
+  verdict is `incomplete` and names the font. A text of only signs the font does not hold, and SF Pro drawn with macOS's own cut of it, do not count.
 
   It also compares each part of a text in several styles (size, weight, colour, family, line height, letter spacing), where it
   looked at one part only. A line that its parts and the element around them together make more than 2px higher or lower than

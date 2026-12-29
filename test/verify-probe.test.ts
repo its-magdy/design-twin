@@ -25,7 +25,7 @@ import { buildPool, census, chooseMatch, claimOnce, isMatch, resolveFrame, shape
 import * as PM from "../design-to-code/probe-match.ts";
 import * as PP from "../design-to-code/probe-page.ts";
 import type * as PF from "../design-to-code/probe-fonts.ts";
-import { fontNotDrawn, signFonts, type PlatformFont } from "../design-to-code/probe-fonts.ts";
+import { fontNotDrawn, onMachine, signFonts, type PlatformFont } from "../design-to-code/probe-fonts.ts";
 import { reachOfSigns } from "../design-to-code/probe-signs.ts";
 import * as VP from "../design-to-code/verify-probe.ts";
 import * as SG from "../design-to-code/screen-gate.ts";
@@ -1019,6 +1019,8 @@ const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
   t("[font] still loading; declared nowhere", () => why([face("loading")], at("Arial")) === "loading" && why([], at("Arial")) === "missing" && why([face("loaded", "Moss")], at("Moss", true)) === "missing");
   t("[font] characters the loaded font does not hold (an arrow, another script), or a subset never asked for: no fault", () => why([face("loaded"), face("unloaded")], at("Apple Symbols")) === null);
   t("[font] installed here (its name spelled another way too), partly drawn with it, or nothing drawn", () => why([], at("KelpSans")) === null && why([face("error")], at("Kelp Sans")) === null && why([], at("Arial", false, 9), at("Kelp Sans", false, 1)) === null && why([face("error")]) === null);
+  t("[font] the system's own cut of a system font is no fault, also beside an emoji; another font is", () => fontNotDrawn("SF Pro Text", [], [at(".SF NS")], "A")?.fine === "system" && fontNotDrawn("SF Pro", [], [at(".SF NS"), at("Apple Color Emoji")], "A \u{1F389}")?.fine === "system" && fontNotDrawn("SF Pro Text", [], [at("Times")], "A")?.fine === undefined);
+  t("[font] a font the machine has under another name draws letters; a text without any can be of characters it does not hold", () => { const d = { family: "Moss", why: "missing" as const }; return onMachine(d, "AB") === null && onMachine(d, "\u2192")?.fine === "signs"; });
   t("[font] Linux's stand-in for Arial is Arial", () => fontNotDrawn("Arial", [], [at("Liberation Sans")], "A") === null && fontNotDrawn("Arial", [], [at("DejaVu Sans")], "A")?.why === "missing");
 }
 {
