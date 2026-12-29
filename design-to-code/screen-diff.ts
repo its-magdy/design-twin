@@ -82,14 +82,15 @@ function index(doc: ScreenDoc): Map<string, IndexEntry> {
 //   auto    in a layer whose auto layout places it: its x/y follow from its neighbours, and a move is no change of its own
 //   placed  in a layer that was not pulled, at an x/y chosen there: a move is a change
 //   unknown an export from before `parent` was written. A page walk's layers are the page's own, so they are on the canvas.
-// `in`: the layer its x/y are measured in (for a root in a group, what holds the group).
+// `in`: the layer its x/y are measured in (for a root in a group, what holds the group). `index`: its place among the
+// layers an auto layout places there, when the export says it. `walk`: a page walk's layer, which carries no record and needs none.
 const CANVAS_HOLDERS = new Set(["PAGE", "SECTION", "COMPONENT_SET"]);
-interface Held { kind: "canvas" | "auto" | "placed" | "unknown"; in?: { id: string; type: string; name: string }; faded?: boolean }
+interface Held { kind: "canvas" | "auto" | "placed" | "unknown"; in?: { id: string; type: string; name: string }; faded: boolean; index?: number; walk?: true }
 function rootHeld(doc: ScreenDoc, root: IrNode): Held {
   const p = root.parent;
-  if (!p || typeof p !== "object" || typeof p.type !== "string") return { kind: "tree" in doc ? "canvas" : "unknown" };
+  if (!p || typeof p !== "object" || typeof p.type !== "string") return "tree" in doc ? { kind: "canvas", faded: false, walk: true } : { kind: "unknown", faded: false };
   const holder = p.space ?? p;
-  return { kind: CANVAS_HOLDERS.has(holder.type) ? "canvas" : p.auto ? "auto" : "placed", in: { id: holder.id, type: holder.type, name: holder.name }, faded: p.faded === true };
+  return { kind: CANVAS_HOLDERS.has(holder.type) ? "canvas" : p.auto ? "auto" : "placed", in: { id: holder.id, type: holder.type, name: holder.name }, faded: p.faded === true, ...(p.auto && typeof p.index === "number" ? { index: p.index } : {}) };
 }
 const holderName = (h: Held): string => h.in ? `${h.in.type} ${h.in.name} (${h.in.id})` : "unknown";
 
@@ -167,9 +168,15 @@ const bareTransform = (n: IrNode): IrNode => { const { sourceTransform, ...rest 
 // file there), with no width or height, renamed so that it no longer reads as an icon, grown past icon size, or holding a text.
 // Its layers then appear or vanish from the tree without one of them having been added or deleted.
 // Not a picture: a layer with an image fill is one file only when it holds no layers at all, so whatever it held is really gone.
-const isPicture = (n: IrNode): boolean => (n.fills ?? []).some((f) => f.type === "image") && !(typeof n.asset === "string" && /\.svg$/i.test(n.asset));
-const isLeafGraphic = (n: IrNode): boolean => !n.children?.length && (n.asset !== undefined || n.geometry !== undefined || n.assetSkipped !== undefined) && !isPicture(n);
-const flattenedBeside = (leaf: IndexEntry, walked: IndexEntry): boolean => isLeafGraphic(leaf.node) && walked.childIds.length > 0;
+// Its file says which it is (an icon's is an SVG). A `--no-assets` leaf has no file: there it is taken for an icon when the
+// walked side has the image fill as well (an icon frame over a picture, as an avatar is: nothing says its layers went), and
+// for a picture when the fill is new.
+const hasImageFill = (n: IrNode): boolean => (n.fills ?? []).some((f) => f.type === "image");
+const isPicture = (n: IrNode, walked: IrNode): boolean => hasImageFill(n) && !(typeof n.asset === "string" && /\.svg$/i.test(n.asset)) && !(n.asset === undefined && n.assetSkipped !== undefined && hasImageFill(walked));
+const isLeafGraphic = (n: IrNode, walked: IrNode): boolean => !n.children?.length && (n.asset !== undefined || n.geometry !== undefined || n.assetSkipped !== undefined) && !isPicture(n, walked);
+const flattenedBeside = (leaf: IndexEntry, walked: IndexEntry): boolean => isLeafGraphic(leaf.node, walked.node) && walked.childIds.length > 0;
+// A layout a designer set (auto layout, a grid), as against the bare record every frame has.
+const ownLayout = (n: IrNode): boolean => !!n.layout && !(n.layout.mode === "absolute" && Object.keys(n.layout).every((k) => ABSOLUTE_ONLY.has(k)));
 const flatFlip = (a: IndexEntry, b: IndexEntry): "now" | "before" | null => flattenedBeside(b, a) ? "now" : flattenedBeside(a, b) ? "before" : null;
 
 function nodeFields(old: IndexEntry, neu: IndexEntry, raw = false): FieldDiff[] {
@@ -185,6 +192,16 @@ function nodeFields(old: IndexEntry, neu: IndexEntry, raw = false): FieldDiff[] 
     if ((key === "x" || key === "y") && movedWithCanvas(old, neu, key)) continue;
     if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
     fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
+  }
+  // The layout of a frame that is one graphic on one side: both sides say it only when the leaf is from an older plugin, and
+  // then a difference is a change. Said on one side only, a layout somebody set is named, with what cannot be told of it.
+  if (flip) {
+    const [lb, la] = [old.node.layout, neu.node.layout];
+    if (lb && la) { if (!same(lb, la)) fields.push(...fieldDiffs("layout", lb, la, "layout")); }
+    else if (ownLayout(old.node) || ownLayout(neu.node)) {
+      const drawn = "not recorded: this side has the frame as one graphic, with its layout drawn into the file — whether the layout changed cannot be told from these two exports";
+      fields.push({ field: "layout", category: "layout", before: lb ? brief(lb) : drawn, after: la ? brief(la) : drawn });
+    }
   }
   // A fixed-size node's own size is a design decision; a hug/fill node's size only echoes other changes.
   const fixedW = !after.widthMode && !before.widthMode, fixedH = !after.heightMode && !before.heightMode;
@@ -218,6 +235,8 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
   const cellsAny = [...new Map([...lostIn(A, cellLost), ...lostIn(B, cellLost)].map((l) => [l.id, l])).values()];
   const noAssets = [...B].flatMap(([id, b]) => { const a = A.get(id); return a && assetUnknown(a.node, b.node) && (hasGraphic(a.node) || hasGraphic(b.node)) ? [{ id, name: b.node.name }] : []; });
   // Layers of a frame that is one graphic on one side (flatFlip): counted on that frame, never listed as added or removed.
+  // But for a TEXT: the plugin draws a frame into one file only when it holds no text at all (figma-plugin assets.ts
+  // `iconLike`), so a text on the walked side is in no file on the other, and is added or removed there as surely as elsewhere.
   const flat = new Map<string, { now: boolean; layers: number }>();
   for (const [id, b] of B) { const a = A.get(id), f = a ? flatFlip(a, b) : null; if (f) flat.set(id, { now: f === "now", layers: 0 }); }
   const underFlat = (idx: Map<string, IndexEntry>, e: IndexEntry): { layers: number } | null => {
@@ -230,8 +249,8 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
     return false;
   };
   // Top-most only: a node whose parent is ALSO new/gone is covered by that parent's entry.
-  for (const [id, e] of B) if (!A.has(id) && !underStub(B, e)) { const sw = underSwap(B, e), fl = sw ? null : underFlat(B, e); if (sw) sw.came++; else if (fl) fl.layers++; else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e)); }
-  for (const [id, e] of A) if (!B.has(id) && !underStub(A, e)) { const sw = underSwap(A, e), fl = sw ? null : underFlat(A, e); if (sw) sw.gone++; else if (fl) fl.layers++; else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e)); }
+  for (const [id, e] of B) if (!A.has(id) && !underStub(B, e)) { const sw = underSwap(B, e), fl = sw ? null : underFlat(B, e); if (sw) sw.came++; else if (fl) { if (e.node.type === "TEXT") added.push(describe(e)); else fl.layers++; } else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e)); }
+  for (const [id, e] of A) if (!B.has(id) && !underStub(A, e)) { const sw = underSwap(A, e), fl = sw ? null : underFlat(A, e); if (sw) sw.gone++; else if (fl) { if (e.node.type === "TEXT") removed.push(describe(e)); else fl.layers++; } else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e)); }
   for (const [id, b] of B) {
     const a = A.get(id);
     if (!a || stubIds.has(id)) continue;
@@ -240,7 +259,7 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
     if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn — ${b.node.asset} has different contents under the same node id` });
     if (typeof b.node.fallback === "string" && b.node.fallback === a.node.fallback && redrawn.has(b.node.fallback)) fields.push({ field: "fallback bytes", category: "asset", before: "the previous render", after: `re-drawn — ${b.node.fallback} has different contents under the same node id` });
     const fl = flat.get(id);
-    if (fl && fl.layers) {
+    if (fl?.layers) {
       const inTree = `${fl.layers} layer(s) listed in the tree`, oneFile = "one graphic: its layers are drawn into its file, and the tree lists none";
       fields.push({ field: "layers", category: "asset", before: fl.now ? inTree : oneFile,
         after: (fl.now ? oneFile : inTree) + ` — none of them is listed as ${fl.now ? "removed" : "added"}. Whether one was really ${fl.now ? "deleted" : "added"} cannot be told from these two exports` });
@@ -249,6 +268,11 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
     if (a.held && b.held && a.held.kind !== "unknown" && b.held.kind !== "unknown") {
       const onCanvas = a.held.kind === "canvas" && b.held.kind === "canvas";
       if (!onCanvas && a.held.in?.id !== b.held.in?.id) fields.push({ field: "parent", category: "layout", before: holderName(a.held), after: holderName(b.held) });
+      // The same holder, which now places the layer by auto layout (or no longer does), or places it elsewhere in its order.
+      const sameHolder = !onCanvas && a.held.in?.id === b.held.in?.id;
+      if (sameHolder && a.held.kind !== b.held.kind) fields.push({ field: "parent.auto", category: "layout", before: brief(a.held.kind === "auto"), after: brief(b.held.kind === "auto") + ` — ${holderName(b.held)} ${b.held.kind === "auto" ? "places the layer by auto layout now: its x/y follow from its neighbours" : "no longer places the layer by auto layout: its x/y are set by hand"}` });
+      if (sameHolder && a.held.kind === "auto" && b.held.kind === "auto" && a.held.index !== undefined && b.held.index !== undefined && a.held.index !== b.held.index) fields.push({ field: "parent.index", category: "layout", before: brief(a.held.index),
+        after: brief(b.held.index) + ` — its place among the layers ${holderName(b.held)} lays out changed (0 is the first): it was reordered there, or a layer before it was added or removed` });
       if (a.held.faded !== b.held.faded) fields.push({ field: "parent.faded", category: "visibility", before: brief(a.held.faded), after: brief(b.held.faded) + (b.held.faded ? " — a layer above it is at 0% opacity now, so nothing in it shows" : " — no layer above it is at 0% opacity any more") });
     }
     const sw = swapped.get(id);
@@ -256,7 +280,7 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
     if (fields.length) changed.push({ ...describe(b), categories: [...new Set(fields.map((f) => f.category))], fields });
     // Only the old plugin's format noise differed, and it sits on ONE side (a re-pull with a newer plugin):
     // neither a change nor a move. Two exports from one plugin (noise on both or neither) never count here.
-    else if ((hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length) || (a.node.parent === undefined) !== (b.node.parent === undefined)) formatOnly++;
+    else if ((hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length) || (a.held?.kind === "unknown") !== (b.held?.kind === "unknown")) formatOnly++;
     else if (!same(a.node.box, b.node.box)) positionOnly++;
     const keptBefore = a.childIds.filter((c) => b.childIds.includes(c)), keptAfter = b.childIds.filter((c) => a.childIds.includes(c));
     if (!same(keptBefore, keptAfter)) reordered.push({ ...describe(b), before: keptBefore.map((c) => nameOf(A, c)), after: keptAfter.map((c) => nameOf(B, c)) });
@@ -264,10 +288,21 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
   // Facts that live beside the tree, not in it: prototype flows, the modes the frame resolves in,
   // dev resources. A new flow changes what has to be built as surely as a new layer does.
   const document: FieldDiff[] = [];
-  for (const key of new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
-    if (!ROOT_IGNORED.has(key)) document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
-  }
   const warnings: string[] = [];
+  // A page walk's layer file against a pull of the same layer on its own: two envelopes (`name`/`id` there, `screen`/
+  // `nodeId` here, and a walk files its page's facts in the index), so only what both say is compared.
+  const mixed = "tree" in oldDoc !== "tree" in newDoc;
+  // `pageSettings` on one side only, the other being from before a screen's export recorded it (it has no record of what
+  // holds its layers either: both came with one plugin): absence says nothing there, so it is no change, and said.
+  const predates = (doc: ScreenDoc): boolean => !("tree" in doc) && bag(doc).pageSettings === undefined && screenRoots(doc).every((r) => r.parent === undefined);
+  for (const key of new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
+    if (ROOT_IGNORED.has(key) || (mixed && (bag(oldDoc)[key] === undefined || bag(newDoc)[key] === undefined))) continue;
+    if (key === "pageSettings" && (predates(oldDoc) || predates(newDoc)) && !same(bag(oldDoc)[key], bag(newDoc)[key])) {
+      warnings.push(`the ${predates(oldDoc) ? "OLD" : "NEW"} export does not record its page's canvas and prototype backgrounds (an export made before a screen's own file carried \`pageSettings\`), so the other's — ${brief(bag(oldDoc)[key] ?? bag(newDoc)[key])} — are not listed as a change: whether they changed cannot be told from these two exports.`);
+      continue;
+    }
+    document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
+  }
   const trunc = truncatedOf(manifestOf(newDoc));
   if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) — anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
   if (stubsNew.length) warnings.push(`the NEW export is PARTIAL: Figma could not read ${stubsNew.length} layer(s) — ${namedLayers(stubsNew)}. What changed in them, or inside them, is unknown and not listed. Fix them in Figma and pull again before acting on this diff.`);

@@ -119,17 +119,25 @@ function hiddenAncestor(node: BaseNode): boolean {
 // tell a move on the canvas from a move inside a frame that was not pulled (screen-diff.ts): both only change the root's x/y.
 //   `space`: a group or a boolean operation places its layers in what holds IT, so the root's x/y are measured there.
 //   `auto`:  that holder's auto layout places the root, so its x/y follow from its neighbours.
+//   `index`: with `auto`, the root's place among that holder's layers (0 is the first).
 //   `faded`: a layer above the root is at 0% opacity, so nothing in the root shows (and Figma gives no SVG for its vectors).
 // Walked once per root, up to its page (`parent` is a synchronous read: the node's page is loaded).
 function rootParent(node: SceneNode): RootParent | undefined {
   const p = node.parent;
   if (!p) return undefined;
   const out: RootParent = { id: p.id, type: p.type, name: p.name };
-  let space: BaseNode | null = p;
-  while (space && (space.type === "GROUP" || space.type === "BOOLEAN_OPERATION")) space = space.parent;
+  // `placed`: the layer `space` itself places — the root, or the outermost group around it, whose own setting decides
+  // whether the auto layout places it or it is laid over at its own x/y.
+  let space: BaseNode | null = p, placed: BaseNode = node;
+  while (space && (space.type === "GROUP" || space.type === "BOOLEAN_OPERATION")) { placed = space; space = space.parent; }
   if (space && space !== p) out.space = { id: space.id, type: space.type, name: space.name };
-  const absolute = "layoutPositioning" in node && node.layoutPositioning === "ABSOLUTE";
-  if (space && "layoutMode" in space && space.layoutMode !== "NONE" && !absolute) out.auto = true;
+  const absolute = "layoutPositioning" in placed && placed.layoutPositioning === "ABSOLUTE";
+  if (space && "layoutMode" in space && space.layoutMode !== "NONE" && !absolute) {
+    out.auto = true;
+    // its place in that layer's order: a reorder moves it as a neighbour's resize does, and only this tells the two apart
+    const at = "children" in space ? space.children.findIndex((c) => c.id === placed.id) : -1;
+    if (at >= 0) out.index = at;
+  }
   for (let a: BaseNode | null = p; a && a.type !== "PAGE" && a.type !== "DOCUMENT"; a = a.parent) {
     if ("opacity" in a && a.opacity === 0) { out.faded = true; break; }
   }

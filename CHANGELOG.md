@@ -686,7 +686,13 @@ list of merged PRs.
   - A move inside a frame that was not pulled is listed as a change of `x`/`y`. It was only a warning, and it was missed
     when that frame sat at the page's origin.
   - A layer taken into another frame, or out of one, is listed as a change of `parent`. A layer above it going to 0%
-    opacity is listed too.
+    opacity is listed too. So is a frame that starts or stops placing the layer by auto layout (`parent.auto`), and
+    the layer's place in that frame's order (`parent.index`): a reorder there is a change, a move its neighbours
+    caused is not.
+  - A whole-page export's file of a layer and a later pull of that layer alone compare clean when nothing changed:
+    the two files have different envelopes, and only what both record is compared.
+  - `pageSettings` showing up in a screen's export for the first time is not listed as a change when the other export
+    is from before it was recorded. A warning says that it cannot be told there.
   - An export from before this has no `parent`. It is still read and compared, and the warning about the moved layer now
     says which export lacks the record, so the move cannot be judged there. Pulls from now on have it.
   - In a whole-page export, a frame moved inside its section is no longer listed as changed.
@@ -694,6 +700,10 @@ list of merged PRs.
   and its layers in the other. That happens when an icon goes to 0% opacity or back, gets or loses its width or height,
   is renamed so that it reads as an icon, or grows past icon size. The icon's own line now says that its layers are in
   its file. Whether one of them was really deleted cannot be told from the two exports, and the line says so.
+  A text is the exception: an icon with a text in it is never one file, so a text that is gone from such a frame is
+  listed as removed, and one that is new as added. An auto layout on such a frame is named with the note that the
+  one-file side does not record it. An icon frame with an image fill compares the same way against a `--no-assets`
+  pull when both exports have the fill.
 - `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - `variables.json` has one `hygiene` line for how many of its variables come from a published library, with the count of

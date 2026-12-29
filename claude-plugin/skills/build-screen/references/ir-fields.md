@@ -113,7 +113,8 @@ Read these before writing ANY script against an export JSON (field names guessed
 - **`parent`** (root of a `--node` / selection pull only) — what holds the pulled layer in the file, which the pull
   does not carry: `{id, type, name}`. `type` `PAGE` or `SECTION` means it lies on the canvas, and its `x`/`y` are only
   where the designer parked it; any other holder is a layer it is placed in. `space` is the layer its `x`/`y` are
-  measured in when the parent is a group or a boolean operation, `auto: true` means the holder's auto layout places it,
+  measured in when the parent is a group or a boolean operation, `auto: true` means the holder's auto layout places it
+  (`index` is then its place among that holder's layers, 0 the first),
   and `faded: true` means a layer above it is at 0% opacity, so nothing in it shows. Nothing to build from: `design-diff`
   reads it. Absent on a whole-page export's layers and on older exports.
   In both, two collections with one name are each written `Name (key)`, the key being the collection's own `key`.

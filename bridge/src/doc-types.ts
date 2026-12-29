@@ -692,6 +692,9 @@ export interface RootParent {
   space?: { id: string; type: string; name: string };
   /** that holder's auto layout places the root: its `x`/`y` follow from its neighbours */
   auto?: true;
+  /** with `auto`: the root's place among that holder's layers (0 is the first; for a root in a group, the group's place),
+   *  so that a reorder there can be told from a move its neighbours caused. Absent on exports from before the field */
+  index?: number;
   /** a layer above the root is at 0% opacity: nothing in the root shows in the file */
   faded?: true;
 }

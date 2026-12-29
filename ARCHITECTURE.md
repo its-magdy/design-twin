@@ -326,7 +326,7 @@ records the design decisions behind it. Every read is guarded by `in` / `figma.m
   `{collectionName: modeName}`); at the export root `resolvedModes` (the effective modes inherited from any
   ancestor, including the page, for multi-mode collections only), which a single-node export needs when the
   theme is pinned above it. Beside it the root of a single-node or selection export has `parent`, the layer that
-  holds it (`{id, type, name}`, `space`, `auto`, `faded`), which is how `design-diff` tells a move on the canvas
+  holds it (`{id, type, name}`, `space`, `auto` with `index`, `faded`), which is how `design-diff` tells a move on the canvas
   from a move inside a frame that was not pulled. `inferredTokens` (value-coincidence matching) does not exist.
 - **Components:** the catalog keeps the real `#uid` prop `key`, `type`, `default`, `options`, `description`,
   INSTANCE_SWAP/SLOT `preferredValues`, the component `key`, `documentationLinks`, the node `id` (which lets

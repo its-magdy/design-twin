@@ -784,6 +784,8 @@ function geometryLeaves(tree: unknown): { shown: GeometryLeaf[]; faded: Geometry
 function geometryCounts(manifest: Partial<Manifest> | null | undefined, tree: unknown): { geo: number; fadedN: number; shown: GeometryLeaf[]; faded: GeometryLeaf[] } {
   const all = manifest && typeof manifest.assetsGeometry === "number" ? manifest.assetsGeometry : 0;
   const counted = manifest && typeof manifest.assetsGeometryFaded === "number" ? manifest.assetsGeometryFaded : null;
+  // with nothing counted there is nothing to name, and the tree (a whole page walk's, at times) is not walked for it
+  if (!all && !counted) return { geo: 0, fadedN: 0, shown: [], faded: [] };
   const { shown, faded } = geometryLeaves(tree);
   return counted !== null ? { geo: all, fadedN: counted, shown, faded } : { geo: Math.max(0, all - faded.length), fadedN: Math.min(all, faded.length), shown, faded };
 }

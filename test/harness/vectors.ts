@@ -155,6 +155,14 @@ export const cases: Case[] = [{
     ok("…unless it is laid over that frame at its own x/y", await held(stack, { layoutPositioning: "ABSOLUTE" }) === '{"id":"rp:3","type":"FRAME","name":"Stack"}');
     ok("in a group in a frame: the frame is where its x/y are measured", await held({ type: "GROUP", name: "Pair", id: "rp:4", parent: { type: "GROUP", name: "Outer", id: "rp:5", parent: shell } })
       === '{"id":"rp:4","type":"GROUP","name":"Pair","space":{"id":"rp:2","type":"FRAME","name":"Shell"}}');
+    const second = (kids: FakeNode[]): FakeNode => { const s: FakeNode = { type: "FRAME", name: "Stack", id: "rp:3", layoutMode: "VERTICAL", parent: page, children: kids }; return s; };
+    ok("…with its place in that frame's order, so that a reorder can be told", await held(second([{ type: "TEXT", name: "Title", id: "rp:7" }, { type: "FRAME", name: "Card", id: "rp:9" }])) === '{"id":"rp:3","type":"FRAME","name":"Stack","auto":true,"index":1}');
+    const pair: FakeNode = { type: "GROUP", name: "Pair", id: "rp:4", layoutPositioning: "ABSOLUTE" };
+    pair.parent = second([pair]);
+    ok("in a group laid over an auto-layout frame: the group's own setting decides, so the frame does not place it", await held(pair) === '{"id":"rp:4","type":"GROUP","name":"Pair","space":{"id":"rp:3","type":"FRAME","name":"Stack"}}');
+    const flow: FakeNode = { type: "GROUP", name: "Pair", id: "rp:4" };
+    flow.parent = second([{ type: "TEXT", name: "Title", id: "rp:7" }, flow]);
+    ok("in a group the auto layout places: the group's place is the layer's", await held(flow) === '{"id":"rp:4","type":"GROUP","name":"Pair","space":{"id":"rp:3","type":"FRAME","name":"Stack"},"auto":true,"index":1}');
     const sel = (await world({ selection: [{ type: "FRAME", name: "Loose", visible: true, id: "rp:8", width: 10, height: 10, children: [] }] }).api.collectSelection({ css: false })).screen;
     ok("a layer with nothing above it carries no record", sel.nodes[0]?.parent === undefined);
   },

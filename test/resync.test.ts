@@ -357,6 +357,33 @@ console.log("\nscreen diff: a layer pulled on its own says what holds it (#331):
   check("two exports that both say it never get that warning", [page, section, frame, { ...frame, auto: true as const }].every((h) => movedLine(diffScreens(at(10, h), at(40, h))) === ""));
   const still = diffScreens(at(10, undefined), at(10, frame));
   check("only the record of the holder is new: nothing is listed, and it is counted as the exporter's format", still.changed.length === 0 && still.summary.formatOnly === 1 && /what holds the pulled layer/.test(still.warnings.join()));
+  // Reported again: what the holder's auto layout does with the layer is the layer's own change.
+  const stack = (index: number): Holder => ({ ...frame, auto: true, index });
+  const reordered = diffScreens(at(10, stack(1)), at(40, stack(2)));
+  check(`reordered in the frame whose auto layout places it: its place there is the change (${said(reordered)})`, said(reordered) === "1:1:parent.index|0|1" && reordered.changed[0]?.fields[0]?.before === "1" && /^2 — its place among the layers FRAME Shell \(6:1\) lays out changed/.test(reordered.changed[0].fields[0].after ?? ""));
+  check("…and moved there by its neighbours alone, its place the same: no change", said(diffScreens(at(10, stack(1)), at(40, stack(1)))) === "|0|2");
+  const nowAuto = diffScreens(at(10, frame), at(40, stack(0)));
+  check(`its frame switched to auto layout: said, by name (${said(nowAuto)})`, nowAuto.changed[0]?.fields.map((f) => f.field).join() === "parent.auto" && /places the layer by auto layout now/.test(nowAuto.changed[0].fields[0]?.after ?? "") && nowAuto.changed[0].categories.join() === "layout");
+  check("…and back", /no longer places the layer by auto layout/.test(diffScreens(at(10, stack(0)), at(10, frame)).changed[0]?.fields.find((f) => f.field === "parent.auto")?.after ?? ""));
+  // A page walk's layer file against a pull of the same layer on its own, nothing changed in Figma: the plain design-diff
+  // after `--page` then `--node`. The walk's file carries no record of the holder, and another envelope.
+  const single = at(10, page), layerFile = { name: "Home", id: "1:1", page: "Page", pageId: "0:1", sourceFile: "Product", tree: must(at(10, undefined).nodes[0], "root") };
+  for (const [label, a, b] of [["a page walk, then the layer alone", layerFile, single], ["the layer alone, then a page walk", single, layerFile]] as const) {
+    const d = diffScreens(a, b);
+    check(`${label}: nothing is listed (${JSON.stringify([d.summary, d.changed.map((c) => c.fields.map((f) => f.field)), d.document.map((f) => f.field), d.warnings])})`,
+      d.summary.changed === 0 && d.changed.length === 0 && d.document.length === 0 && d.summary.formatOnly === 0 && d.warnings.length === 0);
+  }
+  check("…a layer above it at 0% in the pull of it alone is still said", said(diffScreens(layerFile, at(10, { ...page, faded: true }))) === "1:1:parent.faded|0|0");
+  check("…and a text changed between the two is still listed", diffScreens(layerFile, screen([{ type: "TEXT", id: "2:1", name: "T", text: "Bye", x: 10, y: 5, box: box(20, 10, 1020, 5) }], { x: 10, box: box(400, 300, 1010, 0), parent: page })).changed.map((c) => c.id).join() === "2:1");
+  // The page's backgrounds, which a screen's own file records from this version on.
+  const withBg = (parent: Holder | undefined, pageSettings?: object) => ({ ...at(10, parent), ...(pageSettings ? { pageSettings } : {}) });
+  const white = { prototypeBackground: [{ type: "solid", color: "#ffffff" }] }, grey = { prototypeBackground: [{ type: "solid", color: "#f5f5f5" }] };
+  const first = diffScreens(withBg(undefined), withBg(page, white));
+  check(`an export from before backgrounds were recorded, then one with them: no change, and the diff says what it cannot tell (${JSON.stringify([first.summary, first.warnings])})`,
+    first.document.length === 0 && first.summary.changed === 0 && first.warnings.some((w) => /^the OLD export does not record its page's canvas and prototype backgrounds/.test(w) && /#ffffff/.test(w) && /cannot be told/.test(w)));
+  check("…the other way round names the NEW one", diffScreens(withBg(page, white), withBg(undefined)).warnings.some((w) => /^the NEW export does not record/.test(w)));
+  check("a background set between two exports that both record it is a change", diffScreens(withBg(page), withBg(page, white)).document.map((f) => f.field).join() === "pageSettings" && diffScreens(withBg(page, white), withBg(page)).summary.changed === 1);
+  check("…and one changed", diffScreens(withBg(page, white), withBg(page, grey)).document.length === 1);
   // A page walk: a frame in a section is on the canvas as well.
   const walk = (x: number, childX = 10) => screenExport([{ type: "SECTION", id: "5:1", name: "Flows", x: 0, y: 0, box: box(900, 600), children: [
     { type: "FRAME", id: "1:1", name: "Home", x, y: 0, box: box(400, 300, x, 0), children: [{ type: "TEXT", id: "2:1", name: "T", text: "Hi", x: childX, y: 5, box: box(20, 10, x + childX, 5) }] }] }]);
@@ -389,6 +416,31 @@ console.log("\nscreen diff: an icon frame that is one file on one side and its l
   const picture: NodeInput = { type: "FRAME", id: "2:1", name: "icon/bell", box: box(24, 24), fills: [{ type: "image", hash: "abc" }], asset: "assets/bell.png" };
   check("a frame emptied and given a picture holds no layers any more: each is still a removal", diffScreens(screen([walked()]), screen([picture])).removed.map((n) => n.id).join() === "3:1,3:2");
   check("…also against a --no-assets pull of it", diffScreens(screen([walked()]), screen([{ type: "FRAME", id: "2:1", name: "icon/bell", box: box(24, 24), fills: [{ type: "image", hash: "abc" }], assetSkipped: true }])).removed.length === 2);
+  // An icon frame over a picture (an avatar with a badge drawn on it): one SVG when it shows, its layers in the tree at 0%.
+  const img: NodeInput["fills"] = [{ type: "image", hash: "abc" }];
+  const avatar = diffScreens(screen([walked({ fills: img })]), screen([{ type: "FRAME", id: "2:1", name: "icon/bell", box: box(24, 24), fills: img, assetSkipped: true }]));
+  check(`an icon frame that has an image fill on both sides, against a --no-assets pull: its layers are not listed as removed (${avatar.removed.map((n) => n.id).join()})`,
+    avatar.removed.length === 0 && /cannot be told/.test(avatar.changed[0]?.fields.find((f) => f.field === "layers")?.after ?? ""));
+  check("…nor against its SVG", diffScreens(screen([walked({ fills: img })]), screen([{ ...oneFile, fills: img }])).removed.length === 0);
+  check("…but against a PNG of it, which only a frame with no layers gets, each is a removal", diffScreens(screen([walked({ fills: img })]), screen([{ ...picture }])).removed.length === 2);
+  // A text is never drawn into an icon's file, so one that is gone is known to be gone.
+  const badge: NodeInput = { type: "TEXT", id: "3:9", name: "Badge", text: "3", box: box(8, 8) };
+  const lostText = diffScreens(screen([walked({ opacity: 1 }, [glyph("3:1"), badge])]), screen([oneFile]));
+  check(`a text deleted from a frame, which is one graphic from then on: the text is the removal, the other layers are not (${lostText.removed.map((n) => n.id).join()})`,
+    lostText.removed.map((n) => n.id).join() === "3:9" && /^1 layer\(s\) listed in the tree$/.test(lostText.changed[0]?.fields.find((f) => f.field === "layers")?.before ?? ""));
+  check("…also a text deeper inside it", diffScreens(screen([walked({ opacity: 1 }, [glyph("3:1"), { type: "FRAME", id: "3:5", name: "Row", box: box(8, 8), children: [badge] }])]), screen([oneFile])).removed.map((n) => n.id).join() === "3:9");
+  const gotText = diffScreens(screen([oneFile]), screen([walked({ opacity: 1 }, [glyph("3:1"), badge])]));
+  check("a text added to an icon frame, which is walked into from then on: the text is the addition", gotText.added.map((n) => n.id).join() === "3:9" && gotText.removed.length === 0);
+  // The frame's own layout: drawn into the file on one side, so a change of it shows only when both sides say it.
+  const row = { display: "flex", flexDirection: "row", gap: 4 } as const;
+  const laidOut = diffScreens(screen([walked({ layout: row })]), screen([oneFile]));
+  const layoutField = laidOut.changed[0]?.fields.find((f) => f.field === "layout");
+  check(`an auto layout on the frame, which the one-graphic side does not record: named, with what cannot be told (${JSON.stringify(layoutField)})`,
+    /"gap":4/.test(layoutField?.before ?? "") && /^not recorded: .* cannot be told from these two exports$/.test(layoutField?.after ?? "") && layoutField?.category === "layout");
+  const bothSay = diffScreens(screen([walked({ layout: row })]), screen([{ ...oneFile, layout: { ...row, gap: 12 } }]));
+  check(`…and when both sides record it (a leaf from an older plugin), its change is listed (${bothSay.changed[0]?.fields.map((f) => f.field).join()})`,
+    bothSay.changed[0]?.fields.some((f) => f.field === "layout.gap" && f.before === "4" && f.after === "12") === true);
+  check("…the same layout on both sides is none", !diffScreens(screen([walked({ layout: row })]), screen([{ ...oneFile, layout: row }])).changed[0]?.fields.some((f) => f.field.startsWith("layout")));
   check("a frame that lost all its layers and is no graphic is still a removal of each", diffScreens(screen([walked()]), screen([walked({}, [])])).removed.map((n) => n.id).join() === "3:1,3:2");
 }
 

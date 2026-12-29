@@ -38,6 +38,7 @@
 //   - the layers of an icon frame that is ONE file on one side and walked into on the other (at 0% opacity, with no
 //     width or height, or renamed, the plugin cannot draw it as one graphic): they are in the file, so none is
 //     "removed" or "added". Counted on the frame (`layers`), which also says that a real deletion cannot be seen.
+//     A TEXT is never in such a file, so one is listed as removed or added, as it is elsewhere.
 //   - a pulled layer's own x/y when the export says it lies on the canvas (`parent` on the root, screen-diff.ts
 //     rootHeld); inside a frame that was not pulled its move IS a change.
 //   - sublayers of an instance whose main component was swapped: their ids (`I<instance>;<child>`)

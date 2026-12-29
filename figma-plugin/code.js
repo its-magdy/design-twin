@@ -7825,11 +7825,18 @@
     const p = node.parent;
     if (!p) return void 0;
     const out = { id: p.id, type: p.type, name: p.name };
-    let space = p;
-    while (space && (space.type === "GROUP" || space.type === "BOOLEAN_OPERATION")) space = space.parent;
+    let space = p, placed3 = node;
+    while (space && (space.type === "GROUP" || space.type === "BOOLEAN_OPERATION")) {
+      placed3 = space;
+      space = space.parent;
+    }
     if (space && space !== p) out.space = { id: space.id, type: space.type, name: space.name };
-    const absolute = "layoutPositioning" in node && node.layoutPositioning === "ABSOLUTE";
-    if (space && "layoutMode" in space && space.layoutMode !== "NONE" && !absolute) out.auto = true;
+    const absolute = "layoutPositioning" in placed3 && placed3.layoutPositioning === "ABSOLUTE";
+    if (space && "layoutMode" in space && space.layoutMode !== "NONE" && !absolute) {
+      out.auto = true;
+      const at3 = "children" in space ? space.children.findIndex((c) => c.id === placed3.id) : -1;
+      if (at3 >= 0) out.index = at3;
+    }
     for (let a = p; a && a.type !== "PAGE" && a.type !== "DOCUMENT"; a = a.parent) {
       if ("opacity" in a && a.opacity === 0) {
         out.faded = true;

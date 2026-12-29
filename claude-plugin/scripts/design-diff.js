@@ -565,9 +565,9 @@ function index(doc) {
 var CANVAS_HOLDERS = /* @__PURE__ */ new Set(["PAGE", "SECTION", "COMPONENT_SET"]);
 function rootHeld(doc, root) {
   const p = root.parent;
-  if (!p || typeof p !== "object" || typeof p.type !== "string") return { kind: "tree" in doc ? "canvas" : "unknown" };
+  if (!p || typeof p !== "object" || typeof p.type !== "string") return "tree" in doc ? { kind: "canvas", faded: false, walk: true } : { kind: "unknown", faded: false };
   const holder = p.space ?? p;
-  return { kind: CANVAS_HOLDERS.has(holder.type) ? "canvas" : p.auto ? "auto" : "placed", in: { id: holder.id, type: holder.type, name: holder.name }, faded: p.faded === true };
+  return { kind: CANVAS_HOLDERS.has(holder.type) ? "canvas" : p.auto ? "auto" : "placed", in: { id: holder.id, type: holder.type, name: holder.name }, faded: p.faded === true, ...p.auto && typeof p.index === "number" ? { index: p.index } : {} };
 }
 var holderName = (h) => h.in ? `${h.in.type} ${h.in.name} (${h.in.id})` : "unknown";
 var ROOT_IGNORED = /* @__PURE__ */ new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
@@ -633,9 +633,11 @@ var bareTransform = (n) => {
   const { sourceTransform, ...rest } = n;
   return { ...rest, ...sourceTransform };
 };
-var isPicture = (n) => (n.fills ?? []).some((f) => f.type === "image") && !(typeof n.asset === "string" && /\.svg$/i.test(n.asset));
-var isLeafGraphic = (n) => !n.children?.length && (n.asset !== void 0 || n.geometry !== void 0 || n.assetSkipped !== void 0) && !isPicture(n);
-var flattenedBeside = (leaf, walked) => isLeafGraphic(leaf.node) && walked.childIds.length > 0;
+var hasImageFill = (n) => (n.fills ?? []).some((f) => f.type === "image");
+var isPicture = (n, walked) => hasImageFill(n) && !(typeof n.asset === "string" && /\.svg$/i.test(n.asset)) && !(n.asset === void 0 && n.assetSkipped !== void 0 && hasImageFill(walked));
+var isLeafGraphic = (n, walked) => !n.children?.length && (n.asset !== void 0 || n.geometry !== void 0 || n.assetSkipped !== void 0) && !isPicture(n, walked);
+var flattenedBeside = (leaf, walked) => isLeafGraphic(leaf.node, walked.node) && walked.childIds.length > 0;
+var ownLayout = (n) => !!n.layout && !(n.layout.mode === "absolute" && Object.keys(n.layout).every((k) => ABSOLUTE_ONLY.has(k)));
 var flatFlip = (a, b) => flattenedBeside(b, a) ? "now" : flattenedBeside(a, b) ? "before" : null;
 function nodeFields(old, neu, raw = false) {
   let [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
@@ -650,6 +652,15 @@ function nodeFields(old, neu, raw = false) {
     if ((key === "x" || key === "y") && movedWithCanvas(old, neu, key)) continue;
     if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
     fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
+  }
+  if (flip) {
+    const [lb, la] = [old.node.layout, neu.node.layout];
+    if (lb && la) {
+      if (!same(lb, la)) fields.push(...fieldDiffs("layout", lb, la, "layout"));
+    } else if (ownLayout(old.node) || ownLayout(neu.node)) {
+      const drawn = "not recorded: this side has the frame as one graphic, with its layout drawn into the file \u2014 whether the layout changed cannot be told from these two exports";
+      fields.push({ field: "layout", category: "layout", before: lb ? brief(lb) : drawn, after: la ? brief(la) : drawn });
+    }
   }
   const fixedW = !after.widthMode && !before.widthMode, fixedH = !after.heightMode && !before.heightMode;
   const b = before.box || {}, a = after.box || {};
@@ -702,14 +713,18 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   for (const [id, e] of B) if (!A.has(id) && !underStub(B, e)) {
     const sw = underSwap(B, e), fl = sw ? null : underFlat(B, e);
     if (sw) sw.came++;
-    else if (fl) fl.layers++;
-    else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
+    else if (fl) {
+      if (e.node.type === "TEXT") added.push(describe(e));
+      else fl.layers++;
+    } else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
   }
   for (const [id, e] of A) if (!B.has(id) && !underStub(A, e)) {
     const sw = underSwap(A, e), fl = sw ? null : underFlat(A, e);
     if (sw) sw.gone++;
-    else if (fl) fl.layers++;
-    else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
+    else if (fl) {
+      if (e.node.type === "TEXT") removed.push(describe(e));
+      else fl.layers++;
+    } else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
   }
   for (const [id, b] of B) {
     const a = A.get(id);
@@ -719,7 +734,7 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
     if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.asset} has different contents under the same node id` });
     if (typeof b.node.fallback === "string" && b.node.fallback === a.node.fallback && redrawn.has(b.node.fallback)) fields.push({ field: "fallback bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.fallback} has different contents under the same node id` });
     const fl = flat.get(id);
-    if (fl && fl.layers) {
+    if (fl?.layers) {
       const inTree = `${fl.layers} layer(s) listed in the tree`, oneFile = "one graphic: its layers are drawn into its file, and the tree lists none";
       fields.push({
         field: "layers",
@@ -731,21 +746,36 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
     if (a.held && b.held && a.held.kind !== "unknown" && b.held.kind !== "unknown") {
       const onCanvas = a.held.kind === "canvas" && b.held.kind === "canvas";
       if (!onCanvas && a.held.in?.id !== b.held.in?.id) fields.push({ field: "parent", category: "layout", before: holderName(a.held), after: holderName(b.held) });
+      const sameHolder = !onCanvas && a.held.in?.id === b.held.in?.id;
+      if (sameHolder && a.held.kind !== b.held.kind) fields.push({ field: "parent.auto", category: "layout", before: brief(a.held.kind === "auto"), after: brief(b.held.kind === "auto") + ` \u2014 ${holderName(b.held)} ${b.held.kind === "auto" ? "places the layer by auto layout now: its x/y follow from its neighbours" : "no longer places the layer by auto layout: its x/y are set by hand"}` });
+      if (sameHolder && a.held.kind === "auto" && b.held.kind === "auto" && a.held.index !== void 0 && b.held.index !== void 0 && a.held.index !== b.held.index) fields.push({
+        field: "parent.index",
+        category: "layout",
+        before: brief(a.held.index),
+        after: brief(b.held.index) + ` \u2014 its place among the layers ${holderName(b.held)} lays out changed (0 is the first): it was reordered there, or a layer before it was added or removed`
+      });
       if (a.held.faded !== b.held.faded) fields.push({ field: "parent.faded", category: "visibility", before: brief(a.held.faded), after: brief(b.held.faded) + (b.held.faded ? " \u2014 a layer above it is at 0% opacity now, so nothing in it shows" : " \u2014 no layer above it is at 0% opacity any more") });
     }
     const sw = swapped.get(id);
     if (sw && (sw.gone || sw.came)) fields.push({ field: "sublayers", category: "component", before: `${sw.gone} from the old main component`, after: `${sw.came} from the new one (regenerated by the swap \u2014 not listed)` });
     if (fields.length) changed.push({ ...describe(b), categories: [...new Set(fields.map((f) => f.category))], fields });
-    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length || a.node.parent === void 0 !== (b.node.parent === void 0)) formatOnly++;
+    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length || a.held?.kind === "unknown" !== (b.held?.kind === "unknown")) formatOnly++;
     else if (!same(a.node.box, b.node.box)) positionOnly++;
     const keptBefore = a.childIds.filter((c) => b.childIds.includes(c)), keptAfter = b.childIds.filter((c) => a.childIds.includes(c));
     if (!same(keptBefore, keptAfter)) reordered.push({ ...describe(b), before: keptBefore.map((c) => nameOf(A, c)), after: keptAfter.map((c) => nameOf(B, c)) });
   }
   const document = [];
-  for (const key of /* @__PURE__ */ new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
-    if (!ROOT_IGNORED.has(key)) document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
-  }
   const warnings = [];
+  const mixed = "tree" in oldDoc !== "tree" in newDoc;
+  const predates = (doc) => !("tree" in doc) && bag(doc).pageSettings === void 0 && screenRoots(doc).every((r) => r.parent === void 0);
+  for (const key of /* @__PURE__ */ new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
+    if (ROOT_IGNORED.has(key) || mixed && (bag(oldDoc)[key] === void 0 || bag(newDoc)[key] === void 0)) continue;
+    if (key === "pageSettings" && (predates(oldDoc) || predates(newDoc)) && !same(bag(oldDoc)[key], bag(newDoc)[key])) {
+      warnings.push(`the ${predates(oldDoc) ? "OLD" : "NEW"} export does not record its page's canvas and prototype backgrounds (an export made before a screen's own file carried \`pageSettings\`), so the other's \u2014 ${brief(bag(oldDoc)[key] ?? bag(newDoc)[key])} \u2014 are not listed as a change: whether they changed cannot be told from these two exports.`);
+      continue;
+    }
+    document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
+  }
   const trunc = truncatedOf(manifestOf(newDoc));
   if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) \u2014 anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
   if (stubsNew.length) warnings.push(`the NEW export is PARTIAL: Figma could not read ${stubsNew.length} layer(s) \u2014 ${namedLayers(stubsNew)}. What changed in them, or inside them, is unknown and not listed. Fix them in Figma and pull again before acting on this diff.`);
