@@ -658,6 +658,14 @@ list of merged PRs.
   under a layer at 0%, gets a warning that its reference picture may be blank. **Update the Figma plugin.** With an
   export from the older plugin, the vectors under a 0% layer in the pull are taken out of the warning; those under a 0%
   layer above the pulled one cannot be told apart there, so pull again.
+- An older export of a screen is no longer read as its current design after the newer one's file is lost (#376).
+  - A `--page` pull used to drop the index row of a screen whose file was not on disk. When an older export of the same
+    screen was still on disk (the page or the layer was renamed between two pulls), nothing said any more that a newer
+    one had existed, and `verify-build` and `resolve-screen` took the older file. The row now stays while an older
+    export of the screen is on disk, and the pull names both files on a `MISSING:` line. It goes once the screen is
+    pulled again or the older file is deleted too. A screen whose only export was deleted still leaves the index.
+  - A plan that names its screen by `nodeId` alone is now told which file is missing or cannot be read, and to pull the
+    screen again. Before, `verify-build` said only that it could not find the plan's export.
 - A layer pulled on its own now records what holds it in the file (#331): `parent` on the export's root, with the
   holder's id, type and name. `design-diff` uses it:
   - A move on the page, in a section or of a variant in its component set is no change, also for a rotated layer, and

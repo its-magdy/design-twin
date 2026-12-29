@@ -49,7 +49,8 @@ function exportIndexOf(exportDir: string, cache?: LocateCache): ExportIndex {
 
 /** locateExport()'s result: the screen export a plan describes, plus what the index knows about it. `staleFile`: the
  *  plan's `file` header when the index files that export's node under another file now (read instead), else null.
- *  `doc` null: that other file, named by `file`, is missing or cannot be read (missingExport) — nothing was read instead. */
+ *  `doc` null: the file the index names, `file`, is missing or cannot be read (missingExport) — nothing was read instead;
+ *  `staleFile` is then the older export that was passed over, null when there is none. */
 export interface ExportHit { file: string; doc: ScreenDoc | null; row: IndexRow | null; nodeId: string | null; layerName: string; sameNameRows: number; staleFile: string | null }
 
 /** The screen a hit names but could not read, for report-freshness.ts's "export-missing" (paths relative to `cwd`); null: it was read. */
@@ -165,7 +166,9 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
       else { row = null; noRow = true; } // a row of the id may be another Figma file's, or an older pull
     }
   }
-  if (!hit && row) { const now = tryRow(row); if (now.doc) { hit = now; headerId = row.id; } }
+  // no header export to read: the row's. A row whose file is missing or cannot be read is still the screen's export as
+  // the index knows it, so the hit names that file and holds no doc — never "no export" (#376)
+  if (!hit && row) { const now = tryRow(row); if (now.doc || (typeof row.file === "string" && row.file)) { hit = now; headerId = row.id; } }
   if (!hit) return null;
   // the row read is an older pull of the screen, and the newer one's file is gone or cannot be read (an export that is
   // itself dated no earlier is current whatever its row says: a pull stopped before it wrote the indexes)

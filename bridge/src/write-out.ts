@@ -14,13 +14,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { saveReply } from "./fit-reply.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
-import { buildPageLayout, screenPaths, mergeScreenIndex, mergeRootIndex, deriveTitle, sameFigmaFile, collectTexts } from "./pages-layout.ts";
+import { buildPageLayout, screenPaths, screenStem, mergeScreenIndex, mergeRootIndex, deriveTitle, sameFigmaFile, collectTexts } from "./pages-layout.ts";
 import type { ScreenPaths, ScreenIndexRow } from "./pages-layout.ts";
 import { buildDesignSystemLayout, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES } from "./design-system-layout.ts";
 import type { DesignSystemLayout } from "./design-system-layout.ts";
 import { buildLibraryLayout, mergeLibrariesIndex, ROOT, INDEX } from "./library-layout.ts";
 import { keepLibraryVariables, mergeVariablesDoc } from "./variables-merge.ts";
-import { mergeWalk, readPriorIndexes, readToMerge, setAside, staleLines, variablesAreComplete, withoutScreen } from "./export-indexes.ts";
+import { mergeWalk, missingLines, readPriorIndexes, readToMerge, setAside, staleLines, variablesAreComplete, withoutScreen } from "./export-indexes.ts";
+import type { ScreenFileOnDisk } from "./export-indexes.ts";
 import type { PriorIndexes } from "./export-indexes.ts";
 import { LockBusy, LockLost, withFileLock } from "./file-lock.ts";
 import type { HeldLock } from "./file-lock.ts";
@@ -33,6 +34,7 @@ import type { AssetContext, AssetOwner, Graphic, ReuseResult } from "./asset-own
 import { MERGED_VARIABLES_FILE } from "./project-layout.ts";
 import { exportRoot, readDesignSystemStamp } from "./export-reader.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
+import { anyJson, readJson } from "./read-json.ts";
 import { namedLayers, unreadableIn } from "./unreadable.ts";
 import { errMsg, errCode } from "./errmsg.ts";
 import { pngSize } from "./png.ts";
@@ -252,7 +254,7 @@ function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: 
   const prior = readPriorIndexes(dir);
   const built = buildPageLayout(layersDoc, "/", prior.dirs);
   const { meta, layerFiles, rootIndex } = built;
-  const { indexFiles, root, stale, replacedFromOther } = mergeWalk(built, layersDoc || {}, prior, (rel) => fs.existsSync(path.join(dir, rel)), oneFile(dir));
+  const { indexFiles, root, stale, missing, replacedFromOther } = mergeWalk(built, layersDoc || {}, prior, (rel) => fs.existsSync(path.join(dir, rel)), oneFile(dir), screenFilesOf(dir));
   for (const p of meta.pageDirs) fs.mkdirSync(path.join(pdir, p.dir), { recursive: true }); // once per PAGE, not per layer
   const seen = new Set<string>();
   for (const f of layerFiles) {
@@ -268,9 +270,32 @@ function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: 
   writeJson(dir, rootIndex, root, false, log, keep);
   if (replacedFromOther.length) w.add(otherFileLine(replacedFromOther));
   for (const l of staleLines(stale)) w.add(l);
+  for (const l of missingLines(missing)) w.add(l);
   if (log) log("wrote " + layerFiles.length + " layer file(s) across " + meta.pageDirs.length + " page dir(s) under " + pdir);
   return { meta, layerFiles: layerFiles.length, pageDirs: meta.pageDirs.length, rootIndex };
 }
+
+// Every screen file under pages/ whose name carries the node id (`<Layer>__<id>.json`, pages-layout.ts screenStem) and
+// holds a JSON object: an export of that node, whether or not an index still names it. Asked only for a row whose own
+// file is gone (export-indexes.ts mergeWalk).
+const screenFilesOf = (dir: string) => (id: string): ScreenFileOnDisk[] => {
+  const stem = screenStem("x", id), tail = stem.slice(stem.lastIndexOf("__")) + ".json";
+  const out: ScreenFileOnDisk[] = [];
+  let pages: string[] = [];
+  try { pages = fs.readdirSync(path.join(dir, "pages"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { /* no pages/ */ }
+  for (const page of pages) {
+    let names: string[] = [];
+    try { names = fs.readdirSync(path.join(dir, "pages", page)).filter((n) => n.endsWith(tail)).sort(); } catch { /* unreadable: nothing known */ }
+    for (const name of names) {
+      const file = `pages/${page}/${name}`, abs = path.join(dir, "pages", page, name);
+      const read = readJson(abs, anyJson);
+      if (!("doc" in read) || !isRecord(read.doc)) continue;
+      const text = (k: string): string | undefined => { const v = isRecord(read.doc) ? read.doc[k] : undefined; return typeof v === "string" && v ? v : undefined; };
+      out.push({ file, ...ifDefined("exportedAt", text("exportedAt")), ...ifDefined("sourceFile", text("sourceFile")), ...ifDefined("sourceFileKey", text("sourceFileKey")) });
+    }
+  }
+  return out;
+};
 
 // Whether two paths (relative to `dir`) are one file: `Home__1_2.json` and `home__1_2.json` are on a case-insensitive disk.
 const oneFile = (dir: string) => (a: string, b: string): boolean => {

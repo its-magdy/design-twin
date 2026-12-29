@@ -210,11 +210,27 @@ export interface StaleScreen {
   why: "renamed" | "gone" | "unseen";
 }
 
+/** A screen whose newest indexed export is not on disk while an older export of it still is (#376). */
+export interface MissingScreen {
+  name: string;
+  id: string;
+  /** the file its row names, which is not on disk */
+  file: string;
+  /** the older export of the same screen that is on disk */
+  older: string;
+}
+
+/** A screen file on disk whose name carries a node id (`<Layer>__<id>.json`), as mergeWalk asks for them: what its
+ *  document says of when it was pulled and from which Figma file (a walk's layer file says no date). */
+export interface ScreenFileOnDisk { file: string; exportedAt?: string; sourceFile?: string; sourceFileKey?: string }
+
 /** What a page walk writes to the indexes once it is merged with the earlier ones. */
 export interface MergedWalk {
   indexFiles: Array<{ path: string; data: unknown }>;
   root: Record<string, unknown>;
   stale: StaleScreen[];
+  /** rows kept though their file is not on disk: an older export of the screen is, and must not be read as the current one */
+  missing: MissingScreen[];
   /** screen files of ANOTHER Figma file this walk writes over (a copied file repeats names and ids) */
   replacedFromOther: string[];
 }
@@ -232,19 +248,27 @@ function idsIn(roots: ReadonlyArray<IrNode | undefined>): Set<string> {
 
 /**
  * Merges a walk's own layout (buildPageLayout) into the earlier indexes. A walk rewrites its pages' rows and leaves
- * every other row it finds, as long as the row's file is on disk:
+ * every other row it finds, as long as the row's file is on disk (a row whose file is gone goes with it: that is how a
+ * screen deleted from disk leaves the index — unless an older export of the same screen is still on disk, see below):
  *   - a row of a screen the walk exported gives way to the walk's (sameScreenRow), which keeps the earlier row's
  *     `variables` / `assets` pointers when it names the same file of the same Figma file: those siblings are still there;
  *   - an earlier WALK's row (it has `bytes`) of a layer that is nowhere on its page any more is dropped, its file kept;
- *   - a row a single-screen pull wrote is kept, whether or not the walk reached that layer.
+ *   - a row a single-screen pull wrote is kept, whether or not the walk reached that layer;
+ *   - a row whose file is NOT on disk stays while an older export of its screen is (another index's row of the screen,
+ *     or a file no row names — `exportsOf`): without the row nothing would say that a newer export existed, and every
+ *     reader would take the older one for the current design (#376). It is returned in `missing`, and it goes once the
+ *     screen is pulled again, the older export is deleted too, or a complete walk of its page no longer finds a
+ *     top-level layer an earlier walk exported. A row with no date cannot be told from an older pull, and goes.
  * The same goes for the page indexes the walk does not write itself: one that loses a row (its page was renamed, so the
  * walk's directory is another) is written again without it. `pageSettings` and `measurements` keep the entries of every page
  * the walk did not read, each under its own date; a page it did read has what it read, so a background put back to the
  * default, or redlines that were removed or not asked for this time, are gone. The walk's other fields (`exportedAt`, `scope`,
  * `flows`, `manifest`, …) are the root's. `oneFile`: whether two paths that differ only by case are one file on this disk.
  */
-export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes, exists: (rel: string) => boolean, oneFile: (a: string, b: string) => boolean): MergedWalk {
+export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes, exists: (rel: string) => boolean, oneFile: (a: string, b: string) => boolean,
+  exportsOf: (id: string) => readonly ScreenFileOnDisk[] = () => []): MergedWalk {
   const stale = new Map<string, StaleScreen>();
+  const missing = new Map<string, MissingScreen>();
   const replacedFromOther = new Set<string>();
   const walked = built.meta.layers ?? [];
   const byFile = new Map(walked.map((r) => [r.file.toLowerCase(), r]));
@@ -257,6 +281,30 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
   // A page the walk covered and found no layers on has no directory of its own to merge: it is known by name only.
   const named = new Set([...(doc.pages ?? []), ...(doc.page ? [doc.page] : [])]);
   const cut = !walkIsComplete(doc); // absence says nothing
+  const everyRow = [...rowsOf(prior.root), ...prior.dirs.flatMap(({ dir }) => rowsOf(prior.pageIndex(dir)))].filter(isRecord);
+  const indexedFiles = new Set(everyRow.map(fileOf));
+  // The older export of `row`'s screen that is on disk, `row`'s own file being gone: another row's file, else a file no row
+  // names. Older by the dates: a row without one may itself be the older pull, and a file dated later than the row is
+  // a pull that stopped before the indexes (verify-locate.ts reads that one as current). A file no row names that says
+  // no date (a walk's layer file; its time on disk is reset by a checkout) counts as older: the row replaced it.
+  const olderExportOf = (row: Record<string, unknown>, file: string, id: string): string | null => {
+    const at = Date.parse(str(row.exportedAt) ?? "");
+    if (Number.isNaN(at)) return null;
+    const older = (when: unknown): boolean => { const t = Date.parse(str(when) ?? ""); return !Number.isNaN(t) && t < at; };
+    for (const r of everyRow) {
+      const other = fileOf(r);
+      if (r === row || other === null || other === file || r.id !== id || !older(r.exportedAt)) continue;
+      if ((sameScreenRow(r, asRow(row)) || sameScreenRow(row, asRow(r))) && !byFile.has(other.toLowerCase()) && exists(other)) return other;
+    }
+    for (const x of exportsOf(id)) {
+      if (x.file === file || indexedFiles.has(x.file) || byFile.has(x.file.toLowerCase()) || (x.exportedAt !== undefined && !older(x.exportedAt))) continue;
+      // of another Figma file only when both say which and they differ (node ids repeat across files)
+      const src = str(row.sourceFile), key = str(row.sourceFileKey);
+      if (src && x.sourceFile && (key && x.sourceFileKey ? key !== x.sourceFileKey : src !== x.sourceFile)) continue;
+      return x.file;
+    }
+    return null;
+  };
   const keeps = (row: unknown): boolean => {
     if (!isRecord(row)) return true;
     const file = str(row.file), id = str(row.id);
@@ -275,7 +323,14 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
       if (there) stale.set(file, { ...entry, why: "renamed" });
       return false;
     }
-    if (!there) return false;
+    if (!there) {
+      // gone from disk. An earlier walk's layer that a complete walk of its page no longer finds is gone from Figma too.
+      if (mine && page && !ids.has(id) && !cut && typeof row.bytes === "number") return false;
+      const older = olderExportOf(row, file, id);
+      if (older === null) return false;
+      missing.set(file, { ...entry, older });
+      return true;
+    }
     if (!mine || ids.has(id) || cut) return true;
     if (page) {
       const gone = typeof row.bytes === "number";
@@ -337,7 +392,16 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
     pageDirs: [...walkedPages.map((p) => ({ ...p, layers: counts.get(p.index) ?? p.layers })), ...otherDirs],
     layers: [...walked.map(withSiblings), ...priorRows.filter(keeps)],
   };
-  return { indexFiles, root, stale: [...stale.values()], replacedFromOther: [...replacedFromOther] };
+  return { indexFiles, root, stale: [...stale.values()], missing: [...missing.values()], replacedFromOther: [...replacedFromOther] };
+}
+
+/** The screens whose newest export is missing beside an older one, in one line; none when there are none. */
+export function missingLines(missing: readonly MissingScreen[]): string[] {
+  if (!missing.length) return [];
+  const max = 10;
+  return [`MISSING: the newest export of ${missing.length} screen(s) is in the index but its file is not on disk, and an older export of the same screen is — ` +
+    "the row stays, so that the older file is not read as the current design. Pull each again (`dtwin pull --node <id>`), or delete the older file too to drop the screen: " +
+    missing.slice(0, max).map((m) => `'${m.name}' (${m.id}) ${m.file} (older: ${m.older})`).join(", ") + (missing.length > max ? `, …and ${missing.length - max} more` : "")];
 }
 
 /** The stale screens in words, one line per kind. */

@@ -183,7 +183,9 @@ layer list).
 - **A page walk merges into the root.** `--page`/`--all-pages` rewrite the rows of the layers they export and keep every
   other row whose file is on disk: other pages', and screens of the same page pulled with `--node`. Each row's
   `exportedAt` is its own. A screen that has left the page in Figma leaves the index; its file stays, and the pull says so
-  (`STALE:`). An export from dtwin 0.3.1 or earlier may still have a root that lists its last walk only. The shipped
+  (`STALE:`). A row whose file is not on disk stays while an older export of the same screen is (the pull says
+  `MISSING:` and names both files): the row's file is the screen's current design, so pull the screen again and do not
+  read the older file in its place. An export from dtwin 0.3.1 or earlier may still have a root that lists its last walk only. The shipped
   scripts (resolve-screen, audit, cross-check, verify) read the root and every page index on disk, and take a screen's
   row from its page's index when that one is dated later than the root's and its file can be read; when a screen you
   expect is missing from the root, look for its page's own index before re-pulling. The root's

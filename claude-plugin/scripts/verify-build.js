@@ -3610,7 +3610,7 @@ function staleText(rel, r) {
       if (r.file !== void 0) return `cannot find ${r.file}, one of the screens ${rel} was computed from \u2014 pull it again, or re-run --expect and --compare on the screens there are`;
       return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 \u2014 give the plan its \`file\` header`;
     case "export-missing":
-      return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read, so ${r.file} may be an older design and was not read \u2014 pull the screen again`;
+      return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read${r.file ? `, so ${r.file} may be an older design and was not read` : ", and no other export of it is known"} \u2014 pull the screen again`;
     case "export-changed":
       return `the design changed since ${rel} was computed (${r.file !== void 0 ? `${r.file}: ` : ""}export content sha256 ${r.was.slice(0, 12)}\u2026 \u2192 ${r.now.slice(0, 12)}\u2026, timestamps ignored) \u2014 re-run --expect and --compare`;
     case "expectation-changed":
@@ -4060,7 +4060,7 @@ function locateExport(plan, planFile, cwd, cache) {
   }
   if (!hit && row) {
     const now = tryRow(row);
-    if (now.doc) {
+    if (now.doc || typeof row.file === "string" && row.file) {
       hit = now;
       headerId = row.id;
     }

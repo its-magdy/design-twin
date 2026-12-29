@@ -90,7 +90,7 @@ export function reportInputs(report: { inputs?: unknown }): ReportInputs {
 }
 
 /** A screen the export index files under a file (`filed`) that is missing or cannot be read, while `file`, the export it was
- *  read from before, is still on disk. Project-relative paths. */
+ *  read from before, is still on disk ("": there is no such other export). Project-relative paths. */
 export interface MissingExport { nodeId: string | null; filed: string; file: string }
 /** What looking an export up gives: its doc, or why there is none to read; null: not found. */
 export type FoundExport = { doc: unknown } | { missing: MissingExport } | null;
@@ -116,7 +116,7 @@ export function staleText(rel: string, r: StaleReason): string {
     case "no-export-sha": return `${rel} does not record the content hash of the export it measured (inputs.exportContentSha256) — re-run ${scriptCmd("verify-screen")} --expect and --compare`;
     case "no-export": if (r.file !== undefined) return `cannot find ${r.file}, one of the screens ${rel} was computed from — pull it again, or re-run --expect and --compare on the screens there are`;
       return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 — give the plan its \`file\` header`;
-    case "export-missing": return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read, so ${r.file} may be an older design and was not read — pull the screen again`;
+    case "export-missing": return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read${r.file ? `, so ${r.file} may be an older design and was not read` : ", and no other export of it is known"} — pull the screen again`;
     case "export-changed": return `the design changed since ${rel} was computed (${r.file !== undefined ? `${r.file}: ` : ""}export content sha256 ${r.was.slice(0, 12)}… → ${r.now.slice(0, 12)}…, timestamps ignored) — re-run --expect and --compare`;
     case "expectation-changed": return `${rel} was computed against a different ${r.expectation} than the one on disk (inputs.expectationSha256 no longer matches) — re-run --compare`;
     case "no-code": return `${rel} does not record which code it measured (inputs.code) — re-measure the screen from the project root, where design/plan/ lists this screen's files, then --compare`;
