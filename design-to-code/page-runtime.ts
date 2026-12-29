@@ -14,7 +14,7 @@
 // test/verify-probe.test.ts runs it on a fake DOM.
 
 import type { Locator, Page, Selectors } from "playwright";
-import type { PageAnimation, PageDocument, PageElement, PageMasked, PageNode, PageBox, PageRuntime, PageShadowRoot, PageStyle, PageWindow, PageVisibleOpts } from "./page-dom.ts";
+import type { PageAnimation, PageDocument, PageElement, PageMasked, PageNode, PageBox, PageRuntime, PageShadowRoot, PageSizes, PageStyle, PageWindow, PageVisibleOpts } from "./page-dom.ts";
 
 // ---------------------------------------------------------------- the page, as far as the runtime uses it (page-dom.ts)
 declare const document: PageDocument;
@@ -228,6 +228,69 @@ export function installPageRuntime(): void {
     };
     walk(root);
     return lines ? showSpaces(out, getComputedStyle(root)) : out.replace(/\s+/g, " ").trim();
+  };
+
+  // ---- lengths as they are drawn
+  // A computed style gives lengths before CSS `zoom`, and before a transform enlarges what is in the box; a box's rectangle
+  // comes after both. sizes() reads styles in the rectangles' px: each length times the zoom and the even scales (scale: 1.5,
+  // transform: scale(1.5)) on the element and around it. A scale that is not even, a turn or a skew has no one factor: 1.
+  // It keeps each element's factor for the rest of one synchronous call.
+  const evenScale = (s: PageStyle): number | null => {
+    const get = (p: string): string => s.getPropertyValue(p).trim(), scale = get("scale"), t = get("transform");
+    if (!/^(none|)$/.test(get("rotate"))) return null;
+    let k = 1;
+    if (!/^(none|)$/.test(scale)) {
+      const [x = 1, y = x] = scale.split(/\s+/).map(parseFloat);
+      if (x !== y || !(x > 0)) return null;
+      k = x;
+    }
+    if (/^(none|)$/.test(t)) return k;
+    const m = /^matrix\(([^)]*)\)$/.exec(t), [a = 0, b = 0, c = 0, d = 0] = (m?.[1] ?? "").split(",").map(parseFloat);
+    return m && b === 0 && c === 0 && a === d && a > 0 ? k * a : null;
+  };
+  const sizes = (): PageSizes => {
+    const scales = new Map<PageElement, number>();
+    // (not a call for each level: a page can be thousands of elements deep)
+    const scaleOf = (el: PageElement): number => {
+      const up: PageElement[] = [];
+      let at: PageElement | null = el, k = 1;
+      for (; at; at = parent(at)) { const had = scales.get(at); if (had !== undefined) { k = had; break; } up.push(at); }
+      for (const e of up.reverse()) {
+        const s = getComputedStyle(e);
+        if (!/^(inline|contents)$/.test(s.getPropertyValue("display").trim())) k *= evenScale(s) ?? 1;
+        scales.set(e, k);
+      }
+      return k;
+    };
+    const of = (el: PageElement, laid = false): number => {
+      const up = laid ? parent(el) : el;
+      return (el.currentCSSZoom || 1) * (up ? scaleOf(up) : 1);
+    };
+    const scaled = new Map<PageStyle, PageElement>();
+    return {
+      of,
+      style: (el, pseudo, laid) => {
+        const s = getComputedStyle(el, pseudo), k = of(el, laid);
+        const out: PageStyle = k === 1 ? s : { getPropertyValue: (p) => { const v = s.getPropertyValue(p); return !v.includes("px") || /image|content|family|clip-path/.test(p) ? v : v.replace(/-?[\d.]+(?:e-?\d+)?(?=px)/g, (n) => String(Math.round(Number(n) * k * 1000) / 1000)); } };
+        scaled.set(out, el);
+        return out;
+      },
+      owner: (s) => scaled.get(s) ?? null,
+    };
+  };
+  /** Does the text of `el` (`s` its style) draw anything? Not one that is hidden, nor one in a see-through colour with nothing
+   *  else to show its letters (a picture or a gradient in them, an outline, a shadow). */
+  const inks = (el: PageElement, s: PageStyle): boolean => {
+    const get = (p: string): string => s.getPropertyValue(p).trim(), none = (c: string): boolean => c === "transparent" || /^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$|\/\s*0(?:\.0+)?%?\s*\)$/.test(c);
+    if (/^(hidden|collapse)$/.test(get("visibility"))) return false;
+    if (!none(get("-webkit-text-fill-color") || get("color"))) return true;
+    if (!/^(none|)$/.test(get("text-shadow")) || parseFloat(get("-webkit-text-stroke-width")) > 0) return true;
+    for (let e: PageElement | null = el; e; e = parent(e)) {
+      const v = getComputedStyle(e);
+      if (/text/.test(v.getPropertyValue("background-clip") + v.getPropertyValue("-webkit-background-clip"))) return true;
+      if (!/^inline$/.test(v.getPropertyValue("display").trim())) break;
+    }
+    return false;
   };
 
   // ---- what shows
@@ -686,7 +749,7 @@ export function installPageRuntime(): void {
   };
 
   const dt: PageRuntime = {
-    calm, entrance: (el, name) => entering.get(el)?.has(name) === true, parent, paths, path: (el) => paths()(el), find, controlText, asDrawn, maskedText, ownText, whiteSpace, markSpaces, showSpaces, shownText, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
+    calm, entrance: (el, name) => entering.get(el)?.has(name) === true, parent, paths, path: (el) => paths()(el), find, controlText, asDrawn, maskedText, ownText, whiteSpace, markSpaces, showSpaces, shownText, sizes, evenScale, inks, visible, viewport, clickPoint, hitAt, within, samplePoints, active, tagSel, tagged, describe, ownContent,
   };
   Object.defineProperty(window, "__dt", { value: dt, configurable: true });
 }

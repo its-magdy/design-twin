@@ -19,10 +19,10 @@
 import type { IrNode } from "../bridge/src/doc-types.ts";
 import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import type { DrawnLook } from "./capture-button.ts";
-import { ARROW, HANDLE } from "./verify-shared.ts";
-import type { CapEl } from "./capture-spec.ts";
+import { ALIGNED, ARROW, HANDLE, WORDS } from "./verify-shared.ts";
+import { alignedAt, endsWritten, type CapEl } from "./capture-spec.ts";
 import type { TextOf, TextTag } from "./probe-runs.ts";
-import { isJsonObject, type MeasuredNode, type WalkCount } from "./types.ts";
+import { isJsonObject, type MeasuredNode, type VerifySpec, type WalkCount } from "./types.ts";
 
 export const PAGE_MAP_SCHEMA = "designtwin.capture-page-map@1";
 
@@ -37,6 +37,10 @@ export interface PageMapNode {
   /** a text that is no element of its own: whose words it is part of, and which part (probe-runs.ts). A frame: the box a
    *  floating first letter is drawn on */
   text?: TextOf;
+  /** the room an inline element has beside the one line of its text, which this frame has as padding and its element has not: [left, right], px */
+  ends?: [number, number];
+  /** a frame that only aligns what is in it (capture-spec.ts place): where across it starts in the element it is in, px (one of the two) */
+  aligns?: { x?: number; y?: number };
   children?: PageMapNode[];
 }
 /** What a button is drawn with (capture-button.ts), and `computed`, what its style says instead: the border's four sides, px,
@@ -70,7 +74,8 @@ export interface PageMap {
  *  can say. ([] when nothing, or for a map from before.) */
 export function drawnSince(then: WalkCount | undefined, now: WalkCount | undefined): string[] {
   if (!then || !now) return [];
-  const more = Object.entries(now.draws).flatMap(([k, n]) => (n > (then.draws[k] ?? 0) ? [`${LOST_WORDS[k] ?? k} \u00d7${n - (then.draws[k] ?? 0)}`] : []));
+  // (a map from before the boxes behind words were counted says nothing of them)
+  const more = Object.entries(now.draws).flatMap(([k, n]) => (k === "inline-box" && then.draws[k] === undefined ? [] : n > (then.draws[k] ?? 0) ? [`${LOST_WORDS[k] ?? k} \u00d7${n - (then.draws[k] ?? 0)}`] : []));
   const words = (now.texts ?? 0) - (then.texts ?? now.texts ?? 0);
   return [...(now.elements > then.elements ? [`${now.elements - then.elements} element(s)`] : []), ...(words > 0 ? [`${words} text(s)`] : []), ...more];
 }
@@ -79,13 +84,14 @@ export type Lost = Record<string, { count: number; samples: string[] }>;
 /** What of a capture's stats the check of the written screen cannot see is missing. (An approximated layout, `flex` or `grid`,
  *  is no loss: the places of what is in it are compared.) */
 export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
-const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "hyphen", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow"]);
+const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self"]);
 const LOST_WORDS: Record<string, string> = {
   shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
   "text-shadow": "text shadow", "clip-path": "clip path or mask", "blend-mode": "blend mode", "text-stroke": "text outline", "border-image": "border image", overline: "overline", "background-picture": "background picture",
-  "inline-paint": "background, border or padding of words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", hyphen: "hyphen the page draws", "justified-line": "line spread to both edges", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
+  "inline-paint": "gradient, picture or shadow behind words inside a text", "button-label": "button label", "select-arrow": "select arrow", image: "picture", "marker-style": "list marker's own font", "justified-line": "line spread to both edges", "image-fit": "picture's fit in its box", "mixed-inline": "style of words inside a text",
   "resize-handle": "text area's resize handle", "border-style": "border's style (dashed, dotted, double or shaded)", "border-colors": "border sides in several colours", "fieldset-legend": "gap in a fieldset's border for its legend",
-  "text-indent": "first line's indent", "writing-mode": "vertical writing", "control-overflow": "where a field cuts off its long words",
+  "inline-box": "box behind words inside a text", "tight-text": "room for text that just fills its box or row", "text-direction": "reading direction of a text whose first word runs the other way",
+  "align-self": "place of an item aligned otherwise than those beside it", "text-indent": "first line's indent", "writing-mode": "vertical writing", "inline-gap": "room beside words that do not show", "word-spacing": "word spacing of a text with too many words", "control-overflow": "where a field cuts off its long words",
 };
 /** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
  *  compare lists to look at by eye (`rows`: its notComparable and unverifiable). */
@@ -108,6 +114,10 @@ export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | nu
     if (n.name !== undefined) out.name = n.name;
     const look = out.path !== null && out.kind === "frame" ? drawn?.get(out.path) : undefined;
     if (look) out.drawn = look;
+    const ends = out.path !== null ? endsWritten(n) : undefined;
+    if (ends) out.ends = ends;
+    const aligns = alignedAt(n);
+    if (aligns) out.aligns = aligns;
     if (n.children && n.children.length) out.children = n.children.map(node);
     return out;
   };
@@ -156,15 +166,49 @@ export function measuredAsDrawn(nodes: readonly MeasuredNode[], rows: readonly D
   return { nodes: out, count };
 }
 
+/** The expectation's rows of layers their own frame aligns (`rows`) with the place that gives them, from where the page now has the layer it is in. A place
+ *  the export states stays. `specs` is not changed. */
+export function placedAsWritten(specs: readonly VerifySpec[], nodes: readonly MeasuredNode[], rows: readonly PlacedRow[]): VerifySpec[] {
+  const at = new Map(nodes.map((n) => [n.nodeId, n.styles])), by = new Map(rows.map((r) => [r.nodeId, r]));
+  return specs.map((s) => {
+    const r = by.get(s.nodeId), of = r && at.get(r.of), out = { ...s };
+    if (!of) return s;
+    for (const k of ["x", "y"] as const) { const v = r[k], from = of[k]; if (v !== undefined && typeof from === "number" && out[k] === undefined) out[k] = Math.round((from + v) * 100) / 100; }
+    return out;
+  });
+}
+
+/** …with the x of the texts Figma's rounding moves (`rows`) as it would be with the widths the page has: less what each of the others is wider in the file, up to
+ *  the px that rounding adds. One the page has where the file has it stays there: no text is off because of it. `specs` is not changed. */
+export function unrounded(specs: readonly VerifySpec[], nodes: readonly MeasuredNode[], rows: readonly RoundedRow[]): VerifySpec[] {
+  const wide = new Map(nodes.map((n) => [n.nodeId, n.styles?.textBox?.w])), by = new Map(rows.map((r) => [r.nodeId, r.by]));
+  const at = new Map(nodes.map((n) => { const t = n.styles?.textBox; return [n.nodeId, [t?.x, t?.ink?.x].filter((x) => typeof x === "number")]; }));
+  const more = (nodeId: string, w: number): number => { const own = wide.get(nodeId); return typeof own === "number" && w > own && w - own < 2 ? Math.min(1, w - own) : 0; };
+  return specs.map((s) => {
+    const off = (by.get(s.nodeId) ?? []).reduce((sum, b) => sum + more(b.nodeId, b.w) * b.part, 0);
+    const x = s.x;
+    return !off || typeof x !== "number" || at.get(s.nodeId)?.some((have) => Math.abs(have - x) <= 0.5) ? s : { ...s, x: Math.round((x - off) * 100) / 100 };
+  });
+}
+
 /** The capture a written root came from, by the name the capture gave it (`<name> @<width>`); null for any other name. */
 export function captureOfRoot(name: string): { name: string; width: number } | null {
   const m = /^([a-z0-9][a-z0-9._-]{0,79}) @(\d{3,4})$/i.exec(name);
   return m && m[1] !== undefined ? { name: m[1], width: Number(m[2]) } : null;
 }
 
-export interface Tag { nodeId: string; path: string }
+export interface Tag { nodeId: string; path: string; ends?: [number, number] }
+/** A layer that its own frame aligns, in an auto-layout: where across it stands in the layer `of` that holds that frame, as the file has it, px (an
+ *  export states no place in an auto-layout). */
+export interface PlacedRow { nodeId: string; of: string; x?: number; y?: number }
+/** A text that Figma's rounding moves along its auto-layout: a text that hugs is a whole number of px wide there, so what follows one in its row starts up to a
+ *  px further on. `by`: those texts, each with its width in the file and how much of its rounding moves this one (of one before it in a row that starts at the left: 1;
+ *  of its own and those after it in one at the right: -1). */
+export interface RoundedRow { nodeId: string; by: Array<{ nodeId: string; w: number; part: number }> }
 export interface Tagging {
   tags: Tag[];
+  placed: PlacedRow[];
+  rounded: RoundedRow[];
   /** texts that are part of what an element says: a text beside a block, the words in a painted box */
   texts: TextTag[];
   /** layers paired with an element */
@@ -183,9 +227,40 @@ const KIND_TYPES: Record<PageMapNode["kind"], readonly string[]> = { frame: ["FR
 const countIr = (n: IrNode): number => 1 + (n.children || []).reduce((s, c) => s + countIr(c), 0);
 const countMap = (n: PageMapNode): number => 1 + (n.children || []).reduce((s, c) => s + countMap(c), 0);
 
+/** The texts of the written screen that the rounding of others moves. (Not in a row that wraps: which texts are on one line is not in the file; nor
+ *  in a frame whose layout Figma only infers: nothing in it moves with what is before it.) */
+function roundedRows(root: IrNode): RoundedRow[] {
+  type By = RoundedRow["by"];
+  const out: RoundedRow[] = [], flow = (n: IrNode): IrNode[] => (n.children ?? []).filter((c) => !c.hidden && !c.absolute);
+  const across = (n: IrNode): boolean => n.layout?.flexDirection !== "column", fixed = (n: IrNode): boolean => n.layout?.display !== "flex" || n.layout.flexWrap === "wrap" || n.layout.inferred === true;
+  /** the texts whose rounding `n` is wider by */
+  const wider = (n: IrNode): By => {
+    if (n.type === "TEXT") return n.autoResize === "width_and_height" && n.box && n.id ? [{ nodeId: n.id, w: n.box.w, part: 1 }] : [];
+    if (n.widthMode !== "hug" || fixed(n)) return [];
+    const kids = flow(n);
+    return across(n) ? kids.flatMap(wider) : kids.reduce<IrNode[]>((w, c) => (w[0] && (w[0].box?.w ?? 0) >= (c.box?.w ?? 0) ? w : [c]), []).flatMap(wider);
+  };
+  const times = (by: By, part: number): By => (part ? by.map((b) => ({ ...b, part: b.part * part })) : []);
+  const walk = (n: IrNode, by: By): void => {
+    if (n.type === "TEXT" && n.id && by.length) out.push({ nodeId: n.id, by });
+    const kids = flow(n), l = n.layout, each = kids.map(wider), all = each.flat(), grow = kids.filter((c) => c.widthMode === "fill").length;
+    for (const c of n.children ?? []) {
+      const i = kids.indexOf(c);
+      if (i < 0 || fixed(n)) { walk(c, by); continue; }
+      const at = (v: string | undefined): number => (v === "center" ? 0.5 : v === "flex-end" ? 1 : 0);
+      if (!across(n)) { walk(c, [...by, ...times(each[i] ?? [], -at(l?.alignItems))]); continue; }
+      // (how much of the row's rounding is taken from what is before this item: by one that fills what is left, by the gaps, or by where the row starts)
+      const back = n.widthMode === "hug" ? 0 : grow ? kids.slice(0, i).filter((k) => k.widthMode === "fill").length / grow : l?.justifyContent === "space-between" ? i / Math.max(1, kids.length - 1) : at(l?.justifyContent);
+      walk(c, [...by, ...each.slice(0, i).flat(), ...times(all, -back)]);
+    }
+  };
+  walk(root, []);
+  return out;
+}
+
 /** Pair each layer of the written screen (`root`, its export) with the element of the page its spec node was made from. */
 export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
-  const out: Tagging = { tags: [], texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
+  const out: Tagging = { tags: [], placed: [], rounded: roundedRows(root), texts: [], tagged: 0, noElement: 0, unmapped: 0, missing: 0, partings: [] };
   const part = (at: string, why: string): void => { if (out.partings.length < 10) out.partings.push(`${at}: ${why}`); };
   const seen = new Set<string>();
   const walk = (e: IrNode, s: PageMapNode, at: string, isRoot: boolean): void => {
@@ -198,10 +273,10 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
     if (!isRoot && s.kind !== "text" && s.name !== undefined && e.name !== s.name) return away(`the spec's '${s.name}' is '${e.name}' in the file`);
     if (s.path !== null && typeof e.id === "string" && !seen.has(s.path)) {
       seen.add(s.path);
-      out.tags.push({ nodeId: e.id, path: s.path });
+      out.tags.push({ nodeId: e.id, path: s.path, ...(s.ends ? { ends: s.ends } : {}) });
       out.tagged++;
     } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
-    else if (s.kind !== "frame" || (s.name !== ARROW && s.name !== HANDLE)) out.noElement++; // (a select's arrow, a textarea's handle, is asked of its control)
+    else if (s.kind !== "frame" || (s.name !== ARROW && s.name !== HANDLE && s.name !== WORDS && s.name !== ALIGNED)) out.noElement++; // (a select's arrow, a textarea's handle, is asked of its control; the frame round a text is not the page's)
     // an instance's layers are its component's: the page has none of them
     if (s.kind === "instance") return;
     const ek = e.children || [], sk = s.children || [];
@@ -210,6 +285,10 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
       out.missing += sk.reduce((n, c) => n + countMap(c), 0);
       part(at, `the spec has ${sk.length} layer${sk.length === 1 ? "" : "s"} inside, the file ${ek.length}`);
       return;
+    }
+    for (const [i, c] of ek.entries()) {
+      const [item] = c.children ?? [], at = sk[i]?.aligns, on = at?.y !== undefined ? "y" : "x", side = on === "y" ? "h" : "w", room = c.box?.[side], has = item?.box?.[side], align = c.layout?.alignItems;
+      if (at?.[on] !== undefined && item?.id && e.id && typeof room === "number" && typeof has === "number") out.placed.push({ nodeId: item.id, of: e.id, [on]: Math.round((at[on] + (align === "center" ? (room - has) / 2 : align === "flex-end" ? room - has : 0)) * 100) / 100 });
     }
     ek.forEach((c, i) => { const sc = sk[i]; if (sc) walk(c, sc, at + "/" + (c.name || c.type), false); });
   };
@@ -232,7 +311,9 @@ function isPageMapNode(v: unknown): v is PageMapNode {
   if (v.path !== null && typeof v.path !== "string") return false;
   if (v.name !== undefined && typeof v.name !== "string") return false;
   if (v.drawn !== undefined && !isDrawnButton(v.drawn)) return false;
-  if (v.text !== undefined && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === undefined || typeof v.text.run === "number"))) return false;
+  if (v.ends !== undefined && !(Array.isArray(v.ends) && v.ends.length === 2 && v.ends.every((n) => typeof n === "number"))) return false;
+  if (v.aligns !== undefined && !(isJsonObject(v.aligns) && Object.values(v.aligns).every((n) => typeof n === "number"))) return false;
+  if (v.text !== undefined && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === undefined || typeof v.text.run === "number") && (v.text.box === undefined || typeof v.text.box === "number"))) return false;
   return v.children === undefined || (Array.isArray(v.children) && v.children.every(isPageMapNode));
 }
 function isDrawnButton(v: unknown): v is DrawnButton {
@@ -240,6 +321,8 @@ function isDrawnButton(v: unknown): v is DrawnButton {
     typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
 }
 /** The tags file of a capture check (capture-verify-run.ts), as `verify-screen --compare --drawn` reads it. */
-export function isDrawnFile(v: unknown): v is { drawn: DrawnRow[] } {
-  return isJsonObject(v) && Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r));
+export function isDrawnFile(v: unknown): v is { drawn?: DrawnRow[]; placed?: PlacedRow[]; rounded?: RoundedRow[] } {
+  return isJsonObject(v) && (v.drawn === undefined || (Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r)))) &&
+    (v.placed === undefined || (Array.isArray(v.placed) && v.placed.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && typeof r.of === "string" && [r.x, r.y].every((n) => n === undefined || typeof n === "number")))) &&
+    (v.rounded === undefined || (Array.isArray(v.rounded) && v.rounded.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && Array.isArray(r.by) && r.by.every((b) => isJsonObject(b) && typeof b.nodeId === "string" && typeof b.w === "number" && typeof b.part === "number"))));
 }

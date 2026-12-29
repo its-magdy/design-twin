@@ -17,7 +17,7 @@ import { check, report } from "./assert.ts";
 import type { IrNode, ScreenExport } from "../bridge/src/doc-types.ts";
 import { nodeKind, type TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { captureSpec, countNodes, type CapEl, type CapFont, type CapText, type CaptureDoc } from "../design-to-code/capture-spec.ts";
-import { PAGE_MAP_SCHEMA, captureOfRoot, isPageMap, pageMapTree, tagsFor, type PageMapNode } from "../design-to-code/capture-verify.ts";
+import { PAGE_MAP_SCHEMA, captureOfRoot, isPageMap, pageMapTree, tagsFor, unrounded, type PageMapNode } from "../design-to-code/capture-verify.ts";
 import { runAsync, type ProcResult } from "../design-to-code/proc.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
 
@@ -42,6 +42,29 @@ function el(o: Partial<CapEl> & { rect: CapEl["rect"] }): CapEl {
 const txt = (text: string, rect: CapEl["rect"]): CapText => ({ kind: "text", text, rect, lines: 1, font: { ...FONT } });
 const docOf = (root: CapEl, o: Partial<CaptureDoc> = {}): CaptureDoc => ({ name: "t", width: root.rect.w, url: "http://127.0.0.1/t", document: true, background: "rgb(250, 250, 250)", root, ...o });
 const pre = (n: TreeNodeSpec): TreeNodeSpec[] => [n, ...(n.children || []).flatMap(pre)];
+
+console.log("what Figma's whole-px widths move along a row:");
+{
+  const text = (id: string, w: number): IrNode => ({ id, type: "TEXT", name: id, text: id, autoResize: "width_and_height", box: { w, h: 20 } });
+  const row = (layout: NonNullable<IrNode["layout"]>, children: IrNode[], o: Partial<IrNode> = {}): IrNode => ({ id: "row", type: "FRAME", name: "row", box: { w: 400, h: 20 }, layout: { display: "flex", flexDirection: "row", ...layout }, children, ...o });
+  // (60.4 px each on the page, 61 in the file; `d` moved by more than rounding can)
+  const three = (): IrNode[] => ["a", "b", "c"].map((id) => text(id, 61)), nodes = ["a", "b", "c", "d"].map((nodeId) => ({ nodeId, styles: { textBox: { x: 0, w: nodeId === "d" ? 40 : 60.4 } } }));
+  const moved = (root: IrNode): string => {
+    const rows = tagsFor(root, { kind: "frame", path: null }).rounded;
+    return unrounded(["a", "b", "c", "d"].map((nodeId) => ({ nodeId, name: nodeId, type: "TEXT", x: 100 })), nodes, rows).map((s) => Math.round((100 - (s.x ?? 0)) * 100) / 100).join(" ");
+  };
+  const got = {
+    start: moved(row({}, three())), end: moved(row({ justifyContent: "flex-end" }, three())), centre: moved(row({ justifyContent: "center" }, three())), spread: moved(row({ justifyContent: "space-between" }, three())),
+    hug: moved(row({ justifyContent: "center" }, three(), { widthMode: "hug" })), fill: moved(row({}, [text("a", 61), { ...text("b", 61), autoResize: "height", widthMode: "fill" }, text("c", 61)])),
+    framed: moved(row({}, three().map((t) => ({ ...row({}, [t], { widthMode: "hug" as const }), id: "in " + t.id })))), wraps: moved(row({ flexWrap: "wrap" }, three())), column: moved(row({ flexDirection: "column" }, three())), other: moved(row({}, [text("d", 61), text("a", 61)])),
+  };
+  const want = { start: "0 0.6 1.2 0", end: "-1.8 -1.2 -0.6 0", centre: "-0.9 -0.3 0.3 0", spread: "0 -0.3 -0.6 0", hug: "0 0.6 1.2 0", fill: "0 0.6 -0.6 0", framed: "0 0.6 1.2 0", wraps: "0 0 0 0", column: "0 0 0 0", other: "0 0 0 0" };
+  check(`a text is expected where the page's own widths put it, by what the row does with its room, and no other difference is taken off (${JSON.stringify(got)})`, same(got, want));
+  const bullets = three().flatMap((t, i): IrNode[] => [{ ...text(`${t.id}0`, 7), x: 6, y: i * 20 }, { ...t, x: 24, y: i * 20 }]);
+  check("a frame whose layout Figma only infers (a list) moves no text", tagsFor(row({ inferred: true }, bullets), { kind: "frame", path: null }).rounded.length === 0 && tagsFor(row({}, bullets), { kind: "frame", path: null }).rounded.length > 0);
+  const [there] = unrounded([{ nodeId: "c", name: "c", type: "TEXT", x: 124 }], [...nodes.slice(0, 2), { nodeId: "c", styles: { textBox: { x: 124.3, w: 60 } } }], tagsFor(row({}, three()), { kind: "frame", path: null }).rounded);
+  check(`a text where the file has it is not expected elsewhere (${there?.x})`, there?.x === 124);
+}
 
 console.log("the converter's page paths:");
 {

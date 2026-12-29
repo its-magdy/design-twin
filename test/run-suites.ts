@@ -115,6 +115,9 @@ const SUITE_FILES: readonly string[] = [
   "capture-controls.test.ts",
   // text and blocks beside floats (#530, #531): each layout drawn back from its spec and compared with the page, in chromium
   "capture-floats.test.ts",
+  // the text of an ordinary page (#538, #511, #541), the same way, letter by letter
+  "capture-text.test.ts",
+  "capture-text-corpus.test.ts",
   // verify after write, against code (#179): the page map, pairing an export with it (pure), capture-page --verify in chromium
   "capture-verify.test.ts",
   // …a page with form controls (#522)

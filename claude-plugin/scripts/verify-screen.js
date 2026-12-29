@@ -2493,6 +2493,8 @@ var labelsOf = (s) => s.parts ? s.parts.map((x) => `${s.label} (${x})`) : [s.lab
 var toleranceOf = (label) => SHAPES.find(({ s }) => labelsOf(s).includes(label))?.s.tol;
 var ARROW = "arrow";
 var HANDLE = "resize handle";
+var WORDS = "words";
+var ALIGNED = "aligned";
 var wrappersOf = (e) => (Array.isArray(e.wrappers) ? e.wrappers : []).filter((w) => isJsonObject(w) && typeof w.nodeId === "string" && Array.isArray(w.ancestorIds));
 var isFieldKey = (k) => SHAPES.some(({ s }) => s.compare === "field" && s.spec === k);
 var FIELDS = SHAPES.filter(({ s }) => s.compare === "field" && !s.when).flatMap(({ p, s }) => isFieldKey(s.spec) ? [{
@@ -5428,7 +5430,7 @@ var FONT_RULES = {
   openType: NOT_YET,
   openTypeOff: NOT_YET,
   paragraphSpacing: NOT_YET,
-  paragraphIndent: NOT_YET,
+  paragraphIndent: refuse("give it on the paragraph's runs (`runs[].paragraphIndent`)"),
   listSpacing: NOT_YET,
   leadingTrim: NOT_YET,
   textWrap: NOT_YET,
@@ -5478,7 +5480,7 @@ var RUN_RULES = {
   },
   textWrap: NOT_YET,
   paragraphSpacing: NOT_YET,
-  paragraphIndent: NOT_YET,
+  paragraphIndent: nonNeg,
   // The read writes it on a styled run: what differs from the style, which the run's own font says. Accepted, sets nothing.
   textStyleOverrides: (v) => Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the run's font, and sets nothing)"
 };
@@ -5813,6 +5815,103 @@ var CLONE_RULES = {
   alignSelf: NODE_RULES.alignSelf
 };
 
+// bridge/src/patch-spec.ts
+var bool = (v) => typeof v === "boolean" ? null : "must be true or false";
+var PATCH_LAYOUT_RULES = {
+  ...LAYOUT_RULES,
+  width: refuse("set the size with `box`"),
+  height: refuse("set the size with `box`"),
+  flexWrap: oneOf("wrap", "nowrap"),
+  alignContent: oneOf("space-between", "auto"),
+  reverseZ: bool
+};
+var PATCH_STROKE_RULES = {
+  colors: (v) => Array.isArray(v) ? (() => {
+    for (const [i, c] of v.entries()) {
+      const bad = hex(c);
+      if (bad !== null) return "[" + i + "] " + bad;
+    }
+    return null;
+  })() : "must be a list of hex colours ([] removes the strokes)",
+  weight: nonNeg,
+  weights: objOf(SIDES),
+  align: oneOf("inside", "outside", "center"),
+  paints: refuse("only solid stroke `colors` can be written yet")
+};
+var tokenValue = (v) => v === null ? null : ref(v);
+var tokenList = (v) => v === null ? null : typeof v === "string" ? ref(v) : Array.isArray(v) && v.length > 0 ? (() => {
+  for (const [i, x] of v.entries()) {
+    const bad = ref(x);
+    if (bad !== null) return "[" + i + "] " + bad;
+  }
+  return null;
+})() : "must be a variable's name, key or id, a non-empty list of them, or null to unbind";
+var PATCH_TOKEN_RULES = {
+  ...Object.fromEntries(NUMBER_TOKEN_FIELDS.map((k) => [k, tokenValue])),
+  fills: tokenList,
+  strokes: tokenList,
+  characters: refuse("a text's content cannot be bound to a variable yet; give `text`"),
+  visible: refuse("visibility cannot be bound to a variable yet; give `hidden`"),
+  cornerRadius: refuse("bind each corner: topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius")
+};
+var BOX_RULES3 = {
+  w: size,
+  h: size,
+  x: refuse("a patch does not move a node; `move` changes its parent"),
+  y: refuse("a patch does not move a node; `move` changes its parent")
+};
+var PATCH_FIELDS = {
+  props: propsCheck,
+  name: str2,
+  hidden: bool,
+  opacity: unit,
+  layout: objOf(PATCH_LAYOUT_RULES),
+  box: (v) => {
+    if (!isObj2(v)) return "must be an object {w, h}";
+    const bad = objOf(BOX_RULES3)(v);
+    return bad !== null ? bad : v.w === void 0 && v.h === void 0 ? "needs `w`, `h` or both" : null;
+  },
+  widthMode: oneOf("fill", "hug", "fixed"),
+  heightMode: oneOf("fill", "hug", "fixed"),
+  radius: NODE_RULES.radius,
+  fills: fillsCheck,
+  strokes: (v) => {
+    if (!isObj2(v)) return "must be an object";
+    const bad = objOf(PATCH_STROKE_RULES)(v);
+    return bad !== null ? bad : Object.keys(v).every((k) => v[k] === void 0) ? "is empty" : null;
+  },
+  effects: effectsCheck,
+  styles: objOf(STYLE_RULES),
+  text: str2,
+  runs: NODE_RULES.runs,
+  autoResize: oneOf("width_and_height", "height", "truncate", "none"),
+  tokens: objOf(PATCH_TOKEN_RULES)
+};
+var PATCH_FIELD_NAMES = Object.keys(PATCH_FIELDS);
+
+// design-to-code/text-spacing.ts
+var r22 = (n) => Math.round(n * 100) / 100;
+var JOINER = "\u2060";
+var unjoined = (text) => text.includes(JOINER) ? text.replaceAll(JOINER, "") : text;
+function spacesOf(parts) {
+  const out = [];
+  let sum = 0, n = 0, broken = false, any = false;
+  for (const p of parts) for (const ch of unjoined(p.text).split("")) {
+    if (/\s/.test(ch)) {
+      sum += p.letterSpacing ?? 0;
+      n++;
+      broken ||= ch === "\n";
+      continue;
+    }
+    if (any && n) out.push(broken ? null : r22(sum));
+    any = true;
+    sum = p.letterSpacing ?? 0;
+    n = 0;
+    broken = false;
+  }
+  return out;
+}
+
 // design-to-code/capture-verify.ts
 function measuredAsDrawn(nodes, rows) {
   const byId = new Map(rows.map((r) => [r.nodeId, r]));
@@ -5829,11 +5928,39 @@ function measuredAsDrawn(nodes, rows) {
   });
   return { nodes: out, count: count2 };
 }
+function placedAsWritten(specs, nodes, rows) {
+  const at = new Map(nodes.map((n) => [n.nodeId, n.styles])), by = new Map(rows.map((r) => [r.nodeId, r]));
+  return specs.map((s) => {
+    const r = by.get(s.nodeId), of = r && at.get(r.of), out = { ...s };
+    if (!of) return s;
+    for (const k of ["x", "y"]) {
+      const v = r[k], from = of[k];
+      if (v !== void 0 && typeof from === "number" && out[k] === void 0) out[k] = Math.round((from + v) * 100) / 100;
+    }
+    return out;
+  });
+}
+function unrounded(specs, nodes, rows) {
+  const wide = new Map(nodes.map((n) => [n.nodeId, n.styles?.textBox?.w])), by = new Map(rows.map((r) => [r.nodeId, r.by]));
+  const at = new Map(nodes.map((n) => {
+    const t = n.styles?.textBox;
+    return [n.nodeId, [t?.x, t?.ink?.x].filter((x) => typeof x === "number")];
+  }));
+  const more = (nodeId, w) => {
+    const own = wide.get(nodeId);
+    return typeof own === "number" && w > own && w - own < 2 ? Math.min(1, w - own) : 0;
+  };
+  return specs.map((s) => {
+    const off = (by.get(s.nodeId) ?? []).reduce((sum, b) => sum + more(b.nodeId, b.w) * b.part, 0);
+    const x = s.x;
+    return !off || typeof x !== "number" || at.get(s.nodeId)?.some((have) => Math.abs(have - x) <= 0.5) ? s : { ...s, x: Math.round((x - off) * 100) / 100 };
+  });
+}
 function isDrawnButton(v) {
   return isJsonObject(v) && (v.width === void 0 || typeof v.width === "number") && typeof v.color === "string" && (v.radius === void 0 || typeof v.radius === "number") && (v.key === void 0 || typeof v.key === "string") && isJsonObject(v.computed) && typeof v.computed.color === "string" && Array.isArray(v.computed.widths) && v.computed.widths.length === 4 && v.computed.widths.every((w) => typeof w === "number");
 }
 function isDrawnFile(v) {
-  return isJsonObject(v) && Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r));
+  return isJsonObject(v) && (v.drawn === void 0 || Array.isArray(v.drawn) && v.drawn.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && isDrawnButton(r))) && (v.placed === void 0 || Array.isArray(v.placed) && v.placed.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && typeof r.of === "string" && [r.x, r.y].every((n) => n === void 0 || typeof n === "number"))) && (v.rounded === void 0 || Array.isArray(v.rounded) && v.rounded.every((r) => isJsonObject(r) && typeof r.nodeId === "string" && Array.isArray(r.by) && r.by.every((b) => isJsonObject(b) && typeof b.nodeId === "string" && typeof b.w === "number" && typeof b.part === "number")));
 }
 
 // design-to-code/compare-run.ts
@@ -6296,7 +6423,7 @@ var WIDE = /[\u1680\u2000-\u200a\u202f\u205f\u3000]/;
 var wideUnknown = (text, families) => WIDE.test(text) && (/[\u1680\u2000-\u2002\u2004-\u2008\u200a\u202f\u205f]/.test(text) || families.some((f) => f !== "Arial"));
 var ARABIC = /[\u0600-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/;
 var num3 = (x) => typeof x === "number";
-var r22 = (n) => Math.round(n * 100) / 100;
+var r23 = (n) => Math.round(n * 100) / 100;
 var leadOf = (l) => /^\s*/.exec(l)?.[0] ?? "";
 var tailOf = (l) => /\S/.test(l) ? /\s*$/.exec(l)?.[0] ?? "" : "";
 var plain = (t) => t.replace(/\u00a0/g, " ");
@@ -6356,7 +6483,7 @@ function stepsOff(spec, design, lines, built, tolerance) {
     }
     const row = spec.lineHeight ?? (s.set ? spec.lineAuto : void 0) ?? s.high ?? base[0], room = gap ? gap[0] + gap[1] * row : 0;
     if (!gap) {
-      if (s.step < base[0] - tol && known) off.push({ ...of, want: r22(base[0]), got: s.step });
+      if (s.step < base[0] - tol && known) off.push({ ...of, want: r23(base[0]), got: s.step });
       else unknown.push({ ...of, why: "spacing" });
       continue;
     }
@@ -6367,7 +6494,7 @@ function stepsOff(spec, design, lines, built, tolerance) {
     }
     const more = built !== null && spec.lineHeight !== void 0 && Math.abs(built - spec.lineHeight) > tolerance && !spec.lineHigh ? built - spec.lineHeight : 0;
     if (more && (fits(base, room, s.step - more) || fits(base, room, s.step - more * (1 + empty)))) continue;
-    off.push({ ...of, want: r22((s.step < base[0] + room ? base[0] : base[1]) + room), got: s.step });
+    off.push({ ...of, want: r23((s.step < base[0] + room ? base[0] : base[1]) + room), got: s.step });
   }
   return { off, unknown };
 }
@@ -6452,7 +6579,7 @@ function judgeAs(spec, { body, before, after }, lines, tolerance, way) {
     const middle = [...lines.wraps === void 0 ? [] : [{ want: 0, got: lines.wraps }], ...softs.flatMap((s) => s.at === void 0 ? [] : [{ want: shift(...room(s)), got: s.at }])];
     const rows = [...wants.map((want, i) => ({ want, got: got[i] ?? 0 })), ...ends, ...middle], base = Math.min(...rows.map((x) => x.want), ...edge && !ends.length ? [0] : []);
     if (rows.every((x) => Math.abs(x.want - base - (x.got ?? 0)) <= tolerance)) return hang ? { kind: "unknown", why: "a line has no room for all the spaces after it, and whether Figma moves it by those that fit is not known" } : { kind: "same", ...breaks ? { breaks: true } : {} };
-    off ??= { kind: "off", want: rows.map((x) => r22(x.want - base)), got: rows.map((x) => x.got ?? 0) };
+    off ??= { kind: "off", want: rows.map((x) => r23(x.want - base)), got: rows.map((x) => x.got ?? 0) };
   }
   if (off && lines.design && D.some((l) => /\t/.test((usesLead ? leadOf(l) : "") + (usesTail ? tailOf(l) : ""))))
     return !edge && got.every((x) => Math.abs(x) <= tolerance) ? { kind: "off", want: [], got } : { kind: "unknown", why: "its lines start or end with a tab, whose width in Figma is not known" };
@@ -6468,7 +6595,7 @@ function lettersOf(spec, designText, lines, box) {
     if (Math.abs(spec.width - w) <= 1) return spec;
     if (Math.abs(spec.width - w - l - r) > 1) return "unread";
   }
-  return { ...spec, ...spec.positionFrom === "renderBox" && num3(spec.x) ? { x: r22(spec.x + l) } : {}, ...spec.widthFrom === "renderBox" && num3(spec.width) ? { width: r22(spec.width - l - r) } : {} };
+  return { ...spec, ...spec.positionFrom === "renderBox" && num3(spec.x) ? { x: r23(spec.x + l) } : {}, ...spec.widthFrom === "renderBox" && num3(spec.width) ? { width: r23(spec.width - l - r) } : {} };
 }
 var WIDE_END = /(^|\n)[^\S\n]*[\u1680\u2000-\u200a\u202f\u205f]|[\u1680\u2000-\u200a\u202f\u205f][^\S\n]*(\n|$)/;
 function boxHolds(spec, designText, lines, el, tolerance, field2) {
@@ -6788,7 +6915,7 @@ function expectLines({ n, spec, placeholder }, frame) {
   if (listed4 && (new Set(items.map((r) => `${String(r?.list)} ${String(r?.indent)}`)).size > 1 || !items[0]?.list || (font.align ?? "left") !== "left" || font.paragraphIndent || runs.some((r) => r?.paragraphIndent) || /^\s*[\n\u2028\u2029]|[\n\u2028\u2029]\s*$/.test(text))) return;
   spec.align = font.align === "center" || font.align === "right" ? font.align : "left";
   const own = runs.flatMap((r) => Array.from({ length: r?.text?.length ?? 0 }, () => r)), indents = [], worth = [];
-  const spacesOf = (from, to, by) => {
+  const spacesOf2 = (from, to, by) => {
     const f = own[by]?.font, size2 = num(f?.size) ? f.size : font.size;
     let sum = 0;
     for (const r of own.slice(from, to)) {
@@ -6803,7 +6930,7 @@ function expectLines({ n, spec, placeholder }, frame) {
     if (i % 2 === 0) {
       indents.push(i > 0 && text[at - 1] !== "\n" ? 0 : font.paragraphIndent ?? own[at]?.paragraphIndent ?? 0);
       const lead = leadOf(part).length, tail = tailOf(part).length, end = at + part.length;
-      worth.push([lead < part.length ? spacesOf(at, at + lead, at + lead) : 0, spacesOf(end - tail, end, end - tail - 1)]);
+      worth.push([lead < part.length ? spacesOf2(at, at + lead, at + lead) : 0, spacesOf2(end - tail, end, end - tail - 1)]);
       if (own.length === text.length && (worth.at(-1)?.[0] !== (lead < part.length ? lead : 0) || worth.at(-1)?.[1] !== tail)) spec.lineSpaces = worth;
     }
     at += part.length;
@@ -6886,6 +7013,17 @@ function expectParts({ n, spec }) {
   if (n.type !== "TEXT" || typeof n.text !== "string") return;
   const runs = Array.isArray(n.runs) && n.runs.length ? n.runs : [{ text: n.text, ...ifDefined("font", n.font) }];
   const drawn = drawnRuns(n);
+  spec.spaces = spacesOf(runs.map((r) => ({ text: r.text ?? "", ...ifDefined("letterSpacing", spacingPx(r.font ?? {})) })));
+  const indent2 = n.font?.paragraphIndent ?? runs[0]?.paragraphIndent;
+  if (indent2) spec.indent = indent2;
+  const later = [];
+  let line = 0;
+  for (const r of runs) for (const [i, part] of (r.text ?? "").split("\n").entries()) {
+    if (i) line++;
+    const by = r.paragraphIndent ?? n.font?.paragraphIndent;
+    if (line && part && by && later[later.length - 1]?.[0] !== line) later.push([line, by]);
+  }
+  if (later.length) spec.indents = later;
   spec.parts = runs.flatMap((r) => {
     if (typeof r?.text !== "string" || !r.text.trim()) return [];
     const f = r.font ?? {}, w = fontWeightOf(f), paint = drawn.find((d) => d.text === r.text && d.font === r.font);
@@ -7382,7 +7520,18 @@ function hiddenNode(bx, n, c) {
   if (n.type === "INSTANCE" && n.mainComponent) hidden.instancesSkipped++;
   for (const r of Array.isArray(n.reactions) ? n.reactions : []) hidden.interactionsSkipped += actionsOf(r).length;
 }
-function visibleNode(bx, w, n, c) {
+var without = (o, k) => {
+  const { [k]: _k, ...rest } = o;
+  return rest;
+};
+function withoutJoiners(n) {
+  if (n.type !== "TEXT" || typeof n.text !== "string" || !n.text.includes(JOINER)) return n;
+  const runs = Array.isArray(n.runs) ? n.runs.map((r) => typeof r.text === "string" ? { ...r, text: unjoined(r.text) } : r).filter((r) => r.text !== "") : void 0;
+  const first = runs?.[0], font = first && n.runs?.[0]?.text !== void 0 && unjoined(n.runs[0].text) === "" && n.font ? { font: { ...without(n.font, "letterSpacing"), ...first.font } } : {};
+  return { ...n, ...font, text: unjoined(n.text), ...typeof n.name === "string" ? { name: unjoined(n.name) } : {}, ...runs ? { runs } : {} };
+}
+function visibleNode(bx, w, read2, c) {
+  const n = withoutJoiners(read2);
   const { stateOf, chainOf, fixedNodes, unseenNodes } = w;
   const inherited = c.parent ? stateOf.get(c.parent) : void 0;
   const ancestorIds = c.parent ? chainOf.get(c.parent) ?? [] : [];
@@ -7394,6 +7543,7 @@ function visibleNode(bx, w, n, c) {
     bx.arrows.push({ nodeId: n.id, name: n.name, path: c.path, in: c.parent.id });
     return;
   }
+  if (bx.capture && n.type === "FRAME" && !n.fills?.length && !n.strokes && !n.clip && (n.name === WORDS || n.name === ALIGNED)) return;
   if (bx.capture && n.type !== "TEXT" && n.id?.includes(";")) {
     bx.notComparable.push({ nodeId: n.id, name: n.name, field: "layer inside an instance", value: null, why: "its component's own layer, no element of the page: not compared \u2014 check it by eye" });
     return;
@@ -7965,6 +8115,7 @@ function gapWidthWhy(want, have) {
   return `differs only in the width of a gap: the design's is ${wide(wg[k])} and the build's ${wide(hg[k])} \u2014 HTML collapses ordinary spaces and tabs to one space but keeps every non-breaking space (&nbsp;, U+00A0), so the two render at different widths; make the gaps match`;
 }
 function renderedText(stored, textCase, built, transform, norm) {
+  built = unjoined(built);
   const designed = applyFigmaCase(stored, textCase);
   const tt = typeof transform === "string" ? transform : null;
   const shown = tt !== null ? applyCssTransform(built, tt) : null;
@@ -9055,7 +9206,7 @@ var COMPARE = {
     }
     const over = axis ? spec.nominalOverflow?.[axis] : void 0;
     const overNote = over ? `the design's content overflows its fixed box; ${s.spec}:${over.nominal} with visible overflow reproduces it (the design shows ${over.content}px)` : void 0;
-    const inside2 = s.spec === "width" && n.isText ? n.tb?.room : void 0, roomNote = num(inside2) ? `the page gives words inside this text ${inside2}px of padding, border or margin of their own, which a text in Figma cannot have` : void 0;
+    const inside2 = s.spec === "width" && n.isText ? n.tb?.room : void 0, roomNote = num(inside2) ? `the page gives words inside this text ${inside2}px of padding, border or margin of their own, which a text in Figma has only as spacing of the letters beside them` : void 0;
     const oneStep = p.colour === true && oneStepColour(bad.want, bad.got);
     cx.push(spec, s.label, oneStep ? "low" : p.high ? "high" : "medium", bad, {
       ...ifDefined("unit", p.unit),
@@ -9476,12 +9627,18 @@ function compareParts(cx, n, want, sameWords) {
     if (want.length > 1 || want.some((p) => p.italic || p.decoration)) cx.gap(spec, "text styles", why);
   };
   if (!Array.isArray(have)) return notSeen("the styles of this text's parts were not read on the page \u2014 check them by eye");
-  const letters = (parts) => parts.flatMap((p, i) => Array.from(p.text.replace(/\s+/g, "").toLowerCase()).map((ch) => ({ ch, i })));
+  const letters = (parts) => parts.flatMap((p, i) => Array.from(unjoined(p.text).replace(/\s+/g, "").toLowerCase()).map((ch) => ({ ch, i })));
   const a = letters(want), b = letters(have);
   if (a.length !== b.length || a.some((x, i) => x.ch !== b[i]?.ch)) {
     if (sameWords) notSeen("this text's words could not be laid on the page's, so the styles of its parts are not compared \u2014 check them by eye");
     return;
   }
+  const ends = /* @__PURE__ */ new Set(), words = unjoined(String(spec.text ?? "")).trim().split(/\s+/);
+  let upTo = 0;
+  words.forEach((word, i) => {
+    upTo += Array.from(word.toLowerCase()).length;
+    if (i === words.length - 1 || got.spaces?.length === words.length - 1 && got.spaces[i] === null && upTo + i < 2e3) ends.add(upTo - 1);
+  });
   const told = /* @__PURE__ */ new Set();
   a.forEach((x, k) => {
     const w = want[x.i], h = have[b[k]?.i ?? -1];
@@ -9511,7 +9668,8 @@ function compareParts(cx, n, want, sameWords) {
     }
     if (!signs && (!first || want.length > 1)) one("font-weight", w.weight, h.weight, w.weight === h.weight, "medium");
     if (!first) {
-      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs((w.letterSpacing ?? 0) - (h.letterSpacing ?? 0)) <= TOLERANCE.letterSpacing, "medium");
+      const spacing = (w.letterSpacing ?? 0) - (h.letterSpacing ?? 0);
+      one("letter-spacing", w.letterSpacing ?? 0, h.letterSpacing ?? 0, Math.abs(spacing) <= TOLERANCE.letterSpacing || spacing > 0 && ends.has(k) && a[k + 1]?.i !== x.i || /^[-\u2010\u2013/]$/.test(w.text) && spacing < 0 && spacing >= -1.05, "medium");
       if (h.lineHeight !== void 0) one("line-height", w.lineHeight, h.lineHeight, Math.abs((w.lineHeight ?? 0) - h.lineHeight) <= TOLERANCE.lineHeight, "medium");
       one("text case", w.case ?? "", h.case ?? "", (w.case ?? "") === (h.case ?? ""), "medium");
     }
@@ -9519,7 +9677,34 @@ function compareParts(cx, n, want, sameWords) {
     if (!signs) one("italic", w.italic === true, h.italic === true, w.italic === true === (h.italic === true), "medium");
     one("text decoration", w.decoration ?? "", h.decoration ?? "", (w.decoration ?? "") === (h.decoration ?? ""), "medium");
   });
+  compareSpaces(cx, n);
 }
+function compareSpaces(cx, n) {
+  const { spec, got } = n, want = spec.spaces, have = got.spaces, words = String(spec.text ?? "").trim().split(/\s+/);
+  if (want && Array.isArray(have) && want.length === have.length) {
+    let told = 0;
+    let fitted = String(spec.text ?? "").split("\n").length;
+    want.forEach((w, i) => {
+      const h = have[i];
+      if (w === null || !num(h)) return;
+      cx.fieldsChecked++;
+      const off = Math.abs(w - h);
+      if (off > SPACE_TOLERANCE && w < h && off <= 1.05 && fitted-- > 0) return;
+      if (off > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off) }, { unit: "px", note: "px more than the font's own space, as measured between the words", ...matchedByOf(n) });
+    });
+  }
+  const indent2 = got.indent, by = spec.indent ?? 0;
+  const theirs = new Map(spec.indents ?? []), ours = new Map(indent2?.more ?? []);
+  for (const line of indent2 ? [.../* @__PURE__ */ new Set([...theirs.keys(), ...ours.keys()])].sort((a, b) => a - b).slice(0, 3) : []) {
+    const w = theirs.get(line) ?? 0, h = ours.get(line) ?? 0;
+    cx.fieldsChecked++;
+    if (Math.abs(w - h) > TOLERANCE.position) cx.push(spec, `indent after line break ${line}`, "medium", { want: w, got: h, delta: r2(Math.abs(w - h)) }, { unit: "px", ...matchedByOf(n) });
+  }
+  if (!indent2 || indent2.oneLine && by === 0) return;
+  cx.fieldsChecked++;
+  if (Math.abs(by - indent2.px) > TOLERANCE.position) cx.push(spec, "first line's indent", "medium", { want: by, got: indent2.px, delta: r2(Math.abs(by - indent2.px)) }, { unit: "px", ...matchedByOf(n) });
+}
+var SPACE_TOLERANCE = 0.3;
 function viewportOf(measured) {
   const ok2 = (w, h) => num(w) && num(h) && w > 0 && h > 0 ? { w, h } : null;
   const page = measured.page;
@@ -12501,20 +12686,22 @@ function compareMain(files, flags, USAGE) {
     console.error(run.message);
     return 2;
   }
-  let measured = run.measured;
+  let measured = run.measured, expectation = run.expectation;
   if (flags.drawn !== void 0) {
     const d = readJson(flags.drawn, isDrawnFile);
     if (!("doc" in d)) {
       console.error(`--drawn '${flags.drawn}' ${d.error}`);
       return 2;
     }
-    const as = measuredAsDrawn(measured.nodes ?? [], d.doc.drawn);
+    const as = measuredAsDrawn(measured.nodes ?? [], d.doc.drawn ?? []);
+    if (d.doc.rounded?.length) expectation = { ...expectation, nodes: unrounded(expectation.nodes ?? [], measured.nodes ?? [], d.doc.rounded) };
+    if (d.doc.placed?.length) expectation = { ...expectation, nodes: placedAsWritten(expectation.nodes ?? [], measured.nodes ?? [], d.doc.placed) };
     if (as.count) {
       measured = { ...measured, nodes: as.nodes };
       run.options.inputNotes = [...run.options.inputNotes ?? [], `${as.count} button(s) the browser draws itself: compared with the border and corners it draws, not with the computed ones in the measured file`];
     }
   }
-  const rep = compare(run.expectation, measured, run.options);
+  const rep = compare(expectation, measured, run.options);
   write(false, run.set.outBase, rep, reportToMarkdown(rep));
   console.error(rep.headline);
   console.error(probeLine(rep));

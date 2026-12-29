@@ -93,6 +93,12 @@ export const cases: Case[] = [{
     // The read writes an indented paragraph's nesting with no list: written as it is.
     const { r: ind, texts: [deep] } = await built(w, [{ runs: [{ text: "World", indent: 1 }] }]);
     ok("[LIST] a nesting level without a list (as the read writes it) is set", ind.ok === true && json(segs(deep, ["indentation", "listOptions"])) === json([{ characters: "World", indentation: 1, listOptions: { type: "NONE" } }]));
+    // A first line's indent is its paragraph's: the runs of it agree, the next paragraph has its own (none).
+    const { r: first, texts: [lead] } = await built(w, [{ runs: [{ text: "First ", paragraphIndent: 40 }, { text: "one\n", paragraphIndent: 40, font: { weight: "Bold" } }, { text: "Second" }] }]);
+    ok("[INDENT] a run's `paragraphIndent` is its paragraph's first line's, set once, up to its line break", first.ok === true && json(segs(lead, ["paragraphIndent"])) === json([{ characters: "First one\n", paragraphIndent: 40 }, { characters: "Second", paragraphIndent: 0 }])
+      && json(w.rangeCalls(lead ?? {}).filter((c) => c[0] === "paragraphIndent").map((c) => [c[1], c[2]])) === json([[0, 9]]));
+    const { r: two } = await built(w, [{ runs: [{ text: "First ", paragraphIndent: 40 }, { text: "one" }] }]), { r: back } = await built(w, [{ runs: [{ text: "First", paragraphIndent: -8 }] }]);
+    ok("[INDENT] runs of one paragraph that differ in it, or one to the left, are refused", two.ok === false && /differ in `paragraphIndent`/.test(two.error ?? "") && back.ok === false && /paragraphIndent/.test(back.error ?? ""));
     const { texts: [link, list] } = await built(w, [{ text: "Docs", href: "https://example.com" }, { text: "A\nB", list: "unordered" }]);
     ok("[LIST] a uniform text's `href` is the node's link (set on the node, not on a range); its `list` is every paragraph's",
       json(link?.hyperlink) === json({ type: "URL", value: "https://example.com" }) && !w.rangeCalls(link ?? {}).some((c) => c[0] === "hyperlink")

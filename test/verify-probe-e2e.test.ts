@@ -603,7 +603,7 @@ check("a collapsed table: each cell names the cell across each edge and the line
 check("…a spanning cell lists every cell on the edge, an untagged one too; the nested table's cell is not one of them", edgesAre({ 13: "11:1,12:1||-:1,14:1|" }));
 check("…separate borders share nothing; a cell whose design border is uniform reports none", edgesAre({ 21: "|||" }) && node(m18, "80:15") !== undefined && styleOf(node(m18, "80:15"), "sharedEdges") === undefined);
 check("…a turned table keeps each cell's own sides, a table scaled to nothing keeps its neighbours, a right-to-left one swaps left and right",
-  edgesAre({ 51: "|52:1||", 52: "|||51:1", 55: "|56:1||", 56: "|||55:1", 53: "|||54:1", 54: "|53:1||" }));
+  edgesAre({ 51: "|52:1||", 52: "|||51:1", 55: "|56:0.01||", 56: "|||55:0.01", 53: "|||54:1", 54: "|53:1||" }));
 check("…a vertical table names no neighbour (every side unknown)", edgesAre({ 57: ODD }));
 check("…nor does one that is not a plain table (display changed on it or its groups, cells that overlap, generated content in a row)", edgesAre({ c1: ODD, c2: ODD, d1: ODD, e1: ODD, e2: ODD, g1: ODD }));
 check("…a row's hover marker (absolutely positioned) or a generated box that is not shown changes nothing", edgesAre({ h1: "|-:1||", i1: "|-:1||" }));

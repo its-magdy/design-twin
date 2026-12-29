@@ -118,11 +118,26 @@ and text beside blocks to a TEXT per run (two when it starts beside an inline ic
 wraps below it), a single line to a TEXT that hugs it (or keeps its box's width: aligned in a wider box, stretched or
 grown), several lines to their box's width (text beside blocks or an icon: the width the page wraps it in, less a float or a
 flex or grid neighbour beside it, not that of its widest line; a paragraph beside a float the same, on one line too when
-text-align places it; a quarter of a pixel more where a line comes
-within a pixel of filling it, half where one fills it exactly, as Figma can need a little more than the browser for the
-same line; its widest line's where the page does not fill its lines, `text-wrap:
-balance` or columns), except that lines which come only from line breaks hug a box they fill (Figma
-can need a fraction more than the browser, and would wrap inside a word; in a wrapping row the box is kept).
+text-align places it; its widest line's where the page does not fill its lines), except that lines which come only from line breaks hug a box they fill.
+Figma can need a little more for a line than the browser (measured on 1100 widths, 11 to 64 px in six fonts: at most a quarter of a pixel and a thousandth of the line, never less), and would break a full one inside a word or send the last item of a full
+row to the next line (#492, #395). So a box a line fills is wider by 0.4 px and 0.15 % of the line (`extra` in `capture-spec.ts`), but no wider than halfway to where a line would take the next line's
+first word; the walk measures both widths (`LineFit`; not known, as in preformatted text or over 20,000 words: a quarter of a pixel more, half where the line fills the box exactly). It grows on the side
+text-align leaves open, on both when centred. In an auto-layout a text that follows its frame's width can be no wider than the frame (a layer beside it with a negative gap gives it nothing), and it stays such a text: the line gets that room from letter spacing (`fitted`).
+Figma counts the letter spacing of the space it wraps at with the *next* line's width, and draws none of it, so the space before a full line has that much less: no letter moves, no layer is added, and the text wraps again in a narrower or wider frame.
+That holds only while the next line's first letter would still fit on the line before (measured live). Else, and in a paragraph's first line, a space inside the line is that much narrower, or, in a line of one word, its letters: which is what Figma draws the line wider by.
+The same rule keeps `word-spacing` from being counted twice, and a word off the line above where the page's padding does. With `bind`, only what is spaced otherwise is out of the text style. A word that is all of a line keeps what its padding on the page does by a character that does not show after it (below), not by a wider space. A single word that just fills its item hugs. A word longer than its item
+goes over its edge at its own width (in a row, in a frame of its item's size).
+A space, or the letters of a line together, get no more than 1 px and that allowance for this (`LEEWAY`), so nothing shows when the text wraps elsewhere. What that does not hold is written as if none of this were there, from that line on, and counted: Figma parts a path or an address after a `/` (`FIGMA_PARTS` in `text-spacing.ts`, measured live),
+and starts a word longer than its box on the line before, where the browser does neither. A word its end padding keeps off a line has that padding uncounted on its own line in Figma (measured live), so the line's last space gets it back, or it is counted too.
+Lines that no such spacing holds (in a block too), those of a centred text beside a longer word, and words the page parts anywhere (`word-break: break-all`) are counted as `tight-text`.
+A text that hugs is in a frame of its
+item's size where a pixel more would move something: in a wrapping row that is full, a grid of several columns, a row whose growing item is full. A text with room gets no frame. Nor do the texts of a full
+row that does not wrap: nothing in it can drop, what follows moves by a pixel a text at most, and in frames they would no longer push each other when edited. The widths of a wrapping line's items (each rounded to
+0.01 px) and its gaps add up to less than the row's inner width: the widest item gives what is over.
+What an inline element draws behind its words (its background, border and corners: a `<code>` chip, a `<mark>`) is a frame named by its tag behind the text for each line it is on, in the text's frame
+(`absolute` in an auto-layout); the check compares each with the element's box on that line. They do not follow the words when those change. A gradient, picture or shadow there is
+counted as `inline-paint`. A page too big for one spec only with all these layers gets as many as fit, in the page's order: first the frames that hold full rows, then the padding beside single lines and the boxes behind words.
+What is left out is counted, a row each (`tight-text`; also a line that fills its box with no place for the room), a text each (`inline-gap`) and a box each (`inline-box`).
 A text that a float leaves lines of several widths (one that goes on below it, beside floats of other heights, or that a float
 stands in the middle of) becomes a TEXT for each width, in a frame for its element, as a Figma text has one width; it stays one where one box breaks
 every line as the page does (lines of their own breaks beside a float they do not reach). The room a float takes is its margin box where it is
@@ -130,9 +145,33 @@ laid out, whatever moves it (`position: relative`, a transform); beside a `shape
 takes room too, and a letter floated by `::first-letter` is a TEXT in its own style (in a frame `first-letter` when it has a background or border). The page paints a float over the backgrounds
 and borders of the blocks around it, so the layer that holds one comes after every sibling that paints under it, and a list marker drawn over a float after that.
 What Figma cannot show is counted: `justified-line` (the page spreads the last line beside a float to both edges, Figma no line that ends a text),
-`hyphen` (the page parts a word with a hyphen of its own where such a text ends; Figma puts none in), `float-order` (layers no one order can show: words
+`hyphen` (the page parts a word with a hyphen of its own where such a text ends: the text has it as a character), `float-order` (layers no one order can show: words
 over a float in a paragraph whose background is under it, a painted block whose float sticks out over a sibling the block itself covers), `float-text` (the room a float takes
 is not known: in columns, in vertical text, turned or scaled by `rotate` or `scale`, under a 3D transform). A tab in a text beside a float or an icon is as many spaces as fit in it on the page, to the nearest one.
+What CSS puts between and before the letters is written where a text in Figma can have it (#538). `word-spacing` is letter spacing on the spaces; the padding,
+margin and border of an inline element (`<code>`, `<kbd>`, a link), and the room of a word that does not show, are letter spacing on the character before
+(`design-to-code/text-spacing.ts`; read as the distance between the two letters on the page; between words that run in different directions, as the sides that lie between the two elements, on the space there). A run never
+ends inside a character (an emoji of several parts, a letter with its marks). Figma draws a character's spacing at its right, also in words read from the right, so there the room goes to the space beside the word. A line under
+the words goes on under their spacing: the room beside underlined words is the next space's.
+Figma draws no room before a line's first letter, and none after a paragraph's last (it does count the last letter's spacing of a line it wraps when it centres that). A text of one line stands at the page's place, and in an auto-layout is in a frame
+with that room as its padding. At the start of the text or after a line break it is that paragraph's indent (`runs[].paragraphIndent`), also in centred and right-to-left text. In a text of several lines nothing else says it before a word that
+starts a line the page wrapped, nor after the last letter of a paragraph that is centred or at the right: there, and between two underlined links with no space between them, the text gets one character that does not show, a word joiner (U+2060), with that
+spacing. It takes no room itself, no line breaks beside it and no font lacks it, so the room goes with its word when the text wraps again. Editing the text by hand, it is one more step of the cursor beside that word. The export has it in the text's
+characters; `verify-screen`, `capture-page --verify` too, compares without it, and a build needs none. No other text gets one. Words that do not show and take up the start of a line: that line is a TEXT of its own.
+The letter spacing after the last letter of a line that is centred or at the right is such room too, from 0.75 px. A text whose first word runs the other way than the page says is read that way by Figma, and counted (`text-direction`).
+A line with words of another font (`<code>`) can be further below the last one on the page than the text's line height, where Figma puts it as far as the highest line height on it: a space of such a line, or a letter where it has none, gets the page's height (`WalkSpace.highs`), in a text
+that would be more than 1.5 px off without. So the first line and the last are where the page has them, and the boxes behind the words too.
+Figma aligns all children of an auto-layout alike: of `alignSelf` it honours only `stretch` (measured live, on texts, frames and shapes). When every child has the same `align-self`, that is the layout's alignment; an item with one of its own is in a frame, `aligned`, that stretches across and aligns it, and
+passes `grow` on; the item hugs or fills as it did and its siblings stay. An export states no place in an auto-layout, so `capture-page --verify` works that item's out from the frame and compares it with the page's.
+A text that hugs is a whole number of px wide in Figma, so each one in a row moves what follows by up to a px. `capture-page --verify` takes that off the place it expects of a text: the difference between those texts' widths in the file and on the page, a px each at most
+(`capture-verify.ts` `roundedRows`; not in a row that wraps). The usual 2 px are allowed on top of that, so an item that really moved is still a difference.
+So is `text-indent`, on the first line of the block only, and the room of a list marker inside the item; a hanging indent (negative), and one in centred, right-aligned or right-to-left text, makes the first line a TEXT of its own. A `::first-letter` that does not float and a `::first-line`
+are runs in the style their rule gives them (`initial-letter`: a TEXT of its own, at the size its lines make it, the lines beside it a TEXT as beside a float). Lines the page does not
+fill (`text-wrap: balance`, `pretty`) are as wide as breaks them alike, or a TEXT each; a word parted by the page's own hyphen ends a TEXT, which gets a `-` (`hyphen`): it is one line, not text that wraps. Text in a see-through colour with
+nothing else to show it counts as hidden. A text beside a block is written in the font of its own characters, never of the block's (#511). Under CSS `zoom`, and under a `scale` or `transform: scale()` that is even on both axes,
+every size is as drawn: computed lengths come before both (#541; `window.__dt.sizes`, for the capture and its check alike). An uneven scale, a turn or a skew is counted as `transform`. Words in an inline element with `opacity` have a colour that much clearer. Text in CSS columns is a TEXT for each column it is in, at that column's
+place and width (with a float in the columns it stays one, counted as `float-text`). A text of more than 500 runs with its word
+spacing keeps its styles and loses that spacing (`word-spacing`).
 A list marker maps
 to a TEXT beside its item, a textarea to its lines, text cut off with an ellipsis to a truncated TEXT; text its box does
 not draw from the top (a button, a table cell, a grid's `place-items`) to a frame of the box with the TEXT at its line's
@@ -753,7 +792,7 @@ screens.
       live: a list item's level starts at 1 (none, 0 and 1 render alike; 2 nests it), an `indent` with no list is kept
       but shows no offset, and a line break ending a text inside a list makes an empty last item.
       `textStyle` names a text style for the run; `tokens.fills` binds its colour to one
-      variable. Refused by name: `linkNode`, `fillStyle`, other `tokens`, a run's paragraph spacing, indent and wrap.
+      variable. Refused by name: `linkNode`, `fillStyle`, other `tokens`, a run's paragraph spacing and wrap. `paragraphIndent` (px, 0 or more) is a paragraph's too: how far its first line starts in.
       `weightValue`, `fontStyle: "italic"` and `textStyleOverrides` are accepted and set nothing (they follow the run's
       font; italic is in the style name `weight` gives). Every bad field of every run is listed at once. A text wired to a
       component property (`propRefs.characters`) cannot have runs.

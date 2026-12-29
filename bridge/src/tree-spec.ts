@@ -118,7 +118,7 @@ export interface TreeRunFont {
   fontStyle?: "italic";
 }
 /** One styled run of a mixed-format text (the read's TextRun): its characters, and what differs on them. A text's runs,
- *  joined, are its text. `list` and `indent` are a paragraph's: every run with characters in one paragraph agrees. */
+ *  joined, are its text. `list`, `indent` and `paragraphIndent` are a paragraph's: every run with characters in one paragraph agrees. */
 export interface TreeRun {
   text: string;
   /** over the node's `font` (a run's family and weight default to the node's; its letterSpacing, case and decoration
@@ -130,6 +130,8 @@ export interface TreeRun {
   list?: "ordered" | "unordered";
   /** the paragraph's nesting level (a list item's, or an indented paragraph's) */
   indent?: number;
+  /** px the paragraph's first line starts in from where its lines do (every run with characters in the paragraph agrees) */
+  paragraphIndent?: number;
   /** the text style this run uses (a local style's exact name, or a style's key or id) */
   textStyle?: string;
   /** the colour variable the run's paint is bound to */
@@ -362,7 +364,7 @@ const FONT_RULES: Record<keyof FontSpec, Rule> = {
   fontStyle: (v) => (v === "italic" ? null : "must be \"italic\" (it follows `weight`, which names the italic style, e.g. \"Italic\"; it sets nothing)"),
   decorationStyle: NOT_YET, decorationColor: NOT_YET, decorationThickness: NOT_YET,
   decorationOffset: NOT_YET, decorationSkipInk: NOT_YET, openType: NOT_YET, openTypeOff: NOT_YET, paragraphSpacing: NOT_YET,
-  paragraphIndent: NOT_YET, listSpacing: NOT_YET, leadingTrim: NOT_YET, textWrap: NOT_YET, hangingList: NOT_YET,
+  paragraphIndent: refuse("give it on the paragraph's runs (`runs[].paragraphIndent`)"), listSpacing: NOT_YET, leadingTrim: NOT_YET, textWrap: NOT_YET, hangingList: NOT_YET,
   hangingPunctuation: NOT_YET,
 };
 /** A run's `font`: FONT_RULES for what a range of a text can take, the node-wide fields refused by name. */
@@ -402,7 +404,7 @@ const RUN_RULES: Record<keyof TextRun, Rule> = {
     }
     return null;
   },
-  textWrap: NOT_YET, paragraphSpacing: NOT_YET, paragraphIndent: NOT_YET,
+  textWrap: NOT_YET, paragraphSpacing: NOT_YET, paragraphIndent: nonNeg,
   // The read writes it on a styled run: what differs from the style, which the run's own font says. Accepted, sets nothing.
   textStyleOverrides: (v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the run's font, and sets nothing)"),
 };
@@ -451,7 +453,7 @@ export function placeRuns(runs: readonly TreeRun[]): PlacedRun[] {
 /** One paragraph of a text and the list it is in: its characters with the line break that ends it (a blank line is
  *  that line break alone), and the runs with characters in them. A paragraph's list and nesting are one setting in
  *  Figma, so its runs must agree on them. Nothing follows a text's last line break: no paragraph is made there. */
-export interface RunParagraph { start: number; end: number; runs: PlacedRun[]; list?: "ordered" | "unordered"; indent?: number }
+export interface RunParagraph { start: number; end: number; runs: PlacedRun[]; list?: "ordered" | "unordered"; indent?: number; paragraphIndent?: number }
 export function runParagraphs(runs: readonly TreeRun[]): RunParagraph[] {
   const placed = placeRuns(runs);
   const text = runs.map((r) => r.text).join("");
@@ -465,6 +467,7 @@ export function runParagraphs(runs: readonly TreeRun[]): RunParagraph[] {
       const first = p.runs[0];
       if (first && first.run.list !== undefined) p.list = first.run.list;
       if (first && first.run.indent !== undefined) p.indent = first.run.indent;
+      if (first && first.run.paragraphIndent !== undefined) p.paragraphIndent = first.run.paragraphIndent;
       out.push(p);
     }
     if (nl < 0) break;
@@ -914,9 +917,9 @@ export function runProblems(n: { text?: unknown; href?: unknown; list?: unknown;
     const first = p.runs[0];
     if (!first) continue;
     for (const r of p.runs.slice(1)) {
-      for (const k of ["list", "indent"] as const) {
+      for (const k of ["list", "indent", "paragraphIndent"] as const) {
         if (r.run[k] === first.run[k]) continue;
-        say("`runs[" + first.index + "]` and `runs[" + r.index + "]` are in one paragraph but differ in `" + k + "` (a paragraph is in one list, at one level); give them the same, or start a new line between them");
+        say("`runs[" + first.index + "]` and `runs[" + r.index + "]` are in one paragraph but differ in `" + k + "` (a paragraph is in one list, at one level, with one indent); give them the same, or start a new line between them");
       }
     }
   }

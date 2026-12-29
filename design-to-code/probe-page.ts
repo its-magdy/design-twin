@@ -424,6 +424,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
   const dt = window.__dt;
   dt.calm(true);
   dt.maskedText();
+  // (a style's lengths as they are drawn: under CSS zoom or a scale the computed ones are smaller than the boxes)
+  const sizes = dt.sizes(), getComputedStyle = sizes.style;
   const px = (v: string): number | null => { const n = parseFloat(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null; };
   const r2 = (n: number): number => Math.round(n * 100) / 100;
   const pageRect = (r: PageRect): Rect => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
@@ -503,7 +505,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       }
     };
     walk(el);
-    return out.filter((p) => p.n === null || /^(visible)?$/.test(getComputedStyle(p.by).getPropertyValue("visibility").trim()));
+    return out.filter((p) => p.n === null || dt.inks(p.by, getComputedStyle(p.by)));
   };
   /** what those say, as the page shows it (dt.shownText, without what does not show) */
   const wordsOf = (pieces: readonly Piece[], el: PageElement): string =>
@@ -643,6 +645,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         if (item.whole) {
           shownWords = wordsOf(all, el);
           styles.parts = all.flatMap((p) => (p.n !== null && (p.n.nodeValue || "").trim() ? [partOf(p.by, p.n.nodeValue || "")] : []));
+          if (!all.some((p) => p.by === el && p.n !== null && (p.n.nodeValue || "").trim())) styles.ownPart = partOf(el, "");
         }
         let left = Infinity, right = -Infinity, words = "";
         /** the pieces the text's left and right edges are in: whose font its side bearings are read in */
@@ -732,8 +735,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         }
         // where the first line's box starts: its characters' own height is centred in it
         let top: number | null = null;
-        // (known so only when every word is as high and on the same line: verify-probe takes the others' from the capture's walk)
-        const heights = new Set(item.whole ? pieces.flatMap((p) => (p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : [])).map((e) => { const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim(); return [get("font-size"), get("font-family"), get("line-height"), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle(e, "::first-letter").getPropertyValue("font-size")].join(); }) : []);
+        // (known so only when every word is as high, in whichever font, and on the same line: verify-probe takes the others' from the capture's walk)
+        const heights = new Set(item.whole ? pieces.flatMap((p) => (p.n !== null && (p.n.nodeValue || "").trim() ? [p.by] : [])).map((e) => { const s = getComputedStyle(e), get = (k: string): string => s.getPropertyValue(k).trim(); return [get("font-size"), Math.max(parseFloat(get("line-height")) || 0, parseFloat(cs.getPropertyValue("line-height")) || 0), e === el ? "baseline" : get("vertical-align"), e === el || get("position") === "static" ? "" : get("top") + get("bottom"), getComputedStyle(e, "::first-letter").getPropertyValue("font-size")].join(); }) : []);
         const lead = heights.size === 1 && (!item.whole || getComputedStyle(el, "::first-letter").getPropertyValue("font-size") === cs.getPropertyValue("font-size")) ? pieces.find((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "") : undefined;
         if (lead?.n) {
           const range = document.createRange(), v = lead.n.nodeValue || "", at = v.search(/\S/);
@@ -744,7 +747,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         // cut off by the element's own ellipsis: what shows ends where its content box does, or up to a letter before
         let cut = false;
         if (item.whole && cs.getPropertyValue("text-overflow").trim().endsWith("ellipsis") && cs.getPropertyValue("overflow-x").trim() !== "visible" && el.scrollWidth > el.clientWidth && cs.getPropertyValue("direction").trim() !== "rtl") {
-          const edge = rect.x + el.clientLeft + el.clientWidth - (px(cs.getPropertyValue("padding-right")) ?? 0);
+          const edge = rect.x + (el.clientLeft + el.clientWidth) * sizes.of(el) - (px(cs.getPropertyValue("padding-right")) ?? 0);
           if (right > edge + 1 && left < edge) { right = edge; cut = true; }
         }
         // room the inline elements in the text take beside their words: a text in Figma has none
@@ -772,7 +775,9 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
             // (lines measured from their first letter: the leftmost one's letter, which need not be the text's first)
             const edge = starts.filter((l) => l.x - left < 0.5).map((l) => l.ch);
             const start = edge.length ? Math.min(...[...new Set(edge)].map(from.start)) : from.start(from.chars[0] ?? "");
-            if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop) };
+            // (the spacing after the last letter is in its box, and is no ink)
+            const spaced = item.whole && !cut ? px(getComputedStyle(whole && last ? last.by : typo).getPropertyValue("letter-spacing")) ?? 0 : 0;
+            if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop - spaced) };
           }
           textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}), ...(room > 0 ? { room: r2(room) } : {}), ...(top !== null ? { y: r2(top - fr.y) } : {}),
             ...(cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) };

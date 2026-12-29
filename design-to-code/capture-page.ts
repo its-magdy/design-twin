@@ -31,13 +31,14 @@ import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlay
 import { revealPage } from "./reveal-page.ts";
 import { walkCount, type TextOf } from "./probe-runs.ts";
 import type { WalkCount } from "./types.ts";
-import { drawnControls, hideChildren, showAlone, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkStyles } from "./probe-capture.ts";
+import { drawnControls, hideChildren, showAlone, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkSpace, type WalkStyles } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
 import { STYLE_KEYS } from "./verify-shared.ts";
 import { drawnLooks, type DrawnLook } from "./capture-button.ts";
 import { arrowPng, arrowSize, readArrow, type ArrowShape } from "./capture-control.ts";
+import { fadedColor } from "./color.ts";
 import { captureSpec, checkCaptured, firstFamily, type CapBorder, type CapEl, type CapFont, type CapImage, type CapText, type Candidate, type CaptureDoc, type CaptureStats } from "./capture-spec.ts";
 import { figmaUsageOf, mapEntriesByCode, type CodeIndex } from "./code-usage.ts";
 import { isCodeConnectMap } from "./map-validate-core.ts";
@@ -432,7 +433,9 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     const groups = new Map<string | WalkFont, FontGroup>();
     for (const e of els) {
       const styles = [e.text, ...e.children].flatMap((t) => (t && "styles" in t && t.styles ? [t.styles] : []));
-      if (styles.length) groups.set(e.path, { paths: [e.path, ...styles.flatMap((s) => s.own)], words: true });
+      // (text beside a block: never the whole element's font, which the block's own words count in too)
+      const beside = e.children.flatMap((c) => (c.kind === "run" && !c.marker && !c.letter ? [c.own ?? []] : []));
+      if (styles.length || beside.length) groups.set(e.path, { paths: [e.path, ...styles.flatMap((s) => s.own), ...beside.flat()], words: true });
       for (const f of styles.flatMap((s) => s.fonts)) if (f.face) groups.set(f, { paths: f.paths, words: false });
     }
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
@@ -484,19 +487,20 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       };
     };
     /** what a text of `e` says of its styles: its characters by font, and that something of them is not kept */
-    const styled = (t: { styles?: WalkStyles; mixed?: true }, e: WalkEl, text: string): Partial<Pick<CapText, "font" | "runs" | "box" | "mixed">> => {
-      const st = t.styles;
+    const styled = (t: { styles?: WalkStyles; mixed?: true; space?: WalkSpace }, e: WalkEl, text: string): Partial<Pick<CapText, "font" | "runs" | "box" | "mixed" | "space">> => {
+      const st = t.styles, space = t.space && !(st && st.parts.map((p) => p.text).join("") !== text) ? { space: t.space } : {};
       // the page changed between the walk and the measurement
       if (st && st.parts.map((p) => p.text).join("") !== text) return { mixed: true };
-      if (!st) return t.mixed ? { mixed: true } : {};
-      const own = fontOf(e);
+      if (!st) return { ...(t.mixed ? { mixed: true as const } : {}), ...space };
+      const own = fontOf(e), stack = str(styleOf(e).fontFamily);
+      // (the face Chromium names can be the one of a first line that is most of the text)
+      if (st.fonts.some((f) => f.rule)) Object.assign(own, { weight: num(styleOf(e).fontWeight, 400), italic: /italic|oblique/.test(e.fontStyle) });
       // Signs alone (an emoji, a star) can be drawn with a font that has no bold or slanted face, which a file would be asked
       // for: beside words of the same CSS family they are in those words' font, and Figma falls back as the browser does. An
       // emoji shows no weight; another sign's is lost.
       const worded = (i: number | undefined): boolean => st.parts.some((p) => p.font === i && /[\p{L}\p{N}]/u.test(p.text));
-      const stack = str(styleOf(e).fontFamily);
       if (!worded(undefined)) {
-        const words = st.fonts.find((f, i) => f.face && f.family === stack && worded(i)), drawn = words && ownDrawn.get(words);
+        const words = st.fonts.find((f, i) => f.face && !f.rule && f.family === stack && worded(i)), drawn = words && ownDrawn.get(words);
         // (its own weight and slant: with nothing but an emoji to read them from, the font read is the styled words')
         Object.assign(own, { weight: num(styleOf(e).fontWeight, 400), italic: /italic|oblique/.test(e.fontStyle), ...(drawn ? { family: drawn.family } : {}) });
       }
@@ -509,11 +513,11 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         return true;
       };
       const fonts = st.fonts.map((f, i): CapFont => ({
-        ...own, ...(f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
-        size: f.size, lineHeight: f.lineHeight, letterSpacing: f.letterSpacing, color: f.color, textTransform: f.transform, textDecoration: f.decoration,
+        ...own, ...(f.rule && f.face && f.family === stack ? { weight: f.weight, italic: /italic|oblique/.test(f.style) } : f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
+        size: f.size, lineHeight: f.lineHeight, letterSpacing: f.letterSpacing, wordSpacing: f.wordSpacing ?? 0, color: fadedColor(f.color, f.opacity), textTransform: f.transform, textDecoration: f.decoration,
       }));
       const runs = st.parts.map((p) => { const font = p.font === undefined ? undefined : fonts[p.font]; return { text: p.text, ...(font ? { font } : {}) }; });
-      return { font: own, runs, ...(st.box ? { box: st.box } : {}), ...(t.mixed || flat ? { mixed: true as const } : {}) };
+      return { font: own, runs, ...space, ...(st.box ? { box: st.box } : {}), ...(t.mixed || flat ? { mixed: true as const } : {}) };
     };
     // the arrows the browser draws on selects: one is read for each kind of select (its size, border, zoom…), in any colour
     const arrows = new Map<string, ArrowShape>(), missed = new Map<string, number>();
@@ -543,7 +547,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       return { widths, color, from, align: align === "outside" || align === "center" ? align : "inside" };
     };
     const runText = (r: WalkRun, parent: WalkEl): CapText => {
-      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.spread ? { spread: true } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.over ? { over: true } : {}), ...(r.hyphen ? { hyphen: true } : {}), ...(r.letter ? { letter: r.letter } : {}), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
+      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), ...(r.fit ? { fit: r.fit } : {}), ...(r.paints ? { paints: r.paints } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.spread ? { spread: true } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.over ? { over: true } : {}), ...(r.hyphen ? { hyphen: true } : {}), ...(r.letter ? { letter: r.letter } : {}), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
       const m = r.marker;
       const item = m ? parent.children.find((c): c is WalkEl => c.kind === "el" && c.path === m.of) : undefined;
       if (!m || !item) return t;
@@ -600,7 +604,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (e.text) {
         // the walk's drawn characters when part of the content is not drawn (the measured text counts it), else the measured text
         const text = e.text.drawn ?? str(s.text);
-        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), of: { path: e.path } };
+        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), ...(e.text.fit ? { fit: e.text.fit } : {}), ...(e.text.paints ? { paints: e.text.paints } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), of: { path: e.path } };
         if (!el.text.text) el.text = null;
       }
       const words = wordsOf.get(e.path);

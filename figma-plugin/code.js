@@ -2413,7 +2413,7 @@
     openType: NOT_YET,
     openTypeOff: NOT_YET,
     paragraphSpacing: NOT_YET,
-    paragraphIndent: NOT_YET,
+    paragraphIndent: refuse("give it on the paragraph's runs (`runs[].paragraphIndent`)"),
     listSpacing: NOT_YET,
     leadingTrim: NOT_YET,
     textWrap: NOT_YET,
@@ -2463,7 +2463,7 @@
     },
     textWrap: NOT_YET,
     paragraphSpacing: NOT_YET,
-    paragraphIndent: NOT_YET,
+    paragraphIndent: nonNeg,
     // The read writes it on a styled run: what differs from the style, which the run's own font says. Accepted, sets nothing.
     textStyleOverrides: (v) => Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "must be a list of strings (it follows the run's font, and sets nothing)"
   };
@@ -2519,6 +2519,7 @@
         const first2 = p.runs[0];
         if (first2 && first2.run.list !== void 0) p.list = first2.run.list;
         if (first2 && first2.run.indent !== void 0) p.indent = first2.run.indent;
+        if (first2 && first2.run.paragraphIndent !== void 0) p.paragraphIndent = first2.run.paragraphIndent;
         out.push(p);
       }
       if (nl < 0) break;
@@ -3026,9 +3027,9 @@
       const first2 = p.runs[0];
       if (!first2) continue;
       for (const r of p.runs.slice(1)) {
-        for (const k of ["list", "indent"]) {
+        for (const k of ["list", "indent", "paragraphIndent"]) {
           if (r.run[k] === first2.run[k]) continue;
-          say2("`runs[" + first2.index + "]` and `runs[" + r.index + "]` are in one paragraph but differ in `" + k + "` (a paragraph is in one list, at one level); give them the same, or start a new line between them");
+          say2("`runs[" + first2.index + "]` and `runs[" + r.index + "]` are in one paragraph but differ in `" + k + "` (a paragraph is in one list, at one level, with one indent); give them the same, or start a new line between them");
         }
       }
     }
@@ -8873,6 +8874,7 @@
       if (t.hyperlink !== null) t.hyperlink = null;
       t.setRangeListOptions(0, len, { type: "NONE" });
       t.setRangeIndentation(0, len, 0);
+      t.setRangeParagraphIndent(0, len, 0);
     }
     for (const { run: run2, start, end: end2 } of placed3) {
       if (run2.textStyle === void 0) continue;
@@ -8936,6 +8938,7 @@
     for (const p of runParagraphs(runs)) {
       if (p.list !== void 0) t.setRangeListOptions(p.start, p.end, { type: p.list === "ordered" ? "ORDERED" : "UNORDERED" });
       if (p.indent !== void 0) t.setRangeIndentation(p.start, p.end, p.indent);
+      if (p.paragraphIndent !== void 0) t.setRangeParagraphIndent(p.start, p.end - (p.end > p.start + 1 && t.characters[p.end - 1] === "\n" ? 1 : 0), p.paragraphIndent);
     }
   }
 
@@ -13839,10 +13842,14 @@
   var near3 = (a, b) => Math.abs(a - b) < NUMBER_TOLERANCE;
   var sameFont = (a, b) => a.family === b.family && a.style === b.style && near3(a.size, b.size) && (a.lineHeight === null ? b.lineHeight === null : b.lineHeight !== null && near3(a.lineHeight, b.lineHeight)) && near3(a.letterSpacing, b.letterSpacing) && a.textCase === b.textCase && a.decoration === b.decoration;
   var RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"];
-  function runsFit(runs, font) {
+  var SPACED = (r, font) => r.textStyle === void 0 && r.font !== void 0 && (r.font.letterSpacing !== void 0 || r.font.lineHeight !== void 0) && Object.entries(r.font).every(([k, v]) => k === "letterSpacing" || k === "lineHeight" || k === "case" && v === font.case || k === "decoration" && v === (font.decoration || "none"));
+  function runsFit(runs, font, spaced = false) {
     const base2 = textFont({ ...font });
+    if (runs.some((r) => r.paragraphIndent)) return false;
+    if (spaced && !runs.some((r) => r.text.trim() !== "" && !SPACED(r, font))) return false;
     return runs.every((r) => {
       if (!r.font || r.textStyle !== void 0) return true;
+      if (spaced && SPACED(r, font)) return true;
       const own4 = { ...font, ...r.font };
       if (r.font.letterSpacing === void 0) delete own4.letterSpacing;
       if (r.font.case === void 0) delete own4.case;
@@ -13947,7 +13954,16 @@
           if (want) {
             const hits = table.textStyles.filter((s) => sameFont(s, want));
             const one = hits[0];
-            if (one && n.runs && !runsFit(n.runs, font || {})) {
+            if (hits.length === 1 && one && n.runs && !runsFit(n.runs, font || {}) && runsFit(n.runs, font || {}, true)) {
+              for (const r of n.runs) if (!SPACED(r, font || {}) && r.textStyle === void 0) {
+                r.textStyle = one.ref;
+                if (r.font) {
+                  for (const k of RUN_FIELDS) delete r.font[k];
+                  if (!Object.keys(r.font).length) delete r.font;
+                }
+              }
+              outcome.bound++;
+            } else if (one && n.runs && !runsFit(n.runs, font || {})) {
             } else if (hits.length === 1 && one) {
               for (const r of n.runs || []) if (r.font && r.textStyle === void 0) for (const k of RUN_FIELDS) delete r.font[k];
               n.styles = { text: one.ref };

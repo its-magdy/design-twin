@@ -454,6 +454,8 @@ export function shapeNode(spec: VerifySpec, match: Match, raw: MeasureResult, ke
   if (isSharedEdges(edges)) styles.sharedEdges = edges;
   const parts = raw.styles.parts;
   if (isTextParts(parts)) styles.parts = parts;
+  const mine = [raw.styles.ownPart];
+  if (isTextParts(mine) && mine[0]) styles.ownPart = mine[0];
   if (typeof raw.styles.layersOver === "boolean") styles.layersOver = raw.styles.layersOver;
   return {
     nodeId: spec.nodeId,
