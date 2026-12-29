@@ -9585,12 +9585,12 @@ var EMOJI = String.raw`[0-9#*]\ufe0f?\u20e3|\p{Emoji_Presentation}(?!\ufe0e)|\p{
 var ONLY_EMOJI = new RegExp(String.raw`(${EMOJI}|\u200d\p{Extended_Pictographic}|[\p{Emoji_Modifier}\p{M}\u200d\u{e0020}-\u{e007f}\s])+`, "gu");
 var AN_EMOJI = new RegExp(EMOJI, "u");
 var colourless = (t) => t.replace(ONLY_EMOJI, "") === "";
-var TEXT_STYLE = /\p{Extended_Pictographic}\ufe0e/u;
-var unsure = (t) => TEXT_STYLE.test(t) && t.replace(/(\p{Extended_Pictographic}\ufe0e|[\p{M}\u200d\s])+/gu, "") === "";
+var TEXT_STYLE = /\p{Emoji_Presentation}\ufe0e/u;
+var unsure = (t) => TEXT_STYLE.test(t) && t.replace(/(\p{Emoji_Presentation}\ufe0e|[\p{M}\u200d\s])+/gu, "") === "";
 function textStyleSigns(cx, n, texts) {
   const [first] = texts;
   if (first === void 0 || cx.unverifiable.some((u) => u.nodeId === n.spec.nodeId && u.field === "color (text-style sign)")) return;
-  cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "color (text-style sign)", expected: n.spec.color ?? null, why: `${texts.slice(0, 3).map((t) => `'${t.slice(0, 40)}'`).join(", ")}${texts.length > 3 ? ` and ${texts.length - 3} more` : ""} ${texts.length > 1 ? "have" : "has"} a sign with the text-style selector (U+FE0E), which a browser draws in the text's colour, as faint as that is. Whether Figma draws it so, or as an emoji in its own colours and as strong whatever the alpha of its colour, is not known \u2014 the sign's colour is not compared, and how faint it is has a row only where it is right for neither; check it by eye` });
+  cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "color (text-style sign)", expected: n.spec.color ?? null, why: `${texts.slice(0, 3).map((t) => `'${t.slice(0, 40)}'`).join(", ")}${texts.length > 3 ? ` and ${texts.length - 3} more` : ""} ${texts.length > 1 ? "have" : "has"} a sign that is an emoji by itself, with the text-style selector (U+FE0E) after it, which a browser draws in the text's colour, as faint as that is. Whether Figma draws it so, or as an emoji in its own colours and as strong whatever the alpha of its colour, is not known \u2014 the sign's colour is not compared, and how faint it is has a row only where it is right for neither; check it by eye` });
 }
 var coloured = (l) => typeof l.want.color === "string" && l.have.color !== null && !l.have.hidden && !colourless(l.text) && !unsure(l.text);
 var asFaint = (l, wantO, haveO) => {

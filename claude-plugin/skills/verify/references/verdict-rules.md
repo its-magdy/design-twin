@@ -244,10 +244,11 @@ its alignment:
   has an `opacity of …` row, and one in a colour without alpha is right. An opacity on the layer, or on one around it, fades it in both and is compared. An emoji in
   one part with letters is `unverifiable` (`opacity (emoji)`) where the page fades it with them; the letters are compared. A keycap and a flag count as emoji
   (measured in Figma for one emoji only, and assumed for these). A star, an arrow or a heart without a selector is a sign: it has the text's colour and alpha.
-- A sign that can be an emoji, with the text-style selector U+FE0E after it, is drawn as a sign by a browser: in the text's colour, as faint as that is. How Figma
-  draws it is not measured. So it is `unverifiable` as `color (text-style sign)`: its colour is not compared, and it is right as faint as a sign of the design's
-  colour would be and as strong as an emoji would be. As faint as neither has an `opacity of …` row. In a text of one style without anything see-through it
-  is compared with the letters around it, and listed only where the page gives it a colour of its own.
+- A sign that is an emoji by itself (a bolt, U+26A1), with the text-style selector U+FE0E after it, is drawn as a sign by a browser: in the text's colour, as faint
+  as that is. How Figma draws it is not measured. So it is `unverifiable` as `color (text-style sign)`: its colour is not compared, and it is right as faint as a sign
+  of the design's colour would be and as strong as an emoji would be. As faint as neither has an `opacity of …` row. In a text of one style without anything
+  see-through it is compared with the letters around it, and listed only where the page gives it a colour of its own. A sign that is a plain one by itself (a heart,
+  a tick, a play sign) is one with that selector too: it has the text's colour and alpha, and a `color` row where the page gives it another (assumed of Figma, not measured).
   Not told: what a box around the text's own element cuts off, what lies over it. A text with its own truncation in the design (an ellipsis, a number of
   lines) may be cut off anywhere. One that runs past the edge of a frame that clips its content may be cut off where that frame does it: words the
   design shows still have the row. Where the text is in that frame is not always known (a grid, a wrapping list): one larger than the frame may then be cut off anywhere.
