@@ -1868,8 +1868,12 @@ function textStyleSigns(cx: CompareCtx, n: NodeCtx, texts: readonly string[]): v
 /** A sign that is an emoji only with the emoji selector or where no other font has it: a heart, a tick, a play sign, with either selector or none (not a
  *  digit, `#` or `*`, the plain text of a keycap). Figma draws it from the DESIGN'S FONT where that has the glyph, in the paint's colour and as faint as its alpha,
  *  and else as an emoji, which the paint's alpha does not fade: a heart is the one in one font and the other in another, whatever the selector (measured in
- *  Figma 2026-12). The export names the text's font and never the one that drew a glyph, so which it is cannot be known. */
-const FONT_SIGN = String.raw`(?![0-9#*]|\p{Emoji_Presentation})\p{Emoji}`, A_FONT_SIGN = new RegExp(FONT_SIGN, "u"), ONLY_FONT_SIGNS = new RegExp(String.raw`(${FONT_SIGN}|[\p{M}\s])+`, "gu");
+ *  Figma 2026-12). The export names the text's font and never the one that drew a glyph, so which it is cannot be known. The set is every character
+ *  with an emoji form that is not an emoji by itself (204: hearts, ticks, play signs, card suits, arrows such as U+2194 to U+2199, U+203C, U+2139, the small
+ *  squares U+25AA and U+25AB), of which a heart, a tick and a play sign were measured. NOT the three of them that are in the Windows-1252 set, which every
+ *  Latin text font is made to hold: a copyright, a registered and a trade mark sign (U+00A9, U+00AE, U+2122) are drawn by the design's font, so they are
+ *  letters here, with either selector too. */
+const FONT_SIGN = String.raw`(?![0-9#*\u00a9\u00ae\u2122]|\p{Emoji_Presentation})\p{Emoji}`, A_FONT_SIGN = new RegExp(FONT_SIGN, "u"), ONLY_FONT_SIGNS = new RegExp(String.raw`(${FONT_SIGN}|[\p{M}\s])+`, "gu");
 /** such a sign in a see-through paint, where the two drawings differ (not one that is a piece of an emoji) */
 const signInAlpha = (l: Letters): boolean => typeof l.want.color === "string" && !near(alphaOf(l.want.color), 1) && A_FONT_SIGN.test(l.text.replace(EACH_EMOJI, ""));
 /** …in letters of its own, with no letter or other sign among them: right as faint as its paint, and right not faded by that at all. (Among letters it is

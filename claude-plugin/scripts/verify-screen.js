@@ -9592,7 +9592,7 @@ function textStyleSigns(cx, n, texts) {
   if (first === void 0 || cx.unverifiable.some((u) => u.nodeId === n.spec.nodeId && u.field === "color (text-style sign)")) return;
   cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "color (text-style sign)", expected: n.spec.color ?? null, why: `${texts.slice(0, 3).map((t) => `'${t.slice(0, 40)}'`).join(", ")}${texts.length > 3 ? ` and ${texts.length - 3} more` : ""} ${texts.length > 1 ? "have" : "has"} a sign that is an emoji by itself, with the text-style selector (U+FE0E) after it. Figma draws it as an emoji all the same, in its own colours and as strong whatever the alpha of its colour, and it is judged so: by how faint it is, not by its colour. A browser may draw it as a plain sign in the text's colour \u2014 check by eye that the page draws the emoji (without the selector a browser does)` });
 }
-var FONT_SIGN = String.raw`(?![0-9#*]|\p{Emoji_Presentation})\p{Emoji}`;
+var FONT_SIGN = String.raw`(?![0-9#*\u00a9\u00ae\u2122]|\p{Emoji_Presentation})\p{Emoji}`;
 var A_FONT_SIGN = new RegExp(FONT_SIGN, "u");
 var ONLY_FONT_SIGNS = new RegExp(String.raw`(${FONT_SIGN}|[\p{M}\s])+`, "gu");
 var signInAlpha = (l) => typeof l.want.color === "string" && !near(alphaOf2(l.want.color), 1) && A_FONT_SIGN.test(l.text.replace(EACH_EMOJI, ""));

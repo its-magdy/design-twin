@@ -205,10 +205,13 @@ list of merged PRs.
     export, and faded only by the opacity of a layer. A page that copies that colour fades it, and has a row. That holds for a
     character that is an emoji by itself (a bolt, a flag), also with the text-style selector (U+FE0E) after it, which is listed
     to check by eye too, as a browser may draw that one as a plain sign. A keycap is plain text, with the emoji selector and
-    without, and is compared like a letter. A heart, a tick or a play sign, with either selector or none, is drawn by the design's
+    without, and is compared like a letter. A sign with an emoji form that is not an emoji by itself (a heart, a heavy tick, a play
+    sign, and also a card suit, an arrow such as `↗`, `‼`, `ℹ`: about 200 characters, of which the first three were measured in
+    Figma), with either selector or none, is drawn by the design's
     font where that has it and else as an emoji, which the export does not tell: in a see-through colour it is right as faint as
     that colour and not faded by it, and is listed to check by eye (`opacity (sign or emoji)`); its hue, any other alpha, an
-    opacity, and the letters beside it are compared, and in a colour without alpha it is compared like a letter.
+    opacity, and the letters beside it are compared, and in a colour without alpha it is compared like a letter. `©`, `®` and `™`
+    are in every text font and are always compared like letters.
   - A text that hugs its words, where Figma's box is a pixel wider than they need (#551), and any text with a letter spacing
     of more than about a pixel, which a browser adds after the last letter too. That also moved a centred or right-aligned text (`x`).
   - A text whose colour is set with `-webkit-text-fill-color`, or as a one-colour background cut to the letters.

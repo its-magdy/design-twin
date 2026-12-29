@@ -247,13 +247,17 @@ its alignment:
   Signs joined into one emoji (U+200D) count as one too, which was not measured.
 - A keycap (`1` or `#` + U+20E3, with U+FE0F between them or without) is plain text in Figma, in the text's colour and as faint as its alpha (measured), and is compared
   like a letter. A browser with an emoji font draws the one with U+FE0F as an emoji, wider than Figma draws it, which can have a `width` row.
-- A sign that is an emoji only with the emoji selector or where no font has it (a heart, a tick, a play sign; with U+FE0E, with U+FE0F or with neither): Figma draws
-  it from the design's font if that font has it, in the text's colour and as faint as its alpha, and else as an emoji, which that alpha does not fade. The same heart
+- A sign that is an emoji only with the emoji selector or where no font has it (with U+FE0E, with U+FE0F or with neither). That is every character with an emoji
+  form that is not an emoji by itself, about 200 of them: a heart (U+2764), a heavy tick (U+2714), a play sign (U+25B6), and also the card suits, the arrows
+  U+2194 to U+2199, `‼` (U+203C), `ℹ` (U+2139), the small squares U+25AA and U+25AB. Only the heart, the tick and the play sign were measured in Figma; the others
+  are taken to be drawn the same way. Not among them: `©`, `®` and `™`, which every text font holds, so they are compared like letters. Figma draws such a sign
+  from the design's font if that font has it, in the text's colour and as faint as its alpha, and else as an emoji, which that alpha does not fade. The same heart
   is the one in one font and the other in another (measured), and the export names the text's font, never the one that drew a sign. So where its colour in the design is
   see-through, such a sign by itself (a part or a text of its own) is right on the page as faint as that colour and also not faded by it, and is `unverifiable` as
   `opacity (sign or emoji)`: look at it. Everything else is compared: another hue, an alpha that is neither of the two, an opacity on the layer or around it. In one
   part with letters it is compared as they are, by the design's colour, and listed; a page that draws those letters without the alpha has its `color` row. In a colour
-  without alpha nothing is unknown: it is compared like a letter. A star or an arrow that no emoji font has is a plain sign always.
+  without alpha nothing is unknown: it is compared like a letter. A star (U+2605), a light tick (U+2713) or an arrow (U+2192) that no emoji font has is a plain sign
+  always. Not measured, and compared like a letter: such a sign with a skin tone after it.
 - A sign that is an emoji by itself (a bolt, U+26A1), with the text-style selector U+FE0E after it, is an emoji in Figma all the same (measured) and is judged as one:
   with a see-through colour on the page it has an `opacity of …` row. A browser may draw it as a plain sign in the text's colour, which Figma does not: it is
   `unverifiable` as `color (text-style sign)`, its colour is not compared, and it is to look at. In a text of one style without anything see-through it is listed
