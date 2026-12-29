@@ -540,7 +540,7 @@ var besideSystemCut = (family, drawn) => {
 };
 function glyphsOfOthers(text) {
   let n = 0;
-  for (const { segment: s } of new Intl.Segmenter().segment(text)) if (s.trim() !== "" && !/^[\x21-\x7e]$/.test(s)) n += /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s) ? 1 : Array.from(s).length * (/[\p{L}\p{M}]/u.test(s) ? 2 : 1);
+  for (const { segment: s } of new Intl.Segmenter().segment(text)) if (!/^(?:[\t\n\f\r ]+|[\x21-\x7e])$/.test(s)) n += /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s) ? 1 : Array.from(s).length * (/[\p{L}\p{M}]/u.test(s) ? 2 : 1);
   return n;
 }
 function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal", whole = false) {
@@ -560,7 +560,7 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
   if (others.length < fonts.length) return null;
   const cut = (d) => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName));
-  const system = others.some(cut) && (whole || others.reduce((s, d) => s + (cut(d) ? 0 : d.glyphCount), 0) <= glyphsOfOthers(text));
+  const system = others.some(cut) && (whole || !others.some((d) => d.isCustomFont && !cut(d)) && others.reduce((s, d) => s + (cut(d) ? 0 : d.glyphCount), 0) <= glyphsOfOthers(text));
   const missing = { family: by, why: "missing", ...system ? { fine: "system" } : {} };
   if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };

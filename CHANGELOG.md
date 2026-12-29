@@ -222,7 +222,7 @@ list of merged PRs.
   the machine's font hinting do, and where Figma's box may be the pixel too wide and the export does not say how wide the letters are.
   A page with a text that is not drawn with the design's font (the page does not load it and the machine has not got it, or it was still loading) does not pass: the
   verdict is `incomplete` and names the font. A text of only signs the font does not hold, and SF Pro drawn with macOS's own cut of it, do not count
-  (the cut has to draw the letters: a web font that draws them, with one arrow from the cut, counts).
+  (the cut has to draw the letters: a web font of the page that draws any of the text beside the cut counts).
   A font whose name only begins like the designed one counts: `Kelp Mono` drawn with `Kelp` passed before, where the text wraps in a box of its own. A name that
   differs by a weight, a slant or "Variable" is still the same family. Each piece of a text in several is judged by the fonts of its own letters.
 

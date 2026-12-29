@@ -208,11 +208,12 @@ export const besideSystemCut = (family: string, drawn: readonly PlatformFont[]):
   return fonts.some((d) => cuts.includes(plain(d.familyName))) && fonts.some((d) => !cuts.includes(plain(d.familyName)));
 };
 /** How many glyphs of a text another font than the one for its letters can draw: none of a plain ASCII character, which every font for text holds, and none
- *  of a space, which the text's own font draws; one of an emoji, a flag or a keycap, and of any other sign; two for each letter or mark that is not ASCII
- *  (another script, whose letters can take a glyph more than they are: Arabic, measured in Chromium 160). */
+ *  of an ASCII space, which the text's own font draws; one of an emoji, a flag or a keycap, and of any other sign or space (the ideographic one is drawn with
+ *  a font for its script); two for each letter or mark that is not ASCII (another script, whose letters can take a glyph more than they are: Arabic, measured
+ *  in Chromium 160). */
 function glyphsOfOthers(text: string): number {
   let n = 0;
-  for (const { segment: s } of new Intl.Segmenter().segment(text)) if (s.trim() !== "" && !/^[\x21-\x7e]$/.test(s)) n += /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s) ? 1 : Array.from(s).length * (/[\p{L}\p{M}]/u.test(s) ? 2 : 1);
+  for (const { segment: s } of new Intl.Segmenter().segment(text)) if (!/^(?:[\t\n\f\r ]+|[\x21-\x7e])$/.test(s)) n += /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s) ? 1 : Array.from(s).length * (/[\p{L}\p{M}]/u.test(s) ? 2 : 1);
   return n;
 }
 /** Is a text whose CSS names `family` first drawn with another font, and why? null: it is drawn with it, or nothing says it is
@@ -234,10 +235,12 @@ export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], dra
   // characters only a face that did not load is for: they are drawn with something else, whatever draws the rest
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
   if (others.length < fonts.length) return null;
-  // The system's own cut of it, where that draws the text: another font beside it draws no more than the characters a font may lack (an arrow, an emoji, another
-  // script). A web font or a serif that draws the letters, with one arrow from the system's cut, is not it. (`whole`: nobody can say which font drew which piece.)
+  // The system's own cut of it, where that draws the text: a font of the machine beside it draws no more than the characters a font may lack (an arrow, an emoji,
+  // another script). A serif that draws the letters, with one arrow from the system's cut, is not it. Nor is the cut beside a web font of the page that draws
+  // some of these characters: which of the two drew the letters is not known (five stars from the cut, and the digits after them from the web font).
+  // (`whole`: nobody can say which font drew which piece.)
   const cut = (d: PlatformFont): boolean => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName));
-  const system = others.some(cut) && (whole || others.reduce((s, d) => s + (cut(d) ? 0 : d.glyphCount), 0) <= glyphsOfOthers(text));
+  const system = others.some(cut) && (whole || (!others.some((d) => d.isCustomFont && !cut(d)) && others.reduce((s, d) => s + (cut(d) ? 0 : d.glyphCount), 0) <= glyphsOfOthers(text)));
   const missing: FontDrawn = { family: by, why: "missing", ...(system ? { fine: "system" as const } : {}) };
   if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   // no web font drew any of it: the face of this weight or style failed although another loaded

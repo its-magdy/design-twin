@@ -1035,7 +1035,11 @@ const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
     ["…all but more emoji than letters", mix("A \u{1F389}\u{1F389}\u{1F389}", false, at("Apple Color Emoji", false, 3), at(".SF NS", false, 2)), "missing system: Apple Color Emoji, .SF NS"],
     ["…all but a keycap and a flag", mix("go 1\ufe0f\u20e3 \u{1F1EA}\u{1F1EC}", false, at(".SF NS", false, 4), at("Apple Color Emoji", false, 2)), "missing system: .SF NS, Apple Color Emoji"],
     ["…all but the words of another script", mix("\u0645\u0631\u062d\u0628\u0627 \u0628\u0643 ok go", false, at(".SF Arabic", false, 9), at(".SF NS", false, 7)), "missing system: .SF Arabic, .SF NS"],
-    ["…all but a sign, which a web font of the page has", mix("ok \u2726", true, at(".SF NS", false, 3), at("Signs", true, 1)), "missing system: .SF NS, Signs"]] as const)
+    ["…all but an ideographic space", mix("Save \u3000", false, at(".SF NS", false, 5), at("PingFang SC", false, 1)), "missing system: .SF NS, PingFang SC"],
+    // (beside a web font of the page nobody can say which of the two drew the letters: the cut draws the stars here, and the web font the digits after them)
+    ["five stars from the system's cut, the digits from a web font", mix("\u2606\u2606\u2606\u2606\u2606 3.0", true, at(".SF NS", false, 5), at("Moss", true, 4)), "missing: .SF NS, Moss"],
+    ["…all but a sign, which a web font of the page draws: not told from that", mix("ok \u2726", true, at(".SF NS", false, 3), at("Signs", true, 1)), "missing: .SF NS, Signs"],
+    ["a web font that is the cut itself, by its name", mix("ok", true, at("SF Pro", true, 2)), "missing system: SF Pro"]] as const)
     t(`[font] the system's own cut beside another font, ${what}: ${want} (got ${got})`, () => got === want);
   t("[font] …where the fonts are those of all an element's pieces and a web font draws another piece: no fault; another font in its place is still one", () => fontNotDrawn("SF Pro Text", [face("loaded", "Moss")], [at("Moss", true), at(".SF NS")], "A", null, "normal", true)?.fine === "system"
     && ((d) => d?.why === "missing" && d.fine === undefined)(fontNotDrawn("SF Pro Text", [face("loaded", "Moss")], [at("Moss", true), at(".SF NS")], "A"))
