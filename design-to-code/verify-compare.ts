@@ -1815,8 +1815,8 @@ function compareStyled(cx: CompareCtx, n: NodeCtx): void {
   const styled: string[] = [];
   for (const p of parts) {
     const colour = normColor(p.color), signs = !/[\p{L}\p{N}]/u.test(p.text);
-    // (an emoji has its own colours, and a sign is drawn with whichever font has it; an emoji in text style is listed, as nobody knows how Figma draws it)
-    if (typeof spec.color === "string" && !spec.runs && colour !== null && colour !== spec.color && colour !== own && !(colour === "transparent" && got.unseen) && !colourless(p.text)) { if (unsure(p.text)) styled.push(p.text); else row("color", p, oneStepColour(spec.color, colour) ? "low" : "high", spec.color, colour); }
+    // (an emoji has its own colours, and a sign is drawn with whichever font has it; an emoji in text style is listed: a browser draws that one as a sign)
+    if (typeof spec.color === "string" && !spec.runs && colour !== null && colour !== spec.color && colour !== own && !(colour === "transparent" && got.unseen)) { if (!colourless(p.text)) row("color", p, oneStepColour(spec.color, colour) ? "low" : "high", spec.color, colour); else if (TEXT_STYLE.test(p.text)) styled.push(p.text); }
     if (spec.fontSize !== undefined && !spec.sizes && Math.abs(p.size - spec.fontSize) > TOLERANCE.fontSize && !(num(size) && Math.abs(p.size - size) <= TOLERANCE.fontSize)) row("font-size", p, "medium", spec.fontSize, p.size);
     if (num(spec.fontWeight) && !signs && p.weight !== spec.fontWeight && p.weight !== weight) row("font-weight", p, "medium", spec.fontWeight, p.weight);
   }
@@ -1847,33 +1847,53 @@ interface Looks { letters: Letters[]; /** the text has letters or digits, not si
   /** whose line height is not right (linesWrong) */ linesWrong?: ReadonlyMap<Letters, LineOff | null> }
 const alphaOf = (c: string | null | undefined): number => (c === "transparent" ? 0 : parseHex(c ?? null)?.a ?? 1);
 const sameHue = (a: string, b: string): boolean => a.slice(0, 7) === b.slice(0, 7);
-/** an emoji, as far as its first characters say: one that is drawn so by itself (not where the text-style selector U+FE0E follows it), a sign with the
- *  emoji selector, a keycap with it (without it, `#` or a digit in a key is plain text in a browser, in the text's colour: a sign or a letter) */
-const EMOJI = String.raw`[0-9#*]\ufe0f\u20e3|\p{Emoji_Presentation}(?!\ufe0e)|\p{Extended_Pictographic}\ufe0f`;
+/** An emoji, as far as its characters say: one that is drawn so by itself (a bolt, a flag, a party popper), with either selector after it or none, and a
+ *  sign with the emoji selector that another is joined to (by U+200D, which the letters of a part of the text are without: so, one that another follows
+ *  at once). Figma draws the first in their own colours whatever the design's font, and as strong whatever the alpha of the paint (measured in Figma 2026-12,
+ *  in two fonts). NOT a keycap, with the emoji selector or without: Figma draws its digit or `#` as plain text in the paint's colour, as faint as its
+ *  alpha. And not a sign that is an emoji only where a font has no glyph for it (FONT_SIGN). */
+const EMOJI = String.raw`\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f(?=\u200d|\p{Extended_Pictographic})`;
 /** only emoji, which have colours of their own (a star or a heart that is a plain sign has the text's): with what joins them, and the tags of a flag of a region */
-const ONLY_EMOJI = new RegExp(String.raw`(${EMOJI}|\u200d\p{Extended_Pictographic}|[\p{Emoji_Modifier}\p{M}\u200d\u{e0020}-\u{e007f}\s])+`, "gu"), AN_EMOJI = new RegExp(EMOJI, "u");
+const ONLY_EMOJI = new RegExp(String.raw`(${EMOJI}|\u200d\p{Extended_Pictographic}|[\p{Emoji_Modifier}\p{M}\u200d\u{e0020}-\u{e007f}\s])+`, "gu"), AN_EMOJI = new RegExp(EMOJI, "u"), EACH_EMOJI = new RegExp(String.raw`(${EMOJI})(\u200d\p{Extended_Pictographic})*`, "gu");
 const colourless = (t: string): boolean => t.replace(ONLY_EMOJI, "") === "";
-/** A sign that is an emoji by itself (U+26A1), with the text-style selector U+FE0E after it: a browser draws it as a sign, in the text's colour and as faint
- *  as that. How Figma draws it (so, or as an emoji in its own colours, as strong whatever the alpha of its paint) is NOT measured: neither rule is used on it.
- *  A sign that is a plain one by itself (a heart, a tick, a play sign) is that with the selector too, in the text's colour, and is judged as one. */
+/** A sign that is an emoji by itself (U+26A1), with the text-style selector U+FE0E after it: Figma draws it as an emoji all the same, in its own colours and as
+ *  strong whatever the alpha of its paint (measured), so it is judged as one. A browser may draw it as a sign in the text's colour, which is said. */
 const TEXT_STYLE = /\p{Emoji_Presentation}\ufe0e/u;
-/** only such signs */
-const unsure = (t: string): boolean => TEXT_STYLE.test(t) && t.replace(/(\p{Emoji_Presentation}\ufe0e|[\p{M}\u200d\s])+/gu, "") === "";
-/** …listed as not judged: once for a text */
+/** …listed to look at: once for a text */
 function textStyleSigns(cx: CompareCtx, n: NodeCtx, texts: readonly string[]): void {
   const [first] = texts;
   if (first === undefined || cx.unverifiable.some((u) => u.nodeId === n.spec.nodeId && u.field === "color (text-style sign)")) return;
-  cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "color (text-style sign)", expected: n.spec.color ?? null, why: `${texts.slice(0, 3).map((t) => `'${t.slice(0, 40)}'`).join(", ")}${texts.length > 3 ? ` and ${texts.length - 3} more` : ""} ${texts.length > 1 ? "have" : "has"} a sign that is an emoji by itself, with the text-style selector (U+FE0E) after it, which a browser draws in the text's colour, as faint as that is. Whether Figma draws it so, or as an emoji in its own colours and as strong whatever the alpha of its colour, is not known \u2014 the sign's colour is not compared, and how faint it is has a row only where it is right for neither; check it by eye` });
+  cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "color (text-style sign)", expected: n.spec.color ?? null, why: `${texts.slice(0, 3).map((t) => `'${t.slice(0, 40)}'`).join(", ")}${texts.length > 3 ? ` and ${texts.length - 3} more` : ""} ${texts.length > 1 ? "have" : "has"} a sign that is an emoji by itself, with the text-style selector (U+FE0E) after it. Figma draws it as an emoji all the same, in its own colours and as strong whatever the alpha of its colour, and it is judged so: by how faint it is, not by its colour. A browser may draw it as a plain sign in the text's colour \u2014 check by eye that the page draws the emoji (without the selector a browser does)` });
+}
+/** A sign that is an emoji only with the emoji selector or where no other font has it: a heart, a tick, a play sign, with either selector or none (not a
+ *  digit, `#` or `*`, the plain text of a keycap). Figma draws it from the DESIGN'S FONT where that has the glyph, in the paint's colour and as faint as its alpha,
+ *  and else as an emoji, which the paint's alpha does not fade: a heart is the one in one font and the other in another, whatever the selector (measured in
+ *  Figma 2026-12). The export names the text's font and never the one that drew a glyph, so which it is cannot be known. */
+const FONT_SIGN = String.raw`(?![0-9#*]|\p{Emoji_Presentation})\p{Emoji}`, A_FONT_SIGN = new RegExp(FONT_SIGN, "u"), ONLY_FONT_SIGNS = new RegExp(String.raw`(${FONT_SIGN}|[\p{M}\s])+`, "gu");
+/** such a sign in a see-through paint, where the two drawings differ (not one that is a piece of an emoji) */
+const signInAlpha = (l: Letters): boolean => typeof l.want.color === "string" && !near(alphaOf(l.want.color), 1) && A_FONT_SIGN.test(l.text.replace(EACH_EMOJI, ""));
+/** …in letters of its own, with no letter or other sign among them: right as faint as its paint, and right not faded by that at all. (Among letters it is
+ *  judged as they are: one colour of the page draws both.) Its hue, an alpha that is neither, and every opacity are compared as a letter's. */
+const eitherWay = (l: Letters): boolean => signInAlpha(l) && l.text.replace(ONLY_FONT_SIGNS, "") === "";
+const EITHER_WAY = "Figma draws this sign from the design's font where the font has it, as faint as the alpha of its colour, and else as an emoji, which that alpha does not fade: it is right as faint as either, and here it is as faint as neither";
+/** …listed to look at: once for a text */
+function fontSigns(cx: CompareCtx, n: NodeCtx, found: readonly Letters[]): void {
+  const [first] = found;
+  if (first === undefined) return;
+  const alone = found.some(eitherWay), among = found.some((l) => !eitherWay(l));
+  cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "opacity (sign or emoji)", expected: first.want.color ?? null, why: `${found.slice(0, 3).map((l) => `'${l.text.slice(0, 40)}'`).join(", ")}${found.length > 3 ? ` and ${found.length - 3} more` : ""} ${found.length > 1 ? "have" : "has"} a sign in a see-through colour that Figma draws from the design's font if the font has it, as faint as the alpha of that colour, and else as an emoji, which that alpha does not fade (only an opacity does). The export does not say which font drew it${alone ? " \u2014 by itself the sign is right on the page as faint as its colour and also not faded by it; its hue, any other alpha and every opacity are compared" : ""}${among ? " \u2014 in one part with letters it is judged as they are, by the colour the design gives them" : ""}; check by eye that it is as faint as in Figma` });
 }
 /** The letters whose colour can be compared: an emoji has its own, a hidden letter has a row for that, and some parts have no one colour */
-const coloured = (l: Letters): boolean => typeof l.want.color === "string" && l.have.color !== null && !l.have.hidden && !colourless(l.text) && !unsure(l.text);
-/** As faint as designed: by the same colour and opacity, or by both together where they are divided another way. */
+const coloured = (l: Letters): boolean => typeof l.want.color === "string" && l.have.color !== null && !l.have.hidden && !colourless(l.text);
+/** As faint as designed: by the same colour and opacity, or by both together where they are divided another way. A sign that Figma may draw as an emoji
+ *  (eitherWay) is so too where nothing but an opacity of the design fades it. */
 const asFaint = (l: Letters, wantO: number, haveO: number): boolean => {
   const a = alphaOf(l.want.color), b = alphaOf(l.have.color);
+  if (eitherWay(l) && near(wantO, b * haveO)) return true;
   return near(wantO, haveO) ? l.want.color === l.have.color : near(a * wantO, b * haveO);
 };
-/** …and so of any letters: of what has no one colour only the opacity tells (a sign in text style: as faint as a sign of its colour is, or as an emoji is) */
-const asSeen = (l: Letters, wantO: number, haveO: number): boolean => { const t = seenAs(l); return coloured(l) ? asFaint(l, wantO, haveO) : near(t.want * wantO, t.have * haveO) || (unsure(l.text) && near(wantO, t.have * haveO)); };
+/** …and so of any letters: of what has no one colour only the opacity tells */
+const asSeen = (l: Letters, wantO: number, haveO: number): boolean => { const t = seenAs(l); return coloured(l) ? asFaint(l, wantO, haveO) : near(t.want * wantO, t.have * haveO); };
 /** how see-through some letters are by their colour. Figma draws an emoji as strong whatever the alpha of its paint, and only a layer's opacity fades it
  *  (measured in Figma 2026-12); a browser fades it by the alpha of its colour too */
 const seenAs = (l: Letters): { want: number; have: number } => (typeof l.want.color === "string" && l.have.color !== null ? { want: colourless(l.text) ? 1 : alphaOf(l.want.color), have: alphaOf(l.have.color) } : { want: 1, have: 1 });
@@ -1948,19 +1968,20 @@ function compareLooks(cx: CompareCtx, n: NodeCtx, looks: Looks): void {
     if (typeof want.color === "string" && have.color === null) { row("color", l, "high", lookOf(want.color, want.o), "a gradient or an image"); continue; }
     if (have.hidden) continue;
     if (!coloured(l) || typeof want.color !== "string" || have.color === null) {
-      if (looks.kind === "parts" && !evenly && !asSeen(l, want.o, have.o)) { const t = seenAs(l); row("opacity", l, "medium", r2(t.want * want.o), r2(t.have * have.o), colourless(l.text) && alphaOf(want.color) !== 1 ? "Figma draws an emoji as strong whatever the alpha of its colour in the export, and a browser fades it by that: on the page, give it a colour without alpha (only an opacity of a layer fades it in Figma)"
-        : unsure(l.text) ? "a sign with the text-style selector (U+FE0E): it is as faint as neither a sign in the design's colour nor an emoji would be" : undefined); }
+      if (looks.kind === "parts" && !evenly && !asSeen(l, want.o, have.o)) { const t = seenAs(l); row("opacity", l, "medium", r2(t.want * want.o), r2(t.have * have.o), colourless(l.text) && alphaOf(want.color) !== 1 ? "Figma draws an emoji as strong whatever the alpha of its colour in the export, and a browser fades it by that: on the page, give it a colour without alpha (only an opacity of a layer fades it in Figma)" : undefined); }
       continue;
     }
     if (!sameHue(want.color, have.color)) { const w = lookOf(want.color, want.o), h = lookOf(have.color, have.o); row("color", l, oneStepColour(w, h) ? "low" : "high", w, h); }
     else if (looks.kind === "parts" && !evenly && !asFaint(l, want.o, have.o)) {
-      if (near(want.o, have.o)) row("color", l, oneStepColour(want.color, have.color) ? "low" : "high", want.color, have.color);
-      else row("opacity", l, "medium", r2(alphaOf(want.color) * want.o), r2(alphaOf(have.color) * have.o));
+      const note = eitherWay(l) ? EITHER_WAY : undefined;
+      if (near(want.o, have.o)) row("color", l, oneStepColour(want.color, have.color) ? "low" : "high", want.color, have.color, note);
+      else row("opacity", l, "medium", r2(alphaOf(want.color) * want.o), r2(alphaOf(have.color) * have.o), note);
     }
   }
   // (an emoji in one part with letters, which are as faint as designed: Figma fades those by their colour and not the emoji)
   const strong = looks.letters.filter((l) => !l.have.hidden && coloured(l) && holdsEmoji(l.text) && asSeen(l, l.want.o, l.have.o) && !near(l.want.o, seenAs(l).have * l.have.o));
   textStyleSigns(cx, n, looks.letters.filter((l) => !l.have.hidden && TEXT_STYLE.test(l.text)).map((l) => l.text));
+  fontSigns(cx, n, shown.filter(signInAlpha));
   if (strong.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "opacity (emoji)", expected: r2(strong[0]?.want.o ?? 1), why: `the emoji in ${strong.slice(0, 3).map((l) => `'${l.text.slice(0, 40)}'`).join(", ")}${strong.length > 3 ? ` and ${strong.length - 3} more` : ""} is as see-through on the page as the letters beside it, and Figma does not fade an emoji by the alpha of its colour \u2014 check by eye how faint it is (an element of its own, with a colour without alpha, draws it as Figma does)` });
   partRows(cx, n, [...found.values()], (field) => (field === "opacity" ? "how see-through these letters look, by their colour and by the opacity on them, on the text and in it" : n.spec.runs ? `the design's own ${field} of this part` : `the design has one ${field} for all of this text`));
 }

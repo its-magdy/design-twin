@@ -202,11 +202,13 @@ list of merged PRs.
   - A text in several sizes whose element holds a later part's words itself (`font-size`, `line-height`, `letter-spacing`; #546).
   - A text with a see-through colour that the page draws with `opacity`, or the other way round: on the text, on a part of it
     or on what is around it. An emoji is compared as Figma draws it: at full strength whatever the alpha of its colour in the
-    export, and faded only by the opacity of a layer. A page that copies that colour fades it, and has a row. A keycap with the emoji
-    selector and a flag are emoji too; a keycap without it is plain text. A sign that is an emoji by itself (a bolt), with the
-    text-style selector (U+FE0E) after it, is listed to check by eye, as how Figma draws it is not known: its colour is not
-    compared, and how faint it is has a row only where that is right neither for a sign nor for an emoji. A heart, a tick or a
-    play sign with that selector is a plain sign, as without it, and its colour is compared.
+    export, and faded only by the opacity of a layer. A page that copies that colour fades it, and has a row. That holds for a
+    character that is an emoji by itself (a bolt, a flag), also with the text-style selector (U+FE0E) after it, which is listed
+    to check by eye too, as a browser may draw that one as a plain sign. A keycap is plain text, with the emoji selector and
+    without, and is compared like a letter. A heart, a tick or a play sign, with either selector or none, is drawn by the design's
+    font where that has it and else as an emoji, which the export does not tell: in a see-through colour it is right as faint as
+    that colour and not faded by it, and is listed to check by eye (`opacity (sign or emoji)`); its hue, any other alpha, an
+    opacity, and the letters beside it are compared, and in a colour without alpha it is compared like a letter.
   - A text that hugs its words, where Figma's box is a pixel wider than they need (#551), and any text with a letter spacing
     of more than about a pixel, which a browser adds after the last letter too. That also moved a centred or right-aligned text (`x`).
   - A text whose colour is set with `-webkit-text-fill-color`, or as a one-colour background cut to the letters.

@@ -35,7 +35,7 @@ const GLYPHS: Readonly<Record<string, readonly [number, number, number]>> = {
   "\u2605": [838, 60, 778], "\u{1F389}": [1200, 60, 1140], "\u2764": [800, 60, 740], "\u25b6": [760, 60, 700], "\u20e3": [0, 0, 0],
 };
 /** a sign that this font does not hold: how wide the design has it, from a font of its own machine, and the page, from the second font it names */
-const BOLT = "\u26a1\ufe0e", KEY = "#\u20e3", HEART = "\u2764\ufe0e", PLAY = "\u25b6\ufe0e", SIGN = "\u2726", SIGN_DESIGN = [1100, 60, 1040] as const, SIGN_PAGE = [800, 60, 740] as const;
+const BOLT = "\u26a1\ufe0e", KEY = "#\u20e3", HEART = "\u2764\ufe0e", HEART_EMOJI = "\u2764\ufe0f", PLAY = "\u25b6\ufe0e", PLAY_BARE = "\u25b6", SIGN = "\u2726", SIGN_DESIGN = [1100, 60, 1040] as const, SIGN_PAGE = [800, 60, 740] as const;
 const metrics = (ch: string): readonly [number, number, number] => (ch === SIGN ? SIGN_DESIGN : GLYPHS[ch] ?? [600, 50, 550]);
 
 // ---- the cases
@@ -136,15 +136,29 @@ const CASES: Record<string, Case> = {
   emojiGroup: { parts: [{ t: "\u{1F389}", color: "#11111166" }], group: { opacity: 0.6 }, room: 200, css: "width:200px", right: [{ html: "\u{1F389}", around: "opacity:.6" }], wrong: [["\u{1F389}", "opacity (inherited)"]] },
   // …in one part with letters: these are judged, and the emoji is left to look at where the page fades it with them
   emojiAmong: { parts: [{ t: "one \u{1F389} two", color: "#11111166" }], room: 200, css: "width:200px;color:#11111166", right: [`one ${span("color:#111", "\u{1F389}")} two`], byEye: [["one \u{1F389} two", "opacity (emoji)"], [{ html: "one \u{1F389} two", css: "color:#111;opacity:.4" }, "opacity (emoji)"]], wrong: [[{ html: "one \u{1F389} two", css: "color:#111" }, "color"], [{ html: "one \u{1F389} two", css: "color:#cc000066" }, "color"]] },
-  // …a sign with the text-style selector (U+FE0E) is drawn as a sign here, and nobody has measured how Figma draws it: right as faint as a sign of its colour
-  // and as strong as an emoji, listed either way, and a row where it is as faint as neither
-  textSign: { parts: [{ t: "one ", weight: 700 }, { t: BOLT, color: "#cc000066" }], room: 200, css: "width:200px", byEye: [`<b>one </b>${span("color:#cc000066", BOLT)}`, `<b>one </b>${span(RED, BOLT)}`, `<b>one </b>${span("color:#0000cc66", BOLT)}`].map((html) => [html, "color (text-style sign)"]),
-    wrong: [[`<b>one </b>${span("color:#cc000066;opacity:.3", BOLT)}`, `opacity of '${BOLT}'`]] },
-  // …only a sign that is an emoji by itself is unknown so: a heart or a play sign is a plain sign by itself and with that selector, in the text's colour, and
-  // judged as one, in a part of its own and in a text of one style
+  // …a sign that is an emoji by itself, with the text-style selector (U+FE0E) after it, is an emoji in Figma all the same (measured): judged as one, by how
+  // faint it is and not by its colour, and listed, as a browser may draw it as a sign in the text's colour
+  textSign: { parts: [{ t: "one ", weight: 700 }, { t: BOLT, color: "#cc000066" }], room: 200, css: "width:200px", byEye: [`<b>one </b>${span(RED, BOLT)}`, `<b>one </b>${span("color:#00c", BOLT)}`].map((html) => [html, "color (text-style sign)"]),
+    wrong: [[`<b>one </b>${span("color:#cc000066", BOLT)}`, `opacity of '${BOLT}'`], [`<b>one </b>${span("color:#cc000066;opacity:.3", BOLT)}`, `opacity of '${BOLT}'`]] },
+  // …a sign that is an emoji only by a selector or by the font (a heart, a play sign), in a see-through colour: Figma draws it from the design's font where
+  // that has it, as faint as the colour, and else as an emoji, which the colour's alpha does not fade (measured), and the export does not say which. Right
+  // without that alpha and with it, and listed; a row in another hue, with a third alpha, and where an opacity fades it more. With either selector or none.
+  signPaint: { parts: [{ t: "one ", weight: 700 }, { t: HEART, color: "#cc000066" }], room: 200, css: "width:200px", byEye: [RED, "color:#cc000066"].map((css) => [`<b>one </b>${span(css, HEART)}`, "opacity (sign or emoji)"]),
+    wrong: [...["color:#00c", "color:#0000cc66", "color:#cc0000b3"].map((css): [Page, string] => [`<b>one </b>${span(css, HEART)}`, `color of '${HEART}'`]), [`<b>one </b>${span("color:#cc000066;opacity:.5", HEART)}`, `opacity of '${HEART}'`]] },
+  signPaintEmoji: { parts: [{ t: "one ", weight: 700 }, { t: HEART_EMOJI, color: "#cc000066" }], room: 200, css: "width:200px", byEye: ["color:#cc000066", RED].map((css) => [`<b>one </b>${span(css, HEART_EMOJI)}`, "opacity (sign or emoji)"]),
+    wrong: [...["color:#00c", "color:#0000cc66", "color:#cc0000b3"].map((css): [Page, string] => [`<b>one </b>${span(css, HEART_EMOJI)}`, `color of '${HEART_EMOJI}'`]), [`<b>one </b>${span("color:#c00;opacity:.7", HEART_EMOJI)}`, `opacity of '${HEART_EMOJI}'`]] },
+  signPaintAlone: { parts: [{ t: PLAY_BARE, color: "#cc000066" }], room: 200, css: "width:200px", byEye: ["color:#cc000066", RED].map((css) => [{ html: PLAY_BARE, css }, "opacity (sign or emoji)"]), wrong: [[{ html: PLAY_BARE, css: "color:#00c" }, "color"], [{ html: PLAY_BARE, css: "color:#cc0000b3" }, "color"]] },
+  // …an opacity of the layer fades it in both drawings
+  signPaintLayer: { parts: [{ t: "one ", weight: 700 }, { t: PLAY_BARE, color: "#cc000066" }], opacity: 0.6, room: 200, css: "width:200px", byEye: ["color:#cc000066", RED].map((css) => [{ html: `<b>one </b>${span(css, PLAY_BARE)}`, css: "opacity:.6" }, "opacity (sign or emoji)"]),
+    wrong: [[`<b>one </b>${span(RED, PLAY_BARE)}`, "opacity"], [{ html: `<b>one </b>${span("color:#cc0000b3", PLAY_BARE)}`, css: "opacity:.6" }, `color of '${PLAY_BARE}'`]] },
+  // …only the sign: letters in one part with it are judged by the design's colour, in one colour of the page with it and in parts of their own
+  signAmong: { parts: [{ t: `one ${HEART_EMOJI} two`, color: "#cc000066" }], room: 200, css: "width:200px;color:#cc000066", byEye: [`one ${HEART_EMOJI} two`, `one ${span(RED, HEART_EMOJI)} two`].map((html) => [html, "opacity (sign or emoji)"]),
+    wrong: [[{ html: `one ${HEART_EMOJI} two`, css: "color:#c00" }, "color"], [`one ${HEART_EMOJI} ${span(RED, "two")}`, "color of 'two'"]] },
+  // …in a colour without alpha nothing is unknown: a heart or a play sign is judged like a letter, in a part of its own and in a text of one style
   heartSign: { parts: [{ t: "one ", weight: 700 }, { t: HEART, color: "#cc0000" }], room: 200, css: "width:200px", right: [`<b>one </b>${span(RED, HEART)}`], wrong: [[`<b>one </b>${span("color:#00c", HEART)}`, `color of '${HEART}'`], [`<b>one </b>${HEART}`, `color of '${HEART}'`]] },
   playSign: { parts: [{ t: `one ${PLAY}` }], room: 200, css: "width:200px", right: [`one ${PLAY}`], wrong: [[`one ${span("color:#00c", PLAY)}`, `color of '${PLAY}'`]] },
-  // …and a keycap without the emoji selector is plain text in a browser, `#` with a key around it, in the text's colour and as faint as that
+  // …and a keycap is plain text, `#` with a key around it, in the text's colour and as faint as that. (With the emoji selector Figma draws it so too, as measured, and it is judged so:
+  // verify-screen.test.ts. Here a machine with an emoji font draws that one as an emoji, as wide as that font has it, which no page of this suite can count on.)
   keycapPlain: { parts: [{ t: `${KEY} `, color: "#cc000066" }, { t: "one", weight: 700 }], room: 200, css: "width:200px", right: [`${span("color:#cc000066", `${KEY} `)}<b>one</b>`], wrong: [[`${span("color:#0000cc66", `${KEY} `)}<b>one</b>`, "color"], [`${span(RED, `${KEY} `)}<b>one</b>`, "color"]] },
   // …a sign that is no emoji has the text's colour
   star: { parts: [{ t: "two " , weight: 700 }, { t: "\u2605", color: "#cc0000" }], room: 200, css: "width:200px", right: [`<b>two </b>${span(RED, "\u2605")}`], wrong: [["<b>two </b>\u2605", "color of '\u2605'"]] },
@@ -280,7 +294,7 @@ const fontOf = (c: Case, p: Part): Record<string, unknown> => ({ family: p.famil
   ...(p.slant ? { fontStyle: "italic" } : {}), ...(p.spacing ? { letterSpacing: { value: p.spacing, unit: "px" } } : {}), align: c.align ?? "left", ...(c.more?.decoration ? { decoration: c.more.decoration } : {}) });
 const node = ({ c, name }: Shown, i: number): Record<string, unknown> => {
   // (a selector after a sign has no width)
-  const letters = c.parts.flatMap((p) => Array.from(p.t.replaceAll("\ufe0e", ""), (ch) => ({ ch, size: (p.size ?? 16) * wide(c) / 1000, gap: p.spacing ?? 0 })));
+  const letters = c.parts.flatMap((p) => Array.from(p.t.replace(/[\ufe0e\ufe0f]/g, ""), (ch) => ({ ch, size: (p.size ?? 16) * wide(c) / 1000, gap: p.spacing ?? 0 })));
   const lines: Array<typeof letters> = [[]];
   for (const l of letters) if (l.ch === "\n") lines.push([]); else lines.at(-1)?.push(l);
   // where the ink of each line starts and ends, and how wide the line is without the spacing after its last letter
@@ -335,7 +349,7 @@ const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ?
 const probe = (expected: string, at: number): Promise<Run> => runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", expected, "--url", `http://127.0.0.1:${port}/${at}`, "--out", path.dirname(expected) + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
 /** what is said of one text by itself: only its values to check by eye do not keep a page from passing, a font that is not the design's does, and the verdict
  *  names it and the font drawn in its place (the last two) */
-const EACH: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: string, font?: string, drawn?: string]> = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["textSign", "byEye", "pass"], ["heartSign", "right", "pass"], ["heartSign", "wrong", "fail"], ["playSign", "right", "pass"], ["playSign", "wrong", "fail"], ["keycapPlain", "right", "pass"], ["keycapPlain", "wrong", "fail"], ["emojiPaint", "wrong", "incomplete"],
+const EACH: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: string, font?: string, drawn?: string]> = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["textSign", "byEye", "pass"], ["textSign", "wrong", "incomplete"], ["signPaint", "byEye", "pass"], ["signPaint", "wrong", "fail"], ["signPaintEmoji", "byEye", "pass"], ["signPaintEmoji", "wrong", "fail"], ["signPaintAlone", "byEye", "pass"], ["signAmong", "byEye", "pass"], ["signAmong", "wrong", "fail"], ["heartSign", "right", "pass"], ["heartSign", "wrong", "fail"], ["playSign", "right", "pass"], ["playSign", "wrong", "fail"], ["keycapPlain", "right", "pass"], ["keycapPlain", "wrong", "fail"], ["emojiPaint", "wrong", "incomplete"],
   ["noFont", "byEye", "incomplete", "Not Here", "Arial"], ["noFontWraps", "right", "incomplete", "Not Here", "Arial"], ["laterMissing", "byEye", "incomplete", "Not Here", "Arial"], ["laterFailed", "wrong", "incomplete"],
   ["firstOther", "byEye", "incomplete", "Not Here", "Moss"], ["wrapCut", "byEye", "incomplete", "Moss Mono", "Moss"], ["wrapFace", "right", "pass"], ["laterOther", "byEye", "incomplete", "Not Here", "Moss"],
   ...(MAC ? [["systemFirst", "byEye", "pass"], ["systemLater", "byEye", "pass"], ["systemFirstWrong", "byEye", "incomplete", "SF Pro Text", "Times"], ["systemLaterWrong", "wrong", "incomplete", "SF Pro Text", "Times"],

@@ -242,14 +242,22 @@ its alignment:
   each letter has the design's colour and is as faint as it is there with the layer's own opacity. Twice as faint, or not at all, has a `color` or an `opacity` row.
 - Figma draws an emoji at full strength whatever the alpha of its colour in the export, and a browser fades it by that. So one with a see-through colour on the page
   has an `opacity of …` row, and one in a colour without alpha is right. An opacity on the layer, or on one around it, fades it in both and is compared. An emoji in
-  one part with letters is `unverifiable` (`opacity (emoji)`) where the page fades it with them; the letters are compared. A keycap with the emoji selector
-  (`1` + U+FE0F + U+20E3) and a flag count as emoji (measured in Figma for one emoji only, and assumed for these). A star, an arrow or a heart without a selector is a
-  sign: it has the text's colour and alpha. So has a keycap without the emoji selector (`#` + U+20E3), which a browser draws as plain text (assumed of Figma).
-- A sign that is an emoji by itself (a bolt, U+26A1), with the text-style selector U+FE0E after it, is drawn as a sign by a browser: in the text's colour, as faint
-  as that is. How Figma draws it is not measured. So it is `unverifiable` as `color (text-style sign)`: its colour is not compared, and it is right as faint as a sign
-  of the design's colour would be and as strong as an emoji would be. As faint as neither has an `opacity of …` row. In a text of one style without anything
-  see-through it is compared with the letters around it, and listed only where the page gives it a colour of its own. A sign that is a plain one by itself (a heart,
-  a tick, a play sign) is one with that selector too: it has the text's colour and alpha, and a `color` row where the page gives it another (assumed of Figma, not measured).
+  one part with letters is `unverifiable` (`opacity (emoji)`) where the page fades it with them; the letters are compared. An emoji here is a character that is one
+  by itself (a party popper, a bolt, a flag), with either selector after it or none. Measured in Figma in two fonts: the design's font and the selector change nothing.
+  Signs joined into one emoji (U+200D) count as one too, which was not measured.
+- A keycap (`1` or `#` + U+20E3, with U+FE0F between them or without) is plain text in Figma, in the text's colour and as faint as its alpha (measured), and is compared
+  like a letter. A browser with an emoji font draws the one with U+FE0F as an emoji, wider than Figma draws it, which can have a `width` row.
+- A sign that is an emoji only with the emoji selector or where no font has it (a heart, a tick, a play sign; with U+FE0E, with U+FE0F or with neither): Figma draws
+  it from the design's font if that font has it, in the text's colour and as faint as its alpha, and else as an emoji, which that alpha does not fade. The same heart
+  is the one in one font and the other in another (measured), and the export names the text's font, never the one that drew a sign. So where its colour in the design is
+  see-through, such a sign by itself (a part or a text of its own) is right on the page as faint as that colour and also not faded by it, and is `unverifiable` as
+  `opacity (sign or emoji)`: look at it. Everything else is compared: another hue, an alpha that is neither of the two, an opacity on the layer or around it. In one
+  part with letters it is compared as they are, by the design's colour, and listed; a page that draws those letters without the alpha has its `color` row. In a colour
+  without alpha nothing is unknown: it is compared like a letter. A star or an arrow that no emoji font has is a plain sign always.
+- A sign that is an emoji by itself (a bolt, U+26A1), with the text-style selector U+FE0E after it, is an emoji in Figma all the same (measured) and is judged as one:
+  with a see-through colour on the page it has an `opacity of …` row. A browser may draw it as a plain sign in the text's colour, which Figma does not: it is
+  `unverifiable` as `color (text-style sign)`, its colour is not compared, and it is to look at. In a text of one style without anything see-through it is listed
+  only where the page gives it a colour of its own. A lone regional indicator (half a flag) counts as an emoji; Figma draws nothing for it.
   Not told: what a box around the text's own element cuts off, what lies over it. A text with its own truncation in the design (an ellipsis, a number of
   lines) may be cut off anywhere. One that runs past the edge of a frame that clips its content may be cut off where that frame does it: words the
   design shows still have the row. Where the text is in that frame is not always known (a grid, a wrapping list): one larger than the frame may then be cut off anywhere.
