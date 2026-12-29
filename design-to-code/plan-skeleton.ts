@@ -55,7 +55,7 @@ import { gatePrefill, mergeGate, screenAudit } from "./audit-gate.ts";
 import { isJsonObject } from "./types.ts";
 import { isScreenDoc, screenExportOf, screenRoots } from "./export-shape.ts";
 import { isComponentsCatalog, isTokensDoc, parsePlan } from "./doc-guards.ts";
-import { pagesRootOfScreen, readExportIndex, screenSiblingFile } from "../bridge/src/export-reader.ts";
+import { olderThanIndexed, pagesRootOfScreen, readExportIndex, screenSiblingFile } from "../bridge/src/export-reader.ts";
 import type { DocGuard } from "../bridge/src/read-json.ts";
 import { anyJson, readJson } from "../bridge/src/read-json.ts";
 import { isCodeConnectMap } from "./map-validate-core.ts";
@@ -666,6 +666,9 @@ export function main(argv: string[]): number {
   if (positionals.length !== 3 || screenFile === undefined || varsFile === undefined || dsDir === undefined || [out, mapFlag, codeMapFlag, route, ...seedFiles].some((v) => v === "")) { console.error(USAGE); return 2; }
   const screen = readJson(screenFile, isScreenDoc);
   if (!("doc" in screen)) return cannotRead("the screen JSON", screenFile, screen.error);
+  // the file was named outright, so the index was not asked which export of the screen is the current one (#376)
+  const olderExport = olderThanIndexed(screenFile);
+  if (olderExport) console.error(`plan-skeleton: warn  ${olderExport}`);
   // Only ABSENCE is tolerated (a screen that binds no variables, a page-walk row, an older or hand-copied export): a
   // vars file that is there but unreadable or not a variables doc is refused, as before.
   const varsRead = readJson(varsFile, isTokensDoc);

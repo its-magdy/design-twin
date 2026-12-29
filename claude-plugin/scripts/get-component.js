@@ -573,7 +573,7 @@ var CATEGORY = {
 var isDiffCategory = (k) => Object.hasOwn(CATEGORY, k);
 var CATEGORY_OF = /* @__PURE__ */ new Map();
 for (const cat of Object.keys(CATEGORY)) if (isDiffCategory(cat)) for (const f of CATEGORY[cat] || []) CATEGORY_OF.set(f, cat);
-var IGNORED = /* @__PURE__ */ new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData"]);
+var IGNORED = /* @__PURE__ */ new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData", "parent"]);
 var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 var brief = (v) => {
   const s = typeof v === "string" ? v : JSON.stringify(v);
@@ -599,16 +599,28 @@ function fieldDiffs(key, before, after, category) {
 }
 function index(doc) {
   const out = /* @__PURE__ */ new Map();
-  const walk = (node, parent, trail, canvas) => {
+  const walk = (node, parent, trail, canvas, held, under) => {
     if (!node || typeof node !== "object" || node.id === void 0) return;
     const here = [...trail, node.name || node.type || node.id];
     const kids = Array.isArray(node.children) ? node.children : [];
-    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas });
-    for (const k of kids) walk(k, node, here, node.type === "GROUP" ? canvas : null);
+    const faded = under || node.opacity === 0;
+    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas, held, faded });
+    for (const k of kids) walk(k, node, here, node.type === "GROUP" ? canvas : node.type === "SECTION" && k && !k.absolute ? k : null, null, faded);
   };
-  for (const r of screenRoots(doc)) walk(r, null, [], r.absolute ? null : r);
+  for (const r of screenRoots(doc)) {
+    const held = rootHeld(doc, r);
+    walk(r, null, [], r.absolute ? null : r, held, held.faded);
+  }
   return out;
 }
+var CANVAS_HOLDERS = /* @__PURE__ */ new Set(["PAGE", "SECTION", "COMPONENT_SET"]);
+function rootHeld(doc, root) {
+  const p = root.parent;
+  if (!p || typeof p !== "object" || typeof p.type !== "string") return "tree" in doc ? { kind: "canvas", faded: false, walk: true } : { kind: "unknown", faded: false };
+  const holder = p.space ?? p;
+  return { kind: CANVAS_HOLDERS.has(holder.type) ? "canvas" : p.auto ? "auto" : "placed", in: { id: holder.id, type: holder.type, name: holder.name }, faded: p.faded === true, ...p.auto && typeof p.index === "number" ? { index: p.index } : {} };
+}
+var holderName = (h) => h.in ? `${h.in.type} ${h.in.name} (${h.in.id})` : h.walk ? "the page's canvas (a page walk's layer)" : "unknown";
 var ROOT_IGNORED = /* @__PURE__ */ new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
 var nameOf = (idx, id) => {
   const e = idx.get(id);
@@ -658,6 +670,7 @@ function readCells(a, b) {
 }
 function movedWithCanvas(old, neu, key) {
   if (!old.canvas || !neu.canvas) return false;
+  if (old.held?.kind === "placed" && neu.held?.kind === "placed" && old.held.in?.id === neu.held.in?.id && old.canvas === old.node && neu.canvas === neu.node) return false;
   const off = (e, root) => (e.node[key] ?? 0) - (root[key] ?? 0);
   return Math.abs(off(old, old.canvas) - off(neu, neu.canvas)) <= 0.02;
 }
@@ -671,18 +684,40 @@ var bareTransform = (n) => {
   const { sourceTransform, ...rest } = n;
   return { ...rest, ...sourceTransform };
 };
+var hasImageFill = (n) => (n.fills ?? []).some((f) => f.type === "image");
+var holdsText = (n) => n.type === "TEXT" || (n.children ?? []).some(holdsText);
+var iconTurn = (leaf, walked) => leaf.node.name !== walked.node.name || leaf.node.box?.w !== walked.node.box?.w || leaf.node.box?.h !== walked.node.box?.h || walked.faded && !leaf.faded || holdsText(walked.node);
+var fileless = (leaf, walked) => leaf.node.asset === void 0 && leaf.node.assetSkipped !== void 0 && !leaf.node.children?.length && walked.childIds.length > 0 && hasImageFill(leaf.node) && hasImageFill(walked.node) ? iconTurn(leaf, walked) ? "icon?" : "emptied" : null;
+var isPicture = (leaf, walked) => hasImageFill(leaf.node) && !(typeof leaf.node.asset === "string" && /\.svg$/i.test(leaf.node.asset)) && fileless(leaf, walked) !== "icon?";
+var isLeafGraphic = (leaf, walked) => {
+  const n = leaf.node;
+  return !n.children?.length && (n.asset !== void 0 || n.geometry !== void 0 || n.assetSkipped !== void 0) && !isPicture(leaf, walked);
+};
+var flattenedBeside = (leaf, walked) => isLeafGraphic(leaf, walked) && walked.childIds.length > 0;
+var ownLayout = (n) => !!n.layout && !(n.layout.mode === "absolute" && Object.keys(n.layout).every((k) => ABSOLUTE_ONLY.has(k)));
+var flatFlip = (a, b) => flattenedBeside(b, a) ? "now" : flattenedBeside(a, b) ? "before" : null;
 function nodeFields(old, neu, raw = false) {
   let [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
-  const noAsset = assetUnknown(before, after);
+  const noAsset = assetUnknown(before, after), flip = flatFlip(old, neu) !== null;
   if (noAsset) [before, after] = [bareTransform(before), bareTransform(after)];
   const fields = [];
   const noProps = before.propsUnreadable || after.propsUnreadable;
   for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (noProps && (key === "props" || key === "propTokens" || key === "propsUnreadable")) continue;
     if (noAsset && ASSET_KEYS.has(key)) continue;
+    if (key === "layout" && flip) continue;
     if ((key === "x" || key === "y") && movedWithCanvas(old, neu, key)) continue;
     if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
     fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
+  }
+  if (flip) {
+    const [lb, la] = [old.node.layout, neu.node.layout];
+    if (lb && la) {
+      if (!same(lb, la)) fields.push(...fieldDiffs("layout", lb, la, "layout"));
+    } else if (ownLayout(old.node) || ownLayout(neu.node)) {
+      const drawn = "not recorded: this side has the frame as one graphic, with its layout drawn into the file \u2014 whether the layout changed cannot be told from these two exports";
+      fields.push({ field: "layout", category: "layout", before: lb ? brief(lb) : drawn, after: la ? brief(la) : drawn });
+    }
   }
   const fixedW = !after.widthMode && !before.widthMode, fixedH = !after.heightMode && !before.heightMode;
   const b = before.box || {}, a = after.box || {};
@@ -715,20 +750,42 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
     const a = A.get(id);
     return a && assetUnknown(a.node, b.node) && (hasGraphic(a.node) || hasGraphic(b.node)) ? [{ id, name: b.node.name }] : [];
   });
+  const flat = /* @__PURE__ */ new Map();
+  for (const [id, b] of B) {
+    const a = A.get(id), f = a ? flatFlip(a, b) : null;
+    if (f) flat.set(id, { now: f === "now", layers: 0 });
+  }
+  const emptied = [...B].flatMap(([id, b]) => {
+    const a = A.get(id);
+    return a && (fileless(b, a) === "emptied" || fileless(a, b) === "emptied") ? [{ id, name: b.node.name }] : [];
+  });
+  const underFlat = (idx, e) => {
+    for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) {
+      const f = flat.get(p);
+      if (f) return f;
+    }
+    return null;
+  };
   const stubIds = new Set([...stubsNew, ...stubsOld].map((l) => l.id));
   const underStub = (idx, e) => {
     for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) if (stubIds.has(p)) return true;
     return false;
   };
   for (const [id, e] of B) if (!A.has(id) && !underStub(B, e)) {
-    const sw = underSwap(B, e);
+    const sw = underSwap(B, e), fl = sw ? null : underFlat(B, e);
     if (sw) sw.came++;
-    else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
+    else if (fl) {
+      if (e.node.type === "TEXT") added.push(describe(e));
+      else fl.layers++;
+    } else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
   }
   for (const [id, e] of A) if (!B.has(id) && !underStub(A, e)) {
-    const sw = underSwap(A, e);
+    const sw = underSwap(A, e), fl = sw ? null : underFlat(A, e);
     if (sw) sw.gone++;
-    else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
+    else if (fl) {
+      if (e.node.type === "TEXT") removed.push(describe(e));
+      else fl.layers++;
+    } else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
   }
   for (const [id, b] of B) {
     const a = A.get(id);
@@ -737,33 +794,72 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
     if (a.parentId !== b.parentId) fields.push({ field: "parent", category: "layout", before: a.path, after: b.path });
     if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.asset} has different contents under the same node id` });
     if (typeof b.node.fallback === "string" && b.node.fallback === a.node.fallback && redrawn.has(b.node.fallback)) fields.push({ field: "fallback bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.fallback} has different contents under the same node id` });
+    const fl = flat.get(id);
+    if (fl?.layers) {
+      const noFile = (fl.now ? fileless(b, a) : fileless(a, b)) === "icon?";
+      const inTree = `${fl.layers} layer(s) listed in the tree`, oneFile = noFile ? "one leaf with an image fill and no file (--no-assets): an icon drawn as one graphic, its layers in it, or a picture, which a frame is only once it holds no layers" : "one graphic: its layers are drawn into its file, and the tree lists none";
+      fields.push({
+        field: "layers",
+        category: "asset",
+        before: fl.now ? inTree : oneFile,
+        after: (fl.now ? oneFile : inTree) + ` \u2014 none of them is listed as ${fl.now ? "removed" : "added"}. Whether one was really ${fl.now ? "deleted" : "added"} cannot be told from these two exports` + (noFile ? ": pull both sides without `--no-assets` and compare again (an SVG of the frame has its layers drawn in; a PNG means it holds none)" : "")
+      });
+    }
+    if (a.held && b.held && a.held.kind !== "unknown" && b.held.kind !== "unknown") {
+      const onCanvas = a.held.kind === "canvas" && b.held.kind === "canvas";
+      if (!onCanvas && a.held.in?.id !== b.held.in?.id) fields.push({ field: "parent", category: "layout", before: holderName(a.held), after: holderName(b.held) });
+      const sameHolder = !onCanvas && a.held.in?.id === b.held.in?.id;
+      if (sameHolder && a.held.kind !== b.held.kind) fields.push({ field: "parent.auto", category: "layout", before: brief(a.held.kind === "auto"), after: brief(b.held.kind === "auto") + ` \u2014 ${holderName(b.held)} ${b.held.kind === "auto" ? "places the layer by auto layout now: its x/y follow from its neighbours" : "no longer places the layer by auto layout: its x/y are set by hand"}` });
+      if (sameHolder && a.held.kind === "auto" && b.held.kind === "auto" && a.held.index !== void 0 && b.held.index !== void 0 && a.held.index !== b.held.index) fields.push({
+        field: "parent.index",
+        category: "layout",
+        before: brief(a.held.index),
+        after: brief(b.held.index) + ` \u2014 its place among the layers ${holderName(b.held)} lays out changed (0 is the first): it was reordered there, or a layer before it was added or removed`
+      });
+      if (a.held.faded !== b.held.faded) fields.push({ field: "parent.faded", category: "visibility", before: brief(a.held.faded), after: brief(b.held.faded) + (b.held.faded ? " \u2014 a layer above it is at 0% opacity now, so nothing in it shows" : " \u2014 no layer above it is at 0% opacity any more") });
+    }
     const sw = swapped.get(id);
     if (sw && (sw.gone || sw.came)) fields.push({ field: "sublayers", category: "component", before: `${sw.gone} from the old main component`, after: `${sw.came} from the new one (regenerated by the swap \u2014 not listed)` });
     if (fields.length) changed.push({ ...describe(b), categories: [...new Set(fields.map((f) => f.category))], fields });
-    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length) formatOnly++;
+    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length || a.held?.kind === "unknown" !== (b.held?.kind === "unknown")) formatOnly++;
     else if (!same(a.node.box, b.node.box)) positionOnly++;
     const keptBefore = a.childIds.filter((c) => b.childIds.includes(c)), keptAfter = b.childIds.filter((c) => a.childIds.includes(c));
     if (!same(keptBefore, keptAfter)) reordered.push({ ...describe(b), before: keptBefore.map((c) => nameOf(A, c)), after: keptAfter.map((c) => nameOf(B, c)) });
   }
   const document = [];
-  for (const key of /* @__PURE__ */ new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
-    if (!ROOT_IGNORED.has(key)) document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
-  }
   const warnings = [];
+  const mixed = "tree" in oldDoc !== "tree" in newDoc;
+  const predates = (doc) => !("tree" in doc) && bag(doc).pageSettings === void 0 && screenRoots(doc).every((r) => r.parent === void 0);
+  for (const key of /* @__PURE__ */ new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
+    if (ROOT_IGNORED.has(key)) continue;
+    if (mixed && (bag(oldDoc)[key] === void 0 || bag(newDoc)[key] === void 0)) {
+      const walkIsOld = "tree" in oldDoc, said = bag(walkIsOld ? newDoc : oldDoc).pageSettings;
+      if (key === "pageSettings" && said !== void 0) warnings.push(`the ${walkIsOld ? "OLD" : "NEW"} export is a page walk's file of the layer, which does not carry its page's canvas and prototype backgrounds (a walk records them in its export's \`pages/index.json\`), so the other's \u2014 ${brief(said)} \u2014 are not compared here: whether they changed cannot be told from these two files. Compare them with \`pageSettings\` in that index.`);
+      continue;
+    }
+    if (key === "pageSettings" && (predates(oldDoc) || predates(newDoc)) && !same(bag(oldDoc)[key], bag(newDoc)[key])) {
+      warnings.push(`the ${predates(oldDoc) ? "OLD" : "NEW"} export does not record its page's canvas and prototype backgrounds (an export made before a screen's own file carried \`pageSettings\`), so the other's \u2014 ${brief(bag(oldDoc)[key] ?? bag(newDoc)[key])} \u2014 are not listed as a change: whether they changed cannot be told from these two exports.`);
+      continue;
+    }
+    document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
+  }
   const trunc = truncatedOf(manifestOf(newDoc));
   if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) \u2014 anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
   if (stubsNew.length) warnings.push(`the NEW export is PARTIAL: Figma could not read ${stubsNew.length} layer(s) \u2014 ${namedLayers(stubsNew)}. What changed in them, or inside them, is unknown and not listed. Fix them in Figma and pull again before acting on this diff.`);
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) \u2014 ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
   if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
-  const onPage = (doc, n) => "tree" in doc || n.x === n.box?.x && n.y === n.box?.y;
+  const settled = (e) => e.held?.kind === "unknown" ? e.node.x === e.node.box?.x && e.node.y === e.node.box?.y : e.held !== null && e.held.kind !== "placed";
   for (const [id, b] of B) {
     const a = A.get(id);
-    if (!a || stubIds.has(id) || a.canvas !== a.node || b.canvas !== b.node || a.node.x === b.node.x && a.node.y === b.node.y || onPage(oldDoc, a.node) && onPage(newDoc, b.node)) continue;
-    warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} \u2192 ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not.`);
+    if (!a || !a.held || !b.held || stubIds.has(id) || a.node.absolute || b.node.absolute || a.node.x === b.node.x && a.node.y === b.node.y) continue;
+    const blind = [a.held.kind === "unknown" ? "OLD" : "", b.held.kind === "unknown" ? "NEW" : ""].filter(Boolean);
+    if (!blind.length || settled(a) && settled(b)) continue;
+    warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} \u2192 ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not. Which it is cannot be told here: ${blind.length === 2 ? "neither export says" : `the ${blind[0]} export does not say`} what holds the layer (an export made before that was recorded). Pulls made from now on record it.`);
   }
+  if (emptied.length) warnings.push(`the layers of ${emptied.length} frame(s) with an image fill are listed as removed (or added) though one side, pulled with --no-assets, has no file of the frame to say so: ${namedLayers(emptied)}. Nothing in the two exports says the frame became one graphic (it shows on both sides, with the same name and size, and held no text), so it is read as a frame that holds no layers there. To confirm, pull without --no-assets: a PNG of the frame means it holds none, an SVG has them drawn in.`);
   if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
-  if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
+  if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves, or no record of what holds the pulled layer) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
 }
 

@@ -371,7 +371,10 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
     // recovered as a filled `M0 0 L16 0 …` square. That is a real failure, counted and warned below.
     const geo = isVector ? readOr(() => geometryOf(node), undefined) : undefined;
     if (geo) {
-      stats.assetsGeometry++;
+      // At 0% opacity (its own or a layer's above it) Figma gives no SVG for any vector: nothing is drawn, so nothing failed and
+      // no picture can check it. Counted apart, so the warning about vectors that show and still did not render names only those.
+      if (fadedOut(node)) stats.assetsGeometryFaded++;
+      else stats.assetsGeometry++;
       return { geometry: geo };
     }
     // Figma renders nothing at 0% opacity (an icon that fades in on hover, say) and throws. No file is lost there: a

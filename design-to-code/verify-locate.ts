@@ -49,7 +49,8 @@ function exportIndexOf(exportDir: string, cache?: LocateCache): ExportIndex {
 
 /** locateExport()'s result: the screen export a plan describes, plus what the index knows about it. `staleFile`: the
  *  plan's `file` header when the index files that export's node under another file now (read instead), else null.
- *  `doc` null: that other file, named by `file`, is missing or cannot be read (missingExport) — nothing was read instead. */
+ *  `doc` null: the file the index names, `file`, is missing or cannot be read (missingExport) — nothing was read instead;
+ *  `staleFile` is then the older export that was passed over, null when there is none. */
 export interface ExportHit { file: string; doc: ScreenDoc | null; row: IndexRow | null; nodeId: string | null; layerName: string; sameNameRows: number; staleFile: string | null }
 
 /** The screen a hit names but could not read, for report-freshness.ts's "export-missing" (paths relative to `cwd`); null: it was read. */
@@ -95,6 +96,12 @@ function oneSource(rows: readonly IndexRow[]): boolean {
   const src = { file: first.sourceFile, key: first.sourceFileKey || null };
   return rows.every((r) => !r.sourceFile || sameSource(r, src) === true);
 }
+
+/** The page directories of an export, and a directory's file names, sorted; none when it cannot be listed. */
+const filesIn = (dir: string): string[] => { try { return fs.readdirSync(dir).sort(); } catch { return []; } };
+const pageDirsOf = (exportDir: string): string[] => {
+  try { return fs.readdirSync(path.join(exportDir, "pages"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(exportDir, "pages", d.name)).sort(); } catch { return []; }
+};
 
 // The screen export a plan describes: its `file` header (project-relative, or relative to
 // design/export as the index writes it), else its `nodeId`, else the node id in its `screen` stem or
@@ -165,7 +172,9 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
       else { row = null; noRow = true; } // a row of the id may be another Figma file's, or an older pull
     }
   }
-  if (!hit && row) { const now = tryRow(row); if (now.doc) { hit = now; headerId = row.id; } }
+  // no header export to read: the row's. A row whose file is missing or cannot be read is still the screen's export as
+  // the index knows it, so the hit names that file and holds no doc — never "no export" (#376)
+  if (!hit && row) { const now = tryRow(row); if (now.doc || (typeof row.file === "string" && row.file)) { hit = now; headerId = row.id; } }
   if (!hit) return null;
   // the row read is an older pull of the screen, and the newer one's file is gone or cannot be read (an export that is
   // itself dated no earlier is current whatever its row says: a pull stopped before it wrote the indexes)
@@ -176,6 +185,14 @@ function locateExport(plan: Plan, planFile: string | undefined, cwd: string, cac
     staleFile = path.relative(cwd, hit.file).split(path.sep).join("/");
     row = newer;
     hit = unread(newer);
+  }
+  // found by its node alone, the row's file unread: another export of the node that is on disk (a row's or no row's —
+  // every screen file is `<Layer>__<id>.json`) is named as passed over, so that nothing says no other export is known
+  if (!hit.doc && staleFile === null && row) {
+    const unreadFile = hit.file, of = row;
+    const other = pageDirsOf(exportDir).flatMap((d) => filesIn(d).filter((n) => /\.json$/i.test(n) && nodeIdFromStem(n.slice(0, -5)) === of.id).map((n) => path.join(d, n)))
+      .find((f) => { const doc = sameFile(f, unreadFile) ? null : readJsonOrNull(f, isScreenDoc); return !!doc && sameSource(of, sourceOf(doc)) !== false; });
+    if (other) staleFile = path.relative(cwd, other).split(path.sep).join("/");
   }
   const root: IrNode | undefined = hit.doc ? screenRoots(hit.doc)[0] : undefined;
   const exp = hit.doc && screenExportOf(hit.doc);

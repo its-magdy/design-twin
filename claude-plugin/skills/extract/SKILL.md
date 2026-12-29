@@ -216,6 +216,7 @@ obviously about failure:
 | `assetsHidden` | hidden graphics not exported (`assetSkipped:"hidden"`). Normal, not a failure; the pull prints an info line, and the bridge reuses a visible twin's file where one matches. |
 | `hiddenNodes` | nodes hidden themselves or under a hidden ancestor, kept in the tree (only the first carry `hidden:true`). Informational. |
 | `assetsGeometry` | that many VISIBLE nodes took the **fallback** path: the render failed and their vector paths were inlined instead (any fallback warns and names them). `assetsFailed` stays 0, so the three obvious fields say "clean" while some of the nodes took a degraded route. Expect to hand-check those nodes. |
+| `assetsGeometryFaded` | vectors at 0% opacity (their own, or a layer's above them). Figma gives no SVG for a layer that does not show, so their outlines are kept as `geometry`. Normal, not a failure: the pull prints an info line that names them. They are not in the reference picture, so do not look for them there. An export from an older plugin counts them in `assetsGeometry` instead. |
 | `assetsSkippedInvisible` | vectors and icon frames with nothing to render (no visible paint, no width or height, or at 0% opacity). Normal, and not a failure. |
 
 A warning that component properties could not be read (`propsUnreadable` on the instance) means its component set has
@@ -299,7 +300,9 @@ different values. Such a pair, and a variable two pulls resolve differently, is 
 the library catalog (see below).
 
 **Read the `warn` lines of a pull** (MCP: `wrote.warnings`). They carry the plugin's own warnings and what the write
-replaced: `STALE:` screens that left the page in Figma (their files are kept, so delete them if they are not needed), a
+replaced: `STALE:` screens that left the page in Figma (their files are kept, so delete them if they are not needed),
+`MISSING:` screens whose newest export is in the index but not on disk while an older file of the same screen is (pull
+them again before anything reads the older file; `UNDATED:` names a screen whose row had no date and left the index, so the file on disk may be the older one), a
 design system that belonged to another Figma file, or an index that was unusable and is kept as `<file>.broken`.
 **One export directory holds one Figma file's design system**, so give a second file its own output directory.
 

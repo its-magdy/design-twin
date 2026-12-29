@@ -51,6 +51,24 @@ function namedLayers(list, max = 5) {
   return list.slice(0, max).map((l) => l.name + " (" + l.id + ")").join(", ") + (list.length > max ? ", \u2026and " + (list.length - max) + " more" : "");
 }
 
+// bridge/src/pages-layout.ts
+var isObjectLike = (x) => !!x && typeof x === "object";
+var samePage = (l, entry) => !!entry.pageId && l.pageId === entry.pageId && (l.page ?? null) === (entry.page ?? null);
+var sameFigmaFile = (l, entry) => {
+  if (l.sourceFile && entry.sourceFile) {
+    return l.sourceFileKey && entry.sourceFileKey ? l.sourceFileKey === entry.sourceFileKey : l.sourceFile === entry.sourceFile;
+  }
+  if (entry.sourceFile) return !!entry.pageId && l.pageId === entry.pageId;
+  return samePage(l, entry);
+};
+var notSameRow = (entry) => (l) => {
+  if (!isObjectLike(l)) return !!l;
+  if (l.file === entry.file) return false;
+  if (l.id !== entry.id) return true;
+  return !sameFigmaFile(l, entry);
+};
+var sameScreenRow = (older, newer) => isObjectLike(older) && !notSameRow(newer)(older);
+
 // bridge/src/design-system-layout.ts
 var DIR = "design-system";
 var COMPONENTS_DIR = "components";
@@ -82,6 +100,10 @@ function isScreenExport(x) {
 function isLayerFile(x) {
   return isRecord(x) && !Array.isArray(x.nodes) && isIrNode(x.tree);
 }
+var isScreenDoc = /* @__PURE__ */ Object.assign(
+  (x) => isScreenExport(x) || isLayerFile(x) || isIrNode(x),
+  { expected: "a screen export: {nodes:[\u2026]} whose every node has a string id and type, a layer file {tree: node}, or a bare node {id, type, \u2026}" }
+);
 
 // bridge/src/read-json.ts
 import fs2 from "node:fs";
@@ -129,6 +151,25 @@ function readJsonOrNull(file, guard) {
 // bridge/src/export-reader.ts
 var PAGES = "pages";
 var INDEX = "index.json";
+function resolveInside(base, rel, within = base) {
+  const root = path2.resolve(within), file = path2.resolve(base, ...rel.split("/"));
+  return file.startsWith(root + path2.sep) ? file : null;
+}
+var inside = (root, rel) => typeof rel === "string" && rel && !path2.isAbsolute(rel) ? resolveInside(root, rel) : null;
+var relOf = (root, file) => path2.relative(root, file).split(path2.sep).join("/");
+var problemOf = (root, file, read) => "error" in read && !read.missing ? { file: relOf(root, file), error: read.error } : null;
+var optStr = (x) => x === void 0 || typeof x === "string";
+var isIndexRowLike = (x) => isRecord(x) && typeof x.id === "string" && typeof x.name === "string";
+var isRowList = (x) => Array.isArray(x) && x.every((r) => r === null || isIndexRowLike(r));
+var isFlowLike = (x) => isRecord(x) && typeof x.nodeId === "string" && typeof x.name === "string" && optStr(x.page) && optStr(x.pageId);
+var isPagesRootIndex = /* @__PURE__ */ Object.assign(
+  (x) => isRecord(x) && Array.isArray(x.pageDirs) && x.pageDirs.every((d) => isRecord(d) && optStr(d.dir) && optStr(d.index)) && (x.layers === void 0 || isRowList(x.layers)) && optStr(x.exportedAt),
+  { expected: "the export's pages/index.json: an object with a `pageDirs` array (and `layers`, when present, an array of {id, name, file})" }
+);
+var isPageIndex = /* @__PURE__ */ Object.assign(
+  (x) => isRecord(x) && isRowList(x.layers),
+  { expected: "a page index (pages/<Page>/index.json): an object with a `layers` array of {id, name, file}" }
+);
 function screenSiblingFile(screenFile, kind) {
   return screenFile.replace(/\.json$/i, "") + "." + kind + ".json";
 }
@@ -137,6 +178,218 @@ var hasExportIndex = (exportRoot) => fs3.existsSync(rootIndexFile(exportRoot));
 function pagesRootOfScreen(screenFile) {
   const pages = path2.dirname(path2.dirname(path2.resolve(screenFile)));
   return path2.basename(pages) === PAGES ? path2.dirname(pages) : null;
+}
+function pulledLater(a, b) {
+  const when = (x) => {
+    const t = Date.parse(x.at ?? "");
+    return Number.isNaN(t) ? x.written : t;
+  };
+  return a.written >= 0 && b.written >= 0 && when(a) !== when(b) ? when(a) > when(b) : a.written > b.written;
+}
+var pageKey = (pageId, page) => typeof pageId === "string" && pageId ? "id:" + pageId : "name:" + (typeof page === "string" && page ? page : "(no page)");
+function pageIndexFiles(root, pageDirs) {
+  const files = [];
+  const add = (f) => {
+    if (f !== null && !files.includes(path2.resolve(f))) files.push(path2.resolve(f));
+  };
+  const ofDir = (dir) => dir && !/[\\/]/.test(dir) && dir !== ".." && dir !== "." ? path2.join(root, PAGES, dir, INDEX) : null;
+  for (const pd of pageDirs) add(pd.index ? inside(root, pd.index) : ofDir(pd.dir));
+  let dirs = [];
+  try {
+    dirs = fs3.readdirSync(path2.join(root, PAGES), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  } catch {
+  }
+  for (const d of dirs) add(ofDir(d));
+  return files;
+}
+function readExportIndex(exportRoot) {
+  const root = exportRoot;
+  const rootFile = rootIndexFile(root);
+  const read = readJson(rootFile, isPagesRootIndex);
+  const rootDoc = "doc" in read ? read.doc : null;
+  const problems = [];
+  const rootProblem = problemOf(root, rootFile, read);
+  if (rootProblem) problems.push(rootProblem);
+  const rows = [];
+  const byId = /* @__PURE__ */ new Map();
+  const files = /* @__PURE__ */ new Set();
+  const fromRoot = /* @__PURE__ */ new Set();
+  const leftOut = [];
+  const overRoot = /* @__PURE__ */ new Set();
+  const written = /* @__PURE__ */ new Map();
+  const writtenAt = (row) => {
+    let t = written.get(row);
+    if (t === void 0) {
+      const f = inside(root, row.file);
+      try {
+        t = f === null ? -1 : fs3.statSync(f).mtimeMs;
+      } catch {
+        t = -1;
+      }
+      written.set(row, t);
+    }
+    return t;
+  };
+  const hasFile = (row) => {
+    const file = row.file;
+    return typeof file === "string" && file !== "";
+  };
+  const probeOf = (row) => hasFile(row) ? row : { ...row, file: "\0no file " + rows.length };
+  const sameScreen = (older, newer) => hasFile(older) && older.file === newer.file || sameScreenRow(probeOf(older), newer);
+  const keep = (row, isRoot) => {
+    rows.push(row);
+    const bucket = byId.get(row.id);
+    if (bucket) bucket.push(row);
+    else byId.set(row.id, [row]);
+    if (hasFile(row)) files.add(row.file);
+    if (isRoot) fromRoot.add(row);
+  };
+  const rootStamp = rootDoc?.exportedAt || void 0;
+  const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
+  const dateOf = (row) => Date.parse(exportedAtOf(row) ?? "");
+  const datedAfter = (a, b) => !Number.isNaN(dateOf(a)) && !(dateOf(b) >= dateOf(a));
+  const readable = (row) => {
+    const f = inside(root, row.file);
+    return f !== null && "doc" in readJson(f, isScreenDoc);
+  };
+  const take = (row, isRoot) => {
+    const candidates = [...byId.get(row.id) ?? [], ...hasFile(row) && files.has(row.file) ? rows.filter((k) => k.file === row.file && k.id !== row.id) : []];
+    if (isRoot) {
+      if (!candidates.some((k) => sameScreen(row, k))) keep(row, true);
+      return;
+    }
+    const newer = (k) => fromRoot.has(k) || overRoot.has(k) ? datedAfter(row, k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+    const conflicts = candidates.filter((k) => newer(k) ? sameScreen(k, row) : sameScreen(row, k));
+    if (!conflicts.length) {
+      keep(row, false);
+      return;
+    }
+    if (conflicts.some((k) => !newer(k))) {
+      if (hasFile(row)) leftOut.push(row);
+      return;
+    }
+    const at = Math.min(...conflicts.map((k) => rows.indexOf(k)));
+    if (conflicts.some((k) => fromRoot.has(k) || overRoot.has(k))) overRoot.add(row);
+    for (const k of conflicts) {
+      if (hasFile(k)) leftOut.push(k);
+      rows.splice(rows.indexOf(k), 1);
+      const bucket = byId.get(k.id) ?? [];
+      bucket.splice(bucket.indexOf(k), 1);
+      if (!bucket.length) byId.delete(k.id);
+      if (hasFile(k) && !rows.some((r) => r.file === k.file)) files.delete(k.file);
+    }
+    keep(row, false);
+    rows.splice(rows.length - 1, 1);
+    rows.splice(at, 0, row);
+  };
+  for (const row of rootDoc?.layers ?? []) if (row) take(row, true);
+  const flowsByPage = /* @__PURE__ */ new Map();
+  const rootFlows = Array.isArray(rootDoc?.flows) ? rootDoc.flows.filter(isFlowLike) : [];
+  for (const fl of rootFlows) {
+    const k = pageKey(fl.pageId, fl.page);
+    const list = flowsByPage.get(k);
+    if (list) list.push(fl);
+    else flowsByPage.set(k, [fl]);
+  }
+  const fromRootFlows = new Set(flowsByPage.keys());
+  const walkOf = (w) => ({
+    at: typeof w.exportedAt === "string" ? Date.parse(w.exportedAt) : NaN,
+    source: { ...typeof w.sourceFile === "string" ? { sourceFile: w.sourceFile } : {}, ...typeof w.sourceFileKey === "string" ? { sourceFileKey: w.sourceFileKey } : {} }
+  });
+  const flowsFrom = new Map([...fromRootFlows].map((k) => [k, walkOf(isRecord(rootDoc) ? rootDoc : {})]));
+  let pageIndexFlows = false;
+  for (const f of pageIndexFiles(root, rootDoc?.pageDirs ?? [])) {
+    const page = readJson(f, isPageIndex);
+    const problem = problemOf(root, f, page);
+    if (problem) problems.push(problem);
+    if (!("doc" in page)) continue;
+    for (const row of page.doc.layers) if (row) take(row, false);
+    if (!Array.isArray(page.doc.flows)) continue;
+    pageIndexFlows = true;
+    const k = pageKey(page.doc.pageId, page.doc.page);
+    const walk2 = walkOf(isRecord(page.doc.walk) ? page.doc.walk : {}), had = flowsFrom.get(k);
+    const id = { page: typeof page.doc.page === "string" ? page.doc.page : null, pageId: typeof page.doc.pageId === "string" ? page.doc.pageId : null };
+    if (had && !(walk2.at > had.at && sameFigmaFile({ ...id, ...had.source }, { ...id, ...walk2.source }))) continue;
+    flowsByPage.set(k, page.doc.flows.filter(isFlowLike));
+    flowsFrom.set(k, walk2);
+    fromRootFlows.delete(k);
+  }
+  if (!pageIndexFlows) {
+    const walked = /* @__PURE__ */ new Set();
+    const settings = Array.isArray(rootDoc?.pageSettings) ? rootDoc.pageSettings : [];
+    for (const s of settings) if (isRecord(s) && (s.exportedAt === void 0 || s.exportedAt === rootDoc?.exportedAt)) walked.add(pageKey(s.pageId, s.page));
+    const names = /* @__PURE__ */ new Set();
+    if (typeof rootDoc?.page === "string" && rootDoc.page) names.add(rootDoc.page);
+    const pages = Array.isArray(rootDoc?.pages) ? rootDoc.pages : [];
+    for (const p of pages) if (typeof p === "string" && p) names.add(p);
+    const covered = (pd) => walked.size ? walked.has(pageKey(pd.pageId, pd.page)) : names.size ? typeof pd.page === "string" && names.has(pd.page) : true;
+    for (const pd of rootDoc?.pageDirs ?? []) {
+      const k = pageKey(pd.pageId, pd.page);
+      if (!flowsByPage.has(k) && covered(pd)) flowsByPage.set(k, []);
+    }
+  }
+  const flowsKnown = (row) => flowsByPage.has(pageKey(row.pageId, row.page));
+  const unknownPages = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const k = pageKey(row.pageId, row.page);
+    if (flowsByPage.has(k) || unknownPages.has(k)) continue;
+    const p = {};
+    if (typeof row.page === "string" && row.page) p.page = row.page;
+    if (typeof row.pageId === "string" && row.pageId) p.pageId = row.pageId;
+    unknownPages.set(k, p);
+  }
+  const flows = [...rootFlows.filter((fl) => fromRootFlows.has(pageKey(fl.pageId, fl.page))), ...[...flowsByPage].filter(([k]) => !fromRootFlows.has(k)).flatMap(([, list]) => list)];
+  const label = (v) => typeof v === "string" && v ? v : void 0;
+  const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : void 0;
+  const newerLeftOutOf = (row) => {
+    return leftOut.filter((l) => l.id === row.id && datedAfter(l, row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
+  };
+  return {
+    root,
+    indexed: rootDoc !== null,
+    rootProblem: rootProblem && rootProblem.error,
+    problems,
+    rows,
+    rootExportedAt: rootStamp,
+    rootSourceFile: rootLabel,
+    flows,
+    flowsUnknownPages: [...unknownPages.values()],
+    flowsKnown,
+    isExported: (id) => byId.has(id),
+    fileOf: (row) => inside(root, row.file),
+    exportedAtOf,
+    newerLeftOutOf,
+    leftOut
+  };
+}
+function olderThanIndexed(file) {
+  try {
+    const root = pagesRootOfScreen(file);
+    if (root === null) return null;
+    const read = readJson(file, isScreenDoc);
+    if (!("doc" in read)) return null;
+    const doc = read.doc;
+    if (!isRecord(doc)) return null;
+    const rel = path2.relative(root, path2.resolve(file)).split(path2.sep).join("/");
+    const ix = readExportIndex(root);
+    const all = [...ix.rows, ...ix.leftOut];
+    const own = all.find((r) => r.file === rel);
+    const text = (v) => typeof v === "string" && v ? v : void 0;
+    const first = Array.isArray(doc.nodes) ? doc.nodes[0] : void 0;
+    const id = own?.id ?? text(doc.nodeId) ?? (isRecord(first) ? text(first.id) : void 0) ?? text(doc.id);
+    if (id === void 0) return null;
+    const at = Date.parse(text(doc.exportedAt) ?? (own ? ix.exportedAtOf(own) : void 0) ?? "");
+    const source = { sourceFile: text(doc.sourceFile) ?? own?.sourceFile, sourceFileKey: text(doc.sourceFileKey) ?? own?.sourceFileKey };
+    const otherFile = (r) => !!source.sourceFile && !!r.sourceFile && (source.sourceFileKey && r.sourceFileKey ? source.sourceFileKey !== r.sourceFileKey : source.sourceFile !== r.sourceFile);
+    const newer = all.filter((r) => r.id === id && typeof r.file === "string" && r.file !== "" && r.file !== rel && !otherFile(r)).map((r) => ({ r, t: Date.parse(ix.exportedAtOf(r) ?? "") })).filter((x) => !Number.isNaN(x.t) && !(at >= x.t)).sort((a, b) => b.t - a.t)[0];
+    if (!newer) return null;
+    const f = inside(root, newer.r.file);
+    const there = f === null ? { error: "its path leads outside the export" } : readJson(f, isScreenDoc);
+    if ("doc" in there) return null;
+    return `a newer export of this screen is indexed, ${newer.r.file} (pulled ${ix.exportedAtOf(newer.r)}), but that file ${"missing" in there && there.missing ? "is missing" : `cannot be read (${there.error})`}; ${rel} is an older design: pull the screen again (\`dtwin pull --node ${id.includes(";") ? `"${id}"` : id}\`) before using it`;
+  } catch {
+    return null;
+  }
 }
 
 // design-to-code/design-diff.ts
@@ -161,10 +414,10 @@ function optArrayOf(x, each) {
   return x === void 0 || Array.isArray(x) && x.every(each);
 }
 var optObj = (x) => x === void 0 || isJsonObject(x);
-var optStr = (x) => x === void 0 || typeof x === "string";
+var optStr2 = (x) => x === void 0 || typeof x === "string";
 var anyObject = (x) => isJsonObject(x);
 function isVariable(x) {
-  return isJsonObject(x) && typeof x.name === "string" && typeof x.type === "string" && isJsonObject(x.values) && optStr(x.collection) && optArrayOf(x.extensions, anyObject);
+  return isJsonObject(x) && typeof x.name === "string" && typeof x.type === "string" && isJsonObject(x.values) && optStr2(x.collection) && optArrayOf(x.extensions, anyObject);
 }
 function isVariableCollection(x) {
   return isJsonObject(x) && typeof x.name === "string" && isStringArray(x.modes);
@@ -174,7 +427,7 @@ function isTokensDoc(x) {
 }
 isTokensDoc.expected = "a token catalog: an object whose `variables` (each {name, type, values}) and `collections` (each {name, modes[]}), when present, are arrays";
 function isCatalogComponent(x) {
-  return isJsonObject(x) && typeof x.name === "string" && optStr(x.key) && optStr(x.id) && optObj(x.props) && optArrayOf(x.variants, anyObject);
+  return isJsonObject(x) && typeof x.name === "string" && optStr2(x.key) && optStr2(x.id) && optObj(x.props) && optArrayOf(x.variants, anyObject);
 }
 function isComponentsCatalog(x) {
   return isJsonObject(x) && Array.isArray(x.components) && x.components.every(isCatalogComponent);
@@ -193,16 +446,16 @@ function isEffectStylesDoc(x) {
 }
 isEffectStylesDoc.expected = "an effect-style sheet: an object with a `styles` array of {name, effects?: [\u2026]}";
 function isScreenAssetsDoc(x) {
-  return isJsonObject(x) && optArrayOf(x.heavy, (h) => isJsonObject(h) && typeof h.file === "string" && typeof h.bytes === "number" && (h.paths === void 0 || typeof h.paths === "number") && (h.embeddedRaster === void 0 || typeof h.embeddedRaster === "number")) && optArrayOf(x.files, (f) => isJsonObject(f) && typeof f.file === "string" && optStr(f.node));
+  return isJsonObject(x) && optArrayOf(x.heavy, (h) => isJsonObject(h) && typeof h.file === "string" && typeof h.bytes === "number" && (h.paths === void 0 || typeof h.paths === "number") && (h.embeddedRaster === void 0 || typeof h.embeddedRaster === "number")) && optArrayOf(x.files, (f) => isJsonObject(f) && typeof f.file === "string" && optStr2(f.node));
 }
 isScreenAssetsDoc.expected = "a screen asset manifest: an object whose `heavy` ({file, bytes}) and `files` ({file, node?}), when present, are arrays";
 function isLibrariesIndex(x) {
-  return isJsonObject(x) && Array.isArray(x.libraries) && x.libraries.every((r) => isJsonObject(r) && typeof r.dir === "string" && optStr(r.libraryName) && (r.collectionKeys === void 0 || isStringArray(r.collectionKeys)));
+  return isJsonObject(x) && Array.isArray(x.libraries) && x.libraries.every((r) => isJsonObject(r) && typeof r.dir === "string" && optStr2(r.libraryName) && (r.collectionKeys === void 0 || isStringArray(r.collectionKeys)));
 }
 isLibrariesIndex.expected = "a library index: an object with a `libraries` array of {dir, libraryName?, collectionKeys?}";
 var SEVERITIES = ["blocker", "warning", "info"];
 function isAuditOverridesDoc(x) {
-  return isJsonObject(x) && Array.isArray(x.overrides) && x.overrides.every((o) => isJsonObject(o) && typeof o.code === "string" && typeof o.severity === "string" && SEVERITIES.includes(o.severity) && typeof o.reason === "string" && o.reason.trim() !== "" && ["nodeId", "token", "component", "collection", "mode", "category", "state", "screen", "decidedBy", "decidedAt"].every((k) => optStr(o[k])));
+  return isJsonObject(x) && Array.isArray(x.overrides) && x.overrides.every((o) => isJsonObject(o) && typeof o.code === "string" && typeof o.severity === "string" && SEVERITIES.includes(o.severity) && typeof o.reason === "string" && o.reason.trim() !== "" && ["nodeId", "token", "component", "collection", "mode", "category", "state", "screen", "decidedBy", "decidedAt"].every((k) => optStr2(o[k])));
 }
 isAuditOverridesDoc.expected = "an audit overrides file: { overrides: [{ code, severity: blocker|warning|info, reason (non-empty), nodeId?, token?, component?, collection?, mode?, category?, state?, screen?, decidedBy?, decidedAt? }] }";
 function isAuditReport(x) {
@@ -237,7 +490,7 @@ function isProbeReach(x) {
   return isJsonObject(x) && Array.isArray(x.steps) && x.steps.every(isJsonObject) && typeof x.sha256 === "string" && typeof x.source === "string" && typeof x.url === "string";
 }
 function isPageOverflow(x) {
-  return isJsonObject(x) && isJsonObject(x.viewport) && isNum(x.viewport.w) && isNum(x.viewport.h) && isNum(x.scrollWidth) && isNum(x.clientWidth) && typeof x.overflowX === "string" && typeof x.scrollable === "boolean" && Array.isArray(x.offenders) && x.offenders.every((o) => isJsonObject(o) && typeof o.path === "string" && (o.dt === null || typeof o.dt === "string") && isNum(o.right)) && optStr(x.compatMode);
+  return isJsonObject(x) && isJsonObject(x.viewport) && isNum(x.viewport.w) && isNum(x.viewport.h) && isNum(x.scrollWidth) && isNum(x.clientWidth) && typeof x.overflowX === "string" && typeof x.scrollable === "boolean" && Array.isArray(x.offenders) && x.offenders.every((o) => isJsonObject(o) && typeof o.path === "string" && (o.dt === null || typeof o.dt === "string") && isNum(o.right)) && optStr2(x.compatMode);
 }
 var BEHAVIOUR_STATUSES = ["pass", "fail", "warn", "not-run", "unsupported"];
 var isBehaviourStatus = (x) => typeof x === "string" && BEHAVIOUR_STATUSES.some((s) => s === x);
@@ -271,7 +524,7 @@ var MEASURED_EXTRAS = [
   ["visual", isMeasuredVisual, "a visual block {version: 1, ran: true, differingPct, shiftTolerantPct, regions: [\u2026], \u2026} or {version: 1, ran: false, why} \u2014 the visual diff not reported"]
 ];
 function isMeasuredCore(x) {
-  return isJsonObject(x) && optArrayOf(x.nodes, (n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.components, anyObject) && optArrayOf(x.interactions, anyObject) && (x.artifacts === void 0 || Array.isArray(x.artifacts)) && optStr(x.mode) && optStr(x.expectationSha256);
+  return isJsonObject(x) && optArrayOf(x.nodes, (n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.components, anyObject) && optArrayOf(x.interactions, anyObject) && (x.artifacts === void 0 || Array.isArray(x.artifacts)) && optStr2(x.mode) && optStr2(x.expectationSha256);
 }
 function isVerifyMeasured(x) {
   return isMeasuredCore(x) && MEASURED_EXTRAS.every(([k, ok2]) => x[k] === void 0 || ok2(x[k])) && (x.nodes === void 0 || Array.isArray(x.nodes) && x.nodes.every((n) => !isJsonObject(n) || n.unmeasured === void 0 || isReasonMap(n.unmeasured)));
@@ -285,11 +538,11 @@ function isInteractionEvidenceList(x) {
 }
 isInteractionEvidenceList.expected = "interaction evidence: a JSON array of {nodeId, trigger, ok, selector, selectorCount, detail}";
 function isMeasuredComponentList(x) {
-  return Array.isArray(x) && x.every((c) => isJsonObject(c) && optStr(c.setName) && optStr(c.name) && optStr(c.nodeId) && (c.present === void 0 || typeof c.present === "boolean"));
+  return Array.isArray(x) && x.every((c) => isJsonObject(c) && optStr2(c.setName) && optStr2(c.name) && optStr2(c.nodeId) && (c.present === void 0 || typeof c.present === "boolean"));
 }
 isMeasuredComponentList.expected = "component evidence: a JSON array of {setName|nodeId, present: true|false}";
 function isVerifyReport(x) {
-  return isJsonObject(x) && optStr(x.schema) && optStr(x.verdict) && optStr(x.screen) && optStr(x.nodeId) && optStr(x.headline) && (x.why === void 0 || isStringArray(x.why)) && (x.integrity === void 0 || isStringArray(x.integrity)) && optArrayOf(x.deltas, anyObject) && optObj(x.inputs);
+  return isJsonObject(x) && optStr2(x.schema) && optStr2(x.verdict) && optStr2(x.screen) && optStr2(x.nodeId) && optStr2(x.headline) && (x.why === void 0 || isStringArray(x.why)) && (x.integrity === void 0 || isStringArray(x.integrity)) && optArrayOf(x.deltas, anyObject) && optObj(x.inputs);
 }
 isVerifyReport.expected = "a verify report (the verify-screen script's --compare output): an object with `verdict`, `why[]`, `deltas[]`, `inputs`";
 var PLAN_ARRAYS = ["files", "tokens", "components", "hidden", "anchorsSuggested", "deviations", "allowedLiterals", "waivers", "descopes"];
@@ -305,13 +558,13 @@ function planProblem(x) {
     const list = x[k];
     if (Array.isArray(list) && !list.every(isJsonObject)) return `is not a valid plan: every \`${k}\` entry must be an object`;
   }
-  if (Array.isArray(x.tokens) && !x.tokens.every((t) => isJsonObject(t) && (t.figmaName === null || optStr(t.figmaName)))) return "is not a valid plan: a `tokens` row's `figmaName` must be a string";
+  if (Array.isArray(x.tokens) && !x.tokens.every((t) => isJsonObject(t) && (t.figmaName === null || optStr2(t.figmaName)))) return "is not a valid plan: a `tokens` row's `figmaName` must be a string";
   if (Array.isArray(x.components) && !x.components.every((c) => isJsonObject(c) && typeof c.name === "string")) return "is not a valid plan: every `components` row needs its `name`";
   if (isJsonObject(x.anchors) && !Object.values(x.anchors).every(isJsonObject)) return "is not a valid plan: every `anchors` entry must be an object";
   if (x.auditGate !== void 0 && x.auditGate !== null && !isJsonObject(x.auditGate)) return "is not a valid plan: `auditGate` must be an object or null";
   if (x.target !== void 0 && x.target !== null && typeof x.target !== "string" && !isJsonObject(x.target)) return "is not a valid plan: `target` must be a profile name, an object or null";
-  if (x.tagging !== void 0 && x.tagging !== null && !(isJsonObject(x.tagging) && (x.tagging.off === void 0 || typeof x.tagging.off === "boolean") && optStr(x.tagging.reason))) return 'is not a valid plan: `tagging` must be {"off": true, "reason": "\u2026"}';
-  if (Array.isArray(x.tokens) && !x.tokens.every((t) => isJsonObject(t) && optStr(t.acknowledged))) return "is not a valid plan: a `tokens` row's `acknowledged` must be a string (the reason)";
+  if (x.tagging !== void 0 && x.tagging !== null && !(isJsonObject(x.tagging) && (x.tagging.off === void 0 || typeof x.tagging.off === "boolean") && optStr2(x.tagging.reason))) return 'is not a valid plan: `tagging` must be {"off": true, "reason": "\u2026"}';
+  if (Array.isArray(x.tokens) && !x.tokens.every((t) => isJsonObject(t) && optStr2(t.acknowledged))) return "is not a valid plan: a `tokens` row's `acknowledged` must be a string (the reason)";
   if (isJsonObject(x.verification) && x.verification.hook !== void 0 && !isJsonObject(x.verification.hook)) return "is not a valid plan: `verification.hook` must be an object";
   if (isJsonObject(x.verification) && x.verification.recorded !== void 0 && !isJsonObject(x.verification.recorded)) return "is not a valid plan: `verification.recorded` must be an object";
   for (const k of ["navigate", "interactions"]) if (x[k] !== void 0 && !Array.isArray(x[k])) return `is not a valid plan: \`${k}\` must be an array`;
@@ -348,11 +601,11 @@ var RECORD_FIELDS = {
 var RECORD_KEYS = Object.keys(RECORD_FIELDS);
 var reqStr = (v) => typeof v === "string" && v.trim() !== "";
 function isPlanWaiver(x) {
-  return isJsonObject(x) && reqStr(x.nodeId) && reqStr(x.field) && x.designed !== void 0 && x.built !== void 0 && reqStr(x.exportContentSha256) && reqStr(x.reason) && reqStr(x.decidedBy) && reqStr(x.decidedAt) && (x.tolerance === void 0 || typeof x.tolerance === "number" && x.tolerance >= 0) && optStr(x.cause);
+  return isJsonObject(x) && reqStr(x.nodeId) && reqStr(x.field) && x.designed !== void 0 && x.built !== void 0 && reqStr(x.exportContentSha256) && reqStr(x.reason) && reqStr(x.decidedBy) && reqStr(x.decidedAt) && (x.tolerance === void 0 || typeof x.tolerance === "number" && x.tolerance >= 0) && optStr2(x.cause);
 }
 isPlanWaiver.expected = "a plan waiver {nodeId, field, designed, built, exportContentSha256, reason, decidedBy, decidedAt, tolerance?, cause?}";
 function isPlanDescope(x) {
-  return isJsonObject(x) && reqStr(x.nodeId) && reqStr(x.trigger) && optStr(x.destinationId) && reqStr(x.exportContentSha256) && reqStr(x.reason) && reqStr(x.decidedBy) && reqStr(x.decidedAt);
+  return isJsonObject(x) && reqStr(x.nodeId) && reqStr(x.trigger) && optStr2(x.destinationId) && reqStr(x.exportContentSha256) && reqStr(x.reason) && reqStr(x.decidedBy) && reqStr(x.decidedAt);
 }
 isPlanDescope.expected = "a plan descope {nodeId, trigger, destinationId?, exportContentSha256, reason, decidedBy, decidedAt}";
 function isStringRecord(x) {
@@ -526,7 +779,7 @@ var CATEGORY2 = {
 var isDiffCategory = (k) => Object.hasOwn(CATEGORY2, k);
 var CATEGORY_OF = /* @__PURE__ */ new Map();
 for (const cat of Object.keys(CATEGORY2)) if (isDiffCategory(cat)) for (const f of CATEGORY2[cat] || []) CATEGORY_OF.set(f, cat);
-var IGNORED = /* @__PURE__ */ new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData"]);
+var IGNORED = /* @__PURE__ */ new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData", "parent"]);
 var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 var brief = (v) => {
   const s = typeof v === "string" ? v : JSON.stringify(v);
@@ -552,16 +805,28 @@ function fieldDiffs(key, before, after, category) {
 }
 function index(doc) {
   const out = /* @__PURE__ */ new Map();
-  const walk2 = (node, parent, trail, canvas) => {
+  const walk2 = (node, parent, trail, canvas, held, under) => {
     if (!node || typeof node !== "object" || node.id === void 0) return;
     const here = [...trail, node.name || node.type || node.id];
     const kids = Array.isArray(node.children) ? node.children : [];
-    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas });
-    for (const k of kids) walk2(k, node, here, node.type === "GROUP" ? canvas : null);
+    const faded = under || node.opacity === 0;
+    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas, held, faded });
+    for (const k of kids) walk2(k, node, here, node.type === "GROUP" ? canvas : node.type === "SECTION" && k && !k.absolute ? k : null, null, faded);
   };
-  for (const r of screenRoots(doc)) walk2(r, null, [], r.absolute ? null : r);
+  for (const r of screenRoots(doc)) {
+    const held = rootHeld(doc, r);
+    walk2(r, null, [], r.absolute ? null : r, held, held.faded);
+  }
   return out;
 }
+var CANVAS_HOLDERS = /* @__PURE__ */ new Set(["PAGE", "SECTION", "COMPONENT_SET"]);
+function rootHeld(doc, root) {
+  const p = root.parent;
+  if (!p || typeof p !== "object" || typeof p.type !== "string") return "tree" in doc ? { kind: "canvas", faded: false, walk: true } : { kind: "unknown", faded: false };
+  const holder = p.space ?? p;
+  return { kind: CANVAS_HOLDERS.has(holder.type) ? "canvas" : p.auto ? "auto" : "placed", in: { id: holder.id, type: holder.type, name: holder.name }, faded: p.faded === true, ...p.auto && typeof p.index === "number" ? { index: p.index } : {} };
+}
+var holderName = (h) => h.in ? `${h.in.type} ${h.in.name} (${h.in.id})` : h.walk ? "the page's canvas (a page walk's layer)" : "unknown";
 var ROOT_IGNORED = /* @__PURE__ */ new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
 var nameOf = (idx, id) => {
   const e = idx.get(id);
@@ -611,6 +876,7 @@ function readCells(a, b) {
 }
 function movedWithCanvas(old, neu, key) {
   if (!old.canvas || !neu.canvas) return false;
+  if (old.held?.kind === "placed" && neu.held?.kind === "placed" && old.held.in?.id === neu.held.in?.id && old.canvas === old.node && neu.canvas === neu.node) return false;
   const off = (e, root) => (e.node[key] ?? 0) - (root[key] ?? 0);
   return Math.abs(off(old, old.canvas) - off(neu, neu.canvas)) <= 0.02;
 }
@@ -624,18 +890,40 @@ var bareTransform = (n) => {
   const { sourceTransform, ...rest } = n;
   return { ...rest, ...sourceTransform };
 };
+var hasImageFill = (n) => (n.fills ?? []).some((f) => f.type === "image");
+var holdsText = (n) => n.type === "TEXT" || (n.children ?? []).some(holdsText);
+var iconTurn = (leaf, walked) => leaf.node.name !== walked.node.name || leaf.node.box?.w !== walked.node.box?.w || leaf.node.box?.h !== walked.node.box?.h || walked.faded && !leaf.faded || holdsText(walked.node);
+var fileless = (leaf, walked) => leaf.node.asset === void 0 && leaf.node.assetSkipped !== void 0 && !leaf.node.children?.length && walked.childIds.length > 0 && hasImageFill(leaf.node) && hasImageFill(walked.node) ? iconTurn(leaf, walked) ? "icon?" : "emptied" : null;
+var isPicture = (leaf, walked) => hasImageFill(leaf.node) && !(typeof leaf.node.asset === "string" && /\.svg$/i.test(leaf.node.asset)) && fileless(leaf, walked) !== "icon?";
+var isLeafGraphic = (leaf, walked) => {
+  const n = leaf.node;
+  return !n.children?.length && (n.asset !== void 0 || n.geometry !== void 0 || n.assetSkipped !== void 0) && !isPicture(leaf, walked);
+};
+var flattenedBeside = (leaf, walked) => isLeafGraphic(leaf, walked) && walked.childIds.length > 0;
+var ownLayout = (n) => !!n.layout && !(n.layout.mode === "absolute" && Object.keys(n.layout).every((k) => ABSOLUTE_ONLY.has(k)));
+var flatFlip = (a, b) => flattenedBeside(b, a) ? "now" : flattenedBeside(a, b) ? "before" : null;
 function nodeFields(old, neu, raw = false) {
   let [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
-  const noAsset = assetUnknown(before, after);
+  const noAsset = assetUnknown(before, after), flip = flatFlip(old, neu) !== null;
   if (noAsset) [before, after] = [bareTransform(before), bareTransform(after)];
   const fields = [];
   const noProps = before.propsUnreadable || after.propsUnreadable;
   for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (noProps && (key === "props" || key === "propTokens" || key === "propsUnreadable")) continue;
     if (noAsset && ASSET_KEYS.has(key)) continue;
+    if (key === "layout" && flip) continue;
     if ((key === "x" || key === "y") && movedWithCanvas(old, neu, key)) continue;
     if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
     fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
+  }
+  if (flip) {
+    const [lb, la] = [old.node.layout, neu.node.layout];
+    if (lb && la) {
+      if (!same(lb, la)) fields.push(...fieldDiffs("layout", lb, la, "layout"));
+    } else if (ownLayout(old.node) || ownLayout(neu.node)) {
+      const drawn = "not recorded: this side has the frame as one graphic, with its layout drawn into the file \u2014 whether the layout changed cannot be told from these two exports";
+      fields.push({ field: "layout", category: "layout", before: lb ? brief(lb) : drawn, after: la ? brief(la) : drawn });
+    }
   }
   const fixedW = !after.widthMode && !before.widthMode, fixedH = !after.heightMode && !before.heightMode;
   const b = before.box || {}, a = after.box || {};
@@ -668,20 +956,42 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
     const a = A.get(id);
     return a && assetUnknown(a.node, b.node) && (hasGraphic(a.node) || hasGraphic(b.node)) ? [{ id, name: b.node.name }] : [];
   });
+  const flat = /* @__PURE__ */ new Map();
+  for (const [id, b] of B) {
+    const a = A.get(id), f = a ? flatFlip(a, b) : null;
+    if (f) flat.set(id, { now: f === "now", layers: 0 });
+  }
+  const emptied = [...B].flatMap(([id, b]) => {
+    const a = A.get(id);
+    return a && (fileless(b, a) === "emptied" || fileless(a, b) === "emptied") ? [{ id, name: b.node.name }] : [];
+  });
+  const underFlat = (idx, e) => {
+    for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) {
+      const f = flat.get(p);
+      if (f) return f;
+    }
+    return null;
+  };
   const stubIds = new Set([...stubsNew, ...stubsOld].map((l) => l.id));
   const underStub = (idx, e) => {
     for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) if (stubIds.has(p)) return true;
     return false;
   };
   for (const [id, e] of B) if (!A.has(id) && !underStub(B, e)) {
-    const sw = underSwap(B, e);
+    const sw = underSwap(B, e), fl = sw ? null : underFlat(B, e);
     if (sw) sw.came++;
-    else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
+    else if (fl) {
+      if (e.node.type === "TEXT") added.push(describe(e));
+      else fl.layers++;
+    } else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
   }
   for (const [id, e] of A) if (!B.has(id) && !underStub(A, e)) {
-    const sw = underSwap(A, e);
+    const sw = underSwap(A, e), fl = sw ? null : underFlat(A, e);
     if (sw) sw.gone++;
-    else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
+    else if (fl) {
+      if (e.node.type === "TEXT") removed.push(describe(e));
+      else fl.layers++;
+    } else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
   }
   for (const [id, b] of B) {
     const a = A.get(id);
@@ -690,33 +1000,72 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
     if (a.parentId !== b.parentId) fields.push({ field: "parent", category: "layout", before: a.path, after: b.path });
     if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.asset} has different contents under the same node id` });
     if (typeof b.node.fallback === "string" && b.node.fallback === a.node.fallback && redrawn.has(b.node.fallback)) fields.push({ field: "fallback bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.fallback} has different contents under the same node id` });
+    const fl = flat.get(id);
+    if (fl?.layers) {
+      const noFile = (fl.now ? fileless(b, a) : fileless(a, b)) === "icon?";
+      const inTree = `${fl.layers} layer(s) listed in the tree`, oneFile = noFile ? "one leaf with an image fill and no file (--no-assets): an icon drawn as one graphic, its layers in it, or a picture, which a frame is only once it holds no layers" : "one graphic: its layers are drawn into its file, and the tree lists none";
+      fields.push({
+        field: "layers",
+        category: "asset",
+        before: fl.now ? inTree : oneFile,
+        after: (fl.now ? oneFile : inTree) + ` \u2014 none of them is listed as ${fl.now ? "removed" : "added"}. Whether one was really ${fl.now ? "deleted" : "added"} cannot be told from these two exports` + (noFile ? ": pull both sides without `--no-assets` and compare again (an SVG of the frame has its layers drawn in; a PNG means it holds none)" : "")
+      });
+    }
+    if (a.held && b.held && a.held.kind !== "unknown" && b.held.kind !== "unknown") {
+      const onCanvas = a.held.kind === "canvas" && b.held.kind === "canvas";
+      if (!onCanvas && a.held.in?.id !== b.held.in?.id) fields.push({ field: "parent", category: "layout", before: holderName(a.held), after: holderName(b.held) });
+      const sameHolder = !onCanvas && a.held.in?.id === b.held.in?.id;
+      if (sameHolder && a.held.kind !== b.held.kind) fields.push({ field: "parent.auto", category: "layout", before: brief(a.held.kind === "auto"), after: brief(b.held.kind === "auto") + ` \u2014 ${holderName(b.held)} ${b.held.kind === "auto" ? "places the layer by auto layout now: its x/y follow from its neighbours" : "no longer places the layer by auto layout: its x/y are set by hand"}` });
+      if (sameHolder && a.held.kind === "auto" && b.held.kind === "auto" && a.held.index !== void 0 && b.held.index !== void 0 && a.held.index !== b.held.index) fields.push({
+        field: "parent.index",
+        category: "layout",
+        before: brief(a.held.index),
+        after: brief(b.held.index) + ` \u2014 its place among the layers ${holderName(b.held)} lays out changed (0 is the first): it was reordered there, or a layer before it was added or removed`
+      });
+      if (a.held.faded !== b.held.faded) fields.push({ field: "parent.faded", category: "visibility", before: brief(a.held.faded), after: brief(b.held.faded) + (b.held.faded ? " \u2014 a layer above it is at 0% opacity now, so nothing in it shows" : " \u2014 no layer above it is at 0% opacity any more") });
+    }
     const sw = swapped.get(id);
     if (sw && (sw.gone || sw.came)) fields.push({ field: "sublayers", category: "component", before: `${sw.gone} from the old main component`, after: `${sw.came} from the new one (regenerated by the swap \u2014 not listed)` });
     if (fields.length) changed.push({ ...describe(b), categories: [...new Set(fields.map((f) => f.category))], fields });
-    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length) formatOnly++;
+    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length || a.held?.kind === "unknown" !== (b.held?.kind === "unknown")) formatOnly++;
     else if (!same(a.node.box, b.node.box)) positionOnly++;
     const keptBefore = a.childIds.filter((c) => b.childIds.includes(c)), keptAfter = b.childIds.filter((c) => a.childIds.includes(c));
     if (!same(keptBefore, keptAfter)) reordered.push({ ...describe(b), before: keptBefore.map((c) => nameOf(A, c)), after: keptAfter.map((c) => nameOf(B, c)) });
   }
   const document = [];
-  for (const key of /* @__PURE__ */ new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
-    if (!ROOT_IGNORED.has(key)) document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
-  }
   const warnings = [];
+  const mixed = "tree" in oldDoc !== "tree" in newDoc;
+  const predates = (doc) => !("tree" in doc) && bag(doc).pageSettings === void 0 && screenRoots(doc).every((r) => r.parent === void 0);
+  for (const key of /* @__PURE__ */ new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
+    if (ROOT_IGNORED.has(key)) continue;
+    if (mixed && (bag(oldDoc)[key] === void 0 || bag(newDoc)[key] === void 0)) {
+      const walkIsOld = "tree" in oldDoc, said = bag(walkIsOld ? newDoc : oldDoc).pageSettings;
+      if (key === "pageSettings" && said !== void 0) warnings.push(`the ${walkIsOld ? "OLD" : "NEW"} export is a page walk's file of the layer, which does not carry its page's canvas and prototype backgrounds (a walk records them in its export's \`pages/index.json\`), so the other's \u2014 ${brief(said)} \u2014 are not compared here: whether they changed cannot be told from these two files. Compare them with \`pageSettings\` in that index.`);
+      continue;
+    }
+    if (key === "pageSettings" && (predates(oldDoc) || predates(newDoc)) && !same(bag(oldDoc)[key], bag(newDoc)[key])) {
+      warnings.push(`the ${predates(oldDoc) ? "OLD" : "NEW"} export does not record its page's canvas and prototype backgrounds (an export made before a screen's own file carried \`pageSettings\`), so the other's \u2014 ${brief(bag(oldDoc)[key] ?? bag(newDoc)[key])} \u2014 are not listed as a change: whether they changed cannot be told from these two exports.`);
+      continue;
+    }
+    document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
+  }
   const trunc = truncatedOf(manifestOf(newDoc));
   if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) \u2014 anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
   if (stubsNew.length) warnings.push(`the NEW export is PARTIAL: Figma could not read ${stubsNew.length} layer(s) \u2014 ${namedLayers(stubsNew)}. What changed in them, or inside them, is unknown and not listed. Fix them in Figma and pull again before acting on this diff.`);
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) \u2014 ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
   if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
-  const onPage = (doc, n) => "tree" in doc || n.x === n.box?.x && n.y === n.box?.y;
+  const settled = (e) => e.held?.kind === "unknown" ? e.node.x === e.node.box?.x && e.node.y === e.node.box?.y : e.held !== null && e.held.kind !== "placed";
   for (const [id, b] of B) {
     const a = A.get(id);
-    if (!a || stubIds.has(id) || a.canvas !== a.node || b.canvas !== b.node || a.node.x === b.node.x && a.node.y === b.node.y || onPage(oldDoc, a.node) && onPage(newDoc, b.node)) continue;
-    warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} \u2192 ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not.`);
+    if (!a || !a.held || !b.held || stubIds.has(id) || a.node.absolute || b.node.absolute || a.node.x === b.node.x && a.node.y === b.node.y) continue;
+    const blind = [a.held.kind === "unknown" ? "OLD" : "", b.held.kind === "unknown" ? "NEW" : ""].filter(Boolean);
+    if (!blind.length || settled(a) && settled(b)) continue;
+    warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} \u2192 ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not. Which it is cannot be told here: ${blind.length === 2 ? "neither export says" : `the ${blind[0]} export does not say`} what holds the layer (an export made before that was recorded). Pulls made from now on record it.`);
   }
+  if (emptied.length) warnings.push(`the layers of ${emptied.length} frame(s) with an image fill are listed as removed (or added) though one side, pulled with --no-assets, has no file of the frame to say so: ${namedLayers(emptied)}. Nothing in the two exports says the frame became one graphic (it shows on both sides, with the same name and size, and held no text), so it is read as a frame that holds no layers there. To confirm, pull without --no-assets: a PNG of the frame means it holds none, an SVG has them drawn in.`);
   if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
-  if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
+  if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves, or no record of what holds the pulled layer) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
 }
 
@@ -1072,9 +1421,9 @@ function walk(root, fn, prune, opts) {
     });
     const kids = Array.isArray(node.children) ? node.children : [];
     if (!kids.length) return;
-    const inside = memo(() => paintOver(backdrop(), node));
+    const inside2 = memo(() => paintOver(backdrop(), node));
     const chain = [...ancestors, frame];
-    for (const [i, kid] of kids.entries()) go(kid, hidden, (path6 ? path6 + " > " : "") + pathOf(kid, i), chain, inside, memo(() => beneathOf(node, kids, i)));
+    for (const [i, kid] of kids.entries()) go(kid, hidden, (path6 ? path6 + " > " : "") + pathOf(kid, i), chain, inside2, memo(() => beneathOf(node, kids, i)));
   })(root, false, root ? pathOf(root, 0) : "", [], () => NOTHING, () => []);
 }
 function walkWithHidden(root, fn, opts) {
@@ -1664,9 +2013,9 @@ function redrawnAssets(file, newDoc, prev, cwd) {
   return out;
 }
 var headHashMemo = /* @__PURE__ */ new Map();
-function gitHeadAssetHashes(cwd, assets, relOf) {
+function gitHeadAssetHashes(cwd, assets, relOf2) {
   const out = /* @__PURE__ */ new Map();
-  const rels = assets.map(relOf), blobs = gitHeadBlobs(cwd, rels);
+  const rels = assets.map(relOf2), blobs = gitHeadBlobs(cwd, rels);
   assets.forEach((a, i) => {
     const b = blobs === null ? void 0 : blobs[i];
     if (b === void 0) {
@@ -1859,7 +2208,8 @@ function compareFile(file, current, against, cwd) {
   } catch (e) {
     return { error: errorText(e) };
   }
-  diff.warnings = [...prev.notes, ...diff.warnings || []];
+  const olderExport = isScreen(current) ? olderThanIndexed(file) : null;
+  diff.warnings = [...olderExport ? [olderExport] : [], ...prev.notes, ...diff.warnings || []];
   return { result: { file, against: prev.source, baseline: prev.kind, warned: diff.warnings.length > 0, ...diff }, same: !!prev.same };
 }
 function writeReport(out, text, summary) {

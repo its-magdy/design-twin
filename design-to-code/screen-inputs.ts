@@ -27,7 +27,7 @@ import { findLibraryExports, readDesignSystemDir } from "./design-system-dir.ts"
 import type { DesignSystemDir, LibraryExport } from "./design-system-dir.ts";
 import { isCodeConnectMap } from "./map-validate-core.ts";
 import { isScreenAssetsDoc } from "./doc-guards.ts";
-import { exportRootOfScreen, pagesRootOfScreen, readExportIndex, screenSiblingFile } from "../bridge/src/export-reader.ts";
+import { exportRootOfScreen, olderThanIndexed, pagesRootOfScreen, readExportIndex, screenSiblingFile } from "../bridge/src/export-reader.ts";
 import { isScreenDoc } from "./export-shape.ts";
 import { readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { variablesContext } from "./slice-sources.ts";
@@ -124,6 +124,8 @@ export function readScreenInputs(files: readonly string[], flags: ScreenInputsFl
     ...(ctx.own[i] ? { vars: ctx.own[i] } : {}),
     assets: readJsonOrNull(screenSiblingFile(f, "assets"), isScreenAssetsDoc),
   }));
+  // each file was named outright, so the index was not asked which export of its screen is the current one (#376)
+  for (const f of files) { const older = olderThanIndexed(f); if (older) notes.push(`warn  ${older}`); }
   const firstFile = files[0];
   const at = designSystemDirOf(firstFile, flags.designSystem);
   const designSystem: ScreenDesignSystem | null = at === null ? null : { ...readDesignSystemDir(at.dir), ...at };

@@ -35,10 +35,16 @@
 //     re-pulling an unchanged screen would otherwise list EVERY node as changed. Both sides are
 //     normalised before comparing; a node whose only differences were that noise, present on ONE side
 //     only, is counted as `formatOnly`, not listed. Permanent: old snapshots live in git for months.
+//   - the layers of an icon frame that is ONE file on one side and walked into on the other (at 0% opacity, with no
+//     width or height, or renamed, the plugin cannot draw it as one graphic): they are in the file, so none is
+//     "removed" or "added". Counted on the frame (`layers`), which also says that a real deletion cannot be seen.
+//     A TEXT is never in such a file, so one is listed as removed or added, as it is elsewhere.
+//   - a pulled layer's own x/y when the export says it lies on the canvas (`parent` on the root, screen-diff.ts
+//     rootHeld); inside a frame that was not pulled its move IS a change.
 //   - sublayers of an instance whose main component was swapped: their ids (`I<instance>;<child>`)
 //     are derived from the main component, so every one of them "disappears" and "appears". The swap
 //     is the change; the sublayers are counted on it, not listed.
-import { hasExportIndex, pagesRootOfScreen, rootIndexFile, screenSiblingFile } from "../bridge/src/export-reader.ts";
+import { hasExportIndex, olderThanIndexed, pagesRootOfScreen, rootIndexFile, screenSiblingFile } from "../bridge/src/export-reader.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -691,7 +697,9 @@ function compareFile(file: string, current: unknown, against: string | undefined
   let diff: DiffReport;
   try { diff = diffDocs(prev.doc, current, { redrawn: isScreen(current) ? redrawnAssets(file, current, prev, cwd) : new Set() }); }
   catch (e) { return { error: errorText(e) }; }
-  diff.warnings = [...prev.notes, ...(diff.warnings || [])];
+  // the NEW side is the file as named: when the index knows a later export of the screen whose file is gone, this diff is not up to the current design (#376)
+  const olderExport = isScreen(current) ? olderThanIndexed(file) : null;
+  diff.warnings = [...(olderExport ? [olderExport] : []), ...prev.notes, ...(diff.warnings || [])];
   // `warned`/`baseline` let a script decide "should I trust this diff" without re-parsing the markdown
   // or counting `warnings.length` itself — the same two facts `tokens.json`'s human-readable warnings
   // already convey (so a variables.json diff has the same, not a bare "zero warnings").

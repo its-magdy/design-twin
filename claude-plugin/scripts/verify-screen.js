@@ -3210,7 +3210,7 @@ function staleText(rel, r) {
       if (r.file !== void 0) return `cannot find ${r.file}, one of the screens ${rel} was computed from \u2014 pull it again, or re-run --expect and --compare on the screens there are`;
       return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 \u2014 give the plan its \`file\` header`;
     case "export-missing":
-      return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read, so ${r.file} may be an older design and was not read \u2014 pull the screen again`;
+      return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read${r.file ? `, so ${r.file} may be an older design and was not read` : ", and no other export of it is known"} \u2014 pull the screen again`;
     case "export-changed":
       return `the design changed since ${rel} was computed (${r.file !== void 0 ? `${r.file}: ` : ""}export content sha256 ${r.was.slice(0, 12)}\u2026 \u2192 ${r.now.slice(0, 12)}\u2026, timestamps ignored) \u2014 re-run --expect and --compare`;
     case "expectation-changed":
@@ -3575,6 +3575,7 @@ function readExportIndex(exportRoot) {
   const rootStamp = rootDoc?.exportedAt || void 0;
   const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
   const dateOf = (row) => Date.parse(exportedAtOf(row) ?? "");
+  const datedAfter = (a, b) => !Number.isNaN(dateOf(a)) && !(dateOf(b) >= dateOf(a));
   const readable = (row) => {
     const f = inside(root, row.file);
     return f !== null && "doc" in readJson(f, isScreenDoc);
@@ -3585,7 +3586,7 @@ function readExportIndex(exportRoot) {
       if (!candidates.some((k) => sameScreen(row, k))) keep(row, true);
       return;
     }
-    const newer = (k) => fromRoot.has(k) || overRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+    const newer = (k) => fromRoot.has(k) || overRoot.has(k) ? datedAfter(row, k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
     const conflicts = candidates.filter((k) => newer(k) ? sameScreen(k, row) : sameScreen(row, k));
     if (!conflicts.length) {
       keep(row, false);
@@ -3669,7 +3670,7 @@ function readExportIndex(exportRoot) {
   const label = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : void 0;
   const newerLeftOutOf = (row) => {
-    return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
+    return leftOut.filter((l) => l.id === row.id && datedAfter(l, row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
   };
   return {
     root,
@@ -3688,6 +3689,35 @@ function readExportIndex(exportRoot) {
     newerLeftOutOf,
     leftOut
   };
+}
+function olderThanIndexed(file) {
+  try {
+    const root = pagesRootOfScreen(file);
+    if (root === null) return null;
+    const read2 = readJson(file, isScreenDoc);
+    if (!("doc" in read2)) return null;
+    const doc = read2.doc;
+    if (!isRecord(doc)) return null;
+    const rel = path16.relative(root, path16.resolve(file)).split(path16.sep).join("/");
+    const ix = readExportIndex(root);
+    const all = [...ix.rows, ...ix.leftOut];
+    const own = all.find((r) => r.file === rel);
+    const text = (v) => typeof v === "string" && v ? v : void 0;
+    const first = Array.isArray(doc.nodes) ? doc.nodes[0] : void 0;
+    const id = own?.id ?? text(doc.nodeId) ?? (isRecord(first) ? text(first.id) : void 0) ?? text(doc.id);
+    if (id === void 0) return null;
+    const at = Date.parse(text(doc.exportedAt) ?? (own ? ix.exportedAtOf(own) : void 0) ?? "");
+    const source = { sourceFile: text(doc.sourceFile) ?? own?.sourceFile, sourceFileKey: text(doc.sourceFileKey) ?? own?.sourceFileKey };
+    const otherFile = (r) => !!source.sourceFile && !!r.sourceFile && (source.sourceFileKey && r.sourceFileKey ? source.sourceFileKey !== r.sourceFileKey : source.sourceFile !== r.sourceFile);
+    const newer = all.filter((r) => r.id === id && typeof r.file === "string" && r.file !== "" && r.file !== rel && !otherFile(r)).map((r) => ({ r, t: Date.parse(ix.exportedAtOf(r) ?? "") })).filter((x) => !Number.isNaN(x.t) && !(at >= x.t)).sort((a, b) => b.t - a.t)[0];
+    if (!newer) return null;
+    const f = inside(root, newer.r.file);
+    const there = f === null ? { error: "its path leads outside the export" } : readJson(f, isScreenDoc);
+    if ("doc" in there) return null;
+    return `a newer export of this screen is indexed, ${newer.r.file} (pulled ${ix.exportedAtOf(newer.r)}), but that file ${"missing" in there && there.missing ? "is missing" : `cannot be read (${there.error})`}; ${rel} is an older design: pull the screen again (\`dtwin pull --node ${id.includes(";") ? `"${id}"` : id}\`) before using it`;
+  } catch {
+    return null;
+  }
 }
 var isStampLike = (x) => isRecord(x) && optStr3(x.exportedAt) && optStr3(x.file) && optStr3(x.colorProfile);
 var isDesignSystemManifest = /* @__PURE__ */ Object.assign(
@@ -5769,6 +5799,8 @@ var NODE_RULES = {
   fallback: str2,
   // the read's path to a --fallbacks render: accepted, sets nothing (the node's own fields are what is written)
   devResources: NOT_YET,
+  // The read's record of what holds a pulled layer: accepted, sets nothing (where a tree lands is the op's `parent`).
+  parent: (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? null : "must be an object (a read's record of what holds the layer; it sets nothing)",
   // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
   runs: runsShape,
   href,
@@ -11196,6 +11228,20 @@ function oneSource(rows) {
   const src = { file: first.sourceFile, key: first.sourceFileKey || null };
   return rows.every((r) => !r.sourceFile || sameSource(r, src) === true);
 }
+var filesIn = (dir) => {
+  try {
+    return fs20.readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+};
+var pageDirsOf = (exportDir) => {
+  try {
+    return fs20.readdirSync(path21.join(exportDir, "pages"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path21.join(exportDir, "pages", d.name)).sort();
+  } catch {
+    return [];
+  }
+};
 function locateExport(plan, planFile, cwd, cache) {
   const exportDir = exportDirOf(cwd);
   const tryFile = (rel) => {
@@ -11254,7 +11300,7 @@ function locateExport(plan, planFile, cwd, cache) {
   }
   if (!hit && row) {
     const now = tryRow(row);
-    if (now.doc) {
+    if (now.doc || typeof row.file === "string" && row.file) {
       hit = now;
       headerId = row.id;
     }
@@ -11267,6 +11313,14 @@ function locateExport(plan, planFile, cwd, cache) {
     staleFile = path21.relative(cwd, hit.file).split(path21.sep).join("/");
     row = newer;
     hit = unread(newer);
+  }
+  if (!hit.doc && staleFile === null && row) {
+    const unreadFile = hit.file, of = row;
+    const other = pageDirsOf(exportDir).flatMap((d) => filesIn(d).filter((n) => /\.json$/i.test(n) && nodeIdFromStem(n.slice(0, -5)) === of.id).map((n) => path21.join(d, n))).find((f) => {
+      const doc = sameFile(f, unreadFile) ? null : readJsonOrNull(f, isScreenDoc);
+      return !!doc && sameSource(of, sourceOf(doc)) !== false;
+    });
+    if (other) staleFile = path21.relative(cwd, other).split(path21.sep).join("/");
   }
   const root = hit.doc ? screenRoots(hit.doc)[0] : void 0;
   const exp = hit.doc && screenExportOf(hit.doc);
@@ -12540,6 +12594,10 @@ function expectMain(files, flags, USAGE) {
     return 2;
   }
   const docs = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path23.basename(f, ".json"), file: planKey(process.cwd(), f) }));
+  for (const f of files) {
+    const older = olderThanIndexed(f);
+    if (older) console.error(`warn  ${older}`);
+  }
   const problem = flowProblem(docs);
   if (problem !== null) {
     console.error(`error  ${problem}`);

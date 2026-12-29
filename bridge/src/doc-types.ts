@@ -673,8 +673,30 @@ export interface IrNode extends Partial<TextFields> {
   tableCells?: TableCell[][];
 
   // root-only enrichment attached inline by collect.ts rootTree() (single-screen pulls)
+  /** what holds this layer in the file, which a pull of the layer alone does not carry; absent on a page walk's layers (the
+   *  page holds them) and on exports from before the field */
+  parent?: RootParent;
   reference?: string;
   devResources?: DevResource[];
+}
+
+/** The layer that holds a pulled root (collect.ts rootParent). `type` is Figma's node type: `PAGE` or `SECTION` means the
+ *  root lies on the canvas, where its `x`/`y` are only where the designer parked it; any other holder is a layer the
+ *  root is placed IN. */
+export interface RootParent {
+  id: string;
+  type: string;
+  name: string;
+  /** only when the parent is a GROUP or a BOOLEAN_OPERATION, which place their layers in what holds them: the nearest
+   *  layer above that is neither. The root's `x`/`y` are measured in it. */
+  space?: { id: string; type: string; name: string };
+  /** that holder's auto layout places the root: its `x`/`y` follow from its neighbours */
+  auto?: true;
+  /** with `auto`: the root's place among that holder's layers (0 is the first; for a root in a group, the group's place),
+   *  so that a reorder there can be told from a move its neighbours caused. Absent on exports from before the field */
+  index?: number;
+  /** a layer above the root is at 0% opacity: nothing in the root shows in the file */
+  faded?: true;
 }
 
 // ================================================================ the documents a pull writes
@@ -693,8 +715,12 @@ export interface Manifest {
   assetsSkipped: number;
   /** vector/icon nodes with no visible paint or at 0% opacity — nothing to render, never a failure */
   assetsSkippedInvisible: number;
-  /** real export failures RECOVERED as inline path geometry (assets.ts geometryOf) */
+  /** real export failures RECOVERED as inline path geometry (assets.ts geometryOf): vectors that show and still gave no SVG.
+   *  An export from before `assetsGeometryFaded` counts the vectors at 0% opacity here too. */
   assetsGeometry: number;
+  /** vectors at 0% opacity (their own or a layer's above them), which Figma gives no SVG for: their outlines are kept as
+   *  `geometry`, nothing failed, and they do not show in the reference picture; absent on older exports */
+  assetsGeometryFaded?: number;
   /** hidden graphics (the node or an ancestor hidden) not exported — `assetSkipped:"hidden"`; absent on older exports */
   assetsHidden?: number;
   /** nodes kept as hidden (the node or an ancestor hidden); absent on older exports */
@@ -753,6 +779,9 @@ export interface ScreenExport {
   page?: string;
   pageId?: string;
   nodeId?: string;
+  /** the backgrounds of the page the screen is on, by PageSettings' rule: absent when both are a default, or in an
+   *  export from before a single-screen pull recorded them (then unknown, not default) */
+  pageSettings?: Pick<PageSettings, "background" | "prototypeBackground">;
   measurements?: Measurement[];
   /** which Figma file the pull talked to (write-out.ts) */
   sourceFile?: string;
@@ -843,8 +872,10 @@ export interface PageDirEntry { page: string; pageId?: string; dir: string; inde
  *  `walk`: when, and from which file, the walk that wrote those lists read the page; a single-screen pull leaves it. */
 export interface PageIndex { page: string; pageId?: string; walk?: PageEntryStamp; flows?: PrototypeFlow[]; pageSettings?: PageSettings[]; measurements?: Measurement[]; layers: IndexRow[] }
 export interface PrototypeFlow { page: string; pageId: string; nodeId: string; name: string }
-/** A page's backgrounds, each only when bound to a variable or not a light or unset default. A `background` of #1e1e1e may still be one nobody
- *  set: a file made in Figma's dark theme starts on it, and Figma reports both alike. */
+/** A page's backgrounds. `background` (the canvas): only when bound to a variable or not a light default; #1e1e1e may still
+ *  be one nobody set: a file made in Figma's dark theme starts on it, and Figma reports both alike. `prototypeBackground`:
+ *  every one but the unset paint (black at 0%), so white or light grey too (#391); in a file whose untouched pages
+ *  report another value, that value is listed for each of them and cannot be told from one that was set. */
 export interface PageSettings extends PageEntryStamp { page: string; pageId: string; background?: Paint[]; prototypeBackground?: Paint[] }
 /** One page a walk read. `measurements`: its redlines were read too (asked for, and Figma gave them). */
 export interface PageRead { page: string; pageId: string; measurements?: true }
