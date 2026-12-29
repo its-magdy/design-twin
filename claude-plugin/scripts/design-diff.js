@@ -1544,6 +1544,34 @@ ${usage}`;
   console.error(failure);
   exitCli(exitCode);
 }
+function cliArity(tool, positionals, min, max, usage) {
+  if (positionals.length < min) {
+    console.error(usage);
+    return false;
+  }
+  if (positionals.length > max) {
+    console.error(`${tool}: unexpected argument ${positionals.slice(max).join(", ")}
+${usage}`);
+    return false;
+  }
+  return true;
+}
+function cliOnce(tool, argv, options, usage) {
+  const { tokens } = parseArgs({ args: joinNegativeValues(argv, options), options, strict: false, allowPositionals: true, tokens: true });
+  const given = /* @__PURE__ */ new Map();
+  for (const t of tokens) {
+    const o = t.kind === "option" ? options[t.name] : void 0;
+    if (t.kind !== "option" || !o || o.type !== "string" || o.multiple || t.value === void 0) continue;
+    const list = given.get(t.name) ?? [];
+    given.set(t.name, list);
+    if (!list.includes(t.value)) list.push(t.value);
+  }
+  const twice = [...given].filter(([, values]) => values.length > 1);
+  if (!twice.length) return true;
+  console.error(twice.map(([name, values]) => `${tool}: --${name} takes one value, and it was given ${values.length}: ${values.join(", ")}`).join("\n") + `
+${usage}`);
+  return false;
+}
 
 // design-to-code/design-diff.ts
 import { parseArgs as parseArgs2 } from "node:util";
@@ -2305,6 +2333,13 @@ function main(argv) {
   }
   const OPTIONS = { snapshot: { type: "boolean" }, against: { type: "string" }, out: { type: "string" }, json: { type: "boolean" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" } };
   const { values: flags, positionals } = cliParse("design-diff", argv, OPTIONS, USAGE, 2, (args) => parseArgs2({ args, options: OPTIONS, allowPositionals: true }));
+  if (!cliOnce("design-diff", argv, OPTIONS, USAGE)) return 2;
+  const stray = flags.snapshot ? [flags.against !== void 0 ? "--against" : "", flags.out !== void 0 ? "--out" : "", flags.json ? "--json" : ""].filter(Boolean) : [flags.force ? "--force" : ""].filter(Boolean);
+  if (stray.length) {
+    console.error(`design-diff: ${stray.join(", ")} ${stray.length > 1 ? "do" : "does"} not go with ${flags.snapshot ? "--snapshot, which copies files and writes no report" : "a diff: it is --snapshot's"}
+${USAGE}`);
+    return 2;
+  }
   if (flags.snapshot) {
     const force = !!flags.force;
     const requested = positionals;
@@ -2418,6 +2453,7 @@ function main(argv) {
     console.error(USAGE);
     return 2;
   }
+  if (!cliArity("design-diff", positionals, 1, 1, USAGE)) return 2;
   if (isDirectory(file)) {
     if (against) {
       console.error(`design-diff: --against takes one file \u2014 a directory diffs each file against its own snapshot or git HEAD copy.
@@ -2427,6 +2463,7 @@ ${USAGE}`);
     return diffDirectory(file, json, out);
   }
   const current = readJsonFile(file, "export");
+  if (against) readJsonFile(against, "baseline (--against)");
   const c = compareFile(file, current, against, process.cwd());
   if ("error" in c) {
     console.error(`design-diff: ${file}: ${c.error}`);

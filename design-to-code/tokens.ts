@@ -52,7 +52,7 @@ import type { EffectStyle, TextStyle, TokensDoc, Variable, VariableCollection, V
 import { readOptionalDoc, readSplitFile, NO_DESIGN_SYSTEM_HINT } from "./catalog-input.ts";
 import { NUMERIC_TEXT, isAlias, isComposed, isEffectStylesDoc, isTextStylesDoc, isTokensDoc } from "./doc-guards.ts";
 import { STYLE_KIND_ROWS } from "../bridge/src/design-system-layout.ts";
-import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
+import { cliArity, cliOnce, cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { sourcesOf, type SliceSources } from "./slice-sources.ts";
 import { normHex, clampOpacityPct } from "./color.ts";
@@ -63,6 +63,7 @@ import { toNative, platformOf, PLATFORMS } from "./tokens-native.ts";
 import { cssVarName, disambiguated, KEY_TAG_LEN, keyTag, tailwindVarName, type TwKind } from "./token-naming.ts";
 import { errCode, errMsg } from "../bridge/src/errmsg.ts";
 import { sha256Hex } from "../bridge/src/hash.ts";
+import { renameOver, tmpSuffix } from "../bridge/src/atomic-write.ts";
 import { runCli } from "./proc.ts";
 import { ifDefined, nullProto } from "../bridge/src/json-util.ts";
 import { sharedCollectionName } from "../bridge/src/mode-names.ts";
@@ -1261,12 +1262,16 @@ function twKind(v: Variable, opts?: EmitOpts): TwKind | null {
 // not loaded the font falls back to the right KIND of face instead of the browser's default serif. Only a
 // LITERAL gets one — an alias stays a bare `var()` — so a chain carries at most one, and it follows the
 // literal's own mode and extension values. `hint` (the variable's name) helps pick it.
-function cssFontFamily(raw: string, hint: string): string {
+// `escaped`: a character of the value was written as a CSS escape. Putting a name in quotes is none: `a(b` is `"a(b"`,
+// the same text. lintNames asks this for a token written here, so its warning says what this function did.
+function fontFamilyValue(raw: string, hint: string): { css: string; escaped: boolean } {
   const s = raw.trim();
-  if (!s || /[,'"!]/.test(s) || GENERIC_FAMILY.test(s) || CSS_WIDE.test(s)) return cssEscapeText(raw);
-  const family = /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s) ? s : '"' + s.replace(/["\\\n\r\f]/g, hexEsc) + '"';
-  return family + ", " + genericFamily(s, hint);
+  if (!s || /[,'"!]/.test(s) || GENERIC_FAMILY.test(s) || CSS_WIDE.test(s)) { const css = cssEscapeText(raw); return { css, escaped: css !== raw }; }
+  const text = s.replace(/["\\\n\r\f]/g, hexEsc);
+  const family = /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s) ? s : '"' + text + '"';
+  return { css: family + ", " + genericFamily(s, hint), escaped: text !== s };
 }
+const cssFontFamily = (raw: string, hint: string): string => fontFamilyValue(raw, hint).css;
 // The emitted declarations (plan ids) that hold a font family: every font-family token's, and every STRING
 // along its alias chain (the literal it ends on is the family, in each mode). Per declaration, so two equal
 // rows folded onto one property agree whichever of them is canonical.
@@ -1618,8 +1623,11 @@ function cssFilesOf(opts: EmitOpts | undefined): string[] {
 function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | undefined, warnings: string[]): string[] {
   const base = (designSystem && designSystem.variables) || [];
   // Each extended collection's overrides are checked like values of their own (only what the emitters write).
-  const vars = base.concat(base.flatMap((v) => (v.extensions || []).map((e) => ({ ...extensionRow(v, e),
-    ...ifDefined("scopes", v.scopes), values: Object.fromEntries(extensionOverrides(v).filter((o) => o.extension === e).map((o) => [o.mode, o.value])) }))));
+  const rows = base.flatMap((v) => (v.extensions || []).map((e) => ({ of: v, row: { ...extensionRow(v, e),
+    ...ifDefined("scopes", v.scopes), values: Object.fromEntries(extensionOverrides(v).filter((o) => o.extension === e).map((o) => [o.mode, o.value])) } })));
+  const vars = base.concat(rows.map((r) => r.row));
+  /** the variable each entry of `vars` is a value of: itself, or the one a brand's row overrides */
+  const origin = base.concat(rows.map((r) => r.of));
   const files = cssFilesOf(opts);
   const inCss = files.join("/") || "the CSS";
   for (const b of brandsOf(designSystem).clashes) {
@@ -1670,11 +1678,17 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
   // so the author knows the value was rewritten rather than passed through verbatim. cssNeedsEscape
   // runs the escaper itself, so terminators, comment delimiters, unbalanced parens/brackets/quotes, a bare `!` and a malformed call (var(), env() …) are ALL
   // reported by construction — the detector cannot be narrower than the rewrite.
+  // A font family is written by cssFontFamily, which quotes a name and escapes far less: the same question, asked of it.
   // One warning per token, and per brand that overrides it, naming every mode whose value was rewritten.
   const brands = brandsOf(designSystem);
+  const fontPlan = plan ?? cssPlan(designSystem);
+  const fontIds = fontFamilyNames(fontPlan, base, opts).format;
+  const asFont = (i: number): boolean => { const o = origin[i], id = o && fontPlan.id(o); return id !== undefined && fontIds.has(id); };
   for (const [i, v] of vars.entries()) {
     if (v.type !== "STRING") continue;
-    const modes = Object.keys(v.values || {}).filter((m) => cssNeedsEscape(v.values[m]));
+    const font = asFont(i);
+    const rewritten = (raw: VariableValue | undefined): boolean => (font && typeof raw === "string" ? fontFamilyValue(raw, v.name).escaped : cssNeedsEscape(raw));
+    const modes = Object.keys(v.values || {}).filter((m) => rewritten(v.values[m]));
     const of = i < base.length ? "" : ` of '${brands.label(v.collection ?? "", v.collectionKey)}'`; // the rows after `base` are the brands' own
     if (modes.length) warnings.push(`token '${v.name}' (mode ${modes.join(", ")}${of}) contains CSS-structural characters; escaped for safety in ${inCss}`);
   }
@@ -1879,6 +1893,47 @@ function inTheWayOf(dir: string): { at: string; what: string } | null {
   }
 }
 
+// The files of one run, all or none: each is written under a temporary name beside its place, and they are moved into place
+// once every one is written. So a write that fails (a folder nobody may write into, a full disk) leaves an earlier run's
+// set whole, never a new tokens.css beside an old tokens.resolver.json. A file is written where a link at its place leads.
+// The folders made for the run go again when it fails. Null, or what went wrong, in words.
+function writeTogether(files: ReadonlyArray<{ file: string; text: string }>): string | null {
+  const made: string[] = [], staged: Array<{ tmp: string; to: string; file: string }> = [];
+  const drop = (from: number): void => { for (const s of staged.slice(from)) { try { fs.rmSync(s.tmp, { force: true }); } catch { /* best effort */ } } };
+  // Only folders this run made, and only while they are empty: rmdir refuses one that holds anything.
+  const unmake = (dir: string): void => {
+    let names: string[] = [];
+    try { names = fs.readdirSync(dir); } catch { return; }
+    for (const n of names) unmake(path.join(dir, n));
+    try { fs.rmdirSync(dir); } catch { /* something is in it, or it is not a folder: it stays */ }
+  };
+  let at = "";
+  try {
+    for (const { file, text } of files) {
+      at = file;
+      const first = fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (first !== undefined) made.push(first);
+      let to = file;
+      try { to = fs.realpathSync(file); } catch { try { to = path.resolve(path.dirname(file), fs.readlinkSync(file)); } catch { /* not there, and no link: the place itself */ } }
+      const tmp = to + tmpSuffix();
+      staged.push({ tmp, to, file });
+      fs.writeFileSync(tmp, text, { flag: "wx" });
+    }
+  } catch (e) {
+    drop(0);
+    for (const dir of made.reverse()) unmake(dir);
+    return `cannot write '${at}' (${errMsg(e)}).\nNothing was written.`;
+  }
+  for (const [i, s] of staged.entries()) {
+    try { renameOver(s.tmp, s.to); } catch (e) {
+      drop(i);
+      const done = staged.slice(0, i).map((x) => `'${x.file}'`);
+      return `cannot put '${s.file}' in place (${errMsg(e)}).\n${done.length ? `Already replaced: ${done.join(", ")}; the other files are as they were, so the set is mixed — run this again once that is solved.` : "Nothing was written."}`;
+    }
+  }
+  return null;
+}
+
 // `--check`: 0 current, 1 stale, 2 no source line (or unreadable). Writes nothing.
 function checkGenerated(ds: TokensDoc, input: string, generated: string, cmd: string): number {
   let text: string;
@@ -1925,7 +1980,8 @@ export function main(args: string[]): number {
     "       With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to\n" +
     "       additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).\n" +
     "       A CSS / native file already there with no `designtwin-source:` line (a hand-written one) is never replaced: the run writes nothing and exits 1.\n" +
-    "       So does a run whose [outDir] is a file, or whose tokens/ folder in it is.\n" +
+    "       So does a run whose [outDir] is a file, or whose tokens/ folder in it is, or that finds a folder where one of its files goes.\n" +
+    "       The files of a run are put in place together, once all are written: a run that cannot write one of them leaves the folder as it was.\n" +
     "       Without a target flag, only the generic set is written (unchanged).\n" +
     "       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects;\n" +
     "       one that is there but cannot be read ends the run with exit 2 and nothing written.\n" +
@@ -1942,8 +1998,15 @@ export function main(args: string[]): number {
   const { native, web, package: kotlinPackage } = flags;
   const alsoGeneric = !!flags["also-generic"];
   const input = positionals[0];
-  const outDir = positionals[1] || ".";
   if (!input) { console.error(USAGE); return usageExit; }
+  // A word too many is a typo, or a path with a space that lost its quotes: named, never dropped. So are two values for
+  // a flag that takes one, an output folder beside --check / --lookup (they write nothing) and an empty one (an unset
+  // shell variable would otherwise write into the current folder).
+  if (!cliOnce("tokens", args, OPTIONS, USAGE)) return usageExit;
+  if (readOnlyRun && positionals.length > 1) { console.error(`tokens: unexpected argument ${positionals.slice(1).join(", ")} (--check and --lookup write nothing, so they take the catalog alone)\n${USAGE}`); return usageExit; }
+  if (!cliArity("tokens", positionals, 1, 2, USAGE)) return usageExit;
+  if (positionals[1] === "") { console.error(`tokens: the output folder is "" (an unset variable?): leave it out to write into the current folder\n${USAGE}`); return usageExit; }
+  const outDir = positionals[1] ?? ".";
   if (native !== undefined && !platformOf(native)) { console.error(`--native: unknown platform "${native}"\n${USAGE}`); return usageExit; }
   const WEB_TARGETS: Record<string, string> = { tailwind: "theme.css", "web-tailwind": "theme.css" }; // build-screen's profile name works too
   const webFile = web === undefined ? undefined : WEB_TARGETS[web];
@@ -2001,29 +2064,16 @@ export function main(args: string[]): number {
   const styles = native === undefined ? null : stylesBeside(input);
   const nativeOut = styles && toNative(ds, native, { ...ifDefined("package", kotlinPackage || undefined), textStyles: styles.text, effectStyles: styles.effect });
   const nativeText = styles && nativeOut && provenanceLine(input, ds, "line", styles) + nativeOut.text;
-  // Every folder the run writes into, checked before the first write: a file in the place of one leaves nothing half-written.
-  const setDirs = writeGeneric ? Object.keys(resolverFiles).map((rel) => path.join(outDir, path.dirname(rel))) : [];
-  for (const dir of new Set([outDir, ...setDirs])) {
-    const found = inTheWayOf(dir);
-    if (found === null) continue;
-    console.error(`error  cannot write to the folder '${dir}': '${found.at}' is ${found.what}.\nNothing was written. Pass another folder, or move '${found.at}' away and run this again.`);
-    return 1;
-  }
-  // documented usage is `… ./out`; don't die on a raw ENOENT. Normalized, so that `a/../out` is the folder the writes below join onto.
-  fs.mkdirSync(path.normalize(outDir), { recursive: true });
+  // The files of this run, by their place under outDir. The resolver document's $refs are relative to it, and the keys of
+  // resolverFiles ARE those refs: every key is a fileSlug()ed, collision-checked "tokens/<name>.json", split on "/"
+  // so that the layout is the same on Windows.
+  const files: Array<{ file: string; text: string }> = [];
+  const put = (text: string, ...at: string[]): void => { files.push({ file: path.join(outDir, ...at), text }); };
   if (writeGeneric) {
-    fs.writeFileSync(path.join(outDir, "tokens.dtcg.json"), JSON.stringify(dtcg, null, 2));
-    fs.writeFileSync(path.join(outDir, "tokens.css"), provenanceLine(input, ds, "css") + css);
-    // Resolver document + the set files it $refs. The refs are relative to the resolver document, and
-    // the keys of resolverFiles ARE those refs — so join each key onto outDir and the links hold.
-    // Every key is a fileSlug()ed, collision-checked "tokens/<name>.json"; split on "/" rather than
-    // passing the key straight to path.join so the layout is identical on Windows.
-    fs.writeFileSync(path.join(outDir, "tokens.resolver.json"), JSON.stringify(resolver, null, 2));
-    for (const rel of Object.keys(resolverFiles)) {
-      const dest = path.join(outDir, ...rel.split("/"));
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, JSON.stringify(resolverFiles[rel], null, 2));
-    }
+    put(JSON.stringify(dtcg, null, 2), "tokens.dtcg.json");
+    put(provenanceLine(input, ds, "css") + css, "tokens.css");
+    put(JSON.stringify(resolver, null, 2), "tokens.resolver.json");
+    for (const rel of Object.keys(resolverFiles)) put(JSON.stringify(resolverFiles[rel], null, 2), ...rel.split("/"));
   }
   let canonicalFile: string | null = null;
   // webFile is set whenever web is (unknown targets exit above), and emitTokens built `tailwind` whenever
@@ -2031,18 +2081,36 @@ export function main(args: string[]): number {
   const tw = tailwind;
   if (web !== undefined && webFile !== undefined && tw !== undefined) {
     const file = webFile;
-    fs.writeFileSync(path.join(outDir, file), provenanceLine(input, ds, "css") + tw.text);
+    put(provenanceLine(input, ds, "css") + tw.text, file);
     canonicalFile = file;
     if (tw.tokens && !tw.utilities) warnings.push(`--web ${web}: no variable mapped to a Tailwind namespace, so ${file} generates no utilities — every token is a plain custom property you must reference with var()`);
     else if (tw.tokens > tw.utilities) warnings.push(`--web ${web}: ${tw.tokens - tw.utilities} of ${tw.tokens} token(s) match no Tailwind namespace (unitless FLOATs like opacity/font-weight, booleans, strings a font family aliases) — emitted as plain --figma-* properties, usable via var() but generating no utility`);
   }
   let styleCounts = "";
   if (styles && nativeOut && nativeText !== null) {
-    fs.writeFileSync(path.join(outDir, nativeOut.file), nativeText);
+    put(nativeText, nativeOut.file);
     styleCounts = `, ${styles.text.length} text styles, ${styles.effect.length} effect styles`;
     warnings.push(...nativeOut.warnings);
     canonicalFile = nativeOut.file;
   }
+  // Every folder the run writes into, checked before the first write: a file in the place of one leaves nothing half-written.
+  // documented usage is `… ./out`, so a folder that is not there is made (path.join has normalized `a/../out` already).
+  for (const dir of new Set([outDir, ...files.map((f) => path.dirname(f.file))])) {
+    const found = inTheWayOf(dir);
+    if (found === null) continue;
+    console.error(`error  cannot write to the folder '${dir}': '${found.at}' is ${found.what}.\nNothing was written. Pass another folder, or move '${found.at}' away and run this again.`);
+    return 1;
+  }
+  // …and the other way round: a folder in the place of a file.
+  const isFolder = (p: string): boolean => { try { return fs.statSync(p).isDirectory(); } catch { return false; /* not there, or not ours to look at: the write says why */ } };
+  const folders = files.filter((f) => isFolder(f.file));
+  if (folders.length) {
+    for (const f of folders) console.error(`error  cannot write the file '${f.file}': a folder is there.`);
+    console.error(`Nothing was written. Pass another folder, or move ${folders.length > 1 ? "those folders" : `'${folders[0]?.file}'`} away and run this again.`);
+    return 1;
+  }
+  const failed = writeTogether(files);
+  if (failed !== null) { console.error("error  " + failed); return 1; }
   // a catalog whose variables are ALL library (remote) ones is a consuming file's design-system pull — the
   // library variables something in that file references, not the library's catalog. Mixed → nothing to say.
   // A screen's own slice (<Screen>.vars.json) or the merged variables.json of a consuming file is ALL

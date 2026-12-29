@@ -66,7 +66,7 @@ import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { renameAliases, renamedVariables } from "../bridge/src/variables-merge.ts";
 import { ifDefined, isStringArray } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
-import { cliParse, scriptCmd } from "./cli-args.ts";
+import { cliArity, cliOnce, cliParse, scriptCmd } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { normalizeForCompare, sha1Hex } from "../bridge/src/asset-compare.ts";
 import { isSvgName } from "../bridge/src/svg-normalize.ts";
@@ -779,6 +779,16 @@ export function main(argv: string[]): number {
   if (!argv.length || argv.includes("--help") || argv.includes("-h")) { console.error(USAGE); return argv.length ? 0 : 2; }
   const OPTIONS = { snapshot: { type: "boolean" }, against: { type: "string" }, out: { type: "string" }, json: { type: "boolean" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" } } as const;
   const { values: flags, positionals } = cliParse("design-diff", argv, OPTIONS, USAGE, 2, (args) => parseArgs({ args, options: OPTIONS, allowPositionals: true }));
+  // What a run would drop is refused by name (a typo, or a path with a space that lost its quotes): two values for a flag
+  // that takes one, a flag of the other kind of run, a second file to diff. Nothing is read or written then.
+  if (!cliOnce("design-diff", argv, OPTIONS, USAGE)) return 2;
+  const stray = flags.snapshot
+    ? [flags.against !== undefined ? "--against" : "", flags.out !== undefined ? "--out" : "", flags.json ? "--json" : ""].filter(Boolean)
+    : [flags.force ? "--force" : ""].filter(Boolean);
+  if (stray.length) {
+    console.error(`design-diff: ${stray.join(", ")} ${stray.length > 1 ? "do" : "does"} not go with ${flags.snapshot ? "--snapshot, which copies files and writes no report" : "a diff: it is --snapshot's"}\n${USAGE}`);
+    return 2;
+  }
   if (flags.snapshot) {
     const force = !!flags.force;
     const requested = positionals;
@@ -899,11 +909,15 @@ export function main(argv: string[]): number {
   const json = !!flags.json;
   const file = positionals[0];
   if (!file) { console.error(USAGE); return 2; }
+  if (!cliArity("design-diff", positionals, 1, 1, USAGE)) return 2; // several files are --snapshot's; a diff is of one file or one folder
   if (isDirectory(file)) {
     if (against) { console.error(`design-diff: --against takes one file — a directory diffs each file against its own snapshot or git HEAD copy.\n${USAGE}`); return 2; }
     return diffDirectory(file, json, out);
   }
   const current = readJsonFile(file, "export");
+  // Read here first: a named baseline that is not there or not JSON ends the run with its own line (catalog-input.ts).
+  // Inside compareFile that exit is caught as a reason of the export's, and a second line blamed the export for it.
+  if (against) readJsonFile(against, "baseline (--against)");
   const c = compareFile(file, current, against, process.cwd());
   if ("error" in c) { console.error(`design-diff: ${file}: ${c.error}`); return 2; }
   if ("none" in c) {

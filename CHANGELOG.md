@@ -126,6 +126,26 @@ list of merged PRs.
 - `drift-lint` and `map-validate` refuse an extra argument by name, and check nothing. They ignored it before, so a
   screen given without `--screen`, or a second file after one `--catalog`, was left out without a word. `drift-lint`
   exits 2 and `map-validate` exits 1, as for their other usage mistakes. Repeat `--screen` or `--catalog` for each file.
+- `tokens` and `design-diff` refuse an argument they would drop, by name, and read and write nothing. They ignored it
+  before, so a second file given to a diff, or an output path with a space and no quotes, went unnoticed. `tokens`
+  takes the catalog and one output folder, and the catalog alone with `--check` or `--lookup`. A diff takes one file or
+  folder; `--snapshot` still takes several. Two different values for a flag that takes one (`--out a.md --out b.md`)
+  are refused too, where the last one won before, and so are `--against`, `--out` and `--json` with `--snapshot`,
+  `--force` without it, and an empty output folder (`tokens <catalog> ""`, which wrote into the current folder).
+  `design-diff` exits 2 and `tokens` exits 1 (2 with `--check` or `--lookup`), as for their other usage mistakes. If a
+  script of yours passes such an argument, it now stops there: take the argument out.
+- `design-diff --against <file>` with a file that is missing or not JSON says so in one line. A second line used to
+  blame the export for it.
+- `tokens` with a folder where one of its files goes (`tokens.resolver.json/`, `tokens.dtcg.json/`, a set file under
+  `tokens/`) names it in plain words, writes nothing and exits 1. It ended in a stack trace, and with
+  `tokens.resolver.json/` it left a new `tokens.dtcg.json` and `tokens.css` behind.
+- `tokens` puts the files of a run in place together, once all of them are written. A run that cannot write one of
+  them (a folder it may not write into, a full disk) says which, exits 1 and leaves the output folder as it was, also
+  when an earlier run's files are there. Before, the files written up to that point stayed, beside old ones. The folder
+  must now allow new files: a run can no longer replace files in a folder that is read-only.
+- `tokens` no longer warns that a font family "contains CSS-structural characters; escaped for safety" when it only
+  put the name in quotes, as for `a(b`, written `"a(b", sans-serif`. The files were right and do not change. A family
+  that is rewritten (a backslash or a line break in the name, an open quote) is still reported.
 - The plugin window no longer offers Cancel while an agent's edits are being applied. A write cannot be stopped partway,
   and clicking it made the window say "Export cancelled — nothing was delivered." although the edits were in the file.
   The window now keeps saying what the write did. Update the Figma plugin.

@@ -984,6 +984,10 @@ input has changed since (stale), 2 when the file has no such line (regenerate on
 With `--native <platform>` it also reads the style files beside the input (`styles.text.json`, `styles.effect.json`:
 each text style becomes the platform's text style, each effect style its shadows and blurs), and the native file's line adds ` · <n> styles · sha256 <12>` for them.
 A missing style file is fine; one that is there but cannot be read ends the run with exit 2 and nothing written.
+The files of a run are put in place together once all are written: a run that cannot write one of them, or that finds a
+file where a folder goes or a folder where a file goes, says which in one line, exits 1 and leaves the output folder as it was.
+It takes the input and at most one output folder (the input alone with `--check` or `--lookup`): an extra argument, or two
+different values for one flag, is refused by name.
 
 Scope note: the **design system** (variables, styles, component catalog) always spans the whole
 file. **Frame trees** default to the current page; `--all-pages` walks every page (each screen is
