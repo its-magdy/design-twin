@@ -157,8 +157,75 @@ The spaces a line of preformatted text starts with (`white-space: pre`, `pre-wra
 `textBox`. When the design's own text starts with spaces, its x and width are its ink's too, also for hug text: a build that
 indents by another amount, or loses the indentation, is an `x` delta. With an effect, a stroke or an
 underline on that text (the ink includes them) its box is compared, spaces included. When the design holds
-the letters only and the page starts every line with the same spaces, that is no `text` row: `x` shows where they start. It
-is a low one when `x` cannot (`textBox.unwrapped` is not reported: the page wraps a line, or splits the text over
+the letters only and the page starts every line with the same spaces, that is no `text` row: `x` shows where they start.
+
+`x` is the leftmost line's, so the built-in probe also reports where each line of a text starts (`textLines`; in a centred
+text its middle, in a right-aligned one its end), and the design's is worked out from its spaces, its paragraph indent and
+its alignment:
+
+- A line in another place because of the spaces it starts with, or ends with where they move it, is a low `text` row. How the page
+  makes the room does not matter: a padding, a margin or a `text-indent` as wide as the design's spaces is right.
+- A line moved by a style alone (a `text-indent`, a padding, another `text-align`) is a medium `line starts` row.
+- What Figma does with spaces in a centred or right-aligned text (measured; a page that differs has a row):
+  - Spaces a line starts with take room: they move a centred line by half their width, and a right-aligned one not at all.
+  - Plain spaces before a line break move the line, also before one that ends the text. At the end of the whole text they move nothing, so a page that
+    keeps them there and is moved by them has a row. Nor do plain spaces where a row wraps, however many.
+  - No-break and wide spaces always count: before a line break, at the end, and where a row wraps after them. Plain spaces after them at the end, or where the row
+    wraps, do not. Those that follow a plain space where a row wraps start the next row when they do not fit.
+- Em spaces that do not fit after a word all start the next row in Figma, in any alignment. A browser leaves them out, so the page has a `line starts` row. After a
+  Hebrew letter one em space is no place to wrap; a page that wraps there has a low `text` row.
+- A hugging text with a line of only white space that can be the widest: its box says nothing of its letters, so `x` and `width` are compared with the ink. Without
+  an ink they are `unverifiable`, unless the letters are outside the box.
+- Figma's ink holds an em space or a thin space (not U+3000) up to where it starts: at the start of a line, at the end of one or of a row, and in a line of nothing
+  else. `x` and `width` are compared with the place and width of the letters without them, so a page that leaves such a space out before a word has an `x` row.
+  A hand-written probe does not tell how wide they are: `x` and `width` are `unverifiable` where they differ.
+- Not measured in Figma, and `unverifiable` as `line starts` where only that decides: how wide other wide spaces are (an en space, a figure space), and any wide space in
+  another font than Arial; spaces at the ends of Arabic lines; no-break or wide spaces that have no room, or just enough, where a row wraps (other than em spaces after one word); a line with no
+  room for all the plain spaces before its line break. A build that is wrong either way has its row. The rules above for plain and no-break spaces are applied to every font.
+- A tab is right where the page draws it as wide as one space, which is what was measured in Figma. Lost before a line, it is a low `text` row; as
+  wide as anything else, `line starts` is `unverifiable`. In a text on one line `x` tells.
+- An empty line before or after the words is a low `text` row when the page has it not, unless the place or the height shows that
+  something else makes the room: a padding, or a margin beyond the design's own gap. Where the export does not say how high that line is, it is `unverifiable`. A browser draws no line for the last line break of a text.
+- A line break is right however the page makes it: a `<br>`, a kept `\n`, or a block (`<p>`, `<div>`, a list item) drawn below the
+  one before it. Blocks side by side are one line, so a break the design has there is missing. A break or a block too many is a `text` row,
+  also where the design's line only wraps.
+- How far down each line is from the one before (from middle to middle) is compared with the design's line height, its empty lines and its
+  paragraph or list spacing, whatever makes the room (a line height, a margin, a `gap`, an empty block, a `<br>`): another distance is
+  a low `text` row that names both. So a later line with a line height of its own has a row, and so has a paragraph spacing the page
+  leaves out or adds. The rows of a line that wraps are compared the same way. A page whose line height is wrong everywhere has only the `line-height` row.
+  A `<sup>` or `<sub>` that makes its line higher moves the lines after it, which Figma does not do: `line-height: 0` on it keeps them in place.
+- Where the design leaves the line height to the font and the page does too, the lines are where the browser puts them, also those
+  with an emoji or letters of another font. Where the page sets one, the design's place is known only from a box that hugs the text and has no such
+  letters; else `text (line height)` is `unverifiable`.
+- A part of the text in another colour, size or weight than the design gives all of it has a row that names the part (`color of 'two'`:
+  high; `font-size of …`, `font-weight of …`: medium). Where the design has several, only the first part is compared, and the others are listed as not comparable.
+  Of more than five colours (or sizes, or weights) that differ, the first four have a row each and the fifth row is for all the others (`color of 20 more parts`).
+- Words of the text that are in the page but cannot be seen have a high `text` row that quotes them: cut off (`overflow: hidden` on a box of no or too little
+  height or width, a `clip-path`, a visually hidden class), not drawn (`visibility`, `opacity: 0`, `display: none`, no size) or transparent. Part of a text that something
+  inside it fades has a medium `opacity of 'two'` row; where the design has several colours in the text, `opacity (parts)` is `unverifiable`. But a part
+  whose colour is see-through in the design may have that colour with an `opacity` as low; another opacity has the row.
+  Not told: what a box around the text's own element cuts off, what lies over it. A text with its own truncation in the design (an ellipsis, a number of
+  lines) may be cut off anywhere. One that runs past the edge of a frame that clips its content may be cut off where that frame does it: words the
+  design shows still have the row. Where the text is in that frame is not always known (a grid, a wrapping list): one larger than the frame may then be cut off anywhere.
+- A gap between two words that a padding, a margin or a flex `gap` makes is right when it is as wide as the design's spaces, within half
+  a space (at least 2px). Another is a low `text` row, also on a line that is not the widest.
+- A text in blocks that is turned, written vertically or over 50,000 characters is `unverifiable` as `text (line breaks)`. List items are apart by the
+  list spacing, not the paragraph spacing. The room between an item and a paragraph beside it is `unverifiable` as `text (room between lines)` when the two spacings differ.
+- A list's box and ink in Figma hold its markers. Its `x` and `width` pass when the page's element has the design's box; read from
+  the ink they are `unverifiable` when they differ. Its items must start as far in as each other when all are of one kind and level and left-aligned; how far that is from its box, and any other list's line starts, are not compared.
+- Spaces are as wide as in the font of the words beside them, also when these are of another size than the rest.
+- Where a line wraps, the spaces before it are in its first row and those after it in its last. On a right-aligned line they move no
+  letter, but leave less room before the first break: another break is a low `text` row, and `line breaks` is `unverifiable` when
+  it is too close to tell. A line that wraps after another word for any reason but these and the wide spaces above gets no row.
+- A note that names an icon: it takes room in its line, which moves the words of a centred or right-aligned one.
+- A text of more than 50,000 characters is not read line by line: `line starts` is `unverifiable`.
+- A no-break space (U+00A0) the page has at the same place is no row. One it has not is the low `text (invisible character)`.
+- A character without a width (U+200B, a soft hyphen) on one side only is a low `text` row, not a change of the copy.
+- Figma has no word spacing: a CSS `word-spacing` that changes a gap between two words is a low `word-spacing` row, beside the `width` row
+  when that line is the widest.
+
+A hand-written probe reports no `textLines`. The spaces are then compared as characters: a low `text` row when `x` cannot tell
+(`textBox.unwrapped` is not reported: the page wraps a line, or splits the text over
 elements), when the design is indented by another amount, and when a later line is indented further than the first.
 
 The spaces a line of preformatted text ends with are left out as well, also those that hang where the page wraps a line. Figma

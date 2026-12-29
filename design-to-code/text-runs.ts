@@ -56,7 +56,7 @@ export function drawnRuns(n: IrNode): DrawnRun[] {
 }
 
 /** Whether a paint, as the export states it, leaves nothing to see. */
-const isClear = (p: Paint): boolean => !p || p.visible === false || p.opacity === 0 ||
+export const isClear = (p: Paint): boolean => !p || p.visible === false || p.opacity === 0 ||
   (p.type === "solid" ? parseHex(p.color)?.a === 0 : p.type === "gradient" && Array.isArray(p.stops) && p.stops.length > 0 && p.stops.every((s) => parseHex(s?.color)?.a === 0));
 
 /** Why no part of a text shows, whatever its layers' opacity: "blank" (only spaces, or no words), "clear" (the rest is fully

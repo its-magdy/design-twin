@@ -22,6 +22,7 @@ import type {
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { formatHex, parseCssColor } from "./color.ts";
 import { colouredRuns, drawnRuns, firstColour } from "./text-runs.ts";
+import { leadOf, splitEnds, tailOf, wideUnknown } from "./text-lines.ts";
 import type { DrawnRun } from "./text-runs.ts";
 import { getOrInit } from "./map-util.ts";
 import { EXPORT_DIR } from "../bridge/src/project-layout.ts";
@@ -116,14 +117,26 @@ function isPlaceholder(n: IrNode): boolean {
 // render bounds (for TEXT: the glyph ink). Subtracting the frame's own `box.x/y` gives the same
 // coordinates a probe gets from `el.getBoundingClientRect()` minus the frame element's rect. Without a position
 // check, a pagination bar 130px below the frame and an 18.94px column drift score zero deltas.
-/** the design's text starts with white space (an indented line of code) and its ink is known: its letters start further in
+/** the design's text starts with white space (an indented line of code), or its paragraph is indented, and its ink is known: its letters start further in
  *  than its box, by an amount only the ink (renderBox) tells — its x and width are read there, or a build with another
  *  indentation would pass. An effect, a stroke or an underline is in the render bounds too, so they are not the letters':
  *  its box is all there is. */
-const indentedInk = (n: IrNode): boolean => n.type === "TEXT" && typeof n.text === "string" && /^\s+\S/.test(n.text) && num(n.renderBox?.x) && num(n.renderBox?.w)
+const indentedInk = (n: IrNode, capture = false): boolean => n.type === "TEXT" && typeof n.text === "string" && (/^\s+\S/.test(n.text) || (/\S/.test(n.text) && indentsFirst(n)) || spacedInBox(n, n.text) || (!capture && blankIsWidest(n))) && num(n.renderBox?.x) && num(n.renderBox?.w)
   && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration && !(n.runs ?? []).some((r) => r.font?.decoration);
+/** a centred or right-aligned text with white space at the ends of any line: its box holds that too, and a page that makes the room another
+ *  way does not. (Plain spaces at the end of the whole text are not in the box, and a left-aligned text starts at its box whatever a later line does) */
+const spacedInBox = (n: IrNode, text: string): boolean => (n.font?.align === "center" || n.font?.align === "right") && /(^|[\n\u2028\u2029])[^\S\n\u2028\u2029]+\S|\S[^\S\n\u2028\u2029]+[\n\u2028\u2029]|\S\s*[^\S \n\u2028\u2029] *$/.test(text);
+/** a text that hugs its words and has a line of only white space that can be the widest, however wide the font draws it */
+const blankIsWidest = (n: IrNode): boolean => {
+  const sizes = [n.font, ...(n.runs ?? []).map((r) => r.font)].flatMap((f) => (num(f?.size) ? [f.size] : [])), w = n.box?.w, apart = n.font?.letterSpacing;
+  const most = Math.max(...sizes), more = num(apart?.value) ? Math.max(0, apart.unit === "px" ? apart.value : (apart.value / 100) * most) : 0;
+  return n.type === "TEXT" && n.autoResize === "width_and_height" && typeof n.text === "string" && /\S/.test(n.text) && num(w)
+    && n.text.split(/[\n\u2028\u2029]/).some((l) => l !== "" && l.trim() === "" && Array.from(l).reduce((s, c) => s + (/[ \t\u00a0]/.test(c) ? 0.65 : 1.15) * most + more, 0) >= w);
+};
+/** its first paragraph is indented by its own setting */
+const indentsFirst = (n: IrNode): boolean => ((n.font?.paragraphIndent ?? n.runs?.[0]?.paragraphIndent) || 0) > 0;
 interface FramePos { x: number; y?: number; source: "box" | "renderBox" }
-function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined): FramePos | null {
+function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined, capture = false): FramePos | null {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;
   const b: Partial<Box> = n.box || {}, rb = n.renderBox;
   if (n.type === "TEXT") {
@@ -133,7 +146,7 @@ function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined
     // grows with the font size — the probe reports where the build's own ink starts (textBox.ink) for it.
     // Vertical ink depends on font metrics, so a TEXT node carries no `y`.
     const align = n.font && n.font.align;
-    if (num(b.x) && !indentedInk(n) && (n.autoResize === "width_and_height" || align === undefined || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
+    if (num(b.x) && !indentedInk(n, capture) && (n.autoResize === "width_and_height" || align === undefined || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
     if (rb && num(rb.x)) return { x: r2(rb.x - frame.x), source: "renderBox" };
     if (num(b.x)) return { x: r2(b.x - frame.x), source: "box" };
     return null;
@@ -266,6 +279,42 @@ function paddingNotShown(n: IrNode, L: LegacyLayout, pad: readonly number[]): Ar
   return out;
 }
 
+/** how far in its parent's box a layer without a place of its own starts (its parent stacks it); null: not worked out (a grid, a wrapping list) */
+function stackedAt(p: IrNode, n: IrNode, ax: "x" | "y"): number | null {
+  const L = p.layout, size = ax === "x" ? p.box?.w : p.box?.h, own = ax === "x" ? n.box?.w : n.box?.h;
+  if (!L || !num(size) || !num(own) || n.absolute || L.display === "grid" || L.mode === "absolute" || L.flexWrap === "wrap") return null;
+  const pad = padOf(L), [start = 0, end = 0] = ax === "x" ? [pad[3], pad[1]] : [pad[0], pad[2]], flow = inFlowChildren(p), main = (L.flexDirection !== "column") === (ax === "x"), content = contentExtent(p, L, ax);
+  if (!main) { const by = n.alignSelf ?? L.alignItems; return by === "center" ? (start + size - end - own) / 2 : by === "max" || by === "flex-end" ? size - end - own : by === "baseline" ? null : start; }
+  if (content === null || L.justifyContent === "space-around" || L.justifyContent === "space-evenly") return null;
+  const spread = L.justifyContent === "space-between", gap = spread ? Math.max(0, (size - start - end - content) / Math.max(1, flow.length - 1)) : L.gap ?? 0;
+  const before = flow.slice(0, flow.indexOf(n)).reduce((s, c) => s + ((ax === "x" ? c.box?.w : c.box?.h) ?? 0) + gap, 0), free = size - start - end - content;
+  return start + before + (spread ? 0 : L.justifyContent === "center" ? free / 2 : L.justifyContent === "flex-end" ? free : 0);
+}
+/** Where a TEXT that runs past the edge of a layer around it that clips its content shows (types.ts VerifySpec.clipped); undefined when none cuts it. */
+function clippedOf(n: IrNode, around: readonly IrNode[]): VerifySpec["clipped"] {
+  if (n.type !== "TEXT" || !around.some((a) => a.clip === true)) return undefined;
+  const plain = !n.strokes && !(n.effects ?? []).length, align = n.font?.align;
+  const of = (ax: "x" | "y"): [number | null, number | null] | undefined => {
+    const sizeOf = (b: Partial<Box> | undefined): number | undefined => (ax === "x" ? b?.w : b?.h);
+    let at: number | null = null, lo = -Infinity, hi = Infinity, least = Infinity;
+    for (const [i, a] of [...around, n].entries()) {
+      const p = around[i - 1], own = a.box?.[ax], within: number | null = p && at !== null ? stackedAt(p, a, ax) : null;
+      at = num(own) ? own : at !== null && within !== null ? at + within : null;
+      const size = sizeOf(a.box);
+      if (a === n || a.clip !== true || !num(size)) continue;
+      if (at === null) least = Math.min(least, size); else { lo = Math.max(lo, at); hi = Math.min(hi, at + size); }
+    }
+    const size = sizeOf(n.box), ink = n.renderBox?.[ax], inkSize = sizeOf(n.renderBox), inked = plain && num(ink) && num(inkSize);
+    if (!num(size)) return undefined;
+    // (where it is in that layer is not known, but it is larger)
+    if (size > least + 1 || (at === null && size > hi - lo + 1)) return [0, 0];
+    if (at === null) return undefined;
+    const from = inked ? Math.min(at, ink) : at, to = inked ? Math.max(at + size, ink + inkSize) : at + size, zero = at + (ax === "y" ? 0 : align === "center" ? size / 2 : align === "right" ? size : 0);
+    return from < lo - 1 || to > hi + 1 ? [from < lo - 1 ? r2(lo - zero) : null, to > hi + 1 ? r2(hi - zero) : null] : undefined;
+  };
+  const x = of("x"), y = of("y");
+  return x || y ? { ...(x ? { x } : {}), ...(y ? { y } : {}) } : undefined;
+}
 const lineBoxWhy = (lh: number, h: number): string =>
   `the line box (${r2(lh)}px) is taller than the fixed text box (${r2(h)}px): Figma lets the line overflow the box — the build chooses: line-height ${r2(lh)} (the text overflows its box, as in Figma) or ${r2(h)} ` +
     `(the glyphs sit about ${r2((lh - h) / 2)}px higher); the TEXT height is not compared`;
@@ -295,7 +344,7 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(ctx.capture ? { capture: true } : {}), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
   expectText(x);
   expectFont(x);
-  if (ctx.capture) { expectParts(x); expectBare(x, ctx.frame); }
+  if (ctx.capture) { expectParts(x); expectBare(x, ctx.frame); } else { expectLines(x, ctx.frame); expectLineGaps(x); }
   expectPaint(x);
   expectPlaceholder(x);
   expectStroke(x);
@@ -336,6 +385,93 @@ function expectText({ n, spec, skip }: NodeSpecCtx): void {
   else if (n.text != null && (fcase === "small_caps" || fcase === "small_caps_forced"))
     skip("text case", fcase, "small caps (font-variant) not compared — Figma draws the stored characters as small capitals; the build's font-variant is not measured");
 }
+/** how high a text's lines are, and the room between them: its paragraphs' spacing, its list items', and its empty lines */
+function expectLineGaps({ n, spec, placeholder }: NodeSpecCtx): void {
+  const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
+  if (n.type !== "TEXT" || text === undefined || placeholder || !font) return;
+  if (wideUnknown(text, [font.family, ...runs.map((r) => r?.font?.family ?? font.family)])) spec.wideUnknown = true;
+  const own = runs.flatMap((r) => Array.from({ length: r?.text?.length ?? 0 }, () => r)), gaps: Array<[number, number] | null> = [];
+  const highOf = (r: Partial<TextRun> | undefined): number | null => lineHeightPx(r?.font?.lineHeight ?? font.lineHeight, r?.font?.size ?? font.size), lines: Array<[number, number] | null> = [];
+  let at = 0, sum: [number, number] | null = [0, 0], began = false;
+  for (const [i, part] of text.split(/([\n\u2028\u2029])/).entries()) {
+    const r = own[at], next = own[at + 1];
+    if (i % 2 === 1) {
+      // (a soft break stays in its paragraph; between list items Figma draws the list spacing only; between one and a paragraph, which is not known)
+      const apart = r?.paragraphSpacing ?? font.paragraphSpacing ?? 0, items = font.listSpacing ?? 0, listed = runs.length ? !!r?.list : !!n.list;
+      if (part === "\n" && runs.length && listed !== !!(next ?? r)?.list && apart !== items) sum = null;
+      else if (part === "\n" && sum) sum[0] += listed ? items : apart;
+    } else if (part.trim() !== "") {
+      if (began) gaps.push(sum && [r2(sum[0]), sum[1]]);
+      began = true;
+      sum = [0, 0];
+      // (a line that cannot wrap is as high as its highest part; else a row is as high as those on it)
+      const highs = (own.length ? [...new Set(own.slice(at, at + part.length))] : [undefined]).map(highOf), known = highs.filter(num), most = Math.max(...known);
+      lines.push(known.length < highs.length ? null : [n.autoResize === "width_and_height" ? most : Math.min(...known), most]);
+    } else if (sum) {
+      const high = highOf(r);
+      if (high == null) sum[1]++; else sum[0] += high;
+    }
+    at += part.length;
+  }
+  if ([n, ...runs].some((r) => r?.list)) spec.list = true;
+  if (gaps.some((g) => g === null || g[0] !== 0 || g[1] !== 0)) spec.lineGaps = gaps;
+  if (lines.some((l) => (l === null ? spec.lineHeight !== undefined : l[0] !== spec.lineHeight || l[1] !== spec.lineHeight))) {
+    spec.lineHigh = lines;
+    const by = Map.groupBy(runs.filter((q) => q?.text?.trim()), (q) => q.font?.size ?? font.size);
+    const known = [...by].flatMap(([size, of]) => { const highs = [...new Set(of.map(highOf))]; return num(size) && highs.length === 1 && num(highs[0]) ? [[String(size), highs[0]] as const] : []; });
+    if (known.length) spec.sizeHigh = Object.fromEntries(known);
+  }
+  const spaced = (font.paragraphSpacing ?? 0) !== 0 || (font.listSpacing ?? 0) !== 0;
+  if (spec.lineHeight === undefined && n.autoResize === "width_and_height" && num(n.box?.h) && !runs.length && !spaced && !font.leadingTrim) spec.lineAuto = r2(n.box.h / text.split(/[\n\u2028\u2029]/).length);
+}
+/** how the text's lines start: its alignment, its paragraphs' indents, and empty lines at its ends (text-lines.ts). The words of a list
+ *  start further in than their characters say: all as far, when every line is an item of one kind and level and is left-aligned */
+function expectLines({ n, spec, placeholder }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
+  const runs = Array.isArray(n.runs) ? n.runs : [], font = n.font, text = spec.text;
+  if (n.type !== "TEXT" || text === undefined || placeholder || !font || font.hangingPunctuation) return;
+  const listed = [n, ...runs].some((r) => r?.list || r?.indent), items = runs.length ? runs : [n];
+  if (listed && (new Set(items.map((r) => `${String(r?.list)} ${String(r?.indent)}`)).size > 1 || !items[0]?.list || (font.align ?? "left") !== "left" || font.paragraphIndent || runs.some((r) => r?.paragraphIndent) || /^\s*[\n\u2028\u2029]|[\n\u2028\u2029]\s*$/.test(text))) return;
+  spec.align = font.align === "center" || font.align === "right" ? font.align : "left";
+  // (a line after a soft break goes on with the paragraph)
+  // (one entry a UTF-16 unit, as `at` counts: an emoji is two)
+  const own = runs.flatMap((r) => Array.from({ length: r?.text?.length ?? 0 }, () => r)), indents: number[] = [], worth: Array<[number | null, number | null]> = [];
+  // what the plain spaces from `from` to `to` are worth in spaces of the letter at `by`
+  const spacesOf = (from: number, to: number, by: number): number | null => {
+    const f = own[by]?.font, size = num(f?.size) ? f.size : font.size;
+    let sum = 0;
+    for (const r of own.slice(from, to)) {
+      const g = r?.font, high = num(g?.size) ? g.size : font.size;
+      if ((g?.family ?? font.family) !== (f?.family ?? font.family) || JSON.stringify(g?.letterSpacing) !== JSON.stringify(f?.letterSpacing) || !num(size) || !num(high) || size <= 0) return null;
+      sum += high / size;
+    }
+    return r2(sum);
+  };
+  let at = 0;
+  for (const [i, part] of text.split(/([\n\u2028\u2029])/).entries()) {
+    if (i % 2 === 0) {
+      indents.push(i > 0 && text[at - 1] !== "\n" ? 0 : font.paragraphIndent ?? own[at]?.paragraphIndent ?? 0);
+      const lead = leadOf(part).length, tail = tailOf(part).length, end = at + part.length;
+      worth.push([lead < part.length ? spacesOf(at, at + lead, at + lead) : 0, spacesOf(end - tail, end, end - tail - 1)]);
+      if (own.length === text.length && (worth.at(-1)?.[0] !== (lead < part.length ? lead : 0) || worth.at(-1)?.[1] !== tail)) spec.lineSpaces = worth;
+    }
+    at += part.length;
+  }
+  if (listed) return;
+  if (indents.some((x) => x !== 0)) spec.lineIndents = indents;
+  if (n.autoResize !== "width_and_height" && num(n.box?.w)) spec.lineRoom = n.box.w;
+  // (as many lines as its box is high, where that follows them)
+  if (n.autoResize === "height" && num(n.box?.h) && spec.lineHeight !== undefined && spec.lineHeight > 0 && !font.paragraphSpacing && !runs.length && Math.round(n.box.h / spec.lineHeight) > indents.length) spec.linesWrap = true;
+  const { before, after, body } = splitEnds(text);
+  const hugs = n.autoResize === "height" || n.autoResize === "width_and_height", h = n.box?.h, high = spec.lineHeight ?? (n.autoResize === "width_and_height" && num(h) && !runs.length && !font.paragraphSpacing ? h / indents.length : undefined);
+  // (its words are as far down as the box's free room puts them: how many rows they are is told by how high their ink is)
+  const inked = !n.strokes && !(n.effects ?? []).length && num(n.renderBox?.h) && num(font.size) && high !== undefined ? 1 + Math.max(0, Math.round((n.renderBox.h - font.size) / high)) : undefined;
+  const free = hugs || font.valign === undefined ? 0 : num(h) && high !== undefined && inked !== undefined ? (h - (before + inked + after) * high) * (font.valign === "bottom" ? 1 : 0.5) : undefined;
+  if (body && (before || (after && !hugs && font.valign !== undefined)) && high !== undefined && free !== undefined) {
+    spec.firstLineIn = r2(free + before * high);
+    if (num(n.box?.y) && num(frame?.y)) spec.firstLineTop = r2(n.box.y - frame.y + free + before * high);
+  }
+  if (after && body) { if (!hugs) { if (font.valign === undefined || free !== undefined) spec.linesHeight = null; } else if (num(n.box?.h)) spec.linesHeight = n.box.h; }
+}
 /** A font's letter spacing, px. Figma's percent is a share of the font size; the producer writes "percent" (an older export
  *  "PERCENT") — read as px, -2% on 20px text would be expected as -2px, not -0.4px. */
 function spacingPx(f: Pick<Partial<FontSpec>, "letterSpacing" | "size">): number | undefined {
@@ -349,6 +485,11 @@ function expectFont({ n, spec, skip, capture }: NodeSpecCtx): void {
   if (!n.font) return;
   if (n.font.family !== undefined) spec.fontFamily = n.font.family;
   if (typeof n.font.size === "number") spec.fontSize = n.font.size;
+  const parts = Array.isArray(n.runs) ? n.runs.filter((r) => typeof r?.text === "string" && r.text.trim() !== "") : [], partSizes = [...new Set(parts.map((r) => r.font?.size ?? n.font?.size))];
+  if (n.type === "TEXT" && !capture && (partSizes.length > 1 || [n.font, ...parts.map((r) => r.font)].some((f) => f?.openType?.some((t) => /^(sups|subs|sinf|ordn)$/i.test(t))))) {
+    spec.sizes = true;
+    if (partSizes.length > 1) skip("font sizes", partSizes.map((s) => s ?? null), `mixed text: its parts are ${partSizes.join(" / ")}px \u2014 only the first part's size is compared, check the others by eye against the design`);
+  }
   // Mixed text's node `font` is its FIRST run's (text.ts serializeText); runs of different weights state no one weight
   // for the node's element — which run the build's element carries is not the export's to say.
   const runWeights = [...new Set((Array.isArray(n.runs) ? n.runs : []).map((r) => (r && r.font ? fontWeightOf(r.font) : null)).filter((w) => w != null))];
@@ -368,6 +509,8 @@ function expectFont({ n, spec, skip, capture }: NodeSpecCtx): void {
   const shows = (r: DrawnRun | undefined): string | null => { const c = r && !r.byEye && r.solids.length === 1 ? r.solids[0] : undefined; return c ? normColor(formatHex(c)) : null; };
   const first = shows(runs[0]);
   if (first !== null) { spec.color = first; spec.colorOf = runs[0]?.text ?? ""; }
+  const each = (n.runs ?? []).map((r): [number, string | null] => [(r?.text ?? "").replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").length, shows(drawnRuns({ ...n, runs: [r] })[0])]);
+  if (first !== null && !capture && each.some(([, c]) => c !== null && !c.endsWith("ff"))) spec.runColors = each;
   const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c): c is string => typeof c === "string" && c !== first);
   if (later.length && !capture) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} — ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
 }
@@ -577,6 +720,8 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
   const truncSet = n.autoResize === "truncate" || n.truncate === true || lines > 0;
   const truncated = truncSet && (lines > 1 || !rb || !num(rb.w) || rb.w >= box.w - TOLERANCE.textInk);
   const shadowed = Array.isArray(n.effects) && n.effects.length > 0;
+  if (!capture && truncated && !placeholder) spec.truncates = true;
+  if (!capture && !placeholder && blankIsWidest(n)) spec.blankLine = true;
   // a FIXED-width text box inside a parent that hugs its width: the box (not the words) sizes the parent, so it is
   // compared — against the text's own element (verify-compare: never a container), whatever happens to its words
   const sizesParent = !placeholder && !n.widthMode && n.autoResize !== "width_and_height" && parentWidthMode === "hug" && num(box.w);
@@ -588,7 +733,7 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
     skip("width (text box)", box.w, "a hugging text box Figma sized with its own font metrics — the ink width (renderBox) is compared instead");
-  } else if (n.autoResize === "width_and_height" && rb && indentedInk(n)) {
+  } else if (n.autoResize === "width_and_height" && rb && indentedInk(n, capture)) {
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
     skip("width (text box)", box.w, "a hugging text box with the spaces its text starts with — the width of its letters (the ink, renderBox) is compared instead, and their x");
@@ -609,8 +754,8 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
   }
 }
 /** the frame-relative position (framePosition) */
-function expectPosition({ n, spec, placeholder }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
-  const pos = placeholder ? null : framePosition(n, frame); // (a placeholder: no Range, see width)
+function expectPosition({ n, spec, placeholder, capture }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
+  const pos = placeholder ? null : framePosition(n, frame, capture); // (a placeholder: no Range, see width)
   if (pos) {
     spec.x = pos.x;
     if (pos.y !== undefined) spec.y = pos.y;
@@ -1029,9 +1174,15 @@ function visibleNode(bx: ExpectBuild, w: RootWalk, n: IrNode, c: WalkContext): v
   const { spec, notComparable: gaps } = expectNode(n, { path: c.path, frame: w.frame, ...ifDefined("inheritedState", inherited), ...ifDefined("frameId", w.frameId),
     ...(planPlaceholder ? { planPlaceholder } : {}), ...ifDefined("parentWidthMode", c.parent?.widthMode), ...(bx.capture ? { capture: true } : {}) });
   spec.ancestorIds = ancestorIds;
+  if (!bx.capture && spec.text !== undefined && !spec.truncates) { const clipped = clippedOf(n, c.ancestors.map((a) => a.node)); if (clipped) spec.clipped = clipped; }
   if (n.absolute) spec.absolute = true;
   const par = c.parent;
   const sibs = par && Array.isArray(par.children) ? par.children : [];
+  if (par?.layout?.flexDirection === "column" && spec.align !== undefined && /^\s*[\n\u2028]|[\n\u2028]\s*$/.test(spec.text ?? "")) {
+    // (its empty lines may be built as a margin: how much of that is the design's own gap)
+    const flow = inFlowChildren(par), i = flow.indexOf(n), gap = par.layout.gap ?? 0;
+    if (num(gap) && !/^space-/.test(par.layout.justifyContent ?? "")) { if (i > 0) spec.gapAbove = gap; if (i >= 0 && i < flow.length - 1) spec.gapBelow = gap; }
+  }
   const nFixed = par && typeof par.fixedChildren === "number" ? par.fixedChildren : 0;
   if (par && (fixedNodes.has(par) || (nFixed > 0 && sibs.indexOf(n) >= sibs.length - nFixed))) { fixedNodes.add(n); spec.fixed = true; }
   // a layer the design itself does not show (opacity 0, or inside a clipping box of no size): the build need not either
