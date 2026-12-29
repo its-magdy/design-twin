@@ -254,6 +254,7 @@ function readExportIndex(exportRoot2) {
   const rootStamp = rootDoc?.exportedAt || void 0;
   const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
   const dateOf = (row) => Date.parse(exportedAtOf(row) ?? "");
+  const datedAfter = (a, b) => !Number.isNaN(dateOf(a)) && !(dateOf(b) >= dateOf(a));
   const readable = (row) => {
     const f = inside(root, row.file);
     return f !== null && "doc" in readJson(f, isScreenDoc);
@@ -264,7 +265,7 @@ function readExportIndex(exportRoot2) {
       if (!candidates.some((k) => sameScreen(row, k))) keep(row, true);
       return;
     }
-    const newer = (k) => fromRoot.has(k) || overRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+    const newer = (k) => fromRoot.has(k) || overRoot.has(k) ? datedAfter(row, k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
     const conflicts = candidates.filter((k) => newer(k) ? sameScreen(k, row) : sameScreen(row, k));
     if (!conflicts.length) {
       keep(row, false);
@@ -348,7 +349,7 @@ function readExportIndex(exportRoot2) {
   const label2 = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label2(rootDoc.file) ?? label2(rootDoc.sourceFile) : void 0;
   const newerLeftOutOf = (row) => {
-    return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
+    return leftOut.filter((l) => l.id === row.id && datedAfter(l, row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
   };
   return {
     root,

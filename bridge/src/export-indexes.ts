@@ -56,6 +56,11 @@ export interface PriorIndexes {
   pageIndex(dir: string): Record<string, unknown> | null;
   /** the unusable indexes ("/"-separated, relative to the export), and why */
   broken: ReadonlyMap<string, string>;
+  /** whether a row of these indexes is dated by its file's time on disk alone: neither it nor its root said when it was pulled */
+  guessed(row: unknown): boolean;
+  /** rows only the root index held, with no date and no file on disk, that are not in `root`: an export of their screen
+   *  is on disk, and which of the two is the older cannot be told */
+  undated: readonly MissingScreen[];
 }
 
 /**
@@ -63,7 +68,9 @@ export interface PriorIndexes {
  * never behind the root for the rows of its own directory. The root can be behind: a pull stopped between the two, and
  * dtwin 0.3.1 and earlier wrote a walk's own pages into it and nothing else. So the root's rows are the page indexes',
  * each screen once (the one pulled last, export-reader.ts pulledLater: a page renamed in Figma leaves its old directory's rows), and
- * the root's own only where no page index is.
+ * the root's own only where no page index is. A row that says its own date and is the later one stays also when its file
+ * is gone — a row with no date counts as the earlier one — so that it reaches the root and the readers, which then name the
+ * missing file instead of reading the older export as the screen's design (#376).
  *
  * Every row comes with a date, because a walk's row had none before it carried `exportedAt`: the root's stamp when the
  * root listed it, else the time its file was written.
@@ -117,8 +124,16 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
   const at = new Map<unknown, number[]>(); // node id -> where its rows are in `rows`
   const sameScreen = (a: unknown, b: unknown): boolean => isRecord(a) && isRecord(b) && (sameScreenRow(a, asRow(b)) || sameScreenRow(b, asRow(a)));
   const inRoot = (row: unknown): boolean => rootRows.some((r) => sameScreen(r, row));
-  const add = (row: unknown): void => {
+  // A row that says when it was pulled and whose file is gone, beside a row of the same screen whose file is there and
+  // that was pulled earlier, or says no date (a row without one is from dtwin 0.3.1 or earlier). Its file is
+  // the screen's newest export, so its row is the one that stays: with the other, the older export would be the screen's.
+  const saidAt = (r: unknown): number => (isRecord(r) && !guessed.has(r) ? Date.parse(str(r.exportedAt) ?? "") : NaN);
+  const gone = (r: unknown): boolean => fileOf(r) !== null && writtenAt(fileOf(r)) < 0;
+  const missingNewer = (r: unknown, other: unknown): boolean => gone(r) && !gone(other) && !Number.isNaN(saidAt(r)) && !(saidAt(other) >= saidAt(r));
+  const undated: MissingScreen[] = [], rootOnly = new Set<unknown>();
+  const add = (row: unknown, fromRoot = false): void => {
     const id = isRecord(row) ? row.id : undefined;
+    if (fromRoot) rootOnly.add(row);
     const same = (at.get(id) ?? []).find((i) => sameScreen(rows[i], row));
     if (same !== undefined) {
       const was = rows[same];
@@ -126,14 +141,18 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
       // export-reader.ts reads them) — also to one whose file is gone: that one is then named, no older one judged
       const firm = (r: unknown): boolean => !guessed.has(r) && inRoot(r);
       const [a, b] = [firm(row) && guessed.has(was), firm(was) && guessed.has(row)];
-      if (a || (!b && pulledLater(pulled(row), pulled(was)))) rows[same] = row;
+      const [c, d] = [missingNewer(row, was), missingNewer(was, row)];
+      const wins = c || (!d && (a || (!b && pulledLater(pulled(row), pulled(was)))));
+      const lost = wins ? was : row;
+      if (wins) rows[same] = row;
+      if (rootOnly.has(lost) && isRecord(lost) && gone(lost) && Number.isNaN(saidAt(lost))) undated.push({ name: str(lost.name) ?? String(id), id: String(id), file: fileOf(lost) ?? "", older: fileOf(wins ? row : was) ?? "" });
       return;
     }
     at.set(id, [...(at.get(id) ?? []), rows.length]);
     rows.push(row);
   };
   for (const doc of pages.values()) for (const r of rowsOf(doc)) add(r);
-  for (const r of rootRows) if (![...pages].some(([dir, doc]) => doc && inDir(fileOf(r), dir))) add(dated(r));
+  for (const r of rootRows) if (![...pages].some(([dir, doc]) => doc && inDir(fileOf(r), dir))) add(dated(r), true);
   const pageDirs = [...pages].flatMap(([dir, doc]) => {
     const n = rowsOf(doc).length;
     return doc && n ? [{ page: doc.page, pageId: doc.pageId, dir, index: `pages/${dir}/index.json`, layers: n }] : [];
@@ -165,7 +184,7 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
     const fileKeys = [...new Set(rowsOf(doc).map((r) => (isRecord(r) ? str(r.sourceFileKey) : null)).filter((k): k is string => k !== null))];
     return [{ dir, page: str(doc.page), pageId: str(doc.pageId), fileKeys }];
   });
-  return { root, dirs, pageIndex: (dir) => pages.get(dir) ?? null, broken };
+  return { root, dirs, pageIndex: (dir) => pages.get(dir) ?? null, broken, guessed: (row) => guessed.has(row), undated };
 }
 const fileOf = (row: unknown): string | null => (isRecord(row) ? str(row.file) : null);
 const inDir = (file: string | null, dir: string): boolean => file !== null && file.startsWith(`pages/${dir}/`);
@@ -220,6 +239,10 @@ export interface MissingScreen {
   older: string;
 }
 
+/** A screen an index row names with no date, whose file is not on disk, while another export of it is: the row goes, and
+ *  which of the two was the older cannot be told. `older` is that other export. */
+export type UndatedScreen = MissingScreen;
+
 /** A screen file on disk whose name carries a node id (`<Layer>__<id>.json`), as mergeWalk asks for them: what its
  *  document says of when it was pulled and from which Figma file (a walk's layer file says no date). */
 export interface ScreenFileOnDisk { file: string; exportedAt?: string; sourceFile?: string; sourceFileKey?: string }
@@ -231,6 +254,8 @@ export interface MergedWalk {
   stale: StaleScreen[];
   /** rows kept though their file is not on disk: an older export of the screen is, and must not be read as the current one */
   missing: MissingScreen[];
+  /** rows with no date that left with their file, an export of their screen being on disk: which is older cannot be told */
+  undated: UndatedScreen[];
   /** screen files of ANOTHER Figma file this walk writes over (a copied file repeats names and ids) */
   replacedFromOther: string[];
 }
@@ -258,17 +283,69 @@ function idsIn(roots: ReadonlyArray<IrNode | undefined>): Set<string> {
  *     or a file no row names — `exportsOf`): without the row nothing would say that a newer export existed, and every
  *     reader would take the older one for the current design (#376). It is returned in `missing`, and it goes once the
  *     screen is pulled again, the older export is deleted too, or a complete walk of its page no longer finds a
- *     top-level layer an earlier walk exported. A row with no date cannot be told from an older pull, and goes.
+ *     top-level layer an earlier walk exported. A row with no date cannot be told from an older pull, and goes: it is
+ *     returned in `undated` when another export of its screen is on disk, so that the pull says so.
  * The same goes for the page indexes the walk does not write itself: one that loses a row (its page was renamed, so the
  * walk's directory is another) is written again without it. `pageSettings` and `measurements` keep the entries of every page
  * the walk did not read, each under its own date; a page it did read has what it read, so a background put back to the
  * default, or redlines that were removed or not asked for this time, are gone. The walk's other fields (`exportedAt`, `scope`,
  * `flows`, `manifest`, …) are the root's. `oneFile`: whether two paths that differ only by case are one file on this disk.
  */
+/**
+ * The other export of a row's screen that is on disk, the row's own file being gone: another row's file, else a file no
+ * row names. `older`: whether it is the older one by the dates — only then is the row kept (mergeWalk). A file dated later
+ * than the row is none: it is a pull that stopped before the indexes (verify-locate.ts reads that one as current). What
+ * says no date counts as older than a dated row: a row dated by its file's time alone (its time on disk is reset by a
+ * checkout) by its export's own date when that says one, else it is from dtwin 0.3.1 or earlier; a file no row names
+ * (a walk's layer file says none) was replaced by the row. Beside a row that itself says no date, nothing is known to
+ * be older. `taken`: the files the pull at hand writes itself.
+ */
+export function otherExports(prior: PriorIndexes, exists: (rel: string) => boolean, exportsOf: (id: string) => readonly ScreenFileOnDisk[], taken: (file: string) => boolean):
+  (row: Record<string, unknown>, file: string, id: string) => { file: string; older: boolean } | null {
+  const everyRow = [...rowsOf(prior.root), ...prior.dirs.flatMap(({ dir }) => rowsOf(prior.pageIndex(dir)))].filter(isRecord);
+  const indexedFiles = new Set(everyRow.map(fileOf));
+  return (row, file, id) => {
+    const at = Date.parse(str(row.exportedAt) ?? "");
+    const dated = !Number.isNaN(at);
+    const later = (when: string | null | undefined): boolean => dated && Date.parse(when ?? "") >= at;
+    let onDisk: readonly ScreenFileOnDisk[] | null = null;
+    const files = (): readonly ScreenFileOnDisk[] => (onDisk ??= exportsOf(id));
+    for (const r of everyRow) {
+      const other = fileOf(r);
+      if (r === row || other === null || other === file || r.id !== id || taken(other)) continue;
+      if (!(sameScreenRow(r, asRow(row)) || sameScreenRow(row, asRow(r))) || !exists(other)) continue;
+      if (later(prior.guessed(r) ? files().find((x) => x.file === other)?.exportedAt : str(r.exportedAt))) continue;
+      return { file: other, older: dated };
+    }
+    for (const x of files()) {
+      if (x.file === file || indexedFiles.has(x.file) || taken(x.file) || later(x.exportedAt)) continue;
+      // of another Figma file only when both say which and they differ (node ids repeat across files)
+      const src = str(row.sourceFile), key = str(row.sourceFileKey);
+      if (src && x.sourceFile && (key && x.sourceFileKey ? key !== x.sourceFileKey : src !== x.sourceFile)) continue;
+      return { file: x.file, older: dated };
+    }
+    return null;
+  };
+}
+
+/** The rows of `prior`'s root whose file is not on disk while an older export of their screen is (#376), as a pull of one
+ *  screen finds them: it leaves every row but its own, so it only says so. `own`: the row the pull writes. */
+export function missingBeside(prior: PriorIndexes, own: ScreenIndexRow, exists: (rel: string) => boolean, exportsOf: (id: string) => readonly ScreenFileOnDisk[]): MissingScreen[] {
+  const beside = otherExports(prior, exists, exportsOf, (file) => file === own.file);
+  return rowsOf(prior.root).flatMap((row): MissingScreen[] => {
+    if (!isRecord(row)) return [];
+    const file = str(row.file), id = str(row.id);
+    if (file === null || id === null || file === own.file || sameScreenRow(row, own) || exists(file)) return [];
+    const other = beside(row, file, id);
+    return other?.older ? [{ name: str(row.name) ?? id, id, file, older: other.file }] : [];
+  });
+}
+
 export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes, exists: (rel: string) => boolean, oneFile: (a: string, b: string) => boolean,
   exportsOf: (id: string) => readonly ScreenFileOnDisk[] = () => []): MergedWalk {
   const stale = new Map<string, StaleScreen>();
   const missing = new Map<string, MissingScreen>();
+  const undated = new Map<string, UndatedScreen>(prior.undated.map((u) => [u.file, u]));
   const replacedFromOther = new Set<string>();
   const walked = built.meta.layers ?? [];
   const byFile = new Map(walked.map((r) => [r.file.toLowerCase(), r]));
@@ -281,30 +358,7 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
   // A page the walk covered and found no layers on has no directory of its own to merge: it is known by name only.
   const named = new Set([...(doc.pages ?? []), ...(doc.page ? [doc.page] : [])]);
   const cut = !walkIsComplete(doc); // absence says nothing
-  const everyRow = [...rowsOf(prior.root), ...prior.dirs.flatMap(({ dir }) => rowsOf(prior.pageIndex(dir)))].filter(isRecord);
-  const indexedFiles = new Set(everyRow.map(fileOf));
-  // The older export of `row`'s screen that is on disk, `row`'s own file being gone: another row's file, else a file no row
-  // names. Older by the dates: a row without one may itself be the older pull, and a file dated later than the row is
-  // a pull that stopped before the indexes (verify-locate.ts reads that one as current). A file no row names that says
-  // no date (a walk's layer file; its time on disk is reset by a checkout) counts as older: the row replaced it.
-  const olderExportOf = (row: Record<string, unknown>, file: string, id: string): string | null => {
-    const at = Date.parse(str(row.exportedAt) ?? "");
-    if (Number.isNaN(at)) return null;
-    const older = (when: unknown): boolean => { const t = Date.parse(str(when) ?? ""); return !Number.isNaN(t) && t < at; };
-    for (const r of everyRow) {
-      const other = fileOf(r);
-      if (r === row || other === null || other === file || r.id !== id || !older(r.exportedAt)) continue;
-      if ((sameScreenRow(r, asRow(row)) || sameScreenRow(row, asRow(r))) && !byFile.has(other.toLowerCase()) && exists(other)) return other;
-    }
-    for (const x of exportsOf(id)) {
-      if (x.file === file || indexedFiles.has(x.file) || byFile.has(x.file.toLowerCase()) || (x.exportedAt !== undefined && !older(x.exportedAt))) continue;
-      // of another Figma file only when both say which and they differ (node ids repeat across files)
-      const src = str(row.sourceFile), key = str(row.sourceFileKey);
-      if (src && x.sourceFile && (key && x.sourceFileKey ? key !== x.sourceFileKey : src !== x.sourceFile)) continue;
-      return x.file;
-    }
-    return null;
-  };
+  const beside = otherExports(prior, exists, exportsOf, (file) => byFile.has(file.toLowerCase()));
   const keeps = (row: unknown): boolean => {
     if (!isRecord(row)) return true;
     const file = str(row.file), id = str(row.id);
@@ -326,9 +380,10 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
     if (!there) {
       // gone from disk. An earlier walk's layer that a complete walk of its page no longer finds is gone from Figma too.
       if (mine && page && !ids.has(id) && !cut && typeof row.bytes === "number") return false;
-      const older = olderExportOf(row, file, id);
-      if (older === null) return false;
-      missing.set(file, { ...entry, older });
+      const other = beside(row, file, id);
+      if (other === null) return false;
+      if (!other.older) { undated.set(file, { ...entry, older: other.file }); return false; }
+      missing.set(file, { ...entry, older: other.file });
       return true;
     }
     if (!mine || ids.has(id) || cut) return true;
@@ -392,7 +447,7 @@ export function mergeWalk(built: PageLayout, doc: LayersDoc, prior: PriorIndexes
     pageDirs: [...walkedPages.map((p) => ({ ...p, layers: counts.get(p.index) ?? p.layers })), ...otherDirs],
     layers: [...walked.map(withSiblings), ...priorRows.filter(keeps)],
   };
-  return { indexFiles, root, stale: [...stale.values()], missing: [...missing.values()], replacedFromOther: [...replacedFromOther] };
+  return { indexFiles, root, stale: [...stale.values()], missing: [...missing.values()], undated: [...undated.values()], replacedFromOther: [...replacedFromOther] };
 }
 
 /** The screens whose newest export is missing beside an older one, in one line; none when there are none. */
@@ -402,6 +457,15 @@ export function missingLines(missing: readonly MissingScreen[]): string[] {
   return [`MISSING: the newest export of ${missing.length} screen(s) is in the index but its file is not on disk, and an older export of the same screen is — ` +
     "the row stays, so that the older file is not read as the current design. Pull each again (`dtwin pull --node <id>`), or delete the older file too to drop the screen: " +
     missing.slice(0, max).map((m) => `'${m.name}' (${m.id}) ${m.file} (older: ${m.older})`).join(", ") + (missing.length > max ? `, …and ${missing.length - max} more` : "")];
+}
+
+/** The rows that left with no date beside another export of their screen, in one line; none when there are none. */
+export function undatedLines(undated: readonly UndatedScreen[]): string[] {
+  if (!undated.length) return [];
+  const max = 10;
+  return [`UNDATED: ${undated.length} screen(s) left the index: their row named a file that is not on disk and said no date (an export of dtwin 0.3.1 or earlier), ` +
+    "so it cannot be told whether the export of the same screen that is on disk is the older one. If that one may be out of date, pull the screen again (`dtwin pull --node <id>`): " +
+    undated.slice(0, max).map((m) => `'${m.name}' (${m.id}) ${m.file} (on disk: ${m.older})`).join(", ") + (undated.length > max ? `, …and ${undated.length - max} more` : "")];
 }
 
 /** The stale screens in words, one line per kind. */

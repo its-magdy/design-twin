@@ -185,7 +185,7 @@ layer list).
   `exportedAt` is its own. A screen that has left the page in Figma leaves the index; its file stays, and the pull says so
   (`STALE:`). A row whose file is not on disk stays while an older export of the same screen is (the pull says
   `MISSING:` and names both files): the row's file is the screen's current design, so pull the screen again and do not
-  read the older file in its place. An export from dtwin 0.3.1 or earlier may still have a root that lists its last walk only. The shipped
+  read the older file in its place (`UNDATED:` is the same for a row with no date: it leaves the index, and the file on disk may be the older one). An export from dtwin 0.3.1 or earlier may still have a root that lists its last walk only. The shipped
   scripts (resolve-screen, audit, cross-check, verify) read the root and every page index on disk, and take a screen's
   row from its page's index when that one is dated later than the root's and its file can be read; when a screen you
   expect is missing from the root, look for its page's own index before re-pulling. The root's

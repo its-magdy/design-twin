@@ -633,10 +633,14 @@ Worth knowing:
   `--node` screens the walk did not come across are named on a `STALE:` line. Their files are never deleted.
 - **A row whose file is gone stays while an older export of the same screen is on disk** (a file an earlier pull wrote
   under another page or layer name). Without the row, nothing would say that a newer export existed, and the older file
-  would be read as the current design. The pull names both files on a `MISSING:` line, and `resolve-screen` and
-  `verify-build` name the missing file and read no older one. Pull the screen again, or delete the older file too if
-  the screen is to leave the export. A row that has no date of its own (an export from dtwin 0.3.1 or earlier) cannot
-  be told from an older pull, and still goes with its file.
+  would be read as the current design. Every pull names both files on a `MISSING:` line, a `--node` pull of another
+  screen too, also when the newer page's whole directory is gone and only the root index still names the file.
+  `resolve-screen` and `verify-build` name the missing file and read no older one. Pull the screen again, or delete
+  the older file too if the screen is to leave the export. An older row with no date of its own (an export from dtwin
+  0.3.1 or earlier) counts as the older one. A missing row with no date cannot be told from an older pull: it still
+  goes with its file, and when another export of its screen is on disk the pull says so on an `UNDATED:` line, since
+  that export may be the older one. Once neither the root index nor the newer page's index names the missing file,
+  nothing records it.
 - **Two pages never share a directory.** Names that become the same path (`Design System` and `Design/System`, two names in
   a non-Latin script, names that differ only by case) get `_2`, `_3`, …, and each page goes back to its own directory on
   later pulls. The page id decides, not the name.

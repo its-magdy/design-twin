@@ -302,7 +302,7 @@ the library catalog (see below).
 **Read the `warn` lines of a pull** (MCP: `wrote.warnings`). They carry the plugin's own warnings and what the write
 replaced: `STALE:` screens that left the page in Figma (their files are kept, so delete them if they are not needed),
 `MISSING:` screens whose newest export is in the index but not on disk while an older file of the same screen is (pull
-them again before anything reads the older file), a
+them again before anything reads the older file; `UNDATED:` names a screen whose row had no date and left the index, so the file on disk may be the older one), a
 design system that belonged to another Figma file, or an index that was unusable and is kept as `<file>.broken`.
 **One export directory holds one Figma file's design system**, so give a second file its own output directory.
 

@@ -263,6 +263,9 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   const rootStamp = rootDoc?.exportedAt || undefined;
   const exportedAtOf = (row: IndexRow): string | undefined => (typeof row.exportedAt === "string" && row.exportedAt) || (fromRoot.has(row) ? rootStamp : undefined);
   const dateOf = (row: IndexRow): number => Date.parse(exportedAtOf(row) ?? "");
+  // `a` says when it was pulled, and that is after `b` — or `b` says no date at all: only dtwin 0.3.1 and earlier wrote rows without one, so
+  // a row without is the earlier pull (it used to count as the later one, and the older export was read without a word)
+  const datedAfter = (a: IndexRow, b: IndexRow): boolean => !Number.isNaN(dateOf(a)) && !(dateOf(b) >= dateOf(a));
   // a page index's row a root row gives way to must be one a reader can use: its file is there and holds a screen
   const readable = (row: IndexRow): boolean => { const f = inside(root, row.file); return f !== null && "doc" in readJson(f, isScreenDoc); };
   // one screen, one row (see the top of the file). The root's rows come first: the writer merged them already, and the
@@ -272,7 +275,7 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     const candidates = [...(byId.get(row.id) ?? []), ...(hasFile(row) && files.has(row.file) ? rows.filter((k) => k.file === row.file && k.id !== row.id) : [])];
     if (isRoot) { if (!candidates.some((k) => sameScreen(row, k))) keep(row, true); return; }
     const newer = (k: IndexRow): boolean =>
-      fromRoot.has(k) || overRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+      fromRoot.has(k) || overRoot.has(k) ? datedAfter(row, k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
     const conflicts = candidates.filter((k) => (newer(k) ? sameScreen(k, row) : sameScreen(row, k)));
     if (!conflicts.length) { keep(row, false); return; }
     if (conflicts.some((k) => !newer(k))) { if (hasFile(row)) leftOut.push(row); return; }
@@ -354,7 +357,7 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   const label = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : undefined;
   const newerLeftOutOf = (row: IndexRow): IndexRow | undefined => {
-    return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
+    return leftOut.filter((l) => l.id === row.id && datedAfter(l, row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
   };
   return {
     root,

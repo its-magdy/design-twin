@@ -20,7 +20,7 @@ import { buildDesignSystemLayout, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES } from 
 import type { DesignSystemLayout } from "./design-system-layout.ts";
 import { buildLibraryLayout, mergeLibrariesIndex, ROOT, INDEX } from "./library-layout.ts";
 import { keepLibraryVariables, mergeVariablesDoc } from "./variables-merge.ts";
-import { mergeWalk, missingLines, readPriorIndexes, readToMerge, setAside, staleLines, variablesAreComplete, withoutScreen } from "./export-indexes.ts";
+import { mergeWalk, missingBeside, missingLines, undatedLines, readPriorIndexes, readToMerge, setAside, staleLines, variablesAreComplete, withoutScreen } from "./export-indexes.ts";
 import type { ScreenFileOnDisk } from "./export-indexes.ts";
 import type { PriorIndexes } from "./export-indexes.ts";
 import { LockBusy, LockLost, withFileLock } from "./file-lock.ts";
@@ -254,7 +254,7 @@ function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: 
   const prior = readPriorIndexes(dir);
   const built = buildPageLayout(layersDoc, "/", prior.dirs);
   const { meta, layerFiles, rootIndex } = built;
-  const { indexFiles, root, stale, missing, replacedFromOther } = mergeWalk(built, layersDoc || {}, prior, (rel) => fs.existsSync(path.join(dir, rel)), oneFile(dir), screenFilesOf(dir));
+  const { indexFiles, root, stale, missing, undated, replacedFromOther } = mergeWalk(built, layersDoc || {}, prior, (rel) => fs.existsSync(path.join(dir, rel)), oneFile(dir), screenFilesOf(dir));
   for (const p of meta.pageDirs) fs.mkdirSync(path.join(pdir, p.dir), { recursive: true }); // once per PAGE, not per layer
   const seen = new Set<string>();
   for (const f of layerFiles) {
@@ -271,6 +271,7 @@ function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: 
   if (replacedFromOther.length) w.add(otherFileLine(replacedFromOther));
   for (const l of staleLines(stale)) w.add(l);
   for (const l of missingLines(missing)) w.add(l);
+  for (const l of undatedLines(undated)) w.add(l);
   if (log) log("wrote " + layerFiles.length + " layer file(s) across " + meta.pageDirs.length + " page dir(s) under " + pdir);
   return { meta, layerFiles: layerFiles.length, pageDirs: meta.pageDirs.length, rootIndex };
 }
@@ -1194,6 +1195,9 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
     pageDirs: dirsBefore.map((p) => (isRecord(p) && counts.has(String(p.index)) ? { ...p, layers: counts.get(String(p.index)) } : p)).filter((p) => !isRecord(p) || p.layers !== 0),
   };
   keepBroken(dir, [paths.index, ...others.map((f) => f.path), paths.rootIndex], prior, w);
+  // Another screen's newest export that is not on disk beside an older one: this pull leaves its row, and says so too (#376).
+  for (const l of missingLines(missingBeside(prior, entry, (rel) => fs.existsSync(path.join(dir, rel)), screenFilesOf(dir)))) w.add(l);
+  for (const l of undatedLines(prior.undated.filter((u) => u.older !== entry.file))) w.add(l);
   const pageIndex = mergeScreenIndex(without(pageBefore), Object.assign({}, entry, { page: paths.page, pageId: paths.pageId }));
   // This page's index first: a pull stopped here leaves the screen listed twice (the newer file wins), never nowhere.
   writeJson(dir, paths.index, pageIndex, true);

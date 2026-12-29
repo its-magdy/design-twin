@@ -664,6 +664,13 @@ list of merged PRs.
     one had existed, and `verify-build` and `resolve-screen` took the older file. The row now stays while an older
     export of the screen is on disk, and the pull names both files on a `MISSING:` line. It goes once the screen is
     pulled again or the older file is deleted too. A screen whose only export was deleted still leaves the index.
+  - The same happened without a `--page` pull when the newer page's whole directory was deleted: the next `--node`
+    pull of any other screen wrote the older row into `pages/index.json` as the screen's export. The newer row now
+    stays there, and a `--node` pull prints the `MISSING:` line too.
+  - An older row with no date (written by dtwin 0.3.1 or earlier) used to count as the later pull, so the missing
+    newer row was dropped beside it, and a readable newer export listed only in its page's index was passed over. It
+    counts as the older one now. A missing row that has no date itself still goes with its file: which export is the
+    older cannot be told, and the pull says so on an `UNDATED:` line when another export of the screen is on disk.
   - A plan that names its screen by `nodeId` alone is now told which file is missing or cannot be read, and to pull the
     screen again. Before, `verify-build` said only that it could not find the plan's export.
 - A prototype background set to white or light grey is now listed in `pageSettings` (#391). It was left out with the
