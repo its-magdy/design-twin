@@ -64,7 +64,7 @@ const CASES: Record<string, Case> = {
   // #546: a later part's words sit in the element itself
   twoSizes: { parts: [{ t: "Big ", size: 32 }, { t: "small" }],
     right: [`${span(BIG, "Big ")}small`, span(BIG, "Big ") + span("", "small"), { html: `Big ${span("font-size:16px", "small")}`, css: BIG }, span(BIG, "Big") + " small".replace(" ", `${span(BIG, " ")}`), span(BIG, `Big ${span("font-size:16px", "small")}`)],
-    wrong: [[`${span("font-size:28px", "Big ")}small`, "font-size", "width"], ["Big small", "font-size", "width"], [{ html: "Big small", css: BIG }, "font-size of 'small'", "width"], [span(BIG, "Big ") + span("font-size:20px", "small"), "font-size of 'small'", "width"],
+    wrong: [[`${span("font-size:28px", "Big ")}small`, "font-size", "width"], ["Big small", "font-size", "width"], [{ html: "Big small", css: BIG }, "font-size of 'small'", "width"], [span(BIG, "Big small"), "font-size of 'small'", "width"], [span(BIG, "Big ") + span("font-size:20px", "small"), "font-size of 'small'", "width"],
       [`Big ${span(BIG, "small")}`, "font-size", "font-size of 'small'", "width"], [span(BIG, "Bi") + `g ${span("", "small")}`, "font-size of 'g'", "width"]] },
   // …with a line height by the font's size, which the first part has and the element has not
   lineByFont: { parts: [{ t: "Big ", size: 32 }, { t: "small" }], css: "line-height:1.25", right: [`${span(BIG, "Big ")}small`], wrong: [[{ html: `${span(BIG, "Big ")}small`, css: "line-height:1.6" }, "line-height"]] },

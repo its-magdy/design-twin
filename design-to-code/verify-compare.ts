@@ -1978,6 +1978,8 @@ function linesWrong(n: NodeCtx, looks: Looks): ReadonlyMap<Letters, LineOff | nu
       const a = highIn(n, l), b = l.have.lineHeight;
       return num(a) && num(b) && Math.abs(a - b) > whole ? [{ l, want: a, have: b, by: b > a ? reachOver(b, mid, want) : reachOver(a, mid, high) }] : [];
     });
+    // (letters of another size than designed, which has its row, move what is around them in the line)
+    if (!by.length && on.some(({ l }) => num(l.want.size) && Math.abs(l.want.size - l.have.size) > TOLERANCE.fontSize)) continue;
     const most = by.reduce((a, x) => (a.by >= x.by ? a : x), by[0] ?? { l: first.l, want: r2(want[1] - want[0]), have: r2(high[1] - high[0]), by: 0 }), lower = r2(want[0] - high[0]);
     wrong.set(most.l, { want: most.want, have: most.have, note: `the line with these words is ${r2(high[1] - high[0])}px high on the page and ${r2(want[1] - want[0])}px in the design${lower ? `, and they are ${Math.abs(lower)}px ${lower > 0 ? "further down" : "higher up"} in it` : ""}: the line heights of all its parts, and that of the element around them, make it so together` });
   }
