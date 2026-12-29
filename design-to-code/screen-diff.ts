@@ -166,7 +166,9 @@ const bareTransform = (n: IrNode): IrNode => { const { sourceTransform, ...rest 
 // file and lists none of its layers; it walks into the same frame when it cannot be one graphic: at 0% opacity (Figma gives no
 // file there), with no width or height, renamed so that it no longer reads as an icon, grown past icon size, or holding a text.
 // Its layers then appear or vanish from the tree without one of them having been added or deleted.
-const isLeafGraphic = (n: IrNode): boolean => !n.children?.length && (n.asset !== undefined || n.geometry !== undefined || n.assetSkipped !== undefined);
+// Not a picture: a layer with an image fill is one file only when it holds no layers at all, so whatever it held is really gone.
+const isPicture = (n: IrNode): boolean => (n.fills ?? []).some((f) => f.type === "image") && !(typeof n.asset === "string" && /\.svg$/i.test(n.asset));
+const isLeafGraphic = (n: IrNode): boolean => !n.children?.length && (n.asset !== undefined || n.geometry !== undefined || n.assetSkipped !== undefined) && !isPicture(n);
 const flattenedBeside = (leaf: IndexEntry, walked: IndexEntry): boolean => isLeafGraphic(leaf.node) && walked.childIds.length > 0;
 const flatFlip = (a: IndexEntry, b: IndexEntry): "now" | "before" | null => flattenedBeside(b, a) ? "now" : flattenedBeside(a, b) ? "before" : null;
 

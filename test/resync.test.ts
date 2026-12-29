@@ -386,6 +386,9 @@ console.log("\nscreen diff: an icon frame that is one file on one side and its l
   check("a layer deleted beside it is still the one removal", gone.removed.map((n) => n.id).join() === "2:9" && gone.added.length === 0);
   check("a layer deleted from a frame that is walked on both sides is still listed", diffScreens(screen([walked()]), screen([walked({}, [glyph("3:1")])])).removed.map((n) => n.id).join() === "3:2");
   check("the icon frame itself deleted is still listed", diffScreens(screen([oneFile, beside]), screen([beside])).removed.map((n) => n.id).join() === "2:1");
+  const picture: NodeInput = { type: "FRAME", id: "2:1", name: "icon/bell", box: box(24, 24), fills: [{ type: "image", hash: "abc" }], asset: "assets/bell.png" };
+  check("a frame emptied and given a picture holds no layers any more: each is still a removal", diffScreens(screen([walked()]), screen([picture])).removed.map((n) => n.id).join() === "3:1,3:2");
+  check("…also against a --no-assets pull of it", diffScreens(screen([walked()]), screen([{ type: "FRAME", id: "2:1", name: "icon/bell", box: box(24, 24), fills: [{ type: "image", hash: "abc" }], assetSkipped: true }])).removed.length === 2);
   check("a frame that lost all its layers and is no graphic is still a removal of each", diffScreens(screen([walked()]), screen([walked({}, [])])).removed.map((n) => n.id).join() === "3:1,3:2");
 }
 

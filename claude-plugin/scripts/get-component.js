@@ -680,7 +680,8 @@ var bareTransform = (n) => {
   const { sourceTransform, ...rest } = n;
   return { ...rest, ...sourceTransform };
 };
-var isLeafGraphic = (n) => !n.children?.length && (n.asset !== void 0 || n.geometry !== void 0 || n.assetSkipped !== void 0);
+var isPicture = (n) => (n.fills ?? []).some((f) => f.type === "image") && !(typeof n.asset === "string" && /\.svg$/i.test(n.asset));
+var isLeafGraphic = (n) => !n.children?.length && (n.asset !== void 0 || n.geometry !== void 0 || n.assetSkipped !== void 0) && !isPicture(n);
 var flattenedBeside = (leaf, walked) => isLeafGraphic(leaf.node) && walked.childIds.length > 0;
 var flatFlip = (a, b) => flattenedBeside(b, a) ? "now" : flattenedBeside(a, b) ? "before" : null;
 function nodeFields(old, neu, raw = false) {
