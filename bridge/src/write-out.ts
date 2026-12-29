@@ -1179,7 +1179,10 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   };
   // The row of the file this pull wrote over, which on a case-insensitive disk can be spelt otherwise.
   const same = oneFile(dir);
-  const isOver = (l: unknown): boolean => isRecord(l) && typeof l.file === "string" && same(l.file, entry.file);
+  // …and the rows of this page whose file is gone beside an export of their screen that is on disk (prior.leftPages):
+  // out of the index with this pull, as a walk takes them, so that what is said of them below is said once.
+  const left = new Set(prior.leftPages.map((l) => l.file));
+  const isOver = (l: unknown): boolean => isRecord(l) && typeof l.file === "string" && (same(l.file, entry.file) || left.has(l.file));
   const without = (doc: Record<string, unknown> | null): Record<string, unknown> | null => {
     const layers: unknown[] | null = doc && Array.isArray(doc.layers) ? doc.layers : null;
     return layers ? { ...doc, layers: layers.filter((l) => !isOver(l)) } : doc;
@@ -1199,7 +1202,9 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   keepBroken(dir, [paths.index, ...others.map((f) => f.path), paths.rootIndex], prior, w);
   // Another screen's newest export that is not on disk beside an older one: this pull leaves its row, and says so too (#376).
   for (const l of missingLines(missingBeside(prior, entry, (rel) => fs.existsSync(path.join(dir, rel)), screenFilesOf(dir)))) w.add(l);
-  for (const l of undatedLines(prior.undated.filter((u) => u.older !== entry.file))) w.add(l);
+  // A row with no date that leaves: the root's own, and one its page's index held too. Not the node this pull writes.
+  const undated = [...prior.undated, ...prior.leftPages.filter((u) => u.undated && u.file !== entry.file && u.id !== entry.id)];
+  for (const l of undatedLines(undated.filter((u) => u.older !== entry.file))) w.add(l);
   const pageIndex = mergeScreenIndex(without(pageBefore), Object.assign({}, entry, { page: paths.page, pageId: paths.pageId }));
   // This page's index first: a pull stopped here leaves the screen listed twice (the newer file wins), never nowhere.
   writeJson(dir, paths.index, pageIndex, true);

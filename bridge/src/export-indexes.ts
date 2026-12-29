@@ -61,6 +61,11 @@ export interface PriorIndexes {
   /** rows only the root index held, with no date and no file on disk, that are not in `root`: an export of their screen
    *  is on disk, and which of the two is the older cannot be told */
   undated: readonly MissingScreen[];
+  /** rows a PAGE index still holds, their file not on disk, that gave way to an export of their screen that is on disk
+   *  and that a walk takes out of that index (mergeWalk): a row with no date (`undated`: which of the two is the older
+   *  cannot be told), or a dated one beside a pull that stopped before the indexes, whose file says the later date. A
+   *  pull of one screen takes them out too (withoutScreen), and says the undated ones */
+  leftPages: ReadonlyArray<MissingScreen & { undated: boolean }>;
 }
 
 /**
@@ -70,7 +75,8 @@ export interface PriorIndexes {
  * each screen once (the one pulled last, export-reader.ts pulledLater: a page renamed in Figma leaves its old directory's rows), and
  * the root's own only where no page index is. A row that says its own date and is the later one stays also when its file
  * is gone — a row with no date counts as the earlier one — so that it reaches the root and the readers, which then name the
- * missing file instead of reading the older export as the screen's design (#376).
+ * missing file instead of reading the older export as the screen's design (#376). Not beside a pull that stopped before the
+ * indexes: its row says no date, its file a later one than the missing row, and it is the screen's current export.
  *
  * Every row comes with a date, because a walk's row had none before it carried `exportedAt`: the root's stamp when the
  * root listed it, else the time its file was written.
@@ -130,7 +136,19 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
   const saidAt = (r: unknown): number => (isRecord(r) && !guessed.has(r) ? Date.parse(str(r.exportedAt) ?? "") : NaN);
   const gone = (r: unknown): boolean => fileOf(r) !== null && writtenAt(fileOf(r)) < 0;
   const missingNewer = (r: unknown, other: unknown): boolean => gone(r) && !gone(other) && !Number.isNaN(saidAt(r)) && !(saidAt(other) >= saidAt(r));
-  const undated: MissingScreen[] = [], rootOnly = new Set<unknown>();
+  // A pull that stopped before the indexes: `r`'s file is there and says a later date than the row of the missing `other`,
+  // while r's own row says none (it is dated by its file's time). That file is the screen's current export, as
+  // otherExports and verify-locate.ts read it, so the missing row gives way to it.
+  const fileSaid = new Map<string, number>();
+  const saidByFile = (r: unknown): number => {
+    const file = fileOf(r);
+    if (file === null) return NaN;
+    let t = fileSaid.get(file);
+    if (t === undefined) { const doc = readJson(path.join(exportDir, file), anyJson); t = "doc" in doc && isRecord(doc.doc) ? Date.parse(str(doc.doc.exportedAt) ?? "") : NaN; fileSaid.set(file, t); }
+    return t;
+  };
+  const stoppedPull = (r: unknown, other: unknown): boolean => gone(other) && !gone(r) && guessed.has(r) && !Number.isNaN(saidAt(other)) && saidByFile(r) >= saidAt(other);
+  const undated: MissingScreen[] = [], rootOnly = new Set<unknown>(), leftPages: Array<MissingScreen & { undated: boolean }> = [];
   const add = (row: unknown, fromRoot = false): void => {
     const id = isRecord(row) ? row.id : undefined;
     if (fromRoot) rootOnly.add(row);
@@ -142,10 +160,15 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
       const firm = (r: unknown): boolean => !guessed.has(r) && inRoot(r);
       const [a, b] = [firm(row) && guessed.has(was), firm(was) && guessed.has(row)];
       const [c, d] = [missingNewer(row, was), missingNewer(was, row)];
-      const wins = c || (!d && (a || (!b && pulledLater(pulled(row), pulled(was)))));
-      const lost = wins ? was : row;
+      const [e, f] = [stoppedPull(row, was), stoppedPull(was, row)];
+      const wins = e || (!f && (c || (!d && (a || (!b && pulledLater(pulled(row), pulled(was)))))));
+      const lost = wins ? was : row, kept = wins ? row : was;
       if (wins) rows[same] = row;
-      if (rootOnly.has(lost) && isRecord(lost) && gone(lost) && Number.isNaN(saidAt(lost))) undated.push({ name: str(lost.name) ?? String(id), id: String(id), file: fileOf(lost) ?? "", older: fileOf(wins ? row : was) ?? "" });
+      if (!isRecord(lost) || !gone(lost)) return;
+      const left = { name: str(lost.name) ?? String(id), id: String(id), file: fileOf(lost) ?? "", older: fileOf(kept) ?? "" };
+      const noDate = Number.isNaN(saidAt(lost));
+      if (rootOnly.has(lost)) { if (noDate) undated.push(left); }
+      else if (!gone(kept) && (noDate || e || f)) leftPages.push({ ...left, undated: noDate });
       return;
     }
     at.set(id, [...(at.get(id) ?? []), rows.length]);
@@ -184,7 +207,7 @@ export function readPriorIndexes(exportDir: string): PriorIndexes {
     const fileKeys = [...new Set(rowsOf(doc).map((r) => (isRecord(r) ? str(r.sourceFileKey) : null)).filter((k): k is string => k !== null))];
     return [{ dir, page: str(doc.page), pageId: str(doc.pageId), fileKeys }];
   });
-  return { root, dirs, pageIndex: (dir) => pages.get(dir) ?? null, broken, guessed: (row) => guessed.has(row), undated };
+  return { root, dirs, pageIndex: (dir) => pages.get(dir) ?? null, broken, guessed: (row) => guessed.has(row), undated, leftPages };
 }
 const fileOf = (row: unknown): string | null => (isRecord(row) ? str(row.file) : null);
 const inDir = (file: string | null, dir: string): boolean => file !== null && file.startsWith(`pages/${dir}/`);
@@ -195,11 +218,13 @@ const asRow = (r: Record<string, unknown>): ScreenIndexRow => ({
 });
 
 /** The other page indexes that list a screen `row` replaces (its page was renamed or it moved, so it has a new directory),
- *  without it: left there, its old row would come back once the new one is gone. */
+ *  without it: left there, its old row would come back once the new one is gone. Also without the rows that left for an
+ *  export on disk (`prior.leftPages`), as a walk writes them. */
 export function withoutScreen(prior: PriorIndexes, row: ScreenIndexRow, ownDir: string): Array<{ path: string; data: { layers: unknown[] } }> {
+  const left = new Set(prior.leftPages.map((l) => l.file));
   return prior.dirs.flatMap(({ dir }) => {
     const doc = dir === ownDir ? null : prior.pageIndex(dir);
-    const before = rowsOf(doc), layers = before.filter((r) => !sameScreenRow(r, row));
+    const before = rowsOf(doc), layers = before.filter((r) => !sameScreenRow(r, row) && !left.has(fileOf(r) ?? ""));
     return layers.length === before.length ? [] : [{ path: `pages/${dir}/index.json`, data: { ...doc, layers } }];
   });
 }

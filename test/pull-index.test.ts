@@ -799,6 +799,35 @@ await group("a newer export that is missing beside an older one (#376)", () => {
     check(`a row with no date whose file is gone, beside another export: it goes, and the pull says that it cannot tell (got ${JSON.stringify(one)})`,
       one.length === 1 && !!one[0]?.startsWith("UNDATED:") && !!one[0]?.includes(`'Tray' (10:1) ${B} (on disk: ${A})`) && !rows(dir).some((r) => r.file === B) && third(dir).length === 0);
   }
+  // …the same row when its page's index holds it too (only the file was deleted): a single screen's pull wrote the root
+  // without it and said nothing, and the line came with the next page pull only
+  for (const into of [PREFS, ZETA]) {
+    const { project, dir } = renamed(true);
+    for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(dir, rel);
+    fs.rmSync(path.join(dir, B));
+    const one = about(pull(dir, { id: "30:1", name: "Third", ...into }, { at: LATER }).warnings);
+    check(`a row with no date in its page's index too, its file gone, a single pull into '${into.page}': it leaves both indexes, and the pull says so (got ${JSON.stringify([one, rows(dir).map((r) => r.file), rows(dir, "pages/Zeta/index.json").map((r) => r.file)])})`,
+      one.length === 1 && !!one[0]?.startsWith("UNDATED:") && !!one[0]?.includes(`'Tray' (10:1) ${B} (on disk: ${A})`) && !rows(dir).some((r) => r.file === B) && !rows(dir, "pages/Zeta/index.json").some((r) => r.file === B)
+      && rows(dir).some((r) => r.file === A) && said(project).byNode.read);
+    check("…once: neither the next single pull nor the next page pull repeats it", third(dir).length === 0 && other(dir).length === 0);
+  }
+  { // …and nothing is said when the pull at hand is of that screen
+    const { dir } = renamed(true);
+    for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(dir, rel);
+    fs.rmSync(path.join(dir, B));
+    check("…and a pull of the screen itself says nothing of it", about(pull(dir, { id: "10:1", name: "Tray", ...ZETA }, { at: LATER }).warnings).length === 0 && third(dir).length === 0);
+  }
+  { // a pull that stopped before the indexes (the older row says no date, its file a later date than the missing row):
+    // that file is current. A page pull took the missing row out; a single screen's pull kept it, and every reader refused
+    const { project, dir } = renamed(true);
+    undate(dir, "pages/Alpha/index.json");
+    fs.rmSync(path.join(dir, B));
+    fs.writeFileSync(path.join(dir, A), JSON.stringify({ ...read(dir, A), exportedAt: LATER }));
+    const one = third(dir), r = said(project);
+    check(`a row with no date whose own export is dated later than the missing one: a single screen's pull takes the missing row out as a page pull does, nothing is said (got ${JSON.stringify([one, rows(dir).map((x) => x.file), r])})`,
+      one.length === 0 && !rows(dir).some((x) => x.file === B) && !rows(dir, "pages/Zeta/index.json").some((x) => x.file === B) && rows(dir).some((x) => x.file === A) && r.byNode.file === A && r.byNode.read && r.warn === null);
+    check("…and a page pull after it says nothing either", other(dir).length === 0 && said(project).byNode.read);
+  }
   { // the way out, two: the older export is deleted too — the screen leaves the index, as one deleted on purpose always did
     const { project, dir } = renamed(true);
     fs.rmSync(path.join(dir, B));

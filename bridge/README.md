@@ -642,7 +642,9 @@ Worth knowing:
   the older file too if the screen is to leave the export. An older row with no date of its own (an export from dtwin
   0.3.1 or earlier) counts as the older one. A missing row with no date cannot be told from an older pull: it still
   goes with its file, and when another export of its screen is on disk the pull says so on an `UNDATED:` line, since
-  that export may be the older one. Once neither the root index nor the newer page's index names the missing file,
+  that export may be the older one; a `--node` pull of another screen says it once as well, and takes the row out of
+  its page's index. A file that says a later date than the missing row, while its own row says none, is from a pull
+  that stopped before the indexes: it is the current export, and the missing row goes without a line. Once neither the root index nor the newer page's index names the missing file,
   nothing records it.
 - **Two pages never share a directory.** Names that become the same path (`Design System` and `Design/System`, two names in
   a non-Latin script, names that differ only by case) get `_2`, `_3`, …, and each page goes back to its own directory on
