@@ -32,10 +32,10 @@ const GLYPHS: Readonly<Record<string, readonly [number, number, number]>> = {
   a: [556, 36, 514], b: [556, 65, 515], c: [500, 39, 491], d: [556, 34, 484], e: [556, 37, 515], f: [278, 9, 313], g: [556, 32, 489], h: [556, 66, 488], i: [222, 66, 154], l: [222, 64, 152], m: [833, 66, 769],
   n: [556, 66, 487], o: [556, 33, 519], p: [556, 66, 516], r: [333, 65, 347], s: [500, 31, 461], t: [278, 18, 271], u: [556, 64, 484], w: [722, 3, 714], y: [500, 6, 489], B: [667, 73, 628], T: [611, 21, 593], " ": [278, 0, 0],
   // (signs and an emoji of its own: the machine's fonts have them in any width, or not at all)
-  "\u2605": [838, 60, 778], "\u{1F389}": [1200, 60, 1140], "\u2764": [800, 60, 740], "\u25b6": [760, 60, 700],
+  "\u2605": [838, 60, 778], "\u{1F389}": [1200, 60, 1140], "\u2764": [800, 60, 740], "\u25b6": [760, 60, 700], "\u20e3": [0, 0, 0],
 };
 /** a sign that this font does not hold: how wide the design has it, from a font of its own machine, and the page, from the second font it names */
-const BOLT = "\u26a1\ufe0e", HEART = "\u2764\ufe0e", PLAY = "\u25b6\ufe0e", SIGN = "\u2726", SIGN_DESIGN = [1100, 60, 1040] as const, SIGN_PAGE = [800, 60, 740] as const;
+const BOLT = "\u26a1\ufe0e", KEY = "#\u20e3", HEART = "\u2764\ufe0e", PLAY = "\u25b6\ufe0e", SIGN = "\u2726", SIGN_DESIGN = [1100, 60, 1040] as const, SIGN_PAGE = [800, 60, 740] as const;
 const metrics = (ch: string): readonly [number, number, number] => (ch === SIGN ? SIGN_DESIGN : GLYPHS[ch] ?? [600, 50, 550]);
 
 // ---- the cases
@@ -144,6 +144,8 @@ const CASES: Record<string, Case> = {
   // judged as one, in a part of its own and in a text of one style
   heartSign: { parts: [{ t: "one ", weight: 700 }, { t: HEART, color: "#cc0000" }], room: 200, css: "width:200px", right: [`<b>one </b>${span(RED, HEART)}`], wrong: [[`<b>one </b>${span("color:#00c", HEART)}`, `color of '${HEART}'`], [`<b>one </b>${HEART}`, `color of '${HEART}'`]] },
   playSign: { parts: [{ t: `one ${PLAY}` }], room: 200, css: "width:200px", right: [`one ${PLAY}`], wrong: [[`one ${span("color:#00c", PLAY)}`, `color of '${PLAY}'`]] },
+  // …and a keycap without the emoji selector is plain text in a browser, `#` with a key around it, in the text's colour and as faint as that
+  keycapPlain: { parts: [{ t: `${KEY} `, color: "#cc000066" }, { t: "one", weight: 700 }], room: 200, css: "width:200px", right: [`${span("color:#cc000066", `${KEY} `)}<b>one</b>`], wrong: [[`${span("color:#0000cc66", `${KEY} `)}<b>one</b>`, "color"], [`${span(RED, `${KEY} `)}<b>one</b>`, "color"]] },
   // …a sign that is no emoji has the text's colour
   star: { parts: [{ t: "two " , weight: 700 }, { t: "\u2605", color: "#cc0000" }], room: 200, css: "width:200px", right: [`<b>two </b>${span(RED, "\u2605")}`], wrong: [["<b>two </b>\u2605", "color of '\u2605'"]] },
   // …and one its font does not hold is as wide as in the font that has it: that much wider or narrower, and no more
@@ -327,7 +329,7 @@ const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ?
 const probe = (expected: string, at: number): Promise<Run> => runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", expected, "--url", `http://127.0.0.1:${port}/${at}`, "--out", path.dirname(expected) + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
 /** what is said of one text by itself: only its values to check by eye do not keep a page from passing, a font that is not the design's does, and the verdict
  *  names it and the font drawn in its place (the last two) */
-const EACH: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: string, font?: string, drawn?: string]> = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["textSign", "byEye", "pass"], ["heartSign", "right", "pass"], ["heartSign", "wrong", "fail"], ["playSign", "right", "pass"], ["playSign", "wrong", "fail"], ["emojiPaint", "wrong", "incomplete"],
+const EACH: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: string, font?: string, drawn?: string]> = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["textSign", "byEye", "pass"], ["heartSign", "right", "pass"], ["heartSign", "wrong", "fail"], ["playSign", "right", "pass"], ["playSign", "wrong", "fail"], ["keycapPlain", "right", "pass"], ["keycapPlain", "wrong", "fail"], ["emojiPaint", "wrong", "incomplete"],
   ["noFont", "byEye", "incomplete", "Not Here", "Arial"], ["noFontWraps", "right", "incomplete", "Not Here", "Arial"], ["laterMissing", "byEye", "incomplete", "Not Here", "Arial"], ["laterFailed", "wrong", "incomplete"],
   ["firstOther", "byEye", "incomplete", "Not Here", "Moss"], ["wrapCut", "byEye", "incomplete", "Moss Mono", "Moss"], ["wrapFace", "right", "pass"], ["laterOther", "byEye", "incomplete", "Not Here", "Moss"],
   ...(MAC ? [["systemFirst", "byEye", "pass"], ["systemLater", "byEye", "pass"], ["systemFirstWrong", "byEye", "incomplete", "SF Pro Text", "Times"], ["systemLaterWrong", "wrong", "incomplete", "SF Pro Text", "Times"],

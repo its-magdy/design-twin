@@ -1848,8 +1848,8 @@ interface Looks { letters: Letters[]; /** the text has letters or digits, not si
 const alphaOf = (c: string | null | undefined): number => (c === "transparent" ? 0 : parseHex(c ?? null)?.a ?? 1);
 const sameHue = (a: string, b: string): boolean => a.slice(0, 7) === b.slice(0, 7);
 /** an emoji, as far as its first characters say: one that is drawn so by itself (not where the text-style selector U+FE0E follows it), a sign with the
- *  emoji selector, a keycap */
-const EMOJI = String.raw`[0-9#*]\ufe0f?\u20e3|\p{Emoji_Presentation}(?!\ufe0e)|\p{Extended_Pictographic}\ufe0f`;
+ *  emoji selector, a keycap with it (without it, `#` or a digit in a key is plain text in a browser, in the text's colour: a sign or a letter) */
+const EMOJI = String.raw`[0-9#*]\ufe0f\u20e3|\p{Emoji_Presentation}(?!\ufe0e)|\p{Extended_Pictographic}\ufe0f`;
 /** only emoji, which have colours of their own (a star or a heart that is a plain sign has the text's): with what joins them, and the tags of a flag of a region */
 const ONLY_EMOJI = new RegExp(String.raw`(${EMOJI}|\u200d\p{Extended_Pictographic}|[\p{Emoji_Modifier}\p{M}\u200d\u{e0020}-\u{e007f}\s])+`, "gu"), AN_EMOJI = new RegExp(EMOJI, "u");
 const colourless = (t: string): boolean => t.replace(ONLY_EMOJI, "") === "";

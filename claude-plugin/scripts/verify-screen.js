@@ -9581,7 +9581,7 @@ var isUnseen = (x) => isJsonObject(x) && typeof x.shows === "string" && Array.is
 var lettersIn = (t) => Array.from(t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").toLowerCase()).join("");
 var alphaOf2 = (c) => c === "transparent" ? 0 : parseHex(c ?? null)?.a ?? 1;
 var sameHue = (a, b) => a.slice(0, 7) === b.slice(0, 7);
-var EMOJI = String.raw`[0-9#*]\ufe0f?\u20e3|\p{Emoji_Presentation}(?!\ufe0e)|\p{Extended_Pictographic}\ufe0f`;
+var EMOJI = String.raw`[0-9#*]\ufe0f\u20e3|\p{Emoji_Presentation}(?!\ufe0e)|\p{Extended_Pictographic}\ufe0f`;
 var ONLY_EMOJI = new RegExp(String.raw`(${EMOJI}|\u200d\p{Extended_Pictographic}|[\p{Emoji_Modifier}\p{M}\u200d\u{e0020}-\u{e007f}\s])+`, "gu");
 var AN_EMOJI = new RegExp(EMOJI, "u");
 var colourless = (t) => t.replace(ONLY_EMOJI, "") === "";

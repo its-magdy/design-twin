@@ -242,8 +242,9 @@ its alignment:
   each letter has the design's colour and is as faint as it is there with the layer's own opacity. Twice as faint, or not at all, has a `color` or an `opacity` row.
 - Figma draws an emoji at full strength whatever the alpha of its colour in the export, and a browser fades it by that. So one with a see-through colour on the page
   has an `opacity of …` row, and one in a colour without alpha is right. An opacity on the layer, or on one around it, fades it in both and is compared. An emoji in
-  one part with letters is `unverifiable` (`opacity (emoji)`) where the page fades it with them; the letters are compared. A keycap and a flag count as emoji
-  (measured in Figma for one emoji only, and assumed for these). A star, an arrow or a heart without a selector is a sign: it has the text's colour and alpha.
+  one part with letters is `unverifiable` (`opacity (emoji)`) where the page fades it with them; the letters are compared. A keycap with the emoji selector
+  (`1` + U+FE0F + U+20E3) and a flag count as emoji (measured in Figma for one emoji only, and assumed for these). A star, an arrow or a heart without a selector is a
+  sign: it has the text's colour and alpha. So has a keycap without the emoji selector (`#` + U+20E3), which a browser draws as plain text (assumed of Figma).
 - A sign that is an emoji by itself (a bolt, U+26A1), with the text-style selector U+FE0E after it, is drawn as a sign by a browser: in the text's colour, as faint
   as that is. How Figma draws it is not measured. So it is `unverifiable` as `color (text-style sign)`: its colour is not compared, and it is right as faint as a sign
   of the design's colour would be and as strong as an emoji would be. As faint as neither has an `opacity of …` row. In a text of one style without anything
