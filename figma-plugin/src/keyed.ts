@@ -46,7 +46,7 @@ import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, pl
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
 import { arrangeVariants, componentReply, defsChange, existingComponent, leaveBound, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
 import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
-import { addField, addSize, boundId, fieldTo, joined, keptSentence, quoted, resizeTo, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
+import { addField, addSize, boundId, fieldTo, keptSentence, quoted, resizeTo, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
 import { goneFrom, inDocument, nodeById, putAt, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
 import { pageHolding } from "./places";
 import { matchByName } from "../../bridge/src/name-match.ts";
@@ -696,7 +696,7 @@ function applyExtras(n: SceneNode, s: TreeNodeSpec, fields: readonly ExtraField[
         n.setBoundVariable(k, v);
       }
       const parts = w.finish(pass);
-      return parts.length ? keptSentence(label(n), parts) : undefined;
+      return parts.length ? [keptSentence(label(n), parts)] : undefined;
     },
   });
   const put = (k: string, v: unknown): void => {
@@ -758,7 +758,7 @@ async function applyFont(n: TextNode, from: TreeFont, to: TreeFont, consent: () 
       for (const k of ["textAlignHorizontal", "textAlignVertical"] as const) if (w.has(k) && !w.kept(k) && n[k] !== fieldTo(w, k)) Reflect.set(n, k, fieldTo(w, k));
       resizeTo(n, sizeTo(w, n));
       const parts = w.finish(pass);
-      return joined([...(text ? [text] : []), ...(parts.length ? [keptSentence(label(n), parts)] : [])]);
+      return [...text, ...(parts.length ? [keptSentence(label(n), parts)] : [])];
     },
   });
   const differs = (k: keyof TreeFont): boolean => JSON.stringify(from[k]) !== JSON.stringify(to[k]);
@@ -821,7 +821,7 @@ function applyOrder(o: ChildOrder<SceneNode>, built: readonly SceneNode[], repla
     what: "the order of the layers in " + label(parent),
     on: parent,
     restore() {
-      if (reordered()) return keptSentence(label(parent), ["layer order"]);
+      if (reordered()) return [keptSentence(label(parent), ["layer order"])];
       putBack();
       return undefined;
     },

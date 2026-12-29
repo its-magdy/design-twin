@@ -32,8 +32,8 @@ import { applyRuns, axisProblem, runFontName } from "./text-runs";
 import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg, isList, setFills, setStrokes } from "./util";
 import { boundEffect } from "./effect-of";
-import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
-import { addField, addPlace, canonical, isGroup, addSize, addStyled, boundId, coordTo, fieldTo, joined, keptSentence, quoted, resizeTo, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Field, type Watch } from "./kept";
+import { newRestorePass, notQuite, RestoreStopped, type Change, type Note, type OpProblem, type RestorePass } from "./write-batch";
+import { addField, addPlace, canonical, isGroup, addSize, addStyled, boundId, coordTo, fieldTo, keptSentence, quoted, resizeTo, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Field, type Watch } from "./kept";
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { stillUnlocked } from "./locks";
 import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
@@ -420,11 +420,11 @@ export async function fontsToKeep(t: TextNode): Promise<FontName[]> {
 export interface Restore { settle(moved?: readonly string[]): void; restore(allowed: () => boolean, pass?: RestorePass): Promise<string[]>;
   /** What the last restore could not put back, as Figma gives a plugin no way to set it: in words. */
   lost?(): string[] }
-/** A Change's `restore` from one: the parts it kept as a sentence about `n`, and what cannot be put back. */
-export const restoring = (n: SceneNode, kept: Restore) => async (allowed: () => boolean, _ours: unknown, pass?: RestorePass): Promise<string | undefined> => {
+/** A Change's `restore` from one: the parts it kept as a note about `n`, and what cannot be put back. */
+export const restoring = (n: SceneNode, kept: Restore) => async (allowed: () => boolean, _ours: unknown, pass?: RestorePass): Promise<readonly Note[]> => {
   const parts = await kept.restore(allowed, pass);
   const who = "'" + n.name + "' (" + n.id + ")", lost = kept.lost ? kept.lost() : [];
-  return joined([...(parts.length ? [keptSentence(who, parts)] : []), ...(lost.length ? [who + " is not quite as it was: " + lost.join("; ")] : [])]);
+  return [...(parts.length ? [keptSentence(who, parts)] : []), ...(lost.length ? [notQuite(who + " is not quite as it was: " + lost.join("; "))] : [])];
 };
 const checker = (allowed: () => boolean) => (): void => { if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off"); };
 
@@ -1223,7 +1223,7 @@ export async function applyPatch(t: PatchTarget, consent: () => void, allowed: (
   // A node removed since its fields were set reads nothing back (Figma throws on every field of it but `id`): what it
   // was set to went with it, and that is what the reply says, not Figma's read errors.
   const back = restoring(t.node, kept);
-  const restore = async (ok: () => boolean, ours: unknown, pass?: RestorePass): Promise<string | undefined> => {
+  const restore = async (ok: () => boolean, ours: unknown, pass?: RestorePass): Promise<readonly Note[]> => {
     stillToRestore(t.node);
     return back(ok, ours, pass);
   };

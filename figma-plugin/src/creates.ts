@@ -42,9 +42,9 @@ import { intoLockedProblems, resolveDests, type Dest } from "./places";
 import { lockedLayers, type LockedLayer } from "../../bridge/src/lock-spec.ts";
 import { resolveRefs, slotImpact, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg } from "./util";
-import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
+import { byHand, newRestorePass, RestoreStopped, type Change, type Note, type OpProblem } from "./write-batch";
 import { asLeft, changedNow, changesOf, startOp } from "./card-guard";
-import { joined, keptSentence, same, watch, type Watch } from "./kept";
+import { keptSentence, same, watch, type Watch } from "./kept";
 
 type AnyStyle = PaintStyle | TextStyle | EffectStyle;
 type StyleType = "PAINT" | "TEXT" | "EFFECT";
@@ -446,7 +446,7 @@ function applyVariables(t: VariablesTarget, refs: ResolvedRefs, consent: () => v
     // a variable of their own in, or changed a mode the table added to.
     async restore(allowed, _ours, pass = newRestorePass()) {
       const check = (): void => { if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off"); };
-      const said: string[] = [];
+      const said: Note[] = [];
       for (const w of cells0.values()) w.decide(pass);
       const mine = (v: Variable, modeId: string): boolean => { const w = cells0.get(v); return !w || !w.has("mode:" + modeId) || !w.kept("mode:" + modeId); };
       // One it made that the designer has given another value since is theirs too, with what holds it.
@@ -455,7 +455,7 @@ function applyVariables(t: VariablesTarget, refs: ResolvedRefs, consent: () => v
       const theirs = coll && made ? coll.variableIds.filter((id) => !own.has(id)) : [];
       if (made && coll && !theirs.length) { check(); coll.remove(); }
       else {
-        if (theirs.length) said.push("the collection '" + t.name + "' stays: " + theirs.length + (theirs.length === 1 ? " variable" : " variables") + " in it " + (theirs.length === 1 ? "was" : "were") + " added or changed since");
+        if (theirs.length) said.push(byHand("the collection '" + t.name + "' stays: " + theirs.length + (theirs.length === 1 ? " variable" : " variables") + " in it " + (theirs.length === 1 ? "was" : "were") + " added or changed since"));
         // Every value written, new variables' too, set back newest first: each step back is a state the apply passed
         // through, so none makes an alias loop.
         for (const k of kept.slice().reverse()) { check(); if (k.value !== undefined && taken.indexOf(k.v) < 0 && mine(k.v, k.modeId)) k.v.setValueForMode(k.modeId, k.value); }
@@ -474,7 +474,7 @@ function applyVariables(t: VariablesTarget, refs: ResolvedRefs, consent: () => v
             // One the table does not set has its default mode's value in a new mode.
             if (v && !own.has(id) && !(cells0.get(v) && (cells0.get(v) as Watch).has("mode:" + m.id)) && !same(v.valuesByMode[m.id], v.valuesByMode[coll.defaultModeId])) { used = true; break; }
           }
-          if (used) said.push("the mode '" + now.name + "' this batch added to '" + t.name + "' stays: it was changed since");
+          if (used) said.push(byHand("the mode '" + now.name + "' this batch added to '" + t.name + "' stays: it was changed since"));
           else coll.removeMode(m.id);
         }
       }
@@ -484,7 +484,7 @@ function applyVariables(t: VariablesTarget, refs: ResolvedRefs, consent: () => v
         const parts = w.finish(pass);
         if (parts.length) said.push(keptSentence("the variable '" + v.name + "'", parts));
       }
-      return joined(said);
+      return said;
     },
   };
   changes.push(change);
@@ -597,10 +597,10 @@ async function applyStyles(t: StylesTarget, refs: ResolvedRefs, consent: () => v
   const change: Change = {
     applied, kind: "created style table", what: "the styles of a createStyles table",
     async restore(allowed, ours, pass) {
-      const said: string[] = [];
-      for (const e of edits.slice().reverse()) { const kept = await e.restore(allowed, ours, pass); if (kept) said.push(kept); }
+      const said: Note[] = [];
+      for (const e of edits.slice().reverse()) { const kept = await e.restore(allowed, ours, pass); if (kept) said.push(...kept); }
       for (const st of made.slice().reverse()) { if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off"); st.remove(); }
-      return joined(said);
+      return said;
     },
   };
   changes.push(change);

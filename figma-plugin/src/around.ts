@@ -27,7 +27,7 @@ import { followersOfMany, type FollowedSource } from "./sources";
 import type { PatchSet } from "../../bridge/src/patch-spec.ts";
 import { watchSides } from "./card-guard";
 import { errMsg } from "./util";
-import { RestoreStopped, type RestorePass } from "./write-batch";
+import { RestoreStopped, type Note, type RestorePass } from "./write-batch";
 
 /** How a layer is laid out, in its parent and of itself: what an op sets of it, and what Figma sets with that. */
 const LAYOUT = ["layoutMode", "layoutWrap", "primaryAxisSizingMode", "counterAxisSizingMode", "strokesIncludedInLayout", "itemReverseZIndex", "itemSpacing", "counterAxisSpacing", "counterAxisAlignContent", "primaryAxisAlignItems", "counterAxisAlignItems",
@@ -568,7 +568,7 @@ async function readHands(instance: InstanceNode, at: readonly BaseNode[] | undef
   return { instance, list };
 }
 /** Put back what the instance no longer has of what was set by hand in it. */
-async function handsBack(h: Hands, allowed: () => boolean, pass: RestorePass, kept: string[], lost: string[]): Promise<void> {
+async function handsBack(h: Hands, allowed: () => boolean, pass: RestorePass, kept: Note[], lost: string[]): Promise<void> {
   const { instance } = h;
   const check = (): boolean => { if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off"); return inDocument(instance); };
   const missing = (x: Hand): string[] => { const has = handsIn(instance).get(x.id) || []; return x.fields.filter((f) => has.indexOf(f) < 0 && x.cleared.indexOf(f) < 0); };
@@ -1232,8 +1232,8 @@ export class Around {
   }
   /** Once every change of the batch is back: the layers it moved go back too. Returns what stays as the designer has it, and
    *  what could not be put back. */
-  async putBack(allowed: () => boolean, pass: RestorePass): Promise<{ kept: string[]; lost: string[] }> {
-    const kept: string[] = [], lost: string[] = [];
+  async putBack(allowed: () => boolean, pass: RestorePass): Promise<{ kept: Note[]; lost: string[] }> {
+    const kept: Note[] = [], lost: string[] = [];
     for (const h of this.hands.values()) await handsBack(h, allowed, pass, kept, lost);
     const here = [...this.held.values()].filter((h) => inDocument(h.n) && h.n.parent === h.base.parent).map((h) => [depth(h.n), h] as const).sort((a, b) => a[0] - b[0]).map(([, h]) => h);
     this.remeasured(here);

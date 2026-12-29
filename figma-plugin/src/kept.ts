@@ -12,7 +12,7 @@
 //
 // A value is compared as what it means, not as it reads (`meaning`): a field bound to a variable by the variable alone,
 // as its raw value follows the variable's.
-import type { RestorePass } from "./write-batch";
+import { byHand, type Note, type RestorePass } from "./write-batch";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const getF = (n: object, k: string): unknown => Reflect.get(n, k);
@@ -165,9 +165,7 @@ const listed = (parts: readonly string[]): string => {
   return own.length > 1 ? own.slice(0, -1).join(", ") + " and " + own[own.length - 1] : own.join("");
 };
 /** The sentence for the parts of `who` a put-back kept: "'Title' (1:2) keeps its text “Pay now”, changed since". */
-export const keptSentence = (who: string, parts: readonly string[]): string => who + " keeps " + listed(parts) + ", changed since";
-/** Several sentences as the one a restore returns (nothing when there is none). */
-export const joined = (sentences: readonly string[]): string | undefined => (sentences.length ? sentences.join("; ") : undefined);
+export const keptSentence = (who: string, parts: readonly string[]): Note => byHand(who + " keeps " + listed(parts) + ", changed since");
 
 /** A few characters of a text, quoted. */
 export const quoted = (s: unknown): string => { const t = String(s); return "“" + (t.length > 40 ? t.slice(0, 39) + "…" : t) + "”"; };

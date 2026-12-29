@@ -3018,8 +3018,8 @@
     children: "a copy's layers come from its source; change them with `edits` (a layer's name or id \u2192 its fields)"
   };
   function runProblems(n, runs, say2) {
-    const joined3 = runs.map((r) => r.text).join("");
-    if (n.text !== void 0 && n.text !== joined3) say2("`text` is not the runs joined (" + JSON.stringify(joined3.length > 60 ? joined3.slice(0, 60) + "\u2026" : joined3) + "); leave `text` out with `runs`, or make the two match");
+    const joined2 = runs.map((r) => r.text).join("");
+    if (n.text !== void 0 && n.text !== joined2) say2("`text` is not the runs joined (" + JSON.stringify(joined2.length > 60 ? joined2.slice(0, 60) + "\u2026" : joined2) + "); leave `text` out with `runs`, or make the two match");
     for (const k of ["href", "list", "indent"]) if (n[k] !== void 0) say2("`" + k + "` beside `runs`: give it on each run it is on, as the read does");
     if (isObj4(n.propRefs) && n.propRefs.characters !== void 0) say2("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
     for (const p of runParagraphs(runs)) {
@@ -7956,7 +7956,7 @@
   }
   function addDistinctTexts(g, walks, listing, sink) {
     let skipped = 0;
-    const textsOf3 = g.map((row) => {
+    const textsOf4 = g.map((row) => {
       const w = walks.get(row.id);
       if (!w) return { texts: /* @__PURE__ */ new Set(), cut: false };
       if (listing.spent) {
@@ -7975,9 +7975,9 @@
     });
     if (skipped) return g.filter((row) => walks.has(row.id)).map((row) => row.id);
     g.forEach((row, i) => {
-      const mine = textsOf3[i];
+      const mine = textsOf4[i];
       if (!mine || mine.cut) return;
-      const others = textsOf3.filter((o, j) => j !== i && !!o).map((o) => o.texts);
+      const others = textsOf4.filter((o, j) => j !== i && !!o).map((o) => o.texts);
       const unique = [];
       const notCommon = [];
       for (const t of mine.texts) {
@@ -9909,6 +9909,273 @@
     return rebuildReason(kind, o.spec, n, changed);
   }
 
+  // src/node-lookup.ts
+  async function nodeById(id) {
+    const n = await figma.getNodeByIdAsync(id);
+    return n && inDocument(n) ? n : null;
+  }
+  function inDocument(n) {
+    let top = n;
+    for (; ; ) {
+      if (top.removed) return false;
+      const p = top.parent;
+      if (!p) break;
+      top = p;
+    }
+    if (top.type === "DOCUMENT") return true;
+    return (top.type === "COMPONENT" || top.type === "COMPONENT_SET") && top.remote === true;
+  }
+  function noNode(id, what = "node") {
+    return "no " + what + " with id '" + id + "' (invalid or removed)";
+  }
+  function stillInDocument(n, what = "node", prefix = "") {
+    if (!inDocument(n)) throw new Error(prefix + noNode(n.id, what));
+  }
+  function goneFrom(n, bad, what = "node", prefix = "") {
+    if (inDocument(n)) return false;
+    bad(prefix + noNode(n.id, what));
+    return true;
+  }
+  function goneAmong(nodes, bad, what = "node", prefix = "") {
+    for (const n of nodes) if (goneFrom(n, bad, what, prefix)) return true;
+    return false;
+  }
+  function takeBack(nodes, ours = idsOf2(nodes)) {
+    for (const n of nodes) {
+      if (removedWith(n)) continue;
+      const other = otherBelow(n, ours);
+      if (other) throw new Error("'" + n.name + "' (" + n.id + ") now holds '" + other.name + "' (" + other.id + "), a layer the batch did not make, so it stays: taking it back would delete that layer too");
+    }
+    for (const n of nodes) if (!removedWith(n)) n.remove();
+  }
+  function idsOf2(nodes) {
+    const out = /* @__PURE__ */ new Set();
+    for (const n of nodes) out.add(n.id);
+    return out;
+  }
+  function otherBelow(n, ours) {
+    if (n.type === "INSTANCE" || !("children" in n)) return null;
+    for (const c of n.children) {
+      if (!ours.has(c.id)) return c;
+      const d = otherBelow(c, ours);
+      if (d) return d;
+    }
+    return null;
+  }
+  function removedWith(n) {
+    for (let a = n; a; a = a.parent) if (a.removed) return true;
+    return false;
+  }
+  function stillToRestore(n, what = "node") {
+    if (removedWith(n)) throw new Error(noNode(n.id, what));
+  }
+  function holding(n, consent2, what = "node", prefix = "") {
+    return () => {
+      stillInDocument(n, what, prefix);
+      consent2();
+    };
+  }
+  function putAt(parent, n, at3) {
+    const now = parent.children.indexOf(n);
+    if (now !== at3) parent.insertChild(now >= 0 && now < at3 ? at3 + 1 : at3, n);
+  }
+
+  // src/write-batch.ts
+  function batchRefusal(problems, after = {}) {
+    const line = (p) => "ops[" + p.index + "] (" + p.op + "): " + p.message;
+    const first2 = problems[0];
+    const landed = after.landed && hasLanded(after.landed) ? after.landed : null;
+    const failed = after.failed && after.failed.length ? after.failed : null;
+    if (failed) {
+      const kept = " Not all of the batch could be put back: " + failed.join("; ") + "." + (landed ? " " + landedStays(landed) : "");
+      if (problems.length === 1 && first2) return line(first2) + "." + kept;
+      return problems.length + " problems:\n" + problems.map(line).join("\n") + "\n" + kept.slice(1);
+    }
+    if (problems.length === 1 && first2) return line(first2) + ". " + (landed ? landedNote(landed) : "Nothing was changed.");
+    return problems.length + " problems \u2014 " + (landed ? "no layer was changed, but the batch had already " + landedText(landed) : "nothing was changed") + ":\n" + problems.map(line).join("\n");
+  }
+  function refusalReason(error) {
+    return (error || "unknown error").replace(/\. (Nothing was changed|No layer was changed, but the batch had already [^.:\n]*|The batch had already [^.:\n]*; that stays)\.$/, "").replace(/(\d+ problems) — (nothing was changed|no layer was changed, but the batch had already [^.:\n]*):\n/, "$1: ").replace(/\n/g, "; ");
+  }
+  var byHand = (text) => ({ text, theirs: true });
+  var notQuite = (text) => ({ text, theirs: false });
+  var textsOf = (notes) => notes.map((n) => n.text);
+  var split = (notes) => ({ kept: textsOf(notes.filter((n) => n.theirs)).join("; "), off: textsOf(notes.filter((n) => !n.theirs)).join("; ") });
+  function backLine(head, notes, keeping = "kept what you changed since") {
+    const { kept, off } = split(notes);
+    if (!kept) return head + (off ? ", but not everything is quite as it was: " + off : "") + ".";
+    return head + ", but " + keeping + ": " + kept + "." + (off ? " Not everything else is quite as it was: " + off + "." : "");
+  }
+  function batchMade(changes) {
+    const out = /* @__PURE__ */ new Set();
+    for (const c of changes) if (c.owns) for (const n of c.owns) out.add(n.id);
+    return out;
+  }
+  var wentWithNode = (c) => !c.made && c.on !== void 0 && removedWith(c.on);
+  var asBefore = (c) => c.made === true && !!c.owns && c.owns.length > 0 && c.owns.every(removedWith);
+  var goneSentence = (c) => {
+    const left = c.made ? leftBehind(c) : null;
+    if (left) return c.what + " was deleted from the file while the batch ran, but " + left;
+    return c.what + (c.made ? " was deleted from the file while the batch ran, so none of it stays" : " went with that layer: it was deleted from the file while the batch ran, so none of it stays");
+  };
+  var leftBehind = (c) => c.leaves ? c.leaves() : null;
+  var leftSomething = (c) => c.made === true && leftBehind(c) !== null;
+  function staying(changes) {
+    const gone = (c) => wentWithNode(c) || asBefore(c);
+    return { stays: changes.filter((c) => !gone(c)), gone: changes.filter(gone) };
+  }
+  function restoredRows(changes) {
+    const out = [];
+    const rows = /* @__PURE__ */ new Map();
+    for (const c of changes) {
+      if (!c.group) {
+        out.push(c.applied);
+        continue;
+      }
+      const row = rows.get(c.group);
+      if (row) {
+        row.matched = (row.matched || 0) + 1;
+        continue;
+      }
+      const fresh = { matched: 1 };
+      rows.set(c.group, fresh);
+      out.push(fresh);
+    }
+    return out;
+  }
+  var newRestorePass = () => ({ kept: /* @__PURE__ */ new Map(), left: /* @__PURE__ */ new Map(), texts: /* @__PURE__ */ new Map() });
+  var RestoreStopped = class extends Error {
+  };
+  async function restoreChanges(changes, allowed2, around2 = null) {
+    const restored = [];
+    const failures = [];
+    let stop = null;
+    const left = [...changes].reverse();
+    const ours = batchMade(changes);
+    const pass = newRestorePass();
+    const notes = [];
+    const put3 = async (c) => {
+      const note = await c.restore(allowed2, ours, pass);
+      restored.push(c);
+      for (const n of note || []) notes.push([c, n]);
+    };
+    const undo = (c, e) => "could not undo " + c.what + " (" + errMsg(e) + ")";
+    if (around2 && allowed2()) {
+      around2.begin();
+      pass.ours = (on, key) => around2.owns(on, key);
+    }
+    for (const [i, c] of left.entries()) {
+      if (!allowed2()) {
+        stop = { rest: left.slice(i), tail: "" };
+        break;
+      }
+      if (wentWithNode(c)) continue;
+      try {
+        await put3(c);
+      } catch (e) {
+        if (e instanceof RestoreStopped) {
+          stop = { rest: left.slice(i), tail: " (in part, for " + c.what + ")" };
+          break;
+        }
+        failures.push([c, undo(c, e)]);
+      }
+    }
+    for (let more = !stop; more; ) {
+      more = false;
+      const tried = /* @__PURE__ */ new Set();
+      for (const f of failures) {
+        const c = f[0];
+        if (!c.made || wentWithNode(c)) continue;
+        if (!allowed2()) {
+          stop = { rest: [], tail: "" };
+          break;
+        }
+        try {
+          await put3(c);
+          failures.splice(failures.indexOf(f), 1);
+          more = true;
+          break;
+        } catch (e) {
+          if (e instanceof RestoreStopped) {
+            stop = { rest: [], tail: "" };
+            break;
+          }
+          tried.add(c);
+          f[1] = undo(c, e);
+        }
+      }
+      if (stop) {
+        const untried = failures.filter(([c]) => c.made && !wentWithNode(c) && !tried.has(c));
+        for (const u of untried) failures.splice(failures.indexOf(u), 1);
+        stop.rest = untried.map(([c]) => c);
+      }
+    }
+    const sides2 = [];
+    if (around2 && !stop) {
+      try {
+        const { kept: kept2, lost } = await around2.putBack(allowed2, pass);
+        sides2.push(...kept2, ...lost.filter((x) => !failures.some(([, s]) => s.indexOf(x.replace(" could not be put back", "")) >= 0)).map(notQuite));
+      } catch (e) {
+        sides2.push(notQuite(e instanceof RestoreStopped ? "'Allow edits' was turned off before every layer the batch moved was back in its place" : "not every layer the batch moved could be put back in its place (" + errMsg(e) + ")"));
+      }
+    }
+    if (allowed2()) letGo(changes);
+    const notBack2 = left.filter((c) => restored.indexOf(c) < 0 && asBefore(c));
+    const own4 = (c) => restored.indexOf(c) >= 0 && c.on !== void 0 && ours.has(c.on.id);
+    const gone = left.filter((c) => wentWithNode(c) && !own4(c) || notBack2.indexOf(c) >= 0 && leftBehind(c) !== null);
+    const back = notBack2.filter((c) => gone.indexOf(c) < 0);
+    restored.push(...back);
+    const settled = /* @__PURE__ */ new Set([...gone, ...back]);
+    const isGone = new Set(gone);
+    const failed = failures.filter(([c]) => !settled.has(c)).map(([c, s]) => [c, notQuite(s)]).concat(notes.filter(([c]) => !isGone.has(c))).sort((a, b) => left.indexOf(a[0]) - left.indexOf(b[0])).map(([, s]) => s).concat(sides2);
+    const kept = stop ? stop.rest.filter((c) => !settled.has(c)) : [];
+    if (stop && kept.length) failed.push(notQuite("'Allow edits' was turned off while the batch was being put back, so " + countChanges(kept).replace(/ earlier /g, " ") + " stay applied" + stop.tail));
+    const done = /* @__PURE__ */ new Set([...restored, ...gone]);
+    return { restored: restored.filter((c) => !isGone.has(c)), failed, gone, stays: changes.filter((c) => !done.has(c)), whole: !stop && !failures.some(([c]) => !settled.has(c)) };
+  }
+  function letGo(changes) {
+    for (const c of changes) if (c.landed) {
+      try {
+        c.landed();
+      } catch {
+      }
+    }
+  }
+  var asideOf = (changes) => changes.map((c) => c.aside ? c.aside() : null).filter((x) => x !== null);
+  function countChanges(changes) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const c of changes) counts.set(c.kind, (counts.get(c.kind) || 0) + 1);
+    return [...counts].map(([k, n]) => n + " earlier " + k + (n === 1 ? "" : "s")).join(" and ");
+  }
+  var hasLanded = (l) => l.imported > 0 || l.images > 0;
+  var plural4 = (n, what) => n + " " + what + (n === 1 ? "" : "s");
+  function landedText(l) {
+    const parts = [];
+    if (l.images) parts.push("loaded " + plural4(l.images, "image file") + " into Figma");
+    if (l.imported) parts.push("imported " + plural4(l.imported, "library item"));
+    return parts.join(" and ");
+  }
+  var landedNote = (l) => "No layer was changed, but the batch had already " + landedText(l) + ".";
+  var landedStays = (l) => "The batch had already " + landedText(l) + "; that stays.";
+  function mergeLanded(a, b) {
+    return { images: Math.max(a.images, b.images), imported: Math.max(a.imported, b.imported) };
+  }
+  function landedResult(r, l) {
+    if (r.ok || !hasLanded(l) || typeof r.error !== "string") return r;
+    let error = r.error.replace(/Nothing (in the file )?was changed\./, landedNote(l));
+    if (error === r.error && r.error.indexOf(landedText(l)) < 0) {
+      const untouched = !r.applied.length && !(r.restored && r.restored.length);
+      error = r.error + (/\.$/.test(r.error) ? " " : ". ") + (untouched ? landedNote(l) : landedStays(l));
+    }
+    return error === r.error ? r : carryKept(r, { ...r, error });
+  }
+  var keptLine = /* @__PURE__ */ new WeakMap();
+  function carryKept(from, to) {
+    const k = keptLine.get(from);
+    if (k && to !== from) keptLine.set(to, k);
+    return to;
+  }
+
   // src/kept.ts
   var isObj10 = (v) => typeof v === "object" && v !== null;
   var getF = (n, k) => Reflect.get(n, k);
@@ -10030,8 +10297,7 @@
     const own4 = parts.map((p) => "its " + p);
     return own4.length > 1 ? own4.slice(0, -1).join(", ") + " and " + own4[own4.length - 1] : own4.join("");
   };
-  var keptSentence = (who, parts) => who + " keeps " + listed2(parts) + ", changed since";
-  var joined = (sentences) => sentences.length ? sentences.join("; ") : void 0;
+  var keptSentence = (who, parts) => byHand(who + " keeps " + listed2(parts) + ", changed since");
   var quoted2 = (s) => {
     const t = String(s);
     return "\u201C" + (t.length > 40 ? t.slice(0, 39) + "\u2026" : t) + "\u201D";
@@ -10323,77 +10589,6 @@
     }
     const edits = handEdits(n, spec);
     return { ref: n, spec, children, ...strays2.length ? { strays: strays2 } : {}, ...edits.length ? { edited: true, edits } : {} };
-  }
-
-  // src/node-lookup.ts
-  async function nodeById(id) {
-    const n = await figma.getNodeByIdAsync(id);
-    return n && inDocument(n) ? n : null;
-  }
-  function inDocument(n) {
-    let top = n;
-    for (; ; ) {
-      if (top.removed) return false;
-      const p = top.parent;
-      if (!p) break;
-      top = p;
-    }
-    if (top.type === "DOCUMENT") return true;
-    return (top.type === "COMPONENT" || top.type === "COMPONENT_SET") && top.remote === true;
-  }
-  function noNode(id, what = "node") {
-    return "no " + what + " with id '" + id + "' (invalid or removed)";
-  }
-  function stillInDocument(n, what = "node", prefix = "") {
-    if (!inDocument(n)) throw new Error(prefix + noNode(n.id, what));
-  }
-  function goneFrom(n, bad, what = "node", prefix = "") {
-    if (inDocument(n)) return false;
-    bad(prefix + noNode(n.id, what));
-    return true;
-  }
-  function goneAmong(nodes, bad, what = "node", prefix = "") {
-    for (const n of nodes) if (goneFrom(n, bad, what, prefix)) return true;
-    return false;
-  }
-  function takeBack(nodes, ours = idsOf2(nodes)) {
-    for (const n of nodes) {
-      if (removedWith(n)) continue;
-      const other = otherBelow(n, ours);
-      if (other) throw new Error("'" + n.name + "' (" + n.id + ") now holds '" + other.name + "' (" + other.id + "), a layer the batch did not make, so it stays: taking it back would delete that layer too");
-    }
-    for (const n of nodes) if (!removedWith(n)) n.remove();
-  }
-  function idsOf2(nodes) {
-    const out = /* @__PURE__ */ new Set();
-    for (const n of nodes) out.add(n.id);
-    return out;
-  }
-  function otherBelow(n, ours) {
-    if (n.type === "INSTANCE" || !("children" in n)) return null;
-    for (const c of n.children) {
-      if (!ours.has(c.id)) return c;
-      const d = otherBelow(c, ours);
-      if (d) return d;
-    }
-    return null;
-  }
-  function removedWith(n) {
-    for (let a = n; a; a = a.parent) if (a.removed) return true;
-    return false;
-  }
-  function stillToRestore(n, what = "node") {
-    if (removedWith(n)) throw new Error(noNode(n.id, what));
-  }
-  function holding(n, consent2, what = "node", prefix = "") {
-    return () => {
-      stillInDocument(n, what, prefix);
-      consent2();
-    };
-  }
-  function putAt(parent, n, at3) {
-    const now = parent.children.indexOf(n);
-    if (now !== at3) parent.insertChild(now >= 0 && now < at3 ? at3 + 1 : at3, n);
   }
 
   // src/effect-of.ts
@@ -11118,193 +11313,6 @@
     return out;
   }
 
-  // src/write-batch.ts
-  function batchRefusal(problems, after = {}) {
-    const line = (p) => "ops[" + p.index + "] (" + p.op + "): " + p.message;
-    const first2 = problems[0];
-    const landed = after.landed && hasLanded(after.landed) ? after.landed : null;
-    const failed = after.failed && after.failed.length ? after.failed : null;
-    if (failed) {
-      const kept = " Not all of the batch could be put back: " + failed.join("; ") + "." + (landed ? " " + landedStays(landed) : "");
-      if (problems.length === 1 && first2) return line(first2) + "." + kept;
-      return problems.length + " problems:\n" + problems.map(line).join("\n") + "\n" + kept.slice(1);
-    }
-    if (problems.length === 1 && first2) return line(first2) + ". " + (landed ? landedNote(landed) : "Nothing was changed.");
-    return problems.length + " problems \u2014 " + (landed ? "no layer was changed, but the batch had already " + landedText(landed) : "nothing was changed") + ":\n" + problems.map(line).join("\n");
-  }
-  function refusalReason(error) {
-    return (error || "unknown error").replace(/\. (Nothing was changed|No layer was changed, but the batch had already [^.:\n]*|The batch had already [^.:\n]*; that stays)\.$/, "").replace(/(\d+ problems) — (nothing was changed|no layer was changed, but the batch had already [^.:\n]*):\n/, "$1: ").replace(/\n/g, "; ");
-  }
-  function batchMade(changes) {
-    const out = /* @__PURE__ */ new Set();
-    for (const c of changes) if (c.owns) for (const n of c.owns) out.add(n.id);
-    return out;
-  }
-  var wentWithNode = (c) => !c.made && c.on !== void 0 && removedWith(c.on);
-  var asBefore = (c) => c.made === true && !!c.owns && c.owns.length > 0 && c.owns.every(removedWith);
-  var goneSentence = (c) => {
-    const left = c.made ? leftBehind(c) : null;
-    if (left) return c.what + " was deleted from the file while the batch ran, but " + left;
-    return c.what + (c.made ? " was deleted from the file while the batch ran, so none of it stays" : " went with that layer: it was deleted from the file while the batch ran, so none of it stays");
-  };
-  var leftBehind = (c) => c.leaves ? c.leaves() : null;
-  var leftSomething = (c) => c.made === true && leftBehind(c) !== null;
-  function staying(changes) {
-    const gone = (c) => wentWithNode(c) || asBefore(c);
-    return { stays: changes.filter((c) => !gone(c)), gone: changes.filter(gone) };
-  }
-  function restoredRows(changes) {
-    const out = [];
-    const rows = /* @__PURE__ */ new Map();
-    for (const c of changes) {
-      if (!c.group) {
-        out.push(c.applied);
-        continue;
-      }
-      const row = rows.get(c.group);
-      if (row) {
-        row.matched = (row.matched || 0) + 1;
-        continue;
-      }
-      const fresh = { matched: 1 };
-      rows.set(c.group, fresh);
-      out.push(fresh);
-    }
-    return out;
-  }
-  var newRestorePass = () => ({ kept: /* @__PURE__ */ new Map(), left: /* @__PURE__ */ new Map(), texts: /* @__PURE__ */ new Map() });
-  var RestoreStopped = class extends Error {
-  };
-  async function restoreChanges(changes, allowed2, around2 = null) {
-    const restored = [];
-    const failures = [];
-    let stop = null;
-    const left = [...changes].reverse();
-    const ours = batchMade(changes);
-    const pass = newRestorePass();
-    const notes = [];
-    const put3 = async (c) => {
-      const note = await c.restore(allowed2, ours, pass);
-      restored.push(c);
-      if (note) notes.push([c, note]);
-    };
-    const undo = (c, e) => "could not undo " + c.what + " (" + errMsg(e) + ")";
-    if (around2 && allowed2()) {
-      around2.begin();
-      pass.ours = (on, key) => around2.owns(on, key);
-    }
-    for (const [i, c] of left.entries()) {
-      if (!allowed2()) {
-        stop = { rest: left.slice(i), tail: "" };
-        break;
-      }
-      if (wentWithNode(c)) continue;
-      try {
-        await put3(c);
-      } catch (e) {
-        if (e instanceof RestoreStopped) {
-          stop = { rest: left.slice(i), tail: " (in part, for " + c.what + ")" };
-          break;
-        }
-        failures.push([c, undo(c, e)]);
-      }
-    }
-    for (let more = !stop; more; ) {
-      more = false;
-      const tried = /* @__PURE__ */ new Set();
-      for (const f of failures) {
-        const c = f[0];
-        if (!c.made || wentWithNode(c)) continue;
-        if (!allowed2()) {
-          stop = { rest: [], tail: "" };
-          break;
-        }
-        try {
-          await put3(c);
-          failures.splice(failures.indexOf(f), 1);
-          more = true;
-          break;
-        } catch (e) {
-          if (e instanceof RestoreStopped) {
-            stop = { rest: [], tail: "" };
-            break;
-          }
-          tried.add(c);
-          f[1] = undo(c, e);
-        }
-      }
-      if (stop) {
-        const untried = failures.filter(([c]) => c.made && !wentWithNode(c) && !tried.has(c));
-        for (const u of untried) failures.splice(failures.indexOf(u), 1);
-        stop.rest = untried.map(([c]) => c);
-      }
-    }
-    const sides2 = [];
-    if (around2 && !stop) {
-      try {
-        const { kept: kept2, lost } = await around2.putBack(allowed2, pass);
-        sides2.push(...kept2, ...lost.filter((x) => !failures.some(([, s]) => s.indexOf(x.replace(" could not be put back", "")) >= 0)));
-      } catch (e) {
-        sides2.push(e instanceof RestoreStopped ? "'Allow edits' was turned off before every layer the batch moved was back in its place" : "not every layer the batch moved could be put back in its place (" + errMsg(e) + ")");
-      }
-    }
-    if (allowed2()) letGo(changes);
-    const notBack2 = left.filter((c) => restored.indexOf(c) < 0 && asBefore(c));
-    const own4 = (c) => restored.indexOf(c) >= 0 && c.on !== void 0 && ours.has(c.on.id);
-    const gone = left.filter((c) => wentWithNode(c) && !own4(c) || notBack2.indexOf(c) >= 0 && leftBehind(c) !== null);
-    const back = notBack2.filter((c) => gone.indexOf(c) < 0);
-    restored.push(...back);
-    const settled = /* @__PURE__ */ new Set([...gone, ...back]);
-    const isGone = new Set(gone);
-    const failed = failures.filter(([c]) => !settled.has(c)).concat(notes.filter(([c]) => !isGone.has(c))).sort((a, b) => left.indexOf(a[0]) - left.indexOf(b[0])).map(([, s]) => s).concat(sides2);
-    const kept = stop ? stop.rest.filter((c) => !settled.has(c)) : [];
-    if (stop && kept.length) failed.push("'Allow edits' was turned off while the batch was being put back, so " + countChanges(kept).replace(/ earlier /g, " ") + " stay applied" + stop.tail);
-    const done = /* @__PURE__ */ new Set([...restored, ...gone]);
-    return { restored: restored.filter((c) => !isGone.has(c)), failed, gone, stays: changes.filter((c) => !done.has(c)), whole: !stop && !failures.some(([c]) => !settled.has(c)) };
-  }
-  function letGo(changes) {
-    for (const c of changes) if (c.landed) {
-      try {
-        c.landed();
-      } catch {
-      }
-    }
-  }
-  var asideOf = (changes) => changes.map((c) => c.aside ? c.aside() : null).filter((x) => x !== null);
-  function countChanges(changes) {
-    const counts = /* @__PURE__ */ new Map();
-    for (const c of changes) counts.set(c.kind, (counts.get(c.kind) || 0) + 1);
-    return [...counts].map(([k, n]) => n + " earlier " + k + (n === 1 ? "" : "s")).join(" and ");
-  }
-  var hasLanded = (l) => l.imported > 0 || l.images > 0;
-  var plural4 = (n, what) => n + " " + what + (n === 1 ? "" : "s");
-  function landedText(l) {
-    const parts = [];
-    if (l.images) parts.push("loaded " + plural4(l.images, "image file") + " into Figma");
-    if (l.imported) parts.push("imported " + plural4(l.imported, "library item"));
-    return parts.join(" and ");
-  }
-  var landedNote = (l) => "No layer was changed, but the batch had already " + landedText(l) + ".";
-  var landedStays = (l) => "The batch had already " + landedText(l) + "; that stays.";
-  function mergeLanded(a, b) {
-    return { images: Math.max(a.images, b.images), imported: Math.max(a.imported, b.imported) };
-  }
-  function landedResult(r, l) {
-    if (r.ok || !hasLanded(l) || typeof r.error !== "string") return r;
-    let error = r.error.replace(/Nothing (in the file )?was changed\./, landedNote(l));
-    if (error === r.error && r.error.indexOf(landedText(l)) < 0) {
-      const untouched = !r.applied.length && !(r.restored && r.restored.length);
-      error = r.error + (/\.$/.test(r.error) ? " " : ". ") + (untouched ? landedNote(l) : landedStays(l));
-    }
-    return error === r.error ? r : carryKept(r, { ...r, error });
-  }
-  var keptLine = /* @__PURE__ */ new WeakMap();
-  function carryKept(from, to) {
-    const k = keptLine.get(from);
-    if (k && to !== from) keptLine.set(to, k);
-    return to;
-  }
-
   // src/card-guard.ts
   var ShownChanged = class extends Error {
     constructor(message, fields2 = [], op) {
@@ -11459,7 +11467,7 @@
     const e = first2;
     if (e) throw new ShownChanged(e.who + " changed while the write was being applied", fields2, e.op);
   }
-  function joined2(into, made2) {
+  function joined(into, made2) {
     if (!held) return;
     const id = idOf2(made2);
     const others = (order) => JSON.stringify(JSON.parse(order || "[]").filter((x) => x !== id));
@@ -12059,7 +12067,7 @@
   var restoring = (n, kept) => async (allowed2, _ours, pass) => {
     const parts = await kept.restore(allowed2, pass);
     const who = "'" + n.name + "' (" + n.id + ")", lost = kept.lost ? kept.lost() : [];
-    return joined([...parts.length ? [keptSentence(who, parts)] : [], ...lost.length ? [who + " is not quite as it was: " + lost.join("; ")] : []]);
+    return [...parts.length ? [keptSentence(who, parts)] : [], ...lost.length ? [notQuite(who + " is not quite as it was: " + lost.join("; "))] : []];
   };
   var checker = (allowed2) => () => {
     if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
@@ -13346,7 +13354,7 @@
       const w = steps2.get(u.ref);
       if (!u.set || !w) continue;
       const now = refsNow(u.ref);
-      const byHand = (f) => u.spec.propRefs && u.spec.propRefs[f] !== void 0 ? void 0 : now[f];
+      const byHand2 = (f) => u.spec.propRefs && u.spec.propRefs[f] !== void 0 ? void 0 : now[f];
       const rebound = (f) => {
         const p = u.spec.propRefs && u.spec.propRefs[f];
         return p !== void 0 && now[f] !== defs.keys.get(p) ? now[f] : void 0;
@@ -13358,7 +13366,7 @@
         wants.set(key, e);
       };
       if (w.stays.indexOf("characters") >= 0) {
-        const key = byHand("characters");
+        const key = byHand2("characters");
         if (key !== void 0) {
           if (u.set.runs !== void 0) left(u.ref, "`runs`", key, ["text", "runs"]);
           else if (u.set.text !== void 0) want(key, u.set.text);
@@ -13369,7 +13377,7 @@
         delete u.set.runs;
       }
       if (w.stays.indexOf("visible") >= 0) {
-        const key = byHand("visible");
+        const key = byHand2("visible");
         if (key !== void 0 && u.set.hidden !== void 0) want(key, u.set.hidden !== true);
         const other = rebound("visible");
         if (other !== void 0 && u.set.hidden !== void 0) left(u.ref, "visibility", other, ["hidden"]);
@@ -14525,7 +14533,7 @@
     const placed3 = new Canvas(root.id).place(dest, spec, footprint(root.width, root.height, root), root.name);
     if (!placed3) throw new Error("the page '" + dest.page.name + "' was not made before the batch built on it");
     (section || page).appendChild(root);
-    joined2(section || page, root);
+    joined(section || page, root);
     root.x = placed3.x;
     root.y = placed3.y;
     const grown2 = [];
@@ -14542,7 +14550,7 @@
         if (keepH) held2.add("height");
         if (held2.size) pass.kept.set(g.s, held2);
         if (keepW || keepH) {
-          kept.push("the section " + label4(g.s) + " was resized after this batch grew it to " + g.toW + "\xD7" + g.toH + ", so it keeps its " + (keepW && keepH ? "size, " + g.s.width + "\xD7" + g.s.height : keepW ? "width, " + g.s.width : "height, " + g.s.height));
+          kept.push(byHand("the section " + label4(g.s) + " was resized after this batch grew it to " + g.toW + "\xD7" + g.toH + ", so it keeps its " + (keepW && keepH ? "size, " + g.s.width + "\xD7" + g.s.height : keepW ? "width, " + g.s.width : "height, " + g.s.height)));
         }
       }
       return kept;
@@ -14753,11 +14761,11 @@
     }
     return { targets, problems, imports: r.imports, importCount: r.importCount };
   }
-  function textsOf(s, at3, labels, out) {
+  function textsOf2(s, at3, labels, out) {
     const lab = labels.get(s);
     const path = lab !== void 0 ? lab : at3;
     if (nodeKind(s) === "TEXT") out.push({ s, path });
-    (s.children || []).forEach((c, i) => textsOf(c, path + ".children[" + i + "]", labels, out));
+    (s.children || []).forEach((c, i) => textsOf2(c, path + ".children[" + i + "]", labels, out));
     return out;
   }
   function variationProblems(spec, labels) {
@@ -14766,7 +14774,7 @@
       const bad = axisProblem(vs, family, at3);
       if (bad !== null) out.push(bad);
     };
-    for (const { s, path } of textsOf(spec, "tree", labels, [])) {
+    for (const { s, path } of textsOf2(spec, "tree", labels, [])) {
       const styled2 = s.styles && s.styles.text !== void 0;
       if (!styled2) check(s.font && s.font.variationSettings, fontOf(s.font).family, path);
       if (!styled2) (s.runs || []).forEach((r, i) => {
@@ -14836,8 +14844,7 @@
       restore(_allowed, ours, pass) {
         takeBack(owns, ours);
         if (key !== void 0 && readIndex(key) === root.id) writeIndex(key, indexWas);
-        const kept = grew ? grew.undo(pass) : [];
-        return kept.length ? kept.join("; ") : void 0;
+        return grew ? grew.undo(pass) : void 0;
       }
     };
   }
@@ -14905,8 +14912,7 @@
         leaves: () => leftOf(grew),
         restore(_allowed, ours, pass) {
           takeBack(owns, ours);
-          const kept = grew.undo(pass);
-          return kept.length ? kept.join("; ") : void 0;
+          return grew.undo(pass);
         }
       };
     } catch (e) {
@@ -15753,7 +15759,7 @@
         w.decide(pass);
         if (w.kept("reactions")) {
           const parts = w.finish(pass);
-          return parts.length ? keptSentence("'" + t.name + "' (" + node.id + ")", parts) : void 0;
+          return parts.length ? [keptSentence("'" + t.name + "' (" + node.id + ")", parts)] : void 0;
         }
         await node.setReactionsAsync(prev);
         if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
@@ -15805,16 +15811,16 @@
         const entry = now.filter((p) => p.nodeId === node.id)[0];
         if (wrote === null) {
           if (!mine || entry && entry.name === mine.name) return void 0;
-          if (entry) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
-          if (now.some((p) => p.name === mine.name)) return "the flow '" + mine.name + "' of '" + t.name + "' (" + node.id + ") was not started again: another flow took that name since";
+          if (entry) return [keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"])];
+          if (now.some((p) => p.name === mine.name)) return [notQuite("the flow '" + mine.name + "' of '" + t.name + "' (" + node.id + ") was not started again: another flow took that name since")];
           now.splice(Math.min(at3, now.length), 0, { nodeId: mine.nodeId, name: mine.name });
         } else {
           if (!entry && !mine) return void 0;
-          if (!entry) return "'" + t.name + "' (" + node.id + ") starts no flow, changed since";
+          if (!entry) return [byHand("'" + t.name + "' (" + node.id + ") starts no flow, changed since")];
           if (mine && entry.name === mine.name) return void 0;
-          if (entry.name !== wrote) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
+          if (entry.name !== wrote) return [keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"])];
           if (mine) {
-            if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return "'" + t.name + "' (" + node.id + ") keeps its flow '" + wrote + "': another flow took the name '" + mine.name + "' since";
+            if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return [notQuite("'" + t.name + "' (" + node.id + ") keeps its flow '" + wrote + "': another flow took the name '" + mine.name + "' since")];
             entry.name = mine.name;
           } else now.splice(now.indexOf(entry), 1);
         }
@@ -16231,7 +16237,7 @@
           if (!inFlow(node) && node.y !== y) node.y = y;
         } else letGo2();
         const parts = w.finish(pass);
-        return joined([...parts.length ? [keptSentence(label6(node), parts)] : [], ...orders]);
+        return [...parts.length ? [keptSentence(label6(node), parts)] : [], ...orders];
       }
     };
   }
@@ -16712,7 +16718,7 @@
         if (k.value !== void 0 && !w.kept("mode:" + k.modeId)) v.setValueForMode(k.modeId, k.value);
       }
       const parts = w.finish(pass);
-      return parts.length ? keptSentence("the variable '" + v.name + "'", parts) : void 0;
+      return parts.length ? [keptSentence("the variable '" + v.name + "'", parts)] : void 0;
     };
     try {
       for (const m of t.modes) {
@@ -16811,7 +16817,7 @@
       if (mine("description")) putBack2(st, "description", old.description);
       if (mine("name")) putBack2(st, "name", old.name);
       const parts = w.finish(pass);
-      return parts.length ? keptSentence("the style '" + st.name + "'", parts) : void 0;
+      return parts.length ? [keptSentence("the style '" + st.name + "'", parts)] : void 0;
     };
     try {
       consent2();
@@ -17577,13 +17583,13 @@
           const now = n.name;
           if (now === name) continue;
           n.name = name;
-          if (!steps2.some((s) => s.n === n)) said2.push(label7(n) + ", added since as '" + now + "', has the properties the set went back to");
+          if (!steps2.some((s) => s.n === n)) said2.push(notQuite(label7(n) + ", added since as '" + now + "', has the properties the set went back to"));
         }
         for (const s of left) {
           const kept = s.w.finish(pass);
           if (kept.length) said2.push(keptSentence(label7(s.n), kept));
         }
-        return joined(said2);
+        return said2;
       }
     });
     for (const s of steps2) if (s.n.name !== s.to) s.n.name = s.to;
@@ -18185,7 +18191,7 @@
           n.setBoundVariable(k, v);
         }
         const parts = w.finish(pass);
-        return parts.length ? keptSentence(label8(n), parts) : void 0;
+        return parts.length ? [keptSentence(label8(n), parts)] : void 0;
       }
     });
     const put3 = (k, v) => {
@@ -18239,7 +18245,7 @@
         for (const k of ["textAlignHorizontal", "textAlignVertical"]) if (w.has(k) && !w.kept(k) && n[k] !== fieldTo(w, k)) Reflect.set(n, k, fieldTo(w, k));
         resizeTo(n, sizeTo(w, n));
         const parts = w.finish(pass);
-        return joined([...text ? [text] : [], ...parts.length ? [keptSentence(label8(n), parts)] : []]);
+        return [...text, ...parts.length ? [keptSentence(label8(n), parts)] : []];
       }
     });
     const differs2 = (k) => JSON.stringify(from[k]) !== JSON.stringify(to[k]);
@@ -18307,7 +18313,7 @@
       what: "the order of the layers in " + label8(parent),
       on: parent,
       restore() {
-        if (reordered()) return keptSentence(label8(parent), ["layer order"]);
+        if (reordered()) return [keptSentence(label8(parent), ["layer order"])];
         putBack4();
         return void 0;
       }
@@ -19147,9 +19153,9 @@
   function putOwn2(o, k, v) {
     Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
   }
-  function textsOf2(n, out = []) {
+  function textsOf3(n, out = []) {
     if (n.type === "TEXT") out.push(n);
-    for (const c of kids(n)) textsOf2(c, out);
+    for (const c of kids(n)) textsOf3(c, out);
     return out;
   }
   function within2(n, of) {
@@ -19178,7 +19184,7 @@
         continue;
       }
       if (f.type === "INSTANCE" || c.type === "INSTANCE" || !("children" in f) || !("children" in c)) {
-        const a = textsOf2(f).map((t) => t.characters), b = textsOf2(c).map((t) => t.characters);
+        const a = textsOf3(f).map((t) => t.characters), b = textsOf3(c).map((t) => t.characters);
         if (a.length !== b.length || a.some((x, j) => x !== b[j])) lose(f, p);
         else if (f.type === "INSTANCE" && c.type === "INSTANCE") p.nested.push([f, c]);
         continue;
@@ -19290,7 +19296,7 @@
     return out;
   }
   function lose(f, p) {
-    const t = textsOf2(f).map((x) => quote(x.characters)).filter((x) => x !== "''");
+    const t = textsOf3(f).map((x) => quote(x.characters)).filter((x) => x !== "''");
     p.lost.push(f.type === "TEXT" ? "text " + (t[0] || "''") : "layer '" + f.name + "' (" + f.type + ")" + (t.length ? " with text " + t.slice(0, 3).join(", ") + (t.length > 3 ? " and " + (t.length - 3) + " more" : "") : ""));
   }
   function pairVisible(f, c, at3, defs, p) {
@@ -19505,7 +19511,7 @@
       try {
         dropFlow(page, flow);
       } catch (e) {
-        return "the flow '" + (flow ? flow.name : "") + "' Figma started for " + label9(t.node) + " could not be taken back: " + errMsg(e);
+        return [notQuite("the flow '" + (flow ? flow.name : "") + "' Figma started for " + label9(t.node) + " could not be taken back: " + errMsg(e))];
       }
       return void 0;
     } });
@@ -19957,7 +19963,7 @@
           check();
           coll.remove();
         } else {
-          if (theirs.length) said2.push("the collection '" + t.name + "' stays: " + theirs.length + (theirs.length === 1 ? " variable" : " variables") + " in it " + (theirs.length === 1 ? "was" : "were") + " added or changed since");
+          if (theirs.length) said2.push(byHand("the collection '" + t.name + "' stays: " + theirs.length + (theirs.length === 1 ? " variable" : " variables") + " in it " + (theirs.length === 1 ? "was" : "were") + " added or changed since"));
           for (const k of kept.slice().reverse()) {
             check();
             if (k.value !== void 0 && taken.indexOf(k.v) < 0 && mine(k.v, k.modeId)) k.v.setValueForMode(k.modeId, k.value);
@@ -19982,7 +19988,7 @@
                 break;
               }
             }
-            if (used) said2.push("the mode '" + now.name + "' this batch added to '" + t.name + "' stays: it was changed since");
+            if (used) said2.push(byHand("the mode '" + now.name + "' this batch added to '" + t.name + "' stays: it was changed since"));
             else coll.removeMode(m.id);
           }
         }
@@ -19995,7 +20001,7 @@
           const parts = w.finish(pass);
           if (parts.length) said2.push(keptSentence("the variable '" + v.name + "'", parts));
         }
-        return joined(said2);
+        return said2;
       }
     };
     changes.push(change);
@@ -20124,13 +20130,13 @@
         const said2 = [];
         for (const e of edits.slice().reverse()) {
           const kept = await e.restore(allowed2, ours, pass);
-          if (kept) said2.push(kept);
+          if (kept) said2.push(...kept);
         }
         for (const st of made2.slice().reverse()) {
           if (!allowed2()) throw new RestoreStopped("'Allow edits' was turned off");
           st.remove();
         }
-        return joined(said2);
+        return said2;
       }
     };
     changes.push(change);
@@ -21333,7 +21339,7 @@
     card.ending = card.queued > 0;
     postCard(card);
     const names = s.changed.slice(0, 3).join(", ") + (s.changed.length > 3 ? " and " + (s.changed.length - 3) + " more" : "");
-    setState(card, "waiting", "Not applied: " + names + " changed while this card was up. It shows what the file has now \u2014 check it, then answer again." + (s.notes.length ? " What had started was taken back: " + s.notes.join("; ") + "." : ""));
+    setState(card, "waiting", "Not applied: " + names + " changed while this card was up. It shows what the file has now \u2014 check it, then answer again." + (s.notes.length ? " " + backLine("What had started was taken back", s.notes) : ""));
   }
   function act(card, step) {
     card.queued++;
@@ -22535,7 +22541,7 @@
           else node.setExplicitVariableModeForCollection(collection, String(to));
         }
         const parts = w.finish(pass);
-        return parts.length ? keptSentence("node " + node.id, parts) : void 0;
+        return parts.length ? [keptSentence("node " + node.id, parts)] : void 0;
       }
     };
   }
@@ -24178,7 +24184,7 @@
         if (op.fontSize) t.fontSize = op.fontSize;
         if (fill) t.fills = [fill];
         refuseIntoLocked(parent);
-        joined2(parent, t);
+        joined(parent, t);
         stillAsShown(parent);
         parent.appendChild(t);
         asLeft(parent);
@@ -24233,7 +24239,7 @@
               }
             }
             const parts = w.finish(pass);
-            return parts.length ? keptSentence("'" + nd.name + "' (" + nd.id + ")", parts) : void 0;
+            return parts.length ? [keptSentence("'" + nd.name + "' (" + nd.id + ")", parts)] : void 0;
           }
         };
         changes.push(change);
@@ -24715,7 +24721,7 @@
         applied: [...stays.map((c) => c.applied), ...rows.filter((a, j) => a !== void 0 && (a.deleted === true || swapped2.has(j)))],
         failedAt: i,
         failedOp: op && op.op,
-        error: errMsg(e) + [...failed, ...gone2.map(goneSentence), ...asideOf(changes)].map((s) => "; " + s).join("") + kept,
+        error: errMsg(e) + [...textsOf(failed), ...gone2.map(goneSentence), ...asideOf(changes)].map((s) => "; " + s).join("") + kept,
         ...revoked ? { refused: "edits-off" } : {},
         ...restored.length ? { restored: restoredRows(restored.slice().reverse()) } : {}
       };
@@ -24736,7 +24742,7 @@
         ok: false,
         applied: stays.map((c) => c.applied),
         ...firstLate ? { failedAt: firstLate.index, failedOp: firstLate.op } : {},
-        error: batchRefusal(late, { landed: landedOf(out), failed }),
+        error: batchRefusal(late, { landed: landedOf(out), failed: textsOf(failed) }),
         ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}
       };
       if (failed.length || stays.length) notWhole.add(r);
@@ -24747,7 +24753,7 @@
       const r = {
         ok: false,
         applied: stays.map((c) => c.applied),
-        error: "the review ended before this preview landed" + failed.map((f) => "; " + f).join(""),
+        error: "the review ended before this preview landed" + textsOf(failed).map((f) => "; " + f).join(""),
         ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}
       };
       if (failed.length || stays.length) notWhole.add(r);
@@ -24798,7 +24804,7 @@
       if (late) {
         const { restored, failed, stays, whole: whole3 } = await restoreChanges(changes, editsAllowedNow, out.around);
         if (whole3 && !stays.length) return { stale: { ...late, notes: failed } };
-        const r = { ok: false, applied: stays.map((c) => c.applied), error: "the file changed while the write was starting (" + late.changed.join(", ") + "), so it did not run" + failed.map((f) => "; " + f).join(""), ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {} };
+        const r = { ok: false, applied: stays.map((c) => c.applied), error: "the file changed while the write was starting (" + late.changed.join(", ") + "), so it did not run" + textsOf(failed).map((f) => "; " + f).join(""), ...restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {} };
         notWhole.add(r);
         return r;
       }
@@ -25022,13 +25028,14 @@
   async function putBack3(changes, around2) {
     commitUndo();
     const { restored, failed, stays, gone } = await restoreChanges(changes, editsAllowedNow, around2);
-    failed.push(...asideOf(changes));
+    failed.push(...asideOf(changes).map(notQuite));
     commitUndo();
     const went = gone.map(goneSentence);
     const left = gone.filter(leftSomething).map(goneSentence);
     if (!failed.length && !left.length) return { failed: null, gone: went, restored: restored.length };
-    const r = { ok: false, applied: stays.map((c) => c.applied), error: "The preview of this write could not all be put back: " + [...failed, ...went].join("; ") + (stays.length ? " \u2014 what stays is listed in `applied`." : ".") };
-    if (!stays.length) keptLine.set(r, { text: left.length ? "Design Twin could not put all of the preview back: " + [...left, ...failed].join("; ") + "." : "Design Twin put the preview back, but kept what you changed since: " + failed.join("; ") + ".", lead: "Its preview" });
+    const off = failed.filter((n) => !n.theirs);
+    const r = { ok: false, applied: stays.map((c) => c.applied), error: !stays.length && !left.length && restored.length && off.length ? backLine("The preview of this write was put back", [...failed, ...went.map(notQuite)], "what the designer changed since was kept") : "The preview of this write could not all be put back: " + [...textsOf(failed), ...went].join("; ") + (stays.length ? " \u2014 what stays is listed in `applied`." : ".") };
+    if (!stays.length) keptLine.set(r, { text: left.length ? "Design Twin could not put all of the preview back: " + [...left, ...textsOf(off)].join("; ") + "." + (off.length < failed.length ? " It kept what you changed since: " + textsOf(failed.filter((n) => n.theirs)).join("; ") + "." : "") : backLine("Design Twin put the preview back", failed), lead: "Its preview" });
     return { failed: r, gone: went, restored: restored.length };
   }
   function undoNote(steps2) {

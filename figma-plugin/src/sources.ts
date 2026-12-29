@@ -32,7 +32,7 @@ import { boundEffect, effectOf, effectUses } from "./effect-of";
 import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { leftoverPaint, type TextPaint } from "./text-paint";
 import { boundOpacityAgain, errMsg } from "./util";
-import { newRestorePass, RestoreStopped, type Change, type OpProblem, type RestorePass } from "./write-batch";
+import { newRestorePass, RestoreStopped, type Change, type Note, type OpProblem, type RestorePass } from "./write-batch";
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { fontUnder, keptSentence, meaning, watch } from "./kept";
 import { nodeById } from "./node-lookup";
@@ -452,14 +452,14 @@ export function applyVariable(t: VariableTarget, consent: () => void): Change {
   const w = watch(v);
   const several = t.modes.length > 1;
   for (const m of t.modes) w.add({ key: "mode:" + m.modeId, label: several ? "value in mode '" + m.name + "'" : "value", read: () => v.valuesByMode[m.modeId] });
-  const restore = (allowed: () => boolean, _ours?: unknown, pass: RestorePass = newRestorePass()): string | undefined => {
+  const restore = (allowed: () => boolean, _ours?: unknown, pass: RestorePass = newRestorePass()): readonly Note[] | undefined => {
     w.decide(pass);
     for (const k of kept.slice().reverse()) {
       if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
       if (k.value !== undefined && !w.kept("mode:" + k.modeId)) v.setValueForMode(k.modeId, k.value);
     }
     const parts = w.finish(pass);
-    return parts.length ? keptSentence("the variable '" + v.name + "'", parts) : undefined;
+    return parts.length ? [keptSentence("the variable '" + v.name + "'", parts)] : undefined;
   };
   try {
     for (const m of t.modes) {
@@ -542,7 +542,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
   }
   const holder = (k: string): string => (k === "fontFamily" || k === "fontStyle" || k === "fontWeight" ? "fontName" : k);
   const mine = (k: string): boolean => !w.has(holder(k)) || !w.kept(holder(k));
-  const restore = (allowed: () => boolean, _ours?: unknown, pass: RestorePass = newRestorePass()): string | undefined => {
+  const restore = (allowed: () => boolean, _ours?: unknown, pass: RestorePass = newRestorePass()): readonly Note[] | undefined => {
     const check = (): void => { if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off"); };
     check();
     w.decide(pass);
@@ -565,7 +565,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
     if (mine("description")) putBack(st, "description", old.description);
     if (mine("name")) putBack(st, "name", old.name);
     const parts = w.finish(pass);
-    return parts.length ? keptSentence("the style '" + st.name + "'", parts) : undefined;
+    return parts.length ? [keptSentence("the style '" + st.name + "'", parts)] : undefined;
   };
   try {
     consent();

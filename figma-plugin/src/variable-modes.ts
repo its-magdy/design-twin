@@ -145,7 +145,7 @@ export function applyMode(t: ModeTarget): Change {
         else node.setExplicitVariableModeForCollection(collection, String(to));
       }
       const parts = w.finish(pass);
-      return parts.length ? keptSentence("node " + node.id, parts) : undefined;
+      return parts.length ? [keptSentence("node " + node.id, parts)] : undefined;
     },
   };
 }

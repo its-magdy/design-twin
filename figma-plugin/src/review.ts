@@ -53,7 +53,7 @@ import { editsAllowedNow } from "./edits";
 import { clearErrorToast, toast } from "./toast";
 import type { PictureSide, ReviewCardLine, ReviewEnd, ReviewEndMsg, ReviewMsg, ReviewPictureMsg, ReviewState, ReviewStateMsg } from "./messages";
 import { errMsg } from "./util";
-import { carryKept, landedResult, mergeLanded, type Landed } from "./write-batch";
+import { backLine, carryKept, landedResult, mergeLanded, type Landed, type Note } from "./write-batch";
 
 export type { ReviewEnd };
 
@@ -160,7 +160,7 @@ export interface CardView {
 }
 /** The file no longer holds what the card was made from, so nothing ran: what the card shows now, the names of what had
  *  changed, and what the run had loaded or imported by then. */
-export interface Stale { stale: CardView; changed: readonly string[]; landed: Landed; /** what taking back what had run left as the designer has it since */ notes: readonly string[] }
+export interface Stale { stale: CardView; changed: readonly string[]; landed: Landed; /** what is not as it was once what had run was taken back */ notes: readonly Note[] }
 
 /** What writes.ts hands a card: the batch, what it shows, and how to run it. */
 export interface CardInput extends CardView {
@@ -281,7 +281,7 @@ function refresh(card: Card, s: Stale): void {
   card.ending = card.queued > 0;
   postCard(card);
   const names = s.changed.slice(0, 3).join(", ") + (s.changed.length > 3 ? " and " + (s.changed.length - 3) + " more" : "");
-  setState(card, "waiting", "Not applied: " + names + " changed while this card was up. It shows what the file has now — check it, then answer again." + (s.notes.length ? " What had started was taken back: " + s.notes.join("; ") + "." : ""));
+  setState(card, "waiting", "Not applied: " + names + " changed while this card was up. It shows what the file has now — check it, then answer again." + (s.notes.length ? " " + backLine("What had started was taken back", s.notes) : ""));
 }
 
 /** Run `step` on `card` after every action before it. A step that throws ends nothing: it is logged. */

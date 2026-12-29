@@ -34,7 +34,7 @@ import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps, updatedSource
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
 import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, mainRemovedWith, nestedDeletes, nestedNow, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
-import { asideOf, batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, letGo, mergeLanded, newRestorePass, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
+import { asideOf, backLine, batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, letGo, mergeLanded, newRestorePass, notQuite, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, textsOf, type Change, type Landed, type Note, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
 import { imageTableError, type ImageTable } from "../../bridge/src/image-spec.ts";
@@ -256,7 +256,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
             }
           }
           const parts = w.finish(pass);
-          return parts.length ? keptSentence("'" + nd.name + "' (" + nd.id + ")", parts) : undefined;
+          return parts.length ? [keptSentence("'" + nd.name + "' (" + nd.id + ")", parts)] : undefined;
         },
       };
       changes.push(change);
@@ -618,7 +618,7 @@ const MAX_ROUNDS = 50;
  *  just before (an earlier write, a batch put back). Edits made that soon are still seen by what they changed. */
 const FEED_LAG_MS = 1000;
 /** A card made anew: what it shows now, what that was read from, and the names of what had changed. */
-interface StaleCard { view: CardView; values: FileValues; locks: ReadonlySet<string>; changed: string[]; notes?: string[] }
+interface StaleCard { view: CardView; values: FileValues; locks: ReadonlySet<string>; changed: string[]; notes?: readonly Note[] }
 
 async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect, approved?: () => void): Promise<WriteResult | { card: Card } | { stale: StaleCard } | { own: readonly string[]; steps: number }> {
   const applied: AppliedWrite[] = [];
@@ -860,7 +860,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // A change whose layer the designer deleted while the batch ran went with it: neither put back nor applied.
     const { restored, failed, gone, stays, whole } = off ? { restored: [], failed: [], whole: false, ...staying(changes) } : await restoreChanges(changes, editsAllowedNow, out.around);
     // The designer changed what the card showed while the batch ran: all of it is back, and the card is shown anew.
-    // (`failed` is then only what the put-back left as the designer has it since: said on the card.)
+    // (`failed` is then what the put-back left as the designer has it since, or not quite as it was: said on the card.)
     if (e instanceof ShownChanged && whole && !stays.length) {
       const again = await staleCard();
       guardWith(null);
@@ -876,7 +876,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       applied: [...stays.map((c) => c.applied), ...rows.filter((a, j): a is AppliedWrite => a !== undefined && (a.deleted === true || swapped.has(j)))],
       failedAt: i,
       failedOp: op && op.op,
-      error: errMsg(e) + [...failed, ...gone.map(goneSentence), ...asideOf(changes)].map((s) => "; " + s).join("") + kept,
+      error: errMsg(e) + [...textsOf(failed), ...gone.map(goneSentence), ...asideOf(changes)].map((s) => "; " + s).join("") + kept,
       ...(revoked ? { refused: "edits-off" as const } : {}),
       ...(restored.length ? { restored: restoredRows(restored.slice().reverse()) } : {}),
     };
@@ -900,7 +900,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const r: WriteResult = {
       ok: false, applied: stays.map((c) => c.applied),
       ...(firstLate ? { failedAt: firstLate.index, failedOp: firstLate.op } : {}),
-      error: batchRefusal(late, { landed: landedOf(out), failed }),
+      error: batchRefusal(late, { landed: landedOf(out), failed: textsOf(failed) }),
       ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}),
     };
     if (failed.length || stays.length) notWhole.add(r);
@@ -912,7 +912,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow, out.around);
     const r: WriteResult = {
       ok: false, applied: stays.map((c) => c.applied),
-      error: "the review ended before this preview landed" + failed.map((f) => "; " + f).join(""),
+      error: "the review ended before this preview landed" + textsOf(failed).map((f) => "; " + f).join(""),
       ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}),
     };
     if (failed.length || stays.length) notWhole.add(r);
@@ -968,7 +968,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (late) {
       const { restored, failed, stays, whole } = await restoreChanges(changes, editsAllowedNow, out.around);
       if (whole && !stays.length) return { stale: { ...late, notes: failed } };
-      const r: WriteResult = { ok: false, applied: stays.map((c) => c.applied), error: "the file changed while the write was starting (" + late.changed.join(", ") + "), so it did not run" + failed.map((f) => "; " + f).join(""), ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}) };
+      const r: WriteResult = { ok: false, applied: stays.map((c) => c.applied), error: "the file changed while the write was starting (" + late.changed.join(", ") + "), so it did not run" + textsOf(failed).map((f) => "; " + f).join(""), ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}) };
       notWhole.add(r);
       return r;
     }
@@ -1184,7 +1184,7 @@ function keepPreview(r: WriteResult, changes: readonly Change[]): void {
 async function putBack(changes: readonly Change[], around: Around): Promise<PutBack> {
   commitUndo();
   const { restored, failed, stays, gone } = await restoreChanges(changes, editsAllowedNow, around);
-  failed.push(...asideOf(changes));
+  failed.push(...asideOf(changes).map(notQuite));
   commitUndo();
   const went = gone.map(goneSentence);
   // A change that went with its layers but left something of it (a section its frame grew, still that size: "Allow
@@ -1193,9 +1193,13 @@ async function putBack(changes: readonly Change[], around: Around): Promise<PutB
   if (!failed.length && !left.length) return { failed: null, gone: went, restored: restored.length };
   // Every change may have gone back, or with its layers, but for what the designer has changed since (a section they
   // resized) or what a deleted layer left: then nothing is listed, and that is said to them as well (announce), not
-  // only to the agent — never "nothing changed".
-  const r: WriteResult = { ok: false, applied: stays.map((c) => c.applied), error: "The preview of this write could not all be put back: " + [...failed, ...went].join("; ") + (stays.length ? " — what stays is listed in `applied`." : ".") };
-  if (!stays.length) keptLine.set(r, { text: left.length ? "Design Twin could not put all of the preview back: " + [...left, ...failed].join("; ") + "." : "Design Twin put the preview back, but kept what you changed since: " + failed.join("; ") + ".", lead: "Its preview" });
+  // only to the agent — never "nothing changed". What is not quite back though nobody edited it is never called their
+  // edit, to either (write-batch.ts Note).
+  const off = failed.filter((n) => !n.theirs);
+  const r: WriteResult = { ok: false, applied: stays.map((c) => c.applied), error: !stays.length && !left.length && restored.length && off.length
+    ? backLine("The preview of this write was put back", [...failed, ...went.map(notQuite)], "what the designer changed since was kept")
+    : "The preview of this write could not all be put back: " + [...textsOf(failed), ...went].join("; ") + (stays.length ? " — what stays is listed in `applied`." : ".") };
+  if (!stays.length) keptLine.set(r, { text: left.length ? "Design Twin could not put all of the preview back: " + [...left, ...textsOf(off)].join("; ") + "." + (off.length < failed.length ? " It kept what you changed since: " + textsOf(failed.filter((n) => n.theirs)).join("; ") + "." : "") : backLine("Design Twin put the preview back", failed), lead: "Its preview" });
   return { failed: r, gone: went, restored: restored.length };
 }
 

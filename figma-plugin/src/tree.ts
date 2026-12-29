@@ -248,8 +248,7 @@ export async function buildTree(t: TreeTarget, consent: () => void, changes: Cha
       takeBack(owns, ours);
       if (key !== undefined && readIndex(key) === root.id) writeIndex(key, indexWas);
       // The sections it grew, back to their size (a side the designer has resized since keeps theirs, and is said).
-      const kept = grew ? grew.undo(pass) : [];
-      return kept.length ? kept.join("; ") : undefined;
+      return grew ? grew.undo(pass) : undefined;
     },
   };
 }
@@ -322,8 +321,7 @@ async function buildComponent(t: TreeTarget, type: ComponentRootType, name: stri
       restore(_allowed, ours, pass) {
         takeBack(owns, ours);
         // The sections it grew, back to their size (a side the designer has resized since keeps theirs, and is said).
-        const kept = grew.undo(pass);
-        return kept.length ? kept.join("; ") : undefined;
+        return grew.undo(pass);
       },
     };
   } catch (e) {

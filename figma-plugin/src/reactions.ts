@@ -29,7 +29,7 @@
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import { checkReactions, DEFAULT_DURATION, DEFAULT_EASING, isReactionList, type DestinationRef, type WriteAction, type WriteReaction, type WriteTransition } from "../../bridge/src/reaction-spec.ts";
-import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
+import { byHand, newRestorePass, notQuite, RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { keptSentence, watch } from "./kept";
 import { backFrom, flowAdded, stillAsShown } from "./card-guard";
 import { stillUnlocked } from "./locks";
@@ -380,7 +380,7 @@ export async function applyReactions(t: ReactionTarget, consent: () => void, cha
     async restore(allowed, _ours, pass = newRestorePass()) {
       // Interactions the designer wired since stay (and the flow they start from), and are said.
       w.decide(pass);
-      if (w.kept("reactions")) { const parts = w.finish(pass); return parts.length ? keptSentence("'" + t.name + "' (" + node.id + ")", parts) : undefined; }
+      if (w.kept("reactions")) { const parts = w.finish(pass); return parts.length ? [keptSentence("'" + t.name + "' (" + node.id + ")", parts)] : undefined; }
       await node.setReactionsAsync(prev);
       if (!allowed()) throw new RestoreStopped("'Allow edits' was turned off");
       // The flow Figma added for this connection goes with it (one the designer renamed since stays), and nothing else.
@@ -440,16 +440,16 @@ export function applyFlow(t: FlowTarget): Change {
       if (wrote === null) {
         // Cleared: back at its old place, unless the frame starts a flow again or the name is taken since.
         if (!mine || (entry && entry.name === mine.name)) return undefined;
-        if (entry) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
-        if (now.some((p) => p.name === mine.name)) return "the flow '" + mine.name + "' of '" + t.name + "' (" + node.id + ") was not started again: another flow took that name since";
+        if (entry) return [keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"])];
+        if (now.some((p) => p.name === mine.name)) return [notQuite("the flow '" + mine.name + "' of '" + t.name + "' (" + node.id + ") was not started again: another flow took that name since")];
         now.splice(Math.min(at, now.length), 0, { nodeId: mine.nodeId, name: mine.name });
       } else {
         if (!entry && !mine) return undefined;
-        if (!entry) return "'" + t.name + "' (" + node.id + ") starts no flow, changed since";
+        if (!entry) return [byHand("'" + t.name + "' (" + node.id + ") starts no flow, changed since")];
         if (mine && entry.name === mine.name) return undefined;
-        if (entry.name !== wrote) return keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"]);
+        if (entry.name !== wrote) return [keptSentence("'" + t.name + "' (" + node.id + ")", ["flow '" + entry.name + "'"])];
         if (mine) {
-          if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return "'" + t.name + "' (" + node.id + ") keeps its flow '" + wrote + "': another flow took the name '" + mine.name + "' since";
+          if (now.some((p) => p.name === mine.name && p.nodeId !== node.id)) return [notQuite("'" + t.name + "' (" + node.id + ") keeps its flow '" + wrote + "': another flow took the name '" + mine.name + "' since")];
           entry.name = mine.name;
         } else now.splice(now.indexOf(entry), 1);
       }

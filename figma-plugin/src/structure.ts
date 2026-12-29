@@ -32,8 +32,8 @@
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { createdThisSession, layersTaken, markCreated } from "./session";
 import { changesBefore, leavesLayout } from "./patch";
-import { newRestorePass, type Change, type OpProblem } from "./write-batch";
-import { addPlace, addSize, addField, coordTo, fieldTo, inFlow, isGroup, joined, keptSentence, resizeTo, same, sizeTo, sizingField, sizingTo, watch } from "./kept";
+import { newRestorePass, type Change, type Note, type OpProblem } from "./write-batch";
+import { addPlace, addSize, addField, coordTo, fieldTo, inFlow, isGroup, keptSentence, resizeTo, same, sizeTo, sizingField, sizingTo, watch } from "./kept";
 import { goneFrom, inDocument, nodeById, putAt, stillInDocument } from "./node-lookup";
 import { pageHolding } from "./places";
 import { intoLocked, lockedAround } from "./locks";
@@ -442,7 +442,7 @@ export function applyMove(t: MoveTarget): Change {
       // Moved somewhere else by the designer since: it stays there, with its size and position, but for what of those is
       // the batch's (around.ts puts it back).
       w.decide(pass, [...(["width", "height", "x", "y"] as const).filter((k) => !(pass.ours && pass.ours(node, k))).map((k) => ["place", k] as const), ...props.map((k) => ["place", k] as const)]);
-      const orders: string[] = [];
+      const orders: Note[] = [];
       const ordered = (p: BaseNode): void => {
         const said = pass.kept.get(p) || new Set<string>();
         if (!said.has("layer order")) orders.push(keptSentence(label(p), ["layer order"]));
@@ -479,7 +479,7 @@ export function applyMove(t: MoveTarget): Change {
         if (!inFlow(node) && node.y !== y) node.y = y;
       } else letGo();
       const parts = w.finish(pass);
-      return joined([...(parts.length ? [keptSentence(label(node), parts)] : []), ...orders]);
+      return [...(parts.length ? [keptSentence(label(node), parts)] : []), ...orders];
     },
   };
 }

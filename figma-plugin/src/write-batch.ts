@@ -48,6 +48,24 @@ export function refusalReason(error: string | undefined): string {
     .replace(/(\d+ problems) — (nothing was changed|no layer was changed, but the batch had already [^.:\n]*):\n/, "$1: ").replace(/\n/g, "; ");
 }
 
+/** What a put-back says of something that is not as it was before the batch. `theirs`: the designer changed it since, and it
+ *  was kept as they made it. Else nobody did: it could not go back, or not quite. Set where the sentence is made (byHand,
+ *  notQuite), so whoever words a put-back never calls the second the designer's doing (backLine). */
+export interface Note { text: string; theirs: boolean }
+export const byHand = (text: string): Note => ({ text, theirs: true });
+export const notQuite = (text: string): Note => ({ text, theirs: false });
+export const textsOf = (notes: readonly Note[]): string[] => notes.map((n) => n.text);
+/** `notes` in one line: the designer's edits kept, and what is not back though nobody edited it. */
+const split = (notes: readonly Note[]): { kept: string; off: string } =>
+  ({ kept: textsOf(notes.filter((n) => n.theirs)).join("; "), off: textsOf(notes.filter((n) => !n.theirs)).join("; ") });
+/** `head` ("Design Twin put the preview back") and what of it is not as it was: the edits it kept (`keeping`, the words for
+ *  that: "kept what you changed since"), and what is not back though nobody edited it, each with its own list. */
+export function backLine(head: string, notes: readonly Note[], keeping = "kept what you changed since"): string {
+  const { kept, off } = split(notes);
+  if (!kept) return head + (off ? ", but not everything is quite as it was: " + off : "") + ".";
+  return head + ", but " + keeping + ": " + kept + "." + (off ? " Not everything else is quite as it was: " + off + "." : "");
+}
+
 /** An applied change, and how to undo it. `kind` names it in a sentence ("variable mode change", "created tree"). A
  *  restore may await (a text style is set back with setTextStyleIdAsync). */
 export interface Change {
@@ -57,10 +75,10 @@ export interface Change {
   what: string;
   /** Put the change back. `allowed` is asked after every await: once "Allow edits" is off it throws RestoreStopped.
    *  `ours` is the id of every node the batch made (batchMade): a made layer that holds only those is the batch's to take
-   *  back whole, whichever op of it made each one (node-lookup.ts takeBack). `pass` is the put-back it is part of. A
-   *  sentence back: the change went back but for a part the designer has changed since, which it left as they made it
-   *  (a section they resized after the batch grew it); said with what could not be undone. */
-  restore(allowed: () => boolean, ours: ReadonlySet<string>, pass?: RestorePass): void | string | undefined | Promise<void | string | undefined>;
+   *  back whole, whichever op of it made each one (node-lookup.ts takeBack). `pass` is the put-back it is part of. Notes
+   *  back: the change went back but for a part the designer has changed since, which it left as they made it (a section
+   *  they resized after the batch grew it), or one Figma does not take back; said with what could not be undone. */
+  restore(allowed: () => boolean, ours: ReadonlySet<string>, pass?: RestorePass): void | readonly Note[] | undefined | Promise<void | readonly Note[] | undefined>;
   /** Every node it made (a change that made nodes): with every other change's, what the batch made (batchMade). */
   owns?: readonly SceneNode[];
   /** One of the layers a patchWhere changed (the same object for every one of them): a reply that lists what was put
@@ -163,19 +181,19 @@ export class RestoreStopped extends Error {}
  *  others. `whole`: every change went back, or with its layer, but for such parts. `around`: the layers the batch moved beside
  *  what it set, put back once every change is. `allowed` is asked before each: once the designer has turned "Allow edits" off, the plugin changes nothing
  *  more, not even to undo its own work, and the rest are reported as kept. */
-export async function restoreChanges(changes: readonly Change[], allowed: () => boolean, around: Around | null = null): Promise<{ restored: Change[]; failed: string[]; gone: Change[]; stays: Change[]; whole: boolean }> {
+export async function restoreChanges(changes: readonly Change[], allowed: () => boolean, around: Around | null = null): Promise<{ restored: Change[]; failed: Note[]; gone: Change[]; stays: Change[]; whole: boolean }> {
   const restored: Change[] = [];
   const failures: Array<[Change, string]> = [];
   let stop: { rest: Change[]; tail: string } | null = null;
   const left = [...changes].reverse();
   const ours = batchMade(changes);
   const pass = newRestorePass();
-  // Undone, but for a part the designer has changed since (a restore's sentence back): said with what could not be.
-  const notes: Array<[Change, string]> = [];
+  // Undone, but for a part the designer has changed since or that is not quite back (a restore's notes): said with what could not be.
+  const notes: Array<[Change, Note]> = [];
   const put = async (c: Change): Promise<void> => {
     const note = await c.restore(allowed, ours, pass);
     restored.push(c);
-    if (note) notes.push([c, note]);
+    for (const n of note || []) notes.push([c, n]);
   };
   const undo = (c: Change, e: unknown): string => "could not undo " + c.what + " (" + errMsg(e) + ")";
   if (around && allowed()) { around.begin(); pass.ours = (on, key) => around.owns(on, key); }
@@ -212,10 +230,10 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
     }
   }
   // Last, with every change back: the layers the batch moved beside what it set (around.ts).
-  const sides: string[] = [];
+  const sides: Note[] = [];
   if (around && !stop) {
-    try { const { kept, lost } = await around.putBack(allowed, pass); sides.push(...kept, ...lost.filter((x) => !failures.some(([, s]) => s.indexOf(x.replace(" could not be put back", "")) >= 0))); } catch (e) {
-      sides.push(e instanceof RestoreStopped ? "'Allow edits' was turned off before every layer the batch moved was back in its place" : "not every layer the batch moved could be put back in its place (" + errMsg(e) + ")");
+    try { const { kept, lost } = await around.putBack(allowed, pass); sides.push(...kept, ...lost.filter((x) => !failures.some(([, s]) => s.indexOf(x.replace(" could not be put back", "")) >= 0)).map(notQuite)); } catch (e) {
+      sides.push(notQuite(e instanceof RestoreStopped ? "'Allow edits' was turned off before every layer the batch moved was back in its place" : "not every layer the batch moved could be put back in its place (" + errMsg(e) + ")"));
     }
   }
   // What a change kept in the file only to be put back goes now, whatever became of the change (its layer deleted
@@ -238,11 +256,11 @@ export async function restoreChanges(changes: readonly Change[], allowed: () => 
   const isGone = new Set(gone);
   // What could not be undone and what was undone but for the designer's part, newest first as the put-back ran them; a
   // note of one that went with its node since is not said (nothing of it is left).
-  const failed = failures.filter(([c]) => !settled.has(c)).concat(notes.filter(([c]) => !isGone.has(c)))
+  const failed = failures.filter(([c]) => !settled.has(c)).map(([c, s]): [Change, Note] => [c, notQuite(s)]).concat(notes.filter(([c]) => !isGone.has(c)))
     .sort((a, b) => left.indexOf(a[0]) - left.indexOf(b[0])).map(([, s]) => s).concat(sides);
   // Not put back ("Allow edits" turned off): the ones that did not go with their node stay applied, and are counted.
   const kept = stop ? stop.rest.filter((c) => !settled.has(c)) : [];
-  if (stop && kept.length) failed.push("'Allow edits' was turned off while the batch was being put back, so " + countChanges(kept).replace(/ earlier /g, " ") + " stay applied" + stop.tail);
+  if (stop && kept.length) failed.push(notQuite("'Allow edits' was turned off while the batch was being put back, so " + countChanges(kept).replace(/ earlier /g, " ") + " stay applied" + stop.tail));
   const done = new Set([...restored, ...gone]);
   return { restored: restored.filter((c) => !isGone.has(c)), failed, gone, stays: changes.filter((c) => !done.has(c)), whole: !stop && !failures.some(([c]) => !settled.has(c)) };
 }
@@ -310,7 +328,7 @@ export function landedResult(r: WriteResult, l: Landed): WriteResult {
 
 /** What the designer is told (writes.ts announce: the window and Figma's toast) of a failure that lists no change as
  *  applied and none as put back, but did not leave the file as it was: a preview put back but for what the designer
- *  changed since (a section side they resized), or a batch or a preview whose layer the designer deleted, with what it
+ *  changed since (a section side they resized) or what is not quite back, or a batch or a preview whose layer the designer deleted, with what it
  *  left (a section its frame grew, still that size) — never "nothing changed". `lead` starts the sentence that says
  *  what the batch landed too ("Its preview", "It"). Not a field of the reply. */
 export interface KeptLine { text: string; lead: string }
