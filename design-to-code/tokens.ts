@@ -21,7 +21,8 @@
 //   toCSS(ds[, opts])      -> :root + one block per (collection, mode): [data-theme="mode"], or
 //                             [data-theme-<collection>="mode"] when collections share the mode name
 //                             (see planModeScopes) — custom properties, zero-dependency. The attribute works on
-//                             any element: aliases follow the section they are used in (see themeBlocks).
+//                             any element: aliases follow the section they are used in, and a brand mode's attribute
+//                             alone gives the parent mode it belongs to in Figma (see themeBlocks).
 //   lintTokens(ds[, opts]) -> string[] of problems (never-silent guarantee): group/leaf collisions,
 //                             duplicate names, malformed/missing color, missing default-mode value,
 //                             dangling aliases, CSS var-name collisions, empty names.
@@ -39,8 +40,10 @@
 // $extensions["figma.com"].unit: "percent" (same two places).
 //
 // An EXTENDED collection's overrides (Variable.extensions) are a layer over the base tokens. tokens.css/theme.css write
-// them after every base block under `[data-theme-<collection>="<mode>"]`; a value it merely inherits is written only for
-// a variable some brand mode overrides, and as the parent's own blocks have it there (see themeBlocks). DTCG carries them in $extensions["figma.com"].extensionOverrides, the
+// them after every base block under `[data-theme-<collection>="<mode>"]`. Each of its modes belongs to one mode of the
+// collection it extends (the export's `parentModes`), and has that mode's values where it has no override: written as one
+// block per parent mode for the brand modes that belong to it. For an export that does not say which, a value it merely
+// inherits is written only for a variable some brand mode overrides, and as the parent's own blocks have it there (see themeBlocks). DTCG carries them in $extensions["figma.com"].extensionOverrides, the
 // resolver in a modifier whose default context is off. tokens-native.ts writes the collection as a full type of its own.
 // Two of them with one name are told apart by key in every file (variable-resolve.ts brandsOf).
 //
@@ -846,6 +849,11 @@ interface ModeScopePlan {
    *  from the nearest that overrides `v` on (one that does not passes on what its own parent has). Without those that
    *  inherit through more than MAX_VIA, which a warning names. */
   brandsOver: (v: Variable) => Array<{ group: string; modes: readonly string[]; via: readonly string[] }>;
+  /** the brand modes that are a view of `v`'s collection in Figma: each belongs to one mode of it (see BrandMode). Not
+   *  those of a brand the export does not say this for, which brandsOver has. */
+  brandModesOf: (v: Variable) => readonly BrandMode[];
+  /** how many extended collections `group` has between it and a plain one, when brandModesOf has its modes (else 0): its own block comes after theirs */
+  depthOf: (group: string) => number;
   groupOf: (v: Variable) => string;
   scope: (group: string, mode: string) => ModeScope;
   /** the modes `v`'s collection can be switched to and back: its default, and the others (none: it has one mode) */
@@ -855,6 +863,10 @@ interface ModeScopePlan {
   defaultScopes: (group: string, mode: string) => ModeScope[];
   warnings: string[];
 }
+/** One mode of an extended collection as Figma has it: a view of the collection it extends in ONE of that collection's
+ *  modes (`parentModeId`; the export's `parentModes`), so picking it picks that mode too. `up`: the modes of the
+ *  extended collections it inherits through, nearest first; `rootMode`: the mode of the plain collection at the top. */
+interface BrandMode { group: string; mode: string; up: ReadonlyArray<{ group: string; mode: string }>; rootMode: string }
 // A brand's rules double with each brand it inherits a variable through (themeBlocks' placesOf). Past this many it gets
 // none, and a section in it keeps the value of the section around it.
 const MAX_VIA = 3;
@@ -958,9 +970,6 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
     const attrs = list.map((g) => `${attrOf.get(g) ?? "data-theme"}="${m}"`).join(" / ");
     warnings.push(`default mode '${m}' is also a mode of another collection: to go back to it inside a section in another mode, set ${attrs}, not data-theme="${m}"`);
   }
-  for (const [g, n] of overrideCount) {
-    warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection; inherited values keep following the parent collection's own blocks`);
-  }
   const scope = (g: string, m: string): ModeScope => {
     return { collection: nameOf(g), attribute: isShared(m) || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
   };
@@ -986,14 +995,68 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
     const [group = "", ...via] = [...chain].map((x) => groupIds.get(x) ?? "");
     return { group, modes: c.modes || [], via, root: up && up.extended !== true ? groupIds.get(up) : undefined };
   });
+  // Which mode of the collection it extends each brand mode belongs to, up to the plain collection: from parentModes.
+  // Null when the export does not say it for every mode on the way (an older export has no parentModes; a parent that
+  // was not read leaves a raw mode id there; a parent that cannot be told from another of its name): never a guess.
+  const viewsOf = new Map<VariableCollection, Map<string, BrandMode> | null>();
+  const viewOf = (c: VariableCollection): Map<string, BrandMode> | null => {
+    const known = viewsOf.get(c);
+    if (known !== undefined) return known;
+    viewsOf.set(c, null); // a brand that is its own ancestor ends here
+    const parent = parentOf(c), group = groupIds.get(c) ?? "", parentGroup = parent ? groupIds.get(parent) ?? "" : "";
+    const above = !parent ? null : parent.extended === true ? viewOf(parent) : undefined; // undefined: the plain collection
+    const view = new Map<string, BrandMode>();
+    for (const mode of c.modes || []) {
+      const to = c.parentModes && Object.hasOwn(c.parentModes, mode) ? c.parentModes[mode] : undefined;
+      if (!parent || above === null || to === undefined || !(parent.modes || []).includes(to)) return null;
+      const up = above?.get(to);
+      if (above !== undefined && !up) return null;
+      view.set(mode, up ? { group, mode, up: [{ group: parentGroup, mode: to }, ...up.up], rootMode: up.rootMode } : { group, mode, up: [], rootMode: to });
+    }
+    viewsOf.set(c, view);
+    return view;
+  };
+  const extendedOnes = collections.filter((c) => c.extended === true);
+  const resolved = new Set(extendedOnes.filter((c) => viewOf(c) !== null).map((c) => groupIds.get(c) ?? ""));
+  const brandModesByRoot = new Map<string, BrandMode[]>();
+  for (const [i, c] of extendedOnes.entries()) {
+    const root = lineages[i]?.root, view = viewOf(c);
+    if (root !== undefined && view) getOrInit(brandModesByRoot, root, () => []).push(...view.values());
+  }
+  const depthOf = (g: string): number => (resolved.has(g) ? lineages.find((l) => l.group === g)?.via.length ?? 0 : 0);
   const heirsOf = (v: Variable): typeof lineages => {
     const g = groupOf(v), views = new Set((v.extensions || []).filter((e) => brands.listed(e)).map((e) => groupOf(extensionRow(v, e))));
     const overriding = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension))));
-    return lineages.filter((l) => (l.root === undefined ? views.has(l.group) : l.root === g)).map((l) => {
+    return lineages.filter((l) => !resolved.has(l.group) && (l.root === undefined ? views.has(l.group) : l.root === g)).map((l) => {
       const nearest = l.via.findIndex((b) => overriding.has(b));
       return { ...l, via: nearest < 0 ? [] : l.via.slice(nearest) };
     });
   };
+  // What a brand's attribute does, one line per brand. With the export's parentModes a mode of it is all of the parent mode
+  // it belongs to in Figma, so the attribute alone says the section's colours; without them its inherited values follow
+  // the parent collection's blocks around the section, as they always did, and that is said when it can show.
+  const manyModes = (c: VariableCollection | undefined): boolean => (c?.modes || []).length > 1;
+  const brandLine = (c: VariableCollection | undefined, g: string, n: number): string | null => {
+    const named = `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection`;
+    const view = c?.extended === true ? viewOf(c) : null;
+    if (c && view) {
+      const root = lineages.find((l) => l.group === g)?.root, rootColl = root === undefined ? undefined : collOfGroup.get(root);
+      if (!n && !manyModes(rootColl)) return null; // nothing of it is in the files
+      const belongs = [...view.values()].map((b) => `${b.mode}: ${b.rootMode}`).join(", ");
+      return `${named}; each mode of it also has the values of the mode of '${rootColl?.name ?? c.parent ?? "its parent"}' it belongs to in Figma (${belongs}), whatever theme is set around the section, so the section needs no other attribute`;
+    }
+    if (!n) return null;
+    // Its chain as far as the export has it: when a collection on it has several modes (or is not there), which one a brand mode belongs to shows.
+    const chain: VariableCollection[] = [];
+    for (let up = c?.extended === true ? parentOf(c) : undefined; up && !chain.includes(up); up = up.extended === true ? parentOf(up) : undefined) chain.push(up);
+    const shows = c?.extended === true && (!chain.length || chain.at(-1)?.extended === true || chain.some(manyModes));
+    return `${named}; inherited values keep following the parent collection's own blocks` + (shows
+      ? `: this export does not say which mode of the parent each of its modes belongs to (parentModes), so a section in one of them shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute beside it`
+      : "");
+  };
+  // Those with overrides in the order they are first used, as before; then the ones that only pick their parent mode.
+  for (const [g, n] of overrideCount) { const w = brandLine(collOfGroup.get(g), g, n); if (w !== null) warnings.push(w); }
+  for (const c of extendedOnes) { const g = groupIds.get(c) ?? "", w = overrideCount.has(g) ? null : brandLine(c, g, 0); if (w !== null) warnings.push(w); }
   const brandsOver: ModeScopePlan["brandsOver"] = (v) => heirsOf(v).filter((l) => l.via.length <= MAX_VIA);
   const tooDeep = new Map<string, number>(); // such a brand -> how many variables it has no rule for
   for (const v of vars) {
@@ -1004,7 +1067,7 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
   for (const [g, n] of tooDeep) {
     warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' ([${attrOf.get(g) ?? "data-theme"}]) inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
   }
-  return { groupOf, overridesOf, brandsOver, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
+  return { groupOf, overridesOf, brandsOver, brandModesOf: (v) => brandModesByRoot.get(groupOf(v)) ?? [], depthOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
 
 // --- the mode blocks of tokens.css and theme.css -------------------------------------------------
@@ -1019,6 +1082,16 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
 // it extends have there, whatever brand section is around it. `:where([…="<brand mode>"]) { --x: … }` says it, under the
 // same @scope when those collections have several values (which one holds is theirs to say). It lists every mode of the
 // brands, so that all variables share it: `:where` weighs nothing, and a mode's own line wins on the same element.
+// That is for a brand whose export does not say which mode of its parent each of its modes belongs to. When it does
+// (planModeScopes' brandModesOf), a brand mode is what it is in Figma: ALL of that parent mode, with its overrides on top,
+// whatever theme is set around the section (#501). Before, such a section had its overrides over the values of the theme
+// around it, a mix Figma cannot show. So an element in a brand mode sets every variable that has more than one value:
+//   · `:is([…="<brand mode>"], …) { --x: … }`, one block per mode of the plain collection, holds that mode's values for
+//     the brand modes that belong to it. After the modes' own blocks, so a brand mode wins over a theme on one element.
+//   · a brand's own block also lists, in `:is(…)`, the modes of the brands that extend it and belong to that mode. A
+//     brand's blocks come after those of the brand it extends.
+// `:is()` weighs what its selectors weigh, so the order of the blocks alone decides; and it marks a selector that repeats
+// values, which `seedTokens` therefore does not read as a mode's own (bridge/src/css-tokens.ts).
 // And a section can go back to a mode inside another one, so a variable that differs in SOME mode has a line in each,
 // the default's under `:root, […="<default>"]` (what :root says already; first, so every other mode still wins).
 /** One value of a declaration: its CSS, and the properties it reads. */
@@ -1034,13 +1107,18 @@ interface ThemeBlocks {
   root: () => string[];
   render: (selector?: EmitOpts["selector"]) => string;
 }
+/** Above the blocks of the parent modes' values for the brand modes that belong to them. */
+const HEIR_NOTE = "/* A brand mode has the values of the parent mode it belongs to in Figma, whatever theme is set around it. */";
 /** A mode's selector, and where its block stands in the cascade. */
 interface Sel { css: string; rank: number; group: string | null }
 const ROOT: Sel = { css: ":root", rank: -1, group: null };
 function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
-  type Block = { group: string; mode: string; kind: "default" | "mode" | "brand"; lines: string[] };
-  // Three layers, in cascade order (the selectors are equally specific): defaults, modes, then brand overrides.
-  const layers = { default: new Map<string, Block>(), mode: new Map<string, Block>(), brand: new Map<string, Block>() };
+  type Block = { group: string; mode: string; kind: "default" | "mode" | "heir" | "brand"; lines: string[] };
+  // Four layers, in cascade order (the selectors are equally specific): defaults, modes, the modes again for the brand
+  // modes that belong to them (`heir`), then brand overrides.
+  const layers = { default: new Map<string, Block>(), mode: new Map<string, Block>(), heir: new Map<string, Block>(), brand: new Map<string, Block>() };
+  /** every brand mode that belongs to a mode of its parent, by key; and, per block, the brand modes that have its lines too */
+  const views = new Map<string, BrandMode>(), heirs = new Map<string, Set<string>>();
   type Decl = { base: DeclValue; states: DeclState[]; brands: DeclBrand[] };
   const decls = new Map<string, Decl>();
   /** every brand mode a declaration has no override in -> its collection and name */
@@ -1069,6 +1147,25 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
     }
     for (const { extension, mode, value: raw } of scopes.overridesOf(v)) add("brand", scopes.groupOf(extensionRow(v, extension)), mode, value(raw));
     const own = new Set(states.filter((s) => s.brand).map((s) => s.key));
+    // A brand mode that belongs to a mode of this collection has that mode's value, or the override of the nearest brand
+    // it inherits through: a state of this declaration like any other, whose line is the one of the block it is taken from.
+    if (modes.some(differs) || own.size) {
+      const at = (m: string): DeclValue => { const raw = values[m]; return raw !== undefined && m !== def && differs(m) ? value(raw) : baseValueOf; };
+      const overridden = new Map(states.filter((s) => s.brand).map((s) => [s.key, s.value]));
+      const rootModes = new Set<string>();
+      for (const b of scopes.brandModesOf(v)) {
+        const key = b.group + "\u0000" + b.mode;
+        views.set(key, b);
+        rootModes.add(b.rootMode);
+        const heirKey = group + "\u0000" + b.rootMode;
+        getOrInit(heirs, "heir\u0000" + heirKey, () => new Set()).add(key);
+        if (own.has(key)) continue;
+        const from = b.up.map((u) => u.group + "\u0000" + u.mode).find((k) => overridden.has(k));
+        if (from !== undefined) getOrInit(heirs, "brand\u0000" + from, () => new Set()).add(key);
+        states.push({ key, group: b.group, brand: true, value: (from !== undefined ? overridden.get(from) : undefined) ?? at(b.rootMode) });
+      }
+      for (const m of rootModes) getOrInit(layers.heir, group + "\u0000" + m, (): Block => ({ group, mode: m, kind: "heir", lines: [] })).lines.push(line(prop, at(m)));
+    }
     const brands = !own.size ? [] : scopes.brandsOver(v).map(({ group: g, modes: names, via }): DeclBrand => {
       const all = names.map((mode) => { const key = g + "\u0000" + mode; inheriting.set(key, { group: g, mode }); return key; });
       return { group: g, via, all, keys: all.filter((k) => !own.has(k)) };
@@ -1093,15 +1190,26 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
   const render = (selector: EmitOpts["selector"]): string => {
     for (const add of repeats.splice(0)) add();
     const text = (mode: string, sc: ModeScope): string => (selector ? selector(mode, sc) : `[${sc.attribute}="${cssAttrEscape(mode)}"]`);
-    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.brand.values()];
+    // A brand's blocks after those of the brand it extends (the sort keeps the order they were first used in otherwise).
+    const brandBlocks = [...layers.brand.values()].map((b) => ({ b, depth: scopes.depthOf(b.group) })).sort((x, y) => x.depth - y.depth).map((x) => x.b);
+    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.heir.values(), ...brandBlocks];
     const selectors = new Map<string, Sel>();
+    const viewSel = (key: string): string => { const b = views.get(key); return b ? text(b.mode, scopes.scope(b.group, b.mode)) : ""; };
     let out = blocks.length ? "\n" + CSS_MODES_NOTE + "\n" : "";
     blocks.forEach((b, rank) => {
+      const key = b.group + "\u0000" + b.mode;
+      // The brand modes that have these lines too, in `:is()`: it weighs the same, and seedTokens reads no mode in it.
+      const also = [...(heirs.get((b.kind === "heir" ? "heir" : "brand") + "\u0000" + key) ?? [])].map(viewSel);
+      const more = b.kind !== "heir" && b.kind !== "brand" || !also.length ? "" : `:is(${also.join(", ")})`;
+      if (b.kind === "heir") { out += `${rank ? "\n" : ""}${blocks[rank - 1]?.kind === "heir" ? "" : HEIR_NOTE + "\n"}${more} {\n${b.lines.join("\n")}\n}\n`; return; }
       const list = b.kind === "default" ? scopes.defaultScopes(b.group, b.mode) : [scopes.scope(b.group, b.mode)];
       const css = list.map((sc) => text(b.mode, sc)).join(", ");
-      selectors.set(b.group + "\u0000" + b.mode, { css, rank, group: b.group });
-      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css} {\n${b.lines.join("\n")}\n}\n`;
+      selectors.set(key, { css, rank, group: b.group });
+      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css}${more && ", " + more} {\n${b.lines.join("\n")}\n}\n`;
     });
+    for (const [key, b] of views) {
+      if (!selectors.has(key)) selectors.set(key, { css: viewSel(key), rank: selectors.size + blocks.length, group: b.group });
+    }
     for (const [key, { group, mode }] of inheriting) {
       if (!selectors.has(key)) selectors.set(key, { css: text(mode, scopes.scope(group, mode)), rank: selectors.size, group });
     }

@@ -1736,7 +1736,8 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   (alone, or on `:root` or `html`), `.dark` or `.light`, a class on `:root` or `html` (`html.sepia`), and
   `@media (prefers-color-scheme: dark) { :root { … } }`; all of them are one set of modes, the theme's, and the same
   mode name from two of them is one mode. In a file `tokens` wrote, a base value it says again for a section in
-  another mode is no change. Another `data-` attribute (`[data-density="compact"]`) is a set of modes of
+  another mode is no change, and neither are the values of a parent mode it says again for the brand modes that belong
+  to it: those are written in `:is(…)`, which names no mode, so a brand's collection holds its overrides alone. Another `data-` attribute (`[data-density="compact"]`) is a set of modes of
   its own. The tokens no theme selector sets go into `collection` (one mode); the ones a set of modes changes go into
   a collection of their own whose first mode is the base, `Default` (or the mode a selector list names with `:root`:
   `:root, [data-theme="light"]` makes it `light`; a file mode named `Default` otherwise is refused, as it would take the base's place), and a mode that does not set a token takes its base value, as the
@@ -1762,7 +1763,8 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   (`MAX_SEED_COLLECTIONS`: one `createVariables` op each, and a batch takes 50 ops) and names at most 200 files
   (`MAX_SEED_FILES`); a seed reads at most 20,000 tokens (`MAX_SEED_TOKENS`: a `tokens.dtcg.json`'s or a CSS file's custom properties, or a resolver's
   across its sets and every context; every token counts, one that is not seeded too, and the read stops once it is
-  past the limit; a CSS file's custom properties are counted once the whole file is parsed, which a 2 MB file bounds).
+  past the limit; a CSS file's custom properties are counted once the whole file is parsed, which a 2 MB file bounds;
+  what a file `tokens` wrote says again under `@scope`, `:where(…)` or `:is(…)` is not counted).
   A resolver's or a CSS file's build reads at most 1,500,000 values (`MAX_SEED_WORK`: a value per mode
   of each name a collection seeds; for a CSS file, checked once the file is parsed, and also counting each declaration
   once per theme selector of its rule). A CSS file gives one set of modes at most 40 modes, its default counted

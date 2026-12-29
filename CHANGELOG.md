@@ -117,12 +117,32 @@ list of merged PRs.
   collection is in there. When the parent has modes too, this needs a browser with `@scope`, and an older one shows the
   value as before. A brand that inherits a variable through more than three other brands stays as it was, with a
   warning. Files without brand modes do not change. Run `tokens` again to get the fix. `seedTokens` reads the new files
-  back as before, but a large set with brands of brands can now pass its limit of 20,000 declarations.
+  back as before, but a large set with brands of brands can now pass its limit of 20,000 declarations. This is how an
+  export without `parentModes` is written; with them a brand section follows Figma, in the entry on brand sections below.
 - `seedTokens` still reads those files back, but the base mode has its own name (`Light`), not `Default`. If you seeded
   an earlier `tokens.css` into a file, rename that collection's `Default` mode before you seed the new one. A token
   that one brand sets to its base value and another changes goes into the table of the one that changes it. The files
   are longer, so a very large one with many brands can pass the 20,000 declarations a seed reads. CSS you wrote
   yourself is read as before.
+- **Some pages change colour.** In `tokens.css` and `theme.css`, a section that sets only a brand's attribute
+  (`data-theme-<brand>="<mode>"`) now shows what Figma shows for that brand mode: the values of the parent mode it
+  belongs to, with the brand's overrides on top. Before, it showed the brand's overrides over the values of the theme
+  set around it, a mix Figma cannot show, so a brand section whose mode belongs to Light, on a page in Dark, had Dark
+  values for everything the brand does not override. That section is now light. A `data-theme` on the same element no
+  longer decides either: the brand mode's own parent mode wins. Pages that set both attributes to matching modes, and
+  files without brands, do not change. Run `tokens` again to get this: `--check` compares the catalog only, so it
+  calls the earlier files current.
+  - This needs no `@scope` any more, so it also holds in browsers without it, and a brand may inherit through any
+    number of other brands. The files say each parent mode's values once more, for the brand modes that belong to it.
+  - To change theme inside a brand's section, set the brand's mode that belongs to that theme. A `data-theme` there
+    still gives the parent collection's own values for what differs by theme, as before.
+  - It works from the export's `parentModes`. For an export without them (an older plugin's, or a parent collection
+    that was not read) nothing is guessed: the files are as before, and `tokens` says to pull again.
+  - `seedTokens` reads these files back into the same tables as before: a brand's collection holds its overrides, not
+    the values it inherits. What such a file says again for a section in another mode no longer counts toward the
+    20,000 declarations a seed reads.
+  - `tokens.resolver.json` is not changed: there a brand's context still holds its overrides alone, so pick the
+    parent collection's context beside it. The native files already had each brand mode's full values.
 - `drift-lint` and `map-validate` refuse an extra argument by name, and check nothing. They ignored it before, so a
   screen given without `--screen`, or a second file after one `--catalog`, was left out without a word. `drift-lint`
   exits 2 and `map-validate` exits 1, as for their other usage mistakes. Repeat `--screen` or `--catalog` for each file.

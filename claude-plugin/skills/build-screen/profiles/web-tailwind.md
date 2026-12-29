@@ -65,6 +65,12 @@ and are written there in plain CSS. This file gives the Tailwind form and what i
   share a mode name (two "Dark"s) the generated file scopes each as `data-theme-<collection>="<mode>"` and
   `tokens.js` warns which attributes to set — set the ones the screen's `resolvedModes`/`variableModes` name.
   They work on any element, not only `<html>`: aliases follow the section, and the default mode's name goes back to it.
+- A brand (an extended collection in `resolvedModes`/`variableModes`) is `data-theme-<brand>="<mode>"`. That attribute
+  alone gives the section what Figma shows: each brand mode belongs to one mode of the collection it extends, so it
+  brings that mode's values with the brand's overrides on top, whatever `data-theme` is around it. Set no `data-theme`
+  beside it, and to change theme inside a brand's section set the brand's mode that belongs to that theme. If
+  `tokens.js` warns that the export does not say which parent mode a brand's modes belong to, pull again; until then
+  set the parent's `data-theme` on the same element.
 - **`dark:` is `prefers-color-scheme`-only by default** — a `className="dark"` wrapper does nothing unless
   the project has opted into a selector-driven dark variant. In v4 that's one line of CSS:
   `@custom-variant dark (&:where(.dark, .dark *));` (or `(&:where([data-theme=dark], [data-theme=dark] *))`).

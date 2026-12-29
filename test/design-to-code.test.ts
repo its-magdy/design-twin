@@ -2348,9 +2348,14 @@ await (async () => {
   const brandCss = toCSS(brandDs);
   check("[extended] CSS: overrides in a block scoped to the collection, alias as var(), length with its unit",
     /\[data-theme-brand="Sunny"\] \{\n  --surface: var\(--brand-red\);\n  --gap: 12px;\n\}/.test(brandCss));
-  check("[extended] CSS: a mode with no override has no block of its own, and is said once with the value it inherits, for a section inside the other mode (#455)",
-    !/^\[data-theme-brand="Night"\]/m.test(brandCss) && brandCss.includes(':where([data-theme-brand="Sunny"], [data-theme-brand="Night"]) {\n  --gap: 8px;\n}')
-    && brandCss.includes('@scope ([data-theme="Dark"]) to ([data-theme="Light"]) {\n  :where([data-theme-brand="Sunny"], [data-theme-brand="Night"]) {\n    --surface: #000000;\n  }\n}'));
+  check("[extended] CSS: a mode with no override has no block of its own; each brand mode has the values of the parent mode it belongs to (#501), with no @scope",
+    !/^\[data-theme-brand="Night"\]/m.test(brandCss) && brandCss.includes('\n:is([data-theme-brand="Sunny"]) {\n  --surface: #ffffff;\n  --gap: 8px;\n}\n')
+    && brandCss.includes('\n:is([data-theme-brand="Night"]) {\n  --surface: #000000;\n  --gap: 8px;\n}\n') && !brandCss.includes("@scope") && !brandCss.includes(":where(")
+    && brandCss.indexOf(':is([data-theme-brand="Night"])') < brandCss.indexOf('\n[data-theme-brand="Sunny"] {'));
+  const noParentModes = toCSS(tokens({ ...brandDs, collections: (brandDs.collections ?? []).map((c) => { const { parentModes: _said, ...rest } = c; return rest; }) }));
+  check("[extended] CSS: an export without parentModes keeps the inherited values on the parent's own blocks, as before (#455)",
+    noParentModes.includes(':where([data-theme-brand="Sunny"], [data-theme-brand="Night"]) {\n  --gap: 8px;\n}') && !noParentModes.includes(":is(")
+    && noParentModes.includes('@scope ([data-theme="Dark"]) to ([data-theme="Light"]) {\n  :where([data-theme-brand="Sunny"], [data-theme-brand="Night"]) {\n    --surface: #000000;\n  }\n}'));
   check("[extended] CSS: the parent keeps its plain selector", /\[data-theme="Dark"\]/.test(brandCss));
   check("[extended] CSS: the override layer comes after every base block", brandCss.indexOf('data-theme-brand="Sunny"') > brandCss.indexOf('[data-theme="Dark"]'));
   const brandTw = toTailwind(brandDs).text;

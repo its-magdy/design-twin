@@ -3074,9 +3074,6 @@ function planModeScopes(designSystem) {
     const attrs = list.map((g) => `${attrOf.get(g) ?? "data-theme"}="${m}"`).join(" / ");
     warnings.push(`default mode '${m}' is also a mode of another collection: to go back to it inside a section in another mode, set ${attrs}, not data-theme="${m}"`);
   }
-  for (const [g, n] of overrideCount) {
-    warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection; inherited values keep following the parent collection's own blocks`);
-  }
   const scope = (g, m) => {
     return { collection: nameOf(g), attribute: isShared(m) || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
   };
@@ -3100,14 +3097,64 @@ function planModeScopes(designSystem) {
     const [group = "", ...via] = [...chain].map((x) => groupIds.get(x) ?? "");
     return { group, modes: c.modes || [], via, root: up && up.extended !== true ? groupIds.get(up) : void 0 };
   });
+  const viewsOf = /* @__PURE__ */ new Map();
+  const viewOf = (c) => {
+    const known = viewsOf.get(c);
+    if (known !== void 0) return known;
+    viewsOf.set(c, null);
+    const parent = parentOf(c), group = groupIds.get(c) ?? "", parentGroup = parent ? groupIds.get(parent) ?? "" : "";
+    const above = !parent ? null : parent.extended === true ? viewOf(parent) : void 0;
+    const view = /* @__PURE__ */ new Map();
+    for (const mode of c.modes || []) {
+      const to = c.parentModes && Object.hasOwn(c.parentModes, mode) ? c.parentModes[mode] : void 0;
+      if (!parent || above === null || to === void 0 || !(parent.modes || []).includes(to)) return null;
+      const up = above?.get(to);
+      if (above !== void 0 && !up) return null;
+      view.set(mode, up ? { group, mode, up: [{ group: parentGroup, mode: to }, ...up.up], rootMode: up.rootMode } : { group, mode, up: [], rootMode: to });
+    }
+    viewsOf.set(c, view);
+    return view;
+  };
+  const extendedOnes = collections.filter((c) => c.extended === true);
+  const resolved = new Set(extendedOnes.filter((c) => viewOf(c) !== null).map((c) => groupIds.get(c) ?? ""));
+  const brandModesByRoot = /* @__PURE__ */ new Map();
+  for (const [i, c] of extendedOnes.entries()) {
+    const root = lineages[i]?.root, view = viewOf(c);
+    if (root !== void 0 && view) getOrInit(brandModesByRoot, root, () => []).push(...view.values());
+  }
+  const depthOf = (g) => resolved.has(g) ? lineages.find((l) => l.group === g)?.via.length ?? 0 : 0;
   const heirsOf = (v) => {
     const g = groupOf(v), views = new Set((v.extensions || []).filter((e) => brands.listed(e)).map((e) => groupOf(extensionRow(v, e))));
     const overriding = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension))));
-    return lineages.filter((l) => l.root === void 0 ? views.has(l.group) : l.root === g).map((l) => {
+    return lineages.filter((l) => !resolved.has(l.group) && (l.root === void 0 ? views.has(l.group) : l.root === g)).map((l) => {
       const nearest = l.via.findIndex((b) => overriding.has(b));
       return { ...l, via: nearest < 0 ? [] : l.via.slice(nearest) };
     });
   };
+  const manyModes = (c) => (c?.modes || []).length > 1;
+  const brandLine = (c, g, n) => {
+    const named = `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection`;
+    const view = c?.extended === true ? viewOf(c) : null;
+    if (c && view) {
+      const root = lineages.find((l) => l.group === g)?.root, rootColl = root === void 0 ? void 0 : collOfGroup.get(root);
+      if (!n && !manyModes(rootColl)) return null;
+      const belongs = [...view.values()].map((b) => `${b.mode}: ${b.rootMode}`).join(", ");
+      return `${named}; each mode of it also has the values of the mode of '${rootColl?.name ?? c.parent ?? "its parent"}' it belongs to in Figma (${belongs}), whatever theme is set around the section, so the section needs no other attribute`;
+    }
+    if (!n) return null;
+    const chain = [];
+    for (let up = c?.extended === true ? parentOf(c) : void 0; up && !chain.includes(up); up = up.extended === true ? parentOf(up) : void 0) chain.push(up);
+    const shows = c?.extended === true && (!chain.length || chain.at(-1)?.extended === true || chain.some(manyModes));
+    return `${named}; inherited values keep following the parent collection's own blocks` + (shows ? `: this export does not say which mode of the parent each of its modes belongs to (parentModes), so a section in one of them shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute beside it` : "");
+  };
+  for (const [g, n] of overrideCount) {
+    const w = brandLine(collOfGroup.get(g), g, n);
+    if (w !== null) warnings.push(w);
+  }
+  for (const c of extendedOnes) {
+    const g = groupIds.get(c) ?? "", w = overrideCount.has(g) ? null : brandLine(c, g, 0);
+    if (w !== null) warnings.push(w);
+  }
   const brandsOver = (v) => heirsOf(v).filter((l) => l.via.length <= MAX_VIA);
   const tooDeep = /* @__PURE__ */ new Map();
   for (const v of vars) {
@@ -3118,11 +3165,13 @@ function planModeScopes(designSystem) {
   for (const [g, n] of tooDeep) {
     warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' ([${attrOf.get(g) ?? "data-theme"}]) inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
   }
-  return { groupOf, overridesOf, brandsOver, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
+  return { groupOf, overridesOf, brandsOver, brandModesOf: (v) => brandModesByRoot.get(groupOf(v)) ?? [], depthOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
+var HEIR_NOTE = "/* A brand mode has the values of the parent mode it belongs to in Figma, whatever theme is set around it. */";
 var ROOT = { css: ":root", rank: -1, group: null };
 function themeBlocks(scopes) {
-  const layers = { default: /* @__PURE__ */ new Map(), mode: /* @__PURE__ */ new Map(), brand: /* @__PURE__ */ new Map() };
+  const layers = { default: /* @__PURE__ */ new Map(), mode: /* @__PURE__ */ new Map(), heir: /* @__PURE__ */ new Map(), brand: /* @__PURE__ */ new Map() };
+  const views = /* @__PURE__ */ new Map(), heirs = /* @__PURE__ */ new Map();
   const decls = /* @__PURE__ */ new Map();
   const inheriting = /* @__PURE__ */ new Map();
   const repeats = [];
@@ -3148,6 +3197,26 @@ function themeBlocks(scopes) {
     }
     for (const { extension, mode, value: raw } of scopes.overridesOf(v)) add("brand", scopes.groupOf(extensionRow(v, extension)), mode, value(raw));
     const own = new Set(states.filter((s) => s.brand).map((s) => s.key));
+    if (modes.some(differs) || own.size) {
+      const at = (m) => {
+        const raw = values[m];
+        return raw !== void 0 && m !== def && differs(m) ? value(raw) : baseValueOf;
+      };
+      const overridden = new Map(states.filter((s) => s.brand).map((s) => [s.key, s.value]));
+      const rootModes = /* @__PURE__ */ new Set();
+      for (const b of scopes.brandModesOf(v)) {
+        const key = b.group + "\0" + b.mode;
+        views.set(key, b);
+        rootModes.add(b.rootMode);
+        const heirKey = group + "\0" + b.rootMode;
+        getOrInit(heirs, "heir\0" + heirKey, () => /* @__PURE__ */ new Set()).add(key);
+        if (own.has(key)) continue;
+        const from = b.up.map((u) => u.group + "\0" + u.mode).find((k) => overridden.has(k));
+        if (from !== void 0) getOrInit(heirs, "brand\0" + from, () => /* @__PURE__ */ new Set()).add(key);
+        states.push({ key, group: b.group, brand: true, value: (from !== void 0 ? overridden.get(from) : void 0) ?? at(b.rootMode) });
+      }
+      for (const m of rootModes) getOrInit(layers.heir, group + "\0" + m, () => ({ group, mode: m, kind: "heir", lines: [] })).lines.push(line(prop, at(m)));
+    }
     const brands = !own.size ? [] : scopes.brandsOver(v).map(({ group: g, modes: names, via }) => {
       const all = names.map((mode) => {
         const key = g + "\0" + mode;
@@ -3176,18 +3245,36 @@ function themeBlocks(scopes) {
   const render = (selector) => {
     for (const add of repeats.splice(0)) add();
     const text = (mode, sc) => selector ? selector(mode, sc) : `[${sc.attribute}="${cssAttrEscape(mode)}"]`;
-    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.brand.values()];
+    const brandBlocks = [...layers.brand.values()].map((b) => ({ b, depth: scopes.depthOf(b.group) })).sort((x, y) => x.depth - y.depth).map((x) => x.b);
+    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.heir.values(), ...brandBlocks];
     const selectors = /* @__PURE__ */ new Map();
+    const viewSel = (key) => {
+      const b = views.get(key);
+      return b ? text(b.mode, scopes.scope(b.group, b.mode)) : "";
+    };
     let out = blocks.length ? "\n" + CSS_MODES_NOTE + "\n" : "";
     blocks.forEach((b, rank) => {
+      const key = b.group + "\0" + b.mode;
+      const also = [...heirs.get((b.kind === "heir" ? "heir" : "brand") + "\0" + key) ?? []].map(viewSel);
+      const more = b.kind !== "heir" && b.kind !== "brand" || !also.length ? "" : `:is(${also.join(", ")})`;
+      if (b.kind === "heir") {
+        out += `${rank ? "\n" : ""}${blocks[rank - 1]?.kind === "heir" ? "" : HEIR_NOTE + "\n"}${more} {
+${b.lines.join("\n")}
+}
+`;
+        return;
+      }
       const list = b.kind === "default" ? scopes.defaultScopes(b.group, b.mode) : [scopes.scope(b.group, b.mode)];
       const css = list.map((sc) => text(b.mode, sc)).join(", ");
-      selectors.set(b.group + "\0" + b.mode, { css, rank, group: b.group });
-      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css} {
+      selectors.set(key, { css, rank, group: b.group });
+      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css}${more && ", " + more} {
 ${b.lines.join("\n")}
 }
 `;
     });
+    for (const [key, b] of views) {
+      if (!selectors.has(key)) selectors.set(key, { css: viewSel(key), rank: selectors.size + blocks.length, group: b.group });
+    }
     for (const [key, { group, mode }] of inheriting) {
       if (!selectors.has(key)) selectors.set(key, { css: text(mode, scopes.scope(group, mode)), rank: selectors.size, group });
     }
@@ -3216,15 +3303,15 @@ ${b.lines.join("\n")}
     };
     const placesOf = (d, value, via) => {
       const states = via ? seenBy(d, via) : d.states, isBase = value.css === d.base.css;
-      const heirs = heirsOf(d, via ? d.brands.filter((b) => via.includes(b.group)) : d.brands);
-      const fixed = heirs.filter((h) => h.fixed).map((h) => h.sel), following = heirs.filter((h) => !h.fixed);
+      const heirs2 = heirsOf(d, via ? d.brands.filter((b) => via.includes(b.group)) : d.brands);
+      const fixed = heirs2.filter((h) => h.fixed).map((h) => h.sel), following = heirs2.filter((h) => !h.fixed);
       const from = [...isBase ? [ROOT, ...fixed] : [], ...pickSel(states.filter((s) => s.value.css === value.css).map((s) => s.key))];
       const to = [...isBase ? [] : fixed, ...following.map((h) => h.sel), ...pickSel(states.filter((s) => s.value.css !== value.css).map((s) => s.key))];
       const picks = pickSel(states.map((s) => s.key));
       return [
         ...from.length ? [[scopeOf(from, to)]] : [],
         ...following.flatMap((h) => {
-          const inside = scopeOf([h.sel], [...heirs.filter((o) => o !== h).map((o) => o.sel), ...picks]);
+          const inside = scopeOf([h.sel], [...heirs2.filter((o) => o !== h).map((o) => o.sel), ...picks]);
           return placesOf(d, value, h.via).map((outer) => [...outer, inside]);
         })
       ];

@@ -411,6 +411,32 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   })));
   check(`toCSS back: the values brand modes inherit add no mode, and nothing is said of them (${JSON.stringify(res(branded).partly)})`,
     same(rowOf(branded, "edge"), ["edge", "color", "#111111", "#ff0000"]) && same(tables(branded).find((t) => t.collection === "Tokens (theme-trim)")?.modes, ["Default", "Sunny"]) && !partOf(branded, "edge") && !/not read/.test(partOf(branded, "bg")));
+  // Nor are the parent mode's values a brand mode has when the export says which parent mode it belongs to (#501): they
+  // are written in `:is(…)`, which names no mode, so a brand's table holds its overrides alone and the theme's is whole.
+  const ownedDoc = (n: number) => tokens({
+    collections: [{ name: "Theme", key: "kt", modes: ["Light", "Dark"], default: "Light" }, { name: "Component", modes: ["M"], default: "M" },
+      { name: "Brand", key: "kb", modes: ["Sunny", "Night"], default: "Sunny", extended: true, parent: "Theme", parentKey: "kt", parentModes: { Sunny: "Dark", Night: "Light" } },
+      { name: "Kid", key: "kk", modes: ["Deep", "Pale"], default: "Deep", extended: true, parent: "Brand", parentKey: "kb", parentModes: { Deep: "Sunny", Pale: "Night" } }],
+    variables: [
+      { name: "bg", type: "COLOR" as const, collection: "Theme", values: { Light: "#ffffff", Dark: "#000000" },
+        extensions: [{ collection: "Brand", values: { Sunny: "#ff0000", Night: "#ffffff" }, overrides: ["Sunny"] }, { collection: "Kid", values: { Deep: "#ff0000", Pale: "#0000ff" }, overrides: ["Pale"] }] },
+      { name: "mark", type: "COLOR" as const, collection: "Theme", values: { Light: "#555555", Dark: "#555555" }, extensions: [{ collection: "Brand", values: { Sunny: "#555555", Night: "#00ff00" }, overrides: ["Night"] }] },
+      { name: "card", type: "COLOR" as const, collection: "Component", values: { M: { aliasOf: "bg" } } },
+      ...Array.from({ length: n }, (_v, i) => ({ name: "ink" + i, type: "COLOR" as const, collection: "Theme", values: { Light: "#111111", Dark: "#eeeeee" } })),
+    ],
+  });
+  const ownedCss = toCSS(ownedDoc(1)), owned = css(ownedCss);
+  check(`toCSS back: the values a brand mode has from its parent mode are no mode of the brand's (${JSON.stringify(tables(owned).map((t) => [t.collection, t.modes ?? null, t.variables.length]))})`,
+    ownedCss.includes(':is([data-theme-brand="Sunny"], [data-theme-kid="Deep"]) {') && ownedCss.includes('[data-theme-brand="Sunny"], :is([data-theme-kid="Deep"]) {') && clean(owned)
+    && same(tables(owned).map((t) => [t.collection, t.modes ?? null]), [["Tokens (theme)", ["Light", "Dark"]], ["Tokens (theme-brand)", ["Default", "Sunny", "Night"]], ["Tokens", null]])
+    && same(rowOf(owned, "bg"), ["bg", "color", "#ffffff", "#000000"]) && same(rowOf(owned, "ink0"), ["ink0", "color", "#111111", "#eeeeee"]) && same(rowOf(owned, "mark"), ["mark", "color", "#555555", "#555555", "#00ff00"])
+    && same(rowOf(owned, "card"), ["card", "color", { aliasOf: "bg" }]) && !partOf(owned, "ink0") && !partOf(owned, "card") && !partOf(owned, "mark") && !/not read|:is\(/.test(partOf(owned, "bg")) && res(owned).unmapped.length === 0);
+  const olderCss = toCSS(tokens({ ...ownedDoc(1), collections: (ownedDoc(1).collections ?? []).map((c) => { const { parentModes: _said, ...rest } = c; return rest; }) }));
+  check("…and it seeds the same tables as the file of an export without parentModes", same(res(css(olderCss)).ops, res(owned).ops));
+  // Those repeats are no tokens, so they do not count against the tokens a seed reads.
+  const perToken = 3, wide = Math.floor(MAX_SEED_TOKENS / perToken) - 20, wideCss = toCSS(ownedDoc(wide));
+  const lines = wideCss.split("\n").filter((l) => /^ +--/.test(l)).length;
+  check(`a large file's repeats for brand modes do not count as tokens (${lines} declarations)`, lines > MAX_SEED_TOKENS && !/holds more than/.test(errOf(css(wideCss))));
   // A file someone wrote is read as it stands.
   const hand = ':root { --a: #fff; --b: var(--a) } :root, [data-theme="light"], [data-theme="brand"] { --c: #eee } [data-theme="dark"] { --a: #000; --b: var(--a) } @scope (.card) { .x { --b: var(--a) } }';
   check("a hand-written alias a theme repeats keeps its modes, a second default name is a mode, and @scope is said",
