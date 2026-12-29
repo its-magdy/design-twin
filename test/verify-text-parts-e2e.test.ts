@@ -237,15 +237,26 @@ const WRAPS = { parts: [{ t: "two men two men two men two men" }], room: 200, mo
 CASES.wrapCut = { ...WRAPS, family: "Moss Mono", css: "width:200px;font-family:'Moss Mono',Moss", byEye: [["two men two men two men two men"]] };
 CASES.wrapFace = { ...WRAPS, family: "Moss Medium", css: "width:200px;font-family:'Moss Medium',Moss", right: ["two men two men two men two men"] };
 // …and macOS draws SF Pro with its own cut of it, which is no fault of the page, also beside a piece in a web font; any other font in its place is.
-// (macOS only: no other machine has that cut, and there the page of the first two would be a wrong one.)
-const MAC = process.platform === "darwin", SYSTEM = "font-family:'SF Pro Text',system-ui", NOT_SYSTEM = "font-family:'SF Pro Text',serif";
+// (macOS only: no other machine has that cut, and there the page of the first two would be a wrong one. On Linux and Windows the rule itself is tested, with
+// the fonts and glyph counts Chromium gives on macOS: test/verify-probe.test.ts, "[font] the system's own cut …".)
+const MAC = process.platform === "darwin", SYSTEM = "font-family:'SF Pro Text',system-ui", NOT_SYSTEM = "font-family:'SF Pro Text',serif", WEB_FIRST = "font-family:'SF Pro Text',Moss,system-ui";
 if (MAC) Object.assign(CASES, {
   systemFirst: { parts: [{ t: "one ", family: "SF Pro Text" }, { t: "two men" }], room: 200, css: `width:200px;${SYSTEM}`, byEye: [[`one ${span("font-family:Arial", "two men")}`]] },
   systemLater: { parts: [{ t: "one " }, { t: "two men", family: "SF Pro Text" }], room: 200, css: "width:200px", byEye: [[`one ${span(SYSTEM, "two men")}`]] },
   systemFirstWrong: { parts: [{ t: "one ", family: "SF Pro Text" }, { t: "two men" }], room: 200, css: `width:200px;${NOT_SYSTEM}`, byEye: [[`one ${span("font-family:Arial", "two men")}`]] },
   // (its letters are another font's, as wide as those are: the width has its row too)
   systemLaterWrong: { parts: [{ t: "one " }, { t: "two men", family: "SF Pro Text" }], room: 200, css: "width:200px", wrong: [[`one ${span(NOT_SYSTEM, "two men")}`, "width"]] },
+  // …also a web font that draws the letters, where the system's cut draws only the arrow it does not hold: in a text of one piece, and in a later piece
+  systemWeb: { parts: [{ t: "two men two \u2192" }], family: "SF Pro Text", room: 200, css: `width:200px;${WEB_FIRST}`, byEye: [["two men two \u2192"]] },
+  systemLaterWeb: { parts: [{ t: "one " }, { t: "two men \u2192", family: "SF Pro Text" }], room: 200, css: "width:200px", wrong: [[`one ${span(WEB_FIRST, "two men \u2192")}`, "width"]] },
+  // …and the system's cut is the font where another one draws only what it does not hold (an emoji), or only the element's `::after`
+  systemEmoji: { parts: [{ t: "two men \u{1F389}" }], family: "SF Pro Text", room: 200, css: `width:200px;${SYSTEM}`, byEye: [["two men \u{1F389}"]] },
+  systemAfter: { parts: [{ t: "two men" }], family: "SF Pro Text", room: 200, css: `width:200px;${SYSTEM};--after:1`, byEye: [["two men"]] },
 } satisfies Record<string, Case>);
+// (a Mac that has SF Pro installed may draw it for that name whatever follows in the stack: these pages are then right ones, and the cases are left out)
+const fontsIn = (dir: string): string[] => { try { return fs.readdirSync(dir); } catch { return []; } };
+const SF_HERE = MAC && ["/Library/Fonts", path.join(os.homedir(), "Library", "Fonts")].some((dir) => fontsIn(dir).some((f) => /^SF-?Pro/i.test(f)));
+if (SF_HERE) { for (const name of ["systemFirstWrong", "systemLaterWrong", "systemWeb", "systemLaterWeb"]) Reflect.deleteProperty(CASES, name); console.log("  (systemFirstWrong, systemLaterWrong, systemWeb, systemLaterWeb left out: this Mac has SF Pro installed)"); }
 // (the last one: letters a font kerns, in a font of the machine)
 CASES.kerned = { parts: [{ t: "AVATAR To Wa. fi ffl", size: 40 }], css: "font:40px/40px 'Times New Roman',serif", byEye: [["AVATAR To Wa. fi ffl"]] };
 /** the family of a design nobody has: its letters are half as wide again */
@@ -292,7 +303,7 @@ const FONT = boxFont("Arial", GLYPHS), FONT_MOSS = boxFont("Moss", GLYPHS), FONT
 /** scripts of the page that replace what the probe's own text of a sign is made with: `/1` and `/2` are the page with each */
 const BROKEN = [["nothing", ""], ["Intl.Segmenter", "Intl.Segmenter = function () { throw new Error('gone'); };"], ["Element.append", "Element.prototype.append = function () { throw new Error('gone'); };"]] as const;
 const page = (broken = ""): string => `<!doctype html><meta charset="utf-8">${broken && `<script>${broken}</script>`}<style>${["Arial", "Other"].map((f) => `@font-face{font-family:${f};font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}`).join("\n")}@font-face{font-family:Moss;font-weight:100 900;src:url(/moss.ttf)}@font-face{font-family:Signs;src:url(/signs.ttf)}@font-face{font-family:Gone;src:url(/gone)}
-body{margin:0}div:not(.t):not(.at):not([data-dt-node])::first-letter{font-size:40px}.t{margin:0;width:max-content;font:400 16px/40px Arial;color:#111}.at{position:absolute;left:0;width:200px}</style>
+body{margin:0}.t[style*="--after"]::after{content:" w";font-family:Moss}div:not(.t):not(.at):not([data-dt-node])::first-letter{font-size:40px}.t{margin:0;width:max-content;font:400 16px/40px Arial;color:#111}.at{position:absolute;left:0;width:200px}</style>
 <div data-dt-node="80:1" style="position:relative;width:600px;height:${SHOWN.length * H}px;background:#fff">${SHOWN.map(({ c, page: p }, i) => {
   const b = typeof p === "string" ? { html: p } : p;
   if (c.group?.into) return `<div class="t at" data-dt-node="81:${i + 2}" style="top:${i * H}px;width:200px;background:#eee;${b.css ?? ""}">${b.html}</div>`;
@@ -319,7 +330,8 @@ const probe = (expected: string, at: number): Promise<Run> => runNode(tmp, path.
 const EACH: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: string, font?: string, drawn?: string]> = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["textSign", "byEye", "pass"], ["heartSign", "right", "pass"], ["heartSign", "wrong", "fail"], ["playSign", "right", "pass"], ["playSign", "wrong", "fail"], ["emojiPaint", "wrong", "incomplete"],
   ["noFont", "byEye", "incomplete", "Not Here", "Arial"], ["noFontWraps", "right", "incomplete", "Not Here", "Arial"], ["laterMissing", "byEye", "incomplete", "Not Here", "Arial"], ["laterFailed", "wrong", "incomplete"],
   ["firstOther", "byEye", "incomplete", "Not Here", "Moss"], ["wrapCut", "byEye", "incomplete", "Moss Mono", "Moss"], ["wrapFace", "right", "pass"], ["laterOther", "byEye", "incomplete", "Not Here", "Moss"],
-  ...(MAC ? [["systemFirst", "byEye", "pass"], ["systemLater", "byEye", "pass"], ["systemFirstWrong", "byEye", "incomplete", "SF Pro Text", "Times"], ["systemLaterWrong", "wrong", "incomplete", "SF Pro Text", "Times"]] as const : [])], ALONE = EACH.filter(([name]) => name in CASES);
+  ...(MAC ? [["systemFirst", "byEye", "pass"], ["systemLater", "byEye", "pass"], ["systemFirstWrong", "byEye", "incomplete", "SF Pro Text", "Times"], ["systemLaterWrong", "wrong", "incomplete", "SF Pro Text", "Times"],
+    ["systemWeb", "byEye", "incomplete", "SF Pro Text", "Moss, .SF NS"], ["systemLaterWeb", "wrong", "incomplete", "SF Pro Text", "Moss, .SF NS"], ["systemEmoji", "byEye", "pass"], ["systemAfter", "byEye", "pass"]] as const : [])], ALONE = EACH.filter(([name]) => name in CASES);
 // (one text of it on the pages with a script, and these, each with its own copy of the expectation; all at once, as each starts its own browser)
 const all = readJsonOrNull(exp, isJsonObject), first = (name: string, kind: string): number => SHOWN.findIndex((s) => s.name === name && s.kind === kind), pool = limit(poolSize()), whole = pool(() => probe(exp, 0));
 const few = [...BROKEN.map((_, page) => ({ page, sign: first("signHug", "byEye") })), ...ALONE.map(([name, kind]) => ({ page: 0, sign: first(name, kind) }))].map(({ page: n, sign }, at) => {

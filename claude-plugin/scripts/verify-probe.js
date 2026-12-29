@@ -534,7 +534,16 @@ function signFonts(family, drawn, text) {
   const others = fonts.filter((d) => d.familyName !== own?.familyName), drawnBy = others.reduce((s, d) => s + d.glyphCount, 0);
   return drawnBy <= signs ? [...new Set(others.map((d) => d.familyName))] : [];
 }
-function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal") {
+var besideSystemCut = (family, drawn) => {
+  const cuts = SYSTEM_CUTS[plain(family)] ?? [], fonts = drawn.filter((d) => d.familyName);
+  return fonts.some((d) => cuts.includes(plain(d.familyName))) && fonts.some((d) => !cuts.includes(plain(d.familyName)));
+};
+function glyphsOfOthers(text) {
+  let n = 0;
+  for (const { segment: s } of new Intl.Segmenter().segment(text)) if (s.trim() !== "" && !/^[\x21-\x7e]$/.test(s)) n += /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s) ? 1 : Array.from(s).length * (/[\p{L}\p{M}]/u.test(s) ? 2 : 1);
+  return n;
+}
+function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal", whole = false) {
   const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
   const want = plain(family), css = normFamily(family) ?? "";
   if (!fonts.length || GENERIC.test(css)) return null;
@@ -550,7 +559,9 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
   const by = [...new Set(others.map((d) => d.familyName))].join(", ");
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
   if (others.length < fonts.length) return null;
-  const missing = { family: by, why: "missing", ...others.some((d) => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName))) ? { fine: "system" } : {} };
+  const cut = (d) => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName));
+  const system = others.some(cut) && (whole || others.reduce((s, d) => s + (cut(d) ? 0 : d.glyphCount), 0) <= glyphsOfOthers(text));
+  const missing = { family: by, why: "missing", ...system ? { fine: "system" } : {} };
   if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
   if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };
@@ -14507,9 +14518,16 @@ async function readFontsDrawn(page, items) {
   if (!texts.length) return;
   const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
   const { faces, runs } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
-  const pieces = await ownFonts(page.context(), page, runs.flatMap((r) => r.length > 1 ? r.map((x) => x.path) : []));
+  const asked = new Set(texts.flatMap((t, i) => {
+    const r = runs[i] ?? [];
+    return r.length > 1 || [t.main, ...t.later].some((f) => f !== void 0 && besideSystemCut(f, drawn.get(t.path) ?? [])) ? r.map((x) => x.path) : [];
+  }));
+  const pieces = await ownFonts(page.context(), page, [...asked]);
   const read2 = texts.map((t, i) => (t.main === void 0 ? t.later : [t.main, ...t.later]).map((family) => {
-    const own = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(family)), found = own.flatMap((r) => fontNotDrawn(family, faces, pieces.get(r.path) ?? drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
+    const own = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(family)), found = own.flatMap((r) => {
+      const piece = pieces.get(r.path);
+      return fontNotDrawn(family, faces, piece ?? drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style, piece === void 0 && asked.has(r.path)) ?? [];
+    });
     return { family, text: own.map((r) => r.text).join(" "), by: found.find((d) => d.why === "failed") ?? found.find((d) => !d.fine) ?? found[0] ?? null };
   }));
   const missing = [...new Set(read2.flat().flatMap((f) => f.by?.why === "missing" && !f.by.fine ? [f.family] : []))], here = new Set(missing.length ? await page.evaluate(installedFonts, missing) : []);

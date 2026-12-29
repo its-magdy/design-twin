@@ -293,7 +293,9 @@ Icon glyphs after the designed words (a sort caret, an arrow, an icon font's cha
   platform's system font. Load the font on the page, or measure on a machine that has it. A web font that was still loading is the same: measure again.
 - Two of these are no fault of the page and leave the verdict alone: the machine has the font and it does not hold the text's characters (a text of only an arrow
   or an emoji, another script) or goes by another name there, and macOS draws SF Pro (Text or Display) with its own cut of it, which `system-ui` after it in
-  the stack gives. Look at them by eye. SF Mono and SF Pro Rounded have no such cut in Chromium, which does not know `ui-monospace` or `ui-rounded` and draws
+  the stack gives. Look at them by eye. The cut has to draw the text itself: another font beside it may draw only what a font can lack (an emoji, an arrow,
+  letters of another script). Where a web font or a serif draws the letters and the cut only an arrow, the verdict is `incomplete` and names both fonts.
+  A wrong page can still pass where that other font draws no more glyphs than the text has characters that are not ASCII (`a →→` in a web font). SF Mono and SF Pro Rounded have no such cut in Chromium, which does not know `ui-monospace` or `ui-rounded` and draws
   the next font it finds: they count as any other font that is not there.
 - The font drawn is the family when its name differs from the CSS one only by a weight, a slant or "Variable" (`Kelp Medium` drawn with `Kelp`). A name
   that adds a cut is another font, whose letters are not the design's: `Kelp Mono` drawn with `Kelp`, a condensed, rounded or display cut drawn with the plain one.

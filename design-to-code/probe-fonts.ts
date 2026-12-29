@@ -201,11 +201,26 @@ export function signFonts(family: string, drawn: readonly PlatformFont[], text: 
   const others = fonts.filter((d) => d.familyName !== own?.familyName), drawnBy = others.reduce((s, d) => s + d.glyphCount, 0);
   return drawnBy <= signs ? [...new Set(others.map((d) => d.familyName))] : [];
 }
+/** Does the system's own cut of a family draw some of an element beside another font? Then which of them drew the text's own characters has to be read
+ *  (ownFonts): the element's fonts are also those of its `::before` and its list marker. */
+export const besideSystemCut = (family: string, drawn: readonly PlatformFont[]): boolean => {
+  const cuts = SYSTEM_CUTS[plain(family)] ?? [], fonts = drawn.filter((d) => d.familyName);
+  return fonts.some((d) => cuts.includes(plain(d.familyName))) && fonts.some((d) => !cuts.includes(plain(d.familyName)));
+};
+/** How many glyphs of a text another font than the one for its letters can draw: none of a plain ASCII character, which every font for text holds, and none
+ *  of a space, which the text's own font draws; one of an emoji, a flag or a keycap, and of any other sign; two for each letter or mark that is not ASCII
+ *  (another script, whose letters can take a glyph more than they are: Arabic, measured in Chromium 160). */
+function glyphsOfOthers(text: string): number {
+  let n = 0;
+  for (const { segment: s } of new Intl.Segmenter().segment(text)) if (s.trim() !== "" && !/^[\x21-\x7e]$/.test(s)) n += /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s) ? 1 : Array.from(s).length * (/[\p{L}\p{M}]/u.test(s) ? 2 : 1);
+  return n;
+}
 /** Is a text whose CSS names `family` first drawn with another font, and why? null: it is drawn with it, or nothing says it is
  *  not — a face that loaded, or was never asked for, but holds none of these characters (an arrow, another script) is no
  *  fault of the page. `faces`: the page's @font-face rules (document.fonts). A web font's own name in the file need not be the
- *  CSS one, so only its being a web font counts. `weight`, `style`: the text's computed font-weight and font-style. */
-export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], drawn: readonly PlatformFont[], text: string, weight: number | null = null, style = "normal"): FontDrawn | null {
+ *  CSS one, so only its being a web font counts. `weight`, `style`: the text's computed font-weight and font-style. `whole`: the fonts of the
+ *  text's own characters could not be read, and `drawn` is all of its element's, with those of the other pieces of a text in several. */
+export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], drawn: readonly PlatformFont[], text: string, weight: number | null = null, style = "normal", whole = false): FontDrawn | null {
   const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
   const want = plain(family), css = normFamily(family) ?? "";
   if (!fonts.length || GENERIC.test(css)) return null;
@@ -219,8 +234,11 @@ export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], dra
   // characters only a face that did not load is for: they are drawn with something else, whatever draws the rest
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
   if (others.length < fonts.length) return null;
-  // (the system's own cut of it, also where `drawn` is all of an element's fonts and a web font draws another piece of the text)
-  const missing: FontDrawn = { family: by, why: "missing", ...(others.some((d) => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName))) ? { fine: "system" as const } : {}) };
+  // The system's own cut of it, where that draws the text: another font beside it draws no more than the characters a font may lack (an arrow, an emoji, another
+  // script). A web font or a serif that draws the letters, with one arrow from the system's cut, is not it. (`whole`: nobody can say which font drew which piece.)
+  const cut = (d: PlatformFont): boolean => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName));
+  const system = others.some(cut) && (whole || others.reduce((s, d) => s + (cut(d) ? 0 : d.glyphCount), 0) <= glyphsOfOthers(text));
+  const missing: FontDrawn = { family: by, why: "missing", ...(system ? { fine: "system" as const } : {}) };
   if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   // no web font drew any of it: the face of this weight or style failed although another loaded
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
