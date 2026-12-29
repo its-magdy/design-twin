@@ -14,9 +14,9 @@
 import type { WriteOp } from "../../bridge/src/commands.ts";
 import type { Plan } from "../../bridge/src/tree-diff.ts";
 import { stillUnlocked } from "./locks";
-import { addField, joined, keptSentence, watch } from "./kept";
+import { addField, keptSentence, watch } from "./kept";
 import { stillInDocument } from "./node-lookup";
-import { newRestorePass, type Change } from "./write-batch";
+import { newRestorePass, notQuite, type Change, type Note } from "./write-batch";
 
 const label = (n: BaseNode): string => "'" + n.name + "' (" + n.id + ")";
 /** A variant's values, as Figma reads them off its name. */
@@ -101,15 +101,15 @@ export function renameVariants(root: SceneNode, plan: Plan<SceneNode>, consent: 
       // One the designer moved out of the set since goes back too, but is not one of its variants any more.
       const inSet: readonly SceneNode[] = root.removed ? [] : root.children;
       const back = namesBack(left.map((s) => ({ n: s.n, was: s.was, to: s.to })), inSet.filter((n) => !steps.some((s) => s.n === n)));
-      const said: string[] = [];
+      const said: Note[] = [];
       for (const [n, name] of back) {
         const now = n.name;
         if (now === name) continue;
         n.name = name;
-        if (!steps.some((s) => s.n === n)) said.push(label(n) + ", added since as '" + now + "', has the properties the set went back to");
+        if (!steps.some((s) => s.n === n)) said.push(notQuite(label(n) + ", added since as '" + now + "', has the properties the set went back to"));
       }
       for (const s of left) { const kept = s.w.finish(pass); if (kept.length) said.push(keptSentence(label(s.n), kept)); }
-      return joined(said);
+      return said;
     },
   });
   for (const s of steps) if (s.n.name !== s.to) s.n.name = s.to;

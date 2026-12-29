@@ -12,7 +12,7 @@ import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
 import { feedNow, touchedSince, watchToo } from "./change-feed";
 import { removeVariant } from "./variant-names";
-import { asLeft, guardWith, joined, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE } from "./card-guard";
+import { asLeft, guardWith, joined, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE, watchSides } from "./card-guard";
 import { changedSince, fileValues, type FileValues } from "./review-compare";
 import { readBatch, SHOW_CAP } from "./review-reads";
 import { queueWork } from "./state";
@@ -30,16 +30,17 @@ import { addStyled, keptSentence, styledTo, watch } from "./kept";
 import { markCreated } from "./session";
 import { resolveRuleOps, type RuleTarget, type ShownRule } from "./rules";
 import { applyStyle, applyVariable, resolveSourceOps, type StyleTarget, type VariableTarget } from "./sources";
-import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps } from "./creates";
+import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps, updatedSources } from "./creates";
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
 import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, mainRemovedWith, nestedDeletes, nestedNow, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
-import { batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, mergeLanded, newRestorePass, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, type Change, type Landed, type OpProblem } from "./write-batch";
+import { asideOf, backLine, batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, letGo, mergeLanded, newRestorePass, notQuite, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, textsOf, type Change, type Landed, type Note, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
 import { imageTableError, type ImageTable } from "../../bridge/src/image-spec.ts";
 import { lockedLayers, lockedLine } from "../../bridge/src/lock-spec.ts";
 import { inDocument, nodeById, noNode, stillInDocument, takeBack } from "./node-lookup";
+import { Around, moveReach, patchReach, type Reach } from "./around";
 import { applySwap, resolveSwapOps, swapRemovals, type SwapTarget } from "./swaps";
 
 // Hex colours (#rgb, #rgba, #rrggbb, #rrggbbaa) are the only form accepted; the 4th pair is alpha,
@@ -118,6 +119,30 @@ interface Resolved {
 function createdNode(n: SceneNode): Change {
   markCreated(n);
   return { applied: { id: n.id }, kind: "created node", what: "the new node '" + n.name + "' (" + n.id + ")", on: n, made: true, owns: [n], restore(_allowed, ours) { takeBack([n], ours); } };
+}
+
+/** What an op can move beside what it sets (around.ts), read before it runs. */
+async function reachOf(op: WriteOp, r: Resolved, mayGoBack: boolean): Promise<Reach> {
+  if (r.patch) return patchReach([r.patch]);
+  if (r.rule) return patchReach(r.rule.matches);
+  if (r.move) return moveReach(r.move);
+  if (r.swap) return { into: [r.swap.node.removed ? null : r.swap.node.parent] };
+  if (r.mode) return { under: [r.mode.node] };
+  if (r.variable) return mayGoBack || r.variable.modes.length > 1 ? { sources: [{ variable: r.variable.variable }] } : {};
+  if (r.style) return mayGoBack ? { sources: [{ style: r.style.style }] } : {};
+  if (r.tree && r.tree.update) {
+    const u = r.tree.update, of = patchReach([...u.patches.values()]);
+    // A component's property can have another default, which every instance shows: each main component of the result counts.
+    const mains = u.component ? [u.root, ...(u.root.type === "COMPONENT_SET" && inDocument(u.root) ? u.root.children : [])] : [];
+    return { boxes: [...u.plan.updates.map((x) => x.ref), ...(of.boxes || []), ...mains], laid: of.laid || [], looks: of.looks || [], into: [...u.plan.builds, ...u.plan.orders].map((x) => x.parent), hands: of.hands || [], under: u.component ? [u.root] : [] };
+  }
+  if ((op.op === "setText" || op.op === "setFill") && op.nodeId) {
+    const n = await nodeById(op.nodeId);
+    if (!n || n.type === "PAGE" || n.type === "DOCUMENT") return {};
+    return op.op === "setText" ? { boxes: [n], looks: [[n, ["characters"]]] } : { looks: [[n, ["fills"]]] };
+  }
+  if ((op.op === "createFrame" || op.op === "createText") && op.parentId) return { into: [await nodeById(op.parentId)] };
+  return {};
 }
 
 // Every op that changes the file pushes the Change it made onto `changes` (a node created, a value overwritten, a mode
@@ -231,7 +256,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
             }
           }
           const parts = w.finish(pass);
-          return parts.length ? keptSentence("'" + nd.name + "' (" + nd.id + ")", parts) : undefined;
+          return parts.length ? [keptSentence("'" + nd.name + "' (" + nd.id + ")", parts)] : undefined;
         },
       };
       changes.push(change);
@@ -426,7 +451,7 @@ export async function submitWrites(ops: WriteOp[], images?: ImageTable): Promise
 type Mode = "submit" | "approved" | "preview";
 /** What a run leaves beside its result: the changes it made (a preview puts them back) and the existing layers it
  *  counted for the review (review-policy.ts); what it landed, and what the card's earlier previews had (`prior`). */
-interface RunOut { changes: Change[]; layers: number; landed: Landed; prior?: Landed | undefined; /** undo steps earlier runs of the same batch left (gatedWrites) */ undoBefore?: number }
+interface RunOut { changes: Change[]; layers: number; landed: Landed; /** what it moved beside what it set (around.ts) */ around: Around; prior?: Landed | undefined; /** undo steps earlier runs of the same batch left (gatedWrites) */ undoBefore?: number }
 /** What is in the file from this batch besides its changes: what its run landed, and what earlier previews of it had. */
 const landedOf = (out: RunOut): Landed => out.prior ? mergeLanded(out.prior, out.landed) : out.landed;
 /** What a card was made from: each patchWhere op's matches (op index → its token and the selection it looked in, rules.ts),
@@ -442,12 +467,12 @@ const NO_EXPECT: Expect = { rules: new Map(), values: null, locks: new Set() };
 // false runs nothing ({skipped}).
 // `approved`: an approved run, told once the file was found as the card showed it and the batch is about to run.
 // {stale}: the file is no longer what the card was made from; nothing ran, and the card is to be made anew.
-async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: Mode, expect: Expect, prior?: Landed, go?: () => boolean, approved?: () => void): Promise<{ result: WriteResult; changes: Change[]; landed: Landed } | { card: Card } | { skipped: Landed } | { stale: StaleCard; landed: Landed }> {
+async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: Mode, expect: Expect, prior?: Landed, go?: () => boolean, approved?: () => void): Promise<{ result: WriteResult; changes: Change[]; landed: Landed; around: Around } | { card: Card } | { skipped: Landed } | { stale: StaleCard; landed: Landed }> {
   // One batch is one Cmd-Z step. Figma keeps every plugin action in a single undo step until commitUndo(), so
   // without these the designer's first Cmd-Z undid every batch since the plugin started (seen live: it removed a
   // frame an earlier batch had created). Commit before, so the batch never joins earlier work, and after, so
   // the next one never joins it. Committing with nothing pending is a no-op.
-  const out: RunOut = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, prior };
+  const out: RunOut = { changes: [], layers: 0, landed: { imported: 0, images: 0 }, around: new Around(), prior };
   const landed = (): Landed => landedOf(out);
   if (list.length) commitUndo();
   let r: WriteResult | { card: Card } | { stale: StaleCard };
@@ -482,7 +507,7 @@ async function runBatch(list: WriteOp[], images: ImageTable | undefined, mode: M
     // What a batch that did not wait changed counts toward the next forced review (review-policy.ts).
     if (r.applied.length) countUnreviewed(out.layers);
   }
-  return { result: r, changes: out.changes, landed: all };
+  return { result: r, changes: out.changes, landed: all, around: out.around };
 }
 
 function commitUndo(): void {
@@ -569,7 +594,7 @@ async function gatedWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const loose = new Set<string>();
   for (let round = 0; ; round++) {
     let r: Awaited<ReturnType<typeof batchWrites>>;
-    try { r = await batchWrites(list, images, mode, out, round ? { ...expect, loose, last: round >= MAX_ROUNDS } : expect, approved); } finally { setBatchPlan(null); setBatchImages(null); guardWith(null); guardLocks(null); }
+    try { r = await batchWrites(list, images, mode, out, round ? { ...expect, loose, last: round >= MAX_ROUNDS } : expect, approved); } finally { setBatchPlan(null); setBatchImages(null); guardWith(null); guardLocks(null); watchSides(null); }
     if (!("own" in r)) return r;
     // Read other than expected partway, and with the batch put back the file is just what the card shows: nobody edited it,
     // Figma moved it as the batch ran (a layout, an instance, a constraint). Run again from there, those very fields no
@@ -582,6 +607,7 @@ async function gatedWrites(list: WriteOp[], images: ImageTable | undefined, mode
     out.prior = landedOf(out);
     out.landed = { imported: 0, images: 0 };
     out.changes = [];
+    out.around = new Around();
   }
 }
 /** The runs a batch gets before it fails as it is. Each leaves out what moved in the one before; what an await moves in
@@ -592,7 +618,7 @@ const MAX_ROUNDS = 50;
  *  just before (an earlier write, a batch put back). Edits made that soon are still seen by what they changed. */
 const FEED_LAG_MS = 1000;
 /** A card made anew: what it shows now, what that was read from, and the names of what had changed. */
-interface StaleCard { view: CardView; values: FileValues; locks: ReadonlySet<string>; changed: string[]; notes?: string[] }
+interface StaleCard { view: CardView; values: FileValues; locks: ReadonlySet<string>; changed: string[]; notes?: readonly Note[] }
 
 async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect, approved?: () => void): Promise<WriteResult | { card: Card } | { stale: StaleCard } | { own: readonly string[]; steps: number }> {
   const applied: AppliedWrite[] = [];
@@ -781,7 +807,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
           // What it made (the after picture's new screens): every node a change of it made.
           const made: string[] = [];
           for (const c of changes) if (c.owns) for (const n of c.owns) made.push(n.id);
-          return { result: r.result, putBack: () => queueWork(() => putBack(changes)), landed: r.landed, made };
+          return { result: r.result, putBack: () => queueWork(() => putBack(changes, r.around)), landed: r.landed, made, keep: () => queueWork(async () => { keepPreview(r.result, changes); }), aside: () => asideOf(changes).map((x) => " " + x + ".").join("") };
         }),
         announce,
       });
@@ -814,6 +840,11 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     if (firstBad) return { ok: false, applied, failedAt: firstBad.index, failedOp: firstBad.op, error: batchRefusal(m.problems, { landed: landedOf(out) }) };
   }
   const changes: Change[] = out.changes;
+  // A lone variable or style edit that lands is never put back: what follows it is not looked for (a walk of every page).
+  const mayGoBack = mode === "preview" || list.length > 1;
+  // Who follows the variables and styles the batch edits: one walk of the file, for all of them.
+  let edited: ReturnType<typeof updatedSources> = [];
+  out.around.sources = () => [...edited, ...[...sources.variables.values()].map((t) => ({ variable: t.variable })), ...[...sources.styles.values()].map((t) => ({ style: t.style }))];
   countPropertySteps(changes);
   // In op order: each op's applied row, filled as it lands (the deletes last).
   const rows: Array<AppliedWrite | undefined> = list.map(() => undefined);
@@ -827,9 +858,9 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // late): after that the plugin changes nothing, not even to undo its own work, and the reply says what stayed.
     const off = revoked || !editsAllowedNow();
     // A change whose layer the designer deleted while the batch ran went with it: neither put back nor applied.
-    const { restored, failed, gone, stays, whole } = off ? { restored: [], failed: [], whole: false, ...staying(changes) } : await restoreChanges(changes, editsAllowedNow);
+    const { restored, failed, gone, stays, whole } = off ? { restored: [], failed: [], whole: false, ...staying(changes) } : await restoreChanges(changes, editsAllowedNow, out.around);
     // The designer changed what the card showed while the batch ran: all of it is back, and the card is shown anew.
-    // (`failed` is then only what the put-back left as the designer has it since: said on the card.)
+    // (`failed` is then what the put-back left as the designer has it since, or not quite as it was: said on the card.)
     if (e instanceof ShownChanged && whole && !stays.length) {
       const again = await staleCard();
       guardWith(null);
@@ -845,7 +876,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       applied: [...stays.map((c) => c.applied), ...rows.filter((a, j): a is AppliedWrite => a !== undefined && (a.deleted === true || swapped.has(j)))],
       failedAt: i,
       failedOp: op && op.op,
-      error: errMsg(e) + [...failed, ...gone.map(goneSentence)].map((s) => "; " + s).join("") + kept,
+      error: errMsg(e) + [...textsOf(failed), ...gone.map(goneSentence), ...asideOf(changes)].map((s) => "; " + s).join("") + kept,
       ...(revoked ? { refused: "edits-off" as const } : {}),
       ...(restored.length ? { restored: restoredRows(restored.slice().reverse()) } : {}),
     };
@@ -865,11 +896,11 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // that could not be put back stays (listed in `applied`), and the refusal says so — never that nothing was changed.
   const refuseLate = async (late: OpProblem[]): Promise<WriteResult> => {
     const firstLate = late[0];
-    const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
+    const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow, out.around);
     const r: WriteResult = {
       ok: false, applied: stays.map((c) => c.applied),
       ...(firstLate ? { failedAt: firstLate.index, failedOp: firstLate.op } : {}),
-      error: batchRefusal(late, { landed: landedOf(out), failed }),
+      error: batchRefusal(late, { landed: landedOf(out), failed: textsOf(failed) }),
       ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}),
     };
     if (failed.length || stays.length) notWhole.add(r);
@@ -878,10 +909,10 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // A preview its card stopped wanting between its create tables and an import: what the tables made is put back, as a
   // failed batch's is ("Allow edits" is still on: this is no edits-off refusal).
   const stoppedByCard = async (): Promise<WriteResult> => {
-    const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow);
+    const { restored, failed, stays } = await restoreChanges(changes, editsAllowedNow, out.around);
     const r: WriteResult = {
       ok: false, applied: stays.map((c) => c.applied),
-      error: "the review ended before this preview landed" + failed.map((f) => "; " + f).join(""),
+      error: "the review ended before this preview landed" + textsOf(failed).map((f) => "; " + f).join(""),
       ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}),
     };
     if (failed.length || stays.length) notWhole.add(r);
@@ -904,7 +935,9 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       if (firstLate) return { ok: false, applied, failedAt: firstLate.index, failedOp: firstLate.op, error: batchRefusal(late, { landed: landedOf(out) }) };
     }
     try {
-      for (const [i, row] of await applyCreates(creates, consent, changes)) rows[i] = row;
+      edited = mayGoBack ? [...creates.targets.values()].flatMap((t) => updatedSources(t, creates.refs)) : [];
+      await out.around.before({ sources: edited });
+      try { for (const [i, row] of await applyCreates(creates, consent, changes)) rows[i] = row; } finally { out.around.done(); }
     } catch (e) {
       const at = e instanceof CreateFailed ? e.index : list.findIndex(isCreateOp);
       const op = list[at];
@@ -933,9 +966,9 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   if (imgs.pending.length || creates.importCount || [trees, patches, rules, sources].some((x) => x.importCount > 0)) {
     const late = await staleCard((i) => creates.targets.has(i));
     if (late) {
-      const { restored, failed, stays, whole } = await restoreChanges(changes, editsAllowedNow);
+      const { restored, failed, stays, whole } = await restoreChanges(changes, editsAllowedNow, out.around);
       if (whole && !stays.length) return { stale: { ...late, notes: failed } };
-      const r: WriteResult = { ok: false, applied: stays.map((c) => c.applied), error: "the file changed while the write was starting (" + late.changed.join(", ") + "), so it did not run" + failed.map((f) => "; " + f).join(""), ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}) };
+      const r: WriteResult = { ok: false, applied: stays.map((c) => c.applied), error: "the file changed while the write was starting (" + late.changed.join(", ") + "), so it did not run" + textsOf(failed).map((f) => "; " + f).join(""), ...(restored.length ? { restored: restored.map((c) => c.applied).reverse() } : {}) };
       notWhole.add(r);
       return r;
     }
@@ -944,14 +977,22 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // A patch's runs over a text style: the font fields the style sets are accepted and not set (patch-spec.ts).
   for (const [i, op] of list.entries()) if ((op.op === "patch" || op.op === "patchWhere") && isPatchSet(op.set)) for (const w of checkPatch(op.set).summary.warnings) warnings.push("ops[" + i + "]." + w);
   takeRunWarnings(); // none left from an earlier batch that failed
-  for (const [i, op] of list.entries()) {
-    if (op.op === "delete" || isCreateOp(op)) continue;
+  const resolvedOf = (i: number): Resolved => ({
+    mode: modes.targets.get(i), proto: protos.targets.get(i), tree: trees.targets.get(i), patch: patches.targets.get(i), move: structure.moves.get(i),
+    variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i), swap: swaps.targets.get(i),
+  });
+  const running = [...list.entries()].filter(([, op]) => op.op !== "delete" && !isCreateOp(op));
+  if (running.length > 1) {
+    const all: Reach[] = [];
+    // One that cannot be read says so when its op runs.
+    try { for (const [i, op] of running) all.push(await reachOf(op, resolvedOf(i), mayGoBack)); await out.around.first(all); } catch { /* read op by op */ }
+  }
+  for (const [i, op] of running) {
     try {
+      const resolved = resolvedOf(i);
+      await out.around.before(await reachOf(op, resolved, mayGoBack));
       startOp(i);
-      rows[i] = await applyWrite(op, {
-        mode: modes.targets.get(i), proto: protos.targets.get(i), tree: trees.targets.get(i), patch: patches.targets.get(i), move: structure.moves.get(i),
-        variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i), swap: swaps.targets.get(i),
-      }, changes);
+      try { rows[i] = await applyWrite(op, resolved, changes); } finally { out.around.done(); }
     } catch (e) {
       return fail(i, op, e);
     }
@@ -1111,6 +1152,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       return lostWith(i, op, e);
     }
   }
+  // A preview may still be put back; anything else has landed for good.
+  if (mode !== "preview") { letGo(changes); warnings.push(...asideOf(changes)); }
   const done: AppliedWrite[] = rows.filter((a): a is AppliedWrite => a !== undefined);
   const undo = propertyUndoSteps() + (out.undoBefore || 0);
   return { ok: true, applied: done, ...(warnings.length ? { warnings } : {}), ...(undo > 1 ? { undoSteps: undo, undoNote: undoNote(undo) } : {}), ...(madeImages.length ? { images: madeImages } : {}) };
@@ -1121,14 +1164,27 @@ function notApplied(): WriteResult {
   return { ok: false, applied: [], error: "the write could not run. Nothing was changed." };
 }
 
+/** A preview stays: what it held in the file only to be put back goes. Figma ended the preview's undo step when it landed, so
+ *  that is a step of its own, and the reply counts it. */
+function keepPreview(r: WriteResult, changes: readonly Change[]): void {
+  if (!asideOf(changes).length) return;
+  letGo(changes);
+  commitUndo();
+  const left = asideOf(changes);
+  if (left.length) { r.warnings = (r.warnings || []).concat(left); return; }
+  r.undoSteps = (r.undoSteps || 1) + 1;
+  r.undoNote = (r.undoNote ? r.undoNote + " " : "") + "Keeping the preview took out the hidden layer that held an emptied group open, which is one Undo (Cmd-Z) more.";
+}
+
 /** Put a preview back (review.ts Put back, or a card that ended while previewing): its own Cmd-Z step, after the
  *  preview's — so the designer's undo history has two entries for a preview that was put back (a Cmd-Z after it brings
  *  the preview back; the plugin cannot remove a step). `failed` null when all of it went back, else what stays; `gone`,
  *  what went with a layer the designer deleted meanwhile (write-batch.ts goneSentence), never called put back; `restored`,
  *  how many changes were put back (none, when every layer went: the reply says nothing was). */
-async function putBack(changes: readonly Change[]): Promise<PutBack> {
+async function putBack(changes: readonly Change[], around: Around): Promise<PutBack> {
   commitUndo();
-  const { restored, failed, stays, gone } = await restoreChanges(changes, editsAllowedNow);
+  const { restored, failed, stays, gone } = await restoreChanges(changes, editsAllowedNow, around);
+  failed.push(...asideOf(changes).map(notQuite));
   commitUndo();
   const went = gone.map(goneSentence);
   // A change that went with its layers but left something of it (a section its frame grew, still that size: "Allow
@@ -1137,9 +1193,13 @@ async function putBack(changes: readonly Change[]): Promise<PutBack> {
   if (!failed.length && !left.length) return { failed: null, gone: went, restored: restored.length };
   // Every change may have gone back, or with its layers, but for what the designer has changed since (a section they
   // resized) or what a deleted layer left: then nothing is listed, and that is said to them as well (announce), not
-  // only to the agent — never "nothing changed".
-  const r: WriteResult = { ok: false, applied: stays.map((c) => c.applied), error: "The preview of this write could not all be put back: " + [...failed, ...went].join("; ") + (stays.length ? " — what stays is listed in `applied`." : ".") };
-  if (!stays.length) keptLine.set(r, { text: left.length ? "Design Twin could not put all of the preview back: " + [...left, ...failed].join("; ") + "." : "Design Twin put the preview back, but kept what you changed since: " + failed.join("; ") + ".", lead: "Its preview" });
+  // only to the agent — never "nothing changed". What is not quite back though nobody edited it is never called their
+  // edit, to either (write-batch.ts Note).
+  const off = failed.filter((n) => !n.theirs);
+  const r: WriteResult = { ok: false, applied: stays.map((c) => c.applied), error: !stays.length && !left.length && restored.length && off.length
+    ? backLine("The preview of this write was put back", [...failed, ...went.map(notQuite)], "what the designer changed since was kept")
+    : "The preview of this write could not all be put back: " + [...textsOf(failed), ...went].join("; ") + (stays.length ? " — what stays is listed in `applied`." : ".") };
+  if (!stays.length) keptLine.set(r, { text: left.length ? "Design Twin could not put all of the preview back: " + [...left, ...textsOf(off)].join("; ") + "." + (off.length < failed.length ? " It kept what you changed since: " + textsOf(failed.filter((n) => n.theirs)).join("; ") + "." : "") : backLine("Design Twin put the preview back", failed), lead: "Its preview" });
   return { failed: r, gone: went, restored: restored.length };
 }
 

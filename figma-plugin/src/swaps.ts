@@ -27,7 +27,7 @@
 // componentPropertyDefinitions throws (its set's are read); setting a text's characters needs its fonts loaded.
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { SWAP_OP, variantPairs, type SwapPlan } from "../../bridge/src/swap-spec.ts";
-import type { Change, OpProblem } from "./write-batch";
+import { notQuite, type Change, type OpProblem } from "./write-batch";
 import { componentInFile, mapProps, variantFor } from "./tree-refs";
 import { removalProblem, type DeleteTarget } from "./structure";
 import { createdThisSession, layersTaken, markCreated } from "./session";
@@ -382,7 +382,7 @@ export async function applySwap(t: SwapTarget, consent: () => void, changes: Cha
     const page = pageHolding(inst);
     takeBack([inst], ours);
     // The instance is gone by now: a flow Figma will not let go of is said, never passed over.
-    try { dropFlow(page, flow); } catch (e) { return "the flow '" + (flow ? flow.name : "") + "' Figma started for " + label(t.node) + " could not be taken back: " + errMsg(e); }
+    try { dropFlow(page, flow); } catch (e) { return [notQuite("the flow '" + (flow ? flow.name : "") + "' Figma started for " + label(t.node) + " could not be taken back: " + errMsg(e))]; }
     return undefined;
   } });
   parent.insertChild(parent.children.indexOf(t.node), inst);
