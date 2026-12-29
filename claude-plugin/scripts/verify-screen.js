@@ -4796,11 +4796,11 @@ function expansionProblem(els, sheets, maxDrawn) {
     holders.push(holder());
     const open = [];
     const made = [[top, "*"]];
-    const unsure = /* @__PURE__ */ new Set([top]);
+    const unsure2 = /* @__PURE__ */ new Set([top]);
     const formed = readCss(css, false, {
       open: (prelude, sure) => {
-        if (!sure || open.length) unsure.add(holders.length);
-        if (open.length) unsure.add(open[open.length - 1] || 0);
+        if (!sure || open.length) unsure2.add(holders.length);
+        if (open.length) unsure2.add(open[open.length - 1] || 0);
         if (/^\s*@(?!media|supports|font-face|(?:-webkit-)?keyframes)/i.test(prelude)) plain2 = false;
         open.push(holders.length);
         made.push([holders.length, prelude]);
@@ -4818,7 +4818,7 @@ function expansionProblem(els, sheets, maxDrawn) {
     for (const [b, prelude] of made) {
       const h = holders[b];
       if (!h) continue;
-      const set = plain2 && formed && !unsure.has(b) ? h.set : 0;
+      const set = plain2 && formed && !unsure2.has(b) ? h.set : 0;
       if (!h.refs.length && !h.pass && !set) continue;
       selectorsOf(prelude).forEach(({ names, above, exact }) => {
         const k = names.join(" ") + "|" + above.map((a) => a.join(" ")).join("|");
@@ -9556,12 +9556,17 @@ function compareStyled(cx, n) {
     else found.set(key, { field: field2, text: p.text, severity, want, have, parts: 1 });
   };
   cx.fieldsChecked++;
+  const styled = [];
   for (const p of parts) {
     const colour = normColor(p.color), signs = !/[\p{L}\p{N}]/u.test(p.text);
-    if (typeof spec.color === "string" && !spec.runs && colour !== null && colour !== spec.color && colour !== own && !(colour === "transparent" && got.unseen) && !colourless(p.text)) row("color", p, oneStepColour(spec.color, colour) ? "low" : "high", spec.color, colour);
+    if (typeof spec.color === "string" && !spec.runs && colour !== null && colour !== spec.color && colour !== own && !(colour === "transparent" && got.unseen) && !colourless(p.text)) {
+      if (unsure(p.text)) styled.push(p.text);
+      else row("color", p, oneStepColour(spec.color, colour) ? "low" : "high", spec.color, colour);
+    }
     if (spec.fontSize !== void 0 && !spec.sizes && Math.abs(p.size - spec.fontSize) > TOLERANCE.fontSize && !(num(size2) && Math.abs(p.size - size2) <= TOLERANCE.fontSize)) row("font-size", p, "medium", spec.fontSize, p.size);
     if (num(spec.fontWeight) && !signs && p.weight !== spec.fontWeight && p.weight !== weight) row("font-weight", p, "medium", spec.fontWeight, p.weight);
   }
+  textStyleSigns(cx, n, styled);
   partRows(cx, n, [...found.values()], (field2) => `the design has one ${field2} for all of this text`);
 }
 function partRows(cx, n, found, why) {
@@ -9576,18 +9581,28 @@ var isUnseen = (x) => isJsonObject(x) && typeof x.shows === "string" && Array.is
 var lettersIn = (t) => Array.from(t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").toLowerCase()).join("");
 var alphaOf2 = (c) => c === "transparent" ? 0 : parseHex(c ?? null)?.a ?? 1;
 var sameHue = (a, b) => a.slice(0, 7) === b.slice(0, 7);
-var colourless = (t) => t.replace(/(\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f|\u200d\p{Extended_Pictographic}|[\p{Emoji_Modifier}\p{M}\u200d\s])+/gu, "") === "";
-var coloured = (l) => typeof l.want.color === "string" && l.have.color !== null && !l.have.hidden && !colourless(l.text);
+var EMOJI = String.raw`[0-9#*]\ufe0f?\u20e3|\p{Emoji_Presentation}(?!\ufe0e)|\p{Extended_Pictographic}\ufe0f`;
+var ONLY_EMOJI = new RegExp(String.raw`(${EMOJI}|\u200d\p{Extended_Pictographic}|[\p{Emoji_Modifier}\p{M}\u200d\u{e0020}-\u{e007f}\s])+`, "gu");
+var AN_EMOJI = new RegExp(EMOJI, "u");
+var colourless = (t) => t.replace(ONLY_EMOJI, "") === "";
+var TEXT_STYLE = /\p{Extended_Pictographic}\ufe0e/u;
+var unsure = (t) => TEXT_STYLE.test(t) && t.replace(/(\p{Extended_Pictographic}\ufe0e|[\p{M}\u200d\s])+/gu, "") === "";
+function textStyleSigns(cx, n, texts) {
+  const [first] = texts;
+  if (first === void 0 || cx.unverifiable.some((u) => u.nodeId === n.spec.nodeId && u.field === "color (text-style sign)")) return;
+  cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "color (text-style sign)", expected: n.spec.color ?? null, why: `${texts.slice(0, 3).map((t) => `'${t.slice(0, 40)}'`).join(", ")}${texts.length > 3 ? ` and ${texts.length - 3} more` : ""} ${texts.length > 1 ? "have" : "has"} a sign with the text-style selector (U+FE0E), which a browser draws in the text's colour, as faint as that is. Whether Figma draws it so, or as an emoji in its own colours and as strong whatever the alpha of its colour, is not known \u2014 the sign's colour is not compared, and how faint it is has a row only where it is right for neither; check it by eye` });
+}
+var coloured = (l) => typeof l.want.color === "string" && l.have.color !== null && !l.have.hidden && !colourless(l.text) && !unsure(l.text);
 var asFaint = (l, wantO, haveO) => {
   const a = alphaOf2(l.want.color), b = alphaOf2(l.have.color);
   return near(wantO, haveO) ? l.want.color === l.have.color : near(a * wantO, b * haveO);
 };
 var asSeen = (l, wantO, haveO) => {
   const t = seenAs(l);
-  return coloured(l) ? asFaint(l, wantO, haveO) : near(t.want * wantO, t.have * haveO);
+  return coloured(l) ? asFaint(l, wantO, haveO) : near(t.want * wantO, t.have * haveO) || unsure(l.text) && near(wantO, t.have * haveO);
 };
 var seenAs = (l) => typeof l.want.color === "string" && l.have.color !== null ? { want: colourless(l.text) ? 1 : alphaOf2(l.want.color), have: alphaOf2(l.have.color) } : { want: 1, have: 1 };
-var holdsEmoji = (t) => /\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f/u.test(t) && !colourless(t);
+var holdsEmoji = (t) => AN_EMOJI.test(t) && !colourless(t);
 var unlike = (l) => typeof l.want.color === "string" && l.have.color === null;
 function readLooks(cx, spec, got, atRest) {
   if (cx.expectation.capture === true || atRest || outdated(cx, spec, got) || typeof spec.text !== "string" || spec.unseen) return null;
@@ -9672,7 +9687,7 @@ function compareLooks(cx, n, looks) {
     if (!coloured(l) || typeof want.color !== "string" || have.color === null) {
       if (looks.kind === "parts" && !evenly && !asSeen(l, want.o, have.o)) {
         const t = seenAs(l);
-        row("opacity", l, "medium", r2(t.want * want.o), r2(t.have * have.o), colourless(l.text) && alphaOf2(want.color) !== 1 ? "Figma draws an emoji as strong whatever the alpha of its colour in the export, and a browser fades it by that: on the page, give it a colour without alpha (only an opacity of a layer fades it in Figma)" : void 0);
+        row("opacity", l, "medium", r2(t.want * want.o), r2(t.have * have.o), colourless(l.text) && alphaOf2(want.color) !== 1 ? "Figma draws an emoji as strong whatever the alpha of its colour in the export, and a browser fades it by that: on the page, give it a colour without alpha (only an opacity of a layer fades it in Figma)" : unsure(l.text) ? "a sign with the text-style selector (U+FE0E): it is as faint as neither a sign in the design's colour nor an emoji would be" : void 0);
       }
       continue;
     }
@@ -9685,6 +9700,7 @@ function compareLooks(cx, n, looks) {
     }
   }
   const strong = looks.letters.filter((l) => !l.have.hidden && coloured(l) && holdsEmoji(l.text) && asSeen(l, l.want.o, l.have.o) && !near(l.want.o, seenAs(l).have * l.have.o));
+  textStyleSigns(cx, n, looks.letters.filter((l) => !l.have.hidden && TEXT_STYLE.test(l.text)).map((l) => l.text));
   if (strong.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "opacity (emoji)", expected: r2(strong[0]?.want.o ?? 1), why: `the emoji in ${strong.slice(0, 3).map((l) => `'${l.text.slice(0, 40)}'`).join(", ")}${strong.length > 3 ? ` and ${strong.length - 3} more` : ""} is as see-through on the page as the letters beside it, and Figma does not fade an emoji by the alpha of its colour \u2014 check by eye how faint it is (an element of its own, with a colour without alpha, draws it as Figma does)` });
   partRows(cx, n, [...found.values()], (field2) => field2 === "opacity" ? "how see-through these letters look, by their colour and by the opacity on them, on the text and in it" : n.spec.runs ? `the design's own ${field2} of this part` : `the design has one ${field2} for all of this text`);
 }

@@ -35,7 +35,7 @@ const GLYPHS: Readonly<Record<string, readonly [number, number, number]>> = {
   "\u2605": [838, 60, 778], "\u{1F389}": [1200, 60, 1140],
 };
 /** a sign that this font does not hold: how wide the design has it, from a font of its own machine, and the page, from the second font it names */
-const SIGN = "\u2726", SIGN_DESIGN = [1100, 60, 1040] as const, SIGN_PAGE = [800, 60, 740] as const;
+const BOLT = "\u26a1\ufe0e", SIGN = "\u2726", SIGN_DESIGN = [1100, 60, 1040] as const, SIGN_PAGE = [800, 60, 740] as const;
 const metrics = (ch: string): readonly [number, number, number] => (ch === SIGN ? SIGN_DESIGN : GLYPHS[ch] ?? [600, 50, 550]);
 
 // ---- the cases
@@ -136,6 +136,10 @@ const CASES: Record<string, Case> = {
   emojiGroup: { parts: [{ t: "\u{1F389}", color: "#11111166" }], group: { opacity: 0.6 }, room: 200, css: "width:200px", right: [{ html: "\u{1F389}", around: "opacity:.6" }], wrong: [["\u{1F389}", "opacity (inherited)"]] },
   // …in one part with letters: these are judged, and the emoji is left to look at where the page fades it with them
   emojiAmong: { parts: [{ t: "one \u{1F389} two", color: "#11111166" }], room: 200, css: "width:200px;color:#11111166", right: [`one ${span("color:#111", "\u{1F389}")} two`], byEye: [["one \u{1F389} two", "opacity (emoji)"], [{ html: "one \u{1F389} two", css: "color:#111;opacity:.4" }, "opacity (emoji)"]], wrong: [[{ html: "one \u{1F389} two", css: "color:#111" }, "color"], [{ html: "one \u{1F389} two", css: "color:#cc000066" }, "color"]] },
+  // …a sign with the text-style selector (U+FE0E) is drawn as a sign here, and nobody has measured how Figma draws it: right as faint as a sign of its colour
+  // and as strong as an emoji, listed either way, and a row where it is as faint as neither
+  textSign: { parts: [{ t: "one ", weight: 700 }, { t: BOLT, color: "#cc000066" }], room: 200, css: "width:200px", byEye: [`<b>one </b>${span("color:#cc000066", BOLT)}`, `<b>one </b>${span(RED, BOLT)}`, `<b>one </b>${span("color:#0000cc66", BOLT)}`].map((html) => [html, "color (text-style sign)"]),
+    wrong: [[`<b>one </b>${span("color:#cc000066;opacity:.3", BOLT)}`, `opacity of '${BOLT}'`]] },
   // …a sign that is no emoji has the text's colour
   star: { parts: [{ t: "two " , weight: 700 }, { t: "\u2605", color: "#cc0000" }], room: 200, css: "width:200px", right: [`<b>two </b>${span(RED, "\u2605")}`], wrong: [["<b>two </b>\u2605", "color of '\u2605'"]] },
   // …and one its font does not hold is as wide as in the font that has it: that much wider or narrower, and no more
@@ -252,7 +256,8 @@ const idOf = (i: number): string => `80:${i + 2}`;
 const fontOf = (c: Case, p: Part): Record<string, unknown> => ({ family: p.family ?? c.family ?? "Arial", size: p.size ?? 16, weight: p.weight === 700 ? "Bold" : "Regular", weightValue: p.weight ?? 400, lineHeight: { value: p.high ?? 40, unit: "px" }, color: p.color ?? "#111111",
   ...(p.slant ? { fontStyle: "italic" } : {}), ...(p.spacing ? { letterSpacing: { value: p.spacing, unit: "px" } } : {}), align: c.align ?? "left", ...(c.more?.decoration ? { decoration: c.more.decoration } : {}) });
 const node = ({ c, name }: Shown, i: number): Record<string, unknown> => {
-  const letters = c.parts.flatMap((p) => Array.from(p.t, (ch) => ({ ch, size: (p.size ?? 16) * wide(c) / 1000, gap: p.spacing ?? 0 })));
+  // (a selector after a sign has no width)
+  const letters = c.parts.flatMap((p) => Array.from(p.t.replaceAll("\ufe0e", ""), (ch) => ({ ch, size: (p.size ?? 16) * wide(c) / 1000, gap: p.spacing ?? 0 })));
   const lines: Array<typeof letters> = [[]];
   for (const l of letters) if (l.ch === "\n") lines.push([]); else lines.at(-1)?.push(l);
   // where the ink of each line starts and ends, and how wide the line is without the spacing after its last letter
@@ -307,7 +312,7 @@ const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ?
 const probe = (expected: string, at: number): Promise<Run> => runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", expected, "--url", `http://127.0.0.1:${port}/${at}`, "--out", path.dirname(expected) + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
 /** what is said of one text by itself: only its values to check by eye do not keep a page from passing, a font that is not the design's does, and the verdict
  *  names it and the font drawn in its place (the last two) */
-const EACH: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: string, font?: string, drawn?: string]> = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["emojiPaint", "wrong", "incomplete"],
+const EACH: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: string, font?: string, drawn?: string]> = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["textSign", "byEye", "pass"], ["emojiPaint", "wrong", "incomplete"],
   ["noFont", "byEye", "incomplete", "Not Here", "Arial"], ["noFontWraps", "right", "incomplete", "Not Here", "Arial"], ["laterMissing", "byEye", "incomplete", "Not Here", "Arial"], ["laterFailed", "wrong", "incomplete"],
   ["firstOther", "byEye", "incomplete", "Not Here", "Moss"], ["wrapCut", "byEye", "incomplete", "Moss Mono", "Moss"], ["wrapFace", "right", "pass"], ["laterOther", "byEye", "incomplete", "Not Here", "Moss"],
   ...(MAC ? [["systemFirst", "byEye", "pass"], ["systemLater", "byEye", "pass"], ["systemFirstWrong", "byEye", "incomplete", "SF Pro Text", "Times"], ["systemLaterWrong", "wrong", "incomplete", "SF Pro Text", "Times"]] as const : [])], ALONE = EACH.filter(([name]) => name in CASES);
