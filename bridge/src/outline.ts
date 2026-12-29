@@ -67,7 +67,7 @@ const NODE_FIELDS: Record<keyof IrNode, Shown> = {
   css: "never", pluginData: "never", sharedData: "never", motion: "never",
   // assets
   asset: "full", assetSkipped: "layout", unreadable: "layout", propsUnreadable: "layout", assetFrom: "full", sourceTransform: "full", geometry: "never", fallback: "full", tableCells: "never",
-  reference: "full", devResources: "never",
+  reference: "full", devResources: "never", parent: "full",
   // text
   text: "layout", runs: "full", font: "full", textTokens: "full", href: "full", linkNode: "full", list: "full", indent: "full",
   textStyleOverrides: "full", autoResize: "full", truncate: "full", maxLines: "full", missingFont: "full",
@@ -290,7 +290,7 @@ function header(src: OutlineSource, level: OutlineLevel, opts: OutlineOptions, c
   ];
   if (root?.reference) out.push("Reference image: " + root.reference);
   if (m) {
-    const counted = ([["truncated", m.truncated], ["unreadable", m.unreadable ?? 0], ["assetsFailed", m.assetsFailed], ["assetsGeometry", m.assetsGeometry], ["assetsSkipped", m.assetsSkipped],
+    const counted = ([["truncated", m.truncated], ["unreadable", m.unreadable ?? 0], ["assetsFailed", m.assetsFailed], ["assetsGeometry", m.assetsGeometry], ["assetsGeometryFaded", m.assetsGeometryFaded ?? 0], ["assetsSkipped", m.assetsSkipped],
       ["assetsSkippedInvisible", m.assetsSkippedInvisible], ["assetsHidden", m.assetsHidden ?? 0], ["hiddenNodes", m.hiddenNodes ?? 0]] as const).filter(([, n]) => n > 0);
     if (counted.length) out.push("Truncation and failures: " + counted.map(([k, n]) => `${k}=${n}`).join(" ") + (m.truncated > 0 ? " (subtrees past the depth limit are cut in the JSON too)" : ""));
     const budget = capWarnings ? Math.floor(opts.limit / 4) : Infinity;

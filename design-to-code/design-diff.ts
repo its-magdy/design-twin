@@ -35,6 +35,11 @@
 //     re-pulling an unchanged screen would otherwise list EVERY node as changed. Both sides are
 //     normalised before comparing; a node whose only differences were that noise, present on ONE side
 //     only, is counted as `formatOnly`, not listed. Permanent: old snapshots live in git for months.
+//   - the layers of an icon frame that is ONE file on one side and walked into on the other (at 0% opacity, with no
+//     width or height, or renamed, the plugin cannot draw it as one graphic): they are in the file, so none is
+//     "removed" or "added". Counted on the frame (`layers`), which also says that a real deletion cannot be seen.
+//   - a pulled layer's own x/y when the export says it lies on the canvas (`parent` on the root, screen-diff.ts
+//     rootHeld); inside a frame that was not pulled its move IS a change.
 //   - sublayers of an instance whose main component was swapped: their ids (`I<instance>;<child>`)
 //     are derived from the main component, so every one of them "disappears" and "appears". The swap
 //     is the change; the sublayers are counted on it, not listed.

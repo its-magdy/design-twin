@@ -734,26 +734,48 @@ function writeAssets(dir: string, assets: Asset[] | null | undefined, log?: Log,
 // failure instead. What is left is a real degraded vector, so ANY fallback warns, and the line
 // names up to five of them, `name (id)`, read from the tree as written. Exported for writeScreen and tests.
 const GEOMETRY_WARN_LIST = 5;
+// The tree's `geometry` leaves, apart: those that show, and those at 0% opacity (their own, or that of a layer above them:
+// in the tree, or above the pulled layer, which the root's `parent.faded` says). Figma gives no SVG for a vector at 0%, so
+// that one is no fallback: it was counted and named with the real ones, as a "visible vector" to check against a picture
+// it is not in, and five of them hid the name of a real one.
+interface GeometryLeaf { id: string; name: string }
+function geometryLeaves(tree: unknown): { shown: GeometryLeaf[]; faded: GeometryLeaf[] } {
+  const shown: GeometryLeaf[] = [], faded: GeometryLeaf[] = [];
+  const visit = (v: unknown, clear: boolean, top: boolean): void => {
+    if (!v || typeof v !== "object") return;
+    if (Array.isArray(v)) { for (const x of v) visit(x, clear, top); return; }
+    const rec: Record<string, unknown> = Object.fromEntries(Object.entries(v));
+    const above = top && rec.parent && typeof rec.parent === "object" && "faded" in rec.parent && rec.parent.faded === true;
+    const gone = clear || rec.opacity === 0 || !!above;
+    if (rec.geometry && typeof rec.geometry === "object") (gone ? faded : shown).push({ id: typeof rec.id === "string" ? rec.id : "?", name: typeof rec.name === "string" ? rec.name : "?" });
+    visit(rec.children, gone, false);
+  };
+  visit(tree, false, true);
+  return { shown, faded };
+}
+// How many of each the pull has. The plugin counts them apart (`assetsGeometryFaded`); an export from before that counted
+// both in `assetsGeometry`, so there the tree's own 0% layers are taken out of it. With no tree, the manifest is all there is.
+function geometryCounts(manifest: Partial<Manifest> | null | undefined, tree: unknown): { geo: number; fadedN: number; shown: GeometryLeaf[]; faded: GeometryLeaf[] } {
+  const all = manifest && typeof manifest.assetsGeometry === "number" ? manifest.assetsGeometry : 0;
+  const counted = manifest && typeof manifest.assetsGeometryFaded === "number" ? manifest.assetsGeometryFaded : null;
+  const { shown, faded } = geometryLeaves(tree);
+  return counted !== null ? { geo: all, fadedN: counted, shown, faded } : { geo: Math.max(0, all - faded.length), fadedN: Math.min(all, faded.length), shown, faded };
+}
+const namedGeometry = (list: readonly GeometryLeaf[], total: number): string =>
+  list.length ? ": " + list.slice(0, GEOMETRY_WARN_LIST).map((n) => `${n.name} (${n.id})`).join(", ") + (list.length > GEOMETRY_WARN_LIST || total > list.length ? ", …" : "") : "";
 function assetsGeometryWarning(manifest: Partial<Manifest> | null | undefined, tree?: unknown): string | null {
   const nodes = manifest && typeof manifest.nodes === "number" ? manifest.nodes : 0;
-  const geo = manifest && typeof manifest.assetsGeometry === "number" ? manifest.assetsGeometry : 0;
+  const { geo, shown } = geometryCounts(manifest, tree);
   if (!geo) return null;
-  const named: string[] = [];
-  let found = 0;
-  const visit = (v: unknown): void => {
-    if (!v || typeof v !== "object") return;
-    if (Array.isArray(v)) { for (const x of v) visit(x); return; }
-    const rec: Record<string, unknown> = Object.fromEntries(Object.entries(v));
-    if (rec.geometry && typeof rec.geometry === "object") {
-      found++;
-      if (named.length < GEOMETRY_WARN_LIST) named.push(`${typeof rec.name === "string" ? rec.name : "?"} (${typeof rec.id === "string" ? rec.id : "?"})`);
-    }
-    visit(rec.children);
-  };
-  visit(tree);
   return `warn  ${geo}${nodes ? ` of ${nodes}` : ""} node(s) fell back to raw geometry — Figma's exporter returned no SVG for these ` +
-    "visible vectors, so their outlines were inlined as `geometry`; check them against the reference" +
-    (named.length ? ": " + named.join(", ") + (found > named.length || geo > named.length ? ", …" : "") : "");
+    "visible vectors, so their outlines were inlined as `geometry`; check them against the reference" + namedGeometry(shown, geo);
+}
+// The vectors at 0% opacity: one info line of their own, so nobody goes looking for them in the reference picture.
+function assetsGeometryFadedLine(manifest: Partial<Manifest> | null | undefined, tree?: unknown): string | null {
+  const { fadedN, faded } = geometryCounts(manifest, tree);
+  if (!fadedN) return null;
+  return `info  ${fadedN} vector(s) at 0% opacity (their own, or a layer's above them) have no SVG: Figma gives none for a layer that does not show. ` +
+    "Nothing failed: their outlines are kept as `geometry`, to draw them from when they fade in. The reference picture does not show them" + namedGeometry(faded, fadedN);
 }
 
 // The hidden graphics the plugin did not export, and how many the bridge pointed at a visible
@@ -893,6 +915,11 @@ function exportInto(outDir: string | null | undefined, r: Stamped<FullExportRepl
     lost = unreadableLines(roots);
     if (log) for (const l of lost) log("warn  " + l);
     manifestWarnings(full.layersDoc.manifest, w, lost);
+    // As a single screen's pull says it: a page walk said nothing of a vector that fell back to its outlines.
+    const gw = assetsGeometryWarning(full.layersDoc.manifest, roots);
+    if (log && gw) log(gw);
+    const gf = assetsGeometryFadedLine(full.layersDoc.manifest, roots);
+    if (log && gf) log(gf);
     if (log && reuse.hidden) log(`info  ${reuse.hidden} hidden graphic(s) not exported (\`assetSkipped:"hidden"\`); ${reuse.reused} reuse a visible twin's file`);
     const hn = hiddenNodesLine(full.layersDoc.manifest);
     if (log && hn) log(hn);
@@ -1068,6 +1095,8 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
     for (const l of lost) log("warn  " + l);
     const gw = assetsGeometryWarning(r.screen.manifest, r.screen.nodes);
     if (gw) log(gw);
+    const gf = assetsGeometryFadedLine(r.screen.manifest, r.screen.nodes);
+    if (gf) log(gf);
     const hl = assetsHiddenLine(r.screen.manifest, reuse);
     if (hl) log(hl);
     const hn = hiddenNodesLine(r.screen.manifest);
@@ -1516,4 +1545,4 @@ function inlineLimitChars(env: NodeJS.ProcessEnv = process.env): number {
   return Math.min(Math.floor((tokens > 0 ? tokens : 25000) * COMPACT_CHARS_PER_TOKEN * 0.8), INLINE_CHAR_CAP);
 }
 
-export { inlineLimitChars, resolveOutDir, assertInsideCwd, writeJson, writePages, writeDesignSystem, writeLibrary, writeAssets, writeScreenAssets, assetsGeometryWarning, assetsHiddenLine, writeScreenshot, writeScreenVariables, writeExport, writeScreen, writeAny, screenReuseKeys, resetScreenReuseKeys };
+export { inlineLimitChars, resolveOutDir, assertInsideCwd, writeJson, writePages, writeDesignSystem, writeLibrary, writeAssets, writeScreenAssets, assetsGeometryWarning, assetsGeometryFadedLine, assetsHiddenLine, writeScreenshot, writeScreenVariables, writeExport, writeScreen, writeAny, screenReuseKeys, resetScreenReuseKeys };

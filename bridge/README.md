@@ -572,12 +572,22 @@ design/export/variables.json                             the UNION of every scre
 design/export/assets/                                    shared, deduped by content
 ```
 
-A pull prints these asset lines: `warn  N node(s) fell back to raw geometry …` (any fallback, naming the
-nodes), `warn  … too heavy to inline` (or "a raster image embedded in an SVG shell" when it is one), and
+A pull prints these asset lines: `warn  N node(s) fell back to raw geometry …` (any vector that shows and
+still gave no SVG, naming the nodes), `info  N vector(s) at 0% opacity … have no SVG` (their own 0% or that
+of a layer above them: Figma gives no SVG there, nothing failed, their outlines are kept as `geometry`, and
+the reference picture does not show them; counted in `manifest.assetsGeometryFaded`, not in
+`assetsGeometry`), `warn  … too heavy to inline` (or "a raster image embedded in an SVG shell" when it is one), and
 `info  N hidden graphic(s) not exported (assetSkipped:"hidden"); M reuse a visible twin's file` and
 `info  N node(s) hidden (themselves or under a hidden ancestor) kept in the tree (conditional UI)` (only
 the ones hidden themselves carry `hidden:true`). A root that is hidden itself or under a
-hidden ancestor is exported with a warning (its graphics are not rendered, its reference may be blank).
+hidden ancestor is exported with a warning (its graphics are not rendered, its reference may be blank), and
+so is one at 0% opacity, itself or through a layer above it (its vectors have no SVG, its reference may be
+blank). A whole-page pull prints the geometry lines too.
+A layer pulled on its own (`--node`, a selection) records what holds it in the file as `parent` on its root:
+`{id, type, name}`, plus `space` (the layer its `x`/`y` are measured in, when the parent is a group or a
+boolean operation), `auto: true` (the holder's auto layout places it) and `faded: true` (a layer above it
+is at 0% opacity). `design-diff` reads it to tell a move on the canvas from a move inside a frame that was
+not pulled. A whole-page export's layers carry none: the page holds them.
 A file a hidden node reuses from another screen is listed in this screen's `.assets.json` with
 `reusedFrom`.
 `duplicates` is found by a tolerant compare (def ids and numbers within ±0.01 ignored — except an

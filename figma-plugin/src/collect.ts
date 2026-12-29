@@ -3,7 +3,7 @@
 // scope, and returns the compact screen/layer/design-system docs.
 import type {
   IrNode, ScreenExport, Manifest, Measurement as IrMeasurement, DevResource as IrDevResource,
-  PageSettings, PrototypeFlow, LayersDoc, LayersDocLayer, LayersDocIndexRow,
+  PageSettings, PrototypeFlow, LayersDoc, LayersDocLayer, LayersDocIndexRow, RootParent,
 } from "../../bridge/src/doc-types.ts";
 import { safe, errMsg, exportedAt, nonEmpty, isList, readOr, round, solidHex } from "./util";
 // Figma URLs carry `123-456`, the API wants `123:456`. bridge/src/node-id.ts is "the ONE place that knows
@@ -115,6 +115,27 @@ function hiddenAncestor(node: BaseNode): boolean {
   return false;
 }
 
+// What holds a root in the file, which a pull of that one layer does not carry. Without it nobody reading two pulls could
+// tell a move on the canvas from a move inside a frame that was not pulled (screen-diff.ts): both only change the root's x/y.
+//   `space`: a group or a boolean operation places its layers in what holds IT, so the root's x/y are measured there.
+//   `auto`:  that holder's auto layout places the root, so its x/y follow from its neighbours.
+//   `faded`: a layer above the root is at 0% opacity, so nothing in the root shows (and Figma gives no SVG for its vectors).
+// Walked once per root, up to its page (`parent` is a synchronous read: the node's page is loaded).
+function rootParent(node: SceneNode): RootParent | undefined {
+  const p = node.parent;
+  if (!p) return undefined;
+  const out: RootParent = { id: p.id, type: p.type, name: p.name };
+  let space: BaseNode | null = p;
+  while (space && (space.type === "GROUP" || space.type === "BOOLEAN_OPERATION")) space = space.parent;
+  if (space && space !== p) out.space = { id: space.id, type: space.type, name: space.name };
+  const absolute = "layoutPositioning" in node && node.layoutPositioning === "ABSOLUTE";
+  if (space && "layoutMode" in space && space.layoutMode !== "NONE" && !absolute) out.auto = true;
+  for (let a: BaseNode | null = p; a && a.type !== "PAGE" && a.type !== "DOCUMENT"; a = a.parent) {
+    if ("opacity" in a && a.opacity === 0) { out.faded = true; break; }
+  }
+  return out;
+}
+
 // Serialize a root and attach the enrichment inline (the shape both single-scope collectors want).
 // A root that is hidden itself or sits under a hidden ancestor (a frame pulled by id out of a hidden panel)
 // exports as usual, but none of its graphics is rendered (`assetSkipped:"hidden"`) and Figma may render
@@ -127,8 +148,17 @@ async function rootTree(r: Run, node: SceneNode): Promise<IrNode | null> {
     r.warn("'" + readOr(() => node.name, "(unnamed)") + "' (" + node.id + ") is hidden " + (self ? "itself" : "under a hidden ancestor") +
       " — its graphics are not exported (assetSkipped:\"hidden\") and its reference image may be blank");
   }
+  // As for a hidden one: a root nobody can see (its own 0%, or that of a layer above it) is pulled whole, and the pull says
+  // why its vectors have no file and its picture shows nothing. Not said twice for a root that is hidden as well.
+  const parent = readOr(() => rootParent(node), undefined);
+  const clear = readOr(() => "opacity" in node && node.opacity === 0, false);
+  if (!self && !underHidden && (clear || (parent && parent.faded))) {
+    r.warn("'" + readOr(() => node.name, "(unnamed)") + "' (" + node.id + ") is at 0% opacity " + (clear ? "itself" : "through a layer above it") +
+      " — Figma gives no SVG for its vectors (their outlines are kept as `geometry`) and its reference image may be blank");
+  }
   const { tree, ref, dev } = await serializeWithRefs(node, underHidden);
   if (!tree) return null;
+  if (parent) tree.parent = parent;
   if (ref) tree.reference = ref;
   if (dev) tree.devResources = dev;
   return tree;

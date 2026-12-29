@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ok, report } from "./assert.ts";
-import { screenReply } from "./fixtures.ts";
+import { must, screenReply } from "./fixtures.ts";
 import type { NodeInput } from "./fixtures.ts";
 import * as writeOut from "../bridge/src/write-out.ts";
 import { exportJsonText } from "../bridge/src/json-size.ts";
@@ -547,6 +547,47 @@ console.log("\nany geometry fallback warns, naming the nodes:");
   t("[warn] no assetsHidden counter, no hidden line", () => !p.log.some((l) => /hidden graphic/.test(l)));
   const many = writeOut.assetsGeometryWarning({ nodes: 50, assetsGeometry: 7 }, [{ id: "1", type: "FRAME", name: "F", children: [1, 2, 3, 4, 5, 6, 7].map((i) => ({ id: "g" + i, type: "VECTOR", name: "V" + i, geometry: {} })) }]) ?? "";
   t("[warn] at most 5 are named, then …", () => many.endsWith(": V1 (g1), V2 (g2), V3 (g3), V4 (g4), V5 (g5), …"));
+}
+
+// #486: a vector at 0% opacity has no SVG and keeps its outlines, which is no fallback.
+console.log("\nvectors at 0% opacity are said apart from the ones that fell back:");
+{
+  const geo = (id: string, name: string, more: Partial<NodeInput> = {}): NodeInput => ({ id, type: "VECTOR", name, geometry: { fills: ["M0 0L1 1"], w: 4, h: 4 }, ...more });
+  const tree = (extra: NodeInput[] = []): NodeInput[] => [{ id: "9:1", type: "FRAME", name: "F", children: [
+    geo("9:2", "Own", { opacity: 0 }),
+    { id: "9:3", type: "FRAME", name: "Faded", opacity: 0, children: [geo("9:4", "Under"), { id: "9:5", type: "FRAME", name: "Deeper", children: [geo("9:6", "Deep")] }] },
+    geo("9:7", "Dim", { opacity: 0.01 }), ...extra] }];
+  const linesOf = (p: Pull) => ({ warn: p.log.filter((l) => /fell back to raw geometry/.test(l)), info: p.log.filter((l) => /at 0% opacity/.test(l)) });
+  // As the plugin counts them now.
+  const now = linesOf(pull(tmp("faded"), { name: "Faded", id: "9:1", manifest: { nodes: 20, assetsGeometry: 1, assetsGeometryFaded: 3 }, nodes: tree(), assets: [] }));
+  t("[faded] the warning counts and names only the vector that shows", () => now.warn.length === 1 && (now.warn[0] ?? "").startsWith("warn  1 of 20 node(s) fell back to raw geometry") && (now.warn[0] ?? "").endsWith(": Dim (9:7)"));
+  t("[faded] one info line counts and names the three at 0%, its own or a layer's above", () => now.info.length === 1 && (now.info[0] ?? "").startsWith("info  3 vector(s) at 0% opacity")
+    && /Nothing failed: their outlines are kept as `geometry`/.test(now.info[0] ?? "") && /The reference picture does not show them: Own \(9:2\), Under \(9:4\), Deep \(9:6\)$/.test(now.info[0] ?? ""));
+  const only = linesOf(pull(tmp("faded-only"), { name: "Faded", id: "9:1", manifest: { nodes: 20, assetsGeometry: 0, assetsGeometryFaded: 2 }, nodes: [{ id: "9:1", type: "FRAME", name: "F", children: [geo("9:2", "Own", { opacity: 0 }), geo("9:8", "Too", { opacity: 0 })] }], assets: [] }));
+  t("[faded] with none that shows there is no warning at all", () => only.warn.length === 0 && only.info.length === 1);
+  // An export of the release before the counter: both kinds are in `assetsGeometry`, and the tree says which are at 0%.
+  const old = linesOf(pull(tmp("faded-old"), { name: "Faded", id: "9:1", manifest: { nodes: 20, assetsGeometry: 4 }, nodes: tree(), assets: [] }));
+  t("[faded] an older export: the tree's 0% layers are taken out of the warning", () => (old.warn[0] ?? "").startsWith("warn  1 of 20 node(s)") && (old.warn[0] ?? "").endsWith(": Dim (9:7)") && (old.info[0] ?? "").startsWith("info  3 vector(s)"));
+  const oldOnly = linesOf(pull(tmp("faded-old-only"), { name: "Faded", id: "9:1", manifest: { nodes: 20, assetsGeometry: 1 }, nodes: [{ id: "9:1", type: "FRAME", name: "F", children: [geo("9:2", "Own", { opacity: 0 })] }], assets: [] }));
+  t("[faded] …and an older export with only such vectors does not warn", () => oldOnly.warn.length === 0 && oldOnly.info.length === 1);
+  // The 0% layer is above the pulled one: nothing in the tree is at 0%, and the root's `parent` says it.
+  const above = linesOf(pull(tmp("faded-above"), { name: "Faded", id: "9:1", manifest: { nodes: 20, assetsGeometry: 0, assetsGeometryFaded: 1 },
+    nodes: [{ id: "9:1", type: "FRAME", name: "F", parent: { id: "8:1", type: "FRAME", name: "Veil", faded: true }, children: [geo("9:2", "Mark")] }], assets: [] }));
+  t("[faded] a 0% layer above the pulled one: its vectors are named in the info line", () => above.warn.length === 0 && (above.info[0] ?? "").endsWith(": Mark (9:2)"));
+  t("[faded] five real fallbacks after six at 0% are all named", () => {
+    const six = [1, 2, 3, 4, 5, 6].map((i) => geo("f" + i, "Clear" + i, { opacity: 0 })), five = [1, 2, 3, 4, 5].map((i) => geo("r" + i, "Real" + i));
+    const w = writeOut.assetsGeometryWarning({ nodes: 30, assetsGeometry: 5, assetsGeometryFaded: 6 }, [{ id: "1", type: "FRAME", name: "F", children: [...six, ...five] }]) ?? "";
+    return w.startsWith("warn  5 of 30") && w.endsWith(": Real1 (r1), Real2 (r2), Real3 (r3), Real4 (r4), Real5 (r5)");
+  });
+  // A page walk printed neither line.
+  const walkLog: string[] = [];
+  writeOut.writeExport(tmp("faded-walk"), {
+    designSystem: { variables: [], collections: [], components: [] },
+    layersDoc: { manifest: { nodes: 20, assetsGeometry: 1, assetsGeometryFaded: 3, warnings: [] }, layers: [{ id: "9:1", name: "F", page: "Page", pageId: "0:1", tree: must(tree()[0], "the tree") }], index: [{ id: "9:1", name: "F", type: "FRAME", page: "Page", pageId: "0:1" }] },
+    assets: [],
+  } as Parameters<typeof writeOut.writeExport>[1], (m) => walkLog.push(m));
+  t("[faded] a page walk warns of the fallback too, and names it", () => walkLog.filter((l) => /fell back to raw geometry/.test(l)).length === 1 && walkLog.some((l) => l.startsWith("warn  1 of 20 node(s)") && l.endsWith(": Dim (9:7)")));
+  t("[faded] …and has the info line", () => walkLog.filter((l) => l.startsWith("info  3 vector(s) at 0% opacity")).length === 1);
 }
 
 

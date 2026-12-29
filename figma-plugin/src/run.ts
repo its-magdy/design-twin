@@ -31,6 +31,9 @@ export interface RunStats {
   assetsSkippedInvisible: number;
   /** Real export failures that were RECOVERED as inline path geometry (see assets.ts geometryOf). */
   assetsGeometry: number;
+  /** Vectors at 0% opacity (their own or a layer's above them) whose outlines stand in for the SVG Figma does not give
+   *  there: expected, not a failure, and not in `assetsGeometry`. */
+  assetsGeometryFaded: number;
   /** Graphics that are hidden (the node or an ancestor `visible:false`) — never sent to exportAsync,
    *  which returns no SVG for them; the node stays a leaf with `assetSkipped: "hidden"`. */
   assetsHidden: number;
@@ -115,7 +118,7 @@ export class Run {
   private readsFixed = false;
   private delivery: Required<Delivery> = { sourceBytes: true };
   private claimed = false;
-  readonly stats: RunStats = { nodes: 0, assetsFailed: 0, assetsSkipped: 0, assetsSkippedInvisible: 0, assetsGeometry: 0,
+  readonly stats: RunStats = { nodes: 0, assetsFailed: 0, assetsSkipped: 0, assetsSkippedInvisible: 0, assetsGeometry: 0, assetsGeometryFaded: 0,
     assetsHidden: 0, hiddenNodes: 0, truncated: 0, unreadable: 0 };
   /** Per-run diagnostics so the agent knows what was and wasn't captured (never silent truncation). */
   private readonly warnings: string[] = [];

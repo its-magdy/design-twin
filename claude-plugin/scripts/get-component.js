@@ -573,7 +573,7 @@ var CATEGORY = {
 var isDiffCategory = (k) => Object.hasOwn(CATEGORY, k);
 var CATEGORY_OF = /* @__PURE__ */ new Map();
 for (const cat of Object.keys(CATEGORY)) if (isDiffCategory(cat)) for (const f of CATEGORY[cat] || []) CATEGORY_OF.set(f, cat);
-var IGNORED = /* @__PURE__ */ new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData"]);
+var IGNORED = /* @__PURE__ */ new Set(["children", "box", "renderBox", "id", "css", "measurements", "pluginData", "sharedData", "parent"]);
 var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 var brief = (v) => {
   const s = typeof v === "string" ? v : JSON.stringify(v);
@@ -599,16 +599,24 @@ function fieldDiffs(key, before, after, category) {
 }
 function index(doc) {
   const out = /* @__PURE__ */ new Map();
-  const walk = (node, parent, trail, canvas) => {
+  const walk = (node, parent, trail, canvas, held) => {
     if (!node || typeof node !== "object" || node.id === void 0) return;
     const here = [...trail, node.name || node.type || node.id];
     const kids = Array.isArray(node.children) ? node.children : [];
-    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas });
-    for (const k of kids) walk(k, node, here, node.type === "GROUP" ? canvas : null);
+    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas, held });
+    for (const k of kids) walk(k, node, here, node.type === "GROUP" ? canvas : node.type === "SECTION" && k && !k.absolute ? k : null, null);
   };
-  for (const r of screenRoots(doc)) walk(r, null, [], r.absolute ? null : r);
+  for (const r of screenRoots(doc)) walk(r, null, [], r.absolute ? null : r, rootHeld(doc, r));
   return out;
 }
+var CANVAS_HOLDERS = /* @__PURE__ */ new Set(["PAGE", "SECTION", "COMPONENT_SET"]);
+function rootHeld(doc, root) {
+  const p = root.parent;
+  if (!p || typeof p !== "object" || typeof p.type !== "string") return { kind: "tree" in doc ? "canvas" : "unknown" };
+  const holder = p.space ?? p;
+  return { kind: CANVAS_HOLDERS.has(holder.type) ? "canvas" : p.auto ? "auto" : "placed", in: { id: holder.id, type: holder.type, name: holder.name }, faded: p.faded === true };
+}
+var holderName = (h) => h.in ? `${h.in.type} ${h.in.name} (${h.in.id})` : "unknown";
 var ROOT_IGNORED = /* @__PURE__ */ new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
 var nameOf = (idx, id) => {
   const e = idx.get(id);
@@ -658,6 +666,7 @@ function readCells(a, b) {
 }
 function movedWithCanvas(old, neu, key) {
   if (!old.canvas || !neu.canvas) return false;
+  if (old.held?.kind === "placed" && neu.held?.kind === "placed" && old.held.in?.id === neu.held.in?.id && old.canvas === old.node && neu.canvas === neu.node) return false;
   const off = (e, root) => (e.node[key] ?? 0) - (root[key] ?? 0);
   return Math.abs(off(old, old.canvas) - off(neu, neu.canvas)) <= 0.02;
 }
@@ -671,15 +680,19 @@ var bareTransform = (n) => {
   const { sourceTransform, ...rest } = n;
   return { ...rest, ...sourceTransform };
 };
+var isLeafGraphic = (n) => !n.children?.length && (n.asset !== void 0 || n.geometry !== void 0 || n.assetSkipped !== void 0);
+var flattenedBeside = (leaf, walked) => isLeafGraphic(leaf.node) && walked.childIds.length > 0;
+var flatFlip = (a, b) => flattenedBeside(b, a) ? "now" : flattenedBeside(a, b) ? "before" : null;
 function nodeFields(old, neu, raw = false) {
   let [before, after] = readCells(raw ? old.node : formatNoise(old.node, old.parent), raw ? neu.node : formatNoise(neu.node, neu.parent));
-  const noAsset = assetUnknown(before, after);
+  const noAsset = assetUnknown(before, after), flip = flatFlip(old, neu) !== null;
   if (noAsset) [before, after] = [bareTransform(before), bareTransform(after)];
   const fields = [];
   const noProps = before.propsUnreadable || after.propsUnreadable;
   for (const key of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (noProps && (key === "props" || key === "propTokens" || key === "propsUnreadable")) continue;
     if (noAsset && ASSET_KEYS.has(key)) continue;
+    if (key === "layout" && flip) continue;
     if ((key === "x" || key === "y") && movedWithCanvas(old, neu, key)) continue;
     if (IGNORED.has(key) || same(bag(before)[key], bag(after)[key])) continue;
     fields.push(...fieldDiffs(key, bag(before)[key], bag(after)[key], CATEGORY_OF.get(key) || "other"));
@@ -715,19 +728,33 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
     const a = A.get(id);
     return a && assetUnknown(a.node, b.node) && (hasGraphic(a.node) || hasGraphic(b.node)) ? [{ id, name: b.node.name }] : [];
   });
+  const flat = /* @__PURE__ */ new Map();
+  for (const [id, b] of B) {
+    const a = A.get(id), f = a ? flatFlip(a, b) : null;
+    if (f) flat.set(id, { now: f === "now", layers: 0 });
+  }
+  const underFlat = (idx, e) => {
+    for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) {
+      const f = flat.get(p);
+      if (f) return f;
+    }
+    return null;
+  };
   const stubIds = new Set([...stubsNew, ...stubsOld].map((l) => l.id));
   const underStub = (idx, e) => {
     for (let p = e.parentId; p !== null && p !== void 0; p = idx.get(p)?.parentId) if (stubIds.has(p)) return true;
     return false;
   };
   for (const [id, e] of B) if (!A.has(id) && !underStub(B, e)) {
-    const sw = underSwap(B, e);
+    const sw = underSwap(B, e), fl = sw ? null : underFlat(B, e);
     if (sw) sw.came++;
+    else if (fl) fl.layers++;
     else if (e.parentId === null || A.has(e.parentId)) added.push(describe(e));
   }
   for (const [id, e] of A) if (!B.has(id) && !underStub(A, e)) {
-    const sw = underSwap(A, e);
+    const sw = underSwap(A, e), fl = sw ? null : underFlat(A, e);
     if (sw) sw.gone++;
+    else if (fl) fl.layers++;
     else if (e.parentId === null || B.has(e.parentId)) removed.push(describe(e));
   }
   for (const [id, b] of B) {
@@ -737,10 +764,25 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
     if (a.parentId !== b.parentId) fields.push({ field: "parent", category: "layout", before: a.path, after: b.path });
     if (typeof b.node.asset === "string" && b.node.asset === a.node.asset && redrawn.has(b.node.asset)) fields.push({ field: "asset bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.asset} has different contents under the same node id` });
     if (typeof b.node.fallback === "string" && b.node.fallback === a.node.fallback && redrawn.has(b.node.fallback)) fields.push({ field: "fallback bytes", category: "asset", before: "the previous render", after: `re-drawn \u2014 ${b.node.fallback} has different contents under the same node id` });
+    const fl = flat.get(id);
+    if (fl && fl.layers) {
+      const inTree = `${fl.layers} layer(s) listed in the tree`, oneFile = "one graphic: its layers are drawn into its file, and the tree lists none";
+      fields.push({
+        field: "layers",
+        category: "asset",
+        before: fl.now ? inTree : oneFile,
+        after: (fl.now ? oneFile : inTree) + ` \u2014 none of them is listed as ${fl.now ? "removed" : "added"}. Whether one was really ${fl.now ? "deleted" : "added"} cannot be told from these two exports`
+      });
+    }
+    if (a.held && b.held && a.held.kind !== "unknown" && b.held.kind !== "unknown") {
+      const onCanvas = a.held.kind === "canvas" && b.held.kind === "canvas";
+      if (!onCanvas && a.held.in?.id !== b.held.in?.id) fields.push({ field: "parent", category: "layout", before: holderName(a.held), after: holderName(b.held) });
+      if (a.held.faded !== b.held.faded) fields.push({ field: "parent.faded", category: "visibility", before: brief(a.held.faded), after: brief(b.held.faded) + (b.held.faded ? " \u2014 a layer above it is at 0% opacity now, so nothing in it shows" : " \u2014 no layer above it is at 0% opacity any more") });
+    }
     const sw = swapped.get(id);
     if (sw && (sw.gone || sw.came)) fields.push({ field: "sublayers", category: "component", before: `${sw.gone} from the old main component`, after: `${sw.came} from the new one (regenerated by the swap \u2014 not listed)` });
     if (fields.length) changed.push({ ...describe(b), categories: [...new Set(fields.map((f) => f.category))], fields });
-    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length) formatOnly++;
+    else if (hasNoise(a) !== hasNoise(b) && nodeFields(a, b, true).length || a.node.parent === void 0 !== (b.node.parent === void 0)) formatOnly++;
     else if (!same(a.node.box, b.node.box)) positionOnly++;
     const keptBefore = a.childIds.filter((c) => b.childIds.includes(c)), keptAfter = b.childIds.filter((c) => a.childIds.includes(c));
     if (!same(keptBefore, keptAfter)) reordered.push({ ...describe(b), before: keptBefore.map((c) => nameOf(A, c)), after: keptAfter.map((c) => nameOf(B, c)) });
@@ -756,14 +798,16 @@ function diffScreens(oldDoc, newDoc, opts = {}) {
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) \u2014 ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
   if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
   if (noPropsAny.length) warnings.push(`the component properties of ${noPropsAny.length} instance(s) could not be read on one side or both, so a change of theirs is not listed: ${namedLayers(noPropsAny)}.`);
-  const onPage = (doc, n) => "tree" in doc || n.x === n.box?.x && n.y === n.box?.y;
+  const settled = (e) => e.held?.kind === "unknown" ? e.node.x === e.node.box?.x && e.node.y === e.node.box?.y : e.held !== null && e.held.kind !== "placed";
   for (const [id, b] of B) {
     const a = A.get(id);
-    if (!a || stubIds.has(id) || a.canvas !== a.node || b.canvas !== b.node || a.node.x === b.node.x && a.node.y === b.node.y || onPage(oldDoc, a.node) && onPage(newDoc, b.node)) continue;
-    warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} \u2192 ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not.`);
+    if (!a || !a.held || !b.held || stubIds.has(id) || a.node.absolute || b.node.absolute || a.node.x === b.node.x && a.node.y === b.node.y) continue;
+    const blind = [a.held.kind === "unknown" ? "OLD" : "", b.held.kind === "unknown" ? "NEW" : ""].filter(Boolean);
+    if (!blind.length || settled(a) && settled(b)) continue;
+    warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} \u2192 ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not. Which it is cannot be told here: ${blind.length === 2 ? "neither export says" : `the ${blind[0]} export does not say`} what holds the layer (an export made before that was recorded). Pulls made from now on record it.`);
   }
   if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
-  if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
+  if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves, or no record of what holds the pulled layer) \u2014 not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
 }
 

@@ -44,8 +44,11 @@ console.log("\nvalues on a line stay unambiguous:");
   const text = full(source([{ type: "INSTANCE", name: "I", id: "1:1", props: { Swap: "16538:59888", Flag: "true", On: true, Count: "12" } }, { type: "TEXT", name: "T", id: "1:2", text: "x", font: { family: "SF Pro", weight: "Bold Italic", size: 16 } }])).text;
   check("a node id, a string true and a numeric string are quoted; a real boolean is not", lineOf(text, "1:1").includes('{Swap:"16538:59888",Flag:"true",On:true,Count:"12"}'));
   check("a font family or weight with a space is quoted", lineOf(text, "1:2").includes('"SF Pro"/"Bold Italic"/16'));
-  const counts = full(source([{ type: "FRAME", name: "F", id: "1:1" }], manifest({ assetsSkippedInvisible: 6, assetsHidden: 2, hiddenNodes: 3 }))).text;
+  const counts = full(source([{ type: "FRAME", name: "F", id: "1:1" }], manifest({ assetsSkippedInvisible: 6, assetsHidden: 2, hiddenNodes: 3, assetsGeometryFaded: 4 }))).text;
   check("the invisible and hidden counts are in the header", counts.includes("assetsSkippedInvisible=6") && counts.includes("assetsHidden=2") && counts.includes("hiddenNodes=3"));
+  check("…and the vectors at 0% opacity, apart from the fallbacks (which are 0 here and not shown)", counts.includes("assetsGeometryFaded=4") && !counts.includes("assetsGeometry="));
+  const held = full(source([{ type: "FRAME", name: "F", id: "1:1", parent: { id: "0:9", type: "SECTION", name: "Flows" } }])).text;
+  check("a pulled layer's holder is on its line at the full level", held.includes('parent={id:"0:9",type:SECTION,name:Flows}'));
 }
 
 console.log("\nhoisting:");

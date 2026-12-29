@@ -673,8 +673,27 @@ export interface IrNode extends Partial<TextFields> {
   tableCells?: TableCell[][];
 
   // root-only enrichment attached inline by collect.ts rootTree() (single-screen pulls)
+  /** what holds this layer in the file, which a pull of the layer alone does not carry; absent on a page walk's layers (the
+   *  page holds them) and on exports from before the field */
+  parent?: RootParent;
   reference?: string;
   devResources?: DevResource[];
+}
+
+/** The layer that holds a pulled root (collect.ts rootParent). `type` is Figma's node type: `PAGE` or `SECTION` means the
+ *  root lies on the canvas, where its `x`/`y` are only where the designer parked it; any other holder is a layer the
+ *  root is placed IN. */
+export interface RootParent {
+  id: string;
+  type: string;
+  name: string;
+  /** only when the parent is a GROUP or a BOOLEAN_OPERATION, which place their layers in what holds them: the nearest
+   *  layer above that is neither. The root's `x`/`y` are measured in it. */
+  space?: { id: string; type: string; name: string };
+  /** that holder's auto layout places the root: its `x`/`y` follow from its neighbours */
+  auto?: true;
+  /** a layer above the root is at 0% opacity: nothing in the root shows in the file */
+  faded?: true;
 }
 
 // ================================================================ the documents a pull writes
@@ -693,8 +712,12 @@ export interface Manifest {
   assetsSkipped: number;
   /** vector/icon nodes with no visible paint or at 0% opacity — nothing to render, never a failure */
   assetsSkippedInvisible: number;
-  /** real export failures RECOVERED as inline path geometry (assets.ts geometryOf) */
+  /** real export failures RECOVERED as inline path geometry (assets.ts geometryOf): vectors that show and still gave no SVG.
+   *  An export from before `assetsGeometryFaded` counts the vectors at 0% opacity here too. */
   assetsGeometry: number;
+  /** vectors at 0% opacity (their own or a layer's above them), which Figma gives no SVG for: their outlines are kept as
+   *  `geometry`, nothing failed, and they do not show in the reference picture; absent on older exports */
+  assetsGeometryFaded?: number;
   /** hidden graphics (the node or an ancestor hidden) not exported — `assetSkipped:"hidden"`; absent on older exports */
   assetsHidden?: number;
   /** nodes kept as hidden (the node or an ancestor hidden); absent on older exports */

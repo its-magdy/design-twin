@@ -650,6 +650,29 @@ list of merged PRs.
     Update the Figma plugin; the first diff against an older `--no-assets` pull still lists them as added.
   - The same goes for the layers inside an icon frame at 0% opacity (one that fades in on hover, say), or inside a layer
     at 0%: a `--no-assets` pull now has them, as a normal pull does. Icons that show, and hidden ones, are as they were.
+- A pull no longer warns that vectors at 0% opacity "fell back to raw geometry" (#486). Figma gives no SVG for a layer
+  that does not show, its own 0% or that of a layer above it, so nothing failed there. The pull now says them in an
+  `info` line of their own and counts them in `manifest.assetsGeometryFaded`, and the warning counts and names only
+  vectors that show and still gave no SVG. Before, a few transparent ones could fill the warning's five names and hide a
+  real one. A whole-page pull prints both lines too; it printed neither. A layer pulled on its own that is at 0%, or
+  under a layer at 0%, gets a warning that its reference picture may be blank. **Update the Figma plugin.** With an
+  export from the older plugin, the vectors under a 0% layer in the pull are taken out of the warning; those under a 0%
+  layer above the pulled one cannot be told apart there, so pull again.
+- A layer pulled on its own now records what holds it in the file (#331): `parent` on the export's root, with the
+  holder's id, type and name. `design-diff` uses it:
+  - A move on the page, in a section or of a variant in its component set is no change, also for a rotated layer, and
+    no longer gets a warning. Neither does a move that the holder's auto layout made.
+  - A move inside a frame that was not pulled is listed as a change of `x`/`y`. It was only a warning, and it was missed
+    when that frame sat at the page's origin.
+  - A layer taken into another frame, or out of one, is listed as a change of `parent`. A layer above it going to 0%
+    opacity is listed too.
+  - An export from before this has no `parent`. It is still read and compared, and the warning about the moved layer now
+    says which export lacks the record, so the move cannot be judged there. Pulls from now on have it.
+  - In a whole-page export, a frame moved inside its section is no longer listed as changed.
+- `design-diff` no longer lists the layers of an icon as removed, or as added, when the icon is one file in one export
+  and its layers in the other. That happens when an icon goes to 0% opacity or back, gets or loses its width or height,
+  is renamed so that it reads as an icon, or grows past icon size. The icon's own line now says that its layers are in
+  its file. Whether one of them was really deleted cannot be told from the two exports, and the line says so.
 - `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - `variables.json` has one `hygiene` line for how many of its variables come from a published library, with the count of

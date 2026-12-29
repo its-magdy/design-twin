@@ -319,6 +319,76 @@ console.log("\nscreen diff: a frame moved on the canvas:");
   check("…but a layer moved inside the group is a change", diffScreens(group(0, 10), group(500, 30)).changed[0]?.id === "2:1");
 }
 
+console.log("\nscreen diff: a layer pulled on its own says what holds it (#331):");
+{
+  // x/y as Figma gives them: in what holds the layer. `box` is where that lands on the page.
+  type Holder = NonNullable<NodeInput["parent"]>;
+  const page: Holder = { id: "0:1", type: "PAGE", name: "Page" }, section: Holder = { id: "5:1", type: "SECTION", name: "Flows" };
+  const frame: Holder = { id: "6:1", type: "FRAME", name: "Shell" }, other: Holder = { id: "6:2", type: "FRAME", name: "Drawer" };
+  const at = (x: number, parent: Holder | undefined, more: Partial<NodeInput> = {}, pageX = 1000 + x) =>
+    screen([{ type: "TEXT", id: "2:1", name: "T", text: "Hi", x: 10, y: 5, box: box(20, 10, pageX + 10, 5) }], { x, box: box(400, 300, pageX, 0), ...(parent ? { parent } : {}), ...more });
+  const said = (d: ReturnType<typeof diffScreens>) => `${d.changed.map((c) => c.id + ":" + c.fields.map((f) => f.field).join("/")).join()}|${d.warnings.length}|${d.summary.positionOnly}`;
+  check("on the page: a move is no change, and nothing is warned", said(diffScreens(at(10, page), at(40, page))) === "|0|2");
+  check("in a section: the same", said(diffScreens(at(10, section), at(40, section))) === "|0|2");
+  check("…also when it went from the page into a section", said(diffScreens(at(10, page), at(40, section))) === "|0|2");
+  check("turned on the page (its x/y is not its box): the same", said(diffScreens(at(10, page, { rotation: 30 }, 990), at(40, page, { rotation: 30 }, 1020))) === "|0|2");
+  check("a variant moved in its component set: the same", said(diffScreens(at(10, { id: "7:1", type: "COMPONENT_SET", name: "Button" }), at(40, { id: "7:1", type: "COMPONENT_SET", name: "Button" }))) === "|0|2");
+  const inFrame = diffScreens(at(10, frame), at(40, frame));
+  check(`inside a frame that was not pulled: the move is a change (${said(inFrame)})`, said(inFrame) === "1:1:x|0|1" && inFrame.changed[0]?.fields[0]?.before === "10" && inFrame.changed[0].fields[0].after === "40");
+  check("…also when that frame sits at the page origin, where x/y equals the page position", said(diffScreens(at(10, frame, {}, 10), at(40, frame, {}, 40))) === "1:1:x|0|1");
+  check("…and the frame itself moved, the layer still in its place: no change", said(diffScreens(at(10, frame, {}, 1010), at(10, frame, {}, 1500))) === "|0|2");
+  check("placed by the frame's auto layout: its x/y follow from its neighbours, no change", said(diffScreens(at(10, { ...frame, auto: true }), at(40, { ...frame, auto: true }))) === "|0|2");
+  const grouped = (x: number) => at(x, { id: "8:1", type: "GROUP", name: "Group", space: frame });
+  check("in a group in a frame: its x/y are the frame's, so a move is a change", said(diffScreens(grouped(10), grouped(40))) === "1:1:x|0|1");
+  check("…and in a group on the page it is none", said(diffScreens(at(10, { id: "8:1", type: "GROUP", name: "Group", space: page }), at(40, { id: "8:1", type: "GROUP", name: "Group", space: page }))) === "|0|2");
+  const rehomed = diffScreens(at(10, frame), at(10, other));
+  check("moved into another frame: the holder is the change, by name", said(rehomed) === "1:1:parent|0|0" && rehomed.changed[0]?.fields[0]?.before === "FRAME Shell (6:1)" && rehomed.changed[0].fields[0].after === "FRAME Drawer (6:2)");
+  check("taken out of a frame onto the page: the same", said(diffScreens(at(10, frame), at(700, page))) === "1:1:parent|0|1");
+  const dimmed = diffScreens(at(10, frame), at(10, { ...frame, faded: true }));
+  check("a layer above it went to 0%: said as a change of what shows", said(dimmed) === "1:1:parent.faded|0|0" && dimmed.changed[0]?.categories.join() === "visibility");
+  // An export from before the field was written: read and compared as before, and the warning says what cannot be known.
+  const movedLine = (d: ReturnType<typeof diffScreens>): string => d.warnings.filter((w) => /itself moved/.test(w)).join("\n");
+  const mixed = diffScreens(at(10, undefined), at(40, frame));
+  check("the OLD export does not say what holds it: the move is named, with why it cannot be judged", mixed.changed.length === 0
+    && /^the pulled layer Home \(1:1\) itself moved: x\/y 10, 0 → 40, 0\./.test(movedLine(mixed)) && /the OLD export does not say what holds the layer/.test(movedLine(mixed)) && /Pulls made from now on record it\.$/.test(movedLine(mixed)));
+  check("…the NEW one", /the NEW export does not say/.test(movedLine(diffScreens(at(10, frame), at(40, undefined)))));
+  check("…neither", /neither export says/.test(movedLine(diffScreens(at(10, undefined), at(40, undefined)))));
+  check("an old export at its page position and a new one on the page: no such warning", movedLine(diffScreens(at(10, undefined, {}, 10), at(40, page, {}, 40))) === "");
+  check("two exports that both say it never get that warning", [page, section, frame, { ...frame, auto: true as const }].every((h) => movedLine(diffScreens(at(10, h), at(40, h))) === ""));
+  const still = diffScreens(at(10, undefined), at(10, frame));
+  check("only the record of the holder is new: nothing is listed, and it is counted as the exporter's format", still.changed.length === 0 && still.summary.formatOnly === 1 && /what holds the pulled layer/.test(still.warnings.join()));
+  // A page walk: a frame in a section is on the canvas as well.
+  const walk = (x: number, childX = 10) => screenExport([{ type: "SECTION", id: "5:1", name: "Flows", x: 0, y: 0, box: box(900, 600), children: [
+    { type: "FRAME", id: "1:1", name: "Home", x, y: 0, box: box(400, 300, x, 0), children: [{ type: "TEXT", id: "2:1", name: "T", text: "Hi", x: childX, y: 5, box: box(20, 10, x + childX, 5) }] }] }]);
+  check("a frame moved inside a section that was pulled: no change", said(diffScreens(walk(10), walk(40))) === "|0|2");
+  check("…but a layer moved inside that frame is one", said(diffScreens(walk(10), walk(10, 30))) === "2:1:x|0|0");
+}
+
+console.log("\nscreen diff: an icon frame that is one file on one side and its layers on the other:");
+{
+  const glyph = (id: string): NodeInput => ({ type: "VECTOR", id, name: "glyph", box: box(8, 8), geometry: { fills: ["M0 0h8v8z"], w: 8, h: 8 } });
+  const walked = (more: Partial<NodeInput> = {}, kids = [glyph("3:1"), glyph("3:2")]): NodeInput => ({ type: "FRAME", id: "2:1", name: "icon/bell", box: box(24, 24), opacity: 0, layout: { mode: "absolute", width: 24, height: 24 }, children: kids, ...more });
+  const oneFile: NodeInput = { type: "FRAME", id: "2:1", name: "icon/bell", box: box(24, 24), asset: "assets/bell.svg" };
+  const beside: NodeInput = { type: "TEXT", id: "2:9", name: "Label", text: "Hi", box: box(20, 10) };
+  const fadeIn = diffScreens(screen([walked(), beside]), screen([oneFile, beside]));
+  const layers = fadeIn.changed[0]?.fields.find((f) => f.field === "layers");
+  check(`shown again (0% → 100%): its layers are not listed as removed (${fadeIn.removed.map((n) => n.id).join()})`, fadeIn.removed.length === 0 && fadeIn.added.length === 0);
+  check("…the frame says they are in its file now, and what cannot be known", fadeIn.changed.length === 1 && /^2 layer\(s\) listed in the tree$/.test(layers?.before ?? "") && /^one graphic: .* none of them is listed as removed\. Whether one was really deleted cannot be told from these two exports$/.test(layers?.after ?? ""));
+  check("…with its real changes, and not its layout, which is drawn into the file", fadeIn.changed[0]?.fields.map((f) => f.field).join() === "opacity,asset,layers");
+  const fadeOut = diffScreens(screen([oneFile, beside]), screen([walked(), beside]));
+  check("faded out (100% → 0%): its layers are not listed as added", fadeOut.added.length === 0 && fadeOut.removed.length === 0 && /none of them is listed as added/.test(fadeOut.changed[0]?.fields.find((f) => f.field === "layers")?.after ?? ""));
+  const lean = diffScreens(screen([walked()]), screen([{ type: "FRAME", id: "2:1", name: "icon/bell", box: box(24, 24), assetSkipped: true }]));
+  check("the same against a --no-assets pull, where it is one marked leaf", lean.removed.length === 0 && lean.changed[0]?.fields.some((f) => f.field === "layers") === true);
+  const nested = diffScreens(screen([walked({}, [glyph("3:1"), { type: "FRAME", id: "3:5", name: "icon/dot", box: box(8, 8), children: [glyph("3:6")] }])]), screen([oneFile]));
+  check("layers nested in it are counted with it (3)", nested.removed.length === 0 && /^3 layer/.test(nested.changed[0]?.fields.find((f) => f.field === "layers")?.before ?? ""));
+  // What is really gone, or new, is still listed.
+  const gone = diffScreens(screen([walked(), beside]), screen([oneFile]));
+  check("a layer deleted beside it is still the one removal", gone.removed.map((n) => n.id).join() === "2:9" && gone.added.length === 0);
+  check("a layer deleted from a frame that is walked on both sides is still listed", diffScreens(screen([walked()]), screen([walked({}, [glyph("3:1")])])).removed.map((n) => n.id).join() === "3:2");
+  check("the icon frame itself deleted is still listed", diffScreens(screen([oneFile, beside]), screen([beside])).removed.map((n) => n.id).join() === "2:1");
+  check("a frame that lost all its layers and is no graphic is still a removal of each", diffScreens(screen([walked()]), screen([walked({}, [])])).removed.map((n) => n.id).join() === "3:1,3:2");
+}
+
 console.log("\nscreen diff: one side pulled with --no-assets:");
 {
   const icon: NodeInput = { type: "VECTOR", id: "2:1", name: "chevron", box: box(18, 10) };

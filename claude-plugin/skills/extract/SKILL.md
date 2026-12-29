@@ -216,6 +216,7 @@ obviously about failure:
 | `assetsHidden` | hidden graphics not exported (`assetSkipped:"hidden"`). Normal, not a failure; the pull prints an info line, and the bridge reuses a visible twin's file where one matches. |
 | `hiddenNodes` | nodes hidden themselves or under a hidden ancestor, kept in the tree (only the first carry `hidden:true`). Informational. |
 | `assetsGeometry` | that many VISIBLE nodes took the **fallback** path: the render failed and their vector paths were inlined instead (any fallback warns and names them). `assetsFailed` stays 0, so the three obvious fields say "clean" while some of the nodes took a degraded route. Expect to hand-check those nodes. |
+| `assetsGeometryFaded` | vectors at 0% opacity (their own, or a layer's above them). Figma gives no SVG for a layer that does not show, so their outlines are kept as `geometry`. Normal, not a failure: the pull prints an info line that names them. They are not in the reference picture, so do not look for them there. An export from an older plugin counts them in `assetsGeometry` instead. |
 | `assetsSkippedInvisible` | vectors and icon frames with nothing to render (no visible paint, no width or height, or at 0% opacity). Normal, and not a failure. |
 
 A warning that component properties could not be read (`propsUnreadable` on the instance) means its component set has

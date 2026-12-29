@@ -590,6 +590,7 @@
         assetsSkipped: 0,
         assetsSkippedInvisible: 0,
         assetsGeometry: 0,
+        assetsGeometryFaded: 0,
         assetsHidden: 0,
         hiddenNodes: 0,
         truncated: 0,
@@ -2810,6 +2811,8 @@
     fallback: str,
     // the read's path to a --fallbacks render: accepted, sets nothing (the node's own fields are what is written)
     devResources: NOT_YET,
+    // The read's record of what holds a pulled layer: accepted, sets nothing (where a tree lands is the op's `parent`).
+    parent: (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? null : "must be an object (a read's record of what holds the layer; it sets nothing)",
     // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
     runs: runsShape,
     href,
@@ -5512,7 +5515,8 @@
       }
       const geo = isVector ? readOr(() => geometryOf(node), void 0) : void 0;
       if (geo) {
-        stats.assetsGeometry++;
+        if (fadedOut(node)) stats.assetsGeometryFaded++;
+        else stats.assetsGeometry++;
         return { geometry: geo };
       }
       if (fadedOut(node)) {
@@ -7817,14 +7821,37 @@
     }
     return false;
   }
+  function rootParent(node) {
+    const p = node.parent;
+    if (!p) return void 0;
+    const out = { id: p.id, type: p.type, name: p.name };
+    let space = p;
+    while (space && (space.type === "GROUP" || space.type === "BOOLEAN_OPERATION")) space = space.parent;
+    if (space && space !== p) out.space = { id: space.id, type: space.type, name: space.name };
+    const absolute = "layoutPositioning" in node && node.layoutPositioning === "ABSOLUTE";
+    if (space && "layoutMode" in space && space.layoutMode !== "NONE" && !absolute) out.auto = true;
+    for (let a = p; a && a.type !== "PAGE" && a.type !== "DOCUMENT"; a = a.parent) {
+      if ("opacity" in a && a.opacity === 0) {
+        out.faded = true;
+        break;
+      }
+    }
+    return out;
+  }
   async function rootTree(r, node) {
     const self = readOr(() => "visible" in node && node.visible === false, false);
     const underHidden = readOr(() => hiddenAncestor(node), false);
     if (self || underHidden) {
       r.warn("'" + readOr(() => node.name, "(unnamed)") + "' (" + node.id + ") is hidden " + (self ? "itself" : "under a hidden ancestor") + ' \u2014 its graphics are not exported (assetSkipped:"hidden") and its reference image may be blank');
     }
+    const parent = readOr(() => rootParent(node), void 0);
+    const clear = readOr(() => "opacity" in node && node.opacity === 0, false);
+    if (!self && !underHidden && (clear || parent && parent.faded)) {
+      r.warn("'" + readOr(() => node.name, "(unnamed)") + "' (" + node.id + ") is at 0% opacity " + (clear ? "itself" : "through a layer above it") + " \u2014 Figma gives no SVG for its vectors (their outlines are kept as `geometry`) and its reference image may be blank");
+    }
     const { tree, ref: ref2, dev } = await serializeWithRefs(node, underHidden);
     if (!tree) return null;
+    if (parent) tree.parent = parent;
     if (ref2) tree.reference = ref2;
     if (dev) tree.devResources = dev;
     return tree;
