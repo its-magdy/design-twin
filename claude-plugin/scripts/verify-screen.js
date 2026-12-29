@@ -7240,7 +7240,7 @@ function expectOpacity({ n, spec }) {
   else if (spec.text !== void 0 || spec.placeholderText !== void 0 || spec.color !== void 0 || spec.backgroundColor !== void 0 || spec.fill !== void 0 || spec.borderColor !== void 0 || spec.decorated)
     spec.opacity = 1;
 }
-function expectUncompared({ n, skip, paints, capture }) {
+function expectUncompared({ n, spec, skip, paints, capture }) {
   if (n.asset) return;
   const byEye = (what) => `${what} not compared \u2014 check it by eye against the design`;
   for (const e of Array.isArray(n.effects) ? n.effects : []) {
@@ -7281,6 +7281,7 @@ function expectUncompared({ n, skip, paints, capture }) {
   }
   if (capture) return;
   const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
+  if (typeof spec.text === "string" && /[^\p{L}\p{N}\s\x21-\x7e]/u.test(spec.text) && fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? "") || f.openType?.length || String(f.case).startsWith("small_caps"))) spec.ownFace = true;
   if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));
   for (const d of new Set(fonts.map((f) => f.decoration))) if (d) skip("text decoration", d, byEye(`the ${d} (text-decoration) is`));
 }
@@ -9159,13 +9160,13 @@ function fontAsDrawn(cx, n, s, want) {
     row.drawn.add(fd.family);
   } else cx.fontsNotDrawn.set(key, { spec: n.spec, label: s.label, want, drawn: /* @__PURE__ */ new Set([fd.family]), why: fd.why, more: 0 });
 }
-function fontMakes(n, across, want, have) {
+function fontMakes(n, across, want, have, signs = false) {
   const { spec, got, tb } = n, lines = isTextLines(got.textLines) ? got.textLines : void 0;
   if (across !== null) {
     const inked = spec.positionFrom === "renderBox", wide = inked ? spec.widthFrom === "renderBox" ? spec.width : spec.inkWidth : spec.widthFrom ? void 0 : spec.width;
     const at = inked && tb?.ink ? tb.ink : { x: have, w: tb?.w };
     const ends = [...num(wide) ? [{ x: want + wide * across, by: at }] : [], ...num(spec.lineRoom) && num(spec.lineRoomX) ? [{ x: spec.lineRoomX + spec.lineRoom * across, by: { x: have, w: tb?.w } }] : []];
-    const near2 = TOLERANCE.position + (inked ? 0.05 * (spec.fontSize ?? 16) : 0), after = [0, num(tb?.after) ? tb.after * across : 0];
+    const near2 = (signs ? TOLERANCE.position / 2 : TOLERANCE.position) + (inked ? 0.05 * (spec.fontSize ?? 16) : 0), after = [0, num(tb?.after) ? tb.after * across : 0];
     return ends.some(({ x, by }) => {
       if (num(by.w)) {
         const off = by.x + by.w * across - x;
@@ -9177,7 +9178,7 @@ function fontMakes(n, across, want, have) {
   }
   if (isWordGaps(got.wordGaps) && got.wordGaps.length || got.wordSpacing !== void 0 && cssPx(got.wordSpacing) !== 0) return false;
   const spaced = (n.looks?.letters ?? []).filter((l) => l.have.letterSpacing !== void 0).map((l) => [l.want.letterSpacing ?? spec.letterSpacing ?? 0, l.have.letterSpacing ?? 0]), own = cssPx(got.letterSpacing);
-  if ((spaced.length ? spaced : [[spec.letterSpacing ?? 0, own ?? 0]]).some(([a, b]) => Math.abs(a - b) > TOLERANCE.letterSpacing) || !spec.runs && tb?.several) return false;
+  if ((spaced.length ? spaced : [[spec.letterSpacing ?? 0, own ?? 0]]).some(([a, b]) => Math.abs(a - b) > TOLERANCE.letterSpacing) || !spec.runs && tb?.several && !signs) return false;
   const breaks = (t) => t.trim().split("\n").length;
   if (typeof got.text === "string" && breaks(got.text) !== breaks(designBreaks(String(spec.text)))) return false;
   const room = spec.lineRoom ?? (spec.widthFrom ? void 0 : spec.width), wraps = lines?.last?.some((x) => x !== null) === true;
@@ -9185,11 +9186,14 @@ function fontMakes(n, across, want, have) {
   if (num(room) && spec.lineRoom !== void 0 && (wraps || spec.linesWrap) && have > room + TOLERANCE.textInk) return false;
   return have <= 3 * want && want <= 3 * have;
 }
-function signsMake(n, across, want, have) {
-  const by = isOtherFont(n.got.otherFont) ? n.got.otherFont : void 0, size2 = Math.max(...[n.spec.fontSize, ...(n.spec.runs ?? []).map((r) => r.size)].filter(num));
-  return by !== void 0 && Number.isFinite(size2) && Math.abs(want - have) <= 0.75 * size2 * by.signs * (across ?? 1) && fontMakes(n, across, want, have);
+function signsMake(n, across, want, have, tol) {
+  const by = n.got.otherFont, w = n.tb?.w;
+  if (!isOtherFont(by) || !num(w) || Math.abs(w - by.as) > SIGNS_SAME) return false;
+  const wide = across === null ? want : by.as + (have - want) / across, off = tol / (across ?? 1);
+  return wide >= by.from - off && wide <= by.to + off && fontMakes(n, across, want, have, true);
 }
-var isOtherFont = (x) => isJsonObject(x) && typeof x.family === "string" && num(x.signs);
+var SIGNS_SAME = 0.5;
+var isOtherFont = (x) => isJsonObject(x) && typeof x.family === "string" && [x.signs, x.as, x.from, x.to].every(num);
 function fontsNotDrawnRows(cx) {
   for (const f of cx.fontsNotDrawn.values()) cx.unverifiable.push({
     nodeId: f.spec.nodeId,
@@ -9239,7 +9243,7 @@ var COMPARE = {
     if (bad && n.isText && s.read === "textBox" && cx.expectation.capture !== true && num(want) && num(have)) {
       const fd = got.fontDrawn, more = num(n.tb?.exact) && num(n.tb.w) ? n.tb.exact - n.tb.w : 0;
       const byOwn = have + (s.spec === "width" ? more : -more * across), inkBy = num(axisInk) ? axisInk + byOwn - have : byOwn;
-      const why = across && isJsonObject(fd) && (fd.why === "missing" || fd.why === "loading") && fontMakes(n, s.spec === "x" ? across : null, want, have) ? `the text is drawn with ${String(fd.family)}, as ${fd.why === "loading" ? "the web font was still loading when measured" : "the machine that measured has not the font the CSS names"}` : across && isOtherFont(got.otherFont) && signsMake(n, s.spec === "x" ? across : null, want, have) ? `the text's font does not hold ${got.otherFont.signs === 1 ? "a sign" : "signs"} in it, drawn with ${got.otherFont.family} here and with a font of its own machine in Figma, which can be as much wider or narrower` : across && more !== 0 && (want >= Math.min(byOwn, inkBy) - (s.tol ?? 0) && want <= Math.max(byOwn, inkBy) + (s.tol ?? 0) || inkRight(more)) ? `this browser draws the letters whole pixels wide (the machine's font hinting), and with their own widths it would be about ${r2(byOwn)}px` : s.spec === "width" && spec.inkWidth !== void 0 && (spec.inkWidth === null || !(spec.inkLined === true || num(ink?.w))) && want - have > 0 && want - have <= 2 * TOLERANCE.size ? `the design's box hugs the words in whole pixels and can be one wider than they need, and ${spec.inkWidth === null ? "the export does not say how wide their ink is" : "the page's ink was not measured"}` : void 0;
+      const why = across && isJsonObject(fd) && (fd.why === "missing" || fd.why === "loading") && fontMakes(n, s.spec === "x" ? across : null, want, have) ? `the text is drawn with ${String(fd.family)}, as ${fd.why === "loading" ? "the web font was still loading when measured" : "the machine that measured has not the font the CSS names"}` : across && isOtherFont(got.otherFont) && signsMake(n, s.spec === "x" ? across : null, want, have, s.tol ?? 0) ? `the text's font does not hold ${got.otherFont.signs === 1 ? "a sign" : "signs"} in it, drawn with ${got.otherFont.family} here and with a font of its own machine in Figma, which can be as much wider or narrower (the rest of the text is as wide as designed)` : across && more !== 0 && (want >= Math.min(byOwn, inkBy) - (s.tol ?? 0) && want <= Math.max(byOwn, inkBy) + (s.tol ?? 0) || inkRight(more)) ? `this browser draws the letters whole pixels wide (the machine's font hinting), and with their own widths it would be about ${r2(byOwn)}px` : s.spec === "width" && spec.inkWidth !== void 0 && (spec.inkWidth === null || !(spec.inkLined === true || num(ink?.w))) && want - have > 0 && want - have <= 2 * TOLERANCE.size ? `the design's box hugs the words in whole pixels and can be one wider than they need, and ${spec.inkWidth === null ? "the export does not say how wide their ink is" : "the page's ink was not measured"}` : void 0;
       if (why !== void 0) {
         cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${r2(have)}px: ${why} \u2014 check it by eye` });
         cx.fieldsChecked--;
@@ -9679,10 +9683,11 @@ function rowsRight(n, l, looks) {
       at += m;
     }
     if (!mine.length) continue;
+    const half = (l.want.lineHeight ?? 0) / 2, whole = TOLERANCE.lineHeight, up = mine.some((mid) => mid - half <= top) ? whole / 2 : whole, down = mine.some((mid) => mid + half >= bottom) ? whole / 2 : whole;
     if (!known || r.high === null) unknown = true;
-    else if (Math.abs(r.high[0] - top) > TOLERANCE.lineHeight || Math.abs(r.high[1] - r.high[0] - (bottom - top)) > TOLERANCE.lineHeight) {
+    else if (Math.abs(r.high[0] - top) > up || Math.abs(r.high[1] - bottom) > down || Math.abs(r.high[1] - r.high[0] - (bottom - top)) > whole) {
       const { lineHeight: high } = l.have, over = num(high) && num(l.want.lineHeight) && high > l.want.lineHeight ? Math.max(...mine.map((mid) => Math.max(0, top - mid + high / 2) + Math.max(0, mid + high / 2 - bottom))) : Infinity;
-      if (over > TOLERANCE.lineHeight) return false;
+      if (over > Math.min(up, down)) return false;
     }
   }
   return unknown ? null : true;

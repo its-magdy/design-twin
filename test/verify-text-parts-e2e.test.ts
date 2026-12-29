@@ -35,7 +35,7 @@ const GLYPHS: Readonly<Record<string, readonly [number, number, number]>> = {
   "\u2605": [838, 60, 778], "\u{1F389}": [1200, 60, 1140],
 };
 /** a sign that this font does not hold: how wide the design has it, from a font of its own machine, and the page, from the second font it names */
-const SIGN = "\u2726", SIGN_DESIGN = [1300, 60, 1240] as const, SIGN_PAGE = [800, 60, 740] as const;
+const SIGN = "\u2726", SIGN_DESIGN = [1100, 60, 1040] as const, SIGN_PAGE = [800, 60, 740] as const;
 const metrics = (ch: string): readonly [number, number, number] => (ch === SIGN ? SIGN_DESIGN : GLYPHS[ch] ?? [600, 50, 550]);
 
 // ---- the cases
@@ -87,6 +87,9 @@ const CASES: Record<string, Case> = {
   lowerWraps: { parts: [{ t: "two men ", high: 40 }, { t: "two", high: 20 }, { t: " men two men", high: 40 }], room: 96, more: { box: { x: 300, y: 100, w: 96, h: 80 }, renderBox: { x: 301, y: 110, w: 88, h: 60 } }, css: "width:96px", right: ["two men two men two men", `two men ${span("line-height:20px", "two")} men two men`] },
   // …but a row that holds only the lower part is higher than designed, and so is one in which a small part has a large one's height
   lowerAlone: { parts: [{ t: "two men ", high: 40 }, { t: "two men two men", high: 20 }], room: 96, more: { box: { x: 300, y: 100, w: 96, h: 60 }, renderBox: { x: 301, y: 110, w: 88, h: 40 } }, css: "width:96px", right: [{ html: `${span("line-height:40px", "two men ")}two men two men`, css: "line-height:20px" }], wrong: [["two men two men two men", "line-height of 'two men two men'"]] },
+  // …a higher part sets how high the line is, and is judged at its own line height: also where the line then is only 2px lower
+  higherPart: { parts: [{ t: "one ", high: 24 }, { t: "two", size: 32, high: 32 }], css: "line-height:24px", right: [`one ${span("font-size:32px;line-height:32px", "two")}`, `one ${span("font-size:32px;line-height:30px", "two")}`], wrong: [[`one ${span("font-size:32px;line-height:28px", "two")}`, "line-height of 'two'"], [`one ${span("font-size:32px;line-height:36px", "two")}`, "line-height of 'two'"], [`one ${span("font-size:32px", "two")}`, "line-height of 'two'"]] },
+  higherLast: { parts: [{ t: "one ", high: 24 }, { t: "two", size: 12, high: 16 }, { t: " men ", high: 24 }, { t: "two", size: 20, high: 28 }], css: "line-height:24px", right: [`one ${span("font-size:12px", "two")} men ${span("font-size:20px;line-height:28px", "two")}`], wrong: [[`one ${span("font-size:12px", "two")} men ${span("font-size:20px", "two")}`, "line-height of 'two'"]] },
   lowerRaises: { parts: [{ t: "one ", size: 32, high: 48 }, { t: "two", high: 24 }], css: "font-size:32px;line-height:48px", right: [`one ${span("font-size:16px;line-height:24px", "two")}`, `one ${span("font-size:16px;line-height:1.5", "two")}`], wrong: [[`one ${span("font-size:16px", "two")}`, "line-height of 'two'"]] },
   laterSpacing: { parts: [{ t: "one ", spacing: 3 }, { t: "two" }], room: 200, css: "width:200px", wrong: [[{ html: "one two", css: "letter-spacing:3px" }, "letter-spacing of 'two'", "width"]] },
   // ---- the words in a block of their own
@@ -107,6 +110,15 @@ const CASES: Record<string, Case> = {
   // …and one its font does not hold is as wide as in the font that has it: that much wider or narrower, and no more
   sign: { parts: [{ t: `two men ${SIGN}` }], room: 200, css: `${SIGNS};width:200px`, byEye: [[`two men ${SIGN}`, "width"]], wrong: [[{ html: `two men ${SIGN}`, css: "font-size:12px" }, "font-size", "width"], [{ html: `two men ${SIGN}`, css: "word-spacing:-4px" }, "width", "word-spacing"], [{ html: `two men ${SIGN}`, css: "width:70px" }, "width"], [{ html: `two men ${SIGN}`, css: "letter-spacing:-1px" }, "width"]] },
   signMiddle: { parts: [{ t: `two men ${SIGN}` }], room: 200, align: "center", css: `${SIGNS};width:200px;text-align:center`, byEye: [[`two men ${SIGN}`, "width", "x"]], wrong: [[{ html: `two men ${SIGN}`, css: "text-align:left" }, "x"]] },
+  // …which excuses nothing the page itself does to the rest of the text, however little, nor a sign of another size
+  signHug: { parts: [{ t: `two men ${SIGN}` }], css: SIGNS, byEye: [[`two men ${SIGN}`, "width"], [`two men ${span("font-family:Signs", SIGN)}`, "width"]],
+    wrong: [[`two ${span("margin-left:1.5px", "men")} ${SIGN}`, "width"], [`two men ${span("margin-left:3px", SIGN)}`, "width", "text"], [`two men <svg width="8" height="8"></svg>${SIGN}`, "width"], [`two men ${span("font-size:24px", SIGN)}`, "width", `font-size of '${SIGN}'`], [{ html: `two men ${SIGN}`, css: "font-variant:small-caps" }, "width"], [{ html: `two men ${SIGN}`, css: "font-size:15.6px" }, "width"]] },
+  signSpaced: { parts: [{ t: `${SIGN} men two men two men two`, spacing: -0.2 }], css: `${SIGNS};letter-spacing:-.2px`, byEye: [[`${SIGN} men two men two men two`, "width"]], wrong: [[{ html: `${SIGN} men two men two men two`, css: "letter-spacing:-.4px" }, "width"]] },
+  // …nor do the signs of its other lines, or of its larger part
+  signList: { parts: [{ t: `${SIGN} men two men two\n${SIGN} two\n${SIGN} men\n${SIGN} one` }], css: SIGNS, byEye: [[`${SIGN} men two men two<br>${SIGN} two<br>${SIGN} men<br>${SIGN} one`, "width"]],
+    wrong: [[`${SIGN} men two <svg width="30" height="8"></svg>men two<br>${SIGN} two<br>${SIGN} men<br>${SIGN} one`, "width"], [`${SIGN} men two men two<br>${SIGN} ${span("margin-left:20px", "two")}<br>${SIGN} men<br>${SIGN} one`, "width", "text"]] },
+  signSmall: { parts: [{ t: "two ", size: 48 }, { t: `men two ${SIGN}`, size: 12 }], css: `${SIGNS};font-size:48px`, byEye: [[`two ${span("font-size:12px", `men two ${SIGN}`)}`, "width"]], wrong: [[`two ${span("font-size:12px", `men <svg width="20" height="8"></svg>two ${SIGN}`)}`, "width"]] },
+  signCentre: { parts: [{ t: `two men ${SIGN}` }], room: 200, align: "center", css: `${SIGNS};width:200px;text-align:center`, wrong: [[{ html: `two ${span("margin-left:12px", "men")} ${SIGN}` }, "width", "x", "text"]] },
   // …and letters filled with a gradient, where the design has one colour, do not have it
   gradientPart: { parts: [{ t: "one ", color: "#cc0000" }, { t: "two" }], right: [`${span("-webkit-text-fill-color:#c00", "one ")}two`, `${span("background:#c00;-webkit-background-clip:text;color:transparent", "one ")}two`], wrong: [[`${span(GRADIENT, "one ")}two`, "color"], [`${span(RED, "one ")}${span(GRADIENT, "two")}`, "color of 'two'"], [{ html: "one two", css: GRADIENT }, "color", "color of 'two'"]] },
   gradientText: { parts: [{ t: "one two" }], right: [{ html: "one two", css: "-webkit-text-fill-color:#111;color:#c00" }], wrong: [[{ html: "one two", css: "-webkit-text-fill-color:#c00" }, "color"], [{ html: "one two", css: "background:linear-gradient(red,blue);-webkit-background-clip:text;-webkit-text-fill-color:transparent" }, "color"]] },

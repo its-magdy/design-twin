@@ -725,6 +725,8 @@ export interface VerifySpec {
   placeholderFrom?: "plan";
   placeholderText?: string;
   placeholderColor?: string | null;
+  /** some of a text with signs is slanted, in small capitals or has font features, which no field compares */
+  ownFace?: true;
   /** Figma's text case on a TEXT node (font.case); `text` keeps the stored string — compare the rendered one */
   textCase?: "upper" | "lower" | "title";
   /** how a TEXT's lines are aligned: where each starts is then compared (text-lines.ts). Absent: a list, a placeholder, a captured text */
@@ -948,8 +950,10 @@ export type MeasuredAsset = { from: "img" | "svg" | "css" | "none"; src?: string
 /** `failed`: the page's @font-face for the family did not load; `loading`: it had not yet; `missing`: the page declares none
  *  and the machine that measured has no such font. */
 export interface FontDrawn { family: string; why: "failed" | "loading" | "missing" }
-/** `signs`: how many characters of a text that are no letters are drawn with another font (`family`), as its own does not hold them */
-export interface OtherFont { family: string; signs: number }
+/** Characters of a text that are no letters are drawn with another font (`family`), as its own does not hold them: `signs`, how many on the line that sets its
+ *  width; `as`, px: how wide it is with the design's sizes, weights and spacing on this page; `from`, `to`: and at least and at most, with
+ *  those signs drawn as another machine can have them (probe-signs.ts) */
+export interface OtherFont { family: string; signs: number; as: number; from: number; to: number }
 /** What fades a measured layer besides its own element: every see-through element (opacity below 1) around it, nearest first, up
  *  to the nearest measured layer it sits in (`in`, null: none — then up to the top of the page, or of the top layer it is
  *  painted in), and the ones between it and its text's own characters. */

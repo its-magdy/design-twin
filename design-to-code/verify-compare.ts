@@ -1425,7 +1425,7 @@ function fontAsDrawn(cx: CompareCtx, n: NodeCtx, s: PropertyShape, want: JsonVal
 /** Can the letters of another font than the design's make this difference in a text's width, or (`across`: how much of the room beside it is on its left)
  *  in where it starts? They can be wider or narrower, and wrap where the design's do not. They do not move a centred text's middle or a
  *  right-aligned one's end, do not make the box they wrap in narrower or wider, and neither join lines nor part words. */
-function fontMakes(n: NodeCtx, across: number | null, want: number, have: number): boolean {
+function fontMakes(n: NodeCtx, across: number | null, want: number, have: number, signs = false): boolean {
   const { spec, got, tb } = n, lines = isTextLines(got.textLines) ? got.textLines : undefined;
   if (across !== null) {
     const inked = spec.positionFrom === "renderBox", wide = inked ? spec.widthFrom === "renderBox" ? spec.width : spec.inkWidth : spec.widthFrom ? undefined : spec.width;
@@ -1433,7 +1433,7 @@ function fontMakes(n: NodeCtx, across: number | null, want: number, have: number
     // The design's middle or end: its letters', and that of the box they are set in, which an effect or a stroke around them does not move
     const ends = [...(num(wide) ? [{ x: want + wide * across, by: at }] : []), ...(num(spec.lineRoom) && num(spec.lineRoomX) ? [{ x: spec.lineRoomX + spec.lineRoom * across, by: { x: have, w: tb?.w } }] : [])];
     // (the room beside the outermost letters is each font's own: about a twentieth of their size)
-    const near = TOLERANCE.position + (inked ? 0.05 * (spec.fontSize ?? 16) : 0), after = [0, num(tb?.after) ? tb.after * across : 0];
+    const near = (signs ? TOLERANCE.position / 2 : TOLERANCE.position) + (inked ? 0.05 * (spec.fontSize ?? 16) : 0), after = [0, num(tb?.after) ? tb.after * across : 0];
     return ends.some(({ x, by }) => {
       if (num(by.w)) { const off = by.x + by.w * across - x; return after.some((more) => Math.abs(off + more) <= near); }
       // (a hand-written measurement without a width: letters that start there would be so wide, and less than the box has room for)
@@ -1444,7 +1444,7 @@ function fontMakes(n: NodeCtx, across: number | null, want: number, have: number
   if ((isWordGaps(got.wordGaps) && got.wordGaps.length) || (got.wordSpacing !== undefined && cssPx(got.wordSpacing) !== 0)) return false;
   // (a letter spacing the design does not state is 0; a text in one style has no letters in another family)
   const spaced = (n.looks?.letters ?? []).filter((l) => l.have.letterSpacing !== undefined).map((l) => [l.want.letterSpacing ?? spec.letterSpacing ?? 0, l.have.letterSpacing ?? 0] as const), own = cssPx(got.letterSpacing);
-  if ((spaced.length ? spaced : [[spec.letterSpacing ?? 0, own ?? 0] as const]).some(([a, b]) => Math.abs(a - b) > TOLERANCE.letterSpacing) || (!spec.runs && tb?.several)) return false;
+  if ((spaced.length ? spaced : [[spec.letterSpacing ?? 0, own ?? 0] as const]).some(([a, b]) => Math.abs(a - b) > TOLERANCE.letterSpacing) || (!spec.runs && tb?.several && !signs)) return false;
   const breaks = (t: string): number => t.trim().split("\n").length;
   if (typeof got.text === "string" && breaks(got.text) !== breaks(designBreaks(String(spec.text)))) return false;
   const room = spec.lineRoom ?? (spec.widthFrom ? undefined : spec.width), wraps = lines?.last?.some((x) => x !== null) === true;
@@ -1453,12 +1453,18 @@ function fontMakes(n: NodeCtx, across: number | null, want: number, have: number
   // (no font's letters are three times as wide as another's)
   return have <= 3 * want && want <= 3 * have;
 }
-/** …and the signs in it that its font does not hold (a star, an arrow), which are drawn with another in both: each is up to three quarters of its size wider or narrower */
-function signsMake(n: NodeCtx, across: number | null, want: number, have: number): boolean {
-  const by = isOtherFont(n.got.otherFont) ? n.got.otherFont : undefined, size = Math.max(...[n.spec.fontSize, ...(n.spec.runs ?? []).map((r) => r.size)].filter(num));
-  return by !== undefined && Number.isFinite(size) && Math.abs(want - have) <= 0.75 * size * by.signs * (across ?? 1) && fontMakes(n, across, want, have);
+/** …and the signs in it that its font does not hold (a star, an arrow), which are drawn with another in both? Only where the page's text is as wide as the
+ *  design's is on this page with those signs: what else makes it wider or narrower (a margin, an icon, a spacing, a size) is a difference. */
+function signsMake(n: NodeCtx, across: number | null, want: number, have: number, tol: number): boolean {
+  const by = n.got.otherFont, w = n.tb?.w;
+  if (!isOtherFont(by) || !num(w) || Math.abs(w - by.as) > SIGNS_SAME) return false;
+  // (how wide the design's is, by where it starts)
+  const wide = across === null ? want : by.as + (have - want) / across, off = tol / (across ?? 1);
+  return wide >= by.from - off && wide <= by.to + off && fontMakes(n, across, want, have, true);
 }
-const isOtherFont = (x: unknown): x is OtherFont => isJsonObject(x) && typeof x.family === "string" && num(x.signs);
+/** px a text can be off the width it is measured to have as designed: the browser's own rounding of its pieces, and of the export's letter spacing */
+const SIGNS_SAME = 0.5;
+const isOtherFont = (x: unknown): x is OtherFont => isJsonObject(x) && typeof x.family === "string" && [x.signs, x.as, x.from, x.to].every(num);
 /** the fonts not drawn (fontAsDrawn), one unverifiable row per family */
 function fontsNotDrawnRows(cx: CompareCtx): void {
   for (const f of cx.fontsNotDrawn.values()) cx.unverifiable.push({ nodeId: f.spec.nodeId, name: f.spec.name, field: f.label, expected: f.want,
@@ -1522,7 +1528,7 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
       const fd: unknown = got.fontDrawn, more = num(n.tb?.exact) && num(n.tb.w) ? n.tb.exact - n.tb.w : 0;
       const byOwn = have + (s.spec === "width" ? more : -more * across), inkBy = num(axisInk) ? axisInk + byOwn - have : byOwn;
       const why = across && isJsonObject(fd) && (fd.why === "missing" || fd.why === "loading") && fontMakes(n, s.spec === "x" ? across : null, want, have) ? `the text is drawn with ${String(fd.family)}, as ${fd.why === "loading" ? "the web font was still loading when measured" : "the machine that measured has not the font the CSS names"}`
-        : across && isOtherFont(got.otherFont) && signsMake(n, s.spec === "x" ? across : null, want, have) ? `the text's font does not hold ${got.otherFont.signs === 1 ? "a sign" : "signs"} in it, drawn with ${got.otherFont.family} here and with a font of its own machine in Figma, which can be as much wider or narrower`
+        : across && isOtherFont(got.otherFont) && signsMake(n, s.spec === "x" ? across : null, want, have, s.tol ?? 0) ? `the text's font does not hold ${got.otherFont.signs === 1 ? "a sign" : "signs"} in it, drawn with ${got.otherFont.family} here and with a font of its own machine in Figma, which can be as much wider or narrower (the rest of the text is as wide as designed)`
         : across && more !== 0 && ((want >= Math.min(byOwn, inkBy) - (s.tol ?? 0) && want <= Math.max(byOwn, inkBy) + (s.tol ?? 0)) || inkRight(more)) ? `this browser draws the letters whole pixels wide (the machine's font hinting), and with their own widths it would be about ${r2(byOwn)}px`
         // (no more than the pixel that Figma's box can have too many)
         : s.spec === "width" && spec.inkWidth !== undefined && (spec.inkWidth === null || !(spec.inkLined === true || num(ink?.w))) && want - have > 0 && want - have <= 2 * TOLERANCE.size ? `the design's box hugs the words in whole pixels and can be one wider than they need, and ${spec.inkWidth === null ? "the export does not say how wide their ink is" : "the page's ink was not measured"}`
@@ -1926,11 +1932,14 @@ function rowsRight(n: NodeCtx, l: Letters, looks: Looks): boolean | null {
       at += m;
     }
     if (!mine.length) continue;
+    // (a line height is half above its letters' middle and half below: one that is off by more than its tolerance moves the edge of the row
+    // that it sets by more than half of that)
+    const half = (l.want.lineHeight ?? 0) / 2, whole = TOLERANCE.lineHeight, up = mine.some((mid) => mid - half <= top) ? whole / 2 : whole, down = mine.some((mid) => mid + half >= bottom) ? whole / 2 : whole;
     if (!known || r.high === null) unknown = true;
-    else if (Math.abs(r.high[0] - top) > TOLERANCE.lineHeight || Math.abs(r.high[1] - r.high[0] - (bottom - top)) > TOLERANCE.lineHeight) {
+    else if (Math.abs(r.high[0] - top) > up || Math.abs(r.high[1] - bottom) > down || Math.abs(r.high[1] - r.high[0] - (bottom - top)) > whole) {
       // (a row that only its other letters make too high is no difference of these)
       const { lineHeight: high } = l.have, over = num(high) && num(l.want.lineHeight) && high > l.want.lineHeight ? Math.max(...mine.map((mid) => Math.max(0, top - mid + high / 2) + Math.max(0, mid + high / 2 - bottom))) : Infinity;
-      if (over > TOLERANCE.lineHeight) return false;
+      if (over > Math.min(up, down)) return false;
     }
   }
   return unknown ? null : true;

@@ -125,6 +125,7 @@ export interface PageElement extends PageNode {
   scrollTo(opts: { left: number; top: number; behavior: "instant" }): void;
   scrollIntoView(opts?: PageScrollIntoView): void;
   prepend(node: PageElement): void;
+  append(node: PageElement): void;
   remove(): void;
   /** a <style>'s sheet (probe-capture.ts drawnControls) */
   sheet?: PageRules | null;

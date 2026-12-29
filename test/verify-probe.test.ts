@@ -25,7 +25,8 @@ import { buildPool, census, chooseMatch, claimOnce, isMatch, resolveFrame, shape
 import * as PM from "../design-to-code/probe-match.ts";
 import * as PP from "../design-to-code/probe-page.ts";
 import type * as PF from "../design-to-code/probe-fonts.ts";
-import { fontNotDrawn, otherFont, type PlatformFont } from "../design-to-code/probe-fonts.ts";
+import { fontNotDrawn, signFonts, type PlatformFont } from "../design-to-code/probe-fonts.ts";
+import { reachOfSigns } from "../design-to-code/probe-signs.ts";
 import * as VP from "../design-to-code/verify-probe.ts";
 import * as SG from "../design-to-code/screen-gate.ts";
 import type { Match, MatchPool, NoMatch, ResolvedFrame } from "../design-to-code/probe-match.ts";
@@ -1001,9 +1002,14 @@ const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
     && why([part("loaded", "U+0-7F"), part("error", "U+4??")], at("Inner", true)) === null && why([part("loaded", "U+30-39"), part("error", "U+4??")], at("Arial")) === null);
   const heavy = (status: string, weight: string): PF.DeclaredFace => ({ ...face(status), weight });
   // (signs its font does not hold, which another draws: not letters, and not the font's own signs)
-  const signs = (text: string, ...drawn: PlatformFont[]): string => { const o = otherFont("Kelp Sans", drawn, text); return o ? `${o.family} ${o.signs}` : "none"; };
-  for (const [what, got, want] of [["a star", signs("AB \u2605", at("Kelp Sans", true, 3), at("Moss", false, 1)), "Moss 1"], ["more stars than letters", signs("A \u2605\u2605\u2605", at("Moss", false, 3), at("Inner", true, 2)), "Moss 3"], ["letters", signs("AB \u4e00", at("Kelp Sans", true, 3), at("Moss", false, 1)), "none"], ["its own star", signs("AB \u2605", at("Kelp Sans", true, 4)), "none"]] as const)
+  const signs = (text: string, ...drawn: PlatformFont[]): string => signFonts("Kelp Sans", drawn, text).join() || "none";
+  for (const [what, got, want] of [["a star", signs("AB \u2605", at("Kelp Sans", true, 3), at("Moss", false, 1)), "Moss"], ["more stars than letters", signs("A \u2605\u2605\u2605", at("Moss", false, 3), at("Inner", true, 2)), "Moss"], ["letters", signs("AB \u4e00", at("Kelp Sans", true, 3), at("Moss", false, 1)), "none"], ["its own star", signs("AB \u2605", at("Kelp Sans", true, 4)), "none"]] as const)
     t(`[font] signs drawn with another font, ${what}: ${want} (got ${got})`, () => got === want);
+  // (…and how wide those can make the text: by the line that sets the width, in the design another one perhaps, each sign at its size)
+  const star = (w: number, nth = 0, size = 16): { nth: number; size: number; w: number } => ({ nth, size, w }), reach = (foreign: number[], ...rows: Array<[number, ...Array<ReturnType<typeof star>>]>): string => { const o = reachOfSigns({ rows: rows.map(([w, ...signs]) => ({ w, signs })), signs: [{ nth: 0, text: "\u2605" }, { nth: 1, text: "\u{1F389}" }, { nth: 2, text: "\u2014" }] }, new Set(foreign), "Moss"); return o ? [o.signs, o.as, o.from, o.to].join(" ") : "none"; };
+  for (const [what, got, want] of [["one star", reach([0], [100, star(12.8)]), "1 100 93.6 106.4"], ["the signs of a short line", reach([0], [100, star(12.8)], [40, star(12.8), star(12.8)]), "1 100 93.6 106.4"], ["the next line when the widest shrinks", reach([0], [100, star(12.8)], [98]), "1 100 98 106.4"],
+    ["a small sign", reach([0], [100, star(8, 0, 10)]), "1 100 96 104"], ["an emoji", reach([1], [100, star(20, 1)]), "1 100 89.6 102.4"], ["a dash", reach([2], [100, star(16, 2)]), "1 100 85.6 100"], ["its font's own sign", reach([1], [100, star(12.8)]), "none"], ["signs on a line too short to matter", reach([0], [100], [40, star(12.8)]), "none"]] as const)
+    t(`[font] what signs of another font make of a width, ${what}: ${want} (got ${got})`, () => got === want);
   const at400 = (w: number, ...faces: PF.DeclaredFace[]): string | null => fontNotDrawn("Kelp Sans", faces, [at("Inner", true, 1), at("Moss", true, 1)], "AB", w)?.why ?? null;
   t("[font] the face of the text's own weight decides (the nearest when there is none), not another weight's that loaded or failed", () => at400(400, heavy("error", "400"), heavy("loaded", "700")) === "failed" && at400(400, heavy("loaded", "normal"), heavy("error", "bold")) === null
     && at400(400, heavy("error", "500"), heavy("loaded", "300")) === "failed" && at400(600, heavy("error", "700"), heavy("loaded", "500")) === "failed" && at400(300, heavy("error", "200"), heavy("loaded", "400")) === "failed" && at400(450, heavy("loaded", "100 900"), heavy("error", "500")) === null);

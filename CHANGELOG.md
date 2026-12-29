@@ -208,7 +208,7 @@ list of merged PRs.
   - On Linux, a text in a web font (`width`, `x`): the probe starts Chromium so that letters have the font's own widths, not
     whole pixels (#550). `capture-page` starts it so too.
   - A text with a sign its font does not hold (a star, an emoji), which each machine draws with another font: a `width` or `x` that
-    this can explain is listed to check by eye.
+    only this can explain is listed to check by eye. Anything else that makes the text wider or narrower keeps its row.
 
   The width of a text, and where a centred or right-aligned one starts, is now listed to check by eye where nobody can say whether
   it is a difference. That is where the machine draws it with another font than the page names and other letters alone can make the

@@ -806,7 +806,7 @@ function expectOpacity({ n, spec }: NodeSpecCtx): void {
 /** what the design draws and no check looks at — effects, any paint but a layer's first solid, a dashed stroke, italics, a
  *  text decoration — listed, so a build without it never reads as checked. An exported asset's file already holds its own.
  *  (Field names share no first word with a compared field: a delta on that one is never read as excluded — excludedNow.) */
-function expectUncompared({ n, skip, paints, capture }: NodeSpecCtx): void {
+function expectUncompared({ n, spec, skip, paints, capture }: NodeSpecCtx): void {
   if (n.asset) return;
   const byEye = (what: string): string => `${what} not compared — check it by eye against the design`;
   for (const e of Array.isArray(n.effects) ? n.effects : []) {
@@ -839,6 +839,7 @@ function expectUncompared({ n, skip, paints, capture }: NodeSpecCtx): void {
   if (capture) return; // (the slant and the lines: expectParts)
   // the node's font is its first run's: a run in the middle may carry the slant or the line on its own
   const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
+  if (typeof spec.text === "string" && /[^\p{L}\p{N}\s\x21-\x7e]/u.test(spec.text) && fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? "") || f.openType?.length || String(f.case).startsWith("small_caps"))) spec.ownFace = true;
   if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));
   for (const d of new Set(fonts.map((f) => f.decoration))) if (d) skip("text decoration", d, byEye(`the ${d} (text-decoration) is`));
 }

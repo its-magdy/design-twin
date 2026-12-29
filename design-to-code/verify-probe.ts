@@ -55,7 +55,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
-import { fontNotDrawn, otherFont, platformFonts, renderedFamilies, drawnWeight, faceStyle, ownFamilies } from "./probe-fonts.ts";
+import { fontNotDrawn, signFonts, platformFonts, renderedFamilies, drawnWeight, faceStyle, ownFamilies } from "./probe-fonts.ts";
+import { signsOf } from "./probe-signs.ts";
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
 import { controlsOf, hiddenValues, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
@@ -1116,17 +1117,21 @@ async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; pa
  *  when it is, so a state's own reading replaces the resting one. */
 async function readFontsDrawn(page: Page, items: ReadonlyArray<{ spec: VerifySpec; path: string; styles: MeasuredStyles }>): Promise<void> {
   const texts = items.flatMap(({ spec, path: p, styles }) => (spec.type === "TEXT" && spec.fontFamily !== undefined && typeof styles.fontFamily === "string"
-    && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles }] : []));
+    && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ spec, family: spec.fontFamily, path: p, styles }] : []));
   if (!texts.length) return;
   const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
   const { faces, runs } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  const signed: Array<{ spec: VerifySpec; path: string; styles: MeasuredStyles; stack: string; families: string[] }> = [];
   for (const [i, t] of texts.entries()) {
     // each piece asks for its own weight and slant (an <i> in an upright text); a piece in another family is not the design's font
     const found = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(t.family))
       .flatMap((r) => fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
     t.styles.fontDrawn = found.find((d) => d.why === "failed") ?? found[0] ?? null;
-    t.styles.otherFont = found.length ? null : otherFont(t.family, drawn.get(t.path) ?? [], (runs[i] ?? []).map((r) => r.text).join(" "));
+    t.styles.otherFont = null;
+    const families = found.length ? [] : signFonts(t.family, drawn.get(t.path) ?? [], (runs[i] ?? []).map((r) => r.text).join(" "));
+    if (families.length && t.styles.textBox) signed.push({ ...t, stack: String(t.styles.fontFamily), families });
   }
+  for (const [i, by] of (await signsOf(page, signed)).entries()) { const t = signed[i]; if (t) t.styles.otherFont = by; }
 }
 
 /** hover for a drawn hover state. A spec whose state is its owner's (drawnStateFrom — a control in a row drawn

@@ -153,8 +153,11 @@ Three things make a width, and the `x` of a centred or right-aligned text, `unve
   letters. It does not explain, and these keep their row: a box to wrap in that is narrower or wider than the design's, other line breaks, a letter
   spacing the design has not, another gap between words, and a centred text's middle or a right-aligned one's end somewhere else (also of a text
   with a shadow or a stroke: its box in the design says where they are).
-- A sign in the text that its font does not hold (a star, an arrow, an emoji) is drawn with another font, here and in Figma. That explains up to three quarters of
-  the font size for each such sign, with the same exceptions.
+- A sign in the text that its font does not hold (a star, an arrow, an emoji) is drawn with another font, here and in Figma. The probe sets
+  the design's text once more in the design's sizes, weights and letter spacing, hidden, and measures it. Only a text that is as wide as that (within
+  0.5px) is `unverifiable`, and only as far as another font can draw the signs of the line that sets the width: a symbol 0.4 to 1.2 of its own font
+  size wide, an emoji 0.6 to 1.4, a dash, a dot or a quote 0.1 to 1. A margin, an icon, a letter or word spacing, or a size that is not
+  the design's keeps its row. What stays hidden is a sign drawn with the wrong font.
 - The browser draws the letters whole pixels wide because of the machine's font hinting (Linux; the probe starts Chromium without it, which a
   Chrome of its own, `--browser-path`, and system fonts can ignore), and with the font's own widths the text would be right.
 
@@ -217,6 +220,7 @@ its alignment:
   high; `font-size of …`, `font-weight of …`: medium). Where the design itself has several parts, each one's size, weight, colour, family, line height and letter spacing is compared at that
   part's letters, whichever element holds them; what is wrong from the first letter on is the text's own row (`font-size`, high). A line is as high as its highest
   part, so a lower line height beside it is no difference, nor is a lower part that takes the height of the line around it.
+  A part that sets where its line starts or ends in the design is judged at its own line height, also where the line then is hardly lower.
   Where that makes a row of the page higher that holds only the lower part, it is one (`line-height of …`). Letters filled with a gradient or an image where the design has one colour have a high `color` row. A hand-written probe reads
   no letters (`styledParts`): then only the first part's size and colour are compared, and the others are `unverifiable` (`font sizes`, `font weights`, `text colours` …).
   An expectation from an older version has only the first part: such a text is `unverifiable`, and the verdict is `incomplete` until `--expect` is run again.
