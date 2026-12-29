@@ -53,7 +53,7 @@ import type { BridgeSettings, SettingsResult } from "./settings.ts";
 import { bridgeObserver, daemonGone, probePlugin, probePort } from "./bridge-observer.ts";
 import type { BadToken, BridgeObserver, DaemonWait, PortProbe } from "./bridge-observer.ts";
 import { presence } from "./presence.ts";
-import { pasteToken, pickClient, runPlugin } from "./hints.ts";
+import { oldPlugin, pasteToken, pickClient, reopenOldPlugin, runPlugin } from "./hints.ts";
 
 /** Every check this report can carry, by id — what `--json` consumers key on. */
 export type CheckId = "bun" | "token" | "daemon" | "port" | "plugin" | "plugin-files" | "project" | "profile" | "layout" | "export" | "map" | "mcp";
@@ -85,6 +85,7 @@ export interface PluginProbe {
   next?: string;
   clients?: ClientRowLike[];
   badToken?: BadToken | null;
+  oldPlugin?: boolean;
   expected?: string | null;
   error?: string;
 }
@@ -222,9 +223,13 @@ function daemonState(st: DaemonStatusView | null | undefined, port: number, refu
   if (!st) {
     return warn(
       "daemon", "Daemon",
-      `none running on port ${port} — every pull will start its own bridge and wait out the plugin's reconnect window (this is what turns a normal export into a 300s+ timeout, and makes --client c1 unstable across runs)`,
+      `none running on port ${port} — every pull will start its own bridge and wait out the plugin's reconnect window (this is what turns a normal export into a 300s+ timeout, and gives every open file a new connId for each command)`,
       "run `dtwin serve` in a background terminal before pulling — it keeps one bridge alive so plugins stay connected between commands"
     );
+  }
+  if (st.holder === "one-shot") {
+    return warn("daemon", "Daemon", `none running, but another dtwin command (pid ${st.pid ?? "?"}) holds the bridge on port ${st.port ?? "?"} while it runs, and this one shares it`,
+      "run `dtwin serve` in a background terminal before pulling — it keeps one bridge alive so plugins stay connected between commands");
   }
   const who = st.pluginConnected ? `plugin connected: ${fileNames(st.clients)}` : "no plugin connected to it";
   return ok("daemon", "Daemon", `running (pid ${st.pid ?? "?"}, port ${st.port ?? "?"}) — ${who}`);
@@ -283,6 +288,7 @@ function checkPlugin(r: PluginProbe, waitSec?: number): Check {
   if (r.badToken) {
     return fail("plugin", title, `a plugin IS running, but with a different token (fingerprint ${r.badToken.fingerprint || "none — its token field is empty"} vs expected ${r.expected})`, pasteToken);
   }
+  if (r.oldPlugin) return fail("plugin", title, oldPlugin, reopenOldPlugin);
   if (r.error) return fail("plugin", title, `could not open a bridge to check: ${r.error}`);
   return fail("plugin", title, `no plugin connected within ${waitSec}s`, `${runPlugin}; \`--wait 30\` waits longer`);
 }
@@ -468,6 +474,7 @@ function checkDaemonWait(w: DaemonWait, waitSec: number): Check {
 // token warning is real.
 // `waited`: the seconds a plugin was waited for (none: the daemon was asked once).
 function checkDaemonPlugin(st: DaemonStatusView, waited?: number): Check {
+  if (!st.pluginConnected && st.oldPlugin) return fail("plugin", "Figma plugin", oldPlugin, reopenOldPlugin);
   if (!st.pluginConnected) {
     return fail("plugin", "Figma plugin", waited ? `the daemon is running, but no plugin connected to it within ${waited}s` : "the daemon is running, but no plugin is connected to it",
       `${runPlugin}; if its window says the token is wrong, ${pasteToken}${waited ? "" : "; `--wait 30` waits for it"}`);
@@ -510,6 +517,8 @@ async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, ob
     const look = observer(s);
     const seen = await look.holder();
     const st = "via" in seen && seen.via === "daemon" ? seen.status : null;
+    // The bridge that is up may be on another port than the one set here.
+    const elsewhere = st?.port !== undefined && st.port !== s.port ? st.port : null;
     // The file the effective token is read from (none for FIGMA_BRIDGE_TOKEN); a token file that cannot be read
     // is still the one the setup points at.
     const tokenFile = s.token.ok ? s.token.resolved.path : (env.FIGMA_BRIDGE_TOKEN_FILE || null);
@@ -520,7 +529,12 @@ async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, ob
     const daemonAt = checks.length - 1;
     add(silent && !seen.port.free
       ? warn("port", "Port", `${s.port} is held, by the process on the daemon socket or by another program`, `\`lsof -i :${s.port}\` names the process`)
-      : checkPort(s.port, seen.port, st, env.FIGMA_BRIDGE_PORT));
+      : elsewhere !== null && !seen.port.free
+        ? warn("port", "Port", `${s.port} is held by another program (${seen.port.detail ?? "it answers as a WebSocket server"}) — commands use dtwin's bridge on port ${elsewhere} while that one is up`, `set FIGMA_BRIDGE_PORT=${elsewhere} here too, or stop that program`)
+        : checkPort(s.port, seen.port, elsewhere === null ? st : null, env.FIGMA_BRIDGE_PORT));
+
+    // Not one of the two lines above, which a wait may replace.
+    add(...(seen.beside ?? []).map((note) => warn("daemon", "Another bridge", note)));
 
     if (st) {
       viaDaemon = true;

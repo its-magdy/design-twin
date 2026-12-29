@@ -80,21 +80,53 @@ convention and where the bytes land:
 - **Writes → MCP only.** Many small dependent steps with handles and feedback. The CLI has no write
   surface.
 
-**One bridge, shared.** Port 8787 has one owner. `dtwin serve` and `figma-mcp` both publish the
+**One bridge, shared.** Port 8787 has one owner. `dtwin serve`, `figma-mcp` and a one-shot command all publish the
 bridge they own on the daemon socket (`daemon.ts`, the socket adapter: listen, takeover of a stale socket file,
 handshake, signals — around one served session, `served-session.ts`, which owns the frames, the control commands,
 forwarding, the idle shutdown and cancel-on-leave on a substitutable clock), and every later `dtwin` command or MCP server —
 a second Claude Code session, say — routes through that socket instead of binding the port; an MCP
 server re-resolves the owner per call, so it takes the bridge over when the owning session ends. An owning MCP server exits with its client unless others have used its socket, then idles out (`FIGMA_DAEMON_IDLE_MIN`).
-Only a one-shot pull does not share: a process that finds the port held by one exits on `EADDRINUSE`
-(`server-core.ts`). `writeToDisk` remains the in-session way to get files.
+A one-shot command shares its bridge for as long as it runs. When it ends, reads that other processes had in flight
+are sent again on the next bridge, and a change to a file is waited for. A process that finds the port held and no
+socket yet looks again for 3 seconds (`SHARE_WAIT_MS`), so two that start together end up on one bridge.
+**Several bridges are used as one.** Two can still run, on two of the three ports: different `FIGMA_BRIDGE_PORT` values. Each file is connected to one of them, so `bridge/src/all-bridges.ts` puts the files of all of them behind
+one `Upstream`, on the asking side only (it asks the other sockets for their status). A bridge on another port is used
+only when it proves that it has the same token (`__prove` on its socket, `daemon-auth.ts` `peerProof`: an HMAC over a
+nonce, the asker's half first); the settings' own port is shared as before. A request goes to the bridge its file is on,
+one that names no file is refused when there are several, and the settle counts over all bridges.
+
+**A request goes to the file it was meant for, or is refused.** Four things hold that up:
+- Connection ids are drawn anew for every bridge (`server-core.ts` `newConnIds`), so an id never names another file.
+- `bridge/src/bridge-memory.ts` keeps what a process has seen of each bridge. The files of one that ended count as
+  missing until the same plugin instance is back, or for `LOST_FILE_MS`. A plugin that was opened again is a new instance:
+  it counts as the lost file when it is the only new window, and that the only lost file, with the name, and this process
+  looked at the bridge within the 5 seconds before it found it gone (`LOOKED_MS`). A process that holds a bridge and a
+  session that uses one look at every bridge each 2 s, idle or not (`bridge-holder.ts` `watch`); a look counts as no use
+  of a bridge, and an older one, which would count it, is not looked at again once it is known. Without an answer for
+  longer (the session or the bridge was suspended, or the bridge is an older one) another file with the name may have
+  been opened unseen, so the lost one stays in doubt. The limit that is
+  left: another file with that name, first seen after that last look and before the lost window is back, is taken for it.
+  An id whose connection ended is followed to the same plugin instance and to nothing else.
+- While a file is missing, or a bridge is silent or too old to prove its token, a request that could mean one of those
+  files is refused (`all-bridges.ts`). A bridge known to have another token is only named: no window can log in to both.
+  On Windows the token names the pipe, so such a bridge is not found at all, and one that is too old for the proof has
+  already given it in the handshake.
+  What is resolved is sent by connection id, with what the caller
+  asked for beside it (`asked`).
+- The process that holds a bridge checks requests from others against its own memory (`guardServed`), so an older command,
+  or one that has just started, is refused too.
+
+A bridge's socket is also written down beside the saved token (`bridge/src/bridge-record.ts`), for a process whose
+`TMPDIR` or `XDG_RUNTIME_DIR` differs. The record also names the process: a bridge that is suspended refuses connections
+once its queue is full, as the socket of a crashed one does, and only the first counts as "not answering".
+`writeToDisk` remains the in-session way to get files.
 Those rules live in one module, `bridge/src/bridge-holder.ts`: each front-end picks a lifetime (one-shot CLI
 command, `serve`, an MCP session) and turns its own events into "release" or "the client left"; the holder
 probes or binds, publishes, watches whether anyone else used the socket, and lets go exactly once. What it
 works from — port, effective token and its source, payload cap, idle window — is read once at the entry
 (`bridge/src/settings.ts`) and passed in; no bridge module reads them at load. `dtwin doctor` uses the holder's
 read-only side (`bridge/src/bridge-observer.ts`): the daemon at the settings' address, else what holds the port,
-else a probe bridge of its own for the wait — no publish, no token commit, no plugin refresh. It finds the daemon
+else a probe bridge of its own for the wait, shared like a one-shot command's — no token commit, no plugin refresh. It finds the daemon
 and binds through the holder's own `daemonSide` and `openBridge`, so the two cannot drift (a port taken between the
 check and the probe is the probe's error, never an exit). Doctor only words what it says.
 Neither front-end nor the daemon orders requests: which commands may run alongside which is declared once
@@ -128,6 +160,9 @@ files it kept, the layer files it replaced, the earlier `.prev` files still on d
 answer is its outline (`bridge/src/outline.ts`, one module with one function): one line per node, repeated styles
 hoisted, falling back from full to layout to a section list by the same limit. Its field table covers every IR field,
 so anything a level leaves out is counted in the answer rather than lost. The CLI's `dtwin outline` prints the same view.
+Every other answer, and every error, leaves the MCP server through one more step (`bridge/src/fit-reply.ts`, set around the
+SDK's `tools/call` handler so no tool can go round it): one over the same limit is saved whole under `<export>/replies/`
+and comes back as valid JSON with its lists shortened, what was left out counted, and that file named.
 
 This replaced a single-socket rule that terminated the incumbent on every new connection. That rule
 did not merely limit you to one file — it was actively unstable: the displaced plugin's
@@ -178,9 +213,8 @@ Design decisions worth not re-litigating:
   therefore requires a **shared token**, keeping the Origin/Host checks (at the HTTP upgrade) only as
   defense-in-depth. The token is not in the URL (Figma's console logs every failed dial's URL) and not in any
   frame: both sides prove they hold it (`bridge/src/plugin-frames.ts`, and Security posture below). Until then
-  the socket is unregistered (nothing routed to it, nothing else it sends read). Two older handshakes are still
-  accepted: the token as the first frame (plugins up to 0.3.1) until 0.5.0, and the legacy `?token=…` URL for
-  one release (deprecated). A token presented that way is compared as SHA-256 digests through `timingSafeEqual`: hashing first
+  the socket is unregistered (nothing routed to it, nothing else it sends read). One older handshake is still
+  accepted, until 0.5.0: the token as the first frame (plugins from 0.2.0 to 0.3.1). A token presented that way is compared as SHA-256 digests through `timingSafeEqual`: hashing first
   makes both sides a fixed 32 bytes, so unlike a raw compare guarded by a length check, neither the
   token's content nor its **length** leaks through timing.
 - **No documented payload-size cap** on `postMessage`. Nothing is chunked: each response reaches the bridge
@@ -497,12 +531,14 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   nonce is `crypto.getRandomValues` or it does not connect. A wrong proof closes the socket with 4401, and one
   that has not finished within 5 seconds is closed with 4408. At most 8 sockets wait at once and a new one
   pushes out the oldest (1013), so silent connections cannot keep the plugin out. A newer plugin never falls
-  back: an older dtwin is reported as "update dtwin". The bridge still accepts plugins up to 0.3.1, which send
+  back: an older dtwin is reported as "update dtwin". The bridge still accepts plugins from 0.2.0 to 0.3.1, which send
   the token as their first frame, until 0.5.0 (that token is compared as SHA-256 digests through
   `timingSafeEqual`, so neither content nor length leaks). Foreign origins and
-  non-loopback hosts are refused 403 at the upgrade. The old `?token=` URL handshake is still accepted
-  for one release; a wrong one gets 401 at the upgrade, or 4401 from the plugin's iframe (Origin
-  `null`), which cannot read an HTTP status.
+  non-loopback hosts are refused 403 at the upgrade. The `?token=` URL of plugins older than 0.2.0 logs
+  nobody in: its token is not compared, so a right and a wrong one get the same answer, and it does not count as
+  a failed login. The answer is 401 at the upgrade, or 4401 for the plugin's iframe (Origin `null`), which cannot
+  read an HTTP status. The registry remembers such a refusal until a plugin connects, or for 90 seconds after the
+  last one, and that is what the hint in `dtwin doctor`, listings, errors and `--show-token` goes by.
   In-flight requests reject on plugin disconnect; a busy port exits with a clear `EADDRINUSE` message.
 - Daemon socket (`dtwin serve`, and the bridge an MCP server shares): on POSIX a Unix socket in a directory
   only this user can enter (`0700`, refused if anyone else owns or can open it) — the directory is the access

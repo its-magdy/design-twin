@@ -32,13 +32,13 @@ import * as LAYOUT from "./project-layout.ts";
 // read-plan.ts, so the CLI and the MCP tools cannot drift apart. parseArgs and formatClients are pure and test-driven:
 // importing this module resolves no token and reads no port — cli() reads the settings (settings.ts) once the
 // arguments are parsed.
-import { TIMEOUTS, MAX_TIMER_MS } from "./timeouts.ts";
+import { TIMEOUTS, MAX_TIMER_MS, SILENT_ASK_MS } from "./timeouts.ts";
 import { errMsg } from "./errmsg.ts";
 import { emitTimings, stageClock, timingsTarget } from "./timings.ts";
 import * as tokenStore from "./token-store.ts";
 import { pluginStalenessNote, daemonRowStalenessNote } from "./staleness.ts";
 import { presence } from "./presence.ts";
-import { pickClient, runPlugin, sentence, whoHolds } from "./hints.ts";
+import { oldPluginNote, pickClient, runPlugin, sentence, whoHolds } from "./hints.ts";
 import type { ClientRow } from "./server-core.ts";
 // No load-time effects (settings.ts resolves what it once resolved at load), so a static import.
 import { createBridge } from "./server-core.ts";
@@ -70,7 +70,7 @@ import type { PlanOf, ReadCmd, ReadPlan, ReadRefusal, ReadScope } from "./read-p
 // holder (bridge-holder.ts), which asks it for a connection FIRST and falls back to opening its own bridge — so the
 // one-shot behaviour is unchanged when no daemon is running, and no command needs to know which mode it is in.
 import * as daemon from "./daemon.ts";
-import { bridgeHolder, daemonSide } from "./bridge-holder.ts";
+import { bridgeHolder, daemonSide, bridgesElsewhere, elsewhereNote } from "./bridge-holder.ts";
 import { daemonAddressOf, humanMs, readSettings, tokenOverridden } from "./settings.ts";
 import type { BridgeSettings } from "./settings.ts";
 import { createRoute } from "./route.ts";
@@ -271,7 +271,13 @@ function printHygiene(r: { designSystem: { hygiene?: string[] } }): void {
   const hygiene = Array.isArray(r.designSystem.hygiene) ? r.designSystem.hygiene : [];
   if (!hygiene.length) return;
   plog(`hygiene (${hygiene.length}):`);
-  for (const h of hygiene) console.error("  - " + h);
+  for (const l of firstLines(hygiene, "  - ", "the pull's hygiene.json")) console.error(l);
+}
+const MAX_LINES = 50;
+/** The lines that print `list` on stderr: at most MAX_LINES, then how many more there are and `where` they all are (what the
+ *  command wrote, or prints as JSON). */
+function firstLines(list: readonly string[], prefix: string, where: string): string[] {
+  return [...list.slice(0, MAX_LINES), ...(list.length > MAX_LINES ? [`… and ${list.length - MAX_LINES} more: all of them are in ${where}`] : [])].map((l) => prefix + l);
 }
 
 // Argument parsing is plain functions the test suite drives directly: readArgs reads the flags and
@@ -404,9 +410,9 @@ function readArgs(args: string[]) {
   // scope or a read option — it is the ADDRESS, and it composes with all of them. Omit it and the
   // bridge uses the only connected file; with several connected it refuses and lists them rather than
   // guessing, so an export can never silently come from the wrong file. Accepts a connId (from
-  // --list-clients), a fileKey, or part of the file's name. The connId (c1, c2, …) is a reconnect-order
-  // LABEL for the current bridge lifetime, not a stable id across restarts — prefer the
-  // file name or fileKey in a script; connId is fine for a human picking between two files open right now.
+  // --list-clients), a fileKey, or part of the file's name. A connId is one connection's: it never means another
+  // file, but every bridge gives new ones — prefer the file name or fileKey in a script; connId is fine for a human
+  // picking between two files open right now, with `dtwin serve` up.
   const client = modifier.get("--client") || null;
   // --token-file <path>: read the bridge token from somewhere other than the stored default. A
   // MODIFIER (it changes which token every other command uses), not a command.
@@ -659,7 +665,7 @@ function formatClients(rows: unknown): string {
     const mins = Math.round((c.uptimeMs || 0) / 60000);
     // An unidentified row is a real state, not a bug: the socket is up but the plugin has not sent its
     // `hello` yet (or is an older build that never does), so say what it IS addressable by.
-    lines.push("  " + (c.connId || "?").padEnd(5) + " " + (c.file ? JSON.stringify(c.file) : "(unidentified — address it by connId)"));
+    lines.push("  " + (c.connId || "?").padEnd(11) + " " + (c.file ? JSON.stringify(c.file) : "(unidentified — address it by connId)"));
     const bits = [];
     if (c.page) bits.push("page " + JSON.stringify(c.page));
     bits.push(c.fileKey ? "fileKey " + c.fileKey : "no fileKey (private-plugin API not in effect)");
@@ -678,9 +684,8 @@ function formatClients(rows: unknown): string {
   lines.push("");
   lines.push("Address one with --client <connId | fileKey | part of the file name>, e.g. --client " +
     (first.file ? JSON.stringify(first.file.split(/\s+/)[0]) : first.connId) + ".");
-  lines.push("Note: c1/c2 are reconnect-order LABELS for this bridge's current lifetime, not stable ids —" +
-    " a restart without `dtwin serve` can hand a different file the same label next time. Prefer the" +
-    " file name or fileKey when you script this.");
+  lines.push("Note: a connId lasts as long as its connection: without `dtwin serve` every command gives new ones." +
+    " Use the file name or fileKey in the next command.");
   return lines.join("\n");
 }
 
@@ -786,7 +791,7 @@ function tokenStatus(): void {
   if (st.loosePerms) console.error("[dtwin] warning: " + st.path + " is readable by other users — chmod 600 it.");
 }
 
-function showToken(settings: BridgeSettings): void {
+async function showToken(settings: BridgeSettings): Promise<void> {
   if (!settings.token.ok) throw settings.token.error;
   const { token, source } = settings.token.resolved;
   // stdout, alone, so it pipes: `dtwin --show-token | pbcopy`. Every note goes to stderr.
@@ -794,6 +799,13 @@ function showToken(settings: BridgeSettings): void {
   if (source === "ephemeral") {
     console.error("[dtwin] note: nothing is saved yet, so this token is NOT what a future run will use. Start a bridge once to save one.");
   }
+  // The window of a plugin from before 0.2.0 sends the user here, for a token that will not help: said when a bridge that
+  // is up has refused one. The token is out already, so a bridge that is slow to answer holds up nothing but this line.
+  const up = await Promise.all(ALLOWED_PORTS.map((port) => {
+    const at = daemonSide({ ...settings, port }, true);
+    return at.refused() ? null : at.status(SILENT_ASK_MS).catch(() => null);
+  }));
+  if (up.some((st) => st?.oldPlugin)) console.error("[dtwin] note: " + oldPluginNote);
 }
 
 // A running daemon keeps the token it started with: its plugin connection, and on Windows the pipe it is
@@ -803,29 +815,46 @@ function showToken(settings: BridgeSettings): void {
 // the stored file changing then changes nothing for it (the env token as token-store reads it: trimmed).
 // Every allowed port, not just FIGMA_BRIDGE_PORT's: the saved token is shared by all three, so a daemon
 // another shell started on 8788 would be stranded the same way.
-async function stopDaemonForTokenChange(settings: BridgeSettings): Promise<void> {
+async function stopDaemonForTokenChange(settings: BridgeSettings, change: "rotate" | "forget"): Promise<void> {
   if (tokenOverridden(settings.token)) return;
   for (const port of ALLOWED_PORTS) {
-    const at = daemonAddressOf(settings, port);
-    let stopped = false;
+    const at = daemonSide({ ...settings, port });
+    let stopped: daemon.Stopped | false = false;
     let seen = false;
     try {
       // Looked up first (status: creates nothing), so a token command never makes a socket directory.
-      if (!(await daemon.status(at))) continue;
+      const st = await at.status();
+      // A command's own bridge ends with the command, and is not stopped under it.
+      if (!st || st.holder === "one-shot") continue;
       seen = true;
-      stopped = await daemon.stop(at);
+      stopped = await at.stop();
     } catch (e) {
       // Any other failure before a daemon answered (a status of another shape) is no daemon of ours.
       if (seen || e instanceof daemon.SilentHolderError) {
         console.error(`[dtwin] could not stop the daemon on port ${port} first: ${errMsg(e)} (A daemon that is only busy closes by itself once it sees that its token was replaced or deleted.)`);
       }
     }
-    if (stopped) console.error(`[dtwin] stopped the running daemon on port ${port} first — it was using the old token. Start it again with \`dtwin serve\`.`);
+    if (stopped) {
+      console.error(reopens(stopped)
+        ? `[dtwin] closed the bridge an MCP session held on port ${port} first — it was using the old token. ${change === "rotate" ? "That session connects again when it needs to." : "That session cannot connect again until a token is saved (`dtwin token rotate`)."}`
+        : `[dtwin] stopped the running daemon on port ${port} first — it was using the old token. Start it again with \`dtwin serve\`.`);
+      sayCutOff(stopped);
+    }
   }
 }
 
+/** Was it the bridge of an MCP session that goes on, and opens one again? */
+const reopens = (s: daemon.Stopped): boolean => s.holder === "session" && !s.clientGone;
+
+// What was running through a bridge that was stopped. Whoever sent it hears of it too (daemon.ts BridgeGoneError): a
+// change is not sent again, a read is.
+function sayCutOff({ running }: daemon.Stopped): void {
+  if (running?.changes) console.error("[dtwin] A change to a Figma file was still running and was cut off. It may have been applied: look at the file before you send it again.");
+  if (running?.reads) console.error("[dtwin] A read of a Figma file was still running and was cut off.");
+}
+
 async function rotateToken(settings: BridgeSettings): Promise<void> {
-  await stopDaemonForTokenChange(settings);
+  await stopDaemonForTokenChange(settings, "rotate");
   const had = tokenStore.readFrom(tokenStore.tokenPath());
   const token = tokenStore.generate();
   const file = tokenStore.write(token);
@@ -840,7 +869,7 @@ async function rotateToken(settings: BridgeSettings): Promise<void> {
 }
 
 async function forgetToken(settings: BridgeSettings): Promise<void> {
-  await stopDaemonForTokenChange(settings);
+  await stopDaemonForTokenChange(settings, "forget");
   const file = tokenStore.tokenPath();
   const removed = tokenStore.remove(file);
   console.error("[dtwin] " + (removed ? `deleted ${file}. The next bridge start mints and saves a new token; an MCP server that is already running needs one saved first (\`dtwin token rotate\`).` : `nothing to delete — no token saved at ${file}.`));
@@ -849,29 +878,56 @@ async function forgetToken(settings: BridgeSettings): Promise<void> {
 // ---- daemon lifecycle commands. Each owns the whole invocation.
 
 async function stopDaemon(settings: BridgeSettings): Promise<void> {
-  const at = daemonAddressOf(settings);
-  const stopped = await daemon.stop(at);
+  const here = daemonSide(settings);
+  let stopped: daemon.Stopped | false;
+  try { stopped = await here.stop(); } catch (e) {
+    // Refused by a command at work (served-session.ts)?
+    const st = e instanceof daemon.SilentHolderError ? null : await here.status().catch(() => null);
+    if (st?.holder !== "one-shot") throw e;
+    console.error(`[dtwin] no daemon is running. A dtwin command (pid ${st.pid ?? "?"}) is using port ${settings.port} and lets it go when it is done.`);
+    return;
+  }
   // Nothing at the current location: a daemon an earlier build started (before an upgrade) still
   // listens at the old one, and is what holds the port.
-  const old = stopped ? null : await daemon.stopLegacy(at);
-  console.error("[dtwin] " + (stopped ? "daemon stopped." : old ? `stopped a daemon started by an earlier dtwin version (socket ${old}).` : "no daemon is running."));
+  const old = stopped ? null : await daemon.stopLegacy(daemonAddressOf(settings));
+  console.error("[dtwin] " + (stopped ? (reopens(stopped) ? "closed the bridge that an MCP session was holding. That session connects again when it needs to; to keep the port free, end that session." : "daemon stopped.") : old ? `stopped a daemon started by an earlier dtwin version (socket ${old}).` : "no daemon is running" + (settings.peers?.length ? ` on port ${settings.port}.` : ".")));
+  if (stopped) sayCutOff(stopped);
+  await nameOthers(settings);
+}
+
+// A bridge on another port is not what was asked about, but may be the one that was meant.
+async function nameOthers(settings: BridgeSettings): Promise<void> {
+  for (const o of await bridgesElsewhere(settings)) {
+    if (o.status && o.status.holder !== "one-shot") console.error(`[dtwin] another bridge is up on port ${o.port} (pid ${o.status.pid ?? "?"}) — to stop that one: FIGMA_BRIDGE_PORT=${o.port} dtwin stop`);
+    const note = elsewhereNote(o);
+    if (note) console.error("[dtwin] " + note);
+  }
 }
 
 async function daemonStatus(settings: BridgeSettings): Promise<void> {
-  const st = await daemon.status(daemonAddressOf(settings));
+  const st = await daemonSide(settings).status();
   console.log(JSON.stringify(st || { daemon: false }, null, 2));
   // Fields an OLDER daemon may not report (daemon.ts DaemonStatusView) print as "?", never as a guess.
   console.error("[dtwin] " + (st
-    ? `daemon up (pid ${st.pid ?? "?"}, port ${st.port ?? "?"}) — plugin ${st.pluginConnected ? "CONNECTED" : "not connected"}` +
+    ? `${st.holder === "one-shot" ? "a dtwin command holds the bridge while it runs" : "daemon up"} (pid ${st.pid ?? "?"}, port ${st.port ?? "?"}) — plugin ${st.pluginConnected ? "CONNECTED" : "not connected"}` +
       (st.idleMs ? `, idle ${humanMs(st.idleForMs ?? 0)}/${humanMs(st.idleMs)} before auto-shutdown.` : ", no idle shutdown.")
     : "no daemon is running — start one with --serve."));
+  await nameOthers(settings);
 }
 
-// `dtwin serve`: the bridge holder's "serve" lifetime (bridge-holder.ts) — refused when a daemon already runs (naming
-// --stop), then this process's bridge, published on the daemon socket with the settings' idle window.
+// `dtwin serve`: the bridge holder's "serve" lifetime (bridge-holder.ts) — nothing to do when a daemon already runs (it
+// says so, naming --stop); else this process's bridge, published on the daemon socket with the settings' idle window.
 async function serveDaemon(settings: BridgeSettings): Promise<void> {
   const holder = bridgeHolder("serve", { settings, createBridge, daemon: daemonSide, log: (m) => console.error("[dtwin] " + m) });
-  const up = await holder.upstream();
+  let up;
+  try { up = await holder.upstream(); } catch (e) {
+    // What was asked for is there: a bridge that stays up and that every command uses.
+    if (!(e instanceof daemon.AlreadyRunningError)) throw e;
+    const st = await daemonSide(settings).status().catch(() => null);
+    console.error("[dtwin] " + e.message + ". Nothing to start: every dtwin command and session uses that one.");
+    if (st?.holder === "session") console.error("[dtwin] it belongs to an MCP session and may end with it; run `dtwin serve` again then to have one that stays.");
+    return;
+  }
   const h = holder.held();
   console.error("[dtwin] bridge listening on " + up.address + " — socket " + (h.kind === "own" ? h.sock ?? "?" : "?"));
   console.error("[dtwin] " + sentence(runPlugin));
@@ -903,6 +959,8 @@ interface Session {
   doneLine: () => string[];
   /** Closes this process's bridge, if it has one. */
   finish: () => void;
+  /** Settles once that is closed: a change another session sent through it may have to land first. */
+  finished: Promise<unknown>;
 }
 
 // ---- ordinary commands. Route through a running daemon when there is one: it already holds the
@@ -917,7 +975,7 @@ async function openSession(parsed: ParsedArgs, settings: BridgeSettings): Promis
   const timingsTo = timingsTarget();
   const clock = timingsTo ? stageClock() : null;
   // Where requests go: the running daemon, or a bridge of our own for this command only — the bridge holder's
-  // "one-shot" lifetime (bridge-holder.ts). Never shared: a process that finds the port held exits on it.
+  // "one-shot" lifetime (bridge-holder.ts), which other commands and sessions share while this one runs.
   const holder = bridgeHolder("one-shot", { settings, createBridge, daemon: daemonSide, log: (m) => console.error("[dtwin] " + m) });
   const up = await holder.upstream();
   const viaDaemon = up.kind === "daemon";
@@ -986,7 +1044,7 @@ async function openSession(parsed: ParsedArgs, settings: BridgeSettings): Promis
   // With a daemon there is no bridge of ours to close, and closing the DAEMON's would be wrong — the holder knows
   // which, so no exit path below has to.
   const finish = () => { holder.release(); };
-  return { route, send, read, doneLine, finish };
+  return { route, send, read, doneLine, finish, finished: holder.letGo };
 }
 
 // Which Figma files are connected right now. Prints a table for a human (and for an agent skimming
@@ -994,8 +1052,9 @@ async function openSession(parsed: ParsedArgs, settings: BridgeSettings): Promis
 // the plugin at all — the answer lives entirely in the bridge, so this works even while every
 // connected file is busy with a long export.
 async function listClientsCmd({ route, finish }: Session, json: boolean): Promise<void> {
-  const rows = await route.listClients();
-  console.log(json ? JSON.stringify({ clients: rows }, null, 2) : formatClients(rows));
+  const { clients: rows, notes } = await route.listing();
+  console.log(json ? JSON.stringify({ clients: rows, ...(notes.length ? { notes } : {}) }, null, 2) : formatClients(rows));
+  for (const n of notes) console.error("[dtwin] " + n);
   if (presence(rows).kind === "ambiguous") {
     console.error("[dtwin] " + rows.length + " files connected — commands that need a target refuse rather than guess: " + pickClient + ".");
   }
@@ -1068,7 +1127,7 @@ async function listLibrariesCmd({ send, finish }: Session, json: boolean, listTi
   const { reply: r } = await send("listLibraries", {}, listTimeoutMs);
   // Plugin-side warnings first, on stderr, so they survive a `| less` of stdout and can never be
   // mistaken for part of the table.
-  for (const w of r.warnings) console.error("[dtwin] warn  " + w);
+  for (const l of firstLines(r.warnings, "[dtwin] warn  ", "`warnings` of " + (json ? "the JSON" : "`dtwin list libraries --json`"))) console.error(l);
   console.log(json ? JSON.stringify(r, null, 2) : formatLibraries(r));
   console.error("[dtwin] next: dtwin --list   then   --page <id>   (pull only the pages you need)");
   finish(); // see the close()-not-exit note below
@@ -1083,7 +1142,7 @@ async function listIndexCmd({ send, finish }: Session, childrenId: string | null
   const r: ListPagesReply | ListChildrenReply = childrenId
     ? (await send("listChildren", { nodeId: childrenId }, listTimeoutMs)).reply
     : (await send("listPages", { depth: listDepth }, listTimeoutMs)).reply;
-  for (const w of r.manifest.warnings) console.error("[dtwin] warn  " + w);
+  for (const l of firstLines(r.manifest.warnings, "[dtwin] warn  ", "`manifest.warnings` of the JSON")) console.error(l);
   console.log(JSON.stringify(r, null, 2));
   // "top-level frame(s)" was a lie on every real file: the array holds SECTION, GROUP, INSTANCE,
   // TEXT and RECTANGLE too, and on a sectioned file the actual screens are one level deeper.
@@ -1120,7 +1179,8 @@ async function screenshotCmd({ read, doneLine, finish }: Session, plan: PlanOf<"
   console.error("[dtwin] plugin connected — rendering a reference screenshot…");
   const run = await read(plan);
   const r = run.reply;
-  for (const w of r.manifest.warnings) console.error("[dtwin] warn  " + w);
+  const { warnings } = r.manifest;
+  for (const l of firstLines(warnings, "[dtwin] warn  ", "`warnings` of the JSON")) console.error(l);
   // Print the path writeScreenshot actually wrote, not the plugin's own relative `reference`
   // string: those can disagree, and a printed path that
   // finds nothing is worse than no path at all.
@@ -1134,6 +1194,8 @@ async function screenshotCmd({ read, doneLine, finish }: Session, plan: PlanOf<"
     id: r.id, name: r.name, type: r.type,
     ...ifDefined("w", r.w), ...ifDefined("h", r.h), ...ifDefined("scale", r.scale), ...ifDefined("png", shot.png),
     reference: ref,
+    // Nothing on disk has them.
+    ...(warnings.length > MAX_LINES ? { warnings } : {}),
   }, null, 2));
   console.error(`[dtwin] wrote ${path.join(outDir, ref)} — ${r.name} (${r.type}).`);
   for (const l of doneLine()) console.error("[dtwin] " + l);
@@ -1221,7 +1283,13 @@ function readCmd(session: Session, parsed: ParsedArgs): Promise<void> {
 async function main(parsed: ParsedArgs, settings: BridgeSettings): Promise<void> {
   const { id } = parsed.command;
   if (sessionless(id)) return RUN_SESSIONLESS[id](parsed, settings);
-  return RUN_ON_SESSION[id](await openSession(parsed, settings), parsed);
+  const session = await openSession(parsed, settings);
+  try { await RUN_ON_SESSION[id](session, parsed); } catch (e) {
+    // The caller exits on this, which would cut off what other sessions are doing through this command's bridge.
+    session.finish();
+    await session.finished;
+    throw e;
+  }
 }
 
 // The verbs routed to their own entry point (cli-commands.ts VERB_ROWS `to: "routed"`), by name. Each runs
@@ -1362,4 +1430,4 @@ if (import.meta.main) runCli(async (argv) => { await cli(argv); return Number(pr
 // formatLibraries is exported for the same reason parseArgs is: the case that MUST NOT look like a
 // failure (zero libraries — free plan, or none enabled in the UI) is unreachable from a test that
 // needs a live plugin, so the renderer is driven directly.
-export { parseArgs, readArgs, validateArgs, cliReadPlan, writeJson, formatLibraries, formatClients, formatDone, UsageError };
+export { firstLines, parseArgs, readArgs, validateArgs, cliReadPlan, writeJson, formatLibraries, formatClients, formatDone, UsageError };

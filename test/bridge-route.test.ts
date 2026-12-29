@@ -18,7 +18,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ProgressTick } from "../bridge/src/server-core.ts";
 import type { Route, RoutePolicy } from "../bridge/src/route.ts";
 import type { ListPagesReply, PingReply } from "../bridge/src/commands.ts";
-import { runPlugin } from "../bridge/src/hints.ts";
+import { oldPluginNote, runPlugin } from "../bridge/src/hints.ts";
 
 // resolveClient's text for nothing connected: the plugin step (hints.ts), whole.
 const NOT_CONNECTED = { test: (s: string): boolean => s === `Figma plugin not connected — ${runPlugin}.` };
@@ -60,7 +60,7 @@ interface Rig { name: string; port: number; route(policy: RoutePolicy): Route; s
 let sockPort = 19797; // a socket NAME per daemon rig (the bridge's own TCP port is ephemeral)
 
 async function bridge() {
-  const b = core.createBridge(settingsAt(0), { settleMs: 0, heartbeatMs: 0 });
+  const b = core.createBridge(settingsAt(0), { firstConnId: 1, settleMs: 0, heartbeatMs: 0 });
   await b.listening;
   const port = b.boundPort();
   if (port === null) throw new Error("the bridge did not bind");
@@ -265,6 +265,27 @@ async function rules(): Promise<void> {
         /^no Figma plugin connected within 0s — in Figma DESKTOP open the file/.test(await failure(route.connect())));
       check("[never] …but connect() for the clients listing answers, the empty list is its result",
         typeof (await route.connect(null, { listing: true })).waitedMs === "number");
+    } finally {
+      rig.stop();
+    }
+  }
+  // A plugin from before 0.2.0 is refused, and its own window sends the user to the token: the error says what to do.
+  for (const make of [ownRig, daemonRig]) {
+    const rig = await make(), t = `[old-plugin, ${rig.name}]`;
+    try {
+      const route = rig.route({ connectWaitMs: 0, oneShot: false });
+      const old = async (): Promise<unknown> => fakePlugin(rig.port, { token: TOKEN, legacyUrlToken: true }).opened.catch(() => {});
+      const none = `Figma plugin not connected — ${runPlugin}.`;
+      check(`${t} nothing connected, no old plugin: no word of one`, await failure(route.request("ping", {})) === none);
+      await old();
+      check(`${t} one was refused: the error adds what it is and what to do`, await failure(route.request("ping", {})) === `${none}\n${oldPluginNote}`);
+      const never = await failure(rig.route({ connectWaitMs: 300, oneShot: true }).request("ping", {}));
+      check(`${t} …a one-shot command's too`, /^(no Figma plugin connected within|Figma plugin not connected)/.test(never) && never.endsWith("\n" + oldPluginNote));
+      const p = await plugin(rig.port, "Alpha");
+      check(`${t} a current plugin works beside it`, (await route.request("ping", {})).reply.file === "Alpha");
+      p.terminate();
+      await sleep(100);
+      check(`${t} …and once it has connected the hint is gone, also when it has left`, await failure(route.request("ping", {})) === none);
     } finally {
       rig.stop();
     }

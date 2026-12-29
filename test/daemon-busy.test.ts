@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import * as daemon from "../bridge/src/daemon.ts";
 import { serverHandshake } from "../bridge/src/daemon-auth.ts";
+import { createServedSession } from "../bridge/src/served-session.ts";
 import { check, report } from "./assert.ts";
 import { bridgeEnv, dtwin, startChild, type Child } from "./children.ts";
 
@@ -55,7 +56,7 @@ for (const auth of win ? [true] : [false, true]) {
   await block(c, BLOCK_MS);
   const e = await caught(daemon.stop(p.at, 300));
   check(`${how}: stop() that ran out of time says so — never "none running"`, e instanceof daemon.SilentHolderError && /did not answer within 0\.3s.*Nothing was stopped/.test(e.message));
-  check("…the daemon it gave up on is still running, and stop() stops it", c.exit() === null && await daemon.stop(p.at));
+  check("…the daemon it gave up on is still running, and stop() stops it", c.exit() === null && await daemon.stop(p.at) !== false);
   const end = await Promise.race([c.done, new Promise<null>((r) => setTimeout(r, 5000, null))]);
   check("…for real: its process ends", end !== null);
   c.kill();
@@ -104,6 +105,29 @@ for (const auth of win ? [true] : [false, true]) {
   check(`${how}: a process that hangs up is no daemon, without a wait`, !gone.v && gone.ms < 1000 && !got.join("").includes("__shutdown"));
   for (const s of open) s.destroy();
   await new Promise<void>((r) => mute.close(() => r()));
+}
+
+// A daemon that shut down after it took the connection answers that it has (served-session.ts): none is running, and it is
+// no error. A command that shares a bridge asks for its status all the time, also at the moment its holder ends (#489).
+if (!win) {
+  const p = place(false);
+  const session = createServedSession({
+    port: PORT, isConnected: () => true, close: () => { /* nothing held */ }, request: () => Promise.reject(new Error("nothing is sent here")),
+  }, { idleMs: 0 });
+  session.shutdown();
+  const ended = net.createServer((s) => {
+    s.on("error", () => { /* the client left */ });
+    const client = session.connect((f) => { s.write(JSON.stringify(f) + "\n"); });
+    s.on("data", daemon.framer((l) => { client.line(l); }));
+  });
+  await new Promise<void>((r) => ended.listen(p.sock, () => r()));
+  const [st, quick, conn, same, serve, stop] = await Promise.all([p.at].flatMap((at) => [
+    daemon.status(at), daemon.status(at, 1000), daemon.connect(at), daemon.sameToken(at, T), caught(daemon.assertNoDaemon(at)), daemon.stop(at),
+  ].map((x) => x.catch((e: unknown) => String(e)))));
+  check(`a daemon that has just shut down: status() is null, not an error (got ${String(st)}, ${String(quick)})`, st === null && quick === null);
+  check("…connect() finds none, and which token it used cannot be told", conn === null && same === null);
+  check("…a new one may start, and there is none to stop", serve === null && stop === false);
+  await new Promise<void>((r) => ended.close(() => r()));
 }
 
 // The commands themselves.

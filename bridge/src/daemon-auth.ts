@@ -69,8 +69,16 @@ export function proof(auth: IpcAuth, role: "client" | "server", ns: string, nc: 
   return hmac(auth.key, `${role}\0${auth.name}\0${ns}\0${nc}`).toString("hex");
 }
 
+/** The two halves of "we hold the same token", between a process and a bridge on ANOTHER port, whose files it may use only
+ *  then (bridge-holder.ts). The asker's comes first, over a nonce of its own; the bridge answers with its half only when
+ *  that is right. On POSIX this runs over the plain socket: it guards nobody's access to that bridge (the folder does),
+ *  it tells the asker whether the two belong together, without either naming its token. */
+export function peerProof(key: Buffer, role: "asker" | "bridge", port: number, nc: string): string {
+  return hmac(key, `peer-${role}\0${port}\0${nc}`).toString("hex");
+}
+
 const HEX64 = /^[0-9a-f]{64}$/;
-const nonce = (): string => crypto.randomBytes(32).toString("hex");
+export const nonce = (): string => crypto.randomBytes(32).toString("hex");
 
 /** Is `got` the MAC `want` (both hex) — shape-checked, then compared in constant time on the 32 bytes. */
 export function macEqual(got: unknown, want: string): boolean {

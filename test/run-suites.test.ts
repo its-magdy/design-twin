@@ -579,6 +579,22 @@ console.log("OPTS=" + (process.env.BUN_OPTIONS ?? "<unset>") + " DOTENV=" + r.st
     delete process.env.DT_RUNNODE_PARENT_ONLY;
     check(`[pool] runNode: env is the child's WHOLE environment, not added to this one's (X set, this process's DT_RUNNODE_PARENT_ONLY gone; saw ${env === TIMED_OUT ? "a timeout" : JSON.stringify(env.stdout)})`, env !== TIMED_OUT && env.stdout === "1false");
   }
+
+  // ---- parts.ts: a suite's parts, each a process of its own
+  {
+    const suite = path.join(tmp, "in-parts.ts");
+    fs.writeFileSync(suite, `import { check } from ${JSON.stringify(ASSERT_URL)}; import { part, runParts } from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, "parts.ts")).href)};
+part("slow", async () => { await new Promise((r) => { setTimeout(r, 300); }); console.log("slow says"); check("slow", true); });
+part("quick", async () => { check("quick", process.argv.length === 3); });
+if (process.env.DT_PARTS_BAD) { part("red", async () => { check("red", false); }); part("cut", async () => { check("before", true); process.exit(0); }); part("empty", async () => {}); }
+runParts(import.meta.path, () => {});`);
+    const run = (args: string[], bad = false) => runSync(process.execPath, [suite, ...args], { cwd: tmp, env: { ...process.env, ...(bad ? { DT_PARTS_BAD: "1" } : {}) }, timeoutMs: 60_000 });
+    const good = run([]), one = run(["quick"]), none = run(["nope"]), bad = run([], true);
+    check("[parts] every part runs, its output in the order of the parts and its checks counted once", good.status === 0 && good.stdout === "slow says\n  ✓ slow\n  ✓ quick\n\n2/2 checks passed\n");
+    check("[parts] one part by name; a name there is none of is an error", one.status === 0 && one.stdout === "  ✓ quick\n\n1/1 checks passed\n" && none.status !== 0 && /no part "nope": slow, quick/.test(none.stderr));
+    check("[parts] a failed check, a part that ends before its summary (exit 0 too) and one that checks nothing each fail the suite", bad.status === 1
+      && bad.stdout.includes("  ✗ FAIL red\n") && /FAIL the part "cut" ran to its end \(exit 0, no summary\)/.test(bad.stdout) && /FAIL the part "empty" ran to its end/.test(bad.stdout) && bad.stdout.endsWith("\n3/6 checks passed\n"));
+  }
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

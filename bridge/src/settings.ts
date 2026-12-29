@@ -16,13 +16,15 @@
 //   maxPayload   FIGMA_BRIDGE_MAX_PAYLOAD_MB — the per-frame cap (maxPayloadFromEnv).
 //   idleMs       FIGMA_DAEMON_IDLE_MIN — how long a shared bridge stays up with nothing using it (idleMsFromEnv).
 //   ephemeralPort  DT_TEST_EPHEMERAL_PORT=1 — the TEST SEAM: bind an ephemeral port instead of `port` (server-core).
+//   peers        the other two ports, where another bridge of this user's may run (all-bridges.ts). DT_TEST_PEERS=0 — a
+//                TEST SEAM: none, so a suite never reaches a bridge somebody is using.
 //   runtimeDir   XDG_RUNTIME_DIR — where the daemon socket lives when private (daemonAddressOf; daemon.ts never reads env).
 //
 // --token-file used to reach server-core by being written into process.env before a dynamic import, because the
 // token was resolved at that module's load. It is now an argument here.
 import * as tokenStore from "./token-store.ts";
 import type { ResolvedToken } from "./token-store.ts";
-import { parsePortEnv, portProblem } from "./ports.ts";
+import { ALLOWED_PORTS, parsePortEnv, portProblem } from "./ports.ts";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -43,6 +45,8 @@ export interface BridgeSettings {
   /** FIGMA_DAEMON_IDLE_MIN as given (undefined when unset), for a message that says why the window is off */
   readonly idleRaw: string | undefined;
   readonly ephemeralPort: boolean;
+  /** the other ports a bridge of this user's may hold (all-bridges.ts); absent: none is looked at */
+  readonly peers?: readonly number[];
   /** XDG_RUNTIME_DIR — where the daemon socket lives when it is private to this user (daemon.ts daemonAddress) */
   readonly runtimeDir?: string | undefined;
 }
@@ -70,6 +74,7 @@ export function readSettings({ env = process.env, tokenFile }: SettingsInput = {
       idleMs: idleMsFromEnv(env),
       idleRaw: env.FIGMA_DAEMON_IDLE_MIN,
       ephemeralPort: env.DT_TEST_EPHEMERAL_PORT === "1",
+      peers: env.DT_TEST_PEERS === "0" ? [] : ALLOWED_PORTS.filter((other) => other !== p.port),
       runtimeDir: env.XDG_RUNTIME_DIR,
     },
   };

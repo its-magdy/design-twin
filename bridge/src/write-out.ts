@@ -12,6 +12,7 @@
 // because export-verdict.ts and design-to-code/drift-lint.ts both read that stamp back off disk.
 import fs from "node:fs";
 import path from "node:path";
+import { saveReply } from "./fit-reply.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { buildPageLayout, screenPaths, mergeScreenIndex, mergeRootIndex, deriveTitle, sameFigmaFile, collectTexts } from "./pages-layout.ts";
 import type { ScreenPaths, ScreenIndexRow } from "./pages-layout.ts";
@@ -163,13 +164,25 @@ export async function whenFree<T>(write: () => T, waitMs = WRITE_LOCK_WAIT_MS): 
 }
 
 /** A write's warnings: each printed as it is found, and returned to the caller (`wrote.warnings`) — an MCP client sees
- *  no log. */
-interface Warnings { readonly lines: string[]; add(line: string): void }
-const warnings = (log?: Log): Warnings => {
+ *  no log. With the export's `dir`, only the first MAX_WARNING_LINES are printed; `done` then says how many more there
+ *  are, and in which file they all are. */
+interface Warnings { readonly lines: string[]; add(line: string): void; done(): void }
+export const MAX_WARNING_LINES = 50;
+const warnings = (log?: Log, dir?: string): Warnings => {
   const lines: string[] = [];
-  return { lines, add: (line) => { lines.push(line); if (log) log("warn  " + line); } };
+  const max = dir === undefined ? Infinity : MAX_WARNING_LINES;
+  return {
+    lines,
+    add: (line) => { lines.push(line); if (log && lines.length <= max) log("warn  " + line); },
+    done() {
+      if (!log || dir === undefined || lines.length <= max) return;
+      const saved = saveReply("pull_warnings", () => dir, lines.join("\n") + "\n", "txt");
+      if ("file" in saved) log(`warn  … and ${lines.length - max} more: all of them are in ${saved.file}`);
+      else for (const l of lines.slice(max)) log("warn  " + l); // nowhere else to see them
+    },
+  };
 };
-const warned = (w: Warnings): { warnings?: string[] } => (w.lines.length ? { warnings: w.lines } : {});
+const warned = (w: Warnings): { warnings?: string[] } => { w.done(); return w.lines.length ? { warnings: w.lines } : {}; };
 // The plugin's own warnings (`manifest.warnings`: a failed asset, a missing font, a skipped layer). `lost`: the
 // unreadable layers were already named from the tree (unreadableLines), so the manifest's lines about them are left out.
 const MARKED_RE = /\(marked `(?:propsU|u)nreadable`/;
@@ -844,7 +857,7 @@ function exportInto(outDir: string | null | undefined, r: Stamped<FullExportRepl
   // A library catalog is routed by the PRODUCER's own flag (`source.role`), not by a CLI-side guess:
   // the plugin is the only thing that knows which file it ran in, and misrouting would overwrite the
   // design file's catalog with a library's.
-  const w = warnings(log);
+  const w = warnings(log, dir);
   const isLib = !!(r.designSystem.source && r.designSystem.source.role === "library");
   if (isLib) {
     const lib = writeLibrary(dir, r.designSystem, log, keep, w);
@@ -1004,7 +1017,7 @@ function writeScreen(...args: Parameters<typeof screenInto>): ReturnType<typeof 
 }
 function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, log?: Log, opts?: WriteAnyOpts) {
   const dir = resolveOutDir(outDir);
-  const w = warnings(log);
+  const w = warnings(log, dir);
   const prior = readPriorIndexes(dir);
   const paths = screenPaths(r, "/", { onDisk: prior.dirs, fileKey: r.sourceFile ? r.sourceFileKey : undefined });
   fs.mkdirSync(path.join(dir, "pages", paths.dir), { recursive: true });

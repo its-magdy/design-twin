@@ -66,6 +66,16 @@ export const cases: Case[] = [{
       notes.length === 2 && notes.some((w) => /^2 children share name 'Screen A' and size 1440×1236 — told apart by `title`\/`childCount`.*dtwin screenshot.*g13s:1, g13s:2/.test(w)));
   },
 }, {
+  name: "[children] a note about many rows of one name does not repeat every id",
+  async run() {
+    const icons = Array.from({ length: 900 }, (_, i) => ({ type: "FRAME", name: "icon", id: `ic:${i}`, width: 24, height: 24, children: [] }));
+    const { api } = world({ nodes: { "ic:all": { type: "SECTION", name: "Icons", id: "ic:all", children: icons } } });
+    const lc = await api.listChildren("ic:all");
+    const note = lc.manifest.warnings.find((w) => /share name 'icon'/.test(w)) ?? "";
+    ok("[children] 900 rows of one name: the note names the first 20 and counts the rest, and the listing has every row",
+      /^900 children share name 'icon'/.test(note) && (note.match(/ic:\d+/g) ?? []).length === 20 && /and 880 more rows with that name and size in this listing/.test(note) && lc.children.length === 900);
+  },
+}, {
   name: "colliding rows whose titles match too: `distinctTexts`",
   async run() {
     // colliding rows whose titles match too: `distinctTexts` — <= 3 texts that row shows and its twins

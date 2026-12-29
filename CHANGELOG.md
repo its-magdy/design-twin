@@ -14,8 +14,8 @@ list of merged PRs.
 - The Figma plugin and the bridge now prove to each other that they hold the bridge token before anything else is said.
   The plugin never sends the token, and it runs no command and sends nothing about your file until the bridge has
   proved itself. **Update `dtwin` and the plugin together**, then restart dtwin (`dtwin --stop`, and Claude Code): the
-  new plugin does not connect to an older dtwin and says "update dtwin". The new dtwin still accepts plugins up to 0.3.1
-  until 0.5.0.
+  new plugin does not connect to an older dtwin and says "update dtwin". The new dtwin still accepts plugins from
+  0.2.0 to 0.3.1 until 0.5.0.
 - The bridge takes its port on `[::1]` as well as `127.0.0.1`, and reports the port as in use when another program has
   either.
 - Connections that never finish the handshake can no longer keep the plugin from connecting: a new one replaces the
@@ -45,6 +45,15 @@ list of merged PRs.
 - The plugin window tells three things apart that all read "token rejected" before: a wrong token, a dtwin that is too
   old, and another program on dtwin's port. It goes on trying the other ports meanwhile.
 
+### Removed
+
+- Figma plugins older than 0.2.0 can no longer connect. They put the bridge token in the connection address, which
+  Figma's console logs; 0.2.0 announced the end of that. Such a plugin says "token rejected", and pasting the token
+  again does not help. Reopen the plugin in Figma, with **Plugins → Development → Hot reload plugin** on. If it still
+  says so, `dtwin plugin status` says which folder it must be imported from, and whether to run `dtwin plugin update`.
+  The bridge's log, `dtwin doctor`, `dtwin list clients`, "not connected" errors and `dtwin --show-token` say this too
+  while such a plugin is trying to connect. A script that puts `?token=` in the address gets an HTTP 401 (#290).
+
 ### Fixed
 
 - Re-sending a design by key counts each layer it removes once. When one removed layer was moved into another while the
@@ -65,6 +74,18 @@ list of merged PRs.
   overrides of its own keeps them there; that part needs a browser with `@scope` (Chrome 118, Safari 17.4, Firefox 146),
   and an older one shows such an alias as before. When two collections share a default mode's name, a warning says which
   attribute goes back to it. Run `tokens` again to get the fix.
+- No answer of the MCP server fills the conversation any more, however large the file is. `design_get_component`, a
+  `seedTokens` dry run, the page, layer, library and selection lists, a write's reply and long errors could each be more
+  than 350,000 characters. One that is too long is now shortened: it is still valid JSON, says how much each list is
+  missing, and names a file in `design/export/replies/` with the whole answer. `design_get_component` names the
+  component's own file. Exports were written to disk already, and what the CLI prints on stdout is still whole.
+- An unknown or ambiguous page name lists at most 40 pages, the likeliest first, and says how to list them all. The note
+  about many layers of one name gives the first 20 ids. `dtwin` prints the first 50 hygiene lines or warnings of a listing,
+  a screenshot or a pull and says where all of them are. Update the Figma plugin for the first two.
+- The log of `dtwin serve` and of the MCP server no longer repeats itself. Opening another page wrote the same
+  "identified" line again, with the update note of an out-of-date plugin, and a window with a wrong token was named every
+  30 seconds for as long as it was open. A line is written again only when what it says has changed, or when that window
+  was away. A reconnect, another file, a rename and another plugin version are still written.
 - A `figma_write` batch that fails now leaves the design as it was before it, also around what it changed, and names
   what is not back. A resized text could come back higher, lower or to the side. So could layers held to the edges of
   a frame that was made small, layers beside an instance whose component changed, an absolutely placed layer that was
@@ -752,6 +773,36 @@ list of merged PRs.
 - `dtwin serve` names the port it holds when it says how long it stays up. It said 8787 with `FIGMA_BRIDGE_PORT` set to
   another port too. `dtwin init --mcp` goes by `FIGMA_BRIDGE_PORT` as well, and says that Claude Code has to be started
   with it for the MCP server to use that port.
+- `dtwin` commands and MCP sessions no longer fail because another one is running. A command, `dtwin serve` or a session
+  that started at the same moment as another exited with "port in use", and so did everything started while a plain
+  `dtwin pull` ran. Now the first one holds the connection and the others use it (#489).
+  - When the one that holds it ends, or is killed, the others go on: a read that was running is sent again, and the next
+    command waits for the open files to reconnect instead of reporting that nothing is connected. A `figma_write` that was
+    running is not sent again, and its error says to look at the file first.
+  - `dtwin serve` with a connection already up exits 0 and says that there is nothing to start. It was an error before.
+  - `dtwin stop` leaves a running `dtwin` command alone, and names a connection on another port. For a connection that an
+    MCP session holds it no longer says "daemon stopped": it says that the session connects again when it needs to. It
+    also says when a change to a file, or a read, was still running and was cut off.
+  - A terminal and an MCP server with different `TMPDIR` or `XDG_RUNTIME_DIR` values find each other when both use the
+    saved token.
+- With two connections on two ports (`FIGMA_BRIDGE_PORT`), every open file is found from every command and session that
+  uses the same bridge token. Before, each saw only the files on its own port, and a command without `--client` went to
+  the one it saw. It is now refused with the full list when several files are open (#314).
+  - A command goes to the file it was meant for or is refused, also when a connection ends, is replaced or stops answering.
+    While a file may be open that the list cannot show, a command that does not name its file is refused, and the message
+    and the listing say why. Opening the plugin again is enough to go on, unless two files have the same name or the
+    session could not check the connection in the last 5 seconds before it ended (it was suspended, the connection did
+    not answer, or an older dtwin held it). Then use the id from the listing, or wait 3 minutes 10 seconds.
+  - One case is not noticed: a different file with the same name as the missing one, whose plugin is opened while that one
+    is missing or in the 5 seconds before, is taken for it. With files that share a name, use the id or the fileKey.
+  - The ids in a listing (`c482136001`, before `c1`) are new for every connection, so an old one is refused and never
+    reaches another file. In scripts use the file name or the fileKey.
+  - The files of a connection with another token, or of an older dtwin on another port, are not used. The listing,
+    `dtwin doctor` and `dtwin status` name that connection and say what to do. Two sessions with different tokens each
+    keep working with their own file. On Windows a connection with another token cannot be found, so it is not named, and
+    the files of an older dtwin with the same token are used.
+- When another program holds port 8787, the error says so at once and names the ports to use instead. If dtwin is already
+  connected on another port, commands use that connection.
 - `capture-page` keeps the spacing, indents and sizes of a page's text, and its lines break at the same words. Update the
   Figma plugin and the CLI together: an older plugin refuses a captured text with an indent.
   - `word-spacing`, and the padding, margin and border of inline elements (`<code>`, `<kbd>`, a link), take their room in

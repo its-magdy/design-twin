@@ -251,9 +251,9 @@ work the same way on those files.
 
 ### Good to know
 
-- **One bridge, one port.** The MCP server or a `dtwin serve` daemon holds port `8787` and shares it with later
-  `dtwin` commands. A plain one-shot `dtwin pull` does not share: a second pull started while it runs exits with
-  `EADDRINUSE`. If another program is using the port, set `FIGMA_BRIDGE_PORT` to `8788` or `8789`.
+- **One bridge, shared.** Whatever starts first (the MCP server, `dtwin serve` or a plain `dtwin` command) holds port
+  `8787`, and everything started later uses the same connection. If another program is using the port, set
+  `FIGMA_BRIDGE_PORT` to `8788` or `8789`. Files connected through any of the three ports are found from everywhere.
 - **Several Figma files open?** With more than one connected, every command needs `--client` to say which.
   `dtwin list clients` lists them.
 - **Big files are slow.** A whole-file pull of a large file can take many minutes (the default budget is 300 s, and

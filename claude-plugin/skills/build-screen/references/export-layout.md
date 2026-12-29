@@ -128,7 +128,8 @@ above — to learn the system before building.
 
   Only load that file for a component you're actually building. Resolve one entry and follow either
   pointer with the **`design_get_component`** MCP tool (`{handle:"<key|id|name>"}` — no Figma connection
-  needed, it reads the export on disk), or on the command line:
+  needed, it reads the export on disk; for a large set it leaves the trees out and names their file in
+  `detail.shortened.file`, and `diff: true` gives only what differs between the variants), or on the command line:
   ```
   bun --no-install --no-env-file "<scripts>/get-component.js" design/export/design-system/components.local.json <key|id|name>
   ```

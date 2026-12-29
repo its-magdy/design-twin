@@ -23,10 +23,10 @@
 // decision as a function, so it re-resolves exactly when the sharing layer does.
 //
 // Side-effect free, like daemon.ts; only types come from server-core.
-import { TIMEOUTS, daemonGuardMs } from "./timeouts.ts";
+import { SETTLE_MS, TIMEOUTS, daemonGuardMs } from "./timeouts.ts";
 import { ifDefined } from "./json-util.ts";
 import { isExportCmd } from "./commands.ts";
-import { runPlugin } from "./hints.ts";
+import { oldPluginNote, runPlugin } from "./hints.ts";
 import type { Cmd, Commands } from "./commands.ts";
 import type { Bridge, ClientRow, ConnectionInfo, ProgressTick } from "./server-core.ts";
 import type { DaemonBridge, DaemonConnection, DaemonStatusView } from "./daemon.ts";
@@ -66,6 +66,9 @@ export interface UpstreamRequest {
   stallMs?: number | undefined;
   onProgress?: ((tick: ProgressTick) => void) | undefined;
   signal?: AbortSignal | undefined;
+  /** What the caller asked for (null: no target), when `target` is the connection the asking side chose for it. The
+   *  bridge that gets the request may know of a file that side does not (all-bridges.ts guard); an older one ignores it. */
+  asked?: string | null | undefined;
 }
 
 /** Who holds the bridge a route reached: this process, or a daemon (its pid; port and pluginConnected kept
@@ -83,14 +86,54 @@ export interface Upstream {
   request<C extends Cmd>(cmd: C, args: Commands[C]["args"], o: UpstreamRequest): Promise<Sent<C>>;
   /** Wait up to `waitMs` for a plugin (and `target`), then say whether any has connected in this bridge's
    *  life. A daemon answers null at once: it waits inside each request instead (the frame's waitForConnection). */
-  awaitClient(target: string | null | undefined, waitMs: number): Promise<{ everConnected: boolean } | null>;
+  awaitClient(target: string | null | undefined, waitMs: number): Promise<{ everConnected: boolean; notes?: string[] } | null>;
   listClients(): Promise<ClientRow[]>;
+  /** listClients, with what it cannot show. Absent: there is nothing of the kind. */
+  listing?(): Promise<Listing>;
   connectionInfo(connId?: string | null): Promise<RouteConnection>;
+  /** The connected files now, and how long another may still be on its way (server-core settleLeft). Null when the
+   *  daemon has gone. */
+  view(): Promise<BridgeView | null>;
 }
+
+/** One bridge at one moment (Upstream.view). */
+export interface BridgeView {
+  clients: ClientRow[];
+  settleLeftMs: number;
+  /** its last window left a moment ago: how long it may still be on its way back, or to another bridge */
+  backLeftMs?: number;
+  /** what tells this bridge from the next one on its port. Absent from an older one, whose connection ids start again
+   *  at c1 with every bridge. */
+  run?: string;
+  pid?: number | null;
+  /** a plugin that is refused for its age is trying to connect, and nothing is connected (server-core oldPlugin) */
+  oldPlugin?: boolean;
+}
+
+/** The connected files as they are listed. `notes`: what the listing cannot show, each with what to do about it (a bridge
+ *  that does not answer, one with another token, a file that has not come back). `sure`: false when a request that names
+ *  no file would be refused although one file, or none, is listed. */
+export interface Listing { clients: ClientRow[]; notes: string[]; sure: boolean }
 
 /** What the own adapter and servedBridge use of a bridge this process holds (server-core's createBridge result) —
  *  the narrow face the bridge holder hands them, and what a suite's fake bridge implements. */
-export type HeldBridge = Pick<Bridge, "port" | "isConnected" | "request" | "awaitClient" | "connectionInfo" | "listClients" | "close">;
+export type HeldBridge = Pick<Bridge, "port" | "isConnected" | "request" | "awaitClient" | "connectionInfo" | "listClients" | "close"> & Partial<Pick<Bridge, "settleLeft" | "backLeft" | "run" | "oldPlugin" | "running">>;
+
+/** A held bridge as it is now. */
+export const viewOf = (bridge: HeldBridge): BridgeView => ({
+  clients: bridge.listClients(), settleLeftMs: bridge.settleLeft?.() ?? 0, backLeftMs: bridge.backLeft?.() ?? 0, pid: process.pid, ...ifDefined("run", bridge.run), ...(bridge.oldPlugin?.() ? { oldPlugin: true } : {}),
+});
+
+/** A daemon's status as a view. */
+export function statusView(st: DaemonStatusView): BridgeView {
+  const clients = st.clients ?? [];
+  // An older daemon does not say: it has settled once its longest connection has lasted that long.
+  const oldest = Math.max(0, ...clients.map((c) => c.uptimeMs));
+  return {
+    clients, settleLeftMs: st.settleLeftMs ?? (clients.length ? Math.max(0, SETTLE_MS - oldest) : 0),
+    backLeftMs: st.backLeftMs ?? 0, pid: st.pid ?? null, ...ifDefined("run", st.run), ...ifDefined("oldPlugin", st.oldPlugin),
+  };
+}
 
 /** The own adapter: the bridge takes the request shape as it is. */
 export function ownUpstream(bridge: HeldBridge): Upstream {
@@ -100,10 +143,11 @@ export function ownUpstream(bridge: HeldBridge): Upstream {
     request: (cmd, args, o) => bridge.request(cmd, args, o),
     async awaitClient(target, waitMs) {
       await bridge.awaitClient(target, waitMs);
-      return { everConnected: bridge.connectionInfo().connectionsThisRun > 0 };
+      return { everConnected: bridge.connectionInfo().connectionsThisRun > 0, notes: bridge.oldPlugin?.() ? [oldPluginNote] : [] };
     },
     listClients: async () => bridge.listClients(),
     connectionInfo: async (connId) => ({ connection: bridge.connectionInfo(connId ?? undefined), owner: { kind: "own" } }),
+    view: async () => viewOf(bridge),
   };
 }
 
@@ -116,7 +160,7 @@ export function daemonUpstream(conn: DaemonConnection, status: () => Promise<Dae
     request(cmd, args, o) {
       const timeoutMs = o.timeoutMs ?? TIMEOUTS.command;
       const waitMs = o.waitMs && o.waitMs > 0 ? o.waitMs : 0;
-      return conn.request({ cmd, args, timeoutMs, ...ifDefined("client", o.target ?? undefined), ...(waitMs > 0 ? { waitForConnection: waitMs } : {}) },
+      return conn.request({ cmd, args, timeoutMs, ...ifDefined("client", o.target ?? undefined), ...ifDefined("asked", o.asked), ...(waitMs > 0 ? { waitForConnection: waitMs } : {}) },
         { guardMs: daemonGuardMs(timeoutMs, waitMs), onProgress: o.onProgress, signal: o.signal });
     },
     awaitClient: async () => null,
@@ -126,6 +170,10 @@ export function daemonUpstream(conn: DaemonConnection, status: () => Promise<Dae
       const st = await status();
       const owner: Owner = { kind: "daemon", pid: st?.pid ?? null, port: st?.port ?? null, pluginConnected: st?.pluginConnected ?? null };
       return { connection: st?.connection ? connectionFor(st.connection, connId) : null, owner };
+    },
+    async view() {
+      const st = await status();
+      return st && statusView(st);
     },
   };
 }
@@ -140,6 +188,8 @@ export function servedBridge(bridge: HeldBridge, close: () => void = () => bridg
     close,
     listClients: () => bridge.listClients(),
     connectionInfo: () => bridge.connectionInfo(),
+    view: () => viewOf(bridge),
+    ...ifDefined("running", bridge.running),
   };
 }
 
@@ -176,13 +226,14 @@ export interface Route {
   connect(target?: string | null, o?: { listing?: boolean }): Promise<{ waitedMs: number }>;
   request<C extends Cmd>(cmd: C, args: Commands[C]["args"], o?: RouteRequest): Promise<Sent<C>>;
   listClients(): Promise<ClientRow[]>;
+  listing(): Promise<Listing>;
   /** The socket half of whoami for `connId` (the connection a request was answered by), and who holds it. */
   connectionInfo(connId?: string | null): Promise<RouteConnection>;
 }
 
 /** The window's text for the never-connected guard. */
-const neverConnected = (windowMs: number): Error => new Error(
-  `no Figma plugin connected within ${Math.round(windowMs / 1000)}s — ${runPlugin}, then run this again (--timeout <seconds> waits longer; \`dtwin doctor\` says what is wrong if it still won't connect).`,
+const neverConnected = (windowMs: number, notes: readonly string[] = []): Error => new Error(
+  `no Figma plugin connected within ${Math.round(windowMs / 1000)}s — ${runPlugin}, then run this again (--timeout <seconds> waits longer; \`dtwin doctor\` says what is wrong if it still won't connect).` + notes.map((n) => `\n${n}`).join(""),
 );
 
 const stallFromEnv = (): number => Number(process.env.FIGMA_BRIDGE_STALL_MS) || 20000;
@@ -191,7 +242,7 @@ const stallFromEnv = (): number => Number(process.env.FIGMA_BRIDGE_STALL_MS) || 
 export function createRoute(upstream: () => Promise<Upstream>, policy: RoutePolicy): Route {
   const namedWaitMs = policy.namedWaitMs ?? policy.connectWaitMs;
   const stallMs = policy.stallMs ?? stallFromEnv();
-  let connected: Promise<{ waitedMs: number; everConnected: boolean | null }> | null = null;
+  let connected: Promise<{ waitedMs: number; everConnected: boolean | null; notes?: string[] }> | null = null;
 
   // The connect window a request carries: namedWaitMs for a named file, the policy's own for anything else.
   const windowFor = (target: string | null | undefined): number => {
@@ -204,14 +255,21 @@ export function createRoute(upstream: () => Promise<Upstream>, policy: RoutePoli
       if (!policy.oneShot || up.kind !== "own") return { waitedMs: 0, everConnected: null };
       const t0 = Date.now();
       const r = await up.awaitClient(target, policy.connectWaitMs);
-      return { waitedMs: Date.now() - t0, everConnected: r ? r.everConnected : null };
+      return { waitedMs: Date.now() - t0, everConnected: r ? r.everConnected : null, notes: r?.notes ?? [] };
     })());
+  }
+
+  async function listing(): Promise<Listing> {
+    const up = await upstream();
+    // No plugin within the window is this listing's legitimate "none", not the never-connected error.
+    if (policy.oneShot) await spend(up, null);
+    return up.listing ? up.listing() : { clients: await up.listClients(), notes: [], sure: true };
   }
 
   return {
     async connect(target, { listing = false } = {}) {
-      const { waitedMs, everConnected } = await spend(await upstream(), target);
-      if (everConnected === false && !listing) throw neverConnected(policy.connectWaitMs);
+      const { waitedMs, everConnected, notes } = await spend(await upstream(), target);
+      if (everConnected === false && !listing) throw neverConnected(policy.connectWaitMs, notes);
       return { waitedMs };
     },
     async request(cmd, args, o = {}) {
@@ -223,7 +281,7 @@ export function createRoute(upstream: () => Promise<Upstream>, policy: RoutePoli
       const spentUpFront = policy.oneShot && up.kind === "own";
       if (spentUpFront) {
         const c = await spend(up, o.target);
-        if (c.everConnected === false) throw neverConnected(policy.connectWaitMs);
+        if (c.everConnected === false) throw neverConnected(policy.connectWaitMs, c.notes);
       }
       return up.request(cmd, args, {
         timeoutMs: o.timeoutMs,
@@ -234,12 +292,8 @@ export function createRoute(upstream: () => Promise<Upstream>, policy: RoutePoli
         signal: o.signal,
       });
     },
-    async listClients() {
-      const up = await upstream();
-      // No plugin within the window is this listing's legitimate "none", not the never-connected error.
-      if (policy.oneShot) await spend(up, null);
-      return up.listClients();
-    },
+    listing,
+    listClients: async () => (await listing()).clients,
     async connectionInfo(connId) {
       return (await upstream()).connectionInfo(connId);
     },

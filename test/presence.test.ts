@@ -31,6 +31,7 @@ console.log("\npresence — none | one | ambiguous, for every kind of target:");
     ["a substring, case-insensitive", [a, b], "library", "one:c2"],
     ["a substring matching both", [a, b], "app", "ambiguous:c1,c2"],
     ["a target matching nothing", [a, b], "Nobody", "none"],
+    ["an id nobody has is not part of a file name", [clientRow({ connId: "c1", file: "Doc c17" })], "c17", "none"],
     ["a connId wins over a file name that contains it", [clientRow({ connId: "c1", file: "x c2 y" }), clientRow({ connId: "c2", file: "Other" })], "c2", "one:c2"],
   ];
   for (const [what, list, target, want] of rows) {

@@ -13,7 +13,7 @@
 //   - else (no name in the link, or a branch link: whose name it carries is not documented) it is read as before.
 // A bare id carries no file, and gets the route unchanged.
 import type { ClientRow } from "./server-core.ts";
-import type { Route, Sent } from "./route.ts";
+import type { Listing, Route, Sent } from "./route.ts";
 import { linkFile } from "./node-id.ts";
 import { matchTarget } from "./presence.ts";
 import { runPlugin } from "./hints.ts";
@@ -54,6 +54,12 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
     const [only, ...more] = rows.filter(sameName);
     return only && !more.length ? only.connId : null;
   };
+  /** The same, for a request. While a file may be open that the listing cannot show, a name is not enough to choose one:
+   *  the route gets the name, and decides (all-bridges.ts). */
+  const choose = ({ clients, sure }: Listing): string | null => {
+    const t = pick(clients);
+    return t === null || t === key || sure ? t : clients.find((c) => c.connId === t)?.file ?? t;
+  };
 
   return {
     ...route,
@@ -64,10 +70,10 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
           sent = await route.request(cmd, args, { ...o, target });
         } catch (e) {
           if (o.signal?.aborted) throw e;
-          const now = await route.listClients();
+          const listed = await route.listing(), now = listed.clients;
           if (now.length && now.every(other)) throw wrongFile(now);
           // Its window redialled in between: the same file, on a new connection.
-          const again = retry ? pick(now) : null;
+          const again = retry ? choose(listed) : null;
           if (again !== null && again !== target) return to(again, false);
           throw e;
         }
@@ -75,7 +81,7 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
         if (sent.client && other(sent.client)) throw wrongFile([sent.client]);
         return sent;
       };
-      const rows = await route.listClients();
+      const listed = await route.listing(), rows = listed.clients;
       if (o.target) {
         // Named by the caller: only a key that says otherwise outweighs that.
         const [only, ...more] = matchTarget(rows, o.target);
@@ -84,9 +90,9 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
         if (sent.client && otherKey(sent.client)) throw wrongFile([sent.client]);
         return sent;
       }
-      const hit = pick(rows);
+      const hit = choose(listed);
       if (hit !== null) return to(hit);
-      if (rows.length && rows.every(other)) {
+      if (listed.sure && rows.length && rows.every(other)) {
         // Asked for by key, the route waits for a window that is a redial behind. Without keys there is nothing to wait on.
         if (rows.every((c) => !c.fileKey)) {
           const [only, ...more] = rows;
@@ -103,13 +109,13 @@ export function routeForLink(route: Route, link: string | null | undefined): Rou
         sent = await route.request(cmd, args, o);
       } catch (e) {
         // Several files may have connected after the look above, so that "say which one" is asked: the link says it.
-        const late = o.signal?.aborted ? null : pick(await route.listClients());
+        const late = o.signal?.aborted ? null : choose(await route.listing());
         if (late === null) throw e;
         return to(late);
       }
       if (!sent.client || !other(sent.client)) return sent;
       // Another file connected after the look and answered. Nothing has been written: ask for the linked one if it is there.
-      const late = pick(await route.listClients());
+      const late = choose(await route.listing());
       if (late === null) throw wrongFile([sent.client]);
       return to(late);
     },

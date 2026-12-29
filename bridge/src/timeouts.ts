@@ -63,7 +63,8 @@ export const SHARE_POLL_MS = 100;
 
 // How often a process that holds the bridge checks that its token is still the saved one (bridge-holder.ts): after a
 // `dtwin token rotate` / `forget` that could not reach it over the daemon socket, plugins let in with the old token
-// stay connected for at most this long. One small file read per tick.
+// stay connected for at most this long. One small file read per tick. The bridges are looked at as often (bridge-holder.ts
+// watch): one short local connection for each that is up.
 export const TOKEN_RECHECK_MS = 2000;
 
 // How often an open plugin window redials a bridge it has lost or not found yet: figma-plugin ui.template.html
@@ -87,6 +88,27 @@ export const PLUGIN_REDIAL_MS = 1000;
 // daemon, a long MCP session) pays nothing until one of them leaves; a connId or fileKey is routed at
 // once. A request's own connect window cannot cut the settle short.
 export const SETTLE_MS = ALLOWED_PORTS.length * PLUGIN_REDIAL_MS + 500;
+
+// How long the files of a bridge that has ended count as open but not back yet (bridge-memory.ts): a request that could
+// mean one of them is refused instead of going to the file that is there. SETTLE_MS is not enough for that. Chromium
+// checks the timers of a page that has been hidden for 5 minutes only once a minute, from the fifth of a chain on
+// (developer.chrome.com/blog/timer-throttling-in-chrome-88), and Figma's windows are such pages: one behind another tab
+// dials one port a minute, so a walk of the three takes 3 minutes. A refusal costs little (the caller names the file); a
+// change in the wrong file does not.
+export const LOST_FILE_MS = ALLOWED_PORTS.length * 60_000 + 10_000;
+
+// How long a bridge that has already failed to answer is waited for on later calls: it is asked again each time, and used
+// again as soon as it answers, but a stuck one does not cost every call the full wait (daemon.ts ANSWER_WAIT_MS).
+export const SILENT_ASK_MS = 500;
+
+/** How long a connected client that has not sent its `hello` still holds a wait that would otherwise resolve
+ *  without its file name (an unaddressed request, a listing, an ambiguity). The plugin sends it a beat after the socket opens (ui.html, on every open); a client that never does
+ *  (a bundle that predates `hello`) is taken as it is once this passes, so it cannot hold a whole connect window. */
+export const IDENTIFY_GRACE_MS = 3000;
+
+// How long after its last refused dial a plugin from before 0.2.0 still counts as open (server-core.ts oldPlugin): it
+// dials again every 15 s, or once a minute in a hidden window.
+export const OLD_PLUGIN_MS = 90_000;
 
 // The client-side guard on a request sent through a daemon: every phase the daemon's bridge may spend on it — the
 // connect window, then at most NAMED_CLIENT_WAIT_MS for a named target (server-core awaitClient); a wait in the plugin's

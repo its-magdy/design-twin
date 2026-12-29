@@ -25,7 +25,8 @@ import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
 import { createPendingRequests } from "./pending-requests.ts";
 import { createRefusalLog } from "./refusal-log.ts";
-import { TIMEOUTS, HEARTBEAT_MS, NAMED_CLIENT_WAIT_MS, SETTLE_MS, MAX_TIMER_MS } from "./timeouts.ts";
+import { onceLog } from "./once-log.ts";
+import { TIMEOUTS, HEARTBEAT_MS, NAMED_CLIENT_WAIT_MS, SETTLE_MS, MAX_TIMER_MS, IDENTIFY_GRACE_MS, OLD_PLUGIN_MS } from "./timeouts.ts";
 // The ONLY ports the plugin can reach (its manifest's allowedDomains) — shared with doctor.ts.
 import { ALLOWED_PORTS } from "./ports.ts";
 import { daemonAddressOf, daemonPlaceNote } from "./settings.ts";
@@ -35,20 +36,16 @@ import { isConnId, connectionFor } from "./route.ts";
 import type { UpstreamRequest } from "./route.ts";
 // The command/reply contract shared with the plugin: `request()` is typed per command from it, and
 // every reply is checked against it once, at the point it enters this process (see the message handler).
-import { replyShapeError } from "./commands.ts";
+import { repeatable, replyShapeError } from "./commands.ts";
 import type { Cmd, Commands } from "./commands.ts";
+import type { Running } from "./served-session.ts";
 
 // Version reporting lives in staleness.ts so the CLI's pure helpers and doctor.ts can use it without
 // loading this module; callers import it from there.
 import { pluginStalenessNote } from "./staleness.ts";
-import { presence } from "./presence.ts";
-import { pickClient, runPlugin, sentence } from "./hints.ts";
+import { presence, refusal } from "./presence.ts";
+import { oldPluginNote } from "./hints.ts";
 import { exitFlushed } from "./stdio.ts";
-
-// The handshake check keeps the CALLBACK shape of ws's async verifyClient — done(ok, code, message) —
-// that it was written against: the check runs in Bun.serve's fetch() (see createBridge), and its unit
-// tests drive it through exactly that shape.
-type VerifyClientCallback = (ok: boolean, code?: number, message?: string) => void;
 
 // Nothing here runs at load: the port, the token and the limits a bridge uses are a BridgeSettings value its
 // process resolved once at its entry (settings.ts) and hands to createBridge.
@@ -68,7 +65,7 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 // every comparison takes the same path regardless of what was presented.
 // Strings only: an earlier `unknown` signature ran String() on both sides, so a null TOKEN (a failed
 // resolution) would have compared equal to the literal token "null". The expected token is narrowed
-// to a real string once, in createBridge, and threaded through verifyClientWith below.
+// to a real string once, in createBridge, and threaded through its checks.
 function safeEqual(a: string, b: string): boolean {
   const ha = crypto.createHash("sha256").update(a).digest();
   const hb = crypto.createHash("sha256").update(b).digest();
@@ -80,7 +77,7 @@ function safeEqual(a: string, b: string): boolean {
 //  1. DIAGNOSIS. The plugin caches its token in figma.clientStorage and retries on its own, so a token
 //     that does not match any more (usually: someone ran --rotate-token and didn't re-paste) becomes a
 //     silent reconnect loop. The bridge is the only side that can see WHY, so it says so —
-//     at most once per 30 s for each reason, not sixty times a minute (refusal-log.ts).
+//     once for each reason, not sixty times a minute (refusal-log.ts).
 //  2. THROTTLE. Nothing here is a serious brute-force defence (the token is 192 bits; a local
 //     attacker guessing it is not the threat model — see the Origin note above). It exists so a
 //     runaway client can't spin the handshake path, and so the log stays readable.
@@ -92,7 +89,7 @@ const refusalLog = createRefusalLog(systemClock);
 let lastBadToken: { at: number; fingerprint: string | null; proof?: boolean } | null = null;
 
 /** Record a refused token, or (`proof`: the dial time it carries) a refused handshake proof, and say so. */
-function rejectBadToken(presented: string, expected: string, proof?: number): string {
+function rejectBadToken(presented: string, expected: string, proof?: number): void {
   authFailures++;
   const fingerprint = presented ? tokenStore.fingerprint(presented) : null;
   lastBadToken = { at: Date.now(), fingerprint, ...(proof !== undefined ? { proof: true } : {}) };
@@ -106,7 +103,6 @@ function rejectBadToken(presented: string, expected: string, proof?: number): st
         ". Re-paste the plugin's \"Bridge token\" field — `dtwin --show-token` prints the current one."
     );
   }
-  return "bad or missing token";
 }
 
 // A connection whose frames are not the handshake: not the plugin (or one from a later version). Said, at the same pace,
@@ -116,25 +112,23 @@ function noteNotHandshake(): void {
   console.error("[bridge] closed a connection that did not follow the handshake — not the Design Twin plugin, or a newer one than this dtwin.");
 }
 
+// A plugin from before 0.2.0, which logs in by its URL (THE OLD LOGIN, below): said once per process, however often it
+// redials. Not a bad token: re-pasting it, which that line says to do, changes nothing.
+let oldPluginSaid = false;
+function noteOldPlugin(): void {
+  if (oldPluginSaid) return;
+  oldPluginSaid = true;
+  console.error("[bridge] " + oldPluginNote);
+}
+
 /** The failed-handshake record (process-wide, like the counters above) and the fingerprint `token` is checked against. */
 const authStatsFor = (token: string) => ({ failures: authFailures, lastBadToken, expected: tokenStore.fingerprint(token) });
 
-// The handshake fields the check reads (the shape of ws's verifyClient `info`, which it was written
-// against): createBridge's fetch() builds one from the upgrade Request, and the test suite drives the
-// check with hand-built ones. `| undefined` on url/host: an absent header is absent, not "".
+// What the admission reads of an upgrade: createBridge's fetch() builds one from the Request, and the test suite drives
+// admission() with hand-built ones. `| undefined` on url/host: an absent header is absent, not "".
 interface HandshakeInfo {
   origin?: string;
   req: { url?: string | undefined; headers: { host?: string | undefined } };
-}
-
-/** The handshake check, bound to the ONE expected token. */
-type VerifyClient = (info: HandshakeInfo, done: VerifyClientCallback) => void;
-
-// Runs during the WS handshake, before the connection is accepted. A factory, so the expected token
-// is a real string by construction (createBridge narrows it once) rather than a module-level
-// `string | null` every comparison has to trust.
-function verifyClientWith(token: string): VerifyClient {
-  return (info, done) => verifyClientAgainst(token, info, done);
 }
 
 /** Why the upgrade's Origin or Host is refused (403), or null when both pass. Checked on EVERY upgrade, whichever way
@@ -160,15 +154,14 @@ function originHostRefusal(info: HandshakeInfo): string | null {
   return null;
 }
 
-/** The `?token=` the upgrade URL carries — the handshake of plugins before #189 — or null when it has none (the
- *  current plugin, whose token arrives in its first frame). An empty `?token=` is a token presented, and wrong. */
-function urlToken(url: string | undefined): string | null {
+/** Does the upgrade URL carry `?token=` — the login of plugins before 0.2.0? Its value is never read. */
+function hasUrlToken(url: string | undefined): boolean {
   try {
-    return new URL(String(url), "http://127.0.0.1").searchParams.get("token");
-  } catch { return null; /* unparseable URL: no token presented in it */ }
+    return new URL(String(url), "http://127.0.0.1").searchParams.has("token");
+  } catch { return false; /* unparseable URL: no token presented in it */ }
 }
 
-/** One token check, wherever the token arrived (URL or first frame): true on a match, which clears the backoff — a
+/** The check of a token sent as the first frame: true on a match, which clears the backoff — a
  *  mis-paste then a fix shouldn't stay penalised; a mismatch is recorded (rejectBadToken). */
 function tokenMatches(presented: string, expected: string): boolean {
   if (!safeEqual(presented, expected)) { rejectBadToken(presented, expected); return false; }
@@ -176,36 +169,28 @@ function tokenMatches(presented: string, expected: string): boolean {
   return true;
 }
 
-// The LEGACY handshake check: Origin, Host, and the token in the URL. Kept for one release, for plugins that still
-// put the token there (#189); the bridge's admission (admitWith) runs it only for an upgrade that carries `?token=`.
-function verifyClientAgainst(expected: string, info: HandshakeInfo, done: VerifyClientCallback): void {
-  const refusal = originHostRefusal(info);
-  if (refusal) return done(false, 403, refusal);
-  const token = urlToken(info.req.url) || "";
-  if (!tokenMatches(token, expected)) return done(false, 401, "bad or missing token");
-  done(true);
-}
-
 // A browser WebSocket can never see an HTTP status: a handshake refused with 401 surfaces in the
-// plugin as an opaque close 1006, byte-identical to "nothing is listening". So the plugin could not
-// tell "start the bridge" from "re-paste the token", and showed one useless "offline" for both.
+// plugin as an opaque close 1006, byte-identical to "nothing is listening". So a refusal the plugin has to tell apart
+// from "no bridge" is an application close code on an open socket, which the iframe can read. Such a socket is never
+// registered as a client and every frame it sends is ignored, so it can neither receive a command nor send a result —
+// what an unauthenticated caller gains over the 401 is one bit it already had ("a bridge is here").
+// Origin/Host failures are still refused outright at the HTTP layer.
 //
-// On the LEGACY `?token=` handshake, for the plugin ONLY (its sandboxed iframe sends Origin "null"; a CLI/server
-// client sends none and CAN read the 401), a handshake that passed Origin + Host and failed on the TOKEN alone is
-// admitted, flagged, and closed at once with an application close code the iframe can read. It is never registered
-// as a client and every frame it sends is ignored, so it can neither receive a command nor send a result — what
-// an unauthenticated caller gains over the 401 is one bit it already had ("a bridge is here").
-// Origin/Host failures are still refused outright at the HTTP layer. The first-frame handshake (below) closes a
-// wrong token with the same code, whatever the Origin: by then the socket is open, and a close code is all there is.
+// THE OLD LOGIN. Plugins before 0.2.0 put the token in the URL (`?token=`), which Figma's console logs on every failed
+// dial (#189). It logs nobody in any more. The token in it is never compared, so a right and a wrong one get the same
+// answer and this path tells nobody which it was; nor does it count as a failed handshake. From the plugin (Origin
+// "null") the socket is admitted only to be closed with CLOSE_BAD_TOKEN, the one code such a plugin shows as a refusal by
+// a running bridge. Anybody else, who can read HTTP, gets a 401 that says why.
+const URL_LOGIN_GONE = "the bridge token in the URL is no longer accepted: update the Design Twin plugin";
 const CLOSE_BAD_TOKEN = 4401; // 4000-4999 is the range RFC 6455 reserves for applications
 
 // THE HANDSHAKE IN FRAMES. The plugin dials a bare URL (a browser logs a failed WebSocket dial's URL in its console, so
-// nothing secret may be in it, #189), and an upgrade with no `?token=` that passes Origin + Host is admitted
+// nothing secret may be in it, #189), and an upgrade that passes Origin + Host is admitted
 // UNAUTHENTICATED: not registered, so nothing is routed to it and it is not listed, and only the handshake is read from
 // it. That is a mutual proof of the token (plugin-frames.ts THE HANDSHAKE): auth-hello, auth-challenge, auth-proof,
 // auth-ok. A plugin up to 0.3.1 sends the token itself as its first frame instead (AuthFrame), which is still taken —
 // the bridge learns nothing it does not have — until 0.5.0. A wrong token or proof, or any other frame, is closed with
-// CLOSE_BAD_TOKEN, like a bad URL token. A plugin reads that code BEFORE a challenge as "a dtwin from before this
+// CLOSE_BAD_TOKEN. A plugin reads that code BEFORE a challenge as "a dtwin from before this
 // handshake", so it must never answer a well-formed auth-hello. A socket that has not finished AUTH_TIMEOUT_MS after it
 // opened, however far it got, is closed with CLOSE_AUTH_TIMEOUT.
 const CLOSE_AUTH_TIMEOUT = 4408;
@@ -231,8 +216,8 @@ const CLOSE_TRY_AGAIN = 1013;
  *  limit, so the bridge raises the cap to fit its own token (authFrameCap). */
 const MAX_AUTH_FRAME = 4096;
 /** The auth-frame cap for a bridge whose token is `token`: MAX_AUTH_FRAME, or room for `{"type":"auth","token":…}` with
- *  that token in it when it is longer — up to 6 characters each (JSON's `\uXXXX`), so a token the legacy `?token=`
- *  handshake accepts is never refused here for its length. */
+ *  that token in it when it is longer — up to 6 characters each (JSON's `\uXXXX`), so no
+ *  configured token is refused here for its length. */
 function authFrameCap(token: string): number {
   return Math.max(MAX_AUTH_FRAME, token.length * 6 + 64);
 }
@@ -301,8 +286,8 @@ interface RegistrySocket {
 const WS_OPEN = 1;
 
 /** How a socket stands with the token (Bun.serve's per-socket `data.auth`, set at upgrade): "ok" — authenticated
- *  (a valid legacy `?token=`, or a valid auth frame since); "bad" — refused, being closed with CLOSE_BAD_TOKEN (see
- *  `admit`); "pending" — admitted with no token in the URL, its first frame not read yet (the FIRST-FRAME HANDSHAKE). */
+ *  (it finished the handshake); "bad" — refused, being closed (from the start for THE OLD LOGIN); "pending" — admitted,
+ *  the handshake not finished yet (THE HANDSHAKE IN FRAMES). */
 type SocketAuth = "ok" | "bad" | "pending";
 
 /** What each server socket carries (Bun.serve's per-socket `data`, set at upgrade): its `auth` state; `entry`, its
@@ -373,27 +358,14 @@ export interface RequestOutcome<C extends Cmd> {
 }
 
 /** The admission decision for one upgrade request: let it through in auth state `auth` (see SocketAuth), or refuse
- *  it with an HTTP status and body. `legacy`: it presented a valid token in its URL (the deprecated handshake). */
-type Admission = { admit: true; auth: SocketAuth; legacy: boolean } | { admit: false; code: number; message: string };
+ *  it with an HTTP status and body. Nobody is logged in here: "bad" is THE OLD LOGIN from a plugin. */
+type Admission = { admit: true; auth: "pending" | "bad" } | { admit: false; code: number; message: string };
 
-function admitWith(token: string): (info: HandshakeInfo) => Admission {
-  const verify = verifyClientWith(token);
-  return (info) => {
-    // No token in the URL: the first-frame handshake. Origin and Host are still checked here, before any frame.
-    if (urlToken(info.req.url) === null) {
-      const refusal = originHostRefusal(info);
-      return refusal ? { admit: false, code: 403, message: refusal } : { admit: true, auth: "pending", legacy: false };
-    }
-    // `?token=` in the URL: the legacy handshake, unchanged. verify answers synchronously, through the callback
-    // shape it keeps (see VerifyClientCallback).
-    let out: Admission = { admit: false, code: 401, message: "" };
-    verify(info, (ok, code, msg) => {
-      if (ok) out = { admit: true, auth: "ok", legacy: true };
-      else if (code === 401 && info.origin === "null") out = { admit: true, auth: "bad", legacy: true };
-      else out = { admit: false, code: code || 401, message: msg || "" };
-    });
-    return out;
-  };
+function admission(info: HandshakeInfo): Admission {
+  const refusal = originHostRefusal(info);
+  if (refusal) return { admit: false, code: 403, message: refusal };
+  if (!hasUrlToken(info.req.url)) return { admit: true, auth: "pending" };
+  return info.origin === "null" ? { admit: true, auth: "bad" } : { admit: false, code: 401, message: URL_LOGIN_GONE };
 }
 
 /** A frame of the handshake as an object, or null when it is none. Read defensively: an unauthenticated peer sent it. */
@@ -408,7 +380,7 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const hasLoopback6 = (): boolean => Object.values(os.networkInterfaces()).some((l) => (l ?? []).some((i) => i.address === "::1"));
 
 // The status texts the bridge answers with. A refusal's body is its message, or this text without one —
-// the status line, headers and body ws's own abortHandshake wrote for a verifyClient refusal, so a client
+// the status line, headers and body ws wrote for a refused handshake, so a client
 // sees exactly the 401/403 it saw when ws ran the check.
 const STATUS_TEXT: Record<number, string> = { 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 426: "Upgrade Required" };
 function refuseUpgrade(code: number, message?: string): Response {
@@ -433,17 +405,19 @@ function portInUseMessage(port: number, platform: NodeJS.Platform = process.plat
 
 // ---- the client registry: which plugin sockets are connected, what each `hello` said, and who addresses which.
 
-/** How long a connected client that has not sent its `hello` still holds a wait that would otherwise resolve
- *  without its file name (an unaddressed request, a listing, an ambiguity). The plugin sends it a beat after the socket opens (ui.html, on every open); a client that never does
- *  (a bundle that predates `hello`) is taken as it is once this passes, so it cannot hold a whole connect window. */
-const IDENTIFY_GRACE_MS = 3000;
-
 type Hello = Extract<PluginFrame, { type: "hello" }>;
 
 /** createRegistry options. `settleMs` is timeouts.ts SETTLE_MS (the test suites shorten it, or pass 0). */
 interface RegistryOptions {
   settleMs?: number;
+  /** the number in the first connection's id (newConnIds); 1 when absent */
+  firstConnId?: number;
 }
+
+/** The number of a bridge's first connection id: drawn for each bridge, so that no two of them give the same id. One that
+ *  was listed earlier, or by a bridge on another port (all-bridges.ts), then names that connection or none, never the
+ *  file another bridge has given it to. */
+const newConnIds = (): number => crypto.randomInt(100_000, 1_000_000) * 1000 + 1;
 
 /**
  * The client registry, kept apart from the sockets so the test suite can drive it with plain objects. Every
@@ -453,6 +427,7 @@ interface RegistryOptions {
  */
 function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryOptions = {}) {
   const clients = new Map<string, ClientEntry<S>>(); // connId -> { ws, connId, connectedAt, instanceId, file, fileKey, page }
+  const firstConnId = opts.firstConnId ?? 1;
   const settleMs = opts.settleMs !== undefined && Number.isFinite(opts.settleMs) && opts.settleMs >= 0 ? opts.settleMs : SETTLE_MS;
   const changes = new EventEmitter();
   // One listener per waiting request. Several tool calls can wait at once, which is not a leak — but
@@ -460,15 +435,23 @@ function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryO
   changes.setMaxListeners(64);
   let connSeq = 0;
   let closed = false;
+  // Since when windows are expected here with nothing connected: the start, until the first one is.
+  let expectedSince: number | null = performance.now();
   // When the settle window started (monotonic): the registry went from no live client to one, or a client
   // left while others stayed. The window counts from it.
   let liveSince: number | null = null;
+  // When a plugin from before 0.2.0 was last refused, with none that can connect since (oldPlugin).
+  let oldAt: number | null = null;
+  // When the last client left, with none staying.
+  let emptiedAt: number | null = null;
   const changed = (): void => { changes.emit("change"); };
 
   function add(ws: S): ClientEntry<S> {
-    const connId = "c" + ++connSeq;
+    const connId = "c" + (firstConnId + connSeq++);
     const now = performance.now();
     if (!live().length) liveSince = now;
+    expectedSince = null;
+    oldAt = null;
     const entry: ClientEntry<S> = { ws, connId, connectedAt: Date.now(), connectedMono: now, instanceId: null, file: null, fileKey: null, page: null, pluginVersion: null, isAlive: true };
     clients.set(connId, entry);
     changed();
@@ -495,6 +478,7 @@ function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryO
     // A window that leaves usually comes back a redial later (a reload, a Figma restart). Until then the
     // clients that remain are not the whole picture, so an unaddressed request waits the settle again.
     if (live().length) liveSince = performance.now();
+    else emptiedAt = performance.now();
     changed();
   }
 
@@ -542,22 +526,15 @@ function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryO
     const t = target === undefined || target === null || target === "" ? null : String(target);
     const p = presence(entries, t);
     if (p.kind === "one") return p.row;
-    if (!entries.length) throw new Error(`Figma plugin not connected — ${runPlugin}.`);
-    const list = () => entries.map((e) => `  ${e.connId}  ${JSON.stringify(e.file || "(unidentified)")}${e.fileKey ? "  fileKey " + e.fileKey : ""}`).join("\n");
-    if (t === null) {
-      throw new Error(`${entries.length} Figma files are connected to the bridge — say which one to use.\n${list()}\n${sentence(pickClient)}`);
-    }
-    if (p.kind === "ambiguous") {
-      throw new Error(`'${t}' matches ${p.rows.length} connected files — be more specific, or use the connId.\n${list()}`);
-    }
-    throw new Error(`no connected Figma file matches '${t}'. Connected:\n${list()}`);
+    throw refusal(entries, t, oldPlugin());
   }
 
-  // How much of the settle window is left: 0 once it has passed, and 0 with nothing connected (there is
-  // nothing to route yet, so nothing to hold — the request's own error says so at once).
+  // How much of the settle window is left: 0 once it has passed. A bridge nothing has connected to yet has one too, from
+  // its start: it has often just taken over from one that ended, and every open file is on its way (one walk of the
+  // ports). After that, with nothing connected, 0: there is nothing to route, and the request's own error says so.
   function settleLeft(): number {
-    if (liveSince === null || !live().length) return 0;
-    return Math.max(0, liveSince + settleMs - performance.now());
+    const since = live().length ? liveSince : expectedSince;
+    return since === null ? 0 : Math.max(0, since + settleMs - performance.now());
   }
 
   /**
@@ -677,8 +654,21 @@ function createRegistry<S extends RegistrySocket = BridgeSocket>(opts: RegistryO
     });
   }
 
+  // How much is left of the settle window of a last client that left. Not part of settleLeft: here there is nothing to
+  // route to; for a command that uses several bridges it may be about to come up on another (all-bridges.ts).
+  function backLeft(): number {
+    return emptiedAt === null || live().length ? 0 : Math.max(0, emptiedAt + settleMs - performance.now());
+  }
+
+  /** Is a plugin the bridge refuses for its age (THE OLD LOGIN) trying to connect, and none that can connected? It
+   *  redials for as long as it is open, so one not heard from for OLD_PLUGIN_MS has gone. */
+  function oldPlugin(): boolean {
+    return oldAt !== null && !live().length && performance.now() - oldAt <= OLD_PLUGIN_MS;
+  }
+
   return {
-    clients, add, identify, remove, clear, live, describe, resolveClient, awaitClient, settleLeft,
+    clients, add, identify, remove, clear, live, describe, resolveClient, awaitClient, settleLeft, backLeft, oldPlugin,
+    refusedOld: (): void => { oldAt = performance.now(); },
     /** connections registered so far (bad-token sockets are never registered) */
     connections: (): number => connSeq,
     /** test seam: how many waits are listening for registry changes right now */
@@ -696,6 +686,10 @@ interface BridgeOptions {
   heartbeatMs?: number;
   /** the registry's settle window (timeouts.ts SETTLE_MS); the test suite passes 0 where it is not under test */
   settleMs?: number;
+  /** the number in the first connection's id, for a suite that expects c1; drawn when absent (newConnIds) */
+  firstConnId?: number;
+  /** a port to listen on in place of the settings' (a suite's own, off the three real ones) */
+  bindPort?: number;
   /** the clock the pending requests' budgets and stall checks run on (clock.ts; systemClock when absent) */
   clock?: Clock;
   /** how long an admitted socket has for the whole handshake (AUTH_TIMEOUT_MS); the test suite shortens it */
@@ -718,7 +712,6 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   const payload = settings.maxPayload;
   if (payload.warning) console.error("[bridge] " + payload.warning);
   const { mb: maxPayloadMb, bytes: maxPayloadBytes } = payload;
-  const admit = admitWith(token);
 
   // MULTI-CLIENT registry. Every connected plugin instance gets an entry, keyed by a server-minted
   // `connId` — one Figma file per entry, so a design file and the library file it draws on can be
@@ -732,12 +725,15 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   // Chrome DevTools Protocol shape — discover targets, then address a server-assigned id — rather than
   // the user-typed "channel name" other Figma bridges use, which has no uniqueness guarantee and
   // misroutes silently on a typo or a duplicate.
-  const registry = createRegistry(ifDefined("settleMs", opts.settleMs));
+  const firstConnId = opts.firstConnId ?? newConnIds();
+  const registry = createRegistry({ ...ifDefined("settleMs", opts.settleMs), firstConnId });
   const clients = registry.clients;
   // Every command sent and not yet settled, and the rules for how each settles (pending-requests.ts): the handlers
   // below feed it what each socket says, request() opens an entry as it sends, and a request given up on is cancelled
   // on its own socket.
   const pending = createPendingRequests<ClientEntry, ProgressTick>({ clock: opts.clock ?? systemClock, sendCancel: cancelOnWire });
+  // How many of those there are now (running(), below).
+  const unanswered: Running = { changes: 0, reads: 0 };
   // Request ids are `r<nonce>-<seq>`, the nonce minted once per bridge. A bare per-process counter
   // restarted at r1 in every bridge, so a plugin still finishing a run for a bridge that has since
   // gone (a one-shot CLI that stalled out and exited) posted ITS r1 to whatever socket was current —
@@ -755,15 +751,17 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   // ignores what it sends (bar a pending socket's first frame) — it can neither receive a command nor send a result.
   const authTimeoutMs = opts.authTimeoutMs ?? AUTH_TIMEOUT_MS;
   const maxPendingAuth = opts.maxPendingAuth ?? MAX_PENDING_AUTH;
-  // Sockets admitted with no token in the URL and not yet authenticated: close() must end them too.
+  // Sockets admitted and not yet authenticated: close() must end them too.
   const unauthed = new Set<BridgeSocket>();
-  // An older plugin's handshake is said once per bridge, not on every reconnect of the same plugin.
-  let legacyNoted = false;
-  function noteLegacy(what: string, until: string): void {
-    if (legacyNoted) return;
-    legacyNoted = true;
-    console.error(`[bridge] a plugin connected that ${what} — an older Design Twin plugin. This still works for now, ` +
-      `but ${until} refuses it: update the plugin (dtwin plugin update), then reopen it in Figma.`);
+  // A plugin that sends the token itself is said once per bridge, not on every reconnect of the same plugin.
+  let tokenSentNoted = false;
+  // What the bridge has said about each connection and each file's plugin.
+  const said = onceLog((line) => { console.error("[bridge] " + line); });
+  function noteTokenSent(): void {
+    if (tokenSentNoted) return;
+    tokenSentNoted = true;
+    console.error("[bridge] a plugin connected that sent the bridge token itself — an older Design Twin plugin. This still works for now, " +
+      "but 0.5.0 refuses it: update the plugin (dtwin plugin update), then reopen it in Figma.");
   }
   const proofKey = crypto.createHmac("sha256", token).update(PLUGIN_PROOF_LABEL).digest();
   // When the server below started listening, on the wall clock as it reads NOW: kept as an age on the monotonic clock,
@@ -791,9 +789,13 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   }
 
   function onOpen(ws: BridgeSocket): void {
-    // Admitted only to be told why it is refused (see `admit`). Before anything else: no registry entry.
-    if (ws.data.auth === "bad") return refuse(ws, CLOSE_BAD_TOKEN, "bad token");
-    // No token yet: held unregistered until its first frame (onMessage), for authTimeoutMs at most.
+    // Admitted only to be refused (THE OLD LOGIN): no registry entry.
+    if (ws.data.auth === "bad") {
+      registry.refusedOld();
+      noteOldPlugin();
+      return refuse(ws, CLOSE_BAD_TOKEN, "update the plugin");
+    }
+    // Not logged in yet: held unregistered until its first frame (onMessage), for authTimeoutMs at most.
     if (ws.data.auth === "pending") {
       // Checked at open(), the first handler a socket reaches and before any of its frames: over the cap, the oldest
       // makes room (a Set iterates in insertion order).
@@ -849,7 +851,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     }
     const presented = m?.type === "auth" && typeof m.token === "string" ? m.token : null;
     if (presented !== null && tokenMatches(presented, token)) {
-      noteLegacy("sent the bridge token itself", "0.5.0");
+      noteTokenSent();
       return register(ws);
     }
     if (presented === null) noteNotHandshake();
@@ -890,17 +892,23 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     // feeds nothing (it already counted as life above).
     // A request's OWN `start` (named by id — an id-less one could be anyone's) re-arms its budget (pending-requests.ts BUDGET).
     if (msg.type === "progress") return pending.progress(connId, msg.requestId, msg.tick, msg.tick.phase === "start");
-    // Unsolicited identity announcement, sent by the plugin UI on connect, on every reconnect AND when the file is renamed.
+    // Unsolicited identity announcement, sent by the plugin UI on connect, on every reconnect, when the file is renamed,
+    // and when another page is opened or the open one is renamed.
     // Re-announcing is the whole point: identity is DERIVED from the environment each time rather
     // than issued by us and replayed, so a plugin that Figma tore down and re-ran comes back
     // correctly labelled without any resumable-session machinery. A `hello` carries no request id,
     // so it can never be confused with a reply.
+    // The log gets a line when it says something new (#487): the page is not in it (`dtwin list clients` has it), so
+    // walking through the pages writes nothing. The update note is about the file's plugin, not the connection: one
+    // line, until that plugin is another version.
     if (msg.type === "hello") {
       registry.identify(entry, msg);
-      const stalenessNote = pluginStalenessNote(entry.pluginVersion);
-      console.error(`[bridge] ${connId} identified: ${JSON.stringify(entry.file || "(unnamed file)")}` +
+      const file = JSON.stringify(entry.file || "(unnamed file)");
+      said.say(connId, `${connId} identified: ${file}` +
         (entry.fileKey ? ` [fileKey ${entry.fileKey}]` : " [no fileKey — private-plugin API not in effect]") +
-        ` [plugin v${entry.pluginVersion || "unknown"}]` + (stalenessNote ? ` — ${stalenessNote}` : ""));
+        ` [plugin v${entry.pluginVersion || "unknown"}]`);
+      const note = pluginStalenessNote(entry.pluginVersion), about = `update ${entry.fileKey || file}`;
+      if (note) said.say(about, `${file}: ${note}`); else said.over(about);
       return;
     }
     // Settled only by the connection it was SENT to (pending-requests.ts REPLY); its shape is checked in dispatch.
@@ -920,6 +928,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     // would do the same job by accident; with a registry it has to be explicit, or one file closing
     // its plugin window would drop the entry a different file is actively using.
     registry.remove(entry);
+    said.over(connId);
     const label = entry.file ? ` (${entry.file})` : "";
     console.error(`[bridge] plugin disconnected: ${connId}${label} (${clients.size} still connected).`);
     let why = `Figma plugin disconnected before replying (close ${code || "?"}${reason ? ": " + reason : ""}).`;
@@ -965,8 +974,8 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   heartbeat?.unref();
 
   // The server. Bound to 127.0.0.1 and [::1]: strictly loopback. fetch() runs the admission (Origin + Host +
-  // shared token, fail-closed, and the plugin's null-origin bad-token admit-then-4401) on every upgrade
-  // request, and either upgrades it or refuses it with the 401/403 ws used to write. A plain
+  // THE OLD LOGIN; the token is proved in frames, after it) on every upgrade
+  // request, and either upgrades it or refuses it with a 401/403. A plain
   // (non-upgrade) request is answered 426, as ws's internal server did — `dtwin doctor` reads that 426
   // as "a websocket server holds this port".
   // The websocket options, each against a Bun default that would change what the bridge does:
@@ -1004,9 +1013,8 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
         }
         const origin = req.headers.get("origin");
         const host = req.headers.get("host");
-        const a = admit({ ...(origin !== null ? { origin } : {}), req: { url: req.url, headers: { host: host ?? undefined } } });
+        const a = admission({ ...(origin !== null ? { origin } : {}), req: { url: req.url, headers: { host: host ?? undefined } } });
         if (!a.admit) return refuseUpgrade(a.code, a.message);
-        if (a.legacy && a.auth === "ok") noteLegacy("has the bridge token in its URL", "the next release");
         // false: not a valid WebSocket handshake after all (no Sec-WebSocket-Key, a version other than 13).
         return srv.upgrade(req, { data: { auth: a.auth, entry: null, authTimer: null, challenge: null } }) ? undefined : refuseUpgrade(400);
       },
@@ -1027,7 +1035,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     // this bridge with the port matching. So the port is ours on both or not at all. A machine without IPv6 has only
     // the one to hold. An ephemeral port (tests) is drawn again when only its IPv6 side is taken.
     for (let tries = ephemeral || port === 0 ? 5 : 1; ; tries--) {
-      const v4 = serveOn("127.0.0.1", ephemeral ? 0 : port);
+      const v4 = serveOn("127.0.0.1", opts.bindPort ?? (ephemeral ? 0 : port));
       if (hasLoopback6()) {
         try {
           server6 = serveOn("::1", v4.port ?? port);
@@ -1056,9 +1064,10 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   if (bindError) {
     const e = bindError;
     setImmediate(() => {
-      const err = errCode(e) === "EADDRINUSE" ? Object.assign(new Error(portInUseMessage(port, process.platform, legacySock(daemonAddressOf(settings, port)), daemonPlaceNote(settings, port))), { code: "EADDRINUSE" }) : e;
+      const err = errCode(e) === "EADDRINUSE" ? Object.assign(new Error(portInUseMessage(port, process.platform, legacySock(daemonAddressOf(settings, port)), daemonPlaceNote(settings, port))), { code: "EADDRINUSE" })
+        : e.message.startsWith("[bridge] ") ? e : new Error(`[bridge] could not listen on 127.0.0.1:${port}: ${errMsg(e)}`);
       if (opts.onListenError) return opts.onListenError(err);
-      console.error(err.message.startsWith("[bridge] ") ? err.message : `[bridge] could not listen on 127.0.0.1:${port}: ${errMsg(e)}`);
+      console.error(err.message);
       // Off the CLI's call stack (a turn later), and the caller is awaiting `listening`, which never settles: an
       // explicit exit, once that line is out.
       exitFlushed(1);
@@ -1217,6 +1226,10 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
         error: () => stalled(cmd, args, stallMs),
       } : undefined,
     });
+    const kind = repeatable(cmd) ? "reads" : "changes";
+    unanswered[kind]++;
+    const answered = (): void => { unanswered[kind]--; };
+    void settled.then(answered, answered);
     // Not pending right after open only when its signal was already aborted (open refused it): then nothing is sent.
     // A send that throws (args that do not serialise) rejects the request as the throw, as it always did.
     if (pending.has(id)) {
@@ -1282,7 +1295,9 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   const boundPort = (): number | null => server?.port ?? null;
 
   return {
-    request, isConnected, awaitClient, connectionInfo, listClients, resolveClient, close, port, listening, boundPort,
+    request, isConnected, awaitClient, settleLeft: registry.settleLeft, backLeft: registry.backLeft, run: String(firstConnId), connectionInfo, listClients, resolveClient, oldPlugin: registry.oldPlugin, close, port, listening, boundPort,
+    /** the commands sent to a plugin and not answered yet, whoever asked */
+    running: (): Running => ({ ...unanswered }),
     /** the failed-handshake record, and the fingerprint of the token this bridge checks against (doctor reads both) */
     authStats: () => authStatsFor(token),
     /** test seam: one heartbeat round, run by hand — with `heartbeatMs: 0` it is the only one. */
@@ -1294,9 +1309,9 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
 export type Bridge = ReturnType<typeof createBridge>;
 export type { BridgeOptions };
 
-// verifyClientWith/safeEqual are exported for the test suite (test/bridge.test.ts). With the first-frame check
-// (createBridge's authenticate) they are the bridge's real access control, so they get direct unit coverage
-// rather than being reachable only through a live WebSocket handshake; the first-frame check is covered live.
+// admission/safeEqual are exported for the test suite (test/bridge.test.ts). With the handshake in frames
+// (createBridge's authenticate) they are the bridge's access control, so they get direct unit coverage
+// rather than being reachable only through a live WebSocket handshake; the handshake is covered live.
 // isConnId and connectionFor live in route.ts (which takes only types from this module); re-exported for the suites
 // that test them here.
-export { createBridge, createRegistry, connectionFor, isConnId, verifyClientWith, CLOSE_BAD_TOKEN, CLOSE_AUTH_TIMEOUT, CLOSE_STALE_DIAL, AUTH_TIMEOUT_MS, safeEqual, portInUseMessage, IDENTIFY_GRACE_MS };
+export { createBridge, createRegistry, connectionFor, isConnId, admission, CLOSE_BAD_TOKEN, CLOSE_AUTH_TIMEOUT, CLOSE_STALE_DIAL, AUTH_TIMEOUT_MS, safeEqual, portInUseMessage, IDENTIFY_GRACE_MS };

@@ -40,6 +40,10 @@
 import fs from "node:fs";
 import { format } from "node:util";
 
+// Other sessions on this machine may be using bridges on the real ports: a suite and its children look for none beside
+// their own (bridge/src/settings.ts peers), unless it gives them a temp folder of their own and says "1".
+process.env.DT_TEST_PEERS ??= "0";
+
 const pause = new Int32Array(new SharedArrayBuffer(4));
 const closed = new Set<number>();
 function writeAllFd(fd: number, buf: Buffer): void {

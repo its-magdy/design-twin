@@ -161,6 +161,8 @@ const A = (port: number, p: Place = {}): daemon.DaemonAddress => daemon.daemonAd
   check("…and a request round-trips through it", conn !== null && (await conn.request({ cmd: "ping", timeoutMs: 5000 }, { guardMs: 5000 })).reply.pong === true && calls.join() === "ping");
   check("…so does __status", (await daemon.status(A(PORT, P)))?.daemon === true);
   const framesBefore = h.activity().frames;
+  check("…a look at which token it uses says so, false for one it was not reached with, and is not counted as use",
+    await daemon.sameToken(A(PORT, P), T) === true && await daemon.sameToken(A(PORT, P), OTHER) === false && h.activity().frames === framesBefore);
   check("a client with a DIFFERENT token finds no daemon there", (await daemon.connect(A(PORT, { handshake: true, token: OTHER }))) === null);
   check("a client that does not handshake (it sends __ping first) finds none either", (await daemon.connect(A(PORT, { handshake: false, token: T }))) === null);
   check("…neither reached the bridge, and no frame of theirs was read (nor counted as activity)",
@@ -207,7 +209,7 @@ const A = (port: number, p: Place = {}): daemon.DaemonAddress => daemon.daemonAd
     (await daemon.stop(A(SQUAT_PORT, P))) === false && leaked.every((x) => x === "<proof refused>"));
   await new Promise<void>((r) => squatter.close(() => r()));
 
-  check("stop() with the token stops the daemon", (await daemon.stop(A(PORT, P))) === true && closed === 1);
+  check("stop() with the token stops the daemon", (await daemon.stop(A(PORT, P))) !== false && closed === 1);
   check("…after which no daemon is found", (await daemon.connect(A(PORT, P))) === null);
 }
 

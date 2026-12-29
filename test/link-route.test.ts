@@ -31,10 +31,11 @@ function fake(rows: ClientRow[], ...later: ClientRow[][]) {
   const connects: Array<string | null | undefined> = [], asked: string[] = [];
   const targets: Array<string | null | undefined> = [];
   /** `now`: what whoami says the file is called; `redial`: the connection that replaces every other when a request is sent. */
-  const world: { now?: string; redial?: ClientRow } = {};
+  const world: { now?: string; redial?: ClientRow; sure?: boolean } = {};
   const base: Route = {
     connect: async (target) => { connects.push(target); return { waitedMs: 0 }; },
     listClients: async () => [...rows],
+    listing: async () => ({ clients: [...rows], notes: [], sure: world.sure ?? true }),
     connectionInfo: async () => { throw new Error("not used"); },
     request: (async (cmd: string, _args: unknown, o: RouteRequest = {}) => {
       targets.push(o.target);
@@ -90,6 +91,10 @@ console.log("\nrouteForLink — no file reports its key (an ordinary import of t
   const moved = fake([plainApp]);
   moved.redial = clientRow({ connId: "c9", file: "App", fileKey: null });
   check("its window redials between the look and the request: read on the new connection", await ask(moved, LINK) === "App" && moved.targets.join() === "c6,c9");
+  const unsure = fake([plainApp, kit]);
+  unsure.sure = false;
+  await ask(unsure, LINK);
+  check("a file may be missing from the listing: the route is asked for the name, so that it can refuse, not for an id", unsure.targets.join() === "App");
   check("two files of that name: asked which", await ask(fake([plainApp, clientRow({ connId: "c7", file: "App", fileKey: null })]), LINK) === "say which one");
   const same: Array<[string, string]> = [["My-App--v2-", "My App (v2)"], ["my-app", "My App"], ["Caf%C3%A9-Menu", "Café Menu"], ["Menu", "Menu ✨"], ["App-", "App تطبيق"], ["Bob-s-file", "Bob's file"]];
   check("the link's spelling of a name is that name", same.every(([slug, file]) => sameFileName(linkFile(`https://www.figma.com/design/AAA111/${slug}?node-id=1-2`)?.name ?? "", file)));

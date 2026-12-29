@@ -91,6 +91,10 @@ function daemonSide({ live = false, assert = null, serveMs = 0, serveFails = nul
     refused: () => null,
     async connect() { connects++; return live ? conn : null; },
     status: async () => null,
+    listening: async () => (live ? "yes" : "no"),
+    knock: async () => (live ? "yes" : "no"),
+    sameToken: async () => null,
+    stop: async () => false,
     async assertNoDaemon() { await sleep(assertMs); if (assert) throw new Error(assert); return "/tmp/fake-daemon.sock"; },
     async serve(bridge, o) {
       await sleep(serveMs);
@@ -101,6 +105,7 @@ function daemonSide({ live = false, assert = null, serveMs = 0, serveFails = nul
         handle: {
           sock: "/tmp/fake-daemon.sock",
           shutdown() { s.shutdowns++; bridge.close(); },
+          retire() { s.shutdowns++; bridge.close(); return true; },
           activity: () => s.activity,
           idleOut(ms) { s.idleOuts.push(ms); },
         },
@@ -185,6 +190,25 @@ console.log("\nsession:");
   const err2 = await errOf(h.upstream());
   check("…and the next call tries again (a failure is not remembered)", err2 !== null && b.made.length === 2);
 }
+// A session that holds no bridge looks at all of them, one look at a time for each port.
+{
+  const asked = new Map<number, number>();
+  const d = daemonSide({ live: true });
+  const h = bridgeHolder("session", {
+    settings: { ...SETTINGS, peers: [8788] }, createBridge: bridges().factory, log: () => {}, tokenRecheckMs: 10,
+    daemon: (s) => ({ ...d.side, status: () => { asked.set(s.port, (asked.get(s.port) ?? 0) + 1); return s.port === 8788 ? new Promise(() => { /* never answers */ }) : Promise.resolve(null); } }),
+  });
+  await sleep(50);
+  check("a session looks at no bridge before its first call", asked.size === 0);
+  await h.upstream();
+  await sleep(200);
+  const n = asked.get(8787) ?? 0;
+  check(`…then at each, again and again; a bridge that does not answer gets one look at a time and holds up no other (${n}, ${asked.get(8788)})`, n > 3 && asked.get(8788) === 1);
+  h.release();
+  const at = asked.get(8787);
+  await sleep(100);
+  check("…and at none once it is released", asked.get(8787) === at);
+}
 // Two sessions starting together (#290): the other one has the port, its socket comes up a moment later.
 {
   const c = collided("websocket", (d) => { d.setLive(true); });
@@ -208,6 +232,9 @@ console.log("\nsession:");
   check("a bridge that never shares: the call fails with the held port once the wait is over",
     err !== null && err.includes("already in use") && took >= 400 && took < 5000);
   check("…every bridge it tried is closed, and it asked no more after that", c.all.every((b) => b.closes === 1) && c.looks() <= 5);
+  await errOf(c.h.upstream());
+  await errOf(c.h.upstream());
+  check("…and the calls after it fail the same way without the same line in the log again (#487)", c.logs.filter((l) => l.includes("looking again")).length === 1);
 }
 {
   // Never silent and never done: every byte starts a socket's own timeout over.
@@ -727,10 +754,10 @@ console.log("\nserve:");
 }
 {
   const b = bridges();
-  const d = daemonSide({ serveMs: 30 });
+  const d = daemonSide({ serveMs: 60 });
   const { h } = holder("serve", b, d);
   const p = h.upstream();
-  await sleep(10);
+  while (h.held().kind !== "own") await sleep(1); // bound, its socket still coming up
   h.release();
   const err = await errOf(p);
   check("released while the socket was binding → the call fails, the bridge is closed and the late socket shut",

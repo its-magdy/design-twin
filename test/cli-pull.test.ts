@@ -221,24 +221,41 @@ try {
   // Which file a command is routed to, what whoami's socket half describes, and a plugin that connected and
   // left are the route's rules, checked against both adapters in bridge-route.test.ts; this suite keeps the
   // CLI's own surface (the lines it prints, its exit codes) and one whoami through a daemon end to end.
-  // A second command while a one-shot command holds the port (no daemon to route through) exits 1 with
-  // the port-in-use text — on Windows the one that says sharing is not supported there.
-  console.log("\ncli pull — the port held by another one-shot command:");
+  // Commands started while another one runs, and all at the same moment (#489): one of them has the port, the rest go
+  // through it, and a command goes on when the one that had the port has ended or was killed.
+  console.log("\ncli pull — several commands at once:");
   {
     const dir = path.join(tmp, "held");
     fs.mkdirSync(dir);
-    const holder = startChild([DTWIN, "whoami", "--timeout", "30"], { cwd: dir, env: bridgeEnv({ port: PORT, token: TOKEN }) });
+    const own = (name: string): NodeJS.ProcessEnv => {
+      const t = path.join(tmp, name);
+      fs.mkdirSync(t);
+      return bridgeEnv({ port: PORT, token: TOKEN, set: { TMPDIR: t, TEMP: t, TMP: t, XDG_RUNTIME_DIR: "", DT_TEST_PEERS: "1" } });
+    };
+    const answers: Handlers = { whoami: () => whoamiReply("fig-a", "App Alpha", "KEYA") };
+    const alpha = { instanceId: "fig-a", file: "App Alpha", fileKey: "KEYA" };
+    const env = own("h1");
+    const holder = startChild([DTWIN, "whoami", "--timeout", "30"], { cwd: dir, env });
     try {
-      let bound = false;
-      for (let i = 0; i < 100 && !bound; i++) { await sleep(100); bound = /listening on ws:\/\/localhost:8789/.test(holder.stderr()); }
-      check("fixture: a one-shot whoami (no plugin yet) holds 8789", bound);
-      const r = await dtwin(dir, ["whoami", "--timeout", "5"]);
-      check("a second command exits 1 with the port-in-use text",
-        r.code === 1 && /\[bridge\] port 8789 is already in use — another dtwin bridge or MCP server is running\. Stop it first, or set FIGMA_BRIDGE_PORT/.test(r.stderr));
+      check("fixture: a one-shot whoami (no plugin yet) holds 8789", await holder.waitFor(/listening on ws:\/\/localhost:8789/, 10_000));
+      const second = startChild([DTWIN, "whoami", "--timeout", "30"], { cwd: dir, env });
+      check("a second command goes through the first one's bridge", await second.waitFor(/using the running daemon/, 10_000) && !/already in use/.test(second.stderr()));
+      holder.kill("SIGKILL");
+      await holder.done;
+      const plugin = dialPlugin(alpha, answers);
+      const r = await second.done;
+      plugin.stop();
+      check(`the first is killed: the second takes the port and answers (exit ${r.status})`, r.status === 0 && /App Alpha/.test(r.stdout));
     } finally {
       holder.kill("SIGKILL");
       await holder.done;
     }
+    const plugin = dialPlugin(alpha, answers);
+    const env2 = own("h2");
+    const all = await Promise.all([1, 2, 3, 4].map(() => runDtwin(["whoami", "--timeout", "30"], { cwd: dir, env: env2, timeoutMs: 40_000 })));
+    plugin.stop();
+    const failed = all.filter((r) => r.status !== 0).map((r) => `; one said: ${r.stderr.trim().split("\n").at(-1) ?? ""}`).join("");
+    check(`four commands started together all answer (exits ${all.map((r) => r.status).join(", ")}${failed})`, all.every((r) => r.status === 0 && /App Alpha/.test(r.stdout)));
   }
 
   // `dtwin serve` says how long it holds the port, and which one: FIGMA_BRIDGE_PORT's, never a fixed number (#432). On
@@ -286,7 +303,7 @@ try {
       const j = json(r.stdout);
       const conn = j && j.connection && typeof j.connection === "object" ? Object.fromEntries(Object.entries(j.connection)) : null;
       // The connection comes from the daemon's status, narrowed to the addressed file; the timing line says it went via the daemon.
-      check("through the daemon, `--client Bravo` → connection.connId is c2", r.code === 0 && !!conn && conn.connId === "c2" && /the daemon/.test(String(j?.connectionFrom)));
+      check("through the daemon, `--client Bravo` → connection.connId is that file's", r.code === 0 && !!conn && typeof conn.connId === "string" && (conn.clients as Array<{ connId: string; file: string }>).find((c) => c.file === "App Bravo")?.connId === conn.connId && /the daemon/.test(String(j?.connectionFrom)));
       const p = await dtwin(dir, ["pull", "out", "--node", "1:2", "--client", "Alpha", "--timeout", "30"]);
       // the daemon waits for a not-yet-connected plugin inside the request, so the line claims no
       // "no reconnect" and labels the export figure as including any such wait.

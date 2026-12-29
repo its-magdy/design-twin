@@ -34,11 +34,11 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   no re-import (with hot reload off, Figma keeps running the code it loaded). Still old? It was imported from
   somewhere else: `dtwin plugin status` names the folder to import from; remove the other one in Plugins → Manage
   plugins. A new permission that still does not work after a reopen: re-import once.
-- **`EADDRINUSE` / bridge hangs on connect** → port 8787 is held; only one bridge at a time. `dtwin doctor`
-  names who holds it; `dtwin --daemon-status` alone says whether a daemon is up — if one is, ordinary commands route
-  through it and nothing needs stopping, so this means something *else* holds the port: a one-shot
-  `dtwin pull` still running, a stale `bun` process, or an MCP server from an older install (current ones
-  share the bridge and show up in `dtwin status`). Wait for the pull, or stop the stale process. If the
+- **`EADDRINUSE` / "port 8787 is already in use"** → something that does not share holds the port; only one bridge
+  can have it. `dtwin doctor` says what holds it; `dtwin --daemon-status` alone says whether a bridge is up. A daemon, an
+  MCP server and a running `dtwin` command all share theirs, so none of them needs stopping. What is left:
+  another program (the error says so: stop it, or set `FIGMA_BRIDGE_PORT` to `8788` or `8789`), a stale `bun` process,
+  or a dtwin from an older install (its one-shot `dtwin pull` does not share: wait for it). If the
   error names a socket from an earlier dtwin version, `dtwin --stop` stops that daemon.
 - **Windows: `dtwin serve` says the pipe "is held by a process that could not prove it knows your bridge
   token"** → something that is not your daemon holds the daemon's pipe name (the pipe is named from your
@@ -51,9 +51,9 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
 - **Windows: `dtwin serve` says "no bridge token is saved yet"** → the pipe is named from the token: run any
   command that connects (or `dtwin init`) once, so a token is saved, then `dtwin serve`.
 - **"refusing to use … for the dtwin daemon socket"**, or `dtwin status` says no daemon while one is
-  running → the daemon socket lives in `$XDG_RUNTIME_DIR`, else `$TMPDIR/designtwin-<uid>/`, so two
-  processes with different `XDG_RUNTIME_DIR` / `TMPDIR` see different daemons — start them from the same
-  environment. On macOS a process without `TMPDIR` looks in your account's own temp directory, as a terminal does; on
+  running → the daemon socket lives in `$XDG_RUNTIME_DIR`, else `$TMPDIR/designtwin-<uid>/`. Two
+  processes with different values still find each other when both use the saved token; with `FIGMA_BRIDGE_TOKEN` or a
+  token file they do not, so start them from the same environment. On macOS a process without `TMPDIR` looks in your account's own temp directory, as a terminal does; on
   Linux, give an MCP server the terminal's `XDG_RUNTIME_DIR`. A port-in-use error names the socket it looked for and
   which variable is not set. The refusal means that directory is a symlink, someone else's, or not `0700`: commands
   still work, one-shot, but no daemon can run there. Remove the directory (its owner, or an admin, if it
@@ -66,7 +66,10 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
     auto-connects (it retries every second).
   - `waiting` — it WAS connected and the bridge went away. Normal after a one-shot `dtwin` pull ends.
   - `token rejected` (red, and the section opens itself) — a bridge is running with a different token: run
-    `dtwin --show-token`, paste the result into **Bridge token** + Save.
+    `dtwin --show-token`, paste the result into **Bridge token** + Save. If `dtwin doctor` or that command says the plugin
+    is older than 0.2.0, the token is not the problem: turn on **Plugins → Development → Hot reload plugin** and reopen the
+    plugin. If it still says so, `dtwin plugin status` says which folder to import it from and whether to run
+    `dtwin plugin update`.
   - `update dtwin` (red, and the section opens itself) — most likely the dtwin that is running is older than the
     plugin and cannot prove it is yours. Update it (`bun add -g @design-twin/dtwin@latest` or `brew upgrade dtwin`), then
     `dtwin --stop` and reopen Claude Code, so nothing old holds the port.
@@ -122,6 +125,17 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   `--client`, or one that is a file name (whole or partial — names repeat and match as substrings), it
   waits one plugin walk of the three ports for a second open file before routing, so it refuses to guess instead of picking
   whichever file landed first; a shorter `--timeout` does not cut it short. A connId or fileKey skips it.
+- **"it is not certain which Figma file this is for, so nothing was sent"** → a file that is not in the list may be the one
+  that was meant, and the message says which case it is. A bridge **is not answering**: wait, or end that process. A file
+  **has not connected again** after its bridge ended: bring its plugin window to the front (a hidden one needs up to
+  3 minutes), or wait 3 minutes if it is closed. A plugin that you opened again counts as back by itself, unless two files
+  have the same name, or the session could not look at the bridge in the 5 seconds before it ended (it was suspended, the
+  bridge did not answer, or it is an older dtwin): then use its
+  connId, which works at once. If another file with the same name is opened while one is missing, it can be taken for the
+  missing one, so use the connId or fileKey for files that share a name. A bridge is **an older version**: update dtwin there and restart that session. Or say which listed
+  file you mean with `--client` (MCP: `client`): its connId or fileKey works in every case, its name unless the missing
+  file could have that name too.
+- **"no connected Figma file matches 'c…'"** → a connId ends with its connection. List the files again, or use the file name.
   A running `dtwin serve` daemon or MCP session pays nothing once its plugins have been connected for
   3.5 s, but waits again when one window leaves while others stay (it is probably redialling). A window
   redialling slowly (a background window) can still land later — with two files open, always pass `--client`.

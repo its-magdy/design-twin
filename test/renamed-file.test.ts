@@ -109,7 +109,7 @@ console.log("the plugin's main thread:");
 
 console.log("\nthe bridge, with two files open:");
 {
-  const bridge = createBridge(settingsAt(0), { settleMs: 0, heartbeatMs: 0 });
+  const bridge = createBridge(settingsAt(0), { firstConnId: 1, settleMs: 0, heartbeatMs: 0 });
   const port = must(bridge.boundPort(), "bound port");
   let held: Promise<void> = Promise.resolve(); // what a ping waits for before it is answered
   const open = async (name: string) => {

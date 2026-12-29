@@ -14,7 +14,7 @@
 // bridge modules are imported directly, typed by their own source.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, type ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { MCP_TOOLS, planeOf, type McpToolName } from "./mcp-tools.ts";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z, type ZodRawShape } from "zod";
@@ -153,6 +153,7 @@ function stripAssets(r: ExportReply): object {
 import { writeAny, whenFree, assertInsideCwd, inlineLimitChars } from "./write-out.ts";
 import { decideDelivery, describeWrite } from "./delivery.ts";
 import { compactJsonWithin } from "./json-size.ts";
+import { fitReply, saveReply, type FitOptions } from "./fit-reply.ts";
 import { screenOutline } from "./outline.ts";
 import type { OutlineLevel, OutlineSource } from "./outline.ts";
 import { findMapFile } from "./project-layout.ts";
@@ -361,7 +362,34 @@ import { readExportVerdict, statusSnapshot } from "./export-verdict.ts";
 // The version the server reports in its MCP `initialize` answer: the package's own, never a literal that
 // drifts from it.
 import pkg from "../package.json" with { type: "json" };
-const server = new McpServer({ name: "designtwin", version: pkg.version });
+const server = new McpServer({ name: "designtwin", version: pkg.version }, {
+  instructions: "An answer too long to return whole is shortened, never cut mid-JSON: `shortened` comes first, says how much each list is missing (`leftOut`) and names a `file` with the whole answer. Read that file (offset and limit, or a search) before you conclude that something is not there.",
+});
+
+// The one place every answer leaves by, an error and the SDK's own refusal of bad arguments included: no answer is longer
+// than the client takes inline (fit-reply.ts). Set where the SDK sets its tools/call handler, so no tool can go round it.
+const NARROWER: { [T in McpToolName]?: string } = {
+  figma_list_pages: "Or ask for less: depth 1 gives every page without its frames, and figma_list_children {nodeId: <page id>} the frames of one page.",
+  figma_list_children: "Or name a row's id to figma_list_children for what is inside it.",
+};
+const setHandler = server.server.setRequestHandler.bind(server.server);
+server.server.setRequestHandler = ((schema: typeof CallToolRequestSchema, handler: Parameters<typeof setHandler<typeof CallToolRequestSchema>>[1]) => {
+  if (schema !== CallToolRequestSchema) { setHandler(schema, handler); return; }
+  setHandler(schema, async (req, extra) => {
+    const r = await handler(req, extra);
+    const tool = req.params.name;
+    const save: FitOptions["save"] = (text, ext) => saveReply(planeOf(tool) === undefined ? "answer" : tool, () => assertInsideCwd(), text, ext);
+    let room = inlineLimitChars();
+    if ("content" in r && Array.isArray(r.content)) {
+      for (const c of r.content as Array<{ type: string; text?: string }>) {
+        if (c.type !== "text" || c.text === undefined) continue;
+        c.text = fitReply(c.text, { limit: Math.max(room, 0), save, narrower: planeOf(tool) === undefined ? undefined : NARROWER[tool as McpToolName] });
+        room -= c.text.length;
+      }
+    }
+    return r;
+  });
+}) as typeof server.server.setRequestHandler;
 
 // Every tool is registered through here, by a name in MCP_TOOLS (mcp-tools.ts, the list `dtwin mcp --help` and the
 // docs test read): a registration whose readOnlyHint disagrees with the list's plane stops the server at start-up, and
@@ -409,20 +437,23 @@ registerTool(
     const snapshot = statusSnapshot(verdict);
     const ledger = { lastScreenExport: verdict.lastScreen, lastWrite };
     if (!(a && a.client)) {
-      const clients = await route.listClients();
+      const { clients, notes, sure } = await route.listing();
       const p = pluginPresence(clients);
+      const missing = notes.length ? { notes } : {};
       // Nothing connected may mean the plugin was never imported — a one-time click only the user can make, so
       // the agent gets the steps to walk them through (pluginSetup has no side effects: no clipboard, no app).
-      if (p.kind === "none") return textResult({ connected: false, hint: sentence(runPlugin), setup: pluginSetup(), snapshot, ...ledger });
+      if (p.kind === "none") return textResult({ connected: false, hint: sentence(runPlugin), ...missing, setup: pluginSetup(), snapshot, ...ledger });
       // With several connected, an unaddressed ping would be REFUSED — so report the roster instead of
       // failing. "Which files can I talk to?" is exactly what this tool is for.
-      if (p.kind === "ambiguous") {
+      // The same with one listed and another that may be open where it cannot be seen (`notes`).
+      if (p.kind === "ambiguous" || !sure) {
         return textResult({
           connected: true,
           clients,
+          ...missing,
           snapshot,
           ...ledger,
-          note: `Several Figma files are connected: on every tool call, ${pickClient}, or it will be refused rather than guess which file you meant.`,
+          note: `${p.kind === "ambiguous" ? "Several Figma files are connected" : "Another Figma file may be open than the one listed (see notes)"}: on every tool call, ${pickClient}, or it will be refused rather than guess which file you meant.`,
         });
       }
     }
@@ -434,7 +465,8 @@ registerTool(
     // roster shows the window the ping reached, identified. A bare connId never waits (resolveClient's
     // own refusal, as for every other tool).
     const pong = await ask("ping", {}, { timeoutMs: TIMEOUTS.command, target: a && a.client, signal: callSignal(extra) });
-    return textResult({ connected: true, clients: await route.listClients(), ...pong, snapshot, ...ledger });
+    const { clients, notes } = await route.listing();
+    return textResult({ connected: true, clients, ...(notes.length ? { notes } : {}), ...pong, snapshot, ...ledger });
   })
 );
 
@@ -456,10 +488,12 @@ registerTool(
     annotations: READ_ONLY,
   },
   guarded(async () => {
-    const clients = await route.listClients();
+    const { clients, notes } = await route.listing();
     return textResult({
       clients,
       count: clients.length,
+      // What the list cannot show: a bridge that does not answer or has another token, a file that is not back yet.
+      ...(notes.length ? { notes } : {}),
       // The EMPTY case has to explain itself: nothing connected is the normal state before the plugin
       // is opened, not a broken bridge.
       ...(clients.length ? {} : {
@@ -1036,7 +1070,10 @@ function writeReply(sent: WriteResult, seeds: readonly SeedRecord[]) {
     const lines = [`Write failed${at}: ${r.error}`];
     if (restored.length) lines.push(`${restored.length} earlier change(s) were undone (values put back, created nodes removed, moved nodes returned):\n` + JSON.stringify(restored, null, 2));
     if (applied.length) lines.push(`${applied.length} earlier op(s) stay applied (not undone):\n` + JSON.stringify(applied, null, 2));
-    return errorResult(lines.join("\n"));
+    const text = lines.join("\n");
+    // Too long to go back whole: as JSON, whose lists can be cut without a list breaking off mid-entry (fit-reply.ts).
+    if (text.length > inlineLimitChars()) return errorResult(JSON.stringify({ error: lines[0], applied, note: "`applied` stays in the file (not undone); `restored` was undone.", ...(r.warnings ? { warnings: r.warnings } : {}), restored }));
+    return errorResult(text);
   }
   return textResult(r);
 }
@@ -1228,7 +1265,7 @@ registerTool(
   "design_get_component",
   {
     description:
-      "Read ONE component out of the design export on disk, with its real variant node trees. Handle is the component's stable publish `key` (preferred — survives renames), its node id, or its exact name (an ambiguous name is an ERROR listing the keys, never a guess). Use this when building a screen and you need one component's actual variant visuals: the catalog is deliberately slim, so every COMPONENT_SET's heavy per-variant node trees live in their own file and this is the tool that follows that pointer. Needs NO Figma connection and costs nothing — it reads files an earlier export already wrote.",
+      "Read ONE component out of the design export on disk, with its real variant node trees. Handle is the component's stable publish `key` (preferred — survives renames), its node id, or its exact name (an ambiguous name is an ERROR listing the keys, never a guess). Use this when building a screen and you need one component's actual variant visuals: the catalog is deliberately slim, so every COMPONENT_SET's heavy per-variant node trees live in their own file and this is the tool that follows that pointer. When the trees are too big to return, `detail.shortened.file` is the file that has them. Needs NO Figma connection and costs nothing — it reads files an earlier export already wrote.",
     inputSchema: {
       handle: z.string().describe("Component publish key, node id, or exact name. Keys come from design_drift_lint or the components.local.json catalog."),
       diff: z.boolean().optional().describe("COMPONENT_SET only: return `diff` INSTEAD of the whole variant trees — the default variant and, per other variant, only the layer fields that differ from it (layers matched by name path), plus `byProperty`: which variant property value changes which fields on which layer. The CLI's get-component --diff."),
@@ -1256,7 +1293,22 @@ registerTool(
       if ("problem" in diff && typeof diff.problem === "string") return textResult({ component: res.component, diff: null, note: diff.problem });
       return textResult({ component: res.component, diff });
     }
-    return textResult({ component: res.component, detail: res.detail });
+    const full = { component: res.component, detail: res.detail };
+    // Too big: its trees are in a file of their own already, so that file is named (the variants themselves are listed in
+    // `component`). A tree cut to its first layers would look like a smaller component.
+    if (res.detailPath === undefined || compactJsonWithin(full, inlineLimitChars()) !== null) return textResult(full);
+    const variants = res.detail.variants?.length;
+    return textResult({
+      component: res.component,
+      detail: {
+        shortened: {
+          note: `SHORTENED: with its node trees this answer is over the ${inlineLimitChars().toLocaleString("en-US")} characters that fit here, so they are left out. The file has them whole, one layer to a line: read it with an offset and a limit, or search it for a variant's id.` +
+            (variants === undefined ? "" : " Or pass diff:true for only what differs between the variants."),
+          leftOut: variants === undefined ? { node: "shown 0 of 1" } : { "variants[].node": `shown 0 of ${variants}` },
+          file: res.detailPath,
+        },
+      },
+    });
   })
 );
 
