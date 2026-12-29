@@ -1386,18 +1386,19 @@ export function readFades(input: { items: FadeItem[]; marks: Array<{ nodeId: str
 
 // ---------------------------------------------------------------- the page's web fonts
 /** characters of one element and the font its CSS asks for them */
-export interface TextPiece { text: string; family: string; weight: string; style: string }
+export interface TextPiece { text: string; family: string; weight: string; style: string; /** its element */ path: string }
 /** In the page: every @font-face it declares (what it is for, whether its file loaded), and the text at each path piece by piece: the
  *  characters each element there holds itself, with the font it asks for them. SELF-CONTAINED. */
 export function declaredFonts(paths: string[]): { faces: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }>; runs: TextPiece[][] } {
   window.__dt.maskedText();
   const out: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }> = [];
   if (document.fonts) document.fonts.forEach((f) => { out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style }); });
+  const pathOf = window.__dt.paths();
   return { faces: out, runs: paths.map((p) => {
     const el = window.__dt.find(p);
     return !el ? [] : [el, ...Array.from(el.querySelectorAll("*"))].flatMap((e) => {
       const c = window.__dt.controlText(e), text = c === null ? window.__dt.ownText(e) : "text" in c ? window.__dt.asDrawn(e, c.text, getComputedStyle(e)) : "", s = getComputedStyle(e);
-      return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim() }] : [];
+      return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim(), path: e === el ? p : pathOf(e) }] : [];
     });
   }) };
 }

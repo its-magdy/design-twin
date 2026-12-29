@@ -459,6 +459,37 @@ async function platformFonts(context, page, paths, within) {
   }
   return out;
 }
+async function ownFonts(context, page, paths) {
+  const out = /* @__PURE__ */ new Map();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    const { root } = await s.send("DOM.getDocument", { depth: 0 });
+    await Promise.all([...new Set(paths)].map(async (p) => {
+      try {
+        const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+        if (!nodeId) return;
+        const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+        const texts = (node.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 24);
+        if (!texts.length) return;
+        const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
+        const by = /* @__PURE__ */ new Map();
+        for (const fonts of await Promise.all(nodeIds.map(async (id) => (await s.send("CSS.getPlatformFontsForNode", { nodeId: id })).fonts))) for (const f of fonts) {
+          const had = by.get(f.postScriptName);
+          if (had) had.glyphCount += f.glyphCount;
+          else by.set(f.postScriptName, { familyName: f.familyName, postScriptName: f.postScriptName, isCustomFont: f.isCustomFont, glyphCount: f.glyphCount });
+        }
+        if (by.size) out.set(p, [...by.values()]);
+      } catch {
+      }
+    }));
+  } finally {
+    await s.detach().catch(() => void 0);
+  }
+  return out;
+}
 var plain = (f) => f.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 var STAND_INS = {
   arial: ["liberationsans", "arimo", "helvetica"],
@@ -514,10 +545,11 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
   const by = [...new Set(others.map((d) => d.familyName))].join(", ");
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
   if (others.length < fonts.length) return null;
-  if (fonts.some((d) => d.isCustomFont)) return own.length ? null : { family: by, why: "missing" };
+  const missing = { family: by, why: "missing", ...others.some((d) => plain(d.familyName) === SYSTEM_CUTS[want]) ? { fine: "system" } : {} };
+  if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
   if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };
-  return own.length ? null : { family: by, why: "missing", ...others.some((d) => plain(d.familyName) === SYSTEM_CUTS[want]) ? { fine: "system" } : {} };
+  return own.length ? null : missing;
 }
 var onMachine = (drawn, text) => /[A-Za-z0-9]/.test(text) ? null : { ...drawn, fine: "signs" };
 
@@ -1989,11 +2021,12 @@ function declaredFonts(paths) {
   if (document.fonts) document.fonts.forEach((f) => {
     out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style });
   });
+  const pathOf = window.__dt.paths();
   return { faces: out, runs: paths.map((p) => {
     const el = window.__dt.find(p);
     return !el ? [] : [el, ...Array.from(el.querySelectorAll("*"))].flatMap((e) => {
       const c = window.__dt.controlText(e), text = c === null ? window.__dt.ownText(e) : "text" in c ? window.__dt.asDrawn(e, c.text, getComputedStyle(e)) : "", s = getComputedStyle(e);
-      return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim() }] : [];
+      return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim(), path: e === el ? p : pathOf(e) }] : [];
     });
   }) };
 }
@@ -14469,9 +14502,10 @@ async function readFontsDrawn(page, items) {
   if (!texts.length) return;
   const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
   const { faces, runs } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  const pieces = await ownFonts(page.context(), page, runs.flatMap((r) => r.length > 1 ? r.map((x) => x.path) : []));
   const read2 = texts.map((t, i) => (t.main === void 0 ? t.later : [t.main, ...t.later]).map((family) => {
-    const own = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(family)), found = own.flatMap((r) => fontNotDrawn(family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
-    return { family, text: own.map((r) => r.text).join(" "), by: found.find((d) => d.why === "failed") ?? found[0] ?? null };
+    const own = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(family)), found = own.flatMap((r) => fontNotDrawn(family, faces, pieces.get(r.path) ?? drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
+    return { family, text: own.map((r) => r.text).join(" "), by: found.find((d) => d.why === "failed") ?? found.find((d) => !d.fine) ?? found[0] ?? null };
   }));
   const missing = [...new Set(read2.flat().flatMap((f) => f.by?.why === "missing" && !f.by.fine ? [f.family] : []))], here = new Set(missing.length ? await page.evaluate(installedFonts, missing) : []);
   const signed = [];

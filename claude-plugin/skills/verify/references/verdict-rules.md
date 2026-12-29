@@ -287,7 +287,9 @@ Icon glyphs after the designed words (a sort caret, an arrow, an icon font's cha
   platform's system font. Load the font on the page, or measure on a machine that has it. A web font that was still loading is the same: measure again.
 - Two of these are no fault of the page and leave the verdict alone: the machine has the font and it does not hold the text's characters (a text of only an arrow
   or an emoji, another script) or goes by another name there, and macOS draws SF Pro or SF Mono with its own cut of it. Look at them by eye.
-- A part of a text that the design has in a family of its own is judged by that one the same way. A hand-written probe tells none of this.
+- A part of a text that the design has in a family of its own is judged by that one the same way. In a text of several pieces each is judged by the
+  fonts of its own letters: a web font in one piece neither hides nor blames the font of the next, and the font named is the one drawn in that piece's place.
+  A hand-written probe tells none of this.
 
 ## Values a layer cannot show
 

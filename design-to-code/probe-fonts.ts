@@ -115,6 +115,39 @@ export async function platformFonts(context: BrowserContext, page: Page, paths: 
   return out;
 }
 
+/** Every font each element's OWN text is drawn with (its text nodes', not its children's), by path: what one piece of a text in several is
+ *  drawn with, where the element's fonts are those of all its pieces together. One with no text node of its own (a field), or that CDP cannot
+ *  find, is left out. */
+export async function ownFonts(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, PlatformFont[]>> {
+  const out = new Map<string, PlatformFont[]>();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    const { root } = await s.send("DOM.getDocument", { depth: 0 });
+    await Promise.all([...new Set(paths)].map(async (p) => {
+      try {
+        const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+        if (!nodeId) return;
+        const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+        const texts = (node.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 24);
+        if (!texts.length) return;
+        const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
+        const by = new Map<string, PlatformFont>();
+        for (const fonts of await Promise.all(nodeIds.map(async (id) => (await s.send("CSS.getPlatformFontsForNode", { nodeId: id })).fonts))) for (const f of fonts) {
+          const had = by.get(f.postScriptName);
+          if (had) had.glyphCount += f.glyphCount; else by.set(f.postScriptName, { familyName: f.familyName, postScriptName: f.postScriptName, isCustomFont: f.isCustomFont, glyphCount: f.glyphCount });
+        }
+        if (by.size) out.set(p, [...by.values()]);
+      } catch { /* not a CSS selector CDP resolves (a shadow root path), or a node that is gone: the element's fonts are used */ }
+    }));
+  } finally {
+    await s.detach().catch(() => undefined);
+  }
+  return out;
+}
+
 /** A family name as two sources may spell it: no case, spaces or punctuation. */
 const plain = (f: string): string => f.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 /** The fonts Linux and Chromium draw a missing core family with, metric for metric: the design's font as far as a page can tell. */
@@ -179,11 +212,13 @@ export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], dra
   // characters only a face that did not load is for: they are drawn with something else, whatever draws the rest
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
   if (others.length < fonts.length) return null;
-  if (fonts.some((d) => d.isCustomFont)) return own.length ? null : { family: by, why: "missing" };
+  // (the system's own cut of it, also where `drawn` is all of an element's fonts and a web font draws another piece of the text)
+  const missing: FontDrawn = { family: by, why: "missing", ...(others.some((d) => plain(d.familyName) === SYSTEM_CUTS[want]) ? { fine: "system" as const } : {}) };
+  if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   // no web font drew any of it: the face of this weight or style failed although another loaded
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
   if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };
-  return own.length ? null : { family: by, why: "missing", ...(others.some((d) => plain(d.familyName) === SYSTEM_CUTS[want]) ? { fine: "system" as const } : {}) };
+  return own.length ? null : missing;
 }
 /** …and when the machine has that font after all? Any font for text holds these letters, so they are drawn with it, under another name of it (its own in
  *  another language, or that of a font just as wide which the system has for it): null. A text without them can be of characters it does not hold. */

@@ -214,6 +214,20 @@ const CASES: Record<string, Case> = {
   noFontShadowHug: { parts: [{ t: "two men two men" }], family: "Not Here", more: SHADOW, css: `${LOST};text-shadow:0 4px 4px #0004`, byEye: [["two men two men", "width"]], wrong: [[{ html: "two men two men", css: "width:70px" }, "width"], [{ html: "two men two men", css: "position:relative;left:9px" }, "x"]] },
   noFontMiddle: { parts: [{ t: "two men\ntwo" }], family: "Not Here", room: 200, align: "center", css: "font-family:'Not Here',Arial;width:200px;text-align:center", byEye: [["two men<br>two", "width", "x"]] },
 };
+// ---- a text in several pieces is judged piece by piece: the font named is the one that draws the piece which lacks its own, not a neighbour's web font
+// (the row to check by eye is one for each family, at the first text that has it: what these say is in their verdicts, below)
+CASES.firstOther = { parts: [{ t: "one ", family: "Not Here" }, { t: "two men" }], room: 200, css: "width:200px;font-family:'Not Here',Moss", byEye: [[`one ${span("font-family:Arial", "two men")}`]] };
+CASES.laterOther = { parts: [{ t: "one " }, { t: "two men", family: "Not Here" }], room: 200, css: "width:200px", byEye: [[`one ${span("font-family:'Not Here',Moss", "two men")}`]] };
+// …and macOS draws SF Pro with its own cut of it, which is no fault of the page, also beside a piece in a web font; any other font in its place is.
+// (macOS only: no other machine has that cut, and there the page of the first two would be a wrong one.)
+const MAC = process.platform === "darwin", SYSTEM = "font-family:'SF Pro Text',system-ui", NOT_SYSTEM = "font-family:'SF Pro Text',serif";
+if (MAC) Object.assign(CASES, {
+  systemFirst: { parts: [{ t: "one ", family: "SF Pro Text" }, { t: "two men" }], room: 200, css: `width:200px;${SYSTEM}`, byEye: [[`one ${span("font-family:Arial", "two men")}`]] },
+  systemLater: { parts: [{ t: "one " }, { t: "two men", family: "SF Pro Text" }], room: 200, css: "width:200px", byEye: [[`one ${span(SYSTEM, "two men")}`]] },
+  systemFirstWrong: { parts: [{ t: "one ", family: "SF Pro Text" }, { t: "two men" }], room: 200, css: `width:200px;${NOT_SYSTEM}`, byEye: [[`one ${span("font-family:Arial", "two men")}`]] },
+  // (its letters are another font's, as wide as those are: the width has its row too)
+  systemLaterWrong: { parts: [{ t: "one " }, { t: "two men", family: "SF Pro Text" }], room: 200, css: "width:200px", wrong: [[`one ${span(NOT_SYSTEM, "two men")}`, "width"]] },
+} satisfies Record<string, Case>);
 // (the last one: letters a font kerns, in a font of the machine)
 CASES.kerned = { parts: [{ t: "AVATAR To Wa. fi ffl", size: 40 }], css: "font:40px/40px 'Times New Roman',serif", byEye: [["AVATAR To Wa. fi ffl"]] };
 /** the family of a design nobody has: its letters are half as wide again */
@@ -255,10 +269,10 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-29T00:00:00Z", sc
   { type: "FRAME", name: "Marsh Sign", id: "80:1", box: { ...FRAME, w: 600, h: SHOWN.length * H }, fills: [{ type: "solid", color: "#ffffff" }], children: SHOWN.map(layer) }] }));
 
 // ---- the page
-const FONT = boxFont("Arial", GLYPHS), FONT_SIGNS = boxFont("Signs", { [SIGN]: SIGN_PAGE });
+const FONT = boxFont("Arial", GLYPHS), FONT_MOSS = boxFont("Moss", GLYPHS), FONT_SIGNS = boxFont("Signs", { [SIGN]: SIGN_PAGE });
 /** scripts of the page that replace what the probe's own text of a sign is made with: `/1` and `/2` are the page with each */
 const BROKEN = [["nothing", ""], ["Intl.Segmenter", "Intl.Segmenter = function () { throw new Error('gone'); };"], ["Element.append", "Element.prototype.append = function () { throw new Error('gone'); };"]] as const;
-const page = (broken = ""): string => `<!doctype html><meta charset="utf-8">${broken && `<script>${broken}</script>`}<style>${["Arial", "Other"].map((f) => `@font-face{font-family:${f};font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}`).join("\n")}@font-face{font-family:Signs;src:url(/signs.ttf)}@font-face{font-family:Gone;src:url(/gone)}
+const page = (broken = ""): string => `<!doctype html><meta charset="utf-8">${broken && `<script>${broken}</script>`}<style>${["Arial", "Other"].map((f) => `@font-face{font-family:${f};font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}`).join("\n")}@font-face{font-family:Moss;font-weight:100 900;src:url(/moss.ttf)}@font-face{font-family:Signs;src:url(/signs.ttf)}@font-face{font-family:Gone;src:url(/gone)}
 body{margin:0}div:not(.t):not(.at):not([data-dt-node])::first-letter{font-size:40px}.t{margin:0;width:max-content;font:400 16px/40px Arial;color:#111}.at{position:absolute;left:0;width:200px}</style>
 <div data-dt-node="80:1" style="position:relative;width:600px;height:${SHOWN.length * H}px;background:#fff">${SHOWN.map(({ c, page: p }, i) => {
   const b = typeof p === "string" ? { html: p } : p;
@@ -269,7 +283,7 @@ const server = http.createServer((req, res) => {
   const font = (req.url ?? "").endsWith(".ttf");
   if (req.url === "/gone") { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { "content-type": font ? "font/ttf" : "text/html; charset=utf-8" });
-  res.end(font ? ((req.url ?? "").includes("signs") ? FONT_SIGNS : FONT) : page(BROKEN[Number((req.url ?? "").slice(1))]?.[1]));
+  res.end(font ? ((req.url ?? "").includes("signs") ? FONT_SIGNS : (req.url ?? "").includes("moss") ? FONT_MOSS : FONT) : page(BROKEN[Number((req.url ?? "").slice(1))]?.[1]));
 });
 await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
 const port = (server.address() as AddressInfo).port;
@@ -281,8 +295,12 @@ if (ex.status !== 0) console.log(ex.stderr);
 const exp = path.join(verifyDir, "Marsh_Sign__80_1.expected.json");
 const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter(isJsonObject) : []);
 const probe = (expected: string, at: number): Promise<Run> => runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", expected, "--url", `http://127.0.0.1:${port}/${at}`, "--out", path.dirname(expected) + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
-/** what is said of one text by itself: only its values to check by eye do not keep a page from passing, a font that is not the design's does */
-const ALONE = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["emojiPaint", "wrong", "incomplete"], ["noFont", "byEye", "incomplete"], ["noFontWraps", "right", "incomplete"], ["laterMissing", "byEye", "incomplete"], ["laterFailed", "wrong", "incomplete"]] as const;
+/** what is said of one text by itself: only its values to check by eye do not keep a page from passing, a font that is not the design's does, and the verdict
+ *  names it and the font drawn in its place (the last two) */
+const ALONE: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: string, font?: string, drawn?: string]> = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["emojiPaint", "wrong", "incomplete"],
+  ["noFont", "byEye", "incomplete", "Not Here", "Arial"], ["noFontWraps", "right", "incomplete", "Not Here", "Arial"], ["laterMissing", "byEye", "incomplete", "Not Here", "Arial"], ["laterFailed", "wrong", "incomplete"],
+  ["firstOther", "byEye", "incomplete", "Not Here", "Moss"], ["laterOther", "byEye", "incomplete", "Not Here", "Moss"],
+  ...(MAC ? [["systemFirst", "byEye", "pass"], ["systemLater", "byEye", "pass"], ["systemFirstWrong", "byEye", "incomplete", "SF Pro Text", "Times"], ["systemLaterWrong", "wrong", "incomplete", "SF Pro Text", "Times"]] as const : [])];
 // (one text of it on the pages with a script, and these, each with its own copy of the expectation; all at once, as each starts its own browser)
 const all = readJsonOrNull(exp, isJsonObject), first = (name: string, kind: string): number => SHOWN.findIndex((s) => s.name === name && s.kind === kind), pool = limit(poolSize()), whole = pool(() => probe(exp, 0));
 const few = [...BROKEN.map((_, page) => ({ page, sign: first("signHug", "byEye") })), ...ALONE.map(([name, kind]) => ({ page: 0, sign: first(name, kind) }))].map(({ page: n, sign }, at) => {
@@ -319,11 +337,11 @@ if (r !== null) {
     check(`a page that replaces ${what}: a sign's width ${script ? "has its row" : "is by eye"} (exit ${ran?.status}${ran?.status === 0 ? "" : ` ${ran?.stderr.slice(-300)}`}; ${rows.join(", ") || "none"})`, ran?.status === 0 && got !== null && rows.includes("width") === (script !== ""));
   }
 
-  for (const [i, [name, kind, want]] of ALONE.entries()) {
+  for (const [i, [name, kind, want, font, by]] of ALONE.entries()) {
     const at = BROKEN.length + i, file = few[at]?.file ?? "", ran = again[at], done = runSync(process.execPath, [VS, "--compare", file, file.replace(".expected.", ".measured."), "--out", path.dirname(file)], { cwd: tmp });
-    const got = readJsonOrNull(file.replace(".expected.", ".report."), isJsonObject), why = Array.isArray(got?.why) ? got.why.map(String) : [], font = name.startsWith("noFont") || name === "laterMissing";
-    check(`${name} (${kind}) by itself: ${want}${font ? ", which names the font" : ""} (got ${String(got?.verdict)}, exit ${done.status}; ${why.join("; ") || "no reason"})`, ran?.status === 0 && got?.verdict === want && done.status === (want === "pass" ? 0 : 1)
-      && why.some((w) => /1 text\(s\) are not drawn with the design's font not here but with .*no @font-face/i.test(w)) === font);
+    const got = readJsonOrNull(file.replace(".expected.", ".report."), isJsonObject), why = Array.isArray(got?.why) ? got.why.map(String) : [], fonts = why.filter((w) => w.includes("not drawn with the design's font"));
+    check(`${name} (${kind}) by itself: ${want}${font ? `, which names ${font}, drawn with ${by}` : ""} (got ${String(got?.verdict)}, exit ${done.status}; ${why.join("; ") || "no reason"})`, ran?.status === 0 && got?.verdict === want && done.status === (want === "pass" ? 0 : 1)
+      && (font === undefined ? fonts.length === 0 : fonts.length === 1 && fonts[0]?.startsWith(`1 text(s) are not drawn with the design's font ${font} but with ${by}: the page declares no @font-face`) === true));
   }
 
   // an expectation of before each part was in it, against what is measured now: a text in several styles is not judged by its first part, and it is said
