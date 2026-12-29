@@ -58,7 +58,7 @@ import { runCli } from "./proc.ts";
 import { EXPORT_DIR, VERIFY_DIR } from "../bridge/src/project-layout.ts";
 import { idlessNote, nodeArtefacts, plansFound } from "./node-artefacts.ts";
 import { gatherCompareRun } from "./compare-run.ts";
-import { pagesRootOfScreen, readDesignSystemStamp, readExportIndex, resolveInside, rootIndexFile, screenSiblingFile } from "../bridge/src/export-reader.ts";
+import { olderThanIndexed, pagesRootOfScreen, readDesignSystemStamp, readExportIndex, resolveInside, rootIndexFile, screenSiblingFile } from "../bridge/src/export-reader.ts";
 import { TEXT_BOX_HEIGHT, fmt, scaleText } from "./verify-shared.ts";
 import { buildExpectation } from "./verify-expect.ts";
 import type { ExpectInput, ExpectOptions } from "./verify-expect.ts";
@@ -316,6 +316,8 @@ function expectMain(files: string[], flags: { out?: string | undefined; plan?: s
     return 2;
   }
   const docs: ExpectInput[] = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path.basename(f, ".json"), file: planKey(process.cwd(), f) }));
+  // each file was named outright, so the index was not asked which export of its screen is the current one (#376)
+  for (const f of files) { const older = olderThanIndexed(f); if (older) console.error(`warn  ${older}`); }
   const problem = flowProblem(docs);
   if (problem !== null) { console.error(`error  ${problem}`); return 2; }
   // the export's own index (relative to the project root) tells which destinations were exported: every screen it

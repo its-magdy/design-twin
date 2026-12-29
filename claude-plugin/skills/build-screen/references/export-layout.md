@@ -193,8 +193,8 @@ layer list).
   flow-map merges — it names a page whose flows an older export lost and leaves its screens out of `unreached`.
 - **Canvas backgrounds and redlines beside the rows.** The root's `pageSettings` (a page's canvas `background`, only
   when it is bound to a variable or is not one of Figma's light defaults, and its `prototypeBackground`, whenever one is
-  set: white and light grey too, since an unset one is black at 0% opacity. A page that a walk read and that has no entry
-  has a light default canvas and no prototype background; a page no walk read (its page index has no `walk`) says
+  set: white and light grey too, since an unset one is black at 0% opacity. A page that a walk read with this version or a later one and that has no entry
+  has a light default canvas and no prototype background (a walk by an earlier version left a white or light grey prototype background out too, so pull the page again to know); a page no walk read (its page index has no `walk`) says
   nothing here, so read `pageSettings` in its screens' own files.
   `#1e1e1e` can be a choice or the untouched canvas of a file made in Figma's dark theme: Figma reports both alike, so do
   not take that colour alone for the designer's. In the same way, a prototype background that every page of an older

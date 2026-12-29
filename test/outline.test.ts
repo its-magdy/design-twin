@@ -2,6 +2,7 @@
 // limit, and no field or truncation note lost without saying so.
 //   bun test/outline.test.ts
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { check, report } from "./assert.ts";
@@ -141,6 +142,22 @@ const fixtures = ["Studio_Configurations__1359_21337.json", "positions___7314_87
 }
 
 console.log("\n`dtwin outline`, the real CLI:");
+{ // handed a file the export's index knows to be older than an export that is gone: said on stderr, the outline still printed (#376)
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-outline-older-")), dir = path.join(root, "pages", "Home");
+  fs.mkdirSync(dir, { recursive: true });
+  const row = (file: string, exportedAt: string) => ({ id: "9:1", name: "Tray", page: "Home", pageId: "0:1", file, exportedAt });
+  fs.writeFileSync(path.join(dir, "Tray__9_1.json"), JSON.stringify({ screen: "Tray", nodeId: "9:1", exportedAt: "2026-11-01T00:00:00.000Z", nodes: [{ id: "9:1", type: "FRAME", name: "Tray" }] }));
+  const index = { page: "Home", pageId: "0:1", layers: [row("pages/Home/Tray_Panel__9_1.json", "2026-12-01T00:00:00.000Z")] };
+  fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify(index));
+  fs.writeFileSync(path.join(root, "pages", "index.json"), JSON.stringify({ pageDirs: [{ page: "Home", pageId: "0:1", dir: "Home", index: "pages/Home/index.json", layers: 1 }], layers: index.layers }));
+  const older = spawnSync(process.execPath, ["--no-install", "--no-env-file", path.join(import.meta.dirname, "..", "bridge", "src", "figma-pull.ts"), "outline", path.join(dir, "Tray__9_1.json")], { encoding: "utf8", timeout: 30000 });
+  check(`a file older than a missing newer export of its screen: the outline is printed, and stderr names the missing file (got ${JSON.stringify(older.stderr)})`,
+    older.status === 0 && older.stdout.includes("Tray") && /^\[dtwin\] warn: a newer export of this screen is indexed, pages\/Home\/Tray_Panel__9_1\.json .* is missing; pages\/Home\/Tray__9_1\.json is an older design: pull the screen again/m.test(older.stderr));
+  fs.writeFileSync(path.join(dir, "Tray_Panel__9_1.json"), JSON.stringify({ screen: "Tray Panel", nodeId: "9:1", exportedAt: "2026-12-01T00:00:00.000Z", nodes: [{ id: "9:1", type: "FRAME", name: "Tray Panel" }] }));
+  const fine = spawnSync(process.execPath, ["--no-install", "--no-env-file", path.join(import.meta.dirname, "..", "bridge", "src", "figma-pull.ts"), "outline", path.join(dir, "Tray__9_1.json")], { encoding: "utf8", timeout: 30000 });
+  check("…and with the newer file there, nothing is said", fine.status === 0 && fine.stderr === "");
+  fs.rmSync(root, { recursive: true, force: true });
+}
 {
   const CLI = path.join(import.meta.dirname, "..", "bridge", "src", "figma-pull.ts");
   const run = (...args: string[]) => spawnSync(process.execPath, [CLI, "outline", ...args], { encoding: "utf8", timeout: 30000 });

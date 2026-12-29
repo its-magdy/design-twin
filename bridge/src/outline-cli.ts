@@ -6,6 +6,7 @@ import { errMsg } from "./errmsg.ts";
 import { CliExit, exitCli } from "./stdio.ts";
 import { OUTLINE_HELP } from "./cli-commands.ts";
 import { screenOutline } from "./outline.ts";
+import { olderThanIndexed } from "./export-reader.ts";
 import type { LayerFile, ScreenExport } from "./doc-types.ts";
 
 function args_(args: string[]): { file: string; budget: number } {
@@ -59,5 +60,8 @@ export function main(args: string[]): void {
     more: (level) => `${level === "sections" ? "pull a section with `dtwin pull --node <id>`; " : ""}${file} is the full JSON, the source of truth.`,
   });
   if (!outline) fail(`--budget ${budget} is too small for even the section list`);
+  // the file was named outright, so the index was not asked which export of the screen is the current one (#376)
+  const older = olderThanIndexed(file);
+  if (older) console.error("[dtwin] warn: " + older);
   console.log(outline.text);
 }

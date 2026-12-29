@@ -3690,6 +3690,35 @@ function readExportIndex(exportRoot) {
     leftOut
   };
 }
+function olderThanIndexed(file) {
+  try {
+    const root = pagesRootOfScreen(file);
+    if (root === null) return null;
+    const read2 = readJson(file, isScreenDoc);
+    if (!("doc" in read2)) return null;
+    const doc = read2.doc;
+    if (!isRecord(doc)) return null;
+    const rel = path16.relative(root, path16.resolve(file)).split(path16.sep).join("/");
+    const ix = readExportIndex(root);
+    const all = [...ix.rows, ...ix.leftOut];
+    const own = all.find((r) => r.file === rel);
+    const text = (v) => typeof v === "string" && v ? v : void 0;
+    const first = Array.isArray(doc.nodes) ? doc.nodes[0] : void 0;
+    const id = own?.id ?? text(doc.nodeId) ?? (isRecord(first) ? text(first.id) : void 0) ?? text(doc.id);
+    if (id === void 0) return null;
+    const at = Date.parse(text(doc.exportedAt) ?? (own ? ix.exportedAtOf(own) : void 0) ?? "");
+    const source = { sourceFile: text(doc.sourceFile) ?? own?.sourceFile, sourceFileKey: text(doc.sourceFileKey) ?? own?.sourceFileKey };
+    const otherFile = (r) => !!source.sourceFile && !!r.sourceFile && (source.sourceFileKey && r.sourceFileKey ? source.sourceFileKey !== r.sourceFileKey : source.sourceFile !== r.sourceFile);
+    const newer = all.filter((r) => r.id === id && typeof r.file === "string" && r.file !== "" && r.file !== rel && !otherFile(r)).map((r) => ({ r, t: Date.parse(ix.exportedAtOf(r) ?? "") })).filter((x) => !Number.isNaN(x.t) && !(at >= x.t)).sort((a, b) => b.t - a.t)[0];
+    if (!newer) return null;
+    const f = inside(root, newer.r.file);
+    const there = f === null ? { error: "its path leads outside the export" } : readJson(f, isScreenDoc);
+    if ("doc" in there) return null;
+    return `a newer export of this screen is indexed, ${newer.r.file} (pulled ${ix.exportedAtOf(newer.r)}), but that file ${"missing" in there && there.missing ? "is missing" : `cannot be read (${there.error})`}; ${rel} is an older design: pull the screen again (\`dtwin pull --node ${id.includes(";") ? `"${id}"` : id}\`) before using it`;
+  } catch {
+    return null;
+  }
+}
 var isStampLike = (x) => isRecord(x) && optStr3(x.exportedAt) && optStr3(x.file) && optStr3(x.colorProfile);
 var isDesignSystemManifest = /* @__PURE__ */ Object.assign(
   (x) => isStampLike(x) && isRecord(x) && (x.files === void 0 || isRecord(x.files)),
@@ -12543,6 +12572,10 @@ function expectMain(files, flags, USAGE) {
     return 2;
   }
   const docs = files.map((f) => ({ doc: readDocFile(f, "screen export", isScreenDoc), label: path23.basename(f, ".json"), file: planKey(process.cwd(), f) }));
+  for (const f of files) {
+    const older = olderThanIndexed(f);
+    if (older) console.error(`warn  ${older}`);
+  }
   const problem = flowProblem(docs);
   if (problem !== null) {
     console.error(`error  ${problem}`);

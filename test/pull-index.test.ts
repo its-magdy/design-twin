@@ -12,7 +12,8 @@ import { manifest, node, screenReply, variable } from "./fixtures.ts";
 import type { NodeInput, VariableInput } from "./fixtures.ts";
 import * as OUT from "../bridge/src/write-out.ts";
 import { acquireFileLock } from "../bridge/src/file-lock.ts";
-import { readExportFreshness, readExportIndex } from "../bridge/src/export-reader.ts";
+import { olderThanIndexed, readExportFreshness, readExportIndex } from "../bridge/src/export-reader.ts";
+import { readScreenInputs } from "../design-to-code/screen-inputs.ts";
 import { flowMap } from "../design-to-code/flow-map.ts";
 import { resolveScreen, unreadExport } from "../design-to-code/resolve-screen-core.ts";
 import { locateExport, missingExport } from "../design-to-code/verify-locate.ts";
@@ -726,6 +727,9 @@ await group("a newer export that is missing beside an older one (#376)", () => {
     const what = putBack ? "the older page's index put back" : "the older file on disk, in no index";
     const { project, dir } = renamed(putBack);
     const healthy = said(project, B);
+    // a command handed the screen FILE (plan-skeleton, audit, cross-check, verify-screen --expect, design-diff, outline)
+    const direct = (rel: string): string | null => olderThanIndexed(path.join(dir, rel));
+    check(`${what}: both files there: a command handed either file says nothing (got ${JSON.stringify([direct(A), direct(B)])})`, direct(A) === null && direct(B) === null);
     check(`${what}: both files there: the newer one is read, nothing is said (got ${JSON.stringify(healthy)})`,
       healthy.byNode.file === B && healthy.byNode.read && healthy.byFile.read && healthy.resolved === B && healthy.warn === null && other(dir, NEW_AT).length === 0);
     fs.rmSync(path.join(dir, B));
@@ -734,11 +738,16 @@ await group("a newer export that is missing beside an older one (#376)", () => {
       rows(dir, "pages/Zeta/index.json").some((r) => r.file === B) && lines.length === 1 && !!lines[0]?.includes(`'Tray' (10:1) ${B} (older: ${A})`) && lines[0].includes("dtwin pull --node"));
     const after = said(project);
     check(`${what}: …so every reader still names it, and none reads the older one (got ${JSON.stringify(after)})`, refused(after, B, A));
+    const handed = direct(A), notes = readScreenInputs([path.join(dir, A)]);
+    check(`${what}: …and a command handed the older file itself is told so, with the file to pull again (got ${JSON.stringify(handed)})`,
+      !!handed?.startsWith(`a newer export of this screen is indexed, ${B} (pulled ${NEW_AT}), but that file is missing; ${A} is an older design`) && handed.includes("dtwin pull --node 10:1")
+      && "inputs" in notes && notes.inputs.notes.includes(`warn  ${handed}`));
     pull(dir, { id: "30:1", name: "Third", ...PREFS }, { at: LATER });
     check(`${what}: …also after a single screen's pull, and a second page pull`, refused(said(project), B, A) && other(dir).length === 1 && refused(said(project), B, A));
     // the way out, one: the screen is pulled again
     pull(dir, { id: "10:1", name: "Tray", ...ZETA }, { at: LATER });
     const again = said(project, B);
+    check(`${what}: pulled again: a command handed either file says nothing`, direct(A) === null && direct(B) === null);
     check(`${what}: pulled again: read, and nothing more is said (got ${JSON.stringify(again)})`, again.byNode.file === B && again.byNode.read && again.warn === null && other(dir).length === 0);
   }
   // the newer page's whole DIRECTORY gone (its index with it), the root still naming its file: a single screen's pull

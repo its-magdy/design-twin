@@ -669,8 +669,10 @@ list of merged PRs.
     stays there, and a `--node` pull prints the `MISSING:` line too.
   - An older row with no date (written by dtwin 0.3.1 or earlier) used to count as the later pull, so the missing
     newer row was dropped beside it, and a readable newer export listed only in its page's index was passed over. It
-    counts as the older one now. A missing row that has no date itself still goes with its file: which export is the
-    older cannot be told, and the pull says so on an `UNDATED:` line when another export of the screen is on disk.
+    counts as the older one now. A command handed the older file by its path (`dtwin outline`, `plan-skeleton`,
+    `audit`, `cross-check`, `verify-screen --expect`, `design-diff`) now warns that a newer export of the screen
+    is indexed and missing; it used to read the file without a word. A missing row that has no date itself still
+    goes with its file: which export is the older cannot be told, and the pull says so on an `UNDATED:` line when another export of the screen is on disk.
   - A plan that names its screen by `nodeId` alone is now told which file is missing or cannot be read, and to pull the
     screen again. Before, `verify-build` said only that it could not find the plan's export.
 - A prototype background set to white or light grey is now listed in `pageSettings` (#391). It was left out with the

@@ -378,6 +378,52 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   };
 }
 
+// ---------------------------------------------------------------- a screen file given by its path
+/**
+ * Why the screen export at `file` is NOT its screen's current design, as far as its export's indexes say: an index names
+ * another file for a later pull of the same screen, and that file is missing or cannot be read (#376). One sentence, for a
+ * command that was handed the file itself and so never asked the index (plan-skeleton, audit, cross-check, verify-screen
+ * --expect, design-diff, outline); null when nothing says so — also for a file in no export, or one that cannot be read
+ * (its reader says that). The file may be the row's own, an older pull's that another row replaced, or one no row names.
+ * Its own date decides when it says one (a pull that stopped before the indexes is current whatever they say), else its
+ * row's; with neither (a page walk's layer file that no row names) a dated row of the screen is taken to be the later.
+ * Never throws.
+ */
+export function olderThanIndexed(file: string): string | null {
+  try {
+    const root = pagesRootOfScreen(file);
+    if (root === null) return null;
+    const read = readJson(file, isScreenDoc);
+    if (!("doc" in read)) return null;
+    const doc: unknown = read.doc;
+    if (!isRecord(doc)) return null;
+    const rel = path.relative(root, path.resolve(file)).split(path.sep).join("/");
+    const ix = readExportIndex(root);
+    const all = [...ix.rows, ...ix.leftOut];
+    const own = all.find((r) => r.file === rel);
+    const text = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+    const first: unknown = Array.isArray(doc.nodes) ? doc.nodes[0] : undefined;
+    // the node: the row's, else the document's (a screen's `nodeId` or first root, a layer file's `id`)
+    const id = own?.id ?? text(doc.nodeId) ?? (isRecord(first) ? text(first.id) : undefined) ?? text(doc.id);
+    if (id === undefined) return null;
+    const at = Date.parse(text(doc.exportedAt) ?? (own ? ix.exportedAtOf(own) : undefined) ?? "");
+    const source = { sourceFile: text(doc.sourceFile) ?? own?.sourceFile, sourceFileKey: text(doc.sourceFileKey) ?? own?.sourceFileKey };
+    // of another Figma file only when both say which and they differ (node ids repeat across files)
+    const otherFile = (r: IndexRow): boolean => !!source.sourceFile && !!r.sourceFile && (source.sourceFileKey && r.sourceFileKey ? source.sourceFileKey !== r.sourceFileKey : source.sourceFile !== r.sourceFile);
+    const newer = all
+      .filter((r) => r.id === id && typeof r.file === "string" && r.file !== "" && r.file !== rel && !otherFile(r))
+      .map((r) => ({ r, t: Date.parse(ix.exportedAtOf(r) ?? "") }))
+      .filter((x) => !Number.isNaN(x.t) && !(at >= x.t))
+      .sort((a, b) => b.t - a.t)[0];
+    if (!newer) return null;
+    const f = inside(root, newer.r.file);
+    const there = f === null ? { error: "its path leads outside the export" } : readJson(f, isScreenDoc);
+    if ("doc" in there) return null;
+    return `a newer export of this screen is indexed, ${newer.r.file} (pulled ${ix.exportedAtOf(newer.r)}), but that file ${"missing" in there && there.missing ? "is missing" : `cannot be read (${there.error})`}; ` +
+      `${rel} is an older design: pull the screen again (\`dtwin pull --node ${id.includes(";") ? `"${id}"` : id}\`) before using it`;
+  } catch { return null; }
+}
+
 // ---------------------------------------------------------------- the design system
 /** A part design-system.json's `files` map points at. */
 export type DesignSystemPart = keyof DesignSystemManifest["files"];

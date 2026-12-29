@@ -635,7 +635,10 @@ Worth knowing:
   under another page or layer name). Without the row, nothing would say that a newer export existed, and the older file
   would be read as the current design. Every pull names both files on a `MISSING:` line, a `--node` pull of another
   screen too, also when the newer page's whole directory is gone and only the root index still names the file.
-  `resolve-screen` and `verify-build` name the missing file and read no older one. Pull the screen again, or delete
+  `resolve-screen` and `verify-build` name the missing file and read no older one. A command that is handed the
+  older file itself (`dtwin outline`, `plan-skeleton`, `audit`, `cross-check`, `verify-screen --expect`,
+  `design-diff`) still reads it, since it was named, and warns on stderr (`design-diff`: in its warnings) that a
+  newer export of the screen is indexed and missing. Pull the screen again, or delete
   the older file too if the screen is to leave the export. An older row with no date of its own (an export from dtwin
   0.3.1 or earlier) counts as the older one. A missing row with no date cannot be told from an older pull: it still
   goes with its file, and when another export of its screen is on disk the pull says so on an `UNDATED:` line, since
