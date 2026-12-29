@@ -498,7 +498,12 @@ var STAND_INS = {
   times: ["liberationserif", "tinos", "timesnewroman", "nimbusroman"],
   couriernew: ["liberationmono", "cousine", "courier"]
 };
-var SYSTEM_CUTS = { sfpro: "sfns", sfprotext: "sfns", sfprodisplay: "sfns", sfmono: "sfnsmono", sfprorounded: "sfnsrounded" };
+var SYSTEM_CUTS = { sfpro: ["sfns"], sfprotext: ["sfns", "sfpro"], sfprodisplay: ["sfns", "sfpro"], sfmono: ["sfnsmono"], sfprorounded: ["sfnsrounded"] };
+var FACE_WORDS = /^(variable|vf)?(thin|hairline|(extra|ultra|semi|demi)?light|regular|roman|book|normal|medium|demi|(semi|demi|extra|ultra)?bold|(extra|ultra)?black|heavy|w\d)?(italic|oblique)?$/;
+var sameFont = (a, b) => {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short !== "" && long.startsWith(short) && FACE_WORDS.test(long.slice(short.length));
+};
 var GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/;
 var covers = (f, cp) => !f.unicodeRange || f.unicodeRange.split(",").some((r) => {
   const m = /^\s*u\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(r), from = m?.[1];
@@ -535,7 +540,7 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
   if (!fonts.length || GENERIC.test(css)) return null;
   const named = (d) => {
     const got = plain(d.familyName);
-    return got !== "" && (got.startsWith(want) || want.startsWith(got) || (STAND_INS[want] ?? []).includes(got));
+    return sameFont(got, want) || (STAND_INS[want] ?? []).includes(got);
   };
   const others = fonts.filter((d) => !named(d));
   if (!others.length) return null;
@@ -545,7 +550,7 @@ function fontNotDrawn(family, faces, drawn, text, weight = null, style = "normal
   const by = [...new Set(others.map((d) => d.familyName))].join(", ");
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
   if (others.length < fonts.length) return null;
-  const missing = { family: by, why: "missing", ...others.some((d) => plain(d.familyName) === SYSTEM_CUTS[want]) ? { fine: "system" } : {} };
+  const missing = { family: by, why: "missing", ...others.some((d) => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName))) ? { fine: "system" } : {} };
   if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
   if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };

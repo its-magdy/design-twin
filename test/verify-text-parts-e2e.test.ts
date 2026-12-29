@@ -214,10 +214,20 @@ const CASES: Record<string, Case> = {
   noFontShadowHug: { parts: [{ t: "two men two men" }], family: "Not Here", more: SHADOW, css: `${LOST};text-shadow:0 4px 4px #0004`, byEye: [["two men two men", "width"]], wrong: [[{ html: "two men two men", css: "width:70px" }, "width"], [{ html: "two men two men", css: "position:relative;left:9px" }, "x"]] },
   noFontMiddle: { parts: [{ t: "two men\ntwo" }], family: "Not Here", room: 200, align: "center", css: "font-family:'Not Here',Arial;width:200px;text-align:center", byEye: [["two men<br>two", "width", "x"]] },
 };
+// signHere needs two fonts of the machine itself: Times New Roman or one as wide, and any other that holds the sign. macOS and Windows ship both. A Linux
+// machine has the fonts somebody installed, so fontconfig is asked, and without them the case is left out (and said so): there the page would not be a right one.
+const fc = (...args: string[]): string => { const r = runSync("fc-" + args[0], args.slice(1)); return r.status === 0 ? r.stdout : ""; };
+const SERIF_HERE = process.platform !== "linux" || (/^(Times New Roman|Liberation Serif|Tinos|Times)$/i.test(fc("match", "-f", "%{family[0]}", "Times New Roman").trim()) && fc("list", ":charset=2726", "family").trim() !== "");
+if (!SERIF_HERE) { delete CASES.signHere; console.log("  (signHere left out: this machine has not Times New Roman or a font as wide, or no font with U+2726)"); }
 // ---- a text in several pieces is judged piece by piece: the font named is the one that draws the piece which lacks its own, not a neighbour's web font
 // (the row to check by eye is one for each family, at the first text that has it: what these say is in their verdicts, below)
 CASES.firstOther = { parts: [{ t: "one ", family: "Not Here" }, { t: "two men" }], room: 200, css: "width:200px;font-family:'Not Here',Moss", byEye: [[`one ${span("font-family:Arial", "two men")}`]] };
 CASES.laterOther = { parts: [{ t: "one " }, { t: "two men", family: "Not Here" }], room: 200, css: "width:200px", byEye: [[`one ${span("font-family:'Not Here',Moss", "two men")}`]] };
+// …a family whose name only begins like the one drawn is another font (a mono cut and its sans): a text that wraps in a box of its own shows that by nothing
+// but the font. A name that adds only a weight is the same family, which a page may name by one face.
+const WRAPS = { parts: [{ t: "two men two men two men two men" }], room: 200, more: { box: { x: 300, y: 100, w: 200, h: 80 }, renderBox: { x: 301, y: 110, w: 189, h: 60 } } } satisfies Case;
+CASES.wrapCut = { ...WRAPS, family: "Moss Mono", css: "width:200px;font-family:'Moss Mono',Moss", byEye: [["two men two men two men two men"]] };
+CASES.wrapFace = { ...WRAPS, family: "Moss Medium", css: "width:200px;font-family:'Moss Medium',Moss", right: ["two men two men two men two men"] };
 // …and macOS draws SF Pro with its own cut of it, which is no fault of the page, also beside a piece in a web font; any other font in its place is.
 // (macOS only: no other machine has that cut, and there the page of the first two would be a wrong one.)
 const MAC = process.platform === "darwin", SYSTEM = "font-family:'SF Pro Text',system-ui", NOT_SYSTEM = "font-family:'SF Pro Text',serif";
@@ -297,10 +307,10 @@ const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ?
 const probe = (expected: string, at: number): Promise<Run> => runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", expected, "--url", `http://127.0.0.1:${port}/${at}`, "--out", path.dirname(expected) + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
 /** what is said of one text by itself: only its values to check by eye do not keep a page from passing, a font that is not the design's does, and the verdict
  *  names it and the font drawn in its place (the last two) */
-const ALONE: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: string, font?: string, drawn?: string]> = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["emojiPaint", "wrong", "incomplete"],
+const EACH: ReadonlyArray<readonly [name: string, kind: Shown["kind"], verdict: string, font?: string, drawn?: string]> = [["hug", "right", "pass"], ["raised", "byEye", "pass"], ["signHere", "byEye", "pass"], ["emojiAmong", "byEye", "pass"], ["emojiPaint", "wrong", "incomplete"],
   ["noFont", "byEye", "incomplete", "Not Here", "Arial"], ["noFontWraps", "right", "incomplete", "Not Here", "Arial"], ["laterMissing", "byEye", "incomplete", "Not Here", "Arial"], ["laterFailed", "wrong", "incomplete"],
-  ["firstOther", "byEye", "incomplete", "Not Here", "Moss"], ["laterOther", "byEye", "incomplete", "Not Here", "Moss"],
-  ...(MAC ? [["systemFirst", "byEye", "pass"], ["systemLater", "byEye", "pass"], ["systemFirstWrong", "byEye", "incomplete", "SF Pro Text", "Times"], ["systemLaterWrong", "wrong", "incomplete", "SF Pro Text", "Times"]] as const : [])];
+  ["firstOther", "byEye", "incomplete", "Not Here", "Moss"], ["wrapCut", "byEye", "incomplete", "Moss Mono", "Moss"], ["wrapFace", "right", "pass"], ["laterOther", "byEye", "incomplete", "Not Here", "Moss"],
+  ...(MAC ? [["systemFirst", "byEye", "pass"], ["systemLater", "byEye", "pass"], ["systemFirstWrong", "byEye", "incomplete", "SF Pro Text", "Times"], ["systemLaterWrong", "wrong", "incomplete", "SF Pro Text", "Times"]] as const : [])], ALONE = EACH.filter(([name]) => name in CASES);
 // (one text of it on the pages with a script, and these, each with its own copy of the expectation; all at once, as each starts its own browser)
 const all = readJsonOrNull(exp, isJsonObject), first = (name: string, kind: string): number => SHOWN.findIndex((s) => s.name === name && s.kind === kind), pool = limit(poolSize()), whole = pool(() => probe(exp, 0));
 const few = [...BROKEN.map((_, page) => ({ page, sign: first("signHug", "byEye") })), ...ALONE.map(([name, kind]) => ({ page: 0, sign: first(name, kind) }))].map(({ page: n, sign }, at) => {

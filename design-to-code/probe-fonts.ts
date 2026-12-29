@@ -155,8 +155,15 @@ const STAND_INS: Readonly<Record<string, readonly string[]>> = {
   arial: ["liberationsans", "arimo", "helvetica"], helvetica: ["liberationsans", "arimo", "arial", "nimbussans", "texgyreheros"],
   timesnewroman: ["liberationserif", "tinos", "times"], times: ["liberationserif", "tinos", "timesnewroman", "nimbusroman"], couriernew: ["liberationmono", "cousine", "courier"],
 };
-/** What Chromium calls a system font on its own machine, which the design has under the name it is installed by: the same font, but maybe another version */
-const SYSTEM_CUTS: Readonly<Record<string, string>> = { sfpro: "sfns", sfprotext: "sfns", sfprodisplay: "sfns", sfmono: "sfnsmono", sfprorounded: "sfnsrounded" };
+/** What Chromium calls a system font on its own machine, which the design has under the name it is installed by: the same font, but maybe another version.
+ *  (SF Pro, as installed since 2022, is one family that holds the Text and the Display cut.) */
+const SYSTEM_CUTS: Readonly<Record<string, readonly string[]>> = { sfpro: ["sfns"], sfprotext: ["sfns", "sfpro"], sfprodisplay: ["sfns", "sfpro"], sfmono: ["sfnsmono"], sfprorounded: ["sfnsrounded"] };
+/** What one name of a font may have more than another name of it: a weight and a slant (a CSS family that names one face, `Kelp Medium` or `Kelp W6`, is drawn with
+ *  the family `Kelp`: so macOS reports it), or that it is the variable one. Never a cut (Mono, Condensed, Rounded, Display, Neue): that is another font, with other letters,
+ *  and a text that wraps in a box of its own shows it by nothing else. */
+const FACE_WORDS = /^(variable|vf)?(thin|hairline|(extra|ultra|semi|demi)?light|regular|roman|book|normal|medium|demi|(semi|demi|extra|ultra)?bold|(extra|ultra)?black|heavy|w\d)?(italic|oblique)?$/;
+/** two names (plain) of one font */
+const sameFont = (a: string, b: string): boolean => { const [short, long] = a.length <= b.length ? [a, b] : [b, a]; return short !== "" && long.startsWith(short) && FACE_WORDS.test(long.slice(short.length)); };
 /** CSS's own family names: the platform picks the font, so whichever it draws is right. */
 const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/;
 /** One @font-face of the page (FontFace): its family, the characters it is for, and whether its file loaded. */
@@ -202,7 +209,7 @@ export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], dra
   const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
   const want = plain(family), css = normFamily(family) ?? "";
   if (!fonts.length || GENERIC.test(css)) return null;
-  const named = (d: PlatformFont): boolean => { const got = plain(d.familyName); return got !== "" && (got.startsWith(want) || want.startsWith(got) || (STAND_INS[want] ?? []).includes(got)); };
+  const named = (d: PlatformFont): boolean => { const got = plain(d.familyName); return sameFont(got, want) || (STAND_INS[want] ?? []).includes(got); };
   const others = fonts.filter((d) => !named(d));
   if (!others.length) return null;
   const chars = [...new Set(text)].filter((c) => c.trim() !== "").map((c) => c.codePointAt(0) ?? 0);
@@ -213,7 +220,7 @@ export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], dra
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
   if (others.length < fonts.length) return null;
   // (the system's own cut of it, also where `drawn` is all of an element's fonts and a web font draws another piece of the text)
-  const missing: FontDrawn = { family: by, why: "missing", ...(others.some((d) => plain(d.familyName) === SYSTEM_CUTS[want]) ? { fine: "system" as const } : {}) };
+  const missing: FontDrawn = { family: by, why: "missing", ...(others.some((d) => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName))) ? { fine: "system" as const } : {}) };
   if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   // no web font drew any of it: the face of this weight or style failed although another loaded
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
