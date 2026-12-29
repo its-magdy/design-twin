@@ -201,7 +201,8 @@ list of merged PRs.
 - `verify-screen` no longer reports the size, width or colour of a text that is built right. These had a row:
   - A text in several sizes whose element holds a later part's words itself (`font-size`, `line-height`, `letter-spacing`; #546).
   - A text with a see-through colour that the page draws with `opacity`, or the other way round: on the text, on a part of it
-    or on what is around it.
+    or on what is around it. An emoji is compared as Figma draws it: at full strength whatever the alpha of its colour in the
+    export, and faded only by the opacity of a layer. A page that copies that colour fades it, and has a row.
   - A text that hugs its words, where Figma's box is a pixel wider than they need (#551), and any text with a letter spacing
     of more than about a pixel, which a browser adds after the last letter too. That also moved a centred or right-aligned text (`x`).
   - A text whose colour is set with `-webkit-text-fill-color`, or as a one-colour background cut to the letters.

@@ -237,6 +237,9 @@ its alignment:
   inside it fades has a medium `opacity of 'two'` row.
 - See-through text is right however the page makes it so: in the colour, or by an `opacity` on the text, on a part of it or on what is around it, as long as
   each letter has the design's colour and is as faint as it is there with the layer's own opacity. Twice as faint, or not at all, has a `color` or an `opacity` row.
+- Figma draws an emoji at full strength whatever the alpha of its colour in the export, and a browser fades it by that. So one with a see-through colour on the page
+  has an `opacity of …` row, and one in a colour without alpha is right. An opacity on the layer, or on one around it, fades it in both and is compared. An emoji in
+  one part with letters is `unverifiable` (`opacity (emoji)`) where the page fades it with them; the letters are compared.
   Not told: what a box around the text's own element cuts off, what lies over it. A text with its own truncation in the design (an ellipsis, a number of
   lines) may be cut off anywhere. One that runs past the edge of a frame that clips its content may be cut off where that frame does it: words the
   design shows still have the row. Where the text is in that frame is not always known (a grid, a wrapping list): one larger than the frame may then be cut off anywhere.

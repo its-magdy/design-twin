@@ -9574,7 +9574,8 @@ var asSeen = (l, wantO, haveO) => {
   const t = seenAs(l);
   return coloured(l) ? asFaint(l, wantO, haveO) : near(t.want * wantO, t.have * haveO);
 };
-var seenAs = (l) => typeof l.want.color === "string" && l.have.color !== null ? { want: alphaOf2(l.want.color), have: alphaOf2(l.have.color) } : { want: 1, have: 1 };
+var seenAs = (l) => typeof l.want.color === "string" && l.have.color !== null ? { want: colourless(l.text) ? 1 : alphaOf2(l.want.color), have: alphaOf2(l.have.color) } : { want: 1, have: 1 };
+var holdsEmoji = (t) => /\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f/u.test(t) && !colourless(t);
 var unlike = (l) => typeof l.want.color === "string" && l.have.color === null;
 function readLooks(cx, spec, got, atRest) {
   if (cx.expectation.capture === true || atRest || outdated(cx, spec, got) || typeof spec.text !== "string" || spec.unseen) return null;
@@ -9659,7 +9660,7 @@ function compareLooks(cx, n, looks) {
     if (!coloured(l) || typeof want.color !== "string" || have.color === null) {
       if (looks.kind === "parts" && !evenly && !asSeen(l, want.o, have.o)) {
         const t = seenAs(l);
-        row("opacity", l, "medium", r2(t.want * want.o), r2(t.have * have.o));
+        row("opacity", l, "medium", r2(t.want * want.o), r2(t.have * have.o), colourless(l.text) && alphaOf2(want.color) !== 1 ? "Figma draws an emoji as strong whatever the alpha of its colour in the export, and a browser fades it by that: on the page, give it a colour without alpha (only an opacity of a layer fades it in Figma)" : void 0);
       }
       continue;
     }
@@ -9671,6 +9672,8 @@ function compareLooks(cx, n, looks) {
       else row("opacity", l, "medium", r2(alphaOf2(want.color) * want.o), r2(alphaOf2(have.color) * have.o));
     }
   }
+  const strong = looks.letters.filter((l) => !l.have.hidden && coloured(l) && holdsEmoji(l.text) && asSeen(l, l.want.o, l.have.o) && !near(l.want.o, seenAs(l).have * l.have.o));
+  if (strong.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "opacity (emoji)", expected: r2(strong[0]?.want.o ?? 1), why: `the emoji in ${strong.slice(0, 3).map((l) => `'${l.text.slice(0, 40)}'`).join(", ")}${strong.length > 3 ? ` and ${strong.length - 3} more` : ""} is as see-through on the page as the letters beside it, and Figma does not fade an emoji by the alpha of its colour \u2014 check by eye how faint it is (an element of its own, with a colour without alpha, draws it as Figma does)` });
   partRows(cx, n, [...found.values()], (field2) => field2 === "opacity" ? "how see-through these letters look, by their colour and by the opacity on them, on the text and in it" : n.spec.runs ? `the design's own ${field2} of this part` : `the design has one ${field2} for all of this text`);
 }
 var highIn = (n, l) => severalHigh(n) ? l.want.lineHeight : n.spec.lineHeight;

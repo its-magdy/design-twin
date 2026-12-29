@@ -1838,9 +1838,13 @@ const asFaint = (l: Letters, wantO: number, haveO: number): boolean => {
   const a = alphaOf(l.want.color), b = alphaOf(l.have.color);
   return near(wantO, haveO) ? l.want.color === l.have.color : near(a * wantO, b * haveO);
 };
-/** …and so of any letters: an emoji is as see-through as its colour too, and of what has no one colour only the opacity tells */
+/** …and so of any letters: of what has no one colour only the opacity tells */
 const asSeen = (l: Letters, wantO: number, haveO: number): boolean => { const t = seenAs(l); return coloured(l) ? asFaint(l, wantO, haveO) : near(t.want * wantO, t.have * haveO); };
-const seenAs = (l: Letters): { want: number; have: number } => (typeof l.want.color === "string" && l.have.color !== null ? { want: alphaOf(l.want.color), have: alphaOf(l.have.color) } : { want: 1, have: 1 });
+/** how see-through some letters are by their colour. Figma draws an emoji as strong whatever the alpha of its paint, and only a layer's opacity fades it
+ *  (measured in Figma 2026-12); a browser fades it by the alpha of its colour too */
+const seenAs = (l: Letters): { want: number; have: number } => (typeof l.want.color === "string" && l.have.color !== null ? { want: colourless(l.text) ? 1 : alphaOf(l.want.color), have: alphaOf(l.have.color) } : { want: 1, have: 1 });
+/** an emoji among other letters */
+const holdsEmoji = (t: string): boolean => /\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f/u.test(t) && !colourless(t);
 /** a colour the design has, on letters the page fills with a gradient or an image: a row of its own */
 const unlike = (l: Letters): boolean => typeof l.want.color === "string" && l.have.color === null;
 function readLooks(cx: CompareCtx, spec: VerifySpec, got: MeasuredStyles, atRest: boolean): Looks | null {
@@ -1910,7 +1914,7 @@ function compareLooks(cx: CompareCtx, n: NodeCtx, looks: Looks): void {
     if (typeof want.color === "string" && have.color === null) { row("color", l, "high", lookOf(want.color, want.o), "a gradient or an image"); continue; }
     if (have.hidden) continue;
     if (!coloured(l) || typeof want.color !== "string" || have.color === null) {
-      if (looks.kind === "parts" && !evenly && !asSeen(l, want.o, have.o)) { const t = seenAs(l); row("opacity", l, "medium", r2(t.want * want.o), r2(t.have * have.o)); }
+      if (looks.kind === "parts" && !evenly && !asSeen(l, want.o, have.o)) { const t = seenAs(l); row("opacity", l, "medium", r2(t.want * want.o), r2(t.have * have.o), colourless(l.text) && alphaOf(want.color) !== 1 ? "Figma draws an emoji as strong whatever the alpha of its colour in the export, and a browser fades it by that: on the page, give it a colour without alpha (only an opacity of a layer fades it in Figma)" : undefined); }
       continue;
     }
     if (!sameHue(want.color, have.color)) { const w = lookOf(want.color, want.o), h = lookOf(have.color, have.o); row("color", l, oneStepColour(w, h) ? "low" : "high", w, h); }
@@ -1919,6 +1923,9 @@ function compareLooks(cx: CompareCtx, n: NodeCtx, looks: Looks): void {
       else row("opacity", l, "medium", r2(alphaOf(want.color) * want.o), r2(alphaOf(have.color) * have.o));
     }
   }
+  // (an emoji in one part with letters, which are as faint as designed: Figma fades those by their colour and not the emoji)
+  const strong = looks.letters.filter((l) => !l.have.hidden && coloured(l) && holdsEmoji(l.text) && asSeen(l, l.want.o, l.have.o) && !near(l.want.o, seenAs(l).have * l.have.o));
+  if (strong.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "opacity (emoji)", expected: r2(strong[0]?.want.o ?? 1), why: `the emoji in ${strong.slice(0, 3).map((l) => `'${l.text.slice(0, 40)}'`).join(", ")}${strong.length > 3 ? ` and ${strong.length - 3} more` : ""} is as see-through on the page as the letters beside it, and Figma does not fade an emoji by the alpha of its colour \u2014 check by eye how faint it is (an element of its own, with a colour without alpha, draws it as Figma does)` });
   partRows(cx, n, [...found.values()], (field) => (field === "opacity" ? "how see-through these letters look, by their colour and by the opacity on them, on the text and in it" : n.spec.runs ? `the design's own ${field} of this part` : `the design has one ${field} for all of this text`));
 }
 /** A row of the page: its letters, how far down their middle is, and from where to where its line is: drawn, and with the design's own line heights */
