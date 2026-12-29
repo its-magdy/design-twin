@@ -178,10 +178,17 @@ async function screenResult(r: Run, title: string, fileBase: string, nodes: IrNo
   // The variable dump runs first: a lookup that first fails there warns into the run, and the manifest is a
   // snapshot of the run's warnings — taken before the dump, it would miss them.
   const variables = await dumpVariables();
+  const page = origin && origin.page;
+  // What the screen sits on: its page's canvas and prototype backgrounds, by pageBackground's rule (#391). A page walk
+  // files them in the index (`pageSettings`); a screen pulled alone had them nowhere. Before the manifest, for the warning.
+  let pageBg: Pick<PageSettings, "background" | "prototypeBackground"> | undefined;
+  if (page) {
+    try { pageBg = await pageBackground(page); } catch (e) { r.warn("page background unavailable for page '" + readOr(() => page.name, "(unnamed)") + "': " + errMsg(e)); }
+  }
   checkCancelled(); // the last point before the doc is delivered
   const screen: ScreenResult["screen"] = { exportedAt: exportedAt(), screen: title, nodes, manifest: manifestOf(r) };
-  const page = origin && origin.page;
   if (page) { screen.page = page.name; screen.pageId = page.id; }
+  if (pageBg) screen.pageSettings = pageBg;
   if (origin && origin.nodeId) screen.nodeId = origin.nodeId;
   // From the page the screen is ON, which a read by id never makes current (collectNodeTree).
   const measurements = collectMeasurements(r, page ? [page] : undefined);
@@ -563,7 +570,10 @@ function isDefaultBg(paints: ReadonlyArray<Paint>): boolean {
   const only = shown[0];
   return shown.length === 1 && only !== undefined && only.type === "SOLID" && !(only.boundVariables && only.boundVariables.color) && DEFAULT_PAGE_BG.indexOf(solidHex(only)) !== -1;
 }
-// A prototype background nobody set is black at exactly 0%.
+// A prototype background nobody set is black at exactly 0% (read live in new files, #369). That is the only one left
+// out: the canvas's light defaults are no default here, so white or light grey was set by somebody (#391). A file from
+// an older Figma may report another value for a page nobody touched; nothing in the paint tells that page from one that
+// was set, so it is listed, as #1e1e1e is for the canvas.
 function isUnsetPrototypeBg(paints: ReadonlyArray<Paint>): boolean {
   const only = paints[0];
   return paints.length === 1 && only !== undefined && only.type === "SOLID" && only.opacity === 0 && !(only.boundVariables && only.boundVariables.color) && only.color.r === 0 && only.color.g === 0 && only.color.b === 0;
@@ -576,7 +586,7 @@ async function pageBackground(page: PageNode): Promise<Pick<PageSettings, "backg
   const bg = await simplifyFills(backgrounds);
   if (bg && !isDefaultBg(backgrounds)) out.background = bg;
   const proto = await simplifyFills(prototypeBackgrounds);
-  if (proto && !isDefaultBg(prototypeBackgrounds) && !isUnsetPrototypeBg(prototypeBackgrounds)) out.prototypeBackground = proto;
+  if (proto && !isUnsetPrototypeBg(prototypeBackgrounds)) out.prototypeBackground = proto;
   return nonEmpty(out);
 }
 

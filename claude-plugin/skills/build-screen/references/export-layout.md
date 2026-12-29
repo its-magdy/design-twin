@@ -191,11 +191,14 @@ layer list).
   expect is missing from the root, look for its page's own index before re-pulling. The root's
   `flows` (prototype flow starts) are that walk's pages' only; each page index keeps its own page's in `flows`, which
   flow-map merges — it names a page whose flows an older export lost and leaves its screens out of `unreached`.
-- **Canvas backgrounds and redlines beside the rows.** The root's `pageSettings` (a page's canvas `background` and
-  `prototypeBackground`, each only when it is bound to a variable or
-  is not a light or unset default; a page without an entry has those defaults.
+- **Canvas backgrounds and redlines beside the rows.** The root's `pageSettings` (a page's canvas `background`, only
+  when it is bound to a variable or is not one of Figma's light defaults, and its `prototypeBackground`, whenever one is
+  set: white and light grey too, since an unset one is black at 0% opacity. A page that a walk read and that has no entry
+  has a light default canvas and no prototype background; a page no walk read (its page index has no `walk`) says
+  nothing here, so read `pageSettings` in its screens' own files.
   `#1e1e1e` can be a choice or the untouched canvas of a file made in Figma's dark theme: Figma reports both alike, so do
-  not take that colour alone for the designer's) and `measurements` (with `--measurements`) hold every pulled page's entries, each
+  not take that colour alone for the designer's. In the same way, a prototype background that every page of an older
+  file carries may be that file's untouched one: nothing in the export tells it from one that was set) and `measurements` (with `--measurements`) hold every pulled page's entries, each
   with its `pageId` and its own `exportedAt`. Pulling a page again replaces its entries: a pull without `--measurements`
   leaves it none. Each page index has its own page's; there, no `measurements` list means they were not read, an empty one
   that there are none. Its `walk` says when that was. The root's `pagesRead` names the pages of the last walk alone.
@@ -242,7 +245,10 @@ open `design/export/<file>` verbatim, whichever layout you're looking at. Either
 
 - `design/export/pages/<Page>/<Screen>__<id>.json` — a single screen exported on its own, from
   `--node <id>` or a selection. Root keys are `exportedAt`, `screen` (the human label), `page`,
-  `pageId`, `nodeId`, `nodes[]` (the trees, same shape as a layer file's `tree`) and `manifest`.
+  `pageId`, `nodeId`, `nodes[]` (the trees, same shape as a layer file's `tree`) and `manifest`; `pageSettings`
+  (`{background?, prototypeBackground?}`: what the screen's page shows behind it, by the rule of the index's
+  `pageSettings`) is there only when one of the two is not a default. An export from before this was recorded has
+  none either, so there its absence says nothing.
   It writes three siblings and one shared file:
   - `…__<id>.vars.json` — this pull's variable slice, verbatim: every variable defined in the file plus the
     library variables THIS screen or those variables reference, directly or through an alias (more than its nodes bind; their own `tokens` say what is bound); each row

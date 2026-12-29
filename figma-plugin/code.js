@@ -7858,13 +7858,22 @@
   }
   async function screenResult(r, title, fileBase, nodes, origin) {
     const variables = await dumpVariables();
+    const page = origin && origin.page;
+    let pageBg;
+    if (page) {
+      try {
+        pageBg = await pageBackground(page);
+      } catch (e) {
+        r.warn("page background unavailable for page '" + readOr(() => page.name, "(unnamed)") + "': " + errMsg(e));
+      }
+    }
     checkCancelled();
     const screen = { exportedAt: exportedAt(), screen: title, nodes, manifest: manifestOf(r) };
-    const page = origin && origin.page;
     if (page) {
       screen.page = page.name;
       screen.pageId = page.id;
     }
+    if (pageBg) screen.pageSettings = pageBg;
     if (origin && origin.nodeId) screen.nodeId = origin.nodeId;
     const measurements = collectMeasurements(r, page ? [page] : void 0);
     if (measurements) screen.measurements = measurements;
@@ -8156,7 +8165,7 @@
     const bg = await simplifyFills(backgrounds);
     if (bg && !isDefaultBg(backgrounds)) out.background = bg;
     const proto = await simplifyFills(prototypeBackgrounds);
-    if (proto && !isDefaultBg(prototypeBackgrounds) && !isUnsetPrototypeBg(prototypeBackgrounds)) out.prototypeBackground = proto;
+    if (proto && !isUnsetPrototypeBg(prototypeBackgrounds)) out.prototypeBackground = proto;
     return nonEmpty(out);
   }
   function countNodes(tree) {

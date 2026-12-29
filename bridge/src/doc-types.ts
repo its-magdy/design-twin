@@ -776,6 +776,9 @@ export interface ScreenExport {
   page?: string;
   pageId?: string;
   nodeId?: string;
+  /** the backgrounds of the page the screen is on, by PageSettings' rule: absent when both are a default, or in an
+   *  export from before a single-screen pull recorded them (then unknown, not default) */
+  pageSettings?: Pick<PageSettings, "background" | "prototypeBackground">;
   measurements?: Measurement[];
   /** which Figma file the pull talked to (write-out.ts) */
   sourceFile?: string;
@@ -866,8 +869,10 @@ export interface PageDirEntry { page: string; pageId?: string; dir: string; inde
  *  `walk`: when, and from which file, the walk that wrote those lists read the page; a single-screen pull leaves it. */
 export interface PageIndex { page: string; pageId?: string; walk?: PageEntryStamp; flows?: PrototypeFlow[]; pageSettings?: PageSettings[]; measurements?: Measurement[]; layers: IndexRow[] }
 export interface PrototypeFlow { page: string; pageId: string; nodeId: string; name: string }
-/** A page's backgrounds, each only when bound to a variable or not a light or unset default. A `background` of #1e1e1e may still be one nobody
- *  set: a file made in Figma's dark theme starts on it, and Figma reports both alike. */
+/** A page's backgrounds. `background` (the canvas): only when bound to a variable or not a light default; #1e1e1e may still
+ *  be one nobody set: a file made in Figma's dark theme starts on it, and Figma reports both alike. `prototypeBackground`:
+ *  every one but the unset paint (black at 0%), so white or light grey too (#391); in a file whose untouched pages
+ *  report another value, that value is listed for each of them and cannot be told from one that was set. */
 export interface PageSettings extends PageEntryStamp { page: string; pageId: string; background?: Paint[]; prototypeBackground?: Paint[] }
 /** One page a walk read. `measurements`: its redlines were read too (asked for, and Figma gave them). */
 export interface PageRead { page: string; pageId: string; measurements?: true }

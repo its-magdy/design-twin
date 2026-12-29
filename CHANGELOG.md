@@ -666,6 +666,12 @@ list of merged PRs.
     pulled again or the older file is deleted too. A screen whose only export was deleted still leaves the index.
   - A plan that names its screen by `nodeId` alone is now told which file is missing or cannot be read, and to pull the
     screen again. Before, `verify-build` said only that it could not find the plan's export.
+- A prototype background set to white or light grey is now listed in `pageSettings` (#391). It was left out with the
+  canvas's light defaults, but an unset prototype background is black at 0% opacity, so these were set by somebody. Only
+  the unset one is left out now. A screen pulled on its own (`--node`, a selection) now records its page's canvas and
+  prototype background too, as `pageSettings` in its own file, when one of them is not a default; before, only a
+  whole-page pull kept them. **Update the Figma plugin.** If every page of an older file reports the same prototype
+  background that nobody set, each is listed: nothing Figma returns tells it from one that was set.
 - A layer pulled on its own now records what holds it in the file (#331): `parent` on the export's root, with the
   holder's id, type and name. `design-diff` uses it:
   - A move on the page, in a section or of a variant in its component set is no change, also for a rotated layer, and

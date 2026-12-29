@@ -310,6 +310,7 @@ function header(src: OutlineSource, level: OutlineLevel, opts: OutlineOptions, c
   if (src.variableCount) extras.push(`${src.variableCount} variables (token names are on the nodes; values are in the JSON)`);
   if (src.assetCount) extras.push(`${src.assetCount} assets (no bytes here; writeToDisk:true or a CLI pull writes them)`);
   if (s.measurements && s.measurements.length) extras.push(`${s.measurements.length} measurements`);
+  if (s.pageSettings) extras.push("its page's backgrounds (pageSettings: " + (["background", "prototypeBackground"] as const).filter((k) => s.pageSettings?.[k]).join(", ") + ")");
   if (extras.length) out.push("Also in the export: " + extras.join("; ") + ".");
   return out;
 }

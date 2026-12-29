@@ -588,6 +588,11 @@ A layer pulled on its own (`--node`, a selection) records what holds it in the f
 boolean operation), `auto: true` (the holder's auto layout places it) and `faded: true` (a layer above it
 is at 0% opacity). `design-diff` reads it to tell a move on the canvas from a move inside a frame that was
 not pulled. A whole-page export's layers carry none: the page holds them.
+It also records its page's backgrounds as `pageSettings` (`{background?, prototypeBackground?}`) when one of them
+is not a default: the canvas colour unless it is one of Figma's light defaults, and the prototype background
+whenever one is set, white or light grey included (an unset one is black at 0% opacity). A whole-page pull
+files the same per page in `pages/index.json`. A dark canvas of `#1e1e1e` may be the untouched one of a file
+made in Figma's dark theme; Figma reports both alike.
 A file a hidden node reuses from another screen is listed in this screen's `.assets.json` with
 `reusedFrom`.
 `duplicates` is found by a tolerant compare (def ids and numbers within ±0.01 ignored — except an
