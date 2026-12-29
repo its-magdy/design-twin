@@ -373,6 +373,16 @@ console.log("\nscreen diff: a layer pulled on its own says what holds it (#331):
     check(`${label}: nothing is listed (${JSON.stringify([d.summary, d.changed.map((c) => c.fields.map((f) => f.field)), d.document.map((f) => f.field), d.warnings])})`,
       d.summary.changed === 0 && d.changed.length === 0 && d.document.length === 0 && d.summary.formatOnly === 0 && d.warnings.length === 0);
   }
+  // What the walk's file does not carry and the pull's does: said, not passed over.
+  const white0: object = { prototypeBackground: [{ type: "solid", color: "#ffffff" }] };
+  for (const [side, a, b] of [["OLD", layerFile, { ...single, pageSettings: white0 }], ["NEW", { ...single, pageSettings: white0 }, layerFile]] as const) {
+    const d = diffScreens(a, b);
+    check(`a page walk's file (${side}) against a pull that records its page's backgrounds: no change, and a warning says they were not compared (${JSON.stringify(d.warnings)})`,
+      d.document.length === 0 && d.summary.changed === 0 && d.warnings.length === 1 && new RegExp(`^the ${side} export is a page walk's file of the layer`).test(d.warnings[0] ?? "") && /#ffffff/.test(d.warnings[0] ?? "") && /pages\/index\.json/.test(d.warnings[0] ?? ""));
+  }
+  const intoFrame = diffScreens(layerFile, at(10, frame));
+  check(`a page walk's layer later pulled inside a frame: the holder before is the page's canvas, not "unknown" (${JSON.stringify(intoFrame.changed[0]?.fields)})`,
+    intoFrame.changed[0]?.fields.find((f) => f.field === "parent")?.before === "the page's canvas (a page walk's layer)" && intoFrame.changed[0]?.fields.find((f) => f.field === "parent")?.after === "FRAME Shell (6:1)");
   check("…a layer above it at 0% in the pull of it alone is still said", said(diffScreens(layerFile, at(10, { ...page, faded: true }))) === "1:1:parent.faded|0|0");
   check("…and a text changed between the two is still listed", diffScreens(layerFile, screen([{ type: "TEXT", id: "2:1", name: "T", text: "Bye", x: 10, y: 5, box: box(20, 10, 1020, 5) }], { x: 10, box: box(400, 300, 1010, 0), parent: page })).changed.map((c) => c.id).join() === "2:1");
   // The page's backgrounds, which a screen's own file records from this version on.
@@ -421,6 +431,23 @@ console.log("\nscreen diff: an icon frame that is one file on one side and its l
   const avatar = diffScreens(screen([walked({ fills: img })]), screen([{ type: "FRAME", id: "2:1", name: "icon/bell", box: box(24, 24), fills: img, assetSkipped: true }]));
   check(`an icon frame that has an image fill on both sides, against a --no-assets pull: its layers are not listed as removed (${avatar.removed.map((n) => n.id).join()})`,
     avatar.removed.length === 0 && /cannot be told/.test(avatar.changed[0]?.fields.find((f) => f.field === "layers")?.after ?? ""));
+  check("…and its line says what the leaf may be, and to pull without --no-assets", /^one leaf with an image fill and no file \(--no-assets\)/.test(avatar.changed[0]?.fields.find((f) => f.field === "layers")?.after ?? "") && /pull both sides without `--no-assets`/.test(avatar.changed[0]?.fields.find((f) => f.field === "layers")?.after ?? ""));
+  // The same two shapes with nothing between them that turns a frame into one graphic (it shows on both sides, its name
+  // and size are the same, it held no text): the leaf is a frame with no layers left, and each is a removal.
+  const cover = (more: Partial<NodeInput> = {}): NodeInput => ({ type: "FRAME", id: "2:1", name: "Cover", box: box(120, 80), fills: img, ...more });
+  const emptied = diffScreens(screen([cover({ children: [glyph("3:1"), glyph("3:2")] })]), screen([cover({ assetSkipped: true })]));
+  check(`a frame with an image fill on both sides, really emptied, against a --no-assets pull: each layer is a removal (${JSON.stringify([emptied.removed.map((n) => n.id), emptied.changed.map((c) => c.fields.map((f) => f.field))])})`,
+    emptied.removed.map((n) => n.id).join() === "3:1,3:2" && !emptied.changed.some((c) => c.fields.some((f) => f.field === "layers")));
+  check(`…and a warning says on what that rests, and how to confirm it (${JSON.stringify(emptied.warnings)})`, emptied.warnings.filter((w) => /Cover \(2:1\)/.test(w) && /--no-assets/.test(w) && /PNG/.test(w)).length === 1);
+  check("…the other way round each is an addition", diffScreens(screen([cover({ assetSkipped: true })]), screen([cover({ children: [glyph("3:1"), glyph("3:2")] })])).added.map((n) => n.id).join() === "3:1,3:2");
+  for (const [why, before, after] of [["renamed", {}, { name: "icon/cover" }], ["resized", {}, { box: box(24, 24) }], ["no longer at 0%", { opacity: 0 }, {}], ["under a layer no longer at 0%", {}, {}]] as const) {
+    const up = why.startsWith("under") ? [{ opacity: 0 }, {}] : [{}, {}];
+    const d = diffScreens(screen([cover({ ...before, children: [glyph("3:1"), glyph("3:2")] })], up[0]), screen([cover({ ...after, assetSkipped: true })], up[1]));
+    const line = d.changed.find((c) => c.id === "2:1")?.fields.find((f) => f.field === "layers")?.after ?? "";
+    check(`…but ${why} as well, it may be one graphic now: nothing is listed as removed, and the line says what to pull (${d.removed.map((n) => n.id).join()})`, d.removed.length === 0 && /cannot be told from these two exports/.test(line) && /without `--no-assets`/.test(line));
+  }
+  const coverText = diffScreens(screen([cover({ children: [glyph("3:1"), { type: "TEXT", id: "3:9", name: "Badge", text: "3", box: box(8, 8) }] })]), screen([cover({ assetSkipped: true })]));
+  check(`…and when it held a text: the text is the removal, the other layers cannot be told (${coverText.removed.map((n) => n.id).join()})`, coverText.removed.map((n) => n.id).join() === "3:9" && /cannot be told/.test(coverText.changed[0]?.fields.find((f) => f.field === "layers")?.after ?? ""));
   check("…nor against its SVG", diffScreens(screen([walked({ fills: img })]), screen([{ ...oneFile, fills: img }])).removed.length === 0);
   check("…but against a PNG of it, which only a frame with no layers gets, each is a removal", diffScreens(screen([walked({ fills: img })]), screen([{ ...picture }])).removed.length === 2);
   // A text is never drawn into an icon's file, so one that is gone is known to be gone.

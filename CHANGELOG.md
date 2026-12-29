@@ -673,6 +673,10 @@ list of merged PRs.
     `audit`, `cross-check`, `verify-screen --expect`, `design-diff`) now warns that a newer export of the screen
     is indexed and missing; it used to read the file without a word. A missing row that has no date itself still
     goes with its file: which export is the older cannot be told, and the pull says so on an `UNDATED:` line when another export of the screen is on disk.
+    A `--node` pull of another screen says it too, once, and takes the row out of its page's index as a `--page` pull does.
+  - A pull that stopped before it wrote the indexes leaves a file that is the screen's current export. Beside the row
+    of a missing export dated earlier, a `--node` pull now takes that row out without a line, as a `--page` pull does;
+    it used to keep the row, and `verify-build` and `resolve-screen` then named the missing file.
   - A plan that names its screen by `nodeId` alone is now told which file is missing or cannot be read, and to pull the
     screen again. Before, `verify-build` said only that it could not find the plan's export.
 - A prototype background set to white or light grey is now listed in `pageSettings` (#391). It was left out with the
@@ -692,7 +696,9 @@ list of merged PRs.
     the layer's place in that frame's order (`parent.index`): a reorder there is a change, a move its neighbours
     caused is not.
   - A whole-page export's file of a layer and a later pull of that layer alone compare clean when nothing changed:
-    the two files have different envelopes, and only what both record is compared.
+    the two files have different envelopes, and only what both record is compared. A warning says so when the pull
+    records its page's backgrounds: the whole-page export keeps those in `pages/index.json`, so they are not compared.
+    A layer that the later pull found inside a frame is listed with the page's canvas as its earlier `parent`.
   - `pageSettings` showing up in a screen's export for the first time is not listed as a change when the other export
     is from before it was recorded. A warning says that it cannot be told there.
   - An export from before this has no `parent`. It is still read and compared, and the warning about the moved layer now
@@ -704,8 +710,11 @@ list of merged PRs.
   its file. Whether one of them was really deleted cannot be told from the two exports, and the line says so.
   A text is the exception: an icon with a text in it is never one file, so a text that is gone from such a frame is
   listed as removed, and one that is new as added. An auto layout on such a frame is named with the note that the
-  one-file side does not record it. An icon frame with an image fill compares the same way against a `--no-assets`
-  pull when both exports have the fill.
+  one-file side does not record it. A frame with an image fill on both sides, against a `--no-assets` pull that has
+  it as one leaf, is decided by what the two exports show. When it changed name or size, came back from 0% opacity or
+  held a text, it may be one graphic now: its layers are not listed as removed, and its line says to pull both sides
+  without `--no-assets` to tell. With none of those it is read as a frame with no layers left: each is listed as
+  removed, and a warning says on what that rests and how to confirm it.
 - `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - `variables.json` has one `hygiene` line for how many of its variables come from a published library, with the count of

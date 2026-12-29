@@ -63,17 +63,19 @@ function fieldDiffs(key: string, before: unknown, after: unknown, category: Diff
 // pulled on its own, laid over its parent: its x/y is its place there, not on the canvas. A layer in a SECTION lies on the
 // canvas as a root does (a section is only ever on the canvas), so it is its own such root: where it is parked there is no change.
 // `held`: for a root, where it lies (rootHeld); null for every other layer.
-interface IndexEntry { node: IrNode; parent: IrNode | null; parentId: string | null; path: string; childIds: string[]; canvas: IrNode | null; held: Held | null }
+// `faded`: the layer, or one above it (in the export, or above the pulled root), is at 0% opacity: nothing in it shows.
+interface IndexEntry { node: IrNode; parent: IrNode | null; parentId: string | null; path: string; childIds: string[]; canvas: IrNode | null; held: Held | null; faded: boolean }
 function index(doc: ScreenDoc): Map<string, IndexEntry> {
   const out = new Map<string, IndexEntry>();
-  const walk = (node: IrNode, parent: IrNode | null, trail: string[], canvas: IrNode | null, held: Held | null): void => {
+  const walk = (node: IrNode, parent: IrNode | null, trail: string[], canvas: IrNode | null, held: Held | null, under: boolean): void => {
     if (!node || typeof node !== "object" || node.id === undefined) return;
     const here = [...trail, node.name || node.type || node.id];
     const kids = Array.isArray(node.children) ? node.children : [];
-    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas, held });
-    for (const k of kids) walk(k, node, here, node.type === "GROUP" ? canvas : node.type === "SECTION" && k && !k.absolute ? k : null, null);
+    const faded = under || node.opacity === 0;
+    out.set(String(node.id), { node, parent, parentId: parent ? String(parent.id) : null, path: here.join(" > "), childIds: kids.map((k) => String(k && k.id)), canvas, held, faded });
+    for (const k of kids) walk(k, node, here, node.type === "GROUP" ? canvas : node.type === "SECTION" && k && !k.absolute ? k : null, null, faded);
   };
-  for (const r of screenRoots(doc)) walk(r, null, [], r.absolute ? null : r, rootHeld(doc, r));
+  for (const r of screenRoots(doc)) { const held = rootHeld(doc, r); walk(r, null, [], r.absolute ? null : r, held, held.faded); }
   return out;
 }
 
@@ -92,7 +94,7 @@ function rootHeld(doc: ScreenDoc, root: IrNode): Held {
   const holder = p.space ?? p;
   return { kind: CANVAS_HOLDERS.has(holder.type) ? "canvas" : p.auto ? "auto" : "placed", in: { id: holder.id, type: holder.type, name: holder.name }, faded: p.faded === true, ...(p.auto && typeof p.index === "number" ? { index: p.index } : {}) };
 }
-const holderName = (h: Held): string => h.in ? `${h.in.type} ${h.in.name} (${h.in.id})` : "unknown";
+const holderName = (h: Held): string => h.in ? `${h.in.type} ${h.in.name} (${h.in.id})` : h.walk ? "the page's canvas (a page walk's layer)" : "unknown";
 
 const ROOT_IGNORED = new Set(["tree", "nodes", "exportedAt", "manifest", "snapshot", "assets", "screen", "file", "reference"]);
 const nameOf = (idx: Map<string, IndexEntry>, id: string): string => { const e = idx.get(id); return e ? e.node.name || e.node.type || id : id; };
@@ -168,13 +170,23 @@ const bareTransform = (n: IrNode): IrNode => { const { sourceTransform, ...rest 
 // file there), with no width or height, renamed so that it no longer reads as an icon, grown past icon size, or holding a text.
 // Its layers then appear or vanish from the tree without one of them having been added or deleted.
 // Not a picture: a layer with an image fill is one file only when it holds no layers at all, so whatever it held is really gone.
-// Its file says which it is (an icon's is an SVG). A `--no-assets` leaf has no file: there it is taken for an icon when the
-// walked side has the image fill as well (an icon frame over a picture, as an avatar is: nothing says its layers went), and
-// for a picture when the fill is new.
+// Its file says which it is (an icon's is an SVG). A `--no-assets` leaf has no file. Where the fill is new it is taken for a
+// picture. Where the walked side has the fill as well (an icon frame over a picture, as an avatar is), the two exports decide
+// (`fileless`): it may be an icon when they show one of the things that make a frame one graphic on one side only (iconTurn),
+// and nothing then says its layers went; with none of them it is the frame it was, with no layers left.
 const hasImageFill = (n: IrNode): boolean => (n.fills ?? []).some((f) => f.type === "image");
-const isPicture = (n: IrNode, walked: IrNode): boolean => hasImageFill(n) && !(typeof n.asset === "string" && /\.svg$/i.test(n.asset)) && !(n.asset === undefined && n.assetSkipped !== undefined && hasImageFill(walked));
-const isLeafGraphic = (n: IrNode, walked: IrNode): boolean => !n.children?.length && (n.asset !== undefined || n.geometry !== undefined || n.assetSkipped !== undefined) && !isPicture(n, walked);
-const flattenedBeside = (leaf: IndexEntry, walked: IndexEntry): boolean => isLeafGraphic(leaf.node, walked.node) && walked.childIds.length > 0;
+const holdsText = (n: IrNode): boolean => n.type === "TEXT" || (n.children ?? []).some(holdsText);
+// What the plugin's rule turns on (figma-plugin assets.ts `iconLike`, `fadedOut`), as far as an export records it: the
+// name, the size, a text inside, and a 0% opacity on the walked side that the leaf's side does not have. (Figma's own
+// `isAsset` is not recorded: a frame it newly takes for an asset, with nothing else changed, reads as emptied.)
+const iconTurn = (leaf: IndexEntry, walked: IndexEntry): boolean => leaf.node.name !== walked.node.name || leaf.node.box?.w !== walked.node.box?.w || leaf.node.box?.h !== walked.node.box?.h
+  || (walked.faded && !leaf.faded) || holdsText(walked.node);
+// A `--no-assets` leaf with an image fill beside its walked frame with the same fill: "icon?" (cannot be told), "emptied", or null (not that case).
+const fileless = (leaf: IndexEntry, walked: IndexEntry): "icon?" | "emptied" | null =>
+  leaf.node.asset === undefined && leaf.node.assetSkipped !== undefined && !leaf.node.children?.length && walked.childIds.length > 0 && hasImageFill(leaf.node) && hasImageFill(walked.node) ? (iconTurn(leaf, walked) ? "icon?" : "emptied") : null;
+const isPicture = (leaf: IndexEntry, walked: IndexEntry): boolean => hasImageFill(leaf.node) && !(typeof leaf.node.asset === "string" && /\.svg$/i.test(leaf.node.asset)) && fileless(leaf, walked) !== "icon?";
+const isLeafGraphic = (leaf: IndexEntry, walked: IndexEntry): boolean => { const n = leaf.node; return !n.children?.length && (n.asset !== undefined || n.geometry !== undefined || n.assetSkipped !== undefined) && !isPicture(leaf, walked); };
+const flattenedBeside = (leaf: IndexEntry, walked: IndexEntry): boolean => isLeafGraphic(leaf, walked) && walked.childIds.length > 0;
 // A layout a designer set (auto layout, a grid), as against the bare record every frame has.
 const ownLayout = (n: IrNode): boolean => !!n.layout && !(n.layout.mode === "absolute" && Object.keys(n.layout).every((k) => ABSOLUTE_ONLY.has(k)));
 const flatFlip = (a: IndexEntry, b: IndexEntry): "now" | "before" | null => flattenedBeside(b, a) ? "now" : flattenedBeside(a, b) ? "before" : null;
@@ -239,6 +251,8 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
   // `iconLike`), so a text on the walked side is in no file on the other, and is added or removed there as surely as elsewhere.
   const flat = new Map<string, { now: boolean; layers: number }>();
   for (const [id, b] of B) { const a = A.get(id), f = a ? flatFlip(a, b) : null; if (f) flat.set(id, { now: f === "now", layers: 0 }); }
+  // Frames read as emptied (or as newly filled) with no file to say so: their layers are listed, and a warning says on what that rests.
+  const emptied = [...B].flatMap(([id, b]) => { const a = A.get(id); return a && (fileless(b, a) === "emptied" || fileless(a, b) === "emptied") ? [{ id, name: b.node.name }] : []; });
   const underFlat = (idx: Map<string, IndexEntry>, e: IndexEntry): { layers: number } | null => {
     for (let p: string | null | undefined = e.parentId; p !== null && p !== undefined; p = idx.get(p)?.parentId) { const f = flat.get(p); if (f) return f; }
     return null;
@@ -260,9 +274,14 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
     if (typeof b.node.fallback === "string" && b.node.fallback === a.node.fallback && redrawn.has(b.node.fallback)) fields.push({ field: "fallback bytes", category: "asset", before: "the previous render", after: `re-drawn — ${b.node.fallback} has different contents under the same node id` });
     const fl = flat.get(id);
     if (fl?.layers) {
-      const inTree = `${fl.layers} layer(s) listed in the tree`, oneFile = "one graphic: its layers are drawn into its file, and the tree lists none";
+      // With a file, or with no image fill, the leaf is one graphic. A `--no-assets` leaf with an image fill may be a picture too.
+      const noFile = (fl.now ? fileless(b, a) : fileless(a, b)) === "icon?";
+      const inTree = `${fl.layers} layer(s) listed in the tree`, oneFile = noFile
+        ? "one leaf with an image fill and no file (--no-assets): an icon drawn as one graphic, its layers in it, or a picture, which a frame is only once it holds no layers"
+        : "one graphic: its layers are drawn into its file, and the tree lists none";
       fields.push({ field: "layers", category: "asset", before: fl.now ? inTree : oneFile,
-        after: (fl.now ? oneFile : inTree) + ` — none of them is listed as ${fl.now ? "removed" : "added"}. Whether one was really ${fl.now ? "deleted" : "added"} cannot be told from these two exports` });
+        after: (fl.now ? oneFile : inTree) + ` — none of them is listed as ${fl.now ? "removed" : "added"}. Whether one was really ${fl.now ? "deleted" : "added"} cannot be told from these two exports` +
+          (noFile ? ": pull both sides without `--no-assets` and compare again (an SVG of the frame has its layers drawn in; a PNG means it holds none)" : "") });
     }
     // What holds a pulled root changed: it was taken out of a layer, put into one, or the layers above it went to 0% (or back).
     if (a.held && b.held && a.held.kind !== "unknown" && b.held.kind !== "unknown") {
@@ -296,7 +315,14 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
   // holds its layers either: both came with one plugin): absence says nothing there, so it is no change, and said.
   const predates = (doc: ScreenDoc): boolean => !("tree" in doc) && bag(doc).pageSettings === undefined && screenRoots(doc).every((r) => r.parent === undefined);
   for (const key of new Set([...Object.keys(oldDoc), ...Object.keys(newDoc)])) {
-    if (ROOT_IGNORED.has(key) || (mixed && (bag(oldDoc)[key] === undefined || bag(newDoc)[key] === undefined))) continue;
+    if (ROOT_IGNORED.has(key)) continue;
+    if (mixed && (bag(oldDoc)[key] === undefined || bag(newDoc)[key] === undefined)) {
+      // …but for the page's backgrounds, which the pull's file says and the walk's does not: not compared, and said.
+      const walkIsOld = "tree" in oldDoc, said = bag(walkIsOld ? newDoc : oldDoc).pageSettings;
+      if (key === "pageSettings" && said !== undefined) warnings.push(`the ${walkIsOld ? "OLD" : "NEW"} export is a page walk's file of the layer, which does not carry its page's canvas and prototype backgrounds (a walk records them in its export's \`pages/index.json\`), ` +
+        `so the other's — ${brief(said)} — are not compared here: whether they changed cannot be told from these two files. Compare them with \`pageSettings\` in that index.`);
+      continue;
+    }
     if (key === "pageSettings" && (predates(oldDoc) || predates(newDoc)) && !same(bag(oldDoc)[key], bag(newDoc)[key])) {
       warnings.push(`the ${predates(oldDoc) ? "OLD" : "NEW"} export does not record its page's canvas and prototype backgrounds (an export made before a screen's own file carried \`pageSettings\`), so the other's — ${brief(bag(oldDoc)[key] ?? bag(newDoc)[key])} — are not listed as a change: whether they changed cannot be told from these two exports.`);
       continue;
@@ -322,6 +348,8 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
     warnings.push(`the pulled layer ${namedLayers([{ id, name: b.node.name }])} itself moved: x/y ${a.node.x}, ${a.node.y} → ${b.node.x}, ${b.node.y}. That is a change only if it sits inside another frame; on the canvas or in a section it is not. ` +
       `Which it is cannot be told here: ${blind.length === 2 ? "neither export says" : `the ${blind[0]} export does not say`} what holds the layer (an export made before that was recorded). Pulls made from now on record it.`);
   }
+  if (emptied.length) warnings.push(`the layers of ${emptied.length} frame(s) with an image fill are listed as removed (or added) though one side, pulled with --no-assets, has no file of the frame to say so: ${namedLayers(emptied)}. ` +
+    "Nothing in the two exports says the frame became one graphic (it shows on both sides, with the same name and size, and held no text), so it is read as a frame that holds no layers there. To confirm, pull without --no-assets: a PNG of the frame means it holds none, an SVG has them drawn in.");
   if (noAssets.length) warnings.push(`one side was pulled with --no-assets, so ${noAssets.length} graphic(s) have a file on the other side only and a redrawn one is not listed: ${namedLayers(noAssets)}. Pull without --no-assets to compare them.`);
   if (formatOnly) warnings.push(`${formatOnly} node(s) differ only by the exporter's format (an export from an older plugin: grid-child fields off a grid, layout on text/shapes/leaves or asset leaves, or no record of what holds the pulled layer) — not listed. The export's content hash changed, so verification reopens once: re-run verify-screen --expect and --compare.`);
   return { kind: "screen", summary: { added: added.length, removed: removed.length, changed: changed.length + (document.length ? 1 : 0), reordered: reordered.length, positionOnly, formatOnly }, warnings, added, removed, reordered, changed, document };
