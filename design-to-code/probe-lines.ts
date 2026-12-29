@@ -7,7 +7,7 @@
 //
 // measureTextLines runs in the page: SELF-CONTAINED but for window.__dt (page-runtime.ts), as probe-page.ts explains.
 import type { PageCanvasContext, PageDocument, PageElement, PageNode, PageRect, PageStyle, PageWindow } from "./page-dom.ts";
-import type { StyledPart, StyledRow, TextAlign, TextLines, UnseenText, VerifySpec, WordGap } from "./types.ts";
+import type { RaisedPart, StyledPart, StyledRow, TextAlign, TextLines, UnseenText, VerifySpec, WordGap } from "./types.ts";
 
 declare const document: PageDocument;
 declare const window: PageWindow;
@@ -30,7 +30,7 @@ export interface LinesRead { lines: TextLines | null; wordSpacing?: number;
   /** a text in blocks: its words with a line break where one block is drawn below another. Also one whose words something else than
    *  white space keeps apart (a padding, a margin, a `gap`), about as far as the design's spaces: with those */
   text?: string;
-  gaps?: WordGap[]; styled?: StyledPart[]; rows?: StyledRow[]; unseen?: UnseenText }
+  gaps?: WordGap[]; styled?: StyledPart[]; rows?: StyledRow[]; raised?: RaisedPart[]; unseen?: UnseenText }
 
 /** In the page: each text's lines, or null when they are not read (a form control's, a turned text's, one whose words are not
  *  the design's), or have nothing to say: one line without white space at its ends, whose place textBox.x is. */
@@ -768,14 +768,14 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
         const s = style(c.by), get = (k: string): string => s.getPropertyValue(k).trim(), color = inkOf(c.by);
         filled ||= color !== rgba(get("color"));
         // (a line is as high as the highest of what the letters are in, down from their block)
-        const lineAt = (e: PageElement): number => parseFloat(style(e).getPropertyValue("line-height")) || 0, own = lineAt(c.by);
+        const lineAt = (e: PageElement): number => parseFloat(style(e).getPropertyValue("line-height")) || 0, own = lineAt(c.by), byFont = !Number.isFinite(parseFloat(get("line-height")));
         let fade = 1, high = own;
         for (let e: PageElement | null = c.by; always && e && e !== el && /^(inline|contents)$/.test(css(e, "display")); ) { e = dt.parent(e); if (e) high = Math.max(high, lineAt(e)); }
         for (let e: PageElement | null = c.by; e && e !== el; e = dt.parent(e)) if (css(e, "display") !== "contents") fade *= Number(css(e, "opacity") || 1);
         look = { color, size: r2(parseFloat(get("font-size")) || 0), weight: parseFloat(get("font-weight")) || 400, ...(fade < 1 ? { opacity: Math.round(fade * 1000) / 1000 } : {}),
-          ...(always ? { family: get("font-family"), letterSpacing: r2(parseFloat(get("letter-spacing")) || 0), lineHeight: r2(high), ...(own && high > own ? { lineOwn: r2(own) } : {}) } : {}) };
-        // (`normal`, 0 here, is a height of the font's: not known, unless a line around it is higher than any font's)
-        if (always && !own && high < 1.6 * look.size) look.lineHeight = null;
+          ...(always ? { family: get("font-family"), letterSpacing: r2(parseFloat(get("letter-spacing")) || 0), lineHeight: r2(high), ...(!byFont && high > own ? { lineOwn: r2(own) } : {}) } : {}) };
+        // (`normal` is a height of the font's: not known, unless a line around it is higher than any font's)
+        if (always && byFont && high < 1.6 * look.size) look.lineHeight = null;
         looks.set(c.by, look);
       }
       const part = out[out.length - 1];
@@ -785,60 +785,126 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     }
     return seen.size > 1 || always || filled || out.some((p) => p.opacity !== undefined) ? out : undefined;
   };
+  let ruler: PageCanvasContext | null = null;
+  /** px that the middle of an element's letters is above their baseline, and how high its `x` is */
+  const lettersOf = (e: PageElement): { middle: number; x: number } => {
+    ruler ??= document.createElement("canvas").getContext("2d");
+    if (!ruler) return { middle: 0, x: 0 };
+    ruler.font = css(e, "font") || ["font-style", "font-weight", "font-size", "font-family"].map((k) => css(e, k)).join(" ");
+    const m = ruler.measureText("x"), k = dt.sizes().of(e);
+    return { middle: (((m.fontBoundingBoxAscent ?? 0) - (m.fontBoundingBoxDescent ?? 0)) / 2) * k, x: (m.actualBoundingBoxAscent ?? 0) * k };
+  };
+  /** How far up each of the inline elements around some letters has them, from the letters' own on: `line`, by its vertical-align, which its line box
+   *  goes along with (null: only measuring tells), and `drawn`, by a `position: relative` or a translate, which moves nothing but what is drawn */
+  const liftsOf = (by: PageElement): Array<{ e: PageElement; line: number | null; drawn: number }> => {
+    const { style } = dt.sizes(), out: Array<{ e: PageElement; line: number | null; drawn: number }> = [];
+    for (let e: PageElement | null = by; e; e = dt.parent(e)) {
+      const s = style(e), get = (k: string): string => s.getPropertyValue(k).trim(), show = get("display");
+      if (show === "contents") continue;
+      if (!/^(inline|ruby)/.test(show)) break;
+      const align = get("vertical-align"), around = dt.parent(e), size = parseFloat((around ? style(around) : s).getPropertyValue("font-size")) || 0, by100 = (parseFloat(align) / 100) * parseFloat(get("line-height"));
+      const line = /^(baseline)?$/.test(align) ? 0 : align === "super" ? size / 3 + 1 : align === "sub" ? -(size / 5 + 1) : /^-?[\d.]+px$/.test(align) ? parseFloat(align) : align.endsWith("%") && Number.isFinite(by100) ? by100
+        : align === "middle" && show === "inline" && around ? lettersOf(around).x / 2 - lettersOf(e).middle : null;
+      const [, y = "0"] = get("translate").split(/\s+/), moved = show === "inline" ? 0 : (parseFloat(y) || 0) + (parseFloat(get("transform").split(",")[5] ?? "") || 0);
+      out.push({ e, line, drawn: -((get("position") === "relative" ? parseFloat(get("top")) || 0 : 0) + moved) });
+    }
+    return out;
+  };
   /** The rows these letters are drawn on, and from where to where the line of each is: a line holds, around the middle of its letters, the line height of
-   *  every element they are in up to their block, each at that element's own baseline. `high` null: not known (`line-height: normal`, letters raised or lowered, an inline box higher than its line) */
-  const rowsOf = (el: PageElement, chars: readonly Shown[]): StyledRow[] | undefined => {
+   *  every element they are in up to their block, each at that element's own baseline. `high` null: not known (`line-height: normal`, an inline box higher
+   *  than its line). Letters that are raised or lowered are taken where they would be without, where the design has them, and their line boxes where the
+   *  page lays them; `raised` says which they are. */
+  const rowsOf = (el: PageElement, chars: readonly Shown[]): { rows: StyledRow[]; raised: RaisedPart[] } | undefined => {
     if (scaleOf(el) === null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return undefined;
-    const sizes = dt.sizes(), canvas = document.createElement("canvas").getContext("2d");
-    /** px the middle of an element's letters is above their baseline */
-    const middleOf = (e: PageElement): number => {
-      if (!canvas) return 0;
-      canvas.font = css(e, "font") || ["font-style", "font-weight", "font-size", "font-family"].map((k) => css(e, k)).join(" ");
-      const m = canvas.measureText("x");
-      return (((m.fontBoundingBoxAscent ?? 0) - (m.fontBoundingBoxDescent ?? 0)) / 2) * sizes.of(e);
-    };
-    interface Reach { own: number; top: number; bottom: number; /** (a height of the font's: at most so much) */ most: number; block: boolean }
+    const sizes = dt.sizes();
+    /** the line heights around some letters: from the baseline of each run of elements that have one baseline (`up`: how far that is above the next one's) */
+    interface Level { top: number; bottom: number; /** (a height of the font's: at most so much) */ most: [number, number]; up: number | null }
+    interface Reach { own: number; levels: Level[]; block: boolean; /** px up from their block's baseline: by the line, and drawn only */ line: number | null; drawn: number; /** …by what is around the text's element, or that */ outer: number | null }
     const known = new Map<PageElement, Reach>();
     const reachOf = (by: PageElement): Reach => {
       const had = known.get(by);
       if (had) return had;
-      const own = middleOf(by), out: Reach = { own, top: Infinity, bottom: -Infinity, most: 0, block: false };
+      const lifts = new Map(liftsOf(by).map((l) => [l.e, l])), sum = (list: ReadonlyArray<{ line: number | null; drawn: number }>): number | null => list.reduce<number | null>((n, l) => (n === null || l.line === null ? null : n + l.line), 0);
+      const level = (): Level => ({ top: Infinity, bottom: -Infinity, most: [0, 0], up: 0 }), all = [...lifts.values()], outer = all.filter((l) => l.e === el || !el.contains(l.e)), out: Reach = { own: lettersOf(by).middle, levels: [], block: false, line: sum(all), drawn: all.reduce((n, l) => n + l.drawn, 0), outer: null };
+      const lineOut = sum(outer);
+      out.outer = lineOut === null ? null : lineOut + outer.reduce((n, l) => n + l.drawn, 0);
+      let now = level();
+      out.levels.push(now);
       for (let e: PageElement | null = by; e; e = dt.parent(e)) {
         const s = sizes.style(e), get = (k: string): string => s.getPropertyValue(k).trim(), show = get("display"), line = get("line-height"), inline = /^(inline|ruby)/.test(show);
-        if (show !== "contents") {
-          const at = own - middleOf(e), half = parseFloat(line) / 2;
-          if (Number.isFinite(half)) { out.top = Math.min(out.top, at - half); out.bottom = Math.max(out.bottom, at + half); }
-          else out.most = Math.max(out.most, Math.abs(at) + 0.8 * (parseFloat(get("font-size")) || 0));
-        }
-        if (show !== "contents" && (!inline || (e === el && show !== "inline"))) { out.block = true; break; }
+        if (show === "contents") continue;
+        const at = -lettersOf(e).middle, half = parseFloat(line) / 2, most = Number.isFinite(half) ? 0 : 0.8 * (parseFloat(get("font-size")) || 0);
+        if (most) now.most = now.most[0] === 0 && now.most[1] === 0 ? [at - most, at + most] : [Math.min(now.most[0], at - most), Math.max(now.most[1], at + most)];
+        else { now.top = Math.min(now.top, at - half); now.bottom = Math.max(now.bottom, at + half); }
+        if (!inline || (e === el && show !== "inline")) { out.block = true; break; }
         // (a padding of such a box, or a line more in it)
-        if (inline && show !== "inline" && e.getBoundingClientRect().height > (parseFloat(line) || 0) + 2) out.most = Infinity;
-        if (inline && !/^(baseline|0px)?$/.test(get("vertical-align"))) break;
+        if (show !== "inline" && e.getBoundingClientRect().height > (parseFloat(line) || 0) + 2) now.most = [-Infinity, Infinity];
+        const up = lifts.get(e)?.line ?? null;
+        if (up !== 0) { now.up = up; now = level(); out.levels.push(now); }
       }
       known.set(by, out);
       return out;
     };
-    interface Row { base: number; at: Array<[number, number]>; first: number; t: number; b: number; top: number; bottom: number; most: [number, number]; block: boolean; by: PageElement }
-    const rows: Row[] = [];
+    interface Letter { c: Shown; n: number; mid: number; r: Reach }
+    interface Row { on: Letter[]; t: number; b: number; last: PageRect }
+    const lifted = chars.some((c) => { const r = isLetter(c) ? reachOf(c.by) : null; return r !== null && (r.levels.length > 1 || r.drawn !== 0); }), rows: Row[] = [], raised: Array<RaisedPart & { to: number }> = [];
     for (const c of chars) {
+      // (the other half of an emoji)
+      if (lifted && /^[\udc00-\udfff]$/.test(c.ch)) { const half = rows[rows.length - 1]?.on.at(-1); if (half) half.n++; continue; }
       if (!isLetter(c) || !c.n || /^[\u200b-\u200f\u2060\ufeff\u00ad\udc00-\udfff]$/.test(c.ch)) continue;
       const [q] = boxes([c]), last = rows[rows.length - 1];
       // (half an emoji, or a letter drawn with the one before it, has no box of its own)
-      if (!q) { const run = last?.at[last.at.length - 1]; if (!run) return undefined; run[0]++; continue; }
-      const mid = (q.top + q.bottom) / 2, r = reachOf(c.by), base = mid + r.own, low = q.bottom - q.top < (last ? last.b - last.t : 0);
-      // (on the same row as the letter before: the middle of the lower of the two is beside the other)
-      const same = last !== undefined && (low ? mid > last.t && mid < last.b : (last.t + last.b) / 2 > q.top && (last.t + last.b) / 2 < q.bottom);
-      const row: Row = same ? last : { base, at: [], first: mid, t: q.top, b: q.bottom, top: Infinity, bottom: -Infinity, most: [0, 0], block: false, by: c.by };
+      if (!q) { const run = last?.on[last.on.length - 1]; if (!run) return undefined; run.n++; continue; }
+      // (where it would be if nothing raised it)
+      const r = reachOf(c.by), lift = r.drawn + (r.line ?? 0), t = q.top + lift, b = q.bottom + lift, mid = (t + b) / 2, low = b - t < (last ? last.b - last.t : 0);
+      // (on the same row as the letter before: the middle of the lower of the two is beside the other; where nobody knows how far one of them is raised, it
+      // goes on where that one ends)
+      const same = last !== undefined && (r.line === null || last.on.at(-1)?.r.line === null ? (/[\u0590-\u08ff\ufb1d-\ufefc]/.test(c.ch) ? q.right <= last.last.left + 2 : q.left >= last.last.right - 2)
+        : low ? mid > last.t && mid < last.b : (last.t + last.b) / 2 > t && (last.t + last.b) / 2 < b);
+      const row: Row = same ? last : { on: [], t, b, last: q };
       if (!same) rows.push(row);
-      const off = r2(mid - row.first), run = row.at[row.at.length - 1];
-      if (run && run[1] === off && row.by === c.by) run[0]++; else row.at.push([1, off]);
-      row.by = c.by;
-      if (!low) { row.t = q.top; row.b = q.bottom; }
-      row.top = Math.min(row.top, off + r.top); row.bottom = Math.max(row.bottom, off + r.bottom); row.block ||= r.block;
-      if (Math.abs(base - row.base) > 2) row.most = [-Infinity, Infinity];
-      if (r.most) row.most = [Math.min(row.most[0], off - r.most), Math.max(row.most[1], off + r.most)];
+      row.on.push({ c, n: 1, mid: (q.top + q.bottom) / 2, r });
+      row.last = q;
+      if (!low && r.line !== null) { row.t = t; row.b = b; }
     }
-    return rows.map((r) => ({ at: r.at, high: r.block && r.top < r.bottom && r.most[0] >= r.top && r.most[1] <= r.bottom ? [r2(r.top), r2(r.bottom)] : null }));
+    let from = 0;
+    const read = rows.map(({ on }): StyledRow => {
+      /** where the line has these letters' baseline: without what moves only what is drawn */
+      const laid = ({ mid, r }: Letter): number => mid + r.own + r.drawn;
+      // the baseline of the row's block: that of a letter nothing raises, else by how far the CSS says that it does
+      const plain = on.find(({ r }) => r.levels.length === 1), told = plain ?? on.find(({ r }) => r.line !== null), base = told ? laid(told) + (told.r.line ?? 0) : null;
+      const at: StyledRow["at"] = [], first = on[0];
+      let top = Infinity, bottom = -Infinity, most: [number, number] = [0, 0], block = false, zero: number | null = null, by: PageElement | undefined;
+      const unknown = (): void => { most = [-Infinity, Infinity]; };
+      for (const l of on) {
+        const { r, mid } = l, lifted = r.levels.length > 1 || r.drawn !== 0, up = base === null ? null : base - mid - r.own, line = lifted && up !== null ? mid + up : mid;
+        zero ??= line;
+        const off = r2(line - zero), run = at[at.length - 1], [own] = r.levels;
+        if (run && run[1] === off && by === l.c.by) run[0] += l.n; else at.push([l.n, off]);
+        by = l.c.by;
+        block ||= r.block;
+        if (lifted && up !== null && r.outer !== null && Math.abs(up - r.outer) > 1) {
+          const last = raised[raised.length - 1], px = r2(up - r.outer), moves = r.levels.length > 1;
+          if (last && last.to === from && Math.abs(last.up - px) < 0.1) { last.text += l.c.ch; last.to += l.n; } else raised.push({ text: l.c.ch, from, to: from + l.n, up: px, ...(moves ? { line: true as const } : {}) });
+        }
+        from += l.n;
+        if (!own || !first || base === null) { unknown(); continue; }
+        // (something else moves it)
+        if (r.levels.length === 1 && Math.abs(laid(l) - base) > 2) unknown();
+        let y: number | null = laid(l) - zero;
+        for (const [i, v] of r.levels.entries()) {
+          if (y === null) { unknown(); break; }
+          top = Math.min(top, y + v.top); bottom = Math.max(bottom, y + v.bottom);
+          if (v.most[0] || v.most[1]) most = [Math.min(most[0], y + v.most[0]), Math.max(most[1], y + v.most[1])];
+          // (the last but one is on the block's own baseline)
+          y = i + 2 === r.levels.length ? base - zero : v.up === null ? null : y + v.up;
+        }
+      }
+      return { at, high: block && top < bottom && most[0] >= top && most[1] <= bottom ? [r2(top), r2(bottom)] : null };
+    });
+    // (a text raised as a whole is only somewhere else)
+    const whole = raised.reduce((n, p) => n + p.to - p.from, 0) === from && raised.every((p) => Math.abs(p.up - (raised[0]?.up ?? 0)) < 0.5);
+    return { rows: read, raised: whole ? [] : raised.map(({ to: _to, ...p }) => p) };
   };
   return input.items.map((item): LinesRead => {
     const el = dt.find(item.path);
@@ -850,9 +916,9 @@ export function measureTextLines(input: { items: LinesItem[]; frame: { x: number
     // (how letters look is told also where their lines are not read: words in one block of their own, turned ones)
     const inAny = chars || dt.controlText(el) !== null ? null : (read(el, false, true) ?? []).filter(isLetter).filter((c) => c.ch !== EDGE), bare = (t: string): string => flat(t).replace(/ /g, "");
     const letters = chars ?? (inAny && inAny.length <= LONGEST && bare(wordsOf(inAny)) === bare(item.words) ? inAny : null);
-    const styled = letters ? styledOf(el, letters, item.runs === true) : undefined, rows = letters && item.heights ? rowsOf(el, letters) : undefined, unseen = unseenOf(el, item);
+    const styled = letters ? styledOf(el, letters, item.runs === true) : undefined, lifted = letters && [...new Set(letters.map((c) => c.by))].some((e) => liftsOf(e).some((l) => l.line !== 0 || l.drawn !== 0)), laid = letters && (item.heights || lifted) ? rowsOf(el, letters) : undefined, rows = item.heights ? laid?.rows : undefined, raised = laid?.raised, unseen = unseenOf(el, item);
     // (marked as dt.shownText marks it)
     const text = inBlocks === null || inBlocks === "turned" || lines?.unread ? undefined : dt.showSpaces(inBlocks.chars.map((c) => (c.ch === OBJECT ? "" : c.ch === "\n" ? "\uFDD0" : c.ch === "\t" ? "\uFDD2" : c.ch === " " ? "\uFDD1" : c.ch)).join(""), getComputedStyle(el));
-    return { lines, ...(text !== undefined ? { text } : {}), ...(gaps.length ? { gaps } : {}), ...(styled ? { styled } : {}), ...(rows?.length ? { rows } : {}), ...(unseen ? { unseen } : {}), ...(wordSpacing ? { wordSpacing } : {}) };
+    return { lines, ...(text !== undefined ? { text } : {}), ...(gaps.length ? { gaps } : {}), ...(styled ? { styled } : {}), ...(rows?.length ? { rows } : {}), ...(raised?.length ? { raised } : {}), ...(unseen ? { unseen } : {}), ...(wordSpacing ? { wordSpacing } : {}) };
   });
 }

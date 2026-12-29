@@ -7948,6 +7948,7 @@ var KNOWN_STYLE_KEYS = /* @__PURE__ */ new Set([
   "wordGaps",
   "styledParts",
   "styledRows",
+  "raisedParts",
   "unseen",
   // free text, never read for a judgement — tolerated on either level
   "note",
@@ -8690,6 +8691,7 @@ function compareSpec(cx, spec) {
   if (!n) return;
   checkProperties(cx, n);
   if (n.looks) compareLooks(cx, n, n.looks);
+  compareRaised(cx, n);
   comparePaintless(cx, n);
   compareTop(cx, n);
   checkPlacement(cx, n);
@@ -9674,13 +9676,13 @@ function compareLooks(cx, n, looks) {
 var highIn = (n, l) => severalHigh(n) ? l.want.lineHeight : n.spec.lineHeight;
 var severalHigh = (n) => (n.spec.runs ?? []).some((r) => r.lineHeight !== void 0);
 function drawnRows(n, looks) {
-  const rows = n.got.styledRows, ends = looks.letters.map((l) => ({ l, end: l.from + lettersIn(l.text).length }));
+  const rows = n.got.styledRows, raised = isRaisedParts(n.got.raisedParts) ? n.got.raisedParts.filter((p) => p.line) : [], ends = looks.letters.map((l) => ({ l, end: l.from + lettersIn(l.text).length }));
   if (!isStyledRows(rows) || rows.reduce((s, r) => s + r.at.reduce((k, [m]) => k + m, 0), 0) !== ends.reduce((s, x) => s + x.end - x.l.from, 0)) return null;
   let at = 0;
   return rows.map((r) => {
     const on = [];
     for (const [m, mid] of r.at) {
-      for (const { l, end } of ends) if (l.from < at + m && end > at) on.push({ l, mid });
+      for (const { l, end } of ends) if (l.from < at + m && end > at) on.push({ l, mid, ...ifDefined("raised", raised.find((p) => p.from < Math.min(at + m, end) && p.from + lettersIn(p.text).length > Math.max(at, l.from))?.up) });
       at += m;
     }
     const reach = on.flatMap(({ l, mid }) => {
@@ -9690,6 +9692,7 @@ function drawnRows(n, looks) {
     return { on, line: r.high && reach.length === on.length ? { high: r.high, want: [Math.min(...reach.map((x) => x.mid - x.half)), Math.max(...reach.map((x) => x.mid + x.half))], ...severalHigh(n) ? {} : ifDefined("least", n.spec.lineHeight) } : null };
   });
 }
+var lineUnknown = (l, rows) => rows?.some(({ on, line }) => !line && on.some((x) => x.l === l && x.raised !== void 0)) ?? false;
 var rowRight = ({ high, want, least }, up, down) => {
   const top = want[0] - high[0], bottom = high[1] - want[1], whole = TOLERANCE.lineHeight;
   return top <= up && bottom <= down && top + bottom <= whole && (top >= -up && bottom >= -down && top + bottom >= -whole || least !== void 0 && high[1] - high[0] >= least - whole);
@@ -9713,7 +9716,7 @@ function rowsRight(l, half, rows) {
 function linesWrong(n, looks) {
   if (looks.linesWrong) return looks.linesWrong;
   const rows = drawnRows(n, looks), whole = TOLERANCE.lineHeight;
-  const wrong = new Map(looks.letters.filter((l) => !lineRight(n, l, looks, rows)).map((l) => [l, null]));
+  const wrong = new Map(looks.letters.filter((l) => !lineRight(n, l, looks, rows) && !lineUnknown(l, rows)).map((l) => [l, null]));
   for (const { on, line } of rows ?? []) {
     const [first] = on;
     if (!line || !first || rowRight(line, whole, whole) || on.some(({ l }) => wrong.has(l))) continue;
@@ -9721,11 +9724,24 @@ function linesWrong(n, looks) {
       const a = highIn(n, l), b = l.have.lineHeight;
       return num(a) && num(b) && Math.abs(a - b) > whole ? [{ l, want: a, have: b, by: b > a ? reachOver(b, mid, want) : reachOver(a, mid, high) }] : [];
     });
+    const up = by.length ? void 0 : on.find((x) => x.raised !== void 0);
+    if (up?.raised !== void 0) {
+      wrong.set(up.l, { want: r2(want[1] - want[0]), have: r2(high[1] - high[0]), note: `the line with these words is ${r2(high[1] - high[0])}px high on the page and ${r2(want[1] - want[0])}px in the design: its vertical-align has '${up.l.text.slice(0, 40)}' ${Math.abs(up.raised)}px ${up.raised > 0 ? "higher" : "lower"} than the words beside it, and its line height goes along (line-height: 0 on it keeps the line as it is)` });
+      continue;
+    }
     if (!by.length && on.some(({ l }) => num(l.want.size) && Math.abs(l.want.size - l.have.size) > TOLERANCE.fontSize)) continue;
     const most = by.reduce((a, x) => a.by >= x.by ? a : x, by[0] ?? { l: first.l, want: r2(want[1] - want[0]), have: r2(high[1] - high[0]), by: 0 }), lower = r2(want[0] - high[0]);
     wrong.set(most.l, { want: most.want, have: most.have, note: `the line with these words is ${r2(high[1] - high[0])}px high on the page and ${r2(want[1] - want[0])}px in the design${lower ? `, and they are ${Math.abs(lower)}px ${lower > 0 ? "further down" : "higher up"} in it` : ""}: the line heights of all its parts, and that of the element around them, make it so together` });
   }
   return looks.linesWrong = wrong;
+}
+var isRaisedParts = (x) => Array.isArray(x) && x.every((p) => isJsonObject(p) && typeof p.text === "string" && num(p.from) && num(p.up));
+function compareRaised(cx, n) {
+  const { spec, got } = n, parts = got.raisedParts;
+  if (cx.expectation.capture === true || cx.outdated.has(spec.nodeId) || !isRaisedParts(parts) || spec.sizes && !spec.runs) return;
+  const found = parts.filter((p) => !n.looks?.letters.some((l) => spec.runs && l.want.size === void 0 && l.from < p.from + lettersIn(p.text).length && l.from + lettersIn(l.text).length > p.from));
+  const unknown = n.looks && drawnRows(n, n.looks)?.some(({ on, line }) => !line && on.some((x) => x.raised !== void 0));
+  if (found.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "raised or lowered letters", expected: 0, why: `the page draws ${found.slice(0, 5).map((p) => `'${p.text.slice(0, 40)}' ${Math.abs(p.up)}px ${p.up > 0 ? "higher" : "lower"}`).join(", ")}${found.length > 5 ? ` and ${found.length - 5} more` : ""} than the baseline of its text (a vertical-align, a position or a translate), and the design's text has one baseline \u2014 check by eye how high these letters are${unknown ? ", and whether their line is as high as designed, which was not measured (line-height: normal, or a box of its own)" : ""}` });
 }
 var isStyledRows = (x) => Array.isArray(x) && x.every((r) => isJsonObject(r) && Array.isArray(r.at) && r.at.every((a) => Array.isArray(a) && a.length === 2 && a.every(num)) && (r.high === null || Array.isArray(r.high) && r.high.length === 2 && r.high.every(num)));
 function lineRight(n, l, looks, rows) {

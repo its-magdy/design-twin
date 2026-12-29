@@ -28,7 +28,7 @@ import type {
   MeasuredNode, MeasuredStyles, InferredRow, PageOverflowCoverage, PaintedBy, ProbeFrame, ReportBehaviour,
   ReportVisual, VerifyDelta, VerifyCoverageV2, VerifyInteraction, VerifyInteractionResult, VerifyMeasured, VerifyAgainst, VerifyReport, VerifyReportV2,
   VerifyRootFrame, VerifySpec, VerifyVerdict,
-  Fader, Fades, MeasuredControl, MeasuredWrapper, OtherFont, StyledRow, TextLook, TextPart, VerifyWrapper } from "./types.ts";
+  Fader, Fades, MeasuredControl, MeasuredWrapper, OtherFont, RaisedPart, StyledRow, TextLook, TextPart, VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { unjoined } from "./text-spacing.ts";
 import { getOrInit } from "./map-util.ts";
@@ -72,7 +72,7 @@ const KNOWN_STYLE_KEYS = new Set([
   // the CSS word-spacing between its words (an optional key)
   "wordSpacing",
   // the gaps between them that something else makes, the parts of it in another style, and those nobody can see (optional keys)
-  "wordGaps", "styledParts", "styledRows", "unseen",
+  "wordGaps", "styledParts", "styledRows", "raisedParts", "unseen",
   // free text, never read for a judgement — tolerated on either level
   "note", "notes",
 ]);
@@ -889,6 +889,7 @@ function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
   if (!n) return;
   checkProperties(cx, n);
   if (n.looks) compareLooks(cx, n, n.looks);
+  compareRaised(cx, n);
   comparePaintless(cx, n);
   compareTop(cx, n);
   checkPlacement(cx, n);
@@ -1921,7 +1922,7 @@ function compareLooks(cx: CompareCtx, n: NodeCtx, looks: Looks): void {
   partRows(cx, n, [...found.values()], (field) => (field === "opacity" ? "how see-through these letters look, by their colour and by the opacity on them, on the text and in it" : n.spec.runs ? `the design's own ${field} of this part` : `the design has one ${field} for all of this text`));
 }
 /** A row of the page: its letters, how far down their middle is, and from where to where its line is: drawn, and with the design's own line heights */
-interface DrawnRow { on: Array<{ l: Letters; mid: number }>; /** null: its own height, or a part's in the design, is not known */ line: DrawnLine | null }
+interface DrawnRow { on: Array<{ l: Letters; mid: number; /** by a vertical-align, which can make the line higher */ raised?: number }>; /** null: its own height, or a part's in the design, is not known */ line: DrawnLine | null }
 /** `least`: how high it can be too, as Figma draws it: where all parts of the text have one line height, a browser makes the line of letters of several sizes higher than that */
 interface DrawnLine { want: readonly [number, number]; high: readonly [number, number]; least?: number }
 /** the line height the design has for a part: its own, or the text's where it says one for all */
@@ -1929,16 +1930,18 @@ const highIn = (n: NodeCtx, l: Letters): number | undefined => (severalHigh(n) ?
 const severalHigh = (n: NodeCtx): boolean => (n.spec.runs ?? []).some((r) => r.lineHeight !== undefined);
 /** null: not known */
 function drawnRows(n: NodeCtx, looks: Looks): DrawnRow[] | null {
-  const rows = n.got.styledRows, ends: Array<{ l: Letters; end: number }> = looks.letters.map((l) => ({ l, end: l.from + lettersIn(l.text).length }));
+  const rows = n.got.styledRows, raised = isRaisedParts(n.got.raisedParts) ? n.got.raisedParts.filter((p) => p.line) : [], ends: Array<{ l: Letters; end: number }> = looks.letters.map((l) => ({ l, end: l.from + lettersIn(l.text).length }));
   if (!isStyledRows(rows) || rows.reduce((s, r) => s + r.at.reduce((k, [m]) => k + m, 0), 0) !== ends.reduce((s, x) => s + x.end - x.l.from, 0)) return null;
   let at = 0;
   return rows.map((r) => {
     const on: DrawnRow["on"] = [];
-    for (const [m, mid] of r.at) { for (const { l, end } of ends) if (l.from < at + m && end > at) on.push({ l, mid }); at += m; }
+    for (const [m, mid] of r.at) { for (const { l, end } of ends) if (l.from < at + m && end > at) on.push({ l, mid, ...ifDefined("raised", raised.find((p) => p.from < Math.min(at + m, end) && p.from + lettersIn(p.text).length > Math.max(at, l.from))?.up) }); at += m; }
     const reach = on.flatMap(({ l, mid }) => { const high = highIn(n, l); return num(high) ? [{ mid, half: high / 2 }] : []; });
     return { on, line: r.high && reach.length === on.length ? { high: r.high, want: [Math.min(...reach.map((x) => x.mid - x.half)), Math.max(...reach.map((x) => x.mid + x.half))], ...(severalHigh(n) ? {} : ifDefined("least", n.spec.lineHeight)) } : null };
   });
 }
+/** Is it a raised or lowered part whose line nobody knows the height of (compareRaised says so)? Its line height alone does not tell that. */
+const lineUnknown = (l: Letters, rows: readonly DrawnRow[] | null): boolean => rows?.some(({ on, line }) => !line && on.some((x) => x.l === l && x.raised !== undefined)) ?? false;
 /** Is a row as high as designed, and the letters as far down in it? `up`, `down`: px its line can start and end elsewhere */
 const rowRight = ({ high, want, least }: DrawnLine, up: number, down: number): boolean => {
   const top = want[0] - high[0], bottom = high[1] - want[1], whole = TOLERANCE.lineHeight;
@@ -1970,7 +1973,7 @@ interface LineOff { want: number; have: number; note: string }
 function linesWrong(n: NodeCtx, looks: Looks): ReadonlyMap<Letters, LineOff | null> {
   if (looks.linesWrong) return looks.linesWrong;
   const rows = drawnRows(n, looks), whole = TOLERANCE.lineHeight;
-  const wrong = new Map<Letters, LineOff | null>(looks.letters.filter((l) => !lineRight(n, l, looks, rows)).map((l) => [l, null]));
+  const wrong = new Map<Letters, LineOff | null>(looks.letters.filter((l) => !lineRight(n, l, looks, rows) && !lineUnknown(l, rows)).map((l) => [l, null]));
   for (const { on, line } of rows ?? []) {
     const [first] = on;
     if (!line || !first || rowRight(line, whole, whole) || on.some(({ l }) => wrong.has(l))) continue;
@@ -1978,12 +1981,28 @@ function linesWrong(n: NodeCtx, looks: Looks): ReadonlyMap<Letters, LineOff | nu
       const a = highIn(n, l), b = l.have.lineHeight;
       return num(a) && num(b) && Math.abs(a - b) > whole ? [{ l, want: a, have: b, by: b > a ? reachOver(b, mid, want) : reachOver(a, mid, high) }] : [];
     });
+    // (nothing but how far up or down the page has some of them makes it so)
+    const up = by.length ? undefined : on.find((x) => x.raised !== undefined);
+    if (up?.raised !== undefined) {
+      wrong.set(up.l, { want: r2(want[1] - want[0]), have: r2(high[1] - high[0]), note: `the line with these words is ${r2(high[1] - high[0])}px high on the page and ${r2(want[1] - want[0])}px in the design: its vertical-align has '${up.l.text.slice(0, 40)}' ${Math.abs(up.raised)}px ${up.raised > 0 ? "higher" : "lower"} than the words beside it, and its line height goes along (line-height: 0 on it keeps the line as it is)` });
+      continue;
+    }
     // (letters of another size than designed, which has its row, move what is around them in the line)
     if (!by.length && on.some(({ l }) => num(l.want.size) && Math.abs(l.want.size - l.have.size) > TOLERANCE.fontSize)) continue;
     const most = by.reduce((a, x) => (a.by >= x.by ? a : x), by[0] ?? { l: first.l, want: r2(want[1] - want[0]), have: r2(high[1] - high[0]), by: 0 }), lower = r2(want[0] - high[0]);
     wrong.set(most.l, { want: most.want, have: most.have, note: `the line with these words is ${r2(high[1] - high[0])}px high on the page and ${r2(want[1] - want[0])}px in the design${lower ? `, and they are ${Math.abs(lower)}px ${lower > 0 ? "further down" : "higher up"} in it` : ""}: the line heights of all its parts, and that of the element around them, make it so together` });
   }
   return (looks.linesWrong = wrong);
+}
+const isRaisedParts = (x: unknown): x is RaisedPart[] => Array.isArray(x) && x.every((p) => isJsonObject(p) && typeof p.text === "string" && num(p.from) && num(p.up));
+/** Letters the page draws higher or lower than the words beside them: the design has them all on one baseline, or raises them with a font feature
+ *  (then the page is to). No other value says how far. */
+function compareRaised(cx: CompareCtx, n: NodeCtx): void {
+  const { spec, got } = n, parts = got.raisedParts;
+  if (cx.expectation.capture === true || cx.outdated.has(spec.nodeId) || !isRaisedParts(parts) || (spec.sizes && !spec.runs)) return;
+  const found = parts.filter((p) => !n.looks?.letters.some((l) => spec.runs && l.want.size === undefined && l.from < p.from + lettersIn(p.text).length && l.from + lettersIn(l.text).length > p.from));
+  const unknown = n.looks && drawnRows(n, n.looks)?.some(({ on, line }) => !line && on.some((x) => x.raised !== undefined));
+  if (found.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "raised or lowered letters", expected: 0, why: `the page draws ${found.slice(0, 5).map((p) => `'${p.text.slice(0, 40)}' ${Math.abs(p.up)}px ${p.up > 0 ? "higher" : "lower"}`).join(", ")}${found.length > 5 ? ` and ${found.length - 5} more` : ""} than the baseline of its text (a vertical-align, a position or a translate), and the design's text has one baseline \u2014 check by eye how high these letters are${unknown ? ", and whether their line is as high as designed, which was not measured (line-height: normal, or a box of its own)" : ""}` });
 }
 const isStyledRows = (x: unknown): x is StyledRow[] => Array.isArray(x) && x.every((r) => isJsonObject(r) && Array.isArray(r.at) && r.at.every((a) => Array.isArray(a) && a.length === 2 && a.every(num)) && (r.high === null || (Array.isArray(r.high) && r.high.length === 2 && r.high.every(num))));
 /** Are these letters' lines as high as designed? Beside higher letters a line is as high as those, which are judged for it, where the page wraps none

@@ -19,7 +19,7 @@ import { BEHAVIOUR_OFF_ENV } from "../design-to-code/verify-probe.ts";
 import { isJsonObject } from "../design-to-code/types.ts";
 import { readJsonOrNull } from "../bridge/src/read-json.ts";
 import { check, report } from "./assert.ts";
-import { runNode } from "./pool.ts";
+import { limit, poolSize, runNode, type Run } from "./pool.ts";
 import { boxFont } from "./box-font.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
@@ -55,7 +55,7 @@ interface Case {
 /** the content; with `css`, more of the element's style; `around`, the style of an element around it */
 type Page = string | { html: string; css?: string; around?: string };
 const span = (css: string, words: string): string => `<span style="${css}">${words}</span>`;
-const BIG = "font-size:32px", BOLD = "font-weight:700", RED = "color:#c00", OTHER = "font-family:Other,Arial", GRADIENT = "background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent", LOST = "font-family:'Not Here',Arial", SIGNS = "font-family:Arial,Signs";
+const BIG = "font-size:32px", BOLD = "font-weight:700", RED = "color:#c00", OTHER = "font-family:Other,Arial", GRADIENT = "background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent", LOST = "font-family:'Not Here',Arial", SIGNS = "font-family:Arial,Signs", RESET = "font-size:75%;line-height:0;position:relative;vertical-align:baseline", RAISED = "raised or lowered letters";
 /** an effect and a stroke, which are in the design's render bounds: how wide the ink of its letters is, is then not known, or not exactly */
 const SHADOW = { effects: [{ type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 4 }, radius: 4 }] };
 const CASES: Record<string, Case> = {
@@ -100,6 +100,15 @@ const CASES: Record<string, Case> = {
   // …with one line height for all parts, a line is right as high as Figma makes it and as a browser does
   lineSame: { parts: [{ t: "two ", size: 20, high: 28 }, { t: "men ", high: 28 }, { t: "one", size: 10, high: 28 }], css: "line-height:28px", right: [`${span("font-size:20px", "two ")}men ${span("font-size:10px", "one")}`, `${span("font-size:20px", "two ")}${span("line-height:20px", "men ")}${span("font-size:10px;line-height:20px", "one")}`],
     wrong: [[{ html: `${span("font-size:20px", "two ")}${span("font-size:16px", "men ")}${span("font-size:10px", "one")}`, css: "font-size:60px" }, "line-height"]] },
+  // a part the page raises or lowers: its line is as high as it is without where the part's own line box stays in it (the first is the usual CSS reset), and how
+  // far up the letters are is said, as itself. Where its line box makes the line higher, that has a row too.
+  raised: { parts: [{ t: "one two", high: 24 }, { t: "men", size: 12, high: 16 }], css: "line-height:24px", right: [`one two${span("font-size:12px;line-height:0", "men")}`, `one two${span("font-size:12px;position:relative;top:0;vertical-align:baseline", "men")}`],
+    byEye: [`<sup style="${RESET};top:-.5em">men</sup>`, `<sub style="${RESET};bottom:-.25em">men</sub>`, span("font-size:12px;line-height:0;vertical-align:super", "men"), span("font-size:12px;line-height:1;vertical-align:sub", "men"), span("font-size:12px;line-height:0;vertical-align:top", "men"), `<sup style="font-size:12px;line-height:0;position:relative;top:-6px">men</sup>`, `<sup style="font-size:12px;line-height:normal">men</sup>`].map((html) => [`one two${html}`, RAISED]),
+    wrong: [[`one two${span("font-size:12px;vertical-align:super", "men")}`, "line-height of 'men'"], [`one two${span("font-size:12px;line-height:16px;vertical-align:12px", "men")}`, "line-height of 'men'"], [{ html: `one two<sup style="${RESET};top:-.5em">men</sup>`, css: "line-height:32px" }, "line-height", "line-height of 'men'"]] },
+  raisedEmoji: { parts: [{ t: "one two", high: 24 }, { t: "\u{1F389}", size: 12, high: 16 }], room: 200, css: "width:200px;line-height:24px", byEye: [[`one two<sup style="${RESET};top:-.5em">\u{1F389}</sup>`, RAISED]] },
+  raisedFirst: { parts: [{ t: "men", size: 12, high: 16 }, { t: "one two", high: 24 }], css: "line-height:24px", byEye: [[`<sup style="${RESET};top:-.5em">men</sup>one two`, RAISED]], wrong: [[`${span("font-size:12px;vertical-align:super", "men")}one two`, "line-height"]] },
+  // …of a text in one style, and one that is moved as a whole, which raises no part of it
+  raisedPlain: { parts: [{ t: "one two" }], right: [span("position:relative;top:-3px", "one two")], byEye: [[`one ${span("position:relative;top:-3px", "two")}`, RAISED]] },
   laterSpacing: { parts: [{ t: "one ", spacing: 3 }, { t: "two" }], room: 200, css: "width:200px", wrong: [[{ html: "one two", css: "letter-spacing:3px" }, "letter-spacing of 'two'", "width"]] },
   // ---- the words in a block of their own
   inBlock: { parts: [{ t: "one ", weight: 700 }, { t: "two", color: "#cc0000" }], right: [`<p style="margin:0"><b>one </b>${span(RED, "two")}</p>`, `<ul style="margin:0;padding:0;list-style:none"><li><b>one </b>${span(RED, "two")}</li></ul>`], wrong: [["<p style='margin:0'><b>one </b>two</p>", "color of 'two'"], [`<p style="margin:0">one ${span(RED, "two")}</p>`, "font-weight"], [`<p style="margin:0"><b>one </b>${span(`${RED};opacity:.3`, "two")}</p>`, "opacity of 'two'"]] },
@@ -232,9 +241,9 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-29T00:00:00Z", sc
 
 // ---- the page
 const FONT = boxFont("Arial", GLYPHS), FONT_SIGNS = boxFont("Signs", { [SIGN]: SIGN_PAGE });
-/** a script of the page that replaces what the probe's own text of a sign is made with */
-let broken = "";
-const page = (): string => `<!doctype html><meta charset="utf-8">${broken && `<script>${broken}</script>`}<style>${["Arial", "Other"].map((f) => `@font-face{font-family:${f};font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}`).join("\n")}@font-face{font-family:Signs;src:url(/signs.ttf)}
+/** scripts of the page that replace what the probe's own text of a sign is made with: `/1` and `/2` are the page with each */
+const BROKEN = [["nothing", ""], ["Intl.Segmenter", "Intl.Segmenter = function () { throw new Error('gone'); };"], ["Element.append", "Element.prototype.append = function () { throw new Error('gone'); };"]] as const;
+const page = (broken = ""): string => `<!doctype html><meta charset="utf-8">${broken && `<script>${broken}</script>`}<style>${["Arial", "Other"].map((f) => `@font-face{font-family:${f};font-weight:100 900;src:url(/arial.ttf);ascent-override:90.5%;descent-override:21.2%;line-gap-override:3.3%}`).join("\n")}@font-face{font-family:Signs;src:url(/signs.ttf)}
 body{margin:0}div:not(.t):not(.at):not([data-dt-node])::first-letter{font-size:40px}.t{margin:0;width:max-content;font:400 16px/40px Arial;color:#111}.at{position:absolute;left:0;width:200px}</style>
 <div data-dt-node="80:1" style="position:relative;width:600px;height:${SHOWN.length * H}px;background:#fff">${SHOWN.map(({ c, page: p }, i) => {
   const b = typeof p === "string" ? { html: p } : p;
@@ -244,7 +253,7 @@ body{margin:0}div:not(.t):not(.at):not([data-dt-node])::first-letter{font-size:4
 const server = http.createServer((req, res) => {
   const font = (req.url ?? "").endsWith(".ttf");
   res.writeHead(200, { "content-type": font ? "font/ttf" : "text/html; charset=utf-8" });
-  res.end(font ? ((req.url ?? "").includes("signs") ? FONT_SIGNS : FONT) : page());
+  res.end(font ? ((req.url ?? "").includes("signs") ? FONT_SIGNS : FONT) : page(BROKEN[Number((req.url ?? "").slice(1))]?.[1]));
 });
 await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
 const port = (server.address() as AddressInfo).port;
@@ -255,7 +264,16 @@ const VS = path.join(SCRIPTS, "verify-screen.js"), ex = runSync(process.execPath
 if (ex.status !== 0) console.log(ex.stderr);
 const exp = path.join(verifyDir, "Marsh_Sign__80_1.expected.json");
 const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter(isJsonObject) : []);
-const run = await runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", exp, "--url", `http://127.0.0.1:${port}/`, "--out", verifyDir + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
+const probe = (expected: string, at: number): Promise<Run> => runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", expected, "--url", `http://127.0.0.1:${port}/${at}`, "--out", path.dirname(expected) + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
+// (one text of it on the pages with a script, each with its own copy of the expectation; all at once, as each starts its own browser)
+const all = readJsonOrNull(exp, isJsonObject), sign = SHOWN.findIndex((s) => s.name === "signHug" && s.kind === "byEye"), pool = limit(poolSize()), whole = pool(() => probe(exp, 0));
+const few = BROKEN.map((_, at) => {
+  const file = path.join(tmp, `few${at}`, path.basename(exp));
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, JSON.stringify({ ...all, nodes: list(all?.nodes).filter((n) => n.nodeId === "80:1" || n.nodeId === idOf(sign)) }));
+  return { file, ran: pool(() => probe(file, at)) };
+});
+const run = await whole, again = await Promise.all(few.map((f) => f.ran));
 if (run.status === 3 && process.env.CI !== "true") { console.log("SKIPPED (the renderer is unavailable: verify-probe exited 3)"); finish(); process.exit(0); }
 if (run.status !== 0) console.log(run.stderr);
 runSync(process.execPath, [VS, "--compare", exp, exp.replace(".expected.", ".measured."), "--out", verifyDir], { cwd: tmp });
@@ -276,18 +294,12 @@ if (r !== null) {
   check(`kerned letters are not taken for letters of whole pixels (${JSON.stringify(box)})`, box !== null && box.exact === undefined);
 
   // a page whose scripts have replaced what the design's text is set again with: how wide its signs can be is not measured, and the width keeps its row
-  const all = readJsonOrNull(exp, isJsonObject), sign = SHOWN.findIndex((s) => s.name === "signHug" && s.kind === "byEye"), few = path.join(tmp, "few", path.basename(exp));
-  fs.mkdirSync(path.dirname(few));
-  fs.writeFileSync(few, JSON.stringify({ ...all, nodes: list(all?.nodes).filter((n) => n.nodeId === "80:1" || n.nodeId === idOf(sign)) }));
-  for (const [what, script] of [["nothing", ""], ["Intl.Segmenter", "Intl.Segmenter = function () { throw new Error('gone'); };"], ["Element.append", "Element.prototype.append = function () { throw new Error('gone'); };"]] as const) {
-    broken = script;
-    const again = await runNode(tmp, path.join(SCRIPTS, "verify-probe.js"), ["--expected", few, "--url", `http://127.0.0.1:${port}/`, "--out", path.dirname(few) + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
-    runSync(process.execPath, [VS, "--compare", few, few.replace(".expected.", ".measured."), "--out", path.dirname(few)], { cwd: tmp });
-    const got = readJsonOrNull(few.replace(".expected.", ".report."), isJsonObject), rows = list(got?.deltas).map((d) => short(d.field));
-    check(`a page that replaces ${what}: a sign's width ${script ? "has its row" : "is by eye"} (exit ${again.status}${again.status === 0 ? "" : ` ${again.stderr.slice(-300)}`}; ${rows.join(", ") || "none"})`, again.status === 0 && got !== null && rows.includes("width") === (script !== ""));
-    fs.rmSync(few.replace(".expected.", ".report."), { force: true });
+  for (const [at, [what, script]] of BROKEN.entries()) {
+    const file = few[at]?.file ?? "", ran = again[at];
+    runSync(process.execPath, [VS, "--compare", file, file.replace(".expected.", ".measured."), "--out", path.dirname(file)], { cwd: tmp });
+    const got = readJsonOrNull(file.replace(".expected.", ".report."), isJsonObject), rows = list(got?.deltas).map((d) => short(d.field));
+    check(`a page that replaces ${what}: a sign's width ${script ? "has its row" : "is by eye"} (exit ${ran?.status}${ran?.status === 0 ? "" : ` ${ran?.stderr.slice(-300)}`}; ${rows.join(", ") || "none"})`, ran?.status === 0 && got !== null && rows.includes("width") === (script !== ""));
   }
-  broken = "";
 
   // an expectation of before each part was in it, against what is measured now: a text in several styles is not judged by its first part, and it is said
   const old = readJsonOrNull(exp, isJsonObject), oldFile = path.join(verifyDir, "Marsh_Sign__80_1.expected.json");

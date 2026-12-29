@@ -3264,7 +3264,7 @@ function measureTextLines(input) {
       if (!look) {
         const s = style(c.by), get = (k) => s.getPropertyValue(k).trim(), color = inkOf(c.by);
         filled ||= color !== rgba(get("color"));
-        const lineAt = (e) => parseFloat(style(e).getPropertyValue("line-height")) || 0, own = lineAt(c.by);
+        const lineAt = (e) => parseFloat(style(e).getPropertyValue("line-height")) || 0, own = lineAt(c.by), byFont = !Number.isFinite(parseFloat(get("line-height")));
         let fade = 1, high = own;
         for (let e = c.by; always && e && e !== el && /^(inline|contents)$/.test(css(e, "display")); ) {
           e = dt.parent(e);
@@ -3276,9 +3276,9 @@ function measureTextLines(input) {
           size: r22(parseFloat(get("font-size")) || 0),
           weight: parseFloat(get("font-weight")) || 400,
           ...fade < 1 ? { opacity: Math.round(fade * 1e3) / 1e3 } : {},
-          ...always ? { family: get("font-family"), letterSpacing: r22(parseFloat(get("letter-spacing")) || 0), lineHeight: r22(high), ...own && high > own ? { lineOwn: r22(own) } : {} } : {}
+          ...always ? { family: get("font-family"), letterSpacing: r22(parseFloat(get("letter-spacing")) || 0), lineHeight: r22(high), ...!byFont && high > own ? { lineOwn: r22(own) } : {} } : {}
         };
-        if (always && !own && high < 1.6 * look.size) look.lineHeight = null;
+        if (always && byFont && high < 1.6 * look.size) look.lineHeight = null;
         looks.set(c.by, look);
       }
       const part = out[out.length - 1];
@@ -3289,68 +3289,139 @@ function measureTextLines(input) {
     }
     return seen.size > 1 || always || filled || out.some((p) => p.opacity !== void 0) ? out : void 0;
   };
+  let ruler = null;
+  const lettersOf = (e) => {
+    ruler ??= document.createElement("canvas").getContext("2d");
+    if (!ruler) return { middle: 0, x: 0 };
+    ruler.font = css(e, "font") || ["font-style", "font-weight", "font-size", "font-family"].map((k2) => css(e, k2)).join(" ");
+    const m = ruler.measureText("x"), k = dt.sizes().of(e);
+    return { middle: ((m.fontBoundingBoxAscent ?? 0) - (m.fontBoundingBoxDescent ?? 0)) / 2 * k, x: (m.actualBoundingBoxAscent ?? 0) * k };
+  };
+  const liftsOf = (by) => {
+    const { style } = dt.sizes(), out = [];
+    for (let e = by; e; e = dt.parent(e)) {
+      const s = style(e), get = (k) => s.getPropertyValue(k).trim(), show = get("display");
+      if (show === "contents") continue;
+      if (!/^(inline|ruby)/.test(show)) break;
+      const align = get("vertical-align"), around = dt.parent(e), size = parseFloat((around ? style(around) : s).getPropertyValue("font-size")) || 0, by100 = parseFloat(align) / 100 * parseFloat(get("line-height"));
+      const line = /^(baseline)?$/.test(align) ? 0 : align === "super" ? size / 3 + 1 : align === "sub" ? -(size / 5 + 1) : /^-?[\d.]+px$/.test(align) ? parseFloat(align) : align.endsWith("%") && Number.isFinite(by100) ? by100 : align === "middle" && show === "inline" && around ? lettersOf(around).x / 2 - lettersOf(e).middle : null;
+      const [, y = "0"] = get("translate").split(/\s+/), moved = show === "inline" ? 0 : (parseFloat(y) || 0) + (parseFloat(get("transform").split(",")[5] ?? "") || 0);
+      out.push({ e, line, drawn: -((get("position") === "relative" ? parseFloat(get("top")) || 0 : 0) + moved) });
+    }
+    return out;
+  };
   const rowsOf = (el, chars) => {
     if (scaleOf(el) === null || !/^(horizontal-tb)?$/.test(css(el, "writing-mode"))) return void 0;
-    const sizes = dt.sizes(), canvas = document.createElement("canvas").getContext("2d");
-    const middleOf = (e) => {
-      if (!canvas) return 0;
-      canvas.font = css(e, "font") || ["font-style", "font-weight", "font-size", "font-family"].map((k) => css(e, k)).join(" ");
-      const m = canvas.measureText("x");
-      return ((m.fontBoundingBoxAscent ?? 0) - (m.fontBoundingBoxDescent ?? 0)) / 2 * sizes.of(e);
-    };
+    const sizes = dt.sizes();
     const known = /* @__PURE__ */ new Map();
     const reachOf2 = (by) => {
       const had = known.get(by);
       if (had) return had;
-      const own = middleOf(by), out = { own, top: Infinity, bottom: -Infinity, most: 0, block: false };
+      const lifts = new Map(liftsOf(by).map((l) => [l.e, l])), sum = (list) => list.reduce((n, l) => n === null || l.line === null ? null : n + l.line, 0);
+      const level = () => ({ top: Infinity, bottom: -Infinity, most: [0, 0], up: 0 }), all = [...lifts.values()], outer = all.filter((l) => l.e === el || !el.contains(l.e)), out = { own: lettersOf(by).middle, levels: [], block: false, line: sum(all), drawn: all.reduce((n, l) => n + l.drawn, 0), outer: null };
+      const lineOut = sum(outer);
+      out.outer = lineOut === null ? null : lineOut + outer.reduce((n, l) => n + l.drawn, 0);
+      let now = level();
+      out.levels.push(now);
       for (let e = by; e; e = dt.parent(e)) {
         const s = sizes.style(e), get = (k) => s.getPropertyValue(k).trim(), show = get("display"), line = get("line-height"), inline = /^(inline|ruby)/.test(show);
-        if (show !== "contents") {
-          const at = own - middleOf(e), half = parseFloat(line) / 2;
-          if (Number.isFinite(half)) {
-            out.top = Math.min(out.top, at - half);
-            out.bottom = Math.max(out.bottom, at + half);
-          } else out.most = Math.max(out.most, Math.abs(at) + 0.8 * (parseFloat(get("font-size")) || 0));
+        if (show === "contents") continue;
+        const at = -lettersOf(e).middle, half = parseFloat(line) / 2, most = Number.isFinite(half) ? 0 : 0.8 * (parseFloat(get("font-size")) || 0);
+        if (most) now.most = now.most[0] === 0 && now.most[1] === 0 ? [at - most, at + most] : [Math.min(now.most[0], at - most), Math.max(now.most[1], at + most)];
+        else {
+          now.top = Math.min(now.top, at - half);
+          now.bottom = Math.max(now.bottom, at + half);
         }
-        if (show !== "contents" && (!inline || e === el && show !== "inline")) {
+        if (!inline || e === el && show !== "inline") {
           out.block = true;
           break;
         }
-        if (inline && show !== "inline" && e.getBoundingClientRect().height > (parseFloat(line) || 0) + 2) out.most = Infinity;
-        if (inline && !/^(baseline|0px)?$/.test(get("vertical-align"))) break;
+        if (show !== "inline" && e.getBoundingClientRect().height > (parseFloat(line) || 0) + 2) now.most = [-Infinity, Infinity];
+        const up = lifts.get(e)?.line ?? null;
+        if (up !== 0) {
+          now.up = up;
+          now = level();
+          out.levels.push(now);
+        }
       }
       known.set(by, out);
       return out;
     };
-    const rows = [];
+    const lifted = chars.some((c) => {
+      const r = isLetter(c) ? reachOf2(c.by) : null;
+      return r !== null && (r.levels.length > 1 || r.drawn !== 0);
+    }), rows = [], raised = [];
     for (const c of chars) {
+      if (lifted && /^[\udc00-\udfff]$/.test(c.ch)) {
+        const half = rows[rows.length - 1]?.on.at(-1);
+        if (half) half.n++;
+        continue;
+      }
       if (!isLetter(c) || !c.n || /^[\u200b-\u200f\u2060\ufeff\u00ad\udc00-\udfff]$/.test(c.ch)) continue;
       const [q] = boxes([c]), last = rows[rows.length - 1];
       if (!q) {
-        const run2 = last?.at[last.at.length - 1];
-        if (!run2) return void 0;
-        run2[0]++;
+        const run = last?.on[last.on.length - 1];
+        if (!run) return void 0;
+        run.n++;
         continue;
       }
-      const mid = (q.top + q.bottom) / 2, r = reachOf2(c.by), base = mid + r.own, low = q.bottom - q.top < (last ? last.b - last.t : 0);
-      const same = last !== void 0 && (low ? mid > last.t && mid < last.b : (last.t + last.b) / 2 > q.top && (last.t + last.b) / 2 < q.bottom);
-      const row = same ? last : { base, at: [], first: mid, t: q.top, b: q.bottom, top: Infinity, bottom: -Infinity, most: [0, 0], block: false, by: c.by };
+      const r = reachOf2(c.by), lift = r.drawn + (r.line ?? 0), t = q.top + lift, b = q.bottom + lift, mid = (t + b) / 2, low = b - t < (last ? last.b - last.t : 0);
+      const same = last !== void 0 && (r.line === null || last.on.at(-1)?.r.line === null ? /[\u0590-\u08ff\ufb1d-\ufefc]/.test(c.ch) ? q.right <= last.last.left + 2 : q.left >= last.last.right - 2 : low ? mid > last.t && mid < last.b : (last.t + last.b) / 2 > t && (last.t + last.b) / 2 < b);
+      const row = same ? last : { on: [], t, b, last: q };
       if (!same) rows.push(row);
-      const off = r22(mid - row.first), run = row.at[row.at.length - 1];
-      if (run && run[1] === off && row.by === c.by) run[0]++;
-      else row.at.push([1, off]);
-      row.by = c.by;
-      if (!low) {
-        row.t = q.top;
-        row.b = q.bottom;
+      row.on.push({ c, n: 1, mid: (q.top + q.bottom) / 2, r });
+      row.last = q;
+      if (!low && r.line !== null) {
+        row.t = t;
+        row.b = b;
       }
-      row.top = Math.min(row.top, off + r.top);
-      row.bottom = Math.max(row.bottom, off + r.bottom);
-      row.block ||= r.block;
-      if (Math.abs(base - row.base) > 2) row.most = [-Infinity, Infinity];
-      if (r.most) row.most = [Math.min(row.most[0], off - r.most), Math.max(row.most[1], off + r.most)];
     }
-    return rows.map((r) => ({ at: r.at, high: r.block && r.top < r.bottom && r.most[0] >= r.top && r.most[1] <= r.bottom ? [r22(r.top), r22(r.bottom)] : null }));
+    let from = 0;
+    const read3 = rows.map(({ on }) => {
+      const laid = ({ mid, r }) => mid + r.own + r.drawn;
+      const plain2 = on.find(({ r }) => r.levels.length === 1), told = plain2 ?? on.find(({ r }) => r.line !== null), base = told ? laid(told) + (told.r.line ?? 0) : null;
+      const at = [], first = on[0];
+      let top = Infinity, bottom = -Infinity, most = [0, 0], block = false, zero = null, by;
+      const unknown = () => {
+        most = [-Infinity, Infinity];
+      };
+      for (const l of on) {
+        const { r, mid } = l, lifted2 = r.levels.length > 1 || r.drawn !== 0, up = base === null ? null : base - mid - r.own, line = lifted2 && up !== null ? mid + up : mid;
+        zero ??= line;
+        const off = r22(line - zero), run = at[at.length - 1], [own] = r.levels;
+        if (run && run[1] === off && by === l.c.by) run[0] += l.n;
+        else at.push([l.n, off]);
+        by = l.c.by;
+        block ||= r.block;
+        if (lifted2 && up !== null && r.outer !== null && Math.abs(up - r.outer) > 1) {
+          const last = raised[raised.length - 1], px = r22(up - r.outer), moves = r.levels.length > 1;
+          if (last && last.to === from && Math.abs(last.up - px) < 0.1) {
+            last.text += l.c.ch;
+            last.to += l.n;
+          } else raised.push({ text: l.c.ch, from, to: from + l.n, up: px, ...moves ? { line: true } : {} });
+        }
+        from += l.n;
+        if (!own || !first || base === null) {
+          unknown();
+          continue;
+        }
+        if (r.levels.length === 1 && Math.abs(laid(l) - base) > 2) unknown();
+        let y = laid(l) - zero;
+        for (const [i, v] of r.levels.entries()) {
+          if (y === null) {
+            unknown();
+            break;
+          }
+          top = Math.min(top, y + v.top);
+          bottom = Math.max(bottom, y + v.bottom);
+          if (v.most[0] || v.most[1]) most = [Math.min(most[0], y + v.most[0]), Math.max(most[1], y + v.most[1])];
+          y = i + 2 === r.levels.length ? base - zero : v.up === null ? null : y + v.up;
+        }
+      }
+      return { at, high: block && top < bottom && most[0] >= top && most[1] <= bottom ? [r22(top), r22(bottom)] : null };
+    });
+    const whole = raised.reduce((n, p) => n + p.to - p.from, 0) === from && raised.every((p) => Math.abs(p.up - (raised[0]?.up ?? 0)) < 0.5);
+    return { rows: read3, raised: whole ? [] : raised.map(({ to: _to, ...p }) => p) };
   };
   return input.items.map((item) => {
     const el = dt.find(item.path);
@@ -3360,9 +3431,9 @@ function measureTextLines(input) {
     const gaps = !chars || !/^(horizontal-tb)?$/.test(css(el, "writing-mode")) ? [] : apartOf(chars, item.words).filter((g) => g.want.length === g.have.length && !near(g)).toSorted((a, b) => Math.abs(b.off) - Math.abs(a.off)).slice(0, 5).map((g) => ({ words: g.text, off: r22(g.off) }));
     const inAny = chars || dt.controlText(el) !== null ? null : (read2(el, false, true) ?? []).filter(isLetter).filter((c) => c.ch !== EDGE), bare = (t) => flat(t).replace(/ /g, "");
     const letters = chars ?? (inAny && inAny.length <= LONGEST && bare(wordsOf(inAny)) === bare(item.words) ? inAny : null);
-    const styled = letters ? styledOf(el, letters, item.runs === true) : void 0, rows = letters && item.heights ? rowsOf(el, letters) : void 0, unseen = unseenOf(el, item);
+    const styled = letters ? styledOf(el, letters, item.runs === true) : void 0, lifted = letters && [...new Set(letters.map((c) => c.by))].some((e) => liftsOf(e).some((l) => l.line !== 0 || l.drawn !== 0)), laid = letters && (item.heights || lifted) ? rowsOf(el, letters) : void 0, rows = item.heights ? laid?.rows : void 0, raised = laid?.raised, unseen = unseenOf(el, item);
     const text = inBlocks === null || inBlocks === "turned" || lines?.unread ? void 0 : dt.showSpaces(inBlocks.chars.map((c) => c.ch === OBJECT ? "" : c.ch === "\n" ? "\uFDD0" : c.ch === "	" ? "\uFDD2" : c.ch === " " ? "\uFDD1" : c.ch).join(""), getComputedStyle(el));
-    return { lines, ...text !== void 0 ? { text } : {}, ...gaps.length ? { gaps } : {}, ...styled ? { styled } : {}, ...rows?.length ? { rows } : {}, ...unseen ? { unseen } : {}, ...wordSpacing ? { wordSpacing } : {} };
+    return { lines, ...text !== void 0 ? { text } : {}, ...gaps.length ? { gaps } : {}, ...styled ? { styled } : {}, ...rows?.length ? { rows } : {}, ...raised?.length ? { raised } : {}, ...unseen ? { unseen } : {}, ...wordSpacing ? { wordSpacing } : {} };
   });
 }
 
@@ -14367,6 +14438,8 @@ async function readLines(page, items, state = false) {
       if (r?.gaps) l.styles.wordGaps = r.gaps;
       if (r?.styled) l.styles.styledParts = r.styled;
       if (r?.rows) l.styles.styledRows = r.rows;
+      if (r?.raised) l.styles.raisedParts = r.raised;
+      else if (state) delete l.styles.raisedParts;
       if (r?.unseen || state) l.styles.unseen = r?.unseen ?? null;
     }
   }

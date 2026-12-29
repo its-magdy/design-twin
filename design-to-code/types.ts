@@ -1047,6 +1047,8 @@ export interface MeasuredStyles {
   styledParts?: StyledPart[];
   /** …and its rows, when the design has several line heights or sizes in it (probe-lines.ts) */
   styledRows?: StyledRow[];
+  /** the letters of it that the page draws higher or lower than the line's others (probe-lines.ts) */
+  raisedParts?: RaisedPart[];
   /** where a text's lines start, and the white space at its ends (probe-lines.ts) */
   textLines?: TextLines;
   /** the parts of a text that something inside its element hides or fades (probe-lines.ts); null: in this state none is */
@@ -1070,6 +1072,9 @@ export interface StyledPart { text: string; color: string | null; size: number; 
 /** A row of a text as the page draws it, px down from the middle of its first letters: `at`, how many letters (without white space) in a row have
  *  their middle where, and `high`, where its line starts and ends (null: not known) */
 export interface StyledRow { at: Array<[number, number]>; high: [number, number] | null }
+/** Letters that the page raises (`up`, px; lowers: less than 0) from the baseline of the text: the first is letter `from` of it, without white space.
+ *  `line`: by a vertical-align, which its line can be higher for; else only where they are drawn (`position: relative`, a translate) */
+export interface RaisedPart { text: string; from: number; up: number; line?: true }
 /** A part of a design's text: its words, and what the export states of it (`color` null: no one colour). `family`, `lineHeight` and `letterSpacing`
  *  only where its parts differ in it: else the text's own is each part's. */
 export interface TextLook { text: string; size?: number; weight?: number; color?: string | null; family?: string; lineHeight?: number; letterSpacing?: number }

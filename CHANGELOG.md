@@ -219,7 +219,8 @@ list of merged PRs.
   It also compares each part of a text in several styles (size, weight, colour, family, line height, letter spacing), where it
   looked at one part only. A line that its parts and the element around them together make more than 2px higher or lower than
   designed has a `line-height` row, and letters filled with a gradient where the design has one colour are a `color` row. This can
-  fail a screen that passed before. Run `verify-screen --expect` again: with an expectation of an older version such a text is not
+  fail a screen that passed before. Letters that the page raises or lowers (`<sup>`, `<sub>`) are listed to check by eye, with how
+  far, and have a `line-height` row where their own line box makes the line higher or lower. Run `verify-screen --expect` again: with an expectation of an older version such a text is not
   judged, and the verdict is `incomplete` and says so.
 - Cross-check no longer reports a border, fill or text nobody can see (#506). A control's border in a layer at opacity 0
   is no token pair (`token-pair-contrast`), nor is one whose paint is fully transparent or lies under an opaque one. The

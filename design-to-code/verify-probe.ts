@@ -1109,7 +1109,7 @@ async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; pa
   }
   for (const [frame, list] of frames) {
     const read = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });
-    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.text !== undefined) l.styles.text = r.text; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; if (r?.gaps) l.styles.wordGaps = r.gaps; if (r?.styled) l.styles.styledParts = r.styled; if (r?.rows) l.styles.styledRows = r.rows; if (r?.unseen || state) l.styles.unseen = r?.unseen ?? null; }
+    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.text !== undefined) l.styles.text = r.text; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; if (r?.gaps) l.styles.wordGaps = r.gaps; if (r?.styled) l.styles.styledParts = r.styled; if (r?.rows) l.styles.styledRows = r.rows; if (r?.raised) l.styles.raisedParts = r.raised; else if (state) delete l.styles.raisedParts; if (r?.unseen || state) l.styles.unseen = r?.unseen ?? null; }
   }
 }
 

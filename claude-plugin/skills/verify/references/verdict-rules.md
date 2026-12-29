@@ -225,7 +225,10 @@ its alignment:
   Where that makes a row of the page higher that holds only the lower part, it is one (`line-height of …`). Each line is also judged as it is drawn: when
   its height, or how far down in it the words are, is off by more than 2px and none of its parts has a row yet, the part that does the most of it has one. So the
   line height of the element around the parts counts too: a line of small letters in a block of a larger font is drawn too high (put the size on the block, or
-  `display: block` on the part). Where all parts have one line height, a line can be as high as that, as in Figma, or as high as a browser makes it. Letters filled with a gradient or an image where the design has one colour have a high `color` row. A hand-written probe reads
+  `display: block` on the part). Where all parts have one line height, a line can be as high as that, as in Figma, or as high as a browser makes it.
+  Letters the page raises or lowers (`<sup>`, `<sub>`, a `vertical-align`, a `position: relative` with a `top`, a `translate`) by more than 1px are listed as `raised or lowered letters`
+  under `unverifiable`, with how far, unless the design raises them with a font feature: a Figma text has one baseline. They are no line height: in a text of several sizes or line heights they have a `line-height` row where
+  their own line box makes the line higher or lower than designed. Letters filled with a gradient or an image where the design has one colour have a high `color` row. A hand-written probe reads
   no letters (`styledParts`): then only the first part's size and colour are compared, and the others are `unverifiable` (`font sizes`, `font weights`, `text colours` …).
   An expectation from an older version has only the first part: such a text is `unverifiable`, and the verdict is `incomplete` until `--expect` is run again.
   Of more than five colours (or sizes, or weights) that differ, the first four have a row each and the fifth row is for all the others (`color of 20 more parts`).
