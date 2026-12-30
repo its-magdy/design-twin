@@ -136,8 +136,48 @@ export function cliParse<R>(tool: string, argv: string[], options: ParseArgsOpti
  */
 export function cliArity(tool: string, positionals: string[], min: number, max: number, usage: string): boolean {
   if (positionals.length < min) { console.error(usage); return false; }
-  if (positionals.length > max) { console.error(`${tool}: unexpected argument ${positionals.slice(max).join(", ")}\n${usage}`); return false; }
+  if (positionals.length > max) { console.error(`${tool}: unexpected argument ${positionals.slice(max).map((p) => (p === "" ? '""' : p)).join(", ")}\n${usage}`); return false; }
   return true;
+}
+
+/**
+ * Check that no one-value flag was given two different values: parseArgs keeps the last and says nothing, so
+ * `--out a.md --out b.md` would write one report where two were asked for. The same value twice is one value, and a
+ * flag declared `multiple` may repeat. Call it on argv cliParse accepted. Prints to stderr; false means the caller
+ * returns its usage exit code.
+ */
+export function cliOnce(tool: string, argv: string[], options: ParseArgsOptionsConfig, usage: string): boolean {
+  const { tokens } = parseArgs({ args: joinNegativeValues(argv, options), options, strict: false, allowPositionals: true, tokens: true });
+  const given = new Map<string, string[]>();
+  for (const t of tokens) {
+    const o = t.kind === "option" ? options[t.name] : undefined;
+    if (t.kind !== "option" || !o || o.type !== "string" || o.multiple || t.value === undefined) continue;
+    const list = given.get(t.name) ?? [];
+    given.set(t.name, list);
+    if (!list.includes(t.value)) list.push(t.value);
+  }
+  const twice = [...given].filter(([, values]) => values.length > 1);
+  if (!twice.length) return true;
+  console.error(twice.map(([name, values]) => `${tool}: --${name} takes one value, and it was given ${values.length}: ${values.join(", ")}`).join("\n") + `\n${usage}`);
+  return false;
+}
+
+/**
+ * Check that no flag that takes a value, and no argument, was given an empty one: `--out "$REPORT"` with the variable
+ * unset is `--out ""`, which would count as the flag not being there (a report printed and not written, a diff against
+ * another baseline than the one meant). `flags`: the parsed values; `positionals`: the arguments, when an empty one is
+ * not the tool's own to name. Prints to stderr; false means the caller returns its usage exit code.
+ */
+export function cliNoEmpty(tool: string, flags: Readonly<Record<string, unknown>>, usage: string, positionals: readonly string[] = []): boolean {
+  const empty = Object.entries(flags).filter(([, v]) => v === "" || (Array.isArray(v) && v.includes(""))).map(([name]) => "--" + name);
+  const blank = positionals.flatMap((p, i) => (p === "" ? [i + 1] : []));
+  if (!empty.length && !blank.length) return true;
+  const lines = [
+    ...(empty.length ? [`${tool}: ${empty.join(", ")} ${empty.length > 1 ? "are" : "is"} "" (an unset variable?): give ${empty.length > 1 ? "each" : "it"} a value, or leave ${empty.length > 1 ? "them" : "it"} out`] : []),
+    ...(blank.length ? [`${tool}: argument ${blank.join(", ")} is "" (an unset variable?): give a file or folder there, or leave it out`] : []),
+  ];
+  console.error(lines.join("\n") + `\n${usage}`);
+  return false;
 }
 
 /** `argv` with a leading `--` dropped: for a CLI whose only flag is --help, every other word is an argument, so a

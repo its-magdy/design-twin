@@ -1948,7 +1948,7 @@ function walkCapture(input) {
           placeholder: true,
           multiline: lines,
           ...unwrapped,
-          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1 }
+          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1, family: of("font-family") }
         };
       }
       if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
@@ -2152,7 +2152,8 @@ function walkCapture(input) {
       return;
     }
     const ms = getComputedStyle2(e, "::marker");
-    if (["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p))) el.dropped.push("marker-style");
+    const styled = ["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p));
+    if (styled) el.dropped.push("marker-style");
     const size2 = px(cs, "font-size");
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
     const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
@@ -2197,7 +2198,7 @@ function walkCapture(input) {
     const y = line ? line.top : r.top + px(cs, "border-top-width") + px(cs, "padding-top");
     count2++;
     if (count2 > input.maxElements) return;
-    into.push({ kind: "run", text: m.text.trim(), rect: { x: r23(x + scrollX), y: r23(y + scrollY), w: r23(Math.max(1, glyphs)), h: r23(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim() } });
+    into.push({ kind: "run", text: m.text.trim(), rect: { x: r23(x + scrollX), y: r23(y + scrollY), w: r23(Math.max(1, glyphs)), h: r23(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim(), ...styled ? { styled: true } : {} } });
   };
   const visit = (e, into) => {
     const tag = e.tagName.toLowerCase();
@@ -8347,9 +8348,10 @@ function specOf(doc, extras) {
     return { font: out.font, runs, text };
   };
   const runsOver = (parts, t, at2) => {
-    if (parts.length < 2 && !parts.some((r) => r.font)) return { font: fontOf2(t.font, at2) };
     const inked = parts.filter((r) => r.text.trim() !== "");
     const base = inked.every((r) => r.font) ? inked[0]?.font ?? t.font : t.font;
+    if ((parts.length < 2 && !parts.some((r) => r.font) ? [t.font] : [base, ...inked.map((r) => r.font ?? t.font)]).some((f) => f.standsFor !== void 0)) approx("generic-font", at2);
+    if (parts.length < 2 && !parts.some((r) => r.font)) return { font: fontOf2(t.font, at2) };
     const own2 = base === t.font ? t.font : { ...t.font, family: base.family, weight: base.weight, italic: base.italic };
     const font = fontOf2(base, at2);
     const runs = [];
@@ -10022,7 +10024,7 @@ async function controlWords(context, page, paths) {
       const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [texts[first] ?? 0] });
       const nodeId = nodeIds[0], fonts = nodeId ? (await s.send("CSS.getPlatformFontsForNode", { nodeId })).fonts : [];
       const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-      out.set(path8, { ...words, ...best?.familyName ? { font: { family: best.familyName, face: best.postScriptName } } : {} });
+      out.set(path8, { ...words, ...best?.familyName ? { font: { family: best.familyName, face: best.postScriptName, ...best.isCustomFont ? { custom: true } : {} } } : {} });
     };
     await Promise.all(paths.map(async (p) => {
       try {
@@ -10039,12 +10041,69 @@ async function controlWords(context, page, paths) {
 // design-to-code/probe-fonts.ts
 async function renderedFamilies(context, page, paths) {
   const out = /* @__PURE__ */ new Map();
-  for (const [p, fonts] of await platformFonts(context, page, paths)) {
+  const alike = await askingAlike(page, paths);
+  for (const [p, fonts] of await platformFonts(context, page, paths.filter((q) => !alike.has(q)))) {
     const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName, ...best.isCustomFont ? { custom: true } : {} });
   }
+  for (const [p, d] of await ownFamilies(context, page, new Map([...alike].flatMap(([q, own2]) => own2.length ? [[q, { paths: own2, words: true }]] : [])))) out.set(p, d);
   return out;
 }
+async function askingAlike(page, paths) {
+  if (!paths.length) return /* @__PURE__ */ new Map();
+  const read = `(paths) => paths.map((p) => {
+    let e = null;
+    try { e = document.querySelector(p); } catch (err) { return null; }
+    if (!e) return null;
+    const family = getComputedStyle(e).fontFamily, own = [], known = new Map();
+    const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    let other = false, read = 0;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!(n.nodeValue || "").trim()) continue;
+      if (++read > 4000) return null;
+      const d = n.parentElement;
+      if (!d) continue;
+      let same = known.get(d);
+      if (same === undefined) {
+        same = d === e || getComputedStyle(d).fontFamily === family;
+        known.set(d, same);
+        if (same && own.length < 8) {
+          const steps = [];
+          for (let x = d; x !== e; x = x.parentElement) steps.unshift(CSS.escape(x.localName) + ":nth-child(" + (Array.prototype.indexOf.call(x.parentElement.children, x) + 1) + ")");
+          own.push([p, ...steps].join(" > "));
+        }
+      }
+      if (!same) other = true;
+      if (other && own.length >= 8) break;
+    }
+    return other ? own : null;
+  })`;
+  const got = await page.evaluate(`(${read})(${JSON.stringify(paths)})`).catch(() => null);
+  const out = /* @__PURE__ */ new Map();
+  if (Array.isArray(got)) paths.forEach((p, i) => {
+    const own2 = got[i];
+    if (Array.isArray(own2)) out.set(p, own2.filter((q) => typeof q === "string"));
+  });
+  return out;
+}
+var GENERIC_PICKS = { courier: { generic: "monospace", family: "Courier New" } };
+var namedIn = (stack) => stack.split(",").map((f) => f.trim().replace(/^["']|["']$/g, "").trim().toLowerCase()).filter((f) => f !== "");
+function genericPick(drawn, stack, own2 = /* @__PURE__ */ new Set()) {
+  const key = drawn && !drawn.custom ? drawn.family.trim().toLowerCase() : "", pick = Object.hasOwn(GENERIC_PICKS, key) ? GENERIC_PICKS[key] : void 0;
+  if (!drawn || !pick) return null;
+  const names = namedIn(stack);
+  if (names.includes(key) || names.some((n) => own2.has(n))) return { named: drawn.family, like: pick.family };
+  return names.includes(pick.generic) ? { standIn: pick.family, drawn: drawn.family } : null;
+}
+async function ownFaces(page) {
+  const families = await page.evaluate("Array.from(document.fonts).filter((f) => f.status === 'loaded').map((f) => String(f.family))").catch(() => []);
+  return new Set(Array.isArray(families) ? families.flatMap((f) => typeof f === "string" ? namedIn(f) : []) : []);
+}
+var standInOf = (family) => {
+  const key = family.trim().toLowerCase();
+  return Object.hasOwn(GENERIC_PICKS, key) ? GENERIC_PICKS[key]?.family ?? null : null;
+};
+var standInWeight = (weight) => weight >= 600 ? 700 : 400;
 function faceStyle(face) {
   const i = face.lastIndexOf("-");
   const tail = (i < 0 ? "" : face.slice(i + 1)).replace(/(MT|PS)$/, "").toLowerCase();
@@ -10082,9 +10141,19 @@ async function ownFamilies(context, page, groups) {
       const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
       return nodeIds.map((id, i) => ({ nodeId: id, text: texts[i]?.nodeValue ?? "" }));
     };
+    const markerOf = async (p) => {
+      const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+      if (!nodeId) return [];
+      const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+      const marker = (node.pseudoElements ?? []).find((n) => n.pseudoType === "marker");
+      if (!marker) return [];
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [marker.backendNodeId] });
+      return nodeIds.map((id) => ({ nodeId: id, text: "" }));
+    };
     const known = /* @__PURE__ */ new Map();
-    await Promise.all([...groups].map(async ([key, { paths, words }]) => {
+    await Promise.all([...groups].map(async ([key, { paths, words, marker }]) => {
       const all = (await Promise.all([...new Set(paths)].map(async (p) => {
+        if (marker) return await markerOf(p).catch(() => []);
         const had = known.get(p) ?? textsOf(p).catch(() => []);
         known.set(p, had);
         return await had;
@@ -10094,16 +10163,19 @@ async function ownFamilies(context, page, groups) {
       for (const fonts of await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])))) for (const f of fonts) {
         const had = by.get(f.postScriptName);
         if (had) had.glyphs += f.glyphCount;
-        else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
+        else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount, ...f.isCustomFont ? { custom: true } : {} });
       }
       const faces = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs);
       const best = words ? faces.find((f) => !/emoji/i.test(f.family)) : faces[0];
-      if (best) out.set(key, { family: best.family, face: best.face });
+      if (best) out.set(key, { family: best.family, face: best.face, ...best.custom ? { custom: true } : {} });
     }));
   } finally {
     await s.detach().catch(() => void 0);
   }
   return out;
+}
+async function markerFamilies(context, page, items) {
+  return await ownFamilies(context, page, new Map([...new Set(items)].map((p) => [p, { paths: [p], words: false, marker: true }])));
 }
 async function platformFonts(context, page, paths, within2) {
   const out = /* @__PURE__ */ new Map();
@@ -10145,7 +10217,7 @@ function drawnSince(then, now) {
 }
 var isWalkCount = (v) => isJsonObject(v) && typeof v.elements === "number" && isJsonObject(v.draws) && Object.values(v.draws).every((n) => typeof n === "number");
 var lostOf = (s) => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
-var KEPT_APPROX = /* @__PURE__ */ new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self"]);
+var KEPT_APPROX = /* @__PURE__ */ new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self", "generic-font"]);
 var LOST_WORDS = {
   shadow: "shadow",
   gradient: "gradient",
@@ -10180,7 +10252,8 @@ var LOST_WORDS = {
   "writing-mode": "vertical writing",
   "inline-gap": "room beside words that do not show",
   "word-spacing": "word spacing of a text with too many words",
-  "control-overflow": "where a field cuts off its long words"
+  "control-overflow": "where a field cuts off its long words",
+  "generic-font": "look of a generic font family's text (written in a stand-in for the font the browser drew, which Figma does not offer)"
 };
 function notCompared(lost, rows) {
   const seen = /* @__PURE__ */ new Map();
@@ -10497,7 +10570,8 @@ var USAGE = `usage:
       --name: the files' slug (letters, digits, . _ -; default from the URL's path, else its host). The root of each spec
       is the frame '<name> @<width>' keyed capture:<name>@<width>, so sending it again updates that frame in place.
       Flex and grid become auto-layout, text real text in the font Chromium drew it with (a font the Figma file lacks is
-      refused when the spec lands, never swapped). An element the component map names (its data-component, "Export" or
+      refused when the spec lands, never swapped; but text in the generic monospace family alone, which a Mac draws in a
+      Courier that Figma does not offer, is written in Courier New and counted as approximated). An element the component map names (its data-component, "Export" or
       "module#Export" with its props in data-props JSON, else a React dev build's component) lands as an instance of the
       Figma component, its props read back through the map (a slot: the component the map names for the code component
       in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then
@@ -10843,6 +10917,7 @@ async function captureWidth(browser, width, o) {
     }
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
     const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
+    const markers = await within(markerFamilies(context, page, els.flatMap((e) => e.children.flatMap((c) => c.kind === "run" && c.marker && !ownDrawn.has(c.marker.of) && !families.has(c.marker.of) ? [c.marker.of] : []))), deadline, reading);
     const worded = els.filter((e) => e.control && !e.component).map((e) => e.path);
     const wordsOf = worded.length ? await within(controlWords(context, page, worded), deadline, `reading where the words of the page's controls are (${o.timeout} ms)`) : /* @__PURE__ */ new Map();
     const controls = els.filter((e) => /^(button|input|textarea|select)$/.test(e.tag) && !e.media).map((e) => e.path);
@@ -10861,18 +10936,33 @@ async function captureWidth(browser, width, o) {
     }
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e) => byPathM.get(e.path)?.styles ?? {};
+    const pageFaces = [...ownDrawn.values(), ...families.values(), ...markers.values(), ...[...wordsOf.values()].flatMap((w) => w.font ? [w.font] : [])].some((d) => standInOf(d.family) !== null) ? await within(ownFaces(page), deadline, reading) : /* @__PURE__ */ new Set();
+    const passedOver = /* @__PURE__ */ new Set();
+    const familyOf = (drawn2, stack) => {
+      const pick = genericPick(drawn2, stack, pageFaces), first = firstFamily(stack);
+      if (pick && "standIn" in pick && first !== "" && !/^(ui-)?monospace$/i.test(first)) passedOver.add(first);
+      return pick && "standIn" in pick ? { family: pick.standIn, standsFor: pick.drawn } : { family: drawn2.family };
+    };
+    const inFace = (font, face) => {
+      if (face.family === void 0) return { ...font, ...face };
+      const { standsFor: _was, ...rest } = font;
+      return { ...rest, ...face };
+    };
     const faceOf = (drawn2, stack, asked, slanted) => {
       const face = drawn2 ? faceStyle(drawn2.face) : { weight: null, italic: false };
+      const family = drawn2 ? familyOf(drawn2, stack) : { family: firstFamily(stack) }, weight = drawnWeight(face.weight, asked);
       return {
-        family: drawn2 ? drawn2.family : firstFamily(stack),
-        weight: drawnWeight(face.weight, asked),
+        ...family,
+        // (a stand-in has a regular and a bold face only)
+        weight: family.standsFor !== void 0 ? standInWeight(weight) : weight,
         italic: face.italic || slanted
       };
     };
-    const fontOf2 = (e, placeholder = false) => {
+    const fontOf2 = (e, placeholder = false, marker = false) => {
       const s = styleOf(e), hint = placeholder ? e.control?.hint : void 0;
       return {
-        ...faceOf(wordsOf.get(e.path)?.font ?? ownDrawn.get(e.path) ?? families.get(e.path), str2(s.fontFamily), num2(s.fontWeight, 400), /italic|oblique/.test(str2(s.fontStyle) || e.fontStyle)),
+        // (a placeholder's words ask for the ::placeholder's own family)
+        ...faceOf(wordsOf.get(e.path)?.font ?? ownDrawn.get(e.path) ?? families.get(e.path) ?? (marker ? markers.get(e.path) : void 0), (hint?.family ?? "") || str2(s.fontFamily), num2(s.fontWeight, 400), /italic|oblique/.test(str2(s.fontStyle) || e.fontStyle)),
         size: num2(s.fontSize, 16),
         lineHeight: typeof s.lineHeight === "number" ? s.lineHeight : null,
         letterSpacing: num2(s.letterSpacing),
@@ -10889,23 +10979,28 @@ async function captureWidth(browser, width, o) {
       if (st && st.parts.map((p) => p.text).join("") !== text) return { mixed: true };
       if (!st) return { ...t.mixed ? { mixed: true } : {}, ...space };
       const own2 = fontOf2(e), stack = str2(styleOf(e).fontFamily);
-      if (st.fonts.some((f) => f.rule)) Object.assign(own2, { weight: num2(styleOf(e).fontWeight, 400), italic: /italic|oblique/.test(e.fontStyle) });
+      const asked = (w) => own2.standsFor !== void 0 ? standInWeight(w) : w;
+      if (st.fonts.some((f) => f.rule)) Object.assign(own2, { weight: asked(num2(styleOf(e).fontWeight, 400)), italic: /italic|oblique/.test(e.fontStyle) });
       const worded2 = (i) => st.parts.some((p) => p.font === i && /[\p{L}\p{N}]/u.test(p.text));
       if (!worded2(void 0)) {
         const words = st.fonts.find((f, i) => f.face && !f.rule && f.family === stack && worded2(i)), drawn2 = words && ownDrawn.get(words);
-        Object.assign(own2, { weight: num2(styleOf(e).fontWeight, 400), italic: /italic|oblique/.test(e.fontStyle), ...drawn2 ? { family: drawn2.family } : {} });
+        Object.assign(own2, { weight: asked(num2(styleOf(e).fontWeight, 400)), italic: /italic|oblique/.test(e.fontStyle) });
+        if (drawn2 && words) {
+          const as = familyOf(drawn2, words.family);
+          delete own2.standsFor;
+          Object.assign(own2, as, as.standsFor !== void 0 ? { weight: standInWeight(own2.weight) } : {});
+        }
       }
       let flat = false;
       const signs = (f, i) => {
         const drawn2 = ownDrawn.get(f), face = drawn2 && faceStyle(drawn2.face), slanted = /italic|oblique/.test(f.style);
-        if (!drawn2 || !face || f.family !== stack || worded2(i) || drawn2.family === own2.family) return false;
+        if (!drawn2 || !face || f.family !== stack || worded2(i) || familyOf(drawn2, f.family).family === own2.family) return false;
         if ((face.weight ?? 0) >= Math.min(f.weight, 700) && (face.italic || !slanted)) return false;
         if (!/emoji/i.test(drawn2.family)) flat = true;
         return true;
       };
       const fonts = st.fonts.map((f, i) => ({
-        ...own2,
-        ...f.rule && f.face && f.family === stack ? { weight: f.weight, italic: /italic|oblique/.test(f.style) } : f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {},
+        ...inFace(own2, f.rule && f.face && f.family === stack ? { weight: own2.standsFor !== void 0 ? standInWeight(f.weight) : f.weight, italic: /italic|oblique/.test(f.style) } : f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
         size: f.size,
         lineHeight: f.lineHeight,
         letterSpacing: f.letterSpacing,
@@ -10950,12 +11045,32 @@ async function captureWidth(browser, width, o) {
       const align = str2(s.strokeAlign);
       return { widths, color, from, align: align === "outside" || align === "center" ? align : "inside" };
     };
+    const namedPicks = /* @__PURE__ */ new Map();
+    const stoodIn = /* @__PURE__ */ new Map();
+    const handed = (t) => {
+      const inked = (t.runs ?? []).filter((r3) => r3.text.trim() !== ""), fonts = inked.length ? [...new Set(inked.map((r3) => r3.font ?? t.font))] : [t.font];
+      for (const family of new Set(fonts.filter((f) => f.standsFor === void 0).map((f) => f.family))) {
+        const like = standInOf(family), had = namedPicks.get(family);
+        if (like === null) continue;
+        if (had) had.count++;
+        else namedPicks.set(family, { like, count: 1 });
+      }
+      for (const [was, as] of new Map(fonts.flatMap((f) => f.standsFor !== void 0 ? [[f.standsFor, f.family]] : []))) {
+        const had = stoodIn.get(was);
+        if (had) had.count++;
+        else stoodIn.set(was, { as, count: 1 });
+      }
+      const line = t.control ? t.words && t.words.lines > 0 ? t.words.h / t.words.lines : 0 : t.rect.h / Math.max(1, t.lines);
+      const drawn2 = (f) => f.standsFor !== void 0 && f.lineHeight === null && line > 0 ? { ...f, lineHeight: line } : f;
+      if (drawn2(t.font) === t.font && !(t.runs ?? []).some((r3) => r3.font && drawn2(r3.font) !== r3.font)) return t;
+      return { ...t, font: drawn2(t.font), ...t.runs ? { runs: t.runs.map((r3) => r3.font ? { ...r3, font: drawn2(r3.font) } : r3) } : {} };
+    };
     const runText = (r3, parent) => {
       const t = { kind: "text", text: r3.text, rect: r3.rect, lines: r3.lines, ...r3.unwrapped ? { unwrapped: true } : {}, ...r3.room ? { room: r3.room } : {}, ...r3.fit ? { fit: r3.fit } : {}, ...r3.paints ? { paints: r3.paints } : {}, font: fontOf2(parent), ...styled(r3, parent, r3.text), ...r3.spread ? { spread: true } : {}, ...r3.unsure ? { unsure: true } : {}, ...r3.over ? { over: true } : {}, ...r3.hyphen ? { hyphen: true } : {}, ...r3.letter ? { letter: r3.letter } : {}, ...r3.cut !== void 0 ? { cut: r3.cut } : {} };
       const m = r3.marker;
       const item = m ? parent.children.find((c) => c.kind === "el" && c.path === m.of) : void 0;
-      if (!m || !item) return t;
-      return { ...t, marker: true, font: { ...fontOf2(item), color: m.color || str2(styleOf(item).color) || t.font.color, textAlign: "start", textTransform: "none", textDecoration: "none" } };
+      if (!m || !item) return handed(t);
+      return handed({ ...t, marker: true, font: { ...fontOf2(item, false, true), color: m.color || str2(styleOf(item).color) || t.font.color, textAlign: "start", textTransform: "none", textDecoration: "none" } });
     };
     const instances = { count: 0, byComponent: nullProto(), warnings: [], moreWarnings: 0 };
     const namedUnmapped = nullProto();
@@ -11032,10 +11147,10 @@ async function captureWidth(browser, width, o) {
       if (e.text) {
         const text = e.text.drawn ?? str2(s.text);
         el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...e.text.unwrapped ? { unwrapped: true } : {}, ...e.text.room ? { room: e.text.room } : {}, ...e.text.fit ? { fit: e.text.fit } : {}, ...e.text.paints ? { paints: e.text.paints } : {}, font: fontOf2(e), ...styled(e.text, e, text), ...e.text.unsure ? { unsure: true } : {}, ...e.text.over ? { over: true } : {}, ...e.text.cut !== void 0 ? { cut: e.text.cut } : {}, of: { path: e.path } };
-        if (!el.text.text) el.text = null;
+        el.text = el.text.text ? handed(el.text) : null;
       }
       const words = wordsOf.get(e.path);
-      if (e.control && e.control.text) el.text = { kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...e.control.unwrapped ? { unwrapped: true } : {}, ...words ? { words } : {} };
+      if (e.control && e.control.text) el.text = handed({ kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...e.control.unwrapped ? { unwrapped: true } : {}, ...words ? { words } : {} });
       if (e.arrow !== void 0) {
         const arrow = await arrowOf(e, str2(s.color));
         if (arrow) el.arrow = arrow;
@@ -11078,6 +11193,8 @@ async function captureWidth(browser, width, o) {
       return el;
     };
     const root = await convert(walked.root, true);
+    for (const [was, { as, count: count2 }] of stoodIn) notes.push(`${count2} text(s) ask for a generic font family only and are drawn in ${was}, which Figma does not offer: written in ${as} (the same letter widths, so the lines break as on the page; its strokes are lighter) and counted as approximated (generic-font)${passedOver.size ? `; the browser has none of ${[...passedOver].slice(0, 5).map((f) => `"${f}"`).join(", ")}, named before the generic family` : ""}. A file without ${as} refuses the write: ${as} is the font to enable then, not ${was}`);
+    for (const [family, { like, count: count2 }] of namedPicks) notes.push(`${count2} text(s) are in ${family}, a font the page names itself: written in ${family}, never in another. Figma does not offer ${family} where the browser has it (on a Mac), so figma_write refuses this screen unless the file has that font, and there is none to install \u2014 name a font Figma has in the page's CSS (${like} has the same letter widths) or the generic family alone, then capture again`);
     if (unreadArrows) notes.push(`${unreadArrows} arrow(s) of a <select> or resize handle(s) of a <textarea> were not read, to keep within --timeout: counted as dropped (a longer --timeout reads them)`);
     const late = pastDeadline(deadline, `reading the page at ${width} px (${o.timeout} ms)`);
     if (late) throw late;
@@ -11325,7 +11442,7 @@ ${USAGE}`);
     url: f.url,
     name,
     fonts,
-    fontsNote: "every family and style the specs use; a font the Figma file lacks is refused when the spec lands (with the closest names it has), never swapped",
+    fontsNote: "every family and style the specs use; a font the Figma file lacks is refused when the spec lands (with the closest names it has), never swapped" + (results.some((r) => r.stats.approximated["generic-font"]) ? " \u2014 but for text that asks for a generic CSS family only (monospace) and that the browser draws in a font Figma does not offer (Courier, on a Mac): it is written in the font of the same letter widths that Figma has (Courier New) and counted under approximated as generic-font; a font the page names itself is never written as another" : ""),
     map: mapRel,
     widths: results.map((r, i) => ({
       width: r.doc.width,

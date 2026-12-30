@@ -143,7 +143,14 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   auto-layout, a block's children keep their x/y, text is real text in the font the browser drew it with. **A font the
   file lacks refuses the whole batch**, listing every missing font with the closest names the file has: the report's
   `fonts` lists every family and style up front — tell the user which to install or enable; never edit the spec to
-  swap one. Shadows, gradients, `::before`/`::after` content, transforms and filters are not captured yet (a tree spec
+  swap one. One font is written in another's place by the capture itself: text that asks for the generic `monospace`
+  family alone (`<pre>`, `<code>`, `<kbd>`, a plain `<textarea>`; also where the font named before it is one the
+  browser lacks) is drawn in Courier on a Mac, which is installed there but which Figma does not offer, so there is
+  nothing to install. It is written in Courier New, which has the same letter widths, so lines break as on the page;
+  its strokes are lighter. The report counts each such text under `approximated` as `generic-font` and says so in
+  `notes`; if the file lacks Courier New, that is the font to enable. A font the page names itself is never written as
+  another: a page that names Courier is still refused, and `notes` says so before the write, with what to change in
+  the page's CSS. Shadows, gradients, `::before`/`::after` content, transforms and filters are not captured yet (a tree spec
   can carry a node's `effects`, but the capture does not map CSS shadows to them); the report counts them under `dropped`, and what was mapped to the nearest thing under `approximated`. A
   paragraph that runs on below a float lands as one text per width (a Figma text has one), in a frame of its own. So
   does one with a hanging indent. The room around padded words (`<code>`, a link) is spacing on the letters beside them, or on a

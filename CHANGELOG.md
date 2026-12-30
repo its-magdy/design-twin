@@ -117,15 +117,109 @@ list of merged PRs.
   collection is in there. When the parent has modes too, this needs a browser with `@scope`, and an older one shows the
   value as before. A brand that inherits a variable through more than three other brands stays as it was, with a
   warning. Files without brand modes do not change. Run `tokens` again to get the fix. `seedTokens` reads the new files
-  back as before, but a large set with brands of brands can now pass its limit of 20,000 declarations.
+  back as before, but a large set with brands of brands can now pass its limit of 20,000 declarations. This is how an
+  export without `parentModes` is written; with them a brand section follows Figma, in the entry on brand sections below.
 - `seedTokens` still reads those files back, but the base mode has its own name (`Light`), not `Default`. If you seeded
   an earlier `tokens.css` into a file, rename that collection's `Default` mode before you seed the new one. A token
   that one brand sets to its base value and another changes goes into the table of the one that changes it. The files
   are longer, so a very large one with many brands can pass the 20,000 declarations a seed reads. CSS you wrote
   yourself is read as before.
+- **Some pages change colour.** In `tokens.css` and `theme.css`, a section that sets only a brand's attribute
+  (`data-theme-<brand>="<mode>"`) now shows what Figma shows for that brand mode: the values of the parent mode it
+  belongs to, with the brand's overrides on top. Before, it showed the brand's overrides over the values of the theme
+  set around it, a mix Figma cannot show, so a brand section whose mode belongs to Light, on a page in Dark, had Dark
+  values for everything the brand does not override. That section is now light. A `data-theme` on the same element no
+  longer decides either: the brand mode's own parent mode wins. Pages that set both attributes to matching modes, and
+  files without brands, do not change. Run `tokens` again to get this: `--check` compares the catalog only, so it
+  calls the earlier files current.
+  - This needs no `@scope` any more, so it also holds in browsers without it, and a brand may inherit through any
+    number of other brands. The files say each parent mode's values once more, for the brand modes that belong to it.
+  - A theme set inside a brand's section puts the brand aside, as a layer that sets the parent collection's mode
+    inside a frame in a brand mode does in Figma: an element with `data-theme` there shows the parent collection's own
+    values for that theme, with none of the brand's overrides, also when it is the theme the brand mode belongs to.
+    Before, such an element kept the brand's override of a variable that has the same value in every theme (and
+    already had the parent's own value for one that differs by theme), a mix Figma never shows. So an override can
+    end where a nested `data-theme` starts: to keep the brand there, set the brand's mode that belongs to that theme
+    instead of `data-theme`, or beside it (on one element the brand mode wins). The files gain one block,
+    `:is([data-theme="…"], …)` of the parent's modes, with a line for each such variable; a parent with one mode gets
+    none. Files in which every variable a brand overrides differs by theme, or without `parentModes`, do not change.
+  - It works from the export's `parentModes`. For an export without them (an older plugin's, or a parent collection
+    that was not read) nothing is guessed: the files are as before, and `tokens` says to pull again. It says so for
+    a brand that overrides nothing too, whose attribute then does nothing; such a brand had no warning. It says it
+    only where it can show: not when the parent has no variables, or the same values in each of its modes.
+  - `seedTokens` reads these files back into the same tables as before: a brand's collection holds its overrides, not
+    the values it inherits, and the block for a theme inside a brand's section adds no mode and no value. What such a
+    file says again for a section in another mode no longer counts toward the 20,000 declarations a seed reads.
+  - `tokens.resolver.json` is not changed: there a brand's context still holds its overrides alone, so pick the
+    parent collection's context beside it, and leave the brand's context off for a part that sets the theme inside a
+    brand's section (a resolver has no nesting). The native files already had each brand mode's full values; what is
+    nested there is the app's own to say.
 - `drift-lint` and `map-validate` refuse an extra argument by name, and check nothing. They ignored it before, so a
   screen given without `--screen`, or a second file after one `--catalog`, was left out without a word. `drift-lint`
   exits 2 and `map-validate` exits 1, as for their other usage mistakes. Repeat `--screen` or `--catalog` for each file.
+- `tokens` and `design-diff` refuse an argument they would drop, by name, and read and write nothing. They ignored it
+  before, so a second file given to a diff, or an output path with a space and no quotes, went unnoticed. `tokens`
+  takes the catalog and one output folder, and the catalog alone with `--check` or `--lookup`. A diff takes one file or
+  folder; `--snapshot` still takes several. Two different values for a flag that takes one (`--out a.md --out b.md`)
+  are refused too, where the last one won before, and so are `--against`, `--out` and `--json` with `--snapshot`,
+  `--force` without it, and an empty output folder (`tokens <catalog> ""`, which wrote into the current folder).
+  `design-diff` exits 2 and `tokens` exits 1 (2 with `--check` or `--lookup`), as for their other usage mistakes. If a
+  script of yours passes such an argument, it now stops there: take the argument out.
+  - An empty value is refused by name too, for a flag and for a file: `--against ""`, `--out ""`, `--package ""`,
+    `design-diff --snapshot ""`, `tokens ""`. It is what an unset shell variable leaves, and it counted as the flag
+    not being there: the diff ran against the snapshot and not the baseline meant, the report was printed and not
+    written, the Kotlin file got the default package. (An empty catalog got the usage alone.)
+- `design-diff --against <file>` with a file that is missing or not JSON says so in one line. A second line used to
+  blame the export for it.
+- `tokens` with a folder where one of its files goes (`tokens.resolver.json/`, `tokens.dtcg.json/`, a set file under
+  `tokens/`) names it in plain words, writes nothing and exits 1. It ended in a stack trace, and with
+  `tokens.resolver.json/` it left a new `tokens.dtcg.json` and `tokens.css` behind.
+- `tokens` puts the files of a run in place together, once all of them are written. A run that cannot write one of
+  them (a folder it may not write into, a full disk) says which, exits 1 and leaves the output folder as it was, also
+  when an earlier run's files are there. Before, the files written up to that point stayed, beside old ones. The folder
+  must now allow new files: a run can no longer replace files in a folder that is read-only.
+  - A file that is replaced keeps its permissions and its group, and its owner when the run may give files away
+    (as root). Its access-control list and extended attributes are not kept: the new file has the folder's, so set
+    them again if you use them. A read-only file where one of the run's files goes is not replaced: the run names
+    it, writes nothing and exits 1, so make it writable or move it away. (Before these changes the run stopped there
+    with the files before it already written.)
+  - A link where a file goes is written through as before, along a chain of links too, and each link stays. A file
+    that has a second name (a hard link) is written in its place, so both names keep one content. That one write
+    is no swap, so it is not all or none: if it stops part-way the run puts back what the file had, and where it
+    cannot it says that the file may be cut short, and does not say that nothing was written.
+  - A run that is told to stop (Ctrl-C, `kill`) while its files are being put in place finishes that first, which
+    takes milliseconds, and stops then. A run that is killed outright can leave
+    `<file>.tmp-<machine>-<pid>-<random>` files beside the set: a later run on the same machine takes away those of
+    its own files whose run is gone, once they are a minute old, and no other file. One that a run on another
+    machine or in another container left in a shared folder stays, as its run may still be going: delete it by hand.
+- `tokens` no longer warns that a font family "contains CSS-structural characters; escaped for safety" when it only
+  put the name in quotes, as for `a(b`, written `"a(b", sans-serif`. The files were right and do not change. A family
+  that is rewritten (a backslash or a line break in the name, an open quote) is still reported.
+- **Pages with code now capture on a Mac, with the code text in Courier New.** `capture-page` wrote a `<pre>`, a
+  `<code>`, a `<kbd>` or a plain `<textarea>` in Courier, the font a Mac draws the generic `monospace` family with.
+  Figma does not offer Courier there although it is installed, so `figma_write` refused the whole screen and there was
+  no font to install. Text that asks for `monospace` alone is now written in Courier New, which has the same letter
+  widths, so its lines break as on the page; its strokes are lighter. The same holds where the page names a font
+  before `monospace` that the browser lacks. The rule that a font is never swapped protects a font the page names, and
+  `monospace` names none.
+  - Each such text is counted under `approximated` as `generic-font`, with sample paths, and the report's `notes` say
+    which font stands for which. If the file has no Courier New, that is the font to enable.
+  - Weights 600 and more are Bold and lighter ones Regular, the two faces Courier New has; before, weight 500 asked
+    for a `Courier Medium` that does not exist. Slanted text is Italic. Where the page leaves the line height to the
+    font, the text gets the line height the browser drew, as Courier New's own lines are higher.
+  - A page that names Courier itself is not changed: it is written in Courier, and Figma still refuses it. The
+    report's `notes` now say so before the write, and to name a font Figma has (or `monospace` alone) in the page's CSS.
+  - `capture-page --verify` compares such text as Courier New and passes; it lists the look of that text as not
+    compared.
+  - An element's font is read from its own characters. Where all the words in a list item or a paragraph are code (or
+    in any other font family than the element's), `capture-page` took the element's font from those words: the item's
+    marker was written in the code's font, on a Mac in the Courier that Figma refuses, and the notes said the page
+    names Courier itself when it names no font. The marker is now in the item's font, as the browser draws it, and
+    that note comes only for a text that is written in a Courier the page names. This changes the marker's font on
+    every platform, for such items only. A marker the page gives a font of its own (`li::marker`) is written in that
+    font there, as before. `capture-page --verify` reads the marker's font as the capture does, so such a list
+    passes also where the first font its CSS names is not on the machine.
+  - Pages that name fonts the browser has are written exactly as before.
 - The plugin window no longer offers Cancel while an agent's edits are being applied. A write cannot be stopped partway,
   and clicking it made the window say "Export cancelled — nothing was delivered." although the edits were in the file.
   The window now keeps saying what the write did. Update the Figma plugin.
@@ -453,7 +547,7 @@ list of merged PRs.
     written; it came out solid. The spaces inside a one-line field stay, a button's words on several lines stay on several,
     and a text area with `wrap="off"` is not wrapped.
   - A text area with no font of its own is written in the font it is drawn with. It asked Figma for a font called
-    `monospace`, which no file has. (On a Mac that font is Courier; a file without it still refuses the write.) Its resize handle is there, as a small picture.
+    `monospace`, which no file has. (On a Mac that font is Courier, which Figma does not offer: it is written in Courier New, in the entry on pages with code above.) Its resize handle is there, as a small picture.
   - A `<meter>` or `<progress>` bar is captured, as a picture; it was missing, and nothing said so. A `<fieldset>` whose
     border makes room for its `<legend>` is counted as approximated.
 - `capture-page` writes text hidden by CSS (`-webkit-text-security`, a masked account number for example) as the dots the

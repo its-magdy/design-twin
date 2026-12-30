@@ -20,6 +20,20 @@ declare function getComputedStyle(el: PageElement, pseudo?: string | null): Page
 
 /** A line of text as a TEXT node's styles.textBox holds it, in page coordinates. */
 export interface ControlBox { x: number; w: number; ink: { x: number; w: number }; slack?: { x?: number; w?: number; why: string } }
+/** How high the font of each of these elements makes a line where the page leaves that to it (`line-height: normal`), px, null
+ *  where it cannot be told. `hint`: of the element's ::placeholder. What a stand-in's text is written with (capture-page.ts),
+ *  and what the check of the written screen compares that with. Nothing of the page is changed for it. SELF-CONTAINED (page). */
+export function normalLines(items: ReadonlyArray<{ path: string; hint: boolean }>): Array<number | null> {
+  const pen = document.createElement("canvas").getContext("2d");
+  return items.map(({ path, hint }) => {
+    const el = window.__dt.find(path);
+    if (!el || !pen) return null;
+    const cs = getComputedStyle(el, hint ? "::placeholder" : null);
+    pen.font = `${cs.getPropertyValue("font-style")} ${cs.getPropertyValue("font-weight")} ${cs.getPropertyValue("font-size")} ${cs.getPropertyValue("font-family")}`;
+    const m = pen.measureText("x"), high = (m.fontBoundingBoxAscent ?? NaN) + (m.fontBoundingBoxDescent ?? NaN);
+    return Number.isFinite(high) && high > 0 ? high : null;
+  });
+}
 /** One control, as the page shows it now. */
 export interface ControlRead {
   nodeId: string;
@@ -76,7 +90,7 @@ export async function nativeLabels(context: BrowserContext, page: Page, paths: r
 /** Where the browser draws a control's words, page coordinates: `x`, `y`, `w`, `h` hold them all, `lines` how many lines they
  *  are. `inner`: the box in the browser's own tree they are laid out in (absent: they lie in the control's own content box,
  *  as on a button). `font`: the face they are drawn with. Their characters are not in it. */
-export interface ControlWords { x: number; y: number; w: number; h: number; lines: number; inner?: Rect; font?: { family: string; face: string } }
+export interface ControlWords { x: number; y: number; w: number; h: number; lines: number; inner?: Rect; font?: { family: string; face: string; custom?: true } }
 /** Where the words of these controls are, by path. The page's scripts cannot reach them: a control keeps its words, and room of
  *  its own beside them (a select's inset, a number field's buttons), in the browser's own shadow tree, which CDP shows. One
  *  that shows no words, or cannot be read, is left out. */
@@ -127,7 +141,7 @@ export async function controlWords(context: BrowserContext, page: Page, paths: r
       const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [texts[first] ?? 0] });
       const nodeId = nodeIds[0], fonts = nodeId ? (await s.send("CSS.getPlatformFontsForNode", { nodeId })).fonts : [];
       const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-      out.set(path, { ...words, ...(best?.familyName ? { font: { family: best.familyName, face: best.postScriptName } } : {}) });
+      out.set(path, { ...words, ...(best?.familyName ? { font: { family: best.familyName, face: best.postScriptName, ...(best.isCustomFont ? { custom: true as const } : {}) } } : {}) });
     };
     await Promise.all(paths.map(async (p) => { try { await one(p); } catch { /* gone, or a context without the runtime: not read */ } }));
   } finally {
