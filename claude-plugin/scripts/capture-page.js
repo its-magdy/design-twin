@@ -7388,6 +7388,8 @@ var NODE_RULES = {
   fallback: str,
   // the read's path to a --fallbacks render: accepted, sets nothing (the node's own fields are what is written)
   devResources: NOT_YET,
+  // The read's record of what holds a pulled layer: accepted, sets nothing (where a tree lands is the op's `parent`).
+  parent: (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? null : "must be an object (a read's record of what holds the layer; it sets nothing)",
   // Mixed-format text (#186): the read's runs, and a uniform text's link and list.
   runs: runsShape,
   href,

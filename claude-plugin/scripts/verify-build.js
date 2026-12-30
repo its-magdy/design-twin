@@ -3610,7 +3610,7 @@ function staleText(rel, r) {
       if (r.file !== void 0) return `cannot find ${r.file}, one of the screens ${rel} was computed from \u2014 pull it again, or re-run --expect and --compare on the screens there are`;
       return `cannot find this plan's screen export to compare with ${rel}'s inputs.exportContentSha256 \u2014 give the plan its \`file\` header`;
     case "export-missing":
-      return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read, so ${r.file} may be an older design and was not read \u2014 pull the screen again`;
+      return `the export index files ${r.nodeId !== null ? `node ${r.nodeId}` : "this screen"} under ${r.filed}, which is missing or cannot be read${r.file ? `, so ${r.file} may be an older design and was not read` : ", and no other export of it is known"} \u2014 pull the screen again`;
     case "export-changed":
       return `the design changed since ${rel} was computed (${r.file !== void 0 ? `${r.file}: ` : ""}export content sha256 ${r.was.slice(0, 12)}\u2026 \u2192 ${r.now.slice(0, 12)}\u2026, timestamps ignored) \u2014 re-run --expect and --compare`;
     case "expectation-changed":
@@ -3843,6 +3843,7 @@ function readExportIndex(exportRoot) {
   const rootStamp = rootDoc?.exportedAt || void 0;
   const exportedAtOf = (row) => typeof row.exportedAt === "string" && row.exportedAt || (fromRoot.has(row) ? rootStamp : void 0);
   const dateOf = (row) => Date.parse(exportedAtOf(row) ?? "");
+  const datedAfter = (a, b) => !Number.isNaN(dateOf(a)) && !(dateOf(b) >= dateOf(a));
   const readable = (row) => {
     const f = inside(root, row.file);
     return f !== null && "doc" in readJson(f, isScreenDoc);
@@ -3853,7 +3854,7 @@ function readExportIndex(exportRoot) {
       if (!candidates.some((k) => sameScreen(row, k))) keep(row, true);
       return;
     }
-    const newer = (k) => fromRoot.has(k) || overRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+    const newer = (k) => fromRoot.has(k) || overRoot.has(k) ? datedAfter(row, k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
     const conflicts = candidates.filter((k) => newer(k) ? sameScreen(k, row) : sameScreen(row, k));
     if (!conflicts.length) {
       keep(row, false);
@@ -3937,7 +3938,7 @@ function readExportIndex(exportRoot) {
   const label = (v) => typeof v === "string" && v ? v : void 0;
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : void 0;
   const newerLeftOutOf = (row) => {
-    return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
+    return leftOut.filter((l) => l.id === row.id && datedAfter(l, row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
   };
   return {
     root,
@@ -4002,6 +4003,20 @@ function oneSource(rows) {
   const src = { file: first.sourceFile, key: first.sourceFileKey || null };
   return rows.every((r) => !r.sourceFile || sameSource(r, src) === true);
 }
+var filesIn = (dir) => {
+  try {
+    return fs17.readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+};
+var pageDirsOf = (exportDir) => {
+  try {
+    return fs17.readdirSync(path17.join(exportDir, "pages"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path17.join(exportDir, "pages", d.name)).sort();
+  } catch {
+    return [];
+  }
+};
 function locateExport(plan, planFile, cwd, cache) {
   const exportDir = exportDirOf(cwd);
   const tryFile = (rel) => {
@@ -4060,7 +4075,7 @@ function locateExport(plan, planFile, cwd, cache) {
   }
   if (!hit && row) {
     const now = tryRow(row);
-    if (now.doc) {
+    if (now.doc || typeof row.file === "string" && row.file) {
       hit = now;
       headerId = row.id;
     }
@@ -4073,6 +4088,14 @@ function locateExport(plan, planFile, cwd, cache) {
     staleFile = path17.relative(cwd, hit.file).split(path17.sep).join("/");
     row = newer;
     hit = unread(newer);
+  }
+  if (!hit.doc && staleFile === null && row) {
+    const unreadFile = hit.file, of = row;
+    const other = pageDirsOf(exportDir).flatMap((d) => filesIn(d).filter((n) => /\.json$/i.test(n) && nodeIdFromStem(n.slice(0, -5)) === of.id).map((n) => path17.join(d, n))).find((f) => {
+      const doc = sameFile(f, unreadFile) ? null : readJsonOrNull(f, isScreenDoc);
+      return !!doc && sameSource(of, sourceOf(doc)) !== false;
+    });
+    if (other) staleFile = path17.relative(cwd, other).split(path17.sep).join("/");
   }
   const root = hit.doc ? screenRoots(hit.doc)[0] : void 0;
   const exp = hit.doc && screenExportOf(hit.doc);

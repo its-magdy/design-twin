@@ -572,12 +572,27 @@ design/export/variables.json                             the UNION of every scre
 design/export/assets/                                    shared, deduped by content
 ```
 
-A pull prints these asset lines: `warn  N node(s) fell back to raw geometry …` (any fallback, naming the
-nodes), `warn  … too heavy to inline` (or "a raster image embedded in an SVG shell" when it is one), and
+A pull prints these asset lines: `warn  N node(s) fell back to raw geometry …` (any vector that shows and
+still gave no SVG, naming the nodes), `info  N vector(s) at 0% opacity … have no SVG` (their own 0% or that
+of a layer above them: Figma gives no SVG there, nothing failed, their outlines are kept as `geometry`, and
+the reference picture does not show them; counted in `manifest.assetsGeometryFaded`, not in
+`assetsGeometry`), `warn  … too heavy to inline` (or "a raster image embedded in an SVG shell" when it is one), and
 `info  N hidden graphic(s) not exported (assetSkipped:"hidden"); M reuse a visible twin's file` and
 `info  N node(s) hidden (themselves or under a hidden ancestor) kept in the tree (conditional UI)` (only
 the ones hidden themselves carry `hidden:true`). A root that is hidden itself or under a
-hidden ancestor is exported with a warning (its graphics are not rendered, its reference may be blank).
+hidden ancestor is exported with a warning (its graphics are not rendered, its reference may be blank), and
+so is one at 0% opacity, itself or through a layer above it (its vectors have no SVG, its reference may be
+blank). A whole-page pull prints the geometry lines too.
+A layer pulled on its own (`--node`, a selection) records what holds it in the file as `parent` on its root:
+`{id, type, name}`, plus `space` (the layer its `x`/`y` are measured in, when the parent is a group or a
+boolean operation), `auto: true` (the holder's auto layout places it) and `faded: true` (a layer above it
+is at 0% opacity). `design-diff` reads it to tell a move on the canvas from a move inside a frame that was
+not pulled. A whole-page export's layers carry none: the page holds them.
+It also records its page's backgrounds as `pageSettings` (`{background?, prototypeBackground?}`) when one of them
+is not a default: the canvas colour unless it is one of Figma's light defaults, and the prototype background
+whenever one is set, white or light grey included (an unset one is black at 0% opacity). A whole-page pull
+files the same per page in `pages/index.json`. A dark canvas of `#1e1e1e` may be the untouched one of a file
+made in Figma's dark theme; Figma reports both alike.
 A file a hidden node reuses from another screen is listed in this screen's `.assets.json` with
 `reusedFrom`.
 `duplicates` is found by a tolerant compare (def ids and numbers within ±0.01 ignored — except an
@@ -616,6 +631,21 @@ Worth knowing:
   keeps the rest: other pages' screens, and screens of that page pulled with `--node`. A row goes only when its file is
   gone from disk, or when the walk shows that the top-level layer it names has left the page. Those screens, renamed ones and
   `--node` screens the walk did not come across are named on a `STALE:` line. Their files are never deleted.
+- **A row whose file is gone stays while an older export of the same screen is on disk** (a file an earlier pull wrote
+  under another page or layer name). Without the row, nothing would say that a newer export existed, and the older file
+  would be read as the current design. Every pull names both files on a `MISSING:` line, a `--node` pull of another
+  screen too, also when the newer page's whole directory is gone and only the root index still names the file.
+  `resolve-screen` and `verify-build` name the missing file and read no older one. A command that is handed the
+  older file itself (`dtwin outline`, `plan-skeleton`, `audit`, `cross-check`, `verify-screen --expect`,
+  `design-diff`) still reads it, since it was named, and warns on stderr (`design-diff`: in its warnings) that a
+  newer export of the screen is indexed and missing. Pull the screen again, or delete
+  the older file too if the screen is to leave the export. An older row with no date of its own (an export from dtwin
+  0.3.1 or earlier) counts as the older one. A missing row with no date cannot be told from an older pull: it still
+  goes with its file, and when another export of its screen is on disk the pull says so on an `UNDATED:` line, since
+  that export may be the older one; a `--node` pull of another screen says it once as well, and takes the row out of
+  its page's index. A file that says a later date than the missing row, while its own row says none, is from a pull
+  that stopped before the indexes: it is the current export, and the missing row goes without a line. Once neither the root index nor the newer page's index names the missing file,
+  nothing records it.
 - **Two pages never share a directory.** Names that become the same path (`Design System` and `Design/System`, two names in
   a non-Latin script, names that differ only by case) get `_2`, `_3`, …, and each page goes back to its own directory on
   later pulls. The page id decides, not the name.

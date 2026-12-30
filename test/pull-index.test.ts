@@ -12,10 +12,12 @@ import { manifest, node, screenReply, variable } from "./fixtures.ts";
 import type { NodeInput, VariableInput } from "./fixtures.ts";
 import * as OUT from "../bridge/src/write-out.ts";
 import { acquireFileLock } from "../bridge/src/file-lock.ts";
-import { readExportFreshness, readExportIndex } from "../bridge/src/export-reader.ts";
+import { olderThanIndexed, readExportFreshness, readExportIndex } from "../bridge/src/export-reader.ts";
+import { readScreenInputs } from "../design-to-code/screen-inputs.ts";
 import { flowMap } from "../design-to-code/flow-map.ts";
-import { resolveScreen } from "../design-to-code/resolve-screen-core.ts";
-import { locateExport } from "../design-to-code/verify-locate.ts";
+import { resolveScreen, unreadExport } from "../design-to-code/resolve-screen-core.ts";
+import { locateExport, missingExport } from "../design-to-code/verify-locate.ts";
+import { staleText } from "../design-to-code/report-freshness.ts";
 import { buildPageLayout } from "../bridge/src/pages-layout.ts";
 import type { LayersDoc, Manifest, Variable } from "../bridge/src/doc-types.ts";
 
@@ -686,6 +688,244 @@ await group("a root index behind its page index", () => {
   const f3 = tmp("flows-current");
   flowing(NEW_AT, [flow("10:1", "Start")])(f3);
   check("…and flow starts of one date are listed once, the root's", names(f3) === "Start");
+});
+
+// The newest export of a screen is in the index and its file is not on disk, an older export of the screen still is:
+// no pull may leave the older one as the screen's export without a word, and every reader names the missing file (#376).
+await group("a newer export that is missing beside an older one (#376)", () => {
+  const OLD_AT = "2026-11-01T00:00:00.000Z", NEW_AT = "2026-12-01T00:00:00.000Z", LATER = "2026-12-05T00:00:00.000Z";
+  const A = "pages/Alpha/Tray__10_1.json", B = "pages/Zeta/Tray__10_1.json";
+  const ALPHA = { page: "Alpha", pageId: "1:1" }, ZETA = { page: "Zeta", pageId: "1:1" };
+  const about = (w: readonly string[]): string[] => w.filter((l) => /^(MISSING|UNDATED):/.test(l));
+  const other = (d: string, at = LATER): string[] => about(walk(d, [{ id: "20:1", name: "Other", ...PREFS }], { at }).warnings);
+  const third = (d: string): string[] => about(pull(d, { id: "30:1", name: "Third", ...PREFS }, { at: LATER }).warnings);
+  const undate = (d: string, rel: string): void => fs.writeFileSync(path.join(d, rel), JSON.stringify({ ...read(d, rel), layers: rows(d, rel).map(({ exportedAt: _, ...x }) => x) }));
+  /** what each reader says of node 10:1: verify-build's lookup by node id and by `file`, and resolve-screen */
+  const said = (project: string, header = A) => {
+    const dir = path.join(project, "design/export"), ix = readExportIndex(dir);
+    const hit = (plan: { file?: string; nodeId: string }) => {
+      const h = locateExport(plan, undefined, project), m = missingExport(h, project);
+      return { file: h ? path.relative(dir, h.file).split(path.sep).join("/") : null, read: !!h?.doc, text: m ? staleText("", { kind: "export-missing", ...m }) : null };
+    };
+    const found = resolveScreen(dir, "10:1", { index: ix });
+    return { byNode: hit({ nodeId: "10:1" }), byFile: hit({ file: "design/export/" + header, nodeId: "10:1" }), resolved: found.status === "resolved" ? found.row.file : found.status, warn: found.status === "resolved" ? unreadExport(ix, found.row) : null };
+  };
+  const refused = (r: ReturnType<typeof said>, missing: string, older: string | null): boolean =>
+    [r.byNode, ...(older ? [r.byFile] : [])].every((h) => h.file === missing && !h.read && !!h.text?.includes(missing) && h.text.endsWith("pull the screen again"))
+    && !!r.warn?.includes(missing) && r.warn.includes("dtwin pull --node 10:1") && (older === null || !!r.byFile.text?.includes(older));
+  // page renamed in Figma and the screen pulled again; `putBack`: the older page's index is as an earlier copy had it
+  const renamed = (putBack: boolean): { project: string; dir: string } => {
+    const project = tmp("missing-newer"), dir = path.join(project, "design", "export");
+    pull(dir, { id: "10:1", name: "Tray", ...ALPHA }, { at: OLD_AT });
+    const kept = fs.readFileSync(path.join(dir, "pages/Alpha/index.json"));
+    pull(dir, { id: "10:1", name: "Tray", ...ZETA }, { at: NEW_AT });
+    if (putBack) fs.writeFileSync(path.join(dir, "pages/Alpha/index.json"), kept);
+    return { project, dir };
+  };
+
+  for (const putBack of [true, false]) {
+    const what = putBack ? "the older page's index put back" : "the older file on disk, in no index";
+    const { project, dir } = renamed(putBack);
+    const healthy = said(project, B);
+    // a command handed the screen FILE (plan-skeleton, audit, cross-check, verify-screen --expect, design-diff, outline)
+    const direct = (rel: string): string | null => olderThanIndexed(path.join(dir, rel));
+    check(`${what}: both files there: a command handed either file says nothing (got ${JSON.stringify([direct(A), direct(B)])})`, direct(A) === null && direct(B) === null);
+    check(`${what}: both files there: the newer one is read, nothing is said (got ${JSON.stringify(healthy)})`,
+      healthy.byNode.file === B && healthy.byNode.read && healthy.byFile.read && healthy.resolved === B && healthy.warn === null && other(dir, NEW_AT).length === 0);
+    fs.rmSync(path.join(dir, B));
+    const lines = other(dir);
+    check(`${what}: a page pull keeps the row of the missing newer export, and says so with both files (got ${JSON.stringify(lines)})`,
+      rows(dir, "pages/Zeta/index.json").some((r) => r.file === B) && lines.length === 1 && !!lines[0]?.includes(`'Tray' (10:1) ${B} (older: ${A})`) && lines[0].includes("dtwin pull --node"));
+    const after = said(project);
+    check(`${what}: …so every reader still names it, and none reads the older one (got ${JSON.stringify(after)})`, refused(after, B, A));
+    check(`${what}: …and a plan naming the node alone is told of the older file on disk, not that no other export is known (got ${JSON.stringify(after.byNode.text)})`,
+      after.byNode.text === `the export index files node 10:1 under design/export/${B}, which is missing or cannot be read, so design/export/${A} may be an older design and was not read — pull the screen again`);
+    const handed = direct(A), notes = readScreenInputs([path.join(dir, A)]);
+    check(`${what}: …and a command handed the older file itself is told so, with the file to pull again (got ${JSON.stringify(handed)})`,
+      !!handed?.startsWith(`a newer export of this screen is indexed, ${B} (pulled ${NEW_AT}), but that file is missing; ${A} is an older design`) && handed.includes("dtwin pull --node 10:1")
+      && "inputs" in notes && notes.inputs.notes.includes(`warn  ${handed}`));
+    pull(dir, { id: "30:1", name: "Third", ...PREFS }, { at: LATER });
+    check(`${what}: …also after a single screen's pull, and a second page pull`, refused(said(project), B, A) && other(dir).length === 1 && refused(said(project), B, A));
+    // the way out, one: the screen is pulled again
+    pull(dir, { id: "10:1", name: "Tray", ...ZETA }, { at: LATER });
+    const again = said(project, B);
+    check(`${what}: pulled again: a command handed either file says nothing`, direct(A) === null && direct(B) === null);
+    check(`${what}: pulled again: read, and nothing more is said (got ${JSON.stringify(again)})`, again.byNode.file === B && again.byNode.read && again.warn === null && other(dir).length === 0);
+  }
+  // the newer page's whole DIRECTORY gone (its index with it), the root still naming its file: a single screen's pull
+  // writes the root from what it reads, and used to leave the older page's row there as the screen's export, with no word
+  for (const lost of ["nothing else", "the root index too", "the root index cut short"] as const) {
+    const { project, dir } = renamed(true);
+    if (lost === "nothing else") fs.rmSync(path.join(dir, "pages/Zeta"), { recursive: true }); else fs.rmSync(path.join(dir, B));
+    if (lost === "the root index too") fs.rmSync(path.join(dir, "pages/index.json"));
+    if (lost === "the root index cut short") fs.writeFileSync(path.join(dir, "pages/index.json"), "{");
+    const what = lost === "nothing else" ? "the newer page's directory deleted" : `the newer file deleted and ${lost}`;
+    const before = said(project); // with no root index resolve-screen finds no export at all: it never names the older one
+    check(`${what}: before any pull no reader takes the older export (got ${JSON.stringify(before)})`,
+      lost === "the root index too" ? !before.byNode.read && !before.byFile.read && !!before.byFile.text?.includes(B) && before.resolved === "not-found" : refused(before, B, A));
+    const one = third(dir);
+    check(`${what}: a single screen's pull keeps the newer row in the root, and says so (got ${JSON.stringify([one, rows(dir).map((r) => r.file)])})`,
+      one.length === 1 && !!one[0]?.includes(`'Tray' (10:1) ${B} (older: ${A})`) && rows(dir).some((r) => r.file === B) && !rows(dir).some((r) => r.file === A));
+    check(`${what}: …and no reader takes the older export (got ${JSON.stringify(said(project))})`, refused(said(project), B, A));
+    check(`${what}: …nor after a page pull, which says so again`, other(dir).length === 1 && refused(said(project), B, A));
+    pull(dir, { id: "10:1", name: "Tray", ...ZETA }, { at: LATER });
+    check(`${what}: pulled again: read, nothing more is said`, said(project, B).byNode.read && third(dir).length === 0 && other(dir).length === 0);
+  }
+  { // the older row says no date (dtwin 0.3.1 or earlier): it is still the older one beside a row that says one
+    const { project, dir } = renamed(true);
+    undate(dir, "pages/Alpha/index.json");
+    fs.rmSync(path.join(dir, B));
+    const lines = other(dir);
+    check(`the older row has no date: a page pull keeps the newer row and names both files (got ${JSON.stringify(lines)})`,
+      lines.length === 1 && !!lines[0]?.startsWith("MISSING:") && !!lines[0]?.includes(`${B} (older: ${A})`) && refused(said(project), B, A));
+    check("the older row has no date: …a single screen's pull too", third(dir).length === 1 && refused(said(project), B, A) && rows(dir).some((r) => r.file === B));
+    // its own export says a LATER date than the row of the missing one: a pull that stopped before the indexes, and current
+    const doc = read(dir, A);
+    fs.writeFileSync(path.join(dir, A), JSON.stringify({ ...doc, exportedAt: LATER }));
+    check(`the undated row's own export is dated later than the missing one: that row goes, nothing is said (got ${JSON.stringify(other(dir))})`, other(dir).length === 0 && !rows(dir).some((r) => r.file === B));
+  }
+  { // a root index that still lists the older row, with no date (a pull stopped before the root; dtwin 0.3.1 or earlier wrote the row)
+    const { project, dir } = renamed(true);
+    undate(dir, "pages/Alpha/index.json");
+    fs.writeFileSync(path.join(dir, "pages/index.json"), JSON.stringify({ ...read(dir, "pages/index.json"), layers: rows(dir, "pages/Alpha/index.json") }));
+    const healthy = said(project, B);
+    check(`the root lists an older row with no date, the newer file there: the newer one is read (got ${JSON.stringify(healthy)})`, healthy.byNode.file === B && healthy.byNode.read && healthy.resolved === B && healthy.warn === null);
+    fs.rmSync(path.join(dir, B));
+    check(`the root lists an older row with no date, the newer file gone: every reader names it (got ${JSON.stringify(said(project))})`, refused(said(project), B, A));
+  }
+  { // the MISSING row itself says no date and only the root holds it: which export is older cannot be told, and the pull says that
+    const { dir } = renamed(true);
+    undate(dir, "pages/index.json");
+    fs.rmSync(path.join(dir, "pages/Zeta"), { recursive: true });
+    const one = third(dir);
+    check(`a row with no date whose file is gone, beside another export: it goes, and the pull says that it cannot tell (got ${JSON.stringify(one)})`,
+      one.length === 1 && !!one[0]?.startsWith("UNDATED:") && !!one[0]?.includes(`'Tray' (10:1) ${B} (on disk: ${A})`) && !rows(dir).some((r) => r.file === B) && third(dir).length === 0);
+  }
+  // …the same row when its page's index holds it too (only the file was deleted): a single screen's pull wrote the root
+  // without it and said nothing, and the line came with the next page pull only
+  for (const into of [PREFS, ZETA]) {
+    const { project, dir } = renamed(true);
+    for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(dir, rel);
+    fs.rmSync(path.join(dir, B));
+    const one = about(pull(dir, { id: "30:1", name: "Third", ...into }, { at: LATER }).warnings);
+    check(`a row with no date in its page's index too, its file gone, a single pull into '${into.page}': it leaves both indexes, and the pull says so (got ${JSON.stringify([one, rows(dir).map((r) => r.file), rows(dir, "pages/Zeta/index.json").map((r) => r.file)])})`,
+      one.length === 1 && !!one[0]?.startsWith("UNDATED:") && !!one[0]?.includes(`'Tray' (10:1) ${B} (on disk: ${A})`) && !rows(dir).some((r) => r.file === B) && !rows(dir, "pages/Zeta/index.json").some((r) => r.file === B)
+      && rows(dir).some((r) => r.file === A) && said(project).byNode.read);
+    check("…once: neither the next single pull nor the next page pull repeats it", third(dir).length === 0 && other(dir).length === 0);
+  }
+  // …and when the export on disk is in no index at all (a file no row names): a single screen's pull kept the row and
+  // said nothing, while a page pull said UNDATED
+  for (const into of [PREFS, ZETA]) {
+    const { dir } = renamed(false);
+    for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(dir, rel);
+    fs.rmSync(path.join(dir, B));
+    const all = pull(dir, { id: "30:1", name: "Third", ...into }, { at: LATER }).warnings, one = about(all);
+    check(`a row with no date, its file gone, beside an export no index names, a single pull into '${into.page}': it leaves both indexes, and the pull says so (got ${JSON.stringify([one, rows(dir).map((r) => r.file), rows(dir, "pages/Zeta/index.json").map((r) => r.file)])})`,
+      one.length === 1 && !!one[0]?.startsWith("UNDATED:") && !!one[0]?.includes(`'Tray' (10:1) ${B} (on disk: ${A})`) && !rows(dir).some((r) => r.file === B) && !rows(dir, "pages/Zeta/index.json").some((r) => r.file === B)
+      && rows(dir).some((r) => r.id === "30:1") && !all.some((l) => l.includes("another Figma file")));
+    check("…once: neither the next single pull nor the next page pull repeats it", third(dir).length === 0 && other(dir).length === 0);
+  }
+  { // …but a DATED row beside such a file stays, with MISSING, and a pull of the screen itself says nothing
+    const { dir } = renamed(false);
+    fs.rmSync(path.join(dir, B));
+    const one = third(dir);
+    check(`a dated row, its file gone, beside an export no index names: a single pull keeps it and says MISSING (got ${JSON.stringify(one)})`,
+      one.length === 1 && !!one[0]?.startsWith("MISSING:") && rows(dir).some((r) => r.file === B));
+    const own = renamed(false).dir;
+    for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(own, rel);
+    fs.rmSync(path.join(own, B));
+    check("…and with no date, a pull of the screen itself says nothing of it", about(pull(own, { id: "10:1", name: "Tray", ...ZETA }, { at: LATER }).warnings).length === 0 && third(own).length === 0);
+  }
+  { // …and the pull that takes that row out is of another Figma file (no file keys: one directory): no file was written over
+    const { dir } = renamed(true);
+    for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(dir, rel);
+    fs.rmSync(path.join(dir, B));
+    const all = pull(dir, { id: "30:1", name: "Third", ...ZETA }, { at: LATER, file: "Website" }).warnings;
+    check(`…and another Figma file's single pull into that page says no screen file was replaced: none was (got ${JSON.stringify(all)})`,
+      !all.some((l) => l.includes("another Figma file")) && about(all).length === 1 && !!about(all)[0]?.startsWith("UNDATED:"));
+  }
+  { // …and nothing is said when the pull at hand is of that screen
+    const { dir } = renamed(true);
+    for (const rel of ["pages/index.json", "pages/Zeta/index.json"]) undate(dir, rel);
+    fs.rmSync(path.join(dir, B));
+    check("…and a pull of the screen itself says nothing of it", about(pull(dir, { id: "10:1", name: "Tray", ...ZETA }, { at: LATER }).warnings).length === 0 && third(dir).length === 0);
+  }
+  { // a pull that stopped before the indexes (the older row says no date, its file a later date than the missing row):
+    // that file is current. A page pull took the missing row out; a single screen's pull kept it, and every reader refused
+    const { project, dir } = renamed(true);
+    undate(dir, "pages/Alpha/index.json");
+    fs.rmSync(path.join(dir, B));
+    fs.writeFileSync(path.join(dir, A), JSON.stringify({ ...read(dir, A), exportedAt: LATER }));
+    const one = third(dir), r = said(project);
+    check(`a row with no date whose own export is dated later than the missing one: a single screen's pull takes the missing row out as a page pull does, nothing is said (got ${JSON.stringify([one, rows(dir).map((x) => x.file), r])})`,
+      one.length === 0 && !rows(dir).some((x) => x.file === B) && !rows(dir, "pages/Zeta/index.json").some((x) => x.file === B) && rows(dir).some((x) => x.file === A) && r.byNode.file === A && r.byNode.read && r.warn === null);
+    check("…and a page pull after it says nothing either", other(dir).length === 0 && said(project).byNode.read);
+  }
+  { // the way out, two: the older export is deleted too — the screen leaves the index, as one deleted on purpose always did
+    const { project, dir } = renamed(true);
+    fs.rmSync(path.join(dir, B));
+    other(dir);
+    fs.rmSync(path.join(dir, A));
+    const lines = other(dir), r = said(project);
+    check(`both exports deleted: the screen leaves the index, nothing is said (got ${JSON.stringify([lines, ids(rows(dir)), r.resolved])})`, lines.length === 0 && ids(rows(dir)) === "20:1" && r.resolved === "not-found" && r.byNode.file === null);
+  }
+  { // deleted on purpose, no older export anywhere
+    const dir = tmp("missing-only");
+    pull(dir, { id: "10:1", name: "Tray", ...ZETA }, { at: NEW_AT });
+    fs.rmSync(path.join(dir, B));
+    check("the only export of a screen deleted: its row goes with the next page pull, with no warning", other(dir).length === 0 && ids(rows(dir)) === "20:1" && !fs.existsSync(path.join(dir, "pages/Zeta/index.json")) === false && rows(dir, "pages/Zeta/index.json").length === 0);
+  }
+  { // the OLDER export deleted (a clean-up), the newer one healthy: the old row goes, the newer one is read
+    const { project, dir } = renamed(true);
+    fs.rmSync(path.join(dir, A));
+    const lines = other(dir), r = said(project, B);
+    check(`the older export deleted, the newer one there: no warning, the old row goes (got ${JSON.stringify([lines, r])})`,
+      lines.length === 0 && r.byNode.file === B && r.byNode.read && r.warn === null && rows(dir, "pages/Alpha/index.json").length === 0);
+  }
+  { // renamed on its page: one directory, the older file in no index
+    const project = tmp("missing-renamed"), dir = path.join(project, "design", "export");
+    const OLD = "pages/Home/Tray__10_1.json", NEW = "pages/Home/Tray_Panel__10_1.json";
+    pull(dir, { id: "10:1", name: "Tray" }, { at: OLD_AT });
+    pull(dir, { id: "10:1", name: "Tray Panel" }, { at: NEW_AT });
+    fs.rmSync(path.join(dir, NEW));
+    const lines = other(dir), r = said(project, OLD);
+    check(`a screen renamed and pulled again, the newer file deleted, then a page pull: named, the older file not read (got ${JSON.stringify([lines, r])})`,
+      lines.length === 1 && refused(r, NEW, OLD) && r.resolved === NEW);
+    // an export of another Figma file with the same node id is no older export of this screen
+    const two = tmp("missing-other-file");
+    pull(two, { id: "10:1", name: "Tray" }, { at: OLD_AT, file: "Brand", key: "K2" });
+    pull(two, { id: "10:1", name: "Tray Panel" }, { at: NEW_AT, file: "Product", key: "K1" });
+    const mine = rows(two).find((x) => x.sourceFile === "Product")?.file ?? "";
+    fs.rmSync(path.join(two, mine));
+    check(`another Figma file's export of the same node id holds no row (got ${JSON.stringify(rows(two).map((x) => x.file))})`, other(two).length === 0 && ids(rows(two)) === "10:1,20:1" && rows(two).every((x) => x.file !== mine));
+    // a row with no date cannot be told from an older pull: it goes, as before
+    const undated = tmp("missing-undated");
+    pull(undated, { id: "10:1", name: "Tray" }, { at: OLD_AT });
+    pull(undated, { id: "10:1", name: "Tray Panel" }, { at: NEW_AT });
+    for (const rel of ["pages/index.json", "pages/Home/index.json"]) undate(undated, rel);
+    fs.rmSync(path.join(undated, NEW));
+    const gone = other(undated);
+    check(`a row with no date goes with its file, and the pull says that the file on disk may be the older one (got ${JSON.stringify(gone)})`,
+      gone.length === 1 && !!gone[0]?.startsWith("UNDATED:") && !!gone[0]?.includes(`${NEW} (on disk: ${OLD})`) && ids(rows(undated)) === "20:1" && other(undated).length === 0);
+  }
+  { // an earlier walk's layer that a complete walk of its page no longer finds is gone from Figma: nothing to pull again
+    const dir = tmp("missing-gone");
+    walk(dir, [{ id: "10:1", name: "Tray" }], { at: OLD_AT });
+    walk(dir, [{ id: "10:1", name: "Tray Panel" }], { at: NEW_AT });
+    fs.rmSync(path.join(dir, "pages/Home/Tray_Panel__10_1.json"));
+    check("…a walk of another page keeps its row beside the older file", other(dir).length === 1);
+    const home = walk(dir, [{ id: "10:2", name: "Bin" }], { at: LATER }).warnings.filter((w) => w.startsWith("MISSING"));
+    check(`…a complete walk of its own page drops it (got ${JSON.stringify([home, ids(rows(dir))])})`, home.length === 0 && ids(rows(dir)) === "10:2,20:1");
+  }
+  // the screen's only (or newest) export unreadable: a plan that names the node alone is told which file, not "no export"
+  for (const [what, spoil] of [["missing", (f: string) => fs.rmSync(f)], ["cut short", (f: string) => fs.writeFileSync(f, "{")], ["a folder", (f: string) => { fs.rmSync(f); fs.mkdirSync(f); }]] as const) {
+    const project = tmp("unread-only"), dir = path.join(project, "design", "export");
+    pull(dir, { id: "10:1", name: "Tray", ...ZETA }, { at: NEW_AT });
+    spoil(path.join(dir, B));
+    const r = said(project, B);
+    check(`the only export is ${what}: a plan naming the node alone is told the file and to pull again (got ${JSON.stringify(r.byNode)})`,
+      r.byNode.file === B && !r.byNode.read && r.byNode.text === `the export index files node 10:1 under design/export/${B}, which is missing or cannot be read, and no other export of it is known — pull the screen again` && !!r.warn?.includes(B));
+  }
 });
 
 for (const d of made) fs.rmSync(d, { recursive: true, force: true });

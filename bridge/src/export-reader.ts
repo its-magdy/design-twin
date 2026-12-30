@@ -263,6 +263,9 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   const rootStamp = rootDoc?.exportedAt || undefined;
   const exportedAtOf = (row: IndexRow): string | undefined => (typeof row.exportedAt === "string" && row.exportedAt) || (fromRoot.has(row) ? rootStamp : undefined);
   const dateOf = (row: IndexRow): number => Date.parse(exportedAtOf(row) ?? "");
+  // `a` says when it was pulled, and that is after `b` — or `b` says no date at all: only dtwin 0.3.1 and earlier wrote rows without one, so
+  // a row without is the earlier pull (it used to count as the later one, and the older export was read without a word)
+  const datedAfter = (a: IndexRow, b: IndexRow): boolean => !Number.isNaN(dateOf(a)) && !(dateOf(b) >= dateOf(a));
   // a page index's row a root row gives way to must be one a reader can use: its file is there and holds a screen
   const readable = (row: IndexRow): boolean => { const f = inside(root, row.file); return f !== null && "doc" in readJson(f, isScreenDoc); };
   // one screen, one row (see the top of the file). The root's rows come first: the writer merged them already, and the
@@ -272,7 +275,7 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     const candidates = [...(byId.get(row.id) ?? []), ...(hasFile(row) && files.has(row.file) ? rows.filter((k) => k.file === row.file && k.id !== row.id) : [])];
     if (isRoot) { if (!candidates.some((k) => sameScreen(row, k))) keep(row, true); return; }
     const newer = (k: IndexRow): boolean =>
-      fromRoot.has(k) || overRoot.has(k) ? dateOf(row) > dateOf(k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
+      fromRoot.has(k) || overRoot.has(k) ? datedAfter(row, k) && readable(row) : pulledLater({ at: exportedAtOf(row), written: writtenAt(row) }, { at: exportedAtOf(k), written: writtenAt(k) });
     const conflicts = candidates.filter((k) => (newer(k) ? sameScreen(k, row) : sameScreen(row, k)));
     if (!conflicts.length) { keep(row, false); return; }
     if (conflicts.some((k) => !newer(k))) { if (hasFile(row)) leftOut.push(row); return; }
@@ -354,7 +357,7 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   const label = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
   const rootLabel = rootDoc ? label(rootDoc.file) ?? label(rootDoc.sourceFile) : undefined;
   const newerLeftOutOf = (row: IndexRow): IndexRow | undefined => {
-    return leftOut.filter((l) => l.id === row.id && dateOf(l) > dateOf(row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
+    return leftOut.filter((l) => l.id === row.id && datedAfter(l, row) && (sameScreen(row, l) || sameScreen(l, row))).sort((a, b) => dateOf(b) - dateOf(a))[0];
   };
   return {
     root,
@@ -373,6 +376,52 @@ export function readExportIndex(exportRoot: string): ExportIndex {
     newerLeftOutOf,
     leftOut,
   };
+}
+
+// ---------------------------------------------------------------- a screen file given by its path
+/**
+ * Why the screen export at `file` is NOT its screen's current design, as far as its export's indexes say: an index names
+ * another file for a later pull of the same screen, and that file is missing or cannot be read (#376). One sentence, for a
+ * command that was handed the file itself and so never asked the index (plan-skeleton, audit, cross-check, verify-screen
+ * --expect, design-diff, outline); null when nothing says so — also for a file in no export, or one that cannot be read
+ * (its reader says that). The file may be the row's own, an older pull's that another row replaced, or one no row names.
+ * Its own date decides when it says one (a pull that stopped before the indexes is current whatever they say), else its
+ * row's; with neither (a page walk's layer file that no row names) a dated row of the screen is taken to be the later.
+ * Never throws.
+ */
+export function olderThanIndexed(file: string): string | null {
+  try {
+    const root = pagesRootOfScreen(file);
+    if (root === null) return null;
+    const read = readJson(file, isScreenDoc);
+    if (!("doc" in read)) return null;
+    const doc: unknown = read.doc;
+    if (!isRecord(doc)) return null;
+    const rel = path.relative(root, path.resolve(file)).split(path.sep).join("/");
+    const ix = readExportIndex(root);
+    const all = [...ix.rows, ...ix.leftOut];
+    const own = all.find((r) => r.file === rel);
+    const text = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+    const first: unknown = Array.isArray(doc.nodes) ? doc.nodes[0] : undefined;
+    // the node: the row's, else the document's (a screen's `nodeId` or first root, a layer file's `id`)
+    const id = own?.id ?? text(doc.nodeId) ?? (isRecord(first) ? text(first.id) : undefined) ?? text(doc.id);
+    if (id === undefined) return null;
+    const at = Date.parse(text(doc.exportedAt) ?? (own ? ix.exportedAtOf(own) : undefined) ?? "");
+    const source = { sourceFile: text(doc.sourceFile) ?? own?.sourceFile, sourceFileKey: text(doc.sourceFileKey) ?? own?.sourceFileKey };
+    // of another Figma file only when both say which and they differ (node ids repeat across files)
+    const otherFile = (r: IndexRow): boolean => !!source.sourceFile && !!r.sourceFile && (source.sourceFileKey && r.sourceFileKey ? source.sourceFileKey !== r.sourceFileKey : source.sourceFile !== r.sourceFile);
+    const newer = all
+      .filter((r) => r.id === id && typeof r.file === "string" && r.file !== "" && r.file !== rel && !otherFile(r))
+      .map((r) => ({ r, t: Date.parse(ix.exportedAtOf(r) ?? "") }))
+      .filter((x) => !Number.isNaN(x.t) && !(at >= x.t))
+      .sort((a, b) => b.t - a.t)[0];
+    if (!newer) return null;
+    const f = inside(root, newer.r.file);
+    const there = f === null ? { error: "its path leads outside the export" } : readJson(f, isScreenDoc);
+    if ("doc" in there) return null;
+    return `a newer export of this screen is indexed, ${newer.r.file} (pulled ${ix.exportedAtOf(newer.r)}), but that file ${"missing" in there && there.missing ? "is missing" : `cannot be read (${there.error})`}; ` +
+      `${rel} is an older design: pull the screen again (\`dtwin pull --node ${id.includes(";") ? `"${id}"` : id}\`) before using it`;
+  } catch { return null; }
 }
 
 // ---------------------------------------------------------------- the design system

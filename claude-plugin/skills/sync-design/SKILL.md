@@ -191,7 +191,12 @@ writes the real path here, not there).
    sublayers are counted, not listed), and "asset bytes" means the icon was re-drawn in place. Nodes that only moved because something
    above them changed, or because the whole frame was moved on the canvas, are counted, not listed — that is the layout doing its job, not a change to
    make. A warning that one side was pulled with `--no-assets` means a redrawn icon would not show: re-pull without it to compare them.
-   A warning that the pulled layer itself moved matters only when that layer sits inside another frame. Give the user the list grouped as the file groups it (changed / added / removed / reordered,
+   A layer pulled on its own says what holds it (`parent` on its root), so its own move is judged for you: on the page or in a section it is
+   no change, and inside a frame that was not pulled it is listed as a change of `x`/`y` (a change of `parent` when it went into another frame).
+   A warning that the pulled layer itself moved comes only when one of the two exports is from before that was recorded; it names that export,
+   and the move matters only when the layer sits inside another frame.
+   An icon that is one file in one export and its layers in the other (it went to 0% opacity or back, got a width, was renamed) has a
+   `layers` line on the icon; its layers are not listed as removed or added, and a layer really deleted from it cannot be seen in the two exports: look in Figma when it matters (a text is listed: it is never part of an icon's file). Give the user the list grouped as the file groups it (changed / added / removed / reordered,
    and token values), say which items you intend to apply, and flag any that look unintended (a
    detached instance, a token binding replaced by a raw hex, a whole section removed). "Nothing
    changed" is a complete and useful answer — stop there.

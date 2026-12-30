@@ -110,6 +110,13 @@ Read these before writing ANY script against an export JSON (field names guessed
 - **`variableModes`** — this subtree is pinned to a theme mode (e.g. Dark) → emit under that theme.
 - **`resolvedModes`** (root only) — the **effective** theme inherited from page/ancestors. Use it when
   a single-node export has no `variableModes` of its own, or you'll build Light for a Dark design.
+- **`parent`** (root of a `--node` / selection pull only) — what holds the pulled layer in the file, which the pull
+  does not carry: `{id, type, name}`. `type` `PAGE` or `SECTION` means it lies on the canvas, and its `x`/`y` are only
+  where the designer parked it; any other holder is a layer it is placed in. `space` is the layer its `x`/`y` are
+  measured in when the parent is a group or a boolean operation, `auto: true` means the holder's auto layout places it
+  (`index` is then its place among that holder's layers, 0 the first),
+  and `faded: true` means a layer above it is at 0% opacity, so nothing in it shows. Nothing to build from: `design-diff`
+  reads it. Absent on a whole-page export's layers and on older exports.
   In both, two collections with one name are each written `Name (key)`, the key being the collection's own `key`.
 - **Color profile**: `design-system.json` `colorProfile`. Hex values are always 8-bit sRGB-clamped; if
   the file is `display-p3`, use the stack's P3 color API where exactness matters.
@@ -416,6 +423,9 @@ Undesigned states use the audit's default (derived from tokens) and are reported
 - **`geometry`** `{fills[], fillRules[], strokes[], w, h}` (SVG path `d` strings; `fillRules[i]` is the `fill-rule` of
   `fills[i]`: `evenodd` keeps a hole open, `none` is not filled; absent = all `nonzero`) — the SVG export **failed and there
   is NO asset file**. Render the paths in a `0 0 w h` space. This is the one case where you write paths.
+  A vector at 0% opacity (its own `opacity: 0`, or that of a layer above it) has `geometry` too: Figma gives no SVG for a
+  layer that does not show. Nothing failed there (`manifest.assetsGeometryFaded` counts these), the reference picture
+  does not show it, and the paths are what to draw it from in the state where it fades in.
 - **`assetSkipped`** — the graphic exists in Figma but wasn't exported. `true`: a `--no-assets` run.
   A graphic that draws nothing (no width or height, no visible paint) has no mark in a screen's tree, and neither has a
   shown icon frame at 0% opacity, its own or a parent's.

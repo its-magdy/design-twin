@@ -67,7 +67,7 @@ const NODE_FIELDS: Record<keyof IrNode, Shown> = {
   css: "never", pluginData: "never", sharedData: "never", motion: "never",
   // assets
   asset: "full", assetSkipped: "layout", unreadable: "layout", propsUnreadable: "layout", assetFrom: "full", sourceTransform: "full", geometry: "never", fallback: "full", tableCells: "never",
-  reference: "full", devResources: "never",
+  reference: "full", devResources: "never", parent: "full",
   // text
   text: "layout", runs: "full", font: "full", textTokens: "full", href: "full", linkNode: "full", list: "full", indent: "full",
   textStyleOverrides: "full", autoResize: "full", truncate: "full", maxLines: "full", missingFont: "full",
@@ -80,6 +80,11 @@ const SPECIAL = new Set(["type", "name", "id", "children", "x", "y", "box", "wid
 const SECTION_ROW = new Set(["type", "name", "id", "children", "box", "text"]);
 const LAYOUT_TEXT_CHARS = 40;
 const AUTO_NAME = /^(Frame|Group|Rectangle|Ellipse|Vector|Line|Text|Instance|Component|Polygon|Star|Slice|Section) \d+$/;
+
+// A root that lies on its page: the header's `page=` already names the holder, so the line does not say it again (a read
+// after a write is mostly screens on a page, and the repeat was paid on every one). Any other holder is on the line.
+const saidInHeader = (key: string, value: unknown): boolean =>
+  key === "parent" && typeof value === "object" && value !== null && "type" in value && value.type === "PAGE";
 
 const isShownAt = (key: string, level: OutlineLevel): boolean => {
   const at = (NODE_FIELDS as Record<string, Shown | undefined>)[key];
@@ -210,7 +215,7 @@ function nodeParts(n: IrNode, level: OutlineLevel): Part[] {
   }
 
   for (const [key, value] of Object.entries(n)) {
-    if (SPECIAL.has(key) || value === undefined || !isShownAt(key, level)) continue;
+    if (SPECIAL.has(key) || value === undefined || !isShownAt(key, level) || saidInHeader(key, value)) continue;
     parts.push(value === true ? key : key + "=" + flow(value));
   }
   return parts;
@@ -219,7 +224,7 @@ function nodeParts(n: IrNode, level: OutlineLevel): Part[] {
 /** Every field of `n` not on its line at this level, added to `missing`. */
 function countMissing(n: IrNode, level: OutlineLevel, missing: Map<string, number>): void {
   for (const [key, value] of Object.entries(n)) {
-    if (value === undefined || isShownAt(key, level) || (level === "sections" && SECTION_ROW.has(key))) continue;
+    if (value === undefined || isShownAt(key, level) || saidInHeader(key, value) || (level === "sections" && SECTION_ROW.has(key))) continue;
     missing.set(key, (missing.get(key) ?? 0) + 1);
   }
 }
@@ -290,7 +295,7 @@ function header(src: OutlineSource, level: OutlineLevel, opts: OutlineOptions, c
   ];
   if (root?.reference) out.push("Reference image: " + root.reference);
   if (m) {
-    const counted = ([["truncated", m.truncated], ["unreadable", m.unreadable ?? 0], ["assetsFailed", m.assetsFailed], ["assetsGeometry", m.assetsGeometry], ["assetsSkipped", m.assetsSkipped],
+    const counted = ([["truncated", m.truncated], ["unreadable", m.unreadable ?? 0], ["assetsFailed", m.assetsFailed], ["assetsGeometry", m.assetsGeometry], ["assetsGeometryFaded", m.assetsGeometryFaded ?? 0], ["assetsSkipped", m.assetsSkipped],
       ["assetsSkippedInvisible", m.assetsSkippedInvisible], ["assetsHidden", m.assetsHidden ?? 0], ["hiddenNodes", m.hiddenNodes ?? 0]] as const).filter(([, n]) => n > 0);
     if (counted.length) out.push("Truncation and failures: " + counted.map(([k, n]) => `${k}=${n}`).join(" ") + (m.truncated > 0 ? " (subtrees past the depth limit are cut in the JSON too)" : ""));
     const budget = capWarnings ? Math.floor(opts.limit / 4) : Infinity;
@@ -310,6 +315,7 @@ function header(src: OutlineSource, level: OutlineLevel, opts: OutlineOptions, c
   if (src.variableCount) extras.push(`${src.variableCount} variables (token names are on the nodes; values are in the JSON)`);
   if (src.assetCount) extras.push(`${src.assetCount} assets (no bytes here; writeToDisk:true or a CLI pull writes them)`);
   if (s.measurements && s.measurements.length) extras.push(`${s.measurements.length} measurements`);
+  if (s.pageSettings) extras.push("its page's backgrounds (pageSettings: " + (["background", "prototypeBackground"] as const).filter((k) => s.pageSettings?.[k]).join(", ") + ")");
   if (extras.length) out.push("Also in the export: " + extras.join("; ") + ".");
   return out;
 }

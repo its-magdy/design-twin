@@ -2,6 +2,7 @@
 // limit, and no field or truncation note lost without saying so.
 //   bun test/outline.test.ts
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { check, report } from "./assert.ts";
@@ -44,8 +45,18 @@ console.log("\nvalues on a line stay unambiguous:");
   const text = full(source([{ type: "INSTANCE", name: "I", id: "1:1", props: { Swap: "16538:59888", Flag: "true", On: true, Count: "12" } }, { type: "TEXT", name: "T", id: "1:2", text: "x", font: { family: "SF Pro", weight: "Bold Italic", size: 16 } }])).text;
   check("a node id, a string true and a numeric string are quoted; a real boolean is not", lineOf(text, "1:1").includes('{Swap:"16538:59888",Flag:"true",On:true,Count:"12"}'));
   check("a font family or weight with a space is quoted", lineOf(text, "1:2").includes('"SF Pro"/"Bold Italic"/16'));
-  const counts = full(source([{ type: "FRAME", name: "F", id: "1:1" }], manifest({ assetsSkippedInvisible: 6, assetsHidden: 2, hiddenNodes: 3 }))).text;
+  const counts = full(source([{ type: "FRAME", name: "F", id: "1:1" }], manifest({ assetsSkippedInvisible: 6, assetsHidden: 2, hiddenNodes: 3, assetsGeometryFaded: 4 }))).text;
   check("the invisible and hidden counts are in the header", counts.includes("assetsSkippedInvisible=6") && counts.includes("assetsHidden=2") && counts.includes("hiddenNodes=3"));
+  const onPage = full({ screen: { nodes: [{ type: "FRAME", name: "F", id: "1:1" }], pageSettings: { prototypeBackground: [{ type: "solid", color: "#ffffff" }] } } }).text;
+  check("a screen's page backgrounds are named when its export has them, and only then", onPage.includes("its page's backgrounds (pageSettings: prototypeBackground)") && !counts.includes("pageSettings"));
+  check("…and the vectors at 0% opacity, apart from the fallbacks (which are 0 here and not shown)", counts.includes("assetsGeometryFaded=4") && !counts.includes("assetsGeometry="));
+  const held = full(source([{ type: "FRAME", name: "F", id: "1:1", parent: { id: "0:9", type: "SECTION", name: "Flows" } }])).text;
+  check("a pulled layer's holder is on its line at the full level", held.includes('parent={id:"0:9",type:SECTION,name:Flows}'));
+  const onItsPage: OutlineSource = { screen: { page: "Home", nodes: [{ type: "FRAME", name: "F", id: "1:1", parent: { id: "0:1", type: "PAGE", name: "Home" },
+    children: [1, 2, 3, 4, 5, 6].map((i) => ({ type: "TEXT", name: "T" + i, id: "1:1" + i, text: "x", font: { family: "Inter", weight: "Regular", size: 10 + i }, fills: [{ type: "solid" as const, color: "#00000" + i }], radius: i, rotation: i })) }] } };
+  const pageFull = full(onItsPage), pageLayout = screenOutline(onItsPage, { limit: pageFull.text.length - 1, more });
+  check("…and a layer on its page says the page once, in the header: no `parent` on its line", pageFull.level === "full" && pageFull.text.includes('page="Home"') && !pageFull.text.includes("parent"));
+  check("…nor in the layout level's \"Not shown\" line", pageLayout?.level === "layout" && pageLayout.text.includes("Not shown") && !pageLayout.text.includes("parent"));
 }
 
 console.log("\nhoisting:");
@@ -136,6 +147,22 @@ const fixtures = ["Studio_Configurations__1359_21337.json", "positions___7314_87
 }
 
 console.log("\n`dtwin outline`, the real CLI:");
+{ // handed a file the export's index knows to be older than an export that is gone: said on stderr, the outline still printed (#376)
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-outline-older-")), dir = path.join(root, "pages", "Home");
+  fs.mkdirSync(dir, { recursive: true });
+  const row = (file: string, exportedAt: string) => ({ id: "9:1", name: "Tray", page: "Home", pageId: "0:1", file, exportedAt });
+  fs.writeFileSync(path.join(dir, "Tray__9_1.json"), JSON.stringify({ screen: "Tray", nodeId: "9:1", exportedAt: "2026-11-01T00:00:00.000Z", nodes: [{ id: "9:1", type: "FRAME", name: "Tray" }] }));
+  const index = { page: "Home", pageId: "0:1", layers: [row("pages/Home/Tray_Panel__9_1.json", "2026-12-01T00:00:00.000Z")] };
+  fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify(index));
+  fs.writeFileSync(path.join(root, "pages", "index.json"), JSON.stringify({ pageDirs: [{ page: "Home", pageId: "0:1", dir: "Home", index: "pages/Home/index.json", layers: 1 }], layers: index.layers }));
+  const older = spawnSync(process.execPath, ["--no-install", "--no-env-file", path.join(import.meta.dirname, "..", "bridge", "src", "figma-pull.ts"), "outline", path.join(dir, "Tray__9_1.json")], { encoding: "utf8", timeout: 30000 });
+  check(`a file older than a missing newer export of its screen: the outline is printed, and stderr names the missing file (got ${JSON.stringify(older.stderr)})`,
+    older.status === 0 && older.stdout.includes("Tray") && /^\[dtwin\] warn: a newer export of this screen is indexed, pages\/Home\/Tray_Panel__9_1\.json .* is missing; pages\/Home\/Tray__9_1\.json is an older design: pull the screen again/m.test(older.stderr));
+  fs.writeFileSync(path.join(dir, "Tray_Panel__9_1.json"), JSON.stringify({ screen: "Tray Panel", nodeId: "9:1", exportedAt: "2026-12-01T00:00:00.000Z", nodes: [{ id: "9:1", type: "FRAME", name: "Tray Panel" }] }));
+  const fine = spawnSync(process.execPath, ["--no-install", "--no-env-file", path.join(import.meta.dirname, "..", "bridge", "src", "figma-pull.ts"), "outline", path.join(dir, "Tray__9_1.json")], { encoding: "utf8", timeout: 30000 });
+  check("…and with the newer file there, nothing is said", fine.status === 0 && fine.stderr === "");
+  fs.rmSync(root, { recursive: true, force: true });
+}
 {
   const CLI = path.join(import.meta.dirname, "..", "bridge", "src", "figma-pull.ts");
   const run = (...args: string[]) => spawnSync(process.execPath, [CLI, "outline", ...args], { encoding: "utf8", timeout: 30000 });

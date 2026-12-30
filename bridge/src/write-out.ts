@@ -14,13 +14,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { saveReply } from "./fit-reply.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
-import { buildPageLayout, screenPaths, mergeScreenIndex, mergeRootIndex, deriveTitle, sameFigmaFile, collectTexts } from "./pages-layout.ts";
+import { buildPageLayout, screenPaths, screenStem, mergeScreenIndex, mergeRootIndex, deriveTitle, sameFigmaFile, collectTexts } from "./pages-layout.ts";
 import type { ScreenPaths, ScreenIndexRow } from "./pages-layout.ts";
 import { buildDesignSystemLayout, DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES } from "./design-system-layout.ts";
 import type { DesignSystemLayout } from "./design-system-layout.ts";
 import { buildLibraryLayout, mergeLibrariesIndex, ROOT, INDEX } from "./library-layout.ts";
 import { keepLibraryVariables, mergeVariablesDoc } from "./variables-merge.ts";
-import { mergeWalk, readPriorIndexes, readToMerge, setAside, staleLines, variablesAreComplete, withoutScreen } from "./export-indexes.ts";
+import { mergeWalk, missingBeside, missingLines, undatedLines, readPriorIndexes, readToMerge, setAside, staleLines, variablesAreComplete, withoutScreen } from "./export-indexes.ts";
+import type { ScreenFileOnDisk } from "./export-indexes.ts";
 import type { PriorIndexes } from "./export-indexes.ts";
 import { LockBusy, LockLost, withFileLock } from "./file-lock.ts";
 import type { HeldLock } from "./file-lock.ts";
@@ -33,6 +34,7 @@ import type { AssetContext, AssetOwner, Graphic, ReuseResult } from "./asset-own
 import { MERGED_VARIABLES_FILE } from "./project-layout.ts";
 import { exportRoot, readDesignSystemStamp } from "./export-reader.ts";
 import { ifDefined, isRecord } from "./json-util.ts";
+import { anyJson, readJson } from "./read-json.ts";
 import { namedLayers, unreadableIn } from "./unreadable.ts";
 import { errMsg, errCode } from "./errmsg.ts";
 import { pngSize } from "./png.ts";
@@ -252,7 +254,7 @@ function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: 
   const prior = readPriorIndexes(dir);
   const built = buildPageLayout(layersDoc, "/", prior.dirs);
   const { meta, layerFiles, rootIndex } = built;
-  const { indexFiles, root, stale, replacedFromOther } = mergeWalk(built, layersDoc || {}, prior, (rel) => fs.existsSync(path.join(dir, rel)), oneFile(dir));
+  const { indexFiles, root, stale, missing, undated, replacedFromOther } = mergeWalk(built, layersDoc || {}, prior, (rel) => fs.existsSync(path.join(dir, rel)), oneFile(dir), screenFilesOf(dir));
   for (const p of meta.pageDirs) fs.mkdirSync(path.join(pdir, p.dir), { recursive: true }); // once per PAGE, not per layer
   const seen = new Set<string>();
   for (const f of layerFiles) {
@@ -268,9 +270,33 @@ function writePages(dir: string, layersDoc: LayersDoc | null | undefined, log?: 
   writeJson(dir, rootIndex, root, false, log, keep);
   if (replacedFromOther.length) w.add(otherFileLine(replacedFromOther));
   for (const l of staleLines(stale)) w.add(l);
+  for (const l of missingLines(missing)) w.add(l);
+  for (const l of undatedLines(undated)) w.add(l);
   if (log) log("wrote " + layerFiles.length + " layer file(s) across " + meta.pageDirs.length + " page dir(s) under " + pdir);
   return { meta, layerFiles: layerFiles.length, pageDirs: meta.pageDirs.length, rootIndex };
 }
+
+// Every screen file under pages/ whose name carries the node id (`<Layer>__<id>.json`, pages-layout.ts screenStem) and
+// holds a JSON object: an export of that node, whether or not an index still names it. Asked only for a row whose own
+// file is gone (export-indexes.ts mergeWalk).
+const screenFilesOf = (dir: string) => (id: string): ScreenFileOnDisk[] => {
+  const stem = screenStem("x", id), tail = stem.slice(stem.lastIndexOf("__")) + ".json";
+  const out: ScreenFileOnDisk[] = [];
+  let pages: string[] = [];
+  try { pages = fs.readdirSync(path.join(dir, "pages"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { /* no pages/ */ }
+  for (const page of pages) {
+    let names: string[] = [];
+    try { names = fs.readdirSync(path.join(dir, "pages", page)).filter((n) => n.endsWith(tail)).sort(); } catch { /* unreadable: nothing known */ }
+    for (const name of names) {
+      const file = `pages/${page}/${name}`, abs = path.join(dir, "pages", page, name);
+      const read = readJson(abs, anyJson);
+      if (!("doc" in read) || !isRecord(read.doc)) continue;
+      const text = (k: string): string | undefined => { const v = isRecord(read.doc) ? read.doc[k] : undefined; return typeof v === "string" && v ? v : undefined; };
+      out.push({ file, ...ifDefined("exportedAt", text("exportedAt")), ...ifDefined("sourceFile", text("sourceFile")), ...ifDefined("sourceFileKey", text("sourceFileKey")) });
+    }
+  }
+  return out;
+};
 
 // Whether two paths (relative to `dir`) are one file: `Home__1_2.json` and `home__1_2.json` are on a case-insensitive disk.
 const oneFile = (dir: string) => (a: string, b: string): boolean => {
@@ -734,26 +760,50 @@ function writeAssets(dir: string, assets: Asset[] | null | undefined, log?: Log,
 // failure instead. What is left is a real degraded vector, so ANY fallback warns, and the line
 // names up to five of them, `name (id)`, read from the tree as written. Exported for writeScreen and tests.
 const GEOMETRY_WARN_LIST = 5;
+// The tree's `geometry` leaves, apart: those that show, and those at 0% opacity (their own, or that of a layer above them:
+// in the tree, or above the pulled layer, which the root's `parent.faded` says). Figma gives no SVG for a vector at 0%, so
+// that one is no fallback: it was counted and named with the real ones, as a "visible vector" to check against a picture
+// it is not in, and five of them hid the name of a real one.
+interface GeometryLeaf { id: string; name: string }
+function geometryLeaves(tree: unknown): { shown: GeometryLeaf[]; faded: GeometryLeaf[] } {
+  const shown: GeometryLeaf[] = [], faded: GeometryLeaf[] = [];
+  const visit = (v: unknown, clear: boolean, top: boolean): void => {
+    if (!v || typeof v !== "object") return;
+    if (Array.isArray(v)) { for (const x of v) visit(x, clear, top); return; }
+    const rec: Record<string, unknown> = Object.fromEntries(Object.entries(v));
+    const above = top && rec.parent && typeof rec.parent === "object" && "faded" in rec.parent && rec.parent.faded === true;
+    const gone = clear || rec.opacity === 0 || !!above;
+    if (rec.geometry && typeof rec.geometry === "object") (gone ? faded : shown).push({ id: typeof rec.id === "string" ? rec.id : "?", name: typeof rec.name === "string" ? rec.name : "?" });
+    visit(rec.children, gone, false);
+  };
+  visit(tree, false, true);
+  return { shown, faded };
+}
+// How many of each the pull has. The plugin counts them apart (`assetsGeometryFaded`); an export from before that counted
+// both in `assetsGeometry`, so there the tree's own 0% layers are taken out of it. With no tree, the manifest is all there is.
+function geometryCounts(manifest: Partial<Manifest> | null | undefined, tree: unknown): { geo: number; fadedN: number; shown: GeometryLeaf[]; faded: GeometryLeaf[] } {
+  const all = manifest && typeof manifest.assetsGeometry === "number" ? manifest.assetsGeometry : 0;
+  const counted = manifest && typeof manifest.assetsGeometryFaded === "number" ? manifest.assetsGeometryFaded : null;
+  // with nothing counted there is nothing to name, and the tree (a whole page walk's, at times) is not walked for it
+  if (!all && !counted) return { geo: 0, fadedN: 0, shown: [], faded: [] };
+  const { shown, faded } = geometryLeaves(tree);
+  return counted !== null ? { geo: all, fadedN: counted, shown, faded } : { geo: Math.max(0, all - faded.length), fadedN: Math.min(all, faded.length), shown, faded };
+}
+const namedGeometry = (list: readonly GeometryLeaf[], total: number): string =>
+  list.length ? ": " + list.slice(0, GEOMETRY_WARN_LIST).map((n) => `${n.name} (${n.id})`).join(", ") + (list.length > GEOMETRY_WARN_LIST || total > list.length ? ", …" : "") : "";
 function assetsGeometryWarning(manifest: Partial<Manifest> | null | undefined, tree?: unknown): string | null {
   const nodes = manifest && typeof manifest.nodes === "number" ? manifest.nodes : 0;
-  const geo = manifest && typeof manifest.assetsGeometry === "number" ? manifest.assetsGeometry : 0;
+  const { geo, shown } = geometryCounts(manifest, tree);
   if (!geo) return null;
-  const named: string[] = [];
-  let found = 0;
-  const visit = (v: unknown): void => {
-    if (!v || typeof v !== "object") return;
-    if (Array.isArray(v)) { for (const x of v) visit(x); return; }
-    const rec: Record<string, unknown> = Object.fromEntries(Object.entries(v));
-    if (rec.geometry && typeof rec.geometry === "object") {
-      found++;
-      if (named.length < GEOMETRY_WARN_LIST) named.push(`${typeof rec.name === "string" ? rec.name : "?"} (${typeof rec.id === "string" ? rec.id : "?"})`);
-    }
-    visit(rec.children);
-  };
-  visit(tree);
   return `warn  ${geo}${nodes ? ` of ${nodes}` : ""} node(s) fell back to raw geometry — Figma's exporter returned no SVG for these ` +
-    "visible vectors, so their outlines were inlined as `geometry`; check them against the reference" +
-    (named.length ? ": " + named.join(", ") + (found > named.length || geo > named.length ? ", …" : "") : "");
+    "visible vectors, so their outlines were inlined as `geometry`; check them against the reference" + namedGeometry(shown, geo);
+}
+// The vectors at 0% opacity: one info line of their own, so nobody goes looking for them in the reference picture.
+function assetsGeometryFadedLine(manifest: Partial<Manifest> | null | undefined, tree?: unknown): string | null {
+  const { fadedN, faded } = geometryCounts(manifest, tree);
+  if (!fadedN) return null;
+  return `info  ${fadedN} vector(s) at 0% opacity (their own, or a layer's above them) have no SVG: Figma gives none for a layer that does not show. ` +
+    "Nothing failed: their outlines are kept as `geometry`, to draw them from when they fade in. The reference picture does not show them" + namedGeometry(faded, fadedN);
 }
 
 // The hidden graphics the plugin did not export, and how many the bridge pointed at a visible
@@ -893,6 +943,11 @@ function exportInto(outDir: string | null | undefined, r: Stamped<FullExportRepl
     lost = unreadableLines(roots);
     if (log) for (const l of lost) log("warn  " + l);
     manifestWarnings(full.layersDoc.manifest, w, lost);
+    // As a single screen's pull says it: a page walk said nothing of a vector that fell back to its outlines.
+    const gw = assetsGeometryWarning(full.layersDoc.manifest, roots);
+    if (log && gw) log(gw);
+    const gf = assetsGeometryFadedLine(full.layersDoc.manifest, roots);
+    if (log && gf) log(gf);
     if (log && reuse.hidden) log(`info  ${reuse.hidden} hidden graphic(s) not exported (\`assetSkipped:"hidden"\`); ${reuse.reused} reuse a visible twin's file`);
     const hn = hiddenNodesLine(full.layersDoc.manifest);
     if (log && hn) log(hn);
@@ -1068,6 +1123,8 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
     for (const l of lost) log("warn  " + l);
     const gw = assetsGeometryWarning(r.screen.manifest, r.screen.nodes);
     if (gw) log(gw);
+    const gf = assetsGeometryFadedLine(r.screen.manifest, r.screen.nodes);
+    if (gf) log(gf);
     const hl = assetsHiddenLine(r.screen.manifest, reuse);
     if (hl) log(hl);
     const hn = hiddenNodesLine(r.screen.manifest);
@@ -1122,16 +1179,23 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   };
   // The row of the file this pull wrote over, which on a case-insensitive disk can be spelt otherwise.
   const same = oneFile(dir);
-  const isOver = (l: unknown): boolean => isRecord(l) && typeof l.file === "string" && same(l.file, entry.file);
+  // …and the rows of this page whose file is gone beside an export of their screen that is on disk (prior.leftPages):
+  // out of the index with this pull, as a walk takes them, so that what is said of them below is said once.
+  // …and the rows with no date whose file is gone beside an export no row names (beside.undated), for the same reason.
+  const beside = missingBeside(prior, entry, (rel) => fs.existsSync(path.join(dir, rel)), screenFilesOf(dir));
+  const left = new Set([...prior.leftPages.map((l) => l.file), ...beside.undated.map((u) => u.file)]);
+  const isWritten = (l: unknown): boolean => isRecord(l) && typeof l.file === "string" && same(l.file, entry.file);
+  const isOver = (l: unknown): boolean => isWritten(l) || (isRecord(l) && typeof l.file === "string" && left.has(l.file));
   const without = (doc: Record<string, unknown> | null): Record<string, unknown> | null => {
     const layers: unknown[] | null = doc && Array.isArray(doc.layers) ? doc.layers : null;
     return layers ? { ...doc, layers: layers.filter((l) => !isOver(l)) } : doc;
   };
   const pageBefore = prior.pageIndex(paths.dir);
   const rowsBefore: unknown[] = pageBefore && Array.isArray(pageBefore.layers) ? pageBefore.layers : [];
-  const over = rowsBefore.find(isOver);
+  // Only the row of the file written over: a row that leaves because its file is gone was replaced by nothing.
+  const over = rowsBefore.find(isWritten);
   if (isRecord(over) && over.sourceFile && entry.sourceFile && !sameFigmaFile(over, entry)) w.add(otherFileLine([entry.file]));
-  const others = withoutScreen(prior, entry, paths.dir);
+  const others = withoutScreen(prior, entry, paths.dir, beside.undated.map((u) => u.file));
   // the root's page entries follow the indexes that lose a row
   const counts = new Map(others.map((f) => [f.path, f.data.layers.length]));
   const dirsBefore: unknown[] = prior.root && Array.isArray(prior.root.pageDirs) ? prior.root.pageDirs : [];
@@ -1140,6 +1204,12 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
     pageDirs: dirsBefore.map((p) => (isRecord(p) && counts.has(String(p.index)) ? { ...p, layers: counts.get(String(p.index)) } : p)).filter((p) => !isRecord(p) || p.layers !== 0),
   };
   keepBroken(dir, [paths.index, ...others.map((f) => f.path), paths.rootIndex], prior, w);
+  // Another screen's newest export that is not on disk beside an older one: this pull leaves its row, and says so too (#376).
+  for (const l of missingLines(beside.missing)) w.add(l);
+  // A row with no date that leaves: the root's own, one its page's index held too, and one beside a file no row names.
+  // Not the node this pull writes.
+  const undated = [...prior.undated, ...prior.leftPages.filter((u) => u.undated && u.file !== entry.file && u.id !== entry.id), ...beside.undated];
+  for (const l of undatedLines(undated.filter((u) => u.older !== entry.file))) w.add(l);
   const pageIndex = mergeScreenIndex(without(pageBefore), Object.assign({}, entry, { page: paths.page, pageId: paths.pageId }));
   // This page's index first: a pull stopped here leaves the screen listed twice (the newer file wins), never nowhere.
   writeJson(dir, paths.index, pageIndex, true);
@@ -1516,4 +1586,4 @@ function inlineLimitChars(env: NodeJS.ProcessEnv = process.env): number {
   return Math.min(Math.floor((tokens > 0 ? tokens : 25000) * COMPACT_CHARS_PER_TOKEN * 0.8), INLINE_CHAR_CAP);
 }
 
-export { inlineLimitChars, resolveOutDir, assertInsideCwd, writeJson, writePages, writeDesignSystem, writeLibrary, writeAssets, writeScreenAssets, assetsGeometryWarning, assetsHiddenLine, writeScreenshot, writeScreenVariables, writeExport, writeScreen, writeAny, screenReuseKeys, resetScreenReuseKeys };
+export { inlineLimitChars, resolveOutDir, assertInsideCwd, writeJson, writePages, writeDesignSystem, writeLibrary, writeAssets, writeScreenAssets, assetsGeometryWarning, assetsGeometryFadedLine, assetsHiddenLine, writeScreenshot, writeScreenVariables, writeExport, writeScreen, writeAny, screenReuseKeys, resetScreenReuseKeys };

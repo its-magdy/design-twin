@@ -689,6 +689,71 @@ list of merged PRs.
     Update the Figma plugin; the first diff against an older `--no-assets` pull still lists them as added.
   - The same goes for the layers inside an icon frame at 0% opacity (one that fades in on hover, say), or inside a layer
     at 0%: a `--no-assets` pull now has them, as a normal pull does. Icons that show, and hidden ones, are as they were.
+- A pull no longer warns that vectors at 0% opacity "fell back to raw geometry" (#486). Figma gives no SVG for a layer
+  that does not show, its own 0% or that of a layer above it, so nothing failed there. The pull now says them in an
+  `info` line of their own and counts them in `manifest.assetsGeometryFaded`, and the warning counts and names only
+  vectors that show and still gave no SVG. Before, a few transparent ones could fill the warning's five names and hide a
+  real one. A whole-page pull prints both lines too; it printed neither. A layer pulled on its own that is at 0%, or
+  under a layer at 0%, gets a warning that its reference picture may be blank. **Update the Figma plugin.** With an
+  export from the older plugin, the vectors under a 0% layer in the pull are taken out of the warning; those under a 0%
+  layer above the pulled one cannot be told apart there, so pull again.
+- An older export of a screen is no longer read as its current design after the newer one's file is lost (#376).
+  - A `--page` pull used to drop the index row of a screen whose file was not on disk. When an older export of the same
+    screen was still on disk (the page or the layer was renamed between two pulls), nothing said any more that a newer
+    one had existed, and `verify-build` and `resolve-screen` took the older file. The row now stays while an older
+    export of the screen is on disk, and the pull names both files on a `MISSING:` line. It goes once the screen is
+    pulled again or the older file is deleted too. A screen whose only export was deleted still leaves the index.
+  - The same happened without a `--page` pull when the newer page's whole directory was deleted: the next `--node`
+    pull of any other screen wrote the older row into `pages/index.json` as the screen's export. The newer row now
+    stays there, and a `--node` pull prints the `MISSING:` line too.
+  - An older row with no date (written by dtwin 0.3.1 or earlier) used to count as the later pull, so the missing
+    newer row was dropped beside it, and a readable newer export listed only in its page's index was passed over. It
+    counts as the older one now. A command handed the older file by its path (`dtwin outline`, `plan-skeleton`,
+    `audit`, `cross-check`, `verify-screen --expect`, `design-diff`) now warns that a newer export of the screen
+    is indexed and missing; it used to read the file without a word. A missing row that has no date itself still
+    goes with its file: which export is the older cannot be told, and the pull says so on an `UNDATED:` line when another export of the screen is on disk.
+    A `--node` pull of another screen says it too, once, and takes the row out of its page's index as a `--page` pull does.
+  - A pull that stopped before it wrote the indexes leaves a file that is the screen's current export. Beside the row
+    of a missing export dated earlier, a `--node` pull now takes that row out without a line, as a `--page` pull does;
+    it used to keep the row, and `verify-build` and `resolve-screen` then named the missing file.
+  - A plan that names its screen by `nodeId` alone is now told which file is missing or cannot be read, and to pull the
+    screen again. Before, `verify-build` said only that it could not find the plan's export.
+- A prototype background set to white or light grey is now listed in `pageSettings` (#391). It was left out with the
+  canvas's light defaults, but an unset prototype background is black at 0% opacity, so these were set by somebody. Only
+  the unset one is left out now. A screen pulled on its own (`--node`, a selection) now records its page's canvas and
+  prototype background too, as `pageSettings` in its own file, when one of them is not a default; before, only a
+  whole-page pull kept them. **Update the Figma plugin.** If every page of an older file reports the same prototype
+  background that nobody set, each is listed: nothing Figma returns tells it from one that was set.
+- A layer pulled on its own now records what holds it in the file (#331): `parent` on the export's root, with the
+  holder's id, type and name. `design-diff` uses it:
+  - A move on the page, in a section or of a variant in its component set is no change, also for a rotated layer, and
+    no longer gets a warning. Neither does a move that the holder's auto layout made.
+  - A move inside a frame that was not pulled is listed as a change of `x`/`y`. It was only a warning, and it was missed
+    when that frame sat at the page's origin.
+  - A layer taken into another frame, or out of one, is listed as a change of `parent`. A layer above it going to 0%
+    opacity is listed too. So is a frame that starts or stops placing the layer by auto layout (`parent.auto`), and
+    the layer's place in that frame's order (`parent.index`): a reorder there is a change, a move its neighbours
+    caused is not.
+  - A whole-page export's file of a layer and a later pull of that layer alone compare clean when nothing changed:
+    the two files have different envelopes, and only what both record is compared. A warning says so when the pull
+    records its page's backgrounds: the whole-page export keeps those in `pages/index.json`, so they are not compared.
+    A layer that the later pull found inside a frame is listed with the page's canvas as its earlier `parent`.
+  - `pageSettings` showing up in a screen's export for the first time is not listed as a change when the other export
+    is from before it was recorded. A warning says that it cannot be told there.
+  - An export from before this has no `parent`. It is still read and compared, and the warning about the moved layer now
+    says which export lacks the record, so the move cannot be judged there. Pulls from now on have it.
+  - In a whole-page export, a frame moved inside its section is no longer listed as changed.
+- `design-diff` no longer lists the layers of an icon as removed, or as added, when the icon is one file in one export
+  and its layers in the other. That happens when an icon goes to 0% opacity or back, gets or loses its width or height,
+  is renamed so that it reads as an icon, or grows past icon size. The icon's own line now says that its layers are in
+  its file. Whether one of them was really deleted cannot be told from the two exports, and the line says so.
+  A text is the exception: an icon with a text in it is never one file, so a text that is gone from such a frame is
+  listed as removed, and one that is new as added. An auto layout on such a frame is named with the note that the
+  one-file side does not record it. A frame with an image fill on both sides, against a `--no-assets` pull that has
+  it as one leaf, is decided by what the two exports show. When it changed name or size, came back from 0% opacity or
+  held a text, it may be one graphic now: its layers are not listed as removed, and its line says to pull both sides
+  without `--no-assets` to tell. With none of those it is read as a frame with no layers left: each is listed as
+  removed, and a warning says on what that rests and how to confirm it.
 - `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
   warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
 - `variables.json` has one `hygiene` line for how many of its variables come from a published library, with the count of
