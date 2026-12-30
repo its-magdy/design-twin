@@ -42,7 +42,7 @@ import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge
 import { ID_DATA, keyBuilt, ownership, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
 import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
-import { carriedFrom, carryOver, editsSaid, insideEdits, lostBy, stylesToLookUp, type Carried, type HeldStyles, type StyleOf } from "./hand-edits";
+import { carriedFrom, carryOver, editsSaid, insideEdits, linksLost, lostBy, stylesToLookUp, type Carried, type HeldStyles, type StyleOf } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, placeAgain, stampAll, standing, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
@@ -85,14 +85,23 @@ export interface KeyedUpdate {
   names?: VariantNames;
 }
 
-/** What a layer built anew loses of the designer's hand edits (KeyedUpdate.loses). */
-export interface Loss { lost: string[]; inside: number }
+/** What a layer built anew loses (KeyedUpdate.loses). Of the hand edits: on it, by the name of each (`lost`), and on how
+ *  many layers inside it (`inside`). And its prototype links, which nothing recorded tells apart by who made them, the
+ *  designer or a `setReactions` op (hand-edits.ts linksLost): whether it has some (`linked`) and how many layers inside
+ *  it do (`linkedInside`). */
+export interface Loss { lost: string[]; inside: number; linked?: boolean; linkedInside?: number }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const label = (n: BaseNode): string => "'" + n.name + "' (" + n.id + ")";
 const listed = (xs: readonly string[]): string => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs.join(""));
 /** "on it (font size and line height) and on 2 layers inside it": where a loss is. */
 const lossWhere = (l: Loss): string => [...(l.lost.length ? ["on it (" + listed(l.lost) + ")"] : []), ...(l.inside ? ["on " + l.inside + (l.inside === 1 ? " layer" : " layers") + " inside it"] : [])].join(" and ");
+/** Whether a loss holds a hand edit. */
+const byHand = (l: Loss): boolean => l.lost.length > 0 || l.inside > 0;
+/** "on it and on 2 layers inside it": where the prototype links a loss takes are; "" when it takes none. */
+const linksWhere = (l: Loss): string => [...(l.linked ? ["on it"] : []), ...(l.linkedInside ? ["on " + l.linkedInside + (l.linkedInside === 1 ? " layer" : " layers") + " inside it"] : [])].join(" and ");
+/** The reply's words for the prototype links a loss takes ("" when none): what to send again. */
+const linksReply = (l: Loss | undefined): string => (l && linksWhere(l) ? "the prototype links " + linksWhere(l).replace(/\bit\b/g, "the old one") + " are not on it, whoever made them: send them again with `setReactions`" : "");
 
 /** The most layers a card names for what they lose. */
 const LOSSES_SAID = 5;
@@ -101,16 +110,30 @@ const LOSSES_SAID = 5;
  *  said there, not only in the agent's reply. */
 export function lossesOf(u: KeyedUpdate): string[] {
   const out: string[] = [];
+  const said: Loss[] = [];
   for (const [i, l] of u.loses) {
     const b = u.plan.builds[i];
     const from = b ? b.replaces : null;
     if (!from || !inDocument(from)) continue;
     const name = from.name.length > 40 ? from.name.slice(0, 39) + "…" : from.name;
-    out.push("'" + name + "' is built anew, and what was set by hand " + lossWhere(l) + " is lost");
+    const hand = byHand(l), links = linksWhere(l);
+    if (!hand && !links) continue;
+    out.push("'" + name + "' is built anew" + (hand ? ", and what was set by hand " + lossWhere(l) + " is lost" : "") + (links ? (hand ? "; " : ", and ") + "the prototype links " + links + " are not made again, whoever made them" : ""));
+    said.push(l);
   }
   // A card's line stays readable: the first few by name, the rest counted (the reply's warnings name each).
-  if (out.length > LOSSES_SAID) return [...out.slice(0, LOSSES_SAID), (out.length - LOSSES_SAID) + " more layer" + (out.length - LOSSES_SAID === 1 ? "" : "s") + " built anew lose what was set on them by hand"];
+  if (out.length > LOSSES_SAID) {
+    const more = said.slice(LOSSES_SAID);
+    const what = [...(more.some(byHand) ? ["what was set on them by hand"] : []), ...(more.some((l) => !!linksWhere(l)) ? ["their prototype links"] : [])].join(" or ");
+    return [...out.slice(0, LOSSES_SAID), more.length + " more layer" + (more.length === 1 ? "" : "s") + " built anew lose " + what];
+  }
   return out;
+}
+/** How many layers of `o`, itself and below, have prototype links that go with them (hand-edits.ts linksLost). */
+function linkedIn(o: OldNode<SceneNode>): number {
+  let n = linksLost(o.ref, o.spec) ? 1 : 0;
+  for (const c of o.children) n += linkedIn(c);
+  return n;
 }
 /** Every node of an earlier result, by the file's node. */
 function oldNodes(old: OldNode<SceneNode>, out: Map<SceneNode, OldNode<SceneNode>> = new Map<SceneNode, OldNode<SceneNode>>()): Map<SceneNode, OldNode<SceneNode>> {
@@ -396,19 +419,26 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     for (const [i, b] of plan.builds.entries()) {
       const from = b.replaces;
       if (!from || !b.was) continue;
+      // Its prototype links, and those of the layers that go with it: no spec makes them, so none is made again.
+      const o = olds.get(from);
+      const linked = linksLost(from, b.was);
+      const linkedInside = o ? linkedIn(o) - (linksLost(o.ref, o.spec) ? 1 : 0) : 0;
+      const links = linked || linkedInside ? { ...(linked ? { linked } : {}), ...(linkedInside ? { linkedInside } : {}) } : null;
       if (from.type === "TEXT" && nodeKind(b.spec) === "TEXT") {
         const c = carriedFrom(from, b.was, b.spec, styleOf, held);
         if (c && "problem" in c) bad(b.path + ": " + label(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
-        else if (c) { carried.set(i, c); if (c.lost) loses.set(i, { lost: c.lost, inside: 0 }); }
+        else {
+          if (c) carried.set(i, c);
+          if ((c && c.lost) || links) loses.set(i, { lost: (c && c.lost) || [], inside: 0, ...links });
+        }
         continue;
       }
       // Any other layer built anew takes nothing over: what was set by hand on it, in it (the layers of the spec below
       // it, an instance's own), goes with the old one.
       const lost = lostBy(from, b.was, nodeKind(b.spec) === nodeKind(b.was) ? b.spec : null, styleOf, held);
       if (from.type === "INSTANCE") for (const e of insideEdits(from, b.was) || []) if (lost.indexOf(e) < 0) lost.push(e);
-      const o = olds.get(from);
       const inside = o ? editedBelow(o, styleOf, held) : 0;
-      if (lost.length || inside) loses.set(i, { lost, inside });
+      if (lost.length || inside || links) loses.set(i, { lost, inside, ...links });
     }
     // A node stamped by a build that recorded no node ids cannot be told from a copy the designer made of it (a copy
     // carries the stamp): it is never removed. Dropped from the spec, it stays where it is and the reply says so
@@ -1025,12 +1055,16 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
       placeAgain(n, b.spec); // the words it carries over are not the ones it was placed with
       still();
       const kept = [...(c.words !== undefined ? ["the words " + quoted(c.words)] : []), ...(c.colour ? ["the colour"] : []), ...(c.name !== undefined ? ["the name"] : [])];
+      const links = linksReply(u.loses.get(i));
       t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept.length ? " with " + listed(kept) + " the designer had given it by hand" : "") +
-        (c.lost ? (kept.length ? "; " : ", and ") + "what they had set by hand is not on it: " + listed(c.lost) : ""));
+        (c.lost ? (kept.length ? "; " : ", and ") + "what they had set by hand is not on it: " + listed(c.lost) : "") + (links ? (kept.length || c.lost ? "; " : ", and ") + links : ""));
     } else {
-      // Any other layer built anew: nothing is carried over, and what the designer had set by hand is said (as the card did).
+      // Any other layer built anew: nothing is carried over, and what the designer had set by hand is said (as the card
+      // did), and its prototype links, whoever made them.
       const l = u.loses.get(i);
-      if (l) t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + "), and what the designer had set by hand " + lossWhere(l).replace(/\bit\b/g, "the old one") + " is not on it");
+      const hand = l && byHand(l) ? "what the designer had set by hand " + lossWhere(l).replace(/\bit\b/g, "the old one") + " is not on it" : "";
+      const links = linksReply(l);
+      if (hand || links) t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + "), and " + [hand, links].filter((x) => x).join("; "));
     }
     built.push(n);
   }

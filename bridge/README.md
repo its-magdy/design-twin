@@ -1497,9 +1497,12 @@ same key comes back and the result is still in the file, it is updated instead o
   and line height) is lost". Named for a text: its font, size, line height, letter spacing, letter case, underline or
   strikethrough, text style (also one the new spec no longer names), link, list, paragraph spacing and alignment, on
   the whole text or a part of it; for a text and a frame: stroke, effects, size, truncation, rotation, constraints,
-  blend mode, prototype links, opacity and visibility; for a frame also its fill, corner radius, auto-layout (gap and
+  blend mode, opacity and visibility; for a frame also its fill, corner radius, auto-layout (gap and
   padding included) and clipping; for an instance: what was overridden inside it and on the instance itself (its own
-  fill, stroke, effects, corners), its size where the spec gives one, and its opacity. A frame that becomes another
+  fill, stroke, effects, corners), its size where the spec gives one, and its opacity. Prototype links go with a text
+  or a frame built anew whoever made them, the designer or a `setReactions` op, so they are not called set by hand:
+  the card says "the prototype links on it are not made again, whoever made them", and `warnings` says to send them
+  again with `setReactions`. A frame that becomes another
   kind of layer goes with its layers: the card counts each layer inside it that has any of these changed ("and on 2
   layers inside it"). An edit the new spec sets to the same value is not named, nor is anything on a layer updated in
   place. A card that builds many layers anew names the first five and counts the rest; `warnings` has them all. Not

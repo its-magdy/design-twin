@@ -332,11 +332,13 @@ instead of building a second one:
   be made in place) is built anew in its place. A text built anew takes over the words, colour and name the designer gave
   it by hand, unless the new spec changes them; `warnings` says so. Nothing else they set by hand is carried to a layer
   built anew (a text's font, size, line height, letter spacing, case, underline, text style, link, list, paragraph
-  spacing, alignment; a text's or a frame's stroke, effects, size, rotation, constraints, blend mode, prototype links,
+  spacing, alignment; a text's or a frame's stroke, effects, size, rotation, constraints, blend mode,
   opacity, visibility; a frame's fill, corner radius, auto-layout and clipping; an instance's overrides, its own fill
   and stroke among them): the review card and `warnings` name each, "'Total' is built anew, and what was set by hand on
   it (font size and line height) is lost" (the card names five layers and counts the rest; for a frame that becomes
-  another kind of layer it also counts the edited layers inside it). The dry run does not say it, and hand edits inside
+  another kind of layer it also counts the edited layers inside it). Prototype links go with a text or a frame built
+  anew whoever made them, you with `setReactions` or the designer: the card and `warnings` say so, and you send them
+  again with `setReactions` once the layer is built. The dry run does not say it, and hand edits inside
   a drawing or a copy, and a layer moved by hand, are not read at all:
   when a re-send will rebuild layers the designer may have styled, tell the user before sending it, or put their values
   in the spec (an edit the new spec sets to the same value is kept and not named). New `runs` over words they edited are

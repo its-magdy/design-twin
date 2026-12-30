@@ -325,9 +325,13 @@ screens.
     paint style and, where one is drawn, weight, sides, dashes, and the side of the edge, which for a text is held to
     the spec only when it says one), the effects (or effect style), the size on each side the spec fixes (a side that
     follows the content, the parent's auto-layout or a sizing mode has none; how a text's box follows its words, and its
-    truncation, count as its size and "truncation"), a turn, constraints, a blend mode and prototype links (no spec
-    makes those four, so any is lost); for a frame also its fill, corner radius, auto-layout (on or off, direction, gap,
-    padding, alignment, wrapping), size limits and clipping. An edit is lost when
+    truncation, count as its size and "truncation"), a turn, constraints and a blend mode (no spec
+    makes those three, so any is lost); for a frame also its fill, corner radius, auto-layout (on or off, direction, gap,
+    padding, alignment, wrapping), size limits and clipping. Prototype links are not among the hand edits: no spec
+    makes them either, but a `setReactions` op does, and nothing recorded says whether the designer drew one or an op
+    set it. They go with a text or a frame built anew whoever made them, so the card says that apart, and of the layers
+    inside it too ("the prototype links on it and on 1 layer inside it are not made again, whoever made them"), and
+    the reply says to send them again with `setReactions` (`hand-edits.ts` `linksLost`). An edit is lost when
     the layer is other than the stored spec made it and other than the new spec makes it: one the new spec gives it too
     is not said, nor is anything on an update in place. Any other layer built anew (an instance of another component, a
     drawing, a copy, another kind of layer) takes nothing over: said the same way, with every layer of the spec inside

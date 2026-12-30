@@ -2515,7 +2515,6 @@ export const cases: Case[] = [{
       ["a turn", {}, (t) => { t.rotation = 10; }, "rotation"],
       ["a link on a word", {}, (t) => { call(t, "setRangeHyperlink", 4, 7, { type: "URL", value: "https://example.com" }); }, "link"],
       ["a list", {}, (t) => { call(t, "setRangeListOptions", 0, 7, { type: "UNORDERED" }); }, "list"],
-      ["a prototype link", {}, (t) => { t.reactions = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }]; }, "prototype links"],
       ["constraints and a blend mode", {}, (t) => { t.constraints = { horizontal: "MAX", vertical: "MIN" }; t.blendMode = "MULTIPLY"; }, "constraints and blend mode"],
       ["a stroke and a shadow, with the size and the opacity", {}, (t) => { t.strokes = solid("#0000ff"); t.effects = [SHADOW]; t.fontSize = 20; t.opacity = 0.5; }, "font size, stroke, effects and opacity"],
       // The opposite risk: the spec's own look, untouched, and a hand edit the new spec makes too.
@@ -2573,6 +2572,50 @@ export const cases: Case[] = [{
       const want = where ? "'" + name + "' is built anew, and what was set by hand " + where + " is lost" : "";
       ok(`[CARD-LOSS] a frame built anew as a text, ${what} set by hand: ${where ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
         first.r.ok && x.r.ok && lossOf(x.lines) === want && (where ? /what the designer had set by hand on /.test(said(x.r)) : said(x.r) === ""));
+    }
+    // Prototype links go with a layer built anew whoever made them: no spec makes them, and nothing recorded says whether
+    // the designer drew one or a setReactions op set it. So the card never calls one set by hand: it says the links are
+    // not made again, and the reply says to send them again. `by`: who made the link (the tool's op, or the hand).
+    {
+      const BACK = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }];
+      const byTool = async (w: World, name: string): Promise<boolean> => (await approved(w, [{ op: "setReactions", nodeId: String(named(w, name).id), reactions: [{ trigger: "on_click", actions: [{ type: "back" }] }] }])).r.ok;
+      const byHand = (w: World, name: string): Promise<boolean> => { named(w, name).reactions = BACK; return Promise.resolve(true); };
+      const anew = (lines: readonly string[]): string => lines.filter((l) => /is built anew/.test(l)).join(" | ");
+      for (const [by, link] of [["a setReactions op", byTool], ["the designer", byHand]] as const) {
+        // on a text built anew, and nothing else changed
+        const w = await world();
+        const first = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+        const linked = await link(w, "Total");
+        const t = named(w, "Total");
+        const had = Array.isArray(t.reactions) && t.reactions.length === 1;
+        const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
+        ok(`[CARD-LOSS] a text built anew with a prototype link ${by} made: the card says the links are not made again, and nothing of it is called set by hand (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+          first.r.ok && linked && had && x.r.ok && named(w, "Total") !== t && anew(x.lines).includes("'Total' is built anew, and the prototype links on it are not made again, whoever made them")
+          && lossOf(x.lines) === "" && !/by hand/.test(anew(x.lines)) && !/by hand/.test(said(x.r)) && said(x.r).endsWith("was built anew (`truncate` changed), and the prototype links on the old one are not on it, whoever made them: send them again with `setReactions`"));
+        // …with a hand edit beside it: the edit is what was set by hand, the links are said apart
+        const v = await world();
+        await approved(v, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+        const linked2 = await link(v, "Total");
+        named(v, "Total").strokes = solid("#0000ff");
+        const y = await approved(v, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
+        ok(`[CARD-LOSS] …and with a stroke set by hand beside it: only the stroke is called set by hand (${JSON.stringify(y.lines)}; ${said(y.r)})`,
+          linked2 && y.r.ok && anew(y.lines).includes("'Total' is built anew, and what was set by hand on it (stroke) is lost; the prototype links on it are not made again, whoever made them")
+          && lossOf(y.lines) === "'Total' is built anew, and what was set by hand on it (stroke) is lost"
+          && said(y.r).endsWith("what they had set by hand is not on it: stroke; the prototype links on the old one are not on it, whoever made them: send them again with `setReactions`"));
+        // on a frame built anew as a text, and on the text in it: the layer inside is not counted as changed by hand
+        const u = await world();
+        const made = await approved(u, [{ op: "createTree", tree: boxed() }]);
+        const linked3 = (await link(u, "Box")) && (await link(u, "Inner"));
+        const z = await approved(u, [{ op: "createTree", tree: asText }]);
+        ok(`[CARD-LOSS] a frame built anew as a text, a prototype link ${by} made on it and on the text in it: said for both, neither called set by hand (${JSON.stringify(z.lines)}; ${said(z.r)}; ${String(made.r.error ?? z.r.error ?? "")})`,
+          made.r.ok && linked3 && z.r.ok && anew(z.lines).includes("'Box' is built anew, and the prototype links on it and on 1 layer inside it are not made again, whoever made them")
+          && lossOf(z.lines) === "" && !/by hand/.test(anew(z.lines)) && !/by hand/.test(said(z.r)) && said(z.r).endsWith(", and the prototype links on the old one and on 1 layer inside the old one are not on it, whoever made them: send them again with `setReactions`"));
+      }
+      // No link at all: nothing is said of links (the frame and the text loops above check the untouched layers whole).
+      const w = await world();
+      await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
+      ok(`[CARD-LOSS] a text built anew with no prototype link: nothing said of links (${JSON.stringify(x.lines)}; ${said(x.r)})`, x.r.ok && !/prototype link/.test(x.lines.join(" ")) && !/prototype link/.test(said(x.r)));
     }
     // A look the spec had and an update in place took off again is not the designer's: the layer is read against the
     // spec it was last updated to.

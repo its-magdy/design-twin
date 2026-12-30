@@ -951,10 +951,12 @@ list of merged PRs.
 - When a design sent again rebuilds a layer, the review card now says what you had set on that layer by hand and the new
   one will not have: "'Total' is built anew, and what was set by hand on it (font size and line height) is lost". It
   covers a text's font, size, line height, letter spacing, case, underline, text style, link, list, paragraph spacing
-  and alignment; a text's or a frame's stroke, effects, size, rotation, constraints, blend mode, prototype links,
+  and alignment; a text's or a frame's stroke, effects, size, rotation, constraints, blend mode,
   opacity and visibility; a frame's fill, corner radius, auto-layout and clipping; and what was overridden inside an
   instance or on the instance itself, such as its own fill. A frame that becomes another kind of layer goes with its
-  layers, and the card counts the ones you had changed. A text whose text style the new design no longer names is
+  layers, and the card counts the ones you had changed. Prototype links on a rebuilt text or frame are lost too,
+  whether you drew them or the agent set them, so the card does not call them set by hand: it says "the prototype
+  links on it are not made again, whoever made them", and the agent's reply tells it to send them again. A text whose text style the new design no longer names is
   checked too. The card said nothing of these before, and the agent's reply named only a font. A card names five such
   layers and counts the rest; the reply lists them all. Nothing is said when the edit is carried over, when the new
   design sets the same value, or for a copy of a faded or hidden layer that nobody touched. Still not checked: edits

@@ -430,7 +430,7 @@ function sizeEdited(n: SceneNode, s: TreeNodeSpec, kind: NodeKind, loose: boolea
 
 /** What of `n`'s look, other than its paint and its type, is other than a build of `s` gives it (tree.ts), by the
  *  designer's name for each: its stroke, effects, corner radius, size, auto-layout, clipping, truncation, and what a
- *  spec cannot say and a build never sets (a turn, constraints, a blend mode, prototype links). A frame's and a text's are read whole; an
+ *  spec cannot say and a build never sets (a turn, constraints, a blend mode). A frame's and a text's are read whole; an
  *  instance's and a drawing's look is their component's and their markup's, so only their size (where the spec gives
  *  one) and turn are; a copy's is its source's, and nothing of it is. */
 export function lookEdits(n: SceneNode, s: TreeNodeSpec, loose = false): string[] {
@@ -456,11 +456,23 @@ export function lookEdits(n: SceneNode, s: TreeNodeSpec, loose = false): string[
     if (typeof c === "object" && c !== null && (read(c, "horizontal") !== "MIN" || read(c, "vertical") !== "MIN")) out.push("constraints");
     const blend = read(n, "blendMode");
     if (typeof blend === "string" && blend !== "PASS_THROUGH" && blend !== "NORMAL") out.push("blend mode");
-    // No spec makes these (setReactions does, on a layer that exists): whoever drew them, they go with the layer.
-    const links = read(n, "reactions");
-    if (Array.isArray(links) && links.length) out.push("prototype links");
   }
   return out;
+}
+
+/** Whether `n`, built from `s`, has prototype links a layer built anew in its place will not have. No spec makes them:
+ *  the designer draws them, or a `setReactions` op sets them on a layer that exists, and nothing recorded says which. So
+ *  they are never counted as set by hand (lookEdits): the card says they are not made again, whoever made them. A text's
+ *  and a frame's only: an instance's and a drawing's may be their component's and their markup's, a copy's its source's. */
+export function linksLost(n: SceneNode, s: TreeNodeSpec): boolean {
+  if (s.clone !== undefined) return false;
+  const kind = nodeKind(s) || "FRAME";
+  const fits = kind === "TEXT" ? n.type === "TEXT" : kind === "FRAME" ? n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET" : false;
+  if (!fits) return false;
+  try {
+    const links = read(n, "reactions");
+    return Array.isArray(links) && links.length > 0;
+  } catch { return false; }
 }
 
 /** Everything of `n` that is other than a build of `s` gives it, as far as it can be told, by the designer's name for it:
