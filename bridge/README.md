@@ -986,6 +986,9 @@ each text style becomes the platform's text style, each effect style its shadows
 A missing style file is fine; one that is there but cannot be read ends the run with exit 2 and nothing written.
 The files of a run are put in place together once all are written: a run that cannot write one of them, or that finds a
 file where a folder goes or a folder where a file goes, says which in one line, exits 1 and leaves the output folder as it was.
+A file that is replaced keeps its permissions and its group (its owner too, as root), not its access-control list or
+extended attributes. One with a second name (a hard link) is written in its place, the one write that is not all or none:
+if it fails part-way and what the file had cannot be put back, the run says that the file may be cut short.
 It takes the input and at most one output folder (the input alone with `--check` or `--lookup`): an extra argument, or two
 different values for one flag, is refused by name.
 

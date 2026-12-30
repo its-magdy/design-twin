@@ -1,10 +1,11 @@
 // test/tokens-cli.test.ts — the tokens.js CLI's provenance line + --check and --lookup <#hex>.
 // Fixture: invented catalogs (Acme Kit). The first runs are real subprocesses, so the exit codes are the ones a user
 // sees; the rest call tokens.ts's main in-process (test/cli-runner.ts; DT_SPAWN=1 spawns every run).
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { main as tokensMain } from "../design-to-code/tokens.ts";
+import { main as tokensMain, STALE_TMP_MS, writeTogether } from "../design-to-code/tokens.ts";
 import { check as ok, report } from "./assert.ts";
 import { cliRunner } from "./cli-runner.ts";
 
@@ -634,17 +635,59 @@ console.log("tokens CLI — a folder where one of its files goes, and a write th
     ok("a file with a second name (a hard link) is written in its place: both names have the new content", run(dir, vars, "out").status === 0 && readOr(cssFile).includes("--inset") && readOr(twin) === readOr(cssFile) && fs.statSync(cssFile).nlink === 2);
     fs.rmSync(twin);
   }
-  // What a killed run left: its temporary files go with the next run; nothing else does.
+  // …and its group, where this user may give it (the owner too, as root); a file made anew has the folder's or the user's
+  if (process.platform !== "win32") {
+    const mine = fs.statSync(cssFile).gid, other = (process.getgroups?.() ?? []).find((g) => g !== mine && g !== process.getegid?.());
+    let given = other !== undefined;
+    try { if (other !== undefined) fs.chownSync(cssFile, fs.statSync(cssFile).uid, other); } catch { given = false; }
+    if (given) {
+      fs.writeFileSync(vars, themed([{ name: "pad", type: "FLOAT", collection: "Layout", tier: "primitive", values: { "Mode 1": 2 }, key: "k12" }]));
+      ok(`a file that is replaced keeps its group (${other}, not the ${mine} a new file has)`, run(dir, vars, "out").status === 0 && readOr(cssFile).includes("--pad") && fs.statSync(cssFile).gid === other);
+    }
+  }
+  // A file with a second name is written in its place, which is no swap: a write there that fails is said as it left the file.
+  {
+    const at = path.join(dir, "in-place"), a = path.join(at, "a.css"), b = path.join(at, "b.json"), second = path.join(at, "a-too.css");
+    fs.mkdirSync(at);
+    const fresh = (): void => { fs.rmSync(at, { recursive: true, force: true }); fs.mkdirSync(at); fs.writeFileSync(a, "old a"); fs.writeFileSync(b, "old b"); fs.linkSync(a, second); };
+    const set = [{ file: a, text: "new a" }, { file: b, text: "new b" }];
+    let links = true;
+    try { fresh(); } catch { links = false; }
+    if (links && process.platform !== "win32" && process.getuid?.() !== 0) {
+      // (it turns read-only once the set is ready: the write is refused before it touches the file)
+      const said = writeTogether(set, () => { fs.chmodSync(a, 0o444); }) ?? "";
+      fs.chmodSync(a, 0o644);
+      ok(`a write in place that is refused leaves the file as it was, and "Nothing was written" is true (${said.split("\n")[1]?.slice(0, 60)})`, /Nothing was written\.$/.test(said) && readOr(a) === "old a" && readOr(second) === "old a" && readOr(b) === "old b" && fs.readdirSync(at).sort().join() === "a-too.css,a.css,b.json");
+    }
+    if (links) {
+      // (what is at its place changes once the set is ready, and cannot be written: neither the new content nor the old goes there)
+      fresh();
+      const said = writeTogether(set, () => { fs.rmSync(a); fs.mkdirSync(a); }) ?? "";
+      ok(`one that leaves the file other than it was, and cannot put back what it had, says so: never "Nothing was written" (${said.split("\n")[1]?.slice(0, 110)})`,
+        /^cannot put '.*a\.css' in place/.test(said) && !/Nothing was written/.test(said) && /has another name too \(a hard link\).*may be cut short\. No other file was written/.test(said) && readOr(b) === "old b" && fs.readdirSync(at).sort().join() === "a-too.css,a.css,b.json");
+      // (the other way round: a file is already in place when the one written in its place fails)
+      fresh();
+      const later = writeTogether([...set].reverse(), () => { fs.rmSync(a); fs.mkdirSync(a); }) ?? "";
+      ok("…and names the file that was already replaced beside it", /may be cut short\. Already replaced: '.*b\.json'/.test(later) && readOr(b) === "new b");
+    }
+  }
+  // What a killed run left on this machine: its temporary files go with a later run, once they are a minute old; nothing else does.
   {
     let dead = 0;
     for (let pid = 4_190_000; pid > 4_189_000 && !dead; pid--) { try { process.kill(pid, 0); } catch (e) { if ((e as { code?: string }).code === "ESRCH") dead = pid; } }
-    const stale = [path.join(out, `tokens.css.tmp-${dead}-0123abcd`), path.join(out, "tokens", `theme.json.tmp-${dead}-89abcdef`)];
-    const kept = [path.join(out, `tokens.css.tmp-${process.pid}-0123abcd`), path.join(out, "tokens.css.tmp-notes"), path.join(out, `notes.txt.tmp-${dead}-0123abcd`), path.join(out, `tokens.css.tmp-${dead}-0123abcd.bak`), path.join(out, `tokens.css.tmp-${dead}-xyz`)];
-    for (const f of [...stale, ...kept]) fs.writeFileSync(f, "left behind");
-    fs.mkdirSync(path.join(out, "tokens", `theme.dark.json.tmp-${dead}-0123abcd`));
+    const here = crypto.createHash("sha256").update(os.hostname()).digest("hex").slice(0, 8), elsewhere = here === "0123abcd" ? "0123abce" : "0123abcd";
+    const stale = [path.join(out, `tokens.css.tmp-${here}-${dead}-0123abcd`), path.join(out, "tokens", `theme.json.tmp-${here}-${dead}-89abcdef`)];
+    // one of a run on another machine that shares the folder (its process id is no process here), and one just written
+    const shared = path.join(out, `tokens.css.tmp-${elsewhere}-${dead}-0123abcd`), young = path.join(out, `tokens.css.tmp-${here}-${dead}-77777777`);
+    const kept = [shared, young, path.join(out, `tokens.css.tmp-${here}-${process.pid}-0123abcd`), path.join(out, `tokens.css.tmp-${dead}-0123abcd`), path.join(out, "tokens.css.tmp-notes"), path.join(out, `notes.txt.tmp-${here}-${dead}-0123abcd`), path.join(out, `tokens.css.tmp-${here}-${dead}-0123abcd.bak`), path.join(out, `tokens.css.tmp-${here}-${dead}-xyz`)];
+    const longAgo = new Date(Date.now() - 10 * STALE_TMP_MS);
+    for (const f of [...stale, ...kept]) { fs.writeFileSync(f, "left behind"); if (f !== young) fs.utimesSync(f, longAgo, longAgo); }
+    fs.mkdirSync(path.join(out, "tokens", `theme.dark.json.tmp-${here}-${dead}-0123abcd`));
     const r = run(dir, vars, "out");
-    ok(`the temporary files a killed run left are taken away by the next one (pid ${dead}: ${stale.filter((f) => fs.existsSync(f)).length} left)`, dead > 0 && r.status === 0 && stale.every((f) => !fs.existsSync(f)));
-    ok("…and nothing else: one of a run that is still going, a file of another name, a folder", kept.every((f) => readOr(f) === "left behind") && fs.statSync(path.join(out, "tokens", `theme.dark.json.tmp-${dead}-0123abcd`)).isDirectory());
+    ok(`the temporary files a killed run left are taken away by a later one (pid ${dead}: ${stale.filter((f) => fs.existsSync(f)).length} left)`, dead > 0 && r.status === 0 && stale.every((f) => !fs.existsSync(f)));
+    ok("…but not one of a run on another machine that shares the folder, whose process id is nobody's here", readOr(shared) === "left behind");
+    ok("…nor one written a moment ago", readOr(young) === "left behind");
+    ok("…and nothing else: one of a run that is still going, one without a machine in its name, a file of another name, a folder", kept.every((f) => readOr(f) === "left behind") && fs.statSync(path.join(out, "tokens", `theme.dark.json.tmp-${here}-${dead}-0123abcd`)).isDirectory());
   }
   // A run that is told to stop while its files are ready and not yet in place: they are put in place first.
   if (process.platform !== "win32") {
@@ -676,6 +719,9 @@ console.log("tokens CLI — an argument too many, a flag given twice:");
   ok("…for --native", refused(run(dir, vars, "out", "--native", "swiftui", "--native=compose"), 1, "tokens: --native takes one value, and it was given 2: swiftui, compose"));
   ok("…for --check, exit 2", refused(run(dir, vars, "--check", "a.css", "--check", "b.css"), 2, "tokens: --check takes one value, and it was given 2: a.css, b.css"));
   ok("an empty output folder (an unset variable) is refused, not taken as the current folder", refused(run(dir, vars, ""), 1, 'tokens: the output folder is "" (an unset variable?): leave it out to write into the current folder'));
+  ok("…and so is an empty catalog, alone or before a folder or a flag: it is named, not answered with the usage alone", refused(run(dir, ""), 1, 'tokens: the catalog is "" (an unset variable?): give the tokens.json or variables.json to read')
+    && refused(run(dir, "", "out"), 1, 'tokens: the catalog is "" (an unset variable?): give the tokens.json or variables.json to read') && refused(run(dir, "", "--check", "a.css"), 2, 'tokens: the catalog is "" (an unset variable?): give the tokens.json or variables.json to read'));
+  ok("…while no argument at all is answered with the usage, as before", ((r) => r.status === 1 && r.out === "" && r.err.startsWith("usage: "))(run(dir)));
   ok("…and so is an empty value of a flag: --package would have taken its default, silently", refused(run(dir, vars, "out", "--native", "compose", "--package", ""), 1, 'tokens: --package is "" (an unset variable?): give it a value, or leave it out')
     && refused(run(dir, vars, "out", "--native=", "--web", ""), 1, 'tokens: --native, --web are "" (an unset variable?): give each a value, or leave them out'));
   ok("…for --check and --lookup, exit 2", refused(run(dir, vars, "--check", ""), 2, 'tokens: --check is "" (an unset variable?): give it a value, or leave it out') && refused(run(dir, vars, "--lookup", "ffbc1c", "--lookup="), 2, 'tokens: --lookup is "" (an unset variable?): give it a value, or leave it out'));

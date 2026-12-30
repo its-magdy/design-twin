@@ -2,7 +2,9 @@
 
 
 // design-to-code/tokens.ts
+import crypto2 from "node:crypto";
 import fs4 from "node:fs";
+import os from "node:os";
 import path4 from "node:path";
 
 // design-to-code/catalog-input.ts
@@ -2474,9 +2476,7 @@ import crypto from "node:crypto";
 var sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
 
 // bridge/src/atomic-write.ts
-import crypto2 from "node:crypto";
 import fs3 from "node:fs";
-var tmpSuffix = () => `.tmp-${process.pid}-${crypto2.randomBytes(4).toString("hex")}`;
 var RENAME_RETRY_MS = 2e3;
 var RENAME_TRANSIENT = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
 var sleeper = new Int32Array(new SharedArrayBuffer(4));
@@ -3144,6 +3144,10 @@ function planModeScopes(designSystem) {
     });
   };
   const manyModes = (c) => (c?.modes || []).length > 1;
+  const differs = (c) => {
+    const g = groupIds.get(c), modes = c.modes || [];
+    return modes.length > 1 && (c.extended === true || vars.some((v) => groupOf(v) === g && new Set(modes.map((m) => JSON.stringify(v.values?.[m] ?? null))).size > 1));
+  };
   const brandLine = (c, g, n) => {
     const named = `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection`;
     const view = c?.extended === true ? viewOf(c) : null;
@@ -3155,7 +3159,7 @@ function planModeScopes(designSystem) {
     }
     const chain = [];
     for (let up = c?.extended === true ? parentOf(c) : void 0; up && !chain.includes(up); up = up.extended === true ? parentOf(up) : void 0) chain.push(up);
-    const shows = c?.extended === true && (!chain.length || chain.at(-1)?.extended === true || chain.some(manyModes));
+    const shows = c?.extended === true && (!chain.length || chain.at(-1)?.extended === true || chain.some(differs));
     if (!n) return shows ? `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides nothing, and this export does not say which mode of the parent each of its modes belongs to (parentModes), so the files have nothing for it: a section that sets [${attrOf.get(g) ?? "data-theme"}="<mode>"] shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute on the section` : null;
     return `${named}; inherited values keep following the parent collection's own blocks` + (shows ? `: this export does not say which mode of the parent each of its modes belongs to (parentModes), so a section in one of them shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute beside it` : "");
   };
@@ -3901,6 +3905,9 @@ function holdSignals() {
     }
   }
 }
+var HOST_TAG = crypto2.createHash("sha256").update(os.hostname()).digest("hex").slice(0, 8);
+var tmpName = () => `.tmp-${HOST_TAG}-${process.pid}-${crypto2.randomBytes(4).toString("hex")}`;
+var STALE_TMP_MS = 6e4;
 function staleBeside(to) {
   const dir = path4.dirname(to), name = path4.basename(to);
   let names = [];
@@ -3910,8 +3917,8 @@ function staleBeside(to) {
     return [];
   }
   return names.flatMap((n) => {
-    const m = n.startsWith(name + ".tmp-") ? /^(\d+)-[0-9a-f]{8}$/.exec(n.slice(name.length + 5)) : null, pid = Number(m?.[1]);
-    if (!m || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return [];
+    const m = n.startsWith(name + ".tmp-") ? /^([0-9a-f]{8})-(\d+)-[0-9a-f]{8}$/.exec(n.slice(name.length + 5)) : null, pid = Number(m?.[2]);
+    if (!m || m[1] !== HOST_TAG || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return [];
     try {
       process.kill(pid, 0);
       return [];
@@ -3919,11 +3926,32 @@ function staleBeside(to) {
       if (errCode(e) !== "ESRCH") return [];
     }
     try {
-      return fs4.lstatSync(path4.join(dir, n)).isFile() ? [path4.join(dir, n)] : [];
+      const st = fs4.lstatSync(path4.join(dir, n));
+      return st.isFile() && Date.now() - st.mtimeMs >= STALE_TMP_MS ? [path4.join(dir, n)] : [];
     } catch {
       return [];
     }
   });
+}
+function keepOwner(tmp, was) {
+  let now;
+  try {
+    now = fs4.statSync(tmp);
+  } catch {
+    return;
+  }
+  if (now.uid === was.uid && now.gid === was.gid) return;
+  try {
+    fs4.chownSync(tmp, was.uid, was.gid);
+    return;
+  } catch {
+  }
+  if (now.gid !== was.gid) {
+    try {
+      fs4.chownSync(tmp, now.uid, was.gid);
+    } catch {
+    }
+  }
 }
 function writeTogether(files, staged) {
   const made = [], ready = [];
@@ -3984,16 +4012,26 @@ Nothing was written. Make ${locked.length > 1 ? "those files" : "it"} writable o
       at = file;
       const first = fs4.mkdirSync(path4.dirname(file), { recursive: true });
       if (first !== void 0) made.push(first);
-      for (const old of staleBeside(to)) {
+      for (const old2 of staleBeside(to)) {
         try {
-          fs4.rmSync(old, { force: true });
+          fs4.rmSync(old2, { force: true });
         } catch {
         }
       }
-      const tmp = to + tmpSuffix();
-      ready.push({ tmp, to, file, text, inPlace: was !== null && was.isFile() && was.nlink > 1 });
+      const tmp = to + tmpName(), inPlace = was !== null && was.isFile() && was.nlink > 1;
+      let old = null;
+      if (inPlace) {
+        try {
+          old = fs4.readFileSync(to);
+        } catch {
+        }
+      }
+      ready.push({ tmp, to, file, text, inPlace, old });
       fs4.writeFileSync(tmp, text, { flag: "wx" });
-      if (was?.isFile() && process.platform !== "win32") fs4.chmodSync(tmp, was.mode & 4095);
+      if (was?.isFile() && process.platform !== "win32") {
+        keepOwner(tmp, was);
+        fs4.chmodSync(tmp, was.mode & 4095);
+      }
     }
     staged?.();
   } catch (e) {
@@ -4011,6 +4049,26 @@ Nothing was written.`;
     } catch (e) {
       drop(i);
       const done = ready.slice(0, i).map((x) => `'${x.file}'`);
+      let cut = false;
+      if (s.inPlace) {
+        let now = null;
+        try {
+          now = fs4.readFileSync(s.to);
+        } catch {
+        }
+        if (!s.old || !now || !now.equals(s.old)) {
+          try {
+            if (!s.old) throw e;
+            fs4.writeFileSync(s.to, s.old);
+          } catch {
+            cut = true;
+          }
+        }
+      }
+      if (cut) {
+        return `cannot put '${s.file}' in place (${errMsg(e)}).
+'${s.file}' has another name too (a hard link), so it is written in its place and not swapped in whole: that write stopped part-way and what the file had could not be put back, so it may be cut short. ${done.length ? `Already replaced: ${done.join(", ")}; the` : "No other file was written: the"} other files are as they were, so the set is mixed \u2014 run this again once that is solved.`;
+      }
       return `cannot put '${s.file}' in place (${errMsg(e)}).
 ${done.length ? `Already replaced: ${done.join(", ")}; the other files are as they were, so the set is mixed \u2014 run this again once that is solved.` : "Nothing was written."}`;
     }
@@ -4075,6 +4133,11 @@ function main(args) {
   const { native, web, package: kotlinPackage } = flags;
   const alsoGeneric = !!flags["also-generic"];
   const input = positionals[0];
+  if (input === "") {
+    console.error(`tokens: the catalog is "" (an unset variable?): give the tokens.json or variables.json to read
+${USAGE}`);
+    return usageExit;
+  }
   if (!input) {
     console.error(USAGE);
     return usageExit;
@@ -4225,6 +4288,7 @@ Nothing was written. Pass another folder, or move '${found.at}' away and run thi
 }
 if (import.meta.main) runCli(main, { name: "tokens" });
 export {
+  STALE_TMP_MS,
   WEB_FULL_ROUND,
   emitTokens,
   hexToColorValue,

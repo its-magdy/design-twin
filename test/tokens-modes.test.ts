@@ -129,6 +129,11 @@ const figma = owned([BRAND, KID]);
   }
   const still = ds([coll("Base", ["Mode 1"]), brandOf("Brand", "Base")], [colour("bg", "Base", { "Mode 1": K })]);
   check("…but not where the parent has one mode: no mode of the brand could show another", !lintTokens(still).some((w) => w.includes("'Brand'")) && nothing(idle) === "");
+  // (nor where no value of the parent differs between its modes: whichever mode shows, the section looks the same)
+  for (const [name, variables] of [["has no variables", []], ["has the same values in each of its modes", [colour("bg", "Theme", { Dark: K, Light: K })]]] as const) {
+    const d = ds([coll("Theme", DL), brandOf("Brand", "Theme")], [...variables]);
+    check(`…nor where the parent ${name} (${lintTokens(d).filter((w) => w.includes("'Brand'")).join(" | ").slice(0, 80)})`, !lintTokens(d).some((w) => w.includes("'Brand'")));
+  }
   const kidOnly = owned([brandOf("Brand", "Theme"), KID]);
   check("a brand whose parent brand is not said is not said either", toCSS(kidOnly) === old && says(kidOnly, "Kid").includes("Pull again"));
   const halfSaid = toCSS(owned([BRAND, brandOf("Kid", "Brand", ["Deep", "Pale"])]));

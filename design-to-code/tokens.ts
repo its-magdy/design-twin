@@ -49,7 +49,9 @@
 //
 // Defensive by construction: a collision or missing value is skipped + reported, never silently
 // producing an illegal DTCG node or `--x: undefined;`. See docs/design-to-code-spec.md.
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { EffectStyle, TextStyle, TokensDoc, Variable, VariableCollection, VariableExtension, VariableType, VariableValue } from "./types.ts";
 import { readOptionalDoc, readSplitFile, NO_DESIGN_SYSTEM_HINT } from "./catalog-input.ts";
@@ -66,7 +68,7 @@ import { toNative, platformOf, PLATFORMS } from "./tokens-native.ts";
 import { cssVarName, disambiguated, KEY_TAG_LEN, keyTag, tailwindVarName, type TwKind } from "./token-naming.ts";
 import { errCode, errMsg } from "../bridge/src/errmsg.ts";
 import { sha256Hex } from "../bridge/src/hash.ts";
-import { renameOver, tmpSuffix } from "../bridge/src/atomic-write.ts";
+import { renameOver } from "../bridge/src/atomic-write.ts";
 import { runCli } from "./proc.ts";
 import { ifDefined, nullProto } from "../bridge/src/json-util.ts";
 import { sharedCollectionName } from "../bridge/src/mode-names.ts";
@@ -1036,6 +1038,13 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
   // it belongs to in Figma, so the attribute alone says the section's colours; without them its inherited values follow
   // the parent collection's blocks around the section, as they always did, and that is said when it can show.
   const manyModes = (c: VariableCollection | undefined): boolean => (c?.modes || []).length > 1;
+  // …and has a variable whose value is not the same in all of them: only then can a section show one mode's values where
+  // Figma shows another's (a collection without variables, or with the same values in every mode, gives nothing to differ
+  // by). A brand on the way has its values in its parent's variables: its modes alone say it.
+  const differs = (c: VariableCollection): boolean => {
+    const g = groupIds.get(c), modes = c.modes || [];
+    return modes.length > 1 && (c.extended === true || vars.some((v) => groupOf(v) === g && new Set(modes.map((m) => JSON.stringify(v.values?.[m] ?? null))).size > 1));
+  };
   const brandLine = (c: VariableCollection | undefined, g: string, n: number): string | null => {
     const named = `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection`;
     const view = c?.extended === true ? viewOf(c) : null;
@@ -1048,7 +1057,7 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
     // Its chain as far as the export has it: when a collection on it has several modes (or is not there), which one a brand mode belongs to shows.
     const chain: VariableCollection[] = [];
     for (let up = c?.extended === true ? parentOf(c) : undefined; up && !chain.includes(up); up = up.extended === true ? parentOf(up) : undefined) chain.push(up);
-    const shows = c?.extended === true && (!chain.length || chain.at(-1)?.extended === true || chain.some(manyModes));
+    const shows = c?.extended === true && (!chain.length || chain.at(-1)?.extended === true || chain.some(differs));
     // One that overrides nothing has nothing in the files, so its attribute does nothing: said where a mode of it would show.
     if (!n) return shows ? `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides nothing, and this export does not say which mode of the parent each of its modes belongs to (parentModes), so the files have nothing for it: a section that sets [${attrOf.get(g) ?? "data-theme"}="<mode>"] shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute on the section` : null;
     return `${named}; inherited values keep following the parent collection's own blocks` + (shows
@@ -2017,7 +2026,7 @@ function leadsTo(file: string): string {
 // A run that is killed between its writes and its renames leaves its temporary files. One that can be told to stop
 // (Ctrl-C, a `kill`, a closed terminal) is not stopped there: the signal waits until the files are in place or taken
 // away again, a few milliseconds, and ends the run then as it would have. Set once a process; a signal that cannot be
-// caught (kill -9, a power cut) leaves them for the next run to take away (staleBeside).
+// caught (kill -9, a power cut) leaves them for a later run on this machine to take away (staleBeside).
 let signalsHeld = false;
 function holdSignals(): void {
   if (signalsHeld) return;
@@ -2028,31 +2037,54 @@ function holdSignals(): void {
   }
 }
 
-// The temporary files an earlier run left for the file that goes to `to`: `<its name>.tmp-<pid>-<8 hex digits>`
-// (atomic-write.ts tmpSuffix) beside it, a plain file, whose process is gone. Nothing of another name, and no
-// temporary file of a run that is still going, is ever in it.
+// The name a run writes a file under before it is put in place: `<its name>.tmp-<machine>-<pid>-<8 hex digits>` beside
+// it. `<machine>`: 8 hex digits of this machine's host name, hashed — a folder can be shared (a network drive, a volume
+// two containers mount), and a process id says nothing of a run on another machine.
+const HOST_TAG = crypto.createHash("sha256").update(os.hostname()).digest("hex").slice(0, 8);
+const tmpName = (): string => `.tmp-${HOST_TAG}-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+/** how old a temporary file is before it is taken for one a killed run left: a run has its own for a few milliseconds */
+export const STALE_TMP_MS = 60_000;
+
+// The temporary files an earlier run left for the file that goes to `to`: of that name (tmpName) beside it, a plain
+// file, written on this machine by a process that is gone, and not touched for a minute. Nothing of another name is ever
+// in it, and no temporary file of a run that is still going: not one on another machine or in another container (its
+// name has another machine in it — and should two have one host name, a run's file is only milliseconds old), not one a
+// run of an earlier version left (no machine in its name: whose it is cannot be said, so it stays).
 function staleBeside(to: string): string[] {
   const dir = path.dirname(to), name = path.basename(to);
   let names: string[] = [];
   try { names = fs.readdirSync(dir); } catch { return []; }
   return names.flatMap((n) => {
-    const m = n.startsWith(name + ".tmp-") ? /^(\d+)-[0-9a-f]{8}$/.exec(n.slice(name.length + 5)) : null, pid = Number(m?.[1]);
-    if (!m || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return [];
+    const m = n.startsWith(name + ".tmp-") ? /^([0-9a-f]{8})-(\d+)-[0-9a-f]{8}$/.exec(n.slice(name.length + 5)) : null, pid = Number(m?.[2]);
+    if (!m || m[1] !== HOST_TAG || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return [];
     // (EPERM: it runs, as another user)
     try { process.kill(pid, 0); return []; } catch (e) { if (errCode(e) !== "ESRCH") return []; }
-    try { return fs.lstatSync(path.join(dir, n)).isFile() ? [path.join(dir, n)] : []; } catch { return []; }
+    try { const st = fs.lstatSync(path.join(dir, n)); return st.isFile() && Date.now() - st.mtimeMs >= STALE_TMP_MS ? [path.join(dir, n)] : []; } catch { return []; }
   });
+}
+
+// The owner and group of the file a temporary one is to replace, as far as this user may give them: all of it as root,
+// the group when the user is in it. What cannot be given stays the user's own, as for any file the user makes.
+function keepOwner(tmp: string, was: fs.Stats): void {
+  let now: fs.Stats;
+  try { now = fs.statSync(tmp); } catch { return; }
+  if (now.uid === was.uid && now.gid === was.gid) return;
+  try { fs.chownSync(tmp, was.uid, was.gid); return; } catch { /* not this user's to give away */ }
+  if (now.gid !== was.gid) { try { fs.chownSync(tmp, now.uid, was.gid); } catch { /* a group the user is not in */ } }
 }
 
 // The files of one run, all or none: each is written under a temporary name beside its place, and they are moved into place
 // once every one is written. So a write that fails (a folder nobody may write into, a full disk) leaves an earlier run's
 // set whole, never a new tokens.css beside an old tokens.resolver.json. A file is written where the links at its place
-// lead, and keeps the permissions of the file it replaces. A file there that may not be written (read-only) is not
-// replaced: it is named before anything is written. One that has another name too (a hard link) is written in its place
-// once the set is ready, so both names keep one content. The folders made for the run go again when it fails.
+// lead, and keeps the permissions of the file it replaces, and its owner and group where this user may give them (its
+// access-control list and extended attributes are not kept: the new file has its folder's). A file there that may not
+// be written (read-only) is not replaced: it is named before anything is written. One that has another name too (a hard
+// link) is written in its place once the set is ready, so both names keep one content — the one write here that is not
+// all or none: when it stops part-way the content it had is put back, and where that fails too the file is named as cut
+// short, never passed over as "nothing was written". The folders made for the run go again when it fails.
 // Null, or what went wrong, in words. `staged`: called once every file is ready, before the first is put in place (the tests' seam).
 export function writeTogether(files: ReadonlyArray<{ file: string; text: string }>, staged?: () => void): string | null {
-  const made: string[] = [], ready: Array<{ tmp: string; to: string; file: string; text: string; inPlace: boolean }> = [];
+  const made: string[] = [], ready: Array<{ tmp: string; to: string; file: string; text: string; inPlace: boolean; old: Buffer | null }> = [];
   const drop = (from: number): void => { for (const s of ready.slice(from)) { try { fs.rmSync(s.tmp, { force: true }); } catch { /* best effort */ } } };
   // Only folders this run made, and only while they are empty: rmdir refuses one that holds anything.
   const unmake = (dir: string): void => {
@@ -2083,10 +2115,14 @@ export function writeTogether(files: ReadonlyArray<{ file: string; text: string 
       const first = fs.mkdirSync(path.dirname(file), { recursive: true });
       if (first !== undefined) made.push(first);
       for (const old of staleBeside(to)) { try { fs.rmSync(old, { force: true }); } catch { /* it stays: in nobody's way */ } }
-      const tmp = to + tmpSuffix();
-      ready.push({ tmp, to, file, text, inPlace: was !== null && was.isFile() && was.nlink > 1 });
+      const tmp = to + tmpName(), inPlace = was !== null && was.isFile() && was.nlink > 1;
+      // (what a file written in its place has now, to put back should that write stop part-way)
+      let old: Buffer | null = null;
+      if (inPlace) { try { old = fs.readFileSync(to); } catch { /* not readable: nothing to put back */ } }
+      ready.push({ tmp, to, file, text, inPlace, old });
       fs.writeFileSync(tmp, text, { flag: "wx" });
-      if (was?.isFile() && process.platform !== "win32") fs.chmodSync(tmp, was.mode & 0o7777);
+      // (the owner first: giving a file away takes its set-id bits with it)
+      if (was?.isFile() && process.platform !== "win32") { keepOwner(tmp, was); fs.chmodSync(tmp, was.mode & 0o7777); }
     }
     staged?.();
   } catch (e) {
@@ -2100,6 +2136,17 @@ export function writeTogether(files: ReadonlyArray<{ file: string; text: string 
     } catch (e) {
       drop(i);
       const done = ready.slice(0, i).map((x) => `'${x.file}'`);
+      // A file written in its place is not swapped in whole: is it as it was? Else what it had is put back.
+      let cut = false;
+      if (s.inPlace) {
+        let now: Buffer | null = null;
+        try { now = fs.readFileSync(s.to); } catch { /* cannot be read: not known to be as it was */ }
+        if (!s.old || !now || !now.equals(s.old)) { try { if (!s.old) throw e; fs.writeFileSync(s.to, s.old); } catch { cut = true; } }
+      }
+      if (cut) {
+        return `cannot put '${s.file}' in place (${errMsg(e)}).\n'${s.file}' has another name too (a hard link), so it is written in its place and not swapped in whole: that write stopped part-way and what the file had could not be put back, so it may be cut short. ` +
+          `${done.length ? `Already replaced: ${done.join(", ")}; the` : "No other file was written: the"} other files are as they were, so the set is mixed — run this again once that is solved.`;
+      }
       return `cannot put '${s.file}' in place (${errMsg(e)}).\n${done.length ? `Already replaced: ${done.join(", ")}; the other files are as they were, so the set is mixed — run this again once that is solved.` : "Nothing was written."}`;
     }
   }
@@ -2170,6 +2217,8 @@ export function main(args: string[]): number {
   const { native, web, package: kotlinPackage } = flags;
   const alsoGeneric = !!flags["also-generic"];
   const input = positionals[0];
+  // (an empty one is an unset shell variable: named, as an empty output folder and an empty value of a flag are)
+  if (input === "") { console.error(`tokens: the catalog is "" (an unset variable?): give the tokens.json or variables.json to read\n${USAGE}`); return usageExit; }
   if (!input) { console.error(USAGE); return usageExit; }
   // A word too many is a typo, or a path with a space that lost its quotes: named, never dropped. So are two values for
   // a flag that takes one, an output folder beside --check / --lookup (they write nothing) and an empty one (an unset

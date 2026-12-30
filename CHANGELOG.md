@@ -138,7 +138,8 @@ list of merged PRs.
     still gives the parent collection's own values for what differs by theme, as before.
   - It works from the export's `parentModes`. For an export without them (an older plugin's, or a parent collection
     that was not read) nothing is guessed: the files are as before, and `tokens` says to pull again. It says so for
-    a brand that overrides nothing too, whose attribute then does nothing; such a brand had no warning.
+    a brand that overrides nothing too, whose attribute then does nothing; such a brand had no warning. It says it
+    only where it can show: not when the parent has no variables, or the same values in each of its modes.
   - `seedTokens` reads these files back into the same tables as before: a brand's collection holds its overrides, not
     the values it inherits. What such a file says again for a section in another mode no longer counts toward the
     20,000 declarations a seed reads.
@@ -156,9 +157,9 @@ list of merged PRs.
   `design-diff` exits 2 and `tokens` exits 1 (2 with `--check` or `--lookup`), as for their other usage mistakes. If a
   script of yours passes such an argument, it now stops there: take the argument out.
   - An empty value is refused by name too, for a flag and for a file: `--against ""`, `--out ""`, `--package ""`,
-    `design-diff --snapshot ""`. It is what an unset shell variable leaves, and it counted as the flag not being
-    there: the diff ran against the snapshot and not the baseline meant, the report was printed and not written,
-    the Kotlin file got the default package.
+    `design-diff --snapshot ""`, `tokens ""`. It is what an unset shell variable leaves, and it counted as the flag
+    not being there: the diff ran against the snapshot and not the baseline meant, the report was printed and not
+    written, the Kotlin file got the default package. (An empty catalog got the usage alone.)
 - `design-diff --against <file>` with a file that is missing or not JSON says so in one line. A second line used to
   blame the export for it.
 - `tokens` with a folder where one of its files goes (`tokens.resolver.json/`, `tokens.dtcg.json/`, a set file under
@@ -168,14 +169,20 @@ list of merged PRs.
   them (a folder it may not write into, a full disk) says which, exits 1 and leaves the output folder as it was, also
   when an earlier run's files are there. Before, the files written up to that point stayed, beside old ones. The folder
   must now allow new files: a run can no longer replace files in a folder that is read-only.
-  - A file that is replaced keeps its permissions. A read-only file where one of the run's files goes is not
-    replaced: the run names it, writes nothing and exits 1, so make it writable or move it away. (Before these
-    changes the run stopped there with the files before it already written.)
+  - A file that is replaced keeps its permissions and its group, and its owner when the run may give files away
+    (as root). Its access-control list and extended attributes are not kept: the new file has the folder's, so set
+    them again if you use them. A read-only file where one of the run's files goes is not replaced: the run names
+    it, writes nothing and exits 1, so make it writable or move it away. (Before these changes the run stopped there
+    with the files before it already written.)
   - A link where a file goes is written through as before, along a chain of links too, and each link stays. A file
-    that has a second name (a hard link) is written in its place, so both names keep one content.
+    that has a second name (a hard link) is written in its place, so both names keep one content. That one write
+    is no swap, so it is not all or none: if it stops part-way the run puts back what the file had, and where it
+    cannot it says that the file may be cut short, and does not say that nothing was written.
   - A run that is told to stop (Ctrl-C, `kill`) while its files are being put in place finishes that first, which
-    takes milliseconds, and stops then. A run that is killed outright can leave `<file>.tmp-<pid>-<random>` files
-    beside the set: the next run takes away those of its own files whose run is gone, and no other file.
+    takes milliseconds, and stops then. A run that is killed outright can leave
+    `<file>.tmp-<machine>-<pid>-<random>` files beside the set: a later run on the same machine takes away those of
+    its own files whose run is gone, once they are a minute old, and no other file. One that a run on another
+    machine or in another container left in a shared folder stays, as its run may still be going: delete it by hand.
 - `tokens` no longer warns that a font family "contains CSS-structural characters; escaped for safety" when it only
   put the name in quotes, as for `a(b`, written `"a(b", sans-serif`. The files were right and do not change. A family
   that is rewritten (a backslash or a line break in the name, an open quote) is still reported.
