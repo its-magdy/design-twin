@@ -3861,10 +3861,62 @@ function inTheWayOf(dir) {
     if (p === path4.dirname(p)) return null;
   }
 }
-function writeTogether(files) {
-  const made = [], staged = [];
+function leadsTo(file) {
+  let p = file;
+  for (let hops = 0; ; hops++) {
+    let link;
+    try {
+      link = fs4.readlinkSync(p);
+    } catch {
+      return p;
+    }
+    if (hops >= 40) throw Object.assign(new Error(`ELOOP: too many links to follow, '${file}'`), { code: "ELOOP" });
+    p = path4.resolve(path4.dirname(p), link);
+  }
+}
+var signalsHeld = false;
+function holdSignals() {
+  if (signalsHeld) return;
+  signalsHeld = true;
+  for (const sig of process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    const on = () => {
+      process.off(sig, on);
+      process.kill(process.pid, sig);
+    };
+    try {
+      process.on(sig, on);
+    } catch {
+    }
+  }
+}
+function staleBeside(to) {
+  const dir = path4.dirname(to), name = path4.basename(to);
+  let names = [];
+  try {
+    names = fs4.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names.flatMap((n) => {
+    const m = n.startsWith(name + ".tmp-") ? /^(\d+)-[0-9a-f]{8}$/.exec(n.slice(name.length + 5)) : null, pid = Number(m?.[1]);
+    if (!m || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return [];
+    try {
+      process.kill(pid, 0);
+      return [];
+    } catch (e) {
+      if (errCode(e) !== "ESRCH") return [];
+    }
+    try {
+      return fs4.lstatSync(path4.join(dir, n)).isFile() ? [path4.join(dir, n)] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+function writeTogether(files, staged) {
+  const made = [], ready = [];
   const drop = (from) => {
-    for (const s of staged.slice(from)) {
+    for (const s of ready.slice(from)) {
       try {
         fs4.rmSync(s.tmp, { force: true });
       } catch {
@@ -3884,37 +3936,69 @@ function writeTogether(files) {
     } catch {
     }
   };
+  const places = [];
+  for (const { file, text } of files) {
+    let to;
+    try {
+      to = leadsTo(file);
+    } catch (e) {
+      return `cannot write '${file}' (${errMsg(e)}).
+Nothing was written.`;
+    }
+    let was = null;
+    try {
+      was = fs4.statSync(to);
+    } catch {
+    }
+    places.push({ file, text, to, was });
+  }
+  const locked = places.filter((p) => {
+    if (!p.was?.isFile()) return false;
+    try {
+      fs4.accessSync(p.to, fs4.constants.W_OK);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  if (locked.length) {
+    return locked.map((p) => `cannot write the file '${p.file}': it is read-only${p.to === p.file ? "" : ` (the link leads to '${p.to}')`}.`).join("\nerror  ") + `
+Nothing was written. Make ${locked.length > 1 ? "those files" : "it"} writable or move ${locked.length > 1 ? "them" : "it"} away, and run this again.`;
+  }
+  holdSignals();
   let at = "";
   try {
-    for (const { file, text } of files) {
+    for (const { file, text, to, was } of places) {
       at = file;
       const first = fs4.mkdirSync(path4.dirname(file), { recursive: true });
       if (first !== void 0) made.push(first);
-      let to = file;
-      try {
-        to = fs4.realpathSync(file);
-      } catch {
+      for (const old of staleBeside(to)) {
         try {
-          to = path4.resolve(path4.dirname(file), fs4.readlinkSync(file));
+          fs4.rmSync(old, { force: true });
         } catch {
         }
       }
       const tmp = to + tmpSuffix();
-      staged.push({ tmp, to, file });
+      ready.push({ tmp, to, file, text, inPlace: was !== null && was.isFile() && was.nlink > 1 });
       fs4.writeFileSync(tmp, text, { flag: "wx" });
+      if (was?.isFile() && process.platform !== "win32") fs4.chmodSync(tmp, was.mode & 4095);
     }
+    staged?.();
   } catch (e) {
     drop(0);
     for (const dir of made.reverse()) unmake(dir);
     return `cannot write '${at}' (${errMsg(e)}).
 Nothing was written.`;
   }
-  for (const [i, s] of staged.entries()) {
+  for (const [i, s] of ready.entries()) {
     try {
-      renameOver(s.tmp, s.to);
+      if (s.inPlace) {
+        fs4.writeFileSync(s.to, s.text);
+        fs4.rmSync(s.tmp, { force: true });
+      } else renameOver(s.tmp, s.to);
     } catch (e) {
       drop(i);
-      const done = staged.slice(0, i).map((x) => `'${x.file}'`);
+      const done = ready.slice(0, i).map((x) => `'${x.file}'`);
       return `cannot put '${s.file}' in place (${errMsg(e)}).
 ${done.length ? `Already replaced: ${done.join(", ")}; the other files are as they were, so the set is mixed \u2014 run this again once that is solved.` : "Nothing was written."}`;
     }
@@ -3959,7 +4043,7 @@ function main(args) {
        With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to
        additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).
        A CSS / native file already there with no \`designtwin-source:\` line (a hand-written one) is never replaced: the run writes nothing and exits 1.
-       So does a run whose [outDir] is a file, or whose tokens/ folder in it is, or that finds a folder where one of its files goes.
+       So does a run whose [outDir] is a file, or whose tokens/ folder in it is, or that finds a folder, or a read-only file, where one of its files goes.
        The files of a run are put in place together, once all are written: a run that cannot write one of them leaves the folder as it was.
        Without a target flag, only the generic set is written (unchanged).
        --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects;
@@ -4136,5 +4220,6 @@ export {
   toCSS,
   toDTCG,
   toResolver,
-  toTailwind
+  toTailwind,
+  writeTogether
 };

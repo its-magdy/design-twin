@@ -599,6 +599,62 @@ console.log("tokens CLI — a folder where one of its files goes, and a write th
   fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out);
   try { fs.symlinkSync(path.join("..", "real.json"), path.join(out, "tokens.dtcg.json")); } catch { linked = false; }
   if (linked) ok("a link where a file goes is written through, and stays a link", run(dir, vars, "out").status === 0 && fs.lstatSync(path.join(out, "tokens.dtcg.json")).isSymbolicLink() && readOr(path.join(dir, "real.json")).includes('"bg"'));
+  // …through a chain of links too, whose last one names a file that is not there yet: each link stays one.
+  if (linked) {
+    fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out);
+    fs.symlinkSync("hop", path.join(out, "tokens.css")); fs.symlinkSync(path.join("..", "final.css"), path.join(out, "hop"));
+    ok("a chain of links is written through to its end, and every link of it stays", run(dir, vars, "out").status === 0 && fs.lstatSync(path.join(out, "tokens.css")).isSymbolicLink() && fs.lstatSync(path.join(out, "hop")).isSymbolicLink()
+      && fs.lstatSync(path.join(dir, "final.css")).isFile() && readOr(path.join(dir, "final.css")).includes("--bg"));
+    fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out);
+    fs.symlinkSync("b", path.join(out, "tokens.dtcg.json")); fs.symlinkSync("tokens.dtcg.json", path.join(out, "b"));
+    const round = run(dir, vars, "out");
+    ok(`links that lead back to themselves: said in plain words, nothing written (got ${round.status}: ${round.err.trim().split("\n")[0]})`, plain(round) && /cannot write '.*tokens\.dtcg\.json' \(ELOOP/.test(round.err) && fs.readdirSync(out).sort().join() === "b,tokens.dtcg.json");
+  }
+  // What the file at a place has is kept when it is replaced: its permissions, and its other name.
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.writeFileSync(vars, themed());
+  const first = run(dir, vars, "out"), cssFile = path.join(out, "tokens.css"), dtcgFile = path.join(out, "tokens.dtcg.json"), twin = path.join(dir, "second-name.css");
+  const more = themed([{ name: "gap", type: "FLOAT", collection: "Layout", tier: "primitive", values: { "Mode 1": 8 }, key: "k10" }]);
+  if (process.platform !== "win32") {
+    fs.chmodSync(cssFile, 0o600); fs.chmodSync(dtcgFile, 0o664);
+    fs.writeFileSync(vars, more);
+    ok(`a file that is replaced keeps its permissions (${(fs.statSync(cssFile).mode & 0o777).toString(8)})`, first.status === 0 && run(dir, vars, "out").status === 0 && readOr(cssFile).includes("--gap") && (fs.statSync(cssFile).mode & 0o777) === 0o600 && (fs.statSync(dtcgFile).mode & 0o777) === 0o664);
+    if (process.getuid?.() !== 0) {
+      fs.writeFileSync(vars, themed());
+      fs.chmodSync(dtcgFile, 0o444);
+      const before = left(), r = run(dir, vars, "out");
+      ok(`a read-only file where one goes is not replaced: it is named, and nothing is written (got ${r.status}: ${r.err.trim().split("\n")[0]})`, plain(r) && r.err.includes(`cannot write the file '${path.join("out", "tokens.dtcg.json")}': it is read-only.`) && /Make it writable or move it away/.test(r.err) && left() === before && (fs.statSync(dtcgFile).mode & 0o777) === 0o444);
+      fs.chmodSync(dtcgFile, 0o644);
+    }
+  }
+  let named = true;
+  try { fs.linkSync(cssFile, twin); } catch { named = false; }
+  if (named) {
+    fs.writeFileSync(vars, themed([{ name: "inset", type: "FLOAT", collection: "Layout", tier: "primitive", values: { "Mode 1": 4 }, key: "k11" }]));
+    ok("a file with a second name (a hard link) is written in its place: both names have the new content", run(dir, vars, "out").status === 0 && readOr(cssFile).includes("--inset") && readOr(twin) === readOr(cssFile) && fs.statSync(cssFile).nlink === 2);
+    fs.rmSync(twin);
+  }
+  // What a killed run left: its temporary files go with the next run; nothing else does.
+  {
+    let dead = 0;
+    for (let pid = 4_190_000; pid > 4_189_000 && !dead; pid--) { try { process.kill(pid, 0); } catch (e) { if ((e as { code?: string }).code === "ESRCH") dead = pid; } }
+    const stale = [path.join(out, `tokens.css.tmp-${dead}-0123abcd`), path.join(out, "tokens", `theme.json.tmp-${dead}-89abcdef`)];
+    const kept = [path.join(out, `tokens.css.tmp-${process.pid}-0123abcd`), path.join(out, "tokens.css.tmp-notes"), path.join(out, `notes.txt.tmp-${dead}-0123abcd`), path.join(out, `tokens.css.tmp-${dead}-0123abcd.bak`), path.join(out, `tokens.css.tmp-${dead}-xyz`)];
+    for (const f of [...stale, ...kept]) fs.writeFileSync(f, "left behind");
+    fs.mkdirSync(path.join(out, "tokens", `theme.dark.json.tmp-${dead}-0123abcd`));
+    const r = run(dir, vars, "out");
+    ok(`the temporary files a killed run left are taken away by the next one (pid ${dead}: ${stale.filter((f) => fs.existsSync(f)).length} left)`, dead > 0 && r.status === 0 && stale.every((f) => !fs.existsSync(f)));
+    ok("…and nothing else: one of a run that is still going, a file of another name, a folder", kept.every((f) => readOr(f) === "left behind") && fs.statSync(path.join(out, "tokens", `theme.dark.json.tmp-${dead}-0123abcd`)).isDirectory());
+  }
+  // A run that is told to stop while its files are ready and not yet in place: they are put in place first.
+  if (process.platform !== "win32") {
+    const at = path.join(dir, "stopped"); fs.mkdirSync(at);
+    fs.writeFileSync(path.join(at, "a.css"), "old a"); fs.writeFileSync(path.join(at, "b.json"), "old b");
+    const script = `import { writeTogether } from ${JSON.stringify(SCRIPT)}; const r = writeTogether([{ file: "a.css", text: "new a" }, { file: "b.json", text: "new b" }], () => { process.kill(process.pid, "SIGTERM"); }); console.log("returned " + r);`;
+    const child = Bun.spawnSync([process.execPath, "-e", script], { cwd: at, stdout: "pipe", stderr: "pipe" });
+    ok(`a run stopped between writing and placing leaves the whole new set and no temporary file (${fs.readdirSync(at).join(", ")}; exit ${child.exitCode}, signal ${child.signalCode})`,
+      fs.readdirSync(at).sort().join() === "a.css,b.json" && readOr(path.join(at, "a.css")) === "new a" && readOr(path.join(at, "b.json")) === "new b" && (child.signalCode === "SIGTERM" || child.exitCode === 143));
+  }
 }
 
 // ---------- arguments that would be dropped (#291) ----------

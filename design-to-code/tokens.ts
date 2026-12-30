@@ -2002,13 +2002,58 @@ function inTheWayOf(dir: string): { at: string; what: string } | null {
   }
 }
 
+// Where a file put at `file` goes: the place itself, or where the links at it lead — a chain of them, whose last one may
+// name a file that is not there yet (it is made there, as a plain write through the links makes it).
+function leadsTo(file: string): string {
+  let p = file;
+  for (let hops = 0; ; hops++) {
+    let link: string;
+    try { link = fs.readlinkSync(p); } catch { return p; /* no link, or nothing there */ }
+    if (hops >= 40) throw Object.assign(new Error(`ELOOP: too many links to follow, '${file}'`), { code: "ELOOP" });
+    p = path.resolve(path.dirname(p), link);
+  }
+}
+
+// A run that is killed between its writes and its renames leaves its temporary files. One that can be told to stop
+// (Ctrl-C, a `kill`, a closed terminal) is not stopped there: the signal waits until the files are in place or taken
+// away again, a few milliseconds, and ends the run then as it would have. Set once a process; a signal that cannot be
+// caught (kill -9, a power cut) leaves them for the next run to take away (staleBeside).
+let signalsHeld = false;
+function holdSignals(): void {
+  if (signalsHeld) return;
+  signalsHeld = true;
+  for (const sig of process.platform === "win32" ? ["SIGINT", "SIGTERM"] as const : ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    const on = (): void => { process.off(sig, on); process.kill(process.pid, sig); };
+    try { process.on(sig, on); } catch { /* a signal this platform does not have */ }
+  }
+}
+
+// The temporary files an earlier run left for the file that goes to `to`: `<its name>.tmp-<pid>-<8 hex digits>`
+// (atomic-write.ts tmpSuffix) beside it, a plain file, whose process is gone. Nothing of another name, and no
+// temporary file of a run that is still going, is ever in it.
+function staleBeside(to: string): string[] {
+  const dir = path.dirname(to), name = path.basename(to);
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  return names.flatMap((n) => {
+    const m = n.startsWith(name + ".tmp-") ? /^(\d+)-[0-9a-f]{8}$/.exec(n.slice(name.length + 5)) : null, pid = Number(m?.[1]);
+    if (!m || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return [];
+    // (EPERM: it runs, as another user)
+    try { process.kill(pid, 0); return []; } catch (e) { if (errCode(e) !== "ESRCH") return []; }
+    try { return fs.lstatSync(path.join(dir, n)).isFile() ? [path.join(dir, n)] : []; } catch { return []; }
+  });
+}
+
 // The files of one run, all or none: each is written under a temporary name beside its place, and they are moved into place
 // once every one is written. So a write that fails (a folder nobody may write into, a full disk) leaves an earlier run's
-// set whole, never a new tokens.css beside an old tokens.resolver.json. A file is written where a link at its place leads.
-// The folders made for the run go again when it fails. Null, or what went wrong, in words.
-function writeTogether(files: ReadonlyArray<{ file: string; text: string }>): string | null {
-  const made: string[] = [], staged: Array<{ tmp: string; to: string; file: string }> = [];
-  const drop = (from: number): void => { for (const s of staged.slice(from)) { try { fs.rmSync(s.tmp, { force: true }); } catch { /* best effort */ } } };
+// set whole, never a new tokens.css beside an old tokens.resolver.json. A file is written where the links at its place
+// lead, and keeps the permissions of the file it replaces. A file there that may not be written (read-only) is not
+// replaced: it is named before anything is written. One that has another name too (a hard link) is written in its place
+// once the set is ready, so both names keep one content. The folders made for the run go again when it fails.
+// Null, or what went wrong, in words. `staged`: called once every file is ready, before the first is put in place (the tests' seam).
+export function writeTogether(files: ReadonlyArray<{ file: string; text: string }>, staged?: () => void): string | null {
+  const made: string[] = [], ready: Array<{ tmp: string; to: string; file: string; text: string; inPlace: boolean }> = [];
+  const drop = (from: number): void => { for (const s of ready.slice(from)) { try { fs.rmSync(s.tmp, { force: true }); } catch { /* best effort */ } } };
   // Only folders this run made, and only while they are empty: rmdir refuses one that holds anything.
   const unmake = (dir: string): void => {
     let names: string[] = [];
@@ -2016,27 +2061,45 @@ function writeTogether(files: ReadonlyArray<{ file: string; text: string }>): st
     for (const n of names) unmake(path.join(dir, n));
     try { fs.rmdirSync(dir); } catch { /* something is in it, or it is not a folder: it stays */ }
   };
+  // where each goes, and what is there now
+  const places: Array<{ file: string; text: string; to: string; was: fs.Stats | null }> = [];
+  for (const { file, text } of files) {
+    let to: string;
+    try { to = leadsTo(file); } catch (e) { return `cannot write '${file}' (${errMsg(e)}).\nNothing was written.`; }
+    let was: fs.Stats | null = null;
+    try { was = fs.statSync(to); } catch { /* not there yet */ }
+    places.push({ file, text, to, was });
+  }
+  const locked = places.filter((p) => { if (!p.was?.isFile()) return false; try { fs.accessSync(p.to, fs.constants.W_OK); return false; } catch { return true; } });
+  if (locked.length) {
+    return locked.map((p) => `cannot write the file '${p.file}': it is read-only${p.to === p.file ? "" : ` (the link leads to '${p.to}')`}.`).join("\nerror  ") +
+      `\nNothing was written. Make ${locked.length > 1 ? "those files" : "it"} writable or move ${locked.length > 1 ? "them" : "it"} away, and run this again.`;
+  }
+  holdSignals();
   let at = "";
   try {
-    for (const { file, text } of files) {
+    for (const { file, text, to, was } of places) {
       at = file;
       const first = fs.mkdirSync(path.dirname(file), { recursive: true });
       if (first !== undefined) made.push(first);
-      let to = file;
-      try { to = fs.realpathSync(file); } catch { try { to = path.resolve(path.dirname(file), fs.readlinkSync(file)); } catch { /* not there, and no link: the place itself */ } }
+      for (const old of staleBeside(to)) { try { fs.rmSync(old, { force: true }); } catch { /* it stays: in nobody's way */ } }
       const tmp = to + tmpSuffix();
-      staged.push({ tmp, to, file });
+      ready.push({ tmp, to, file, text, inPlace: was !== null && was.isFile() && was.nlink > 1 });
       fs.writeFileSync(tmp, text, { flag: "wx" });
+      if (was?.isFile() && process.platform !== "win32") fs.chmodSync(tmp, was.mode & 0o7777);
     }
+    staged?.();
   } catch (e) {
     drop(0);
     for (const dir of made.reverse()) unmake(dir);
     return `cannot write '${at}' (${errMsg(e)}).\nNothing was written.`;
   }
-  for (const [i, s] of staged.entries()) {
-    try { renameOver(s.tmp, s.to); } catch (e) {
+  for (const [i, s] of ready.entries()) {
+    try {
+      if (s.inPlace) { fs.writeFileSync(s.to, s.text); fs.rmSync(s.tmp, { force: true }); } else renameOver(s.tmp, s.to);
+    } catch (e) {
       drop(i);
-      const done = staged.slice(0, i).map((x) => `'${x.file}'`);
+      const done = ready.slice(0, i).map((x) => `'${x.file}'`);
       return `cannot put '${s.file}' in place (${errMsg(e)}).\n${done.length ? `Already replaced: ${done.join(", ")}; the other files are as they were, so the set is mixed — run this again once that is solved.` : "Nothing was written."}`;
     }
   }
@@ -2089,7 +2152,7 @@ export function main(args: string[]): number {
     "       With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to\n" +
     "       additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).\n" +
     "       A CSS / native file already there with no `designtwin-source:` line (a hand-written one) is never replaced: the run writes nothing and exits 1.\n" +
-    "       So does a run whose [outDir] is a file, or whose tokens/ folder in it is, or that finds a folder where one of its files goes.\n" +
+    "       So does a run whose [outDir] is a file, or whose tokens/ folder in it is, or that finds a folder, or a read-only file, where one of its files goes.\n" +
     "       The files of a run are put in place together, once all are written: a run that cannot write one of them leaves the folder as it was.\n" +
     "       Without a target flag, only the generic set is written (unchanged).\n" +
     "       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects;\n" +

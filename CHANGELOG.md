@@ -164,6 +164,14 @@ list of merged PRs.
   them (a folder it may not write into, a full disk) says which, exits 1 and leaves the output folder as it was, also
   when an earlier run's files are there. Before, the files written up to that point stayed, beside old ones. The folder
   must now allow new files: a run can no longer replace files in a folder that is read-only.
+  - A file that is replaced keeps its permissions. A read-only file where one of the run's files goes is not
+    replaced: the run names it, writes nothing and exits 1, so make it writable or move it away. (Before these
+    changes the run stopped there with the files before it already written.)
+  - A link where a file goes is written through as before, along a chain of links too, and each link stays. A file
+    that has a second name (a hard link) is written in its place, so both names keep one content.
+  - A run that is told to stop (Ctrl-C, `kill`) while its files are being put in place finishes that first, which
+    takes milliseconds, and stops then. A run that is killed outright can leave `<file>.tmp-<pid>-<random>` files
+    beside the set: the next run takes away those of its own files whose run is gone, and no other file.
 - `tokens` no longer warns that a font family "contains CSS-structural characters; escaped for safety" when it only
   put the name in quotes, as for `a(b`, written `"a(b", sans-serif`. The files were right and do not change. A family
   that is rewritten (a backslash or a line break in the name, an open quote) is still reported.
