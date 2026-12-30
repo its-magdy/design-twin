@@ -25,7 +25,8 @@ import { buildPool, census, chooseMatch, claimOnce, isMatch, resolveFrame, shape
 import * as PM from "../design-to-code/probe-match.ts";
 import * as PP from "../design-to-code/probe-page.ts";
 import type * as PF from "../design-to-code/probe-fonts.ts";
-import { fontNotDrawn, type PlatformFont } from "../design-to-code/probe-fonts.ts";
+import { besideSystemCut, fontNotDrawn, onMachine, signFonts, type PlatformFont } from "../design-to-code/probe-fonts.ts";
+import { reachOfSigns } from "../design-to-code/probe-signs.ts";
 import * as VP from "../design-to-code/verify-probe.ts";
 import * as SG from "../design-to-code/screen-gate.ts";
 import type { Match, MatchPool, NoMatch, ResolvedFrame } from "../design-to-code/probe-match.ts";
@@ -1000,6 +1001,15 @@ const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
   t("[font] the subset for one of its characters failed, the rest loaded → failed; a failed subset for other characters is no fault", () => why([part("loaded", "U+41"), part("error", "U+42")], at("Inner", true, 1), at("Moss", true, 1)) === "failed"
     && why([part("loaded", "U+0-7F"), part("error", "U+4??")], at("Inner", true)) === null && why([part("loaded", "U+30-39"), part("error", "U+4??")], at("Arial")) === null);
   const heavy = (status: string, weight: string): PF.DeclaredFace => ({ ...face(status), weight });
+  // (signs its font does not hold, which another draws: not letters, and not the font's own signs)
+  const signs = (text: string, ...drawn: PlatformFont[]): string => signFonts("Kelp Sans", drawn, text).join() || "none";
+  for (const [what, got, want] of [["a star", signs("AB \u2605", at("Kelp Sans", true, 3), at("Moss", false, 1)), "Moss"], ["more stars than letters", signs("A \u2605\u2605\u2605", at("Moss", false, 3), at("Inner", true, 2)), "Moss"], ["letters", signs("AB \u4e00", at("Kelp Sans", true, 3), at("Moss", false, 1)), "none"], ["its own star", signs("AB \u2605", at("Kelp Sans", true, 4)), "none"]] as const)
+    t(`[font] signs drawn with another font, ${what}: ${want} (got ${got})`, () => got === want);
+  // (…and how wide those can make the text: by the line that sets the width, in the design another one perhaps, each sign at its size)
+  const star = (w: number, nth = 0, size = 16): { nth: number; size: number; w: number } => ({ nth, size, w }), reach = (foreign: number[], ...rows: Array<[number, ...Array<ReturnType<typeof star>>]>): string => { const o = reachOfSigns({ rows: rows.map(([w, ...signs]) => ({ w, signs })), signs: [{ nth: 0, text: "\u2605" }, { nth: 1, text: "\u{1F389}" }, { nth: 2, text: "\u2014" }] }, new Set(foreign), "Moss"); return o ? [o.signs, o.as, o.from, o.to].join(" ") : "none"; };
+  for (const [what, got, want] of [["one star", reach([0], [100, star(12.8)]), "1 100 93.6 106.4"], ["the signs of a short line", reach([0], [100, star(12.8)], [40, star(12.8), star(12.8)]), "1 100 93.6 106.4"], ["the next line when the widest shrinks", reach([0], [100, star(12.8)], [98]), "1 100 98 106.4"],
+    ["a small sign", reach([0], [100, star(8, 0, 10)]), "1 100 96 104"], ["an emoji", reach([1], [100, star(20, 1)]), "1 100 89.6 102.4"], ["a dash", reach([2], [100, star(16, 2)]), "1 100 85.6 100"], ["its font's own sign", reach([1], [100, star(12.8)]), "none"], ["signs on a line too short to matter", reach([0], [100], [40, star(12.8)]), "none"]] as const)
+    t(`[font] what signs of another font make of a width, ${what}: ${want} (got ${got})`, () => got === want);
   const at400 = (w: number, ...faces: PF.DeclaredFace[]): string | null => fontNotDrawn("Kelp Sans", faces, [at("Inner", true, 1), at("Moss", true, 1)], "AB", w)?.why ?? null;
   t("[font] the face of the text's own weight decides (the nearest when there is none), not another weight's that loaded or failed", () => at400(400, heavy("error", "400"), heavy("loaded", "700")) === "failed" && at400(400, heavy("loaded", "normal"), heavy("error", "bold")) === null
     && at400(400, heavy("error", "500"), heavy("loaded", "300")) === "failed" && at400(600, heavy("error", "700"), heavy("loaded", "500")) === "failed" && at400(300, heavy("error", "200"), heavy("loaded", "400")) === "failed" && at400(450, heavy("loaded", "100 900"), heavy("error", "500")) === null);
@@ -1009,6 +1019,42 @@ const whyOf = (m: Match | NoMatch): string => (isMatch(m) ? "" : m.why);
   t("[font] still loading; declared nowhere", () => why([face("loading")], at("Arial")) === "loading" && why([], at("Arial")) === "missing" && why([face("loaded", "Moss")], at("Moss", true)) === "missing");
   t("[font] characters the loaded font does not hold (an arrow, another script), or a subset never asked for: no fault", () => why([face("loaded"), face("unloaded")], at("Apple Symbols")) === null);
   t("[font] installed here (its name spelled another way too), partly drawn with it, or nothing drawn", () => why([], at("KelpSans")) === null && why([face("error")], at("Kelp Sans")) === null && why([], at("Arial", false, 9), at("Kelp Sans", false, 1)) === null && why([face("error")]) === null);
+  // (a name that only begins like the one drawn: the same family where it adds a weight, a slant or "Variable", another font where it adds a cut)
+  const as = (want: string, got: string, web = false): string | null => fontNotDrawn(want, web ? [face("loaded", got)] : [], [at(got, web)], "AB")?.why ?? null;
+  t("[font] a family named by one face, or the variable one, is that family", () => [["Kelp Sans Medium", "Kelp Sans"], ["Kelp Sans", "Kelp Sans Variable"], ["Kelp Sans SemiBold Italic", "Kelp Sans"], ["Kelp Sans", "Kelp Sans Light"], ["Kelp Sans ExtraBold", "KelpSans"], ["Kelp Sans W6", "Kelp Sans"], ["Kelp Sans Demi", "Kelp Sans"]].every(([want = "", got = ""]) => as(want, got) === null && as(want, got, true) === null));
+  t("[font] another cut of it is another font: its mono, condensed, rounded or display, installed or a web font", () => [["Kelp Mono", "Kelp"], ["Kelp", "Kelp Mono"], ["Kelp Sans Condensed", "Kelp Sans"], ["Kelp Rounded", "Kelp"], ["Kelp", "Kelp Display"], ["Kelp Neue", "Kelp"], ["Kelp Sans Mono Bold", "Kelp Sans"]].every(([want = "", got = ""]) => as(want, got) === "missing" && as(want, got, true) === "missing"));
+  t("[font] SF Pro Text or Display drawn with the one SF Pro family a Mac has installed: the system's cut, to look at; SF Pro Rounded is not", () => fontNotDrawn("SF Pro Text", [], [at("SF Pro")], "A")?.fine === "system" && fontNotDrawn("SF Pro Display", [], [at("SF Pro")], "A")?.fine === "system"
+    && ((d) => d?.why === "missing" && d.fine === undefined)(fontNotDrawn("SF Pro Rounded", [], [at("SF Pro")], "A")));
+  t("[font] the system's own cut of a system font is no fault, also beside an emoji; another font is", () => fontNotDrawn("SF Pro Text", [], [at(".SF NS")], "A")?.fine === "system" && fontNotDrawn("SF Pro", [], [at(".SF NS", false, 2), at("Apple Color Emoji", false, 1)], "A \u{1F389}")?.fine === "system" && fontNotDrawn("SF Pro Text", [], [at("Times")], "A")?.fine === undefined);
+  // (the system's cut has to draw the text itself: another font beside it draws no more than the characters a font may lack. The glyph counts are Chromium's own on macOS.)
+  const mix = (text: string, web: boolean, ...drawn: PlatformFont[]): string => { const d = fontNotDrawn("SF Pro Text", web ? [face("loaded", "Moss")] : [], drawn, text); return d ? `${d.why}${d.fine ? ` ${d.fine}` : ""}: ${d.family}` : "none"; };
+  for (const [what, got, want] of [["a web font draws the letters, the system's cut one arrow", mix("two men two \u2192", true, at("Moss", true, 12), at(".SF NS", false, 1)), "missing: Moss, .SF NS"],
+    ["a serif draws the letters, the system's cut one arrow", mix("two men two \u2192", false, at("Times", false, 12), at(".SF NS", false, 1)), "missing: Times, .SF NS"],
+    ["a web font draws one letter and its space", mix("a \u2192", true, at("Moss", true, 2), at(".SF NS", false, 1)), "missing: Moss, .SF NS"],
+    ["the system's cut draws all of it", mix("two men two \u2192", false, at(".SF NS", false, 13)), "missing system: .SF NS"],
+    ["…all but more emoji than letters", mix("A \u{1F389}\u{1F389}\u{1F389}", false, at("Apple Color Emoji", false, 3), at(".SF NS", false, 2)), "missing system: Apple Color Emoji, .SF NS"],
+    ["…all but a keycap and a flag", mix("go 1\ufe0f\u20e3 \u{1F1EA}\u{1F1EC}", false, at(".SF NS", false, 4), at("Apple Color Emoji", false, 2)), "missing system: .SF NS, Apple Color Emoji"],
+    // (an emoji the machine's emoji font has no one glyph for is drawn in pieces: two joined emoji in 2 glyphs, a flag of a region in 6, a pair with skin tones in 3)
+    ["…all but two joined emoji the emoji font draws in two glyphs", mix("two men \u{1F389}\u200d\u{1F389}", false, at(".SF NS", false, 8), at("Apple Color Emoji", false, 2)), "missing system: .SF NS, Apple Color Emoji"],
+    ["…all but the flag of a region the emoji font lacks", mix("two men \u{1F3F4}\u{E0075}\u{E0073}\u{E0074}\u{E0078}\u{E007F}", false, at(".SF NS", false, 8), at("Apple Color Emoji", false, 6)), "missing system: .SF NS, Apple Color Emoji"],
+    ["…all but a pair with skin tones that falls apart", mix("Save \u{1F468}\u{1F3FB}\u200d\u{1FAF2}\u200d\u{1F468}\u{1F3FF}", false, at(".SF NS", false, 5), at("Apple Color Emoji", false, 3)), "missing system: .SF NS, Apple Color Emoji"],
+    // (…which gives a font for letters nothing: a serif that draws the words beside such an emoji, in pieces or whole, with one arrow from the cut)
+    ["a serif draws the letters beside two joined emoji in two glyphs", mix("two men \u2192 \u{1F389}\u200d\u{1F389}", false, at("Times", false, 9), at("Apple Color Emoji", false, 2), at(".SF NS", false, 1)), "missing: Times, Apple Color Emoji, .SF NS"],
+    ["a serif draws the letters beside a family of four in one glyph", mix("Go \u2192 \u{1F9D1}\u200d\u{1F9D1}\u200d\u{1F9D2}\u200d\u{1F9D2}", false, at("Times", false, 4), at(".SF NS", false, 1), at("Apple Color Emoji", false, 1)), "missing: Times, .SF NS, Apple Color Emoji"],
+    ["…all but the words of another script", mix("\u0645\u0631\u062d\u0628\u0627 \u0628\u0643 ok go", false, at(".SF Arabic", false, 9), at(".SF NS", false, 7)), "missing system: .SF Arabic, .SF NS"],
+    ["…all but an ideographic space", mix("Save \u3000", false, at(".SF NS", false, 5), at("PingFang SC", false, 1)), "missing system: .SF NS, PingFang SC"],
+    // (beside a web font of the page nobody can say which of the two drew the letters: the cut draws the stars here, and the web font the digits after them)
+    ["five stars from the system's cut, the digits from a web font", mix("\u2606\u2606\u2606\u2606\u2606 3.0", true, at(".SF NS", false, 5), at("Moss", true, 4)), "missing: .SF NS, Moss"],
+    ["…all but a sign, which a web font of the page draws: not told from that", mix("ok \u2726", true, at(".SF NS", false, 3), at("Signs", true, 1)), "missing: .SF NS, Signs"],
+    ["a web font that is the cut itself, by its name", mix("ok", true, at("SF Pro", true, 2)), "missing system: SF Pro"]] as const)
+    t(`[font] the system's own cut beside another font, ${what}: ${want} (got ${got})`, () => got === want);
+  t("[font] …where the fonts are those of all an element's pieces and a web font draws another piece: no fault; another font in its place is still one", () => fontNotDrawn("SF Pro Text", [face("loaded", "Moss")], [at("Moss", true), at(".SF NS")], "A", null, "normal", true)?.fine === "system"
+    && ((d) => d?.why === "missing" && d.fine === undefined)(fontNotDrawn("SF Pro Text", [face("loaded", "Moss")], [at("Moss", true), at(".SF NS")], "A"))
+    && ((d) => d?.why === "missing" && d.fine === undefined)(fontNotDrawn("SF Pro Text", [face("loaded", "Moss")], [at("Moss", true), at("Times")], "A", null, "normal", true)));
+  // (an element's fonts are also those of its `::after`: where the system's cut is beside another font, the probe reads the fonts of the text's own characters)
+  t("[font] the fonts of a text's own characters are asked for where the system's cut is beside another font, and only there", () => besideSystemCut("SF Pro Text", [at(".SF NS", false, 7), at("Moss", true, 2)]) && besideSystemCut("SF Pro Display", [at("SF Pro"), at("Times")])
+    && !besideSystemCut("SF Pro Text", [at(".SF NS")]) && !besideSystemCut("SF Pro Text", [at("Moss", true), at("Times")]) && !besideSystemCut("Kelp Sans", [at(".SF NS"), at("Moss", true)]) && !besideSystemCut("SF Pro Text", []));
+  t("[font] a font the machine has under another name draws letters; a text without any can be of characters it does not hold", () => { const d = { family: "Moss", why: "missing" as const }; return onMachine(d, "AB") === null && onMachine(d, "\u2192")?.fine === "signs"; });
   t("[font] Linux's stand-in for Arial is Arial", () => fontNotDrawn("Arial", [], [at("Liberation Sans")], "A") === null && fontNotDrawn("Arial", [], [at("DejaVu Sans")], "A")?.why === "missing");
 }
 {
@@ -2742,7 +2788,7 @@ t("behaviourLine: --behaviour off says so; a run lists fail/warn/pass/not-run, a
     body, documentElement: html, activeElement: card as FakeEl | null,
     querySelector: (_p: string): FakeEl | null => null,
     querySelectorAll: (sel: string): FakeEl[] => html.querySelectorAll(sel),
-    createRange: () => { const box = { x: 0, y: 0, width: 50, height: 20, left: 0, top: 0, right: 50, bottom: 20 }; return { selectNodeContents: (_n: unknown): void => {}, setStart: (): void => {}, setEnd: (): void => {}, getBoundingClientRect: () => box, getClientRects: () => [box] }; },
+    createElement: () => ({ getContext: () => null }), createRange: () => { const box = { x: 0, y: 0, width: 50, height: 20, left: 0, top: 0, right: 50, bottom: 20 }; return { selectNodeContents: (_n: unknown): void => {}, setStart: (): void => {}, setEnd: (): void => {}, getBoundingClientRect: () => box, getClientRects: () => [box] }; },
   };
   const fakeStyle = (e: FakeEl) => ({ getPropertyValue: (k: string): string => e.css[k] ?? "" });
   Object.assign(globalThis, { document: fakeDocument, getComputedStyle: fakeStyle, scrollX: 0, scrollY: 0, innerWidth: 1000, innerHeight: 800 });

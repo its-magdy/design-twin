@@ -12,7 +12,7 @@ import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import { publishStaged } from "../design-to-code/verify-run.ts";
 import { isVerifyReport } from "../design-to-code/doc-guards.ts";
 import type { ExpectInput, ExpectOptions } from "../design-to-code/verify-expect.ts";
-import type { BuildIdentity, CodeInputs, VerifyReport, FontSpec, IndexRow, JsonValue, MeasuredNode, MeasuredStyles, NotComparable, Plan, VerifyDelta, VerifyMeasured, VerifyReportV2, VerifySpec } from "../design-to-code/types.ts";
+import type { BuildIdentity, CodeInputs, FontDrawn, VerifyReport, FontSpec, IndexRow, JsonValue, MeasuredNode, MeasuredStyles, NotComparable, Plan, VerifyDelta, VerifyMeasured, VerifyReportV2, VerifySpec } from "../design-to-code/types.ts";
 import { screenExport } from "./fixtures.ts";
 import type { NodeInput } from "./fixtures.ts";
 import { check, report } from "./assert.ts";
@@ -71,6 +71,10 @@ console.log("Design values nothing compares are listed:");
   const e = expect1([text("7:1", "One", "a", TXT), text("7:2", "Two", "b", TXT), text("7:3", "Three", "c", TXT)]);
   const drawn = (id: string, family: string | null): MeasuredNode => node(id, { fontFamily: "Inter, serif", fontDrawn: family === null ? null : { family, why: "missing" } });
   const rows = compare(e, measured([drawn("7:1", "Times"), drawn("7:2", "Arial"), drawn("7:3", null)])).unverifiable.filter((u) => u.field === "font-family");
+  // (…and that alone keeps the page from passing, whatever the widths are, unless the font is no fault of it)
+  const said = (why: FontDrawn["why"], fine?: FontDrawn["fine"]): string => { const r = compare(e, measured(["7:1", "7:2", "7:3"].map((id) => node(id, { fontFamily: "Inter, serif", fontDrawn: { family: "Times", why, ...(fine ? { fine } : {}) } })))); return r.why.filter((w) => /design's font/.test(w)).join("; ") || "nothing"; };
+  for (const [what, got, want] of [["missing", said("missing"), /^3 text\(s\) are not drawn with the design's font inter but with Times: the page declares no @font-face/i], ["still loading", said("loading"), /^3 text\(s\) .* still loading .* measure again$/], ["without these signs", said("missing", "signs"), /^nothing$/], ["the system's own cut", said("missing", "system"), /^nothing$/]] as const)
+    check(`[verdict] what keeps a page from passing, its font ${what} (got ${got})`, want.test(got));
   check(`a font no text could be drawn with: one row, with the count and every font drawn instead (${rows.map((r) => r.why).join(" | ")})`, rows.length === 1 && /and 1 more are drawn with Times, Arial:/.test(rows[0]?.why ?? ""));
 }
 
@@ -342,19 +346,20 @@ console.log("A text in several colours:");
     mixed("9:9", [part("Total ", "#00000080", { fills: [{ type: "solid", color: "#ffffff" }, { type: "solid", color: "#00000080" }] }), part("due", "#b00020")]),
     mixed("9:8", [part("Total ", "#ffffff", { fills: [{ type: "solid", color: "#ffffff" }, gradient] }), part("due", "#b00020")]),
   ]);
-  const listed = (id: string) => ncOn(e, id, "run colours");
-  check(`[runs] the later parts' colours are listed as not compared, each once (${JSON.stringify(listed("9:1")?.value)})`, JSON.stringify(listed("9:1")?.value) === '["#b00020ff","#0a7d32ff"]' && /by eye/.test(listed("9:1")?.why ?? ""));
-  check("[runs] the first part's colour is still expected, with its words", spec(e, "9:1")?.color === "#333333ff" && spec(e, "9:1")?.colorOf === "Total ");
-  check("[runs] one colour in two weights lists no colours and is expected as before", listed("9:2") === undefined && spec(e, "9:2")?.color === "#333333ff" && spec(e, "9:2")?.colorOf === undefined);
-  check("[runs] spaces have no colour: the words' one is expected", listed("9:3") === undefined && spec(e, "9:3")?.color === "#333333ff");
-  check("[runs] a gradient first part: no colour is expected, the later one is listed", spec(e, "9:4")?.color === undefined && JSON.stringify(listed("9:4")?.value) === '["#b00020ff"]' && ncOn(e, "9:4", "gradient fill") !== undefined);
+  const colours = (id: string): string => JSON.stringify(spec(e, id)?.runs?.map((r) => r.color));
+  check(`[runs] each part's colour is expected (${colours("9:1")})`, colours("9:1") === '["#333333ff","#b00020ff","#333333ff","#0a7d32ff"]' && ncOn(e, "9:1", "run colours") === undefined);
+  check("[runs] the first part's is the text's", spec(e, "9:1")?.color === "#333333ff");
+  check("[runs] one colour in two weights is expected as that, with each part's weight", spec(e, "9:2")?.color === "#333333ff" && spec(e, "9:2")?.fontWeight === undefined && spec(e, "9:2")?.runs?.[1]?.weight === 700);
+  check("[runs] spaces have no colour: the words' one is expected", spec(e, "9:3")?.runs === undefined && spec(e, "9:3")?.color === "#333333ff");
+  check("[runs] a gradient first part: no colour is expected of it, the later one's is", spec(e, "9:4")?.color === undefined && colours("9:4") === '[null,"#b00020ff"]' && ncOn(e, "9:4", "gradient fill") !== undefined);
   check("[runs] …nor for a gradient laid over a solid (font.color is that solid, which does not show)", spec(e, "9:8")?.color === undefined && ncOn(e, "9:8", "gradient fill") !== undefined);
   check(`[runs] a stacked first part is expected as it shows (${String(spec(e, "9:9")?.color)})`, spec(e, "9:9")?.color === "#7f7f7fff");
-  check("[runs] a gradient later part is listed as a gradient only", listed("9:5") === undefined && ncOn(e, "9:5", "gradient fill") !== undefined);
-  check("[runs] an export from before runs[].fills: nothing is made up for a part without a colour", listed("9:6") === undefined && spec(e, "9:6")?.color === "#333333ff");
-  check("[runs] a plain text is as before", listed("9:7") === undefined && spec(e, "9:7")?.color === "#333333ff" && spec(e, "9:7")?.colorOf === undefined);
-  const right = compare(e, measured([node("9:1", { color: "rgb(51, 51, 51)" })])), wrong = compare(e, measured([node("9:1", { color: "rgb(255, 0, 0)" })]));
+  check("[runs] a gradient later part is listed as a gradient only", colours("9:5") === '["#333333ff",null]' && ncOn(e, "9:5", "gradient fill") !== undefined);
+  check("[runs] an export from before runs[].fills: nothing is made up for a part without a colour", spec(e, "9:6")?.color === "#333333ff");
+  check("[runs] a plain text is as before", spec(e, "9:7")?.runs === undefined && spec(e, "9:7")?.color === "#333333ff");
+  const right = compare(e, measured([node("9:1", { text: "Total due now!", color: "rgb(51, 51, 51)" })])), wrong = compare(e, measured([node("9:1", { text: "Total due now!", color: "rgb(255, 0, 0)" })]));
   check("[runs] the first colour right → no colour delta; wrong → one", deltasOn(right, "9:1", /color/).length === 0 && deltasOn(wrong, "9:1", /color/).length === 1);
+  check("[runs] …and without the page's letters (a hand-written probe) the others' are left to check by eye", right.unverifiable.some((u) => u.nodeId === "9:1" && u.field === "text colours" && JSON.stringify(u.expected) === '["#333333ff","#b00020ff","#0a7d32ff"]'));
 }
 
 report();

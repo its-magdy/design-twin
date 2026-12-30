@@ -832,7 +832,7 @@ function rendererUnavailable(reason, hint, tool = "verify-probe", nothing = "mea
   (${tool} never installs a package or downloads a browser itself.)`);
   return 3;
 }
-var LAUNCH_ARGS = ["--disable-lcd-text"];
+var LAUNCH_ARGS = ["--disable-lcd-text", "--font-render-hinting=none"];
 async function launch(r, dir, executablePath) {
   if (r.mod.selectors) await registerPathEngine(r.mod.selectors);
   try {
@@ -4076,6 +4076,7 @@ function measureElements(input) {
     const rect = pageRect(el.getBoundingClientRect());
     const fr = input.frameRect;
     let typo = el, typoCs = cs;
+    const partHolder = item.firstPart !== void 0 ? holderOf(el, item.firstPart) : null, partCs = partHolder ? getComputedStyle2(partHolder) : null;
     let shownWords = null;
     let textBox = null, textBoxWhy = item.isPlaceholder ? "an input placeholder: its characters are not in the DOM (see placeholderText)" : "not a TEXT node";
     const partOf = (by, text) => {
@@ -4118,12 +4119,41 @@ function measureElements(input) {
         const all = item.whole || item.words !== void 0 ? piecesOf(el) : [];
         const packed = (t) => input.capture || input.mapped ? flatWords(t) : t.replace(/\s+/g, "").toLowerCase();
         const whole = item.whole === true || own2.mixed && item.words !== void 0 && packed(wordsOf(all, el)) === packed(item.words);
-        const pieces = controlText2(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).filter((n) => n.nodeType === 3).map((n) => ({ n, by: typo }));
+        const judged = !input.capture && !input.mapped;
+        const pieces = controlText2(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).flatMap((n) => n.nodeType === 3 ? [{ n, by: typo }] : judged && n.nodeType === 1 && n.tagName.toLowerCase() === "br" ? [{ n: null, by: typo }] : []);
         if (item.whole) {
           shownWords = wordsOf(all, el);
           styles.parts = all.flatMap((p) => p.n !== null && (p.n.nodeValue || "").trim() ? [partOf(p.by, p.n.nodeValue || "")] : []);
           if (!all.some((p) => p.by === el && p.n !== null && (p.n.nodeValue || "").trim())) styles.ownPart = partOf(el, "");
         }
+        const exactly = (of, w) => {
+          const pen = document.createElement("canvas").getContext("2d");
+          if (!pen || pen.textRendering === void 0) return null;
+          const wide = (t, how) => {
+            pen.textRendering = how;
+            return pen.measureText(t).width;
+          };
+          const lines = [{ drawn: 0, own: 0 }];
+          for (const { n, by } of of) {
+            const bs = getComputedStyle2(by), v = n?.nodeValue || "";
+            if (n === null) lines.push({ drawn: 0, own: 0 });
+            pen.font = bs.getPropertyValue("font") || ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" ");
+            const each = [...new Set(v.replace(/\s+/g, ""))].slice(0, 100).map((ch) => [wide(ch, "auto"), wide(ch, "geometricPrecision")]);
+            const whole2 = bs.getPropertyValue("text-rendering").trim() !== "geometricPrecision" && each.some(([x, y]) => Math.abs(x - y) > 0.01) && each.every(([x, y]) => Math.abs(x - y) <= 0.01 || Math.abs(x - Math.round(x)) < 0.01);
+            for (const [i, l] of (readStyle(by).kept ? v.split(/\r\n?|\n/) : [v]).entries()) {
+              if (i) lines.push({ drawn: 0, own: 0 });
+              const at2 = lines[lines.length - 1], t = l.replace(/\s+/g, " ").slice(0, 2e3);
+              if (!at2 || !t.trim()) continue;
+              for (const word of t.split(/( )/)) if (word) {
+                const own4 = wide(word, "geometricPrecision");
+                at2.own += own4;
+                at2.drawn += whole2 ? wide(word, "auto") : own4;
+              }
+            }
+          }
+          const { drawn, own: own3 } = lines.reduce((x, l) => l.drawn > x.drawn ? l : x), more = drawn > 0 ? (own3 - drawn) * Math.min(1, w / drawn) : 0;
+          return Math.abs(more) > 0.2 ? r23(w + more) : null;
+        };
         let left = Infinity, right = -Infinity, words = "";
         let first = null, last = null;
         const lineIn = (letters, tails) => letters ? tails ? item.tailSpec ? /\S(?:[^\r\n]*[^ \r\n])?/g : /\S(?:[^\r\n]*\S)?/g : /\S[^\r\n]*/g : item.tailSpec ? /^[^\r\n]*[^ \r\n]/gm : /^[^\r\n]*\S/gm;
@@ -4171,7 +4201,7 @@ function measureElements(input) {
           const whole2 = document.createRange();
           whole2.selectNodeContents(n);
           const rowsOf = (r) => new Set(Array.from(r.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size;
-          const trim = indented || tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole2) > v.split(/\r\n?|\n/).filter((l) => /[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(l)).length);
+          const trim = judged && item.inkSpec === true && read.kept && /\S[^\S\r\n]*[\r\n]+[^\S\r\n]*\S/.test(v) || indented || tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole2) > v.split(/\r\n?|\n/).filter((l) => /[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(l)).length);
           for (const line of trim ? v.matchAll(lineOf) : [null]) {
             const range = line ? document.createRange() : whole2;
             const to = (from, end) => {
@@ -4198,13 +4228,14 @@ function measureElements(input) {
                 if (letters) x0 = l;
               }
             }
+            const said = judged && line ? line[0] : v;
             if (x0 < left) {
               left = x0;
-              first = { by, text: v };
+              first = { by, text: said };
             }
             if (x1 > right) {
               right = x1;
-              last = { by, text: v };
+              last = { by, text: said };
             }
             if (line && indented) {
               const rest = item.indentSpec === "ink" ? 0 : /^[^\S\r\n]*/.exec(v.slice(line.index + line[0].length))?.[0].length ?? 0;
@@ -4243,6 +4274,12 @@ function measureElements(input) {
           for (const e of inner) for (const k of ["margin-left", "border-left-width", "padding-left", "padding-right", "border-right-width", "margin-right"]) room += px(getComputedStyle2(e).getPropertyValue(k)) ?? 0;
         }
         if (Number.isFinite(left)) {
+          const after = judged ? px(getComputedStyle2(last?.by ?? typo).getPropertyValue("letter-spacing")) ?? 0 : 0, exact = judged ? exactly(pieces, right - left - after) : null;
+          const asked = (e) => {
+            const s = getComputedStyle2(e);
+            return `${s.getPropertyValue("font-family")} ${s.getPropertyValue("letter-spacing")}`;
+          };
+          const several = judged && new Set(pieces.filter((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "").map((p) => asked(p.by))).size > 1;
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
           let ink;
           if (pen) {
@@ -4251,7 +4288,12 @@ function measureElements(input) {
               const font = bs.getPropertyValue("font") || (input.capture || input.mapped ? "" : ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" "));
               const inFont = (ch) => {
                 pen.font = font;
-                return pen.measureText(ch);
+                const m = pen.measureText(ch), [l = 0, r = m.width] = [m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
+                const large = judged && Number.isInteger(l) && Number.isInteger(r) ? font.replace(/([\d.]+)px/, (_all, px2) => `${Number(px2) * 20}px`) : font;
+                if (large === font) return m;
+                pen.font = large;
+                const b = pen.measureText(ch), k = b.width > 0 ? m.width / b.width : 0;
+                return k > 0 ? { width: m.width, actualBoundingBoxLeft: (b.actualBoundingBoxLeft ?? 0) * k, actualBoundingBoxRight: (b.actualBoundingBoxRight ?? b.width) * k } : m;
               };
               return { chars: Array.from(cased(text.trim())), start: (ch) => -(inFont(Array.from(cased(ch))[0] ?? "").actualBoundingBoxLeft ?? 0), stop: (ch) => {
                 const z = inFont(ch);
@@ -4262,12 +4304,15 @@ function measureElements(input) {
             const stop = to.stop(to.chars[to.chars.length - 1] ?? "");
             const edge = starts.filter((l) => l.x - left < 0.5).map((l) => l.ch);
             const start = edge.length ? Math.min(...[...new Set(edge)].map(from.start)) : from.start(from.chars[0] ?? "");
-            const spaced = item.whole && !cut ? px(getComputedStyle2(whole && last ? last.by : typo).getPropertyValue("letter-spacing")) ?? 0 : 0;
+            const spaced = judged ? after : item.whole && !cut ? px(getComputedStyle2(whole && last ? last.by : typo).getPropertyValue("letter-spacing")) ?? 0 : 0;
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r23(left + start - fr.x), w: r23(right - left - start - stop - spaced) };
           }
           textBox = {
             x: r23(left - fr.x),
-            w: r23(right - left),
+            w: r23(right - left - after),
+            ...after ? { after } : {},
+            ...several ? { several: true } : {},
+            ...exact !== null ? { exact } : {},
             ...ink ? { ink } : {},
             ...unwrapped ? { unwrapped } : {},
             ...room > 0 ? { room: r23(room) } : {},
@@ -4617,33 +4662,35 @@ function measureElements(input) {
     for (const k of input.keys) {
       switch (k) {
         case "fontFamily":
-          put2(k, typoCs.getPropertyValue("font-family") || null, "no computed font-family");
+          put2(k, (partCs ?? typoCs).getPropertyValue("font-family") || null, "no computed font-family");
           break;
         case "fontSize":
-          put2(k, px(typoCs.getPropertyValue("font-size")), "no computed font-size");
+          put2(k, px((partCs ?? typoCs).getPropertyValue("font-size")), "no computed font-size");
           break;
         // parseFloat, not parseInt: a variable font's computed weight may be fractional ("650.5", CSS Fonts 4 §2.2)
         case "fontWeight": {
-          const w = parseFloat(typoCs.getPropertyValue("font-weight"));
+          const w = parseFloat((partCs ?? typoCs).getPropertyValue("font-weight"));
           put2(k, Number.isFinite(w) ? w : null, "no numeric font-weight");
           break;
         }
         case "lineHeight": {
-          const own2 = typoCs.getPropertyValue("line-height"), around = cs.getPropertyValue("line-height");
-          const v = item.whole && typo !== el && own2 !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own2) ? around : own2;
+          const own2 = (partCs ?? typoCs).getPropertyValue("line-height"), around = cs.getPropertyValue("line-height");
+          let v = item.whole && typo !== el && own2 !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own2) ? around : own2;
+          for (let e = partHolder; e && v !== "normal"; e = e === el || !/^(inline|contents)$/.test(getComputedStyle2(e).getPropertyValue("display").trim()) ? null : e.parentElement) {
+            const high = getComputedStyle2(e).getPropertyValue("line-height");
+            if (parseFloat(high) > parseFloat(v)) v = high;
+          }
           put2(k, v === "normal" ? null : px(v), "line-height: normal \u2014 its pixel value depends on the font's metrics");
           break;
         }
         case "letterSpacing": {
-          const v = typoCs.getPropertyValue("letter-spacing");
+          const v = (partCs ?? typoCs).getPropertyValue("letter-spacing");
           put2(k, v === "normal" ? 0 : px(v), "no computed letter-spacing");
           break;
         }
-        case "color": {
-          const first = item.colourOf !== void 0 ? holderOf(el, item.colourOf) : null;
-          put2(k, rgba((first ? getComputedStyle2(first) : typoCs).getPropertyValue("color")), "no computed color");
+        case "color":
+          put2(k, rgba((partCs ?? typoCs).getPropertyValue("color")), "no computed color");
           break;
-        }
         case "backgroundColor": {
           const bg = rgba(cs.getPropertyValue("background-color"));
           put2(k, bg, "no computed background-color");
@@ -10058,7 +10105,7 @@ async function ownFamilies(context, page, groups) {
   }
   return out;
 }
-async function platformFonts(context, page, paths) {
+async function platformFonts(context, page, paths, within2) {
   const out = /* @__PURE__ */ new Map();
   if (!paths.length) return out;
   const s = await context.newCDPSession(page);
@@ -10066,9 +10113,16 @@ async function platformFonts(context, page, paths) {
     await s.send("DOM.enable");
     await s.send("CSS.enable");
     const doc = await s.send("DOM.getDocument", { depth: 0 });
+    let from = doc.root.nodeId;
+    if (within2 !== void 0) {
+      const host = await s.send("DOM.querySelector", { nodeId: from, selector: within2 });
+      const root = host.nodeId ? (await s.send("DOM.describeNode", { nodeId: host.nodeId, depth: 1 })).node.shadowRoots?.[0] : void 0;
+      if (!root) return out;
+      from = (await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [root.backendNodeId] })).nodeIds[0] ?? 0;
+    }
     for (const p of paths) {
       try {
-        const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
+        const q = await s.send("DOM.querySelector", { nodeId: from, selector: p });
         if (!q.nodeId) continue;
         const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
         out.set(p, f.fonts);

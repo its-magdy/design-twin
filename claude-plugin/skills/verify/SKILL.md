@@ -268,7 +268,7 @@ The verdict is one of four values:
   component the probe explicitly reported absent (`present: false`) — unless the run's integrity failed (below).
 - **incomplete** — medium mismatches (size, spacing, radius, position), interactions nobody probed,
   node specs never measured (a layer Figma could not read is always one, until it is fixed and pulled again), fields the probe did not report, deltas on low-confidence matches (any
-  delta a match cap lowered), or no screenshot on disk. An integrity
+  delta a match cap lowered), texts not drawn with the design's font (the machine lacks it and the page does not load it), or no screenshot on disk. An integrity
   failure — a measurement taken against a different expectation or naming none, a run whose status had not
   finished, or the measured file's own run's status naming another measured file (every probe-written file names its
   run; a hand-written one that names none is judged by the run whose status is beside it) — is listed first and makes the verdict `incomplete`

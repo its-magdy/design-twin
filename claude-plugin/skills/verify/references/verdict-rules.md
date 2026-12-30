@@ -49,6 +49,9 @@ report's `inputs.code` is the code that was measured. Not seen: a preview or sta
 length); `fieldsNotMeasured` lists values a measured node did not report. Both block the pass. Silence is not
 evidence.
 
+`unverifiable` lists values the method cannot judge, to check by eye. These do not change the verdict: the headline counts them, and a page with nothing else
+open is a `pass`. One thing listed there also has a reason of its own in the verdict: a text that is not drawn with the design's font.
+
 A tagged layer that is rendered but does not show is not measured either: it or an element above it is at `opacity: 0`, or
 it sits in a collapsed box that clips it (`height: 0; overflow: hidden`). The reason starts with `hidden:`. The probe first
 waits up to 2 seconds for one that is still fading in, then scrolls the page through once for one that shows only when
@@ -142,7 +145,27 @@ transparent, keeps the usual severity (high; medium for a border colour).
 
 ## Text width
 
-Hug text (auto width) is compared box to box, tolerance 1px. Fixed- or fill-width text is compared by ink: the
+Hug text (auto width) is compared box to box, tolerance 1px. Figma's box is whole pixels wide, and now and then one more than the
+words need, so a page whose letters' ink is as wide as the design's (within 0.5px) is right too. Where the export does not say how wide
+the ink is (an effect or a stroke is in its render bounds), or the measured file does not, a text up to 2px narrower than the box is `unverifiable`.
+A browser adds the letter spacing after the last letter too and Figma does not, so it is left out of the measured width, and a centred or
+right-aligned text whose letters are where that puts them is right.
+
+Three things make a width, and the `x` of a centred or right-aligned text, `unverifiable`, each only where it explains the difference:
+- The text is not drawn with the font the CSS names first (the machine lacks it, or the web font was still loading; the verdict is then `incomplete`, see *Text: extra characters, and the font it is drawn with*). That explains wider or narrower
+  letters. It does not explain, and these keep their row: a box to wrap in that is narrower or wider than the design's, other line breaks, a letter
+  spacing the design has not, another gap between words, and a centred text's middle or a right-aligned one's end somewhere else (also of a text
+  with a shadow or a stroke: its box in the design says where they are).
+- A sign in the text that its font does not hold (a star, an arrow, an emoji) is drawn with another font, here and in Figma. The probe sets
+  the design's text once more in the design's sizes, weights and letter spacing, hidden, and measures it. Only a text that is as wide as that (within
+  0.5px) is `unverifiable`, and only as far as another font can draw the signs of the line that sets the width: a symbol 0.4 to 1.2 of its own font
+  size wide, an emoji 0.6 to 1.4, a dash, a dot or a quote 0.1 to 1. A margin, an icon, a letter or word spacing, or a size that is not
+  the design's keeps its row, and so does a page rule such as `p::first-letter`, which does not reach the probe's text. Where a script of the page has replaced
+  what the probe needs for this (`Intl.Segmenter`, `Element.append`), nothing is excused. What stays hidden is a sign drawn with the wrong font.
+- The browser draws the letters whole pixels wide because of the machine's font hinting (Linux; the probe starts Chromium without it, which a
+  Chrome of its own, `--browser-path`, and system fonts can ignore), and with the font's own widths the text would be right.
+
+Fixed- or fill-width text is compared by ink: the
 built text's width (`textBox`, a `Range` over its characters) against the design's rendered text width
 (`renderBox.w`), tolerance 3px, labelled `width (text ink)` — the Figma box of a fixed-width text is listed under
 `notComparable`, except where that box sizes its parent: a fixed-width text in a parent that hugs its width (truncated or not) carries
@@ -198,12 +221,47 @@ its alignment:
   with an emoji or letters of another font. Where the page sets one, the design's place is known only from a box that hugs the text and has no such
   letters; else `text (line height)` is `unverifiable`.
 - A part of the text in another colour, size or weight than the design gives all of it has a row that names the part (`color of 'two'`:
-  high; `font-size of …`, `font-weight of …`: medium). Where the design has several, only the first part is compared, and the others are listed as not comparable.
+  high; `font-size of …`, `font-weight of …`: medium). Where the design itself has several parts, each one's size, weight, colour, family, line height and letter spacing is compared at that
+  part's letters, whichever element holds them; what is wrong from the first letter on is the text's own row (`font-size`, high). A line is as high as its highest
+  part, so a lower line height beside it is no difference, nor is a lower part that takes the height of the line around it.
+  A part that sets where its line starts or ends in the design is judged at its own line height, also where the line then is hardly lower.
+  Where that makes a row of the page higher that holds only the lower part, it is one (`line-height of …`). Each line is also judged as it is drawn: when
+  its height, or how far down in it the words are, is off by more than 2px and none of its parts has a row yet, the part that does the most of it has one. So the
+  line height of the element around the parts counts too: a line of small letters in a block of a larger font is drawn too high (put the size on the block, or
+  `display: block` on the part). Where all parts have one line height, a line can be as high as that, as in Figma, or as high as a browser makes it.
+  Letters the page raises or lowers (`<sup>`, `<sub>`, a `vertical-align`, a `position: relative` with a `top`, a `translate`) by more than 1px are listed as `raised or lowered letters`
+  under `unverifiable`, with how far, unless the design raises them with a font feature: a Figma text has one baseline. Like all that is `unverifiable`, that alone does not keep a page from passing. They are no line height: in a text of several sizes or line heights they have a `line-height` row where
+  their own line box makes the line higher or lower than designed. Letters filled with a gradient or an image where the design has one colour have a high `color` row. A hand-written probe reads
+  no letters (`styledParts`): then only the first part's size and colour are compared, and the others are `unverifiable` (`font sizes`, `font weights`, `text colours` …).
+  An expectation from an older version has only the first part: such a text is `unverifiable`, and the verdict is `incomplete` until `--expect` is run again.
   Of more than five colours (or sizes, or weights) that differ, the first four have a row each and the fifth row is for all the others (`color of 20 more parts`).
 - Words of the text that are in the page but cannot be seen have a high `text` row that quotes them: cut off (`overflow: hidden` on a box of no or too little
   height or width, a `clip-path`, a visually hidden class), not drawn (`visibility`, `opacity: 0`, `display: none`, no size) or transparent. Part of a text that something
-  inside it fades has a medium `opacity of 'two'` row; where the design has several colours in the text, `opacity (parts)` is `unverifiable`. But a part
-  whose colour is see-through in the design may have that colour with an `opacity` as low; another opacity has the row.
+  inside it fades has a medium `opacity of 'two'` row.
+- See-through text is right however the page makes it so: in the colour, or by an `opacity` on the text, on a part of it or on what is around it, as long as
+  each letter has the design's colour and is as faint as it is there with the layer's own opacity. Twice as faint, or not at all, has a `color` or an `opacity` row.
+- Figma draws an emoji at full strength whatever the alpha of its colour in the export, and a browser fades it by that. So one with a see-through colour on the page
+  has an `opacity of …` row, and one in a colour without alpha is right. An opacity on the layer, or on one around it, fades it in both and is compared. An emoji in
+  one part with letters is `unverifiable` (`opacity (emoji)`) where the page fades it with them; the letters are compared. An emoji here is a character that is one
+  by itself (a party popper, a bolt, a flag), with either selector after it or none. Measured in Figma in two fonts: the design's font and the selector change nothing.
+  Signs joined into one emoji (U+200D) count as one too, which was not measured.
+- A keycap (`1` or `#` + U+20E3, with U+FE0F between them or without) is plain text in Figma, in the text's colour and as faint as its alpha (measured), and is compared
+  like a letter. A browser with an emoji font draws the one with U+FE0F as an emoji, wider than Figma draws it, which can have a `width` row.
+- A sign that is an emoji only with the emoji selector or where no font has it (with U+FE0E, with U+FE0F or with neither). That is every character with an emoji
+  form that is not an emoji by itself, about 200 of them: a heart (U+2764), a heavy tick (U+2714), a play sign (U+25B6), and also the card suits, the arrows
+  U+2194 to U+2199, `‼` (U+203C), `ℹ` (U+2139), the small squares U+25AA and U+25AB. Only the heart, the tick and the play sign were measured in Figma; the others
+  are taken to be drawn the same way. Not among them: `©`, `®` and `™`, which every text font holds, so they are compared like letters. Figma draws such a sign
+  from the design's font if that font has it, in the text's colour and as faint as its alpha, and else as an emoji, which that alpha does not fade. The same heart
+  is the one in one font and the other in another (measured), and the export names the text's font, never the one that drew a sign. So where its colour in the design is
+  see-through, such a sign by itself (a part or a text of its own) is right on the page as faint as that colour and also not faded by it, and is `unverifiable` as
+  `opacity (sign or emoji)`: look at it. Everything else is compared: another hue, an alpha that is neither of the two, an opacity on the layer or around it. In one
+  part with letters it is compared as they are, by the design's colour, and listed; a page that draws those letters without the alpha has its `color` row. In a colour
+  without alpha nothing is unknown: it is compared like a letter. A star (U+2605), a light tick (U+2713) or an arrow (U+2192) that no emoji font has is a plain sign
+  always. Not measured, and compared like a letter: such a sign with a skin tone after it.
+- A sign that is an emoji by itself (a bolt, U+26A1), with the text-style selector U+FE0E after it, is an emoji in Figma all the same (measured) and is judged as one:
+  with a see-through colour on the page it has an `opacity of …` row. A browser may draw it as a plain sign in the text's colour, which Figma does not: it is
+  `unverifiable` as `color (text-style sign)`, its colour is not compared, and it is to look at. In a text of one style without anything see-through it is listed
+  only where the page gives it a colour of its own. A lone regional indicator (half a flag) counts as an emoji; Figma draws nothing for it.
   Not told: what a box around the text's own element cuts off, what lies over it. A text with its own truncation in the design (an ellipsis, a number of
   lines) may be cut off anywhere. One that runs past the edge of a frame that clips its content may be cut off where that frame does it: words the
   design shows still have the row. Where the text is in that frame is not always known (a grid, a wrapping list): one larger than the frame may then be cut off anywhere.
@@ -243,8 +301,23 @@ Icon glyphs after the designed words (a sort caret, an arrow, an icon font's cha
 `font-family` compares the first family of the CSS stack, then the font Chromium really drew:
 
 - The page's `@font-face` for that family did not load: a `font-family` delta (medium) that names the font drawn instead.
-- The page declares no `@font-face` for it and the measuring machine has no such font: `unverifiable`, one row per family.
-  Either its stylesheet did not load, or it is another platform's system font. Check which.
+- The page declares no `@font-face` for it and the measuring machine has no such font: `unverifiable`, one row per family, and the verdict
+  is `incomplete` and names the font: nothing that depends on the letters could be compared. Either its stylesheet did not load, or it is another
+  platform's system font. Load the font on the page, or measure on a machine that has it. A web font that was still loading is the same: measure again.
+- Two of these are no fault of the page and leave the verdict alone: the machine has the font and it does not hold the text's characters (a text of only an arrow
+  or an emoji, another script) or goes by another name there, and macOS draws SF Pro (Text or Display) with its own cut of it, which `system-ui` after it in
+  the stack gives. Look at them by eye. The cut has to draw the text itself: a font of the machine beside it may draw only what a font can lack (an emoji, an arrow,
+  letters of another script). Where a serif draws the letters and the cut only an arrow, the verdict is `incomplete` and names both fonts. It is the same wherever
+  a web font of the page draws some of the text's own characters beside the cut, also only an emoji or a sign: which of the two drew the letters is not known.
+  The fonts of the machine beside the cut may draw, together, one glyph for each emoji, sign or space that is not ASCII and two for each letter or mark that is
+  not ASCII, and none of an ASCII character; an emoji that the machine's emoji font draws in pieces, having no one glyph for it, counts as one. A wrong page
+  can still pass where another font of the machine draws no more glyphs than that (a text in Cyrillic or Greek with one sign from the cut, a key hint). SF Mono and SF Pro Rounded have no such cut in Chromium, which does not know `ui-monospace` or `ui-rounded` and draws
+  the next font it finds: they count as any other font that is not there.
+- The font drawn is the family when its name differs from the CSS one only by a weight, a slant or "Variable" (`Kelp Medium` drawn with `Kelp`). A name
+  that adds a cut is another font, whose letters are not the design's: `Kelp Mono` drawn with `Kelp`, a condensed, rounded or display cut drawn with the plain one.
+- A part of a text that the design has in a family of its own is judged by that one the same way. In a text of several pieces each is judged by the
+  fonts of its own letters: a web font in one piece neither hides nor blames the font of the next, and the font named is the one drawn in that piece's place.
+  A hand-written probe tells none of this.
 
 ## Values a layer cannot show
 

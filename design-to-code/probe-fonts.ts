@@ -85,8 +85,8 @@ export async function ownFamilies<K>(context: BrowserContext, page: Page, groups
 
 /** One font Chromium drew an element's text with (CDP CSS.PlatformFontUsage); `isCustomFont`: from an @font-face. */
 export interface PlatformFont { familyName: string; postScriptName: string; isCustomFont: boolean; glyphCount: number }
-/** every font each element's text is drawn with, by path (an element CDP cannot find is left out) */
-export async function platformFonts(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, PlatformFont[]>> {
+/** every font each element's text is drawn with, by path (an element CDP cannot find is left out). `within`: the paths are those in this element's shadow root */
+export async function platformFonts(context: BrowserContext, page: Page, paths: readonly string[], within?: string): Promise<Map<string, PlatformFont[]>> {
   const out = new Map<string, PlatformFont[]>();
   if (!paths.length) return out;
   const s = await context.newCDPSession(page);
@@ -94,14 +94,54 @@ export async function platformFonts(context: BrowserContext, page: Page, paths: 
     await s.send("DOM.enable");
     await s.send("CSS.enable");
     const doc = await s.send("DOM.getDocument", { depth: 0 });
+    let from = doc.root.nodeId;
+    if (within !== undefined) {
+      const host = await s.send("DOM.querySelector", { nodeId: from, selector: within });
+      const root = host.nodeId ? (await s.send("DOM.describeNode", { nodeId: host.nodeId, depth: 1 })).node.shadowRoots?.[0] : undefined;
+      if (!root) return out;
+      from = (await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [root.backendNodeId] })).nodeIds[0] ?? 0;
+    }
     for (const p of paths) {
       try {
-        const q = await s.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: p });
+        const q = await s.send("DOM.querySelector", { nodeId: from, selector: p });
         if (!q.nodeId) continue;
         const f = await s.send("CSS.getPlatformFontsForNode", { nodeId: q.nodeId });
         out.set(p, f.fonts);
       } catch { /* not a CSS selector CDP resolves (a shadow root path): the computed stack is used */ }
     }
+  } finally {
+    await s.detach().catch(() => undefined);
+  }
+  return out;
+}
+
+/** Every font each element's OWN text is drawn with (its text nodes', not its children's), by path: what one piece of a text in several is
+ *  drawn with, where the element's fonts are those of all its pieces together. One with no text node of its own (a field), or that CDP cannot
+ *  find, is left out. */
+export async function ownFonts(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, PlatformFont[]>> {
+  const out = new Map<string, PlatformFont[]>();
+  if (!paths.length) return out;
+  const s = await context.newCDPSession(page);
+  try {
+    await s.send("DOM.enable");
+    await s.send("CSS.enable");
+    const { root } = await s.send("DOM.getDocument", { depth: 0 });
+    await Promise.all([...new Set(paths)].map(async (p) => {
+      try {
+        const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+        if (!nodeId) return;
+        const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+        const texts = (node.children ?? []).filter((n) => n.nodeType === 3 && n.nodeValue.trim() !== "").slice(0, 24);
+        if (!texts.length) return;
+        const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
+        const by = new Map<string, PlatformFont>();
+        for (const fonts of await Promise.all(nodeIds.map(async (id) => (await s.send("CSS.getPlatformFontsForNode", { nodeId: id })).fonts))) for (const f of fonts) {
+          const had = by.get(f.postScriptName);
+          if (had) had.glyphCount += f.glyphCount; else by.set(f.postScriptName, { familyName: f.familyName, postScriptName: f.postScriptName, isCustomFont: f.isCustomFont, glyphCount: f.glyphCount });
+        }
+        if (by.size) out.set(p, [...by.values()]);
+      } catch { /* not a CSS selector CDP resolves (a shadow root path), or a node that is gone: the element's fonts are used */ }
+    }));
   } finally {
     await s.detach().catch(() => undefined);
   }
@@ -115,6 +155,15 @@ const STAND_INS: Readonly<Record<string, readonly string[]>> = {
   arial: ["liberationsans", "arimo", "helvetica"], helvetica: ["liberationsans", "arimo", "arial", "nimbussans", "texgyreheros"],
   timesnewroman: ["liberationserif", "tinos", "times"], times: ["liberationserif", "tinos", "timesnewroman", "nimbusroman"], couriernew: ["liberationmono", "cousine", "courier"],
 };
+/** What Chromium calls a system font on its own machine, which the design has under the name it is installed by: the same font, but maybe another version.
+ *  (SF Pro, as installed since 2022, is one family that holds the Text and the Display cut.) */
+const SYSTEM_CUTS: Readonly<Record<string, readonly string[]>> = { sfpro: ["sfns"], sfprotext: ["sfns", "sfpro"], sfprodisplay: ["sfns", "sfpro"], sfmono: ["sfnsmono"], sfprorounded: ["sfnsrounded"] };
+/** What one name of a font may have more than another name of it: a weight and a slant (a CSS family that names one face, `Kelp Medium` or `Kelp W6`, is drawn with
+ *  the family `Kelp`: so macOS reports it), or that it is the variable one. Never a cut (Mono, Condensed, Rounded, Display, Neue): that is another font, with other letters,
+ *  and a text that wraps in a box of its own shows it by nothing else. */
+const FACE_WORDS = /^(variable|vf)?(thin|hairline|(extra|ultra|semi|demi)?light|regular|roman|book|normal|medium|demi|(semi|demi|extra|ultra)?bold|(extra|ultra)?black|heavy|w\d)?(italic|oblique)?$/;
+/** two names (plain) of one font */
+const sameFont = (a: string, b: string): boolean => { const [short, long] = a.length <= b.length ? [a, b] : [b, a]; return short !== "" && long.startsWith(short) && FACE_WORDS.test(long.slice(short.length)); };
 /** CSS's own family names: the platform picks the font, so whichever it draws is right. */
 const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/;
 /** One @font-face of the page (FontFace): its family, the characters it is for, and whether its file loaded. */
@@ -144,15 +193,47 @@ function facesOfWeight(faces: readonly DeclaredFace[], weight: number | null): r
   const best = Math.min(...faces.map(rank));
   return faces.filter((f) => rank(f) === best);
 }
+/** The other fonts that draw signs of a text (no letters or digits), as its own does not hold them; empty: there are none, or letters are drawn so too.
+ *  (Which signs, and what that makes of its width: probe-signs.ts) */
+export function signFonts(family: string, drawn: readonly PlatformFont[], text: string): string[] {
+  const fonts = drawn.filter((d) => d.familyName), want = plain(family), signs = Array.from(new Intl.Segmenter().segment(text), (s) => s.segment).filter((s) => !/[\p{L}\p{N}\s\x21-\x7e]/u.test(s)).length;
+  const own = fonts.find((d) => plain(d.familyName) === want) ?? fonts.find((d) => d.isCustomFont) ?? [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+  const others = fonts.filter((d) => d.familyName !== own?.familyName), drawnBy = others.reduce((s, d) => s + d.glyphCount, 0);
+  return drawnBy <= signs ? [...new Set(others.map((d) => d.familyName))] : [];
+}
+/** Does the system's own cut of a family draw some of an element beside another font? Then which of them drew the text's own characters has to be read
+ *  (ownFonts): the element's fonts are also those of its `::before` and its list marker. */
+export const besideSystemCut = (family: string, drawn: readonly PlatformFont[]): boolean => {
+  const cuts = SYSTEM_CUTS[plain(family)] ?? [], fonts = drawn.filter((d) => d.familyName);
+  return fonts.some((d) => cuts.includes(plain(d.familyName))) && fonts.some((d) => !cuts.includes(plain(d.familyName)));
+};
+/** How many glyphs of a text another font than the one for its letters can draw: none of a plain ASCII character, which every font for text holds, and none
+ *  of an ASCII space, which the text's own font draws; one of an emoji, a flag or a keycap, and of any other sign or space (the ideographic one is drawn with
+ *  a font for its script); two for each letter or mark that is not ASCII (another script, whose letters can take a glyph more than they are: Arabic, measured
+ *  in Chromium 160). */
+function glyphsOfOthers(text: string): number {
+  let n = 0;
+  for (const { segment: s } of new Intl.Segmenter().segment(text)) if (!/^(?:[\t\n\f\r ]+|[\x21-\x7e])$/.test(s)) n += /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s) ? 1 : Array.from(s).length * (/[\p{L}\p{M}]/u.test(s) ? 2 : 1);
+  return n;
+}
+/** How many of the glyphs an emoji font of the machine drew are pieces of emoji it has no one glyph for (two emoji joined by U+200D that no font joins, a
+ *  flag of a region it lacks, a sequence newer than it): such an emoji counts as the one glyph it would be. No more than its emoji have characters that
+ *  draw something (a joiner and a selector draw nothing), and only what the emoji font itself drew: a font for letters gets nothing from it. */
+function emojiInPieces(text: string, drawn: number): number {
+  let whole = 0, pieces = 0;
+  for (const { segment: s } of new Intl.Segmenter().segment(text)) if (/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(s)) { whole++; pieces += Array.from(s.replace(/[\u200d\ufe0e\ufe0f]/g, "")).length; }
+  return Math.min(Math.max(0, drawn - whole), pieces - whole);
+}
 /** Is a text whose CSS names `family` first drawn with another font, and why? null: it is drawn with it, or nothing says it is
  *  not — a face that loaded, or was never asked for, but holds none of these characters (an arrow, another script) is no
  *  fault of the page. `faces`: the page's @font-face rules (document.fonts). A web font's own name in the file need not be the
- *  CSS one, so only its being a web font counts. `weight`, `style`: the text's computed font-weight and font-style. */
-export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], drawn: readonly PlatformFont[], text: string, weight: number | null = null, style = "normal"): FontDrawn | null {
+ *  CSS one, so only its being a web font counts. `weight`, `style`: the text's computed font-weight and font-style. `whole`: the fonts of the
+ *  text's own characters could not be read, and `drawn` is all of its element's, with those of the other pieces of a text in several. */
+export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], drawn: readonly PlatformFont[], text: string, weight: number | null = null, style = "normal", whole = false): FontDrawn | null {
   const fonts = [...drawn].filter((d) => d.familyName).sort((a, b) => b.glyphCount - a.glyphCount);
   const want = plain(family), css = normFamily(family) ?? "";
   if (!fonts.length || GENERIC.test(css)) return null;
-  const named = (d: PlatformFont): boolean => { const got = plain(d.familyName); return got !== "" && (got.startsWith(want) || want.startsWith(got) || (STAND_INS[want] ?? []).includes(got)); };
+  const named = (d: PlatformFont): boolean => { const got = plain(d.familyName); return sameFont(got, want) || (STAND_INS[want] ?? []).includes(got); };
   const others = fonts.filter((d) => !named(d));
   if (!others.length) return null;
   const chars = [...new Set(text)].filter((c) => c.trim() !== "").map((c) => c.codePointAt(0) ?? 0);
@@ -162,9 +243,21 @@ export function fontNotDrawn(family: string, faces: readonly DeclaredFace[], dra
   // characters only a face that did not load is for: they are drawn with something else, whatever draws the rest
   if (chars.some((c) => has("error", c) && !has("loaded", c))) return { family: by, why: "failed" };
   if (others.length < fonts.length) return null;
-  if (fonts.some((d) => d.isCustomFont)) return own.length ? null : { family: by, why: "missing" };
+  // The system's own cut of it, where that draws the text: a font of the machine beside it draws no more than the characters a font may lack (an arrow, an emoji,
+  // another script). A serif that draws the letters, with one arrow from the system's cut, is not it. Nor is the cut beside a web font of the page that draws
+  // some of these characters: which of the two drew the letters is not known (five stars from the cut, and the digits after them from the web font).
+  // (`whole`: nobody can say which font drew which piece.)
+  const cut = (d: PlatformFont): boolean => (SYSTEM_CUTS[want] ?? []).includes(plain(d.familyName));
+  // (An emoji the machine's emoji font draws in pieces is one glyph of these, as where it draws it whole.)
+  const beside = others.filter((d) => !cut(d)), glyphs = (of: readonly PlatformFont[]): number => of.reduce((s, d) => s + d.glyphCount, 0);
+  const system = others.some(cut) && (whole || (!beside.some((d) => d.isCustomFont) && glyphs(beside) - emojiInPieces(text, glyphs(beside.filter((d) => /\bemoji\b/i.test(d.familyName)))) <= glyphsOfOthers(text)));
+  const missing: FontDrawn = { family: by, why: "missing", ...(system ? { fine: "system" as const } : {}) };
+  if (fonts.some((d) => d.isCustomFont)) return own.length ? null : missing;
   // no web font drew any of it: the face of this weight or style failed although another loaded
   if (chars.some((c) => has("error", c))) return { family: by, why: "failed" };
   if (chars.some((c) => has("loading", c))) return { family: by, why: "loading" };
-  return own.length ? null : { family: by, why: "missing" };
+  return own.length ? null : missing;
 }
+/** …and when the machine has that font after all? Any font for text holds these letters, so they are drawn with it, under another name of it (its own in
+ *  another language, or that of a font just as wide which the system has for it): null. A text without them can be of characters it does not hold. */
+export const onMachine = (drawn: FontDrawn, text: string): FontDrawn | null => (/[A-Za-z0-9]/.test(text) ? null : { ...drawn, fine: "signs" });

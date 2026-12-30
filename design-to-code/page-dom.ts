@@ -106,6 +106,7 @@ export interface PageElement extends PageNode {
   scrollTop: number;
   style: PageInlineStyle;
   shadowRoot?: PageShadowRoot | null;
+  attachShadow(opts: { mode: "closed" }): { append(node: PageElement): void };
   getRootNode?(): { host?: PageElement; children?: ArrayLike<PageElement> } | null;
   getAnimations?(opts?: { subtree?: boolean }): Array<PageAnimation & { finished: Promise<unknown> }>;
   getAttribute(name: string): string | null;
@@ -125,6 +126,7 @@ export interface PageElement extends PageNode {
   scrollTo(opts: { left: number; top: number; behavior: "instant" }): void;
   scrollIntoView(opts?: PageScrollIntoView): void;
   prepend(node: PageElement): void;
+  append(node: PageElement): void;
   remove(): void;
   /** a <style>'s sheet (probe-capture.ts drawnControls) */
   sheet?: PageRules | null;
@@ -153,6 +155,8 @@ export interface PageCanvasContext {
   /** Chromium's own, in px (probe-control.ts) */
   letterSpacing?: string;
   wordSpacing?: string;
+  /** Chromium's too: "geometricPrecision" measures letters at their own widths, whatever the machine's hinting makes of them */
+  textRendering?: string;
   measureText(text: string): { width: number; actualBoundingBoxLeft?: number; actualBoundingBoxRight?: number; actualBoundingBoxAscent?: number; fontBoundingBoxAscent?: number; fontBoundingBoxDescent?: number };
   clearRect(x: number, y: number, w: number, h: number): void;
   fillRect(x: number, y: number, w: number, h: number): void;
