@@ -1,7 +1,8 @@
 // The MCP tool list (bridge/src/mcp-tools.ts MCP_TOOLS) against everything that repeats it by hand: `dtwin mcp --help`,
 // the help skill, bridge/README.md and ARCHITECTURE.md's counts. A tool added, renamed or dropped in one place and not
 // the others fails here, by name. (test/mcp-smoke.test.ts holds the running server's listTools() to the same list.)
-// Also the parameters each tool publishes against bridge/README.md's table, and the write op count against ARCHITECTURE.md.
+// Also the parameters each tool publishes against bridge/README.md's table, the write op count against ARCHITECTURE.md,
+// and figma_write's op names against every list of them (bridge/README.md twice, the design-in-figma grammar, its own description).
 // Starts no server process and binds no port: figma-mcp.ts is loaded as a module and asked over an in-memory transport.
 // Run with:  bun test/mcp-tools.test.ts
 import fs from "node:fs";
@@ -11,7 +12,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { check, report } from "./assert.ts";
 import { DISK_READS, LIVE_READS, MCP_TOOLS, WRITES, planeOf } from "../bridge/src/mcp-tools.ts";
 import { MCP_HELP } from "../bridge/src/cli-commands.ts";
-import { WRITE_OP_NAMES } from "../bridge/src/commands.ts";
+import { WRITE_OPS, WRITE_OP_NAMES } from "../bridge/src/commands.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const NAMES: readonly string[] = MCP_TOOLS.map((t) => t.name);
@@ -144,6 +145,36 @@ console.log("ARCHITECTURE.md, the write ops:");
   const gone = params(/figma_write \(((?:[^()]|\([^()]*\))*)\)/.exec(text)?.[1] ?? "").filter((n) => !ops.includes(n));
   check(`the diagram names no op figma_write does not take${say("unknown", gone)}`, gone.length === 0);
   check(`names the ops only the MCP server has${say("missing", unsaid)}`, unsaid.length === 0);
+}
+
+// Every place that lists figma_write's ops by hand, against the op names the server publishes (#411: the README's two
+// lists had lost `replaceWithInstance`).
+console.log("figma_write's ops, wherever they are listed:");
+{
+  const names = at(tools.find((t) => t.name === "figma_write"), "inputSchema", "properties", "ops", "items", "properties", "op", "enum");
+  const ops: string[] = Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
+  check(`the server publishes the ops (${ops.length})`, ops.length > WRITE_OP_NAMES.length - 1);
+  /** The ops of the `| \`op\` | Required | Optional |` table that follows `after` in `rel`: op → its Required cell. */
+  const opTable = (rel: string, after: string): Map<string, string> => {
+    const raw = fs.readFileSync(path.join(REPO, rel), "utf8");
+    const from = raw.indexOf("| `op` | Required | Optional |", raw.indexOf(after));
+    const block = from < 0 ? "" : raw.slice(from).split(/\n\s*\n/)[0] ?? "";
+    return new Map([...block.matchAll(/^\| `([A-Za-z]+)` \|(.*)\|\s*$/gm)].map((m) => [m[1] ?? "", (m[2] ?? "").split(/(?<!\\)\|/)[0] ?? ""] as const).filter(([op]) => op !== "op"));
+  };
+  for (const [rel, after] of [["bridge/README.md", "`figma_write`'s ops"], ["claude-plugin/skills/design-in-figma/references/grammar.md", "## The ops"]] as const) {
+    const table = opTable(rel, after);
+    agree(`${rel}, the op table: every op, and no other`, table.keys(), ops);
+    // What the plugin requires of an op (commands.ts WRITE_OPS) is in the row's Required cell.
+    const unsaid = WRITE_OP_NAMES.flatMap((op) => WRITE_OPS[op].required.filter((f) => !(table.get(op) ?? "").includes("`" + f + "`")).map((f) => `${op}.${f}`));
+    check(`${rel}, the op table: each row names what its op requires${say("missing", unsaid)}`, unsaid.length === 0);
+  }
+  // The README's tool list: "`figma_write` (batch of safe ops — a (what it is) / b / …; **no arbitrary code".
+  const entry = /`figma_write` \(batch of safe ops — (.*?); \*\*no arbitrary/.exec(doc("bridge/README.md"))?.[1] ?? "";
+  agree("bridge/README.md, the tool list: every op, and no other", bare(entry).split("/").map((x) => x.trim()).filter((x) => x !== ""), ops);
+  // The tool's own description, which a client without the skill reads.
+  const described = String(tools.find((t) => t.name === "figma_write")?.description ?? "");
+  const silent = ops.filter((o) => !new RegExp("(?<![A-Za-z])" + o + "(?![A-Za-z])").test(described));
+  check(`figma_write's description names every op${say("missing", silent)}`, silent.length === 0);
 }
 
 report();

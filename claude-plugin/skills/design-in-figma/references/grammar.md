@@ -330,8 +330,14 @@ instead of building a second one:
 - a plain text's `font` changes in place: the words and colour the designer gave it stay;
 - a node the spec adds is built, one it drops is removed, one whose type or component changed (or whose change cannot
   be made in place) is built anew in its place. A text built anew takes over the words, colour and name the designer gave
-  it by hand, unless the new spec changes them; `warnings` says so. New `runs` over words they edited are refused: put
-  their words in the spec. So are new words over a text they coloured in part: say its `fills`;
+  it by hand, unless the new spec changes them; `warnings` says so. Nothing else they set by hand is carried to a layer
+  built anew (a text's font, size, line height, letter spacing, case, underline, text style, paragraph spacing,
+  alignment, opacity, visibility; an instance's overrides): the review card and `warnings` name each, "'Total' is built
+  anew, and what was set by hand on it (font size and line height) is lost" (the card names five layers and counts the
+  rest). The dry run does not say it, and effects, strokes, rotation and constraints set by hand are not read at all:
+  when a re-send will rebuild layers the designer may have styled, tell the user before sending it, or put their values
+  in the spec (an edit the new spec sets to the same value is kept and not named). New `runs` over words they edited are
+  refused: put their words in the spec. So are new words over a text they coloured in part: say its `fills`;
 - `page` and `section` must be absent or the result's (an update never moves it, nor makes a page or section for it); a key appears once per batch; if the result was deleted, a new one is
   built. Removing a node that holds a layer the key did not build refuses the batch.
 
@@ -646,7 +652,11 @@ delete takes everything below the node and runs after every other op. A delete t
 did not create (since its window opened) **always waits for the designer's review** and cannot be put back by the
 batch (only their Undo in Figma): dry-run it first, tell the user what goes, and send it on its own. A dry run a plugin
 answers gives each delete's `deletes: {layers, existing}`. A move is put back if a later op fails; one into, out of or
-within a main component changes its instances, so it waits for review as a source edit does.
+within a main component changes its instances, so it waits for review as a source edit does. What the designer
+approved is compared with the file again in the same step as the first removal: a layer they edited, moved or
+swapped an instance in since (up to the moment before the delete) is not removed, and the same card comes up again
+with the file as it is; keep asking with the ticket. Not seen: an instance named by hand, swapped in those last
+milliseconds between two components that have no layers and look the same.
 
 Refused before anything runs, every problem listed:
 - a page, or a layer inside an instance (hide it with a patch `hidden: true`, or patch the main component). An

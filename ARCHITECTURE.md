@@ -477,7 +477,7 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
    bundle imports too: `createTree`'s tree spec (`tree-spec.ts`, with `tree-check.ts`; rows and fragments expanded
    first by `tree-expand.ts`; where it lands, `place-spec.ts`), `patch` (`patch-spec.ts`), `setVariable` / `setStyle` (`source-spec.ts`),
    `createVariables` / `createStyles` (`create-spec.ts`), the prototype ops `setReactions` / `setFlowStart` /
-   `clearFlowStart` (`reaction-spec.ts`). What only the file can answer (names, fonts, pages and
+   `clearFlowStart` (`reaction-spec.ts`), `patchWhere`'s rule (`rule-spec.ts`), `replaceWithInstance` (`swap-spec.ts`). What only the file can answer (names, fonts, pages and
    sections, a node's kind, a prototype's destinations) is resolved by the plugin before the first op runs (`tree-refs.ts`, `places.ts`, `patch.ts`,
    `sources.ts`, `creates.ts`, `reactions.ts`); a page or section a `createTree` asks to make is planned then, once for the batch, and
    made by the first op landing there, as a change the batch puts back on a failure.
@@ -632,7 +632,9 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   main component or set the session did not create (nor a layer holding one), a variant out of its set, or more than
   500 existing layers in one batch's deletes. A delete that takes a layer this plugin session did not create
   (`figma-plugin/src/session.ts`: an in-memory list, empty each time the plugin window opens, never written to the
-  file) always waits for the designer's review: the batch's put-back cannot undo it, only their Cmd-Z. A keyed
+  file) always waits for the designer's review: the batch's put-back cannot undo it, only their Cmd-Z. A
+  `replaceWithInstance` (`figma-plugin/src/swaps.ts`) removes the layer it swaps for an instance, so it is held to the
+  same rules and the same wait, in a batch that holds only swaps. A keyed
   `createTree` re-send (`figma-plugin/src/keyed.ts`) removes, without that forced wait, the nodes of its own earlier
   result that the new spec drops, across sessions, because the result's nodes carry the key in this plugin's own plugin data; a node that holds a layer
   without that key (the designer's) refuses the batch instead. A spec given by path (`treeFile`) is read by the MCP
