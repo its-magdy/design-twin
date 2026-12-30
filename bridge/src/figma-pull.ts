@@ -1022,7 +1022,23 @@ async function openSession(parsed: ParsedArgs, settings: BridgeSettings): Promis
     console.error("[dtwin] " + sentence(runPlugin));
     console.error("[dtwin] tip: --serve keeps this connection open so later pulls skip the reconnect.");
   }
-  const route = routeForLink(createRoute(async () => up, { connectWaitMs, oneShot: true }), parsed.link);
+  const routed = routeForLink(createRoute(async () => up, { connectWaitMs, oneShot: true }), parsed.link);
+  // The file that answered runs a plugin older than this dtwin (its row says so: server-core describe): said once, on
+  // stderr, after the answer — a pull through it works, with the old plugin's reading of the file. `whoami` prints
+  // the same line itself.
+  let staleSaid = false;
+  const route: Route = {
+    ...routed,
+    async request(cmd, args, o) {
+      const sent = await routed.request(cmd, args, o);
+      const stale = sent.client?.pluginStale;
+      if (stale && !staleSaid && cmd !== "whoami") {
+        staleSaid = true;
+        console.error(`[dtwin] note: ${stale}. If it still says so afterwards, run \`dtwin plugin update\` first.`);
+      }
+      return sent;
+    },
+  };
   // Our own bridge spends the connect window here, once, before anything is sent — timed for the done line.
   // --list-clients IS meaningful with nothing ever connecting ("which files can I talk to?" → "none, open
   // one"), but with no daemon running it is talking to a bridge it JUST opened, and every plugin window
