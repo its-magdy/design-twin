@@ -67,7 +67,8 @@ Use it inside the module CSS (`color: var(--color-text)`), not inline literals.
   file for this stack (`:root` plus a `[data-theme="…"]` block per mode, the default's too, so a section can go back to it; aliases follow the section they are used in; when several collections share a mode name each is scoped
   `[data-theme-<collection>="<mode>"]` and `tokens.js` warns which attributes to set; a brand (extended collection) is always
   `[data-theme-<brand>="<mode>"]`, and that attribute alone gives a section the brand mode Figma shows: the parent mode it belongs to, with the brand's
-  overrides, so set no `data-theme` beside it, and change theme inside a brand's section with the brand's other mode). Its names keep
+  overrides, so set no `data-theme` beside it, and change theme inside a brand's section with the brand's other mode: a `data-theme` set inside
+  it puts the brand aside, as in Figma, and shows the parent's own values without the brand's overrides). Its names keep
   the Figma name's case and turn `/` and spaces into `-`: `Primary/Primary` → `--Primary-Primary`,
   `Space 4` → `--Space-4`. CSS has no built-in scale for them to shadow, so there is no prefix.
 - A name ending in `-<8 hex>` (`--Space-4-1a2b3c4d`) means two Figma variables share that name with

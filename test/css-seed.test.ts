@@ -437,6 +437,22 @@ const colOf = (v: string): string => { const c = cssColor(v); return c && "hex" 
   const perToken = 3, wide = Math.floor(MAX_SEED_TOKENS / perToken) - 20, wideCss = toCSS(ownedDoc(wide));
   const lines = wideCss.split("\n").filter((l) => /^ +--/.test(l)).length;
   check(`a large file's repeats for brand modes do not count as tokens (${lines} declarations)`, lines > MAX_SEED_TOKENS && !/holds more than/.test(errOf(css(wideCss))));
+  // Nor is the base a theme says again for a variable only a brand changes (a theme set inside the brand's section): one
+  // `:is(…)` block of every theme, so the variable stays out of the theme's table and its override stays the brand's.
+  const pinnedDoc = (n: number) => tokens({
+    collections: ownedDoc(0).collections ?? [],
+    variables: Array.from({ length: n }, (_v, i) => ({ name: "mark" + i, type: "COLOR" as const, collection: "Theme", values: { Light: "#555555", Dark: "#555555" },
+      extensions: [{ collection: "Brand", values: { Sunny: "#555555", Night: i % 2 ? "#555555" : "#00ff00" }, overrides: ["Night"] }] })),
+  });
+  const pinnedCss = toCSS(pinnedDoc(2)), pinned = css(pinnedCss);
+  check(`toCSS back: the base a theme says again inside a brand's section is no mode of the theme's (${JSON.stringify(tables(pinned).map((t) => [t.collection, t.modes ?? null, t.variables.length]))})`,
+    pinnedCss.includes('\n:is([data-theme="Light"], [data-theme="Dark"]) {\n  --mark0: #555555;\n  --mark1: #555555;\n}\n') && ownedCss.includes('\n:is([data-theme="Light"], [data-theme="Dark"]) {\n  --mark: #555555;\n}\n') && clean(pinned)
+    && same(tables(pinned).map((t) => [t.collection, t.modes ?? null]), [["Tokens (theme-brand)", ["Default", "Night"]]])
+    && same(rowOf(pinned, "mark0"), ["mark0", "color", "#555555", "#00ff00"]) && same(rowOf(pinned, "mark1"), ["mark1", "color", "#555555", "#555555"])
+    && !partOf(pinned, "mark0") && !partOf(pinned, "mark1") && res(pinned).unmapped.length === 0);
+  const manyPinned = Math.floor(MAX_SEED_TOKENS / 2) - 20, manyCss = toCSS(pinnedDoc(manyPinned));
+  const manyLines = manyCss.split("\n").filter((l) => /^ +--/.test(l)).length;
+  check(`…and it does not count as a token either (${manyLines} declarations)`, manyLines === manyPinned * 5 && manyLines > MAX_SEED_TOKENS && !/holds more than/.test(errOf(css(manyCss))));
   // A file someone wrote is read as it stands.
   const hand = ':root { --a: #fff; --b: var(--a) } :root, [data-theme="light"], [data-theme="brand"] { --c: #eee } [data-theme="dark"] { --a: #000; --b: var(--a) } @scope (.card) { .x { --b: var(--a) } }';
   check("a hand-written alias a theme repeats keeps its modes, a second default name is a mode, and @scope is said",

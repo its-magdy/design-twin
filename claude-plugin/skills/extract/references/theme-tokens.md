@@ -122,7 +122,9 @@ put in quotes (`"Inter Display 2", sans-serif`) is not rewritten and gets no suc
 `extended collection 'X' overrides N value(s) under [data-theme-x="<mode>"]` names the attribute a brand's section
 takes. When it goes on with `each mode of it also has the values of the mode of '<parent>' it belongs to in Figma
 (Sunny: Light, Night: Dark)`, that attribute alone is enough: a section with `data-theme-x="Night"` shows the parent's
-Dark values with the brand's overrides, as Figma does, whatever `data-theme` is set around it. When it says `this
+Dark values with the brand's overrides, as Figma does, whatever `data-theme` is set around it. A `data-theme` set
+inside that section puts the brand aside, again as Figma does: that element shows the parent's own values for the
+theme, with none of the brand's overrides. When it says `this
 export does not say which mode of the parent each of its modes belongs to`, the export is from an older plugin (or
 the parent collection was not read): the section then shows the theme set around it, so pull again with the current
 plugin and run `tokens.js` again, or set the parent's `data-theme` on the same element until then.

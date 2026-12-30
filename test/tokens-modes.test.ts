@@ -1,7 +1,8 @@
 // The colours a page gets from tokens.css / theme.css when a SECTION is in another mode (#291): the generated CSS on
 // nested elements in chromium, against what Figma does — the nearest element that picks a collection's mode decides it,
 // and an alias has the value its target has there. A brand mode without an override (#455) picks what the collections it
-// extends have there. A brand mode the export gives a parent mode for (#501) is that parent mode, whatever is around it.
+// extends have there. A brand mode the export gives a parent mode for (#501) is that parent mode, whatever is around it,
+// and a theme set inside its section puts the brand aside: the parent's own values, none of the brand's overrides.
 // Locally this prints SKIPPED when chromium is not installed; in CI (CI=true) that is a failure.
 //   bun test/tokens-modes.test.ts
 import path from "node:path";
@@ -101,6 +102,13 @@ const figma = owned([BRAND, KID]);
     css.includes('\n[data-theme-brand="Sunny"], :is([data-theme-kid="Deep"]) {\n  --bg: #ff0000;\n}\n') && css.includes('\n[data-theme-brand="Night"], :is([data-theme-kid="Pale"]) {\n  --mark: #00ff00;\n}\n')
     && css.indexOf('\n[data-theme-kid="Pale"] {\n  --bg: #0000ff;') > css.indexOf('\n[data-theme-brand="Night"], :is(') && css.indexOf('\n[data-theme-brand="Sunny"], :is(') > css.indexOf(':is([data-theme-brand="Night"], [data-theme-kid="Pale"])'));
   check("a variable with one value everywhere has no line, and nothing waits for @scope", css.split("--flat:").length === 2 && !css.includes("@scope") && !css.includes(":where("));
+  check("a variable only a brand changes has its base under every theme, in one block before the brand modes' (a theme inside a brand's section)",
+    css.includes('\n:is([data-theme="Dark"], [data-theme="Light"]) {\n  --mark: #555555;\n}\n') && css.split(':is([data-theme="Dark"], [data-theme="Light"])').length === 2
+    && css.indexOf(':is([data-theme="Dark"], [data-theme="Light"])') > css.indexOf('\n[data-theme="Light"] {') && css.indexOf(':is([data-theme="Dark"], [data-theme="Light"])') < css.indexOf(':is([data-theme-brand="Sunny"]'));
+  const themedOnly = ds([coll("Theme", DL), BRAND], [colour("bg", "Theme", { Dark: K, Light: W }, { extensions: [over("Brand", { Sunny: R })] }), colour("flat", "Theme", { Dark: "#777777", Light: "#777777" })]);
+  check("…and no such block where every variable a brand overrides differs by theme", !toCSS(themedOnly).includes(':is([data-theme="'));
+  const oneMode = ds([coll("Base", ["Mode 1"]), brandOf("Brand", "Base", SN, { Sunny: "Mode 1", Night: "Mode 1" })], [colour("mark", "Base", { "Mode 1": "#555555" }, { extensions: [over("Brand", { Night: "#00ff00" })] })]);
+  check("…nor for a parent with one mode, which has no theme to set", !toCSS(oneMode).includes('data-theme="Mode 1"'));
   check("an alias is declared again under every brand mode too", /\n\[data-theme="Dark"\], \[data-theme="Light"\](?:, \[data-theme-(?:brand|kid)="\w+"\]){4} \{\n {2}--card: var\(--bg\);\n\}/.test(css));
   check("opts.selector names the brand modes too", toCSS(figma, { selector: (m) => ".t-" + m }).includes("\n.t-Sunny, :is(.t-Deep) {\n  --bg: #ff0000;"));
   const says = (d: TokensDoc, brand: string): string => lintTokens(d).find((w) => w.startsWith(`extended collection '${brand}' overrides`)) ?? "";
@@ -209,6 +217,73 @@ async function cases(read: Read): Promise<void> {
   await text(read);
   await random(read);
   await randomOwned(read);
+  await nested(read);
+}
+
+// Every way two sections can be nested (#501), against what Figma resolves: the nearest element that sets a mode decides
+// ALL of the collection's variables. A brand mode there is its parent mode with the overrides on the way; a theme there is
+// the collection's own values, whatever brand is around; both on one element is the brand mode.
+async function nested(read: Read): Promise<void> {
+  const A = "aaaa11110000", Z = "bbbb22220000", KIDKEY = "kid000000000", M = "#555555";
+  const ext = (key: string, values: Record<string, VariableValue>): NonNullable<Variable["extensions"]>[number] => ({ ...over(key === KIDKEY ? "Kid" : "Brand", values), collectionKey: key });
+  // Two brands of one name, each mode of the second belonging to the other theme; a brand of the first. Dark is the default.
+  const doc = ds([coll("Theme", DL), { ...BRAND, key: A }, { ...brandOf("Brand", "Theme", SN, { Sunny: "Light", Night: "Dark" }), key: Z }, { ...KID, parentKey: A }, coll("Component", ["Mode 1"])], [
+    colour("bg", "Theme", { Dark: K, Light: W }, { extensions: [ext(A, { Sunny: R }), ext(KIDKEY, { Pale: B })] }),
+    colour("ink", "Theme", { Dark: "#eeeeee", Light: "#111111" }),
+    colour("flat", "Theme", { Dark: "#777777", Light: "#777777" }),
+    colour("mark", "Theme", { Dark: M, Light: M }, { extensions: [ext(A, { Night: "#00ff00" })] }),
+    colour("twin", "Theme", { Dark: "#ff6767", Light: "#ff6767" }, { extensions: [ext(Z, { Night: "#880000" })] }),
+    colour("kidmark", "Theme", { Dark: "#333333", Light: "#333333" }, { extensions: [ext(KIDKEY, { Deep: "#00aaaa" })] }),
+    colour("link", "Theme", { Dark: "#101010", Light: "#101010" }, { extensions: [ext(A, { Sunny: to("ink") })] }),
+    colour("edge", "Theme", { Dark: to("mark"), Light: "#abcdef" }),
+    colour("card", "Component", { "Mode 1": to("bg") }),
+    colour("tag", "Component", { "Mode 1": to("mark") }),
+    colour("tag-edge", "Component", { "Mode 1": to("tag") }),
+    colour("chip", "Component", { "Mode 1": to("twin") }),
+  ]);
+  type Brand = { attr: string; key: string; parent?: Brand; to: Record<string, string> };
+  const first: Brand = { attr: "data-theme-brand-aaaa1111", key: A, to: { Sunny: "Dark", Night: "Light" } };
+  const brands: Brand[] = [first, { attr: "data-theme-brand-bbbb2222", key: Z, to: { Sunny: "Light", Night: "Dark" } }, { attr: "data-theme-kid", key: KIDKEY, parent: first, to: { Deep: "Sunny", Pale: "Night" } }];
+  const vars = doc.variables ?? [];
+  const seenAs = (v: Variable, b: Brand, mode: string): VariableValue | undefined => {
+    const e = (v.extensions ?? []).find((x) => x.collectionKey === b.key);
+    if (e?.overrides?.includes(mode)) return e.values?.[mode];
+    return b.parent ? seenAs(v, b.parent, b.to[mode] ?? "") : v.values[b.to[mode] ?? ""];
+  };
+  const pick = (v: Variable, chain: Chain, depth: number): VariableValue | undefined => {
+    if (v.collection !== "Theme") return v.values["Mode 1"];
+    for (let d = depth; d >= 0; d--) {
+      const at = chain[d] ?? {}, b = brands.find((x) => at[x.attr] !== undefined), m = at["data-theme"];
+      if (b) return seenAs(v, b, at[b.attr] ?? "");
+      if (m !== undefined) return v.values[m];
+    }
+    return v.values.Dark;
+  };
+  const value = (v: Variable | undefined, chain: Chain, depth: number): string => {
+    const x = v && pick(v, chain, depth);
+    return typeof x === "object" && "aliasOf" in x ? value(vars.find((o) => o.name === x.aliasOf), chain, depth) : String(x);
+  };
+  const themes: Chain = [{ "data-theme": "Dark" }, { "data-theme": "Light" }];
+  const modes: Chain = brands.flatMap((b) => Object.keys(b.to).map((m) => ({ [b.attr]: m })));
+  const pins: Chain = [{}, ...themes, ...modes, ...themes.flatMap((t) => modes.map((b) => ({ ...t, ...b })))];
+  // Each section around and inside each other one, both ways; then long random nestings, for three and more in turn.
+  const chains: Chain[] = pins.map((outer) => pins.flatMap((inner) => [outer, inner]));
+  let seed = 5011;
+  const int = (n: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return Math.floor((seed / 0x80000000) * n); };
+  for (let i = 0; i < 4; i++) chains.push(Array.from({ length: 80 }, () => pins[int(pins.length)] ?? {}));
+  for (const [file, css, p] of [["tokens.css", toCSS(doc), "--"], ["theme.css", toTailwind(doc).text, "--color-figma-"]] as const) {
+    const wrong: string[] = [];
+    let checked = 0;
+    for (const chain of chains) {
+      const got = await read(css, chain, vars.map((v) => p + v.name));
+      got.forEach((row, depth) => row.forEach((g, i) => {
+        checked++;
+        const want = value(vars[i], chain, depth);
+        if (g !== want) wrong.push(`${vars[i]?.name} in ${JSON.stringify(chain[depth])} inside ${JSON.stringify(chain[depth - 1] ?? "the page")}: ${g}, not ${want}`);
+      }));
+    }
+    check(`every nesting of theme and brand sections has Figma's value (${file}: ${checked} read, ${wrong.length} wrong: ${wrong.slice(0, 3).join("; ")})`, wrong.length === 0 && checked === (pins.length * pins.length * 2 + 320) * vars.length);
+  }
 }
 
 // A brand mode that belongs to a parent mode (#501): what Figma resolves, for the attribute alone.
@@ -226,9 +301,22 @@ async function owns(says: (name: string, doc: TokensDoc, chain: Chain, prop: str
   await says("a brand of the brand: its mode is the parent brand's mode, override included", figma, [L, Deep, Pale, Deep], "bg", [W, R, B, R]);
   await says("…and the plain parent mode where neither brand overrides", figma, [D, Pale, Deep], "ink", ["#eeeeee", "#111111", "#eeeeee"]);
   await says("…and the parent brand's override of another variable", figma, [Pale, Deep, { ...Pale, ...D }], "mark", [G, M, G]);
-  // A theme set inside a brand's section: the parent's own values for what differs by theme; an override of a variable that does not is kept.
+  // A theme set inside a brand's section puts the brand aside. Read in Figma: a layer that sets the parent collection's
+  // mode inside a frame in a brand mode has the parent's own values, none of the brand's overrides, also when that mode
+  // is the one the brand mode belongs to.
   await says("a theme inside a brand's section shows the parent's own value for a themed variable", figma, [S, L, D, N, D], "bg", [R, W, K, W, K]);
-  await says("…and keeps the brand's override of a variable with one value in every theme", figma, [N, D, L], "mark", [G, G, G]);
+  await says("…and for a variable with one value in every theme: the brand's override ends there", figma, [N, D, L, N, {}], "mark", [G, M, M, G, G]);
+  await says("…also in the theme the brand mode belongs to", figma, [N, L, {}, S, D], "mark", [G, M, M, M, M]);
+  await says("…and under a brand of the brand", figma, [Pale, L, Pale, D], "mark", [G, M, G, M]);
+  await says("a theme and a brand mode on one element inside a theme inside a brand: the brand mode again", figma, [N, D, { ...D, ...N }, L], "mark", [G, M, G, M]);
+  // The file the live check used: Theme Light (default) / Dark; Sunny belongs to Light, Night to Dark; Night overrides `mark`.
+  const live = ds([coll("Theme", LD), brandOf("Brand", "Theme", SN, { Sunny: "Light", Night: "Dark" })], [
+    colour("bg", "Theme", { Light: W, Dark: K }), colour("mark", "Theme", { Light: M, Dark: M }, { extensions: [over("Brand", { Night: G })] })]);
+  await says("Figma's own case, Theme Light inside Brand Night: bg", live, [{}, N, L], "bg", [W, K, W]);
+  await says("Figma's own case, Theme Light inside Brand Night: mark", live, [{}, N, L], "mark", [M, G, M]);
+  await says("…and Theme Dark inside Brand Night: bg", live, [{}, N, D], "bg", [W, K, K]);
+  await says("…and Theme Dark inside Brand Night: mark", live, [{}, N, D], "mark", [M, G, M]);
+  await says("…three deep, theme and brand in turn", live, [L, N, L, N, D, S, D], "mark", [M, G, M, G, M, M, M]);
 
   // Several brand modes of one parent mode, and two brands of one name told apart by key.
   const many = ds([coll("Theme", DL), brandOf("Brand", "Theme", ["Sunny", "Dusk", "Night"], { Sunny: "Light", Dusk: "Light", Night: "Dark" })], [
@@ -292,7 +380,8 @@ async function randomOwned(read: Read): Promise<void> {
         const at = chain[d] ?? {}, m = at["data-theme"];
         const b = brands.find((x) => at["data-theme-" + x.name.toLowerCase()] !== undefined);
         if (b && v.collection === root.name && (varies || (v.extensions ?? []).some((e) => e.overrides?.length))) return seenAs(v, b, at["data-theme-" + b.name.toLowerCase()] ?? "");
-        if (m !== undefined && varies && modesOf(v).includes(m)) return v.values[m];
+        // a theme alone on the element: the collection's own value in it, whatever brand is around (the brand is put aside)
+        if (m !== undefined && modesOf(v).includes(m)) return v.values[m];
       }
       return base;
     };

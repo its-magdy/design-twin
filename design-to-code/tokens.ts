@@ -42,7 +42,8 @@
 // An EXTENDED collection's overrides (Variable.extensions) are a layer over the base tokens. tokens.css/theme.css write
 // them after every base block under `[data-theme-<collection>="<mode>"]`. Each of its modes belongs to one mode of the
 // collection it extends (the export's `parentModes`), and has that mode's values where it has no override: written as one
-// block per parent mode for the brand modes that belong to it. For an export that does not say which, a value it merely
+// block per parent mode for the brand modes that belong to it. A mode of the parent set inside a brand mode's section
+// puts the brand aside (the parent's own values, no override), as in Figma. For an export that does not say which, a value it merely
 // inherits is written only for a variable some brand mode overrides, and as the parent's own blocks have it there (see themeBlocks). DTCG carries them in $extensions["figma.com"].extensionOverrides, the
 // resolver in a modifier whose default context is off. tokens-native.ts writes the collection as a full type of its own.
 // Two of them with one name are told apart by key in every file (variable-resolve.ts brandsOf).
@@ -1100,6 +1101,11 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
 //     the brand modes that belong to it. After the modes' own blocks, so a brand mode wins over a theme on one element.
 //   · a brand's own block also lists, in `:is(…)`, the modes of the brands that extend it and belong to that mode. A
 //     brand's blocks come after those of the brand it extends.
+//   · a theme set INSIDE a brand's section puts the brand aside, as a layer that sets the parent collection's mode does
+//     in Figma: it shows the parent's own values, with none of the brand's overrides. A variable that differs by theme
+//     has a line in every theme's block already; one with a single value that a brand overrides gets its base under
+//     `:is([…="<theme>"], …)` of all the collection's modes (`pin`), before the brand modes' blocks, so that a brand mode
+//     still wins over a theme on one element.
 // `:is()` weighs what its selectors weigh, so the order of the blocks alone decides; and it marks a selector that repeats
 // values, which `seedTokens` therefore does not read as a mode's own (bridge/src/css-tokens.ts).
 // And a section can go back to a mode inside another one, so a variable that differs in SOME mode has a line in each,
@@ -1119,14 +1125,19 @@ interface ThemeBlocks {
 }
 /** Above the blocks of the parent modes' values for the brand modes that belong to them. */
 const HEIR_NOTE = "/* A brand mode has the values of the parent mode it belongs to in Figma, whatever theme is set around it. */";
+/** Above the block that puts a brand's overrides aside where a theme is set inside the brand's section. */
+const PIN_NOTE = "/* A theme set inside a brand mode's section has the parent's own values, without the brand's overrides, as in Figma. */";
 /** A mode's selector, and where its block stands in the cascade. */
 interface Sel { css: string; rank: number; group: string | null }
 const ROOT: Sel = { css: ":root", rank: -1, group: null };
 function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
-  type Block = { group: string; mode: string; kind: "default" | "mode" | "heir" | "brand"; lines: string[] };
-  // Four layers, in cascade order (the selectors are equally specific): defaults, modes, the modes again for the brand
-  // modes that belong to them (`heir`), then brand overrides.
-  const layers = { default: new Map<string, Block>(), mode: new Map<string, Block>(), heir: new Map<string, Block>(), brand: new Map<string, Block>() };
+  type Block = { group: string; mode: string; kind: "default" | "mode" | "pin" | "heir" | "brand"; lines: string[] };
+  // Five layers, in cascade order (the selectors are equally specific): defaults, modes, the base again in every mode of
+  // a collection for what only its brands change (`pin`), the modes again for the brand modes that belong to them
+  // (`heir`), then brand overrides.
+  const layers = { default: new Map<string, Block>(), mode: new Map<string, Block>(), pin: new Map<string, Block>(), heir: new Map<string, Block>(), brand: new Map<string, Block>() };
+  /** per collection with a `pin` block: its modes, the default first */
+  const pinModes = new Map<string, Set<string>>();
   /** every brand mode that belongs to a mode of its parent, by key; and, per block, the brand modes that have its lines too */
   const views = new Map<string, BrandMode>(), heirs = new Map<string, Set<string>>();
   type Decl = { base: DeclValue; states: DeclState[]; brands: DeclBrand[] };
@@ -1175,6 +1186,15 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
         states.push({ key, group: b.group, brand: true, value: (from !== undefined ? overridden.get(from) : undefined) ?? at(b.rootMode) });
       }
       for (const m of rootModes) getOrInit(layers.heir, group + "\u0000" + m, (): Block => ({ group, mode: m, kind: "heir", lines: [] })).lines.push(line(prop, at(m)));
+      // One value in every mode, and a brand mode that is a view of this collection overrides it: an element that sets a
+      // mode of this collection inside that brand's section has the base again (the brand is put aside there). Each mode
+      // is a state of the declaration, so an alias of it is declared again there too.
+      const said = new Set(scopes.brandModesOf(v).map((b) => b.group));
+      if (!modes.some(differs) && def !== undefined && modes.length && states.some((s) => s.brand && own.has(s.key) && said.has(s.group))) {
+        getOrInit(layers.pin, group, (): Block => ({ group, mode: def, kind: "pin", lines: [] })).lines.push(line(prop, baseValueOf));
+        const all = getOrInit(pinModes, group, () => new Set([def]));
+        for (const m of [def, ...modes]) { all.add(m); states.push({ key: group + "\u0000" + m, group, brand: false, value: baseValueOf }); }
+      }
     }
     const brands = !own.size ? [] : scopes.brandsOver(v).map(({ group: g, modes: names, via }): DeclBrand => {
       const all = names.map((mode) => { const key = g + "\u0000" + mode; inheriting.set(key, { group: g, mode }); return key; });
@@ -1202,11 +1222,21 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
     const text = (mode: string, sc: ModeScope): string => (selector ? selector(mode, sc) : `[${sc.attribute}="${cssAttrEscape(mode)}"]`);
     // A brand's blocks after those of the brand it extends (the sort keeps the order they were first used in otherwise).
     const brandBlocks = [...layers.brand.values()].map((b) => ({ b, depth: scopes.depthOf(b.group) })).sort((x, y) => x.depth - y.depth).map((x) => x.b);
-    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.heir.values(), ...brandBlocks];
+    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.pin.values(), ...layers.heir.values(), ...brandBlocks];
     const selectors = new Map<string, Sel>();
     const viewSel = (key: string): string => { const b = views.get(key); return b ? text(b.mode, scopes.scope(b.group, b.mode)) : ""; };
     let out = blocks.length ? "\n" + CSS_MODES_NOTE + "\n" : "";
     blocks.forEach((b, rank) => {
+      if (b.kind === "pin") {
+        // Every mode of the collection, in `:is()` like the other blocks that say a value again (seedTokens reads no mode there).
+        const list = [...(pinModes.get(b.group) ?? [])].map((m) => {
+          const css = (m === b.mode ? scopes.defaultScopes(b.group, m) : [scopes.scope(b.group, m)]).map((sc) => text(m, sc)).join(", ");
+          if (!selectors.has(b.group + "\u0000" + m)) selectors.set(b.group + "\u0000" + m, { css, rank, group: b.group });
+          return css;
+        });
+        out += `${rank ? "\n" : ""}${blocks[rank - 1]?.kind === "pin" ? "" : PIN_NOTE + "\n"}:is(${list.join(", ")}) {\n${b.lines.join("\n")}\n}\n`;
+        return;
+      }
       const key = b.group + "\u0000" + b.mode;
       // The brand modes that have these lines too, in `:is()`: it weighs the same, and seedTokens reads no mode in it.
       const also = [...(heirs.get((b.kind === "heir" ? "heir" : "brand") + "\u0000" + key) ?? [])].map(viewSel);

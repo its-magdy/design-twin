@@ -68,7 +68,10 @@ and are written there in plain CSS. This file gives the Tailwind form and what i
 - A brand (an extended collection in `resolvedModes`/`variableModes`) is `data-theme-<brand>="<mode>"`. That attribute
   alone gives the section what Figma shows: each brand mode belongs to one mode of the collection it extends, so it
   brings that mode's values with the brand's overrides on top, whatever `data-theme` is around it. Set no `data-theme`
-  beside it, and to change theme inside a brand's section set the brand's mode that belongs to that theme. If
+  beside it, and to change theme inside a brand's section set the brand's mode that belongs to that theme. A
+  `data-theme` set inside a brand's section puts the brand aside, as a layer that sets the parent's mode inside a
+  brand's frame does in Figma: it shows the parent's own values for that theme, with none of the brand's overrides
+  (so set it only on a subtree whose own `variableModes` name the parent collection). If
   `tokens.js` warns that the export does not say which parent mode a brand's modes belong to, pull again; until then
   set the parent's `data-theme` on the same element.
 - **`dark:` is `prefers-color-scheme`-only by default** — a `className="dark"` wrapper does nothing unless

@@ -134,17 +134,26 @@ list of merged PRs.
   calls the earlier files current.
   - This needs no `@scope` any more, so it also holds in browsers without it, and a brand may inherit through any
     number of other brands. The files say each parent mode's values once more, for the brand modes that belong to it.
-  - To change theme inside a brand's section, set the brand's mode that belongs to that theme. A `data-theme` there
-    still gives the parent collection's own values for what differs by theme, as before.
+  - A theme set inside a brand's section puts the brand aside, as a layer that sets the parent collection's mode
+    inside a frame in a brand mode does in Figma: an element with `data-theme` there shows the parent collection's own
+    values for that theme, with none of the brand's overrides, also when it is the theme the brand mode belongs to.
+    Before, such an element kept the brand's override of a variable that has the same value in every theme (and
+    already had the parent's own value for one that differs by theme), a mix Figma never shows. So an override can
+    end where a nested `data-theme` starts: to keep the brand there, set the brand's mode that belongs to that theme
+    instead of `data-theme`, or beside it (on one element the brand mode wins). The files gain one block,
+    `:is([data-theme="…"], …)` of the parent's modes, with a line for each such variable; a parent with one mode gets
+    none. Files in which every variable a brand overrides differs by theme, or without `parentModes`, do not change.
   - It works from the export's `parentModes`. For an export without them (an older plugin's, or a parent collection
     that was not read) nothing is guessed: the files are as before, and `tokens` says to pull again. It says so for
     a brand that overrides nothing too, whose attribute then does nothing; such a brand had no warning. It says it
     only where it can show: not when the parent has no variables, or the same values in each of its modes.
   - `seedTokens` reads these files back into the same tables as before: a brand's collection holds its overrides, not
-    the values it inherits. What such a file says again for a section in another mode no longer counts toward the
-    20,000 declarations a seed reads.
+    the values it inherits, and the block for a theme inside a brand's section adds no mode and no value. What such a
+    file says again for a section in another mode no longer counts toward the 20,000 declarations a seed reads.
   - `tokens.resolver.json` is not changed: there a brand's context still holds its overrides alone, so pick the
-    parent collection's context beside it. The native files already had each brand mode's full values.
+    parent collection's context beside it, and leave the brand's context off for a part that sets the theme inside a
+    brand's section (a resolver has no nesting). The native files already had each brand mode's full values; what is
+    nested there is the app's own to say.
 - `drift-lint` and `map-validate` refuse an extra argument by name, and check nothing. They ignored it before, so a
   screen given without `--screen`, or a second file after one `--catalog`, was left out without a word. `drift-lint`
   exits 2 and `map-validate` exits 1, as for their other usage mistakes. Repeat `--screen` or `--catalog` for each file.
