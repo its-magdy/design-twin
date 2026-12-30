@@ -16,7 +16,7 @@ import { pngInfo } from "../bridge/src/png.ts";
 import { isLayerFile, screenExportOf, screenRoots } from "./export-shape.ts";
 import { PAINT_TYPES, idSuffix } from "./probe-match.ts";
 import type {
-  Action, Box, DrawnState, ExportInput, FontSpec, IndexRow, IrNode, JsonValue, LayoutSpec, NotComparable, Paint, Plan, Reaction, ScreenDoc, ScreenExport, SolidPaint, TextPart, TextRun, VerifyExpectation,
+  Action, Box, DrawnState, ExportInput, FontSpec, IndexRow, IrNode, JsonValue, LayoutSpec, NotComparable, Paint, Plan, Reaction, ScreenDoc, ScreenExport, SolidPaint, TextLook, TextPart, TextRun, VerifyExpectation,
   VerifyInstance, VerifyInteraction, VerifyFrame, VerifyReferenceImage, VerifyReferenceUnusable, VerifyRootFrame, VerifySpec,
   VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
@@ -461,7 +461,10 @@ function expectLines({ n, spec, placeholder }: NodeSpecCtx, frame: ExpectContext
   }
   if (listed) return;
   if (indents.some((x) => x !== 0)) spec.lineIndents = indents;
-  if (n.autoResize !== "width_and_height" && num(n.box?.w)) spec.lineRoom = n.box.w;
+  if (n.autoResize !== "width_and_height" && num(n.box?.w)) {
+    spec.lineRoom = n.box.w;
+    if (spec.align !== "left" && num(n.box.x) && num(frame?.x)) spec.lineRoomX = r2(n.box.x - frame.x);
+  }
   // (as many lines as its box is high, where that follows them)
   if (n.autoResize === "height" && num(n.box?.h) && spec.lineHeight !== undefined && spec.lineHeight > 0 && !font.paragraphSpacing && !runs.length && Math.round(n.box.h / spec.lineHeight) > indents.length) spec.linesWrap = true;
   const { before, after, body } = splitEnds(text);
@@ -486,36 +489,44 @@ function spacingPx(f: Pick<Partial<FontSpec>, "letterSpacing" | "size">): number
 /** the typography: family, size, weight, line height, letter spacing and the font colour */
 function expectFont({ n, spec, skip, capture }: NodeSpecCtx): void {
   if (!n.font) return;
-  if (n.font.family !== undefined) spec.fontFamily = n.font.family;
-  if (typeof n.font.size === "number") spec.fontSize = n.font.size;
+  // (spaces before the first words can have a font of their own, which the node's then is)
+  const worded = capture || n.type !== "TEXT" ? undefined : (n.runs ?? []).find((r) => typeof r?.text === "string" && r.text.trim() !== ""), font: Partial<FontSpec> = worded && worded !== n.runs?.[0] ? { ...n.font, ...worded.font } : n.font;
+  if (font.family !== undefined) spec.fontFamily = font.family;
+  if (typeof font.size === "number") spec.fontSize = font.size;
   const parts = Array.isArray(n.runs) ? n.runs.filter((r) => typeof r?.text === "string" && r.text.trim() !== "") : [], partSizes = [...new Set(parts.map((r) => r.font?.size ?? n.font?.size))];
-  if (n.type === "TEXT" && !capture && (partSizes.length > 1 || [n.font, ...parts.map((r) => r.font)].some((f) => f?.openType?.some((t) => /^(sups|subs|sinf|ordn)$/i.test(t))))) {
-    spec.sizes = true;
-    if (partSizes.length > 1) skip("font sizes", partSizes.map((s) => s ?? null), `mixed text: its parts are ${partSizes.join(" / ")}px \u2014 only the first part's size is compared, check the others by eye against the design`);
-  }
-  // Mixed text's node `font` is its FIRST run's (text.ts serializeText); runs of different weights state no one weight
-  // for the node's element — which run the build's element carries is not the export's to say.
+  const raised = (f: Partial<FontSpec> | undefined): boolean => f?.openType?.some((t) => /^(sups|subs|sinf|ordn)$/i.test(t)) ?? false;
+  if (n.type === "TEXT" && !capture && (partSizes.length > 1 || [n.font, ...parts.map((r) => r.font)].some(raised))) spec.sizes = true;
+  if (spec.sizes && [n.font, ...parts.map((r) => r.font)].some(raised)) skip("superscript or subscript size", parts.find((r) => raised(r.font))?.text ?? n.text ?? null, "a font feature draws these characters smaller than the size the export states \u2014 check by eye how large they are");
+  // Mixed text's node `font` is its FIRST run's (text.ts serializeText): with several weights, none is the element's, and each
+  // part's own is compared (expectRuns; a capture's, expectParts).
   const runWeights = [...new Set((Array.isArray(n.runs) ? n.runs : []).map((r) => (r && r.font ? fontWeightOf(r.font) : null)).filter((w) => w != null))];
   const w = fontWeightOf(n.font);
-  if (runWeights.length > 1 && capture) { /* each part's own is compared (expectParts) */ }
-  else if (runWeights.length > 1) skip("font-weight", runWeights, `mixed text: its runs are ${runWeights.join(" / ")} — no single weight for the node's element (the build sets each run on its own inline element)`);
-  else if (w != null) spec.fontWeight = w;
-  const lh = lineHeightPx(n.font.lineHeight, n.font.size);
+  if (runWeights.length <= 1 && w != null) spec.fontWeight = w;
+  const lh = lineHeightPx(font.lineHeight, font.size);
   if (lh != null) spec.lineHeight = lh;
-  const ls = spacingPx(n.font);
+  const ls = spacingPx(font);
   if (ls !== undefined) spec.letterSpacing = ls;
   const runs = colouredRuns(n), colour = firstColour(n);
+  if (n.type === "TEXT" && !capture) expectRuns(n, spec, raised);
   if (!runs) { if (colour) spec.color = normColor(colour); return; }
-  // in several colours: the element's one colour is compared with the first part that shows, the others' are listed (a
-  // gradient or image on a part: expectUncompared)
-  // (as it shows: `font.color` of a gradient or a stack is its top solid)
-  const shows = (r: DrawnRun | undefined): string | null => { const c = r && !r.byEye && r.solids.length === 1 ? r.solids[0] : undefined; return c ? normColor(formatHex(c)) : null; };
-  const first = shows(runs[0]);
-  if (first !== null) { spec.color = first; spec.colorOf = runs[0]?.text ?? ""; }
-  const each = (n.runs ?? []).map((r): [number, string | null] => [(r?.text ?? "").replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").length, shows(drawnRuns({ ...n, runs: [r] })[0])]);
-  if (first !== null && !capture && each.some(([, c]) => c !== null && !c.endsWith("ff"))) spec.runColors = each;
-  const later = [...new Set(runs.slice(1).filter((r) => r.solids.length && !r.byEye).map((r) => shows(r) ?? normColor(r.font.color)))].filter((c): c is string => typeof c === "string" && c !== first);
-  if (later.length && !capture) skip("run colours", later, `mixed text: its later parts are ${later.join(" / ")} — ${first !== null ? "only the first part's colour is compared" : "no part's colour is compared"}, check these by eye against the design`);
+  // in several colours: the first part that shows says the text's (a gradient or image on a part: expectUncompared)
+  const first = shownColour(runs[0]);
+  if (first !== null) spec.color = first;
+}
+/** the one colour a part shows, as it shows (`font.color` of a gradient or a stack is its top solid); null: it has none */
+const shownColour = (r: DrawnRun | undefined): string | null => { const c = r && !r.byEye && r.solids.length === 1 ? r.solids[0] : undefined; return c ? normColor(formatHex(c)) : null; };
+/** the parts of a text that differ in size, weight or colour, each as the export states it */
+function expectRuns(n: IrNode, spec: VerifySpec, raised: (f: Partial<FontSpec> | undefined) => boolean): void {
+  const looks = (n.runs ?? []).map((r): TextLook => ({ text: r?.text ?? "",
+    ...(raised(r?.font) || !num(r?.font?.size ?? n.font?.size) ? {} : { size: Number(r?.font?.size ?? n.font?.size) }), ...ifDefined("weight", fontWeightOf(r?.font ?? {}) ?? undefined),
+    // (null: a gradient, an image, several see-through paints, or a part nobody can see)
+    color: shownColour(drawnRuns({ ...n, runs: [r] })[0]) }));
+  // (in another family, spacing or line height only: then the element's own is the first part's too)
+  // (the export leaves out a letter spacing of 0)
+  const more = (n.runs ?? []).map((r) => ({ family: r?.font?.family, lineHeight: lineHeightPx(r?.font?.lineHeight, r?.font?.size ?? n.font?.size) ?? undefined, letterSpacing: spacingPx(r?.font ?? {}) ?? 0 }));
+  for (const key of ["family", "lineHeight", "letterSpacing"] as const) if (new Set(more.flatMap((m, i) => (looks[i]?.text.trim() ? [m[key]] : []))).size > 1) for (const [i, l] of looks.entries()) Object.assign(l, ifDefined(key, more[i]?.[key]));
+  const styles = (n.runs ?? []).flatMap((r, i) => (r?.text?.trim() ? [JSON.stringify([{ ...looks[i], text: "" }, r.font?.family, r.font?.letterSpacing, r.font?.lineHeight])] : []));
+  if (new Set(styles).size > 1) spec.runs = looks;
 }
 /** what a captured frame does not paint (an instance paints as its component does) */
 function expectBare({ n, spec, paints }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
@@ -751,7 +762,15 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
     skip("width (text box)", box.w, "a hugging text box with the spaces its text starts with — the width of its letters (the ink, renderBox) is compared instead, and their x");
-  } else if (n.autoResize === "width_and_height") spec.width = box.w;
+  } else if (n.autoResize === "width_and_height") {
+    spec.width = box.w;
+    // (its ink tells whether the box is a pixel wider than the words need, but where the box holds white space beside them, which the ink has not)
+    if (!capture && !blankIsWidest(n) && ![n, ...(n.runs ?? [])].some((r) => r?.list) && !/(^|[\n\u2028\u2029])\s|[^\S\n\u2028\u2029]+[\n\u2028\u2029]|[^\S ] *$/.test(n.text ?? "")) {
+      const lined = !!n.font?.decoration || (n.runs ?? []).some((r) => r?.font?.decoration);
+      spec.inkWidth = rb && num(rb.w) && !shadowed && !n.strokes ? rb.w : null;
+      if (lined && spec.inkWidth !== null) spec.inkLined = true;
+    }
+  }
   else if (shadowed) skip("width", box.w, "text with an effect (shadow/blur): its render bounds include the effect, so neither box nor ink width is the text's");
   else if (rb && num(rb.w)) {
     spec.width = rb.w;
@@ -787,7 +806,7 @@ function expectOpacity({ n, spec }: NodeSpecCtx): void {
 /** what the design draws and no check looks at — effects, any paint but a layer's first solid, a dashed stroke, italics, a
  *  text decoration — listed, so a build without it never reads as checked. An exported asset's file already holds its own.
  *  (Field names share no first word with a compared field: a delta on that one is never read as excluded — excludedNow.) */
-function expectUncompared({ n, skip, paints, capture }: NodeSpecCtx): void {
+function expectUncompared({ n, spec, skip, paints, capture }: NodeSpecCtx): void {
   if (n.asset) return;
   const byEye = (what: string): string => `${what} not compared — check it by eye against the design`;
   for (const e of Array.isArray(n.effects) ? n.effects : []) {
@@ -820,6 +839,10 @@ function expectUncompared({ n, skip, paints, capture }: NodeSpecCtx): void {
   if (capture) return; // (the slant and the lines: expectParts)
   // the node's font is its first run's: a run in the middle may carry the slant or the line on its own
   const fonts = [n.font, ...(Array.isArray(n.runs) ? n.runs : []).map((r) => r && r.font)].filter((f) => f != null);
+  if (typeof spec.text === "string" && /[^\p{L}\p{N}\s\x21-\x7e]/u.test(spec.text)) {
+    if (fonts.some((f) => f.openType?.length || String(f.case).startsWith("small_caps"))) spec.ownFace = true;
+    else if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) spec.ownFace = "slant";
+  }
   if (fonts.some((f) => f.fontStyle === "italic" || /italic|oblique/i.test(f.weight ?? ""))) skip("italic", "italic", byEye("the slant (font-style) is"));
   for (const d of new Set(fonts.map((f) => f.decoration))) if (d) skip("text decoration", d, byEye(`the ${d} (text-decoration) is`));
 }
@@ -848,7 +871,7 @@ const COORDINATES =
   "IS the page). A TEXT node's x and width are read ONLY from textBox {x,w} — a Range over its characters, " +
   "never the element's box. Its width is the text box for hug text (autoResize width_and_height) and the INK " +
   "width (the export's renderBox, widthFrom renderBox) for fixed- or fill-width text, whose box is wider than its " +
-  "words; its x is the box's left edge for hug or left-aligned text, else the ink start. A text that starts with spaces " +
+  "words; neither has the letter spacing after the last letter, so leave that out; its x is the box's left edge for hug or left-aligned text, else the ink start. A text that starts with spaces " +
   "has the ink's x and width, also when it hugs (not with an effect, a stroke or an underline, which the ink includes); the spaces a line of preformatted text starts or ends with are left out of the Range (the ones it ends with stay where the page draws an underline under them; a no-break space or a tab stays where a hug text ends a line with one, as its box has it). A fixed-width text in a parent " +
   "that hugs its width also carries boxWidth: its box sizes the parent, so its own element's width (never a padded " +
   "container's) is compared against it. TEXT nodes carry no y " +
@@ -1451,6 +1474,7 @@ function expectationOf(bx: ExpectBuild, docs: ExpectInput[], plan: Pick<VerifyEx
   const files = docs.flatMap((d): ExportInput[] => (d.file === undefined ? [] : [{ ...ifDefined("nodeId", screenRoots(d.doc)[0]?.id), file: d.file, contentSha256: exportContentSha256(d.doc) }]));
   return {
     schema: EXPECTATION_SCHEMA,
+    textRuns: true,
     ...ifDefined("screen", bx.screen),
     ...ifDefined("exportedAt", bx.exportedAt),
     // the design's identity without the pull's timestamps, so a no-change

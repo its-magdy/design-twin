@@ -135,7 +135,11 @@ export function rendererUnavailable(reason: string, hint: string | null, tool = 
 }
 
 /** The chromium flags the probe launches with; the tests that render a reference or a page for the probe use the same ones. */
-export const LAUNCH_ARGS: readonly string[] = ["--disable-lcd-text"];
+// --font-render-hinting=none: Playwright's headless Chromium on Linux otherwise makes each letter of a web font whole pixels wide (a 16px
+// `w` of 11.55px is 12px), which adds up along a line; without hinting it has the font's own widths, as on macOS and Windows (which
+// ignore the flag) and in Figma. A machine whose own font settings ask for full hinting still rounds its system fonts, and a
+// Chrome of its own (--browser-path) all: probe-page.ts tells (textBox.exact).
+export const LAUNCH_ARGS: readonly string[] = ["--disable-lcd-text", "--font-render-hinting=none"];
 
 /** `executablePath` = --browser-path (validated by browserPathError first); absent → Playwright's own chromium. */
 export async function launch(r: Extract<Resolution, { ok: true }>, dir: string, executablePath?: string): Promise<{ browser: Browser } | { error: string; hint: string }> {

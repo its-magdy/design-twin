@@ -361,8 +361,8 @@ export interface MeasureItem {
   sidesSpec?: number[];
   /** the design stacks solid fills on it: does the build lay anything over its background (styles.layersOver)? */
   layersSpec?: boolean;
-  /** the text is in several colours and the spec's is its first part's, these words: read it where they are */
-  colourOf?: string;
+  /** the design has the text in several styles and the spec's is its first part's, these words: its typography is read where they are */
+  firstPart?: string;
   /** the spec's x or width is the design's ink: the text's own ink is measured too (textBox.ink) */
   inkSpec?: boolean;
   /** a line of the design's text starts with white space: "ink", its x and width are its letters' (no white space at either
@@ -603,6 +603,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
     const fr = input.frameRect;
 
     let typo = el, typoCs = cs;
+    // (`<p><b>Total</b> due</p>`: the <p> owns text of its own, but the first part is the <b>'s. The `typo` below says which words are the text's)
+    const partHolder = item.firstPart !== undefined ? holderOf(el, item.firstPart) : null, partCs = partHolder ? getComputedStyle(partHolder) : null;
     /** what a captured text's element shows now, without what of it does not show */
     let shownWords: string | null = null;
     let textBox: PValue = null, textBoxWhy = item.isPlaceholder ? "an input placeholder: its characters are not in the DOM (see placeholderText)" : "not a TEXT node";
@@ -641,12 +643,39 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         // (words in blocks of their own have no white space between them; which lines they are on is probe-lines.ts's to read)
         const packed = (t: string): string => (input.capture || input.mapped ? flatWords(t) : t.replace(/\s+/g, "").toLowerCase());
         const whole = item.whole === true || (own.mixed && item.words !== undefined && packed(wordsOf(all, el)) === packed(item.words));
-        const pieces: Piece[] = controlText(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).filter((n) => n.nodeType === 3).map((n) => ({ n, by: typo }));
+        /** not the capture nor its check, which read a text as they always did */
+        const judged = !input.capture && !input.mapped;
+        const pieces: Piece[] = controlText(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).flatMap((n): Piece[] => (n.nodeType === 3 ? [{ n, by: typo }] : judged && n.nodeType === 1 && (n as PageElement).tagName.toLowerCase() === "br" ? [{ n: null, by: typo }] : []));
         if (item.whole) {
           shownWords = wordsOf(all, el);
           styles.parts = all.flatMap((p) => (p.n !== null && (p.n.nodeValue || "").trim() ? [partOf(p.by, p.n.nodeValue || "")] : []));
           if (!all.some((p) => p.by === el && p.n !== null && (p.n.nodeValue || "").trim())) styles.ownPart = partOf(el, "");
         }
+        /** How wide `w` px of these pieces would be with their letters' own widths; null when they have them. A machine's font hinting can have the
+         *  browser draw each letter whole pixels wide, but where `text-rendering` asks for precision. A canvas tells: there the letters that by themselves
+         *  are not at their own width are whole pixels wide. (Only so: a canvas does not kern across a space and the page does, on every machine.) */
+        const exactly = (of: readonly Piece[], w: number): number | null => {
+          const pen = document.createElement("canvas").getContext("2d");
+          if (!pen || pen.textRendering === undefined) return null;
+          const wide = (t: string, how: string): number => { pen.textRendering = how; return pen.measureText(t).width; };
+          // (of a text on several lines, the widest one's; of one the page wraps, its share)
+          const lines = [{ drawn: 0, own: 0 }];
+          for (const { n, by } of of) {
+            const bs = getComputedStyle(by), v = n?.nodeValue || "";
+            if (n === null) lines.push({ drawn: 0, own: 0 });
+            pen.font = bs.getPropertyValue("font") || ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" ");
+            const each = [...new Set(v.replace(/\s+/g, ""))].slice(0, 100).map((ch) => [wide(ch, "auto"), wide(ch, "geometricPrecision")] as const);
+            const whole = bs.getPropertyValue("text-rendering").trim() !== "geometricPrecision" && each.some(([x, y]) => Math.abs(x - y) > 0.01) && each.every(([x, y]) => Math.abs(x - y) <= 0.01 || Math.abs(x - Math.round(x)) < 0.01);
+            for (const [i, l] of (readStyle(by).kept ? v.split(/\r\n?|\n/) : [v]).entries()) {
+              if (i) lines.push({ drawn: 0, own: 0 });
+              const at = lines[lines.length - 1], t = l.replace(/\s+/g, " ").slice(0, 2000);
+              if (!at || !t.trim()) continue;
+              for (const word of t.split(/( )/)) if (word) { const own = wide(word, "geometricPrecision"); at.own += own; at.drawn += whole ? wide(word, "auto") : own; }
+            }
+          }
+          const { drawn, own } = lines.reduce((x, l) => (l.drawn > x.drawn ? l : x)), more = drawn > 0 ? (own - drawn) * Math.min(1, w / drawn) : 0;
+          return Math.abs(more) > 0.2 ? r2(w + more) : null;
+        };
         let left = Infinity, right = -Infinity, words = "";
         /** the pieces the text's left and right edges are in: whose font its side bearings are read in */
         let first: { by: PageElement; text: string } | null = null, last: { by: PageElement; text: string } | null = null;
@@ -703,7 +732,8 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           const rowsOf = (r: PageRange): number => new Set(Array.from(r.getClientRects()).filter((q) => q.width > 0).map((q) => Math.round(q.top))).size;
           // (no white space at a line's end and no line wrapped: the node's one Range is its letters', however many lines it has; a
           // line of characters without a width is none)
-          const trim = indented || (tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole) > v.split(/\r\n?|\n/).filter((l) => /[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(l)).length));
+          // (…and one by one also where the ink is asked for: the letter each ends with is the widest one's)
+          const trim = (judged && item.inkSpec === true && read.kept && /\S[^\S\r\n]*[\r\n]+[^\S\r\n]*\S/.test(v)) || indented || (tails && (/[^\S\r\n](?:[\r\n]|$)/.test(v) || rowsOf(whole) > v.split(/\r\n?|\n/).filter((l) => /[^\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(l)).length));
           for (const line of trim ? v.matchAll(lineOf) : [null]) {
             const range = line ? document.createRange() : whole;
             const to = (from: number, end: number): PageRange => { range.setStart(n, from); range.setEnd(n, end); return range; };
@@ -721,8 +751,9 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
               }
               if (l < r) { x1 = r; if (letters) x0 = l; }
             }
-            if (x0 < left) { left = x0; first = { by, text: v }; }
-            if (x1 > right) { right = x1; last = { by, text: v }; }
+            const said = judged && line ? line[0] : v;
+            if (x0 < left) { left = x0; first = { by, text: said }; }
+            if (x1 > right) { right = x1; last = { by, text: said }; }
             if (line && indented) {
               // (with the white space before it, and after it but for the ink of an indented design)
               const rest = item.indentSpec === "ink" ? 0 : (/^[^\S\r\n]*/.exec(v.slice(line.index + line[0].length))?.[0].length ?? 0);
@@ -758,6 +789,11 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           for (const e of inner) for (const k of ["margin-left", "border-left-width", "padding-left", "padding-right", "border-right-width", "margin-right"]) room += px(getComputedStyle(e).getPropertyValue(k)) ?? 0;
         }
         if (Number.isFinite(left)) {
+          // A browser puts the letter spacing after the last letter of a line too; Figma's box and ink end without it.
+          const after = judged ? px(getComputedStyle(last?.by ?? typo).getPropertyValue("letter-spacing")) ?? 0 : 0, exact = judged ? exactly(pieces, right - left - after) : null;
+          // (letters in another family or with another letter spacing than the first ones: what makes the text as wide as it is, is not one font)
+          const asked = (e: PageElement): string => { const s = getComputedStyle(e); return `${s.getPropertyValue("font-family")} ${s.getPropertyValue("letter-spacing")}`; };
+          const several = judged && new Set(pieces.filter((p) => p.n !== null && (p.n.nodeValue || "").trim() !== "").map((p) => asked(p.by))).size > 1;
           // where the ink starts and ends: the first and the last character's side bearings, in the font the text is drawn in
           // (of a text in several styles: the letters at its two edges, each in its own)
           const pen = item.inkSpec ? document.createElement("canvas").getContext("2d") : null;
@@ -767,7 +803,16 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
               const bs = getComputedStyle(by), tt = bs.getPropertyValue("text-transform").trim(), cased = (t: string): string => (tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t);
               // (the one value is empty with tabular figures, a font feature or no kerning. The capture and its check read it as before)
               const font = bs.getPropertyValue("font") || (input.capture || input.mapped ? "" : ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" "));
-              const inFont = (ch: string): ReturnType<PageCanvasContext["measureText"]> => { pen.font = font; return pen.measureText(ch); };
+              const inFont = (ch: string): ReturnType<PageCanvasContext["measureText"]> => {
+                pen.font = font;
+                const m = pen.measureText(ch), [l = 0, r = m.width] = [m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
+                // (Linux gives the ink in whole pixels, rounded outwards: read it from letters twenty times as large)
+                const large = judged && Number.isInteger(l) && Number.isInteger(r) ? font.replace(/([\d.]+)px/, (_all, px: string) => `${Number(px) * 20}px`) : font;
+                if (large === font) return m;
+                pen.font = large;
+                const b = pen.measureText(ch), k = b.width > 0 ? m.width / b.width : 0;
+                return k > 0 ? { width: m.width, actualBoundingBoxLeft: (b.actualBoundingBoxLeft ?? 0) * k, actualBoundingBoxRight: (b.actualBoundingBoxRight ?? b.width) * k } : m;
+              };
               return { chars: Array.from(cased(text.trim())), start: (ch) => -(inFont(Array.from(cased(ch))[0] ?? "").actualBoundingBoxLeft ?? 0), stop: (ch) => { const z = inFont(ch); return z.width - (z.actualBoundingBoxRight ?? z.width); } };
             };
             const from = bearings(whole && first ? first.by : typo, whole && first ? first.text : words), to = whole && last ? bearings(last.by, last.text) : from;
@@ -776,10 +821,10 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
             const edge = starts.filter((l) => l.x - left < 0.5).map((l) => l.ch);
             const start = edge.length ? Math.min(...[...new Set(edge)].map(from.start)) : from.start(from.chars[0] ?? "");
             // (the spacing after the last letter is in its box, and is no ink)
-            const spaced = item.whole && !cut ? px(getComputedStyle(whole && last ? last.by : typo).getPropertyValue("letter-spacing")) ?? 0 : 0;
+            const spaced = judged ? after : item.whole && !cut ? px(getComputedStyle(whole && last ? last.by : typo).getPropertyValue("letter-spacing")) ?? 0 : 0;
             if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r2(left + start - fr.x), w: r2(right - left - start - stop - spaced) };
           }
-          textBox = { x: r2(left - fr.x), w: r2(right - left), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}), ...(room > 0 ? { room: r2(room) } : {}), ...(top !== null ? { y: r2(top - fr.y) } : {}),
+          textBox = { x: r2(left - fr.x), w: r2(right - left - after), ...(after ? { after } : {}), ...(several ? { several: true as const } : {}), ...(exact !== null ? { exact } : {}), ...(ink ? { ink } : {}), ...(unwrapped ? { unwrapped } : {}), ...(room > 0 ? { room: r2(room) } : {}), ...(top !== null ? { y: r2(top - fr.y) } : {}),
             ...(cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}) };
         }
         else if (controlText(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
@@ -1133,22 +1178,22 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
 
     for (const k of input.keys) {
       switch (k) {
-        case "fontFamily": put(k, typoCs.getPropertyValue("font-family") || null, "no computed font-family"); break;
-        case "fontSize": put(k, px(typoCs.getPropertyValue("font-size")), "no computed font-size"); break;
+        case "fontFamily": put(k, (partCs ?? typoCs).getPropertyValue("font-family") || null, "no computed font-family"); break;
+        case "fontSize": put(k, px((partCs ?? typoCs).getPropertyValue("font-size")), "no computed font-size"); break;
         // parseFloat, not parseInt: a variable font's computed weight may be fractional ("650.5", CSS Fonts 4 §2.2)
-        case "fontWeight": { const w = parseFloat(typoCs.getPropertyValue("font-weight")); put(k, Number.isFinite(w) ? w : null, "no numeric font-weight"); break; }
+        case "fontWeight": { const w = parseFloat((partCs ?? typoCs).getPropertyValue("font-weight")); put(k, Number.isFinite(w) ? w : null, "no numeric font-weight"); break; }
         case "lineHeight": {
-          const own = typoCs.getPropertyValue("line-height"), around = cs.getPropertyValue("line-height");
+          const own = (partCs ?? typoCs).getPropertyValue("line-height"), around = cs.getPropertyValue("line-height");
           // (a line is as high as its highest part: the element's own height is the least of it)
-          const v = item.whole && typo !== el && own !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own) ? around : own;
+          let v = item.whole && typo !== el && own !== "normal" && around !== "normal" && parseFloat(around) > parseFloat(own) ? around : own;
+          // (…that of the block the words are in, and of what is between: probe-lines.ts styledOf reads each part's so)
+          for (let e = partHolder; e && v !== "normal"; e = e === el || !/^(inline|contents)$/.test(getComputedStyle(e).getPropertyValue("display").trim()) ? null : e.parentElement) {
+            const high = getComputedStyle(e).getPropertyValue("line-height");
+            if (parseFloat(high) > parseFloat(v)) v = high;
+          }
           put(k, v === "normal" ? null : px(v), "line-height: normal — its pixel value depends on the font's metrics"); break; }
-        case "letterSpacing": { const v = typoCs.getPropertyValue("letter-spacing"); put(k, v === "normal" ? 0 : px(v), "no computed letter-spacing"); break; }
-        case "color": {
-          // (`<p><b>Total</b> due</p>`: the <p> owns text of its own, but the first part is the <b>'s)
-          const first = item.colourOf !== undefined ? holderOf(el, item.colourOf) : null;
-          put(k, rgba((first ? getComputedStyle(first) : typoCs).getPropertyValue("color")), "no computed color");
-          break;
-        }
+        case "letterSpacing": { const v = (partCs ?? typoCs).getPropertyValue("letter-spacing"); put(k, v === "normal" ? 0 : px(v), "no computed letter-spacing"); break; }
+        case "color": put(k, rgba((partCs ?? typoCs).getPropertyValue("color")), "no computed color"); break;
         case "backgroundColor": {
           const bg = rgba(cs.getPropertyValue("background-color"));
           put(k, bg, "no computed background-color");
@@ -1321,11 +1366,11 @@ export function readFades(input: { items: FadeItem[]; marks: Array<{ nodeId: str
     const el = dt.find(item.path);
     if (!el) return null;
     const by: Fader[] = [];
-    const add = (e: PageElement): void => {
+    const add = (e: PageElement, inner = false): void => {
       const o = opacityOf(e), id = mapped.get(e) ?? e.getAttribute("data-dt-node");
-      if (o < 1) by.push({ path: pathOf(e), tag: e.tagName.toLowerCase(), opacity: o, ...(id !== null ? { dt: id } : {}) });
+      if (o < 1) by.push({ path: pathOf(e), tag: e.tagName.toLowerCase(), opacity: o, ...(id !== null ? { dt: id } : {}), ...(inner ? { inner: true as const } : {}) });
     };
-    if (item.inner) for (let p: PageElement | null = holder(el); p && p !== el; p = dt.parent(p)) add(p);
+    if (item.inner) for (let p: PageElement | null = holder(el); p && p !== el; p = dt.parent(p)) add(p, true);
     const read = { tag: el.tagName.toLowerCase(), opacity: opacityOf(el) };
     if (item.sharesWith !== undefined && marked.has(item.sharesWith)) return { ...read, fades: { in: item.sharesWith, by, shared: true as const } };
     let inside: string | null = null;
@@ -1341,20 +1386,32 @@ export function readFades(input: { items: FadeItem[]; marks: Array<{ nodeId: str
 
 // ---------------------------------------------------------------- the page's web fonts
 /** characters of one element and the font its CSS asks for them */
-export interface TextPiece { text: string; family: string; weight: string; style: string }
+export interface TextPiece { text: string; family: string; weight: string; style: string; /** its element */ path: string }
 /** In the page: every @font-face it declares (what it is for, whether its file loaded), and the text at each path piece by piece: the
  *  characters each element there holds itself, with the font it asks for them. SELF-CONTAINED. */
 export function declaredFonts(paths: string[]): { faces: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }>; runs: TextPiece[][] } {
   window.__dt.maskedText();
   const out: Array<{ family: string; status: string; unicodeRange: string; weight: string; style: string }> = [];
   if (document.fonts) document.fonts.forEach((f) => { out.push({ family: f.family, status: f.status, unicodeRange: f.unicodeRange, weight: f.weight, style: f.style }); });
+  const pathOf = window.__dt.paths();
   return { faces: out, runs: paths.map((p) => {
     const el = window.__dt.find(p);
     return !el ? [] : [el, ...Array.from(el.querySelectorAll("*"))].flatMap((e) => {
       const c = window.__dt.controlText(e), text = c === null ? window.__dt.ownText(e) : "text" in c ? window.__dt.asDrawn(e, c.text, getComputedStyle(e)) : "", s = getComputedStyle(e);
-      return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim() }] : [];
+      return text.trim() ? [{ text, family: s.getPropertyValue("font-family"), weight: s.getPropertyValue("font-weight"), style: s.getPropertyValue("font-style").trim(), path: e === el ? p : pathOf(e) }] : [];
     });
   }) };
+}
+
+/** In the page: which of these families the machine has: letters set with one are not as wide as those of each font it falls back to. (None where
+ *  a script of the page has replaced what this takes.) SELF-CONTAINED. */
+export function installedFonts(families: string[]): string[] {
+  try {
+    const g = document.createElement("canvas").getContext("2d"), words = "Hamburgefonstiv 0123 WMil";
+    if (!g) return [];
+    const wide = (font: string): number => { g.font = `100px ${font}`; return g.measureText(words).width; };
+    return families.filter((f) => ["monospace", "serif"].some((other) => Math.abs(wide(`"${f.replace(/["\\]/g, "\\$&")}", ${other}`) - wide(other)) > 0.5));
+  } catch { return []; }
 }
 
 // ---------------------------------------------------------------- owner hover

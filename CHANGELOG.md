@@ -189,7 +189,7 @@ list of merged PRs.
     with blocks and with `<br>`: a later line with a line height of its own, a paragraph spacing left out or added. Before, nothing said so. An emoji or
     letters of another font in a text whose line height is left to the font give no row; what cannot be known there is listed under `unverifiable`.
   - A part of a text in another colour, size or weight than the design gives all of it gets a row (`color of 'two'`). Before, only the
-    element's own were compared. Of more than five colours, sizes or weights, the last row is for all that are left and says how many. The later sizes of a text that has several in the design are listed as not compared.
+    element's own were compared. Of more than five colours, sizes or weights, the last row is for all that are left and says how many.
   - A gap between two words made by a padding, a margin or a flex `gap` that is not as wide as the design's spaces gets a low `text` row, also
     on a line that is not the widest. One about as wide as a space passes, also with no space in the markup.
   - The width of such a text is that of all its blocks, not of the first. A list gets no false `x` or `width` row for its markers.
@@ -198,6 +198,45 @@ list of merged PRs.
   - A CSS `word-spacing` on the page is a low `word-spacing` row, as Figma has none. On a line that is not the widest, nothing said so.
 
   Run `verify-screen --expect` again to get the new rows.
+- `verify-screen` no longer reports the size, width or colour of a text that is built right. These had a row:
+  - A text in several sizes whose element holds a later part's words itself (`font-size`, `line-height`, `letter-spacing`; #546).
+  - A text with a see-through colour that the page draws with `opacity`, or the other way round: on the text, on a part of it
+    or on what is around it. An emoji is compared as Figma draws it: at full strength whatever the alpha of its colour in the
+    export, and faded only by the opacity of a layer. A page that copies that colour fades it, and has a row. That holds for a
+    character that is an emoji by itself (a bolt, a flag), also with the text-style selector (U+FE0E) after it, which is listed
+    to check by eye too, as a browser may draw that one as a plain sign. A keycap is plain text, with the emoji selector and
+    without, and is compared like a letter. A sign with an emoji form that is not an emoji by itself (a heart, a heavy tick, a play
+    sign, and also a card suit, an arrow such as `↗`, `‼`, `ℹ`: about 200 characters, of which the first three were measured in
+    Figma), with either selector or none, is drawn by the design's
+    font where that has it and else as an emoji, which the export does not tell: in a see-through colour it is right as faint as
+    that colour and not faded by it, and is listed to check by eye (`opacity (sign or emoji)`); its hue, any other alpha, an
+    opacity, and the letters beside it are compared, and in a colour without alpha it is compared like a letter. `©`, `®` and `™`
+    are in every text font and are always compared like letters.
+  - A text that hugs its words, where Figma's box is a pixel wider than they need (#551), and any text with a letter spacing
+    of more than about a pixel, which a browser adds after the last letter too. That also moved a centred or right-aligned text (`x`).
+  - A text whose colour is set with `-webkit-text-fill-color`, or as a one-colour background cut to the letters.
+  - On Linux, a text in a web font (`width`, `x`): the probe starts Chromium so that letters have the font's own widths, not
+    whole pixels (#550). `capture-page` starts it so too.
+  - A text with a sign its font does not hold (a star, an emoji), which each machine draws with another font: a `width` or `x` that
+    only this can explain is listed to check by eye. Anything else that makes the text wider or narrower keeps its row, also
+    the page's `::first-letter`, and any width on a page whose scripts replace what the probe measures this with.
+
+  The width of a text, and where a centred or right-aligned one starts, is now listed to check by eye where nobody can say whether
+  it is a difference. That is where the machine draws it with another font than the page names and other letters alone can make the
+  difference (not a box it wraps in that is too narrow, a lost line break or another alignment, also of a text with a shadow), where only the whole-pixel letters of
+  the machine's font hinting do, and where Figma's box may be the pixel too wide and the export does not say how wide the letters are.
+  A page with a text that is not drawn with the design's font (the page does not load it and the machine has not got it, or it was still loading) does not pass: the
+  verdict is `incomplete` and names the font. A text of only signs the font does not hold, and SF Pro drawn with macOS's own cut of it, do not count
+  (the cut has to draw the letters: a web font of the page that draws any of the text beside the cut counts).
+  A font whose name only begins like the designed one counts: `Kelp Mono` drawn with `Kelp` passed before, where the text wraps in a box of its own. A name that
+  differs by a weight, a slant or "Variable" is still the same family. Each piece of a text in several is judged by the fonts of its own letters.
+
+  It also compares each part of a text in several styles (size, weight, colour, family, line height, letter spacing), where it
+  looked at one part only. A line that its parts and the element around them together make more than 2px higher or lower than
+  designed has a `line-height` row, and letters filled with a gradient where the design has one colour are a `color` row. This can
+  fail a screen that passed before. Letters that the page raises or lowers (`<sup>`, `<sub>`) are listed to check by eye, with how
+  far, which alone does not keep a page from passing, and have a `line-height` row where their own line box makes the line higher or lower. Run `verify-screen --expect` again: with an expectation of an older version such a text is not
+  judged, and the verdict is `incomplete` and says so.
 - Cross-check no longer reports a border, fill or text nobody can see (#506). A control's border in a layer at opacity 0
   is no token pair (`token-pair-contrast`), nor is one whose paint is fully transparent or lies under an opaque one. The
   variables of what draws nothing no longer count as colours in another mode (`mixed-mode-bindings`): paints and layers at

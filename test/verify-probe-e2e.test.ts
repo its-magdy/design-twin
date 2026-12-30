@@ -843,8 +843,8 @@ else {
     `<p data-dt-node="81:4"><b style="color:rgb(176, 0, 32)">Sum</b> due</p><p data-dt-node="81:5"><i style="display:none;color:rgb(0, 0, 255)">Total</i><b style="color:rgb(176, 0, 32)">Total</b> due</p>` +
     `<p data-dt-node="81:6"><i style="opacity:0;color:rgb(0, 0, 255)">Total</i><b style="color:rgb(176, 0, 32)">Total</b> due</p><p data-dt-node="81:7"><b style="display:contents;color:rgb(176, 0, 32)">Total</b> due</p></body>`);
   await pg.evaluate(PAGE_RUNTIME);
-  const firsts = await pg.evaluate(measureElements, { frameRect: { x: 0, y: 0, w: 800, h: 600 }, keys: ["color"], items: ["81:1", "81:2", "81:3", "81:4", "81:5", "81:6", "81:7"].flatMap((id) => [undefined, "Total "].map((colourOf) =>
-    ({ nodeId: id, path: `[data-dt-node="${id}"]`, isText: true, isPaint: false, isPlaceholder: false, sharesWith: null, ...(colourOf === undefined ? {} : { colourOf }) }))) });
+  const firsts = await pg.evaluate(measureElements, { frameRect: { x: 0, y: 0, w: 800, h: 600 }, keys: ["color"], items: ["81:1", "81:2", "81:3", "81:4", "81:5", "81:6", "81:7"].flatMap((id) => [undefined, "Total "].map((firstPart) =>
+    ({ nodeId: id, path: `[data-dt-node="${id}"]`, isText: true, isPaint: false, isPlaceholder: false, sharesWith: null, ...(firstPart === undefined ? {} : { firstPart }) }))) });
   const reads = firsts.map((r) => r.styles.color === "rgb(176, 0, 32)" ? "red" : r.styles.color === "rgb(51, 51, 51)" ? "grey" : String(r.styles.color));
   check(`[runs] a text in several colours is read where its first part's words are, else (and for any other text) as before (got ${reads.join()})`, reads.join() === "grey,red,grey,grey,grey,grey,grey,grey,grey,red,grey,red,grey,red");
   // One element path for every pass (page-runtime.ts): a button inside a web component's open shadow root, named as the drive and
