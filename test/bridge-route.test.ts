@@ -303,19 +303,25 @@ async function rules(): Promise<void> {
     }
   }
   {
+    // The window is long (WINDOW) and every bound below is a part of it, so a busy machine changes no verdict: what is
+    // wrong here waits a whole window, what is right waits for the file (200 ms) or for nothing.
+    const WINDOW = 30_000;
     const rig = await ownRig();
     try {
-      const route = rig.route({ connectWaitMs: 5000, oneShot: true });
-      setTimeout(() => { void plugin(rig.port, "Alpha").then((p) => { setTimeout(() => p.terminate(), 300); }); }, 200);
+      const route = rig.route({ connectWaitMs: WINDOW, oneShot: true });
+      const alpha = sleep(200).then(() => plugin(rig.port, "Alpha"));
       const c = await route.connect();
-      check(`[connect] connect() waits for the first file and says how long (${c.waitedMs} ms)`, c.waitedMs >= 150 && c.waitedMs < 3000);
+      check(`[connect] connect() waits for the first file and says how long (${c.waitedMs} ms)`, c.waitedMs >= 150 && c.waitedMs < WINDOW / 2);
       check("[connect] …and is spent once: a second connect() waits no more", (await route.connect()).waitedMs === c.waitedMs);
-      await sleep(500); // Alpha has left again
+      // Alpha leaves, and the bridge has seen it go (asked, not slept for).
+      (await alpha).terminate();
+      for (let i = 0; i < 400 && (await route.listClients()).length > 0; i++) await sleep(25);
+      check("[connect] (the file has left: the bridge lists none)", (await route.listClients()).length === 0);
       const t0 = Date.now();
       const left = await failure(route.request("ping", {}));
       check("[connect] a file that connected and left: resolveClient's text, not the never-connected one",
         NOT_CONNECTED.test(left));
-      check(`[connect] …at once, not after another connect window (${Date.now() - t0} ms)`, Date.now() - t0 < 1000);
+      check(`[connect] …at once, not after another connect window (${Date.now() - t0} ms)`, Date.now() - t0 < WINDOW / 2);
     } finally {
       rig.stop();
     }

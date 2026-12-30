@@ -5,11 +5,15 @@
 // when the card ends. The fake's exportAsync "draws" a layer as text: its name and opacity, and its children's.
 import type { WriteOp, WriteResult } from "../../bridge/src/commands.ts";
 import { ok } from "../assert.ts";
-import type { FakeNode, PostedMessage } from "../fake-figma.ts";
-import { gate, type Case } from "./helpers.ts";
+import { fakeClock, type FakeClock } from "../fake-clock.ts";
+import { clockRealm, type FakeNode, type PostedMessage } from "../fake-figma.ts";
+import { gate, passUntil, type Case } from "./helpers.ts";
 import { treeWorld } from "./writes.ts";
 
 type World = Awaited<ReturnType<typeof treeWorld>>;
+/** A world on a fake clock: the plugin's timers and its Date move only as a case moves `clock` (helpers.ts passUntil),
+ *  so the picture's time limits (4 s a look, 8 s a side) are met or missed by the clock, not by the machine's load. */
+type Timed = World & { clock: FakeClock };
 type Side = { png?: Uint8Array; note?: string };
 
 /** A layer made as the designer would (not through a write), sized, into `into` when given. */
@@ -57,6 +61,12 @@ const read = (s: Side | undefined): string => (s?.png ? String.fromCharCode(...A
 async function tick(until: () => boolean): Promise<void> {
   for (let i = 0; i < 400 && !until(); i++) await new Promise((r) => setTimeout(r, 0));
 }
+/** Wait for `p` while the world's clock moves on (the plugin notices a card's end at its next look, a few ms on). */
+async function ended(w: World, p: Promise<unknown>): Promise<void> {
+  let done = false;
+  void p.then(() => { done = true; }, () => { done = true; });
+  await passUntil((w as Timed).clock, () => done, 2000, 25);
+}
 const pictures = (w: World, from = 0): PostedMessage[] => w.posted.slice(from).filter((m) => m.type === "review-picture");
 const lastPicture = (w: World, from = 0): PostedMessage | undefined => pictures(w, from).pop();
 const write = (w: World, ops: WriteOp[]): Promise<WriteResult> => w.api.applyWrites(ops.map((o) => ({ ...o })));
@@ -69,10 +79,11 @@ async function carded(w: World, ops: WriteOp[]) {
   await tick(() => w.posted.slice(from).some((m) => m.type === "review"));
   return { reply, card: w.posted.slice(from).find((m) => m.type === "review"), from };
 }
-async function reviewed(): Promise<World> {
-  const w = await treeWorld({ extra: { reviewer: "real", clientStorage: { reviewWrites: false } } });
+async function reviewed(kit = false): Promise<Timed> {
+  const clock = fakeClock();
+  const w = await treeWorld({ kit, extra: { reviewer: "real", clientStorage: { reviewWrites: false }, timers: clockRealm(clock) } });
   w.figma.viewport = { scrollAndZoomIntoView: () => {} };
-  return w;
+  return Object.assign(w, { clock });
 }
 
 export const cases: Case[] = [{
@@ -184,8 +195,7 @@ export const cases: Case[] = [{
     const { draws } = drawable(w, { wait: () => g.p });
     const from = w.posted.length;
     const sent = w.send({ type: "bridge", id: "wd1", cmd: "write", args: { ops: rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), holdMs: 0 } });
-    await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "wd1"));
-    await sent;
+    await ended(w, sent);
     const card = w.posted.slice(from).find((m) => m.type === "review");
     const commits = w.undo.commits;
     answer(w, card, "preview");
@@ -193,7 +203,7 @@ export const cases: Case[] = [{
     const cancel = w.send({ type: "bridge", id: "wd2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
     await tick(() => false);
     g.open();
-    await cancel;
+    await ended(w, cancel);
     await tick(() => w.posted.some((m) => m.type === "bridge-result" && m.id === "wd2"));
     const r = w.posted.find((m) => m.type === "bridge-result" && m.id === "wd2");
     ok(`[PICTURE] withdrawn while the before drew: refused unreviewed, no layer changed, no undo entry (${JSON.stringify(r?.result).slice(0, 120)})`,
@@ -217,7 +227,7 @@ export const cases: Case[] = [{
     await tick(() => draws.length === 2);
     ok("[PICTURE] (the after's export is running: the preview is on the canvas)", rows.every((x) => x.opacity === 0.5) && w.posted.slice(from).some((m) => m.type === "review-state" && m.state === "previewing"));
     answer(w, card, "put-back");
-    for (let i = 0; i < 40 && !rows.every((x) => x.opacity === 1); i++) await new Promise((res) => setTimeout(res, 25));
+    await passUntil(w.clock, () => rows.every((x) => x.opacity === 1), 1000, 25);
     ok("[PICTURE] the preview is put back while the after's export still runs", rows.every((x) => x.opacity === 1 || x.opacity === undefined));
     second.open();
     answer(w, card, "reject");
@@ -315,8 +325,7 @@ export const cases: Case[] = [{
     const { draws } = drawable(w, { wait: () => g0.p, lookup: (x) => (drawn && x === id(rows[0] as FakeNode) ? ((held = true), g.p) : undefined) });
     const from = w.posted.length;
     const sent = w.send({ type: "bridge", id: "wr1", cmd: "write", args: { ops: rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), holdMs: 0 } });
-    await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "wr1"));
-    await sent;
+    await ended(w, sent);
     const card = w.posted.slice(from).find((m) => m.type === "review");
     answer(w, card, "preview");
     await tick(() => draws.length === 1);
@@ -326,7 +335,7 @@ export const cases: Case[] = [{
     const cancel = w.send({ type: "bridge", id: "wr2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
     await tick(() => false);
     g.open();
-    await cancel;
+    await ended(w, cancel);
     await tick(() => w.posted.some((m) => m.type === "bridge-result" && m.id === "wr2"));
     const r = w.posted.find((m) => m.type === "bridge-result" && m.id === "wr2");
     const said = JSON.stringify(r?.result);
@@ -349,7 +358,7 @@ export const cases: Case[] = [{
     g0.open();
     await tick(() => w.posted.slice(from).some((m) => m.type === "review-state" && m.state === "previewing"));
     answer(w, card, "put-back");
-    for (let i = 0; i < 40 && !rows.every((x) => x.opacity === 1); i++) await new Promise((res) => setTimeout(res, 25));
+    await passUntil(w.clock, () => rows.every((x) => x.opacity === 1), 1000, 25);
     ok("[PICTURE] Put back is done while the after's lookup of its screen still waits", rows.every((x) => x.opacity === 1 || x.opacity === undefined));
     g.open();
     answer(w, card, "reject");
@@ -400,15 +409,14 @@ export const cases: Case[] = [{
     const send = async (w: World, ops: WriteOp[]) => {
       const from = w.posted.length;
       const sent = w.send({ type: "bridge", id: "q1", cmd: "write", args: { ops, holdMs: 0 } });
-      await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "q1"));
-      await sent;
+      await ended(w, sent);
       return w.posted.slice(from).find((m) => m.type === "review");
     };
     const withdraw = async (w: World, card: PostedMessage | undefined, release: () => void): Promise<string> => {
       const cancel = w.send({ type: "bridge", id: "q2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
       await tick(() => false);
       release();
-      await cancel;
+      await ended(w, cancel);
       await tick(() => w.posted.some((m) => m.type === "bridge-result" && m.id === "q2"));
       return JSON.stringify(w.posted.find((m) => m.type === "bridge-result" && m.id === "q2")?.result);
     };
@@ -458,14 +466,13 @@ export const cases: Case[] = [{
     drawable(w, { lookup: (x) => (armed && x === id(rows[5] as FakeNode) ? ((held = true), g.p) : undefined) });
     const from = w.posted.length;
     const sent = w.send({ type: "bridge", id: "s1", cmd: "write", args: { ops: rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), holdMs: 0 } });
-    await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "s1"));
-    await sent;
+    await ended(w, sent);
     const card = w.posted.slice(from).find((m) => m.type === "review");
     armed = true;
     answer(w, card, "preview");
     await tick(() => held);
     void w.send({ type: "bridge", id: "s2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
-    for (let i = 0; i < 40 && !w.posted.some((m) => m.type === "bridge-result" && m.id === "s2"); i++) await new Promise((res) => setTimeout(res, 25));
+    await passUntil(w.clock, () => w.posted.some((m) => m.type === "bridge-result" && m.id === "s2"), 1000, 25);
     const said = JSON.stringify(w.posted.find((m) => m.type === "bridge-result" && m.id === "s2")?.result);
     ok(`[PICTURE] withdrawn while the before's scan waits on a lookup: answered within a second, nothing landed (${String(said).slice(0, 100)})`,
       held && /unreviewed/.test(said) && rows.every((x) => x.opacity === 1 || x.opacity === undefined));
@@ -485,7 +492,7 @@ export const cases: Case[] = [{
     await tick(() => held2);
     ok("[PICTURE] (the after's look for the moved layer is held, the preview on the canvas)", held2 && rows2.slice(0, 26).every((x) => x.opacity === 0.5));
     answer(w2, two.card, "put-back");
-    for (let i = 0; i < 40 && !rows2.every((x) => x.opacity === 1); i++) await new Promise((res) => setTimeout(res, 25));
+    await passUntil(w2.clock, () => rows2.every((x) => x.opacity === 1), 1000, 25);
     ok("[PICTURE] Put back is done while the after's look for the moved layer waits", rows2.every((x) => x.opacity === 1 || x.opacity === undefined));
     h.open();
     answer(w2, two.card, "reject");
@@ -514,9 +521,9 @@ export const cases: Case[] = [{
     const never = new Promise<void>(() => {});
     drawable(w2, { lookup: (x) => (x === id(old) && ++n === 4 ? never : undefined) });
     const two = await carded(w2, [{ op: "delete", nodeId: id(old) }]);
-    for (let i = 0; i < 120 && lastPicture(w2, two.from)?.drawing !== false; i++) await new Promise((res) => setTimeout(res, 50));
+    const ranOut = await passUntil(w2.clock, () => lastPicture(w2, two.from)?.drawing === false, 6000);
     const note = lastPicture(w2, two.from)?.rows?.[0]?.before.note ?? "";
-    ok(`[PICTURE-GOES] a lookup that ran out of time says the limit, never that the layer is gone (${note})`, /limit/.test(note) && !/any more/.test(note));
+    ok(`[PICTURE-GOES] a lookup that ran out of time says the limit, never that the layer is gone (${note}; after ${String(ranOut)} ms)`, ranOut !== null && /limit/.test(note) && !/any more/.test(note));
     answer(w2, two.card, "reject");
     await two.reply;
   },
@@ -534,8 +541,7 @@ export const cases: Case[] = [{
     if (typeof load !== "function") throw new Error("fake: no loadFontAsync");
     const from = w.posted.length;
     const sent = w.send({ type: "bridge", id: "f1", cmd: "write", args: { ops: [...rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), { op: "createText", text: "Hi", parentId: id(screen) }], holdMs: 0 } });
-    await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "f1"));
-    await sent;
+    await ended(w, sent);
     const card = w.posted.slice(from).find((m) => m.type === "review");
     // Font loads are held once the preview runs (the card's own resolve has loaded what it needs).
     w.figma.loadFontAsync = async (f: unknown) => { held = true; await g.p; return (load as (x: unknown) => Promise<void>)(f); };
@@ -544,7 +550,7 @@ export const cases: Case[] = [{
     const cancel = w.send({ type: "bridge", id: "f2", cmd: "writeTicket", args: { ticket: String(card?.id), cancel: true, holdMs: 5000 } });
     await tick(() => false);
     g.open();
-    await cancel;
+    await ended(w, cancel);
     await tick(() => w.posted.some((m) => m.type === "bridge-result" && m.id === "f2"));
     const said = JSON.stringify(w.posted.find((m) => m.type === "bridge-result" && m.id === "f2")?.result);
     ok(`[PICTURE] withdrawn during the font load: no text stays, no patch landed, the card ended withdrawn (${said.slice(0, 150)})`,
@@ -562,10 +568,10 @@ export const cases: Case[] = [{
     const carding = (): boolean => w.posted.some((m) => m.type === "review");
     drawable(w, { lookup: (x) => (carding() && x === id(old) && ++n === 1 ? never : undefined) });
     const one = await carded(w, [{ op: "delete", nodeId: id(old) }]);
-    for (let i = 0; i < 120 && lastPicture(w, one.from)?.drawing !== false; i++) await new Promise((res) => setTimeout(res, 50));
+    const came = await passUntil(w.clock, () => lastPicture(w, one.from)?.drawing === false, 6000);
     const fin = lastPicture(w, one.from);
-    ok(`[PICTURE-GOES] its first lookup held: the picture still comes, after the limit (${fin?.rows?.length} row, ${fin?.rows?.[0]?.before.png ? "png" : fin?.rows?.[0]?.before.note})`,
-      fin?.drawing === false && fin.rows?.length === 1 && !!fin.rows[0]?.before.png);
+    ok(`[PICTURE-GOES] its first lookup held: the picture still comes, after the limit (${fin?.rows?.length} row, ${fin?.rows?.[0]?.before.png ? "png" : fin?.rows?.[0]?.before.note}; after ${String(came)} ms)`,
+      came !== null && came >= 4000 && fin?.drawing === false && fin.rows?.length === 1 && !!fin.rows[0]?.before.png);
     answer(w, one.card, "reject");
     await one.reply;
     // The after: three layers moved onto the page, each lookup held once the preview is up: one 4 s limit for all three.
@@ -578,9 +584,7 @@ export const cases: Case[] = [{
     drawable(w2, { lookup: (x) => (ids.has(x) && previewing() ? never : undefined) });
     const two = await carded(w2, [...rows2.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), ...movers.map((m): WriteOp => ({ op: "move", nodeId: id(m), parentId: String(w2.figma.currentPage.id) }))]);
     answer(w2, two.card, "preview");
-    const t0 = Date.now();
-    for (let i = 0; i < 200 && !(previewing() && lastPicture(w2, two.from)?.drawing === false); i++) await new Promise((res) => setTimeout(res, 50));
-    const took = Date.now() - t0;
+    const took = (await passUntil(w2.clock, () => previewing() && lastPicture(w2, two.from)?.drawing === false, 10000)) ?? Infinity;
     const fin2 = lastPicture(w2, two.from);
     ok(`[PICTURE] three held looks for moved layers stay within the side's 8 s: the after comes in ${Math.round(took / 100) / 10} s, its known screen drawn`,
       fin2?.drawing === false && took < 9500 && /Row 1:0\.5/.test(read(fin2.rows?.find((r) => r.name === "Screen")?.after)));
@@ -597,7 +601,7 @@ export const cases: Case[] = [{
     const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
     const known = new Set([id(screen), ...rows.map(id)]);
     const never = new Promise<void>(() => {});
-    const sleep = (ms: number): Promise<void> => new Promise((res) => setTimeout(res, ms));
+    const sleep = (ms: number): Promise<void> => new Promise((res) => { w.clock.after(ms, res); });
     const previewing = (): boolean => w.posted.some((m) => m.type === "review-state" && m.state === "previewing");
     let screenLooks = 0;
     drawable(w, {
@@ -606,9 +610,7 @@ export const cases: Case[] = [{
     });
     const one = await carded(w, [...rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })), { op: "createTree", tree: { name: "Added" } }]);
     answer(w, one.card, "preview");
-    const t0 = Date.now();
-    for (let i = 0; i < 260 && !(previewing() && lastPicture(w, one.from)?.drawing === false); i++) await sleep(50);
-    const took = Date.now() - t0;
+    const took = (await passUntil(w.clock, () => previewing() && lastPicture(w, one.from)?.drawing === false, 13000)) ?? Infinity;
     const fin = lastPicture(w, one.from);
     const after = fin?.rows?.find((r) => r.name === "Screen")?.after;
     ok(`[PICTURE] the after's look and drawing share one 8 s: done in ${Math.round(took / 100) / 10} s, the screen says the limit (${after?.png ? "png" : after?.note})`,
@@ -619,8 +621,7 @@ export const cases: Case[] = [{
 }, {
   name: "Picture: a withdrawal between a preview's create table and its library imports puts the table back, and says withdrawn (not 'Allow edits')",
   async run() {
-    const w = await treeWorld({ kit: true, extra: { reviewer: "real", clientStorage: { reviewWrites: false } } });
-    w.figma.viewport = { scrollAndZoomIntoView: () => {} };
+    const w = await reviewed(true);
     const screen = make(w, "Screen", [375, 812]);
     const rows = Array.from({ length: 26 }, (_, i) => make(w, "Row " + (i + 1), [375, 20], screen));
     drawable(w);
@@ -631,8 +632,7 @@ export const cases: Case[] = [{
       ...rows.map((r): WriteOp => ({ op: "patch", nodeId: id(r), set: { opacity: 0.5 } })),
     ];
     const sent = w.send({ type: "bridge", id: "i1", cmd: "write", args: { ops, holdMs: 0 } });
-    await tick(() => w.posted.slice(from).some((m) => m.type === "bridge-result" && m.id === "i1"));
-    await sent;
+    await ended(w, sent);
     const card = w.posted.slice(from).find((m) => m.type === "review");
     let fired = false;
     // At the preview's first import (its create table already made): the agent withdraws.
@@ -643,7 +643,7 @@ export const cases: Case[] = [{
       await tick(() => false);
     };
     answer(w, card, "preview");
-    for (let i = 0; i < 100 && !w.posted.some((m) => m.type === "bridge-result" && m.id === "i2"); i++) await new Promise((res) => setTimeout(res, 20));
+    await passUntil(w.clock, () => w.posted.some((m) => m.type === "bridge-result" && m.id === "i2"), 2000, 20);
     w.hooks.onImport = undefined;
     const said = JSON.stringify(w.posted.find((m) => m.type === "bridge-result" && m.id === "i2")?.result);
     ok(`[PICTURE] withdrawn at an import: the table is put back, the card ended withdrawn, never 'Allow edits' (${said.slice(0, 160)})`,

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ok, report } from "./assert.ts";
 import { committedBundleFresh } from "./fake-figma.ts";
-import { thrown, type Case } from "./harness/helpers.ts";
+import { runCase, type Case } from "./harness/helpers.ts";
 
 // In run order. Every file in test/harness/ is an area and must be listed, apart from the two shared modules.
 const AREAS: readonly string[] = [
@@ -39,11 +39,27 @@ if (problems.length > 0) {
 // The cases run against src/, so a committed code.js that is not what src/ builds to would otherwise pass here and
 // only fail CI's diff after a push.
 ok("figma-plugin/code.js is what figma-plugin/src builds to (else run `bun figma-plugin/build.ts`)", committedBundleFresh);
-for (const area of asked.length > 0 ? asked : AREAS) {
+// A case gets CASE_MS (DT_CASE_TIMEOUT_MS; the slowest takes about 4 s): one still waiting then fails by name, and the
+// rest still run. At the third the run stops: when that many wait, the plugin is broken, not a case.
+const CASE_MS = ((v) => (Number.isFinite(v) && v > 0 ? v : 60_000))(Number(process.env.DT_CASE_TIMEOUT_MS));
+const STUCK_MAX = 3;
+// The watch itself, on cases that end each way (a few ms: the first never answers, so its time always runs out).
+const never: Case = { name: "never answers", run: () => new Promise<void>(() => {}) };
+const ends = [await runCase(never, 20), await runCase({ name: "ends", run: async () => {} }, CASE_MS), await runCase({ name: "throws", run: async () => { throw new Error("no"); } }, CASE_MS)];
+ok(`a case that never ends is stopped and named; one that ends or throws is not (${JSON.stringify(ends)})`,
+  JSON.stringify(ends) === JSON.stringify([{ end: "stuck" }, { end: "done" }, { end: "threw", message: "no" }]));
+let stuck = 0;
+areas: for (const area of asked.length > 0 ? asked : AREAS) {
   const mod = (await import(`./harness/${area}.ts`)) as { cases: Case[] };
   for (const c of mod.cases) {
     // A case that throws fails by name and the rest still run (its world is its own, so nothing is left half-patched).
-    try { await c.run(); } catch (e) { ok(`[${area}] ${c.name}: ran to the end (threw: ${thrown(e).message})`, false); }
+    const r = await runCase(c, CASE_MS);
+    if (r.end === "threw") ok(`[${area}] ${c.name}: ran to the end (threw: ${r.message})`, false);
+    if (r.end !== "stuck") continue;
+    ok(`[${area}] ${c.name}: ran to the end (still waiting after ${CASE_MS / 1000} s: it waits on something that never answers; the checks it printed last show where)`, false);
+    if (++stuck < STUCK_MAX) continue;
+    console.error(`${STUCK_MAX} cases never ended: the run stops here, the cases after "[${area}] ${c.name}" did not run.`);
+    break areas;
   }
 }
 report();

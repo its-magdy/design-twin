@@ -61,6 +61,20 @@ the case's own scene, assert the output key). A case says what its file contains
 overrides)`: the scene for what is in the file (its tables add to the base file's), overrides for a call
 that throws, counts or changes its answer, or a lookup that must not see the base file's entries. Keep both `typecheck` and the harness green.
 
+A case never holds the harness up. Each one gets 60 s (`DT_CASE_TIMEOUT_MS`; the slowest takes about 4 s): a case still
+waiting then (a fake that answers one call when a broken plugin makes two, a card nobody answers) fails by name as
+`[area] <case>: ran to the end (still waiting after 60 s …)`, the cases after it still run, and at the third the run
+stops and says which cases it did not reach. So breaking the plugin (`consent()` made a no-op, say) fails named checks
+in about a minute, where it used to sit until the runner's 30-minute cap.
+
+A check must not depend on how busy the machine is. What the plugin times itself (a write's hold from its arrival, the
+review picture's 4 s and 8 s limits) runs on a fake clock: `clockRealm(fakeClock())` (`test/fake-figma.ts`,
+`test/fake-clock.ts`) gives the plugin's VM its timers and its `Date`, and `passUntil` (`test/harness/helpers.ts`) moves
+that clock until something holds and returns the clock time it took, so a limit is met or missed exactly. A check that
+work is not slow by its shape (a pattern that backtracks) uses `within(ms, work)`, the best of three goes. With real
+sockets (`bridge-route`), wait for the event (ask the bridge whether the file has left) instead of sleeping for it, and
+make a bound a part of a long window, so that only the mistake, which waits a whole window, crosses it.
+
 ### `design-to-code/` — design-to-code layer (agent-runnable, no Figma)
 
 The `design-to-code/` scripts (DTCG token emitter, map validator, drift-lint, bootstrap — see
