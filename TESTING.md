@@ -81,11 +81,14 @@ machine of any speed, and a wait on a timer, even a short one, takes many thousa
 
 With a real browser (`verify-probe-drive-e2e`), a run that must finish gets a `--max-time` far past what it needs (5
 minutes), so the watchdog only ends a run that hangs. A run that must run out of time does not get there by a small
-`--max-time`, which a busy machine has spent before the phase under test starts. It sets the probe's test clock,
-`DESIGNTWIN_TEST_PLAN_AHEAD_MS=<ms>` (`PLAN_AHEAD_ENV`, `design-to-code/verify-probe.ts`): the drive, the visual capture
-and the behaviour checks then take their share of `--max-time` as if that many ms more were spent, the watchdog is not
-moved, and the measured file's notes say the switch was on. With it 15 s short of `--max-time` the drive's share is
-exactly 0. The share's arithmetic is tested on a fake clock in `test/probe-session.test.ts`. `DT_E2E_TIMES=1` prints how
+`--max-time`, which a busy machine has spent before the phase under test starts. It runs under the probe's test clock
+(`ProbeTestSeam.planAheadMs`, `design-to-code/verify-probe.ts`): the drive, the visual capture and the behaviour checks
+then take their share of `--max-time` as if that many ms more were spent, the watchdog is not moved, and the measured
+file's notes say the clock was on. With it 15 s short of `--max-time` the drive's share is exactly 0. The clock is not
+a flag and not an environment variable: `bun test/probe-plan-ahead.ts <script> <ms> <args>` imports the script (the
+built bundle or the source) and hands the clock to its `cli()` in code, so the script run as a command, the way a
+consumer runs it, cannot be put under it. Both suites check that the old variable `DESIGNTWIN_TEST_PLAN_AHEAD_MS`
+changes nothing. The share's arithmetic is tested on a fake clock in `test/probe-session.test.ts`. `DT_E2E_TIMES=1` prints how
 long each run of that suite took. The cases of `verify-probe-drive-tail-e2e` test a few seconds of real time on purpose
 (a cut in the middle of a drive), which is why they run one at a time.
 

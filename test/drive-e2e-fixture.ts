@@ -40,6 +40,7 @@ import { dropCaseCaches, killPidTree, runNode, verifyCase, type KillHost, type R
 
 const ROOT = path.join(import.meta.dirname, "..");
 const PROBE = path.join(ROOT, "claude-plugin", "scripts", "verify-probe.js");
+const PLAN_AHEAD = path.join(import.meta.dirname, "probe-plan-ahead.ts");
 const VS = path.join(ROOT, "claude-plugin", "scripts", "verify-screen.js");
 const FIX = path.join(import.meta.dirname, "fixtures", "probe");
 
@@ -54,7 +55,9 @@ export const ix = (m: VerifyMeasured | null, id: string): InteractionEvidence | 
 /** the "had not finished loading after 10s" note of a document whose load timed out */
 export const loadNote = (m: VerifyMeasured | null): boolean => (m?.notes || []).some((n) => /the document had not finished loading after 10s/.test(n));
 
-export interface ProbeRunOptions { env?: NodeJS.ProcessEnv; killAfterMs?: number }
+/** `planAheadMs`: the run is the same bundle under its test clock (./probe-plan-ahead.ts hands it over in code; the
+ *  bundle run as a command has no switch for it). */
+export interface ProbeRunOptions { env?: NodeJS.ProcessEnv; killAfterMs?: number; planAheadMs?: number }
 
 /** The env that makes a run's Playwright log its browser process launcher on stderr (`pw:browser <launched> pid=N`, and when
  *  that process ends while the run is alive `[pid=N] <process did exit: exitCode=…, signal=…>`) — the browsers a run started
@@ -209,8 +212,9 @@ export async function startDriveFixture(tmpPrefix: string, title: string): Promi
   const probe = (args: string[], o?: ProbeRunOptions): Promise<Run> => {
     const at = args.indexOf("--url"), u = at >= 0 ? args[at + 1] : undefined;
     if (u !== undefined) launched.add(searchOf(u));
-    return run(PROBE, [...args, ...(args.includes("--check") || args.includes("--behaviour") ? [] : ["--behaviour", "off"]), "--project", ROOT],
-      { ...o, env: { [BEHAVIOUR_OFF_ENV]: "1", ...o?.env } });
+    const all = [...args, ...(args.includes("--check") || args.includes("--behaviour") ? [] : ["--behaviour", "off"]), "--project", ROOT];
+    const env = { ...o, env: { [BEHAVIOUR_OFF_ENV]: "1", ...o?.env } };
+    return o?.planAheadMs === undefined ? run(PROBE, all, env) : run(PLAN_AHEAD, [PROBE, String(o.planAheadMs), ...all], env);
   };
   const vs = (args: string[]): Promise<Run> => run(VS, args);
   const finish = (): void => { server.closeAllConnections(); server.close(); dropCaseCaches(); fs.rmSync(tmp, { recursive: true, force: true }); };
