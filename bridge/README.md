@@ -820,7 +820,7 @@ missing file could have too, is refused in these cases:
   (or was, in those last seconds) is taken for it. With files that share a name, use the connId or fileKey.
 - Another bridge has files and is another dtwin version (see "Two bridges" below). One that
   is known to use a different token is listed in the notes and refuses nothing: its files can never be on this bridge.
-  On Windows neither is so: see "Two bridges" below.
+  On Windows a bridge with a different token cannot be found, so nothing lists it: see "Two bridges" below.
 
 The refusal names the reason, and so do `--list-clients` and `figma_list_clients` (`notes` in the JSON). A connId or
 fileKey that is listed always works.

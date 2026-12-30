@@ -6,7 +6,7 @@
 //   bun test/bridge-holder.test.ts
 import { check, report } from "./assert.ts";
 import { bridgeHolder, openBridge, OtherVersionError } from "../bridge/src/bridge-holder.ts";
-import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
+import { BRIDGE_VERSION, holderVersion } from "../bridge/src/staleness.ts";
 import type { BridgeFactory, DaemonSide, Lifetime, OwnBridge } from "../bridge/src/bridge-holder.ts";
 import type { BridgeSettings } from "../bridge/src/settings.ts";
 import type { DaemonActivity, DaemonBridge, DaemonConnection, ServeHandle } from "../bridge/src/daemon.ts";
@@ -812,6 +812,13 @@ console.log("\nanother version holds the bridge:");
   }
   // The same version is used as it always was (the session cases above); so is any holder when this package's own
   // version cannot be read, which is not this build.
+  // A prerelease and the release of the same number: the release is the newer one, whichever of the two asks.
+  const says = (own: string, version: string): string => (holderVersion({ version, port: 8787 }, own)?.what ?? "the same").split(")")[0] ?? "";
+  check("a prerelease calls the release of its number newer, and an earlier prerelease older",
+    says("0.4.1-alpha.2", "0.4.1") === "a newer dtwin (v0.4.1" && says("0.4.1-alpha.2", "0.4.1-alpha.10") === "a newer dtwin (v0.4.1-alpha.10"
+    && says("0.4.1-alpha.2", "0.4.1-alpha.1") === "an older dtwin (v0.4.1-alpha.1" && says("0.4.1-alpha.2", "0.4.0") === "an older dtwin (v0.4.0");
+  check("a release calls its own prerelease older, and the same version is not another one",
+    says("0.4.1", "0.4.1-alpha.2") === "an older dtwin (v0.4.1-alpha.2" && says("0.4.1", "0.4.1") === "the same" && says("0.4.1-alpha.2", "0.4.1-alpha.2") === "the same");
   check("this build knows its own version (else nothing above was compared)", typeof BRIDGE_VERSION === "string" && /^\d+\.\d+\.\d+/.test(BRIDGE_VERSION));
 }
 // …and on another port: its files are there, and nothing is sent through it.

@@ -13,7 +13,8 @@ list of merged PRs.
 
 ### Changed
 
-- **Upgrade all three parts together, in this order** ([`docs/setup.md`](docs/setup.md#upgrading)). The new Figma
+- **Upgrade all three parts together, in this order**
+  ([`docs/setup.md`](https://github.com/its-magdy/design-twin/blob/main/docs/setup.md#upgrading)). The new Figma
   plugin does not connect to a dtwin older than itself, and a dtwin no longer works through a running dtwin of another
   version, so a `dtwin serve` or a Claude Code left open from before the update has to be stopped:
   - Update dtwin: `bun add -g @design-twin/dtwin@latest`, or `brew upgrade dtwin`.
@@ -233,10 +234,9 @@ list of merged PRs.
   the page, layer, library and selection lists, a write's reply and long errors could each be more than 350,000
   characters. A shortened one is still valid JSON, says how much each list is missing, and names a file in
   `design/export/replies/` with the whole answer (`design_get_component` names the component's own file). What the
-  CLI prints on stdout is still whole. An unknown or
-  ambiguous page name lists at most 40 pages, the note about many layers of one name gives the first 20 ids, and
-  `dtwin` prints the first 50 hygiene lines or warnings of a listing, a screenshot or a pull and says where the rest
-  is.
+  CLI prints on stdout is still whole. An unknown or ambiguous page name lists at most 40 pages, the note about many
+  layers of one name gives the first 20 ids, and `dtwin` prints the first 50 hygiene lines or warnings of a listing, a
+  screenshot or a pull and says where the rest is.
 - The plugin window tells three things apart that all read "token rejected" before: a wrong token, a dtwin that is too
   old, and another program on dtwin's port. It goes on trying the other ports meanwhile. It no longer offers Cancel
   while an agent's edits are being applied, as a write cannot be stopped partway.
@@ -334,7 +334,7 @@ list of merged PRs.
     before the delete: the card comes up again with the file as it is (#321). One swap is still not seen: an instance
     you named by hand, swapped in those milliseconds between two components that have no layers and look the same.
     When more than 1,000 changes reach the plugin while such a card waits, it asks once more and says why.
-    `dtwin changes` therefore also watches a page such a card waits on, not only pages you had opened.
+    A page such a card waits on is watched for changes too, not only pages you had opened: the docs now say so.
 - The review card says what it left out:
   - When a design sent again rebuilds a layer, what you had set on that layer by hand and the new one will not have
     (#320): a text's font, size, line height, letter spacing, case, underline, text style, link, list, paragraph
