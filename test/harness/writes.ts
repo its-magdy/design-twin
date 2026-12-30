@@ -2,6 +2,7 @@
 import { argsShapeError, EDITS_OFF_MESSAGE, WRITE_OP_NAMES, WRITE_OPS, writeOpPreview, type WriteOp, type WriteOpName, type WriteResult } from "../../bridge/src/commands.ts";
 import { checkPatch } from "../../bridge/src/patch-spec.ts";
 import { MAX_TREE_NODES, NUMBER_TOKEN_FIELDS } from "../../bridge/src/tree-spec.ts";
+import { readdirSync, readFileSync } from "node:fs";
 import { ok } from "../assert.ts";
 import { must } from "../fixtures.ts";
 import { assignedPaints, charText, componentApi, fakeSvgImport, paintBound, followsDefault, markRemoved, MIXED, TEXT_RANGE_DEFAULTS, TEXT_RANGE_METHODS, textRuns, variantPropertiesOf, type FakeCollection, type FakeNode, type FakeVariable, type Scene } from "../fake-figma.ts";
@@ -56,6 +57,26 @@ export const modeScene = (): Scene => ({
     getVariablesInLibraryCollectionAsync: async () => [],
   },
 });
+
+/** The consent() calls in each file of the plugin's sources (comments aside, and not the function's own definition). */
+const CONSENT_CALLS: Readonly<Record<string, number>> = {
+  "component-build.ts": 6, "creates.ts": 6, "keyed.ts": 13, "node-lookup.ts": 1, "patch.ts": 2, "places.ts": 4, "reactions.ts": 1, "sources.ts": 3, "swaps.ts": 2, "tree.ts": 4,
+  "variant-names.ts": 1, "writes.ts": 20,
+};
+function consentCalls(): Record<string, number> {
+  const dir = new URL("../../figma-plugin/src/", import.meta.url);
+  const out: Record<string, number> = {};
+  for (const f of readdirSync(dir).sort()) {
+    if (!f.endsWith(".ts")) continue;
+    let n = 0;
+    for (const line of readFileSync(new URL(f, dir), "utf8").split("\n")) {
+      const code = /^\s*(\/\/|\*|\/\*)/.test(line) ? "" : line.replace(/\/\/.*$/, "");
+      n += (code.match(/(?<!function )\bconsent\(\)/g) ?? []).length;
+    }
+    if (n) out[f] = n;
+  }
+  return out;
+}
 
 /** A file the plugin can write to: createFrame/createText record what they made in `created` (a node a failed batch
  *  removes again leaves it), fonts load, and the open page accepts children. `editorType`, when given, is the editor
@@ -1249,6 +1270,15 @@ export const cases: Case[] = [{
     // Anything but a stored `true` reads as off.
     const odd = writableWorld(nodes, undefined, { allowEdits: "true" });
     ok("[EDITS] a stored non-boolean reads as off", (await odd.api.applyWrites(batch)).refused === "edits-off");
+
+    // Each consent() call guards one change to the file (asked right before it, and again after each wait). The cases
+    // above and in the other areas fail by name when consent() as a whole does nothing, but not for every one of its
+    // call sites, so a single call taken out could pass them. Here each file's calls are counted: one taken out fails
+    // by the file's name. (A count cannot say which change a call guards: one added or moved on purpose updates the
+    // number, with a test of the write it guards.)
+    const calls = consentCalls();
+    const differ = [...new Set([...Object.keys(CONSENT_CALLS), ...Object.keys(calls)])].sort().filter((f) => calls[f] !== CONSENT_CALLS[f]).map((f) => `${f}: ${calls[f] ?? 0} now, ${CONSENT_CALLS[f] ?? 0} recorded`);
+    ok(`[EDITS] every consent() call of the plugin's sources is still there (${differ.join("; ") || Object.values(calls).reduce((x, y) => x + y, 0) + " calls in " + Object.keys(calls).length + " files"})`, differ.length === 0);
   },
 }, {
   name: "tree spec (createTree): one call creates a whole screen, beside the existing frames, all or nothing",
