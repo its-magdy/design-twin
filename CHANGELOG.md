@@ -948,6 +948,34 @@ list of merged PRs.
     a text, for a word that does not show before the text, for `<b>Total</b> <span>$20</span>` and other texts whose words
     are all in inline elements, or for the last items of a long menu, which Figma's whole-pixel text widths move by a few px.
 - `figma_write` takes `paragraphIndent` on a text's `runs`: how far a paragraph's first line starts in. Update the Figma plugin.
+- When a design sent again rebuilds a layer, the review card now says what you had set on that layer by hand and the new
+  one will not have: "'Total' is built anew, and what was set by hand on it (font size and line height) is lost". It
+  covers a text's font, size, line height, letter spacing, case, underline, text style, paragraph spacing, alignment,
+  opacity and visibility, and what was overridden inside an instance. The card said nothing of these before, and the
+  agent's reply named only a font. A card names five such layers and counts the rest; the reply lists them all. Nothing
+  is said when the edit is carried over or the new design sets the same value. Effects, strokes, rotation and
+  constraints set by hand are still not checked, and a dry run does not say what would be lost. Update the Figma
+  plugin. (#320)
+- A layer you approved for deletion is no longer deleted when you swap an instance inside it for another component in
+  the moment before the delete: the card comes up again with the file as it is. An edit, a move or a lock made then was
+  already caught. One case is still not seen: an instance you named by hand, swapped in those few milliseconds between two
+  components that have no layers and look the same. Update the Figma plugin. (#321)
+- A batch that makes a frame or a text and then moves another layer to a numbered place on the same page was put back
+  and run a second time once the review card was approved. The result was right, but the work was done twice. It now
+  runs once. (#321)
+- When very many changes (over 1,000) reach the plugin while a card that deletes layers waits, the card asks once more
+  and now says that this is why, and that the same answer goes through. The docs said that only pages you had opened
+  are watched for changes; a page such a card waits on is watched too. (#321)
+- Giving a locked layer a `handle` when a design is sent again does not wait for your review: nothing that Figma shows
+  changes, only the plugin's own note on the layer. This was so before; the docs now say it, with its limits: a changed
+  value, name or place still waits and names the layer, and leaving the handle out again later is refused, because the
+  locked layer would count as removed. (#443)
+- `bridge/README.md` lists `replaceWithInstance` among `figma_write`'s ops, in the tool list and in the op table, and
+  describes it. Both lists had left it out, though the server took it. (#411)
+- For those who work on Design Twin itself: `bun test/harness.ts` no longer waits for the 30-minute limit when one of
+  its cases never ends. The case fails by name after 60 s and the rest still run. The checks that failed on a busy
+  machine (a write's hold, the review picture's time limits, a file that reconnects) no longer depend on the machine's
+  speed. (#297)
 
 ## [0.3.1] - 2026-12-22
 
