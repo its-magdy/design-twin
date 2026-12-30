@@ -1,0 +1,17 @@
+{
+  "Gap": {
+    "Stack": {
+      "$type": "dimension",
+      "$value": "{Space-3}"
+    }
+  },
+  "Radius": {
+    "Pill": {
+      "$type": "dimension",
+      "$value": {
+        "value": 9999,
+        "unit": "px"
+      }
+    }
+  }
+}
