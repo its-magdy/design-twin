@@ -44,6 +44,14 @@ list of merged PRs.
 
 - The plugin window tells three things apart that all read "token rejected" before: a wrong token, a dtwin that is too
   old, and another program on dtwin's port. It goes on trying the other ports meanwhile.
+- A dtwin no longer works through a dtwin of another version that is still running. After an update, a `dtwin serve`
+  daemon or Claude Code's MCP server that was already running kept the bridge, and every later command ran through
+  the earlier version with nothing saying so. Now a command exits 1, and an MCP tool call returns an error, that says an
+  older dtwin is still running and how to stop it: `dtwin --stop`, and quit and reopen Claude Code. `dtwin doctor`
+  shows it on its Daemon line. Nothing is stopped for you. To upgrade, in this order: update dtwin, `dtwin --stop`,
+  quit Claude Code, `dtwin plugin update`, close the plugin in Figma and run it again,
+  `claude plugin marketplace update designtwin-marketplace`, `claude plugin update designtwin@designtwin-marketplace`,
+  start Claude Code again ([`docs/setup.md`](docs/setup.md#upgrading)).
 
 ### Removed
 
