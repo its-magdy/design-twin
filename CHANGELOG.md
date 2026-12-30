@@ -137,7 +137,8 @@ list of merged PRs.
   - To change theme inside a brand's section, set the brand's mode that belongs to that theme. A `data-theme` there
     still gives the parent collection's own values for what differs by theme, as before.
   - It works from the export's `parentModes`. For an export without them (an older plugin's, or a parent collection
-    that was not read) nothing is guessed: the files are as before, and `tokens` says to pull again.
+    that was not read) nothing is guessed: the files are as before, and `tokens` says to pull again. It says so for
+    a brand that overrides nothing too, whose attribute then does nothing; such a brand had no warning.
   - `seedTokens` reads these files back into the same tables as before: a brand's collection holds its overrides, not
     the values it inherits. What such a file says again for a section in another mode no longer counts toward the
     20,000 declarations a seed reads.

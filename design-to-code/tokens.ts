@@ -1045,11 +1045,12 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
       const belongs = [...view.values()].map((b) => `${b.mode}: ${b.rootMode}`).join(", ");
       return `${named}; each mode of it also has the values of the mode of '${rootColl?.name ?? c.parent ?? "its parent"}' it belongs to in Figma (${belongs}), whatever theme is set around the section, so the section needs no other attribute`;
     }
-    if (!n) return null;
     // Its chain as far as the export has it: when a collection on it has several modes (or is not there), which one a brand mode belongs to shows.
     const chain: VariableCollection[] = [];
     for (let up = c?.extended === true ? parentOf(c) : undefined; up && !chain.includes(up); up = up.extended === true ? parentOf(up) : undefined) chain.push(up);
     const shows = c?.extended === true && (!chain.length || chain.at(-1)?.extended === true || chain.some(manyModes));
+    // One that overrides nothing has nothing in the files, so its attribute does nothing: said where a mode of it would show.
+    if (!n) return shows ? `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides nothing, and this export does not say which mode of the parent each of its modes belongs to (parentModes), so the files have nothing for it: a section that sets [${attrOf.get(g) ?? "data-theme"}="<mode>"] shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute on the section` : null;
     return `${named}; inherited values keep following the parent collection's own blocks` + (shows
       ? `: this export does not say which mode of the parent each of its modes belongs to (parentModes), so a section in one of them shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute beside it`
       : "");

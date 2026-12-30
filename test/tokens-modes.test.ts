@@ -121,6 +121,14 @@ const figma = owned([BRAND, KID]);
     check(`${name}: the file is as before, and the warning says to pull again`, toCSS(d) === old && old.includes(":where(") && !old.includes(":is(")
       && says(d, "Brand").includes("keep following the parent collection's own blocks: this export does not say which mode of the parent") && says(d, "Brand").includes("Pull again"));
   }
+  // …also for a brand that overrides nothing: the files have nothing of it, so its attribute does nothing, and that is said
+  const nothing = (d: TokensDoc): string => lintTokens(d).find((w) => w.startsWith("extended collection 'Brand' overrides nothing")) ?? "";
+  for (const [name, parentModes] of [["no parentModes", undefined], ["a parent mode that is not one of the parent's", { Sunny: "Dark", Night: "Gone" }]] as const) {
+    const d = ds([coll("Theme", DL), brandOf("Brand", "Theme", SN, parentModes)], [colour("bg", "Theme", { Dark: K, Light: W })]);
+    check(`a brand that overrides nothing, ${name}: no block for it, and the warning says to pull again (${nothing(d).slice(0, 60)})`, !toCSS(d).includes("data-theme-brand") && nothing(d).includes('[data-theme-brand="<mode>"]') && nothing(d).includes("Pull again") && lintTokens(d).filter((w) => w.includes("'Brand'")).length === 1);
+  }
+  const still = ds([coll("Base", ["Mode 1"]), brandOf("Brand", "Base")], [colour("bg", "Base", { "Mode 1": K })]);
+  check("…but not where the parent has one mode: no mode of the brand could show another", !lintTokens(still).some((w) => w.includes("'Brand'")) && nothing(idle) === "");
   const kidOnly = owned([brandOf("Brand", "Theme"), KID]);
   check("a brand whose parent brand is not said is not said either", toCSS(kidOnly) === old && says(kidOnly, "Kid").includes("Pull again"));
   const halfSaid = toCSS(owned([BRAND, brandOf("Kid", "Brand", ["Deep", "Pale"])]));
